@@ -2338,7 +2338,7 @@ test('design sheet: each device’s operating point, the current at each held wi
   // enters at vdd leaves at ground. Listed per wire, not added up.
   const delivered = sp.locator('[data-delivered]');
   await expect(delivered).toContainText(
-    /^current delivered at each held wire: .*gnd -[\d.]+ µA.*vdd [\d.]+ µA/,
+    /^current delivered at each fixed wire: .*gnd -[\d.]+ µA.*vdd [\d.]+ µA/,
   );
 
   // Every wire's voltage and how it was found: a held wire, or the devices it was reached through.

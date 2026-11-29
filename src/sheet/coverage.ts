@@ -252,7 +252,7 @@ export function heldGateWarnings(doc: SheetDoc): QAWarning[] {
           rule: 'sheet-held-gate',
           severity: 'warning',
           message:
-            `the gate of ${deviceName(device)} is held at its nominal value, ` +
+            `the gate of ${deviceName(device)} is kept at its nominal value, ` +
             `${Number.isFinite(v) ? `${Number(v.toPrecision(4))} V` : rhs} (the hold of ` +
             `"${p.name}", ${lhs}) — a real bias branch would move it with the corner or ` +
             `condition, so the figures at this point are approximate`,

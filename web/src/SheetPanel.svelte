@@ -27,6 +27,7 @@
     selectionRun,
     selectedRange,
     namingRangeEnds,
+    pointCheck,
     worstPointByCheck,
     RANGE_END_SEP,
     DEFAULT_SETTINGS,
@@ -705,22 +706,20 @@
     'no-answer': 'skip',
     'not-run': 'skip',
   };
-  /** The held design's own centre, while the nominal design is held at one condition. */
+  /** The centre of the one condition asked, while the hardware sized elsewhere is checked there. */
   const heldCentre = $derived(holding ? refRun?.points[0] : undefined);
   /** The feasibility badge's words — stamped with the condition it was asked at whenever more
    *  than one condition is on the page, so no verdict there is unattributed; saying where the
    *  design was sized whenever that is not the nominal condition, so a design sized at a corner
    *  never reads as the nominal one; and, while the nominal design is held at one condition,
    *  saying so with the compliance answer there in place of a feasibility it was not asked. */
-  const heldDesign = $derived(
-    baseKey && !(nominalKey && sameCondition(baseKey, nominalKey))
-      ? `design sized at ${condLabel(baseKey)}`
-      : 'nominal design',
+  const hardware = $derived(
+    baseKey ? `the hardware sized at ${condLabel(baseKey)}` : 'the same hardware',
   );
   const feasText = $derived.by((): string => {
     if (holding && single)
       return (
-        `${heldDesign} held at ${condLabel(single)}` +
+        `${condLabel(single)}, with ${hardware}` +
         (heldCentre ? `: ${POINT_TEXT[heldCentre.state]}` : '')
       );
     // The word of the sized design's verdict (ConditionAggregate.verdict), never another.
@@ -831,9 +830,11 @@
   /** One condition's own answers, for the breakdown. Each is the run's own verdict beside its
    *  own label — the header never stands in for one of these, and none of them ever stands in
    *  for the header. */
-  /** Whose hardware the row measured: the run that sized the design, or that design held. */
-  const designCell = (r: ConditionRun): string =>
-    r.state !== 'evaluated' ? '' : r.design === 'sized' ? 'sized here' : 'held';
+  /** Whose hardware the row measured: the run that sized the design, or that design checked at
+   *  another condition, named by where it was sized. */
+  const sizedWords = (r: ConditionRun): string =>
+    r.design === 'sized' || !baseKey ? 'sized here' : `sized at ${condLabel(baseKey)}`;
+  const designCell = (r: ConditionRun): string => (r.state !== 'evaluated' ? '' : sizedWords(r));
   /** The centre: the sized run answers feasibility in its own words, a held one compliance. */
   const centreCell = (r: ConditionRun): string => {
     const at = r.points[0].state;
@@ -867,10 +868,10 @@
   const assumedSourceNotes = (paths: readonly string[] | undefined): string[] =>
     paths?.length
       ? [
-          `⚠ the current of ${paths.map(deviceName).join(', ')} is held as an ideal source: ` +
-            `${paths.length === 1 ? 'its givens name' : 'their givens name'} neither a width nor ` +
+          `⚠ the current of ${paths.map(deviceName).join(', ')} is taken as an ideal source: ` +
+            `${paths.length === 1 ? 'its sizing inputs name' : 'their sizing inputs name'} neither a width nor ` +
             `a current, so nothing on the sheet says where the current comes from — state one ` +
-            `to hold the real source`,
+            `to model the real source`,
         ]
       : [];
   /** A row's notes. On a held row: that its figures rest on a gate held at its nominal value — the
@@ -895,11 +896,21 @@
       return r.issues.map((i) => explainRef(namingRangeEnds(i.message, endNames))).join(' · ');
     if (r.points[0].error) return namingRangeEnds(r.points[0].error, endNames);
     const b = r.result && (bindingCheck(r.result) ?? limitingCheck(r.result));
-    const centre = b ? `${b.id} ${pct(b.marginPct)}` : '';
-    const end = r.points.find((pt) => pt.rangeEnd !== undefined && pt.state !== 'complies');
-    return [centre, end ? `${endName(end.rangeEnd ?? '')}: ${pointText(end)}` : '']
-      .filter(Boolean)
-      .join(' · ');
+    // The range end the row reports: the one failing worst, else the first without an answer —
+    // said with its own margin, so a number beside a corner's name is that corner's.
+    const ends = r.points
+      .map((pt, i) => ({ pt, i, at: pt.rangeEnd === undefined ? undefined : pointCheck(r, i) }))
+      .filter(({ pt }) => pt.rangeEnd !== undefined && pt.state !== 'complies');
+    const failing = ends
+      .filter((e) => e.pt.state === 'does-not-comply' && e.at)
+      .sort((x, y) => x.at!.marginPct - y.at!.marginPct);
+    const end = failing[0] ?? ends[0];
+    const endText = end
+      ? `${end.at ? `${end.at.id} ${pct(end.at.marginPct)} at ` : ''}` +
+        `${endName(end.pt.rangeEnd ?? '')}: ${pointText(end.pt)}`
+      : '';
+    const centre = b ? `${end ? 'with its design values: ' : ''}${b.id} ${pct(b.marginPct)}` : '';
+    return [endText, centre].filter(Boolean).join(' · ');
   };
 
   // ── The corner selection control. It edits the bench's one selection (bench.setCorners), so
@@ -1455,12 +1466,12 @@
     if (win.none)
       return [
         held
-          ? `No value of ${active} ${range} gives a ${VERDICT_WORDS.compliant} held design.`
+          ? `No value of ${active} ${range} keeps ${hardware} ${VERDICT_WORDS.compliant}.`
           : `No value of ${active} ${range} gives a ${VERDICT_WORDS.feasible} design.`,
       ];
     return [
       held
-        ? `The held design is ${VERDICT_WORDS.compliant} for ${active} ${spansText(win.windows)}.`
+        ? `With ${hardware}, the design is ${VERDICT_WORDS.compliant} for ${active} ${spansText(win.windows)}.`
         : `The sheet is ${VERDICT_WORDS.feasible} for ${active} ${spansText(win.windows)}.`,
       ...win.windows.flatMap(edgeSentences),
     ];
@@ -2393,7 +2404,7 @@
         {@const v = shownVerdict?.verdict}
         {@const look = lookOf(v)}
         {#if holding && single}
-          <span class="sheldat" data-badge-stamp>the {heldDesign} held at {condLabel(single)}</span>
+          <span class="sheldat" data-badge-stamp>{condLabel(single)}, with {hardware}</span>
         {/if}
         <span
           class="vbadge {look.cls}"
@@ -2526,9 +2537,7 @@
             onchange={(e) => (sweepPick = (e.currentTarget as HTMLSelectElement).value)}
           >
             {#each runs as r (conditionKeyId(r.key))}
-              <option value={conditionKeyId(r.key)}
-                >{condLabel(r.key)}{r.design === 'sized' ? ' (sized)' : ' (held)'}</option
-              >
+              <option value={conditionKeyId(r.key)}>{condLabel(r.key)}, {sizedWords(r)}</option>
             {/each}
           </select>
         </label>
@@ -2811,7 +2820,7 @@
     <!-- The values the run held instead of solving. A held value is not a fault. -->
     {#if heldLines.length}
       <div class="sheld" data-held-values>
-        <span class="glabel">held</span>
+        <span class="glabel">kept fixed</span>
         {#each heldLines as l, k (k)}<p>{@render line(l)}</p>{/each}
       </div>
     {/if}
@@ -2834,8 +2843,8 @@
       </p>
     {:else if holding && result && refKey && agg.base}
       <p class="scap sstamp">
-        detail below is the design sized at <b>{condLabel(agg.base)}</b>, held at
-        <b>{condLabel(refKey)}</b>
+        detail below is <b>{condLabel(refKey)}</b>, with the hardware sized at
+        <b>{condLabel(agg.base)}</b>
       </p>
     {/if}
 
@@ -3026,7 +3035,7 @@
 
       {#if delivered.length}
         <p class="sdelivered" title={CONTROL_HELP.deliveredCurrent} data-delivered>
-          current delivered at each held wire: {delivered
+          current delivered at each fixed wire: {delivered
             .map((x) => `${x.wire} ${formatQuantity(x.current, 'A')}`)
             .join(' · ')}
         </p>
@@ -3041,7 +3050,7 @@
                   <td class="wname">{w}</td>
                   <td class="wlevel">{formatQuantity(l.level, 'V')}</td>
                   <td class="wvia"
-                    >{#if l.seed}{w === 'gnd' ? 'ground' : 'held by the sheet'}{:else}from {@html l.via
+                    >{#if l.seed}{w === 'gnd' ? 'ground' : 'set by the sheet'}{:else}from {@html l.via
                         .map(relationHtml)
                         .join(', ')}{/if}</td
                   >
@@ -3052,7 +3061,9 @@
                   <td class="wname">{group.join(', ')}</td>
                   <td class="wlevel">—</td>
                   <td class="wvia"
-                    >not determined: no held level reaches {group.length === 1 ? 'it' : 'them'}</td
+                    >not determined: no level the sheet sets reaches {group.length === 1
+                      ? 'it'
+                      : 'them'}</td
                   >
                 </tr>
               {/each}
@@ -3144,16 +3155,17 @@
           The curve is <b>{curve.name}</b>{#if curve.unit}&nbsp;in {curve.unit}{/if} against
           <b>{active}</b>{#if sweptUnit}&nbsp;in {sweptUnit}{/if} at <b>{at}</b>, {swept.design ===
           'held'
-            ? `with the ${heldDesign} checked there unchanged`
+            ? `with ${hardware} checked there unchanged`
             : 'with the design re-sized for each value'}. The curve has a gap where it reads a
           device that is read beyond its table, or a value the solve did not find.
         </div>
       {:else}
         <div class="scap" data-sweep-caption data-sweep-design={swept.design}>
           {#if swept.design === 'held'}
-            Each line is one check’s margin at <b>{at}</b> for the {heldDesign}, built once and kept
-            as <b>{active}</b> changes{#if swept.range === 'checked'}; a corner line is that
-              design’s worst margin at that corner{/if}.
+            Each line is one check’s margin at <b>{at}</b> for {hardware}, built once and kept as
+            <b>{active}</b>
+            changes{#if swept.range === 'checked'}; a corner line is that design’s worst margin at
+              that corner{/if}.
           {:else}
             Each line is one check’s margin with the design re-sized at <b>{at}</b> for each value
             of
@@ -3204,7 +3216,7 @@
       <!-- The sweep is a statement about a design, and there is no design here yet. -->
       <p class="feas">
         There is no design to sweep at {condLabel(sweepKey)}, because {sweepBase
-          ? 'the nominal design could not be held there'
+          ? `${hardware} could not be checked there`
           : 'the engine did not run this condition'}.
       </p>
     {/if}

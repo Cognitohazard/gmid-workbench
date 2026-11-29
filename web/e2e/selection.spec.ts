@@ -270,7 +270,9 @@ test('a bench stored with the old per-panel corner fields loads into the one sel
   await page.reload();
   await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
   sp2 = page.locator('.grid .panel').last();
-  await expect(sp2.locator('[data-badge-stamp]')).toHaveText('the nominal design held at ss@-40');
+  await expect(sp2.locator('[data-badge-stamp]')).toHaveText(
+    'ss@-40, with the hardware sized at tt',
+  );
 
   // Every condition.
   await rewrite({ sheetCornerMode: 'all', sheetCornerKeys: undefined, sheetCornerHold: undefined });

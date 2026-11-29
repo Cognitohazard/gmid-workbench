@@ -261,7 +261,7 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   // One design across both: sized at the nominal condition, held at the other. The sized row
   // answers feasibility; the held row answers whether that same design complies there.
   await expect(sp.locator('[data-corner-row="tt"] .cdes')).toHaveText('sized here');
-  await expect(sp.locator('[data-corner-row="ss@-40"] .cdes')).toHaveText('held');
+  await expect(sp.locator('[data-corner-row="ss@-40"] .cdes')).toHaveText('sized at tt');
   await expect(sp.locator('[data-corner-row="tt"] .ccl')).toHaveText('✓ feasible');
   // Held at ss, the node under the cascode's gate is re-found inside its range and every device
   // reads where it was asked for; the design then misses its gain target there. A verdict,
@@ -330,12 +330,14 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   // design, held, with its answer there.
   await sp.locator('[data-corner-base]').selectOption({ index: 0 });
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
-  await expect(sp.locator('[data-badge-stamp]')).toHaveText('the nominal design held at ss@-40');
+  await expect(sp.locator('[data-badge-stamp]')).toHaveText(
+    'ss@-40, with the hardware sized at tt',
+  );
   await expect(sp.locator('.scorntab tr')).toHaveCount(2);
   await expect(sp.locator('[data-corner-row="tt"] .cdes')).toHaveText('sized here');
-  await expect(sp.locator('[data-corner-row="ss@-40"] .cdes')).toHaveText('held');
+  await expect(sp.locator('[data-corner-row="ss@-40"] .cdes')).toHaveText('sized at tt');
   await expect(sp.locator('[data-compliance]')).toHaveText('complies at 1 of 2 corners · 1 fail');
-  await expect(sp.locator('.sstamp')).toContainText('sized at tt, held at ss@-40');
+  await expect(sp.locator('.sstamp')).toContainText('ss@-40, with the hardware sized at tt');
   // A knob ranking is about a design free to choose its widths, which a held one is not.
   await expect(sp.locator('.sensb')).toBeDisabled();
   await sp.locator('[data-corner-base]').selectOption({ label: 'ss@-40' });
@@ -680,12 +682,14 @@ test('sheet panel: the sweep chart is drawn at one condition — sized there, or
   await expect(caption).toHaveAttribute('data-sweep-design', 'sized');
   await expect(sp.locator('.skey')).not.toContainText('ss@-40');
   // Picked at the other condition, the nominal design is checked unchanged at ss.
-  await sp.locator('[data-sweep-at]').selectOption({ label: 'ss@-40 (held)' });
+  await sp.locator('[data-sweep-at]').selectOption({ label: 'ss@-40, sized at tt' });
   await expect(caption).toHaveAttribute('data-sweep-design', 'held', { timeout: 30_000 });
   await expect(caption).toContainText(
-    'margin at ss@-40 for the nominal design, built once and kept as gm_id changes',
+    'margin at ss@-40 for the hardware sized at tt, built once and kept as gm_id changes',
   );
-  await expect(sp.locator('.feas')).toContainText('The held design is compliant for');
+  await expect(sp.locator('.feas')).toContainText(
+    'With the hardware sized at tt, the design is compliant for',
+  );
 
   // One corner asked about alone and sized there: the chart re-sizes there too. Sized at the
   // nominal and held there, it is the held chart.
@@ -697,9 +701,11 @@ test('sheet panel: the sweep chart is drawn at one condition — sized there, or
   await expect(caption).toHaveAttribute('data-sweep-design', 'sized', { timeout: 30_000 });
   await expect(caption).toContainText('with the design re-sized at ss@-40 for each value');
   await sp.locator('[data-corner-base]').selectOption({ index: 0 });
-  await expect(sp.locator('[data-badge-stamp]')).toHaveText('the nominal design held at ss@-40');
+  await expect(sp.locator('[data-badge-stamp]')).toHaveText(
+    'ss@-40, with the hardware sized at tt',
+  );
   await expect(caption).toHaveAttribute('data-sweep-design', 'held', { timeout: 30_000 });
-  await expect(caption).toContainText('margin at ss@-40 for the nominal design');
+  await expect(caption).toContainText('margin at ss@-40 for the hardware sized at tt');
 
   // The selection is bench state: it survives a reload.
   await page.reload();
@@ -708,7 +714,9 @@ test('sheet panel: the sweep chart is drawn at one condition — sized there, or
   const sp2 = page.locator('.grid .panel').last();
   await expect(sp2.locator('[data-corner-condition="ss@-40"] input')).toBeChecked();
   await expect(sp2.locator('[data-corner-base]')).toHaveValue('');
-  await expect(sp2.locator('[data-badge-stamp]')).toHaveText('the nominal design held at ss@-40');
+  await expect(sp2.locator('[data-badge-stamp]')).toHaveText(
+    'ss@-40, with the hardware sized at tt',
+  );
 
   await expect(sp2.locator('[data-sweep-caption]')).toHaveAttribute('data-sweep-design', 'held', {
     timeout: 30_000,
