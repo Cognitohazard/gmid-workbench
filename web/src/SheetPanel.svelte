@@ -844,15 +844,15 @@
       return `${LOOK[v].glyph} ${VERDICT_WORDS[v]}`;
     return `${POINT_MARK[at]} ${POINT_TEXT[at]}`;
   };
-  /** The range ends, as a count with the worst outcome's mark — the chips below carry each one. */
+  /** How many of the row's corners comply — the design point and each range end, the same
+   *  corners the "corners checked" total counts — with the worst outcome's mark. */
   const rangeCell = (r: ConditionRun): string => {
-    const ends = r.points.slice(1);
-    if (!ends.length) return '';
+    if (r.points.length < 2) return '';
     const worst = (['does-not-comply', 'no-answer', 'not-run', 'complies'] as const).find((st) =>
-      ends.some((e) => e.state === st),
+      r.points.some((e) => e.state === st),
     )!;
-    const ok = ends.filter((e) => e.state === 'complies').length;
-    return `${POINT_MARK[worst]} range ${ok}/${ends.length}`;
+    const ok = r.points.filter((e) => e.state === 'complies').length;
+    return `${POINT_MARK[worst]} ${ok} of ${r.points.length} corners comply`;
   };
   /** The range cell's tooltip: each range end of the row, named, with its answer. */
   const rangeTitle = (r: ConditionRun): string =>
