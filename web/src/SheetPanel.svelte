@@ -75,7 +75,6 @@
     type SheetResult,
     type ConditionAggregate,
     type ConditionKey,
-    type CornerKey,
     type CornerSelection,
     type SheetAxis,
     type ConditionRun,
@@ -772,7 +771,7 @@
       noAnswer ? `${noAnswer} no answer` : '',
       notRun ? `${notRun} not run` : '',
     ].filter(Boolean);
-    return [`complies at ${complies} of ${total} points`, ...rest].join(' · ');
+    return [`complies at ${complies} of ${total} corners`, ...rest].join(' · ');
   });
 
   // ── Range ends, in words. Every place a range end is shown names it the one way the core puts
@@ -780,22 +779,10 @@
   // it is, read from the run on screen — never the end's bare name.
   const endNames = $derived(rangeEndNames(rrCut, result?.rangeEnds ?? []));
   const endName = (name: string): string => endNames.get(name) ?? name;
-  /** A corner as its chip names it, read from the report's `corner` (never parsed from its key):
-   *  each axis by param and end, with the value that end took. */
-  const cornerText = (corner: CornerKey): string =>
-    corner
-      .map(
-        (k) =>
-          `${k.param} ${k.end === 'lo' ? 'low' : 'high'}` +
-          (k.value !== undefined && Number.isFinite(k.value)
-            ? ` = ${formatQuantity(k.value, cfg.params.find((p) => p.name === k.param)?.unit)}`
-            : ''),
-      )
-      .join(', ');
   /** A point as a reader is told it: its condition, then the range end or the design's own
    *  operating point. */
   const pointName = (key: ConditionKey, rangeEnd: string | undefined): string =>
-    `${condLabel(key)}, ${rangeEnd === undefined ? 'its own operating point' : endName(rangeEnd)}`;
+    `${condLabel(key)}, ${rangeEnd === undefined ? 'with its design values' : endName(rangeEnd)}`;
   /** The hard checks sitting exactly on their limit, each with every point where it sits there.
    *  The tightest-margin line skips a zero, so these are named beside it. */
   const onLimitText = $derived(
@@ -807,9 +794,16 @@
    *  margin positive, it is the tightest only among the checks off their limit. */
   const worstScope = $derived(
     agg.onLimit.length && (agg.worst?.marginPct ?? 0) > 0
-      ? 'off its limit over every point measured'
-      : 'over every point measured',
+      ? 'Worst check off its limit'
+      : 'Worst check',
   );
+  /** How far a margin sits from its limit, in words: misses it, or clears it, by that much. */
+  const marginWords = (m: number): string => {
+    const p = pct(Math.abs(m)).replace('+', '');
+    if (p === '—') return m < 0 ? 'misses its limit' : 'clears its limit';
+    if (p === '0%') return m < 0 ? 'misses its limit by under 1%' : 'clears its limit by under 1%';
+    return m < 0 ? `misses its limit by ${p}` : `clears its limit by ${p}`;
+  };
   /** A check id as shown: one qualified by a range end (`CM_dc=lo@sr-spec`) names the end. */
   const checkIdText = (id: string): string => {
     const at = id.indexOf(RANGE_END_SEP);
@@ -953,9 +947,26 @@
     list.includes(name) ? list.filter((n) => n !== name) : [...list, name];
   /** This sheet's axes and named ends the selection leaves out, said beside the count. */
   const leftOut = $derived([
-    ...sheetAxes.filter((a) => selection.excludeAxes.includes(a)).map((a) => `${a} ends`),
-    ...sheetEnds.filter((n) => selection.excludeEnds.includes(n)),
+    ...sheetAxes
+      .filter((a) => selection.excludeAxes.includes(a))
+      .map((a) => `${a} stays at its design value`),
+    ...sheetEnds.filter((n) => selection.excludeEnds.includes(n)).map((n) => `${n} is not checked`),
   ]);
+  /** An operating axis's two ends as values (`VDD at 1.62 V and 1.98 V`): an end typed as a number
+   *  or as a param the engine does not solve reads that value; any other end is quoted as typed. */
+  const axisEndsText = (param: string): string => {
+    const a = (rr.doc.operatingAxes ?? []).find((x) => x.param === param);
+    if (!a) return param;
+    const unit = cfg.params.find((p) => p.name === param)?.unit;
+    const at = (expr: string): string => {
+      const text = String(expr).trim();
+      const n = text === '' ? NaN : Number(text);
+      const p = cfg.params.find((q) => q.name === text);
+      const v = Number.isFinite(n) ? n : p && !engineSolved(p) ? p.value : NaN;
+      return Number.isFinite(v) ? formatQuantity(v, unit) : text;
+    };
+    return `${param} at ${at(a.lo)} and ${at(a.hi)}`;
+  };
   // ── The operating range editor. It writes operatingAxes, each end kept as the text typed, and
   // leaves the named ends as they are; the params it offers, the order and the count are the
   // core's (axisEligible, axisOrder, rangePoints), so the editor cannot disagree with the engine.
@@ -1211,6 +1222,28 @@
   let mapRange = $state(false);
   /** The range points the selection counts on this sheet (rangePoints of the cut sheet). */
   const rangeCount = $derived(rangePoints(rrCut).length);
+  /** The quantities the corner check moves, as the controls and notes name them: the selection's
+   *  operating axes, and its named range ends. */
+  const cornerParams = $derived([
+    ...new Set([
+      ...(rrCut.operatingAxes ?? []).map((a) => a.param),
+      ...(rrCut.operatingRange ?? []).flatMap((e) => Object.keys(e.set ?? {})),
+    ]),
+  ]);
+  const cornerParamsText = $derived(
+    cornerParams.length === 0
+      ? 'The corner quantities'
+      : cornerParams.length < 3
+        ? cornerParams.join(' and ')
+        : `${cornerParams.slice(0, -1).join(', ')} and ${cornerParams[cornerParams.length - 1]}`,
+  );
+  const stayWords = $derived(
+    cornerParams.length === 1 ? 'stays at its design value' : 'stay at their design values',
+  );
+  /** `4 VDD and CL corners`: how many corners the check adds, and over what. */
+  const cornersWords = $derived(
+    `${rangeCount}${cornerParams.length ? ` ${cornerParamsText}` : ''} ${rangeCount === 1 ? 'corner' : 'corners'}`,
+  );
   const sweepRun = $derived(sweepKey && runs.find((r) => sameCondition(r.key, sweepKey)));
   /** Whether there is a design to sweep: a run at the chart's condition (refused runs have none),
    *  or — when it is held — one sized at the nominal condition that was evaluated, and held
@@ -1260,6 +1293,8 @@
 
   /** The swept parameter's unit — the caption's only use of it. */
   const sweptUnit = $derived(swept?.unit ?? '');
+  /** An axis title: the quantity and, where it has one, its unit in brackets. */
+  const axisTitle = (name: string, unit: string): string => (unit ? `${name} (${unit})` : name);
 
   // What the sweep draws: every check's margin (''), or one named result of the sheet, by name —
   // the names the sweep carries a curve for (its equations, solved values and what its blocks
@@ -1758,7 +1793,9 @@
       .map((w) => `⚠ ${namingRangeEnds(w.message, endNames)}`)
       .join('\n');
     // The name the sheet gives the end comes first: it is how a warning or an export refers to it.
-    const at = `range end "${e.name}": ${endName(e.name)}`;
+    const at = e.corner
+      ? `corner at ${endName(e.name)}`
+      : `range end "${e.name}": ${endName(e.name)}`;
     return [
       at,
       rangeEndNote.get(e.name),
@@ -1773,7 +1810,7 @@
    *  series — consumers read the field, never parse the id's trailing separator. The words are
    *  the reading: the held design's tightest margin at that range end. */
   const checkLabel = (r: { id: string; rangeEnd?: string }): string =>
-    r.rangeEnd ? `margin at ${endName(r.rangeEnd)}` : r.id;
+    r.rangeEnd ? `worst margin at ${endName(r.rangeEnd)}` : r.id;
   const CHIP: Record<CheckStatus, string> = { pass: '✓', amber: '≈', fail: '✗', na: '—' };
 
   // Author check notes by id (a CheckResult carries no note — the physical-meaning note lives on
@@ -2475,7 +2512,8 @@
       <!-- Each sample also asked at every range point the selection counts: off by default. -->
       {#if active && !twoD && rangeCount}
         <label class="swrange" title={CONTROL_HELP.sweepRange}>
-          <input type="checkbox" data-sweep-range bind:checked={sweepRange} />range points ({rangeCount})
+          <input type="checkbox" data-sweep-range bind:checked={sweepRange} />Also check each design
+          at the {cornersWords} ({1 + rangeCount} times the evaluations)
         </label>
       {/if}
       <!-- With several conditions on the page the chart still draws one: this one. -->
@@ -2528,10 +2566,11 @@
          each range point adds one more per cell. -->
       {#if twoD && rangeCount}
         <label class="swrange" title={CONTROL_HELP.mapRange}>
-          <input type="checkbox" data-map-range bind:checked={mapRange} />range points ({rangeCount}):
+          <input type="checkbox" data-map-range bind:checked={mapRange} />Also check each design at
+          the {cornersWords}
           <span data-map-count={SWEEP2_POINTS ** 2 * (1 + rangeCount)}
-            >{SWEEP2_POINTS ** 2 * (1 + rangeCount)} evaluations in place of {SWEEP2_POINTS **
-              2}</span
+            >({SWEEP2_POINTS ** 2 * (1 + rangeCount)} evaluations instead of {SWEEP2_POINTS **
+              2})</span
           >
         </label>
       {/if}
@@ -2569,10 +2608,8 @@
       open={rangeOpen}
       ontoggle={(e) => (rangeOpen = (e.currentTarget as HTMLDetailsElement).open)}
     >
-      <summary title={CONTROL_HELP.rangeEditor}
-        >operating range: <span data-range-count={ownPoints}
-          >{ownPoints} {ownPoints === 1 ? 'point' : 'points'} at each condition</span
-        ></summary
+      <summary title={CONTROL_HELP.rangeEditor} data-range-count={ownPoints}
+        >Operating range</summary
       >
       {#each ownAxes as a, i (i)}
         <div class="saxis" data-range-axis={a.param}>
@@ -2613,10 +2650,6 @@
           <span class="serr" data-axis-order="refused"
             >refused: {axisPlan.cycle.join(' → ')} read each other</span
           >
-        {:else if ownAxes.length > 1}
-          <span data-axis-order={axisPlan.order.map((a) => a.param).join(',')}
-            >valued in order {axisPlan.order.map((a) => a.param).join(' → ')}</span
-          >
         {/if}
         {#if cfg.operatingRange?.length}
           <span data-range-named
@@ -2628,16 +2661,16 @@
 
     {#if showCornerCtl}
       <div class="scorners" data-corners={cornerCount}>
-        <span class="glabel" title={CONTROL_HELP.cornerSelection}>corners</span>
+        <span class="glabel" title={CONTROL_HELP.cornerSelection}>check at</span>
         <select
           data-corner-conditions
           title={CONTROL_HELP.cornerSelection}
           value={conditionMode}
           onchange={(e) => setConditionMode((e.currentTarget as HTMLSelectElement).value)}
         >
-          <option value="base">base only</option>
-          <option value="chosen">chosen</option>
-          <option value="all">all ({conditions.length})</option>
+          <option value="base">sizing condition only</option>
+          <option value="chosen">chosen conditions</option>
+          <option value="all">all conditions ({conditions.length})</option>
         </select>
         {#if conditionMode === 'chosen'}
           {#each conditionOptions as c (conditionKeyId(c.key))}
@@ -2677,7 +2710,7 @@
               type="checkbox"
               checked={!selection.excludeAxes.includes(a)}
               onchange={() => setSelection({ excludeAxes: toggleOut(selection.excludeAxes, a) })}
-            />{a} ends
+            />{axisEndsText(a)}
           </label>
         {/each}
         {#each sheetEnds as n (n)}
@@ -2690,12 +2723,10 @@
           </label>
         {/each}
         <span class="scount" data-corner-count
-          >{cornerCount} {cornerCount === 1 ? 'corner' : 'corners'}</span
+          >{cornerCount} {cornerCount === 1 ? 'corner' : 'corners'} checked</span
         >
         {#if leftOut.length}
-          <span class="scount" data-corner-left-out
-            >left out of the corners: {leftOut.join(', ')}</span
-          >
+          <span class="scount" data-corner-left-out>{leftOut.join('; ')}</span>
         {/if}
       </div>
     {/if}
@@ -2744,11 +2775,11 @@
       {#if agg.worst || agg.onLimit.length}
         <p class="scap" title={CONTROL_HELP.compliance} data-worst>
           {#if agg.worst}
-            tightest hard check {worstScope}: {agg.worst.id}
-            {pct(agg.worst.marginPct)} at {pointName(agg.worst.key, agg.worst.rangeEnd)}
+            {worstScope}: {agg.worst.id}
+            {marginWords(agg.worst.marginPct)} at {pointName(agg.worst.key, agg.worst.rangeEnd)}.
           {/if}
           {#if agg.onLimit.length}
-            <span data-on-limit>{agg.worst ? '· ' : ''}on its limit: {onLimitText}</span>
+            <span data-on-limit>On its limit: {onLimitText}.</span>
           {/if}
         </p>
       {/if}
@@ -2969,7 +3000,7 @@
 
       {#if res.rangeEnds?.length}
         <div class="sedges">
-          <span class="glabel" title={CONTROL_HELP.operatingRange}>operating range</span>
+          <span class="glabel" title={CONTROL_HELP.operatingRange}>corners</span>
           {#each res.rangeEnds as e (e.name)}
             {@const lines = rangeEndLines(e)}
             {@const v = e.verdict?.verdict}
@@ -2984,11 +3015,7 @@
               <span class="vbadge {look.cls}"
                 >{look.glyph} {VERDICT_WORDS[v ?? 'not-calculated']}</span
               >
-              {e.corner
-                ? `corner ${cornerText(e.corner)}`
-                : endName(
-                    e.name,
-                  )}{#if rangeEndWarns(e).length || e.assumedSource?.length}&nbsp;⚠{/if}
+              {endName(e.name)}{#if rangeEndWarns(e).length || e.assumedSource?.length}&nbsp;⚠{/if}
               {#if v === 'compliant'}<i>{rangeEndSolved(e)}</i>{:else if lines.length}<i
                   >{@render line(lines[0])}</i
                 >{/if}
@@ -3061,14 +3088,15 @@
       {/if}
       {#if rangeCount && swept2.range !== 'checked'}
         <div class="scap" data-range-not-checked>
-          Each cell is evaluated at its own operating point only: the operating range is not
-          checked.
+          {cornerParamsText}
+          {stayWords} in every cell. To check the corners too, tick “Also check each design at the {cornersWords}”.
         </div>
       {/if}
       <div class="smap">
-        <div class="smy">
-          {active2}
-          {fmt(swept2.y[0])}…{fmt(swept2.y[swept2.y.length - 1])}{swept2.unitY}
+        <div class="smy" data-axis-title="y">
+          {axisTitle(active2, swept2.unitY)}, {fmt(swept2.y[0])} to {fmt(
+            swept2.y[swept2.y.length - 1],
+          )}
         </div>
         <canvas
           class="smapc"
@@ -3078,9 +3106,10 @@
           onmousemove={(e) => (mapTip = cellTip(e))}
           onmouseleave={() => (mapTip = '')}
         ></canvas>
-        <div class="smx">
-          {active}
-          {fmt(swept2.x[0])}…{fmt(swept2.x[swept2.x.length - 1])}{swept2.unitX}
+        <div class="smx" data-axis-title="x">
+          {axisTitle(active, swept2.unitX)}, {fmt(swept2.x[0])} to {fmt(
+            swept2.x[swept2.x.length - 1],
+          )}
         </div>
       </div>
       {#if !swept2.value}
@@ -3115,34 +3144,39 @@
           The curve is <b>{curve.name}</b>{#if curve.unit}&nbsp;in {curve.unit}{/if} against
           <b>{active}</b>{#if sweptUnit}&nbsp;in {sweptUnit}{/if} at <b>{at}</b>, {swept.design ===
           'held'
-            ? `with the ${heldDesign} held there`
-            : 'with the design sized at each sample'}. The curve has a gap where it reads a device
-          that is read beyond its table, or a value the solve did not find.
+            ? `with the ${heldDesign} checked there unchanged`
+            : 'with the design re-sized for each value'}. The curve has a gap where it reads a
+          device that is read beyond its table, or a value the solve did not find.
         </div>
       {:else}
         <div class="scap" data-sweep-caption data-sweep-design={swept.design}>
-          margin (%) vs <b>{active}</b>{#if sweptUnit}
-            ({sweptUnit}){/if} at <b>{at}</b> —
           {#if swept.design === 'held'}
-            the {heldDesign} held there: each sample sizes the design at {condLabel(swept.base)} with
-            {active} at that value and holds it at {at} — widths, lengths, currents and gate biases fixed
-            — so the curves are that design’s margins at {at}{#if swept.range === 'checked'}, its
-              own range ends included{/if}.
+            Each line is one check’s margin at <b>{at}</b> for the {heldDesign}, built once and kept
+            as <b>{active}</b> changes{#if swept.range === 'checked'}; a corner line is that
+              design’s worst margin at that corner{/if}.
           {:else}
-            sized there: each sample re-sizes the design at {at} with {active} at that value{#if swept.range === 'checked'}
-              · each sample holds its OWN design at the range ends, so the range-end curves move
-              with the sweep and never change the sheet's verdict{/if}.
+            Each line is one check’s margin with the design re-sized at <b>{at}</b> for each value
+            of
+            <b>{active}</b>{#if swept.range === 'checked'}; a corner line is each design’s worst
+              margin at that corner{/if}.
           {/if}
-          The 0 line is where a check sits exactly on its limit; dashed = advisory; clipped at ±{MARGIN_CLIP}%.
+          Above 0 the check passes; dashed lines are advisory; the view is cut at ±{MARGIN_CLIP}%.
         </div>
       {/if}
       {#if rangeCount && swept.range !== 'checked'}
         <div class="scap" data-range-not-checked>
-          The operating range is not checked: each sample is evaluated at its own operating point
-          only.
+          {cornerParamsText}
+          {stayWords} along the curves. To check the corners too, tick “Also check each design at the
+          {cornersWords}”.
         </div>
       {/if}
-      <div class="pchart" bind:this={el}></div>
+      <div class="schart">
+        <div class="scy" data-axis-title="y">
+          {curve ? axisTitle(curve.name, curve.unit ?? '') : 'margin to limit (%)'}
+        </div>
+        <div class="pchart" bind:this={el}></div>
+        <div class="scx" data-axis-title="x">{axisTitle(active, sweptUnit)}</div>
+      </div>
       <!-- Colour key: ten unlabelled lines are unreadable, and this panel has no shared footer
          legend the way a data panel does. Index order matches what ChartAdapter strokes. An
          advisory check is dashed on the chart and tagged here, since an inline-styled swatch cannot
@@ -3592,9 +3626,38 @@
     font-size: calc(0.76rem * var(--text-scale));
     opacity: 0.7;
   }
+  /* The sweep chart with its axis titles, laid out like the map: y title left, x title below. */
+  .schart {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    gap: 0.1rem 0.2rem;
+    min-width: 0;
+  }
   .pchart {
+    grid-column: 2;
+    grid-row: 1;
     height: 220px;
     min-width: 0;
+  }
+  .scy {
+    grid-column: 1;
+    grid-row: 1;
+    writing-mode: vertical-rl;
+    transform: rotate(180deg);
+    justify-self: center;
+    align-self: center;
+    font-size: calc(0.72rem * var(--text-scale));
+    opacity: 0.85;
+    white-space: nowrap;
+  }
+  .scx {
+    grid-column: 2;
+    grid-row: 2;
+    text-align: center;
+    font-size: calc(0.72rem * var(--text-scale));
+    opacity: 0.85;
+    white-space: nowrap;
   }
   /* Colour key for the margin chart — the chart canvas carries no legend of its own. */
   .skey {

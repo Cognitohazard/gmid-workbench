@@ -60,28 +60,31 @@ test('range editor: two typed axes give four corners, named on their chips, kept
   const { sp, editor, names } = await sheetWithAxes(page);
   const [a, b] = names;
 
-  // The count and the order are the core's: two independent axes, valued in the order typed.
+  // The count is the core's: two independent axes.
   await expect(editor.locator('[data-range-count]')).toHaveAttribute('data-range-count', '4');
-  await expect(editor.locator('[data-axis-order]')).toHaveAttribute('data-axis-order', `${a},${b}`);
 
-  // Each corner's chip says which end of which axis it is, read from the report.
+  // Each corner's chip names the value of each axis at that corner, read from the report, and no
+  // two chips read the same.
   const chips = sp.locator('.sedge[data-corner]');
   await expect(chips).toHaveCount(4, { timeout: 30_000 });
   await expect(chips.first()).toHaveAttribute('data-corner', `${a}=lo,${b}=lo`);
-  await expect(chips.first()).toContainText(`corner ${a} low = `);
+  await expect(chips.first()).toContainText(`${a} = `);
+  await expect(chips.first()).toContainText(`, ${b} = `);
+  const texts = await chips.allTextContents();
+  expect(new Set(texts).size).toBe(4);
   await expect(chips.last()).toHaveAttribute('data-corner', `${a}=hi,${b}=hi`);
 
   // The selection counts the axes: leaving one out halves the corners at each condition.
   const corners = sp.locator('[data-corners]');
-  await expect(corners.locator('[data-corner-count]')).toHaveText('5 corners');
+  await expect(corners.locator('[data-corner-count]')).toHaveText('5 corners checked');
   await corners.locator(`[data-corner-axis="${b}"] input`).uncheck();
-  await expect(corners.locator('[data-corner-count]')).toHaveText('3 corners');
+  await expect(corners.locator('[data-corner-count]')).toHaveText('3 corners checked');
   await expect(corners.locator('[data-corner-left-out]')).toHaveText(
-    `left out of the corners: ${b} ends`,
+    `${b} stays at its design value`,
   );
   await expect(chips).toHaveCount(2, { timeout: 30_000 });
   await corners.locator('[data-corner-conditions]').selectOption('all');
-  await expect(corners.locator('[data-corner-count]')).toHaveText('6 corners');
+  await expect(corners.locator('[data-corner-count]')).toHaveText('6 corners checked');
   await sp.screenshot({ path: `${SCREENS}/range-editor.png` });
 
   // A value is kept as the text typed, and the sheet and the selection survive a reload.
@@ -93,7 +96,7 @@ test('range editor: two typed axes give four corners, named on their chips, kept
   const sp2 = page.locator('.grid .panel').last();
   await expect(sp2.locator(`[data-range-axis="${a}"] [data-axis-lo]`)).toHaveValue('0.8e0*1');
   await expect(sp2.locator(`[data-corner-axis="${b}"] input`)).not.toBeChecked();
-  await expect(sp2.locator('[data-corner-count]')).toHaveText('6 corners');
+  await expect(sp2.locator('[data-corner-count]')).toHaveText('6 corners checked');
 
   // The editor opens on a sheet with axes, then stays as the designer leaves it: closed, a change
   // elsewhere on the panel does not reopen it.
@@ -101,7 +104,7 @@ test('range editor: two typed axes give four corners, named on their chips, kept
   await expect(editor2).toHaveAttribute('open', '');
   await editor2.locator('summary').click();
   await sp2.locator(`[data-corner-axis="${b}"] input`).check();
-  await expect(sp2.locator('[data-corner-count]')).toHaveText('10 corners');
+  await expect(sp2.locator('[data-corner-count]')).toHaveText('10 corners checked');
   await expect(editor2).not.toHaveAttribute('open', '');
   await editor2.locator('summary').click();
 
@@ -151,7 +154,7 @@ test('sweep and map: the range is asked only when switched on, and the map says 
   await sw.check();
   await expect(sp.locator('[data-range-not-checked]')).toHaveCount(0, { timeout: 30_000 });
   // The legend carries the range ends once the sweep lands.
-  await expect(sp.locator('.skey')).toContainText('the corner at low GBW_target, low CL', {
+  await expect(sp.locator('.skey')).toContainText(/worst margin at GBW_target = [^,]+, CL = /, {
     timeout: 60_000,
   });
   // The chart is drawn again for the new answer, not left on the node the old one replaced.
@@ -172,9 +175,9 @@ test('sweep and map: the range is asked only when switched on, and the map says 
   const mapSw = sp.locator('[data-map-range]');
   await expect(mapSw).not.toBeChecked();
   const count = sp.locator('[data-map-count]');
-  await expect(count).toContainText('evaluations in place of');
+  await expect(count).toContainText('evaluations instead of');
   const n = Number(await count.getAttribute('data-map-count'));
-  const base = Number((await count.textContent())!.match(/in place of (\d+)/)![1]);
+  const base = Number((await count.textContent())!.match(/instead of (\d+)/)![1]);
   expect(n).toBe(base * (1 + 4));
   await expect(sp.locator('[data-range-not-checked]')).toBeVisible({ timeout: 30_000 });
   await sp.screenshot({ path: `${SCREENS}/map-count.png` });
@@ -213,7 +216,7 @@ test('the run the app sends is the selection: its conditions, its base, and the 
   const { sp, names } = await sheetWithAxes(page);
   const [a, b] = names;
   const corners = sp.locator('[data-corners]');
-  await expect(corners.locator('[data-corner-count]')).toHaveText('5 corners');
+  await expect(corners.locator('[data-corner-count]')).toHaveText('5 corners checked');
 
   // The default: the nominal alone, sized there, with every axis.
   await expect.poll(async () => (await last()).doc.operatingAxes?.length).toBe(2);
@@ -576,7 +579,7 @@ test('an axis added after another was left out counts, and the stored exclusion 
   const [a, b] = names;
   const corners = sp.locator('[data-corners]');
   await corners.locator(`[data-corner-axis="${b}"] input`).uncheck();
-  await expect(corners.locator('[data-corner-count]')).toHaveText('3 corners');
+  await expect(corners.locator('[data-corner-count]')).toHaveText('3 corners checked');
 
   // The bench stores what was left out, not what counts.
   const stored = () =>
@@ -590,7 +593,7 @@ test('an axis added after another was left out counts, and the stored exclusion 
   const c = (await rows.nth(2).getAttribute('data-range-axis'))!;
   await expect(corners.locator(`[data-corner-axis="${c}"] input`)).toBeChecked();
   await expect(corners.locator(`[data-corner-axis="${a}"] input`)).toBeChecked();
-  await expect(corners.locator('[data-corner-count]')).toHaveText('5 corners');
+  await expect(corners.locator('[data-corner-count]')).toHaveText('5 corners checked');
 
   // Reloaded, the stored exclusion reads the same.
   await page.reload();
@@ -598,9 +601,7 @@ test('an axis added after another was left out counts, and the stored exclusion 
   const sp2 = page.locator('.grid .panel').last();
   await expect(sp2.locator(`[data-corner-axis="${b}"] input`)).not.toBeChecked();
   await expect(sp2.locator(`[data-corner-axis="${c}"] input`)).toBeChecked();
-  await expect(sp2.locator('[data-corner-count]')).toHaveText('5 corners');
-  await expect(sp2.locator('[data-corner-left-out]')).toHaveText(
-    `left out of the corners: ${b} ends`,
-  );
+  await expect(sp2.locator('[data-corner-count]')).toHaveText('5 corners checked');
+  await expect(sp2.locator('[data-corner-left-out]')).toHaveText(`${b} stays at its design value`);
   expect(errors).toEqual([]);
 });
