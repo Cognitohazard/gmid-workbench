@@ -1853,6 +1853,11 @@ export interface SimplifiedReport {
     /** Each param the simplified circuit found but the full circuit was not held at, because the
      *  value lies outside the range the full circuit's wiring allows its wire. */
     refused?: StartRefusal[];
+    /** Each device the full circuit could not size, by its path, evaluated once with each param
+     *  held where its search would start (the simplified value, else the middle), with its read
+     *  beyond its table where that is why. Where any is named, every param started from the
+     *  middle of its range. */
+    unsized?: { device: string; outside?: OutsideTable }[];
   };
   /** Each device the cost evaluation could not size, by its path (empty for the sheet's own), with
    *  its read beyond its table where that is why: no relation that reads it has a cost. */

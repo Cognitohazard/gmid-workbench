@@ -2151,11 +2151,18 @@ export function simplifiedText(r: SimplifiedReport): FindingText {
               ? t`On the full circuit, ${names(st.middle)} were held at the middle of their ranges until found.`
               : t`On the full circuit, ${names(st.middle)} was held at the middle of its range until found.`,
           ];
-  for (const f of st?.refused ?? [])
+  // A device the full circuit cannot size at the simplified values sends every member to the
+  // middle; the wires that refused some of them are then not why.
+  for (const u of st?.unsized ?? [])
     fromMiddle.push(
-      t`On the simplified circuit, ${nm(f.name)} is ${quantityText(f.value, f.unit)}, ${f.side} wire ${nm(f.wire)} at ${quantityText(f.at, f.unit)}.`,
-      t`The full circuit's wiring puts it ${f.side === 'below' ? 'above' : 'below'} that wire, so it was held at the middle of its range.`,
+      t`The simplified values were not used, since the full circuit cannot size ${partName(u.device)} at them.`,
     );
+  if (!st?.unsized?.length)
+    for (const f of st?.refused ?? [])
+      fromMiddle.push(
+        t`On the simplified circuit, ${nm(f.name)} is ${quantityText(f.value, f.unit)}, ${f.side} wire ${nm(f.wire)} at ${quantityText(f.at, f.unit)}.`,
+        t`The full circuit's wiring puts it ${f.side === 'below' ? 'above' : 'below'} that wire, so it was held at the middle of its range.`,
+      );
   if (r.outcome === 'not-separated') {
     for (const g of r.together ?? [])
       lines.push(t`With the declared simplifications, ${names(g)} still read each other.`);

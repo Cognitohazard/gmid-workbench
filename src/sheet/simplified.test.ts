@@ -730,12 +730,24 @@ describe('the full circuit held at the simplified values, where its wiring allow
       expect(standardProblems(l), lineText(l)).toEqual([]);
   });
 
-  it('says where a member held at its simplified value was held', () => {
-    const r = set('otas/folded-cascode-ota.json', { CM_dc: 0.6 }, true);
-    const tail = r.items!.find((i) => i.kind === 'search' && i.name === 'V_tail')!;
-    expect(describeItem(tail).lines).toContain(
-      'The engine held V_fold at 1.4 V, its value on the simplified circuit, during this search.',
+  it('holds every member at the middle where the full circuit cannot size a device at the simplified values', () => {
+    const file = 'otas/folded-cascode-ota.json';
+    const plain = set(file, { CM_dc: 0.6 }, false);
+    const r = set(file, { CM_dc: 0.6 }, true);
+    const st = r.simplified!.start!;
+    expect(st.from).toEqual([]);
+    expect(st.unsized?.map((u) => [u.device, u.outside?.quantity])).toEqual([['in', 'vds']]);
+    // The full circuit fails where it fails with nothing declared.
+    expect(failing(r)).toEqual(failing(plain));
+    const lines = simplifiedText(r.simplified!).lines;
+    expect(lines).toContain(
+      'The simplified values were not used, since the full circuit cannot size part in at them.',
     );
+    expect(lines).toContain(
+      'On the full circuit, each member of a group was held at the middle of its range until found.',
+    );
+    for (const l of simplifiedText(r.simplified!).segments)
+      expect(standardProblems(l), lineText(l)).toEqual([]);
   });
 
   it('claims no relation holds where the held evaluation cannot size a device', () => {

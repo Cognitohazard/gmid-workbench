@@ -3325,14 +3325,38 @@ function startInWiring(
     for (const f of now) delete held[f.name];
     refused.push(...now);
   }
-  STARTS_HELD.set(start, { held, refused });
-  return held;
+  // The full circuit evaluated once where its searches would start: a device it cannot size
+  // there sends every member to the middle of its range, so a search fails for a reason of the
+  // circuit and not of where it started.
+  const unsized = Object.keys(held).length
+    ? unsizedIn(
+        evaluateOnce({
+          doc,
+          table: node.table,
+          resolveDevice: node.resolveDevice,
+          depth: node.depth,
+          budget: freshBudget(node.settings),
+          settings: node.settings,
+          ...(node.found ? { found: node.found } : {}),
+          pinned: Object.fromEntries(
+            unknowns.map((u) => [u.p.name, held[u.p.name] ?? (u.lo + u.hi) / 2]),
+          ),
+        }),
+      )
+    : [];
+  const kept = unsized.length ? {} : held;
+  STARTS_HELD.set(start, { held: kept, refused, ...(unsized.length ? { unsized } : {}) });
+  return kept;
 }
 
 /** What startInWiring read of each start, by the start: kept so the report reads the same. */
 const STARTS_HELD = new WeakMap<
   Readonly<Record<string, number>>,
-  { held: Record<string, number>; refused: StartRefusal[] }
+  {
+    held: Record<string, number>;
+    refused: StartRefusal[];
+    unsized?: { device: string; outside?: OutsideTable }[];
+  }
 >();
 
 function searchRanges(node: NodeRef, unknowns: Unknown[]): { u: Unknown; message: string }[] {
@@ -4690,6 +4714,7 @@ function withFullCircuit(
       settled: !solveFailedIn(full),
       ...(repetitions !== undefined ? { repetitions } : {}),
       ...(read?.refused.length ? { refused: read.refused } : {}),
+      ...(read?.unsized ? { unsized: read.unsized } : {}),
     },
   };
   if (report.outcome !== 'found' || !raw) return withStart;
