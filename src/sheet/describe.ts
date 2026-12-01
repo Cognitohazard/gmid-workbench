@@ -13,7 +13,11 @@ import {
   blockMessage,
   FORMAT_VERSION,
   REGION_CHECK_ID,
+  SIMPLIFICATION_NAMES,
   type CheckOp,
+  type SimplificationName,
+  type SimplificationRead,
+  type SimplifiedReport,
   type SolveRange,
 } from './types';
 import type {
@@ -1105,6 +1109,7 @@ function fieldLines(
           t`${nm(where)} is marked ${f.value} and is also solved by a solve-for entry.`,
           t`Remove the mark or the solve-for entry.`,
         ];
+  if (entry === 'simplification') return declarationLines(where, f);
   const line = fieldLine(entry, where, f);
   return line && [line];
 }
@@ -1158,8 +1163,55 @@ function fieldLine(
         : undefined;
     case 'no-sheet':
       return undefined;
+    case 'not-evaluated':
+    case 'not-typed':
+    case 'triode':
+      return undefined;
   }
 }
+
+/** What is wrong with a declared simplification, where the finding says (see
+ *  simplificationProblems): a name the engine does not know or does not evaluate yet, a typed drain
+ *  voltage that reads a value that is not typed or does not parse, or a bare declaration over a
+ *  device declared in triode. Each with its fix. */
+function declarationLines(where: string, f: NonNullable<NotReadData['field']>): Line[] {
+  const on = declaredOn(where);
+  switch (f.problem) {
+    case 'unknown-name':
+      return [
+        t`The simplification ${val(f.value)}, declared on ${on}, is not one that the engine knows.`,
+        t`Declare ${SIMPLIFICATION_LIST}.`,
+      ];
+    case 'not-evaluated':
+      return [
+        t`The engine does not evaluate the simplification ${val(f.value)}, declared on ${on}, yet.`,
+        t`Remove it, or declare ${SIMPLIFICATION_LIST}.`,
+      ];
+    case 'not-typed':
+      return [
+        t`The drain voltage of the simplification declared on ${on} reads ${nm(f.key ?? '')}, which is not typed.`,
+        t`Type it from numbers, constants and typed inputs.`,
+      ];
+    case 'triode':
+      return [
+        t`The simplification declared on ${on} puts the drain of ${f.key ? partName(f.key) : t`the device of this sheet`} at its gate voltage.`,
+        t`That device is declared in triode.`,
+        t`Type the drain voltage in the simplification.`,
+      ];
+    case 'syntax':
+      return [t`The drain voltage of the simplification declared on ${on} has a syntax error.`];
+    default:
+      return [entryLine('simplification', where)];
+  }
+}
+
+/** Where a simplification is declared, by the location its finding gives: the sheet, or a block's
+ *  entry. */
+const declaredOn = (where: string): Line =>
+  where === 'simplifications' ? t`the sheet` : t`block ${nm(where)}`;
+
+/** The simplifications the engine evaluates, as a sentence lists them. */
+const SIMPLIFICATION_LIST = SIMPLIFICATION_NAMES.join(' or ');
 
 function entryLine(entry: NonNullable<NotReadData['entry']>, where: string): Line {
   const n = nm(where);
@@ -1180,6 +1232,8 @@ function entryLine(entry: NonNullable<NotReadData['entry']>, where: string): Lin
         : t`A block of the sheet has no name.`;
     case 'expression':
       return t`The expression of ${n} is not well formed.`;
+    case 'simplification':
+      return t`A simplification declared on ${declaredOn(where)} is not well formed.`;
     case 'range-end':
       return where === 'operatingRange'
         ? t`A range end of the operating range is not well formed.`
@@ -1988,3 +2042,95 @@ export const incompleteMessage = (items: readonly Item[], options: DescribeOptio
   incompleteText(items, options)
     .flatMap((f) => (f.name ? [f.name, ...f.lines] : f.lines))
     .join('\n');
+
+// ── The simplified circuit ───────────────────────────────────────────────────────────────────
+
+/** What a reader is shown for the simplified circuit's report. */
+export const SIMPLIFIED_NAME = 'simplified circuit';
+
+/** A simplification as the opening of a sentence about the circuit it gives. */
+const SIMPLIFICATION_WORDS: { readonly [S in SimplificationName]: string } = {
+  'no-channel-length-modulation': 'without channel-length modulation',
+};
+
+/** The simplifications a report reads under, as the opening of a sentence: "Without
+ *  channel-length modulation". Always the first words of the sentence it opens. */
+const underText = (declared: readonly SimplificationRead[]): string => {
+  const words =
+    [...new Set(declared.map((d) => SIMPLIFICATION_WORDS[d.name]))].join(' and ') ||
+    'with the declared simplifications';
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
+
+/** Where a declaration reads the devices it covers, as a sentence. */
+const readAtText = (d: SimplificationRead): Line => {
+  const where = d.at.length ? t` in block ${blockSegment(d.at)} and below` : t``;
+  return d.vds === 'own-gate'
+    ? t`On the simplified circuit, each transistor${where} has its drain at its own gate voltage.`
+    : t`On the simplified circuit, each transistor${where} has its drain at ${quantityText(d.vds, 'V')}.`;
+};
+
+/** A relation's field as a sentence names it. */
+const relationOf = (field: string): string =>
+  field === 'solveFor' ? 'the equation' : field === 'hold' ? 'the hold' : 'the constraint';
+
+/** Whether a cause, anywhere in its data, holds a read of a drain voltage beyond a table. */
+const readsDrainOutside = (x: unknown): boolean =>
+  typeof x === 'object' && x !== null
+    ? ((x as { quantity?: unknown }).quantity === 'vds' &&
+        Array.isArray((x as { held?: unknown }).held)) ||
+      Object.values(x).some(readsDrainOutside)
+    : false;
+
+/** A solved param by the path EvaluateOptions.pinned names it with. */
+const pinnedName = (key: string): Line => {
+  const parts = key.split('.');
+  const name = parts.pop() as string;
+  return inBlock(name, parts, { kind: 'search', path: parts, name });
+};
+
+/**
+ * Every statement about a sheet's simplified circuit (SimplifiedReport). Each says which circuit it
+ * is about. Where every solved param was found there: their values, how each declaration reads its
+ * devices, that the values are not the design, and each relation of the top sheet that the full
+ * circuit holds outside its tolerance at those values. Otherwise: each search or device that failed
+ * there, with its own text and its fix. The verdict never reads any of this.
+ */
+export function simplifiedText(r: SimplifiedReport): FindingText {
+  const under = underText(r.declared);
+  const lines: Line[] = [];
+  if (r.outcome === 'found') {
+    const values = Object.entries(r.values).map(
+      ([k, v]) => t`${pinnedName(k)} = ${quantityText(v, r.units?.[k])}`,
+    );
+    lines.push(t`${under}, the simplified circuit has ${andLines(values)}.`);
+    lines.push(...r.declared.map(readAtText));
+    lines.push(t`A diode-connected transistor is the same on both circuits.`);
+    lines.push(t`These values are not the design, which is solved on the full circuit.`);
+    for (const c of r.cost ?? []) {
+      const off = c.lhs - c.rhs;
+      if (!(Math.abs(off) > c.tolerance)) continue;
+      const unit = c.unit ?? quantityUnitOf(c.relation.lhs) ?? quantityUnitOf(c.relation.rhs);
+      lines.push(
+        t`At these values on the full circuit, ${relationOf(c.field)} of ${nm(c.name, { kind: 'search', path: [], name: c.name })} is off by ${quantityText(off, unit)}.`,
+      );
+    }
+    return finding(SIMPLIFIED_NAME, lines.map(upperFirst));
+  }
+  const ownGate = r.declared.some((d) => d.vds === 'own-gate');
+  for (const i of r.items) {
+    if (i.status !== 'failed') continue;
+    const ref = { kind: i.kind, path: i.path, name: i.name };
+    lines.push(
+      t`${under}, ${withheldClause({ ...ref, cause: i.cause.kind })} on the simplified circuit.`,
+    );
+    lines.push(...textOf(i.cause, ref).segments);
+    // A device read at its own gate voltage past the drain voltages its table holds: the fix is
+    // a typed drain voltage.
+    if (ownGate && readsDrainOutside(i.cause))
+      lines.push(t`Type the drain voltage in the simplification.`);
+  }
+  if (!lines.length) lines.push(t`${under}, the engine found no design on the simplified circuit.`);
+  lines.push(t`The full circuit is solved apart from this, and its verdict does not read it.`);
+  return finding(SIMPLIFIED_NAME, distinctLines(lines.map(upperFirst)));
+}

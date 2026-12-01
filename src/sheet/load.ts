@@ -22,6 +22,7 @@ import {
   PARAM_CLASSES,
   RANGE_END_KEYS,
   OPERATING_AXIS_KEYS,
+  SIMPLIFICATION_KEYS,
   VAR_KEYS,
   cloneDoc,
   type CheckKind,
@@ -34,10 +35,44 @@ import {
   type SheetGivens,
   type SheetRangeEnd,
   type SheetAxis,
+  type SheetSimplification,
   type SheetVar,
 } from './types';
 
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+/**
+ * A declared list of simplifications, kept entry by entry: a name, or an object with a name and a
+ * typed drain voltage (a number is kept as the expression it writes). A name the engine does not
+ * evaluate is kept as written, so validation refuses it rather than the loader dropping it
+ * unseen. Anything else is dropped and recorded in `lost`.
+ */
+function carriedSimplifications(
+  v: unknown,
+  at: string,
+  lost: string[] | undefined,
+): { simplifications?: SheetSimplification[] } {
+  if (v === undefined) return {};
+  if (!Array.isArray(v)) {
+    lost?.push(`${at}simplifications`);
+    return {};
+  }
+  const out = v.flatMap((e, i): SheetSimplification[] => {
+    if (typeof e === 'string') return [e as SheetSimplification];
+    if (e && typeof e === 'object' && !Array.isArray(e)) {
+      const o = e as Record<string, unknown>;
+      const vds = typeof o.vds === 'number' && Number.isFinite(o.vds) ? String(o.vds) : o.vds;
+      if (typeof o.name === 'string' && typeof vds === 'string') {
+        for (const k of Object.keys(o))
+          if (!SIMPLIFICATION_KEYS.has(k)) lost?.push(`${at}simplifications[${i}].${k}`);
+        return [{ name: o.name as SheetSimplification & string, vds } as SheetSimplification];
+      }
+    }
+    lost?.push(`${at}simplifications[${i}]`);
+    return [];
+  });
+  return out.length ? { simplifications: out } : {};
+}
 
 /**
  * Coerce an untrusted saved leaf design-sheet (from localStorage, or a user's imported
@@ -308,6 +343,7 @@ export function sanitizeSheet(
         // format: carried by the core's own walk, so the keys the netlist adds are known in one
         // place.
         Object.assign(block, carriedBlockWiring(uu, `blocks[${i}].`, lost));
+        Object.assign(block, carriedSimplifications(uu.simplifications, `blocks[${i}].`, lost));
         return [block];
       })
     : [];
@@ -377,6 +413,7 @@ export function sanitizeSheet(
     ...(provide.length ? { provides: provide } : {}),
     ...(rangeEnds.length ? { operatingRange: rangeEnds } : {}),
     ...(axes.length ? { operatingAxes: axes } : {}),
+    ...carriedSimplifications(o.simplifications, '', lost),
     // The format version and the netlist (nodes, levels, elements, ports, analyses), carried by the
     // core's own walk for the reason the key sets above are the core's.
     ...carriedDocWiring(o, lost),

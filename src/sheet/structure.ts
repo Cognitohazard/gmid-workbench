@@ -159,18 +159,8 @@ export interface StructureReport {
   suggestions: StructureSuggestion[];
 }
 
-/** A designer's simplification with an exact graph meaning: each deletes couplings, so the
- *  analysis under it says which loops the simplification breaks. `fixed-vds-lookups` is the
- *  first one under the name a lookup convention gives it. */
-export type StructureAssumption =
-  'no-channel-length-modulation' | 'no-body-effect' | 'ideal-mirrors' | 'fixed-vds-lookups';
-
-export const STRUCTURE_ASSUMPTIONS: readonly StructureAssumption[] = [
-  'no-channel-length-modulation',
-  'no-body-effect',
-  'ideal-mirrors',
-  'fixed-vds-lookups',
-];
+import { STRUCTURE_ASSUMPTIONS, type StructureAssumption } from './types';
+export { STRUCTURE_ASSUMPTIONS, type StructureAssumption };
 
 export interface StructureOptions {
   mode?: StructureMode;

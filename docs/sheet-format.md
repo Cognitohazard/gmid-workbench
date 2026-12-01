@@ -1678,6 +1678,52 @@ parameter: `P + Q = 1` above and `Q = P/2` below land on `P = 2/3`, `Q = 1/3`. A
 solve failed at a probe publishes nothing there, so the parent's relation does not evaluate at that
 point rather than steering by the numbers a failed solve left behind.
 
+### A declared simplification (`simplifications`)
+
+A sheet is always solved and judged on its **full circuit**: the circuit as the sheet states it.
+Every verdict, check and reported number is about it. A sheet may also declare the simplifications
+a designer would make by hand, and is then solved a second time on its **simplified circuit**: the
+same circuit read under those simplifications. The engine never applies a simplification the sheet
+does not declare.
+
+```json
+"simplifications": ["no-channel-length-modulation"]
+"simplifications": [{ "name": "no-channel-length-modulation", "vds": "VDD / 2" }]
+```
+
+Under `no-channel-length-modulation`, each transistor the declaration covers that is not
+diode-connected is read at a drain voltage equal to its own gate voltage, the diode diagonal its
+table already gives a diode-connected device. The object form types the drain voltage instead: an
+expression of numbers, constants and typed parameters of the declaring sheet, in the sign
+convention of the givens' own `vds`. A diode-connected transistor is the same on both circuits.
+Declared on a sheet, it covers that sheet and every block below it; declared on a block entry, it
+covers that block and the blocks below it. The declaration nearest a device is the one it is read
+under.
+
+Where a declaration covers a tree that solves something, a run of the sheet does three things:
+
+1. it solves the full circuit exactly as it would with nothing declared — this is the result, and
+   nothing below changes any of its values, items or verdict;
+2. it solves the simplified circuit with the same searches, on an evaluation budget of its own;
+3. where every solved parameter was found there, it evaluates the full circuit once more with each
+   of them held at those values, and reads each relation of the sheet there: what the
+   simplification costs.
+
+Steps 2 and 3 are reported beside the result, as `simplified` on the sheet result (see
+`SimplifiedReport`), and `simplifiedText` gives their sentences. The simplified solve's search and
+device items stay in that report and never join the result's own list, so no verdict reads them. A
+solution on the simplified circuit says nothing about the full circuit: the five-transistor OTA on
+the realistic device at a common mode of 1.6 V has a tail node on the simplified circuit and none
+found on the full one. Held runs, range ends and runs that hold solved values solve no simplified
+circuit.
+
+Validation refuses a name that is not a simplification the engine evaluates (today only
+`no-channel-length-modulation`), so a declaration is never silently ignored; a typed drain voltage
+that reads anything but numbers, constants and typed parameters; and the bare form over a
+transistor whose givens declare it in triode, where the fix is to type the drain voltage. Where a
+device's gate voltage lies past the drain voltages its table holds, the bare form cannot read it,
+and the simplified circuit's report says so, with the same fix.
+
 ## A node under a gate (`hold`)
 
 A cascode's source, a pair's tail, a follower's output: each sits one gate-source voltage below

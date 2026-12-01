@@ -37,7 +37,15 @@ export interface NotReadData {
   readonly rule?: string;
   /** For a field that is not well formed: the kind of entry it is in, as its rule knows it. */
   readonly entry?:
-    'param' | 'selector' | 'check' | 'tolerance' | 'device' | 'block' | 'expression' | 'range-end';
+    | 'param'
+    | 'selector'
+    | 'check'
+    | 'tolerance'
+    | 'device'
+    | 'block'
+    | 'expression'
+    | 'range-end'
+    | 'simplification';
   /** For a field that is not well formed: the field, its value as the sheet writes it (absent
    *  where the field is missing), and for a field that maps names, the key. */
   readonly field?: {
@@ -205,6 +213,9 @@ export interface SearchData {
     readonly value: number;
     readonly unit?: string;
   }[];
+  /** The circuit the search ran on, where it is not the full circuit: the simplified circuit, read
+   *  under the simplifications the sheet declares (see SimplifiedReport). */
+  readonly circuit?: 'simplified';
 }
 
 /** What a search that found no solution read: the two ends of the stretch it searched, and how it

@@ -86,6 +86,7 @@
     hasNumber,
     lineText,
     incompleteText,
+    simplifiedText,
   } from '@gmid/mostab-core';
   import { describeBinding, deviceLabel, type Bench } from './families';
   import { tableUid, verdictLoss, type SheetCornerMode } from './dashboard';
@@ -576,6 +577,11 @@
         return item ? describeItem(item).segments : [];
       }),
     ),
+  );
+  /** The sheet solved on its simplified circuit, beside the result and never part of it: the
+   *  core's own statements, each saying which circuit it is about. */
+  const simplifiedShown = $derived(
+    result?.simplified ? simplifiedText(result.simplified) : undefined,
   );
   /** An item's own text, as one string: a title for the place that shows the item. */
   const itemTitle = (item: Item | undefined): string | undefined =>
@@ -2517,6 +2523,13 @@
       <div class="sheld" data-held-values>
         <span class="glabel">held</span>
         {#each heldLines as l, k (k)}<p>{@render line(l)}</p>{/each}
+      </div>
+    {/if}
+    <!-- The simplified circuit, solved beside the design and reported apart from it. -->
+    {#if simplifiedShown}
+      <div class="sheld" data-simplified>
+        <span class="glabel">{simplifiedShown.name}</span>
+        {#each simplifiedShown.segments as l, k (k)}<p>{@render line(l)}</p>{/each}
       </div>
     {/if}
     <!-- A condition refused before the engine ran has no items to read: its refusal is said in the
