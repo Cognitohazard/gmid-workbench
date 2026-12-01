@@ -1706,20 +1706,26 @@ under.
 
 Where a declaration covers a tree that solves something, a run of the sheet does three things:
 
-1. it solves the full circuit exactly as it would with nothing declared — this is the result, and
-   nothing below changes any of its values, items or verdict;
-2. it solves the simplified circuit on an evaluation budget of its own, the sheet's own solved
+1. it solves the simplified circuit on an evaluation budget of its own, the sheet's own solved
    parameters one at a time, in the order the structural analysis gives under the simplification
    that covers the sheet (`analyzeStructure` with `assume`). Every relation is read again after the
    last search; one that no longer holds means the order missed a dependency, and the simplified
    values are not used (`order-failed`). Where the declarations leave parameters that read each
    other, nothing is searched (`not-separated`), and the report names the simplification that,
    declared on the sheet, would separate them;
-3. where every solved parameter was found there, it evaluates the full circuit once more with each
-   of them held at those values, and reads each relation of the sheet there: what the
-   simplification costs.
+2. it solves the full circuit with the same searches and the same fixed number of repetitions as
+   with nothing declared. This is the result. Where the simplified circuit found every solved
+   parameter, the sheet's own searches start from those values: a group of parameters that read
+   each other is searched one member at a time with the others held at the simplified values
+   rather than at the middle of their ranges. Each search still brackets its own range and takes no
+   starting value. Anywhere else every parameter starts from the middle, as it would with nothing
+   declared. On the library sheets the result is the same either way, to within 3 parts in 10
+   million, in the same number of repetitions; the report says which start each parameter had;
+3. where every solved parameter was found on the simplified circuit, it evaluates the full circuit
+   once more with each of them held at those values, and reads each relation of the sheet there:
+   what the simplification costs.
 
-Steps 2 and 3 are reported beside the result, as `simplified` on the sheet result (see
+Steps 1 and 3 are reported beside the result, as `simplified` on the sheet result (see
 `SimplifiedReport`), and `simplifiedText` gives their sentences. The simplified solve's search and
 device items stay in that report and never join the result's own list; the verdict reads them in
 one place only, for a proof, as below. A

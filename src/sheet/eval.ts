@@ -1944,6 +1944,11 @@ interface NodeRef {
    *  order solvePlan reads: the structural analysis's, on the simplified circuit (see
    *  simplifiedReport). A node's children never inherit it. */
   order?: readonly (readonly string[])[];
+  /** Where this node's own solved params start, by name, in place of the middle of each range:
+   *  the simplified circuit's values, where it found every one (see simplifiedStart). Only what the
+   *  other members of a group are held at while one is searched; each search still brackets its
+   *  own range and takes no starting value. A node's children never inherit it. */
+  start?: Readonly<Record<string, number>>;
 }
 
 /** The structural analysis of one document under some simplifications, read once (see
@@ -2628,7 +2633,22 @@ function evaluateNode(
     ...(opts.declared ? { declared: opts.declared } : {}),
     ...(covered ? { covered } : {}),
   };
-  const solvedRaw = solveNode(node);
+  // A sheet that declares a simplification is solved on its simplified circuit first, and reported
+  // beside the result (simplifiedReport); never where the run holds hardware or solved values.
+  // Where the simplified circuit found every solved param, the full circuit starts from there.
+  const simple =
+    depth === 0 &&
+    opts.circuit === undefined &&
+    opts.held !== true &&
+    opts.pinned === undefined &&
+    opts.perturb === undefined &&
+    declaresSimplification(doc) &&
+    solvesSomething(doc)
+      ? simplifiedReport(node)
+      : undefined;
+  const start = simple ? simplifiedStart(doc, simple.report) : undefined;
+  const solvedRaw = solveNode(start ? { ...node, start } : node);
+  const simplified = simple ? withFullCircuit(node, simple, solvedRaw, start) : undefined;
   const solvedRun = withItems(doc, withHeld(doc, solvedRaw));
   // A solved param held at a given value is named on the result: its relation was not read.
   const held = doc.params
@@ -2636,17 +2656,6 @@ function evaluateNode(
     .map((p) => p.name);
   const solved = held.length ? withHeldMarks(doc, { ...solvedRun, pinned: held }, held) : solvedRun;
   if (depth > 0) return solved;
-  // A sheet that declares a simplification is solved on its simplified circuit too, and reported
-  // beside the result (simplifiedReport); never where the run holds hardware or solved values.
-  const simplified =
-    opts.circuit === undefined &&
-    opts.held !== true &&
-    opts.pinned === undefined &&
-    opts.perturb === undefined &&
-    declaresSimplification(doc) &&
-    solvesSomething(doc)
-      ? simplifiedReport(node, solvedRaw)
-      : undefined;
   // A held run's result carries its held verdict, written by the function that writes a range
   // end's: a held centre and its ends are separate points, each read from its own list.
   // Each block's own list is the run's list under its path, and its verdict is read from it: a
@@ -3504,7 +3513,7 @@ interface Probe {
 /** How a solve ended. `ok` only for an answer that was reached; every failure carries the last
  *  evaluation and the outcome that names it. */
 type Outcome =
-  | { ok: true; res: SheetResult }
+  | { ok: true; res: SheetResult; sweeps?: number }
   | { ok: false; res: SheetResult; failure: SolveFailure; cause: Cause };
 
 /** A search's answer: where the unknown landed, the evaluation there, and the relation's slope at
@@ -4174,7 +4183,7 @@ function settle(
     // `res` is the last member's accepted probe, evaluated with every other member at the value
     // it landed on in this sweep.
     if (set.every((u) => holdsAt(u, res as SheetResult, slope, solveTolRel)))
-      return { ok: true, res: res as SheetResult };
+      return { ok: true, res: res as SheetResult, sweeps: sweep + 1 };
   }
   // The largest move relative to the member's own range, quoted in its own unit.
   const share = (i: number): number => moves[i] / set[i].span;
@@ -4316,7 +4325,7 @@ function solveNode(node: NodeRef): SheetResult {
   }
 
   const at: Record<string, number> = {};
-  for (const u of unknowns) at[u.p.name] = (u.lo + u.hi) / 2;
+  for (const u of unknowns) at[u.p.name] = node.start?.[u.p.name] ?? (u.lo + u.hi) / 2;
   const ctx: SolveContext = { ...node, at, unfound };
   const byName = new Map(unknowns.map((u) => [u.p.name, u]));
   const plan = (
@@ -4335,6 +4344,7 @@ function solveNode(node: NodeRef): SheetResult {
     .map((names) => names.filter((n) => byName.has(n) || unfound.has(n)))
     .filter((names) => names.length);
   const slope: Record<string, number> = {};
+  let sweeps = 0;
   let last: SheetResult | undefined;
   for (const names of plan) {
     // Once something is not found, a set is searched only where its relations read none of it —
@@ -4370,7 +4380,10 @@ function solveNode(node: NodeRef): SheetResult {
         slope[set[0].p.name] = found.slope;
       }
       outcome = found;
-    } else outcome = settle(ctx, set, slope);
+    } else {
+      outcome = settle(ctx, set, slope);
+      if (outcome.ok) sweeps = Math.max(sweeps, outcome.sweeps ?? 0);
+    }
     // A set that failed is not found, each of its params its own cause; the search goes on with
     // the sets after it, as above.
     if (!outcome.ok) {
@@ -4416,12 +4429,17 @@ function solveNode(node: NodeRef): SheetResult {
   }
   const settled: SheetResult = ranged({ ...final, solve: { kind: 'settled' } });
   SOLVE_SLOPES.set(settled, slope);
+  if (sweeps) SETTLED_IN.set(settled, sweeps);
   return settled;
 }
 
 /** The slope each solved param's search read at its root, by the settled result of the solve that
  *  read it: what a relation's tolerance is taken from (tolOf). */
 const SOLVE_SLOPES = new WeakMap<SheetResult, Readonly<Record<string, number>>>();
+
+/** The most repetitions a group of a node's own solved params took to settle, by the settled
+ *  result of the solve; none where the node has no group. */
+const SETTLED_IN = new WeakMap<SheetResult, number>();
 
 /** A tree's evaluation budget, whole (Settings.solveEvaluations). */
 const freshBudget = (settings: Settings): SolveBudget => ({
@@ -4443,7 +4461,7 @@ const freshBudget = (settings: Settings): SolveBudget => ({
  * Each runs on a budget of its own, so the full circuit's result is the same whether or not the
  * sheet declares anything. Nothing here is read back into that result.
  */
-function simplifiedReport(node: NodeRef, full: SheetResult): SimplifiedReport {
+function simplifiedReport(node: NodeRef): { report: SimplifiedReport; raw?: SheetResult } {
   const { doc, settings } = node;
   const top: NodeRef = {
     doc,
@@ -4468,13 +4486,15 @@ function simplifiedReport(node: NodeRef, full: SheetResult): SimplifiedReport {
     evaluateOnce(covered ? { ...top, covered } : top);
     const by = separatedBy(doc, together.flat());
     return {
-      declared: [...(top.declared as Map<string, SimplificationRead>).values()],
-      outcome: 'not-separated',
-      items: [],
-      values: {},
-      order,
-      together,
-      ...(by.length ? { separatedBy: by } : {}),
+      report: {
+        declared: [...(top.declared as Map<string, SimplificationRead>).values()],
+        outcome: 'not-separated',
+        items: [],
+        values: {},
+        order,
+        together,
+        ...(by.length ? { separatedBy: by } : {}),
+      },
     };
   }
   const raw = solveNode({ ...(covered ? { ...top, covered } : top), order: sets });
@@ -4508,10 +4528,51 @@ function simplifiedReport(node: NodeRef, full: SheetResult): SimplifiedReport {
   };
   const units = found ? unitsOfSolved(doc, '', values) : {};
   if (Object.keys(units).length) report.units = units;
-  if (!found) return report;
-  // What the simplification costs: the full circuit, every solved param held where the
-  // simplified circuit put it, each relation of the top sheet read there to the tolerance the
-  // full solve holds it to (the slope its own search read, else the simplified one's).
+  return { report, raw };
+}
+
+/** Where the full circuit's own solved params start: the simplified circuit's values, where it
+ *  found every one; else nothing, and each starts at the middle of its range as it would with
+ *  nothing declared. A block's params are solved inside the block and start where they always do. */
+function simplifiedStart(
+  doc: SheetDoc,
+  report: SimplifiedReport,
+): Record<string, number> | undefined {
+  if (report.outcome !== 'found') return undefined;
+  const out: Record<string, number> = {};
+  for (const p of doc.params)
+    if (engineSolved(p) && Number.isFinite(report.values[p.name]))
+      out[p.name] = report.values[p.name];
+  return Object.keys(out).length ? out : undefined;
+}
+
+/**
+ * The simplified circuit's report once the full circuit is solved (`full`, from `start`): where
+ * each of the sheet's own solved params started and how many repetitions its groups took, and,
+ * where the simplified circuit found every solved param, what the simplification costs: the full
+ * circuit evaluated once with each of them held there, each relation of the top sheet read to the
+ * tolerance the full solve holds it to (the slope its own search read, else the simplified one's).
+ */
+function withFullCircuit(
+  node: NodeRef,
+  { report, raw }: { report: SimplifiedReport; raw?: SheetResult },
+  full: SheetResult,
+  start: Readonly<Record<string, number>> | undefined,
+): SimplifiedReport {
+  const { doc, settings } = node;
+  const own = doc.params.filter((p) => engineSolved(p)).map((p) => p.name);
+  const repetitions = SETTLED_IN.get(full);
+  const withStart: SimplifiedReport = {
+    ...report,
+    start: {
+      from: own.filter((n) => start !== undefined && n in start),
+      middle: own.filter((n) => start === undefined || !(n in start)),
+      settled: !solveFailedIn(full),
+      ...(repetitions !== undefined ? { repetitions } : {}),
+    },
+  };
+  if (report.outcome !== 'found' || !raw) return withStart;
+  const values = report.values;
   const at = evaluateOnce({ ...node, budget: freshBudget(settings), pinned: values });
   const slope = SOLVE_SLOPES.get(full) ?? SOLVE_SLOPES.get(raw) ?? {};
   const cost: SimplificationCost[] = [];
@@ -4531,7 +4592,7 @@ function simplifiedReport(node: NodeRef, full: SheetResult): SimplifiedReport {
       tolerance: tolOf(u, slope, settings.solveTolRel),
     });
   }
-  return cost.length ? { ...report, cost } : report;
+  return cost.length ? { ...withStart, cost } : withStart;
 }
 
 /** The unit of each solved param of a tree named in `values`, by the same path. */

@@ -2126,6 +2126,11 @@ export function simplifiedText(r: SimplifiedReport): FindingText {
   const under = underText(r.declared);
   const lines: Line[] = [];
   const close = t`The full circuit is solved apart from this.`;
+  // Where the full circuit's own searches started: from the values found here, or, where this
+  // circuit found none to start from, from the middle of each range.
+  const st = r.start;
+  const fromMiddle =
+    st && !st.from.length ? [t`The full circuit started from the middle of each range.`] : [];
   const names = (ns: readonly string[]): Line => andLines(ns.map((n) => [nm(n)]));
   if (r.outcome === 'not-separated') {
     for (const g of r.together ?? [])
@@ -2133,7 +2138,7 @@ export function simplifiedText(r: SimplifiedReport): FindingText {
     if (r.separatedBy?.length)
       lines.push(t`Declaring ${r.separatedBy.join(' or ')} on the sheet separates them.`);
     lines.push(t`The engine did not search the simplified circuit.`);
-    lines.push(close);
+    lines.push(...fromMiddle, close);
     return finding(SIMPLIFIED_NAME, unlinked(lines));
   }
   // The sheet's own solved params, searched one at a time in the analysis's order.
@@ -2151,7 +2156,7 @@ export function simplifiedText(r: SimplifiedReport): FindingText {
       );
     }
     lines.push(t`The simplified solution is not used.`);
-    lines.push(close);
+    lines.push(...fromMiddle, close);
     return finding(SIMPLIFIED_NAME, unlinked(lines.map(upperFirst)));
   }
   if (r.outcome === 'found') {
@@ -2162,6 +2167,16 @@ export function simplifiedText(r: SimplifiedReport): FindingText {
     lines.push(...r.declared.map((d) => readAtText(d, r.declared.length > 1)));
     lines.push(t`A diode-connected transistor is the same on both circuits.`);
     lines.push(t`These values are not the design, which is solved on the full circuit.`);
+    if (st?.from.length) {
+      const times = st.repetitions === 1 ? '1 repetition' : `${st.repetitions} repetitions`;
+      lines.push(
+        !st.settled
+          ? t`The full circuit started from these values and did not find every value.`
+          : st.repetitions !== undefined
+            ? t`The full circuit started from these values and settled in ${times}.`
+            : t`The full circuit started from these values.`,
+      );
+    }
     const cost = r.cost ?? [];
     if (cost.length && cost.every((c) => Math.abs(c.lhs - c.rhs) <= c.tolerance))
       lines.push(
@@ -2192,7 +2207,7 @@ export function simplifiedText(r: SimplifiedReport): FindingText {
   }
   if (!r.items.some((i) => i.status === 'failed'))
     lines.push(t`${under}, the engine found no design on the simplified circuit.`);
-  lines.push(close);
+  lines.push(...fromMiddle, close);
   return finding(SIMPLIFIED_NAME, unlinked(distinctLines(lines.map(upperFirst))));
 }
 

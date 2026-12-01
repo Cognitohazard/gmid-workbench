@@ -44,6 +44,7 @@ describe.each([
       'Without channel-length modulation, the constraint of V_ar no longer held when read again after the last search.',
       'Without channel-length modulation, the constraint of V_br no longer held when read again after the last search.',
       'The simplified solution is not used.',
+      'The full circuit started from the middle of each range.',
       'The full circuit is solved apart from this.',
     ]);
     for (const l of text.segments) expect(standardProblems(l), lineText(l)).toEqual([]);

@@ -16,6 +16,7 @@ import {
   sanitizeSheet,
   simplifiedText,
   standardProblems,
+  verdictText,
   solvedValuesIn,
   validateSheet,
   type Item,
@@ -453,6 +454,16 @@ describe.each(DEVICES)(
   'the simplified circuit searched one param at a time, on %s',
   (device, tableOf) => {
     const simple = device === 'the simple device';
+    /** The repetitions each sheet's group takes on the full circuit, the same from the simplified
+     *  values as from the middle of each range: two, except where named. */
+    const REPETITIONS: Record<string, number> = {
+      'multistage/two-stage-miller-ota.json': 2,
+      'multistage/two-stage-cascode-comp-ota.json': 2,
+      'otas/five-transistor-ota.json': 2,
+      'otas/current-mirror-ota.json': 2,
+      'otas/folded-cascode-ota.json': 3,
+      'otas/telescopic-cascode-ota.json': 3,
+    };
     const ORDERS: Record<string, string[]> = {
       'multistage/fd-telescopic-ota.json': ['V_s', 'V_a', 'V_b'],
       'multistage/two-stage-miller-ota.json': ['out_share', 'V_tail'],
@@ -476,10 +487,32 @@ describe.each(DEVICES)(
         const doc = sheet(file);
         const plain = runSheet(doc, tableOf(), undefined, REFS);
         const r = runSheet({ ...doc, simplifications: BARE }, tableOf(), undefined, REFS);
-        expect(fullOf(r), file).toBe(JSON.stringify(plain));
+        // The full circuit starts from the simplified values and lands where it lands from the
+        // middle of each range: every value within 3 parts in 10 million, the same items, the
+        // same verdict, in the same number of repetitions.
+        expect(Object.keys(r.values).sort(), file).toEqual(Object.keys(plain.values).sort());
+        for (const [k, v] of Object.entries(plain.values))
+          expect(Math.abs(r.values[k] - v), `${file} ${k}`).toBeLessThanOrEqual(
+            3e-7 * Math.abs(v) + 1e-300,
+          );
+        expect(
+          r.items?.map((i) => [i.kind, i.path, i.name, i.status]),
+          file,
+        ).toEqual(plain.items?.map((i) => [i.kind, i.path, i.name, i.status]));
+        const named = (v: typeof r.verdict) => ({
+          verdict: v?.verdict,
+          failed: v?.failed.map((f) => [f.kind, f.path, f.name, f.cause.kind]),
+        });
+        expect(named(r.verdict), file).toEqual(named(plain.verdict));
         const s = r.simplified!;
         expect(s.order, file).toEqual(order);
         expect(s.outcome, file).toBe('found');
+        expect(s.start, file).toEqual({
+          from: doc.params.filter((p) => order.includes(p.name)).map((p) => p.name),
+          middle: [],
+          settled: true,
+          repetitions: REPETITIONS[file] ?? (simple ? 1 : 2),
+        });
         // Each one alone: no search on the simplified circuit names a set.
         for (const i of s.items.filter((x) => x.kind === 'search' && !x.path.length)) {
           expect(i.status, `${file} ${i.name}`).toBe('ok');
@@ -547,12 +580,14 @@ describe.each(DEVICES)(
         order: ['V_tail', 'out_share'],
         together: [['V_tail', 'out_share']],
         separatedBy: ['no-channel-length-modulation'],
+        start: { from: [], middle: ['V_tail', 'out_share'], settled: true, repetitions: 2 },
       });
       const lines = simplifiedText(r.simplified!).lines;
       expect(lines).toEqual([
         'With the declared simplifications, V_tail and out_share still read each other.',
         'Declaring no-channel-length-modulation on the sheet separates them.',
         'The engine did not search the simplified circuit.',
+        'The full circuit started from the middle of each range.',
         'The full circuit is solved apart from this.',
       ]);
       for (const l of simplifiedText(r.simplified!).segments)
@@ -590,6 +625,50 @@ describe.each(DEVICES)(
         );
       } finally {
         ruling.simplifiedProof = 'undetermined';
+      }
+    });
+  },
+);
+
+describe.each(DEVICES)(
+  'the full circuit started from the simplified values, on %s',
+  (device, tableOf) => {
+    const simple = device === 'the simple device';
+
+    it('shows both circuits apart where they disagree, and presents no simplified value as the design', () => {
+      const doc = withValues({ ...fiveT(), simplifications: BARE }, { CM_dc: 1.6 });
+      const r = runSheet(doc, tableOf(), undefined, REFS);
+      const s = r.simplified!;
+      expect(s.outcome).toBe('found');
+      expect(s.values.V_tail).toBeCloseTo(simple ? 0.861 : 0.799, 3);
+      expect(s.start?.from).toEqual(['V_tail', 'out_share']);
+      const lines = simplifiedText(s).lines;
+      expect(lines).toContain(
+        'These values are not the design, which is solved on the full circuit.',
+      );
+      // Every line that quotes a simplified value says the circuit it is about.
+      for (const l of lines.filter((x) => / = \d/.test(x))) expect(l).toMatch(/simplified circuit/);
+      for (const l of simplifiedText(s).segments)
+        expect(standardProblems(l), lineText(l)).toEqual([]);
+      const tail = r.items!.find((i) => i.kind === 'search' && i.name === 'V_tail')!;
+      if (simple) {
+        // Both circuits have a solution; the full one decides, as it does with nothing declared.
+        expect(r.values.V_tail).toBeCloseTo(0.866, 3);
+        expect(r.verdict?.verdict).toBe('non-compliant');
+        expect(lines).toContain(
+          'The full circuit started from these values and settled in 2 repetitions.',
+        );
+      } else {
+        // The simplified circuit has a tail node; the full circuit has none found. Both are said,
+        // each about its own circuit, and the verdict is the full circuit's.
+        expect(tail.status === 'failed' && tail.cause.kind).toBe('no-crossing');
+        expect(r.verdict?.verdict).toBe('undetermined');
+        expect(lines).toContain(
+          'The full circuit started from these values and did not find every value.',
+        );
+        const reasons = verdictText(r.verdict!).map(lineText).join(' ');
+        expect(reasons).not.toMatch(/0\.799/);
+        expect(describeItem(tail).lines.join(' ')).not.toMatch(/0\.799|simplified/);
       }
     });
   },

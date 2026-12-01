@@ -1841,6 +1841,11 @@ export interface SimplifiedReport {
   /** For `not-separated`: the simplifications the engine evaluates that, declared on the sheet,
    *  would separate every group. Named only, never applied. */
   separatedBy?: SimplificationName[];
+  /** How the full circuit's own solved params started: from the simplified circuit's values
+   *  (`from`), where it found every one, else from the middle of each range (`middle`); whether the
+   *  full circuit then found them all (`settled`), and the most repetitions a group of them took
+   *  (absent where none reads another). */
+  start?: { from: string[]; middle: string[]; settled: boolean; repetitions?: number };
   /** For `order-failed`: each param whose relation no longer held when read again, and the params
    *  searched after it. */
   changed?: { name: string; after: string[] }[];
