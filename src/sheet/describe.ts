@@ -2130,9 +2130,32 @@ export function simplifiedText(r: SimplifiedReport): FindingText {
   // Where the full circuit's own searches started: from the values found here, or, where this
   // circuit found none to start from, from the middle of each range.
   const st = r.start;
-  const fromMiddle =
-    st && !st.from.length ? [t`The full circuit started from the middle of each range.`] : [];
   const names = (ns: readonly string[]): Line => andLines(ns.map((n) => [nm(n)]));
+  // What each member of a group of the full circuit was held at while another was searched: its
+  // value here where the full circuit's wiring allows it, else the middle of its range, and why.
+  const fromMiddle: Line[] = !st
+    ? []
+    : !st.from.length
+      ? [
+          t`On the full circuit, each member of a group was held at the middle of its range until found.`,
+        ]
+      : !st.middle.length
+        ? [
+            t`On the full circuit, each member of a group was held at its simplified value until it was found.`,
+          ]
+        : [
+            st.from.length > 1
+              ? t`On the full circuit, ${names(st.from)} were held at their simplified values until found.`
+              : t`On the full circuit, ${names(st.from)} was held at its simplified value until found.`,
+            st.middle.length > 1
+              ? t`On the full circuit, ${names(st.middle)} were held at the middle of their ranges until found.`
+              : t`On the full circuit, ${names(st.middle)} was held at the middle of its range until found.`,
+          ];
+  for (const f of st?.refused ?? [])
+    fromMiddle.push(
+      t`On the simplified circuit, ${nm(f.name)} is ${quantityText(f.value, f.unit)}, ${f.side} wire ${nm(f.wire)} at ${quantityText(f.at, f.unit)}.`,
+      t`The full circuit's wiring puts it ${f.side === 'below' ? 'above' : 'below'} that wire, so it was held at the middle of its range.`,
+    );
   if (r.outcome === 'not-separated') {
     for (const g of r.together ?? [])
       lines.push(t`With the declared simplifications, ${names(g)} still read each other.`);
@@ -2164,22 +2187,36 @@ export function simplifiedText(r: SimplifiedReport): FindingText {
     const values = Object.entries(r.values).map(
       ([k, v]) => t`${pinnedName(k)} = ${quantityText(v, r.units?.[k])}`,
     );
-    lines.push(t`${under}, the simplified circuit has ${andLines(values)}.`);
+    // Three values to a line, so a sheet that solves many reads one sentence at a time.
+    for (let k = 0; k < values.length; k += 3)
+      lines.push(
+        k === 0
+          ? t`${under}, the simplified circuit has ${andLines(values.slice(k, k + 3))}.`
+          : t`The simplified circuit also has ${andLines(values.slice(k, k + 3))}.`,
+      );
     lines.push(...r.declared.map((d) => readAtText(d, r.declared.length > 1)));
     lines.push(t`A diode-connected transistor is the same on both circuits.`);
     lines.push(t`These values are not the design, which is solved on the full circuit.`);
-    if (st?.from.length) {
+    lines.push(...fromMiddle);
+    if (st) {
       const times = st.repetitions === 1 ? '1 repetition' : `${st.repetitions} repetitions`;
-      lines.push(
-        !st.settled
-          ? t`The full circuit started from these values and did not find every value.`
-          : st.repetitions !== undefined
-            ? t`The full circuit started from these values and settled in ${times}.`
-            : t`The full circuit started from these values.`,
-      );
+      if (!st.settled) lines.push(t`The full circuit did not find every value.`);
+      else if (st.repetitions !== undefined) lines.push(t`The full circuit settled in ${times}.`);
     }
     const cost = r.cost ?? [];
-    if (cost.length && cost.every((c) => Math.abs(c.lhs - c.rhs) <= c.tolerance))
+    // A device the full circuit cannot size at these values leaves the relations that read it
+    // without a cost, so nothing is said to hold.
+    for (const u of r.unread ?? []) {
+      lines.push(
+        t`At these values the full circuit cannot size ${partName(u.device)}, and no relation that reads it has a cost.`,
+      );
+      if (u.outside) lines.push(...outsideTableText(u.outside));
+    }
+    if (
+      !r.unread?.length &&
+      cost.length &&
+      cost.every((c) => Math.abs(c.lhs - c.rhs) <= c.tolerance)
+    )
       lines.push(
         t`At these values the full circuit holds each relation of this sheet to its tolerance.`,
       );

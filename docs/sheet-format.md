@@ -1715,11 +1715,13 @@ Where a declaration covers a tree that solves something, a run of the sheet does
    declared on the sheet, would separate them;
 2. it solves the full circuit with the same searches and the same fixed number of repetitions as
    with nothing declared. This is the result. Where the simplified circuit found every solved
-   parameter, the sheet's own searches start from those values: a group of parameters that read
-   each other is searched one member at a time with the others held at the simplified values
-   rather than at the middle of their ranges. Each search still brackets its own range and takes no
-   starting value. Anywhere else every parameter starts from the middle, as it would with nothing
-   declared. On the library sheets, on both test devices, the result was the same either way to
+   parameter, a group of the sheet's own parameters that read each other is searched one member at
+   a time with the others held at their simplified values rather than at the middle of their
+   ranges. A value is held only where it lies inside the range the full circuit's wiring allows its
+   wire with the others at theirs: the simplified circuit does not read a drain, so it can put two
+   wires in an order the full circuit cannot, and both are then held at the middle. Each search
+   still brackets its own range and takes no starting value. After any other outcome every member
+   is held at the middle, as it would be with nothing declared. On the library sheets, on both test devices, the result was the same either way to
    within 3 parts in 10 million, in the same number of repetitions. The report says which start
    each parameter had;
 3. where every solved parameter was found on the simplified circuit, it evaluates the full circuit

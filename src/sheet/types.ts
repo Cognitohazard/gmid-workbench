@@ -1845,11 +1845,33 @@ export interface SimplifiedReport {
    *  (`from`), where it found every one, else from the middle of each range (`middle`); whether the
    *  full circuit then found them all (`settled`), and the most repetitions a group of them took
    *  (absent where none reads another). */
-  start?: { from: string[]; middle: string[]; settled: boolean; repetitions?: number };
+  start?: {
+    from: string[];
+    middle: string[];
+    settled: boolean;
+    repetitions?: number;
+    /** Each param the simplified circuit found but the full circuit was not held at, because the
+     *  value lies outside the range the full circuit's wiring allows its wire. */
+    refused?: StartRefusal[];
+  };
+  /** Each device the cost evaluation could not size, by its path (empty for the sheet's own), with
+   *  its read beyond its table where that is why: no relation that reads it has a cost. */
+  unread?: { device: string; outside?: OutsideTable }[];
   /** For `order-failed`: each param whose relation no longer held when read again, and the params
    *  searched after it. */
   changed?: { name: string; after: string[] }[];
   cost?: SimplificationCost[];
+}
+
+/** A simplified value the full circuit was not held at: the param, its value, and the wire that
+ *  bounds it on the full circuit (`side` of it, at `at`) with the other params at theirs. */
+export interface StartRefusal {
+  name: string;
+  value: number;
+  unit?: string;
+  side: 'below' | 'above';
+  wire: string;
+  at: number;
 }
 
 /** One relation of the top sheet, read on the full circuit at the simplified circuit's values:

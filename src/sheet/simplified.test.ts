@@ -546,7 +546,7 @@ describe.each(DEVICES)(
       // Not found here, so the full circuit starts every search from the middle.
       expect(s.start).toEqual({ from: [], middle: ['V_tail', 'out_share'], settled: false });
       expect(simplifiedText(s).lines).toContain(
-        'The full circuit started from the middle of each range.',
+        'On the full circuit, each member of a group was held at the middle of its range until found.',
       );
     });
 
@@ -593,7 +593,7 @@ describe.each(DEVICES)(
         'With the declared simplifications, V_tail and out_share still read each other.',
         'Declaring no-channel-length-modulation on the sheet separates them.',
         'The engine did not search the simplified circuit.',
-        'The full circuit started from the middle of each range.',
+        'On the full circuit, each member of a group was held at the middle of its range until found.',
         'The full circuit is solved apart from this.',
       ]);
       for (const l of simplifiedText(r.simplified!).segments)
@@ -661,17 +661,13 @@ describe.each(DEVICES)(
         // Both circuits have a solution; the full one decides, as it does with nothing declared.
         expect(r.values.V_tail).toBeCloseTo(0.866, 3);
         expect(r.verdict?.verdict).toBe('non-compliant');
-        expect(lines).toContain(
-          'The full circuit started from these values and settled in 2 repetitions.',
-        );
+        expect(lines).toContain('The full circuit settled in 2 repetitions.');
       } else {
         // The simplified circuit has a tail node; the full circuit has none found. Both are said,
         // each about its own circuit, and the verdict is the full circuit's.
         expect(tail.status === 'failed' && tail.cause.kind).toBe('no-crossing');
         expect(r.verdict?.verdict).toBe('undetermined');
-        expect(lines).toContain(
-          'The full circuit started from these values and did not find every value.',
-        );
+        expect(lines).toContain('The full circuit did not find every value.');
         const reasons = verdictText(r.verdict!).map(lineText).join(' ');
         expect(reasons).not.toMatch(/0\.799/);
         expect(describeItem(tail).lines.join(' ')).not.toMatch(/0\.799|simplified/);
@@ -690,3 +686,69 @@ describe.each(DEVICES)(
     });
   },
 );
+
+describe('the full circuit held at the simplified values, where its wiring allows them', () => {
+  // These run on the simple device, where the cases were found.
+  const set = (file: string, o: Record<string, number>, declared: boolean): SheetResult =>
+    runSheet(
+      withValues(declared ? { ...sheet(file), simplifications: BARE } : sheet(file), o),
+      table,
+      undefined,
+      REFS,
+    );
+  const failing = (r: SheetResult): string[] =>
+    (r.items ?? []).filter((i) => i.status === 'failed').map((i) => i.name);
+
+  it('holds a param at the middle where its simplified value puts its wire out of order', () => {
+    const file = 'otas/telescopic-cascode-ota.json';
+    const plain = set(file, { CM_dc: 1.2 }, false);
+    const r = set(file, { CM_dc: 1.2 }, true);
+    const st = r.simplified!.start!;
+    expect(st.middle).toEqual(['V_tail', 'V_a', 'V_ar']);
+    expect(st.from).toEqual(['V_b', 'V_br', 'out_share']);
+    expect(st.refused?.map((f) => [f.name, f.side, f.wire])).toEqual([
+      ['V_tail', 'above', 'ar'],
+      ['V_a', 'below', 'tail'],
+      ['V_ar', 'below', 'tail'],
+    ]);
+    // The full circuit fails where it fails with nothing declared.
+    expect(failing(r)).toEqual(failing(plain));
+    const lines = simplifiedText(r.simplified!).lines;
+    expect(lines).toContain(
+      'On the full circuit, V_b, V_br and out_share were held at their simplified values until found.',
+    );
+    expect(lines).toContain(
+      'On the full circuit, V_tail, V_a and V_ar were held at the middle of their ranges until found.',
+    );
+    expect(lines).toContain(
+      'On the simplified circuit, V_a is 0.524 V, below wire tail at 0.557 V.',
+    );
+    expect(lines).toContain(
+      "The full circuit's wiring puts it above that wire, so it was held at the middle of its range.",
+    );
+    for (const l of simplifiedText(r.simplified!).segments)
+      expect(standardProblems(l), lineText(l)).toEqual([]);
+  });
+
+  it('says where a member held at its simplified value was held', () => {
+    const r = set('otas/folded-cascode-ota.json', { CM_dc: 0.6 }, true);
+    const tail = r.items!.find((i) => i.kind === 'search' && i.name === 'V_tail')!;
+    expect(describeItem(tail).lines).toContain(
+      'The engine held V_fold at 1.4 V, its value on the simplified circuit, during this search.',
+    );
+  });
+
+  it('claims no relation holds where the held evaluation cannot size a device', () => {
+    const r = set('otas/folded-cascode-ota.json', { gm_id_cbp: 7 }, true);
+    const s = r.simplified!;
+    expect(s.unread?.map((u) => [u.device, u.outside?.quantity])).toEqual([['in', 'vds']]);
+    const lines = simplifiedText(s).lines;
+    expect(lines).not.toContain(
+      'At these values the full circuit holds each relation of this sheet to its tolerance.',
+    );
+    expect(lines).toContain(
+      'At these values the full circuit cannot size part in, and no relation that reads it has a cost.',
+    );
+    expect(lines).toContain('Part in asks for a drain-source voltage of 1.3 V.');
+  });
+});
