@@ -26,7 +26,8 @@ import {
 } from './tablecheck';
 import { CONSTANTS } from '../constants';
 import type { DeviceTable } from '../types';
-import type { SheetGivens, SizingReport } from './types';
+import { DEVICE_NAMES, type SheetGivens, type SizingReport } from './types';
+import { metaScalars } from '../derive';
 import { identifiersOf, type StructureRelation, type StructureUnknown } from './structure';
 
 /** Why a search's relation is not shown to move one way, or why a search is not a proof although
@@ -48,7 +49,9 @@ export type ProofReason =
   /** `name` reads itself. */
   | { readonly kind: 'cycle'; readonly name: string }
   /** The relation does not move with the unknown at all. */
-  | { readonly kind: 'level' };
+  | { readonly kind: 'level' }
+  /** The search runs inside a block, whose inputs its parent may still be finding. */
+  | { readonly kind: 'block' };
 
 /** A relation's direction in its unknown, as a failed search records it: shown rising or falling,
  *  with every table check it rests on, or not shown with one reason. */
@@ -155,8 +158,19 @@ export function walkRelation(inp: WalkInput): WalkResult {
       }
       return notShown({ kind: 'block-search', name });
     }
+    // A param or an equation of a sized level named like a device quantity: the sizing writes the
+    // device's value over it, so what the engine reads is not what the relation says.
+    const level = inp.level(rel.level);
+    const own = name.slice(rel.level.length);
+    if ((rel.kind === 'value' || rel.kind === 'equation') && level?.givens && DEVICE_NAMES.has(own))
+      return notShown({ kind: 'unknown-name', name });
     switch (rel.kind) {
       case 'value':
+        // A typed value is the same at both ends; one that is not was set by something the graph
+        // does not see, and is not followed.
+        return level && level.values[0][own] !== level.values[1][own]
+          ? notShown({ kind: 'unknown-name', name })
+          : CONSTANT;
       case 'default':
       case 'fixed':
         return CONSTANT;
@@ -169,6 +183,20 @@ export function walkRelation(inp: WalkInput): WalkResult {
     }
   };
 
+  /** A direction read as constant whose two end values differ: the engine moved it by something
+   *  the graph does not see, so it is not followed. */
+  const settled = (
+    d: Direction<ProofReason>,
+    ends: readonly [number, number],
+    name: string,
+  ): Direction<ProofReason> =>
+    d.shown &&
+    d.way === 'constant' &&
+    ends[0] !== ends[1] &&
+    !(Number.isNaN(ends[0]) && Number.isNaN(ends[1]))
+      ? notShown({ kind: 'unknown-name', name })
+      : d;
+
   const expression = (rel: StructureRelation): Direction<ProofReason> => {
     if (rel.expr === undefined) return notShown({ kind: 'cycle', name: rel.about });
     const level = inp.level(rel.at ?? rel.level);
@@ -179,9 +207,24 @@ export function walkRelation(inp: WalkInput): WalkResult {
       return Object.prototype.hasOwnProperty.call(CONSTANTS, n) ? CONSTANTS[n] : NaN;
     };
     const names: Record<string, { dir: Direction<ProofReason>; ends: [number, number] }> = {};
+    const scalars = level.table ? metaScalars(level.table.meta) : {};
     for (const n of identifiersOf(rel.expr)) {
       const bound = rel.binds?.[n];
-      names[n] = { dir: bound ? walk(bound) : CONSTANT, ends: [endOf(n, 0), endOf(n, 1)] };
+      const ends: [number, number] = [endOf(n, 0), endOf(n, 1)];
+      // A name the graph does not bind is constant only where the engine reads it so: a constant,
+      // or a scalar of the table, the same at both ends. Anything else (a column the table passes
+      // through, a name the sizing writes) is not followed.
+      const known =
+        Object.prototype.hasOwnProperty.call(CONSTANTS, n) ||
+        Object.prototype.hasOwnProperty.call(scalars, n);
+      names[n] = {
+        dir: settled(
+          bound ? walk(bound) : known ? CONSTANT : notShown({ kind: 'unknown-name', name: n }),
+          ends,
+          n,
+        ),
+        ends,
+      };
     }
     return expressionDirection<ProofReason>(rel.expr, names);
   };
@@ -205,7 +248,7 @@ export function walkRelation(inp: WalkInput): WalkResult {
     const sized = (k: string, s: SizingReport, e: 0 | 1): number =>
       k === 'vgs' || k === 'id' || k === 'W' || k === 'L' ? s[k] : (level.values[e][k] ?? NaN);
     const motion = (k: string, a: number, b: number): InputMotion<ProofReason> => ({
-      dir: walk(`d:${P}${k}`),
+      dir: settled(walk(`d:${P}${k}`), [a, b], `${P}${k}`),
       ends: [a, b],
     });
     const given: Record<string, InputMotion<ProofReason>> = {};

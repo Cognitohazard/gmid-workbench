@@ -818,6 +818,10 @@ const heldRule: VerdictRule = (items, failed) => {
 /** Rule 1. A search with the others of its set held where they stood says nothing about the set,
  *  even proved. */
 const provedRule: VerdictRule = (_items, failed) => {
+  // A proof rests on the sheet as written, its wiring among it: where the sheet itself is not read
+  // or does not determine one design, nothing is proved, and the verdict is undetermined.
+  if (failed.some((f) => f.cause.kind === 'not-read' || f.cause.kind === 'not-determined'))
+    return undefined;
   const proved = failed.filter((f) => f.cause.kind === 'no-solution' && !setOf(f.cause));
   return proved.length ? { verdict: 'infeasible', failed: proved } : undefined;
 };

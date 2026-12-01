@@ -9,7 +9,8 @@ import { ekvTable } from '../demo/ekv.fixtures';
 import { causeMessage, standardProblems, textOf } from './describe';
 import { holdHardware } from './coverage';
 import { analyzeStructure } from './structure';
-import type { Cause, Item } from './states';
+import { verdictOf, type Cause, type Item } from './states';
+import { withColumns } from '../demo';
 import type { DeviceTable } from '../types';
 import type { SheetDoc, SheetVar } from './types';
 
@@ -322,5 +323,96 @@ describe('the structure graph a proof walks', () => {
     });
     expect(r.relations.find((x) => x.id === 'g:sink.diode')).toMatchObject({ kind: 'diode' });
     expect(r.relations.find((x) => x.id === 'g:vds')).toMatchObject({ kind: 'given' });
+  });
+});
+
+describe('a relation the walk cannot follow is not a proof', () => {
+  /** The follower with its constraint replaced. */
+  const constrained = (lhs: string, more: Partial<SheetDoc> = {}): SheetDoc => {
+    const doc = follower(0.2, more);
+    return {
+      ...doc,
+      params: doc.params.map((p) =>
+        p.name === 'V_s' ? ({ ...p, designConstraint: { lhs, rhs: 'V_g' } } as SheetVar) : p,
+      ),
+    };
+  };
+  /** A column that is 0 everywhere but a 3 V peak at a body bias of 0.45 V: it moves with the
+   *  node, and the relation crosses its target on either side of the peak. */
+  const bumped = (t: DeviceTable, name: string): DeviceTable => {
+    const vsb = t.grid.quantities.get('vsb') as Float64Array;
+    const col = Float64Array.from(vsb, (v) => Math.max(0, 3 * (1 - Math.abs(v - 0.45) / 0.1)));
+    const out = withColumns(t, { [name]: col });
+    return name === 'gds' ? out : { ...out, passthrough: new Set([name]) };
+  };
+
+  it('does not take a column the table passes through for a constant', () => {
+    const doc = constrained('V_s + vgs - bump');
+    const t = bumped(table, 'bump');
+    const r = runSheet(doc, t);
+    expect(r.verdict?.verdict).toBe('undetermined');
+    expect(searchCause(r.items, 'V_s')).toMatchObject({
+      kind: 'no-crossing',
+      data: { direction: { shown: false, reason: { kind: 'unknown-name', name: 'bump' } } },
+    });
+    // A design exists: a search range on the sheet finds it beside the peak.
+    const ranged = withParams(doc, { V_s: { min: 0.2, max: 0.45 } });
+    expect(runSheet(ranged, t).items?.find((i) => i.name === 'V_s')?.status).toBe('ok');
+  });
+
+  it('does not take a param the sizing writes over for a constant', () => {
+    const doc = constrained('V_s + vgs - 1e5*gds');
+    const withGds = {
+      ...doc,
+      params: [
+        ...doc.params,
+        { name: 'gds', class: 'independent', value: 0, unit: 'S', role: 'spec' } as SheetVar,
+      ],
+    };
+    const r = runSheet(withGds, bumped(table, 'gds'));
+    expect(r.verdict?.verdict).not.toBe('infeasible');
+    expect(searchCause(r.items, 'V_s')).toMatchObject({
+      kind: 'no-crossing',
+      data: { direction: { shown: false, reason: { kind: 'unknown-name', name: 'gds' } } },
+    });
+  });
+
+  it('proves nothing inside a block, whose inputs its parent may still be finding', () => {
+    const parent = {
+      title: 'Parent',
+      formatVersion: 2,
+      polarity: 'n',
+      params: [{ name: 'VDD', class: 'independent', value: 0.9, unit: 'V', role: 'spec' }],
+      equations: [],
+      checks: [],
+      blocks: [{ name: 'f', doc: follower(0.2) }],
+      levels: { vdd: 'VDD' },
+    } as unknown as SheetDoc;
+    const r = runSheet(parent, table);
+    expect(r.verdict?.verdict).toBe('undetermined');
+    const c = (r.items ?? []).find((i) => i.kind === 'search' && i.path[0] === 'f');
+    expect(c?.status === 'failed' && c.cause).toMatchObject({
+      kind: 'no-crossing',
+      data: { direction: { shown: false, reason: { kind: 'block' } } },
+    });
+    const line = 'The search runs inside a block, whose inputs its parent may still be finding.';
+    if (c?.status === 'failed') expect(textOf(c.cause).lines).toContain(line);
+    expect(standardProblems(line)).toEqual([]);
+  });
+
+  it('proves nothing on a sheet that does not determine one design', () => {
+    const items = runSheet(follower(0.2), table).items ?? [];
+    expect(verdictOf(items).verdict).toBe('infeasible');
+    const notDetermined: Item = {
+      kind: 'sheet',
+      path: [],
+      name: '',
+      status: 'failed',
+      cause: {
+        kind: 'not-determined',
+        data: { why: 'not-set', names: ['V_x'], message: 'not determined' },
+      },
+    } as unknown as Item;
+    expect(verdictOf([notDetermined, ...items]).verdict).toBe('undetermined');
   });
 });

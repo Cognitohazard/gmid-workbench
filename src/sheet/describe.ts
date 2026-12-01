@@ -1009,6 +1009,8 @@ function proofReasonLines(d: SearchData, r: ProofReason): Line[] {
       return [t`${nm(r.name)} reads itself.`];
     case 'level':
       return [t`The relation does not move with ${U}.`];
+    case 'block':
+      return [t`The search runs inside a block, whose inputs its parent may still be finding.`];
   }
 }
 

@@ -3568,6 +3568,9 @@ function proofOf(
   stage: SearchData['stage'],
 ): ProofDirection {
   if (u.held) return { shown: false, reason: { kind: 'held' } };
+  // A block's search runs at every probe of its parent, with whatever its parent is finding typed
+  // into it: nothing shows that those inputs have one root, so nothing is proved below the top.
+  if (ctx.depth > 0) return { shown: false, reason: { kind: 'block' } };
   if (stage !== 'physical' || u.range.from !== 'wiring')
     return { shown: false, reason: { kind: 'range' } };
   if (also.length)
