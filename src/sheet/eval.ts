@@ -73,6 +73,7 @@ import {
 } from './types';
 import { assumedLevelRefusal, heldGateWarnings, holdHardware, type HeldHardware } from './coverage';
 import { analyzeStructure } from './structure';
+import { relationDirection, type ProofDirection, type ProofLevel } from './proof';
 // A value as a message quotes it: what the author wrote, without the float tail arithmetic leaves
 // on it (`0.1 + 0.2` reads 0.3, not 0.30000000000000004).
 import { shown } from './linear';
@@ -3446,6 +3447,165 @@ function searchRanges(node: NodeRef, unknowns: Unknown[]): { u: Unknown; message
  * and saturation checks say what the design requires). A budget that ran out is the search's answer
  * at once; nothing a second stage does can give it back.
  */
+/** What one search read at the two ends of its stretch (SolveContext.searchedEnds). */
+interface SearchedEnds {
+  u: Unknown;
+  lo: Probe;
+  hi: Probe;
+  endsRead: boolean;
+  alone: boolean;
+}
+
+/**
+ * The declaration covering each level of a node's tree on the simplified circuit, by level path
+ * (`''`, `in.`): the node's own, then for a block its entry's, else its parent's, and the block's own
+ * document's nearer still — the order evaluation reads them in (see childCircuit, evaluateNode).
+ */
+function coverageOf(node: NodeRef): Map<string, SimplificationRead | undefined> {
+  const out = new Map<string, SimplificationRead | undefined>();
+  const visit = (
+    doc: SheetDoc,
+    path: string,
+    at: readonly string[],
+    covered: SimplificationRead | undefined,
+  ): void => {
+    out.set(path, covered);
+    for (const block of doc.blocks ?? []) {
+      if (!block.doc) continue;
+      const here = [...at, block.name];
+      const by = declarationIn(block.simplifications, doc, here) ?? covered;
+      const own = declarationIn(block.doc.simplifications, block.doc, here) ?? by;
+      visit(block.doc, `${path}${block.name}${PATH_SEP}`, here, own);
+    }
+  };
+  visit(node.doc, '', node.path ?? [], node.circuit ? node.covered : undefined);
+  return out;
+}
+
+/** The structure graph a proof walks for a node, on the circuit the node is evaluated on: each
+ *  level's device read with the givens that circuit gives it. Built once per node and coverage. */
+function proofGraph(node: NodeRef): ReturnType<typeof analyzeStructure> {
+  const coverage = node.circuit ? coverageOf(node) : undefined;
+  const key = coverage ? JSON.stringify([...coverage]) : '';
+  let byKey = PROOF_GRAPH.get(node.doc);
+  if (!byKey) PROOF_GRAPH.set(node.doc, (byKey = new Map()));
+  let graph = byKey.get(key);
+  if (!graph) {
+    graph = analyzeStructure(
+      node.doc,
+      coverage
+        ? { givensAt: (path, g) => simplifiedGivens(g, coverage.get(path) ?? undefined) }
+        : {},
+    );
+    byKey.set(key, graph);
+  }
+  return graph;
+}
+const PROOF_GRAPH = new WeakMap<SheetDoc, Map<string, ReturnType<typeof analyzeStructure>>>();
+
+/** One level of a node's tree as the two ends of a search read it (see ProofLevel). */
+function proofLevel(
+  node: NodeRef,
+  coverage: Map<string, SimplificationRead | undefined> | undefined,
+  lo: SheetResult,
+  hi: SheetResult,
+  path: string,
+): ProofLevel | undefined {
+  const names = path.split(PATH_SEP).filter(Boolean);
+  const down = (res: SheetResult) => {
+    let r = res;
+    let table = node.table;
+    let doc = node.doc;
+    for (const n of names) {
+      const report = r.blocks?.find((b) => b.name === n);
+      const run = report && PENDING_WIRING.get(report);
+      if (!run) return undefined;
+      ({ res: r, table, doc } = run);
+    }
+    return { r, table, doc };
+  };
+  const a = down(lo);
+  const b = down(hi);
+  if (!a || !b) return undefined;
+  const cover = coverage?.get(path);
+  return {
+    values: [a.r.values, b.r.values],
+    sizing: [a.r.sizing, b.r.sizing],
+    ...(a.table ? { table: a.table } : {}),
+    ...(a.doc.givens ? { givens: simplifiedGivens(a.doc.givens, cover) } : {}),
+  };
+}
+
+/** The direction of `u`'s relation across the stretch its last search read (see walkRelation), and
+ *  the params of the node it reads that were found before it. */
+function walkedRelation(
+  ctx: SolveContext,
+  rec: SearchedEnds,
+): { direction: ProofDirection; earlier: readonly string[] } {
+  const graph = proofGraph(ctx);
+  const coverage = ctx.circuit ? coverageOf(ctx) : undefined;
+  return relationDirection({
+    relations: graph.relations,
+    unknowns: graph.unknowns,
+    relation: `c:${rec.u.p.name}`,
+    unknown: `p:${rec.u.p.name}`,
+    level: (path) => proofLevel(ctx, coverage, rec.lo.res, rec.hi.res, path),
+  });
+}
+
+/**
+ * Whether a search that found no crossing, both ends read, proves there is no solution: its
+ * relation's direction (proof.ts) where the conditions before it hold, or the first that does not.
+ * In order: not a hold; the stretch the whole range the wiring allows; the unknown searched alone;
+ * the relation shown to move one way, every device it reads inside its table; and every param of
+ * the node it reads that was found before it shown to have only one root, by the same test over its
+ * own search. The verdict is noSolutionCause's.
+ */
+function proofOf(
+  ctx: SolveContext,
+  u: Unknown,
+  also: readonly Unknown[],
+  stage: SearchData['stage'],
+): ProofDirection {
+  if (u.held) return { shown: false, reason: { kind: 'held' } };
+  // A block's search runs at every probe of its parent, with whatever its parent is finding typed
+  // into it: nothing shows that those inputs have one root, so nothing is proved below the top.
+  if (ctx.depth > 0) return { shown: false, reason: { kind: 'block' } };
+  if (stage !== 'physical' || u.range.from !== 'wiring')
+    return { shown: false, reason: { kind: 'range' } };
+  if (also.length)
+    return {
+      shown: false,
+      reason: { kind: 'group', members: [u.p.name, ...also.map((o) => o.p.name)] },
+    };
+  const rec = ctx.searchedEnds?.get(u.p.name);
+  if (!rec) return { shown: false, reason: { kind: 'no-record' } };
+  const { direction, earlier } = walkedRelation(ctx, rec);
+  if (!direction.shown) return direction;
+  const blocked = earlier.find((name) => !oneRoot(ctx, name, new Set([u.p.name])));
+  if (blocked !== undefined) return { shown: false, reason: { kind: 'earlier', name: blocked } };
+  // A sheet that declares a simplification is also solved on its simplified circuit: a proof made
+  // here, on the full circuit, says which circuit it is about.
+  return !ctx.circuit && declaresSimplification(ctx.doc)
+    ? { ...direction, fullCircuit: true }
+    : direction;
+}
+
+/** Whether a param of the node, found before the search that reads it, is shown to have only one
+ *  root: its own search covered the whole range its wiring allows, read both ends, was alone, and
+ *  its relation moves strictly one way there, every param it reads in turn shown the same. */
+function oneRoot(ctx: SolveContext, name: string, seen: Set<string>): boolean {
+  if (seen.has(name)) return false;
+  const rec = ctx.searchedEnds?.get(name);
+  if (!rec || !rec.endsRead || !rec.alone || rec.u.held || rec.u.range.from !== 'wiring')
+    return false;
+  if (stageOf({ ...rec.u, lo: rec.lo.x, hi: rec.hi.x }) !== 'physical') return false;
+  const { direction, earlier } = walkedRelation(ctx, rec);
+  if (!direction.shown || !direction.strict) return false;
+  const next = new Set([...seen, name]);
+  return earlier.every((e) => oneRoot(ctx, e, next));
+}
+
 function searchStaged(ctx: SolveContext, u: Unknown, also: readonly Unknown[]): Found {
   const over = (lo: number, hi: number): Found => search(ctx, { ...u, lo, hi }, also);
   const first = over(u.lo, u.hi);
@@ -3532,6 +3692,9 @@ const rangeOf = (u: Unknown, lo: number, hi: number): string => rangeText(lo, hi
 type SolveContext = NodeRef & {
   at: Record<string, number>;
   unfound?: ReadonlyMap<string, string>;
+  /** The two ends each search of this node read, by its param's name, kept so that a later
+   *  search's proof can ask whether a param it reads has only one root (see proofOf). */
+  searchedEnds?: Map<string, SearchedEnds>;
   /** The params still at the simplified circuit's value they started from (NodeRef.start): none
    *  has landed on this circuit yet. */
   seeded?: Set<string>;
@@ -3700,6 +3863,13 @@ function search(ctx: SolveContext, u: Unknown, also: readonly Unknown[]): Found 
   const { lo, hi, stretch } = found;
   const gLo = lo.g as number;
   const gHi = hi.g as number;
+  // Both ends must read the design for no crossing to be a finding about it: each the range's own
+  // end (none stepped past a stretch that was not read), and neither with a device read beyond its
+  // table or refused.
+  const endsRead =
+    stepsOf(stretch).length === 0 &&
+    [lo, hi].every((e) => !outsideIn(e.res).length && !refusedIn(e.res).length);
+  ctx.searchedEnds?.set(u.p.name, { u, lo, hi, endsRead, alone: also.length === 0 });
   // Stepping in from one end can come all the way back to the other: as far as halving can tell,
   // the relation evaluates at that end alone, which shows nothing about the rest of the range.
   if (lo.x === hi.x)
@@ -3736,14 +3906,13 @@ function search(ctx: SolveContext, u: Unknown, also: readonly Unknown[]): Found 
       if (root === null) return s.exhausted();
       if (root) return root;
     }
-    // Both ends must read the design for no crossing to be a finding about it: each the range's
-    // own end (none stepped past a stretch that was not read), and neither with a device read
-    // beyond its table or refused.
-    const endsRead =
-      stepsOf(stretch).length === 0 &&
-      [lo, hi].every((e) => !outsideIn(e.res).length && !refusedIn(e.res).length);
+    const data = s.data();
     return s.fail(
-      noSolutionCause({ ...s.data(), ends: stretch, ended: { kind: 'sign' } }, endsRead),
+      noSolutionCause(
+        { ...data, ends: stretch, ended: { kind: 'sign' } },
+        endsRead,
+        endsRead ? proofOf(ctx, u, also, data.stage) : undefined,
+      ),
       hi,
     );
   }
@@ -4471,7 +4640,13 @@ function solveNode(node: NodeRef): SheetResult {
   const seeded = new Set(
     unknowns.filter((u) => start?.[u.p.name] !== undefined).map((u) => u.p.name),
   );
-  const ctx: SolveContext = { ...node, at, unfound, ...(seeded.size ? { seeded } : {}) };
+  const ctx: SolveContext = {
+    ...node,
+    at,
+    unfound,
+    searchedEnds: new Map(),
+    ...(seeded.size ? { seeded } : {}),
+  };
   const byName = new Map(unknowns.map((u) => [u.p.name, u]));
   const plan = (
     node.order

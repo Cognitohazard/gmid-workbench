@@ -380,7 +380,7 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
     expect(held.simplified).toBeUndefined();
   });
 
-  it('reports a search the simplified circuit does not close, with both ends read', () => {
+  it('reports a search the simplified circuit proves has no solution, with both ends read', () => {
     const doc = withValues(sheet('otas/differential-pair-tail.json'), { CM_dc: 1.75 });
     const r = runSheet({ ...doc, simplifications: BARE }, tableOf(), undefined, REFS);
     const s = r.simplified!;
@@ -388,8 +388,10 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
     const search = (items: readonly Item[] | undefined): Item =>
       items!.find((i) => i.kind === 'search' && i.name === 'V_tail')!;
     const mine = search(s.items);
-    expect(mine.status === 'failed' && mine.cause.kind).toBe('no-crossing');
-    if (mine.status !== 'failed' || mine.cause.kind !== 'no-crossing') return;
+    // Without the drain voltage, the input device reads the tail node through its body bias alone,
+    // and its table shows the gate voltage rising with it: no solution exists on this circuit.
+    expect(mine.status === 'failed' && mine.cause.kind).toBe('no-solution');
+    if (mine.status !== 'failed' || mine.cause.kind !== 'no-solution') return;
     expect(mine.cause.data.circuit).toBe('simplified');
     const [lo, hi] = mine.cause.data.ends;
     expect([lo.lhs, hi.lhs].map((v) => Number(v.toFixed(3)))).toEqual(
@@ -408,9 +410,14 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
     else expect(ends.every((e) => e.stepped !== undefined)).toBe(true);
     const lines = simplifiedText(s).lines;
     expect(lines[0]).toBe(
-      'Without channel-length modulation, the engine found no solution for V_tail on the simplified circuit.',
+      'Without channel-length modulation, V_tail has no solution on the simplified circuit.',
     );
-    expect(lines).toContain('This is not a proof.');
+    expect(lines).toContain('CM_in minus CM_dc only rises with V_tail, so its size only shrinks.');
+    expect(lines).toContain('It is below zero at both ends, so no solution exists.');
+    expect(lines).toContain(
+      'This proves nothing about the full circuit, which has the couplings this one drops.',
+    );
+    for (const l of lines) expect(standardProblems(l), l).toEqual([]);
   });
 });
 
