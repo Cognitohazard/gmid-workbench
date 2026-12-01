@@ -1814,7 +1814,8 @@ export interface SimplificationRead {
  * were declared; nothing here changes it, and a solution here says nothing about the full circuit.
  *
  * `outcome` is whether every solved param of the tree was found on the simplified circuit. `items`
- * are that solve's search and device items, kept here so no verdict reads them. `values` holds each
+ * are that solve's search and device items, kept here so the result's own verdict rules never read
+ * them: only the place for a proof on the simplified circuit does (withSimplifiedProof). `values` holds each
  * solved param found there, named as EvaluateOptions.pinned names it. `cost` reads each of the top
  * sheet's relations on the full circuit with every solved param held at those values: what the
  * simplification costs.

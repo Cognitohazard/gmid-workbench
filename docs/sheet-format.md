@@ -1721,7 +1721,8 @@ Where a declaration covers a tree that solves something, a run of the sheet does
 
 Steps 2 and 3 are reported beside the result, as `simplified` on the sheet result (see
 `SimplifiedReport`), and `simplifiedText` gives their sentences. The simplified solve's search and
-device items stay in that report and never join the result's own list, so no verdict reads them. A
+device items stay in that report and never join the result's own list; the verdict reads them in
+one place only, for a proof, as below. A
 solution on the simplified circuit says nothing about the full circuit: the five-transistor OTA on
 the realistic device at a common mode of 1.6 V has a tail node on the simplified circuit and none
 found on the full one. Held runs, range ends and runs that hold solved values solve no simplified

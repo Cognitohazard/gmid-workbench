@@ -917,16 +917,16 @@ function noSolutionText(
 const separatingLines = (names: readonly string[]): Line[] =>
   names.length
     ? [
-        t`${upperText(names.map(simplificationNoun).join(' or '))} separates them.`,
-        t`Declare it in the sheet's simplifications.`,
+        t`${upperText(names.map(simplificationWords).join(' or '))}, the analysis finds them apart.`,
+        t`A simplification declared on the sheet solves that circuit beside this one.`,
       ]
     : [];
 
 const simplificationLines = (d: DidNotSettleData): Line[] => separatingLines(d.simplifications);
 
-/** A simplification as a sentence names it: "no channel-length modulation". */
-const simplificationNoun = (name: string): string =>
-  name === 'no-channel-length-modulation' ? 'no channel-length modulation' : name;
+/** A simplification as the opening of a sentence names it: "without channel-length modulation". */
+const simplificationWords = (name: string): string =>
+  SIMPLIFICATION_WORDS[name as SimplificationName] ?? `with ${name}`;
 
 /** A sentence's opening words, with the first letter upper case. */
 const upperText = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
@@ -2125,7 +2125,7 @@ const pinnedName = (key: string): Line => {
 export function simplifiedText(r: SimplifiedReport): FindingText {
   const under = underText(r.declared);
   const lines: Line[] = [];
-  const close = t`The full circuit is solved apart from this, and its verdict does not read it.`;
+  const close = t`The full circuit is solved apart from this.`;
   const names = (ns: readonly string[]): Line => andLines(ns.map((n) => [nm(n)]));
   if (r.outcome === 'not-separated') {
     for (const g of r.together ?? [])
@@ -2133,7 +2133,7 @@ export function simplifiedText(r: SimplifiedReport): FindingText {
     if (r.separatedBy?.length)
       lines.push(t`Declaring ${r.separatedBy.join(' or ')} on the sheet separates them.`);
     lines.push(t`The engine did not search the simplified circuit.`);
-    lines.push(t`The full circuit was searched from the middle of each range.`);
+    lines.push(close);
     return finding(SIMPLIFIED_NAME, unlinked(lines));
   }
   // The sheet's own solved params, searched one at a time in the analysis's order.
@@ -2146,11 +2146,8 @@ export function simplifiedText(r: SimplifiedReport): FindingText {
         own?.status === 'failed' && own.cause.kind === 'did-not-settle'
           ? own.cause.data.members.find((m) => m.unknown === c.name)?.relation.field
           : undefined;
-      const last = c.after[c.after.length - 1];
       lines.push(
-        last !== undefined
-          ? t`${under}, ${relationOf(field ?? 'designConstraint')} of ${nm(c.name)} no longer held after ${nm(last)} was found.`
-          : t`${under}, ${relationOf(field ?? 'designConstraint')} of ${nm(c.name)} no longer held at the end.`,
+        t`${under}, ${relationOf(field ?? 'designConstraint')} of ${nm(c.name)} no longer held when read again after the last search.`,
       );
     }
     lines.push(t`The simplified solution is not used.`);

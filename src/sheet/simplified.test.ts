@@ -26,7 +26,7 @@ import {
 import { loadLibrary, REFS, sheet, table } from './library.fixtures';
 import { resolvedSheet } from './resolve';
 import { designVerdict } from './items';
-import { OPEN_RULINGS, type Cause } from './states';
+import { OPEN_RULINGS, withSimplifiedProof, type Cause } from './states';
 
 const BARE: SheetSimplification[] = ['no-channel-length-modulation'];
 
@@ -261,9 +261,7 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
     expect(lines).toContain('Type the drain voltage in the simplification.');
     for (const l of simplifiedText(r.simplified!).segments)
       expect(standardProblems(l), lineText(l)).toEqual([]);
-    expect(lines[lines.length - 1]).toBe(
-      'The full circuit is solved apart from this, and its verdict does not read it.',
-    );
+    expect(lines[lines.length - 1]).toBe('The full circuit is solved apart from this.');
   });
 
   it('warns of one typed drain voltage over both channel types only where it covers both', () => {
@@ -524,8 +522,10 @@ describe.each(DEVICES)(
       expect(tail.cause.data.set?.map((m) => m.unknown)).toEqual(['V_tail', 'out_share']);
       expect(tail.cause.data.separatedBy).toEqual(['no-channel-length-modulation']);
       const lines = describeItem(tail).lines;
-      expect(lines).toContain('No channel-length modulation separates them.');
-      expect(lines).toContain("Declare it in the sheet's simplifications.");
+      expect(lines).toContain('Without channel-length modulation, the analysis finds them apart.');
+      expect(lines).toContain(
+        'A simplification declared on the sheet solves that circuit beside this one.',
+      );
       for (const l of describeItem(tail).segments)
         expect(standardProblems(l), lineText(l)).toEqual([]);
     });
@@ -553,7 +553,7 @@ describe.each(DEVICES)(
         'With the declared simplifications, V_tail and out_share still read each other.',
         'Declaring no-channel-length-modulation on the sheet separates them.',
         'The engine did not search the simplified circuit.',
-        'The full circuit was searched from the middle of each range.',
+        'The full circuit is solved apart from this.',
       ]);
       for (const l of simplifiedText(r.simplified!).segments)
         expect(standardProblems(l), lineText(l)).toEqual([]);
@@ -580,6 +580,9 @@ describe.each(DEVICES)(
           verdict: 'infeasible',
           failed: [{ kind: 'search', path: [], name: 'V_tail', cause }],
         });
+        // Where the full circuit proved there is no design, its proof stands.
+        const own = { verdict: 'infeasible' as const, failed: [] };
+        expect(withSimplifiedProof(own, r.items!, [proved])).toBe(own);
         // Where the full circuit has a design, it decides.
         const designed = runSheet(fiveT(), tableOf(), undefined, REFS);
         expect(designVerdict(fiveT(), designed.items!, [], [proved])).toEqual(

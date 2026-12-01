@@ -536,7 +536,8 @@ export function withSimplifiedProof(
   design: readonly Item[],
   simplified: readonly Item[] | undefined,
 ): Verdict {
-  if (!simplified?.length || hasDesign(design)) return v;
+  // The full circuit decides where it has a design, and where it proved there is none.
+  if (!simplified?.length || hasDesign(design) || v.verdict === 'infeasible') return v;
   const proved = failedItems(simplified).filter(
     (f) => f.cause.kind === 'no-solution' && !setOf(f.cause),
   );

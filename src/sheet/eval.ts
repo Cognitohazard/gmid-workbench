@@ -1969,6 +1969,8 @@ const OWN_ORDER = new WeakMap<SheetDoc, Map<string, string[][]>>();
  *  `names` alone: the ones that would separate a group of solved params that read each other.
  *  None applied; named only. */
 function separatedBy(doc: SheetDoc, names: readonly string[]): SimplificationName[] {
+  // Whatever the sheet declares: the full circuit's result reads the same with a declaration as
+  // without one.
   if (names.length < 2) return [];
   return SIMPLIFICATION_NAMES.filter((s) =>
     names.every((n) => ownOrder(doc, [s]).some((set) => set.length === 1 && set[0] === n)),
@@ -4488,7 +4490,12 @@ function simplifiedReport(node: NodeRef, full: SheetResult): SimplifiedReport {
     i.status === 'failed' &&
     i.cause.kind === 'did-not-settle' &&
     i.cause.data.why.kind === 'verification'
-      ? [{ name: i.name, after: order.slice(order.indexOf(i.name) + 1) }]
+      ? [
+          {
+            name: i.name,
+            after: order.includes(i.name) ? order.slice(order.indexOf(i.name) + 1) : [],
+          },
+        ]
       : [],
   );
   const report: SimplifiedReport = {

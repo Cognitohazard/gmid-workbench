@@ -41,10 +41,10 @@ describe.each([
     const text = simplifiedText(s);
     expect(text.lines).toEqual([
       'Without channel-length modulation, the engine searched V_br, V_ar, V_b, V_a, V_tail and out_share in turn.',
-      'Without channel-length modulation, the constraint of V_ar no longer held after out_share was found.',
-      'Without channel-length modulation, the constraint of V_br no longer held after out_share was found.',
+      'Without channel-length modulation, the constraint of V_ar no longer held when read again after the last search.',
+      'Without channel-length modulation, the constraint of V_br no longer held when read again after the last search.',
       'The simplified solution is not used.',
-      'The full circuit is solved apart from this, and its verdict does not read it.',
+      'The full circuit is solved apart from this.',
     ]);
     for (const l of text.segments) expect(standardProblems(l), lineText(l)).toEqual([]);
   });
