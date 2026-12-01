@@ -2257,11 +2257,23 @@ function simplificationProblems(doc: SheetDoc): QAWarning[] {
           continue;
         }
         const read = setReads(doc, vds);
-        if (read.length)
+        if (read.length) {
           problem(
             `the drain voltage of the simplification "${name}" declared on ${where} reads ${quoted(read)}, which ${read.length > 1 ? 'are' : 'is'} not a typed value — type it from numbers, constants and typed params`,
             { kind: 'entry', field: 'vds', value: vds, key: read[0], problem: 'not-typed' },
           );
+          continue;
+        }
+        // One signed number over devices of both channel types is right for one of them only, on
+        // tables that keep a p-channel device's voltages negative.
+        const kinds = new Set(coveredDevices(covers).map((d) => d.polarity));
+        if (kinds.size > 1)
+          out.push({
+            rule: 'sheet-simplification',
+            severity: 'warning',
+            message: `the simplification "${name}" declared on ${where} types one drain voltage, ${vds}, for both n-channel and p-channel devices — on a table that keeps p-channel voltages negative, it is right for one channel type only. Declare the typed form on each block entry instead`,
+            location,
+          });
         continue;
       }
       // The bare form, on each device it covers down to a nearer declaration.
@@ -2311,13 +2323,26 @@ const SIMPLIFICATIONS_LOCATION = 'simplifications';
 /** The devices a bare declaration on `doc` covers whose givens declare triode and no diode
  *  connection, by block path (empty for the sheet's own), down to the first block whose entry or
  *  sheet declares a simplification of its own. */
-function triodeCovered(doc: SheetDoc | undefined, at = ''): string[] {
+function triodeCovered(doc: SheetDoc | undefined): string[] {
+  return coveredDevices(doc)
+    .filter((d) => d.givens.region === 'triode' && d.givens.diode !== true)
+    .map((d) => d.at);
+}
+
+/** The devices a declaration on `doc` covers, by block path (empty for the sheet's own), with each
+ *  one's givens and channel type (n where its sheet declares none), down to the first block whose
+ *  entry or sheet declares a simplification of its own. */
+function coveredDevices(
+  doc: SheetDoc | undefined,
+  at = '',
+): { at: string; givens: SheetGivens; polarity: 'n' | 'p' }[] {
   if (!doc) return [];
-  const out: string[] = [];
-  if (doc.givens?.region === 'triode' && doc.givens.diode !== true) out.push(at);
+  const out: { at: string; givens: SheetGivens; polarity: 'n' | 'p' }[] = doc.givens
+    ? [{ at, givens: doc.givens, polarity: doc.polarity === 'p' ? 'p' : 'n' }]
+    : [];
   for (const b of doc.blocks ?? []) {
     if (declaresOwn(b.simplifications) || declaresOwn(b.doc?.simplifications)) continue;
-    out.push(...triodeCovered(b.doc, at ? `${at}${PATH_SEP}${b.name}` : b.name));
+    out.push(...coveredDevices(b.doc, at ? `${at}${PATH_SEP}${b.name}` : b.name));
   }
   return out;
 }

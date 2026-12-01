@@ -1697,7 +1697,8 @@ table already gives a diode-connected device. The object form types the drain vo
 expression of numbers, constants and typed parameters of the declaring sheet, in the sign
 convention of the givens' own `vds`. One typed number reads every covered device at that signed
 value, so on a tree that mixes n- and p-channel devices on signed tables, declare the typed form on
-each block entry rather than once at the top. A diode-connected transistor is the same on both
+each block entry rather than once at the top; validation warns where one typed declaration covers
+both channel types. A diode-connected transistor is the same on both
 circuits.
 Declared on a sheet, it covers that sheet and every block below it; declared on a block entry, it
 covers that block and the blocks below it. The declaration nearest a device is the one it is read

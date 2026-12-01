@@ -635,7 +635,12 @@ function deviceCause(s: SizingReport | undefined, doc: SheetDoc): Cause {
   if (s?.unswept?.length)
     return {
       kind: 'cannot-evaluate',
-      data: { why: 'no-sweep', name: s.unswept.join(', '), reason: s.error ?? '' },
+      data: {
+        why: 'no-sweep',
+        name: s.unswept.join(', '),
+        reason: s.error ?? '',
+        ...(s.bySimplification ? { bySimplification: true as const } : {}),
+      },
     };
   if (s?.needs?.length)
     return {

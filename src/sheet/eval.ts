@@ -451,14 +451,25 @@ function unsweptGiven(
 /** A diode connection on a table with no vds sweep. The connection is read along the whole
  *  vds = vgs diagonal, which only a sweep holds: one characterized drain voltage meets it at a
  *  single gate voltage, so a table taken at one vds is refused like a table with none. */
-function unsweptDiode(table: DeviceTable): Unswept {
-  return {
-    axis: 'vds',
-    reason:
-      `the givens declare a diode connection, which is read where vds = vgs, and the table ` +
-      `cannot give that: it has no vds sweep (${inPlaceOfSweep(table, 'vds')})`,
-    sweep: 'a vds sweep',
-  };
+function unsweptDiode(table: DeviceTable, bySimplification = false): Unswept {
+  // A declared simplification asks for the same diagonal on a device that is not
+  // diode-connected: the cause is the simplification, and a typed drain voltage is the fix.
+  return bySimplification
+    ? {
+        axis: 'vds',
+        reason:
+          `the declared simplification reads the device at a drain voltage equal to its gate ` +
+          `voltage, and the table cannot give that: it has no vds sweep ` +
+          `(${inPlaceOfSweep(table, 'vds')}). Type the drain voltage in the simplification`,
+        sweep: 'a vds sweep',
+      }
+    : {
+        axis: 'vds',
+        reason:
+          `the givens declare a diode connection, which is read where vds = vgs, and the table ` +
+          `cannot give that: it has no vds sweep (${inPlaceOfSweep(table, 'vds')})`,
+        sweep: 'a vds sweep',
+      };
 }
 
 /** The refusal of one device, said once for everything its table lacks — so its author learns
@@ -493,6 +504,7 @@ function applyGivensBias(
   scope: Scope,
   warn: (w: QAWarning) => void,
   lacking: Unswept[],
+  bySimplification = false,
 ):
   | {
       table: DeviceTable;
@@ -544,7 +556,7 @@ function applyGivensBias(
         range: [live.values[0], live.values[live.values.length - 1]],
       };
       t = fold.table;
-    } else lacking.push(unsweptDiode(t));
+    } else lacking.push(unsweptDiode(t, bySimplification));
   }
 
   // Every sized device states its drain voltage, whatever its table holds: a table that sweeps
@@ -782,6 +794,9 @@ function runSizing(
   warn: (w: QAWarning) => void,
   causeOf: (src: unknown) => string | undefined,
   perturb?: SizeQuery['perturb'],
+  /** The device is read on its diode diagonal because a declared simplification says so, not
+   *  because it is diode-connected (see simplifiedGivens). */
+  bySimplification = false,
 ): { report: SizingReport; point: RegionPoint } {
   // Every sizing failure surfaces an error warning AND an ok:false report, so the feasibility
   // aggregate fails closed no matter which path failed (no silent unsized "feasible" design). A
@@ -847,8 +862,20 @@ function runSizing(
     if (refused) lacking.push(refused);
   }
 
-  const sliced = applyGivensBias(b, atLength(table, L), values, scope, warn, lacking);
-  if ('error' in sliced) return fail(sliced.error, sliced, sliced.from);
+  const sliced = applyGivensBias(
+    b,
+    atLength(table, L),
+    values,
+    scope,
+    warn,
+    lacking,
+    bySimplification,
+  );
+  if ('error' in sliced) {
+    const refused = fail(sliced.error, sliced, sliced.from);
+    if (bySimplification && sliced.unswept?.includes('vds')) refused.report.bySimplification = true;
+    return refused;
+  }
 
   // A length beyond the ones the table holds, or a stated bias beyond its sweep, is a read beyond
   // the table: refused before anything is sized on the table's edge.
@@ -2140,6 +2167,7 @@ function evaluateOnce(
         node.perturb?.device === OWN_DEVICE
           ? { key: node.perturb.key, factor: node.perturb.factor }
           : undefined,
+        node.covered?.vds === 'own-gate' && doc.givens.diode !== true,
       )
     : undefined;
   const sizing = sized?.report;

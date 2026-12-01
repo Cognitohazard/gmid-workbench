@@ -117,8 +117,15 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
     for (const l of simplifiedText(s).segments)
       expect(standardProblems(l), lineText(l)).toEqual([]);
     expect(lines).toContain(
-      `At these values on the full circuit, the constraint of V_tail is off by ${simple ? '−3.07 mV' : '−863 µV'}.`,
+      `At these values on the full circuit, the constraint of V_tail on this sheet is off by ${simple ? '−3.07 mV' : '−863 µV'}.`,
     );
+    // The names in these statements link to no item: every item of the result is the full
+    // circuit's.
+    expect(
+      simplifiedText(s)
+        .segments.flat()
+        .filter((g) => g.ref !== undefined),
+    ).toEqual([]);
   });
 
   it('solves the same circuit as the one written out by hand, each child on its own circuit', () => {
@@ -137,7 +144,15 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
       undefined,
       REFS,
     );
-    expect(fullOf(r)).toBe(JSON.stringify(plain));
+    // The one difference is validation's warning that one typed number covers both channel types.
+    const mixed = r.warnings.filter((w) => w.rule === 'sheet-simplification');
+    expect(mixed).toHaveLength(1);
+    expect(mixed[0].severity).toBe('warning');
+    expect(mixed[0].message).toContain('declared on the sheet');
+    expect(mixed[0].message).toContain('both n-channel and p-channel devices');
+    expect(fullOf({ ...r, warnings: r.warnings.filter((w) => !mixed.includes(w)) })).toBe(
+      JSON.stringify(plain),
+    );
     expect(r.simplified!.declared[0].vds).toBe(0.9);
     for (const name of ['V_tail', 'out_share']) {
       const p = doc.params.find((q) => q.name === name)!;
@@ -244,6 +259,59 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
       expect(standardProblems(l), lineText(l)).toEqual([]);
     expect(lines[lines.length - 1]).toBe(
       'The full circuit is solved apart from this, and its verdict does not read it.',
+    );
+  });
+
+  it('warns of one typed drain voltage over both channel types only where it covers both', () => {
+    const doc = resolved(fiveT());
+    const typed: SheetSimplification[] = [{ name: 'no-channel-length-modulation', vds: '0.9' }];
+    const said = (d: SheetDoc): string[] =>
+      validateSheet(d)
+        .filter((w) => w.rule === 'sheet-simplification')
+        .map((w) => w.location ?? '');
+    expect(said({ ...doc, simplifications: typed })).toEqual(['simplifications']);
+    // The bare form, and a typed form on one n-channel block entry, read each device right.
+    expect(said({ ...doc, simplifications: BARE })).toEqual([]);
+    expect(
+      said({
+        ...doc,
+        blocks: doc.blocks!.map((b) => (b.name === 'tail' ? { ...b, simplifications: typed } : b)),
+      }),
+    ).toEqual([]);
+  });
+
+  it('names the simplification, not a diode connection, where a table holds one drain voltage', () => {
+    const at = { vds: { min: 0.6, max: 0.6, step: 0.05 } };
+    const t = simple
+      ? generateDemoDevice({ ...at, vsb: { min: 0, max: 0.9, step: 0.05 } })
+      : generateEkvDevice(at);
+    const doc = sheet('stages/source-follower.json');
+    const r = runSheet({ ...doc, simplifications: BARE }, t, undefined, REFS);
+    const own = r.simplified!.items.find((i) => i.kind === 'device' && !i.path.length)!;
+    expect(own.status === 'failed' && own.cause.kind).toBe('cannot-evaluate');
+    if (own.status !== 'failed' || own.cause.kind !== 'cannot-evaluate') return;
+    expect(own.cause.data.bySimplification).toBe(true);
+    expect(own.cause.data.reason).toContain('declared simplification');
+    expect(own.cause.data.reason).not.toContain('declare a diode connection');
+    expect(describeItem(own).lines).toEqual([
+      'The device of this sheet cannot be sized.',
+      'The simplification reads it at a drain voltage equal to its gate voltage.',
+      'The table holds no sweep of vds, so it holds no such voltage.',
+      'Type the drain voltage in the simplification.',
+    ]);
+    for (const l of describeItem(own).segments)
+      expect(standardProblems(l), lineText(l)).toEqual([]);
+  });
+
+  it('says the full circuit holds each relation of this sheet where it does', () => {
+    // A sheet whose relations the simplification leaves within tolerance on this device.
+    const doc = sheet(
+      simple ? 'otas/differential-pair-tail.json' : 'stages/cs-amp-diode-load.json',
+    );
+    const r = runSheet({ ...doc, simplifications: BARE }, tableOf(), undefined, REFS);
+    expect(r.simplified!.outcome).toBe('found');
+    expect(simplifiedText(r.simplified!).lines).toContain(
+      'At these values the full circuit holds each relation of this sheet to its tolerance.',
     );
   });
 

@@ -1647,6 +1647,10 @@ export interface SizingReport {
    *  failed sizing, and what marks it as REFUSED: the table cannot answer for this device at
    *  all, which no knob, search range or re-bias changes (see refusedIn). `error` says why. */
   unswept?: string[];
+  /** On a sizing refused for want of a vds sweep (`unswept`): the drain voltage was asked for by a
+   *  declared simplification, which reads the device at its own gate voltage, and not by the
+   *  device's own connection. */
+  bySimplification?: true;
   /** Where the device's thermal-noise figures (`vnth_m`, `svth_m`, `gamma`) come from: the table's
    *  own noise, or the γ = GAMMA_DEFAULT estimate (see noiseSource). A fact about the table it was
    *  sized on, carried on the sizing so a result can say which its noise rows are. Present on a

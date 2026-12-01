@@ -1545,6 +1545,13 @@ function cannotEvaluateText(d: CannotEvaluateData, ref?: ItemRef): Line[] {
   if (ref?.kind === 'device') {
     const sized = t`${subject} cannot be sized.`;
     if (d.why === 'no-column') return [sized, t`The table holds no column for ${nm(d.name)}.`];
+    if (d.why === 'no-sweep' && d.bySimplification)
+      return [
+        sized,
+        t`The simplification reads it at a drain voltage equal to its gate voltage.`,
+        t`The table holds no sweep of ${andLines(d.name.split(', ').map((a) => [nm(a)]))}, so it holds no such voltage.`,
+        t`Type the drain voltage in the simplification.`,
+      ];
     if (d.why === 'no-sweep')
       return [
         sized,
@@ -2114,17 +2121,17 @@ export function simplifiedText(r: SimplifiedReport): FindingText {
     const cost = r.cost ?? [];
     if (cost.length && cost.every((c) => Math.abs(c.lhs - c.rhs) <= c.tolerance))
       lines.push(
-        t`At these values the full circuit holds each relation of the sheet to its tolerance.`,
+        t`At these values the full circuit holds each relation of this sheet to its tolerance.`,
       );
     for (const c of cost) {
       const off = c.lhs - c.rhs;
       if (!(Math.abs(off) > c.tolerance)) continue;
       const unit = c.unit ?? quantityUnitOf(c.relation.lhs) ?? quantityUnitOf(c.relation.rhs);
       lines.push(
-        t`At these values on the full circuit, ${relationOf(c.field)} of ${nm(c.name, { kind: 'search', path: [], name: c.name })} is off by ${quantityText(off, unit)}.`,
+        t`At these values on the full circuit, ${relationOf(c.field)} of ${nm(c.name)} on this sheet is off by ${quantityText(off, unit)}.`,
       );
     }
-    return finding(SIMPLIFIED_NAME, lines.map(upperFirst));
+    return finding(SIMPLIFIED_NAME, unlinked(lines.map(upperFirst)));
   }
   const ownGate = r.declared.some((d) => d.vds === 'own-gate');
   for (const i of r.items) {
@@ -2141,5 +2148,11 @@ export function simplifiedText(r: SimplifiedReport): FindingText {
   }
   if (!lines.length) lines.push(t`${under}, the engine found no design on the simplified circuit.`);
   lines.push(t`The full circuit is solved apart from this, and its verdict does not read it.`);
-  return finding(SIMPLIFIED_NAME, distinctLines(lines.map(upperFirst)));
+  return finding(SIMPLIFIED_NAME, unlinked(distinctLines(lines.map(upperFirst))));
+}
+
+/** Lines whose names link to no item: every item of a result is the full circuit's, so a name in a
+ *  statement about the simplified circuit is plain text, never a way to the full circuit's card. */
+function unlinked(lines: readonly Line[]): Line[] {
+  return lines.map((l) => l.map(({ ref: _ref, ...s }) => s));
 }
