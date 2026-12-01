@@ -1422,34 +1422,39 @@ test('operating range: chips report each range end; an end the solve cannot reac
   // demo's business — budgets are tuned for real tables — the report SHAPE is the contract.)
   const chips = sp.locator('.sedge');
   await expect(chips).toHaveCount(2);
-  // Each end is named by the quantity and value its `set` fixes and which end of the range it is,
-  // never by its bare name alone.
+  // Each end is named as the corner it is, by the value the axis takes there, never the bare name
+  // alone; the two ends read apart.
   await expect(chips.nth(0)).toHaveAttribute('data-range-end', 'CM_dc=lo');
-  await expect(chips.nth(0)).toContainText(/CM_dc = [\d.]+ m?V, the low end of the CM_dc axis/);
-  await expect(chips.nth(1)).toContainText(/CM_dc = [\d.]+ m?V, the high end of the CM_dc axis/);
+  await expect(chips.nth(0)).toContainText(/CM_dc = [\d.]+ m?V/);
+  await expect(chips.nth(1)).toContainText(/CM_dc = [\d.]+ m?V/);
+  await expect(chips.nth(0)).toHaveAttribute('title', /^corner at CM_dc = [\d.]+ m?V/);
+  await expect(chips.nth(1)).toHaveAttribute('title', /^corner at CM_dc = [\d.]+ m?V/);
+  const [t0, t1] = await Promise.all([0, 1].map((i) => chips.nth(i).getAttribute('title')));
+  expect(t0!.split('\n')[0]).not.toBe(t1!.split('\n')[0]);
 
   // The strip and the sweep legend both name the QUESTION a range end answers. A chip says
   // whether the held design complies at that end; the curve says by how much. Locked here
   // because the words are the whole point of keeping the two questions apart, and prose drifts
   // silently.
-  await expect(sp.locator('.sedges .glabel')).toHaveText('operating range');
+  await expect(sp.locator('.sedges .glabel')).toHaveText('corners');
   // The second question has its own badge, a count of points: the centre and the two ends.
   // On the demo device the design misses its offset target where it is sized and again at the
   // low end; the high end sits past the table's drain range, so it is no answer.
   await expect(sp.locator('[data-compliance]')).toHaveText(
-    'complies at 0 of 3 points · 2 fail · 1 no answer',
+    'complies at 0 of 3 corners · 2 fail · 1 no answer',
   );
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
   await expect(sp.locator('[data-verdict-reason]')).toContainText('offset-spec');
   await expect(chips.nth(0)).toHaveAttribute('data-verdict', 'non-compliant');
   await expect(chips.nth(1)).toHaveAttribute('data-verdict', 'undetermined');
   await sp.locator('.swsel select').selectOption('CM_dc');
+  // The range ends join the sweep only with its range-points switch on.
+  await sp.locator('[data-sweep-range]').check();
   // The sweep runs in the background and the chart lands when it is done.
   await expect(sp.locator('.pchart canvas')).toBeVisible({ timeout: 60_000 });
-  await expect(sp.locator('.skey')).toContainText('margin at CM_dc = ', { timeout: 60_000 });
-  await expect(sp.locator('.skey')).toContainText('the low end of the CM_dc axis');
+  await expect(sp.locator('.skey')).toContainText('worst margin at CM_dc = ', { timeout: 60_000 });
   await expect(sp.locator('[data-sweep-caption]')).toContainText(
-    'each sample holds its OWN design',
+    'a corner line is each design’s worst margin',
   );
   // With a range there is more than one point to read, so every check row says where it is
   // tightest — at this one condition, its own operating point or a named range end.
@@ -1465,7 +1470,7 @@ test('operating range: chips report each range end; an end the solve cannot reac
   await expect(chips.nth(0)).toContainText('? undetermined');
   await expect(chips.nth(0)).toContainText('because');
   await expect(sp.locator('[data-compliance]')).toHaveText(
-    'complies at 0 of 3 points · 1 fail · 2 no answer',
+    'complies at 0 of 3 corners · 1 fail · 2 no answer',
   );
 });
 
@@ -1504,7 +1509,7 @@ test('design sheet: evaluation runs off the page — it stays responsive, says s
   await expect(sp.locator('[data-sweeping]')).toHaveText('sweeping gm_id_in…');
   await expect.poll(() => workers).toBeGreaterThan(before);
   await expect(sp.locator('.pchart canvas')).toBeVisible({ timeout: 60_000 });
-  await expect(sp.locator('.scap', { hasText: 'margin (%) vs' })).toContainText('gm_id_in');
+  await expect(sp.locator('[data-axis-title="x"]')).toContainText('gm_id_in');
   await expect(sp.locator('[data-busy]')).toHaveCount(0);
 
   expect(errors).toEqual([]);
@@ -1638,7 +1643,7 @@ test('operating range: a range end that was not run reads as a question nobody a
   // (asked, unanswered) apart from the two ends (never asked).
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
   await expect(sp.locator('[data-compliance]')).toHaveText(
-    'complies at 0 of 3 points · 1 no answer · 2 not run',
+    'complies at 0 of 3 corners · 1 no answer · 2 not run',
   );
   await expect(sp.locator('[data-not-evaluated]')).toContainText('The run is not complete.');
 
@@ -2333,7 +2338,7 @@ test('design sheet: each device’s operating point, the current at each held wi
   // enters at vdd leaves at ground. Listed per wire, not added up.
   const delivered = sp.locator('[data-delivered]');
   await expect(delivered).toContainText(
-    /^current delivered at each held wire: .*gnd -[\d.]+ µA.*vdd [\d.]+ µA/,
+    /^current delivered at each fixed wire: .*gnd -[\d.]+ µA.*vdd [\d.]+ µA/,
   );
 
   // Every wire's voltage and how it was found: a held wire, or the devices it was reached through.

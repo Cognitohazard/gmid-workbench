@@ -74,12 +74,29 @@ describe('rangeEndNames', () => {
     );
   });
 
+  it('names a corner by its values, and adds which end only where two would read the same', () => {
+    const axes = (lo: string, hi: string): SheetDoc => ({
+      ...doc([]),
+      operatingAxes: [
+        { param: 'CM_dc', lo, hi },
+        { param: 'CM_hi', lo: '1.4', hi: '1.6' },
+      ],
+    });
+    const apart = [...rangeEndNames(axes('0.9', '1.3')).values()];
+    expect(apart).toContain('CM_dc = 900 mV, CM_hi = 1.4 V');
+    expect(new Set(apart).size).toBe(apart.length);
+    const same = [...rangeEndNames(axes('0.9', '0.9')).values()];
+    expect(same).toContain('CM_dc = 900 mV, CM_hi = 1.4 V (low CM_dc, low CM_hi)');
+    expect(new Set(same).size).toBe(same.length);
+  });
+
   it('names a library sheet’s ends from its run, and says where an end a message quotes is', () => {
     const five = sheet('otas/five-transistor-ota.json');
     const res = runSheet(five, table, undefined, REFS);
     const names = rangeEndNames(five, res.rangeEnds);
-    expect(names.get('CM_dc=lo')).toMatch(/^CM_dc = .+ V, the low end of the CM_dc axis$/);
-    expect(names.get('CM_dc=hi')).toMatch(/^CM_dc = .+ V, the high end of the CM_dc axis$/);
+    expect(names.get('CM_dc=lo')).toMatch(/^CM_dc = [^,]+ V$/);
+    expect(names.get('CM_dc=hi')).toMatch(/^CM_dc = [^,]+ V$/);
+    expect(names.get('CM_dc=lo')).not.toBe(names.get('CM_dc=hi'));
     expect(namingRangeEnds('range end "CM_dc=hi" moves it; range end "other" too', names)).toBe(
       `range end "CM_dc=hi" (${names.get('CM_dc=hi')}) moves it; range end "other" too`,
     );

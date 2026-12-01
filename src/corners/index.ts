@@ -93,6 +93,7 @@ import type {
 } from '../sheet';
 import {
   SWEEP_POINTS,
+  bindingCheck,
   clampMargin,
   dcInputs,
   evaluateSheet,
@@ -911,7 +912,7 @@ function runSet(
         reason: 'no-base',
         message:
           'several conditions are asked about and none is designated nominal — the design ' +
-          'has to be sized at one condition before it can be held at the others',
+          'has to be sized at one condition before it can be checked at the others',
       }),
     );
 
@@ -1106,7 +1107,7 @@ function runPrepared(
       {
         kind: 'runtime-evaluation',
         on: held.unheld.map(valueRef),
-        message: `no gate bias was recorded for the held ${held.unheld.join(', ')}`,
+        message: `no gate bias was recorded for the fixed ${held.unheld.join(', ')}`,
       },
     ]);
 
@@ -1569,6 +1570,22 @@ function readChecks(
       ? { blocks: at.blocks.map((b) => ({ ...b, ...readChecks(b, items, [...path, b.name]) })) }
       : {}),
   };
+}
+
+/**
+ * The check that decides one point of a run: the worst failing hard check there, else the one
+ * closest to failing (bindingCheck, limitingCheck), with its margin clamped like every margin
+ * comparison. Read only where the point's checks were measured — the same points the aggregate's
+ * tightest margin is read over — so `undefined` at a point not run, without an answer, or with no
+ * finite margin. `index` is the point's place in run.points: 0 is the centre.
+ */
+export function pointCheck(
+  run: ConditionRun,
+  index: number,
+): { id: string; marginPct: number } | undefined {
+  const m = measuredPoints([run]).find((p) => p.point === run.points[index]);
+  const c = m && (bindingCheck(m.at) ?? limitingCheck(m.at));
+  return c && { id: c.id, marginPct: clampMargin(c.marginPct) };
 }
 
 /** Where one check comes closest to failing, or fails worst, over every measured point. */
