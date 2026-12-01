@@ -2388,6 +2388,11 @@ export function simplifiedText(r: SimplifiedReport): FindingText {
       t`${under}, ${withheldClause({ ...ref, cause: i.cause.kind })} on the simplified circuit.`,
     );
     lines.push(...textOf(i.cause, ref).segments);
+    // A proof on this circuit is about this circuit: the full circuit keeps couplings it drops.
+    if (i.cause.kind === 'no-solution')
+      lines.push(
+        t`This proves nothing about the full circuit, which has the couplings this one drops.`,
+      );
     // A device read at its own gate voltage past the drain voltages its table holds: the fix is
     // a typed drain voltage.
     if (ownGate && readsDrainOutside(i.cause))
