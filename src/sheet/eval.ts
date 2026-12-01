@@ -3579,13 +3579,16 @@ function proofOf(
       reason: { kind: 'group', members: [u.p.name, ...also.map((o) => o.p.name)] },
     };
   const rec = ctx.searchedEnds?.get(u.p.name);
-  if (!rec) return { shown: false, reason: { kind: 'level' } };
+  if (!rec) return { shown: false, reason: { kind: 'no-record' } };
   const { direction, earlier } = walkedRelation(ctx, rec);
   if (!direction.shown) return direction;
   const blocked = earlier.find((name) => !oneRoot(ctx, name, new Set([u.p.name])));
-  return blocked === undefined
-    ? direction
-    : { shown: false, reason: { kind: 'earlier', name: blocked } };
+  if (blocked !== undefined) return { shown: false, reason: { kind: 'earlier', name: blocked } };
+  // A sheet that declares a simplification is also solved on its simplified circuit: a proof made
+  // here, on the full circuit, says which circuit it is about.
+  return !ctx.circuit && declaresSimplification(ctx.doc)
+    ? { ...direction, fullCircuit: true }
+    : direction;
 }
 
 /** Whether a param of the node, found before the search that reads it, is shown to have only one

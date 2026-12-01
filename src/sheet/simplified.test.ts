@@ -412,7 +412,8 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
     expect(lines[0]).toBe(
       'Without channel-length modulation, V_tail has no solution on the simplified circuit.',
     );
-    expect(lines).toContain('CM_in only rises with V_tail, so no solution exists.');
+    expect(lines).toContain('CM_in minus CM_dc only rises with V_tail, so its size only shrinks.');
+    expect(lines).toContain('It is below zero at both ends, so no solution exists.');
     expect(lines).toContain(
       'This proves nothing about the full circuit, which has the couplings this one drops.',
     );

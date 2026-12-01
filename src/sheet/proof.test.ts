@@ -11,6 +11,8 @@ import { holdHardware } from './coverage';
 import { analyzeStructure } from './structure';
 import { verdictOf, type Cause, type Item } from './states';
 import { withColumns } from '../demo';
+import { CONSTANTS } from '../constants';
+import { DEVICE_NAMES, META_PUBLISHED } from './types';
 import type { DeviceTable } from '../types';
 import type { SheetDoc, SheetVar } from './types';
 
@@ -41,10 +43,13 @@ function searchCause(items: readonly Item[] | undefined, name: string): Cause {
 
 /** Every line a reader sees for a cause keeps the message standard. */
 function expectStandard(c: Cause): readonly string[] {
-  const lines = textOf(c).lines;
-  // The line that quotes the constraint as the sheet writes it is the relation's own words.
-  for (const l of lines)
-    if (!l.startsWith('The constraint of')) expect(standardProblems(l), l).toEqual([]);
+  const { segments, lines } = textOf(c);
+  // The line that quotes the constraint as the sheet writes it is the relation's own words. A name
+  // or an expression stands as one word, as the standard reads it.
+  segments.forEach((seg, k) => {
+    if (!lines[k].startsWith('The constraint of'))
+      expect(standardProblems(seg), lines[k]).toEqual([]);
+  });
   return lines;
 }
 
@@ -70,7 +75,8 @@ describe.each(DEVICES)('a search forced to fail, on %s', (_, tableOf) => {
     // The verdict of a proof on the simplified circuit stays with its open ruling.
     expect(r.verdict?.verdict).toBe('undetermined');
     const lines = expectStandard(c);
-    expect(lines).toContain('CM_in only rises with V_tail, so no solution exists.');
+    expect(lines).toContain('CM_in minus CM_dc only rises with V_tail, so its size only shrinks.');
+    expect(lines).toContain('It is below zero at both ends, so no solution exists.');
     expect(causeMessage(c)).toMatch(/so no solution exists$/);
   });
 
@@ -249,9 +255,11 @@ describe('a full circuit proved to have no solution', () => {
         },
       },
     });
-    expect(expectStandard(c)).toContain(
-      'The left side only rises with V_s, so no solution exists.',
+    const proved = expectStandard(c);
+    expect(proved).toContain(
+      'The left side minus the right side only rises with V_s, so its size only grows.',
     );
+    expect(proved).toContain('It is above zero at both ends, so no solution exists.');
 
     // The hardware of a design that has a solution, asked where it has none.
     const base = evaluateSheet(follower(0.6), table, undefined);
@@ -414,5 +422,218 @@ describe('a relation the walk cannot follow is not a proof', () => {
       },
     } as unknown as Item;
     expect(verdictOf([notDetermined, ...items]).verdict).toBe('undetermined');
+  });
+});
+
+describe('the review fixes', () => {
+  const constrained = (lhs: string, rhs: string, more: Partial<SheetDoc> = {}): SheetDoc => {
+    const doc = follower(0.2, more);
+    return {
+      ...doc,
+      params: doc.params.map((p) =>
+        p.name === 'V_s' ? ({ ...p, designConstraint: { lhs, rhs } } as SheetVar) : p,
+      ),
+    };
+  };
+
+  it('reads gamma at a sized level as the device quantity it is, not as the constant', () => {
+    // The only constant names that are also device quantities read from a table, and not table
+    // scalars, are these: each binds to the device where the level is sized.
+    expect(
+      Object.keys(CONSTANTS).filter((k) => DEVICE_NAMES.has(k) && !META_PUBLISHED.has(k)),
+    ).toEqual(['gamma']);
+    const vsb = table.grid.quantities.get('vsb') as Float64Array;
+    const bump = Float64Array.from(vsb, (v) => Math.max(0, 3 * (1 - Math.abs(v - 0.45) / 0.1)));
+    const t = withColumns(table, { gamma: bump });
+    const doc = constrained('V_s + vgs - gamma', 'V_g');
+    const r = runSheet(doc, t);
+    expect(r.verdict?.verdict).toBe('undetermined');
+    expect(searchCause(r.items, 'V_s')).toMatchObject({
+      kind: 'no-crossing',
+      data: { direction: { shown: false, reason: { kind: 'no-rule', quantity: 'gamma' } } },
+    });
+    expect(analyzeStructure(doc).relations.find((x) => x.id === 'c:V_s')?.binds).toMatchObject({
+      gamma: 'd:gamma',
+    });
+  });
+
+  it('says which way the difference moves and whether its size grows or shrinks', () => {
+    // The difference rises from below zero: its size shrinks.
+    const a = expectStandard(
+      searchCause(runSheet(constrained('V_s + vgs', '3 - 0.5*V_s'), table).items, 'V_s'),
+    );
+    expect(a).toContain(
+      'The left side minus the right side only rises with V_s, so its size only shrinks.',
+    );
+    expect(a).toContain('It is below zero at both ends, so no solution exists.');
+    // The right side moves twice as fast as the unknown: nothing is said about its pace.
+    const b = expectStandard(
+      searchCause(runSheet(constrained('V_s', '5 - 2*V_s - vgs'), table).items, 'V_s'),
+    );
+    expect(b).toContain(
+      'The left side minus the right side only rises with V_s, so its size only shrinks.',
+    );
+    expect(b.join(' ')).not.toMatch(/more slowly/);
+  });
+
+  it('names each part of an opposed difference with its own direction', () => {
+    const c = searchCause(runSheet(constrained('V_s', '0.2 + 2*V_s + vgs'), table).items, 'V_s');
+    expect(c).toMatchObject({
+      kind: 'no-crossing',
+      data: {
+        direction: {
+          shown: false,
+          reason: {
+            kind: 'opposed',
+            form: 'difference',
+            parts: [
+              { expr: 'V_s', way: 'rising' },
+              { expr: '0.2 + 2 * V_s + vgs', way: 'rising' },
+            ],
+          },
+        },
+      },
+    });
+    expect(expectStandard(c)).toContain('They move V_s - (0.2 + 2 * V_s + vgs) opposite ways.');
+  });
+
+  it('says that a proof on a sheet that declares a simplification is about the full circuit', () => {
+    const r = runSheet(
+      { ...follower(0.2), simplifications: ['no-channel-length-modulation'] },
+      table,
+    );
+    const c = searchCause(r.items, 'V_s');
+    expect(c).toMatchObject({ kind: 'no-solution', data: { direction: { fullCircuit: true } } });
+    expect(expectStandard(c)).toContain('This proof is about the full circuit.');
+    expect(r.verdict?.verdict).toBe('infeasible');
+  });
+
+  it('says why where the engine kept no record of a search', () => {
+    const c = searchCause(runSheet(constrained('V_s', '0.2 + 2*V_s + vgs'), table).items, 'V_s');
+    if (c.kind !== 'no-crossing') throw new Error('expected no crossing');
+    const lines = expectStandard({
+      ...c,
+      data: { ...c.data, direction: { shown: false, reason: { kind: 'no-record' } } },
+    });
+    expect(lines).toContain(
+      'The engine kept no record of the ends of this search, so it did not check its direction.',
+    );
+  });
+
+  it('proves nothing on a sheet that does not determine one design', () => {
+    // A second solved param with no range and no wire to read one from is not determined; the
+    // search for V_s still proves, and the verdict stays undetermined.
+    const doc = follower(0.2);
+    const r = runSheet(
+      {
+        ...doc,
+        params: [
+          ...doc.params,
+          {
+            name: 'Z',
+            value: 0.5,
+            unit: 'V',
+            role: 'choice',
+            designConstraint: { lhs: 'Z', rhs: '1' },
+          } as SheetVar,
+        ],
+      },
+      table,
+    );
+    expect(searchCause(r.items, 'V_s').kind).toBe('no-solution');
+    expect(
+      (r.items ?? []).some((i) => i.status === 'failed' && i.cause.kind === 'not-determined'),
+    ).toBe(true);
+    expect(r.verdict?.verdict).toBe('undetermined');
+  });
+});
+
+// Two followers in a chain: the first puts node a one gate-source voltage below V_g, found over the
+// range its wiring allows; the second hangs from node a and puts node s one more below it. Every
+// transistor is a block, sized from a width and a current or held by its gate and width.
+const nfet = {
+  title: 'Transistor',
+  formatVersion: 2,
+  polarity: 'n',
+  params: [
+    { name: 'W_t', class: 'independent', value: 1e-5, unit: 'm', role: 'spec' },
+    { name: 'I_t', class: 'independent', value: 2e-5, unit: 'A', role: 'spec' },
+    { name: 'L_t', class: 'independent', value: 5e-7, unit: 'm', role: 'spec' },
+    { name: 'vds_t', class: 'independent', value: 0.3, unit: 'V', role: 'spec' },
+    { name: 'vsb_t', class: 'independent', value: 0.3, unit: 'V', role: 'spec' },
+  ],
+  givens: { L: 'L_t', W: 'W_t', id: 'I_t', vds: 'vds_t', vsb: 'vsb_t', region: 'saturation' },
+  equations: [],
+  checks: [],
+  provides: ['vgs'],
+} as unknown as SheetDoc;
+
+function chain(vg: number): SheetDoc {
+  return {
+    title: 'Two followers',
+    formatVersion: 2,
+    polarity: 'n',
+    params: [
+      { name: 'VDD', class: 'independent', value: 0.9, unit: 'V', role: 'spec' },
+      { name: 'V_g', class: 'independent', value: vg, unit: 'V', role: 'spec' },
+      { name: 'V_b', class: 'independent', value: 0.7, unit: 'V', role: 'spec' },
+      {
+        name: 'V_a',
+        value: 0.3,
+        unit: 'V',
+        role: 'choice',
+        designConstraint: { lhs: 'V_a + ma__vgs', rhs: 'V_g' },
+      },
+      {
+        name: 'V_s',
+        value: 0.1,
+        unit: 'V',
+        role: 'choice',
+        designConstraint: { lhs: 'V_s + mb__vgs', rhs: 'V_a' },
+      },
+    ],
+    equations: [],
+    checks: [],
+    blocks: [
+      {
+        name: 'ma',
+        doc: nfet,
+        params: { vds_t: 'VDD - V_a', vsb_t: 'V_a' },
+        nodes: { d: 'vdd', g: 'in', s: 'a', b: 'gnd' },
+      },
+      {
+        name: 'ka',
+        doc: sink,
+        params: { vgs_k: 'V_b', vds_k: 'V_a' },
+        nodes: { d: 'a', g: 'vb', s: 'gnd', b: 'gnd' },
+      },
+      {
+        name: 'mb',
+        doc: nfet,
+        params: { vds_t: 'VDD - V_s', vsb_t: 'V_s' },
+        nodes: { d: 'vdd', g: 'a', s: 's', b: 'gnd' },
+      },
+      {
+        name: 'kb',
+        doc: sink,
+        params: { vgs_k: 'V_b', vds_k: 'V_s' },
+        nodes: { d: 's', g: 'vb', s: 'gnd', b: 'gnd' },
+      },
+    ],
+    levels: { vdd: 'VDD', in: 'V_g', vb: 'V_b' },
+  } as unknown as SheetDoc;
+}
+
+describe('a proof that rests on another node found first', () => {
+  it('is proved where that node was found strictly over the range its wiring allows', () => {
+    const r = runSheet(chain(0.75), table);
+    expect(r.items?.find((i) => i.kind === 'search' && i.name === 'V_a')?.status).toBe('ok');
+    const c = searchCause(r.items, 'V_s');
+    expect(c).toMatchObject({
+      kind: 'no-solution',
+      data: { direction: { shown: true, way: 'rising', strict: true } },
+    });
+    expect(r.verdict?.verdict).toBe('infeasible');
+    expectStandard(c);
   });
 });

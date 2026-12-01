@@ -27,7 +27,9 @@ export interface Shown {
 export type ExpressionReason =
   /** A name the expression reads has no direction given for it. */
   | { readonly kind: 'unknown-name'; readonly name: string }
-  /** Two parts of a sum, difference, min, max, par or product move opposite ways. */
+  /** Two parts of a sum, difference, min, max, par or product move the whole opposite ways. Each
+   *  part is given with its own direction, which for a part subtracted, or for a factor of a
+   *  negative product, is not the way it moves the whole. */
   | {
       readonly kind: 'opposed';
       readonly form: 'sum' | 'difference' | 'product' | 'quotient' | 'min' | 'max' | 'par';
@@ -329,8 +331,11 @@ function opposed(
   n: ExprNode,
   parts: readonly ExprNode[],
   dirs: readonly Shown[],
+  own: readonly Shown[] = dirs,
 ): NotShown<ExpressionReason> {
-  // Name the first moving part and the first part that moves against it.
+  // Name the first part that moves the whole, and the first that moves it the other way, each with
+  // its own direction: a part subtracted, or multiplied by a negative factor, moves the whole
+  // against its own way.
   const i = dirs.findIndex((d) => d.way !== 'constant');
   const j = dirs.findIndex((d) => d.way !== 'constant' && d.way !== dirs[i].way);
   return notShown({
@@ -338,8 +343,8 @@ function opposed(
     form,
     expr: printExpr(n),
     parts: [
-      { expr: printExpr(parts[i]), way: dirs[i].way },
-      { expr: printExpr(parts[j]), way: dirs[j].way },
+      { expr: printExpr(parts[i]), way: own[i].way },
+      { expr: printExpr(parts[j]), way: own[j].way },
     ],
   });
 }
@@ -369,7 +374,7 @@ function binary<R>(
       const parts = [da, op === '-' ? reversed(db) : db];
       const common = commonWay(parts);
       return known(
-        common ?? opposed(op === '+' ? 'sum' : 'difference', n, [n.left, n.right], parts),
+        common ?? opposed(op === '+' ? 'sum' : 'difference', n, [n.left, n.right], parts, [da, db]),
         ends,
       );
     }
@@ -451,5 +456,5 @@ function product<R>(
     return notShown({ kind: 'sign', form, expr: printExpr(aNode), values: a.ends });
   // Each factor's contribution: its own direction, reversed where the other factor is negative.
   const parts = [scaled(da, sb || 1), scaled(db, sa || 1)];
-  return commonWay(parts) ?? opposed(form, n, [aNode, bNode], parts);
+  return commonWay(parts) ?? opposed(form, n, [aNode, bNode], parts, [da, db]);
 }

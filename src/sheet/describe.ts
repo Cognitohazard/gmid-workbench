@@ -240,7 +240,7 @@ function noSolutionMessage(
 /** What a proved search tells the author: the circuit can put the wire nowhere else, and the
  *  relation only moves one way across that range. */
 const provedAdvice = (d: SearchData & NoSolutionRead): string =>
-  `The circuit can put the wire nowhere else, and ${lineText(monotonicText(d))}, so no solution ` +
+  `The circuit can put the wire nowhere else, and across it ${lineText(monotonicText(d))} without reaching zero, so no solution ` +
   `exists`;
 
 /** The message of searches that did not settle. */
@@ -703,20 +703,28 @@ const sidesOf = (r: { lhs: string; rhs: string }): { lhs: Line; rhs: Line } =>
     ? { lhs: nameText(r.lhs), rhs: nameText(r.rhs) }
     : { lhs: t`the left side`, rhs: t`the right side` };
 
-/** What a monotonic relation would mean, in the words of its two sides: the right side changes
- *  more slowly than the unknown where the left side is the unknown itself; the left side only
- *  rises or falls where the right reads only typed values, so it is the same everywhere; otherwise
- *  the gap between them only grows or only shrinks. The way is read from the left side minus the
- *  right. Two equal end values do not make a side constant. */
+/** What a shown direction says about a relation, and no more: which way the left side minus the
+ *  right side moves with the unknown and, from its sign at the two ends, which it keeps, whether
+ *  its size grows or shrinks. The way is the shown one, else the one the ends read. */
 function monotonicText(d: SearchData & NoSolutionRead): Line {
   const { lhs, rhs } = sidesOf(d.relation);
   const U = unknownName(d);
   const [lo, hi] = d.ends;
-  const rises = hi.lhs - hi.rhs >= lo.lhs - lo.rhs;
-  if (d.relation.lhs.trim() === d.unknown) return t`${rhs} changes more slowly than ${U}`;
-  if (d.relation.rhsFixed) return t`${lhs} ${rises ? 'only rises' : 'only falls'} with ${U}`;
-  return t`the gap between the two sides only ${rises ? 'grows' : 'shrinks'} with ${U}`;
+  const g0 = lo.lhs - lo.rhs;
+  const g1 = hi.lhs - hi.rhs;
+  const rises = d.direction?.shown ? d.direction.way === 'rising' : g1 >= g0;
+  const above = g0 > 0 && g1 > 0;
+  const below = g0 < 0 && g1 < 0;
+  const way = rises ? 'rises' : 'falls';
+  if (!above && !below) return t`${lhs} minus ${rhs} only ${way} with ${U}`;
+  const grows = above === rises ? 'grows' : 'shrinks';
+  return t`${lhs} minus ${rhs} only ${way} with ${U}, so its size only ${grows}`;
 }
+
+/** Which side of zero the left side minus the right side stays on across a search with no
+ *  crossing. */
+const provedSide = (d: SearchData & NoSolutionRead): string =>
+  d.ends[0].lhs - d.ends[0].rhs > 0 ? 'above' : 'below';
 
 /** The unit the two sides of a relation are quoted in: the relation's own, or, until the relation
  *  carries one, the unknown's where the unknown is a level. */
@@ -930,6 +938,10 @@ function proofReasonLines(d: SearchData, r: ProofReason): Line[] {
       return [
         t`On ${partName(r.device)}, the ${proofQuantity(r.parts[0].input)} and the ${proofQuantity(r.parts[1].input)} move the ${proofQuantity(r.quantity)} opposite ways.`,
       ];
+    case 'input-not-finite':
+      return [
+        t`The ${proofQuantity(r.input)} of ${partName(r.device)} has no value at an end of the range.`,
+      ];
     case 'input-sign':
       return [
         t`The ${proofQuantity(r.input)} of ${partName(r.device)} is not positive at both ends of the range.`,
@@ -983,6 +995,7 @@ function proofReasonLines(d: SearchData, r: ProofReason): Line[] {
     case 'opposed':
       return [
         t`In ${ex(r.expr)}, ${ex(r.parts[0].expr)} ${goes(r.parts[0].way)} and ${ex(r.parts[1].expr)} ${goes(r.parts[1].way)} with ${U}.`,
+        t`They move ${ex(r.expr)} opposite ways.`,
       ];
     case 'sign':
       return [t`The engine needs the sign of ${ex(r.expr)}, and it is not the same at both ends.`];
@@ -1011,6 +1024,10 @@ function proofReasonLines(d: SearchData, r: ProofReason): Line[] {
       return [t`The relation does not move with ${U}.`];
     case 'block':
       return [t`The search runs inside a block, whose inputs its parent may still be finding.`];
+    case 'no-record':
+      return [
+        t`The engine kept no record of the ends of this search, so it did not check its direction.`,
+      ];
   }
 }
 
@@ -1040,15 +1057,23 @@ function noSolutionText(
       t`${lhs} jumps past ${rhs} at ${U} = ${quantityText(e.at.x, d.unit)} without reaching it.`,
     );
   if (c.kind === 'no-solution') {
-    lines.push(t`${monotonicText(d)}, so no solution exists.`);
-    if (d.direction?.shown) lines.push(...d.direction.checks.map(checkLine));
+    lines.push(
+      t`${monotonicText(d)}.`,
+      t`It is ${provedSide(d)} zero at both ends, so no solution exists.`,
+    );
+    if (d.direction?.shown) {
+      lines.push(...d.direction.checks.map(checkLine));
+      if (d.direction.fullCircuit) lines.push(t`This proof is about the full circuit.`);
+    }
   } else if (c.kind === 'no-crossing') {
     lines.push(t`This is not a proof.`);
     if (e.kind === 'sign' && c.data.notProof === 'not-monotonic')
       lines.push(
         ...(d.direction && !d.direction.shown
           ? proofReasonLines(d, d.direction.reason)
-          : [t`The engine did not show that ${monotonicText(d)}.`]),
+          : [
+              t`The engine did not show that ${sidesOf(d.relation).lhs} minus ${sidesOf(d.relation).rhs} only rises or only falls.`,
+            ]),
       );
   } else if (d.range.from === 'table')
     lines.push(t`Load a table that holds a wider range of lengths.`);

@@ -658,3 +658,36 @@ describe('the device rules on inputs at their edges', () => {
     ).toMatchObject({ shown: false, reason: { kind: 'no-rule', moving: ['l'] } });
   });
 });
+
+describe('inputs with no value at an end', () => {
+  it('are refused by the device rules and by the gm/ID check', () => {
+    const r = deviceDirection(
+      device(
+        simpleTable,
+        'vgs+W',
+        { vgs: motion('rising', 0.55, NaN), W: still(1e-5) },
+        {
+          vds: still(0.6),
+          vsb: still(0.2),
+        },
+      ),
+      'id',
+    );
+    expect(r).toMatchObject({
+      shown: false,
+      reason: { kind: 'input-not-finite', device: 'M1', input: 'vgs' },
+    });
+    expect(
+      gateAtGmIdAlongAxis({
+        device: 'M1',
+        table: simpleTable,
+        L,
+        gmId: NaN,
+        diode: false,
+        axis: 'vsb',
+        range: [0, 0.5],
+        fixed: { vds: 0.6 },
+      }),
+    ).toMatchObject({ shown: false, reason: { kind: 'input-not-finite', input: 'gm_id' } });
+  });
+});

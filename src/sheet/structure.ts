@@ -407,35 +407,23 @@ class Builder {
     return this.bound(lv, expr, post, deviceOk).ids;
   }
 
-  /** What `expr` reads at `lv`, with the expression and each name's unknown kept beside it. A
-   *  name the sheet defines binds to it even where a constant has the same name, as the engine's
-   *  scope reads the sheet's first; `ids` keeps the names the rest of the analysis reads. */
+  /** What `expr` reads at `lv`, with the expression and each name's unknown kept beside it. Every
+   *  identifier is resolved in the engine's own scope order, constants' names included: a param,
+   *  an equation or a device quantity of the level is what the engine reads under a constant's
+   *  name, and binds to it. `ids` keeps the names the rest of the analysis reads. */
   bound(lv: Level, expr: unknown, post: boolean, deviceOk = true): Bound {
     const ids: string[] = [];
     const binds: Record<string, string> = {};
     const free = new Set(namesOf(expr));
     for (const n of identifiersOf(expr)) {
-      const shadow = !free.has(n);
-      if (shadow && !definedAt(lv, n)) continue;
-      const id = shadow
-        ? this.unknown(
-            lv.doc.params.some((p) => p.name === n) ? `p:${lv.path}${n}` : `e:${lv.path}${n}`,
-            lv.doc.params.some((p) => p.name === n) ? 'param' : 'equation',
-            lv.path,
-            `${lv.path}${n}`,
-          )
-        : this.resolve(lv, n, post, deviceOk);
+      const id = this.resolve(lv, n, post, deviceOk);
       if (id === undefined) continue;
-      if (!shadow) ids.push(id);
+      if (free.has(n)) ids.push(id);
       binds[n] = id;
     }
     return { ids, expr: typeof expr === 'string' ? expr : String(expr), at: lv.path, binds };
   }
 }
-
-/** Whether `name` is a param or an equation of the level. */
-const definedAt = (lv: Level, name: string): boolean =>
-  lv.doc.params.some((p) => p.name === name) || lv.doc.equations.some((e) => e.name === name);
 
 /** Every identifier an expression reads, constants' names included, in order of first use; none
  *  where it is not a string or does not parse. */

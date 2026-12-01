@@ -51,7 +51,9 @@ export type ProofReason =
   /** The relation does not move with the unknown at all. */
   | { readonly kind: 'level' }
   /** The search runs inside a block, whose inputs its parent may still be finding. */
-  | { readonly kind: 'block' };
+  | { readonly kind: 'block' }
+  /** The engine kept no record of the two ends this search read. */
+  | { readonly kind: 'no-record' };
 
 /** A relation's direction in its unknown, as a failed search records it: shown rising or falling,
  *  with every table check it rests on, or not shown with one reason. */
@@ -61,6 +63,8 @@ export type ProofDirection =
       readonly way: 'rising' | 'falling';
       readonly strict: boolean;
       readonly checks: readonly TableCheckRecord[];
+      /** The sheet also declares a simplification, and this proof is about its full circuit. */
+      readonly fullCircuit?: true;
     }
   | { readonly shown: false; readonly reason: ProofReason };
 

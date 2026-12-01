@@ -252,3 +252,21 @@ describe('strictness where the computed value does not move', () => {
     });
   });
 });
+
+describe('the parts an opposed form names', () => {
+  it('carry their own direction, not the way they move the whole', () => {
+    expect(expressionDirection('x - y', { x: up(0, 1), y: up(2, 3) })).toMatchObject({
+      reason: {
+        kind: 'opposed',
+        form: 'difference',
+        parts: [
+          { expr: 'x', way: 'rising' },
+          { expr: 'y', way: 'rising' },
+        ],
+      },
+    });
+    expect(expressionDirection('m * y', { m: up(-3, -2), y: up(3, 4) })).toMatchObject({
+      reason: { kind: 'opposed', parts: [{ way: 'rising' }, { way: 'rising' }] },
+    });
+  });
+});

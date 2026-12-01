@@ -71,6 +71,13 @@ export type TableReason =
         { readonly input: string; readonly way: Shown['way'] },
       ];
     }
+  /** An input has no finite value at an end of the range. */
+  | {
+      readonly kind: 'input-not-finite';
+      readonly device: string;
+      readonly input: string;
+      readonly values: readonly [number, number];
+    }
   /** A current or width given is not positive at both ends, so no rule's scaling applies. */
   | {
       readonly kind: 'input-sign';
@@ -256,6 +263,10 @@ export interface GmIdAlongAxis {
  */
 export function gateAtGmIdAlongAxis(inp: GmIdAlongAxis): TableDirection {
   const { device, L, gmId: g, axis, fixed } = inp;
+  if (!Number.isFinite(g))
+    return notShown({ kind: 'input-not-finite', device, input: 'gm_id', values: [g, g] });
+  if (!inp.range.every(Number.isFinite))
+    return notShown({ kind: 'input-not-finite', device, input: axis, values: inp.range });
   const lo = Math.min(inp.range[0], inp.range[1]);
   const hi = Math.max(inp.range[0], inp.range[1]);
   if (!BIAS_AXES.includes(axis) || (inp.diode && axis === 'vds'))
@@ -966,6 +977,14 @@ export function deviceDirection<R>(
   const inputs = all.filter(reads);
   const failed = inputs.find(([, i]) => !i.dir.shown);
   if (failed) return failed[1].dir as NotShown<R>;
+  const missing = inputs.find(([, i]) => !i.ends.every(Number.isFinite));
+  if (missing)
+    return notShown({
+      kind: 'input-not-finite',
+      device,
+      input: missing[0],
+      values: missing[1].ends,
+    });
   // An input whose two ends are equal does not move, whatever direction it is given.
   const way = (i: InputMotion<R>): Shown =>
     i.ends[0] === i.ends[1] ? shownWay('constant', false) : (i.dir as Shown);

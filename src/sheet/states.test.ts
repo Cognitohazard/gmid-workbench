@@ -458,7 +458,7 @@ group('the texts a reader sees, by the message standard', () => {
         'CM_in is 0.562 V at the low end and 1.64 V at the high end.',
         'CM_dc is 1.75 V.',
         'This is not a proof.',
-        'The engine did not show that CM_in only rises with V_tail.',
+        'The engine did not show that CM_in minus CM_dc only rises or only falls.',
         'The engine held out_share at 0.518 during this search.',
       ],
     });
@@ -497,7 +497,7 @@ group('the texts a reader sees, by the message standard', () => {
     const lines = textOf(c).lines;
     expect(lines).toContain('CM_dc is 1.75 V at both ends.');
     expect(lines).toContain(
-      'The engine did not show that the gap between the two sides only grows with V_tail.',
+      'The engine did not show that CM_in minus CM_dc only rises or only falls.',
     );
   });
 
