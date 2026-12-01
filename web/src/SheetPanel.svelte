@@ -3184,7 +3184,7 @@
       {/if}
       <div class="schart">
         <div class="scy" data-axis-title="y">
-          {curve ? axisTitle(curve.name, curve.unit ?? '') : 'margin to limit (%)'}
+          {curve ? axisTitle(curve.name, curve.unit ?? '') : 'margin (%)'}
         </div>
         <div class="pchart" bind:this={el}></div>
         <div class="scx" data-axis-title="x">{axisTitle(active, sweptUnit)}</div>
