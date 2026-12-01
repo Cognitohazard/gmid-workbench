@@ -219,6 +219,9 @@ export interface SearchData {
   /** The circuit the search ran on, where it is not the full circuit: the simplified circuit, read
    *  under the simplifications the sheet declares (see SimplifiedReport). */
   readonly circuit?: 'simplified';
+  /** For a member of a set that failed: the simplifications the engine evaluates under which the
+   *  structural analysis finds every member of the set alone. Named only, never applied. */
+  readonly separatedBy?: readonly string[];
 }
 
 /** What a search that found no solution read: the two ends of the stretch it searched, and how it
@@ -506,6 +509,9 @@ export type WithheldOn =
 
 /**
  * The choices not yet ruled on, in one place, so that each is a change here alone:
+ *  - `simplifiedProof`: what a proof on the simplified circuit — a search there that ends "no
+ *    solution (proved)" — does to the verdict of a full circuit that has no design. Read in one
+ *    place (withSimplifiedProof). It leaves the verdict undetermined until it is ruled.
  *  - `equationOnly`: the verdict of a sheet that sizes no device and solves nothing, where every
  *    item is ok. It has no design to be feasible; "feasible" stands until its word is ruled.
  *  - `unreadValue`: what a failed or withheld value that no requirement and no output reads
@@ -515,7 +521,28 @@ export type WithheldOn =
 export const OPEN_RULINGS: {
   readonly equationOnly: DesignVerdict;
   readonly unreadValue: 'undetermined' | 'not-calculated';
-} = { equationOnly: 'feasible', unreadValue: 'undetermined' };
+  readonly simplifiedProof: 'undetermined' | 'infeasible';
+} = { equationOnly: 'feasible', unreadValue: 'undetermined', simplifiedProof: 'undetermined' };
+
+/**
+ * The verdict of a sheet, given what its simplified circuit proved (SimplifiedReport.items): the
+ * one place that reads OPEN_RULINGS.simplifiedProof. Where the full circuit has a design, the full
+ * circuit decides and `v` stands. Where it has none, a search on the simplified circuit that ends
+ * "no solution (proved)", not as a member of a set, gives the verdict the ruling names; while that
+ * ruling is undetermined, `v` stands. A search that only found no solution proves nothing.
+ */
+export function withSimplifiedProof(
+  v: Verdict,
+  design: readonly Item[],
+  simplified: readonly Item[] | undefined,
+): Verdict {
+  if (!simplified?.length || hasDesign(design)) return v;
+  const proved = failedItems(simplified).filter(
+    (f) => f.cause.kind === 'no-solution' && !setOf(f.cause),
+  );
+  if (!proved.length || OPEN_RULINGS.simplifiedProof === 'undetermined') return v;
+  return { verdict: 'infeasible', failed: proved };
+}
 
 /**
  * The cause of a search that found no solution in what it searched, from its data — where its
@@ -573,17 +600,32 @@ export function memberOf(c: Cause): string | undefined {
 }
 
 /** A member's own cause with its set recorded, where the cause can carry one. */
-export function withSet(c: Cause, set: readonly SearchData[]): Cause | undefined {
+export function withSet(
+  c: Cause,
+  set: readonly SearchData[],
+  separatedBy: readonly string[] = [],
+): Cause | undefined {
+  const by = separatedBy.length ? { separatedBy } : {};
   switch (c.kind) {
     case 'no-solution':
-      return { kind: c.kind, data: { ...c.data, set } };
+      return { kind: c.kind, data: { ...c.data, set, ...by } };
     case 'no-crossing':
-      return { kind: c.kind, data: { ...c.data, set } };
+      return { kind: c.kind, data: { ...c.data, set, ...by } };
     case 'none-in-range':
-      return { kind: c.kind, data: { ...c.data, set } };
+      return { kind: c.kind, data: { ...c.data, set, ...by } };
     case 'cannot-evaluate':
       return c.data.unevaluable
-        ? { kind: c.kind, data: { ...c.data, unevaluable: { ...c.data.unevaluable, set } } }
+        ? {
+            kind: c.kind,
+            data: {
+              ...c.data,
+              unevaluable: {
+                ...c.data.unevaluable,
+                member: { ...c.data.unevaluable.member, ...by },
+                set,
+              },
+            },
+          }
         : undefined;
     case 'limit':
       return c.data.limit === 'probes' ? { kind: c.kind, data: { ...c.data, set } } : undefined;
