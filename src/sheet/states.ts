@@ -215,6 +215,8 @@ export interface SearchData {
     readonly name: string;
     readonly value: number;
     readonly unit?: string;
+    /** The member was still at the simplified circuit's value it started from. */
+    readonly start?: 'simplified';
   }[];
   /** The circuit the search ran on, where it is not the full circuit: the simplified circuit, read
    *  under the simplifications the sheet declares (see SimplifiedReport). */

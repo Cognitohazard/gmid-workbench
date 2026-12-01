@@ -872,9 +872,10 @@ const setLines = (d: SearchData): Line[] =>
 
 /** The other members of a set, where the engine held each during the search. */
 const givenLines = (d: SearchData): Line[] =>
-  (d.given ?? []).map(
-    (o) =>
-      t`The engine held ${nameText(o.name)} at ${quantityText(o.value, o.unit)} during this search.`,
+  (d.given ?? []).map((o) =>
+    o.start === 'simplified'
+      ? t`The engine held ${nameText(o.name)} at ${quantityText(o.value, o.unit)}, its value on the simplified circuit, during this search.`
+      : t`The engine held ${nameText(o.name)} at ${quantityText(o.value, o.unit)} during this search.`,
   );
 
 function noSolutionText(
@@ -2126,14 +2127,52 @@ export function simplifiedText(r: SimplifiedReport): FindingText {
   const under = underText(r.declared);
   const lines: Line[] = [];
   const close = t`The full circuit is solved apart from this.`;
+  // Where the full circuit's own searches started: from the values found here, or, where this
+  // circuit found none to start from, from the middle of each range.
+  const st = r.start;
   const names = (ns: readonly string[]): Line => andLines(ns.map((n) => [nm(n)]));
+  // What each member of a group of the full circuit was held at while another was searched: its
+  // value here where the full circuit's wiring allows it, else the middle of its range, and why.
+  // Only a member of a group is held while another is searched, so only those are named.
+  const from = st ? st.from.filter((n) => st.grouped.includes(n)) : [];
+  const middle = st ? st.middle.filter((n) => st.grouped.includes(n)) : [];
+  const fromMiddle: Line[] = !st?.grouped.length
+    ? []
+    : !from.length
+      ? [
+          t`On the full circuit, each member of a group was held at the middle of its range until found.`,
+        ]
+      : !middle.length
+        ? [
+            t`On the full circuit, each member of a group was held at its simplified value until it was found.`,
+          ]
+        : [
+            from.length > 1
+              ? t`On the full circuit, ${names(from)} were held at their simplified values until found.`
+              : t`On the full circuit, ${names(from)} was held at its simplified value until found.`,
+            middle.length > 1
+              ? t`On the full circuit, ${names(middle)} were held at the middle of their ranges until found.`
+              : t`On the full circuit, ${names(middle)} was held at the middle of its range until found.`,
+          ];
+  // A device the full circuit cannot size at the simplified values sends every member to the
+  // middle; the wires that refused some of them are then not why.
+  for (const u of st?.unsized ?? [])
+    fromMiddle.push(
+      t`The simplified values were not used, since the full circuit cannot size ${partName(u.device)} at them.`,
+    );
+  if (!st?.unsized?.length)
+    for (const f of st?.refused ?? [])
+      fromMiddle.push(
+        t`On the simplified circuit, ${nm(f.name)} is ${quantityText(f.value, f.unit)}, ${f.side} wire ${nm(f.wire)} at ${quantityText(f.at, f.unit)}.`,
+        t`The full circuit's wiring puts it ${f.side === 'below' ? 'above' : 'below'} that wire, so it was held at the middle of its range.`,
+      );
   if (r.outcome === 'not-separated') {
     for (const g of r.together ?? [])
       lines.push(t`With the declared simplifications, ${names(g)} still read each other.`);
     if (r.separatedBy?.length)
       lines.push(t`Declaring ${r.separatedBy.join(' or ')} on the sheet separates them.`);
     lines.push(t`The engine did not search the simplified circuit.`);
-    lines.push(close);
+    lines.push(...fromMiddle, close);
     return finding(SIMPLIFIED_NAME, unlinked(lines));
   }
   // The sheet's own solved params, searched one at a time in the analysis's order.
@@ -2151,19 +2190,43 @@ export function simplifiedText(r: SimplifiedReport): FindingText {
       );
     }
     lines.push(t`The simplified solution is not used.`);
-    lines.push(close);
+    lines.push(...fromMiddle, close);
     return finding(SIMPLIFIED_NAME, unlinked(lines.map(upperFirst)));
   }
   if (r.outcome === 'found') {
     const values = Object.entries(r.values).map(
       ([k, v]) => t`${pinnedName(k)} = ${quantityText(v, r.units?.[k])}`,
     );
-    lines.push(t`${under}, the simplified circuit has ${andLines(values)}.`);
+    // Three values to a line, so a sheet that solves many reads one sentence at a time.
+    for (let k = 0; k < values.length; k += 3)
+      lines.push(
+        k === 0
+          ? t`${under}, the simplified circuit has ${andLines(values.slice(k, k + 3))}.`
+          : t`The simplified circuit also has ${andLines(values.slice(k, k + 3))}.`,
+      );
     lines.push(...r.declared.map((d) => readAtText(d, r.declared.length > 1)));
     lines.push(t`A diode-connected transistor is the same on both circuits.`);
     lines.push(t`These values are not the design, which is solved on the full circuit.`);
+    lines.push(...fromMiddle);
+    if (st) {
+      const times = st.repetitions === 1 ? '1 repetition' : `${st.repetitions} repetitions`;
+      if (!st.settled) lines.push(t`The full circuit did not find every value.`);
+      else if (st.repetitions !== undefined) lines.push(t`The full circuit settled in ${times}.`);
+    }
     const cost = r.cost ?? [];
-    if (cost.length && cost.every((c) => Math.abs(c.lhs - c.rhs) <= c.tolerance))
+    // A device the full circuit cannot size at these values leaves the relations that read it
+    // without a cost, so nothing is said to hold.
+    for (const u of r.unread ?? []) {
+      lines.push(
+        t`At these values the full circuit cannot size ${partName(u.device)}, and no relation that reads it has a cost.`,
+      );
+      if (u.outside) lines.push(...outsideTableText(u.outside));
+    }
+    if (
+      !r.unread?.length &&
+      cost.length &&
+      cost.every((c) => Math.abs(c.lhs - c.rhs) <= c.tolerance)
+    )
       lines.push(
         t`At these values the full circuit holds each relation of this sheet to its tolerance.`,
       );
@@ -2192,7 +2255,7 @@ export function simplifiedText(r: SimplifiedReport): FindingText {
   }
   if (!r.items.some((i) => i.status === 'failed'))
     lines.push(t`${under}, the engine found no design on the simplified circuit.`);
-  lines.push(close);
+  lines.push(...fromMiddle, close);
   return finding(SIMPLIFIED_NAME, unlinked(distinctLines(lines.map(upperFirst))));
 }
 
