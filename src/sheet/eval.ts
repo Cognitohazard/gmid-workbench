@@ -4715,6 +4715,10 @@ function withFullCircuit(
       ...(repetitions !== undefined ? { repetitions } : {}),
       ...(read?.refused.length ? { refused: read.refused } : {}),
       ...(read?.unsized ? { unsized: read.unsized } : {}),
+      grouped: solvePlan(doc)
+        .filter((set) => set.length > 1)
+        .flat()
+        .filter((n) => own.includes(n)),
     },
   };
   if (report.outcome !== 'found' || !raw) return withStart;

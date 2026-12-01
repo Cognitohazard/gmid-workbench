@@ -1722,8 +1722,9 @@ Where a declaration covers a tree that solves something, a run of the sheet does
    wires in an order the full circuit cannot, and both are then held at the middle. Before the
    searches, the full circuit is evaluated once with each member where it would be held; if a
    device cannot be sized there, every member is held at the middle instead, and the report names
-   that device and why. Each search still brackets its own range and takes no starting value. After any other outcome every member
-   is held at the middle, as it would be with nothing declared. On the library sheets, on both test devices, the result was the same either way to
+   that device and why. Each search still brackets its own range and takes no starting value.
+   After any other outcome every member is held at the middle, as it would be with nothing
+   declared. On the library sheets, on both test devices, the result was the same either way to
    within 3 parts in 10 million, in the same number of repetitions. The report says which start
    each parameter had;
 3. where every solved parameter was found on the simplified circuit, it evaluates the full circuit

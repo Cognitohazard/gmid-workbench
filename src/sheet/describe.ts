@@ -2133,23 +2133,26 @@ export function simplifiedText(r: SimplifiedReport): FindingText {
   const names = (ns: readonly string[]): Line => andLines(ns.map((n) => [nm(n)]));
   // What each member of a group of the full circuit was held at while another was searched: its
   // value here where the full circuit's wiring allows it, else the middle of its range, and why.
-  const fromMiddle: Line[] = !st
+  // Only a member of a group is held while another is searched, so only those are named.
+  const from = st ? st.from.filter((n) => st.grouped.includes(n)) : [];
+  const middle = st ? st.middle.filter((n) => st.grouped.includes(n)) : [];
+  const fromMiddle: Line[] = !st?.grouped.length
     ? []
-    : !st.from.length
+    : !from.length
       ? [
           t`On the full circuit, each member of a group was held at the middle of its range until found.`,
         ]
-      : !st.middle.length
+      : !middle.length
         ? [
             t`On the full circuit, each member of a group was held at its simplified value until it was found.`,
           ]
         : [
-            st.from.length > 1
-              ? t`On the full circuit, ${names(st.from)} were held at their simplified values until found.`
-              : t`On the full circuit, ${names(st.from)} was held at its simplified value until found.`,
-            st.middle.length > 1
-              ? t`On the full circuit, ${names(st.middle)} were held at the middle of their ranges until found.`
-              : t`On the full circuit, ${names(st.middle)} was held at the middle of its range until found.`,
+            from.length > 1
+              ? t`On the full circuit, ${names(from)} were held at their simplified values until found.`
+              : t`On the full circuit, ${names(from)} was held at its simplified value until found.`,
+            middle.length > 1
+              ? t`On the full circuit, ${names(middle)} were held at the middle of their ranges until found.`
+              : t`On the full circuit, ${names(middle)} was held at the middle of its range until found.`,
           ];
   // A device the full circuit cannot size at the simplified values sends every member to the
   // middle; the wires that refused some of them are then not why.

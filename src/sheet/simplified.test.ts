@@ -508,7 +508,8 @@ describe.each(DEVICES)(
         const s = r.simplified!;
         expect(s.order, file).toEqual(order);
         expect(s.outcome, file).toBe('found');
-        expect(s.start, file).toEqual({
+        // Which of them are in a group is pinned on its own (see the start sentences).
+        expect({ ...s.start, grouped: undefined }, file).toEqual({
           from: doc.params.filter((p) => order.includes(p.name)).map((p) => p.name),
           middle: [],
           settled: true,
@@ -544,7 +545,12 @@ describe.each(DEVICES)(
       expect(tail.cause.data.set).toBeUndefined();
       expect(Number(tail.cause.data.ends[1].lhs.toFixed(3))).toBe(simple ? 1.647 : 1.731);
       // Not found here, so the full circuit starts every search from the middle.
-      expect(s.start).toEqual({ from: [], middle: ['V_tail', 'out_share'], settled: false });
+      expect(s.start).toEqual({
+        from: [],
+        middle: ['V_tail', 'out_share'],
+        settled: false,
+        grouped: ['V_tail', 'out_share'],
+      });
       expect(simplifiedText(s).lines).toContain(
         'On the full circuit, each member of a group was held at the middle of its range until found.',
       );
@@ -586,7 +592,13 @@ describe.each(DEVICES)(
         order: ['V_tail', 'out_share'],
         together: [['V_tail', 'out_share']],
         separatedBy: ['no-channel-length-modulation'],
-        start: { from: [], middle: ['V_tail', 'out_share'], settled: true, repetitions: 2 },
+        start: {
+          from: [],
+          middle: ['V_tail', 'out_share'],
+          settled: true,
+          repetitions: 2,
+          grouped: ['V_tail', 'out_share'],
+        },
       });
       const lines = simplifiedText(r.simplified!).lines;
       expect(lines).toEqual([
@@ -748,6 +760,20 @@ describe('the full circuit held at the simplified values, where its wiring allow
     );
     for (const l of simplifiedText(r.simplified!).segments)
       expect(standardProblems(l), lineText(l)).toEqual([]);
+  });
+
+  it('names only members of a group in the start sentences', () => {
+    const r = set('multistage/fd-telescopic-ota.json', {}, true);
+    const st = r.simplified!.start!;
+    // V_b is searched alone: it is in the data, but no sentence says it was held.
+    expect([...st.from, ...st.middle]).toContain('V_b');
+    expect(st.grouped).not.toContain('V_b');
+    expect(st.grouped.length).toBeGreaterThan(1);
+    const held = simplifiedText(r.simplified!).lines.filter((l) =>
+      l.startsWith('On the full circuit,'),
+    );
+    expect(held.length).toBeGreaterThan(0);
+    for (const l of held) expect(l).not.toMatch(/\bV_b\b/);
   });
 
   it('claims no relation holds where the held evaluation cannot size a device', () => {

@@ -1858,6 +1858,9 @@ export interface SimplifiedReport {
      *  beyond its table where that is why. Where any is named, every param started from the
      *  middle of its range. */
     unsized?: { device: string; outside?: OutsideTable }[];
+    /** The params of `from` and `middle` that are members of a group, searched while the others
+     *  of their group are held; a param searched alone reads no held value of its own. */
+    grouped: string[];
   };
   /** Each device the cost evaluation could not size, by its path (empty for the sheet's own), with
    *  its read beyond its table where that is why: no relation that reads it has a cost. */
