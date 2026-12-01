@@ -3399,7 +3399,13 @@ const rangeOf = (u: Unknown, lo: number, hi: number): string => rangeText(lo, hi
 /** A node as a search sees it: where each solved param stands (`at`), and the params a failed
  *  search of this node has not found, withheld from every probe with their causes (see
  *  withUnfound) — empty until one fails. */
-type SolveContext = NodeRef & { at: Record<string, number>; unfound?: ReadonlyMap<string, string> };
+type SolveContext = NodeRef & {
+  at: Record<string, number>;
+  unfound?: ReadonlyMap<string, string>;
+  /** The params still at the simplified circuit's value they started from (NodeRef.start): none
+   *  has landed on this circuit yet. */
+  seeded?: Set<string>;
+};
 
 /** `lhs - rhs` of an unknown's relation at an evaluated probe; undefined when either side does
  *  not resolve to a finite number. Diagnostics go to `warn`, swallowed by default: a relation
@@ -3479,6 +3485,7 @@ function searchDataOf(ctx: SolveContext, u: Unknown, also: readonly Unknown[]): 
             name: o.p.name,
             value: ctx.at[o.p.name],
             ...(o.p.unit !== undefined ? { unit: o.p.unit } : {}),
+            ...(ctx.seeded?.has(o.p.name) ? { start: 'simplified' as const } : {}),
           })),
         }
       : {}),
@@ -4108,8 +4115,8 @@ function holdsAt(
  *
  * A member whose search fails inside a set has failed with the others where they happened to
  * stand, so its failure says nothing about the set: it is reported as the set not settling, never
- * as the member having no solution. On the first sweep, where the others may still sit at the
- * middle of their ranges, such a member is searched again after others have landed before
+ * as the member having no solution. On the first sweep, where the others may still sit where they
+ * started, such a member is searched again after others have landed before
  * anything is reported.
  */
 function settle(
@@ -4123,7 +4130,8 @@ function settle(
   for (let sweep = 0; sweep < solveSweeps; sweep++) {
     moves = set.map(() => 0);
     // On the first sweep a member that finds nothing — no root, or nothing that evaluates — was
-    // searched with members it reads still at the middle of their ranges. It is put back at the
+    // searched with members it reads still where they started: the middle of their ranges, or the
+    // simplified circuit's values (NodeRef.start). It is put back at the
     // end of that sweep's order and searched again once others have landed, and again after that
     // while something new has landed since it was last put back. Each putting back needs a new
     // landing, and a sweep has only so many, so this ends. Only a budget that ran out, which
@@ -4176,6 +4184,7 @@ function settle(
       }
       moves[i] = Math.abs(found.x - ctx.at[u.p.name]);
       ctx.at[u.p.name] = found.x;
+      ctx.seeded?.delete(u.p.name);
       slope[u.p.name] = found.slope;
       res = found.res;
       landed++;
@@ -4326,7 +4335,10 @@ function solveNode(node: NodeRef): SheetResult {
 
   const at: Record<string, number> = {};
   for (const u of unknowns) at[u.p.name] = node.start?.[u.p.name] ?? (u.lo + u.hi) / 2;
-  const ctx: SolveContext = { ...node, at, unfound };
+  const seeded = new Set(
+    unknowns.filter((u) => node.start?.[u.p.name] !== undefined).map((u) => u.p.name),
+  );
+  const ctx: SolveContext = { ...node, at, unfound, ...(seeded.size ? { seeded } : {}) };
   const byName = new Map(unknowns.map((u) => [u.p.name, u]));
   const plan = (
     node.order
@@ -4377,6 +4389,7 @@ function solveNode(node: NodeRef): SheetResult {
       const found = searchStaged(ctx, set[0], []);
       if (found.ok) {
         at[set[0].p.name] = found.x;
+        seeded.delete(set[0].p.name);
         slope[set[0].p.name] = found.slope;
       }
       outcome = found;
@@ -4449,17 +4462,13 @@ const freshBudget = (settings: Settings): SolveBudget => ({
 });
 
 /**
- * The sheet solved on its simplified circuit, and what that costs on the full circuit (see
- * SimplifiedReport). `node` is the top of the tree as the full circuit was solved, and `full` that
- * solve's own result.
- *
- * 1. The tree is solved exactly as the full circuit is, on the simplified circuit: each device a
- *    declaration covers is read as it says (simplifiedGivens).
- * 2. Where every solved param was found there, the full circuit is evaluated once with each of
- *    them held at those values, and the top sheet's relations are read there.
- *
- * Each runs on a budget of its own, so the full circuit's result is the same whether or not the
- * sheet declares anything. Nothing here is read back into that result.
+ * The sheet solved on its simplified circuit (see SimplifiedReport), before the full circuit is:
+ * each device a declaration covers is read as it says (simplifiedGivens), and the sheet's own
+ * solved params are searched one at a time in the structural analysis's order. `node` is the top
+ * of the tree as the full circuit will be solved. It runs on a budget of its own, so the full
+ * circuit's budget is untouched. The full circuit reads one thing back: where every solved param
+ * was found here, its own searches start from these values (simplifiedStart). What this costs on
+ * the full circuit is read once that is solved (withFullCircuit).
  */
 function simplifiedReport(node: NodeRef): { report: SimplifiedReport; raw?: SheetResult } {
   const { doc, settings } = node;

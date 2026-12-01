@@ -1719,13 +1719,14 @@ Where a declaration covers a tree that solves something, a run of the sheet does
    each other is searched one member at a time with the others held at the simplified values
    rather than at the middle of their ranges. Each search still brackets its own range and takes no
    starting value. Anywhere else every parameter starts from the middle, as it would with nothing
-   declared. On the library sheets the result is the same either way, to within 3 parts in 10
-   million, in the same number of repetitions; the report says which start each parameter had;
+   declared. On the library sheets, on both test devices, the result was the same either way to
+   within 3 parts in 10 million, in the same number of repetitions. The report says which start
+   each parameter had;
 3. where every solved parameter was found on the simplified circuit, it evaluates the full circuit
    once more with each of them held at those values, and reads each relation of the sheet there:
    what the simplification costs.
 
-Steps 1 and 3 are reported beside the result, as `simplified` on the sheet result (see
+Steps 1 and 3, and the start of step 2, are reported beside the result, as `simplified` on the sheet result (see
 `SimplifiedReport`), and `simplifiedText` gives their sentences. The simplified solve's search and
 device items stay in that report and never join the result's own list; the verdict reads them in
 one place only, for a proof, as below. A

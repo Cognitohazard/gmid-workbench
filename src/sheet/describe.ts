@@ -872,9 +872,10 @@ const setLines = (d: SearchData): Line[] =>
 
 /** The other members of a set, where the engine held each during the search. */
 const givenLines = (d: SearchData): Line[] =>
-  (d.given ?? []).map(
-    (o) =>
-      t`The engine held ${nameText(o.name)} at ${quantityText(o.value, o.unit)} during this search.`,
+  (d.given ?? []).map((o) =>
+    o.start === 'simplified'
+      ? t`The engine held ${nameText(o.name)} at ${quantityText(o.value, o.unit)}, its value on the simplified circuit, during this search.`
+      : t`The engine held ${nameText(o.name)} at ${quantityText(o.value, o.unit)} during this search.`,
   );
 
 function noSolutionText(

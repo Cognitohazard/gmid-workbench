@@ -1,7 +1,8 @@
 // A declared simplification: the sheet is solved on its simplified circuit beside the full one, and
-// reported apart. The full circuit's result is the same with the declaration as without it; the
-// simplified circuit's values, and what they cost on the full circuit, are read on both test
-// devices: the simple one of the library goldens and the realistic one (src/demo/ekv.ts).
+// reported apart. The full circuit lands where it lands with nothing declared, starting from the
+// simplified values where that circuit found them all; the simplified circuit's values, and what
+// they cost on the full circuit, are read on both test devices: the simple one of the library
+// goldens and the realistic one (src/demo/ekv.ts).
 
 import { describe, expect, it } from 'vitest';
 import { generateDemoDevice } from '../demo';
@@ -542,6 +543,11 @@ describe.each(DEVICES)(
       if (tail.status !== 'failed' || tail.cause.kind !== 'no-crossing') return;
       expect(tail.cause.data.set).toBeUndefined();
       expect(Number(tail.cause.data.ends[1].lhs.toFixed(3))).toBe(simple ? 1.647 : 1.731);
+      // Not found here, so the full circuit starts every search from the middle.
+      expect(s.start).toEqual({ from: [], middle: ['V_tail', 'out_share'], settled: false });
+      expect(simplifiedText(s).lines).toContain(
+        'The full circuit started from the middle of each range.',
+      );
     });
 
     it('names the simplification that would separate a group that does not settle, and applies none', () => {
@@ -669,6 +675,17 @@ describe.each(DEVICES)(
         const reasons = verdictText(r.verdict!).map(lineText).join(' ');
         expect(reasons).not.toMatch(/0\.799/);
         expect(describeItem(tail).lines.join(' ')).not.toMatch(/0\.799|simplified/);
+        // A member held where it started says so, where that start is the simplified circuit's value.
+        if (tail.status === 'failed' && tail.cause.kind === 'no-crossing') {
+          const given = [{ name: 'out_share', value: 0.5, start: 'simplified' as const }];
+          const held: Item = {
+            ...tail,
+            cause: { ...tail.cause, data: { ...tail.cause.data, given } },
+          };
+          expect(describeItem(held).lines).toContain(
+            'The engine held out_share at 0.5, its value on the simplified circuit, during this search.',
+          );
+        }
       }
     });
   },
