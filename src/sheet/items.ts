@@ -635,7 +635,12 @@ function deviceCause(s: SizingReport | undefined, doc: SheetDoc): Cause {
   if (s?.unswept?.length)
     return {
       kind: 'cannot-evaluate',
-      data: { why: 'no-sweep', name: s.unswept.join(', '), reason: s.error ?? '' },
+      data: {
+        why: 'no-sweep',
+        name: s.unswept.join(', '),
+        reason: s.error ?? '',
+        ...(s.bySimplification ? { bySimplification: true as const } : {}),
+      },
     };
   if (s?.needs?.length)
     return {
@@ -904,6 +909,7 @@ export const FINDING_CAUSES: Readonly<Record<string, FindingRead>> = {
   'sheet-check': entryNotWellFormed('check'),
   'sheet-tol': entryNotWellFormed('tolerance'),
   'sheet-givens': entryNotWellFormed('device'),
+  'sheet-simplification': entryNotWellFormed('simplification'),
   // Errors that already have their item, written where they were raised: a failed search, an
   // equation that gives no number, a block whose values from its parent did not resolve.
   'sheet-solve': 'covered',

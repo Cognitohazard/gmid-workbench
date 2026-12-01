@@ -37,7 +37,15 @@ export interface NotReadData {
   readonly rule?: string;
   /** For a field that is not well formed: the kind of entry it is in, as its rule knows it. */
   readonly entry?:
-    'param' | 'selector' | 'check' | 'tolerance' | 'device' | 'block' | 'expression' | 'range-end';
+    | 'param'
+    | 'selector'
+    | 'check'
+    | 'tolerance'
+    | 'device'
+    | 'block'
+    | 'expression'
+    | 'range-end'
+    | 'simplification';
   /** For a field that is not well formed: the field, its value as the sheet writes it (absent
    *  where the field is missing), and for a field that maps names, the key. */
   readonly field?: {
@@ -126,6 +134,9 @@ export interface CannotEvaluateData {
   /** For the check a declared region adds: the device it tests, and what gave no number: the
    *  device, which is not sized, or its drain-source voltage or vdsat. */
   readonly region?: { readonly device: string; readonly missing: 'device' | 'vds' | 'vdsat' };
+  /** For a device refused for want of a vds sweep: the drain voltage was asked for by a declared
+   *  simplification, not by the device's own connection. */
+  readonly bySimplification?: true;
   /** For an equation that gives no number: the names it reads, among the sheet's values, that
    *  give no number themselves. Empty where each gives one, so its own arithmetic gives none. */
   readonly notFinite?: readonly string[];
@@ -205,6 +216,9 @@ export interface SearchData {
     readonly value: number;
     readonly unit?: string;
   }[];
+  /** The circuit the search ran on, where it is not the full circuit: the simplified circuit, read
+   *  under the simplifications the sheet declares (see SimplifiedReport). */
+  readonly circuit?: 'simplified';
 }
 
 /** What a search that found no solution read: the two ends of the stretch it searched, and how it
