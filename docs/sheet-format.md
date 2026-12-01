@@ -1695,7 +1695,10 @@ Under `no-channel-length-modulation`, each transistor the declaration covers tha
 diode-connected is read at a drain voltage equal to its own gate voltage, the diode diagonal its
 table already gives a diode-connected device. The object form types the drain voltage instead: an
 expression of numbers, constants and typed parameters of the declaring sheet, in the sign
-convention of the givens' own `vds`. A diode-connected transistor is the same on both circuits.
+convention of the givens' own `vds`. One typed number reads every covered device at that signed
+value, so on a tree that mixes n- and p-channel devices on signed tables, declare the typed form on
+each block entry rather than once at the top. A diode-connected transistor is the same on both
+circuits.
 Declared on a sheet, it covers that sheet and every block below it; declared on a block entry, it
 covers that block and the blocks below it. The declaration nearest a device is the one it is read
 under.

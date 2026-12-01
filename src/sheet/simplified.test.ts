@@ -184,6 +184,37 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
     expect(r.simplified!.values.out_share).toBeCloseTo(plain.values.out_share, 9);
   });
 
+  it('reads the typed drain voltage of a block with the values its parent gives the block', () => {
+    const doc = resolved(fiveT());
+    const withVx = (set: string): SheetDoc => ({
+      ...doc,
+      blocks: doc.blocks!.map((b) =>
+        b.name === 'tail' && b.doc
+          ? {
+              ...b,
+              params: { ...b.params, VX: set },
+              doc: {
+                ...b.doc,
+                params: [...b.doc.params, { name: 'VX', value: 0.3 }],
+                simplifications: [{ name: 'no-channel-length-modulation', vds: 'VX' }],
+              },
+            }
+          : b,
+      ),
+    });
+    const r = runSheet(withVx('0.7'), tableOf(), undefined, REFS);
+    expect(r.simplified!.declared).toEqual([
+      { name: 'no-channel-length-modulation', vds: 0.7, at: ['tail'] },
+    ]);
+    expect(simplifiedText(r.simplified!).lines).toContain(
+      'On the simplified circuit, each transistor in block tail and below has its drain at 0.7 V.',
+    );
+    // Set from a solved value, the drain voltage would move with the search: refused.
+    const moving = validateSheet(withVx('V_tail')).filter((w) => w.rule === 'sheet-simplification');
+    expect(moving.map((w) => w.location)).toEqual(['tail']);
+    expect(moving[0].message).toContain('"V_tail"');
+  });
+
   it('says where a device read at its own gate voltage leaves its table, and how to fix it', () => {
     // A table whose drain sweep stops below its gate sweep, and an input pair driven hard enough
     // that its gate voltage lies between the two.
@@ -325,6 +356,7 @@ describe('the declaration in a stored sheet', () => {
           'not-a-simplification',
           { name: 'no-channel-length-modulation', vds: 0.9 },
           { name: 'no-channel-length-modulation', vds: 'VDD/2', extra: 1 },
+          { name: 'no-channel-length-modulation' },
           7,
         ],
         blocks: [{ name: 'b', ref: 'x', simplifications: 'no-channel-length-modulation' }],
@@ -337,11 +369,12 @@ describe('the declaration in a stored sheet', () => {
       'not-a-simplification',
       { name: 'no-channel-length-modulation', vds: '0.9' },
       { name: 'no-channel-length-modulation', vds: 'VDD/2' },
+      { name: 'no-channel-length-modulation' },
     ]);
     expect([...lost].sort()).toEqual([
       'blocks[0].simplifications',
       'simplifications[3].extra',
-      'simplifications[4]',
+      'simplifications[5]',
     ]);
   });
 });

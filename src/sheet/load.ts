@@ -62,10 +62,13 @@ function carriedSimplifications(
     if (e && typeof e === 'object' && !Array.isArray(e)) {
       const o = e as Record<string, unknown>;
       const vds = typeof o.vds === 'number' && Number.isFinite(o.vds) ? String(o.vds) : o.vds;
-      if (typeof o.name === 'string' && typeof vds === 'string') {
+      // An object with no drain voltage is kept as written, so validation names what it lacks.
+      if (typeof o.name === 'string' && (typeof vds === 'string' || vds === undefined)) {
         for (const k of Object.keys(o))
           if (!SIMPLIFICATION_KEYS.has(k)) lost?.push(`${at}simplifications[${i}].${k}`);
-        return [{ name: o.name as SheetSimplification & string, vds } as SheetSimplification];
+        return [
+          { name: o.name, ...(vds !== undefined ? { vds } : {}) } as unknown as SheetSimplification,
+        ];
       }
     }
     lost?.push(`${at}simplifications[${i}]`);

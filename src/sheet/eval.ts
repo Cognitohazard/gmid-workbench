@@ -1369,6 +1369,7 @@ function evalBlocks(
     circuit,
     covered,
     path: here,
+    declared,
   }: NodeRef,
   values: Record<string, number>,
   scope: Scope,
@@ -1518,15 +1519,7 @@ function evalBlocks(
       settings,
       found?.blocks.get(block.name),
       held(block.name, pinned, perturb),
-      circuit
-        ? {
-            circuit,
-            path,
-            ...((declarationIn(block.simplifications, parent, path) ?? covered)
-              ? { covered: declarationIn(block.simplifications, parent, path) ?? covered }
-              : {}),
-          }
-        : {},
+      circuit ? childCircuit(declared, circuit, path, covered, block, parent) : {},
     );
 
     // Roll up child warnings, attributed to the block (so a child error fails the
@@ -1733,7 +1726,7 @@ function evaluateChild(
   settings: Settings,
   found?: FoundNode,
   hold: Pick<NodeRef, 'pinned' | 'perturb'> = {},
-  simplified: Pick<NodeRef, 'circuit' | 'covered' | 'path'> = {},
+  simplified: Pick<NodeRef, 'circuit' | 'covered' | 'path' | 'declared'> = {},
 ): SheetResult {
   const values = doc.params.map((p) => p.value);
   const opts = { budget, settings, found, ...hold, ...simplified };
@@ -1752,6 +1745,7 @@ function evaluateChild(
     // The simplified circuit of a child is another evaluation than its full circuit, and so is
     // each declaration that may cover it.
     (simplified.circuit ? `|simplified:${JSON.stringify(simplified.covered ?? null)}` : '');
+  // A child read back from memory read its own declaration when it was evaluated.
   const known = budget.children.get(key);
   if (known && budget.left > known.cost) {
     budget.counted += known.cost;
@@ -1914,6 +1908,40 @@ interface NodeRef {
   /** On the simplified circuit, this node's path from the top, which a declaration on it or on
    *  one of its block entries is reported at. */
   path?: readonly string[];
+  /** On the simplified circuit, each declaration as it was read, by where it is declared: shared
+   *  by the whole tree, so the report gives the drain voltage a typed declaration was read at with
+   *  the values its sheet was given. */
+  declared?: Map<string, SimplificationRead>;
+}
+
+/** How a block is evaluated on the simplified circuit: covered by its entry's declaration, else by
+ *  the one covering its parent; its own document's, read where it is evaluated, is nearer still. */
+function childCircuit(
+  declared: NodeRef['declared'],
+  circuit: 'simplified',
+  path: readonly string[],
+  covered: SimplificationRead | undefined,
+  block: SheetBlock,
+  parent: SheetDoc,
+): Pick<NodeRef, 'circuit' | 'covered' | 'path' | 'declared'> {
+  const own = noted(
+    declared,
+    declarationIn(block.simplifications, parent, path),
+    `entry:${path.join(PATH_SEP)}`,
+  );
+  const by = own ?? covered;
+  return { circuit, path, ...(by ? { covered: by } : {}), ...(declared ? { declared } : {}) };
+}
+
+/** Note a declaration read on the simplified circuit (NodeRef.declared); none where nothing is
+ *  declared there. */
+function noted(
+  declared: NodeRef['declared'],
+  read: SimplificationRead | undefined,
+  where: string,
+): SimplificationRead | undefined {
+  if (read && declared) declared.set(where, read);
+  return read;
 }
 
 /** The first simplification a list declares that the engine evaluates, read where it is declared:
@@ -1931,13 +1959,11 @@ function declarationIn(
     if (typeof s === 'string') return { name: name as SimplificationName, vds: 'own-gate', at };
     const values: Record<string, number> = {};
     for (const p of doc.params) if (Number.isFinite(p.value)) values[p.name] = p.value;
-    const vds = evalFinite(
-      (s as { vds?: unknown }).vds as string,
-      values,
-      scalarScope(values),
-      NO_WARN,
-      'simplification vds',
-    );
+    const written = (s as { vds?: unknown }).vds;
+    const vds =
+      typeof written === 'string'
+        ? evalFinite(written, values, scalarScope(values), NO_WARN, 'simplification vds')
+        : undefined;
     return { name: name as SimplificationName, vds: vds ?? NaN, at };
   }
   return undefined;
@@ -2491,6 +2517,7 @@ interface NodeOptions extends EvaluateOptions {
   circuit?: NodeRef['circuit'];
   covered?: NodeRef['covered'];
   path?: NodeRef['path'];
+  declared?: NodeRef['declared'];
 }
 
 /**
@@ -2517,7 +2544,11 @@ function evaluateNode(
   // On the simplified circuit, this sheet's own declaration is the nearest to its device.
   const path = opts.path ?? [];
   const covered = opts.circuit
-    ? (declarationIn(doc.simplifications, doc, path) ?? opts.covered)
+    ? (noted(
+        opts.declared,
+        declarationIn(doc.simplifications, doc, path),
+        `sheet:${path.join(PATH_SEP)}`,
+      ) ?? opts.covered)
     : undefined;
   const node: NodeRef = {
     doc,
@@ -2530,6 +2561,7 @@ function evaluateNode(
     ...(opts.pinned ? { pinned: opts.pinned } : {}),
     ...(opts.perturb ? { perturb: opts.perturb } : {}),
     ...(opts.circuit ? { circuit: opts.circuit, path } : {}),
+    ...(opts.declared ? { declared: opts.declared } : {}),
     ...(covered ? { covered } : {}),
   };
   const solvedRaw = solveNode(node);
@@ -4334,15 +4366,16 @@ function simplifiedReport(node: NodeRef, full: SheetResult): SimplifiedReport {
     ...(node.found ? { found: node.found } : {}),
     circuit: 'simplified',
     path: [],
+    declared: new Map(),
   };
-  const covered = declarationIn(doc.simplifications, doc, []);
+  const covered = noted(top.declared, declarationIn(doc.simplifications, doc, []), 'sheet:');
   const raw = solveNode(covered ? { ...top, covered } : top);
   const res = withItems(doc, withHeld(doc, raw));
   const items = (res.items ?? []).filter((i) => i.kind === 'search' || i.kind === 'device');
   const values = solvedValuesIn(doc, res);
   const found = !solveFailedIn(res) && items.every((i) => i.status === 'ok');
   const report: SimplifiedReport = {
-    declared: declarationsIn(doc, []),
+    declared: [...(top.declared as Map<string, SimplificationRead>).values()],
     outcome: found ? 'found' : 'not-found',
     items,
     values: found ? values : {},
@@ -4388,20 +4421,6 @@ function unitsOfSolved(
   }
   for (const b of doc.blocks ?? [])
     if (b.doc) Object.assign(out, unitsOfSolved(b.doc, childPath(at, b.name), values));
-  return out;
-}
-
-/** Every declaration in a tree that the engine evaluates, where it is declared: on a sheet, or on
- *  a block entry (read on the sheet that holds the entry). */
-function declarationsIn(doc: SheetDoc, at: readonly string[]): SimplificationRead[] {
-  const own = declarationIn(doc.simplifications, doc, at);
-  const out: SimplificationRead[] = own ? [own] : [];
-  for (const b of doc.blocks ?? []) {
-    const path = [...at, b.name];
-    const entry = declarationIn(b.simplifications, doc, path);
-    if (entry) out.push(entry);
-    if (b.doc) out.push(...declarationsIn(b.doc, path));
-  }
   return out;
 }
 

@@ -2063,8 +2063,12 @@ const underText = (declared: readonly SimplificationRead[]): string => {
 };
 
 /** Where a declaration reads the devices it covers, as a sentence. */
-const readAtText = (d: SimplificationRead): Line => {
-  const where = d.at.length ? t` in block ${blockSegment(d.at)} and below` : t``;
+const readAtText = (d: SimplificationRead, nearer: boolean): Line => {
+  const where = d.at.length
+    ? t` in block ${blockSegment(d.at)} and below`
+    : nearer
+      ? t` that no nearer declaration covers`
+      : t``;
   return d.vds === 'own-gate'
     ? t`On the simplified circuit, each transistor${where} has its drain at its own gate voltage.`
     : t`On the simplified circuit, each transistor${where} has its drain at ${quantityText(d.vds, 'V')}.`;
@@ -2104,10 +2108,15 @@ export function simplifiedText(r: SimplifiedReport): FindingText {
       ([k, v]) => t`${pinnedName(k)} = ${quantityText(v, r.units?.[k])}`,
     );
     lines.push(t`${under}, the simplified circuit has ${andLines(values)}.`);
-    lines.push(...r.declared.map(readAtText));
+    lines.push(...r.declared.map((d) => readAtText(d, r.declared.length > 1)));
     lines.push(t`A diode-connected transistor is the same on both circuits.`);
     lines.push(t`These values are not the design, which is solved on the full circuit.`);
-    for (const c of r.cost ?? []) {
+    const cost = r.cost ?? [];
+    if (cost.length && cost.every((c) => Math.abs(c.lhs - c.rhs) <= c.tolerance))
+      lines.push(
+        t`At these values the full circuit holds each relation of the sheet to its tolerance.`,
+      );
+    for (const c of cost) {
       const off = c.lhs - c.rhs;
       if (!(Math.abs(off) > c.tolerance)) continue;
       const unit = c.unit ?? quantityUnitOf(c.relation.lhs) ?? quantityUnitOf(c.relation.rhs);

@@ -2273,10 +2273,37 @@ function simplificationProblems(doc: SheetDoc): QAWarning[] {
     }
   };
   check(doc.simplifications, SIMPLIFICATIONS_LOCATION, doc);
-  for (const b of doc.blocks ?? [])
-    check(b.simplifications, b.name, b.doc?.simplifications === undefined ? b.doc : undefined);
+  for (const b of doc.blocks ?? []) {
+    check(b.simplifications, b.name, declaresOwn(b.doc?.simplifications) ? undefined : b.doc);
+    // A block's own typed drain voltage reads its params as this sheet sets them: one this sheet
+    // sets from anything but typed values would move the drain voltage with every search.
+    for (const sim of Array.isArray(b.doc?.simplifications) ? b.doc.simplifications : []) {
+      if (!isObject(sim) || typeof sim.vds !== 'string' || !parses(sim.vds)) continue;
+      for (const n of namesOf(sim.vds)) {
+        const set = b.params?.[n];
+        const read = set === undefined ? [] : setReads(doc, set);
+        if (read.length)
+          out.push({
+            rule: 'sheet-simplification',
+            severity: 'error',
+            message: `the drain voltage of the simplification declared on block "${b.name}" reads "${n}", which this sheet sets from ${quoted(read)} — a typed drain voltage reads only typed values`,
+            location: b.name,
+            about: { kind: 'entry', field: 'vds', value: sim.vds, key: n, problem: 'not-typed' },
+          });
+      }
+    }
+  }
   return out;
 }
+
+/** Whether a list declares a simplification the engine evaluates: one that covers anything. */
+const declaresOwn = (list: unknown): boolean =>
+  Array.isArray(list) &&
+  list.some((s) =>
+    SIMPLIFICATION_NAMES.includes(
+      (typeof s === 'string' ? s : isObject(s) ? s.name : undefined) as SimplificationName,
+    ),
+  );
 
 /** Where a finding about the sheet's own simplifications is located. */
 const SIMPLIFICATIONS_LOCATION = 'simplifications';
@@ -2289,7 +2316,7 @@ function triodeCovered(doc: SheetDoc | undefined, at = ''): string[] {
   const out: string[] = [];
   if (doc.givens?.region === 'triode' && doc.givens.diode !== true) out.push(at);
   for (const b of doc.blocks ?? []) {
-    if (b.simplifications !== undefined || b.doc?.simplifications !== undefined) continue;
+    if (declaresOwn(b.simplifications) || declaresOwn(b.doc?.simplifications)) continue;
     out.push(...triodeCovered(b.doc, at ? `${at}${PATH_SEP}${b.name}` : b.name));
   }
   return out;
