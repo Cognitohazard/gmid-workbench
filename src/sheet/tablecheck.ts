@@ -57,7 +57,8 @@ export type TableReason =
       readonly kind: 'no-rule';
       readonly device: string;
       readonly quantity: string;
-      readonly sizedFrom: SizedFrom;
+      /** The pair of givens the device is sized from, or `other` for a pair no rule covers. */
+      readonly sizedFrom: SizedFrom | 'other';
       readonly moving: readonly string[];
     }
   /** Two inputs push the quantity opposite ways. */

@@ -46,6 +46,8 @@ import type {
   WithheldOn,
 } from './states';
 import { incompleteOn } from './states';
+import type { ProofReason } from './proof';
+import type { TableCheckRecord } from './tablecheck';
 
 // ── Numbers, units and names as a message quotes them ────────────────────────────────────────
 
@@ -187,8 +189,14 @@ export const outsideMessage = (r: OutsideTable): string =>
 // ── Today's messages, from the data ───────────────────────────────────────────────────────────
 
 /** The message of a search that found no solution in its stretch, in any of its three causes. */
-function noSolutionMessage(d: SearchData & NoSolutionRead, endsRead: boolean): string {
+function noSolutionMessage(
+  d: SearchData & NoSolutionRead,
+  endsRead: boolean,
+  proved = false,
+): string {
   const what = searchWhat(d);
+  const why = d.direction && !d.direction.shown ? proofReasonLines(d, d.direction.reason) : [];
+  const whyNot = why.length ? `. ${why.map(lineText).join(' ')}` : '';
   const rel = relationText(d);
   const given = givenText(d);
   const [lo, hi] = d.ends;
@@ -225,9 +233,15 @@ function noSolutionMessage(d: SearchData & NoSolutionRead, endsRead: boolean): s
     `${what} found no solution in ${sourced}: ${rel} does not change sign ` +
     `across it (${gOf(lo).toExponential(3)} at ${shown(lo.x)}, ${gOf(hi).toExponential(3)} at ` +
     `${shown(hi.x)}) — none, or an even number, of roots there. ` +
-    `${noCrossingAdvice(d.range.from, endsRead)}${given}`
+    `${proved ? provedAdvice(d) : noCrossingAdvice(d.range.from, endsRead)}${whyNot}${given}`
   );
 }
+
+/** What a proved search tells the author: the circuit can put the wire nowhere else, and the
+ *  relation only moves one way across that range. */
+const provedAdvice = (d: SearchData & NoSolutionRead): string =>
+  `The circuit can put the wire nowhere else, and ${lineText(monotonicText(d))}, so no solution ` +
+  `exists`;
 
 /** The message of searches that did not settle. */
 function didNotSettleMessage(d: DidNotSettleData): string {
@@ -349,7 +363,7 @@ export function causeMessage(c: Cause): string {
         });
       return c.data.reason;
     case 'no-solution':
-      return noSolutionMessage(c.data, true);
+      return noSolutionMessage(c.data, true, true);
     case 'no-crossing':
     case 'none-in-range':
       return noSolutionMessage(c.data, c.data.endsRead);
@@ -878,6 +892,126 @@ const givenLines = (d: SearchData): Line[] =>
       : t`The engine held ${nameText(o.name)} at ${quantityText(o.value, o.unit)} during this search.`,
   );
 
+/** The words for a device quantity a proof names, by its key. */
+const proofQuantity = (q: string): string =>
+  q === 'W' ? 'width' : q === 'id/W' ? 'current density' : quantityWords(q).one;
+
+/** One table check a proof rests on, in one line. */
+function checkLine(c: TableCheckRecord): Line {
+  const part = upperFirst(partName(c.device));
+  if (c.check === 'gm/ID along one bias axis') {
+    const [axis] = Object.keys(c.moving);
+    return t`${part} was read at the table's resolution, ${String(c.nodes[axis])} ${quantityWords(axis).many} by ${String(c.nodes.vgs)} gate-source voltages.`;
+  }
+  return t`${part} was read at the table's resolution, on every drain-current point its range covers.`;
+}
+
+/** Why a search over the physical range, both ends read, is not a proof: the first condition that
+ *  failed, with the fix where one exists. */
+function proofReasonLines(d: SearchData, r: ProofReason): Line[] {
+  const U = unknownName(d);
+  const goes = (w: string): string =>
+    w === 'rising' ? 'rises' : w === 'falling' ? 'falls' : 'stays';
+  const tableOf = (device: string): Line => t`the table of ${partName(device)}`;
+  const num = (x: number): string => quantityText(x, undefined, 4);
+  switch (r.kind) {
+    case 'two-axes':
+      return [
+        t`${upperFirst(partName(r.device))} reads ${U} through both its drain-source and source-body voltages, and the check covers one.`,
+        t`Declaring no channel-length modulation removes the drain-source voltage, and the simplified circuit can then be proved.`,
+      ];
+    case 'no-rule':
+      return 'form' in r
+        ? [t`The engine has no rule for the ${r.form} in ${ex(r.expr)}.`]
+        : [
+            t`The engine has no rule for how the ${proofQuantity(r.quantity)} of ${partName(r.device)} moves with ${U}.`,
+          ];
+    case 'opposed-inputs':
+      return [
+        t`On ${partName(r.device)}, the ${proofQuantity(r.parts[0].input)} and the ${proofQuantity(r.parts[1].input)} move the ${proofQuantity(r.quantity)} opposite ways.`,
+      ];
+    case 'input-sign':
+      return [
+        t`The ${proofQuantity(r.input)} of ${partName(r.device)} is not positive at both ends of the range.`,
+      ];
+    case 'table-reach': {
+      const w = quantityWords(r.axis);
+      return [
+        r.asked[0] === r.asked[1]
+          ? t`${upperFirst(partName(r.device))} needs a ${w.one} of ${quantityText(r.asked[0], w.unit)}, and its table holds ${spanText(r.held[0], r.held[1], w.unit)}.`
+          : t`${upperFirst(partName(r.device))} needs ${w.many} ${spanText(r.asked[0], r.asked[1], w.unit)}, and its table holds ${spanText(r.held[0], r.held[1], w.unit)}.`,
+      ];
+    }
+    case 'table-shape':
+      return [t`On ${tableOf(r.device)}, the check does not read the axis ${nm(r.axis)}.`];
+    case 'table-mixed': {
+      const a = quantityWords(r.axis);
+      const [v0, v1] = r.example.values;
+      const vgs = r.example.at.vgs;
+      return [
+        t`On ${tableOf(r.device)}, ${proofQuantity(r.quantity)} both rises and falls along the ${a.one}.`,
+        vgs === undefined
+          ? t`Between ${a.many} of ${quantityText(r.example.from, a.unit)} and ${quantityText(r.example.to, a.unit)}, it ${v1 > v0 ? 'rises' : 'falls'} from ${num(v0)} to ${num(v1)}.`
+          : t`At a gate-source voltage of ${quantityText(vgs, 'V')}, it ${v1 > v0 ? 'rises' : 'falls'} from ${num(v0)} to ${num(v1)}.`,
+        ...(vgs === undefined
+          ? []
+          : [
+              t`That is between ${a.many} of ${quantityText(r.example.from, a.unit)} and ${quantityText(r.example.to, a.unit)}.`,
+            ]),
+      ];
+    }
+    case 'table-unordered':
+      return [
+        t`On ${tableOf(r.device)}, ${proofQuantity(r.quantity)} is not strictly ordered in gate-source voltage.`,
+        t`It reads ${num(r.values[0])} at ${quantityText(r.vgs[0], 'V')} and ${num(r.values[1])} at ${quantityText(r.vgs[1], 'V')}.`,
+      ];
+    case 'table-crossing': {
+      const a = quantityWords(r.axis);
+      return [
+        t`On ${tableOf(r.device)}, the gm/ID at ${quantityText(r.vgs[0], 'V')} and ${quantityText(r.vgs[1], 'V')} change order between table points.`,
+        t`That is between ${a.many} of ${quantityText(r.between[0], a.unit)} and ${quantityText(r.between[1], a.unit)}.`,
+      ];
+    }
+    case 'table-dropped':
+      return [
+        t`On ${tableOf(r.device)}, the gm/ID at ${quantityText(r.vgs, 'V')} has a value at some points and none at others.`,
+      ];
+    case 'table-id-not-positive':
+      return [
+        t`On ${tableOf(r.device)}, the drain current is not positive at a point the check reads.`,
+      ];
+    case 'opposed':
+      return [
+        t`In ${ex(r.expr)}, ${ex(r.parts[0].expr)} ${goes(r.parts[0].way)} and ${ex(r.parts[1].expr)} ${goes(r.parts[1].way)} with ${U}.`,
+      ];
+    case 'sign':
+      return [t`The engine needs the sign of ${ex(r.expr)}, and it is not the same at both ends.`];
+    case 'not-finite':
+      return [t`${ex(r.expr)} has no value at an end of the range.`];
+    case 'unknown-name':
+      return [t`The engine cannot follow ${nm(r.name)}.`];
+    case 'held':
+      return [t`The engine does not check the direction of a held value.`];
+    case 'range':
+      return [t`The search did not cover the whole physical range of ${U}.`];
+    case 'group':
+      // A member of a set that failed says it beside the set (setLines), with the fix.
+      return d.set && d.set.length > 1
+        ? []
+        : [
+            t`${U} is found together with ${andLines(r.members.filter((m) => m !== d.unknown).map((m) => [nm(m)]))} by repetition.`,
+          ];
+    case 'earlier':
+      return [t`The relation reads ${nm(r.name)}, which is not shown to have only one solution.`];
+    case 'block-search':
+      return [t`The relation reads ${nm(r.name)}, which its block finds by a search of its own.`];
+    case 'cycle':
+      return [t`${nm(r.name)} reads itself.`];
+    case 'level':
+      return [t`The relation does not move with ${U}.`];
+  }
+}
+
 function noSolutionText(
   c: Extract<Cause, { kind: 'no-solution' | 'no-crossing' | 'none-in-range' }>,
 ): Line[] {
@@ -903,11 +1037,17 @@ function noSolutionText(
     lines.push(
       t`${lhs} jumps past ${rhs} at ${U} = ${quantityText(e.at.x, d.unit)} without reaching it.`,
     );
-  if (c.kind === 'no-solution') lines.push(t`${monotonicText(d)}, so no solution exists.`);
-  else if (c.kind === 'no-crossing') {
+  if (c.kind === 'no-solution') {
+    lines.push(t`${monotonicText(d)}, so no solution exists.`);
+    if (d.direction?.shown) lines.push(...d.direction.checks.map(checkLine));
+  } else if (c.kind === 'no-crossing') {
     lines.push(t`This is not a proof.`);
     if (e.kind === 'sign' && c.data.notProof === 'not-monotonic')
-      lines.push(t`The engine did not show that ${monotonicText(d)}.`);
+      lines.push(
+        ...(d.direction && !d.direction.shown
+          ? proofReasonLines(d, d.direction.reason)
+          : [t`The engine did not show that ${monotonicText(d)}.`]),
+      );
   } else if (d.range.from === 'table')
     lines.push(t`Load a table that holds a wider range of lengths.`);
   else if (d.stage === 'sheet') lines.push(t`Widen the search range of ${U}.`);

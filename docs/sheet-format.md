@@ -1567,7 +1567,16 @@ A range the wiring reads holds every level the circuit can put the wire at, but 
 anywhere in it, even with both ends of the search read, shows only that the relation does not
 change sign there: a relation not shown to be monotonic in the wire's level may still cross and
 cross back between the points read. So it is "no solution found (not proved)", and the verdict is
-undetermined. A range of the author's own may simply be in the wrong place, and a set's member that
+undetermined, unless the engine shows that the relation only rises or only falls across the range.
+It shows that from the sheet's own expressions and the device tables, read at the table's
+resolution: it follows the relation back to the unknown through equations, overrides and givens,
+and checks each device the relation reads on its table (the gate voltage of a device sized at a
+fixed gm/ID along one moving bias axis; the stored drain current of a device sized from a width and
+a current, or from a gate voltage). The search must also be of the unknown alone, and every other
+unknown the relation reads must itself be shown to have only one root over the range its wiring
+allows. Then the outcome is "no solution (proved)": infeasible where the design is sized, no
+operating point where it is held. Where any of these fails, the result names the first that failed.
+A range of the author's own may simply be in the wrong place, and a set's member that
 found nothing did so where the other members happened to stand, so neither says anything about the
 design either. A search with an end that read a device beyond its table, or had a device refused,
 — or stepped in past a stretch that does not evaluate — has no answer whatever the range (see [What no crossing means](#the-range-a-wire-is-searched-in)).

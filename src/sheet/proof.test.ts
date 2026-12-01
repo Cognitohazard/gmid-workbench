@@ -1,0 +1,326 @@
+// A search that finds no crossing over the range the wiring allows is a proof that no solution
+// exists only where its relation is shown to move one way across that range. These cases force
+// searches to fail on library sheets and on a sheet built for the purpose, on both test devices.
+
+import { describe, expect, it } from 'vitest';
+import { evaluateSheet, runSheet } from './index';
+import { REFS, sheet, table } from './library.fixtures';
+import { ekvTable } from '../demo/ekv.fixtures';
+import { causeMessage, standardProblems, textOf } from './describe';
+import { holdHardware } from './coverage';
+import { analyzeStructure } from './structure';
+import type { Cause, Item } from './states';
+import type { DeviceTable } from '../types';
+import type { SheetDoc, SheetVar } from './types';
+
+const DEVICES: [string, () => DeviceTable][] = [
+  ['the simple device', () => table],
+  ['the realistic device', ekvTable],
+];
+
+/** `doc` with some params changed. */
+const withParams = (doc: SheetDoc, change: Record<string, Partial<SheetVar>>): SheetDoc => ({
+  ...doc,
+  params: doc.params.map((p) => (p.name in change ? ({ ...p, ...change[p.name] } as SheetVar) : p)),
+});
+
+const simplified = (doc: SheetDoc): SheetDoc => ({
+  ...doc,
+  simplifications: ['no-channel-length-modulation'],
+});
+
+/** The cause of the failed search for `name` in a list. */
+function searchCause(items: readonly Item[] | undefined, name: string): Cause {
+  const item = (items ?? []).find(
+    (i) => i.kind === 'search' && i.name === name && i.status === 'failed',
+  );
+  if (!item || item.status !== 'failed') throw new Error(`no failed search for ${name}`);
+  return item.cause;
+}
+
+/** Every line a reader sees for a cause keeps the message standard. */
+function expectStandard(c: Cause): readonly string[] {
+  const lines = textOf(c).lines;
+  // The line that quotes the constraint as the sheet writes it is the relation's own words.
+  for (const l of lines)
+    if (!l.startsWith('The constraint of')) expect(standardProblems(l), l).toEqual([]);
+  return lines;
+}
+
+/** The pair with its tail, its common mode set above what the pair can reach. */
+const pairTooHigh = (): SheetDoc =>
+  withParams(sheet('otas/differential-pair-tail.json'), { CM_dc: { value: 1.75, max: 1.8 } });
+
+describe.each(DEVICES)('a search forced to fail, on %s', (_, tableOf) => {
+  it('is proved on the simplified circuit of the pair with tail, along the input body bias', () => {
+    const r = runSheet(simplified(pairTooHigh()), tableOf(), undefined, REFS);
+    const c = searchCause(r.simplified?.items, 'V_tail');
+    expect(c.kind).toBe('no-solution');
+    if (c.kind !== 'no-solution') return;
+    expect(c.data.direction).toMatchObject({ shown: true, way: 'rising', strict: true });
+    expect(c.data.direction?.shown && c.data.direction.checks).toEqual([
+      expect.objectContaining({
+        check: 'gm/ID along one bias axis',
+        device: 'in',
+        quantity: 'vgs',
+        moving: { vsb: [0, 0.9] },
+      }),
+    ]);
+    // The verdict of a proof on the simplified circuit stays with its open ruling.
+    expect(r.verdict?.verdict).toBe('undetermined');
+    const lines = expectStandard(c);
+    expect(lines).toContain('CM_in only rises with V_tail, so no solution exists.');
+    expect(causeMessage(c)).toMatch(/so no solution exists$/);
+  });
+
+  it('is not a proof on the full circuit of the pair, and names why', () => {
+    const r = runSheet(pairTooHigh(), tableOf(), undefined, REFS);
+    const c = searchCause(r.items, 'V_tail');
+    expect(c.kind).toBe('no-crossing');
+    expect(r.verdict?.verdict).toBe('undetermined');
+    if (c.kind !== 'no-crossing') return;
+    if (c.data.endsRead)
+      // The input device reads the tail node through its drain and its body.
+      expect(c.data.direction).toEqual({
+        shown: false,
+        reason: { kind: 'two-axes', device: 'in', quantity: 'vgs', axes: ['vds', 'vsb'] },
+      });
+    else expect(c.data.notProof).toBe('end-not-read');
+    const lines = expectStandard(c);
+    expect(lines).toContain('This is not a proof.');
+    if (c.data.endsRead)
+      expect(lines).toContain(
+        'Declaring no channel-length modulation removes the drain-source voltage, and the simplified circuit can then be proved.',
+      );
+  });
+
+  it('is not a proof where it reads a node voltage not shown to have one root', () => {
+    // The gain-boosted cascode with a low gm/ID on its bias: the search for V_ar has no crossing.
+    const doc = withParams(sheet('otas/gain-boosted-cascode-ota.json'), {
+      gm_id_cbn: { value: 4.5 },
+    });
+    const c = searchCause(runSheet(doc, tableOf(), undefined, REFS).items, 'V_ar');
+    expect(c.kind).toBe('no-crossing');
+    if (c.kind !== 'no-crossing') return;
+    if (c.data.endsRead) {
+      // V_tail was found in its search range on the sheet, which is not the whole range its
+      // wiring allows, so its root is not shown to be the only one.
+      expect(c.data.direction).toEqual({
+        shown: false,
+        reason: { kind: 'earlier', name: 'V_tail' },
+      });
+      expect(expectStandard(c)).toContain(
+        'The relation reads V_tail, which is not shown to have only one solution.',
+      );
+    } else expect(c.data.notProof).toBe('end-not-read');
+  });
+
+  it('is not a proof where a width at a fixed gm/ID moves with the body bias', () => {
+    const doc = withParams(sheet('otas/five-transistor-ota.json'), {
+      CM_dc: { value: 1.75, max: 1.8 },
+    });
+    const r = runSheet(simplified(doc), tableOf(), undefined, REFS);
+    const c = searchCause(r.simplified?.items, 'V_tail');
+    expect(c).toMatchObject({
+      kind: 'no-crossing',
+      data: {
+        direction: {
+          shown: false,
+          reason: { kind: 'no-rule', device: 'in', quantity: 'W', moving: ['vsb'] },
+        },
+      },
+    });
+    expect(expectStandard(c)).toContain(
+      'The engine has no rule for how the width of part in moves with V_tail.',
+    );
+    // On the full circuit the tail node is settled together with the output share.
+    const full = searchCause(r.items, 'V_tail');
+    expect(full.kind).toBe('no-crossing');
+    expect(r.verdict?.verdict).toBe('undetermined');
+  });
+
+  it('shows a relation that no device reads with no table check', () => {
+    // The folded cascode's bias wire, made unreachable and given the range its wiring allows.
+    const base = sheet('otas/folded-cascode-ota.json');
+    const doc: SheetDoc = {
+      ...base,
+      params: base.params.map((p) => {
+        if (p.name !== 'V_bp') return p;
+        const { min: _min, max: _max, solveFor: _solveFor, ...rest } = p;
+        return { ...rest, designConstraint: { lhs: 'V_bp', rhs: 'pbias__V_b + 5' } } as SheetVar;
+      }),
+    };
+    const s = searchCause(
+      runSheet(simplified(doc), tableOf(), undefined, REFS).simplified?.items,
+      'V_bp',
+    );
+    expect(s).toMatchObject({
+      kind: 'no-solution',
+      data: { direction: { shown: true, way: 'rising', strict: true, checks: [] } },
+    });
+    expectStandard(s);
+    // On the full circuit an end of its range is stepped in.
+    const f = searchCause(runSheet(doc, tableOf(), undefined, REFS).items, 'V_bp');
+    expect(f).toMatchObject({ kind: 'no-crossing', data: { notProof: 'end-not-read' } });
+  });
+});
+
+// A follower: the sheet's own transistor, sized from a width and a current, with its drain at the
+// supply, its gate at V_g and its source on wire out; a second transistor below sinks the wire to
+// ground. The source voltage is the one unknown, searched over the range the wiring allows.
+const sink = {
+  title: 'Sink',
+  formatVersion: 2,
+  polarity: 'n',
+  params: [
+    { name: 'W_k', class: 'independent', value: 2e-5, unit: 'm', role: 'spec' },
+    { name: 'vgs_k', class: 'independent', value: 0.7, unit: 'V', role: 'spec' },
+    { name: 'L_k', class: 'independent', value: 5e-7, unit: 'm', role: 'spec' },
+    { name: 'vds_k', class: 'independent', value: 0.3, unit: 'V', role: 'spec' },
+  ],
+  givens: { L: 'L_k', W: 'W_k', vgs: 'vgs_k', vds: 'vds_k', region: 'saturation' },
+  equations: [],
+  checks: [],
+  provides: ['id'],
+} as unknown as SheetDoc;
+
+function follower(vg: number, more: Partial<SheetDoc> = {}): SheetDoc {
+  return {
+    title: 'Follower',
+    formatVersion: 2,
+    polarity: 'n',
+    params: [
+      { name: 'VDD', class: 'independent', value: 0.9, unit: 'V', role: 'spec' },
+      { name: 'V_g', class: 'independent', value: vg, unit: 'V', role: 'spec' },
+      { name: 'V_b', class: 'independent', value: 0.7, unit: 'V', role: 'spec' },
+      { name: 'I_b', class: 'independent', value: 2e-5, unit: 'A', role: 'spec' },
+      { name: 'W_m', class: 'independent', value: 1e-5, unit: 'm', role: 'spec' },
+      { name: 'L_m', class: 'independent', value: 5e-7, unit: 'm', role: 'spec' },
+      {
+        name: 'V_s',
+        value: 0.3,
+        unit: 'V',
+        role: 'choice',
+        designConstraint: { lhs: 'V_s + vgs', rhs: 'V_g' },
+      },
+    ],
+    givens: { L: 'L_m', W: 'W_m', id: 'I_b', vds: 'VDD - V_s', vsb: 'V_s', region: 'saturation' },
+    equations: [],
+    checks: [],
+    blocks: [
+      {
+        name: 'sink',
+        doc: sink,
+        params: { vgs_k: 'V_b', vds_k: 'V_s' },
+        nodes: { d: 'out', g: 'vb', s: 'gnd', b: 'gnd' },
+      },
+    ],
+    nodes: { d: 'vdd', g: 'in', s: 'out', b: 'gnd' },
+    levels: { vdd: 'VDD', in: 'V_g', vb: 'V_b' },
+    ...more,
+  } as unknown as SheetDoc;
+}
+
+describe('a full circuit proved to have no solution', () => {
+  it('reads infeasible, and its held form has no operating point', () => {
+    // With the gate higher there is a solution, and the search finds it.
+    const found = runSheet(follower(0.6), table);
+    expect(found.items?.find((i) => i.kind === 'search' && i.name === 'V_s')?.status).toBe('ok');
+    const r = runSheet(follower(0.2), table);
+    expect(r.verdict?.verdict).toBe('infeasible');
+    const c = searchCause(r.items, 'V_s');
+    expect(c).toMatchObject({
+      kind: 'no-solution',
+      data: {
+        stage: 'physical',
+        direction: {
+          shown: true,
+          way: 'rising',
+          strict: true,
+          checks: [
+            {
+              check: 'stored id',
+              device: '',
+              quantity: 'vgs',
+              moving: { vds: [0, 0.9], vsb: [0, 0.9] },
+            },
+          ],
+        },
+      },
+    });
+    expect(expectStandard(c)).toContain(
+      'The left side only rises with V_s, so no solution exists.',
+    );
+
+    // The hardware of a design that has a solution, asked where it has none.
+    const base = evaluateSheet(follower(0.6), table, undefined);
+    const held = holdHardware(follower(0.2), base);
+    const h = evaluateSheet(held.doc, table, undefined, { held: true });
+    expect(h.heldVerdict?.verdict).toBe('no-operating-point');
+    expect(searchCause(h.items, 'V_s').kind).toBe('no-solution');
+  });
+
+  it('is not a proof on the realistic device, whose table the device leaves near the top end', () => {
+    const r = runSheet(follower(0.2), ekvTable());
+    expect(r.verdict?.verdict).toBe('undetermined');
+    expect(searchCause(r.items, 'V_s')).toMatchObject({
+      kind: 'no-crossing',
+      data: { notProof: 'end-not-read' },
+    });
+  });
+
+  it('reads the body bias at its default where the givens leave it out', () => {
+    // The body tied to the source and no body bias given: the table is sliced at vsb = 0, which the
+    // check must read too.
+    const doc = follower(0.2, {
+      nodes: { d: 'vdd', g: 'in', s: 'out', b: 'out' },
+    } as Partial<SheetDoc>);
+    const { vsb: _vsb, ...givens } = doc.givens as unknown as Record<string, string>;
+    const r = runSheet({ ...doc, givens: givens as unknown as SheetDoc['givens'] }, table);
+    expect(searchCause(r.items, 'V_s')).toMatchObject({
+      kind: 'no-solution',
+      data: { direction: { checks: [{ moving: { vds: [0, 0.9] } }] } },
+    });
+  });
+
+  it('follows a name the sheet binds, though a constant has the same name', () => {
+    // An equation named k, after the Boltzmann constant, falls as V_s rises: the relation then has
+    // a rising and a falling part, and is not shown, rather than read as rising.
+    const doc = follower(0.2, {
+      equations: [{ name: 'k', expr: '-0.5*V_s', unit: 'V' }],
+    } as Partial<SheetDoc>);
+    const solved = {
+      ...doc,
+      params: doc.params.map((p) =>
+        p.name === 'V_s' ? { ...p, designConstraint: { lhs: 'V_s + vgs + k', rhs: 'V_g' } } : p,
+      ),
+    } as SheetDoc;
+    const c = searchCause(runSheet(solved, table).items, 'V_s');
+    expect(c.kind).toBe('no-crossing');
+    expect(c).toMatchObject({ data: { direction: { shown: false, reason: { kind: 'opposed' } } } });
+  });
+});
+
+describe('the structure graph a proof walks', () => {
+  it('keeps each relation expression and what each name in it stands for', () => {
+    const r = analyzeStructure(follower(0.2));
+    expect(r.relations.find((x) => x.id === 'c:V_s')).toMatchObject({
+      expr: '(V_s + vgs) - (V_g)',
+      at: '',
+      binds: { V_s: 'p:V_s', vgs: 'd:vgs', V_g: 'p:V_g' },
+    });
+    expect(r.relations.find((x) => x.id === 'o:sink.vds_k')).toMatchObject({
+      expr: 'V_s',
+      at: '',
+      binds: { V_s: 'p:V_s' },
+    });
+  });
+
+  it('reads each level device with the givens the caller gives it', () => {
+    const r = analyzeStructure(follower(0.2), {
+      givensAt: (path, g) => (path === 'sink.' ? { ...g, vds: undefined, diode: true } : g),
+    });
+    expect(r.relations.find((x) => x.id === 'g:sink.diode')).toMatchObject({ kind: 'diode' });
+    expect(r.relations.find((x) => x.id === 'g:vds')).toMatchObject({ kind: 'given' });
+  });
+});

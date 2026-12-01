@@ -1,0 +1,259 @@
+// The walk that decides which way a searched relation moves in its unknown, from the structure
+// graph of the sheet and the two evaluations at the ends of the search. Pure and DOM-free: it reads
+// the graph, the values and sizing reports the two end evaluations hold, and each device's table,
+// and makes no evaluation of its own.
+//
+// From the relation's expression it follows the graph back to the unknown: a typed value, a default
+// or a fixed quantity is constant; another param the node solves is held where it was found, and is
+// recorded, since a proof then rests on that param having only one root; an equation, an override
+// or a given moves the way its expression does (direction.ts); a diode's drain voltage moves with
+// its gate voltage; a quantity read from a device's table moves by the device rules and the table
+// checks (tablecheck.ts). Anything that reads itself, or a value a block solves inside itself, is
+// not shown. "Not shown" is never evidence that the relation is not monotonic.
+
+import {
+  expressionDirection,
+  type Direction,
+  type ExpressionReason,
+  type Shown,
+} from './direction';
+import {
+  deviceDirection,
+  type InputMotion,
+  type SizedFrom,
+  type TableCheckRecord,
+  type TableReason,
+} from './tablecheck';
+import { CONSTANTS } from '../constants';
+import type { DeviceTable } from '../types';
+import type { SheetGivens, SizingReport } from './types';
+import { identifiersOf, type StructureRelation, type StructureUnknown } from './structure';
+
+/** Why a search's relation is not shown to move one way, or why a search is not a proof although
+ *  it is. Each carries what a sentence about it needs. */
+export type ProofReason =
+  | ExpressionReason
+  | TableReason
+  /** The search is of a hold: a held design is not checked. */
+  | { readonly kind: 'held' }
+  /** The stretch searched is not the whole range the wiring allows. */
+  | { readonly kind: 'range' }
+  /** The unknown is settled together with others by repetition. */
+  | { readonly kind: 'group'; readonly members: readonly string[] }
+  /** The relation reads `name`, an unknown found earlier whose root is not shown to be the only
+   *  one in its own range. */
+  | { readonly kind: 'earlier'; readonly name: string }
+  /** The relation reads `name`, which a block finds by a search of its own. */
+  | { readonly kind: 'block-search'; readonly name: string }
+  /** `name` reads itself. */
+  | { readonly kind: 'cycle'; readonly name: string }
+  /** The relation does not move with the unknown at all. */
+  | { readonly kind: 'level' };
+
+/** A relation's direction in its unknown, as a failed search records it: shown rising or falling,
+ *  with every table check it rests on, or not shown with one reason. */
+export type ProofDirection =
+  | {
+      readonly shown: true;
+      readonly way: 'rising' | 'falling';
+      readonly strict: boolean;
+      readonly checks: readonly TableCheckRecord[];
+    }
+  | { readonly shown: false; readonly reason: ProofReason };
+
+/** One level of the sheet tree at the two ends of a search: what each end's evaluation holds for
+ *  it, the table its device is sized on, and the givens its device is read with. */
+export interface ProofLevel {
+  readonly values: readonly [Readonly<Record<string, number>>, Readonly<Record<string, number>>];
+  readonly sizing: readonly [SizingReport | undefined, SizingReport | undefined];
+  readonly table?: DeviceTable;
+  readonly givens?: SheetGivens;
+}
+
+export interface WalkInput {
+  readonly relations: readonly StructureRelation[];
+  readonly unknowns: readonly StructureUnknown[];
+  /** The relation searched, and the unknown it is searched for (graph ids). */
+  readonly relation: string;
+  readonly unknown: string;
+  /** The level at `path` (`''`, `in.`), or undefined where an end does not hold it. */
+  readonly level: (path: string) => ProofLevel | undefined;
+}
+
+export interface WalkResult {
+  readonly direction: Direction<ProofReason>;
+  /** Every table check the direction rests on. */
+  readonly checks: readonly TableCheckRecord[];
+  /** Params of the searched node, other than the unknown, that the relation reads: each is held
+   *  where it was found. */
+  readonly earlier: readonly string[];
+}
+
+const RISING: Shown = { shown: true, way: 'rising', strict: true };
+const CONSTANT: Shown = { shown: true, way: 'constant', strict: false };
+const notShown = (reason: ProofReason): Direction<ProofReason> => ({ shown: false, reason });
+
+/** The device a level path names in a reason: `''` for the sheet's own, else the block path. */
+const deviceName = (path: string): string => path.replace(/\.$/, '');
+
+/** Which pair of givens a device is sized from, where a device rule covers it. */
+function sizedFrom(g: SheetGivens): SizedFrom | undefined {
+  const has = (k: keyof SheetGivens): boolean => g[k] !== undefined;
+  const bound = (['gm', 'gm_id', 'id', 'W', 'ft', 'gm_gds', 'av0', 'vstar', 'vgs'] as const).filter(
+    has,
+  );
+  const is = (a: string, b: string): boolean =>
+    bound.length === 2 && bound.includes(a as never) && bound.includes(b as never);
+  if (is('gm_id', 'id')) return 'gm_id+id';
+  if (is('W', 'id')) return 'W+id';
+  if (is('vgs', 'W')) return 'vgs+W';
+  if (is('vgs', 'id')) return 'vgs+id';
+  return undefined;
+}
+
+/**
+ * The direction of the searched relation's expression in its unknown, following the graph back from
+ * it (see the file's opening). Every name an expression reads is passed with its value at both ends,
+ * whether or not it stands for an unknown, so a name the sheet binds is never taken for a constant
+ * of the same name.
+ */
+export function walkRelation(inp: WalkInput): WalkResult {
+  const byDetermines = new Map<string, StructureRelation>();
+  for (const r of inp.relations) if (r.determines !== null) byDetermines.set(r.determines, r);
+  const unknowns = new Map(inp.unknowns.map((u) => [u.id, u]));
+  const memo = new Map<string, Direction<ProofReason>>();
+  const visiting = new Set<string>();
+  const checks: TableCheckRecord[] = [];
+  const earlier = new Set<string>();
+
+  const walk = (id: string): Direction<ProofReason> => {
+    if (id === inp.unknown) return RISING;
+    const hit = memo.get(id);
+    if (hit) return hit;
+    const u = unknowns.get(id);
+    const name = u?.name ?? id.slice(2);
+    if (visiting.has(id)) return notShown({ kind: 'cycle', name });
+    visiting.add(id);
+    const out = walkOne(id, u, name);
+    visiting.delete(id);
+    memo.set(id, out);
+    return out;
+  };
+
+  const walkOne = (
+    id: string,
+    u: StructureUnknown | undefined,
+    name: string,
+  ): Direction<ProofReason> => {
+    const rel = byDetermines.get(id);
+    if (!rel) {
+      // A param no relation determines is one the engine solves: the node's own is held where it
+      // was found; a block's is found by the block's own search at every evaluation.
+      if (u?.solved && u.level === '') {
+        earlier.add(name);
+        return CONSTANT;
+      }
+      return notShown({ kind: 'block-search', name });
+    }
+    switch (rel.kind) {
+      case 'value':
+      case 'default':
+      case 'fixed':
+        return CONSTANT;
+      case 'diode':
+        return walk(`d:${rel.level}vgs`);
+      case 'table':
+        return device(rel);
+      default:
+        return expression(rel);
+    }
+  };
+
+  const expression = (rel: StructureRelation): Direction<ProofReason> => {
+    if (rel.expr === undefined) return notShown({ kind: 'cycle', name: rel.about });
+    const level = inp.level(rel.at ?? rel.level);
+    if (!level) return notShown({ kind: 'block-search', name: rel.about });
+    const endOf = (n: string, e: 0 | 1): number => {
+      const v = level.values[e][n];
+      if (v !== undefined) return v;
+      return Object.prototype.hasOwnProperty.call(CONSTANTS, n) ? CONSTANTS[n] : NaN;
+    };
+    const names: Record<string, { dir: Direction<ProofReason>; ends: [number, number] }> = {};
+    for (const n of identifiersOf(rel.expr)) {
+      const bound = rel.binds?.[n];
+      names[n] = { dir: bound ? walk(bound) : CONSTANT, ends: [endOf(n, 0), endOf(n, 1)] };
+    }
+    return expressionDirection<ProofReason>(rel.expr, names);
+  };
+
+  const device = (rel: StructureRelation): Direction<ProofReason> => {
+    const P = rel.level;
+    const quantity = rel.about.slice(P.length);
+    const dev = deviceName(P);
+    const level = inp.level(P);
+    const [s0, s1] = level?.sizing ?? [undefined, undefined];
+    const givens = level?.givens;
+    const from = givens && sizedFrom(givens);
+    if (!level?.table || !givens || !s0?.ok || !s1?.ok || !from)
+      return notShown({
+        kind: 'no-rule',
+        device: dev,
+        quantity,
+        sizedFrom: from ?? 'other',
+        moving: [],
+      });
+    const sized = (k: string, s: SizingReport, e: 0 | 1): number =>
+      k === 'vgs' || k === 'id' || k === 'W' || k === 'L' ? s[k] : (level.values[e][k] ?? NaN);
+    const motion = (k: string, a: number, b: number): InputMotion<ProofReason> => ({
+      dir: walk(`d:${P}${k}`),
+      ends: [a, b],
+    });
+    const given: Record<string, InputMotion<ProofReason>> = {};
+    for (const k of from.split('+')) given[k] = motion(k, sized(k, s0, 0), sized(k, s1, 1));
+    const bias: Record<string, InputMotion<ProofReason>> = {};
+    const axes = new Set([...Object.keys(s0.bias ?? {}), ...Object.keys(s1.bias ?? {})]);
+    for (const a of axes) {
+      if (givens.diode === true && a === 'vds') continue;
+      bias[a] = motion(a, s0.bias?.[a] ?? NaN, s1.bias?.[a] ?? NaN);
+    }
+    const r = deviceDirection<ProofReason>(
+      {
+        device: dev,
+        table: level.table,
+        sizedFrom: from,
+        diode: givens.diode === true,
+        L: motion('L', s0.L, s1.L),
+        givens: given,
+        bias,
+      },
+      quantity === 'w' ? 'W' : quantity,
+    );
+    if (!r.shown) return r;
+    checks.push(...r.checks);
+    return { shown: true, way: r.way, strict: r.strict };
+  };
+
+  // The searched relation determines nothing (a residual), so it is walked by its expression.
+  const searched = inp.relations.find((r) => r.id === inp.relation);
+  const result = searched ? expression(searched) : notShown({ kind: 'level' });
+  return { direction: result, checks, earlier: [...earlier] };
+}
+
+/**
+ * The direction of a searched relation, read for a proof: shown rising or falling with the checks it
+ * rests on, or not shown with its reason. A relation that does not move is not shown either.
+ */
+export function relationDirection(inp: WalkInput): {
+  direction: ProofDirection;
+  earlier: readonly string[];
+} {
+  const w = walkRelation(inp);
+  const d = w.direction;
+  if (!d.shown) return { direction: { shown: false, reason: d.reason }, earlier: w.earlier };
+  if (d.way === 'constant')
+    return { direction: { shown: false, reason: { kind: 'level' } }, earlier: w.earlier };
+  return {
+    direction: { shown: true, way: d.way, strict: d.strict, checks: w.checks },
+    earlier: w.earlier,
+  };
+}

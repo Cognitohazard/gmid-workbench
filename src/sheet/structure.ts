@@ -91,6 +91,15 @@ export interface StructureRelation {
   determines: string | null;
   /** The unknowns it reads, including the one it determines. */
   reads: string[];
+  /** The expression the relation evaluates, where it has one: a value's, an equation's, a given's,
+   *  an override's, or a solved relation's left side minus its right side. Absent for a table
+   *  relation, a diode, a default and a fixed quantity. */
+  expr?: string;
+  /** The level the expression is read at: the relation's own, or its parent's for an override. */
+  at?: string;
+  /** Each name the expression reads that stands for an unknown, with that unknown. A name not here
+   *  is a constant or a table scalar. */
+  binds?: Readonly<Record<string, string>>;
 }
 
 /** The input decomposeGraph takes: unknowns, and relations each naming the unknowns it reads. */
@@ -171,6 +180,10 @@ export interface StructureOptions {
    *  `no-body-effect`; under `ideal-mirrors` the current of a device that copies another's gate
    *  voltage and width reads that device's current and the ratio, not the table. */
   assume?: readonly StructureAssumption[];
+  /** The givens each level's device is read with, where they differ from the document's: a level
+   *  a declared simplification covers reads its device as that declaration says, so the graph of a
+   *  simplified circuit follows each level's own coverage. `path` is the level path (`''`, `in.`). */
+  givensAt?: (path: string, givens: SheetGivens) => SheetGivens;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -314,6 +327,7 @@ class Builder {
   constructor(
     readonly mode: StructureMode,
     assume: readonly StructureAssumption[] = [],
+    readonly givensAt?: StructureOptions['givensAt'],
   ) {
     this.assume = new Set(assume);
   }
@@ -332,15 +346,17 @@ class Builder {
     level: string,
     about: string,
     determines: string | null,
-    reads: string[],
+    reads: string[] | Bound,
   ): void {
+    const ids = Array.isArray(reads) ? reads : reads.ids;
     this.relations.push({
       id,
       kind,
       level,
       about,
       determines,
-      reads: [...new Set(determines === null ? reads : [determines, ...reads])],
+      reads: [...new Set(determines === null ? ids : [determines, ...ids])],
+      ...(Array.isArray(reads) ? {} : { expr: reads.expr, at: reads.at, binds: reads.binds }),
     });
   }
 
@@ -388,13 +404,80 @@ class Builder {
   }
 
   reads(lv: Level, expr: unknown, post: boolean, deviceOk = true): string[] {
-    const out: string[] = [];
-    for (const n of namesOf(expr)) {
-      const id = this.resolve(lv, n, post, deviceOk);
-      if (id !== undefined) out.push(id);
-    }
-    return out;
+    return this.bound(lv, expr, post, deviceOk).ids;
   }
+
+  /** What `expr` reads at `lv`, with the expression and each name's unknown kept beside it. A
+   *  name the sheet defines binds to it even where a constant has the same name, as the engine's
+   *  scope reads the sheet's first; `ids` keeps the names the rest of the analysis reads. */
+  bound(lv: Level, expr: unknown, post: boolean, deviceOk = true): Bound {
+    const ids: string[] = [];
+    const binds: Record<string, string> = {};
+    const free = new Set(namesOf(expr));
+    for (const n of identifiersOf(expr)) {
+      const shadow = !free.has(n);
+      if (shadow && !definedAt(lv, n)) continue;
+      const id = shadow
+        ? this.unknown(
+            lv.doc.params.some((p) => p.name === n) ? `p:${lv.path}${n}` : `e:${lv.path}${n}`,
+            lv.doc.params.some((p) => p.name === n) ? 'param' : 'equation',
+            lv.path,
+            `${lv.path}${n}`,
+          )
+        : this.resolve(lv, n, post, deviceOk);
+      if (id === undefined) continue;
+      if (!shadow) ids.push(id);
+      binds[n] = id;
+    }
+    return { ids, expr: typeof expr === 'string' ? expr : String(expr), at: lv.path, binds };
+  }
+}
+
+/** Whether `name` is a param or an equation of the level. */
+const definedAt = (lv: Level, name: string): boolean =>
+  lv.doc.params.some((p) => p.name === name) || lv.doc.equations.some((e) => e.name === name);
+
+/** Every identifier an expression reads, constants' names included, in order of first use; none
+ *  where it is not a string or does not parse. */
+export function identifiersOf(expr: unknown): string[] {
+  if (typeof expr !== 'string') return [];
+  let root: ExprNode;
+  try {
+    root = parse(expr);
+  } catch {
+    return [];
+  }
+  const out = new Set<string>();
+  const visit = (n: ExprNode): void => {
+    switch (n.type) {
+      case 'Identifier':
+        out.add(n.name);
+        return;
+      case 'UnaryExpression':
+        return visit(n.argument);
+      case 'BinaryExpression':
+        visit(n.left);
+        return visit(n.right);
+      case 'CallExpression':
+        return n.arguments.forEach(visit);
+      case 'ConditionalExpression':
+        visit(n.test);
+        visit(n.consequent);
+        return visit(n.alternate);
+      default:
+        return;
+    }
+  };
+  visit(root);
+  return [...out];
+}
+
+/** What an expression reads (Builder.bound): the unknowns, and the expression they were read from. */
+interface Bound {
+  ids: string[];
+  expr: string;
+  at: string;
+  binds: Record<string, string>;
 }
 
 /** Whether the parent's own holds balance this level's device current (see heldOnGate). */
@@ -410,14 +493,18 @@ function algebra(b: Builder, lv: Level): void {
     const u = b.param(lv, p.name, solved || held);
     if (solved) {
       const rel = solvedRelation(p) as { lhs: string; rhs: string };
-      b.relation(`c:${P}${p.name}`, 'constraint', P, `${P}${p.name}`, null, [
-        ...b.reads(lv, rel.lhs, true),
-        ...b.reads(lv, rel.rhs, true),
-      ]);
+      b.relation(
+        `c:${P}${p.name}`,
+        'constraint',
+        P,
+        `${P}${p.name}`,
+        null,
+        b.bound(lv, `(${rel.lhs}) - (${rel.rhs})`, true),
+      );
       continue;
     }
     if (held) {
-      b.relation(`h:${P}${p.name}`, 'hold', P, `${P}${p.name}`, null, b.reads(lv, p.hold, true));
+      b.relation(`h:${P}${p.name}`, 'hold', P, `${P}${p.name}`, null, b.bound(lv, p.hold, true));
       continue;
     }
     const over = lv.block && lv.parent ? blockOverride(lv.block, p.name) : undefined;
@@ -428,7 +515,7 @@ function algebra(b: Builder, lv: Level): void {
         P,
         `${P}${p.name}`,
         u,
-        b.reads(lv.parent, over, false, false),
+        b.bound(lv.parent, over, false, false),
       );
       continue;
     }
@@ -436,7 +523,7 @@ function algebra(b: Builder, lv: Level): void {
   }
   for (const e of lv.doc.equations) {
     const u = b.equation(lv, e.name);
-    b.relation(`e:${P}${e.name}`, 'equation', P, `${P}${e.name}`, u, b.reads(lv, e.expr, true));
+    b.relation(`e:${P}${e.name}`, 'equation', P, `${P}${e.name}`, u, b.bound(lv, e.expr, true));
   }
 }
 
@@ -450,8 +537,10 @@ function algebra(b: Builder, lv: Level): void {
  * target dropped, a tied gate or an authored current kept, a current nobody authored fixed.
  */
 function device(b: Builder, lv: Level): void {
-  const g = lv.doc.givens as SheetGivens;
   const P = lv.path;
+  const g = b.givensAt
+    ? b.givensAt(P, lv.doc.givens as SheetGivens)
+    : (lv.doc.givens as SheetGivens);
   const d = (q: string): string => b.device(lv, q);
   for (const q of COORDINATES) d(q);
 
@@ -470,16 +559,16 @@ function device(b: Builder, lv: Level): void {
     }
   }
   for (const k of fixed) b.relation(`f:${P}${k}`, 'fixed', P, `${P}${k}`, d(k), []);
-  if (!fixed.has('L')) b.relation(`g:${P}L`, 'given', P, `${P}L`, d('L'), b.reads(lv, g.L, false));
+  if (!fixed.has('L')) b.relation(`g:${P}L`, 'given', P, `${P}L`, d('L'), b.bound(lv, g.L, false));
   for (const k of supplied) {
     const expr = (g as unknown as Record<string, unknown>)[k];
-    b.relation(`g:${P}${k}`, 'given', P, `${P}${k}`, d(k), b.reads(lv, expr, false));
+    b.relation(`g:${P}${k}`, 'given', P, `${P}${k}`, d(k), b.bound(lv, expr, false));
   }
   if (g.diode === true) b.relation(`g:${P}diode`, 'diode', P, `${P}vds`, d('vds'), [d('vgs')]);
   else if (g.vds !== undefined)
-    b.relation(`g:${P}vds`, 'given', P, `${P}vds`, d('vds'), b.reads(lv, g.vds, false));
+    b.relation(`g:${P}vds`, 'given', P, `${P}vds`, d('vds'), b.bound(lv, g.vds, false));
   if (g.vsb !== undefined)
-    b.relation(`g:${P}vsb`, 'given', P, `${P}vsb`, d('vsb'), b.reads(lv, g.vsb, false));
+    b.relation(`g:${P}vsb`, 'given', P, `${P}vsb`, d('vsb'), b.bound(lv, g.vsb, false));
   else b.relation(`g:${P}vsb`, 'default', P, `${P}vsb`, d('vsb'), []);
 
   // The table relations. What places the operating point: the selector, or the two extensive
@@ -559,8 +648,9 @@ function build(
   doc: SheetDoc,
   mode: StructureMode,
   assume: readonly StructureAssumption[],
+  givensAt?: StructureOptions['givensAt'],
 ): { b: Builder; levels: Level[] } {
-  const b = new Builder(mode, assume);
+  const b = new Builder(mode, assume, givensAt);
   const levels = levelsOf(doc);
   for (const lv of levels) algebra(b, lv);
   // Second pass: the table relations need every quantity anything reads, and a parent reads a
@@ -885,7 +975,7 @@ export function analyzeStructure(doc: SheetDoc, opts: StructureOptions = {}): St
   // Read as the evaluator reads it: a device whose wires put its gate on its drain is
   // diode-connected (see structuralDiodes), whether or not its givens say so.
   const resolved = structuralDiodes(resolvedSheet(doc, opts.refs).doc);
-  const { b, levels } = build(resolved, mode, opts.assume ?? []);
+  const { b, levels } = build(resolved, mode, opts.assume ?? [], opts.givensAt);
   const { reads, residuals } = forward(b.relations);
 
   // Circular definitions: determined unknowns reading themselves through others.

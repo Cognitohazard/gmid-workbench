@@ -5,6 +5,7 @@
 
 import type { EntryProblem, NetlistAbout, OutsideTable } from '../types';
 import type { CheckKind, CheckOp, Region, SolveRange } from './types';
+import type { ProofDirection } from './proof';
 
 /** What an item is: the sheet itself (always the first item of a result), a value (a param or an
  *  equation), a device, a search (one solved param), or a requirement (a check). */
@@ -224,6 +225,10 @@ export interface SearchData {
   /** For a member of a set that failed: the simplifications the engine evaluates under which the
    *  structural analysis finds every member of the set alone. Named only, never applied. */
   readonly separatedBy?: readonly string[];
+  /** For a search that found no crossing: which way its relation moves in the unknown across the
+   *  stretch, shown with the table checks it rests on, or not shown with the first reason (see
+   *  noSolutionCause). Absent where the engine did not look. */
+  readonly direction?: ProofDirection;
 }
 
 /** What a search that found no solution read: the two ends of the stretch it searched, and how it
@@ -241,13 +246,15 @@ export interface NoSolutionRead {
 }
 
 /** A search over the range the circuit allows, with no crossing there, where the relation was
- *  shown to be monotonic in the unknown across it — the only way a search proves there is none. No
- *  check shows that yet (see noSolutionCause). */
+ *  shown to be monotonic in the unknown across it — the only way a search proves there is none (see
+ *  noSolutionCause). `direction` holds how it was shown. */
 export interface NoSolutionData extends SearchData, NoSolutionRead {
   readonly shown: 'monotonic';
 }
 
-/** A search that found no crossing and proved nothing: why it is not a proof. */
+/** A search that found no crossing and proved nothing: why it is not a proof. An end not read
+ *  comes first; otherwise the relation was not shown to move one way, or the proof rests on
+ *  something not shown, and `direction` names the reason where the engine looked. */
 export interface NoCrossingData extends SearchData, NoSolutionRead {
   readonly notProof: 'not-monotonic' | 'end-not-read';
   readonly endsRead: boolean;
@@ -549,23 +556,40 @@ export function withSimplifiedProof(
 
 /**
  * The cause of a search that found no solution in what it searched, from its data — where its
- * range came from (`range.from`) and how the search ended — and whether both ends of the stretch
- * read the design. The one place that decides whether a failed search is proved.
+ * range came from (`range.from`) and how the search ended — whether both ends of the stretch read
+ * the design, and the direction of its relation where the engine looked (`direction`, see
+ * proof.ts). The one place that decides whether a failed search is proved.
  *
- * "No solution (proved)" needs the relation shown to be monotonic in the unknown across the range,
- * and no check does that yet, so no search maps to it: a search over the circuit's own range with
- * no crossing, both ends read, is "no solution found (not proved)", undetermined.
+ * "No solution (proved)" needs all of: the stretch is the whole range the wiring allows, both its
+ * ends were read, the relation does not change sign across it, and the relation was shown to move
+ * one way there — every device inside its table, every earlier unknown it reads shown to have one
+ * root, the unknown searched alone (the direction says otherwise where one of these fails). Anything
+ * less is "no solution found (not proved)", undetermined, and names the first condition that
+ * failed.
  */
-export function noSolutionCause(data: SearchData & NoSolutionRead, endsRead: boolean): Cause {
+export function noSolutionCause(
+  data: SearchData & NoSolutionRead,
+  endsRead: boolean,
+  direction?: ProofDirection,
+): Cause {
   // In a stated range, no solution there only where both its ends were read: a search that
   // stopped short of an end did not look at what lies between.
   if (data.range.from !== 'wiring' && data.ended.kind === 'sign' && endsRead)
     return { kind: 'none-in-range', data: { ...data, endsRead } };
+  const looked = direction ? { direction } : {};
+  if (
+    data.range.from === 'wiring' &&
+    data.stage === 'physical' &&
+    data.ended.kind === 'sign' &&
+    endsRead &&
+    direction?.shown
+  )
+    return { kind: 'no-solution', data: { ...data, ...looked, shown: 'monotonic' } };
   // Over the circuit's own range with no proof, an end not read, a step across the target, or a
   // relation that singles out no value, in a range of any source: no crossing, and nothing proved.
   return {
     kind: 'no-crossing',
-    data: { ...data, endsRead, notProof: endsRead ? 'not-monotonic' : 'end-not-read' },
+    data: { ...data, ...looked, endsRead, notProof: endsRead ? 'not-monotonic' : 'end-not-read' },
   };
 }
 
