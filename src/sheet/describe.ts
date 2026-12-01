@@ -863,7 +863,12 @@ function searchLines(
 
 /** For a member of a set that failed where the others were held: that they read each other. */
 const setLines = (d: SearchData): Line[] =>
-  d.set && d.set.length > 1 ? [t`${andLines(d.set.map(unknownName))} depend on each other.`] : [];
+  d.set && d.set.length > 1
+    ? [
+        t`${andLines(d.set.map(unknownName))} depend on each other.`,
+        ...separatingLines(d.separatedBy ?? []),
+      ]
+    : [];
 
 /** The other members of a set, where the engine held each during the search. */
 const givenLines = (d: SearchData): Line[] =>
@@ -908,13 +913,23 @@ function noSolutionText(
   return [...lines, ...setLines(d), ...givenLines(d)];
 }
 
-/** The simplifications that would separate a set, as one sentence. */
-const simplificationLines = (d: DidNotSettleData): Line[] =>
-  d.simplifications.length
+/** The simplifications that would separate a set, and where to declare one. None is applied. */
+const separatingLines = (names: readonly string[]): Line[] =>
+  names.length
     ? [
-        t`A declared simplification can separate them, for example ${d.simplifications.join(' or ')}.`,
+        t`${upperText(names.map(simplificationWords).join(' or '))}, the analysis finds them apart.`,
+        t`A simplification declared on the sheet solves that circuit beside this one.`,
       ]
     : [];
+
+const simplificationLines = (d: DidNotSettleData): Line[] => separatingLines(d.simplifications);
+
+/** A simplification as the opening of a sentence names it: "without channel-length modulation". */
+const simplificationWords = (name: string): string =>
+  SIMPLIFICATION_WORDS[name as SimplificationName] ?? `with ${name}`;
+
+/** A sentence's opening words, with the first letter upper case. */
+const upperText = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
 function didNotSettleText(d: DidNotSettleData): Line[] {
   const names = andLines(d.members.map(unknownName));
@@ -2110,6 +2125,35 @@ const pinnedName = (key: string): Line => {
 export function simplifiedText(r: SimplifiedReport): FindingText {
   const under = underText(r.declared);
   const lines: Line[] = [];
+  const close = t`The full circuit is solved apart from this.`;
+  const names = (ns: readonly string[]): Line => andLines(ns.map((n) => [nm(n)]));
+  if (r.outcome === 'not-separated') {
+    for (const g of r.together ?? [])
+      lines.push(t`With the declared simplifications, ${names(g)} still read each other.`);
+    if (r.separatedBy?.length)
+      lines.push(t`Declaring ${r.separatedBy.join(' or ')} on the sheet separates them.`);
+    lines.push(t`The engine did not search the simplified circuit.`);
+    lines.push(close);
+    return finding(SIMPLIFIED_NAME, unlinked(lines));
+  }
+  // The sheet's own solved params, searched one at a time in the analysis's order.
+  if ((r.order?.length ?? 0) > 1)
+    lines.push(t`${under}, the engine searched ${names(r.order ?? [])} in turn.`);
+  if (r.outcome === 'order-failed') {
+    for (const c of r.changed ?? []) {
+      const own = r.items.find((i) => i.kind === 'search' && !i.path.length && i.name === c.name);
+      const field =
+        own?.status === 'failed' && own.cause.kind === 'did-not-settle'
+          ? own.cause.data.members.find((m) => m.unknown === c.name)?.relation.field
+          : undefined;
+      lines.push(
+        t`${under}, ${relationOf(field ?? 'designConstraint')} of ${nm(c.name)} no longer held when read again after the last search.`,
+      );
+    }
+    lines.push(t`The simplified solution is not used.`);
+    lines.push(close);
+    return finding(SIMPLIFIED_NAME, unlinked(lines.map(upperFirst)));
+  }
   if (r.outcome === 'found') {
     const values = Object.entries(r.values).map(
       ([k, v]) => t`${pinnedName(k)} = ${quantityText(v, r.units?.[k])}`,
@@ -2146,8 +2190,9 @@ export function simplifiedText(r: SimplifiedReport): FindingText {
     if (ownGate && readsDrainOutside(i.cause))
       lines.push(t`Type the drain voltage in the simplification.`);
   }
-  if (!lines.length) lines.push(t`${under}, the engine found no design on the simplified circuit.`);
-  lines.push(t`The full circuit is solved apart from this, and its verdict does not read it.`);
+  if (!r.items.some((i) => i.status === 'failed'))
+    lines.push(t`${under}, the engine found no design on the simplified circuit.`);
+  lines.push(close);
   return finding(SIMPLIFIED_NAME, unlinked(distinctLines(lines.map(upperFirst))));
 }
 

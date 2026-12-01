@@ -1814,18 +1814,36 @@ export interface SimplificationRead {
  * were declared; nothing here changes it, and a solution here says nothing about the full circuit.
  *
  * `outcome` is whether every solved param of the tree was found on the simplified circuit. `items`
- * are that solve's search and device items, kept here so no verdict reads them. `values` holds each
+ * are that solve's search and device items, kept here so the result's own verdict rules never read
+ * them: only the place for a proof on the simplified circuit does (withSimplifiedProof). `values` holds each
  * solved param found there, named as EvaluateOptions.pinned names it. `cost` reads each of the top
  * sheet's relations on the full circuit with every solved param held at those values: what the
  * simplification costs.
  */
 export interface SimplifiedReport {
   declared: SimplificationRead[];
-  outcome: 'found' | 'not-found';
+  /** `found`: every solved param was found. `not-found`: a search or a device failed.
+   *  `not-separated`: the declared simplifications leave a group of the sheet's own solved params
+   *  reading each other, and nothing was searched. `order-failed`: read again after the last
+   *  search, a relation of the sheet no longer holds, so the order missed a dependency and the
+   *  values are not used. */
+  outcome: 'found' | 'not-found' | 'not-separated' | 'order-failed';
   items: Item[];
   values: Record<string, number>;
   /** The unit of each value that has one, by the same name. */
   units?: Record<string, string>;
+  /** The sheet's own solved params in the order they are searched one at a time: the structural
+   *  analysis's under the simplification covering the sheet. */
+  order?: string[];
+  /** The groups of the sheet's own solved params the declared simplifications leave reading each
+   *  other (outcome `not-separated`). */
+  together?: string[][];
+  /** For `not-separated`: the simplifications the engine evaluates that, declared on the sheet,
+   *  would separate every group. Named only, never applied. */
+  separatedBy?: SimplificationName[];
+  /** For `order-failed`: each param whose relation no longer held when read again, and the params
+   *  searched after it. */
+  changed?: { name: string; after: string[] }[];
   cost?: SimplificationCost[];
 }
 

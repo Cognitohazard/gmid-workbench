@@ -159,7 +159,8 @@ const sampleVerdict = (
   res: SheetResult,
   findings: readonly QAWarning[],
   doc: SheetDoc,
-): DesignVerdict => designVerdict(doc, sampleItems(res, findings, doc), res.rangeEnds).verdict;
+): DesignVerdict =>
+  designVerdict(doc, sampleItems(res, findings, doc), res.rangeEnds, res.simplified?.items).verdict;
 
 /** One sample's items with validation's findings on them, as runSheet puts them. */
 const sampleItems = (res: SheetResult, findings: readonly QAWarning[], doc: SheetDoc): Item[] =>
@@ -271,7 +272,7 @@ export function runSheet(
     ...(rangeEnds ? { rangeEnds } : {}),
     ...(blocks ? { blocks } : {}),
     items,
-    verdict: designVerdict(r.doc, items, rangeEnds),
+    verdict: designVerdict(r.doc, items, rangeEnds, res.simplified?.items),
   };
 }
 
@@ -688,7 +689,7 @@ export function sweepSheet(
       res,
       feasible: res.feasible,
       stands: stands(res),
-      verdict: designVerdict(d, items, res.rangeEnds).verdict,
+      verdict: designVerdict(d, items, res.rangeEnds, res.simplified?.items).verdict,
       complete: isComplete({ items }),
     };
   };

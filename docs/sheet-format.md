@@ -1708,18 +1708,31 @@ Where a declaration covers a tree that solves something, a run of the sheet does
 
 1. it solves the full circuit exactly as it would with nothing declared — this is the result, and
    nothing below changes any of its values, items or verdict;
-2. it solves the simplified circuit with the same searches, on an evaluation budget of its own;
+2. it solves the simplified circuit on an evaluation budget of its own, the sheet's own solved
+   parameters one at a time, in the order the structural analysis gives under the simplification
+   that covers the sheet (`analyzeStructure` with `assume`). Every relation is read again after the
+   last search; one that no longer holds means the order missed a dependency, and the simplified
+   values are not used (`order-failed`). Where the declarations leave parameters that read each
+   other, nothing is searched (`not-separated`), and the report names the simplification that,
+   declared on the sheet, would separate them;
 3. where every solved parameter was found there, it evaluates the full circuit once more with each
    of them held at those values, and reads each relation of the sheet there: what the
    simplification costs.
 
 Steps 2 and 3 are reported beside the result, as `simplified` on the sheet result (see
 `SimplifiedReport`), and `simplifiedText` gives their sentences. The simplified solve's search and
-device items stay in that report and never join the result's own list, so no verdict reads them. A
+device items stay in that report and never join the result's own list; the verdict reads them in
+one place only, for a proof, as below. A
 solution on the simplified circuit says nothing about the full circuit: the five-transistor OTA on
 the realistic device at a common mode of 1.6 V has a tail node on the simplified circuit and none
 found on the full one. Held runs, range ends and runs that hold solved values solve no simplified
 circuit.
+
+Where parameters that read each other do not settle on the full circuit, whether or not anything
+is declared, the result names each simplification under which the analysis finds them apart, so
+the designer can declare it. The engine applies none. A proof on the simplified circuit, a search
+that ends in "no solution (proved)", is read in one place for the verdict of a full circuit that
+has no design; until that is ruled, it leaves the verdict undetermined. No search proves that yet.
 
 Validation refuses a name that is not a simplification the engine evaluates (today only
 `no-channel-length-modulation`), so a declaration is never silently ignored; a typed drain voltage

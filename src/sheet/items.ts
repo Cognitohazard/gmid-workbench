@@ -29,6 +29,7 @@ import {
   endEntryNotWellFormed,
   heldVerdictOf,
   sheetVerdictOf,
+  withSimplifiedProof,
   type EndList,
   type HeldVerdict,
   type Verdict,
@@ -1256,4 +1257,8 @@ export const designVerdict = (
   doc: SheetDoc | undefined,
   design: readonly Item[],
   ends: readonly EndList[] = [],
-): Verdict => sheetVerdictOf(design, ends, unreadValues(doc));
+  /** The simplified circuit's items, where the sheet declares a simplification (SimplifiedReport):
+   *  read only where the full circuit has no design (withSimplifiedProof). */
+  simplified?: readonly Item[],
+): Verdict =>
+  withSimplifiedProof(sheetVerdictOf(design, ends, unreadValues(doc)), design, simplified);

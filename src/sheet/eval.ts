@@ -71,6 +71,7 @@ import {
   type SolveRange,
 } from './types';
 import { assumedLevelRefusal, heldGateWarnings, holdHardware, type HeldHardware } from './coverage';
+import { analyzeStructure } from './structure';
 // A value as a message quotes it: what the author wrote, without the float tail arithmetic leaves
 // on it (`0.1 + 0.2` reads 0.3, not 0.30000000000000004).
 import { shown } from './linear';
@@ -1939,6 +1940,41 @@ interface NodeRef {
    *  by the whole tree, so the report gives the drain voltage a typed declaration was read at with
    *  the values its sheet was given. */
   declared?: Map<string, SimplificationRead>;
+  /** The order this node's own solved params are searched in, one set at a time, in place of the
+   *  order solvePlan reads: the structural analysis's, on the simplified circuit (see
+   *  simplifiedReport). A node's children never inherit it. */
+  order?: readonly (readonly string[])[];
+}
+
+/** The structural analysis of one document under some simplifications, read once (see
+ *  analyzeStructure): the inversion order of the sheet's own solved params, each step the params
+ *  found together. A block's params, which the block solves inside every probe, are left out. */
+function ownOrder(doc: SheetDoc, assume: readonly SimplificationName[]): string[][] {
+  const key = assume.join('|');
+  let byAssume = OWN_ORDER.get(doc);
+  if (!byAssume) OWN_ORDER.set(doc, (byAssume = new Map()));
+  let order = byAssume.get(key);
+  if (!order) {
+    const own = new Set(doc.params.filter(engineSolved).map((p) => p.name));
+    order = analyzeStructure(doc, { assume: [...assume] })
+      .sets.map((s) => s.params.map((p) => p.replace(/^p:/, '')).filter((p) => own.has(p)))
+      .filter((s) => s.length > 0);
+    byAssume.set(key, order);
+  }
+  return order;
+}
+const OWN_ORDER = new WeakMap<SheetDoc, Map<string, string[][]>>();
+
+/** The simplifications the engine evaluates under which the structural analysis finds each of
+ *  `names` alone: the ones that would separate a group of solved params that read each other.
+ *  None applied; named only. */
+function separatedBy(doc: SheetDoc, names: readonly string[]): SimplificationName[] {
+  // Whatever the sheet declares: the full circuit's result reads the same with a declaration as
+  // without one.
+  if (names.length < 2) return [];
+  return SIMPLIFICATION_NAMES.filter((s) =>
+    names.every((n) => ownOrder(doc, [s]).some((set) => set.length === 1 && set[0] === n)),
+  );
 }
 
 /** How a block is evaluated on the simplified circuit: covered by its entry's declaration, else by
@@ -2618,7 +2654,13 @@ function evaluateNode(
   const top = (r: SheetResult): SheetResult => {
     const blocks = blockLists(doc, r.items, r.blocks, opts.held === true);
     const listed = blocks ? { ...r, blocks } : r;
-    const withBlocks = simplified ? { ...listed, simplified } : listed;
+    const withBlocks = simplified
+      ? {
+          ...listed,
+          simplified,
+          verdict: designVerdict(doc, r.items ?? [], [], simplified.items),
+        }
+      : listed;
     if (opts.held !== true) return withBlocks;
     const heldVerdict = endVerdict(r.items, doc);
     return heldVerdict ? { ...withBlocks, heldVerdict } : withBlocks;
@@ -4104,6 +4146,10 @@ function settle(
       if (!found.ok) {
         const inner = found.cause;
         const members = set.map((o) => searchDataOf(ctx, o, []));
+        const by = separatedBy(
+          ctx.doc,
+          set.map((o) => o.p.name),
+        );
         return {
           ok: false,
           res: found.res,
@@ -4112,9 +4158,9 @@ function settle(
           ...failOn(
             inner.kind === 'limit' && outOfBudget(found.failure)
               ? { kind: 'limit', data: { ...inner.data, set: members } }
-              : (withSet(inner, members) ?? {
+              : (withSet(inner, members, by) ?? {
                   kind: 'did-not-settle',
-                  data: { members, simplifications: [], why: { kind: 'member', failure: inner } },
+                  data: { members, simplifications: by, why: { kind: 'member', failure: inner } },
                 }),
           ),
         };
@@ -4141,7 +4187,10 @@ function settle(
       kind: 'did-not-settle',
       data: {
         members: set.map((o) => searchDataOf(ctx, o, [])),
-        simplifications: [],
+        simplifications: separatedBy(
+          ctx.doc,
+          set.map((o) => o.p.name),
+        ),
         why: {
           kind: 'sweeps',
           sweeps: solveSweeps,
@@ -4270,7 +4319,19 @@ function solveNode(node: NodeRef): SheetResult {
   for (const u of unknowns) at[u.p.name] = (u.lo + u.hi) / 2;
   const ctx: SolveContext = { ...node, at, unfound };
   const byName = new Map(unknowns.map((u) => [u.p.name, u]));
-  const plan = (unknowns.length === 1 ? [[unknowns[0].p.name]] : solvePlan(doc))
+  const plan = (
+    node.order
+      ? [
+          ...node.order,
+          // Anything the given order leaves out is searched after it, alone.
+          ...unknowns
+            .filter((u) => !node.order?.some((s) => s.includes(u.p.name)))
+            .map((u) => [u.p.name]),
+        ]
+      : unknowns.length === 1
+        ? [[unknowns[0].p.name]]
+        : solvePlan(doc)
+  )
     .map((names) => names.filter((n) => byName.has(n) || unfound.has(n)))
     .filter((names) => names.length);
   const slope: Record<string, number> = {};
@@ -4397,16 +4458,53 @@ function simplifiedReport(node: NodeRef, full: SheetResult): SimplifiedReport {
     declared: new Map(),
   };
   const covered = noted(top.declared, declarationIn(doc.simplifications, doc, []), 'sheet:');
-  const raw = solveNode(covered ? { ...top, covered } : top);
+  // The sheet's own solved params in the order the structural analysis gives under the
+  // simplification covering the sheet. A group they leave together is not searched here.
+  const sets = ownOrder(doc, covered ? [covered.name] : []);
+  const order = sets.flat();
+  const together = sets.filter((s) => s.length > 1);
+  if (together.length) {
+    // Collect what the tree declares, without solving: one evaluation reads every declaration.
+    evaluateOnce(covered ? { ...top, covered } : top);
+    const by = separatedBy(doc, together.flat());
+    return {
+      declared: [...(top.declared as Map<string, SimplificationRead>).values()],
+      outcome: 'not-separated',
+      items: [],
+      values: {},
+      order,
+      together,
+      ...(by.length ? { separatedBy: by } : {}),
+    };
+  }
+  const raw = solveNode({ ...(covered ? { ...top, covered } : top), order: sets });
   const res = withItems(doc, withHeld(doc, raw));
   const items = (res.items ?? []).filter((i) => i.kind === 'search' || i.kind === 'device');
   const values = solvedValuesIn(doc, res);
   const found = !solveFailedIn(res) && items.every((i) => i.status === 'ok');
+  // Read again from the last evaluation, a relation of the sheet's own that no longer holds was
+  // moved by a search after its own: the order missed a dependency.
+  const changed = items.flatMap((i) =>
+    i.kind === 'search' &&
+    !i.path.length &&
+    i.status === 'failed' &&
+    i.cause.kind === 'did-not-settle' &&
+    i.cause.data.why.kind === 'verification'
+      ? [
+          {
+            name: i.name,
+            after: order.includes(i.name) ? order.slice(order.indexOf(i.name) + 1) : [],
+          },
+        ]
+      : [],
+  );
   const report: SimplifiedReport = {
     declared: [...(top.declared as Map<string, SimplificationRead>).values()],
-    outcome: found ? 'found' : 'not-found',
+    outcome: found ? 'found' : changed.length ? 'order-failed' : 'not-found',
     items,
     values: found ? values : {},
+    order,
+    ...(changed.length ? { changed } : {}),
   };
   const units = found ? unitsOfSolved(doc, '', values) : {};
   if (Object.keys(units).length) report.units = units;
@@ -4514,7 +4612,7 @@ function evaluateWithRange(
     ...base,
     rangeEnds: reports,
     complies: reports.every((r) => r.state === 'complies'),
-    verdict: designVerdict(doc, base.items ?? [], reports),
+    verdict: designVerdict(doc, base.items ?? [], reports, base.simplified?.items),
   };
 }
 
