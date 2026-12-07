@@ -339,7 +339,7 @@ test('import screen: a new file is assigned to a device on the bench or to a new
 }) => {
   const errors = watchErrors(page);
   await page.goto('/');
-  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo.mostab.csv');
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-coarse.mostab.csv');
   await confirmImport(page);
 
   // A file that names no device: the importer takes the file name, and the screen says so.

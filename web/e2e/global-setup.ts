@@ -30,8 +30,10 @@ const VSB = { min: 0, max: 0.9, step: 0.05 };
 
 // The same device on a coarser grid, for the tests that never read a number to four digits: the
 // ambiguity and naming tests, and the tests that load an edited copy of the device or of its ss
-// corner (a header dropped, added or changed). The fine-grid table is over 50 MB, which Playwright will not hand the page
-// from memory, and the coarse one is a sixth of its size.
+// corner (a header dropped, added or changed). The fine-grid table is over 50 MB, which
+// Playwright will not hand the page from memory, and the coarse one is a sixth of its size. A
+// test loads its tables all from one grid: two conditions of one device on different grids are
+// flagged by QA, which is not what these tests are about.
 const COARSE = { vds: { min: 0.3, max: 1.2, step: 0.05 }, vsb: { min: 0, max: 0.9, step: 0.3 } };
 
 export default function globalSetup(): void {
