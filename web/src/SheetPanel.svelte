@@ -1719,7 +1719,7 @@
   const otherParams = $derived(cfg.params.filter((p) => !p.role));
 
   // ── The 2-D map is imperative (uPlot draws XY lines only): paint it by hand on a canvas,
-  // reading --ok/--err/grid colours from CSS at draw time so it tracks the light/dark theme.
+  // reading the colour tokens from CSS at draw time so it tracks the light/dark theme.
   let mapEl: HTMLCanvasElement | undefined = $state();
   /** The map cell under the pointer, in words where it has no answer: its reads beyond a table. */
   let mapTip = $state('');
@@ -1904,7 +1904,7 @@
     return () => ro.disconnect();
   });
   // styleVersion is read (always ≥ 0) only to register the dependency, so a theme flip
-  // that changes --ok/--err triggers a redraw.
+  // that changes the colour tokens triggers a redraw.
   $effect(() => {
     const canvas = mapEl;
     const s = swept2;
@@ -2669,7 +2669,7 @@
               data-item={itemKey({ kind: 'requirement', path: [], name: r.id })}
             >
               <td
-                class="chip"
+                class="rglyph"
                 title={r.status === 'amber'
                   ? CONTROL_HELP.amber
                   : r.status === 'na'
@@ -3011,7 +3011,6 @@
   }
   .sedge i {
     font-style: normal;
-    color: var(--muted);
   }
   .feasb.ok,
   .compb.ok,
@@ -3033,7 +3032,7 @@
   .sedge.no {
     color: var(--fail);
   }
-  /* A point that was not run, or that could not be answered: the body text colour, dimmed.
+  /* A point that was not run, or that could not be answered: the faint ink.
      Deliberately neither status colour — both have to read as an open question, and green or
      red would each answer it. */
   .sedge.skip,
@@ -3181,7 +3180,6 @@
     font-weight: 400;
     text-transform: none;
     letter-spacing: 0;
-    color: var(--muted);
     margin-left: 0.34rem;
   }
   .sbias {
@@ -3466,7 +3464,7 @@
     white-space: nowrap;
     font-weight: inherit;
   }
-  .chip {
+  .rglyph {
     width: 1.2rem;
     text-align: center;
     font-weight: 700;
@@ -3606,7 +3604,9 @@
     font-family: inherit;
   }
   .sexp button:disabled {
-    opacity: 0.35;
+    color: var(--faint);
+    background: var(--sunk);
+    border-color: var(--rule);
     cursor: not-allowed;
   }
   .sexp {
@@ -3648,6 +3648,9 @@
   .bx i {
     color: var(--faint);
     font-style: normal;
+  }
+  .bx.need i {
+    color: inherit;
   }
   .bx.ro code {
     color: var(--muted);
@@ -3695,22 +3698,22 @@
   .rmar {
     text-align: right;
   }
-  /* status colours read on both themes (system canvas backgrounds). */
-  .st-pass .chip,
+  /* status colours, from the tokens, so they read on both themes. */
+  .st-pass .rglyph,
   .st-pass .rmar {
     color: var(--ok);
   }
-  .st-amber .chip,
+  .st-amber .rglyph,
   .st-amber .rmar {
     color: var(--near);
   }
-  .st-fail .chip,
+  .st-fail .rglyph,
   .st-fail .rmar {
     color: var(--fail);
   }
   /* An advisory check never gates feasibility — so even a failing one reads amber
      (a heads-up), not the hard-fail red a physical or spec check earns. */
-  .srules tr.advisory.st-fail .chip,
+  .srules tr.advisory.st-fail .rglyph,
   .srules tr.advisory.st-fail .rmar {
     color: var(--near);
   }
@@ -3724,7 +3727,7 @@
     /* .sheet is a height-constrained flex column: without this a warning at the
        bottom is squashed to zero height (invisible) instead of scrolling. */
     flex-shrink: 0;
-    color: var(--faint);
+    color: var(--near);
     font-family: var(--mono);
     font-size: calc(0.78rem * var(--text-scale));
     overflow: hidden;
@@ -3735,7 +3738,6 @@
      numbers at the end of the sentence — a loop's residual, a wire's unbalanced current — which a
      single clipped line throws away. Two or three lines in a scrolling panel is the cheaper cost. */
   .pwarn {
-    color: var(--muted);
     white-space: normal;
   }
   /* A note, not a warning: the design closed. Same line treatment, none of the alarm colour. */

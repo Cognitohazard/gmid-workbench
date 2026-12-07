@@ -3,8 +3,8 @@
 // axis-font sizes for the chart — and whether newly imported device tables are kept across
 // reloads by default. Persisted to localStorage; the appearance ones are applied as a
 // `data-theme` attribute, `color-scheme` and CSS custom properties on the document root — the
-// whole UI and the canvas chart follow, since both read the colour tokens and these vars. Web-only; the pure core is unaware of
-// any of this.
+// whole UI and the canvas chart follow, since both read the colour tokens and these vars.
+// Web-only; the pure core is unaware of any of this.
 
 import { loadJSON, saveJSON } from './storage';
 

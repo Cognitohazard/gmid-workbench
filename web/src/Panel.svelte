@@ -683,9 +683,6 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .pwarn {
-    color: var(--muted);
-  }
   .pnote {
     margin: 0.15rem 0 0;
     font-family: var(--mono);

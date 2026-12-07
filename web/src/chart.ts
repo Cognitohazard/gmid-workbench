@@ -39,8 +39,8 @@ export interface CursorInfo {
   perLine: { label: string; value: number | null; color: string }[];
 }
 
-// A muted, pastel-leaning qualitative palette: soft enough to sit on the creamy paper theme,
-// still saturated enough to stay distinguishable on both the light and dark backgrounds.
+// The qualitative palette for families of curves, distinguishable on both the light and dark
+// grounds.
 export const PALETTE = [
   '#d2596a',
   '#5b9e6f',

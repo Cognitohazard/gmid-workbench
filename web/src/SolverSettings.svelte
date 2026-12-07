@@ -109,6 +109,8 @@
     border: 1px solid var(--field-edge);
     border-radius: 4px;
     padding: 0.15rem 0.5rem;
+    /* the header keeps its own control size until it is redrawn on the shared button */
+    height: auto;
   }
   .btn.on {
     border-style: dashed;
@@ -194,7 +196,9 @@
   }
   .reset:disabled,
   .sfoot button:disabled {
-    opacity: 0.4;
+    color: var(--faint);
+    background: var(--sunk);
+    border-color: var(--rule);
     cursor: default;
   }
   .sfoot {

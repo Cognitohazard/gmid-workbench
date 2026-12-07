@@ -361,7 +361,7 @@
       {/if}
     </td>
     <td class="verdict">
-      <span class="chip">{VERDICT[c.verdict]}</span>
+      <span class="vchip">{VERDICT[c.verdict]}</span>
       <span class="sub">{c.evals} evals</span>
       <!-- What the reported point rests on that the spec did not state (the γ estimate, a
            lesser noise form, an assumed temperature or bias, a DC input, a clamped coordinate):
@@ -694,23 +694,23 @@ one that stops the search first on a small table"
     text-decoration: underline dotted;
     text-underline-offset: 2px;
   }
-  .chip {
+  .vchip {
     display: inline-block;
     border-radius: 3px;
     padding: 0 0.3rem;
     white-space: nowrap;
     background: var(--tint);
   }
-  .v-closed .chip {
+  .v-closed .vchip {
     color: var(--ok);
     background: var(--ok-tint);
   }
-  .v-did-not-close .chip {
+  .v-did-not-close .vchip {
     color: var(--fail);
     background: var(--fail-tint);
   }
   /* "Not searched" is deliberately neutral, not red: the sheet made no claim either way. */
-  .v-could-not-be-searched .chip {
+  .v-could-not-be-searched .vchip {
     background: var(--tint);
   }
   .honesty {

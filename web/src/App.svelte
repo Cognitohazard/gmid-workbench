@@ -1867,6 +1867,8 @@
     border: 1px solid var(--field-edge);
     border-radius: 4px;
     padding: 0.15rem 0.5rem;
+    /* the header keeps its own control size until it is redrawn on the shared button */
+    height: auto;
   }
   .load input {
     display: none;
@@ -1893,6 +1895,11 @@
     border-bottom: 1px solid var(--rule);
     font-family: var(--mono);
     font-size: 0.92em;
+  }
+  /* A notice in the QA strip's place is not the QA line: no sunk ground. */
+  .qa.error,
+  .qa.warning {
+    background: none;
   }
   .qa.error {
     color: var(--fail);
@@ -2160,7 +2167,9 @@
     color: var(--muted);
   }
   .dov input:disabled {
-    opacity: 0.3;
+    color: var(--faint);
+    background: var(--sunk);
+    border-color: var(--rule);
   }
   .dclear,
   .dcond {

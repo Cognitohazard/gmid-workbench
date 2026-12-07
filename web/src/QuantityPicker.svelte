@@ -208,6 +208,12 @@
     color: var(--faint);
     font-size: 0.9em;
   }
+  /* faint ink is too light on the tinted row; the muted ink keeps 4.5:1 there */
+  .qopt:hover .qeq,
+  .qopt:focus-visible .qeq,
+  .qopt.sel .qeq {
+    color: var(--muted);
+  }
   .qcustom {
     color: var(--muted);
     font-style: italic;

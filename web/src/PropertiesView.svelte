@@ -178,7 +178,7 @@
     color: var(--muted);
   }
   .snote.warn {
-    color: var(--warn, inherit);
+    color: var(--near);
   }
   .stable {
     overflow-x: auto;
