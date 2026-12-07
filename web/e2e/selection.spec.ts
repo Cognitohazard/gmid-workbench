@@ -283,7 +283,7 @@ test('a bench stored with the old per-panel corner fields loads into the one sel
     'data-corner-conditions',
     'all',
   );
-  await expect(sp2.locator('.scorntab tr')).toHaveCount(2);
+  await expect(sp2.locator('.scorntab tbody tr')).toHaveCount(2);
 
   // Following the clicked table, which nothing stored: the nominal alone.
   await rewrite({ sheetCornerMode: 'active' });
@@ -345,8 +345,8 @@ test('a stored bench whose panels chose differently runs every condition any of 
     'data-corner-conditions',
     'all',
   );
-  await expect(first.locator('.scorntab tr')).toHaveCount(2);
-  await expect(second.locator('.scorntab tr')).toHaveCount(2);
+  await expect(first.locator('.scorntab tbody tr')).toHaveCount(2);
+  await expect(second.locator('.scorntab tbody tr')).toHaveCount(2);
   // The panel whose run is unchanged says nothing; the one that sized at ss says what changed.
   await expect(first.locator('[data-corner-migrated]')).toHaveCount(0);
   const note = second.locator('[data-corner-migrated]');
@@ -454,7 +454,7 @@ test('a stored panel that chose several conditions, unchanged in what it ran, sa
   await page.reload();
   await loadAll();
   const sp = sheetPanels(page).last();
-  await expect(sp.locator('.scorntab tr')).toHaveCount(3);
+  await expect(sp.locator('.scorntab tbody tr')).toHaveCount(3);
   await expect(sp.locator('[data-corner-migrated]')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
@@ -492,8 +492,8 @@ test('on a device with no nominal, a stored bench is sized where a stored panel 
     'all',
   );
   for (const sp of [first, second]) {
-    await expect(sp.locator('.scorntab tr')).toHaveCount(2);
-    await expect(sp.locator('.scorntab tr.st-skip')).toHaveCount(0);
+    await expect(sp.locator('.scorntab tbody tr')).toHaveCount(2);
+    await expect(sp.locator('.scorntab tbody tr.st-skip')).toHaveCount(0);
     await expect(sp.locator('[data-corner-migrated] [data-corner-now]')).toContainText(
       'sized at ff@-40',
     );

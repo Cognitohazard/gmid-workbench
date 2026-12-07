@@ -536,7 +536,7 @@ test('design sheet: library topologies load from the grouped picker and evaluate
   // that reads its current; both cards show the sized width and the stated operating point, and
   // the sheet is feasible at defaults (the core golden pins the same numbers).
   const input = sp.locator('.suse', { hasText: 'input device' });
-  await expect(input.locator('.susebind')).toContainText('W=');
+  await expect(input.locator('.susebind')).toContainText('W ');
   await expect(input.locator('.sbias')).toContainText('vds');
   await expect(sp.locator('.suse', { hasText: 'load' })).toBeVisible();
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'feasible');
@@ -553,14 +553,20 @@ test('design sheet: library topologies load from the grouped picker and evaluate
   // (V_DS). The curated sheet drives vds from a param, so the block links to it read-only rather
   // than borrowing the (now retired) shared dashboard slider.
   await expect(input.locator('.sbiasctl .bx sub').first()).toHaveText('DS'); // V_DS
+  // The block's detail opens from its row.
+  await expect(input.locator('.sbiasctl .bx.ro').first()).toBeHidden();
+  await input.locator('.btoggle').click();
   await expect(input.locator('.sbiasctl .bx.ro').first()).toBeVisible();
 
   // Equations render (not raw source) and the author notes are shown in place, so a
   // designer can read what each equation computes and why without opening the JSON.
   const gainRow = sp.locator('.srow', { hasText: 'Av' }).first();
   await expect(gainRow.locator('.seq sub')).not.toHaveCount(0); // subscripted g_m/g_ds, not "gm"
+  // The values open from their disclosure, with each note in place.
+  await sp.locator('[data-values] > summary').click();
   await expect(sp.locator('.srows .snote').first()).toBeVisible();
-  // A check's physical-meaning note sits under its rendered comparison.
+  // A check's physical-meaning note opens from its name, in a row under it.
+  await sp.locator('.srules [data-note-toggle]').first().click();
   await expect(sp.locator('.srules .snote').first()).toBeVisible();
 
   // Authored names typeset instead of showing raw underscores: a composed provide renders the
@@ -582,6 +588,7 @@ test('design sheet: library topologies load from the grouped picker and evaluate
   await expect(sp.locator('.srules tr').first()).toBeVisible();
   // Each composed block explains itself: the author's description of what the device IS in the
   // topology, typeset (the 5T's blocks all carry $V_{GS}$-style math in that prose).
+  await sp.locator('.suse .btoggle').first().click();
   await expect(sp.locator('.suse .sudesc').first()).toBeVisible();
   await expect(sp.locator('.suse .sudesc sub').first()).not.toHaveCount(0);
   // A non-compliant verdict names the failed requirement under the badge.
@@ -610,7 +617,7 @@ test('design sheet: a by-reference child resolves live, flattens to a frozen exp
   await expect(sp.locator('.shead')).toContainText('Two-stage Miller OTA');
   const ld2 = sp.locator('.suse', { hasText: 'ld2' });
   await expect(ld2.locator('.refb')).toContainText('multistage/stage2-current-source-load');
-  await expect(ld2.locator('.susebind')).toContainText('W=');
+  await expect(ld2.locator('.susebind')).toContainText('W ');
   await expect(sp.locator('.pwarn', { hasText: 'ref' })).toHaveCount(0);
   await page.screenshot({ path: `${SCREENS}/sheet-ref.png`, fullPage: true });
 
@@ -630,13 +637,14 @@ test('design sheet: a by-reference child resolves live, flattens to a frozen exp
   // here: the block drives vds from a param). Survives a reload via the sanitizer.
   await ld2.locator('.detach').click();
   await expect(ld2.locator('.refb')).toHaveCount(0);
-  await expect(ld2.locator('.susebind')).toContainText('W=');
+  await expect(ld2.locator('.susebind')).toContainText('W ');
+  await ld2.locator('.btoggle').click();
   await expect(ld2.locator('.sbiasctl .bx.ro')).toBeVisible();
   await page.reload();
   await loadDemo(page);
   const sp2 = page.locator('.grid .panel').last();
   await expect(sp2.locator('.suse', { hasText: 'ld2' }).locator('.refb')).toHaveCount(0);
-  await expect(sp2.locator('.suse', { hasText: 'ld2' }).locator('.susebind')).toContainText('W=');
+  await expect(sp2.locator('.suse', { hasText: 'ld2' }).locator('.susebind')).toContainText('W ');
 
   expect(errors).toEqual([]);
 });
@@ -1450,7 +1458,7 @@ test('operating range: chips report each range end; an end the solve cannot reac
   // On the demo device the design misses its offset target where it is sized and again at the
   // low end; the high end sits past the table's drain range, so it is no answer.
   await expect(sp.locator('[data-compliance]')).toHaveText(
-    'complies at 0 of 3 corners · 2 fail · 1 no answer',
+    'complies at 0 of 3 corners · 2 fail · 1 undetermined',
   );
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
   await expect(sp.locator('[data-verdict-reason]')).toContainText('offset-spec');
@@ -1467,7 +1475,7 @@ test('operating range: chips report each range end; an end the solve cannot reac
   );
   // With a range there is more than one point to read, so every check row says where it is
   // tightest — at this one condition, its own operating point or a named range end.
-  await expect(sp.locator('[data-worst-at="offset-spec"]')).toContainText(/^worst .+ at tt, /);
+  await expect(sp.locator('[data-worst-at="offset-spec"]')).toContainText(/^worst .+ at tt/);
 
   // Make the low end unreachable: no tail-node position produces CM_in = 0.3 (the demo
   // table's diode drop alone exceeds it). Nothing was measured there, so the chip is neither
@@ -1479,7 +1487,7 @@ test('operating range: chips report each range end; an end the solve cannot reac
   await expect(chips.nth(0)).toContainText('? undetermined');
   await expect(chips.nth(0)).toContainText('because');
   await expect(sp.locator('[data-compliance]')).toHaveText(
-    'complies at 0 of 3 corners · 1 fail · 2 no answer',
+    'complies at 0 of 3 corners · 1 fail · 2 undetermined',
   );
 });
 
@@ -1652,7 +1660,7 @@ test('operating range: a range end that was not run reads as a question nobody a
   // (asked, unanswered) apart from the two ends (never asked).
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
   await expect(sp.locator('[data-compliance]')).toHaveText(
-    'complies at 0 of 3 corners · 1 no answer · 2 not run',
+    'complies at 0 of 3 corners · 1 undetermined · 2 not calculated',
   );
   await expect(sp.locator('[data-not-evaluated]')).toContainText('The run is not complete.');
 
@@ -2174,6 +2182,7 @@ test('design sheet: a solved param whose search fails shows no number, nor does 
   // The solved field shows no number, and neither do the equations that read it: they read
   // "not calculated", with the item's own text as the title.
   await expect(sheet.locator('[data-param="x"] input.num')).toHaveValue('—');
+  await sheet.locator('[data-values] > summary').click();
   const rows = sheet.locator('.srows .srow .sval');
   await expect(rows).toHaveText(['— not calculated', '— not calculated', /^\d/]);
   await expect(rows.first()).toHaveAttribute('title', /^y is not calculated, because /);
@@ -2304,6 +2313,8 @@ test('design sheet: a drain voltage beyond the table is not sized, and says what
   await expect(reason).toContainText('1.5 V');
   await expect(reason).toContainText('1.2 V');
   // What reads the device is shown as withheld, not as a number from another bias.
+  // The values sit behind their own disclosure.
+  await sp.locator('[data-values] > summary').click();
   await expect(sp.locator('.sval.v-none').first()).toBeVisible();
 
   // Back on the table, the device sizes again.
@@ -2340,6 +2351,8 @@ test('design sheet: each device’s operating point, the current at each held wi
   await pickSheet(sp, '5T OTA');
   await expect(sp.locator('.suse [data-op-point]')).toHaveCount(6);
   const pair = sp.locator('.suse [data-op-point]').first();
+  // A block's operating point opens from its row.
+  await sp.locator('.suse .btoggle').first().click();
   await pair.locator('summary').click();
   await expect(pair.locator('.sopv').first()).toBeVisible();
 
@@ -2515,27 +2528,32 @@ test('sheet panel: the verdict sentence leads, checks are grouped, and long text
   await expect(sp.locator('.srules tr.req', { hasText: 'offset-spec' })).toHaveClass(/hl/);
   await expect(sp.locator('.srules tr.adv', { hasText: 'gbw-spec' })).toBeVisible();
 
-  // The description, a parameter's note and a check's note each show one line, and open on
-  // their own: opening one leaves the others closed.
+  // The description shows one line and opens on click; a parameter's note and a check's note are
+  // hidden and open from their names. Each opens on its own, by mouse or keyboard.
   const desc = sp.locator('[data-clamp="desc"]');
-  const note = sp.locator('[data-clamp="param:CM_lo"]');
-  const check = sp.locator('[data-clamp="check:noise-spec"]');
+  const noteBtn = sp.locator('[data-note-toggle="CM_lo"]');
+  const checkBtn = sp.locator('[data-note-toggle="noise-spec"]');
   const lineHeight = async (l: typeof desc) => (await l.boundingBox())?.height ?? 0;
   const closed = await lineHeight(desc);
-  for (const l of [desc, note, check]) await expect(l).toHaveAttribute('aria-expanded', 'false');
+  await expect(desc).toHaveAttribute('aria-expanded', 'false');
+  await expect(sp.locator('[data-note="CM_lo"]')).toHaveCount(0);
+  await expect(sp.locator('[data-note="noise-spec"]')).toHaveCount(0);
   await desc.click();
   await expect(desc).toHaveAttribute('aria-expanded', 'true');
   expect(await lineHeight(desc)).toBeGreaterThan(closed * 2);
-  await expect(note).toHaveAttribute('aria-expanded', 'false');
-  await expect(check).toHaveAttribute('aria-expanded', 'false');
-  // From the keyboard too.
-  await note.focus();
+  await expect(noteBtn).toHaveAttribute('aria-expanded', 'false');
+  await noteBtn.focus();
   await page.keyboard.press('Enter');
-  await expect(note).toHaveAttribute('aria-expanded', 'true');
+  await expect(sp.locator('[data-note="CM_lo"]')).toBeVisible();
+  await expect(checkBtn).toHaveAttribute('aria-expanded', 'false');
+  await checkBtn.click();
+  await expect(sp.locator('[data-note="noise-spec"]')).toBeVisible();
   await expect(desc).toHaveAttribute('aria-expanded', 'true');
-  await expect(check).toHaveAttribute('aria-expanded', 'false');
+  await noteBtn.focus();
   await page.keyboard.press('Enter');
-  await expect(note).toHaveAttribute('aria-expanded', 'false');
+  await expect(sp.locator('[data-note="CM_lo"]')).toHaveCount(0);
+  // Only a solved field shows a line under it: where it was searched.
+  await expect(sp.locator('[data-search="V_tail"]')).toBeVisible();
 
   // A value changed in this session reads as changed.
   const vos = sp.locator('.svar[data-param="vos_target"]');

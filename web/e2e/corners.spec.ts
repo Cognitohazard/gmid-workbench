@@ -265,7 +265,7 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   // Every condition: no bare verdict — the header states the aggregate over the set, and each
   // condition keeps its own answer beside its own label.
   await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
-  await expect(sp.locator('.scorntab tr')).toHaveCount(2);
+  await expect(sp.locator('.scorntab tbody tr')).toHaveCount(2);
   // One design across both: sized at the nominal condition, held at the other. The sized row
   // answers feasibility; the held row answers whether that same design complies there.
   await expect(sp.locator('[data-corner-row="tt"] .cdes')).toHaveText('sized here');
@@ -282,9 +282,7 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   await expect(sp.locator('[data-compliance]')).toHaveText('complies at 1 of 2 corners · 1 fail');
   // Every check row says where that check is tightest over the points measured: the gain target
   // is missed where the design is held, at its own operating point.
-  await expect(sp.locator('[data-worst-at="gain-spec"]')).toContainText(
-    /^worst -\d+% at ss@-40, with its design values$/,
-  );
+  await expect(sp.locator('[data-worst-at="gain-spec"]')).toContainText(/^worst -\d+% at ss@-40$/);
   // The tightest margin over the set names its check; no hard check sits exactly on its limit
   // here, so the line names none.
   await expect(sp.locator('[data-worst]')).toContainText(
@@ -297,7 +295,7 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   // NOT EVALUATED and says which device is missing — never counted as a design that fails.
   const child = sp.locator('.suse', { hasText: 'cs' });
   await child.locator('.dsel').selectOption({ label: 'nch_lvt' });
-  await expect(sp.locator('[data-corner-row="ss@-40"]')).toContainText('not run');
+  await expect(sp.locator('[data-corner-row="ss@-40"]')).toContainText('not calculated');
   await expect(sp.locator('[data-corner-row="ss@-40"]')).toContainText('nch_lvt');
   await expect(sp.locator('[data-corner-row="ss@-40"]')).not.toContainText('does not comply');
   // Feasibility is still asked at tt, where the design is sized, and nowhere else. With the
@@ -311,7 +309,7 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   // The badge carries the sized design's own verdict, from its items: the run did not complete.
   await expect(sp.locator('.feasb')).toHaveText('undetermined at tt');
   await expect(sp.locator('[data-compliance]')).toHaveText(
-    'complies at 0 of 2 corners · 1 no answer · 1 not run',
+    'complies at 0 of 2 corners · 1 undetermined · 1 not calculated',
   );
 
   // The design plane and the knob ranking are statements about one point, so they wait for one.
@@ -341,7 +339,7 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   await expect(sp.locator('[data-badge-stamp]')).toHaveText(
     'ss@-40, with the hardware sized at tt',
   );
-  await expect(sp.locator('.scorntab tr')).toHaveCount(2);
+  await expect(sp.locator('.scorntab tbody tr')).toHaveCount(2);
   await expect(sp.locator('[data-corner-row="tt"] .cdes')).toHaveText('sized here');
   await expect(sp.locator('[data-corner-row="ss@-40"] .cdes')).toHaveText('sized at tt');
   await expect(sp.locator('[data-compliance]')).toHaveText('complies at 1 of 2 corners · 1 fail');
@@ -437,7 +435,7 @@ test('sheet panel: the worker is sent the tables a job evaluates, and the outlin
   // Every condition asked: the job carries the one table the worker does not hold yet, and no
   // outline — and the verdicts at both conditions are the ones the corner-mode test reads.
   await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
-  await expect(sp.locator('.scorntab tr')).toHaveCount(2);
+  await expect(sp.locator('.scorntab tbody tr')).toHaveCount(2);
   await expect(sp.locator('[data-corner-row="tt"] .ccl')).toHaveText('✓ feasible');
   await expect(sp.locator('[data-corner-row="ss@-40"] .ccl')).toHaveText('✗ does not comply');
   const all = (await runs()).find((j) => j.keys === 2);
@@ -462,15 +460,15 @@ test('sheet panel: a chosen condition that leaves is answered, not forgotten', a
   await sp.locator('[data-corner-conditions] [data-mode="chosen"]').click();
   await expect(sp.locator('[data-corner-condition="tt"] input')).toBeChecked();
   await sp.locator('[data-corner-condition="ss@-40"] input').check();
-  await expect(sp.locator('.scorntab tr')).toHaveCount(2);
+  await expect(sp.locator('.scorntab tbody tr')).toHaveCount(2);
 
   // Removing the table behind a chosen condition leaves the choice standing: it is reported as
   // a condition that was not run, and it survives a reload that way.
   await condition(page, 'ss@-40').locator('.drm').click();
-  await expect(sp.locator('[data-corner-row="ss@-40"]')).toContainText('not run');
+  await expect(sp.locator('[data-corner-row="ss@-40"]')).toContainText('not calculated');
   await page.reload();
   const sp2 = page.locator('.grid .panel').last();
-  await expect(sp2.locator('[data-corner-row="ss@-40"]')).toContainText('not run');
+  await expect(sp2.locator('[data-corner-row="ss@-40"]')).toContainText('not calculated');
   await expect(sp2.locator('[data-corner-condition="ss@-40"].absent')).toBeVisible();
 
   expect(errors).toEqual([]);

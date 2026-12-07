@@ -267,10 +267,24 @@
       ? `${message} — user/${held.name} is in your library but not offered: its stored copy could not be read whole (${(held.lost ?? []).join(', ')})`
       : message;
   };
+  /** Warnings that restate a finding which already has its own item (a failed search, a value
+   *  with no number, a block whose inputs did not resolve) and the count of findings that follow
+   *  from them: the verdict sentence tells these, so they sit behind its "why", not in the banner. */
+  const RESTATED_RULES = new Set([
+    'sheet-solve',
+    'sheet-nonfinite',
+    'sheet-block-param',
+    'sheet-follow-on',
+  ]);
+  const restatedWarnings = $derived(
+    allWarn
+      .filter((w) => RESTATED_RULES.has(w.rule) && w.cause === undefined)
+      .map((w) => explainRef(namingRangeEnds(w.message, endNames))),
+  );
   const shownWarnings = $derived.by(() => {
     // A warning that quotes a range end says where that end is (rangeEndNames).
     const ws = allWarn
-      .filter((w) => w.severity !== 'info')
+      .filter((w) => w.severity !== 'info' && !RESTATED_RULES.has(w.rule))
       .map((w) => ({ ...w, message: explainRef(namingRangeEnds(w.message, endNames)) }));
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-reactive grouping scratch, discarded on return
     const byChild = new Map<string, { count: number; first: string }>();
@@ -295,8 +309,9 @@
         ? `block "${child}" resolves nothing yet — ${e.count} dependent expressions read n/a (assign its device and check its params)`
         : e.first,
     );
-    const followOn = allWarn.filter((w) => w.rule === 'sheet-follow-on').map((w) => w.message);
-    return [...rest, ...collapsed, ...followOn];
+    // The count of findings that follow from others (sheet-follow-on) sits with them, behind the
+    // verdict's "why" (restatedWarnings).
+    return [...rest, ...collapsed];
   });
 
   // The range-end notes are INFO, not warnings: a mirrored current that is different at a
@@ -632,6 +647,10 @@
     return distinct(lines);
   };
   const reasonLines = $derived(reasonOf(shownVerdict, result?.items, result?.rangeEnds));
+  /** The run on screen when it started and did not complete: its values are partial. */
+  const partialRun = $derived(
+    refRun && refRun.state === 'not-evaluated' && refRun.result ? refRun : undefined,
+  );
   /** How many of the reason's lines are the engine's own sentences naming the verdict
    *  (verdictText): they lead the reason, so the sentence need not name the verdict itself. */
   const verdictOwn = $derived(shownVerdict ? verdictText(shownVerdict).length : 0);
@@ -712,6 +731,8 @@
       .closest('.sheet')
       ?.querySelector<HTMLElement>(`[data-item="${CSS.escape(itemKey(ref))}"]`);
     if (!row) return;
+    const fold = row.closest('details');
+    if (fold && !fold.open) fold.open = true;
     row.scrollIntoView({ block: 'center', behavior: 'smooth' });
     row.classList.remove('sflash');
     void row.offsetWidth;
@@ -732,8 +753,8 @@
   const POINT_TEXT: Record<PointState, string> = {
     complies: 'complies',
     'does-not-comply': 'does not comply',
-    'no-answer': 'no answer',
-    'not-run': 'not run',
+    'no-answer': VERDICT_WORDS.undetermined,
+    'not-run': VERDICT_WORDS['not-calculated'],
   };
   const POINT_CLASS: Record<PointState, string> = {
     complies: 'ok',
@@ -826,8 +847,8 @@
     const { complies, doesNotComply, noAnswer, notRun, total } = agg.compliance;
     const rest = [
       doesNotComply ? `${doesNotComply} fail` : '',
-      noAnswer ? `${noAnswer} no answer` : '',
-      notRun ? `${notRun} not run` : '',
+      noAnswer ? `${noAnswer} ${VERDICT_WORDS.undetermined}` : '',
+      notRun ? `${notRun} ${VERDICT_WORDS['not-calculated']}` : '',
     ].filter(Boolean);
     return [`complies at ${complies} of ${total} corners`, ...rest].join(' · ');
   });
@@ -862,6 +883,10 @@
     if (p === '0%') return m < 0 ? 'misses its limit by under 1%' : 'clears its limit by under 1%';
     return m < 0 ? `misses its limit by ${p}` : `clears its limit by ${p}`;
   };
+  /** Where a check is tightest, as its column writes it: the condition, and the range end when it
+   *  is one. */
+  const worstAt = (key: ConditionKey, rangeEnd: string | undefined): string =>
+    rangeEnd === undefined ? condLabel(key) : `${condLabel(key)}, ${endName(rangeEnd)}`;
   /** A check id as shown: one qualified by a range end (`CM_dc=lo@sr-spec`) names the end. */
   const checkIdText = (id: string): string => {
     const at = id.indexOf(RANGE_END_SEP);
@@ -884,6 +909,7 @@
   );
   /** Where each check comes closest to failing, over every point measured — a column of the
    *  check rows whenever there is more than one point to read. */
+
   /** How many points a check's worst value is taken over: those measured, not those that were
    *  not run or gave no answer. */
   const measuredCorners = $derived(agg.compliance.complies + agg.compliance.doesNotComply);
@@ -923,6 +949,34 @@
       .map((pt) => `${endName(pt.rangeEnd ?? '')}: ${pointText(pt)}`)
       .join('\n');
   const runClass = (r: ConditionRun): string => POINT_CLASS[r.points[0].state];
+  /** A condition as the corner table writes it: its corner, then its temperature. */
+  const condCell = (key: ConditionKey): string => {
+    const parts = Object.entries(key).map(([k, v]) =>
+      k === 'corner' ? String(v) : k === 'temp' ? `${v}°C` : `${k} ${v}`,
+    );
+    return parts.length ? parts.join(' · ') : condLabel(key);
+  };
+  /** The row's detail in one line, from the run's own records: the range end that fails worst or
+   *  has no answer, with its state, and what binds at the design point. The engine's full text
+   *  for the row (runDetail) is one click away. */
+  const runSummary = (r: ConditionRun): string => {
+    if (r.state === 'not-evaluated' && r.points[0].state !== 'does-not-comply')
+      return POINT_TEXT['not-run'];
+    if (r.points[0].error) return POINT_TEXT[r.points[0].state];
+    const b = r.result && (bindingCheck(r.result) ?? limitingCheck(r.result));
+    const ends = r.points
+      .map((pt, i) => ({ pt, at: pt.rangeEnd === undefined ? undefined : pointCheck(r, i) }))
+      .filter(({ pt }) => pt.rangeEnd !== undefined && pt.state !== 'complies');
+    const failing = ends
+      .filter((e) => e.pt.state === 'does-not-comply' && e.at)
+      .sort((x, y) => x.at!.marginPct - y.at!.marginPct);
+    const end = failing[0] ?? ends[0];
+    const endText = end
+      ? `${endName(end.pt.rangeEnd ?? '')}: ${end.at && end.pt.state === 'does-not-comply' ? `${end.at.id} ${pct(end.at.marginPct)}` : POINT_TEXT[end.pt.state]}`
+      : '';
+    const centre = b ? `${end ? 'with its design values: ' : ''}${b.id} ${pct(b.marginPct)}` : '';
+    return [endText, centre].filter(Boolean).join(' · ');
+  };
   /** The note a run that held the design carries for each device whose current it held as an
    *  ideal source (RangeEndReport / ConditionRun `assumedSource`): that device's givens name
    *  neither a width nor a current, so the current is held by assumption, not by anything the
@@ -1017,6 +1071,10 @@
   /** The operating axes and named range ends this sheet declares. The selection stores the ones
    *  the designer left out, so an axis added later counts until it is left out in its turn. */
   const sheetAxes = $derived((rr.doc.operatingAxes ?? []).map((a) => a.param));
+  /** The head of the corner table's range column: the operating axes it reads. */
+  const cornerAxesHead = $derived(
+    sheetAxes.length ? `${sheetAxes.join(', ')} corners` : 'Range ends',
+  );
   const sheetEnds = $derived((rr.doc.operatingRange ?? []).map((e) => e.name));
   const toggleOut = (list: readonly string[], name: string): string[] =>
     list.includes(name) ? list.filter((n) => n !== name) : [...list, name];
@@ -2254,8 +2312,9 @@
 </script>
 
 {#snippet paramRow(p: SheetVar)}
+  {@const key = `param:${p.name}`}
   <div class="sfield">
-    <label
+    <div
       class="svar fld"
       class:solved={engineSolved(p)}
       class:changed={changedParam(p)}
@@ -2263,18 +2322,31 @@
       data-param={p.name}
       data-item={itemKey({ kind: engineSolved(p) ? 'search' : 'value', path: [], name: p.name })}
     >
-      <span class="vn"
-        >{@html qLabel(p.name)}{#if p.unit}<i class="u">{p.unit}</i>{/if}</span
-      >
+      <!-- The name opens the parameter's note; a parameter without one names its field only. -->
+      {#if p.note}
+        <button
+          type="button"
+          class="vn"
+          aria-expanded={opened.has(key)}
+          data-note-toggle={p.name}
+          onclick={() => toggleOpen(key)}
+          >{@html qLabel(p.name)}{#if p.unit}<i class="u">{p.unit}</i>{/if}</button
+        >
+      {:else}
+        <span class="vn"
+          >{@html qLabel(p.name)}{#if p.unit}<i class="u">{p.unit}</i>{/if}</span
+        >
+      {/if}
       <!-- A solved param is found, not set: show where the search landed (the authored value is
            never read) and refuse edits, rather than offering a knob the next evaluation ignores.
-           A solve that did not land has nothing to show, so it reads "–". -->
+           A solve that did not land has nothing to show, so it reads "—". -->
       <input
         class="num"
         class:solved={engineSolved(p)}
         type="text"
         inputmode="text"
         spellcheck="false"
+        aria-label="{p.name}{p.unit ? ` (${p.unit})` : ''}"
         readonly={engineSolved(p)}
         tabindex={engineSolved(p) ? -1 : undefined}
         title={solvedHelp(p)}
@@ -2296,7 +2368,7 @@
           oninput={(e) => setParam(p.name, +(e.currentTarget as HTMLInputElement).value)}
         />
       {/if}
-    </label>
+    </div>
     {#if engineSolved(p)}
       {@const r = searchOf(p.name)}
       {#if r}
@@ -2308,7 +2380,9 @@
         >
       {/if}
     {/if}
-    {#if p.note}{@render clamp(`param:${p.name}`, mathText(p.note), 'snote pnote')}{/if}
+    {#if p.note && opened.has(key)}<p class="snote pnote" data-note={p.name}>
+        {@html mathText(p.note)}
+      </p>{/if}
   </div>
 {/snippet}
 
@@ -2326,11 +2400,11 @@
   >
 {/snippet}
 
-<!-- A check's margin as a bar cut at ±100 %: the zero tick in ink, the margin as a filled span
+<!-- A check's margin (a fraction) as a bar cut at ±100 %: the zero tick in ink, the margin as a filled span
      to its left (fails) or right (passes). -->
 {#snippet marginBar(m: number, tone: 'ok' | 'fail' | 'adv')}
   {#if Number.isFinite(m)}
-    {@const c = Math.max(-100, Math.min(100, m))}
+    {@const c = Math.max(-100, Math.min(100, m * 100))}
     <span class="bar" aria-hidden="true"
       ><i class="b-{tone}" style="left:{c < 0 ? 50 + c / 2 : 50}%;width:{Math.abs(c) / 2}%"></i><i
         class="b-zero"
@@ -2435,6 +2509,7 @@
   {@const bv = (c?.verdict ?? c?.heldVerdict)?.verdict}
   {@const look = lookOf(bv)}
   {@const why = c ? blockLines(c, within) : []}
+  {@const bkey = `block:${within.join('.')}`}
   <div
     class="suse"
     data-verdict={bv ?? 'not-calculated'}
@@ -2444,13 +2519,17 @@
     <!-- One row per block: its verdict, its name, the device it is bound to, its sizing, the
          marks of where it comes from, and a column kept free for the sheet's edit controls. -->
     <div class="suseh">
-      <span class="bverd"
-        ><span class="g {wordClass(bv)}" aria-hidden="true">{look.glyph}</span>{VERDICT_WORDS[
-          bv ?? 'not-calculated'
-        ]}</span
-      >
-      <span class="bname"
-        ><b>{c?.name ?? block?.name}</b><i>{c?.title ?? block?.doc?.title}</i></span
+      <button
+        type="button"
+        class="btoggle"
+        aria-expanded={opened.has(bkey)}
+        data-block-toggle={within.join('.')}
+        onclick={() => toggleOpen(bkey)}
+        ><span class="g {wordClass(bv)}" title={VERDICT_WORDS[bv ?? 'not-calculated']}
+          >{look.glyph}</span
+        ><span class="vh">{VERDICT_WORDS[bv ?? 'not-calculated']}</span><b class="bname"
+          >{c?.name ?? block?.name}</b
+        ></button
       >
       <span class="bdev">
         <!-- Any block whose entry is local gets the control, at any depth: the binding is written
@@ -2466,7 +2545,9 @@
             onchange={(e) => setBlockDevice(path, (e.currentTarget as HTMLSelectElement).value)}
           >
             <option value=""
-              >{path.length === 1 ? '↳ active device' : '↳ parent block’s device'}</option
+              >{path.length === 1
+                ? `↳ ${primary?.device ?? 'active device'}`
+                : '↳ parent block’s device'}</option
             >
             {#if authored.device && !bench.options.some((o) => o.binding === authored.device)}
               <option value={authored.device}>{bindingOption(authored.device)}</option>
@@ -2478,11 +2559,8 @@
       <span class="bval">
         {#if c?.sizing?.ok}
           <span class="susebind"
-            >W={fmt(c.sizing.W)}m · V<sub>GS</sub>={fmt(c.sizing.vgs)}V · I<sub>D</sub>={fmt(
-              c.sizing.id,
-            )}A{#if c.sizing.bias}<span class="sbias" title={biasHelp(c.sizing.assumed)}
-                >&nbsp;@ {biasStr(c.sizing.bias, c.sizing.assumed)}</span
-              >{/if}</span
+            >W {formatQuantity(c.sizing.W, 'm')} · I<sub>D</sub>
+            {formatQuantity(c.sizing.id, 'A')}</span
           >
         {:else if !c || c.sizing}
           <span class="v-none">— {VERDICT_WORDS['not-calculated']}</span>
@@ -2510,15 +2588,25 @@
       </span>
       <span class="bfree" data-slot="block"></span>
     </div>
-    {#if block?.doc?.description}
-      {@render clamp(`block:${within.join('.')}`, mathText(block.doc.description), 'snote sudesc')}
-    {/if}
-    {#if why.length}
-      <div class="sblock" data-block-reason>
-        {#each why as l, k (k)}<p>{@render line(l)}</p>{/each}
-      </div>
-    {/if}
-    <div class="bdetail">
+    <!-- The rest of the block opens from its row: what the device is, why its verdict is what it
+         is, the bias it was sized at, its operating point and the values it hands up. -->
+    <div class="bdetail" hidden={!opened.has(bkey)}>
+      {#if c?.title ?? block?.doc?.title}<p class="btitle">{c?.title ?? block?.doc?.title}</p>{/if}
+      {#if block?.doc?.description}
+        <p class="snote sudesc">{@html mathText(block.doc.description)}</p>
+      {/if}
+      {#if why.length}
+        <div class="sblock" data-block-reason>
+          {#each why as l, k (k)}<p>{@render line(l)}</p>{/each}
+        </div>
+      {/if}
+      {#if c?.sizing?.ok && c.sizing.bias}
+        <p class="sbias" title={biasHelp(c.sizing.assumed)}>
+          V<sub>GS</sub>
+          {formatQuantity(c.sizing.vgs, 'V')} · @ {biasStr(c.sizing.bias, c.sizing.assumed)}
+        </p>
+      {/if}
+
       {#if c?.point}{@render opPoint(c.point, c.name)}{/if}
       <!-- A referenced block's givens belong to the library sheet — no in-place bias editor
          (the applied operating point still shows in the sizing line; params remain the
@@ -2786,10 +2874,18 @@
               {#each lead as l, k (k)}<span class="sl">{@render line(l)}</span
                 >{/each}{:else if v === 'feasible' || v === 'compliant'}: every requirement holds.{:else}.{/if}
           </p>
-          {#if rest.length}
-            <div class="srest">
+          <!-- Everything past the lead — the search steps, a run that did not complete — is one
+               click away, so the verdict stays a few lines and the controls follow it. -->
+          {#if rest.length || partialRun}
+            <details class="swhy srest" data-why>
+              <summary>why</summary>
               {#each rest as l, k (k)}<p>{@render line(l)}</p>{/each}
-            </div>
+              {#if partialRun}
+                <p class="snotev sissue" data-not-evaluated={condLabel(partialRun.key)}>
+                  {PARTIAL_VALUES}
+                </p>
+              {/if}
+            </details>
           {/if}
         {/snippet}
         {#if reasonLines.length}
@@ -2808,8 +2904,6 @@
           <p class="sissue">{explainRef(issue.message)}</p>
         {/each}
       </div>
-    {:else if refRun && refRun.state === 'not-evaluated'}
-      <p class="snotev sissue" data-not-evaluated={condLabel(refRun.key)}>{PARTIAL_VALUES}</p>
     {/if}
     <!-- Kept free for the sheet's edit controls, which sit after the verdict line. -->
     <div class="sslot" data-slot="after-verdict"></div>
@@ -3111,17 +3205,31 @@
       </div>
       <div class="sscroll">
         <table class="scorntab">
+          <thead>
+            <tr>
+              <th>Condition</th>
+              <th>Sized</th>
+              <th>Verdict</th>
+              {#if hasRange}<th>{cornerAxesHead}</th>{/if}
+              <th>Detail</th>
+            </tr>
+          </thead>
           <tbody>
             {#each runs as r (conditionKeyId(r.key))}
               {@const detail = runDetail(r)}
+              {@const summary = runSummary(r)}
               {@const notes = rowNotes(r)}
               <tr class="st-{runClass(r)}" data-corner-row={condLabel(r.key)}>
-                <td class="ccond">{condLabel(r.key)}</td>
+                <td class="ccond">{condCell(r.key)}</td>
                 <td class="cdes" title={CONTROL_HELP.cornerDesign}>{designCell(r)}</td>
                 <td class="ccl">{centreCell(r)}</td>
                 {#if hasRange}<td class="ccv" title={rangeTitle(r)}>{rangeCell(r)}</td>{/if}
-                <td class="ccd" title={[detail, ...notes].filter(Boolean).join('\n\n')}
-                  >{#if notes.length}⚠&nbsp;{/if}{detail}</td
+                <td class="ccd"
+                  >{#if notes.length}⚠&nbsp;{/if}{summary}{#if (detail && detail !== summary) || notes.length}
+                    <details class="swhy cwhy">
+                      <summary>why</summary>
+                      {#each [detail, ...notes].filter(Boolean) as d, k (k)}<p>{d}</p>{/each}
+                    </details>{/if}</td
                 >
               </tr>
             {/each}
@@ -3271,26 +3379,29 @@
         {@render opPoint(operatingPointOf(res.values, res.sizing), '')}
       {/if}
       {#if cfg.equations.length}
-        <div class="gh">
-          <span class="glabel">Values</span><span class="x">· what the sheet calculates</span>
-        </div>
-        <div class="srows">
-          {#each cfg.equations as eq}
-            <div class="srow" data-item={itemKey({ kind: 'value', path: [], name: eq.name })}>
-              <span class="seq"
-                ><b>{@html qLabel(eq.name)}</b> = {@html qFormula(eq.expr)} =
-                {#if noNumber(eq.name)}
-                  <span class="sval v-none" title={itemTitle(valueItem(eq.name))}
-                    >— {VERDICT_WORDS['not-calculated']}</span
-                  >
-                {:else}
-                  <span class="sval">{fmt(res.values[eq.name])}{eq.unit ?? ''}</span>
-                {/if}</span
-              >
-              {#if eq.note}{@render clamp(`eq:${eq.name}`, mathText(eq.note), 'snote')}{/if}
-            </div>
-          {/each}
-        </div>
+        <details class="svalues" data-values>
+          <summary class="gh"
+            ><span class="glabel">Values</span><span class="x">· {cfg.equations.length}</span
+            ></summary
+          >
+          <div class="srows">
+            {#each cfg.equations as eq}
+              <div class="srow" data-item={itemKey({ kind: 'value', path: [], name: eq.name })}>
+                <span class="seq"
+                  ><b>{@html qLabel(eq.name)}</b> = {@html qFormula(eq.expr)} =
+                  {#if noNumber(eq.name)}
+                    <span class="sval v-none" title={itemTitle(valueItem(eq.name))}
+                      >— {VERDICT_WORDS['not-calculated']}</span
+                    >
+                  {:else}
+                    <span class="sval">{fmt(res.values[eq.name])}{eq.unit ?? ''}</span>
+                  {/if}</span
+                >
+                {#if eq.note}{@render clamp(`eq:${eq.name}`, mathText(eq.note), 'snote')}{/if}
+              </div>
+            {/each}
+          </div>
+        </details>
       {/if}
 
       <div class="gh">
@@ -3308,16 +3419,16 @@
             {#each CHECK_GROUPS as g (g.kind)}
               {@const rows = res.checks.filter((r) => r.kind === g.kind)}
               {#if rows.length}
-                <tr class="grp"
-                  ><td colspan={worstByCheck ? 7 : 6} title={CONTROL_HELP.checkKind}>{g.label}</td
-                  ></tr
-                >
+                <tr class="grp"><td colspan="6" title={CONTROL_HELP.checkKind}>{g.label}</td></tr>
                 {#each rows as r}
                   {@const note = checkNote.get(r.id)}
+                  {@const w = worstByCheck?.get(r.id)}
+                  {@const worstFails = w !== undefined && w.marginPct < 0}
+                  {@const key = `check:${r.id}`}
                   <tr
                     class="st-{r.status} {g.cls}"
                     class:advisory={r.kind === 'advisory'}
-                    class:hl={r.status === 'fail' && r.kind === 'spec'}
+                    class:hl={(r.status === 'fail' || worstFails) && r.kind !== 'advisory'}
                     title={checkTitle(r)}
                     data-item={itemKey({ kind: 'requirement', path: [], name: r.id })}
                   >
@@ -3329,7 +3440,13 @@
                           : r.status === 'na'
                             ? CONTROL_HELP.checkNa
                             : undefined}>{CHIP[r.status]}</span
-                      ><b class="rid">{r.id}</b></td
+                      >{#if note || (r.detail && r.status !== 'na')}<button
+                          type="button"
+                          class="rid rnote"
+                          aria-expanded={opened.has(key)}
+                          data-note-toggle={r.id}
+                          onclick={() => toggleOpen(key)}>{r.id}</button
+                        >{:else}<b class="rid">{r.id}</b>{/if}</td
                     >
                     <td class="m rel"><span class="req">{@html qFormula(r.text)}</span></td>
                     {#if r.status === 'na'}
@@ -3344,22 +3461,35 @@
                         )}</td
                       >
                     {/if}
-                    <!-- Where this check is tightest over every point measured: the condition, and the
-                     range end or the design's own operating point. -->
+                    <!-- Where this check is tightest over every point measured, in one line; a
+                         check not calculated gives its reason here instead. -->
                     {#if worstByCheck}
-                      {@const w = worstByCheck.get(r.id)}
-                      <td class="m rworst" title={CONTROL_HELP.worstAt} data-worst-at={r.id}
-                        >{#if w}worst {pct(w.marginPct)} at {pointName(
+                      <td
+                        class="rworst"
+                        class:neg={worstFails}
+                        title={CONTROL_HELP.worstAt}
+                        data-worst-at={r.id}
+                        >{#if w}worst {pct(w.marginPct)} at {worstAt(
                             w.key,
                             w.rangeEnd,
-                          )}{:else}—{/if}</td
+                          )}{:else if r.status === 'na' && r.detail}{r.detail}{:else}—{/if}</td
+                      >
+                    {:else}
+                      <td class="rworst"
+                        >{#if r.status === 'na' && r.detail}{r.detail}{/if}</td
                       >
                     {/if}
-                    <td class="f">
-                      {#if note}{@render clamp(`check:${r.id}`, mathText(note), 'snote')}{/if}
-                      {#if r.detail}<span class="snote sdetail">{r.detail}</span>{/if}
-                    </td>
                   </tr>
+                  {#if opened.has(key)}
+                    <tr class="rnoterow" data-note={r.id}>
+                      <td colspan="6">
+                        {#if note}<p class="snote">{@html mathText(note)}</p>{/if}
+                        {#if r.detail && r.status !== 'na'}<p class="snote sdetail">
+                            {r.detail}
+                          </p>{/if}
+                      </td>
+                    </tr>
+                  {/if}
                 {/each}
               {/if}
             {/each}
@@ -3603,9 +3733,15 @@
     <!-- Informational, and kept out of the warning list above: nothing went wrong — a range end
        reads a current the circuit as drawn moves there, or a device with no declared polarity is
        read as n-channel — and the verdict stands. -->
-    {#each rangeNotes as n}
-      <p class="pinfo">{n}</p>
-    {/each}
+    <!-- The engine's own notes, one click away: the range-end notes, and the warnings that
+         restate a finding the verdict and the rows already tell. -->
+    {#if rangeNotes.length || restatedWarnings.length}
+      <details class="swhy snotes-more" data-range-notes>
+        <summary>notes · {rangeNotes.length + restatedWarnings.length}</summary>
+        {#each restatedWarnings as w, k (k)}<p class="pwarn">{w}</p>{/each}
+        {#each rangeNotes as n, k (k)}<p class="pinfo">{n}</p>{/each}
+      </details>
+    {/if}
   {/if}
 </div>
 
@@ -4152,78 +4288,113 @@
     color: var(--near);
   }
 
-  /* ---------- Composed blocks: one row each */
+  /* ---------- Composed blocks: a grid of one-line rows; a row opens to its detail */
   .suses {
-    display: flex;
-    flex-direction: column;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0 var(--s-5);
   }
+  .suses > .gh,
+  .suse:has(> .bdetail:not([hidden])),
+  .suse:has(> .skids) {
+    grid-column: 1 / -1;
+  }
+  @container (max-width: 60rem) {
+    .suses {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @container (max-width: 30rem) {
+    .suses {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  /* A row never spills into its neighbour: what does not fit wraps inside it. */
   .suse {
     display: flex;
     flex-direction: column;
-    gap: var(--s-0);
-    padding: var(--s-1) 0;
     border-bottom: 1px solid var(--rule);
     min-width: 0;
+    overflow: hidden;
   }
   .suseh {
-    display: grid;
-    grid-template-columns: 8rem minmax(8rem, 13rem) minmax(10rem, 13rem) minmax(0, 1fr) auto auto;
+    display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: var(--s-1) var(--s-3);
+    gap: 0 var(--s-2);
     min-height: var(--h-button);
+    min-width: 0;
   }
-  @container (max-width: 50rem) {
-    .suseh {
-      display: flex;
-      flex-wrap: wrap;
-    }
-  }
-  .bverd {
-    white-space: nowrap;
-    color: var(--muted);
-    font-size: var(--head);
+  .btoggle {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--s-1);
+    flex: none;
   }
   .bname {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .bname b {
     font-weight: 600;
-    margin-right: var(--s-2);
-  }
-  .bname i {
-    color: var(--muted);
-    font-style: normal;
+    white-space: nowrap;
   }
   .bdev {
     display: inline-flex;
     align-items: center;
     gap: var(--s-1);
     min-width: 0;
+    flex: 0 1 auto;
   }
   .dsl {
-    font-size: var(--head);
-    color: var(--faint);
+    display: none;
   }
   .bdev .dsel {
     min-width: 0;
+    max-width: 9rem;
     font: var(--t-value);
     font-size: var(--head);
     height: var(--h-field);
-    max-width: 100%;
+    border-color: transparent;
+    background: transparent;
+    color: var(--muted);
+  }
+  .bdev .dsel:hover,
+  .bdev .dsel:focus-visible {
+    border-color: var(--field-edge);
   }
   .bval {
+    margin-left: auto;
     min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .bmarks {
     display: inline-flex;
+    flex-wrap: wrap;
     gap: var(--s-1);
     align-items: center;
+    min-width: 0;
+    max-width: 100%;
   }
+  .bmarks:empty,
   .bfree:empty {
     display: none;
+  }
+  .bdetail {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-1);
+    padding: 0 0 var(--s-2) var(--s-5);
+  }
+  .bdetail[hidden] {
+    display: none;
+  }
+  .btitle {
+    margin: 0;
+    color: var(--muted);
+  }
+  .bdetail .sudesc {
+    margin: 0;
+    font-size: var(--head);
+    line-height: 1.4;
   }
   .susebind {
     font-family: var(--mono);
@@ -4243,6 +4414,9 @@
   }
   /* by-reference badge: the block's library id, as a chip that reads as provenance */
   .refb {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
     font-family: var(--mono);
     font-size: var(--head);
     color: var(--muted);
@@ -4311,18 +4485,6 @@
     border-color: var(--fail);
   }
 
-  .bdetail {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 0 var(--s-4);
-  }
-  .bdetail:empty {
-    display: none;
-  }
-  .bdetail .sop[open] {
-    flex-basis: 100%;
-  }
   /* ---------- Operating point and wire voltages, folded */
   .sop,
   .swires {
@@ -4400,22 +4562,89 @@
   .rmar.neg {
     color: var(--fail);
   }
-  /* The notes take what the row leaves, one line each until opened. */
-  .srules td.f {
-    max-width: 0;
-    min-width: 8rem;
-    line-height: 1.3;
-  }
-  .srules td.f .snote {
-    display: block;
-  }
+  /* Where the check is tightest, in one line of the text face; red where it fails there. */
   .srules td.rworst {
-    white-space: normal;
+    width: 100%;
+    max-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--muted);
+  }
+  .srules td.rworst.neg {
+    color: var(--fail);
+  }
+  /* A check's name opens its note, in a row of its own under it. */
+  .rnote,
+  .vn,
+  .btoggle {
+    font: inherit;
+    color: inherit;
+    background: none;
+    border: 0;
+    padding: 0;
+    margin: 0;
     text-align: left;
+    cursor: pointer;
+  }
+  .rnote:hover,
+  button.vn:hover,
+  .btoggle:hover .bname {
+    text-decoration: underline dotted var(--faint);
+  }
+  .rnoterow td {
+    padding: var(--s-1) 0 var(--s-2) var(--s-5);
+    white-space: normal;
+    line-height: 1.4;
+  }
+  .rnoterow .snote {
+    margin: 0;
+    font-size: var(--head);
+  }
+  /* The rest of the evaluation, one click away. */
+  .swhy > summary {
+    cursor: pointer;
+    color: var(--accent);
+    font-size: var(--head);
+  }
+  .swhy[open] > summary {
+    margin-bottom: var(--s-1);
+  }
+  .cwhy {
+    display: inline;
+  }
+  .cwhy[open] {
+    display: block;
+    white-space: normal;
+  }
+  .cwhy p {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .svalues > summary {
+    cursor: pointer;
+    list-style-position: inside;
+  }
+  .scorntab th {
+    font: var(--t-head);
     font-size: var(--head);
     color: var(--muted);
-    min-width: 12rem;
-    line-height: 1.3;
+    text-align: left;
+    padding: var(--s-1) var(--s-3) var(--s-0) 0;
+    border-bottom: 1px solid var(--ink);
+    white-space: nowrap;
+  }
+  .scorntab td {
+    padding: 0 var(--s-3) 0 0;
+    border-bottom: 1px solid var(--rule);
+  }
+  .vh {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
   .srules tr.adv .g {
     color: var(--muted);
@@ -4444,6 +4673,7 @@
   .scorntab .ccond {
     font-family: var(--mono);
     font-weight: 600;
+    white-space: nowrap;
   }
   /* The detail is the run's own words, often long: one line, whole in the row's tooltip. */
   .scorntab .ccd {

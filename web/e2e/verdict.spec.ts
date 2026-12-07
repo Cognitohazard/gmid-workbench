@@ -107,7 +107,8 @@ test('verdict reason: a failed item of a block is told in its card, and the badg
   await vds.fill('0.18');
   await vds.blur();
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
-  await expect(sp.locator('[data-verdict-reason] p')).toHaveCount(1);
+  // The verdict line names the item once.
+  await expect(sp.locator('[data-verdict-reason] .slead .sl')).toHaveCount(1);
   const card = sp.locator('.suse[data-block="in"]');
   // The card holds the item's own lines, with what was asked and what the table holds.
   await expect(card.locator('[data-block-reason]')).toContainText('0.18 V');
