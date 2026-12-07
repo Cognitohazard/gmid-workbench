@@ -237,7 +237,7 @@ test('size: bind any two of {gm, gm/ID, ID} → width, vgs, feasibility', async 
   await expect(sizer.locator('[data-pair]')).toContainText('Type any two');
 
   // gm/ID = 15 (below the demo's ~30 ceiling) at ID = 100 µA.
-  await sizer.getByPlaceholder('S/A').fill('15');
+  await sizer.getByPlaceholder('1/V').fill('15');
   await sizer.getByPlaceholder('A · e.g. 100u').fill('100u');
 
   await expect(sizer.locator('[data-bind="W"] input')).toHaveValue(/ [nµ]m$/); // solved a width
@@ -268,6 +268,8 @@ test('size: bind any two of {gm, gm/ID, ID} → width, vgs, feasibility', async 
   // demo table stores a gamma column of its own.
   await expect(sizer).toContainText('Noise and matching');
   await expect(sizer.locator('.budget')).toContainText('σ(Vos) pair');
+  // A percentage carries no SI prefix: σ(I)/I reads in plain percent, never milli-percent.
+  await expect(sizer.locator('.budget dd').last()).toHaveText(/^\d+(\.\d+)? %$/);
   // The demo declares neither Pelgrom coefficient: each is labelled a placeholder on its own, and
   // the budget says what rests on them.
   await expect(sizer.locator('[data-from="avth"]')).toContainText(
@@ -311,14 +313,14 @@ test('size: bind any two of {gm, gm/ID, ID} → width, vgs, feasibility', async 
 
   // An out-of-reach gm/ID (above the achievable ceiling) reports a clear error, in
   // engineering notation and naming what the length CAN reach.
-  await sizer.getByPlaceholder('S/A').fill('60');
+  await sizer.getByPlaceholder('1/V').fill('60');
   await expect(sizer.locator('.err')).toContainText('out of reach');
 
   // The entered problem survives a reload with the bench: reopening the sizer brings
   // back the typed bind pair, not a blank panel to refill.
   await page.reload();
   await page.locator('header button.size').click();
-  await expect(page.locator('aside.sizer').getByPlaceholder('S/A')).toHaveValue('60');
+  await expect(page.locator('aside.sizer').getByPlaceholder('1/V')).toHaveValue('60');
   await expect(page.locator('aside.sizer').getByPlaceholder('A · e.g. 100u')).toHaveValue('100u');
 });
 
@@ -358,7 +360,7 @@ test('size: a spec-first bind — fT sets the operating point, and an unreachabl
   // Two operating-point targets and no size: they over-determine vgs and say so by name,
   // rather than silently letting one win.
   await sizer.getByPlaceholder('A · e.g. 100u').fill('');
-  await sizer.getByPlaceholder('S/A').fill('15');
+  await sizer.getByPlaceholder('1/V').fill('15');
   await expect(sizer.locator('.err')).toContainText('both set the operating point');
 });
 

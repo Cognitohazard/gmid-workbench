@@ -104,12 +104,21 @@
     W: 'm',
   };
   const BIND_HINT: Record<BindKey, string> = {
-    gm_id: 'S/A',
+    gm_id: '1/V',
     ft: 'Hz · e.g. 5g',
     gm_gds: 'V/V',
     id: 'A · e.g. 100u',
     gm: 'S',
     W: 'm · e.g. 10u',
+  };
+  /** The plain name a screen reader reads for each bindable quantity. */
+  const BIND_NAME: Record<BindKey, string> = {
+    gm_id: 'gm/ID',
+    ft: 'fT',
+    gm_gds: 'gm/gds',
+    id: 'ID',
+    gm: 'gm',
+    W: 'W',
   };
   const POINT_FIELDS: readonly BindKey[] = ['gm_id', 'ft', 'gm_gds'];
   const SIZE_FIELDS: readonly BindKey[] = ['id', 'gm', 'W'];
@@ -270,7 +279,7 @@
           ? {
               value: v,
               from: 'point',
-              note: `the device’s # FCO: header (${formatEng(header)}Hz) is not used: the table’s own corner at the sized point is`,
+              note: `the device’s # FCO: header (${formatQuantity(header, 'Hz')}) is not used: the table’s own corner at the sized point is`,
             }
           : { value: v, from: 'point' };
       return next('the table’s own corner, sfl/sth, is not defined at the sized point');
@@ -285,21 +294,17 @@
       : fcoAuto.from === 'point'
         ? 'from the table at the sized point'
         : fcoAuto.from === 'header'
-          ? 'from device (# FCO:)'
+          ? 'from the device (# FCO:)'
           : 'generic 1 MHz, not from the device',
   );
   const fcoFrom = $derived(`corner ${fcoSource}`);
   /** The note under the f_co field: where its value comes from, or that it is a placeholder. */
   const fcoField = $derived(
-    fcoTyped !== null
-      ? 'entered'
-      : fcoAuto.from === 'point'
-        ? sizing.result
-          ? 'from the table at the sized point'
-          : 'read from the table once a point is sized'
-        : fcoAuto.from === 'header'
-          ? 'from the device (# FCO:)'
-          : PLACEHOLDER_NOTE,
+    fcoTyped === null && fcoAuto.from === 'generic'
+      ? PLACEHOLDER_NOTE
+      : fcoTyped === null && fcoAuto.from === 'point' && !sizing.result
+        ? 'read from the table once a point is sized'
+        : fcoSource,
   );
   /** What a band RMS read on a corner other than the table's own carries, when it is not typed:
    *  the generic corner is not this device's, and a source passed over says why. */
@@ -480,15 +485,12 @@
   {@const v = r ? solvedOf(r, k) : undefined}
   <div class="row" data-bind={k} data-state={st}>
     <label class="fld" class:solved={st === 'solved'} class:bad={st === 'bad'}>
-      <span class="k"
-        >{@html k === 'W' ? 'W' : qLabel(k)} <span class="u">{BIND_UNIT[k]}</span></span
-      >
+      <span class="k">{@html qLabel(k)} <span class="u">{BIND_UNIT[k]}</span></span>
       {#if st === 'solved'}
         <input
           value={v === undefined ? '' : show(v, BIND_UNIT[k])}
           placeholder="—"
           readonly
-          aria-readonly="true"
           title="worked out by the sizer: release one of the two you set to type here"
         />
       {:else}
@@ -499,7 +501,7 @@
       <button
         class="btn quiet rel"
         onclick={() => (bind[k] = '')}
-        aria-label="release {k === 'W' ? 'W' : k}"
+        aria-label="release {BIND_NAME[k]}"
         title="release this value">×</button
       >
     {/if}
@@ -514,12 +516,7 @@
   <div class="row" data-out={key}>
     <label class="fld solved">
       <span class="k">{@html label} <span class="u">{unit}</span></span>
-      <input
-        value={v === undefined ? '' : show(v, unit)}
-        placeholder="—"
-        readonly
-        aria-readonly="true"
-      />
+      <input value={v === undefined ? '' : show(v, unit)} placeholder="—" readonly />
     </label>
   </div>
 {/snippet}
@@ -540,10 +537,10 @@
     {:else if typed.length === 1}
       You set <b>{@html qLabel(typed[0])}</b>. Type one more.
     {:else if typed.length === 2}
-      You set <b>{@html qLabel(typed[0])}</b> and <b>{@html qLabel(typed[1])}</b>. Clear either to
+      You set <b>{@html qLabel(typed[0])}</b> and <b>{@html qLabel(typed[1])}</b>. Release either to
       set another pair.
     {:else}
-      You set {typed.length}: <b>{@html typed.map((k) => qLabel(k)).join(', ')}</b>. Clear all but
+      You set {typed.length}: <b>{@html typed.map((k) => qLabel(k)).join(', ')}</b>. Release all but
       two.
     {/if}
   </p>
@@ -707,7 +704,7 @@
         <dt>σ(V<sub>os</sub>) pair</dt>
         <dd>{formatQuantity(mism.sigmaVos, 'V')}</dd>
         <dt>σ(I)/I</dt>
-        <dd>{formatQuantity(mism.sigmaIrel * 100, '%')}</dd>
+        <dd>{`${Number((mism.sigmaIrel * 100).toPrecision(4))} %`}</dd>
       </dl>
       {#if matchNote}
         <ul class="warns" data-match-note><li>{matchNote}</li></ul>
