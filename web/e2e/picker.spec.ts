@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { test, expect, type Locator } from '@playwright/test';
 import { loadDemo, confirmImport, setPickerBound, closeSettings } from './helpers';
+import { parseEng, parseSI } from '../../src/index';
 
 const SCREENS = 'e2e/__screens__';
 
@@ -52,14 +53,14 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
   const pk = page.locator('aside.picker');
   await expect(pk).toBeVisible();
 
-  // Spec entry commits on change and normalizes the display: engineering notation for a unit
-  // that takes prefixes, a plain number in the display unit for one that does not. Gain is
+  // Spec entry commits on change and shows what was understood: SI prefixes and the unit for a
+  // unit that takes prefixes, a plain number in the display unit for one that does not. Gain is
   // typed in dB, because its unit is V/V, and the engine receives V/V.
   const spec: [string, string, string][] = [
-    ['VDD', '1.8', '1.8'],
-    ['CL', '2p', '2p'],
+    ['VDD', '1.8', '1.8 V'],
+    ['CL', '2p', '2 pF'],
     ['Av_target', '32', '32'],
-    ['GBW_target', '1e7', '10meg'], // SPICE convention: mega is "meg", not "M"
+    ['GBW_target', '1e7', '10 MHz'],
   ];
   for (const [name, typed, shown] of spec) {
     const box = pk.locator(`input[data-spec="${name}"]`);
@@ -73,17 +74,25 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
   await expect(gain).toContainText('dB');
   await expect(gain).toHaveAttribute('title', /^Av_target · /);
   await expect(pk.locator('[data-conversion="Av_target"]')).toHaveText('gain 32 dB = 39.81 V/V');
-  // A value that is not a number restores what the field held.
+  // Text that cannot be read marks the field invalid, says why, and keeps the value in force.
   const box = pk.locator('input[data-spec="Av_target"]');
   await box.fill('much');
   await box.blur();
-  await expect(box).toHaveValue('32');
+  await expect(box).toHaveAttribute('aria-invalid', 'true');
+  await expect(pk.locator('[data-conversion="Av_target"]')).toHaveText('gain 32 dB = 39.81 V/V');
+  await box.fill('32');
+  await box.blur();
+  await expect(box).not.toHaveAttribute('aria-invalid');
   // A field shown in a scaled unit takes a plain number in it: "5n" in nV/√Hz would be scaled
-  // twice, so it is refused and the field stays empty.
+  // twice, so it is refused with the reason, and nothing is set.
   const noise = pk.locator('input[data-spec="vn_target"]');
   await noise.fill('5n');
   await noise.blur();
-  await expect(noise).toHaveValue('');
+  await expect(noise).toHaveAttribute('aria-invalid', 'true');
+  await expect(pk.locator('.field-reason')).toContainText('without a prefix');
+  await noise.fill('');
+  await noise.blur();
+  await expect(noise).not.toHaveAttribute('aria-invalid');
 
   await pk.getByRole('button', { name: /^search \d+ sheets/ }).click();
 
@@ -155,9 +164,15 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
   await expect(page.locator('.grid .panel')).toHaveCount(7);
   const opened = page.locator('.grid .panel').nth(6);
   await expect(opened.locator('.shead strong')).toHaveText('Two-stage Miller OTA');
-  await expect(opened.locator(`.svar[data-param="${knobName}"] .num`)).toHaveValue(knobValue);
-  await expect(opened.locator('.svar[data-param="VDD"] .num')).toHaveValue('1.8');
-  await expect(opened.locator('.svar[data-param="CL"] .num')).toHaveValue('2p');
+  // The row reads the knob in SPICE notation, the field in SI form with its unit: the same number.
+  const knobField = opened.locator(`.svar[data-param="${knobName}"]`);
+  const knobUnit = (await knobField.locator('.vn i').count())
+    ? await knobField.locator('.vn i').innerText()
+    : undefined;
+  const fieldValue = parseSI(await knobField.locator('.num').inputValue(), knobUnit);
+  expect(fieldValue / parseEng(knobValue)).toBeCloseTo(1, 3);
+  await expect(opened.locator('.svar[data-param="VDD"] .num')).toHaveValue('1.8 V');
+  await expect(opened.locator('.svar[data-param="CL"] .num')).toHaveValue('2 pF');
   // The gain typed in dB reaches the sheet as V/V.
   await expect(opened.locator('.svar[data-param="Av_target"] .num')).toHaveValue('39.81');
 
@@ -220,9 +235,12 @@ test('topology picker: a result that rests on an assumption is marked, and its t
   page.on('pageerror', (e) => errors.push(String(e)));
 
   await page.goto('/');
-  // The demo device with its temperature header taken out: every device sized on it reads kT at
-  // an assumed 27 °C, which each candidate that sized one has to say.
-  const csv = readFileSync('e2e/fixtures/demo.mostab.csv', 'utf8').replace(/^# temp:.*\r?\n/m, '');
+  // The demo device on its coarse grid, with its temperature header taken out: every device
+  // sized on it reads kT at an assumed 27 °C, which each candidate that sized one has to say.
+  const csv = readFileSync('e2e/fixtures/demo-coarse.mostab.csv', 'utf8').replace(
+    /^# temp:.*\r?\n/m,
+    '',
+  );
   await page.locator('.load input[type=file]').setInputFiles({
     name: 'demo-no-temp.mostab.csv',
     mimeType: 'text/csv',
@@ -246,4 +264,47 @@ test('topology picker: a result that rests on an assumption is marked, and its t
   await expect(marked.first()).toHaveAttribute('title', /at 27 °C \(assumed\)/);
 
   expect(errors).toEqual([]);
+});
+
+test('value fields read SI prefixes: M is mega, m is milli, meg is mega, and an unknown suffix is refused', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await loadDemo(page);
+  await page.locator('header .btn.pick').click();
+  const gbw = page.locator('aside.picker input[data-spec="GBW_target"]'); // a field in Hz
+  const commit = async (text: string) => {
+    await gbw.fill(text);
+    await gbw.blur();
+  };
+
+  // Each commit reformats the field to what was understood.
+  await commit('8 M');
+  await expect(gbw).toHaveValue('8 MHz');
+  await commit('8 m');
+  await expect(gbw).toHaveValue('8 mHz');
+  await commit('1meg');
+  await expect(gbw).toHaveValue('1 MHz');
+  await commit('8MHz');
+  await expect(gbw).toHaveValue('8 MHz');
+  await expect(gbw).not.toHaveAttribute('aria-invalid', 'true');
+
+  // An unknown suffix is refused: the field turns invalid and says why, and the value in force
+  // stays.
+  await commit('8 x');
+  await expect(gbw).toHaveAttribute('aria-invalid', 'true');
+  const reason = await gbw.evaluate((el) => (el as HTMLInputElement).validationMessage);
+  expect(reason).toContain('"x" in "8 x" is not an SI prefix or the unit Hz');
+  expect(reason).toContain('still 8 MHz');
+  // The reason stays shown under the field, not only in a passing tooltip.
+  await expect(page.locator('.field-reason')).toHaveText(reason);
+  await expect(gbw).toHaveAttribute('aria-describedby', /field-reason-/);
+  // So does a unit that is not the field's.
+  await commit('8 MV');
+  await expect(gbw).toHaveAttribute('aria-invalid', 'true');
+  // A good entry clears the mark.
+  await commit('10 MHz');
+  await expect(gbw).toHaveValue('10 MHz');
+  await expect(gbw).not.toHaveAttribute('aria-invalid', 'true');
+  await expect(page.locator('.field-reason')).toHaveCount(0);
 });

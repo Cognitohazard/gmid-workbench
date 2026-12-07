@@ -92,6 +92,11 @@
     describe as describeItem,
     hasNumber,
     lineText,
+    sizedNetlist,
+    spiceNameClashes,
+    failsSummary,
+    type NetlistDevice,
+    type SizedNetlist,
     incompleteText,
     simplifiedText,
   } from '@gmid/mostab-core';
@@ -111,14 +116,16 @@
   import { CONTROL_HELP, SOLVER_HELP, VERDICT_TITLE, NOT_YET, PARTIAL_VALUES } from './help';
   import { LOOK, lookOf, drawPattern, type AnyVerdict } from './verdict';
   import DecisionsView from './DecisionsView.svelte';
+  import SpiceExport from './SpiceExport.svelte';
   import PropertiesView from './PropertiesView.svelte';
   import { changedSolverSettings, settingText, solverSettings } from './solver.svelte';
-  import { commitEng, pct } from './eng';
+  import { commitEng, fieldMark, fieldText, pct } from './eng';
   import { sheetMenu, sheetRefIndex, withheldSheet } from './sheetlib.svelte';
   import { copyText, download } from './export';
   import { SheetEvaluator, type Answered, type JobOf } from './sheetEvaluator.svelte';
   import type { JobKind, JobResults } from './sheetjobs';
   import { viridis } from './colormap';
+  import { outsideValues, spanText as outsideSpan, updateBlockAt } from './processswitch';
 
   let {
     cfg: stored,
@@ -579,6 +586,16 @@
    *  bound table (the sign hints). The evaluations project in the worker through the same core
    *  function, so nothing on the panel can mix conditions the verdict above it did not. */
   const resolveDevice = $derived(refKey ? projectingResolver(bench.deviceOf, refKey) : undefined);
+  /** Typed values a device reads as a table coordinate that lie outside that table, by param:
+   *  the field is marked and names the range the table holds. The engine refuses the read
+   *  itself; this says which number the designer typed caused it. */
+  const outsideMarks = $derived(
+    new Map(
+      outsideValues(rr.doc, (binding) => (binding ? resolveDevice?.(binding) : refTable)).map(
+        (o) => [o.param, o],
+      ),
+    ),
+  );
 
   // ── The verdict on screen, as the core gives it. On one condition the badge reads the reference
   // run's own verdict: the design's where it is sized, the held design's where it is held. The
@@ -1666,22 +1683,6 @@
   // `doc` with the block at `path` (a non-empty index path from the top sheet) replaced by
   // `fn(block)`, copying each doc on the way down; every block control edits the sheet this way. A
   // path through a block with no local doc (a live reference) changes nothing past that block.
-  function updateBlockAt(
-    doc: SheetDoc,
-    path: number[],
-    fn: (block: SheetBlock) => SheetBlock,
-    depth = 0,
-  ): SheetDoc {
-    return {
-      ...doc,
-      blocks: (doc.blocks ?? []).map((u, j) => {
-        if (j !== path[depth]) return u;
-        if (depth === path.length - 1) return fn(u);
-        return u.doc ? { ...u, doc: updateBlockAt(u.doc, path, fn, depth + 1) } : u;
-      }),
-    };
-  }
-
   // The AUTHORED block at `path` (childCard renders the resolved tree, which cannot tell
   // a live materialized ref from a hand-authored pinned ref+doc snapshot — only the raw
   // cfg can). Undefined once the path crosses into a referenced sheet's interior.
@@ -1703,6 +1704,97 @@
   // Download the sheet as a JSON file: as-authored (refs stay refs — the shareable
   // source), or flattened through the library index (every ref inlined — the frozen,
   // self-contained deliverable).
+  // ── SPICE export: the run on screen written as a netlist, or refused with the engine's reason.
+  let spiceOpen = $state(false);
+  /** The export menu the dialog was opened from, which takes focus back when it closes. */
+  let spiceFrom: HTMLElement | undefined;
+  const primaryPolarity = $derived(primary?.conditions[0]?.meta.polarity?.device);
+  /** Whether a device is written with the sheet's own device, or bound to one of its own. A
+   *  device of neither kind was sized on the sheet's table, of the other channel type. */
+  const spiceNamed = (d: NetlistDevice): boolean =>
+    !!d.device || (!!primary && primaryPolarity === d.polarity);
+  /** The model a device is written with: the device its block is bound to, else the sheet's own
+   *  device where the channel types agree, else a generic nmos / pmos, which a note says. */
+  const spiceModel = (d: NetlistDevice): string =>
+    d.device
+      ? (bench.deviceOf(d.device)?.device ?? d.device)
+      : spiceNamed(d) && primary
+        ? primary.device
+        : d.polarity === 'p'
+          ? 'pmos'
+          : 'nmos';
+  /** Why the SPICE export cannot be opened at all, or undefined. */
+  const spiceBlocked = $derived(restoreLost?.length ? CONTROL_HELP.restoreHeld : undefined);
+  /** What the export dialog shows: the netlist and how it is written, or why none is. Read only
+   *  while the dialog is open. The verdict and its reason are the ones the panel shows for the run
+   *  on screen (the held design's, while it is held at another condition); the header also carries
+   *  what the run rests on and every warning and note, as "copy results" does. */
+  const spice = $derived.by(() => {
+    if (!spiceOpen) return undefined;
+    const shown = holding ? result?.heldVerdict : result?.verdict;
+    const verdict = shown?.verdict;
+    const reasons = reasonOf(shown, result?.items, result?.rangeEnds).map(lineText);
+    const refused = (why: string) => ({
+      verdict,
+      net: undefined,
+      options: {},
+      table: undefined,
+      generic: false,
+      refusal: { why, reasons },
+    });
+    if (spiceBlocked) return refused(spiceBlocked);
+    if (evaluator.busy('run'))
+      return refused('The sheet is being evaluated; the netlist is written once it is done.');
+    if (!result) return refused('The sheet was not evaluated at this condition.');
+    const found = holding
+      ? verdict === 'compliant' || verdict === 'non-compliant'
+      : verdict === 'feasible' || verdict === 'non-compliant';
+    if (!found) return refused(`The design is ${VERDICT_WORDS[verdict ?? 'undetermined']}.`);
+    if (result.withheld && Object.keys(result.withheld).length)
+      return refused('Part of the design is withheld, so no design was found.');
+    const net: SizedNetlist = sizedNetlist(rrCut, result);
+    if (!net.circuit) return refused('This sheet is not a circuit: it names no wiring.');
+    const unsized = net.devices.filter((d) => !d.sized).map((d) => d.path || 'the sheet’s device');
+    if (unsized.length) return refused(`Not every device is sized: ${unsized.join(', ')}.`);
+    const clashes = spiceNameClashes(net);
+    if (clashes.length)
+      return refused(
+        `SPICE reads node names without case, so ${clashes.map((g) => `the wires ${g.join(' and ')}`).join(', and ')} would be one node. Rename one of each in the sheet.`,
+      );
+    const generic = net.devices.filter((d) => !spiceNamed(d)).map((d) => d.path || 'the sheet');
+    const failed = (shown?.failed ?? []).flatMap((f) => {
+      const item = f.path.length || f.end ? undefined : itemAt(result.items, f);
+      const line = item && failsSummary(item);
+      return line ? [line] : [];
+    });
+    const options = {
+      model: spiceModel,
+      ...(refKey ? { condition: condLabel(refKey) } : {}),
+      ...(holding && verdict ? { verdict: VERDICT_WORDS[verdict] } : {}),
+      // One line under the verdict: the requirement that fails, else the verdict's own reason.
+      ...(failed.length || reasons.length ? { summary: failed[0] ?? reasons.join(' ') } : {}),
+      notes: [
+        ...failed.slice(1),
+        ...(generic.length
+          ? [
+              `written with a generic model name, as no device of its channel type is bound: ${generic.join(', ')}`,
+            ]
+          : []),
+        ...runCaveats(result, rr.doc).sentences.map((c) => `rests on: ${c}`),
+        ...warnLines.map((w) => `warning: ${w}`),
+        ...rangeNotes.map((n) => `note: ${n}`),
+      ],
+    };
+    return {
+      verdict,
+      net,
+      options,
+      table: primary?.device,
+      generic: generic.length > 0,
+      refusal: undefined,
+    };
+  });
+
   // One-click handoff of the EVALUATED numbers (name/value lines, engineering
   // notation): every computed value plus each child's, already child__-prefixed —
   // the recipe exports as JSON, the answers copy as text.
@@ -2170,6 +2262,7 @@
 </script>
 
 {#snippet paramRow(p: SheetVar)}
+  {@const out = engineSolved(p) ? undefined : outsideMarks.get(p.name)}
   <label
     class="svar"
     title={p.note && mathPlain(p.note)}
@@ -2185,16 +2278,19 @@
     <input
       class="num"
       class:solved={engineSolved(p)}
+      class:out={!!out}
       type="text"
       inputmode="text"
       spellcheck="false"
       readonly={engineSolved(p)}
       tabindex={engineSolved(p) ? -1 : undefined}
       title={solvedHelp(p)}
+      use:fieldMark={p.value}
       value={notFound(p)
         ? '—'
-        : formatEng(engineSolved(p) ? (result?.values[p.name] ?? p.value) : p.value)}
-      onchange={(e) => commitEng(e.currentTarget, p.value, (v) => v != null && setParam(p.name, v))}
+        : fieldText(engineSolved(p) ? (result?.values[p.name] ?? p.value) : p.value, p.unit)}
+      onchange={(e) =>
+        commitEng(e.currentTarget, p.value, (v) => v != null && setParam(p.name, v), false, p.unit)}
     />
     {#if isSweepable(p)}
       <input
@@ -2217,6 +2313,11 @@
           data-search={p.name}>{searchText(r, p.unit)}</span
         >
       {/if}
+    {/if}
+    {#if out}
+      <span class="rng out vout" data-outside={p.name}
+        >! outside {out.device}'s tables: {outsideSpan(out)}</span
+      >
     {/if}
   </label>
 {/snippet}
@@ -2259,6 +2360,7 @@
         {@const decl = biasField(givens, ax)}
         {@const need = report?.needs?.includes(ax) ?? false}
         {@const beyond = beyondAxes(report).has(ax)}
+        {@const held = report?.bias?.[ax]}
         {#if isLiteral(decl)}
           <label
             class="bx"
@@ -2276,10 +2378,21 @@
               inputmode="text"
               spellcheck="false"
               placeholder={need ? 'set' : ''}
-              value={decl !== undefined ? formatEng(+decl) : (report?.bias?.[ax] ?? '')}
+              use:fieldMark={decl ?? held}
+              value={decl !== undefined
+                ? fieldText(+decl, 'V')
+                : held !== undefined
+                  ? fieldText(held, 'V')
+                  : ''}
               onchange={(e) =>
-                commitEng(e.currentTarget, report?.bias?.[ax], (v) => setBias(path, ax, v), true)}
-            /><i>V</i>
+                commitEng(
+                  e.currentTarget,
+                  report?.bias?.[ax],
+                  (v) => setBias(path, ax, v),
+                  true,
+                  'V',
+                )}
+            />
           </label>
         {:else}
           <span class="bx ro" title={CONTROL_HELP.givensBias}
@@ -2686,6 +2799,18 @@
                 }}>flattened JSON</button
               >
             {/if}
+            <button
+              role="menuitem"
+              disabled={!!spiceBlocked}
+              title={spiceBlocked ?? CONTROL_HELP.exportSpice}
+              onclick={(e) => {
+                const menu = e.currentTarget.closest('details') as HTMLDetailsElement;
+                menu.open = false;
+                spiceFrom = menu.querySelector('summary') ?? undefined;
+                spiceOpen = true;
+              }}
+              data-spice-open>SPICE netlist…</button
+            >
           </div>
         </details>
       </span>
@@ -3347,6 +3472,21 @@
     {/each}
   {/if}
 </div>
+{#if spice}
+  <SpiceExport
+    title={cfg.title}
+    verdict={spice.verdict}
+    net={spice.net}
+    options={spice.options}
+    refusal={spice.refusal}
+    table={spice.table}
+    generic={spice.generic}
+    onclose={() => {
+      spiceOpen = false;
+      spiceFrom?.focus();
+    }}
+  />
+{/if}
 
 <style>
   .sheet {
@@ -3869,9 +4009,17 @@
     margin-left: 0.25rem;
   }
   .num {
-    width: 5rem;
+    width: 6.5rem;
     font: inherit;
     font-family: var(--mono);
+  }
+  /* A typed value outside the table that reads it: amber, with the range the table holds. */
+  .num.out {
+    border-color: var(--near);
+    background: var(--near-tint);
+  }
+  .vout {
+    grid-column: 1 / -1;
   }
   /* A param the engine solves reads as a reported value, not a field you can type into. */
   .num.solved {
@@ -4178,7 +4326,7 @@
     color: var(--muted);
   }
   .bx .num {
-    width: 4rem;
+    width: 5rem;
   }
   .bx i {
     color: var(--faint);

@@ -146,7 +146,7 @@ test('device conditions: two tables claiming one condition are an ambiguity noth
 
   await page.goto('/');
   // Two characterizations of the SAME device at the SAME condition, with different numbers.
-  await load(page, 'demo.mostab.csv', 'demo-tt-alt.mostab.csv');
+  await load(page, 'demo-coarse.mostab.csv', 'demo-tt-alt.mostab.csv');
   await expect(page.locator('.devices .dev')).toHaveCount(2);
 
   // The device says so, at error severity, in the strip — no silent last-one-wins.
@@ -813,8 +813,8 @@ test('a table with no # temp: header reads as an assumed 27 °C wherever it is s
   page.on('pageerror', (e) => errors.push(String(e)));
 
   await page.goto('/');
-  // The demo device exactly as the suite loads it, with its temperature header taken out.
-  const csv = readFileSync(`${FIX}/demo.mostab.csv`, 'utf8').replace(/^# temp:.*\r?\n/m, '');
+  // The demo device on its coarse grid, with its temperature header taken out.
+  const csv = readFileSync(`${FIX}/demo-coarse.mostab.csv`, 'utf8').replace(/^# temp:.*\r?\n/m, '');
   expect(csv).not.toContain('# temp:');
   await page.locator('.load input[type=file]').setInputFiles({
     name: 'demo-no-temp.mostab.csv',
@@ -842,7 +842,7 @@ test('a table with no # temp: header reads as an assumed 27 °C wherever it is s
 
   // Beside a declared condition of the same device, its condition label carries the mark, and it
   // does not become the nominal condition by default: the device asks for one to be designated.
-  await load(page, 'demo-ss.mostab.csv');
+  await load(page, 'demo-ss-coarse.mostab.csv');
   // The variant attribute stays the bare condition key; the shown name carries the mark.
   await expect(condition(page, 'tt')).toBeVisible();
   await expect(condition(page, 'tt').locator('.dname')).toHaveText('tt@27 °C (assumed)');

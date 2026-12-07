@@ -13,6 +13,8 @@
   };
   /** A sheet on the dashboard, kept with the layout. */
   export type SheetRow = { id: string; title: string; tab: string; bytes: number };
+  /** The device picks the process switch remembered for one pair of processes. */
+  export type PicksRow = { key: string; label: string; text: string };
 </script>
 
 <script lang="ts">
@@ -40,6 +42,8 @@
     onDeleteTable,
     onDeleteSheet,
     onDeleteEverything,
+    picks = [],
+    onForgetPicks,
   }: {
     open: boolean;
     section: SettingsSection;
@@ -53,6 +57,8 @@
     onDeleteSheet: (id: string) => void;
     /** Resolves once the stored tables are deleted (or the delete has failed and said so). */
     onDeleteEverything: () => Promise<void>;
+    picks?: readonly PicksRow[];
+    onForgetPicks?: (key: string) => void;
   } = $props();
 
   const SECTIONS: { id: SettingsSection; label: string }[] = [
@@ -311,6 +317,31 @@
           {:else}
             <p class="none">No sheet has been imported.</p>
           {/each}
+
+          <h4 class="sh">
+            Remembered device picks <span class="x">· asked once by the process switch</span>
+          </h4>
+          <div data-remembered-picks>
+            {#each picks as r (r.key)}
+              <div class="row" data-remembered-pair={r.label}>
+                <span class="k">{r.label}</span>
+                <span class="note">{r.text}</span>
+                <span class="sp"></span>
+                <button
+                  class="btn"
+                  onclick={() => {
+                    onForgetPicks?.(r.key);
+                    afterDelete();
+                  }}
+                  title="Forget these picks: the next switch between these processes asks again"
+                  aria-label={`Forget the picks for ${r.label}`}
+                  data-forget-pair>Delete</button
+                >
+              </div>
+            {:else}
+              <p class="none">No device pick is remembered.</p>
+            {/each}
+          </div>
 
           <h4 class="sh">
             Every key this app keeps <span class="x"

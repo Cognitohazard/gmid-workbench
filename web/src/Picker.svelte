@@ -29,7 +29,7 @@
   } from '@gmid/mostab-core';
   import Help from './Help.svelte';
   import { CONTROL_HELP } from './help';
-  import { pct } from './eng';
+  import { fieldMark, markInvalid, pct } from './eng';
   import {
     SPEC_VIEW,
     conversionText,
@@ -147,20 +147,27 @@
   }
 
   /** Commit a field: what was typed is read in the field's display unit and stored as the SI
-   *  value the engine receives; an empty field states nothing, and text that is not a number
-   *  restores what the field held. */
+   *  value the engine receives; an empty field states nothing, and text that cannot be read
+   *  marks the field invalid with the reason and keeps the value in force. */
   function commitField(f: SpecFieldView, el: HTMLInputElement): void {
     const current = spec[f.name];
     if (el.value.trim() === '') {
+      markInvalid(el, null);
       setField(f.name, null);
       return;
     }
     try {
       const v = typedValue(f, el.value);
-      setField(f.name, v);
+      markInvalid(el, null);
       el.value = shownValue(f, v);
-    } catch {
-      el.value = current === undefined ? '' : shownValue(f, current);
+      setField(f.name, v);
+    } catch (e) {
+      // Main's rule for every value field: the text stays, the field is marked with the reason,
+      // and the value in force is kept.
+      markInvalid(
+        el,
+        `${(e as Error).message}${current === undefined ? '' : `; still ${shownValue(f, current)}`}`,
+      );
     }
   }
 
@@ -443,6 +450,7 @@
           <input
             data-spec={f.name}
             spellcheck="false"
+            use:fieldMark={v}
             value={v === undefined ? '' : shownValue(f, v)}
             onchange={(e) => commitField(f, e.currentTarget)}
           />
@@ -613,7 +621,9 @@
     grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
     gap: 0.25rem 1.125rem;
   }
+  /* Positioned, so a refused entry's reason sits just under its own field. */
   .sf {
+    position: relative;
     min-width: 0;
   }
   /* flex: none, or the column shrinks a box that scrolls sideways to nothing. */

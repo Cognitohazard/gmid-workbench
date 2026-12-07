@@ -8,10 +8,12 @@
 // in dB, any V/s in V/µs, any V/√Hz in nV/√Hz, any angle in degrees. The engine always receives
 // the SI value.
 
-import { SPEC_FIELDS, formatEng, parseEng, type SpecName } from '@gmid/mostab-core';
+import { SPEC_FIELDS, formatQuantity, parseSI, type SpecName } from '@gmid/mostab-core';
+import { fieldText } from './eng';
 
-/** How a value in one SI unit is typed and shown. `eng` uses engineering prefixes (1p, 10meg);
- *  otherwise the number is plain in the display unit. */
+/** How a value in one SI unit is typed and shown. `eng` reads SI prefixes and shows the value
+ *  with them and its unit ("2 pF"), as every value field does; otherwise the number is plain in
+ *  the display unit, which the field may also end in ("23.5 dB"). */
 interface DisplayUnit {
   readonly unit: string;
   /** The value cannot be zero or negative in this unit (a ratio typed in dB). */
@@ -81,8 +83,9 @@ export const SPEC_VIEW: readonly SpecFieldView[] = SPEC_FIELDS.map((f) => {
     unit: d?.unit ?? f.unit,
     siUnit: f.unit,
     note: f.note,
-    // A new symbol for the same number (degrees) converts nothing, so it gets no line.
-    converted: !!d && d.toSI(1) !== 1,
+    // A new symbol for the same number (degrees) converts nothing, and a noise density reads the
+    // same with its prefix written out, so neither gets a line.
+    converted: !!d && d.toSI(1) !== 1 && f.unit !== 'V/sqrt(Hz)',
   };
 });
 
@@ -94,22 +97,27 @@ const plain = (v: number): string => String(Number(v.toPrecision(4)));
 /** The SI value as the field shows it, in its display unit. */
 export function shownValue(f: SpecFieldView, si: number): string {
   const d = displayOf(f);
-  const v = d.fromSI(si);
-  return d.eng ? formatEng(v) : plain(v);
+  return d.eng ? fieldText(si, f.siUnit) : plain(d.fromSI(si));
 }
 
+/** The SI unit as the designer writes it. */
+const written = (u: string): string => u.replace('sqrt(Hz)', '√Hz');
+
 /** Read what was typed into a field (in its display unit) as the SI value the engine receives.
- *  Throws on text that is not a number, or on a value the unit cannot take (a gain at or below
- *  zero V/V cannot be typed, since dB maps every number to a positive ratio). */
+ *  Throws, with the reason in words, on text that is not a number, or on a value the unit cannot
+ *  take (a gain at or below zero V/V cannot be typed, since dB maps every number to a positive
+ *  ratio). */
 export function typedValue(f: SpecFieldView, text: string): number {
   const d = displayOf(f);
+  if (d.eng) return parseSI(text, f.siUnit);
   const t = text.trim();
+  const body = t.endsWith(d.unit) ? t.slice(0, -d.unit.length).trim() : t;
   // A field shown in a scaled unit takes a plain number in that unit: "5n" in nV/√Hz would
   // otherwise be scaled twice and read as 5e-18 V/√Hz.
-  if (!d.eng && !PLAIN.test(t)) throw new Error(`a plain number in ${f.unit}: ${text}`);
-  const v = d.toSI(parseEng(t));
+  if (!PLAIN.test(body)) throw new Error(`type a plain number in ${f.unit}, without a prefix`);
+  const v = d.toSI(Number(body));
   if (!Number.isFinite(v) || (d.positive && v <= 0))
-    throw new Error(`not a value in ${f.unit}: ${text}`);
+    throw new Error(`${body} ${f.unit} is not a value ${f.label.replace(/ [≥≤]$/, '')} can take`);
   return v;
 }
 
@@ -118,6 +126,7 @@ const PLAIN = /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i;
 
 /** The line under a converted field: what was typed, and what the engine receives. */
 export function conversionText(f: SpecFieldView, si: number): string {
-  const si_unit = f.siUnit.replace('sqrt(Hz)', '√Hz');
-  return `${f.label.replace(/ [≥≤]$/, '')} ${shownValue(f, si)} ${f.unit} = ${formatEng(si)} ${si_unit}`;
+  const engine =
+    f.siUnit === 'V/V' ? `${formatQuantity(si)} V/V` : formatQuantity(si, written(f.siUnit));
+  return `${f.label.replace(/ [≥≤]$/, '')} ${shownValue(f, si)} ${f.unit} = ${engine}`;
 }

@@ -4,10 +4,16 @@ import { confirmImport, pickSheet } from './helpers';
 // The chart style: series take the colour tokens --s1 to --s4 in a fixed order, and the margin
 // chart styles each check line by its kind and hatches the span the engine could not calculate.
 
+// The demo pair on its coarse grid, whose drain voltages start at 0.3 V: the 5T OTA's input pair
+// and tail device fall below that at the two ends of its CM_dc slider, so a sweep across it has
+// spans the engine cannot calculate. On the fine-grid tables the whole sweep is calculated.
 async function loadPair(page: Page) {
   await page
     .locator('.load input[type=file]')
-    .setInputFiles(['e2e/fixtures/demo.mostab.csv', 'e2e/fixtures/pmos-demo.mostab.csv']);
+    .setInputFiles([
+      'e2e/fixtures/demo-coarse.mostab.csv',
+      'e2e/fixtures/pmos-demo-coarse.mostab.csv',
+    ]);
   await confirmImport(page);
 }
 
@@ -72,7 +78,7 @@ test('margin chart: lines styled by check kind, and the span the engine could no
     /border-top: 1px solid var\(--ink\)/,
   );
 
-  // On the demo device the design is not calculated at either end of CM_dc's range: both spans
+  // On the coarse demo pair the design is not calculated at either end of CM_dc's range: both spans
   // are hatched, the upper one reaching the end of the range, and the panel says so in words.
   const chart = sp.locator('.pchart');
   await expect(chart).toHaveAttribute('data-uncalculated', /^850m–\S+ \S+–1\.45$/);
