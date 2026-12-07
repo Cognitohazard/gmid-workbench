@@ -388,6 +388,7 @@
               lineMarker: idx.map((i) => looks[i].marker),
               // The primary device's curve of each value carries the value's label.
               endLabels: idx.map((i) => drawnMeta[i].tableIndex === 0),
+              endLabelText: idx.map((i) => formatQuantity(drawnMeta[i].famValue, famUnit)),
             }
           : {}),
         xLog,

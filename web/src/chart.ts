@@ -25,6 +25,9 @@ export interface ChartData {
    *  enough to spare a gutter for them and tall enough to set them apart; the caller's own
    *  legend stays the complete key. */
   endLabels?: readonly boolean[];
+  /** The words of each end label, where shorter than the line's label (the value alone, where the
+   *  legend names the quantity too); absent ⇒ the line's label. */
+  endLabelText?: readonly string[];
   /** Optional per-line dash pattern (uPlot `[on, off]`); null/absent ⇒ a solid line.
    *  Used to distinguish overlaid devices (solid = primary, dashed = overlays). */
   lineDash?: (number[] | null)[];
@@ -426,9 +429,16 @@ export class ChartAdapter {
    *  narrow to spare one beside a plot of END_LABEL_MIN_PLOT. */
   private labelGutter(u: uPlot): number {
     if (!this.endLabels.some(Boolean)) return 0;
-    const g = this.endGutter(this.lastData.lineLabels.filter((_, i) => this.endLabels[i]));
+    const g = this.endGutter(
+      this.lastData.lineLabels.map((_, i) => this.endText(i)).filter((_, i) => this.endLabels[i]),
+    );
     // The y axis takes about 60 px on the left.
     return u.width - g - 60 >= END_LABEL_MIN_PLOT ? g : 0;
+  }
+
+  /** The words of line `i`'s end label. */
+  private endText(i: number): string {
+    return this.lastData.endLabelText?.[i] ?? this.lastData.lineLabels[i] ?? '';
   }
 
   /** The width of the end-label gutter: the swatch, the gap and the longest label, capped. */
@@ -641,7 +651,7 @@ export class ChartAdapter {
       ctx.lineTo(x0 + 12 * dpr, y);
       ctx.stroke();
       ctx.fillStyle = this.tok.ink;
-      ctx.fillText(fitText(ctx, String(self.series[i + 1].label ?? ''), maxText), x0 + 16 * dpr, y);
+      ctx.fillText(fitText(ctx, this.endText(i), maxText), x0 + 16 * dpr, y);
     }
     ctx.restore();
   }
