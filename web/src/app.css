@@ -273,9 +273,11 @@ input[type='radio'] {
   cursor: not-allowed;
 }
 
-/* ---------- Field: typed, changed, solved, invalid. A typed value is a box with a visible edge
-   and a heavier bottom edge; a changed one is tinted until saved; a solved one is dashed on the
-   sunk ground and read-only; an invalid one is red and says what is allowed (in .rng). */
+/* ---------- Field: typed, changed, solved, outside the tables, invalid. A typed value is a box
+   with a visible edge and a heavier bottom edge; a changed one is tinted until saved; a solved
+   one is dashed on the sunk ground and read-only; one outside the active tables is amber and
+   names the range the tables hold (in .rng.out); an invalid one, not a number, is red and says
+   why (in .rng.bad). */
 .fld {
   display: inline-flex;
   align-items: center;
@@ -303,6 +305,11 @@ input[type='radio'] {
   border-color: var(--fail);
   background: var(--fail-tint);
 }
+.fld.out input {
+  border-color: var(--near);
+  border-style: solid;
+  background: var(--near-tint);
+}
 .fld.solved input {
   border: 1px dashed var(--field-edge);
   background: var(--sunk);
@@ -316,6 +323,10 @@ input[type='radio'] {
   font: var(--t-note);
   color: var(--faint);
   margin-top: -1px;
+}
+.fld.out + .rng,
+.rng.out {
+  color: var(--near);
 }
 .fld.bad + .rng,
 .rng.bad {
