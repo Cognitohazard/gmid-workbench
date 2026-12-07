@@ -30,8 +30,19 @@
   // The sizer reads only the active device and the dashboard's shared bias; everything
   // below (geometry, noise, matching) is a pure function of those two. The open/close
   // toggle stays in App, which renders this only while open.
-  let { device, sharedBias }: { device: DeviceTable; sharedBias: Record<string, number> } =
-    $props();
+  let {
+    device,
+    sharedBias,
+    tables = [],
+    onTable,
+  }: {
+    device: DeviceTable;
+    sharedBias: Record<string, number>;
+    /** The loaded tables the header offers, by uid, and the one chosen: the sizer sizes on the
+     *  bench's active table, so choosing one here makes it active. */
+    tables?: readonly { uid: string; label: string; active: boolean }[];
+    onTable?: (uid: string) => void;
+  } = $props();
 
   // The entered sizing problem survives close/reopen and a reload alongside the bench
   // — losing the typed numbers to a refresh was a top usability friction. Inputs are
@@ -524,6 +535,20 @@
 <aside class="sizer">
   <h2>Sizer <small>bind any two</small> <Help text={CONTROL_HELP.bind} /></h2>
   <div class="head">
+    {#if tables.length && onTable}
+      <!-- The device being sized, named beside L and chosen here. -->
+      <label class="fld"
+        ><span class="k">Device</span>
+        <select
+          class="sel"
+          value={tables.find((t) => t.active)?.uid}
+          onchange={(e) => onTable((e.currentTarget as HTMLSelectElement).value)}
+          data-sizer-device
+        >
+          {#each tables as t (t.uid)}<option value={t.uid}>{t.label}</option>{/each}
+        </select>
+      </label>
+    {/if}
     <label class="fld"
       ><span class="k">L</span>
       <select class="sel" bind:value={sizeL}>
@@ -752,6 +777,7 @@
     display: flex;
     gap: var(--s-2);
     align-items: center;
+    flex-wrap: wrap;
   }
   .pair {
     margin: var(--s-1) 0 0;

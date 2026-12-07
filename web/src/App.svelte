@@ -2320,7 +2320,19 @@
       aria-labelledby="view-sizer"
       hidden={view !== 'sizer'}
     >
-      <Sizer {device} {sharedBias} />
+      <Sizer
+        {device}
+        {sharedBias}
+        tables={tables.map((d, i) => ({
+          uid: tableUid(d.table),
+          label: deviceKey(d.table),
+          active: i === activeIdx,
+        }))}
+        onTable={(uid) => {
+          const i = indexOfUid.get(uid);
+          if (i !== undefined) select(i);
+        }}
+      />
     </div>
     <div
       class="pane"

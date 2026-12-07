@@ -45,6 +45,8 @@ test('the views are 32 px tabs; the sizer and the picker each take the full widt
   await expect(page.locator('#pane-viewer')).toBeHidden();
   // Full width: the sizer spans the window, not a drawer beside the charts.
   expect((await sizer.boundingBox())!.width).toBeGreaterThan(1200);
+  // Its header names the device beside L.
+  await expect(sizer.locator('[data-sizer-device] option:checked')).toContainText('nmos_demo');
 
   // Arrow keys move between views, and focus follows.
   await page.locator('[data-view="sizer"]').focus();
