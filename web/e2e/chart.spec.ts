@@ -158,7 +158,7 @@ test('importer: loads a mostab CSV, swaps the device, surfaces QA, seeds the siz
   await expect(sizer.getByPlaceholder('%·µm')).toHaveValue('2');
   await expect(sizer.locator('[data-from="avth"]')).toHaveText('from the device');
   // The 1/f corner seeds from # FCO: 2e6 too, shown in engineering notation.
-  await expect(sizer.getByPlaceholder('Hz · e.g. 1 MHz')).toHaveValue('2 MHz');
+  await expect(sizer.getByPlaceholder('Hz · e.g. 1 MHz')).toHaveValue('2 M'); // the label carries the unit
   await expect(sizer.locator('[data-fco-from]')).toHaveText('from the device (# FCO:)');
   await page.locator('header button.size').click(); // close
 
@@ -247,14 +247,14 @@ test('size: bind any two of {gm, gm/ID, ID} → width, vgs, feasibility', async 
   await sizer.getByPlaceholder('1/V').fill('15');
   await sizer.getByPlaceholder('A · e.g. 100u').fill('100u');
 
-  await expect(sizer.locator('[data-bind="W"] input')).toHaveValue(/ [nµ]m$/); // solved a width
+  await expect(sizer.locator('[data-bind="W"] input')).toHaveValue(/ [nµ]$/); // solved a width
   await expect(sizer.locator('.feas.ok')).toBeVisible(); // 15 < ceiling → feasible
 
   // The sizing bias is surfaced as an editable field that tracks the dashboard's shared
   // vds slider (not a hidden midpoint): move vds to 1.2 V and the field reflects it.
   await expect(sizer.locator('.bias')).toContainText('VDS');
   await setSlider(page.locator('header .slider input').first(), '1.2');
-  await expect(sizer.locator('.bax input').first()).toHaveValue('1.2 V');
+  await expect(sizer.locator('.bax input').first()).toHaveValue('1.2');
   // And a typed value commits BACK to the shared bias — the slider label follows.
   await sizer.locator('.bax input').first().fill('900m');
   await sizer.locator('.bax input').first().dispatchEvent('change');
@@ -263,7 +263,7 @@ test('size: bind any two of {gm, gm/ID, ID} → width, vgs, feasibility', async 
   // readout must never claim an operating point the table cannot represent.
   await sizer.locator('.bax input').first().fill('5');
   await sizer.locator('.bax input').first().dispatchEvent('change');
-  await expect(sizer.locator('.bax input').first()).toHaveValue('1.2 V');
+  await expect(sizer.locator('.bax input').first()).toHaveValue('1.2');
   await expect(page.locator('header .slider .val').first()).toHaveText('1.2V');
   // ...and the clamp is SAID, not just snapped; an in-range commit clears the note.
   await expect(sizer.locator('.bnote')).toContainText('clamped to 1.2');
@@ -328,7 +328,7 @@ test('size: bind any two of {gm, gm/ID, ID} → width, vgs, feasibility', async 
   await page.reload();
   await page.locator('header button.size').click();
   await expect(page.locator('aside.sizer').getByPlaceholder('1/V')).toHaveValue('60');
-  await expect(page.locator('aside.sizer').getByPlaceholder('A · e.g. 100u')).toHaveValue('100 µA');
+  await expect(page.locator('aside.sizer').getByPlaceholder('A · e.g. 100u')).toHaveValue('100 µ');
 });
 
 test('size: a spec-first bind — fT sets the operating point, and an unreachable one names the lengths that do', async ({
@@ -387,15 +387,17 @@ test('size: the pair in force is named, the rest is worked out, and releasing on
 
   await field('id').locator('input').fill('10u');
   await expect(sizer.locator('[data-pair]')).toContainText('You set gm/ID and ID.');
-  // The other four are worked out: sunk, read-only, in engineering notation with a space before
-  // the unit.
+  // The two in force carry the accent tint; the other four are worked out: sunk, read-only, in
+  // engineering notation with the prefix only, since the label carries the unit.
+  await expect(field('gm_id').locator('label.fld')).toHaveClass(/\bchanged\b/);
+  await expect(field('id').locator('label.fld')).toHaveClass(/\bchanged\b/);
   for (const k of ['ft', 'gm_gds', 'gm', 'W']) {
     await expect(field(k)).toHaveAttribute('data-state', 'solved');
     await expect(field(k).locator('input')).toHaveAttribute('readonly', '');
   }
-  await expect(field('gm').locator('input')).toHaveValue('150 µS');
-  await expect(field('W').locator('input')).toHaveValue(/^\d+(\.\d+)? [nµ]m$/);
-  await expect(sizer.locator('[data-out="vgs"] input')).toHaveValue(/ mV$/);
+  await expect(field('gm').locator('input')).toHaveValue('150 µ');
+  await expect(field('W').locator('input')).toHaveValue(/^\d+(\.\d+)? [nµ]$/);
+  await expect(sizer.locator('[data-out="vgs"] input')).toHaveValue(/ m$/);
 
   // Releasing one of the two clears it; the worked-out values are withheld, never left standing,
   // and the fields take typing again.
@@ -412,7 +414,35 @@ test('size: the pair in force is named, the rest is worked out, and releasing on
   await field('W').locator('input').fill('1u');
   await expect(sizer.locator('[data-pair]')).toContainText('You set gm/ID and W.');
   await expect(field('id')).toHaveAttribute('data-state', 'solved');
-  await expect(field('id').locator('input')).toHaveValue(/ µA$/);
+  await expect(field('id').locator('input')).toHaveValue(/ µ$/);
+});
+
+test('size: two columns where its container is wide, one where it is narrow', async ({ page }) => {
+  await page.goto('/');
+  await loadDemo(page);
+  await page.locator('header button.size').click();
+  const sizer = page.locator('aside.sizer');
+  const top = (label: string) =>
+    sizer
+      .locator('.gh', { hasText: new RegExp(`^\s*${label}`) })
+      .evaluate((el) => el.getBoundingClientRect());
+
+  // Beside the charts: one column, size below the operating point and its bias.
+  let op = await top('Operating point');
+  let size = await top('Size');
+  expect(size.top).toBeGreaterThan(op.top);
+  expect(size.left).toBeCloseTo(op.left, 0);
+
+  // Hosted at full width (as a tab would host it): operating point and bias on the left, size
+  // and noise on the right, side by side.
+  await sizer.evaluate((el) => document.body.replaceChildren(el));
+  await expect(sizer).toBeVisible();
+  op = await top('Operating point');
+  size = await top('Size');
+  expect(size.left).toBeGreaterThan(op.left + 200);
+  expect(Math.abs(size.top - op.top)).toBeLessThan(4);
+  const bias = await top('Bias');
+  expect(bias.left).toBeCloseTo(op.left, 0);
 });
 
 test('size: a coefficient that is a placeholder, not from the process, reads amber with its note', async ({

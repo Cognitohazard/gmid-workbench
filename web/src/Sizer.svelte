@@ -43,6 +43,21 @@
     (r) => (r && typeof r === 'object' ? (r as Record<string, unknown>) : null),
     () => null,
   );
+  /** A value as a sizer field shows it: engineering notation with its prefix only, as "1.42 G",
+   *  since the label beside the field carries the unit. The unit stays where the prefix alone
+   *  would read back as another value: 1 mm stays "1 mm", because "1 m" is a metre. */
+  const fieldValue = (v: number, unit?: string): string => {
+    const full = fieldText(v, unit);
+    if (!unit || !full.endsWith(unit)) return full;
+    const short = full.slice(0, -unit.length).trimEnd();
+    try {
+      const back = parseSI(short, unit);
+      if (v === 0 ? back === 0 : Math.abs(back / v - 1) < 1e-3) return short;
+    } catch {
+      // not read back: keep the unit
+    }
+    return full;
+  };
   // Text saved before the fields read SI prefixes (no `si` mark) was read the SPICE way, where `M`
   // is milli; it is restored in the form it was understood, so a reload never changes a value.
   const savedSpice = saved !== null && saved.si !== true;
@@ -51,7 +66,7 @@
     const text = saved[k] as string;
     if (!savedSpice || text.trim() === '') return text;
     try {
-      return fieldText(parseEng(text), unit);
+      return fieldValue(parseEng(text), unit);
     } catch {
       return text;
     }
@@ -219,8 +234,8 @@
   // Noise band (Hz, engineering notation). The 1/f corner is the table's own where it has one
   // (see fco below); a value typed into its field replaces that until the device changes.
   let fcoTyped = $state<string | null>(null);
-  let inFlo = $state(sv('flo', '1 Hz', 'Hz')); // integration band low
-  let inFhi = $state(sv('fhi', '1 GHz', 'Hz')); // integration band high
+  let inFlo = $state(sv('flo', '1', 'Hz')); // integration band low
+  let inFhi = $state(sv('fhi', '1 G', 'Hz')); // integration band high
 
   // Persist the entered problem whenever a field changes. Only the USER-owned fields:
   // A_Vth/A_beta/f_co re-seed from the device metadata on every swap (the effect
@@ -315,7 +330,7 @@
     },
   );
   const inFco = $derived(
-    fcoTyped ?? (fcoAuto.value !== undefined ? fieldText(fcoAuto.value, 'Hz') : ''),
+    fcoTyped ?? (fcoAuto.value !== undefined ? fieldValue(fcoAuto.value, 'Hz') : ''),
   );
   const avthReason = $derived(reasonOf(inAvth, AVTH_UNIT));
   const abetaReason = $derived(reasonOf(inAbeta, ABETA_UNIT));
@@ -324,7 +339,7 @@
   /** A field's text in the form it was understood, or the text as typed when it cannot be read. */
   const understood = (text: string, unit: string): string => {
     const v = parseNum(text, unit);
-    return v === undefined ? text : fieldText(v, unit);
+    return v === undefined ? text : fieldValue(v, unit);
   };
   /** The corner the band integral reads: the typed one, else the table's, header's or generic. */
   const fcInUse = $derived(fcoTyped !== null ? parseNum(fcoTyped, 'Hz') : fcoAuto.value);
@@ -438,7 +453,7 @@
     const reason =
       reasonOf(el.value, unit) ?? (el.value.trim() === '' ? 'empty: type a number' : null);
     if (reason !== null) {
-      markInvalid(el, `${reason}; still ${fieldText(sharedBias[axis] ?? 0, unit)}`);
+      markInvalid(el, `${reason}; still ${fieldValue(sharedBias[axis] ?? 0, unit)}`);
       return;
     }
     markInvalid(el, null);
@@ -453,8 +468,8 @@
           ? `${axis} = ${formatQuantity(v, axisUnit(axis))} is outside the table — clamped to ${formatQuantity(c, axisUnit(axis))}`
           : null;
       sharedBias[axis] = c;
-      el.value = fieldText(c, unit);
-    } else el.value = fieldText(sharedBias[axis] ?? 0, unit);
+      el.value = fieldValue(c, unit);
+    } else el.value = fieldValue(sharedBias[axis] ?? 0, unit);
   }
 
   // Finger realization of the sized W (the width-scaling caveat: realize table-derived
@@ -539,11 +554,16 @@
   {@const r = sizing.result}
   {@const v = r ? solvedOf(r, k) : undefined}
   <div class="row" data-bind={k} data-state={st}>
-    <label class="fld" class:solved={st === 'solved'} class:bad={st === 'bad'}>
+    <label
+      class="fld"
+      class:changed={st === 'typed'}
+      class:solved={st === 'solved'}
+      class:bad={st === 'bad'}
+    >
       <span class="k">{@html qLabel(k)} <span class="u">{BIND_UNIT[k]}</span></span>
       {#if st === 'solved'}
         <input
-          value={v === undefined ? '' : fieldText(v, BIND_UNIT[k])}
+          value={v === undefined ? '' : fieldValue(v, BIND_UNIT[k])}
           placeholder="—"
           readonly
           title="worked out by the sizer: release one of the two you set to type here"
@@ -555,7 +575,7 @@
           spellcheck="false"
           onchange={() => {
             const v = parseNum(bind[k], BIND_UNIT[k]);
-            if (v !== undefined) bind[k] = fieldText(v, BIND_UNIT[k]); // what was understood
+            if (v !== undefined) bind[k] = fieldValue(v, BIND_UNIT[k]); // what was understood
           }}
         />
       {/if}
@@ -579,7 +599,7 @@
   <div class="row" data-out={key}>
     <label class="fld solved">
       <span class="k">{@html label} <span class="u">{unit}</span></span>
-      <input value={v === undefined ? '' : fieldText(v, unit)} placeholder="—" readonly />
+      <input value={v === undefined ? '' : fieldValue(v, unit)} placeholder="—" readonly />
     </label>
   </div>
 {/snippet}
@@ -615,152 +635,173 @@
     </ul>
   {/if}
 
-  <!-- The two groups are "Operating point and scale" made visible: physics bounds the first, the
-       designer chooses the second. One from each is the usual design; either group's own pair
-       works too (gm and I_D fix gm/I_D between them). -->
-  <div class="gh">
-    Operating point <span class="x">· set by physics</span>
-    <Help text={CONTROL_HELP.bindPoint} />
-  </div>
-  <div class="fields">
-    {#each POINT_FIELDS as k (k)}{@render bindField(k)}{/each}
-    {@render outField(qLabel('vgs'), 'V', sizing.result?.vgs, 'vgs')}
-  </div>
+  <!-- Two columns where the container is wide enough (a full-width tab), one where it is narrow:
+       the operating point and its bias on the left, the scale and what reads it on the right. -->
+  <div class="cols">
+    <div class="col">
+      <!-- The two groups are "Operating point and scale" made visible: physics bounds the first, the
+           designer chooses the second. One from each is the usual design; either group's own pair
+           works too (gm and I_D fix gm/I_D between them). -->
+      <div class="gh">
+        Operating point <span class="x">· set by physics</span>
+        <Help text={CONTROL_HELP.bindPoint} />
+      </div>
+      <div class="fields">
+        {#each POINT_FIELDS as k (k)}{@render bindField(k)}{/each}
+        {@render outField(qLabel('vgs'), 'V', sizing.result?.vgs, 'vgs')}
+      </div>
 
-  <div class="gh">
-    Size <span class="x">· your choice of scale</span>
-    <Help text={CONTROL_HELP.bindSize} />
-  </div>
-  <div class="fields">
-    {#each SIZE_FIELDS as k (k)}{@render bindField(k)}{/each}
-    {@render outField(qLabel('id_w'), 'A/m', sizing.result?.quantities.id_w, 'id_w')}
-  </div>
+      {#if Object.keys(sizingFixed).length}
+        <div class="gh">Bias</div>
+        <div class="fields bias">
+          {#each Object.entries(sizingFixed) as [k, v] (k)}
+            <div class="row">
+              <label class="fld bax"
+                ><span class="k">{@html qLabel(k)} <span class="u">{axisUnit(k)}</span></span>
+                <input
+                  use:fieldMark={v}
+                  value={fieldValue(v, axisUnit(k))}
+                  spellcheck="false"
+                  onchange={(e) => setBiasField(k, e.currentTarget as HTMLInputElement)}
+                /></label
+              >
+            </div>
+          {/each}
+        </div>
+        {#if biasNote}
+          <ul class="warns bnote"><li>{biasNote}</li></ul>
+        {/if}
+      {/if}
+    </div>
+    <div class="col">
+      <div class="gh">
+        Size <span class="x">· your choice of scale</span>
+        <Help text={CONTROL_HELP.bindSize} />
+      </div>
+      <div class="fields">
+        {#each SIZE_FIELDS as k (k)}{@render bindField(k)}{/each}
+        {@render outField(qLabel('id_w'), 'A/m', sizing.result?.quantities.id_w, 'id_w')}
+      </div>
 
-  {#if Object.keys(sizingFixed).length}
-    <div class="gh">Bias</div>
-    <div class="fields bias">
-      {#each Object.entries(sizingFixed) as [k, v] (k)}
-        <div class="row">
-          <label class="fld bax"
-            ><span class="k">{@html qLabel(k)} <span class="u">{axisUnit(k)}</span></span>
-            <input
-              use:fieldMark={v}
-              value={fieldText(v, axisUnit(k))}
-              spellcheck="false"
-              onchange={(e) => setBiasField(k, e.currentTarget as HTMLInputElement)}
-            /></label
-          >
+      <!-- Noise and matching parameters are device and process properties (seeded from metadata), so
+           they show whenever the sizer is open; the budgets fill in once a geometry is sized. -->
+      <div class="gh">
+        Noise and matching <Help text={CONTROL_HELP.noise} />
+        <Help text={CONTROL_HELP.matching} />
+      </div>
+      <div class="fields">
+        <!-- Help renders a <button> (a labelable element), so each label needs an explicit `for` —
+             otherwise the button, being first, would steal the label's control. -->
+        <div>
+          <div class="row">
+            <label
+              class="fld"
+              class:out={fcoField === PLACEHOLDER_NOTE && !fcoReason}
+              class:bad={fcoReason}
+              for="sz-fco"
+              ><span class="k"
+                >f<sub>co</sub> <span class="u">Hz</span> <Help text={CONTROL_HELP.fco} /></span
+              >
+              <input
+                id="sz-fco"
+                value={inFco}
+                oninput={(e) => (fcoTyped = e.currentTarget.value)}
+                onchange={() => {
+                  const v = fcoTyped === null ? undefined : parseNum(fcoTyped, 'Hz');
+                  if (v !== undefined) fcoTyped = fieldValue(v, 'Hz');
+                }}
+                placeholder="Hz · e.g. 1 MHz"
+                spellcheck="false"
+              /></label
+            >
+          </div>
+          {#if fcoReason}
+            <div class="rng bad" role="alert">{fcoReason}</div>
+          {:else}
+            <div class="rng" class:out={fcoField === PLACEHOLDER_NOTE} data-fco-from>
+              {fcoField}
+            </div>
+          {/if}
         </div>
-      {/each}
-    </div>
-    {#if biasNote}
-      <ul class="warns bnote"><li>{biasNote}</li></ul>
-    {/if}
-  {/if}
-
-  <!-- Noise and matching parameters are device and process properties (seeded from metadata), so
-       they show whenever the sizer is open; the budgets fill in once a geometry is sized. -->
-  <div class="gh">
-    Noise and matching <Help text={CONTROL_HELP.noise} />
-    <Help text={CONTROL_HELP.matching} />
-  </div>
-  <div class="fields">
-    <!-- Help renders a <button> (a labelable element), so each label needs an explicit `for` —
-         otherwise the button, being first, would steal the label's control. -->
-    <div>
-      <div class="row">
-        <label
-          class="fld"
-          class:out={fcoField === PLACEHOLDER_NOTE && !fcoReason}
-          class:bad={fcoReason}
-          for="sz-fco"
-          ><span class="k"
-            >f<sub>co</sub> <span class="u">Hz</span> <Help text={CONTROL_HELP.fco} /></span
-          >
-          <input
-            id="sz-fco"
-            value={inFco}
-            oninput={(e) => (fcoTyped = e.currentTarget.value)}
-            onchange={() => {
-              const v = fcoTyped === null ? undefined : parseNum(fcoTyped, 'Hz');
-              if (v !== undefined) fcoTyped = fieldText(v, 'Hz');
-            }}
-            placeholder="Hz · e.g. 1 MHz"
-            spellcheck="false"
-          /></label
-        >
-      </div>
-      {#if fcoReason}
-        <div class="rng bad" role="alert">{fcoReason}</div>
-      {:else}
-        <div class="rng" class:out={fcoField === PLACEHOLDER_NOTE} data-fco-from>{fcoField}</div>
-      {/if}
-    </div>
-    <div>
-      <div class="row">
-        <label class="fld" class:bad={bandReason} for="sz-flo"
-          ><span class="k">band <span class="u">Hz</span> <Help text={CONTROL_HELP.band} /></span>
-          <span class="band"
-            ><input
-              id="sz-flo"
-              aria-label="band low, Hz"
-              bind:value={inFlo}
-              spellcheck="false"
-              onchange={() => (inFlo = understood(inFlo, 'Hz'))}
-            />–<input
-              aria-label="band high, Hz"
-              bind:value={inFhi}
-              spellcheck="false"
-              onchange={() => (inFhi = understood(inFhi, 'Hz'))}
-            /></span
-          ></label
-        >
-      </div>
-      {#if bandReason}
-        <div class="rng bad" role="alert">{bandReason}</div>
-      {/if}
-    </div>
-    <div>
-      <div class="row">
-        <label
-          class="fld"
-          class:out={avthFrom === 'generic' && !avthReason}
-          class:bad={avthReason}
-          for="sz-avth"
-          ><span class="k"
-            >A<sub>VT</sub> <span class="u">mV·µm</span> <Help text={CONTROL_HELP.avth} /></span
-          >
-          <input id="sz-avth" bind:value={inAvth} placeholder="mV·µm" spellcheck="false" /></label
-        >
-      </div>
-      {#if avthReason}
-        <div class="rng bad" role="alert">{avthReason}</div>
-      {:else}
-        <div class="rng" class:out={avthFrom === 'generic'} data-from="avth">
-          {COEF_WORDS[avthFrom]}
+        <div>
+          <div class="row">
+            <label class="fld" class:bad={bandReason} for="sz-flo"
+              ><span class="k"
+                >band <span class="u">Hz</span> <Help text={CONTROL_HELP.band} /></span
+              >
+              <span class="band"
+                ><input
+                  id="sz-flo"
+                  aria-label="band low, Hz"
+                  bind:value={inFlo}
+                  spellcheck="false"
+                  onchange={() => (inFlo = understood(inFlo, 'Hz'))}
+                />–<input
+                  aria-label="band high, Hz"
+                  bind:value={inFhi}
+                  spellcheck="false"
+                  onchange={() => (inFhi = understood(inFhi, 'Hz'))}
+                /></span
+              ></label
+            >
+          </div>
+          {#if bandReason}
+            <div class="rng bad" role="alert">{bandReason}</div>
+          {/if}
         </div>
-      {/if}
-    </div>
-    <div>
-      <div class="row">
-        <label
-          class="fld"
-          class:out={abetaFrom === 'generic' && !abetaReason}
-          class:bad={abetaReason}
-          for="sz-abeta"
-          ><span class="k"
-            >A<sub>β</sub> <span class="u">%·µm</span> <Help text={CONTROL_HELP.abeta} /></span
-          >
-          <input id="sz-abeta" bind:value={inAbeta} placeholder="%·µm" spellcheck="false" /></label
-        >
-      </div>
-      {#if abetaReason}
-        <div class="rng bad" role="alert">{abetaReason}</div>
-      {:else}
-        <div class="rng" class:out={abetaFrom === 'generic'} data-from="abeta">
-          {COEF_WORDS[abetaFrom]}
+        <div>
+          <div class="row">
+            <label
+              class="fld"
+              class:out={avthFrom === 'generic' && !avthReason}
+              class:bad={avthReason}
+              for="sz-avth"
+              ><span class="k"
+                >A<sub>VT</sub> <span class="u">mV·µm</span> <Help text={CONTROL_HELP.avth} /></span
+              >
+              <input
+                id="sz-avth"
+                bind:value={inAvth}
+                placeholder="mV·µm"
+                spellcheck="false"
+              /></label
+            >
+          </div>
+          {#if avthReason}
+            <div class="rng bad" role="alert">{avthReason}</div>
+          {:else}
+            <div class="rng" class:out={avthFrom === 'generic'} data-from="avth">
+              {COEF_WORDS[avthFrom]}
+            </div>
+          {/if}
         </div>
-      {/if}
+        <div>
+          <div class="row">
+            <label
+              class="fld"
+              class:out={abetaFrom === 'generic' && !abetaReason}
+              class:bad={abetaReason}
+              for="sz-abeta"
+              ><span class="k"
+                >A<sub>β</sub> <span class="u">%·µm</span> <Help text={CONTROL_HELP.abeta} /></span
+              >
+              <input
+                id="sz-abeta"
+                bind:value={inAbeta}
+                placeholder="%·µm"
+                spellcheck="false"
+              /></label
+            >
+          </div>
+          {#if abetaReason}
+            <div class="rng bad" role="alert">{abetaReason}</div>
+          {:else}
+            <div class="rng" class:out={abetaFrom === 'generic'} data-from="abeta">
+              {COEF_WORDS[abetaFrom]}
+            </div>
+          {/if}
+        </div>
+      </div>
     </div>
   </div>
 
@@ -832,9 +873,12 @@
 </aside>
 
 <style>
+  /* Beside the charts the sizer is an 18rem column; hosted on its own (a full-width tab) it takes
+     the width it is given. Its fields lay out by that width, not the window's. */
   .sizer {
-    width: 18rem;
-    flex: none;
+    flex: 0 0 18rem;
+    min-width: 0;
+    container-type: inline-size;
     overflow: auto;
     border-left: 1px solid var(--rule);
     padding: var(--s-3) var(--s-4) var(--s-4);
@@ -877,10 +921,26 @@
     font-weight: 400;
     color: var(--faint);
   }
+  .cols {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0 var(--s-5);
+  }
+  @container (min-width: 40rem) {
+    .cols {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
   .fields {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: var(--s-1);
+  }
+  @container (min-width: 64rem) {
+    .fields {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      column-gap: var(--s-4);
+    }
   }
   .row {
     display: flex;
