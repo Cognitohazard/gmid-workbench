@@ -1,0 +1,274 @@
+import { test, expect, type Page, type Locator } from '@playwright/test';
+import { confirmImport, pickSheet } from './helpers';
+
+// The process switch in the header. Every table here is the synthetic demo device, declared under
+// three process namespaces by global-setup: demo_a (nmos_demo at tt and ss, a signed pmos_demo),
+// demo_b (nmos_demo and pmos_demo at half the current, and a second NMOS, nmos_demo_hv), and
+// demo_c (one NMOS, nmos_c, characterized only from 1 µm to 4 µm, and no PMOS).
+
+const FIX = 'e2e/fixtures';
+const A = ['proc-a-nmos', 'proc-a-nmos-ss', 'proc-a-pmos'];
+
+async function load(page: Page, ...names: string[]): Promise<void> {
+  await page
+    .locator('.load input[type=file]')
+    .setInputFiles(names.map((n) => `${FIX}/${n}.mostab.csv`));
+  await confirmImport(page);
+}
+
+const process = (page: Page, name: string) => page.locator(`[data-process="${name}"]`);
+const banner = (page: Page) => page.locator('[data-switch-banner]');
+const pop = (page: Page) => page.locator('[data-switch-pop]');
+const block = (sp: Locator, name: string) => sp.locator(`.suse[data-block="${name}"]`);
+
+/** Open the 5T OTA with its two load devices bound to demo_a's PMOS by their own entries. */
+async function otaOnPmos(page: Page): Promise<Locator> {
+  await page.getByRole('button', { name: '+ sheet' }).click();
+  const sp = page.locator('.grid .panel').last();
+  await pickSheet(sp, '5T OTA');
+  for (const name of ['ldr', 'ld']) {
+    const sel = block(sp, name).locator('.dsel');
+    const value = await sel
+      .locator('option')
+      .evaluateAll((os) =>
+        os
+          .map((o) => (o as HTMLOptionElement).value)
+          .find((v) => v.includes('"demo_a","pmos_demo"')),
+      );
+    expect(value).toBeTruthy();
+    await sel.selectOption(value!);
+  }
+  return sp;
+}
+
+test('the header names the process and conditions of the active device', async ({ page }) => {
+  await page.goto('/');
+  await load(page, ...A, 'proc-b-nmos', 'proc-b-pmos');
+  // One 40 px row at a laptop width.
+  await page.setViewportSize({ width: 1280, height: 720 });
+  expect((await page.locator('header').boundingBox())?.height).toBe(40);
+  await expect(process(page, 'demo_a')).toHaveAttribute('aria-pressed', 'true');
+  await expect(process(page, 'demo_b')).toHaveAttribute('aria-pressed', 'false');
+  const conds = page.locator('[data-header-conditions] .chip');
+  await expect(conds).toHaveText(['tt', 'ss@-40']);
+  await expect(page.locator('[data-header-conditions] .chip.on')).toHaveText('tt');
+});
+
+test('one device of each polarity: the switch maps by polarity and switches back', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await load(page, ...A, 'proc-b-nmos', 'proc-b-pmos');
+  const sp = await otaOnPmos(page);
+
+  await process(page, 'demo_b').click();
+  // Nothing to choose, so nothing is asked: the bench moves at once and the banner says how.
+  await expect(pop(page)).toHaveCount(0);
+  await expect(process(page, 'demo_b')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('header details.device')).toContainText('nmos_demo');
+  await expect(banner(page)).toContainText('NMOS nmos_demo → nmos_demo (the only NMOS');
+  await expect(banner(page)).toContainText('PMOS pmos_demo → pmos_demo (the only PMOS; 2 blocks)');
+  await expect(banner(page)).toContainText(
+    'No length or bias voltage typed as a param lies outside demo_b',
+  );
+  // demo_b holds one condition, so the corner set falls to it, and the banner says so.
+  await expect(banner(page)).toContainText('demo_b holds nmos_demo at tt only');
+  await expect(page.locator('[data-header-conditions] .chip')).toHaveText(['tt']);
+  for (const name of ['ldr', 'ld'])
+    await expect(block(sp, name).locator('.dsel option:checked')).toHaveText('pmos_demo · demo_b');
+  // Typed values are never changed by a switch.
+  await expect(sp.locator('[data-param="L_in"] input.num')).toHaveValue('500n');
+
+  await page.locator('[data-switch-back]').click();
+  await expect(banner(page)).toHaveCount(0);
+  await expect(process(page, 'demo_a')).toHaveAttribute('aria-pressed', 'true');
+  for (const name of ['ldr', 'ld'])
+    await expect(block(sp, name).locator('.dsel option:checked')).toHaveText('pmos_demo · demo_a');
+});
+
+test('several candidates: asked once, remembered, listed under ⚙ and deletable', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await load(page, ...A, 'proc-b-nmos', 'proc-b-nmos-hv', 'proc-b-pmos');
+  await otaOnPmos(page);
+
+  // demo_b holds two NMOS, so the switch asks, defaulting to the device of the same name.
+  await process(page, 'demo_b').click();
+  await expect(pop(page)).toBeVisible();
+  const nmos = pop(page).locator('[data-switch-row="nmos_demo"]');
+  await expect(nmos).toContainText('pick one');
+  await expect(nmos.locator('[data-switch-option="nmos_demo"]')).toBeChecked();
+  await expect(pop(page).locator('[data-switch-row="pmos_demo"]')).toContainText(
+    'the only PMOS in demo_b',
+  );
+  await expect(pop(page).locator('[data-switch-values]')).toContainText(
+    'no length or bias voltage typed as a param lies outside',
+  );
+  // Escape cancels: nothing moved.
+  await page.keyboard.press('Escape');
+  await expect(pop(page)).toHaveCount(0);
+  await expect(process(page, 'demo_a')).toHaveAttribute('aria-pressed', 'true');
+
+  await process(page, 'demo_b').click();
+  await nmos.locator('[data-switch-option="nmos_demo_hv"]').check();
+  await expect(pop(page).locator('[data-switch-remember]')).toBeChecked();
+  await pop(page).locator('[data-switch-confirm]').click();
+  await expect(banner(page)).toContainText('NMOS nmos_demo → nmos_demo_hv (your pick of 2');
+  await expect(banner(page)).toContainText('Remembered for demo_a → demo_b');
+  await expect(page.locator('header details.device')).toContainText('nmos_demo_hv');
+
+  // The remembered pick is stored data: it is listed under ⚙, and survives a reload.
+  const listed = page.locator('[data-remembered-pair="demo_a → demo_b"]');
+  await page.locator('details.prefs > summary').click();
+  await expect(listed).toContainText('nmos_demo → nmos_demo_hv');
+  await page.locator('details.prefs > summary').click();
+
+  // Asked once: back to demo_a and over again, and the pick is taken without a question.
+  await page.locator('[data-switch-back]').click();
+  await process(page, 'demo_b').click();
+  await expect(pop(page)).toHaveCount(0);
+  await expect(banner(page)).toContainText('nmos_demo → nmos_demo_hv (remembered pick of 2');
+
+  // Change mapping asks again, and moves nothing until confirmed: cancelling keeps the switch.
+  await page.locator('[data-switch-change]').click();
+  await expect(pop(page)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(pop(page)).toHaveCount(0);
+  await expect(process(page, 'demo_b')).toHaveAttribute('aria-pressed', 'true');
+  await expect(banner(page)).toContainText('nmos_demo → nmos_demo_hv');
+  await expect(page.locator('header details.device')).toContainText('nmos_demo_hv');
+
+  // Change mapping asks again, with the pick in force selected.
+  await page.locator('[data-switch-change]').click();
+  await expect(pop(page)).toBeVisible();
+  await expect(nmos.locator('[data-switch-option="nmos_demo_hv"]')).toBeChecked();
+  await nmos.locator('[data-switch-option="nmos_demo"]').check();
+  await pop(page).locator('[data-switch-confirm]').click();
+  await expect(banner(page)).toContainText('nmos_demo → nmos_demo (your pick of 2');
+
+  await page.reload();
+  await page.locator('details.prefs > summary').click();
+  await expect(listed).toContainText('nmos_demo → nmos_demo');
+  // Deleting it from ⚙ removes the stored entry: the next switch asks again.
+  await listed.locator('[data-forget-pair]').click();
+  await expect(listed).toHaveCount(0);
+  await expect(page.locator('[data-remembered-picks]')).toContainText('none');
+  expect(await page.evaluate(() => localStorage.getItem('gmid.processPicks'))).toBeNull();
+  await page.locator('details.prefs > summary').click();
+  await process(page, 'demo_a').click();
+  await expect(pop(page)).toHaveCount(0); // demo_a holds one NMOS of each name: nothing to ask
+  await process(page, 'demo_b').click();
+  await expect(pop(page)).toBeVisible();
+
+  // Unticked, the pick is used once and not kept.
+  await pop(page).locator('[data-switch-remember]').uncheck();
+  await pop(page).locator('[data-switch-confirm]').click();
+  await expect(banner(page)).not.toContainText('Remembered');
+  expect(await page.evaluate(() => localStorage.getItem('gmid.processPicks'))).toBeNull();
+});
+
+test('a value outside the new tables turns amber; a missing polarity leaves blocks unbound', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await load(page, ...A, 'proc-c-nmos');
+  const sp = await otaOnPmos(page);
+  await expect(sp.locator('input.num.out')).toHaveCount(0);
+
+  await process(page, 'demo_c').click();
+  await expect(pop(page)).toHaveCount(0);
+  await expect(banner(page)).toContainText(
+    'PMOS pmos_demo → nothing (demo_c holds none, so ldr, ld are left unbound',
+  );
+  // The lengths typed for demo_a's 500 nm devices lie below demo_c's 1 µm: kept, named, amber.
+  await expect(banner(page)).toContainText('2 typed values lie outside demo_c');
+  await expect(banner(page)).toContainText('L_in 500 nm');
+  for (const p of ['L_in', 'L_tail']) {
+    const row = sp.locator(`[data-param="${p}"]`);
+    await expect(row.locator('input.num')).toHaveClass(/\bout\b/);
+    await expect(row.locator('input.num')).toHaveValue('500n');
+    await expect(row.locator(`.rng.out[data-outside="${p}"]`)).toHaveText(
+      "! outside nmos_c's tables: L 1 µm to 4 µm",
+    );
+  }
+  // Amber, not red: the red state is kept for a value that is not a number.
+  await expect(sp.locator('[data-param="L_in"] input.num')).toHaveCSS(
+    'border-top-color',
+    await page.evaluate(() => {
+      const probe = document.createElement('i');
+      probe.style.color = 'var(--near)';
+      document.body.append(probe);
+      const c = getComputedStyle(probe).color;
+      probe.remove();
+      return c;
+    }),
+  );
+  // The unbound blocks name the counterpart that is not loaded, and the sheet cannot be decided.
+  await expect(block(sp, 'ld').locator('.dsel option:checked')).toContainText('not loaded');
+  await expect(sp.locator('[data-feasibility]').first()).not.toHaveAttribute(
+    'data-verdict',
+    /^(feasible|non-compliant|infeasible)$/,
+  );
+
+  // Typing a length the tables hold clears the mark on that field.
+  const lin = sp.locator('[data-param="L_in"] input.num');
+  await lin.fill('2u');
+  await lin.press('Enter');
+  await expect(lin).not.toHaveClass(/\bout\b/);
+  await expect(sp.locator('[data-param="L_tail"] input.num')).toHaveClass(/\bout\b/);
+});
+
+test('before the switch: listed in the popover; no device to move to: refused with why', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await load(page, ...A, 'proc-b-nmos', 'proc-b-nmos-hv', 'proc-c-nmos');
+  await page.getByRole('button', { name: '+ sheet' }).click();
+  await pickSheet(page.locator('.grid .panel').last(), '5T OTA');
+  await process(page, 'demo_b').click();
+  // nmos_demo_hv is picked: it holds the lengths typed, so nothing is listed.
+  await pop(page).locator('[data-switch-option="nmos_demo_hv"]').check();
+  await expect(pop(page).locator('[data-switch-values]')).toContainText(
+    'no length or bias voltage',
+  );
+  await page.keyboard.press('Escape');
+
+  // The active device is the PMOS, and demo_c holds none: the switch says why and cannot go.
+  await page.locator('.fam[data-family="pmos_demo"] .dname').first().click();
+  await process(page, 'demo_c').click();
+  await expect(pop(page).locator('[data-switch-blocked]')).toContainText(
+    'demo_c holds no PMOS, so the active device pmos_demo has nothing to move to',
+  );
+  await expect(pop(page).locator('[data-switch-confirm]')).toBeDisabled();
+});
+
+test('a block bound to one table stays where it is', async ({ page }) => {
+  await page.goto('/');
+  await load(page, ...A, 'proc-b-nmos', 'proc-b-pmos');
+  await page.getByRole('button', { name: '+ sheet' }).click();
+  await pickSheet(page.locator('.grid .panel').last(), '5T OTA');
+  // A document written before bindings named devices stores the raw table uid: patch the saved
+  // layout to that shape for the ld block (index 5).
+  const pinned = await page.evaluate(() => {
+    const reg = JSON.parse(localStorage.getItem('gmid.devreg') ?? '{}') as { order?: string[] };
+    const uid = (reg.order ?? []).find((u) => u.startsWith('pmos_demo'));
+    if (!uid) return null;
+    const dash = JSON.parse(localStorage.getItem('gmid.dash.v3') ?? '{}') as {
+      tabs: { panels: { render: string; sheet?: { blocks?: { device?: string }[] } }[] }[];
+    };
+    for (const tab of dash.tabs)
+      for (const p of tab.panels)
+        if (p.render === 'sheet' && p.sheet?.blocks?.[5]) p.sheet.blocks[5].device = uid;
+    localStorage.setItem('gmid.dash.v3', JSON.stringify(dash));
+    return uid;
+  });
+  expect(pinned).toBeTruthy();
+  await page.reload();
+  const sp = page.locator('.grid .panel').last();
+  const before = await block(sp, 'ld').locator('.dsel').inputValue();
+
+  await process(page, 'demo_b').click();
+  await expect(banner(page)).toContainText('ld stays (pinned to a table of demo_a)');
+  expect(await block(sp, 'ld').locator('.dsel').inputValue()).toBe(before);
+});
