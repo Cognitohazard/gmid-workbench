@@ -65,8 +65,16 @@ test('SPICE export: the 5T OTA is written as a netlist with its verdict, copied 
   ]);
   expect(file.suggestedFilename()).toBe('5t-ota.sp');
 
+  // The header says the p-channel blocks, bound to no p-channel device, carry a generic name.
+  await expect(pre).toContainText('* written with a generic model name');
+  await expect(pre).toContainText('ld');
+
+  // Tab stays inside the dialog; Escape closes it and gives focus back to the button.
+  for (let k = 0; k < 6; k++) await page.keyboard.press('Tab');
+  expect(await dlg.evaluate((d) => d.contains(document.activeElement))).toBe(true);
   await page.keyboard.press('Escape');
   await expect(dlg).toHaveCount(0);
+  await expect(sp.locator('[data-spice-open]')).toBeFocused();
   expect(errors).toEqual([]);
 });
 

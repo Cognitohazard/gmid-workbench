@@ -7,11 +7,10 @@
   import {
     spiceText,
     VERDICT_WORDS,
-    type DesignVerdict,
     type SizedNetlist,
     type SpiceTextOptions,
   } from '@gmid/mostab-core';
-  import { lookOf } from './verdict';
+  import { lookOf, type AnyVerdict } from './verdict';
   import { copyText, download } from './export';
 
   let {
@@ -24,8 +23,9 @@
   }: {
     /** The sheet's title, for the dialog's head and the file name. */
     title: string;
-    /** The verdict of the run the netlist is written from; undefined where there was no run. */
-    verdict: DesignVerdict | undefined;
+    /** The verdict the panel shows for the run the netlist is written from; undefined where there
+     *  was no run. */
+    verdict: AnyVerdict | undefined;
     /** The sized netlist, where one can be written. */
     net: SizedNetlist | undefined;
     /** How it is written: model names, the condition, the verdict's reason. */
@@ -51,6 +51,17 @@
     }.sp`,
   );
   const devices = $derived(net?.devices.reduce((n, d) => n + d.placements.length, 0) ?? 0);
+  /** Wires the netlist holds or leaves to the outside that the sheet gives no level: the text says
+   *  so in a comment, and a simulator needs a source there. */
+  const unleveled = $derived(
+    text && net
+      ? [
+          ...net.levels.filter((l) => l.value === undefined).map((l) => l.wire),
+          ...net.ports.filter((p) => p.level === undefined).map((p) => p.wire),
+        ]
+      : [],
+  );
+  let box: HTMLElement | undefined = $state();
 
   function save(): void {
     if (!text) return;
@@ -58,6 +69,21 @@
   }
   function onkey(e: KeyboardEvent): void {
     if (e.key === 'Escape') onclose();
+    else if (e.key === 'Tab' && box) {
+      // Keep focus inside the dialog: Tab from the last control returns to the first.
+      const all = [
+        ...box.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), pre'),
+      ];
+      if (!all.length) return;
+      const [first, last] = [all[0], all[all.length - 1]];
+      if (e.shiftKey && (document.activeElement === first || document.activeElement === box)) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    }
   }
   /** The dialog takes focus when it opens, so Escape and Tab start inside it. */
   function grab(node: HTMLElement): void {
@@ -72,6 +98,7 @@
   aria-modal="true"
   aria-labelledby="spice-title"
   tabindex="-1"
+  bind:this={box}
   data-spice-export={refusal ? 'refused' : 'netlist'}
   onkeydown={onkey}
   use:grab
@@ -107,14 +134,33 @@
         {devices === 1 ? 'transistor' : 'transistors'}{options.condition
           ? ` at ${options.condition}`
           : ''}. Nodes are the sheet's wires; gnd is written as 0. Each model name is the device the
-        block is bound to: point it at your process's model. Confirm by simulation.
+        transistor was sized on, or a generic nmos or pmos where the header says so: point it at
+        your process's model. Confirm by simulation.
       </p>
-      <pre data-spice-text>{text}</pre>
+      {#if unleveled.length}
+        <div class="banner warn" data-spice-unleveled>
+          <span class="g near" aria-hidden="true">!</span>
+          <p>
+            The sheet gives no level to {unleveled.join(', ')}: the netlist leaves {unleveled.length ===
+            1
+              ? 'it'
+              : 'them'} without a source. Give {unleveled.length === 1 ? 'it' : 'them'} one before simulating.
+          </p>
+        </div>
+      {/if}
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+      <pre data-spice-text tabindex="0" aria-label="SPICE netlist">{text}</pre>
     {/if}
   </div>
   <div class="df">
     <label class="pt">
-      <input type="checkbox" bind:checked={withPoint} disabled={!!refusal} data-spice-op />
+      <input
+        type="checkbox"
+        bind:checked={withPoint}
+        disabled={!!refusal}
+        aria-describedby={refusal ? 'spice-why' : undefined}
+        data-spice-op
+      />
       include the operating point as comments
     </label>
     <span class="sp"></span>
@@ -208,6 +254,9 @@
     padding: var(--s-2) var(--s-3);
     overflow: auto;
     max-height: 52vh;
+  }
+  .banner {
+    margin-bottom: var(--s-2);
   }
   .quote {
     margin: var(--s-2) 0 0;

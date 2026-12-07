@@ -181,10 +181,38 @@ describe('spiceText', () => {
     }
     expect(v('out')).toBeUndefined();
     expect(text).toMatch(
-      /^\* out is held by the sheet \(V_out_dc\) at 900 mV; the circuit drives it/m,
+      /^\* out is held by the sheet \(V_out_dc\) at 900 mV; the circuit balances its current/m,
     );
     // Nothing else: every card is a device, an element or a source.
     expect(cs).toHaveLength(ms.length + net.elements.length + 1 + net.ports.length);
+  });
+
+  it('holds a supply a resistor hangs from, and a single drain’s port, with a source', () => {
+    // A resistor carries current either way, but the balance shows the supply delivers current.
+    const rl = run('stages/cs-amp-resistive-load.json');
+    const cs = cards(spiceText(sizedNetlist(rl.doc, rl.res)));
+    expect(cs.find((c) => c[0] === 'Vvdd')).toBeTruthy();
+    // A mirror's output, one drain on it, is held by what the sheet leaves to its parent.
+    const m = run('mirrors-bias/nmos-mirror-output.json');
+    expect(cards(spiceText(sizedNetlist(m.doc, m.res))).find((c) => c[0] === 'Vout')).toBeTruthy();
+  });
+
+  it('names every card once, without case, and writes the run’s errors in the header', () => {
+    const { doc, res } = run('otas/five-transistor-ota.json');
+    const net = sizedNetlist(doc, res);
+    // An element whose card name a held wire's source would take.
+    const clash = {
+      ...net,
+      elements: [...net.elements, { ...net.elements[0], name: 'VDD', kind: 'V' as const }],
+      errors: ['a made-up error'],
+    };
+    const text = spiceText(clash);
+    const names = cards(text).map((c) => c[0].toLowerCase());
+    expect(new Set(names).size).toBe(names.length);
+    // The element is written first and keeps its name; the supply's source takes a suffix.
+    expect(names).toContain('vvdd');
+    expect(names).toContain('vvdd_2');
+    expect(text).toContain('* error: a made-up error');
   });
 
   it('writes the operating point as comments only when asked, at the record’s values', () => {

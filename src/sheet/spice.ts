@@ -373,6 +373,9 @@ export interface SpiceTextOptions {
   readonly condition?: string;
   /** Lines the header carries after the verdict: why the verdict is what it is. */
   readonly notes?: readonly string[];
+  /** The verdict the header states, where the reader was shown another word for the same run (a
+   *  design held at another condition); by default the record's. */
+  readonly verdict?: string;
   /** Write each device's operating point as a comment under its instances. */
   readonly operatingPoint?: boolean;
 }
@@ -396,10 +399,10 @@ export function spiceInstance(d: NetlistDevice, i: number): string {
 const comment = (text: string): string[] => text.split(/\r?\n/).map((l) => `* ${l}`.trimEnd());
 
 /**
- * The directions current flows into a wire through what the netlist draws on it: +1 in, −1 out.
- * An n-channel drain draws current out of its wire and its source returns it, a p-channel device
- * the other way; a current source pushes into the wire it points to; a resistor or a voltage
- * source carries either way. A wire the circuit drives from both directions sets its own level.
+ * The directions DC current flows into each wire through what the netlist draws on it: +1 in, −1
+ * out. An n-channel drain draws current out of its wire and its source returns it, a p-channel
+ * device the other way; a current source pushes into the wire it points to; a resistor or a
+ * voltage source carries either way. A capacitor carries none, and a gate or a body none.
  */
 function currentDirections(net: SizedNetlist): Map<string, Set<number>> {
   const out = new Map<string, Set<number>>();
@@ -437,9 +440,14 @@ function currentDirections(net: SizedNetlist): Map<string, Set<number>> {
  *   `V` is written between its wires in the record's order, which is SPICE's (current from the
  *   first node through the source to the second; V(first) − V(second) = value).
  * - Each held level and each top-sheet port is held by a voltage source to ground at its level,
- *   unless the circuit drawn drives that wire from both directions (an output between two drains):
- *   a source there would fight the circuit, so the level is a comment instead. A port with no level
- *   is a comment too.
+ *   unless the circuit drawn balances that wire's current itself: current reaches the wire, and the
+ *   wiring report's balance leaves nothing for a source to supply there (or, for a wire it does not
+ *   balance, current reaches it from both directions, as at an output between an n and a p drain).
+ *   A source there would fight the circuit, so the level is a comment instead. A port with no level
+ *   is a comment.
+ * - Every card is named uniquely, compared without case as SPICE compares names; a name already
+ *   taken gets a numbered suffix.
+ * - The run's error-severity warnings follow the notes in the header.
  *
  * A sheet that is not a circuit has no cards: its text is the header and a line saying so.
  */
@@ -449,16 +457,26 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
   const lines: string[] = [
     ...comment(`${net.title}, sized on characterization tables`),
     ...(opts.condition ? comment(`condition ${opts.condition}`) : []),
-    ...comment(`verdict: ${net.verdict}`),
+    ...comment(`verdict: ${opts.verdict ?? net.verdict}`),
     ...(opts.notes ?? []).flatMap(comment),
+    ...net.errors.flatMap((e) => comment(`error: ${e}`)),
     ...(opts.operatingPoint
-      ? comment('operating points as sized: id in A, biases in V in each table’s axis convention')
+      ? comment("operating points as sized: id in A, biases in V in each table's axis convention")
       : []),
   ];
   if (!net.circuit) {
     lines.push(...comment('this sheet is not a circuit: it names no wiring, so no cards follow'));
     return lines.join('\n') + '\n';
   }
+
+  /** Card names already written, without case. */
+  const taken = new Set<string>();
+  const unique = (name: string): string => {
+    let n = name;
+    for (let k = 2; taken.has(n.toLowerCase()); k++) n = `${name}_${k}`;
+    taken.add(n.toLowerCase());
+    return n;
+  };
 
   for (const d of net.devices) {
     if (!d.sized || d.W === undefined || d.L === undefined) {
@@ -469,7 +487,7 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
     d.placements.forEach((p, i) => {
       const nodes = [p.d, p.g, p.s, p.b].map(spiceNode).join(' ');
       lines.push(
-        `${spiceInstance(d, i)} ${nodes} ${model(d)} W=${spiceNumber(d.W!)} L=${spiceNumber(d.L!)}`,
+        `${unique(spiceInstance(d, i))} ${nodes} ${model(d)} W=${spiceNumber(d.W!)} L=${spiceNumber(d.L!)}`,
       );
     });
     if (opts.operatingPoint) {
@@ -482,14 +500,28 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
   }
 
   for (const el of net.elements) {
-    const card = `${el.kind}${el.name} ${el.between.map(spiceNode).join(' ')}`;
+    const card = `${unique(`${el.kind}${el.name}`)} ${el.between.map(spiceNode).join(' ')}`;
     if (el.value === undefined)
       lines.push(...comment(`${card}: ${String(el.expr)} did not evaluate, so it has no value`));
     else lines.push(`${card} ${spiceNumber(el.value)}`);
   }
 
+  // Whether the circuit drawn balances a wire's current itself, so a source there would fight it.
+  // Where the wiring report balances the wire, by what it leaves for a source to supply, against a
+  // millionth of the largest current drawn; elsewhere, by whether current reaches the wire from
+  // both directions (an output between an n and a p drain).
   const dirs = currentDirections(net);
-  const driven = (w: string): boolean => (dirs.get(w)?.size ?? 0) > 1;
+  const residual = new Map((net.wiring?.balance ?? []).map((b) => [b.wire, b.residual]));
+  const scale = Math.max(
+    0,
+    ...net.devices.map((d) => Math.abs(d.point.id ?? 0)),
+    ...net.elements.filter((e) => e.kind === 'I').map((e) => Math.abs(e.value ?? 0)),
+  );
+  const driven = (w: string): boolean => {
+    if (!dirs.has(w)) return false;
+    const r = residual.get(w);
+    return r !== undefined ? Math.abs(r) <= 1e-6 * scale : dirs.get(w)!.size > 1;
+  };
   const sourced = new Set<string>();
   /** `w is <what>`: a voltage source at its level, or a comment where none can be written. */
   const source = (w: string, level: number | undefined, what: string): void => {
@@ -499,10 +531,10 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
     else if (driven(w))
       lines.push(
         ...comment(
-          `${w} is ${what} at ${formatQuantity(level, 'V', 6)}; the circuit drives it, so no source is written`,
+          `${w} is ${what} at ${formatQuantity(level, 'V', 6)}; the circuit balances its current, so no source is written`,
         ),
       );
-    else lines.push(`V${w} ${spiceNode(w)} 0 ${spiceNumber(level)}`);
+    else lines.push(`${unique(`V${w}`)} ${spiceNode(w)} 0 ${spiceNumber(level)}`);
   };
   for (const l of net.levels) source(l.wire, l.value, `held by the sheet (${l.expr})`);
   for (const p of net.ports) source(p.wire, p.level, 'a port');
