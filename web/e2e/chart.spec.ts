@@ -388,7 +388,7 @@ test('dense family: colorbar by default, switchable to a sampled subset, persist
   await page.goto('/');
   await loadDemo(page);
 
-  // Fan gm/gds over vds (19 values > 8) → a colormap + colorbar, NOT a 19-swatch legend
+  // Fan gm/gds over vds (25 values > 8) → a colormap + colorbar, NOT a 25-swatch legend
   // that would bury the chart.
   const pg = page.locator('.grid .panel').nth(2);
   await pg.locator('select.fam').selectOption('vds');
@@ -407,7 +407,7 @@ test('dense family: colorbar by default, switchable to a sampled subset, persist
   await pg.locator('.num').blur();
   await expect(pg.locator('.cbar')).toHaveCount(0);
   await expect(pg.locator('.pfoot .sw')).toHaveCount(5);
-  await expect(pg.locator('.pfoot')).toContainText('vds=300mV');
+  await expect(pg.locator('.pfoot')).toContainText('vds=0V');
   await expect(pg.locator('.pfoot')).toContainText('vds=1.2V');
 
   // The legend config persists across a reload: the device restores from local storage
@@ -537,7 +537,7 @@ test('overlay: NMOS vs signed-PMOS compares on shared gm/ID axes (bias mirrored,
   await expect(page.locator('.devices .dev')).toHaveCount(2);
 
   // Make the NMOS demo active (positive bias axes), then overlay the signed PMOS.
-  // Its vds axis is [-1.2, -0.3]; the bench bias (+vds) used to make every PMOS
+  // Its vds axis is [-1.2, 0]; the bench bias (+vds) used to make every PMOS
   // curve NaN and silently drop the device from the chart.
   await page.locator('.devices .dev').first().locator('.dname').click();
   await page.locator('.devices .dev').nth(1).locator('input[type=checkbox]').check();

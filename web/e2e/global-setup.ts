@@ -10,24 +10,23 @@ import {
 } from '../../src/demo/index';
 import { importMostab, type DeviceTable } from '../../src/index';
 
-// The app used to BOOT with `generateDemoDevice({ vds: { min: 0.3, max: 1.2, step: 0.05 } })`.
-// Now the app boots empty, so the e2e suite loads that device from a file instead. We
-// regenerate it here (rather than commit a multi-megabyte blob) so the fixture always tracks the
-// oracle.
+// The app boots empty, so the e2e suite loads the demo device from a file. We regenerate it here
+// (rather than commit a multi-megabyte blob) so the fixture always tracks the oracle.
 //
-// The table the suite loads carries a body-bias sweep as well, because the sheets the tests
-// open use one: a design sheet declares `vsb` for every device whose source sits above its body
-// (an input pair on its tail node, a cascode on the node under it), and a device is sized only
-// on a table that sweeps every bias its givens state. The sweep is coarse — four slices, 0 to
-// 0.9 V in 0.3 V steps — to keep the file a quarter of the size the core suite's 0.05 V step
-// would make it: these tests check what the app SAYS, not the numbers to four digits. The range
-// is the core suite's, which reaches past every body bias a library sheet asks for at its
-// defaults or at an end of its operating range. The vsb = 0 slice is the table without the
-// axis, to the last bit, and the bench seeds a body-bias slider at its first value, so every
-// chart assertion written against the three-axis device (4 lengths, 19 vds values, gm/ID
-// ceiling, etc.) sees the same curves.
-const VDS = { min: 0.3, max: 1.2, step: 0.05 };
-const VSB = { min: 0, max: 0.9, step: 0.3 };
+// The grid is the one the core library tests use (src/sheet/library.fixtures.ts): vds from 0 to
+// 1.2 V and vsb from 0 to 0.9 V, both in 0.05 V steps. On that grid a library sheet opened in the
+// app gives the same numbers the core tests pin, so the screenshots the suite takes agree with
+// them. A coarser body-bias sweep is not enough for that: a node the engine solves (the 5T OTA's
+// tail node, for one) falls between two slices, and the interpolated result moves the sizing off
+// the engine's own numbers. The drain range starts at 0 because a library sheet can put a device
+// below 0.3 V at an end of its operating range (the 5T OTA's input pair at the top of its
+// common-mode range). Both ranges reach past every body bias and drain-source voltage a library
+// sheet asks for at its defaults or at an end of its operating range. The
+// vsb = 0 slice is the table without the axis, to the last bit, and the bench seeds a body-bias
+// slider at its first value, so every chart assertion written against the three-axis device
+// (4 lengths, 25 vds values, gm/ID ceiling, etc.) sees the same curves.
+const VDS = { min: 0, max: 1.2, step: 0.05 };
+const VSB = { min: 0, max: 0.9, step: 0.05 };
 
 export default function globalSetup(): void {
   const demo = generateDemoDevice({ vds: VDS, vsb: VSB });
@@ -38,14 +37,18 @@ export default function globalSetup(): void {
   // lifts a source is refused.
   writeFixture(generateDemoDevice({ vds: VDS }), 'demo-no-vsb.mostab.csv');
   // A SECOND device a sheet can really be sized on, for the tests about choosing between loaded
-  // devices: another name, both bias sweeps (vds in coarse 0.3 V steps — those tests check what
-  // the app says, and the bias points they use fall on these nodes), and half the current per
+  // devices: another name, both bias sweeps (both in coarse 0.3 V steps — those tests check
+  // which device a block reads, not the numbers to four digits, the bias points they use fall
+  // on these nodes, and the coarse grid keeps the file small), and half the current per
   // unit width at every gate voltage. A block pointed at it therefore sizes to twice the width
   // it has on the demo device, so the choice shows in the block's own numbers. The body
   // transconductance and the thermal noise halve with gm, so the stored noise still gives the
   // stored γ and the table passes its own QA.
   const half = scaleQuantities(
-    generateDemoDevice({ vds: { min: 0.3, max: 1.2, step: 0.3 }, vsb: VSB }),
+    generateDemoDevice({
+      vds: { min: 0.3, max: 1.2, step: 0.3 },
+      vsb: { min: 0, max: 0.9, step: 0.3 },
+    }),
     { id: 0.5, gm: 0.5, gmb: 0.5, sth: 0.5 },
   );
   writeFixture({ ...half, id: { ...half.id, device: 'nmos_half' } }, 'demo-half.mostab.csv');

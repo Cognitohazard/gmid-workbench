@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { test, expect, type Page } from '@playwright/test';
-import { loadDemo, pickSheet, strip, confirmImport } from './helpers';
+import { loadDemo, pickSheet, strip, confirmImport, tableFile } from './helpers';
 
 const SCREENS = 'e2e/__screens__';
 const FIX = 'e2e/fixtures';
@@ -794,11 +794,9 @@ test('a table with no # temp: header reads as an assumed 27 °C wherever it is s
   // The demo device exactly as the suite loads it, with its temperature header taken out.
   const csv = readFileSync(`${FIX}/demo.mostab.csv`, 'utf8').replace(/^# temp:.*\r?\n/m, '');
   expect(csv).not.toContain('# temp:');
-  await page.locator('.load input[type=file]').setInputFiles({
-    name: 'demo-no-temp.mostab.csv',
-    mimeType: 'text/csv',
-    buffer: Buffer.from(csv),
-  });
+  await page
+    .locator('.load input[type=file]')
+    .setInputFiles(tableFile('demo-no-temp.mostab.csv', csv));
   await confirmImport(page);
 
   // The header's identity, its provenance and its noise line say the temperature was assumed,
