@@ -1439,15 +1439,12 @@ test('operating range: chips report each range end; an end the solve cannot reac
   // silently.
   await expect(sp.locator('.sedges .glabel')).toHaveText('corners');
   // The second question has its own badge, a count of points: the centre and the two ends.
-  // On the demo device the design misses its offset target where it is sized and again at the
-  // low end; the high end sits past the table's drain range, so it is no answer.
-  await expect(sp.locator('[data-compliance]')).toHaveText(
-    'complies at 0 of 3 corners · 2 fail · 1 no answer',
-  );
+  // On the demo device the design misses its offset target where it is sized and at both ends.
+  await expect(sp.locator('[data-compliance]')).toHaveText('complies at 0 of 3 corners · 3 fail');
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
   await expect(sp.locator('[data-verdict-reason]')).toContainText('offset-spec');
   await expect(chips.nth(0)).toHaveAttribute('data-verdict', 'non-compliant');
-  await expect(chips.nth(1)).toHaveAttribute('data-verdict', 'undetermined');
+  await expect(chips.nth(1)).toHaveAttribute('data-verdict', 'non-compliant');
   await sp.locator('.swsel select').selectOption('CM_dc');
   // The range ends join the sweep only with its range-points switch on.
   await sp.locator('[data-sweep-range]').check();
@@ -1471,7 +1468,7 @@ test('operating range: chips report each range end; an end the solve cannot reac
   await expect(chips.nth(0)).toContainText('? undetermined');
   await expect(chips.nth(0)).toContainText('because');
   await expect(sp.locator('[data-compliance]')).toHaveText(
-    'complies at 0 of 3 corners · 1 fail · 2 no answer',
+    'complies at 0 of 3 corners · 2 fail · 1 no answer',
   );
 });
 
@@ -2211,8 +2208,8 @@ test('design sheet: a sweep across the end of the table says where the table end
 
   await page.goto('/');
   await loadDemo(page);
-  // One device whose drain voltage is a knob ranging past the demo table's 1.2 V (it holds 0.3 V
-  // to 1.2 V).
+  // One device whose drain voltage is a knob ranging past the demo table's 1.2 V (it holds 0 to
+  // 1.2 V).
   await page.locator('.load input[type=file]').setInputFiles({
     name: 'edge.json',
     mimeType: 'application/json',
