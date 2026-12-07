@@ -13,8 +13,6 @@
     conditionKeyOf,
     conditionLabel,
     SPEC_FIELDS,
-    PICKER_MS_BUDGET,
-    PICKER_EVAL_BUDGET,
     formatEng,
     formatSI,
     type CharacterizedDevice,
@@ -35,7 +33,7 @@
   import { SEARCHABLE_SHEETS } from './library';
   import { tableUid } from './dashboard';
   import { sheetRefIndex } from './sheetlib.svelte';
-  import { solverSettings } from './solver.svelte';
+  import { pickerBudget, solverSettings } from './solver.svelte';
   import type { Bench } from './families';
 
   // The picker reads the bench's devices and the curated library; `onOpen` hands a chosen
@@ -60,12 +58,13 @@
   // The spec being typed. A field is absent, never zero, when the designer has not stated it:
   // an empty box means "not my requirement, keep the sheet's own default".
   let spec = $state<PickerSpec>({});
-  // Both per-sheet bounds, editable, because either one can be the one that stops a search and
-  // a designer who cannot move the binding one cannot buy a deeper search. The clock binds on a
+  // Both per-sheet bounds, set in Settings: either one can be the one that stops a search, and a
+  // designer who cannot move the binding one cannot buy a deeper search. The clock binds on a
   // real PDK table (~180 ms an evaluation, so 1.5 s buys under ten); the evaluation cap binds
   // on a small one (~0.1 ms an evaluation, so 200 of them go by in a fraction of the clock).
-  let msBudget = $state(PICKER_MS_BUDGET);
-  let evalBudget = $state(PICKER_EVAL_BUDGET);
+  const bounds = $derived(pickerBudget());
+  const msBudget = $derived(bounds.msBudget);
+  const evalBudget = $derived(bounds.evalBudget);
   let sortKey = $state<PickerSortKey>('margin');
 
   // `$state.raw`: results are replaced wholesale as each sheet lands, and a candidate is
@@ -134,15 +133,6 @@
     deviceOf: DeviceLookup,
   ): string | undefined {
     return preflightCondition(sheet.doc, primaryDevice, key, deviceOf, index).issues[0]?.message;
-  }
-
-  /** A budget box: the entered number when it is at or above the floor, and the last good value
-   *  otherwise (restoring the box), so a cleared or nonsense entry never becomes the bound. */
-  function budgetValue(el: HTMLInputElement, floor: number, current: number): number {
-    const v = Number(el.value);
-    if (Number.isFinite(v) && v >= floor) return v;
-    el.value = String(current);
-    return current;
   }
 
   function setField(name: SpecName, v: number | null): void {
@@ -426,33 +416,6 @@
         >search {total} sheets{#if nominalTable}{` at ${conditionLabel(nominalTable)}`}{/if}</button
       >
     {/if}
-    <label class="budget" title="wall clock allowed per sheet before the search stops and says so"
-      >ms/sheet
-      <input
-        class="num"
-        type="number"
-        min="10"
-        step="100"
-        data-budget="ms"
-        value={msBudget}
-        onchange={(e) => (msBudget = budgetValue(e.currentTarget, 10, msBudget))}
-      /></label
-    >
-    <label
-      class="budget"
-      title="sheet evaluations allowed per sheet — the other bound, and the
-one that stops the search first on a small table"
-      >evals/sheet
-      <input
-        class="num"
-        type="number"
-        min="1"
-        step="50"
-        data-budget="evals"
-        value={evalBudget}
-        onchange={(e) => (evalBudget = budgetValue(e.currentTarget, 1, evalBudget))}
-      /></label
-    >
     <span class="prog" data-progress
       >{results.length + unsearched.length} of {total}{elapsed
         ? ` · ${(elapsed / 1000).toFixed(1)} s`
@@ -518,7 +481,8 @@ one that stops the search first on a small table"
       Each sheet gets a bounded search — {msBudget} ms of wall clock or {evalBudget} evaluations, whichever
       runs out first (on a small table it is the evaluations; on a full PDK table, the clock). A design
       type that did not close was not shown to be impossible: it means no closing point was found inside
-      that budget, and a longer budget or a different starting point may find one.
+      that budget, and a longer budget (Settings, under Solver) or a different starting point may find
+      one.
     </p>
     <p>
       Searched: the {total} amplifier and buffer sheets. Application sheets translate a spec into amplifier
@@ -604,16 +568,6 @@ one that stops the search first on a small table"
     gap: 0.6rem;
     flex-wrap: wrap;
     margin-top: 0.2rem;
-  }
-  .go .budget {
-    display: flex;
-    align-items: baseline;
-    gap: 0.3rem;
-    font-size: 0.85em;
-    color: var(--muted);
-  }
-  .go .budget input {
-    width: 4rem;
   }
   .fail {
     margin: 0;
