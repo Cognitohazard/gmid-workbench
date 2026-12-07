@@ -26,10 +26,10 @@ test('design sheet: add, evaluate to a mix of pass/fail, recompute on edit, pers
   await expect(sp.locator('.bind')).toContainText('W=');
   await expect(sp.locator('.perr')).toHaveCount(0);
 
-  // Fields render engineering notation (2e-12 → "2p", 0.5e-6 → "500n"), and the description
+  // Fields render engineering notation with the unit (2e-12 → "2 pF", 0.5e-6 → "500 nm"), and the description
   // carries inline math ($C_L$, $I_D/W$…) typeset with subscripts rather than raw prose.
-  await expect(sp.locator('.svar[data-param="CL"] .num')).toHaveValue('2p');
-  await expect(sp.locator('.svar[data-param="L"] .num')).toHaveValue('500n');
+  await expect(sp.locator('.svar[data-param="CL"] .num')).toHaveValue('2 pF');
+  await expect(sp.locator('.svar[data-param="L"] .num')).toHaveValue('500 nm');
   await expect(sp.locator('.sdesc sub').first()).toBeVisible();
 
   // Constraints evaluate to a MIX: feasibility/noise pass; headroom fails at the default
@@ -59,7 +59,7 @@ test('design sheet: add, evaluate to a mix of pass/fail, recompute on edit, pers
   const lNum = sp2.locator('.svar[data-param="L"]').locator('.num');
   await lNum.fill('1u');
   await lNum.blur();
-  await expect(lNum).toHaveValue('1u');
+  await expect(lNum).toHaveValue('1 µm');
 
   expect(errors).toEqual([]);
 });
@@ -2467,4 +2467,28 @@ test('design sheet: results by decision and by device property, each taken on re
   await expect(sp.locator('[data-properties-view]')).toHaveCount(0);
 
   expect(errors).toEqual([]);
+});
+
+test('design sheet: a value field that cannot be read is marked invalid and keeps the value in force', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await loadDemo(page);
+  await page.getByRole('button', { name: '+ sheet' }).click();
+  const sp = page.locator('.grid .panel').last();
+  const cl = sp.locator('.svar[data-param="CL"] .num');
+  await expect(cl).toHaveValue('2 pF');
+
+  await cl.fill('3 pf'); // "f" is femto, and a prefix may not follow a prefix
+  await cl.blur();
+  await expect(cl).toHaveAttribute('aria-invalid', 'true');
+  expect(await cl.evaluate((el) => (el as HTMLInputElement).validationMessage)).toContain(
+    'still 2 pF',
+  );
+
+  // Nothing was set: the sheet still holds 2 pF after a reload.
+  await page.reload();
+  await expect(
+    page.locator('.grid .panel').last().locator('.svar[data-param="CL"] .num'),
+  ).toHaveValue('2 pF');
 });
