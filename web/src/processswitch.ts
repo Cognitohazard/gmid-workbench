@@ -31,6 +31,7 @@ import {
 } from '@gmid/mostab-core';
 import { tableUid } from './dashboard';
 import { bindingOfDevice } from './families';
+import { storedKey } from './storage';
 
 /** A process on the bench: its grouping key (normalized) and its name as the tables spell it. */
 export interface Process {
@@ -297,9 +298,12 @@ export const spanText = (o: OutsideValue): string =>
 
 // --- remembered picks -------------------------------------------------------
 
-/** Where the remembered picks are kept. Listed in the settings popover, deletable there and
+/** Where the remembered picks are kept. Listed in Settings › Stored data, deletable there and
  *  from the banner, and removed by "clear all". */
-export const PICKS_KEY = 'gmid.processPicks';
+export const PICKS_KEY = storedKey(
+  'gmid.processPicks',
+  'the device picks the process switch remembered',
+);
 
 /** The stored picks: pair key → picks. A pair key is the two process keys in order. */
 export type StoredPicks = Record<string, Record<string, string>>;

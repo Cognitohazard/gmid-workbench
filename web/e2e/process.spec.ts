@@ -1,5 +1,5 @@
 import { test, expect, type Page, type Locator } from '@playwright/test';
-import { confirmImport, pickSheet } from './helpers';
+import { closeSettings, confirmImport, openSettings, pickSheet } from './helpers';
 
 // The process switch in the header. Every table here is the synthetic demo device, declared under
 // three process namespaces by global-setup: demo_a (nmos_demo at tt and ss, a signed pmos_demo),
@@ -86,7 +86,7 @@ test('one device of each polarity: the switch maps by polarity and switches back
     await expect(block(sp, name).locator('.dsel option:checked')).toHaveText('pmos_demo · demo_a');
 });
 
-test('several candidates: asked once, remembered, listed under ⚙ and deletable', async ({
+test('several candidates: asked once, remembered, listed in Settings and deletable', async ({
   page,
 }) => {
   await page.goto('/');
@@ -118,11 +118,11 @@ test('several candidates: asked once, remembered, listed under ⚙ and deletable
   await expect(banner(page)).toContainText('Remembered for demo_a → demo_b');
   await expect(page.locator('header details.device')).toContainText('nmos_demo_hv');
 
-  // The remembered pick is stored data: it is listed under ⚙, and survives a reload.
+  // The remembered pick is stored data: it is listed in Settings, and survives a reload.
   const listed = page.locator('[data-remembered-pair="demo_a → demo_b"]');
-  await page.locator('details.prefs > summary').click();
+  await openSettings(page, 'stored');
   await expect(listed).toContainText('nmos_demo → nmos_demo_hv');
-  await page.locator('details.prefs > summary').click();
+  await closeSettings(page);
 
   // Asked once: back to demo_a and over again, and the pick is taken without a question.
   await page.locator('[data-switch-back]').click();
@@ -148,14 +148,16 @@ test('several candidates: asked once, remembered, listed under ⚙ and deletable
   await expect(banner(page)).toContainText('nmos_demo → nmos_demo (your pick of 2');
 
   await page.reload();
-  await page.locator('details.prefs > summary').click();
+  await openSettings(page, 'stored');
   await expect(listed).toContainText('nmos_demo → nmos_demo');
-  // Deleting it from ⚙ removes the stored entry: the next switch asks again.
+  // Deleting it from Settings removes the stored entry: the next switch asks again.
   await listed.locator('[data-forget-pair]').click();
   await expect(listed).toHaveCount(0);
-  await expect(page.locator('[data-remembered-picks]')).toContainText('none');
+  await expect(page.locator('[data-remembered-picks]')).toContainText(
+    'No device pick is remembered',
+  );
   expect(await page.evaluate(() => localStorage.getItem('gmid.processPicks'))).toBeNull();
-  await page.locator('details.prefs > summary').click();
+  await closeSettings(page);
   await process(page, 'demo_a').click();
   await expect(pop(page)).toHaveCount(0); // demo_a holds one NMOS of each name: nothing to ask
   await process(page, 'demo_b').click();

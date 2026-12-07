@@ -1,33 +1,99 @@
 name: CI
 
+# Two tiers.
+#
+# Quick tier, on every pull request: typecheck, lint, format check, svelte-check and the offline
+# build always run; the core tests run only when the change touches what they read (see
+# CORE_PATHS below). The browser tests do not run.
+#
+# Full tier: on every push to main, on a pull request whose head branch is claude/batch-*, and on
+# a pull request labelled full-ci. Everything runs: core tests, every check, the browser tests
+# and the offline build.
+#
+# Each job's name starts with its tier, and a part a tier leaves out still reports, under a name
+# that says it was not run. The last job, "CI result", names the tier that passed, so a quick
+# pass never reads as a pass of the full suite.
+
 on:
   push:
+    branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
+
+concurrency:
+  # A newer commit on the same pull request cancels the run it supersedes. Adding a label other
+  # than full-ci changes nothing, so that run gets a group of its own and cancels nothing.
+  group: >-
+    ci-${{ github.event.pull_request.number || github.ref }}${{
+      github.event.action == 'labeled' && github.event.label.name != 'full-ci'
+      && format('-label-{0}', github.run_id) || '' }}
+  cancel-in-progress: true
 
 jobs:
-  core:
-    name: Core (test + typecheck + lint)
+  plan:
+    name: Plan the tier
+    # A label other than full-ci does not change what should run.
+    if: github.event.action != 'labeled' || github.event.label.name == 'full-ci'
     runs-on: ubuntu-latest
+    outputs:
+      tier: ${{ steps.plan.outputs.tier }}
+      tier_name: ${{ steps.plan.outputs.tier_name }}
+      core: ${{ steps.plan.outputs.core }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
         with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: package-lock.json
-      - run: npm ci
-      - run: npm test
-      - run: npm run typecheck
-      # Lint covers web/src too (the flat config parses .svelte); the web job
-      # focuses on svelte-check, e2e, and the offline build.
-      - run: npm run lint
-      - run: npm run format:check
+          fetch-depth: 0
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          HEAD_REF: ${{ github.head_ref }}
+          FULL_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT" = push ]; then
+            tier=full; why="push to main"
+          elif [[ "$HEAD_REF" == claude/batch-* ]]; then
+            tier=full; why="batch branch $HEAD_REF"
+          elif [ "$FULL_LABEL" = true ]; then
+            tier=full; why="full-ci label"
+          else
+            tier=quick; why="pull request"
+          fi
 
-  web:
-    name: Web (check + e2e + offline build)
-    # Pinned: the browser tests need a runner image Playwright ships Chromium for, and the
-    # latest image is newer than the pinned Playwright supports.
-    runs-on: ubuntu-24.04
+          # What the core tests read: the core sources, the library sheets and PDK data they
+          # load, the README whose examples they run, and the root package and build files.
+          CORE_PATHS='^(src/|sheets/|data/|scripts/|tools/|package\.json$|package-lock\.json$|tsconfig[^/]*\.json$|vitest\.config\.ts$|README\.md$|\.github/workflows/ci\.yml$)'
+          if [ "$tier" = full ]; then
+            core=true; core_why="full tier"
+          else
+            changed=$(git diff --name-only "$BASE_SHA...$HEAD_SHA")
+            hits=$(printf '%s\n' "$changed" | grep -E "$CORE_PATHS" || true)
+            if [ -n "$hits" ]; then
+              core=true; core_why="the change touches $(printf '%s\n' "$hits" | head -n 3 | paste -sd, -)"
+            else
+              core=false; core_why="the change touches nothing the core tests read"
+            fi
+          fi
+
+          if [ "$tier" = full ]; then tier_name="Full tier"; else tier_name="Quick tier"; fi
+          {
+            echo "tier=$tier"
+            echo "tier_name=$tier_name"
+            echo "core=$core"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "### $tier_name"
+            echo "- Tier: **$tier** ($why)"
+            echo "- Core tests: **$( [ "$core" = true ] && echo run || echo not run )** ($core_why)"
+            echo "- Browser tests: **$( [ "$tier" = full ] && echo run || echo not run, full tier only )**"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "$tier_name: $why; core tests $core ($core_why)"
+
+  checks:
+    name: ${{ needs.plan.outputs.tier_name }} · typecheck, lint, format, svelte-check, offline build
+    needs: plan
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -41,12 +107,11 @@ jobs:
       - run: npm ci
       - run: npm ci
         working-directory: web
+      - run: npm run typecheck
+      # Lint covers web/src and web/e2e too (the flat config parses .svelte).
+      - run: npm run lint
+      - run: npm run format:check
       - run: npm run check
-        working-directory: web
-      - run: npx playwright install --with-deps chromium
-        working-directory: web
-      # Playwright starts the Vite dev server itself (see web/playwright.config.ts).
-      - run: npm run test:e2e
         working-directory: web
       - run: npm run build
         working-directory: web
@@ -55,3 +120,95 @@ jobs:
           name: gmid-offline
           path: web/dist/index.html
           if-no-files-found: error
+
+  core-tests:
+    name: >-
+      ${{ needs.plan.outputs.tier_name }} · core tests${{
+        needs.plan.outputs.core != 'true' && ' (not run: no core change)' || '' }}
+    needs: plan
+    runs-on: ubuntu-latest
+    steps:
+      - if: needs.plan.outputs.core != 'true'
+        run: |
+          echo "::notice title=Core tests not run::The change touches nothing the core tests read."
+          echo "Core tests not run: the change touches nothing the core tests read." >> "$GITHUB_STEP_SUMMARY"
+      - if: needs.plan.outputs.core == 'true'
+        uses: actions/checkout@v4
+      - if: needs.plan.outputs.core == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - if: needs.plan.outputs.core == 'true'
+        run: npm ci
+      - if: needs.plan.outputs.core == 'true'
+        run: npm test
+
+  e2e:
+    name: >-
+      ${{ needs.plan.outputs.tier_name }} · browser tests${{
+        needs.plan.outputs.tier != 'full' && ' (not run: full tier only)' || '' }}
+    needs: plan
+    # Pinned: the browser tests need a runner image Playwright ships Chromium for, and the
+    # latest image is newer than the pinned Playwright supports.
+    runs-on: ubuntu-24.04
+    steps:
+      - if: needs.plan.outputs.tier != 'full'
+        run: |
+          echo "::notice title=Browser tests not run::They run in the full tier: on main, on claude/batch-* branches, or with the full-ci label."
+          echo "Browser tests not run: they run in the full tier only." >> "$GITHUB_STEP_SUMMARY"
+      - if: needs.plan.outputs.tier == 'full'
+        uses: actions/checkout@v4
+      - if: needs.plan.outputs.tier == 'full'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            web/package-lock.json
+      - if: needs.plan.outputs.tier == 'full'
+        run: npm ci
+      - if: needs.plan.outputs.tier == 'full'
+        run: npm ci
+        working-directory: web
+      - if: needs.plan.outputs.tier == 'full'
+        run: npx playwright install --with-deps chromium
+        working-directory: web
+      # Playwright starts the Vite dev server itself (see web/playwright.config.ts).
+      - if: needs.plan.outputs.tier == 'full'
+        run: npm run test:e2e
+        working-directory: web
+
+  result:
+    name: CI result · ${{ needs.plan.outputs.tier_name || 'not planned' }}
+    needs: [plan, checks, core-tests, e2e]
+    if: always() && needs.plan.result != 'skipped'
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          TIER_NAME: ${{ needs.plan.outputs.tier_name }}
+          PLAN: ${{ needs.plan.result }}
+          CHECKS: ${{ needs.checks.result }}
+          CORE: ${{ needs['core-tests'].result }}
+          CORE_RAN: ${{ needs.plan.outputs.core }}
+          E2E: ${{ needs.e2e.result }}
+          FULL: ${{ needs.plan.outputs.tier == 'full' }}
+        run: |
+          echo "plan: $PLAN, checks: $CHECKS, core tests: $CORE (run: $CORE_RAN), browser tests: $E2E (run: $FULL)"
+          for r in "$PLAN" "$CHECKS" "$CORE" "$E2E"; do
+            if [ "$r" != success ]; then
+              echo "::error::$TIER_NAME did not pass."
+              exit 1
+            fi
+          done
+          if [ "$FULL" = true ]; then
+            msg="$TIER_NAME passed: the full suite ran and passed."
+          else
+            left="browser tests"
+            [ "$CORE_RAN" != true ] && left="core tests and browser tests"
+            msg="$TIER_NAME passed. Not run: $left. This is not a pass of the full suite."
+          fi
+          echo "::notice title=$TIER_NAME::$msg"
+          echo "$msg" >> "$GITHUB_STEP_SUMMARY"
