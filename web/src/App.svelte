@@ -1805,7 +1805,11 @@
       <Sizer {device} {sharedBias} />
     {/if}
     {#if pickerOpen}
-      <Picker {bench} onOpen={(doc, params) => addSheetPanel(doc, params)} />
+      <Picker
+        {bench}
+        onOpen={(doc, params) => addSheetPanel(doc, params)}
+        onSettings={() => openSettings('solver')}
+      />
     {/if}
   {:else}
     <div class="welcome">

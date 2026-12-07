@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { test, expect, type Locator } from '@playwright/test';
-import { loadDemo, confirmImport, setPickerBound } from './helpers';
+import { loadDemo, confirmImport, setPickerBound, closeSettings } from './helpers';
 
 const SCREENS = 'e2e/__screens__';
 
@@ -26,7 +26,7 @@ const SEARCHABLE = ['stages', 'otas', 'multistage']
 // shrunk for speed.
 test.describe.configure({ timeout: 180_000 });
 
-const titlesOf = (t: Locator) => t.locator('tr.row .open').allInnerTexts();
+const titlesOf = (t: Locator) => t.locator('tr.row td.name b').allInnerTexts();
 
 test('topology picker: search streams, sorts, partitions, and hands off to a sheet', async ({
   page,
@@ -52,11 +52,13 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
   const pk = page.locator('aside.picker');
   await expect(pk).toBeVisible();
 
-  // Spec entry commits engineering notation on change and normalizes the display.
+  // Spec entry commits on change and normalizes the display: engineering notation for a unit
+  // that takes prefixes, a plain number in the display unit for one that does not. Gain is
+  // typed in dB, because its unit is V/V, and the engine receives V/V.
   const spec: [string, string, string][] = [
     ['VDD', '1.8', '1.8'],
     ['CL', '2p', '2p'],
-    ['Av_target', '40', '40'],
+    ['Av_target', '32', '32'],
     ['GBW_target', '1e7', '10meg'], // SPICE convention: mega is "meg", not "M"
   ];
   for (const [name, typed, shown] of spec) {
@@ -65,6 +67,17 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
     await box.blur();
     await expect(box).toHaveValue(shown);
   }
+  // Each field is labelled in words with its unit, and keeps its scripting name on hover.
+  const gain = pk.locator('label:has(input[data-spec="Av_target"])');
+  await expect(gain).toContainText('gain ≥');
+  await expect(gain).toContainText('dB');
+  await expect(gain).toHaveAttribute('title', /^Av_target · /);
+  await expect(pk.locator('[data-conversion="Av_target"]')).toHaveText('gain 32 dB = 39.81 V/V');
+  // A value that is not a number restores what the field held.
+  const box = pk.locator('input[data-spec="Av_target"]');
+  await box.fill('much');
+  await box.blur();
+  await expect(box).toHaveValue('32');
 
   await pk.getByRole('button', { name: /^search \d+ sheets/ }).click();
 
@@ -88,8 +101,17 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
   // core never composes a blank cause is pinned in vitest across the whole library; what is
   // checked here is that the panel shows the verdicts this library produces. (The third,
   // "not searched", needs a sheet whose own evaluation does not settle; none ships.)
-  await expect(pk.locator('tr.v-closed .vchip').first()).toHaveText('closed');
-  await expect(pk.locator('tr.v-did-not-close .vchip').first()).toHaveText('did not close');
+  // The chip is the engine's verdict on the point the search stopped at; beneath it, how the
+  // search went. A closed search stopped on a feasible design.
+  await expect(pk.locator('tr.v-closed [data-sheet-verdict]').first()).toHaveText('✓ feasible');
+  await expect(pk.locator('tr.v-closed .vchip').first()).toContainText('search closed');
+  await expect(pk.locator('tr.v-did-not-close .vchip').first()).toContainText(
+    'search did not close',
+  );
+  for (const v of await pk
+    .locator('tr.v-did-not-close')
+    .evaluateAll((rs) => rs.map((r) => r.getAttribute('data-verdict'))))
+    expect(v).not.toBe('feasible');
   const whys = await pk.locator('tr.row td.why').allInnerTexts();
   expect(whys).toHaveLength(SEARCHABLE);
   expect(whys.filter((t) => t.trim() === '')).toEqual([]);
@@ -130,6 +152,8 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
   await expect(opened.locator(`.svar[data-param="${knobName}"] .num`)).toHaveValue(knobValue);
   await expect(opened.locator('.svar[data-param="VDD"] .num')).toHaveValue('1.8');
   await expect(opened.locator('.svar[data-param="CL"] .num')).toHaveValue('2p');
+  // The gain typed in dB reaches the sheet as V/V.
+  await expect(opened.locator('.svar[data-param="Av_target"] .num')).toHaveValue('39.81');
 
   // The designer's own sheet panel is untouched — the handoff appends, it never adopts.
   await expect(own.locator('.shead strong')).toHaveText('Single NMOS gm/ID sizing');
@@ -157,6 +181,11 @@ test('topology picker: with no spec typed, every sheet is screened at its own va
   // A short per-sheet budget: this run is about what the panel SAYS with an empty spec, not
   // about how deep the search gets, and it exercises the budget control at the same time.
   await setPickerBound(page, 'msBudget', '30');
+  // The picker reads its bounds from Settings, says so, and opens Settings to change them.
+  await expect(pk.locator('[data-budget]')).toContainText('each sheet: 30 ms or 200 evaluations');
+  await pk.locator('[data-budget-change]').click();
+  await expect(page.locator('dialog[data-settings] [data-section="solver"]')).toBeVisible();
+  await closeSettings(page);
 
   await pk.getByRole('button', { name: /^search \d+ sheets/ }).click();
   await expect(pk.getByRole('button', { name: /^search \d+ sheets/ })).toBeVisible({

@@ -141,6 +141,7 @@ describe('spec application', () => {
     expect(c.specApplied).toEqual([]);
     expect(c.specIgnored[0].reason).toContain('is in V, not V/sqrt(Hz)');
     expect(c.verdict).toBe('closed');
+    expect(c.sheetVerdict).toBe('feasible');
   });
 
   // The remaining refusals have no example in the library today, which is the argument FOR
@@ -277,6 +278,8 @@ describe('the search', () => {
   it('reports a starved search as did-not-close, with the budget it was given', () => {
     const c = pick('stages/cascode-cs-amp.json', {}, 20);
     expect(c.verdict).toBe('did-not-close');
+    // The design the search stopped on is the engine's to name: a requirement fails there.
+    expect(c.sheetVerdict).toBe('non-compliant');
     expect(c.budgetExhausted).toBe(true);
     expect(c.budget.evalBudget).toBe(20);
     expect(c.budget.msBudget).toBeGreaterThan(0);

@@ -204,6 +204,8 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
     'The worst hard-check margin at the point reported — how much room the design has left where it is tightest, or how far it is from closing. A margin quoted on a sheet that did not close belongs to the last point the search reached, not to the design: it moves when the budget moves, so read the cause beside it before chasing the number.',
   pickerCaveats:
     'What this result rests on that the spec did not state, from the evaluation that produced it: a device whose noise is the γ = 1.0 estimate or a form without the body-effect term, a table read at a corner or a temperature it did not declare, a bias left at its default where the wiring does not set it, a DC input the sheet assumes, or an operating point read at the edge of the table instead of where it was asked. Open the sheet to see each where it applies.',
+  pickerSearch:
+    'How the search went: closed (it found a feasible design), did not close (it found none inside its budget, which does not show that none exists), or not searched (the sheet could not be searched here). The chip above it is the engine’s own verdict on the point the search stopped at.',
   pickerCoverage:
     'How many of the fields you typed this sheet actually has a parameter for and treats as a requirement you set. A sheet that consumed two of your ten is answering a smaller question than one that consumed ten, so the two are not comparable and are never ranked against each other. Hover for what was dropped and why — including a field whose name matches but whose unit does not (a noise density is not an integrated RMS), and one the sheet chooses for itself rather than taking from you.',
   fingers:

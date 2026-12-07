@@ -45,6 +45,7 @@ import {
   withParams,
 } from '../sheet';
 import type {
+  DesignVerdict,
   DeviceResolver,
   SheetDoc,
   SheetRefEntry,
@@ -185,6 +186,12 @@ export interface PickerCandidate {
   /** The library group (`otas`, `stages`, `multistage`) — the leading path segment. */
   group: string;
   verdict: PickerVerdict;
+  /** The engine's own verdict on the sheet at the reported point: feasible, non-compliant,
+   *  infeasible (proved) or undetermined. `verdict` says how the search went; this says what the
+   *  design it stopped on is, in the engine's four words, so a surface never has to infer one
+   *  from the other. Absent when the sheet was refused before any point could be reported (a
+   *  validation error, or a device the table cannot answer for). */
+  sheetVerdict?: DesignVerdict;
   /** Knob values the search MOVED, by param name — the sheet's own defaults are not
    *  repeated here, so this reads as "what had to change". */
   knobs: Record<string, number>;
@@ -1051,6 +1058,7 @@ export function pickTopology(
     else cause = `${stopNote}; ${found}`;
   }
 
+  const sheetVerdict = refused.length ? undefined : res.verdict?.verdict;
   const worst = refused.length ? undefined : limitingCheck(res);
   const binding = refused.length ? undefined : bindingCheck(res);
   const iq = res.values['I_q'];
@@ -1063,6 +1071,7 @@ export function pickTopology(
     title: doc.title,
     group: sheet.path.includes('/') ? sheet.path.slice(0, sheet.path.indexOf('/')) : '',
     verdict,
+    ...(sheetVerdict === undefined ? {} : { sheetVerdict }),
     knobs,
     atRangeFloor,
     currentAtRangeFloor,

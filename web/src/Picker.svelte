@@ -29,7 +29,15 @@
   } from '@gmid/mostab-core';
   import Help from './Help.svelte';
   import { CONTROL_HELP } from './help';
-  import { commitEng, pct } from './eng';
+  import { pct } from './eng';
+  import {
+    SPEC_VIEW,
+    conversionText,
+    shownValue,
+    typedValue,
+    type SpecFieldView,
+  } from './pickerSpec';
+  import { lookOf } from './verdict';
   import { SEARCHABLE_SHEETS } from './library';
   import { tableUid } from './dashboard';
   import { sheetRefIndex } from './sheetlib.svelte';
@@ -48,9 +56,12 @@
   let {
     bench,
     onOpen,
+    onSettings,
   }: {
     bench: Bench;
     onOpen: (doc: SheetDoc, overrides: Record<string, number>) => void;
+    /** Open Settings where the per-sheet bounds are set. */
+    onSettings?: () => void;
   } = $props();
 
   const refs = $derived(sheetRefIndex());
@@ -133,6 +144,24 @@
     deviceOf: DeviceLookup,
   ): string | undefined {
     return preflightCondition(sheet.doc, primaryDevice, key, deviceOf, index).issues[0]?.message;
+  }
+
+  /** Commit a field: what was typed is read in the field's display unit and stored as the SI
+   *  value the engine receives; an empty field states nothing, and text that is not a number
+   *  restores what the field held. */
+  function commitField(f: SpecFieldView, el: HTMLInputElement): void {
+    const current = spec[f.name];
+    if (el.value.trim() === '') {
+      setField(f.name, null);
+      return;
+    }
+    try {
+      const v = typedValue(f, el.value);
+      setField(f.name, v);
+      el.value = shownValue(f, v);
+    } catch {
+      el.value = current === undefined ? '' : shownValue(f, current);
+    }
   }
 
   function setField(name: SpecName, v: number | null): void {
@@ -253,6 +282,10 @@
     'did-not-close': 'did not close',
     'could-not-be-searched': 'not searched',
   };
+  /** How the search went, beside the engine's verdict on the point it stopped at. */
+  function searchText(c: PickerCandidate): string {
+    return `search ${VERDICT[c.verdict]} · ${c.evals} evals`;
+  }
 
   /** The cause column, which is never blank: an infeasible candidate always carries the core's
    *  composed cause, and a closed one names the check with the least room left. */
@@ -322,12 +355,13 @@
 {#snippet head()}
   <thead>
     <tr>
-      <th>design type</th>
-      <th>verdict</th>
-      <th>margin <Help text={CONTROL_HELP.pickerMargin} /></th>
-      <th>what binds it</th>
+      <th>Verdict</th>
+      <th>Design type</th>
+      <th>Margin <Help text={CONTROL_HELP.pickerMargin} /></th>
+      <th>What limits it</th>
       <th>I<sub>q</sub></th>
-      <th>spec <Help text={CONTROL_HELP.pickerCoverage} /></th>
+      <th>Spec used <Help text={CONTROL_HELP.pickerCoverage} /></th>
+      <th><span class="vh">open</span></th>
     </tr>
   </thead>
 {/snippet}
@@ -336,23 +370,16 @@
      one is, because clicking either applies the same knobs. -->
 {#snippet resultRow(c: PickerCandidate)}
   {@const w = why(c)}
-  <tr class="row v-{c.verdict}" data-path={c.path}>
-    <td class="name">
-      <button class="open" onclick={() => open(c)} title="open this sheet with the values found"
-        >{c.title}</button
-      >
-      <span class="grp">{c.group}</span>
-      {#if Object.keys(c.knobs).length}
-        <span class="knobs"
-          >{#each Object.entries(c.knobs) as [k, v], i (k)}{i ? ', ' : ''}<code data-knob={k}
-              >{k}={formatEng(v)}</code
-            >{/each}</span
-        >
-      {/if}
-    </td>
+  {@const look = lookOf(c.sheetVerdict)}
+  <tr class="row v-{c.verdict}" data-path={c.path} data-verdict={c.sheetVerdict ?? 'none'}>
     <td class="verdict">
-      <span class="vchip">{VERDICT[c.verdict]}</span>
-      <span class="sub">{c.evals} evals</span>
+      <!-- The engine's verdict on the point the search stopped at, in its four words and looks;
+           a sheet refused before any point was reported has none. -->
+      <span class="vbadge {look.cls}" data-sheet-verdict
+        >{look.glyph}
+        {c.sheetVerdict ? VERDICT_WORDS[c.sheetVerdict] : VERDICT_WORDS['not-calculated']}</span
+      >
+      <span class="sub vchip" title={CONTROL_HELP.pickerSearch}>{searchText(c)}</span>
       <!-- What the reported point rests on that the spec did not state (the γ estimate, a
            lesser noise form, an assumed temperature or bias, a DC input, a clamped coordinate):
            a closed row can rest on any of them, so it is marked beside the verdict. -->
@@ -365,34 +392,64 @@
         >
       {/if}
     </td>
+    <td class="name">
+      <b>{c.title}</b>
+      <span class="grp">{c.group}</span>
+      {#if Object.keys(c.knobs).length}
+        <span class="knobs"
+          >{#each Object.entries(c.knobs) as [k, v], i (k)}{i ? ', ' : ''}<code data-knob={k}
+              >{k}={formatEng(v)}</code
+            >{/each}</span
+        >
+      {/if}
+    </td>
     <td class="mar" title={marginTitle(c)}>{margin(c)}</td>
-    <td class="why" title={w}>{w}</td>
+    <td class="why" title={w}><span class="clamp">{w}</span></td>
     <td class="iq">{iq(c)}</td>
     <td class="cov" title={ignoredText(c)}>{coverage(c)}</td>
+    <td class="act">
+      <button
+        class="btn quiet open"
+        onclick={() => open(c)}
+        title="open {c.title} as a new sheet panel, with the values the search found">Open</button
+      >
+    </td>
   </tr>
 {/snippet}
 
 <aside class="picker">
-  <h2>pick a topology <Help text={CONTROL_HELP.picker} /></h2>
+  <h2>Pick a topology <Help text={CONTROL_HELP.picker} /></h2>
   <p class="lede">
     Type the spec you have. Every amplifier and buffer sheet in the library is searched against it,
     and each says whether it closes, at what current, and what binds it.
   </p>
 
+  <h3 class="gh">
+    Specification <span class="x">· hover a label for its scripting name</span>
+  </h3>
   <div class="spec">
-    {#each SPEC_FIELDS as f (f.name)}
+    {#each SPEC_VIEW as f (f.name)}
       {@const v = spec[f.name]}
-      <label title="{f.note} ({f.unit})">
-        <span>{f.name}</span>
-        <input
-          class="num"
-          data-spec={f.name}
-          placeholder={f.unit}
-          spellcheck="false"
-          value={v === undefined ? '' : formatEng(v)}
-          onchange={(e) => commitEng(e.currentTarget, v, (x) => setField(f.name, x), true)}
-        />
-      </label>
+      <div class="sf">
+        <label
+          class="fld"
+          class:changed={v !== undefined}
+          title="{f.name} · {f.note}{f.converted
+            ? ` · typed in ${f.unit}, passed to the engine in ${f.siUnit}`
+            : ''}"
+        >
+          <span class="k">{f.label} <span class="u">{f.unit}</span></span>
+          <input
+            data-spec={f.name}
+            spellcheck="false"
+            value={v === undefined ? '' : shownValue(f, v)}
+            onchange={(e) => commitField(f, e.currentTarget)}
+          />
+        </label>
+        {#if f.converted && v !== undefined}<div class="rng" data-conversion={f.name}>
+            {conversionText(f, v)}
+          </div>{/if}
+      </div>
     {/each}
   </div>
 
@@ -409,9 +466,9 @@
 
   <div class="go">
     {#if running}
-      <button class="pbtn" onclick={cancel}>stop</button>
+      <button class="btn pbtn" onclick={cancel}>stop</button>
     {:else}
-      <button class="pbtn" disabled={!nominalTable} onclick={run}
+      <button class="btn primary pbtn" disabled={!nominalTable} onclick={run}
         >search {total} sheets{#if nominalTable}{` at ${conditionLabel(nominalTable)}`}{/if}</button
       >
     {/if}
@@ -419,6 +476,11 @@
       >{results.length + unsearched.length} of {total}{elapsed
         ? ` · ${(elapsed / 1000).toFixed(1)} s`
         : ''}{cancelled ? ' · stopped' : ''}</span
+    >
+    <span class="budget" data-budget
+      >each sheet: {msBudget} ms or {evalBudget} evaluations, from Settings{#if onSettings}
+        · <button class="btn quiet" onclick={onSettings} data-budget-change>change</button
+        >{/if}</span
     >
   </div>
   {#each crashed as c (c.path)}
@@ -447,16 +509,18 @@
             ? 'the devices have changed — these rows answer the previous bench; search again'
             : staleCause === 'settings'
               ? 'the solver settings have changed — these rows answer the previous ones; search again'
-              : `designs found first · ${view.supplied} field${view.supplied === 1 ? '' : 's'} supplied`}</span
+              : `designs found first; non-compliant, infeasible and undetermined below · ${view.supplied} field${view.supplied === 1 ? '' : 's'} supplied`}</span
       >
     </div>
 
-    <table class="res" data-section="ranked">
-      {@render head()}
-      <tbody>
-        {#each view.ranked as c (c.path)}{@render resultRow(c)}{/each}
-      </tbody>
-    </table>
+    <div class="scroll">
+      <table class="res" data-section="ranked">
+        {@render head()}
+        <tbody>
+          {#each view.ranked as c (c.path)}{@render resultRow(c)}{/each}
+        </tbody>
+      </table>
+    </div>
 
     {#if view.other.length}
       <h3>answers a different question</h3>
@@ -466,12 +530,14 @@
           : 's'} you supplied, so they are not comparable with the results above and are not ranked against
         them.
       </p>
-      <table class="res" data-section="partition">
-        {@render head()}
-        <tbody>
-          {#each view.other as c (c.path)}{@render resultRow(c)}{/each}
-        </tbody>
-      </table>
+      <div class="scroll">
+        <table class="res" data-section="partition">
+          {@render head()}
+          <tbody>
+            {#each view.other as c (c.path)}{@render resultRow(c)}{/each}
+          </tbody>
+        </table>
+      </div>
     {/if}
   {/if}
 
@@ -498,6 +564,7 @@
 
 <style>
   .picker {
+    container-type: inline-size;
     width: min(48rem, 62vw);
     flex: none;
     overflow: auto;
@@ -529,44 +596,76 @@
     font-size: 0.85em;
     color: var(--faint);
   }
+  .gh {
+    margin: 0.25rem 0 0;
+    font: var(--t-head);
+    color: var(--muted);
+    padding-bottom: 0.125rem;
+    border-bottom: 1px solid var(--rule);
+  }
+  .gh .x {
+    font-weight: 400;
+    color: var(--faint);
+  }
+  /* Three columns of label and field, as the sheet panel lays out its params. */
   .spec {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
-    gap: 0.3rem 0.6rem;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.25rem 1.125rem;
   }
-  .spec label {
+  .sf {
+    min-width: 0;
+  }
+  /* flex: none, or the column shrinks a box that scrolls sideways to nothing. */
+  .scroll {
+    flex: none;
+    overflow-x: auto;
+  }
+  .res {
+    min-width: 44rem;
+  }
+  /* A narrow panel keeps one field to a line. */
+  @container (max-width: 36rem) {
+    .spec {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  /* On a narrow screen the picker takes the whole width while it is open. */
+  @media (max-width: 760px) {
+    .picker {
+      width: 100%;
+      border-left: 0;
+    }
+  }
+  .spec .fld {
     display: flex;
     justify-content: space-between;
-    align-items: baseline;
-    gap: 0.4rem;
+    width: 100%;
   }
-  .picker input,
-  .picker select {
-    font: inherit;
-    font-size: calc(0.85rem * var(--text-scale));
-    width: 5.5rem;
-    min-width: 0;
-    background: transparent;
-    color: inherit;
-    border: 1px solid var(--rule);
-    border-radius: 3px;
-    padding: 0.1rem 0.25rem;
+  .spec .k {
+    font: var(--t-row);
+    white-space: nowrap;
   }
-  .pbtn {
-    cursor: pointer;
+  .picker .sortbar select {
     font: inherit;
-    color: inherit;
-    background: none;
-    border: 1px solid var(--field-edge);
-    border-radius: 4px;
-    padding: 0.15rem 0.5rem;
   }
   .go {
     display: flex;
     align-items: center;
     gap: 0.6rem;
     flex-wrap: wrap;
-    margin-top: 0.2rem;
+    margin-top: 0.4rem;
+  }
+  .budget {
+    font: var(--t-note);
+    color: var(--muted);
+  }
+  .vh {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
   .fail {
     margin: 0;
@@ -605,21 +704,18 @@
   .res .name {
     min-width: 11rem;
   }
-  .res .open {
-    font: inherit;
-    color: inherit;
-    background: none;
-    border: none;
-    padding: 0;
-    text-align: left;
-    cursor: pointer;
-    text-decoration: underline dotted;
+  .res .name b {
+    font-weight: 600;
   }
-  .res .open:hover {
-    text-decoration: underline;
+  .res .act {
+    text-align: right;
+  }
+  .res .vbadge {
+    white-space: nowrap;
   }
   .res .grp,
   .res .sub,
+  .res .caveat,
   .res .knobs {
     display: block;
     font-size: 0.85em;
@@ -636,7 +732,7 @@
   }
   /* The cause runs long (it names every fact that applies); two lines here, the whole of it
      in the cell's tooltip. */
-  .res .why {
+  .res .why .clamp {
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
@@ -647,25 +743,6 @@
   .res .cov {
     text-decoration: underline dotted;
     text-underline-offset: 2px;
-  }
-  .vchip {
-    display: inline-block;
-    border-radius: 3px;
-    padding: 0 0.3rem;
-    white-space: nowrap;
-    background: var(--tint);
-  }
-  .v-closed .vchip {
-    color: var(--ok);
-    background: var(--ok-tint);
-  }
-  .v-did-not-close .vchip {
-    color: var(--fail);
-    background: var(--fail-tint);
-  }
-  /* "Not searched" is deliberately neutral, not red: the sheet made no claim either way. */
-  .v-could-not-be-searched .vchip {
-    background: var(--tint);
   }
   .honesty {
     margin-top: 0.6rem;
