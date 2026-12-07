@@ -1398,6 +1398,7 @@
     {dimensions}
     bench={benchTables}
     failed={s.failed}
+    stored={s.stored}
     onconfirm={(dims, rows, imported) => {
       // Read before the screen closes: `s` follows `screen`.
       const batch = s;

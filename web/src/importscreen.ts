@@ -15,6 +15,7 @@ import {
   deviceIdentityOf,
   extraScalar,
   groupDevices,
+  pdkOf,
   sameCondition,
   valueIn,
   withCondition,
@@ -23,6 +24,7 @@ import {
   type ConditionKey,
   type ConditionValue,
   type DeviceTable,
+  type QAWarning,
   type SheetDoc,
 } from '@gmid/mostab-core';
 
@@ -237,4 +239,68 @@ export function blocksBoundTo(doc: SheetDoc | undefined, binding: string, at = '
     out.push(...blocksBoundTo(b.doc, binding, path));
   }
   return out;
+}
+
+/** One process's rows on the screen: the process the files declare (`''` when they declare none)
+ *  and the positions of its rows, in the order the files were chosen. */
+export interface ProcessGroup {
+  readonly process: string;
+  readonly rows: readonly number[];
+}
+
+/** The rows grouped by the process each table declares (`# pdk:`), in order of first appearance.
+ *  Read from the table, so a row keeps its group while its device and condition are edited. */
+export function processGroups(rows: readonly ImportRow[]): ProcessGroup[] {
+  const groups: { process: string; rows: number[] }[] = [];
+  rows.forEach((r, i) => {
+    const process = pdkOf(r.table);
+    const g = groups.find((x) => x.process === process);
+    if (g) g.rows.push(i);
+    else groups.push({ process, rows: [i] });
+  });
+  return groups;
+}
+
+/** A group's head: how many tables, devices and conditions it holds, as the screen shows them
+ *  now (a device or condition typed over counts as typed). */
+export function groupSummary(
+  rows: readonly ImportRow[],
+  group: ProcessGroup,
+  dimensions: readonly string[],
+): string {
+  const of = group.rows.map((i) => rows[i]);
+  const devices = new Set(of.map((r) => (r.cells.device ?? '').trim().toLowerCase()));
+  const conditions = new Set(
+    of.map((r) => JSON.stringify(dimensions.map((d) => (r.cells[d] ?? '').trim()))),
+  );
+  const n = (k: number, one: string, many: string): string => `${k} ${k === 1 ? one : many}`;
+  return [
+    n(of.length, 'table', 'tables'),
+    n(devices.size, 'device', 'devices'),
+    n(conditions.size, 'condition', 'conditions'),
+  ].join(' · ');
+}
+
+/** The polarity a table declares, as the screen says it: a declared PMOS export is accepted
+ *  signed and its value columns are read as magnitudes, which the label says. */
+export function polarityLabel(table: DeviceTable): string {
+  const p = table.meta.polarity;
+  if (!p) return 'not declared';
+  // A declared PMOS export is read in the signed convention and folded to magnitudes on import.
+  return p.device === 'n' ? 'NMOS' : 'PMOS, signed';
+}
+
+/** A row's QA in one phrase: every finding the file raises is counted, whatever its severity,
+ *  and the count is marked failing when any of them is an error. */
+export function qaSummary(warnings: readonly QAWarning[]): {
+  status: 'ok' | 'near' | 'fail';
+  text: string;
+} {
+  const n = warnings.length;
+  if (!n) return { status: 'ok', text: 'no warnings' };
+  const errors = warnings.filter((w) => w.severity === 'error').length;
+  const text = `${n} ${n === 1 ? 'warning' : 'warnings'}`;
+  return errors
+    ? { status: 'fail', text: `${text}, ${errors} ${errors === 1 ? 'error' : 'errors'} among them` }
+    : { status: 'near', text };
 }

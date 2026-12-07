@@ -1,15 +1,26 @@
 <script lang="ts">
-  // The import screen: one row per table, with its device and its value in each of the bench's
-  // condition dimensions. Opened on a batch of new files before they join the bench, and reopened
-  // on the tables already loaded. A value the importer filled in by itself is marked assumed; one
-  // the designer types, or one read from the file's own header when a dimension is added, is
-  // declared. Nothing here is stored or sent anywhere: the bench applies the result.
-  import { dimensionName, type ConditionDimension, type DeviceTable } from '@gmid/mostab-core';
+  // The import screen: one row per table, grouped by the process its file declares, with its
+  // device, its polarity, its value in each of the bench's condition dimensions and its QA. Opened
+  // on a batch of new files before they join the bench, and reopened on the tables already loaded.
+  // A value the importer filled in by itself is shown in grey; one the designer types, or one read
+  // from the file's own header when a dimension is added, is declared. Every QA finding on a table
+  // is counted on its row and listed in place. Nothing here is stored or sent anywhere: the bench
+  // applies the result.
+  import {
+    dimensionName,
+    validateFile,
+    type ConditionDimension,
+    type DeviceTable,
+  } from '@gmid/mostab-core';
   import {
     addDimension,
     applyRows,
     deviceFit,
+    groupSummary,
     isAssumed,
+    polarityLabel,
+    processGroups,
+    qaSummary,
     removeDimension,
     typed,
     type ImportRow,
@@ -21,6 +32,7 @@
     dimensions: initialDimensions,
     failed = [],
     bench = [],
+    stored,
     onconfirm,
     oncancel,
   }: {
@@ -33,6 +45,8 @@
     /** The tables on the bench: their devices are offered when a row's device is changed, and
      *  a row named as one of them says whether it joins it. */
     bench?: readonly DeviceTable[];
+    /** Whether a new batch is kept in this browser after import or for this session only. */
+    stored?: boolean;
     /** Apply the screen. Returns, per row, why the bench refuses that row's new table (or
      *  undefined); when none is refused the bench has applied every row. */
     onconfirm: (
@@ -54,6 +68,24 @@
   let addError = $state<string | null>(null);
 
   const dimNames = $derived(dimensions.map((d) => dimensionName(d.name)));
+  const groups = $derived(processGroups(rows));
+  /** Each table's QA, as its file raises it: read once, since the screen never edits a table. */
+  // svelte-ignore state_referenced_locally
+  const qa = initialRows.map((r) => validateFile(r.table, r.name));
+  /** The rows whose QA list is open. */
+  let qaOpen = $state<number[]>([]);
+  const toggleQA = (i: number): void => {
+    qaOpen = qaOpen.includes(i) ? qaOpen.filter((k) => k !== i) : [...qaOpen, i];
+  };
+  const GLYPH = { ok: '✓', near: '≈', fail: '✗' } as const;
+  const SEVERITY = { error: 'fail', warning: 'near', info: 'near' } as const;
+  const files = $derived(new Set(rows.map((r) => r.name)).size + failed.length);
+  const cap = (n: string): string => n.charAt(0).toUpperCase() + n.slice(1);
+  const cols = $derived(dimNames.length + 5);
+  const count = (k: number, one: string, many: string): string => `${k} ${k === 1 ? one : many}`;
+  const subtitle = $derived(
+    `${mode === 'new' ? `from ${count(files, 'file', 'files')}` : count(rows.length, 'table', 'tables')} · ${count(groups.length, 'process', 'processes')}`,
+  );
   /** Every device a row can be assigned to without typing it: the bench's and the batch's, as
    *  their files name them (not as a row is being retyped). */
   const deviceChoices = $derived([
@@ -125,28 +157,50 @@
   role="dialog"
   aria-modal="true"
   tabindex="-1"
-  aria-label={mode === 'new' ? 'import tables' : 'table conditions'}
+  aria-labelledby="import-title"
   data-import-screen={mode}
   onkeydown={onkey}
 >
-  <h2>{mode === 'new' ? 'Import tables' : 'Conditions of the loaded tables'}</h2>
-  <p class="lead">
-    One row per table: the device it characterizes — pick one on the bench or name a new one — and
-    the condition it was characterized at. A value marked
-    <span class="assumed-tag">assumed</span> was filled in because the file does not declare it; type
-    a value to declare it.
+  <div class="title">
+    <h2 id="import-title">
+      {mode === 'new'
+        ? `Import ${rows.length} ${rows.length === 1 ? 'table' : 'tables'}`
+        : 'Conditions of the loaded tables'}
+    </h2>
+    <span class="sub" data-import-sub>{subtitle}</span>
+  </div>
+  <p class="note">
+    One row per table: the process and device it characterizes and the condition it was
+    characterized at. A value shown in grey was filled in because the file does not declare it; type
+    over it to declare it.
   </p>
+  {#if failed.length}
+    <div class="banner err" data-import-failed>
+      <span class="g fail" aria-hidden="true">✗</span>
+      <div>
+        <p>
+          {failed.length === 1 ? '1 file is' : `${failed.length} files are`} not imported:
+        </p>
+        <ul class="failed">
+          {#each failed as f (f.name)}
+            <li data-failed={f.name}><span class="v">{f.name}</span>: {f.error}</li>
+          {/each}
+        </ul>
+      </div>
+    </div>
+  {/if}
   <div class="grid">
-    <table>
+    <table class="it">
       <thead>
         <tr>
-          <th>{mode === 'new' ? 'file' : 'table'}</th>
-          <th>device</th>
+          <th>{mode === 'new' ? 'File' : 'Table'}</th>
+          <th>Process</th>
+          <th>Device</th>
+          <th>Polarity</th>
           {#each dimensions as d (dimensionName(d.name))}
             {@const n = dimensionName(d.name)}
-            <th data-dim={n}>
-              {n}{d.unit ? ` (${d.unit})` : ''}
-              <span class="kind">{d.kind}</span>
+            <th data-dim={n} data-kind={d.kind} title="{n}: a {d.kind} in every table's condition">
+              {cap(n)}{d.unit ? ` (${d.unit})` : ''}
               <button
                 class="dimrm"
                 onclick={() => remove(n)}
@@ -155,49 +209,116 @@
               >
             </th>
           {/each}
+          <th>QA</th>
         </tr>
       </thead>
       <tbody>
-        {#each rows as r, i (i)}
-          <tr data-row={r.name} class:bad={!!r.error}>
-            <td class="file">{r.name}</td>
-            <td class="device">
-              <input
-                data-cell="device"
-                class:assumed={isAssumed(r, 'device')}
-                list="import-devices"
-                value={r.cells.device ?? ''}
-                placeholder="device"
-                aria-label="{r.name} device"
-                oninput={(e) =>
-                  (rows[i] = typed(r, 'device', (e.currentTarget as HTMLInputElement).value))}
-              />{#if isAssumed(r, 'device')}<span class="assumed-tag" data-assumed="device"
-                  >assumed</span
-                >{:else if apart(r)}<span class="device-apart" data-device-apart
-                  >a device of its own: the {r.cells.device.trim()} on the bench declares another process
-                  or polarity</span
-                >{/if}
+        {#each groups as g (g.process)}
+          <tr class="gp" data-process-group={g.process}>
+            <td colspan={cols}>
+              {#if g.process}<span class="v">{g.process}</span>{:else}no process declared{/if}
+              · {groupSummary(rows, g, dimNames)}
             </td>
-            {#each dimNames as n (n)}
-              {@const assumed = isAssumed(r, n)}
-              <td>
-                <input
-                  data-cell={n}
-                  class:assumed
-                  value={r.cells[n] ?? ''}
-                  placeholder="not set"
-                  aria-label="{r.name} {n}"
-                  oninput={(e) =>
-                    (rows[i] = typed(r, n, (e.currentTarget as HTMLInputElement).value))}
-                />{#if assumed}<span class="assumed-tag" data-assumed={n}>assumed</span>{/if}
-              </td>
-            {/each}
           </tr>
-          {#if r.error}
-            <tr class="rowerr"
-              ><td colspan={dimNames.length + 2} data-row-error={r.name}>{r.error}</td></tr
-            >
-          {/if}
+          {#each g.rows as i (i)}
+            {@const r = rows[i]}
+            {@const sum = qaSummary(qa[i])}
+            <tr data-row={r.name} class:bad={!!r.error}>
+              <td class="file v">{r.name}</td>
+              <td class="v" data-process>
+                {#if g.process}{g.process}{:else}<span class="faint">not declared</span>{/if}
+              </td>
+              <td class="device">
+                <span class="fld" class:bad={!!r.error}>
+                  <input
+                    data-cell="device"
+                    class:assumed={isAssumed(r, 'device')}
+                    data-assumed={isAssumed(r, 'device') ? 'device' : undefined}
+                    title={isAssumed(r, 'device')
+                      ? 'filled in: the file does not declare it'
+                      : undefined}
+                    list="import-devices"
+                    value={r.cells.device ?? ''}
+                    placeholder="device"
+                    aria-label="{r.name} device"
+                    oninput={(e) =>
+                      (rows[i] = typed(r, 'device', (e.currentTarget as HTMLInputElement).value))}
+                  />
+                </span>
+                {#if apart(r)}<div class="rng out" data-device-apart>
+                    a device of its own: the {r.cells.device.trim()} on the bench declares another process
+                    or polarity
+                  </div>{/if}
+              </td>
+              <td class="v" data-polarity>
+                {#if r.table.meta.polarity}{polarityLabel(r.table)}{:else}<span class="faint"
+                    >{polarityLabel(r.table)}</span
+                  >{/if}
+              </td>
+              {#each dimNames as n (n)}
+                {@const assumed = isAssumed(r, n)}
+                <td>
+                  <span class="fld" class:bad={!!r.error}>
+                    <input
+                      class="cond"
+                      data-cell={n}
+                      class:assumed
+                      data-assumed={assumed ? n : undefined}
+                      title={assumed ? 'filled in: the file does not declare it' : undefined}
+                      value={r.cells[n] ?? ''}
+                      placeholder="not set"
+                      aria-label="{r.name} {n}"
+                      oninput={(e) =>
+                        (rows[i] = typed(r, n, (e.currentTarget as HTMLInputElement).value))}
+                    />
+                  </span>
+                </td>
+              {/each}
+              <td class="qa-cell" data-qa={sum.status}>
+                {#if sum.status === 'ok'}
+                  <span class="g ok" aria-hidden="true">✓</span> no warnings
+                {:else}
+                  <button
+                    class="btn quiet"
+                    data-qa-toggle={r.name}
+                    aria-expanded={qaOpen.includes(i)}
+                    aria-controls="qa-{i}"
+                    onclick={() => toggleQA(i)}
+                    ><span class="g {sum.status}" aria-hidden="true">{GLYPH[sum.status]}</span>
+                    {sum.text}</button
+                  >
+                {/if}
+              </td>
+            </tr>
+            {#if qaOpen.includes(i)}
+              <tr class="qalist" id="qa-{i}" data-qa-list={r.name}>
+                <td colspan={cols}>
+                  <ul class="pin">
+                    {#each qa[i] as w, k (k)}
+                      {@const st = SEVERITY[w.severity]}
+                      <li data-severity={w.severity}>
+                        <span class="g {st}" aria-hidden="true">{GLYPH[st]}</span>
+                        <span
+                          ><span class="v rule">{w.rule}</span>
+                          {w.message}{#if w.location}<span class="loc">{` · ${w.location}`}</span
+                            >{/if}</span
+                        >
+                      </li>
+                    {/each}
+                  </ul>
+                </td>
+              </tr>
+            {/if}
+            {#if r.error}
+              <tr class="rowerr">
+                <td colspan={cols} data-row-error={r.name}>
+                  <div class="pin">
+                    <span class="g fail" aria-hidden="true">✗</span>{r.error}
+                  </div>
+                </td>
+              </tr>
+            {/if}
+          {/each}
         {/each}
       </tbody>
     </table>
@@ -205,37 +326,40 @@
       {#each deviceChoices as d (d)}<option value={d}></option>{/each}
     </datalist>
   </div>
-  {#if failed.length}
-    <ul class="failed">
-      {#each failed as f (f.name)}
-        <li data-failed={f.name}>{f.name}: {f.error} — not imported</li>
-      {/each}
-    </ul>
-  {/if}
   <div class="adddim">
-    <span>add a dimension</span>
+    <span class="lab">Add a dimension</span>
     {#each offered as n (n)}
       <button
+        class="btn"
         data-offer={n}
         onclick={() => add(n, kindOfHeader(n))}
         title="from the files' # {n}: header">+ {n}</button
       >
     {/each}
-    <input bind:value={newName} placeholder="name" aria-label="new dimension name" data-new-dim />
-    <select bind:value={newKind} aria-label="new dimension kind" data-new-kind>
+    <span class="fld" class:bad={!!addError}>
+      <input bind:value={newName} placeholder="name" aria-label="new dimension name" data-new-dim />
+    </span>
+    <select class="sel" bind:value={newKind} aria-label="new dimension kind" data-new-kind>
       <option value="text">text</option>
       <option value="number">number</option>
     </select>
-    <button onclick={() => add(newName, newKind)} data-add-dim>add</button>
-    {#if addError}<span class="err" data-add-error>{addError}</span>{/if}
+    <button class="btn" onclick={() => add(newName, newKind)} data-add-dim>Add</button>
+    {#if addError}<span class="rng bad" data-add-error>{addError}</span>{/if}
   </div>
   <div class="actions">
-    <button class="primary" onclick={confirm} data-import-confirm
+    <button class="btn primary" onclick={confirm} data-import-confirm
       >{mode === 'new'
-        ? `import ${rows.length} ${rows.length === 1 ? 'table' : 'tables'}`
-        : 'apply'}</button
+        ? `Import ${rows.length} ${rows.length === 1 ? 'table' : 'tables'}`
+        : 'Apply'}</button
     >
-    <button onclick={oncancel} data-import-cancel>cancel</button>
+    <button class="btn" onclick={oncancel} data-import-cancel>Cancel</button>
+    {#if mode === 'new'}
+      <span class="note" data-import-retention>
+        {stored
+          ? 'Kept in this browser after import.'
+          : 'For this session only: not kept in this browser.'} Nothing leaves the machine.
+      </span>
+    {/if}
   </div>
 </div>
 
@@ -251,86 +375,152 @@
     border: 1px solid var(--rule);
     border-radius: 8px;
     box-shadow: 0 8px 32px var(--shadow);
-    padding: 1rem 1.25rem;
-    font-size: calc(0.85rem * var(--text-scale, 1));
+    padding: var(--s-3) var(--s-4) var(--s-4);
+    font: var(--t-row);
+  }
+  .title {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--s-3);
+    align-items: baseline;
   }
   h2 {
-    margin: 0 0 0.4rem;
-    font-size: 1.1em;
+    margin: 0;
+    font: var(--t-title);
   }
-  .lead {
-    margin: 0 0 0.75rem;
+  .sub {
     color: var(--muted);
+  }
+  .note {
+    margin: var(--s-1) 0 var(--s-3);
+    color: var(--muted);
+    max-width: 90ch;
+  }
+  .banner {
+    margin-bottom: var(--s-3);
+  }
+  .failed {
+    margin: 0;
+    padding-left: 1.1rem;
   }
   .grid {
     overflow-x: auto;
   }
-  table {
+  table.it {
     border-collapse: collapse;
+    width: 100%;
   }
-  th,
-  td {
+  .it th {
+    font: var(--t-head);
+    color: var(--muted);
     text-align: left;
-    padding: 0.2rem 0.5rem;
-    border-bottom: 1px solid var(--rule);
+    border-bottom: 1px solid var(--ink);
+    padding: 3px 10px 3px 0;
     white-space: nowrap;
   }
-  th .kind {
-    color: var(--faint);
-    font-weight: normal;
-    font-size: 0.85em;
+  .it td {
+    border-bottom: 1px solid var(--rule);
+    height: 28px;
+    padding: 0 10px 0 0;
+    white-space: nowrap;
   }
-  td.file {
-    font-family: monospace;
+  .it td.file {
+    font-size: 0.78125rem;
   }
-  input {
-    font: inherit;
+  .it tr.gp td {
+    font-weight: 650;
+    font-size: 0.75rem;
+    background: var(--sunk);
+    padding-left: 6px;
+    height: 24px;
+  }
+  .it .fld input {
     width: 7rem;
   }
-  input.assumed {
+  .it .fld input.cond {
+    width: 4.5rem;
+  }
+  /* A value the importer filled in: grey until the designer types over it. */
+  .it .fld input.assumed {
+    color: var(--faint);
     font-style: italic;
-    color: var(--muted);
   }
-  .device-apart {
-    display: block;
-    font-size: 0.75rem;
-    color: var(--near);
+  .faint {
+    color: var(--faint);
   }
-  .assumed-tag {
-    margin-left: 0.3rem;
-    font-size: 0.8em;
-    color: var(--near);
+  .it td .rng {
+    white-space: normal;
+    max-width: 22rem;
   }
-  tr.bad td {
+  .it tr.bad td {
     background: var(--fail-tint);
   }
-  .rowerr td,
-  .err,
-  .failed {
+  .it tr.rowerr td {
     color: var(--fail);
+    white-space: normal;
+    padding: 2px 0 4px 6px;
+  }
+  .it tr.qalist td {
+    background: var(--sunk);
+    white-space: normal;
+    padding: 4px 12px 6px 6px;
+    font-size: 0.78125rem;
+    line-height: 1.25rem;
+  }
+  /* A line under a row stays in view when the table scrolls sideways in a narrow window. */
+  .pin {
+    position: sticky;
+    left: 6px;
+    max-width: calc(90vw - 3rem);
+  }
+  .qalist ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .qalist li {
+    display: flex;
+    gap: var(--s-1);
+    align-items: baseline;
+  }
+  .qalist .rule {
+    color: var(--muted);
+    margin-right: var(--s-1);
+  }
+  .qalist .loc {
+    color: var(--faint);
+  }
+  .qa-cell .btn.quiet {
+    padding: 0 4px;
+    margin-left: -4px;
+  }
+  .dimrm {
+    border: none;
+    background: none;
+    color: var(--faint);
+    padding: 0 0.2rem;
+    cursor: pointer;
+  }
+  .dimrm:hover {
+    color: var(--ink);
   }
   .adddim,
   .actions {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.4rem;
+    gap: var(--s-2);
     align-items: center;
-    margin-top: 0.75rem;
+    margin-top: var(--s-3);
   }
-  .adddim input {
+  .adddim .lab {
+    font: var(--t-head);
+    color: var(--muted);
+  }
+  .adddim .fld input {
     width: 8rem;
+    font: var(--t-row);
   }
-  button {
-    font: inherit;
-    cursor: pointer;
-  }
-  .dimrm {
-    border: none;
-    background: none;
-    color: inherit;
-    padding: 0 0.2rem;
-  }
-  .primary {
-    font-weight: 600;
+  .actions .note {
+    margin: 0 0 0 var(--s-2);
   }
 </style>
