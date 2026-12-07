@@ -1332,9 +1332,19 @@
   // ── The QA summary: one line for the active table, open to its findings while it has any and
   // closed when it is clean. A click opens or closes it; choosing another table starts it again
   // from that table's state.
-  let qaOpen = $derived(warnings.length > 0);
-  /** How many of the other loaded tables carry findings of their own. */
-  const qaOthers = $derived(tables.filter((t, i) => i !== activeIdx && t.warnings.length).length);
+  /** Everything QA says about what the bench reads now: the active table's own findings, its
+   *  device's findings across conditions, and the bench's findings across devices. The summary
+   *  never reads clean while any of them stands. */
+  const qaItems = $derived([
+    ...warnings,
+    ...((primaryDevice && deviceQA.get(primaryDevice.deviceUid)) || []),
+    ...benchQA,
+  ]);
+  /** The other loaded tables that carry findings of their own, to open from the list. */
+  const qaOthers = $derived(
+    tables.flatMap((t, i) => (i !== activeIdx && t.warnings.length ? [{ i, t }] : [])),
+  );
+  let qaOpen = $derived(qaItems.length > 0);
   let fileInput = $state<HTMLInputElement>();
 
   // ── The process switch. The header names the process of the active device; another process is
@@ -1967,34 +1977,44 @@
        rest of the batch loaded, so the line says "not imported", not "the import failed". -->
   <div class="qa error">not imported — {importError}</div>
 {:else if device}
-  <!-- The QA summary of the active table: one line, opened on click to the findings. -->
+  <!-- The QA summary: one line, opened on click to the findings. -->
+  {@const n = qaItems.length}
+  {@const openable = n > 0 || qaOthers.length > 0}
   <div class="qa sum" class:open={qaOpen} data-qa>
     <button
       type="button"
       class="qahead"
-      aria-expanded={qaOpen}
-      aria-controls="qa-list"
-      disabled={!warnings.length}
+      aria-expanded={openable ? qaOpen : undefined}
+      aria-controls={openable ? 'qa-list' : undefined}
+      disabled={!openable}
       onclick={() => (qaOpen = !qaOpen)}
       data-qa-toggle
     >
-      {#if warnings.length}<span class="tw" aria-hidden="true">{qaOpen ? '▾' : '▸'}</span>{/if}
+      {#if openable}<span class="tw" aria-hidden="true">{qaOpen ? '▾' : '▸'}</span>{/if}
       <strong>QA</strong>
-      <span class="g {warnings.length ? 'near' : 'ok'}" aria-hidden="true"
-        >{warnings.length ? '≈' : '✓'}</span
-      >
+      <span class="g {n ? 'near' : 'ok'}" aria-hidden="true">{n ? '≈' : '✓'}</span>
       <span class="qat"
-        >{deviceKey(device)} — {warnings.length
-          ? `${warnings.length} ${warnings.length === 1 ? 'finding' : 'findings'}`
+        >{tables.length}
+        {tables.length === 1 ? 'table' : 'tables'} checked · {deviceKey(device)}: {n
+          ? `${n} ${n === 1 ? 'finding' : 'findings'}`
           : 'no warnings'}{tables.length > 1
-          ? ` · ${qaOthers ? `${qaOthers} other ${qaOthers === 1 ? 'table has' : 'tables have'} findings` : 'the other tables are clean'}`
+          ? ` · ${qaOthers.length ? `${qaOthers.length} other ${qaOthers.length === 1 ? 'table has' : 'tables have'} findings` : 'the other tables are clean'}`
           : ''}</span
       >
     </button>
-    {#if warnings.length}
+    {#if openable}
       <div id="qa-list" class="qalist" hidden={!qaOpen}>
-        {#each warnings as w}<span class="w {w.severity}" title={w.location ?? ''}
+        {#each qaItems as w}<span class="w {w.severity}" title={w.location ?? ''}
             >{w.rule}: {w.message}</span
+          >{/each}
+        {#each qaOthers as o (o.i)}<button
+            type="button"
+            class="w warning qaother"
+            onclick={() => select(o.i)}
+            title="make this the active table"
+            data-qa-other
+            >{deviceKey(o.t.table)}: {o.t.warnings.length}
+            {o.t.warnings.length === 1 ? 'finding' : 'findings'}</button
           >{/each}
       </div>
     {/if}
@@ -2320,19 +2340,24 @@
       aria-labelledby="view-sizer"
       hidden={view !== 'sizer'}
     >
-      <Sizer
-        {device}
-        {sharedBias}
-        tables={tables.map((d, i) => ({
-          uid: tableUid(d.table),
-          label: deviceKey(d.table),
-          active: i === activeIdx,
-        }))}
-        onTable={(uid) => {
-          const i = indexOfUid.get(uid);
-          if (i !== undefined) select(i);
-        }}
-      />
+      <!-- Mounted only while shown: its sizing marks every gm/ID chart while it is in use, and it
+           restores its problem from storage when it comes back. -->
+      {#if view === 'sizer'}<Sizer
+          {device}
+          {sharedBias}
+          tables={tables.map((d, i) => ({
+            uid: tableUid(d.table),
+            // Two tables can read alike (deviceKey is not unique): a position tells them apart.
+            label: tables.some((o, k) => k !== i && deviceKey(o.table) === deviceKey(d.table))
+              ? `${deviceKey(d.table)} (#${i + 1})`
+              : deviceKey(d.table),
+            active: i === activeIdx,
+          }))}
+          onTable={(uid) => {
+            const i = indexOfUid.get(uid);
+            if (i !== undefined) select(i);
+          }}
+        />{/if}
     </div>
     <div
       class="pane"
@@ -2346,6 +2371,8 @@
         onOpen={(doc, params) => {
           addSheetPanel(doc, params);
           view = 'viewer';
+          // The Open button is now hidden: keep the keyboard on the views, at the viewer.
+          void tick().then(() => document.getElementById('view-viewer')?.focus());
         }}
       />
     </div>
@@ -2689,6 +2716,14 @@
     width: auto;
     flex: 1 1 auto;
     border-left: 0;
+  }
+  .qaother {
+    font: inherit;
+    background: none;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+    text-decoration: underline;
   }
   .qa .w::before {
     content: '';

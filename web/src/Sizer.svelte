@@ -28,8 +28,8 @@
   import { copyText } from './export';
 
   // The sizer reads only the active device and the dashboard's shared bias; everything
-  // below (geometry, noise, matching) is a pure function of those two. The open/close
-  // toggle stays in App, which renders this only while open.
+  // below (geometry, noise, matching) is a pure function of those two. App renders this only
+  // while its view is shown.
   let {
     device,
     sharedBias,

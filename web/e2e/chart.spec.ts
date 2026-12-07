@@ -338,7 +338,7 @@ test('size: a spec-first bind — fT sets the operating point, and an unreachabl
   await loadDemo(page);
   await page.locator('[data-view="sizer"]').click();
   const sizer = page.locator('aside.sizer');
-  const lSelect = sizer.locator('select').first();
+  const lSelect = sizer.locator('select:not([data-sizer-device])').first();
 
   // The demo's fT reaches ~171 GHz at L = 180 nm but only ~1.3 GHz at L = 2 µm, so 30 GHz
   // is a target the shortest device meets and the longest cannot — the case where "which L?"

@@ -11,7 +11,7 @@ test('the QA summary is one line that opens and closes on click', async ({ page 
   // The demo table has findings, so the summary opens to them.
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   await expect(toggle).toContainText('nmos_demo');
-  await expect(toggle).toContainText('4 findings');
+  await expect(toggle).toContainText('1 table checked · nmos_demo · tt · 27°C: 4 findings');
   await expect(qa.locator('.qalist')).toBeVisible();
   await expect(qa.locator('.qalist .w')).toHaveCount(4);
 
@@ -60,7 +60,8 @@ test('the views are 32 px tabs; the sizer and the picker each take the full widt
   await expect(page.locator('[data-view="viewer"]')).toBeFocused();
   await expect(page.locator('#pane-viewer')).toBeVisible();
 
-  // What a view holds survives a look at another: a typed sizing is still there.
+  // What a view holds survives a look at another: a typed sizing is still there (the sizer keeps
+  // its problem in this browser while its view is not shown).
   await page.locator('[data-view="sizer"]').click();
   await sizer.getByPlaceholder('1/V').fill('15');
   await page.locator('[data-view="viewer"]').click();
@@ -86,4 +87,22 @@ test('Load is a button in the tab order that opens the file chooser', async ({ p
     'aria-label',
     /mostab \.csv tables/,
   );
+});
+
+test('the QA summary counts the device’s findings and opens to another table’s', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await loadDemo(page);
+  // A second table claiming the same condition: each table validates on its own, and the device
+  // reports the duplicate. The summary counts it and does not read clean.
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-tt-alt.mostab.csv');
+  await confirmImport(page);
+  const qa = page.locator('[data-qa]');
+  await expect(qa.locator('[data-qa-toggle]')).toContainText('2 tables checked');
+  await expect(qa.locator('.qalist')).toContainText('duplicate');
+  // The other table's findings are one click away from the list.
+  const other = qa.locator('[data-qa-other]');
+  await expect(other).toHaveCount(1);
+  await expect(other).toContainText('4 findings');
 });
