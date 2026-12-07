@@ -78,6 +78,12 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
   await box.fill('much');
   await box.blur();
   await expect(box).toHaveValue('32');
+  // A field shown in a scaled unit takes a plain number in it: "5n" in nV/√Hz would be scaled
+  // twice, so it is refused and the field stays empty.
+  const noise = pk.locator('input[data-spec="vn_target"]');
+  await noise.fill('5n');
+  await noise.blur();
+  await expect(noise).toHaveValue('');
 
   await pk.getByRole('button', { name: /^search \d+ sheets/ }).click();
 

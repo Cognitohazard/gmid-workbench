@@ -1758,6 +1758,7 @@
 <div
   class="main"
   class:dragging
+  class:picking={pickerOpen}
   role="region"
   aria-label="drop a mostab CSV or a sheet JSON here to load"
   ondragover={(e) => {
@@ -1997,6 +1998,12 @@
     min-height: 0;
     display: flex;
     position: relative;
+  }
+  /* On a narrow screen the open picker takes the whole width, so the charts step aside. */
+  @media (max-width: 760px) {
+    .main.picking .grid {
+      display: none;
+    }
   }
   .main.dragging {
     outline: 2px dashed var(--accent);

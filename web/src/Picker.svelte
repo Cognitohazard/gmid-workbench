@@ -277,14 +277,14 @@
   const view = $derived(rankCandidates(results, sortKey));
 
   // ── Cell text.
-  const VERDICT: Record<PickerVerdict, string> = {
-    closed: 'closed',
-    'did-not-close': 'did not close',
+  /** How the search went, beside the engine's verdict on the point it stopped at. */
+  const SEARCH: Record<PickerVerdict, string> = {
+    closed: 'search closed',
+    'did-not-close': 'search did not close; verdict at the last point searched',
     'could-not-be-searched': 'not searched',
   };
-  /** How the search went, beside the engine's verdict on the point it stopped at. */
   function searchText(c: PickerCandidate): string {
-    return `search ${VERDICT[c.verdict]} · ${c.evals} evals`;
+    return `${SEARCH[c.verdict]} · ${c.evals} evals`;
   }
 
   /** The cause column, which is never blank: an infeasible candidate always carries the core's
@@ -375,7 +375,7 @@
     <td class="verdict">
       <!-- The engine's verdict on the point the search stopped at, in its four words and looks;
            a sheet refused before any point was reported has none. -->
-      <span class="vbadge {look.cls}" data-sheet-verdict
+      <span class="vbadge {look.cls}" title={CONTROL_HELP.pickerVerdict} data-sheet-verdict
         >{look.glyph}
         {c.sheetVerdict ? VERDICT_WORDS[c.sheetVerdict] : VERDICT_WORDS['not-calculated']}</span
       >
@@ -410,6 +410,7 @@
     <td class="act">
       <button
         class="btn quiet open"
+        aria-label="Open {c.title}"
         onclick={() => open(c)}
         title="open {c.title} as a new sheet panel, with the values the search found">Open</button
       >
@@ -509,7 +510,7 @@
             ? 'the devices have changed — these rows answer the previous bench; search again'
             : staleCause === 'settings'
               ? 'the solver settings have changed — these rows answer the previous ones; search again'
-              : `designs found first; non-compliant, infeasible and undetermined below · ${view.supplied} field${view.supplied === 1 ? '' : 's'} supplied`}</span
+              : `designs found first, then the rest by margin · ${view.supplied} field${view.supplied === 1 ? '' : 's'} supplied`}</span
       >
     </div>
 
@@ -564,7 +565,6 @@
 
 <style>
   .picker {
-    container-type: inline-size;
     width: min(48rem, 62vw);
     flex: none;
     overflow: auto;
@@ -610,7 +610,7 @@
   /* Three columns of label and field, as the sheet panel lays out its params. */
   .spec {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
     gap: 0.25rem 1.125rem;
   }
   .sf {
@@ -623,12 +623,6 @@
   }
   .res {
     min-width: 44rem;
-  }
-  /* A narrow panel keeps one field to a line. */
-  @container (max-width: 36rem) {
-    .spec {
-      grid-template-columns: minmax(0, 1fr);
-    }
   }
   /* On a narrow screen the picker takes the whole width while it is open. */
   @media (max-width: 760px) {
@@ -666,6 +660,7 @@
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
+    white-space: nowrap;
   }
   .fail {
     margin: 0;

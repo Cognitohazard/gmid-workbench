@@ -635,6 +635,8 @@ describe('the search', () => {
     const noBody = generateDemoDevice({ vds: { min: 0, max: 1.2, step: 0.3 } });
     const c = pickTopology({}, { path: 'synthetic/refused', doc }, noBody, undefined, {});
     expect(c.verdict).toBe('could-not-be-searched');
+    // Refused before any point was reported: the engine has no verdict to give on one.
+    expect(c.sheetVerdict).toBeUndefined();
     expect(c.cause).toMatch(/^given vsb = 0\.3 asks for a body bias the table cannot give/);
     expect(c.cause).not.toContain('budget fails by');
     expect(c.bindingCheck).toBeUndefined();
@@ -746,6 +748,9 @@ describe('over the whole searchable set', () => {
     const silent = all.filter((c) => c.verdict !== 'closed' && !c.cause?.trim());
     expect(silent.map((c) => c.path)).toEqual([]);
     expect([...new Set(all.map((c) => c.verdict))].sort()).toEqual(['closed', 'did-not-close']);
+    // The engine's verdict never contradicts how the search went: a search closes exactly when
+    // the point it stopped on is feasible.
+    for (const c of all) expect(c.sheetVerdict === 'feasible').toBe(c.verdict === 'closed');
   });
 
   // The partition against the REAL library rather than synthetic rows: the sheets held out of
