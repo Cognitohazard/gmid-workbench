@@ -6,6 +6,7 @@ import {
   storedTables,
   confirmImport,
   curves,
+  openSettings,
 } from './helpers';
 
 const SCREENS = 'e2e/__screens__';
@@ -253,18 +254,18 @@ test('size: bind any two of {gm, gm/ID, ID} → width, vgs, feasibility', async 
   // The sizing bias is surfaced as an editable field that tracks the dashboard's shared
   // vds slider (not a hidden midpoint): move vds to 1.2 V and the field reflects it.
   await expect(sizer.locator('.bias')).toContainText('VDS');
-  await setSlider(page.locator('header .slider input').first(), '1.2');
+  await setSlider(page.locator('.viewbar .slider input').first(), '1.2');
   await expect(sizer.locator('.bax input').first()).toHaveValue('1.2');
   // And a typed value commits BACK to the shared bias — the slider label follows.
   await sizer.locator('.bax input').first().fill('900m');
   await sizer.locator('.bax input').first().dispatchEvent('change');
-  await expect(page.locator('header .slider .val').first()).toHaveText('900mV');
+  await expect(page.locator('.viewbar .slider .val').first()).toHaveText('900mV');
   // An out-of-range value is CLAMPED to the table's swept range at commit — the
   // readout must never claim an operating point the table cannot represent.
   await sizer.locator('.bax input').first().fill('5');
   await sizer.locator('.bax input').first().dispatchEvent('change');
   await expect(sizer.locator('.bax input').first()).toHaveValue('1.2');
-  await expect(page.locator('header .slider .val').first()).toHaveText('1.2V');
+  await expect(page.locator('.viewbar .slider .val').first()).toHaveText('1.2V');
   // ...and the clamp is SAID, not just snapped; an in-range commit clears the note.
   await expect(sizer.locator('.bnote')).toContainText('clamped to 1.2');
   await sizer.locator('.bax input').first().fill('800m');
@@ -511,7 +512,7 @@ test('near-constant X (gm/ID swept over L) draws with a non-fatal warning', asyn
   await loadDemo(page);
   const p0 = page.locator('.grid .panel').first();
   await p0.locator('select.fam').selectOption('vds'); // family ≠ l so the sweep ≠ family
-  await page.locator('header .axis select').selectOption('l'); // gm/ID barely varies along L
+  await page.locator('.viewbar .axis select').selectOption('l'); // gm/ID barely varies along L
   await expect(p0.locator('.pwarn')).toContainText(/nearly constant/i);
   await expect(p0.locator('canvas')).toBeVisible(); // non-fatal — the chart still draws
 });
@@ -524,14 +525,14 @@ test('a panel that does not fan L exposes an L bias slider (no silent first-L bi
   // body-bias sweep would put a second pinned axis in it from the start.
   await loadDemoNoVsb(page);
   // Overview: every panel fans L → only the vds slider is shown (L would be inert).
-  await expect(page.locator('header .slider')).toHaveCount(1);
-  await expect(page.locator('header .slider')).toContainText('vds');
+  await expect(page.locator('.viewbar .slider')).toHaveCount(1);
+  await expect(page.locator('.viewbar .slider')).toContainText('vds');
   // Make the first panel single-curve (family = none): it now pins L, so the L slider must
   // appear — otherwise L would be silently fixed to its first node with no control.
   await page.locator('.grid .panel').first().locator('select.fam').selectOption('');
-  await expect(page.locator('header .slider')).toHaveCount(2);
-  await expect(page.locator('header .slider').first()).toContainText('l'); // l axis, first
-  await expect(page.locator('header .slider').last()).toContainText('vds');
+  await expect(page.locator('.viewbar .slider')).toHaveCount(2);
+  await expect(page.locator('.viewbar .slider').first()).toContainText('l'); // l axis, first
+  await expect(page.locator('.viewbar .slider').last()).toContainText('vds');
 });
 
 test('column toggle: charts shrink back and do not overlap (2 → 1 → 2 columns)', async ({
@@ -669,9 +670,9 @@ test('dashboard: editing, tables, tabs, degeneracy, persistence', async ({ page 
 
   // One shared bias slider (vds): vgs is the sweep, l is every panel's family. Driving it
   // re-slices every panel with no error (fT / ID-W are vds-sensitive, gm/ID is not).
-  await expect(page.locator('header .slider')).toHaveCount(1);
-  await expect(page.locator('header .slider')).toContainText('vds');
-  await setSlider(page.locator('header .slider input'), '1.0');
+  await expect(page.locator('.viewbar .slider')).toHaveCount(1);
+  await expect(page.locator('.viewbar .slider')).toContainText('vds');
+  await setSlider(page.locator('.viewbar .slider input'), '1.0');
   await expect(page.locator('.grid canvas')).toHaveCount(5);
   await expect(page.locator('.grid .perr')).toHaveCount(0);
 
@@ -685,9 +686,9 @@ test('dashboard: editing, tables, tabs, degeneracy, persistence', async ({ page 
 
   // Degeneracy guard: gm/ID is ~constant along a vds sweep, so switching the sweep to vds
   // flags every panel instead of drawing a collapsed smear.
-  await page.locator('header .axis select').selectOption('vds');
+  await page.locator('.viewbar .axis select').selectOption('vds');
   await expect(page.locator('.grid .perr').first()).toContainText(/constant|monoton/i);
-  await page.locator('header .axis select').selectOption('vgs'); // restore
+  await page.locator('.viewbar .axis select').selectOption('vgs'); // restore
 
   // Tabs: add an empty tab (charts gone, hint shown), switch back (charts return; p0 is a
   // table now, so four canvases).
@@ -722,7 +723,7 @@ test('settings: a forced theme overrides the OS scheme, keeping text and backgro
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.goto('/');
   await loadDemo(page);
-  await page.locator('.prefs summary').click();
+  await openSettings(page, 'appearance');
 
   // Mean luminance of the document root's resolved text + background colours.
   const root = () =>
@@ -759,14 +760,14 @@ test('settings: a forced theme overrides the OS scheme, keeping text and backgro
 
   // Forced light: a genuinely light background with darker text, despite the dark OS, AND the
   // canvas tick labels drawn dark (visible on the light plot — the reported bug was white-on-white).
-  await page.locator('.prefs-pop select[data-theme-select]').selectOption('light');
+  await page.locator('[data-theme-choice="light"]').click();
   await expect.poll(async () => (await root()).bg).toBeGreaterThan(170);
   expect((await root()).bg).toBeGreaterThan((await root()).fg);
   await expect.poll(async () => (await ticks()).dark).toBeGreaterThan(0);
   await page.screenshot({ path: `${SCREENS}/settings-light-on-dark-os.png`, fullPage: true });
 
   // Forced dark: a genuinely dark background with lighter text, AND the tick labels drawn light.
-  await page.locator('.prefs-pop select[data-theme-select]').selectOption('dark');
+  await page.locator('[data-theme-choice="dark"]').click();
   await expect.poll(async () => (await root()).bg).toBeLessThan(90);
   expect((await root()).bg).toBeLessThan((await root()).fg);
   await expect.poll(async () => (await ticks()).light).toBeGreaterThan(0);
@@ -786,15 +787,15 @@ test('theme: the colour tokens follow the system preference and an explicit choi
   await expect.poll(() => token('--bg')).toBe('#16181b');
   expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBeUndefined();
 
-  await page.locator('.prefs summary').click();
+  await openSettings(page, 'appearance');
   // An explicit light choice wins over a dark system, and dark over a light one.
-  await page.locator('.prefs-pop select[data-theme-select]').selectOption('light');
+  await page.locator('[data-theme-choice="light"]').click();
   await expect.poll(() => token('--bg')).toBe('#f3f6fa');
   await page.emulateMedia({ colorScheme: 'light' });
-  await page.locator('.prefs-pop select[data-theme-select]').selectOption('dark');
+  await page.locator('[data-theme-choice="dark"]').click();
   await expect.poll(() => token('--bg')).toBe('#16181b');
   // Back to auto: the light system applies again and the attribute is gone.
-  await page.locator('.prefs-pop select[data-theme-select]').selectOption('auto');
+  await page.locator('[data-theme-choice="auto"]').click();
   await expect.poll(() => token('--bg')).toBe('#f3f6fa');
   expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBeUndefined();
 });
@@ -810,12 +811,11 @@ test('settings: theme toggle and font sliders apply, rebuild the chart, and pers
   await loadDemo(page);
   await expect(page.locator('.grid canvas').first()).toBeVisible();
 
-  // Open the appearance popover (native <details>).
-  await page.locator('.prefs summary').click();
-  await expect(page.locator('.prefs-pop')).toBeVisible();
+  // Open Settings at Appearance.
+  await openSettings(page, 'appearance');
 
   // Dark theme forces color-scheme on the document root; the canvas chart still renders.
-  await page.locator('.prefs-pop select[data-theme-select]').selectOption('dark');
+  await page.locator('[data-theme-choice="dark"]').click();
   await expect
     .poll(() => page.evaluate(() => document.documentElement.style.colorScheme))
     .toBe('dark');
@@ -823,7 +823,10 @@ test('settings: theme toggle and font sliders apply, rebuild the chart, and pers
 
   // UI zoom (the root size) and text size (a content-only multiplier) are independent knobs:
   // bumping each updates its own custom property. UI zoom commits on release; both stay applied.
-  await setSlider(page.locator('.prow', { hasText: 'UI zoom' }).locator('input'), '20');
+  await setSlider(
+    page.locator('[data-settings] .row', { hasText: 'UI zoom' }).locator('input'),
+    '20',
+  );
   await expect
     .poll(() =>
       page.evaluate(() =>
@@ -831,7 +834,10 @@ test('settings: theme toggle and font sliders apply, rebuild the chart, and pers
       ),
     )
     .toBe('20px');
-  await setSlider(page.locator('.prow', { hasText: 'Text size' }).locator('input'), '1.4');
+  await setSlider(
+    page.locator('[data-settings] .row', { hasText: 'Text size' }).locator('input'),
+    '1.4',
+  );
   await expect
     .poll(() =>
       page.evaluate(() =>
@@ -841,7 +847,10 @@ test('settings: theme toggle and font sliders apply, rebuild the chart, and pers
     .toBe('1.4');
 
   // Bumping the tick (axis-label) font goes through the chart-rebuild path without error.
-  await setSlider(page.locator('.prow', { hasText: 'axis labels' }).locator('input'), '18');
+  await setSlider(
+    page.locator('[data-settings] .row', { hasText: 'Axis labels' }).locator('input'),
+    '18',
+  );
   await expect(page.locator('.grid canvas').first()).toBeVisible();
   await page.screenshot({ path: `${SCREENS}/settings-dark.png`, fullPage: true });
 
@@ -861,18 +870,14 @@ test('settings: theme toggle and font sliders apply, rebuild the chart, and pers
   expect(errors).toEqual([]);
 });
 
-test('settings: the appearance panel opens on-screen even when the toolbar wraps', async ({
-  page,
-}) => {
+test('settings: the panel opens on-screen even when the toolbar wraps', async ({ page }) => {
   // A narrow viewport forces the header to wrap onto several lines — the case where the ⚙
   // used to slide to the left and its right-anchored popover opened off the left edge.
   await page.setViewportSize({ width: 480, height: 820 });
   await page.goto('/');
   await loadDemo(page);
 
-  await page.locator('.prefs summary').click();
-  const pop = page.locator('.prefs-pop');
-  await expect(pop).toBeVisible();
+  const pop = await openSettings(page, 'appearance');
 
   const box = await pop.boundingBox();
   const vw = page.viewportSize()!.width;

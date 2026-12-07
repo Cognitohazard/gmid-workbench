@@ -97,3 +97,31 @@ export async function curves(panel: Locator): Promise<string> {
     );
   return labels.join(', ');
 }
+
+/** Open Settings from the ⚙ in the header, at one section. */
+export async function openSettings(
+  page: Page,
+  section: 'stored' | 'solver' | 'appearance' | 'export',
+) {
+  const dlg = page.locator('dialog[data-settings]');
+  if (!(await dlg.isVisible())) await page.locator('[data-open-settings]').click();
+  await dlg.locator(`[data-settings-nav="${section}"]`).click();
+  await expect(dlg.locator(`[data-section="${section}"]`)).toBeVisible();
+  return dlg;
+}
+
+/** Close Settings. */
+export async function closeSettings(page: Page) {
+  await page.locator('[data-settings-close]').click();
+  await expect(page.locator('dialog[data-settings]')).toBeHidden();
+}
+
+/** Set one of the topology picker's per-sheet bounds in Settings, and close it again. */
+export async function setPickerBound(page: Page, key: 'msBudget' | 'evalBudget', value: string) {
+  const dlg = await openSettings(page, 'solver');
+  const field = dlg.locator(`[data-setting="${key}"] input`);
+  await field.fill(value);
+  await field.press('Enter');
+  await expect(field).toHaveValue(value);
+  await closeSettings(page);
+}

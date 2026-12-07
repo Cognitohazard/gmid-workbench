@@ -75,6 +75,40 @@ export default function globalSetup(): void {
     { ...demo, id: { ...demo.id, device: 'family:demo' } },
     'legacy-family-name.mostab.csv',
   );
+  // Three processes for the process switch, every table from the same oracle. demo_a holds
+  // nmos_demo at tt and ss and a signed pmos_demo at tt. demo_b holds the same two device names at
+  // tt at half the current per unit width, and a second NMOS, nmos_demo_hv, so moving an NMOS
+  // there is a choice. demo_c holds one NMOS characterized only from 1 µm to 4 µm and no PMOS: a
+  // design typed at 500 nm reads outside its tables, and a PMOS block has nothing to move to.
+  // The vds and vsb sweeps are coarse: these tests check what the switch says, not the numbers.
+  const coarse = generateDemoDevice({ vds: { min: 0.3, max: 1.2, step: 0.3 }, vsb: VSB });
+  const halfB = scaleQuantities(coarse, { id: 0.5, gm: 0.5, gmb: 0.5, sth: 0.5 });
+  const named = (t: DeviceTable, device: string): DeviceTable => ({
+    ...t,
+    id: { ...t.id, device },
+  });
+  writeFixture(coarse, 'proc-a-nmos.mostab.csv', 'demo_a');
+  writeFixture(
+    cornerCondition(coarse, 'ss', -40, { gds: 2 }),
+    'proc-a-nmos-ss.mostab.csv',
+    'demo_a',
+  );
+  writeFixture(named(signedMirrorDemo(coarse), 'pmos_demo'), 'proc-a-pmos.mostab.csv', 'demo_a');
+  writeFixture(halfB, 'proc-b-nmos.mostab.csv', 'demo_b');
+  writeFixture(named(coarse, 'nmos_demo_hv'), 'proc-b-nmos-hv.mostab.csv', 'demo_b');
+  writeFixture(named(signedMirrorDemo(halfB), 'pmos_demo'), 'proc-b-pmos.mostab.csv', 'demo_b');
+  writeFixture(
+    named(
+      generateDemoDevice({
+        lengths: [1e-6, 2e-6, 4e-6],
+        vds: { min: 0.3, max: 1.2, step: 0.3 },
+        vsb: VSB,
+      }),
+      'nmos_c',
+    ),
+    'proc-c-nmos.mostab.csv',
+    'demo_c',
+  );
 }
 
 /** One corner of a device: the same table under another condition, with named quantity columns
@@ -89,8 +123,10 @@ function cornerCondition(
   return { ...scaled, id: { device: scaled.id.device, condition: { corner, temp } } };
 }
 
-function writeFixture(t: DeviceTable, filename: string): void {
-  const csv = toMostabCsv(t);
+/** Write `t` as a mostab file, declaring the process namespace `pdk` when one is given. */
+function writeFixture(t: DeviceTable, filename: string, pdk?: string): void {
+  const plain = toMostabCsv(t);
+  const csv = pdk ? plain.replace('\n', `\n# pdk: ${pdk}\n`) : plain;
   const size = t.grid.shape.reduce((a, b) => a * b, 1);
 
   // Fail loud if our serialization ever drifts from what the importer accepts.

@@ -6,15 +6,17 @@
 
 import {
   DEFAULT_SETTINGS,
+  PICKER_EVAL_BUDGET,
+  PICKER_MS_BUDGET,
   changedSettings,
   settingValue,
   settingsFrom,
   type Settings,
 } from '@gmid/mostab-core';
-import { SOLVER_HELP } from './help';
-import { loadJSON, removeJSON, saveJSON } from './storage';
+import { PICKER_BUDGET_HELP, SOLVER_HELP } from './help';
+import { loadJSON, removeJSON, saveJSON, storedKey } from './storage';
 
-export const SOLVER_KEY = 'gmid.solver';
+export const SOLVER_KEY = storedKey('gmid.solver', 'the solver settings you changed');
 
 const store = $state<{ settings: Settings }>({
   settings: loadJSON(SOLVER_KEY, settingsFrom, () => ({ ...DEFAULT_SETTINGS })),
@@ -60,4 +62,62 @@ export function resetSolverSettings(): void {
 export function settingText(key: keyof Settings, v: number): string {
   const unit = SOLVER_HELP[key].unit;
   return `${String(Number(v.toPrecision(6)))}${unit ? ` ${unit}` : ''}`;
+}
+
+// The topology picker's two per-sheet search bounds. Kept beside the solver's settings, on the
+// same terms: only a value that differs from its default is stored, and each can be reset.
+export const PICKER_KEY = storedKey('gmid.picker', 'the picker bounds you changed');
+export type PickerBudget = { msBudget: number; evalBudget: number };
+export const PICKER_BUDGET_KEYS = ['msBudget', 'evalBudget'] as const;
+export const DEFAULT_PICKER_BUDGET: PickerBudget = {
+  msBudget: PICKER_MS_BUDGET,
+  evalBudget: PICKER_EVAL_BUDGET,
+};
+
+function budgetFrom(raw: unknown): PickerBudget {
+  const o = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const out = { ...DEFAULT_PICKER_BUDGET };
+  for (const k of PICKER_BUDGET_KEYS) {
+    const v = o[k];
+    if (typeof v === 'number' && Number.isFinite(v) && v >= PICKER_BUDGET_HELP[k].floor) out[k] = v;
+  }
+  return out;
+}
+
+const budget = $state<{ value: PickerBudget }>({
+  value: loadJSON(PICKER_KEY, budgetFrom, () => ({ ...DEFAULT_PICKER_BUDGET })),
+});
+
+/** The picker bounds that differ from their defaults. */
+export function changedPickerBudget(): (keyof PickerBudget)[] {
+  return PICKER_BUDGET_KEYS.filter((k) => budget.value[k] !== DEFAULT_PICKER_BUDGET[k]);
+}
+
+function persistBudget(): void {
+  const changed = changedPickerBudget();
+  if (!changed.length) removeJSON(PICKER_KEY);
+  else saveJSON(PICKER_KEY, Object.fromEntries(changed.map((k) => [k, budget.value[k]])));
+}
+
+/** The picker's per-sheet bounds in force. */
+export function pickerBudget(): PickerBudget {
+  return { ...budget.value };
+}
+
+/** Set one picker bound; a value below its floor, or not a number, is ignored. */
+export function setPickerBudget(key: keyof PickerBudget, value: number): void {
+  if (!Number.isFinite(value) || value < PICKER_BUDGET_HELP[key].floor) return;
+  budget.value = { ...budget.value, [key]: value };
+  persistBudget();
+}
+
+/** Put one picker bound back to its default. */
+export function resetPickerBudget(key: keyof PickerBudget): void {
+  setPickerBudget(key, DEFAULT_PICKER_BUDGET[key]);
+}
+
+/** Put both picker bounds back to their defaults, and retain nothing. */
+export function resetPickerBudgets(): void {
+  budget.value = { ...DEFAULT_PICKER_BUDGET };
+  removeJSON(PICKER_KEY);
 }
