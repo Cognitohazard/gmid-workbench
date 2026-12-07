@@ -194,6 +194,8 @@ describe('a failed top-level search withholds what it did not find', () => {
     };
     const res = evaluateSheet(doc, dev);
     expect(res.solve).toMatchObject({ kind: 'not-settled', why: 'verification', unknowns: ['A'] });
+    // A missed dependency is never a design: the verdict says the sheet is not determined.
+    expect(res.verdict?.verdict).toBe('undetermined');
     expect(res.values.A).toBeUndefined();
     expect(res.values.B).toBeUndefined();
     expect(res.withheld).toMatchObject({ A: 'A', B: 'A' });

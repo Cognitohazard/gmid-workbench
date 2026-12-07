@@ -1643,13 +1643,33 @@ A sheet may solve more than one parameter — design constraints, `solveFor` par
 the hardware is held, held nodes alike. The engine reads which other solved parameters of the same
 sheet each relation reads, groups the ones that read each other into sets, and solves the sets in
 an order where each comes after the ones its relations read. A set of one is one search, with every
-earlier set held at the values it landed on. The telescopic OTA where its design is held is the
-example. Its tail node, constrained to the common mode, and the NMOS cascode node, held under its
-gate, read each other: the tail current the tail node lets through is the current the input pair
-and the cascodes carry (`in__id = tail__id/2`), and the cascode node sets the pair's drain. So the
-two form one set and settle together. The PMOS cascode node is held under its own gate and reads
-the tail node through the same current, while nothing in that set reads it back, so it is solved
-after them, alone. Between sets, document order does not matter.
+earlier set held at the values it landed on. Between sets that read nothing of each other, document
+order decides.
+
+The order is the structural analysis's (`analyzeStructure`; the order itself is `searchOrder`), at
+the design point and where the design is held alike. It follows what a relation reads one device
+quantity at a time, not one device at a time. A device placed by an operating-point selector, such
+as gm/ID, has a gate-source voltage that reads the selector, its length and its bias, and not its
+current or its width; only a quantity that scales with the width reads those. The telescopic OTA
+at its design point is the example. Its output-side NMOS cascode node is constrained so that the
+cascode's gate sits on the bias node (`V_a + casc_n__vgs = cbn__V_c`). That cascode is sized by
+gm/ID and carries the pair's current, but its gate-source voltage reads only its gm/ID, its length
+and the voltages around it, so `V_a` reads no other solved parameter and is searched first, alone;
+the PMOS cascode node `V_b` likewise. The tail node, constrained to the common mode, the two
+diode-side cascode nodes and the share of the tail current the output side carries read each other
+through the currents the tail node lets through, and are settled together after them. Where the
+design is held, every width is fixed and each cascode's gate-source voltage reads the current it
+carries, so all six read each other and settle as one set.
+
+A relation that reads a name nothing on the sheet places, directly or through an equation (a
+column of a device's table that the analysis does not know, say), is taken to read every solved
+parameter of the sheet, so it is never searched alone ahead of one it may wait on.
+
+The analysis can miss a dependency only the evaluation sees: a param named like a quantity of the
+sheet's own device, which the evaluation reads as the device's, say. The searches then run in an
+order that holds fixed a value that moves, and the check after the last search, which reads every
+relation again, finds it: the parameter is not found and the verdict is undetermined, never
+feasible.
 
 A set of several — parameters that read each other, like the 5T's tail node and the share of the
 tail current its output-side pair transistor carries — is settled by **sweeps**. Each sweep
@@ -1734,7 +1754,7 @@ Where a declaration covers a tree that solves something, a run of the sheet does
    that device and why. Each search still brackets its own range and takes no starting value.
    After any other outcome every member is held at the middle, as it would be with nothing
    declared. On the library sheets, on both test devices, the result was the same either way to
-   within 3 parts in 10 million, in the same number of repetitions. The report says which start
+   within 4 parts in 10 million, in the same number of repetitions. The report says which start
    each parameter had;
 3. where every solved parameter was found on the simplified circuit, it evaluates the full circuit
    once more with each of them held at those values, and reads each relation of the sheet there:

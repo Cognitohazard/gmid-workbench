@@ -95,7 +95,7 @@ export interface SheetVar {
    * `value` is only the displayed default; the solved value replaces it. A constrained param is not
    * sweepable (sweep the spec on the other side of the constraint instead). A sheet may solve
    * several params; ones that depend on each other are settled by repeating the one-unknown
-   * searches a fixed number of times (see solvePlan, and SOLVE_SWEEPS in eval.ts).
+   * searches a fixed number of times (see searchOrder in structure.ts, and SOLVE_SWEEPS in eval.ts).
    *
    * `held` is set by the engine, never authored: it marks the constraint a fixed-hardware run
    * generates from a `hold` (see below), and validation refuses a document that writes it.

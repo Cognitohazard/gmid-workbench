@@ -72,7 +72,7 @@ import {
   type SolveRange,
 } from './types';
 import { assumedLevelRefusal, heldGateWarnings, holdHardware, type HeldHardware } from './coverage';
-import { analyzeStructure } from './structure';
+import { analyzeStructure, searchOrder } from './structure';
 import { relationDirection, type ProofDirection, type ProofLevel } from './proof';
 // A value as a message quotes it: what the author wrote, without the float tail arithmetic leaves
 // on it (`0.1 + 0.2` reads 0.3, not 0.30000000000000004).
@@ -81,7 +81,6 @@ import {
   dcInputs,
   openRanges,
   paramsOfTree,
-  solvePlan,
   solvedRelation,
   spelled,
   type OpenRanges,
@@ -1943,8 +1942,9 @@ interface NodeRef {
    *  the values its sheet was given. */
   declared?: Map<string, SimplificationRead>;
   /** The order this node's own solved params are searched in, one set at a time, in place of the
-   *  order solvePlan reads: the structural analysis's, on the simplified circuit (see
-   *  simplifiedReport). A node's children never inherit it. */
+   *  full circuit's (searchOrder of the document): the structural analysis's under the declared
+   *  simplification, on the simplified circuit (see simplifiedReport). A node's children never
+   *  inherit it. */
   order?: readonly (readonly string[])[];
   /** Where this node's own solved params start, by name, in place of the middle of each range:
    *  the simplified circuit's values, where it found every one (see simplifiedStart). Only what the
@@ -1952,25 +1952,6 @@ interface NodeRef {
    *  own range and takes no starting value. A node's children never inherit it. */
   start?: Readonly<Record<string, number>>;
 }
-
-/** The structural analysis of one document under some simplifications, read once (see
- *  analyzeStructure): the inversion order of the sheet's own solved params, each step the params
- *  found together. A block's params, which the block solves inside every probe, are left out. */
-function ownOrder(doc: SheetDoc, assume: readonly SimplificationName[]): string[][] {
-  const key = assume.join('|');
-  let byAssume = OWN_ORDER.get(doc);
-  if (!byAssume) OWN_ORDER.set(doc, (byAssume = new Map()));
-  let order = byAssume.get(key);
-  if (!order) {
-    const own = new Set(doc.params.filter(engineSolved).map((p) => p.name));
-    order = analyzeStructure(doc, { assume: [...assume] })
-      .sets.map((s) => s.params.map((p) => p.replace(/^p:/, '')).filter((p) => own.has(p)))
-      .filter((s) => s.length > 0);
-    byAssume.set(key, order);
-  }
-  return order;
-}
-const OWN_ORDER = new WeakMap<SheetDoc, Map<string, string[][]>>();
 
 /** The simplifications the engine evaluates under which the structural analysis finds each of
  *  `names` alone: the ones that would separate a group of solved params that read each other.
@@ -1980,7 +1961,7 @@ function separatedBy(doc: SheetDoc, names: readonly string[]): SimplificationNam
   // without one.
   if (names.length < 2) return [];
   return SIMPLIFICATION_NAMES.filter((s) =>
-    names.every((n) => ownOrder(doc, [s]).some((set) => set.length === 1 && set[0] === n)),
+    names.every((n) => searchOrder(doc, [s]).some((set) => set.length === 1 && set[0] === n)),
   );
 }
 
@@ -2649,9 +2630,13 @@ function evaluateNode(
       ? simplifiedReport(node)
       : undefined;
   const start = simple ? simplifiedStart(doc, simple.report) : undefined;
-  const solvedRaw = solveNode(start ? { ...node, start } : node);
+  const solving = start ? { ...node, start } : node;
+  const solvedRaw = solveNode(solving);
   const simplified = simple ? withFullCircuit(node, simple, solvedRaw, start) : undefined;
-  const solvedRun = withItems(doc, withHeld(doc, solvedRaw));
+  const solvedRun = withSettledInSet(
+    withItems(doc, withHeld(doc, solvedRaw)),
+    SEARCHED_TOGETHER.get(solving),
+  );
   // A solved param held at a given value is named on the result: its relation was not read.
   const held = doc.params
     .filter((p) => engineSolved(p) && opts.pinned !== undefined && p.name in opts.pinned)
@@ -4528,9 +4513,11 @@ function settle(
  * outside the wiring's is refused before anything is searched. The result carries each param's
  * range and where it came from (withRanges).
  *
- * The node's solved params are grouped by solvePlan into sets that depend on each other, in the
- * order their relations read each other. A set of one is one search, with every earlier set held
- * at the values it landed on; a set of several is settled by a fixed number of sweeps (settle).
+ * The node's solved params are grouped by the structural analysis (searchOrder) into sets that
+ * read each other, in the order their relations read each other: a device is read one quantity at
+ * a time, so a relation that reads a device's gate voltage does not thereby read its current. A
+ * set of one is one search, with every earlier set held at the values it landed on; a set of
+ * several is settled by a fixed number of sweeps (settle).
  * A child's solved params are no unknowns of this node: the child solves them inside every probe
  * of this one, which is exact.
  *
@@ -4648,21 +4635,15 @@ function solveNode(node: NodeRef): SheetResult {
     ...(seeded.size ? { seeded } : {}),
   };
   const byName = new Map(unknowns.map((u) => [u.p.name, u]));
-  const plan = (
-    node.order
-      ? [
-          ...node.order,
-          // Anything the given order leaves out is searched after it, alone.
-          ...unknowns
-            .filter((u) => !node.order?.some((s) => s.includes(u.p.name)))
-            .map((u) => [u.p.name]),
-        ]
-      : unknowns.length === 1
-        ? [[unknowns[0].p.name]]
-        : solvePlan(doc)
-  )
+  const order = node.order ?? searchOrder(doc);
+  const plan = [
+    ...order,
+    // Anything the order leaves out is searched after it, alone.
+    ...unknowns.filter((u) => !order.some((s) => s.includes(u.p.name))).map((u) => [u.p.name]),
+  ]
     .map((names) => names.filter((n) => byName.has(n) || unfound.has(n)))
     .filter((names) => names.length);
+  SEARCHED_TOGETHER.set(node, new Set(plan.filter((names) => names.length > 1).flat()));
   const slope: Record<string, number> = {};
   let sweeps = 0;
   let last: SheetResult | undefined;
@@ -4758,6 +4739,29 @@ function solveNode(node: NodeRef): SheetResult {
  *  read it: what a relation's tolerance is taken from (tolOf). */
 const SOLVE_SLOPES = new WeakMap<SheetResult, Readonly<Record<string, number>>>();
 
+/** The node's own solved params its solve searched in a set of several, by the node it solved. */
+const SEARCHED_TOGETHER = new WeakMap<NodeRef, ReadonlySet<string>>();
+
+/** Each search item of the node's own that was found in a set of several, marked so. */
+function withSettledInSet(
+  res: SheetResult,
+  together: ReadonlySet<string> | undefined,
+): SheetResult {
+  if (!together?.size || !res.items) return res;
+  return {
+    ...res,
+    items: res.items.map((i) =>
+      i.kind === 'search' &&
+      i.path.length === 0 &&
+      i.status === 'ok' &&
+      i.attributes?.kind === 'search' &&
+      together.has(i.name)
+        ? { ...i, attributes: { ...i.attributes, settledInSet: true } }
+        : i,
+    ),
+  };
+}
+
 /** The most repetitions a group of a node's own solved params took to settle, by the settled
  *  result of the solve; none where the node has no group. */
 const SETTLED_IN = new WeakMap<SheetResult, number>();
@@ -4795,7 +4799,7 @@ function simplifiedReport(node: NodeRef): { report: SimplifiedReport; raw?: Shee
   const covered = noted(top.declared, declarationIn(doc.simplifications, doc, []), 'sheet:');
   // The sheet's own solved params in the order the structural analysis gives under the
   // simplification covering the sheet. A group they leave together is not searched here.
-  const sets = ownOrder(doc, covered ? [covered.name] : []);
+  const sets = searchOrder(doc, covered ? [covered.name] : []);
   const order = sets.flat();
   const together = sets.filter((s) => s.length > 1);
   if (together.length) {
@@ -4890,7 +4894,7 @@ function withFullCircuit(
       ...(repetitions !== undefined ? { repetitions } : {}),
       ...(read?.refused.length ? { refused: read.refused } : {}),
       ...(read?.unsized ? { unsized: read.unsized } : {}),
-      grouped: solvePlan(doc)
+      grouped: searchOrder(doc)
         .filter((set) => set.length > 1)
         .flat()
         .filter((n) => own.includes(n)),

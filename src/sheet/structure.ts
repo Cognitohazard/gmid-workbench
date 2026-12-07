@@ -19,8 +19,9 @@
 // thereby depend on `in__id`. That refinement is what separates two unknowns that are solved one
 // after the other from two that read each other.
 //
-// Read-only and table-free: nothing here evaluates, and nothing an evaluation does reads this.
-// Deterministic: every order is the document's. Pure; zero DOM.
+// Read-only and table-free: nothing here evaluates. The engine reads it for the order of its
+// searches (searchOrder) and for the graph a proof walks. Deterministic: every order is the
+// document's. Pure; zero DOM.
 
 import { parse, type ExprNode } from '../expr';
 import { BINDABLE, EXTENSIVE, OP_SELECTORS } from '../device';
@@ -98,8 +99,11 @@ export interface StructureRelation {
   /** The level the expression is read at: the relation's own, or its parent's for an override. */
   at?: string;
   /** Each name the expression reads that stands for an unknown, with that unknown. A name not here
-   *  is a constant or a table scalar. */
+   *  is a constant, a table scalar, or a name nothing places. */
   binds?: Readonly<Record<string, string>>;
+  /** The expression reads a name nothing on the sheet places (one of StructureReport.unresolved):
+   *  the evaluation may find it anywhere, a column of a device's table say. */
+  unplaced?: true;
 }
 
 /** The input decomposeGraph takes: unknowns, and relations each naming the unknowns it reads. */
@@ -320,6 +324,8 @@ class Builder {
   readonly unknowns = new Map<string, StructureUnknown>();
   readonly relations: StructureRelation[] = [];
   readonly unresolved = new Set<string>();
+  /** Set where resolve records a name as unresolved; read and cleared by bound. */
+  private missed = false;
   /** Per level, the device quantities something reads, so each gets a table relation. */
   readonly refs = new Map<Level, Set<string>>();
   readonly assume: ReadonlySet<StructureAssumption>;
@@ -357,6 +363,7 @@ class Builder {
       determines,
       reads: [...new Set(determines === null ? ids : [determines, ...ids])],
       ...(Array.isArray(reads) ? {} : { expr: reads.expr, at: reads.at, binds: reads.binds }),
+      ...(!Array.isArray(reads) && reads.unplaced ? { unplaced: true } : {}),
     });
   }
 
@@ -392,6 +399,7 @@ class Builder {
       if (kid && (kid.doc.provides ?? []).includes(split[1]))
         return this.resolve(kid, split[1], true, true);
       this.unresolved.add(`${lv.path}${name}`);
+      this.missed = true;
       return undefined;
     }
     const sized = !!lv.doc.givens && deviceOk;
@@ -400,6 +408,7 @@ class Builder {
     if (sized && DEVICE_NAMES.has(name)) return this.device(lv, name);
     if (Object.prototype.hasOwnProperty.call(CONSTANTS, name)) return undefined;
     this.unresolved.add(`${lv.path}${name}`);
+    this.missed = true;
     return undefined;
   }
 
@@ -415,13 +424,22 @@ class Builder {
     const ids: string[] = [];
     const binds: Record<string, string> = {};
     const free = new Set(namesOf(expr));
+    let unplaced = false;
     for (const n of identifiersOf(expr)) {
+      this.missed = false;
       const id = this.resolve(lv, n, post, deviceOk);
+      if (this.missed && free.has(n)) unplaced = true;
       if (id === undefined) continue;
       if (free.has(n)) ids.push(id);
       binds[n] = id;
     }
-    return { ids, expr: typeof expr === 'string' ? expr : String(expr), at: lv.path, binds };
+    return {
+      ids,
+      expr: typeof expr === 'string' ? expr : String(expr),
+      at: lv.path,
+      binds,
+      unplaced,
+    };
   }
 }
 
@@ -466,6 +484,8 @@ interface Bound {
   expr: string;
   at: string;
   binds: Record<string, string>;
+  /** The expression reads a name nothing on the sheet places (see Builder.resolve). */
+  unplaced: boolean;
 }
 
 /** Whether the parent's own holds balance this level's device current (see heldOnGate). */
@@ -1028,6 +1048,92 @@ export function analyzeStructure(doc: SheetDoc, opts: StructureOptions = {}): St
     suggestions: suggestions(sets, fanin, solved, b.unknowns, decided, prefer),
   };
 }
+
+/**
+ * The order the engine searches a document's own solved params in, one set per step, dependencies
+ * first: the well-determined sets of the structural analysis under `assume`, each cut to the
+ * document's own params. A set of one is one search; a set of several read each other and are
+ * settled together. A block's params are left out: the block solves them inside every evaluation
+ * of the document, so they are functions of its values, never unknowns beside them. A param the
+ * analysis places in no set (an over- or under-determined part) is left out too, and the engine
+ * searches it after the rest, alone.
+ *
+ * One reading fails closed. A relation of the document that reads a name nothing on the sheet
+ * places, directly or through what it reads, may read anything the evaluation finds under that
+ * name: a column of the device's table, say, which rests on the device's whole operating point.
+ * Such a relation is taken to read every solved param of the document, so that it is never searched
+ * alone ahead of a param it may wait on. Read once per document and list of simplifications.
+ */
+export function searchOrder(
+  doc: SheetDoc,
+  assume: readonly StructureAssumption[] = [],
+): string[][] {
+  const key = assume.join('|');
+  let byAssume = SEARCH_ORDER.get(doc);
+  if (!byAssume) SEARCH_ORDER.set(doc, (byAssume = new Map()));
+  let order = byAssume.get(key);
+  if (!order) {
+    const own = new Set(doc.params.filter(engineSolved).map((p) => p.name));
+    const r = analyzeStructure(doc, { assume: [...assume] });
+    const blind = readsUnplaced(r);
+    let sets = r.sets.map((s) => s.params);
+    if (blind.size) {
+      const solved = r.unknowns.filter((u) => u.solved).map((u) => u.id);
+      const mine = solved.filter((u) => own.has(u.slice(2)));
+      const prefer = new Map<string, string>();
+      for (const x of r.relations) if (x.determines === null) prefer.set(x.id, `p:${x.about}`);
+      sets = decomposeGraph(
+        {
+          unknowns: solved,
+          relations: Object.entries(r.depends).map(([id, reads]) => ({
+            id,
+            reads: blind.has(id)
+              ? solved.filter((u) => reads.includes(u) || mine.includes(u))
+              : reads,
+          })),
+        },
+        prefer,
+      ).components;
+    }
+    order = sets
+      .map((s) => s.map((p) => p.replace(/^p:/, '')).filter((p) => own.has(p)))
+      .filter((s) => s.length > 0);
+    byAssume.set(key, order);
+  }
+  return order;
+}
+
+/** The top level's solved relations that read a name the analysis could not place
+ *  (StructureRelation.unplaced), in their own expression or through a relation they read. */
+function readsUnplaced(r: StructureReport): Set<string> {
+  if (!r.unresolved.length) return new Set();
+  const direct = (x: StructureRelation): boolean => x.unplaced === true;
+  // The unknowns determined from such a name, directly or through others: grown until nothing
+  // more is reached.
+  const tainted = new Set<string>();
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const x of r.relations)
+      if (
+        x.determines !== null &&
+        !tainted.has(x.determines) &&
+        (direct(x) || x.reads.some((v) => tainted.has(v)))
+      ) {
+        tainted.add(x.determines);
+        grew = true;
+      }
+  }
+  const out = new Set<string>();
+  for (const x of r.relations)
+    if (
+      x.determines === null &&
+      x.level === '' &&
+      (direct(x) || x.reads.some((v) => tainted.has(v)))
+    )
+      out.add(x.id);
+  return out;
+}
+const SEARCH_ORDER = new WeakMap<SheetDoc, Map<string, string[][]>>();
 
 /** One line per report, the shape the library census pins: counts, the loops by size, and the
  *  sets in order with each loop's params joined by `+`. */

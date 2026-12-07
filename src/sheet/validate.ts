@@ -557,8 +557,8 @@ const MOVEMENT: TraversalPolicy = {
   held: HELD_AT_A_RANGE_END,
 };
 
-/** Which other solved params of its own level a solved param's relation depends on — the edges
- *  solvePlan orders and groups that level's solves by. A device quantity its givens name
+/** Which other solved params of its own level a solved param's relation depends on: whether the
+ *  relation reads its own param at all (see paramProblems). A device quantity its givens name
  *  (`in__id` with `id` given as `I_tail/2`) depends on that expression alone. A range end's `set`
  *  is evaluated against a finished run, never inside one, so it is not followed. */
 const RESIDUAL: TraversalPolicy = { givenQuantities: true, phased: true, ownLevel: true };
@@ -908,7 +908,9 @@ export interface ExprRoots {
  * solved relations crossed on the way, and each cycle reached, with whether a solved relation lies
  * on it. Under `residual` the level is read as it is solved — its params are inputs, whatever a
  * parent wires into them — and `constraints` holds the OTHER solved params of that level reached
- * (constrained, or carrying solveFor): the relation's ordering edges, never X. A solved param of a
+ * (constrained, or carrying solveFor), never X: what this whole-device reading says the relation
+ * waits on. The engine's search order does not read it; that is the structural analysis's
+ * (searchOrder in structure.ts), which reads a device one quantity at a time. A solved param of a
  * child is crossed rather than stopped at, because the child solves it inside every evaluation of
  * the level. `selfRead` says whether X itself was reached in its own level. A name that resolves to
  * nothing may be one only the live value set can place, such as a table's pass-through column, so
@@ -1277,67 +1279,6 @@ function treeNodesProblems(doc: SheetDoc): QAWarning[] {
 export function solvedRelation(p: SheetVar): { lhs: string; rhs: string } | undefined {
   if (constrained(p)) return { lhs: p.designConstraint.lhs, rhs: p.designConstraint.rhs };
   return torn(p) ? { lhs: p.name, rhs: p.solveFor } : undefined;
-}
-
-/**
- * How one level of a tree solves its own solved params (the top level of `doc`): grouped into the
- * sets that depend on each other, in an order where every set comes after the ones its relations
- * read. Each set is a list of param names in document order; a set of one is solved by one search,
- * a set of several by repeated sweeps (see solveNode in eval.ts).
- *
- * The edges are the RESIDUAL reading of each relation (exprRoots): which other solved params of
- * this level it reaches. Children are not part of it — a child solves its own params inside every
- * evaluation of this level, so they are functions of this level's values, never unknowns beside
- * them. The sets are the strongly connected components of those edges; with no edge between two
- * sets, document order decides, so the plan is a function of the document alone.
- */
-export function solvePlan(doc: SheetDoc): string[][] {
-  const solved = doc.params.filter(engineSolved);
-  const names = solved.map((p) => p.name);
-  const reads = new Map<string, string[]>();
-  for (const p of solved) {
-    const rel = solvedRelation(p) as { lhs: string; rhs: string };
-    const { constraints } = exprRoots(doc, '', `(${rel.lhs}) - (${rel.rhs})`, {
-      residual: p.name,
-    });
-    const deps = new Set(constraints);
-    // Document order, so the walk below visits neighbours deterministically.
-    reads.set(
-      p.name,
-      names.filter((n) => deps.has(n)),
-    );
-  }
-  // Tarjan's algorithm. A component is emitted once everything it reads has been, which is the
-  // order to solve in.
-  const out: string[][] = [];
-  const index = new Map<string, number>();
-  const low = new Map<string, number>();
-  const stack: string[] = [];
-  const onStack = new Set<string>();
-  const connect = (v: string): void => {
-    index.set(v, index.size);
-    low.set(v, index.get(v) as number);
-    stack.push(v);
-    onStack.add(v);
-    for (const w of reads.get(v) ?? []) {
-      if (!index.has(w)) {
-        connect(w);
-        low.set(v, Math.min(low.get(v) as number, low.get(w) as number));
-      } else if (onStack.has(w)) low.set(v, Math.min(low.get(v) as number, index.get(w) as number));
-    }
-    if (low.get(v) === index.get(v)) {
-      const set = new Set<string>();
-      let w: string;
-      do {
-        w = stack.pop() as string;
-        onStack.delete(w);
-        set.add(w);
-      } while (w !== v);
-      out.push(names.filter((n) => set.has(n)));
-    }
-  };
-  for (const n of names) if (!index.has(n)) connect(n);
-  return out;
 }
 
 /**

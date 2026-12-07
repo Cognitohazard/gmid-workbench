@@ -2328,7 +2328,7 @@ export function simplifiedText(r: SimplifiedReport): FindingText {
       t`The simplified values were not used, since the full circuit cannot size ${partName(u.device)} at them.`,
     );
   if (!st?.unsized?.length)
-    for (const f of st?.refused ?? [])
+    for (const f of (st?.refused ?? []).filter((f) => st?.grouped.includes(f.name)))
       fromMiddle.push(
         t`On the simplified circuit, ${nm(f.name)} is ${quantityText(f.value, f.unit)}, ${f.side} wire ${nm(f.wire)} at ${quantityText(f.at, f.unit)}.`,
         t`The full circuit's wiring puts it ${f.side === 'below' ? 'above' : 'below'} that wire, so it was held at the middle of its range.`,
