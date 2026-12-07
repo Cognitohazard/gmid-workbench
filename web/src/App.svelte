@@ -1205,8 +1205,7 @@
     screen = null;
     dashboard = null;
     layoutLost = null;
-    sizerOpen = false;
-    pickerOpen = false;
+    view = 'viewer';
     importError = null;
     storeSkipped = [];
     storeFailed = [];
@@ -1258,8 +1257,7 @@
       screen = null;
       conditionNotes = [];
       importError = null;
-      sizerOpen = false;
-      pickerOpen = false;
+      view = 'viewer';
       // The registry is saved only while the bench holds a table: say here that it holds none.
       saveJSON(REG_KEY, { v: REGISTRY_VERSION, order: [], active: 0, nominalByFamily, dimensions });
       return;
@@ -1307,13 +1305,37 @@
     void loadFiles(e.dataTransfer?.files);
   }
 
-  // ── Sizing panel (the "design" workflow). The whole feature lives in <Sizer>; App
-  // owns only the open/close toggle and renders it (against the active device + bias)
-  // while open.
-  let sizerOpen = $state(false);
-  // ── Topology picker (the "which design-type" workflow). Same shape as the sizer: App owns
-  // the toggle and renders it while open, inside the device guard — the search needs a table.
-  let pickerOpen = $state(false);
+  // ── The app's views, one tab each: the viewer (the dashboard of charts and sheets), the sizer
+  // (bind any two, read the rest) and the picker (search the library for a design type). Each
+  // takes the full width; the sizer and the picker need a table, so they are offered once one is
+  // loaded.
+  type View = 'viewer' | 'sizer' | 'picker';
+  const VIEWS: readonly { id: View; label: string; title: string }[] = [
+    { id: 'viewer', label: 'Viewer', title: 'charts and design sheets on the loaded tables' },
+    { id: 'sizer', label: 'Sizer', title: CONTROL_HELP.size },
+    { id: 'picker', label: 'Picker', title: CONTROL_HELP.picker },
+  ];
+  let view = $state<View>('viewer');
+  let viewTabs = $state<HTMLElement>();
+  /** The tab strip's keyboard model: the arrows move the selection, and focus follows it. */
+  function onViewKey(e: KeyboardEvent): void {
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+    e.preventDefault();
+    const i = VIEWS.findIndex((v) => v.id === view);
+    const n = VIEWS.length;
+    view = VIEWS[(i + (e.key === 'ArrowRight' ? 1 : -1) + n) % n].id;
+    void tick().then(() =>
+      viewTabs?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus(),
+    );
+  }
+
+  // ── The QA summary: one line for the active table, open to its findings while it has any and
+  // closed when it is clean. A click opens or closes it; choosing another table starts it again
+  // from that table's state.
+  let qaOpen = $derived(warnings.length > 0);
+  /** How many of the other loaded tables carry findings of their own. */
+  const qaOthers = $derived(tables.filter((t, i) => i !== activeIdx && t.warnings.length).length);
+  let fileInput = $state<HTMLInputElement>();
 
   // ── The process switch. The header names the process of the active device; another process is
   // one click away, and the click moves the active device and every block bound by name to a
@@ -1762,18 +1784,25 @@
   <span class="loadgroup">
     <!-- `multiple`: one file carries one table, so a device's corners arrive as a selection of
          files — which is imported as ONE transaction (see loadFiles). -->
-    <label
-      class="load"
-      title="load mostab .csv characterization tables (several at once — one per corner), or a design-sheet .json"
-    >
-      Load .csv / .json
+    <!-- A real button in the tab order; the file input it opens is labelled and hidden. -->
+    <span class="load">
+      <button
+        type="button"
+        class="btn"
+        onclick={() => fileInput?.click()}
+        title="load mostab .csv characterization tables (several at once — one per corner), or a design-sheet .json"
+        data-load>Load tables</button
+      >
       <input
+        bind:this={fileInput}
         type="file"
         multiple
         accept=".csv,.txt,text/csv,.json,application/json"
+        aria-label="mostab .csv tables or a design-sheet .json"
+        tabindex="-1"
         onchange={(e) => loadFiles((e.currentTarget as HTMLInputElement).files)}
       />
-    </label>
+    </span>
     <!-- Applies to the next import (picker or drop); starts at the default set in ⚙. -->
     <label class="keepnext" title={CONTROL_HELP.keepNext}>
       <input
@@ -1784,17 +1813,6 @@
       />keep after reload
     </label>
   </span>
-  {#if device}<button
-      class="btn size"
-      class:on={sizerOpen}
-      onclick={() => (sizerOpen = !sizerOpen)}
-      title={CONTROL_HELP.size}>size</button
-    ><button
-      class="btn pick"
-      class:on={pickerOpen}
-      onclick={() => (pickerOpen = !pickerOpen)}
-      title={CONTROL_HELP.picker}>pick</button
-    >{/if}
   <button
     class="btn gear"
     aria-label="Settings"
@@ -1804,7 +1822,7 @@
   >
 </header>
 <!-- The viewer's sweep and bias controls: what every chart on the dashboard is drawn against. -->
-{#if dashboard}
+{#if dashboard && view !== 'picker'}
   <div class="viewbar" data-viewbar>
     <label class="axis"
       >sweep
@@ -1980,12 +1998,38 @@
   <!-- One selection can partly succeed: the files that failed are named here even when the
        rest of the batch loaded, so the line says "not imported", not "the import failed". -->
   <div class="qa error">not imported — {importError}</div>
-{:else if warnings.length}
-  <div class="qa">
-    <strong>QA</strong>
-    {#each warnings as w}<span class="w {w.severity}" title={w.location ?? ''}
-        >{w.rule}: {w.message}</span
-      >{/each}
+{:else if device}
+  <!-- The QA summary of the active table: one line, opened on click to the findings. -->
+  <div class="qa sum" class:open={qaOpen} data-qa>
+    <button
+      type="button"
+      class="qahead"
+      aria-expanded={qaOpen}
+      aria-controls="qa-list"
+      disabled={!warnings.length}
+      onclick={() => (qaOpen = !qaOpen)}
+      data-qa-toggle
+    >
+      {#if warnings.length}<span class="tw" aria-hidden="true">{qaOpen ? '▾' : '▸'}</span>{/if}
+      <strong>QA</strong>
+      <span class="g {warnings.length ? 'near' : 'ok'}" aria-hidden="true"
+        >{warnings.length ? '≈' : '✓'}</span
+      >
+      <span class="qat"
+        >{deviceKey(device)} — {warnings.length
+          ? `${warnings.length} ${warnings.length === 1 ? 'finding' : 'findings'}`
+          : 'no warnings'}{tables.length > 1
+          ? ` · ${qaOthers ? `${qaOthers} other ${qaOthers === 1 ? 'table has' : 'tables have'} findings` : 'the other tables are clean'}`
+          : ''}</span
+      >
+    </button>
+    {#if warnings.length}
+      <div id="qa-list" class="qalist" hidden={!qaOpen}>
+        {#each warnings as w}<span class="w {w.severity}" title={w.location ?? ''}
+            >{w.rule}: {w.message}</span
+          >{/each}
+      </div>
+    {/if}
   </div>
 {/if}
 
@@ -2173,7 +2217,34 @@
   </nav>
 {/if}
 
-{#if dashboard && activeTab}
+{#if device}
+  <!-- The app's views. Each takes the full width under the bench. -->
+  <div
+    class="apptabs"
+    role="tablist"
+    aria-label="views"
+    tabindex={-1}
+    bind:this={viewTabs}
+    onkeydown={onViewKey}
+  >
+    {#each VIEWS as v (v.id)}
+      <button
+        type="button"
+        role="tab"
+        id={`view-${v.id}`}
+        class="vtab"
+        class:on={view === v.id}
+        aria-selected={view === v.id}
+        aria-controls={`pane-${v.id}`}
+        tabindex={view === v.id ? 0 : -1}
+        title={v.title}
+        onclick={() => (view = v.id)}
+        data-view={v.id}>{v.label}</button
+      >
+    {/each}
+  </div>
+{/if}
+{#if dashboard && activeTab && (view === 'viewer' || !device)}
   {@const d = dashboard}
   <div
     class="tabs"
@@ -2238,8 +2309,43 @@
   ondragleave={() => (dragging = false)}
   ondrop={onDrop}
 >
+  <!-- Every view stays mounted while a table is loaded, so a search, a sizing or a chart keeps
+       its state when the designer looks at another tab; only the selected one is shown. -->
+  {#if device}
+    <div
+      class="pane"
+      id="pane-sizer"
+      role="tabpanel"
+      aria-labelledby="view-sizer"
+      hidden={view !== 'sizer'}
+    >
+      <Sizer {device} {sharedBias} />
+    </div>
+    <div
+      class="pane"
+      id="pane-picker"
+      role="tabpanel"
+      aria-labelledby="view-picker"
+      hidden={view !== 'picker'}
+    >
+      <Picker
+        {bench}
+        onOpen={(doc, params) => {
+          addSheetPanel(doc, params);
+          view = 'viewer';
+        }}
+      />
+    </div>
+  {/if}
   {#if device && dashboard && activeTab}
-    <div class="grid" style:--cols={activeTab.cols}>
+    <div
+      class="grid"
+      id="pane-viewer"
+      role="tabpanel"
+      aria-labelledby="view-viewer"
+      hidden={view !== 'viewer'}
+      style:--cols={activeTab.cols}
+    >
       {#each activeTab.panels as cfg (cfg.id)}
         <Panel
           {device}
@@ -2272,18 +2378,12 @@
         <p class="empty">no panels — use <strong>+ panel</strong> above</p>
       {/if}
     </div>
-    {#if sizerOpen}
-      <Sizer {device} {sharedBias} />
-    {/if}
-    {#if pickerOpen}
-      <Picker {bench} onOpen={(doc, params) => addSheetPanel(doc, params)} />
-    {/if}
   {:else}
     <div class="welcome">
       <h2>No device loaded</h2>
       <p>
-        Import a mostab <code>.csv</code> to begin — use <strong>Load .csv</strong> above, or drop a file
-        here.
+        Import a mostab <code>.csv</code> to begin — use <strong>Load tables</strong> above, or drop a
+        file here.
       </p>
       <p class="hint">
         The app ships with no built-in data. Load your team's characterization tables, or generate
@@ -2424,7 +2524,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .load,
   .btn {
     cursor: pointer;
     font: inherit;
@@ -2474,6 +2573,109 @@
   .qa.warning {
     display: block;
     color: var(--near);
+  }
+  /* The summary line: one row the height of a QA line, opening to the findings below it. */
+  .qa.sum {
+    display: block;
+    padding: 0;
+    background: var(--sunk);
+  }
+  .qahead {
+    display: flex;
+    gap: var(--s-2);
+    align-items: baseline;
+    width: 100%;
+    min-height: 1.625rem;
+    box-sizing: border-box;
+    padding: var(--s-1) var(--s-3);
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    /* after the font shorthand, which would reset it: one 26 px line */
+    line-height: 1.125rem;
+    text-align: left;
+    cursor: pointer;
+  }
+  .qahead:disabled {
+    cursor: default;
+    color: inherit;
+  }
+  .qahead:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
+  }
+  .qahead strong {
+    font-family: var(--sans);
+    font-size: 0.6875rem;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+  }
+  .qahead .tw {
+    color: var(--muted);
+    width: 1em;
+  }
+  .qahead .qat {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .qalist {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s-1) 0.9rem;
+    padding: 0 var(--s-3) var(--s-2) 2.25rem;
+  }
+  /* The app's views: 32 px tabs under the bench. */
+  .apptabs {
+    display: flex;
+    align-items: flex-end;
+    gap: var(--s-0);
+    height: 2rem;
+    box-sizing: border-box;
+    flex-shrink: 0;
+    padding: 0 var(--s-3);
+    border-bottom: 1px solid var(--rule);
+  }
+  .vtab {
+    font: var(--t-row);
+    padding: 0.375rem var(--s-3);
+    border: 1px solid transparent;
+    border-bottom: 0;
+    border-radius: 4px 4px 0 0;
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .vtab.on {
+    border-color: var(--rule);
+    background: var(--bg);
+    color: var(--ink);
+    font-weight: 600;
+    margin-bottom: -1px;
+    padding-bottom: calc(0.375rem + 1px);
+  }
+  .vtab:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
+  }
+  /* A full-width view: the sizer or the picker takes the whole width under the tabs. */
+  .pane {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    overflow: auto;
+  }
+  .pane[hidden],
+  .grid[hidden],
+  .qalist[hidden] {
+    display: none;
+  }
+  .pane > :global(.sizer),
+  .pane > :global(.picker) {
+    width: auto;
+    flex: 1 1 auto;
+    border-left: 0;
   }
   .qa .w::before {
     content: '';

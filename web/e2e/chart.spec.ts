@@ -152,7 +152,7 @@ test('importer: loads a mostab CSV, swaps the device, surfaces QA, seeds the siz
 
   // The matching panel seeds A_Vth / A_β from the table's Pelgrom metadata, not generic
   // defaults: # AVT 3.5e-9 V·m → 3.5 mV·µm, # ABETA 2e-8 ·m → 2 %·µm.
-  await page.locator('header button.size').click();
+  await page.locator('[data-view="sizer"]').click();
   const sizer = page.locator('aside.sizer');
   await expect(sizer.getByPlaceholder('mV·µm')).toHaveValue('3.5');
   await expect(sizer.getByPlaceholder('%·µm')).toHaveValue('2');
@@ -160,7 +160,7 @@ test('importer: loads a mostab CSV, swaps the device, surfaces QA, seeds the siz
   // The 1/f corner seeds from # FCO: 2e6 too, shown in engineering notation.
   await expect(sizer.getByPlaceholder('Hz · e.g. 1meg')).toHaveValue('2meg');
   await expect(sizer.locator('[data-fco-from]')).toHaveText('from the device (# FCO:)');
-  await page.locator('header button.size').click(); // close
+  await page.locator('[data-view="viewer"]').click(); // back to the viewer
 
   // Switch back to the demo via the device strip (the import accumulated, so both are loaded).
   // QA follows the ACTIVE device: the import's gm-consistency warning is gone — the demo has its
@@ -237,7 +237,7 @@ test('templates: the menu only offers plots the active device can compute', asyn
 test('size: bind any two of {gm, gm/ID, ID} → width, vgs, feasibility', async ({ page }) => {
   await page.goto('/');
   await loadDemo(page);
-  await page.locator('header button.size').click();
+  await page.locator('[data-view="sizer"]').click();
   const sizer = page.locator('aside.sizer');
   await expect(sizer).toBeVisible();
   await expect(sizer).toContainText('enter exactly two'); // nothing entered yet
@@ -326,7 +326,7 @@ test('size: bind any two of {gm, gm/ID, ID} → width, vgs, feasibility', async 
   // The entered problem survives a reload with the bench: reopening the sizer brings
   // back the typed bind pair, not a blank panel to refill.
   await page.reload();
-  await page.locator('header button.size').click();
+  await page.locator('[data-view="sizer"]').click();
   await expect(page.locator('aside.sizer').getByPlaceholder('1/V')).toHaveValue('60');
   await expect(page.locator('aside.sizer').getByPlaceholder('A · e.g. 100u')).toHaveValue('100u');
 });
@@ -336,7 +336,7 @@ test('size: a spec-first bind — fT sets the operating point, and an unreachabl
 }) => {
   await page.goto('/');
   await loadDemo(page);
-  await page.locator('header button.size').click();
+  await page.locator('[data-view="sizer"]').click();
   const sizer = page.locator('aside.sizer');
   const lSelect = sizer.locator('select').first();
 
@@ -376,7 +376,7 @@ test('size: the pair in force is named, the rest is worked out, and releasing on
 }) => {
   await page.goto('/');
   await loadDemo(page);
-  await page.locator('header button.size').click();
+  await page.locator('[data-view="sizer"]').click();
   const sizer = page.locator('aside.sizer');
   const field = (k: string) => sizer.locator(`[data-bind="${k}"]`);
 
@@ -420,7 +420,7 @@ test('size: a coefficient that is a placeholder, not from the process, reads amb
 }) => {
   await page.goto('/');
   await loadDemo(page);
-  await page.locator('header button.size').click();
+  await page.locator('[data-view="sizer"]').click();
   const sizer = page.locator('aside.sizer');
   // The demo declares no Pelgrom coefficients: both fields are the amber placeholder state.
   const abeta = sizer.locator('label.fld', { has: page.locator('#sz-abeta') });
