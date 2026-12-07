@@ -6,17 +6,13 @@
   // from the file's own header when a dimension is added, is declared. Every QA finding on a table
   // is counted on its row and listed in place. Nothing here is stored or sent anywhere: the bench
   // applies the result.
-  import {
-    dimensionName,
-    validateFile,
-    type ConditionDimension,
-    type DeviceTable,
-  } from '@gmid/mostab-core';
+  import { dimensionName, type ConditionDimension, type DeviceTable } from '@gmid/mostab-core';
   import {
     addDimension,
     applyRows,
     deviceFit,
     groupSummary,
+    plural,
     isAssumed,
     polarityLabel,
     processGroups,
@@ -69,22 +65,29 @@
 
   const dimNames = $derived(dimensions.map((d) => dimensionName(d.name)));
   const groups = $derived(processGroups(rows));
-  /** Each table's QA, as its file raises it: read once, since the screen never edits a table. */
-  // svelte-ignore state_referenced_locally
-  const qa = initialRows.map((r) => validateFile(r.table, r.name));
   /** The rows whose QA list is open. */
   let qaOpen = $state<number[]>([]);
   const toggleQA = (i: number): void => {
     qaOpen = qaOpen.includes(i) ? qaOpen.filter((k) => k !== i) : [...qaOpen, i];
   };
   const GLYPH = { ok: '✓', near: '≈', fail: '✗' } as const;
-  const SEVERITY = { error: 'fail', warning: 'near', info: 'near' } as const;
+  /** An item's glyph by severity: a note is marked as information, not as a limit reached. */
+  const ITEM = {
+    error: ['fail', '✗'],
+    warning: ['near', '≈'],
+    info: ['und', 'i'],
+  } as const;
   const files = $derived(new Set(rows.map((r) => r.name)).size + failed.length);
+  const FILLED = 'filled in: the file does not declare it';
+  /** What describes a row's field: that the importer filled it in, and the row's refusal. */
+  const describedBy = (assumed: boolean, i: number): string | undefined =>
+    [assumed ? 'import-filled' : '', rows[i].error ? `rowerr-${i}` : '']
+      .filter(Boolean)
+      .join(' ') || undefined;
   const cap = (n: string): string => n.charAt(0).toUpperCase() + n.slice(1);
   const cols = $derived(dimNames.length + 5);
-  const count = (k: number, one: string, many: string): string => `${k} ${k === 1 ? one : many}`;
   const subtitle = $derived(
-    `${mode === 'new' ? `from ${count(files, 'file', 'files')}` : count(rows.length, 'table', 'tables')} · ${count(groups.length, 'process', 'processes')}`,
+    `${mode === 'new' ? `from ${plural(files, 'file', 'files')}` : plural(rows.length, 'table', 'tables')} · ${plural(groups.length, 'process', 'processes')}`,
   );
   /** Every device a row can be assigned to without typing it: the bench's and the batch's, as
    *  their files name them (not as a row is being retyped). */
@@ -164,7 +167,7 @@
   <div class="title">
     <h2 id="import-title">
       {mode === 'new'
-        ? `Import ${rows.length} ${rows.length === 1 ? 'table' : 'tables'}`
+        ? `Import ${plural(rows.length, 'table', 'tables')}`
         : 'Conditions of the loaded tables'}
     </h2>
     <span class="sub" data-import-sub>{subtitle}</span>
@@ -179,7 +182,7 @@
       <span class="g fail" aria-hidden="true">✗</span>
       <div>
         <p>
-          {failed.length === 1 ? '1 file is' : `${failed.length} files are`} not imported:
+          {plural(failed.length, 'file is', 'files are')} not imported:
         </p>
         <ul class="failed">
           {#each failed as f (f.name)}
@@ -222,7 +225,7 @@
           </tr>
           {#each g.rows as i (i)}
             {@const r = rows[i]}
-            {@const sum = qaSummary(qa[i])}
+            {@const sum = qaSummary(r.warnings)}
             <tr data-row={r.name} class:bad={!!r.error}>
               <td class="file v">{r.name}</td>
               <td class="v" data-process>
@@ -234,9 +237,9 @@
                     data-cell="device"
                     class:assumed={isAssumed(r, 'device')}
                     data-assumed={isAssumed(r, 'device') ? 'device' : undefined}
-                    title={isAssumed(r, 'device')
-                      ? 'filled in: the file does not declare it'
-                      : undefined}
+                    title={isAssumed(r, 'device') ? FILLED : undefined}
+                    aria-describedby={describedBy(isAssumed(r, 'device'), i)}
+                    aria-invalid={r.error ? 'true' : undefined}
                     list="import-devices"
                     value={r.cells.device ?? ''}
                     placeholder="device"
@@ -251,8 +254,8 @@
                   </div>{/if}
               </td>
               <td class="v" data-polarity>
-                {#if r.table.meta.polarity}{polarityLabel(r.table)}{:else}<span class="faint"
-                    >{polarityLabel(r.table)}</span
+                {polarityLabel(r.table) ?? ''}{#if !r.table.meta.polarity}<span class="faint"
+                    >not declared</span
                   >{/if}
               </td>
               {#each dimNames as n (n)}
@@ -264,7 +267,9 @@
                       data-cell={n}
                       class:assumed
                       data-assumed={assumed ? n : undefined}
-                      title={assumed ? 'filled in: the file does not declare it' : undefined}
+                      title={assumed ? FILLED : undefined}
+                      aria-describedby={describedBy(assumed, i)}
+                      aria-invalid={r.error ? 'true' : undefined}
                       value={r.cells[n] ?? ''}
                       placeholder="not set"
                       aria-label="{r.name} {n}"
@@ -282,7 +287,7 @@
                     class="btn quiet"
                     data-qa-toggle={r.name}
                     aria-expanded={qaOpen.includes(i)}
-                    aria-controls="qa-{i}"
+                    aria-controls={qaOpen.includes(i) ? `qa-${i}` : undefined}
                     onclick={() => toggleQA(i)}
                     ><span class="g {sum.status}" aria-hidden="true">{GLYPH[sum.status]}</span>
                     {sum.text}</button
@@ -294,10 +299,10 @@
               <tr class="qalist" id="qa-{i}" data-qa-list={r.name}>
                 <td colspan={cols}>
                   <ul class="pin">
-                    {#each qa[i] as w, k (k)}
-                      {@const st = SEVERITY[w.severity]}
+                    {#each r.warnings as w, k (k)}
+                      {@const [st, glyph] = ITEM[w.severity]}
                       <li data-severity={w.severity}>
-                        <span class="g {st}" aria-hidden="true">{GLYPH[st]}</span>
+                        <span class="g {st}" aria-hidden="true">{glyph}</span>
                         <span
                           ><span class="v rule">{w.rule}</span>
                           {w.message}{#if w.location}<span class="loc">{` · ${w.location}`}</span
@@ -311,7 +316,7 @@
             {/if}
             {#if r.error}
               <tr class="rowerr">
-                <td colspan={cols} data-row-error={r.name}>
+                <td colspan={cols} data-row-error={r.name} id="rowerr-{i}">
                   <div class="pin">
                     <span class="g fail" aria-hidden="true">✗</span>{r.error}
                   </div>
@@ -322,6 +327,7 @@
         {/each}
       </tbody>
     </table>
+    <span id="import-filled" hidden>{FILLED}</span>
     <datalist id="import-devices">
       {#each deviceChoices as d (d)}<option value={d}></option>{/each}
     </datalist>
@@ -348,15 +354,13 @@
   </div>
   <div class="actions">
     <button class="btn primary" onclick={confirm} data-import-confirm
-      >{mode === 'new'
-        ? `Import ${rows.length} ${rows.length === 1 ? 'table' : 'tables'}`
-        : 'Apply'}</button
+      >{mode === 'new' ? `Import ${plural(rows.length, 'table', 'tables')}` : 'Apply'}</button
     >
     <button class="btn" onclick={oncancel} data-import-cancel>Cancel</button>
     {#if mode === 'new'}
       <span class="note" data-import-retention>
         {stored
-          ? 'Kept in this browser after import.'
+          ? 'Stored in this browser after import.'
           : 'For this session only: not kept in this browser.'} Nothing leaves the machine.
       </span>
     {/if}
@@ -428,8 +432,8 @@
     font-size: 0.78125rem;
   }
   .it tr.gp td {
-    font-weight: 650;
-    font-size: 0.75rem;
+    font: var(--t-head);
+    color: var(--ink);
     background: var(--sunk);
     padding-left: 6px;
     height: 24px;

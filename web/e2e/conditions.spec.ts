@@ -469,7 +469,7 @@ test('import screen: rows are grouped by process, with their polarity and every 
     { name: 'a-tt.csv', text: demoWith({ add: ['# pdk: demo_a'] }) },
     {
       name: 'a-ss.csv',
-      text: demoWith({ add: ['# pdk: demo_a'] }).replace('# corner: tt', '# corner: ss'),
+      text: demoWith({ add: ['# pdk: DEMO_A'] }).replace('# corner: tt', '# corner: ss'),
     },
     { name: 'a-pmos.csv', text: PMOS.replace(/^(# device:.*)$/m, '$1\n# pdk: demo_a') },
     { name: 'b-tt.csv', text: demoWith({ add: ['# pdk: demo_b'] }) },
@@ -480,7 +480,8 @@ test('import screen: rows are grouped by process, with their polarity and every 
   await expect(screen.locator('h2')).toHaveText('Import 5 tables');
   await expect(screen.locator('[data-import-sub]')).toHaveText(/from 6 files · 3 processes/);
 
-  // One head per process, in the order the files came, counting what each holds.
+  // One head per process, in the order the files came, counting what each holds; a process is
+  // one whatever its letter case, as the bench groups it.
   const heads = screen.locator('tr[data-process-group]');
   await expect(heads).toHaveCount(3);
   await expect(heads.nth(0)).toHaveText(/demo_a · 3 tables · 2 devices · 2 conditions/);
@@ -506,7 +507,7 @@ test('import screen: rows are grouped by process, with their polarity and every 
   const list = screen.locator('[data-qa-list="raw.csv"] li');
   await expect(list).toHaveCount(count);
   await expect(screen.locator('[data-qa-list="raw.csv"]')).toContainText('no-temp');
-  await expect(screen.locator('[data-import-retention]')).toContainText('Kept in this browser');
+  await expect(screen.locator('[data-import-retention]')).toContainText('Stored in this browser');
   await screen.screenshot({ path: `${SCREENS}/import-screen-grouped.png` });
   await qa.click();
   await expect(screen.locator('[data-qa-list="raw.csv"]')).toHaveCount(0);
@@ -516,6 +517,10 @@ test('import screen: rows are grouped by process, with their polarity and every 
   await page.locator('[data-import-confirm]').click();
   await expect(row(page, 'a-tt.csv')).toHaveClass(/bad/);
   await expect(page.locator('[data-row-error="a-tt.csv"]')).toContainText('device name');
+  await expect(row(page, 'a-tt.csv').locator('input[data-cell="device"]')).toHaveAttribute(
+    'aria-invalid',
+    'true',
+  );
   await expect(screen).toBeVisible();
   await page.locator('[data-import-cancel]').click();
   await expect(page.getByText(/broken\.csv/)).toBeVisible();

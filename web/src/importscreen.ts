@@ -40,7 +40,13 @@ export interface ImportRow {
   declared: string[];
   /** Why this row's values cannot be applied; set by `applyRows`. */
   error?: string;
+  /** Every QA finding on the table as it was read or stored, as its import raised it. */
+  warnings: readonly QAWarning[];
 }
+
+/** `k` and the noun for it, singular or plural. */
+export const plural = (k: number, one: string, many: string): string =>
+  `${k} ${k === 1 ? one : many}`;
 
 const names = (dims: readonly ConditionDimension[]): string[] =>
   dims.map((d) => dimensionName(d.name));
@@ -71,6 +77,7 @@ export function rowOf(
   name: string,
   table: DeviceTable,
   dimensions: readonly ConditionDimension[],
+  warnings: readonly QAWarning[] = [],
 ): ImportRow {
   const cond = conditionOf(table.id);
   const cells: Record<string, string> = { device: table.id.device };
@@ -78,7 +85,7 @@ export function rowOf(
     const v = valueIn(cond, n);
     cells[n] = v === undefined ? '' : String(v);
   }
-  return { name, table, cells, declared: [] };
+  return { name, table, cells, declared: [], warnings };
 }
 
 /** Whether a row's value in one dimension was filled in by the importer and not typed since. */
@@ -251,14 +258,16 @@ export interface ProcessGroup {
 /** The rows grouped by the process each table declares (`# pdk:`), in order of first appearance.
  *  Read from the table, so a row keeps its group while its device and condition are edited. */
 export function processGroups(rows: readonly ImportRow[]): ProcessGroup[] {
-  const groups: { process: string; rows: number[] }[] = [];
+  const groups: { process: string; key: string; rows: number[] }[] = [];
   rows.forEach((r, i) => {
+    // Case-insensitive, as the bench groups devices; the first spelling names the group.
     const process = pdkOf(r.table);
-    const g = groups.find((x) => x.process === process);
+    const key = process.toLowerCase();
+    const g = groups.find((x) => x.key === key);
     if (g) g.rows.push(i);
-    else groups.push({ process, rows: [i] });
+    else groups.push({ process, key, rows: [i] });
   });
-  return groups;
+  return groups.map(({ process, rows }) => ({ process, rows }));
 }
 
 /** A group's head: how many tables, devices and conditions it holds, as the screen shows them
@@ -269,23 +278,30 @@ export function groupSummary(
   dimensions: readonly string[],
 ): string {
   const of = group.rows.map((i) => rows[i]);
-  const devices = new Set(of.map((r) => (r.cells.device ?? '').trim().toLowerCase()));
+  // A device is a name and a declared polarity, as the bench groups it.
+  const devices = new Set(
+    of.map((r) =>
+      JSON.stringify([
+        (r.cells.device ?? '').trim().toLowerCase(),
+        r.table.meta.polarity?.device ?? '',
+      ]),
+    ),
+  );
   const conditions = new Set(
     of.map((r) => JSON.stringify(dimensions.map((d) => (r.cells[d] ?? '').trim()))),
   );
-  const n = (k: number, one: string, many: string): string => `${k} ${k === 1 ? one : many}`;
   return [
-    n(of.length, 'table', 'tables'),
-    n(devices.size, 'device', 'devices'),
-    n(conditions.size, 'condition', 'conditions'),
+    plural(of.length, 'table', 'tables'),
+    plural(devices.size, 'device', 'devices'),
+    plural(conditions.size, 'condition', 'conditions'),
   ].join(' · ');
 }
 
-/** The polarity a table declares, as the screen says it: a declared PMOS export is accepted
+/** The polarity a table declares, as the screen says it (undefined when it declares none): a declared PMOS export is accepted
  *  signed and its value columns are read as magnitudes, which the label says. */
-export function polarityLabel(table: DeviceTable): string {
+export function polarityLabel(table: DeviceTable): string | undefined {
   const p = table.meta.polarity;
-  if (!p) return 'not declared';
+  if (!p) return undefined;
   // A declared PMOS export is read in the signed convention and folded to magnitudes on import.
   return p.device === 'n' ? 'NMOS' : 'PMOS, signed';
 }
@@ -299,8 +315,8 @@ export function qaSummary(warnings: readonly QAWarning[]): {
   const n = warnings.length;
   if (!n) return { status: 'ok', text: 'no warnings' };
   const errors = warnings.filter((w) => w.severity === 'error').length;
-  const text = `${n} ${n === 1 ? 'warning' : 'warnings'}`;
+  const text = plural(n, 'warning', 'warnings');
   return errors
-    ? { status: 'fail', text: `${text}, ${errors} ${errors === 1 ? 'error' : 'errors'} among them` }
+    ? { status: 'fail', text: `${text}, ${plural(errors, 'error', 'errors')} among them` }
     : { status: 'near', text };
 }

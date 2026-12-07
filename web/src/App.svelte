@@ -706,7 +706,13 @@
   /** One file, read and parsed but not yet committed to anything. */
   type Staged =
     | { kind: 'sheet'; name: string; text: string }
-    | { kind: 'tables'; name: string; tables: readonly DeviceTable[] }
+    | {
+        kind: 'tables';
+        name: string;
+        tables: readonly DeviceTable[];
+        /** The QA the import raised on the file's table, shown on the import screen. */
+        warnings: readonly QAWarning[];
+      }
     | { kind: 'failed'; name: string; error: string };
 
   /**
@@ -741,7 +747,12 @@
             dimensions,
           });
           return result.ok
-            ? { kind: 'tables', name: file.name, tables: result.dataset.tables }
+            ? {
+                kind: 'tables',
+                name: file.name,
+                tables: result.dataset.tables,
+                warnings: result.dataset.warnings,
+              }
             : {
                 kind: 'failed',
                 name: file.name,
@@ -767,7 +778,7 @@
       } else if (s.kind === 'sheet') {
         const err = importSheetJSON(s.name, s.text);
         if (err) errors.push(`${s.name}: ${err}`);
-      } else for (const t of s.tables) rows.push(rowOf(s.name, t, dimensions));
+      } else for (const t of s.tables) rows.push(rowOf(s.name, t, dimensions, s.warnings));
     }
     if (!rows.length) {
       importError = errors.length ? errors.join(' · ') : null;
@@ -857,7 +868,7 @@
   function openConditions(): void {
     screen = {
       mode: 'stored',
-      rows: tables.map((d) => rowOf(deviceKey(d.table), d.table, dimensions)),
+      rows: tables.map((d) => rowOf(deviceKey(d.table), d.table, dimensions, d.warnings)),
     };
   }
 
