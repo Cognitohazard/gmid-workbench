@@ -75,7 +75,7 @@ test('margin chart: lines styled by check kind, and the span the engine could no
   const chart = sp.locator('.pchart');
   await expect(chart).toHaveAttribute('data-uncalculated', /^850m–\S+ \S+–1\.45$/);
   await expect(sp.locator('[data-uncalculated-note]')).toContainText(
-    'the engine could not calculate the design there',
+    'where the engine could not calculate the design',
   );
 
   // One named result plotted instead of the margins: a single requirement-style line in s1,

@@ -212,7 +212,12 @@ export class ChartAdapter {
     const sameWidth =
       nextWidth.length === this.widths.length && nextWidth.every((w, i) => w === this.widths[i]);
     const nextLabels = data.endLabels ?? [];
-    const sameLabels = nextLabels.some(Boolean) === this.endLabels.some(Boolean);
+    // The labels are fixed on the series at construction and read by the end labels and the
+    // gutter, so a renamed line needs a rebuild too.
+    const sameLabels =
+      nextLabels.some(Boolean) === this.endLabels.some(Boolean) &&
+      data.lineLabels.length === this.lastData.lineLabels.length &&
+      data.lineLabels.every((l, i) => l === this.lastData.lineLabels[i]);
     const eff = effLog(data);
     const sameScale = eff.x === this.xLog && eff.y === this.yLog;
     // A fixed y-range is baked into the scale at construction, so a CHANGED one needs a rebuild
@@ -381,14 +386,19 @@ export class ChartAdapter {
           },
         ],
         setCursor: [(self: uPlot) => this.emitCursor(self)],
-        // The spans sit behind the lines: drawn after the grid, before the series.
-        drawAxes: [(self: uPlot) => this.drawSpans(self)],
-        // The zero line, reference marks and end labels re-draw on every paint (they live on the
+        // The spans and the zero line sit behind the lines: drawn after the grid, before the series, so
+        // a line lying exactly on its limit stays visible.
+        drawAxes: [
+          (self: uPlot) => {
+            this.drawSpans(self);
+            this.drawZero(self);
+          },
+        ],
+        // The reference marks and end labels re-draw on every paint (they live on the
         // canvas, so a zoom/refit repositions them for free). The hooks read their data live —
         // updating marks or spans needs no rebuild, just a redraw.
         draw: [
           (self: uPlot) => {
-            this.drawZero(self);
             this.drawMarks(self);
             this.drawEndLabels(self);
           },
@@ -409,10 +419,12 @@ export class ChartAdapter {
     const s = self.scales.y;
     if (this.yLog || s.min == null || s.max == null || !(s.min < 0 && s.max > 0)) return;
     const { ctx } = self;
-    const y = Math.round(self.valToPos(0, 'y', true)) + 0.5;
+    const lw = Math.max(1, Math.round(devicePixelRatio));
+    // A line of odd device width sits on a half pixel to stay crisp.
+    const y = Math.round(self.valToPos(0, 'y', true)) + (lw % 2 ? 0.5 : 0);
     ctx.save();
     ctx.strokeStyle = this.tok.ink;
-    ctx.lineWidth = devicePixelRatio;
+    ctx.lineWidth = lw;
     ctx.beginPath();
     ctx.moveTo(self.bbox.left, y);
     ctx.lineTo(self.bbox.left + self.bbox.width, y);
@@ -442,7 +454,7 @@ export class ChartAdapter {
       ctx.clip();
       ctx.strokeStyle = this.tok.rule;
       ctx.lineWidth = 2 * dpr;
-      const step = 6 * dpr;
+      const step = 6 * Math.SQRT2 * dpr; // 6 px between the 45° lines
       ctx.beginPath();
       for (let d = -bbox.height; d < w + bbox.height; d += step) {
         ctx.moveTo(left + d, bbox.top + bbox.height);

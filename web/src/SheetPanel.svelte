@@ -1210,14 +1210,20 @@
     if (plotted) return [{ color: SERIES[0], width: LINE.requirement, dash: null, label: true }];
     return checkLineStyles(swept.checks.map((r) => r.kind));
   });
-  /** Where along the knob the engine could not calculate the design: each run of samples without a
-   *  verdict, or whose verdict is undetermined, from the last calculated sample before it to the
-   *  first after it — or to a window edge pinned between them where the design stops being
-   *  calculated. The chart hatches these instead of reading a line across them. */
+  /** Where along the knob the engine did not calculate the design: each run of samples whose
+   *  verdict is undetermined (or absent) and where none of the sheet's requirements has a margin,
+   *  from the last calculated sample before it to the first after it — or to a window edge pinned
+   *  between them. A sample where only some requirement could not be evaluated is not hatched. A
+   *  check the problem does not touch (a block sized apart from it) keeps its line across the
+   *  hatch, as the engine keeps its value. A run where a device is read beyond its table is named
+   *  so, the words the window sentence uses for it. */
   const uncalculated = $derived.by((): ChartSpan[] => {
     if (!swept || swept.x.length === 0) return [];
     const x = swept.x;
-    const off = swept.verdicts.map((v) => v == null || v === 'undetermined');
+    const reqs = swept.checks.filter((c) => c.kind === 'spec' && !c.rangeEnd);
+    const off = swept.verdicts.map(
+      (v, k) => (v == null || v === 'undetermined') && reqs.every((c) => c.marginPct[k] == null),
+    );
     const out: ChartSpan[] = [];
     for (let i = 0; i < x.length; i++) {
       if (!off[i]) continue;
@@ -1225,12 +1231,19 @@
       while (j + 1 < x.length && off[j + 1]) j++;
       let lo = i > 0 ? x[i - 1] : x[i];
       let hi = j + 1 < x.length ? x[j + 1] : x[j];
+      let beyond = swept.outside.slice(i, j + 1).some((o) => o.length > 0);
       for (const w of swept.windows ?? []) {
         // A window that ends between the samples because the design is not calculated past it.
-        if (i > 0 && w.above?.length === 0 && w.hi > lo && w.hi < x[i]) lo = w.hi;
-        if (j + 1 < x.length && w.below?.length === 0 && w.lo < hi && w.lo > x[j]) hi = w.lo;
+        if (i > 0 && w.above?.length === 0 && w.hi > lo && w.hi < x[i]) {
+          lo = w.hi;
+          beyond ||= (w.aboveOutside?.length ?? 0) > 0;
+        }
+        if (j + 1 < x.length && w.below?.length === 0 && w.lo < hi && w.lo > x[j]) {
+          hi = w.lo;
+          beyond ||= (w.belowOutside?.length ?? 0) > 0;
+        }
       }
-      out.push({ lo, hi, label: 'not calculated' });
+      if (hi > lo) out.push({ lo, hi, label: beyond ? 'beyond the table' : 'not calculated' });
       i = j;
     }
     return out;
@@ -2941,9 +2954,12 @@
       </div>
       {#if uncalculated.length}
         <p class="feas" data-uncalculated-note>
-          Hatched: the engine could not calculate the design there ({uncalculated
-            .map((u) => `${fmt(u.lo)}${sweptUnit} to ${fmt(u.hi)}${sweptUnit}`)
-            .join(', ')}), so no line is read across it.
+          Hatched: {uncalculated
+            .map(
+              (u) =>
+                `${fmt(u.lo)}${sweptUnit} to ${fmt(u.hi)}${sweptUnit}, ${u.label === 'beyond the table' ? 'where a device is read beyond its table' : 'where the engine could not calculate the design'}`,
+            )
+            .join('; ')}.
         </p>
       {/if}
       {#if feasWindow}
