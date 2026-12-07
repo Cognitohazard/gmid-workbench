@@ -200,12 +200,12 @@ test('settings: the theme is system, light or dark, and the choice is kept', asy
   await choice('light').click();
   await expect(choice('light')).toHaveAttribute('aria-pressed', 'true');
   await expect(choice('auto')).toHaveAttribute('aria-pressed', 'false');
-  await expect.poll(token).toBe('#ffffff');
+  await expect.poll(token).toBe('#f3f6fa');
   await page.screenshot({ path: `${SCREENS}/settings-appearance.png` });
 
   // Kept across a reload.
   await page.reload();
-  await expect.poll(token).toBe('#ffffff');
+  await expect.poll(token).toBe('#f3f6fa');
   await openSettings(page, 'appearance');
   await expect(choice('light')).toHaveAttribute('aria-pressed', 'true');
 
@@ -216,7 +216,7 @@ test('settings: the theme is system, light or dark, and the choice is kept', asy
 
   // Back to system: the light system applies, and nothing of the choice is stored.
   await choice('auto').click();
-  await expect.poll(token).toBe('#ffffff');
+  await expect.poll(token).toBe('#f3f6fa');
   expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBeUndefined();
   expect(await appKeys(page)).not.toContain('gmid.settings');
 });
