@@ -98,7 +98,14 @@
   import { untrack } from 'svelte';
   import { describeBinding, deviceLabel, type Bench } from './families';
   import { tableUid, verdictLoss, type CornersBefore } from './dashboard';
-  import { PALETTE, type ChartData } from './chart';
+  import {
+    SERIES,
+    LINE,
+    checkLineStyles,
+    type ChartData,
+    type ChartSpan,
+    type LineStyle,
+  } from './chart';
   import { chartHost } from './chartHost.svelte';
   import { axisUnit, qFormula, qLabel, mathText, mathPlain } from './labels';
   import { CONTROL_HELP, SOLVER_HELP, VERDICT_TITLE, NOT_YET, PARTIAL_VALUES } from './help';
@@ -1377,8 +1384,9 @@
     return [...ids];
   });
 
-  // One line per check, margin as a percentage; advisory checks dashed (never gate). The
-  // y = 0 gridline is where a check sits exactly on its limit; PALETTE cycles the colours by default.
+  // One line per check, margin as a percentage, styled by the check's kind and then its order:
+  // requirements in the four series hues, advisory checks grey and dashed (never gate), physical
+  // limits thin ink. The y = 0 line, in ink, is where a check sits exactly on its limit.
   //
   // The y window is FIXED at ±MARGIN_CLIP%. Checks like slew rate scale linearly with the swept
   // current and run to several thousand percent, which auto-scales every check near its boundary
@@ -1386,18 +1394,75 @@
   // fall outside the window, so every feasibility edge survives; the data stays true (the chart
   // clips the view, the numbers are not clamped) and the checks table carries exact values.
   const MARGIN_CLIP = 100;
+  /** One style per drawn line, in the order the chart strokes them; the key reads the same. */
+  const lineStyles = $derived.by((): LineStyle[] => {
+    if (!swept) return [];
+    if (plotted) return [{ color: SERIES[0], width: LINE.requirement, dash: null, label: true }];
+    return checkLineStyles(swept.checks.map((r) => r.kind));
+  });
+  /** Where along the knob the engine did not calculate the design: each run of samples whose
+   *  verdict is undetermined (or absent) and where none of the sheet's requirements has a margin,
+   *  from the last calculated sample before it to the first after it — or to a window edge pinned
+   *  between them. A sample where only some requirement could not be evaluated is not hatched. A
+   *  check the problem does not touch (a block sized apart from it) keeps its line across the
+   *  hatch, as the engine keeps its value. A run where a device is read beyond its table is named
+   *  so, the words the window sentence uses for it. */
+  const uncalculated = $derived.by((): ChartSpan[] => {
+    if (!swept || swept.x.length === 0) return [];
+    const x = swept.x;
+    const reqs = swept.checks.filter((c) => c.kind === 'spec' && !c.rangeEnd);
+    const off = swept.verdicts.map(
+      (v, k) => (v == null || v === 'undetermined') && reqs.every((c) => c.marginPct[k] == null),
+    );
+    const out: ChartSpan[] = [];
+    for (let i = 0; i < x.length; i++) {
+      if (!off[i]) continue;
+      let j = i;
+      while (j + 1 < x.length && off[j + 1]) j++;
+      let lo = i > 0 ? x[i - 1] : x[i];
+      let hi = j + 1 < x.length ? x[j + 1] : x[j];
+      let beyond = swept.outside.slice(i, j + 1).some((o) => o.length > 0);
+      for (const w of swept.windows ?? []) {
+        // A window that ends between the samples because the design is not calculated past it.
+        if (i > 0 && w.above?.length === 0 && w.hi > lo && w.hi < x[i]) {
+          lo = w.hi;
+          beyond ||= (w.aboveOutside?.length ?? 0) > 0;
+        }
+        if (j + 1 < x.length && w.below?.length === 0 && w.lo < hi && w.lo > x[j]) {
+          hi = w.lo;
+          beyond ||= (w.belowOutside?.length ?? 0) > 0;
+        }
+      }
+      if (hi > lo) out.push({ lo, hi, label: beyond ? 'beyond the table' : 'not calculated' });
+      i = j;
+    }
+    return out;
+  });
   const chartData = $derived.by((): ChartData | null => {
     if (!swept || swept.x.length === 0) return null;
+    const styled = {
+      lineColors: lineStyles.map((l) => l.color),
+      lineWidth: lineStyles.map((l) => l.width),
+      lineDash: lineStyles.map((l) => l.dash),
+      endLabels: lineStyles.map((l) => l.label),
+      spans: uncalculated,
+    };
     // One named result: its own scale, a gap wherever a sample does not determine it.
-    if (plotted) return curve ? { x: swept.x, lines: [curve.y], lineLabels: [curve.name] } : null;
+    if (plotted)
+      return curve ? { x: swept.x, lines: [curve.y], lineLabels: [curve.name], ...styled } : null;
     return {
       x: swept.x,
       lines: swept.checks.map((r) => r.marginPct.map((m) => (m == null ? null : m * 100))),
       lineLabels: swept.checks.map(checkLabel),
-      lineDash: swept.checks.map((r) => (r.kind === 'advisory' ? [4, 3] : null)),
+      ...styled,
       yRange: [-MARGIN_CLIP, MARGIN_CLIP],
     };
   });
+  /** The key's swatch for a line: its colour, width and dash, drawn as a short stroke. */
+  const swatchStyle = (l: LineStyle | undefined): string =>
+    l
+      ? `border-top: ${l.width}px ${l.dash ? 'dashed' : 'solid'} ${l.color}`
+      : 'border-top: 2px solid var(--ink)';
 
   // The contiguous span of the swept param where the design is feasible (the feasibility window)
   // — or, on a held sweep, where the held design complies at its own operating point.
@@ -3174,7 +3239,8 @@
             <b>{active}</b>{#if swept.range === 'checked'}; a corner line is each design’s worst
               margin at that corner{/if}.
           {/if}
-          Above 0 the check passes; dashed lines are advisory; the view is cut at ±{MARGIN_CLIP}%.
+          Above 0 the check passes; requirements are in colour, advisory checks grey and dashed, physical
+          limits thin ink; the view is cut at ±{MARGIN_CLIP}%.
         </div>
       {/if}
       {#if rangeCount && swept.range !== 'checked'}
@@ -3188,24 +3254,42 @@
         <div class="scy" data-axis-title="y">
           {curve ? axisTitle(curve.name, curve.unit ?? '') : 'margin (%)'}
         </div>
-        <div class="pchart" bind:this={el}></div>
+        <div
+          class="pchart"
+          bind:this={el}
+          data-uncalculated={uncalculated.map((u) => `${fmt(u.lo)}–${fmt(u.hi)}`).join(' ')}
+        ></div>
         <div class="scx" data-axis-title="x">{axisTitle(active, sweptUnit)}</div>
       </div>
-      <!-- Colour key: ten unlabelled lines are unreadable, and this panel has no shared footer
-         legend the way a data panel does. Index order matches what ChartAdapter strokes. An
-         advisory check is dashed on the chart and tagged here, since an inline-styled swatch cannot
-         carry the dash. -->
+      <!-- Colour key: every line, in the order the chart strokes them, with its own colour, width
+         and dash. The chart labels the requirement lines at their right ends where it is wide
+         enough; this key is the complete one. -->
       <div class="skey">
-        {#if curve}<span class="kitem"><i style="background:{PALETTE[0]}"></i>{curve.name}</span
+        {#if curve}<span class="kitem" data-line-kind="curve"
+            ><i style={swatchStyle(lineStyles[0])}></i>{curve.name}</span
           >{/if}
         {#each curve ? [] : swept.checks as r, i}
-          <span class="kitem"
-            ><i style="background:{PALETTE[i % PALETTE.length]}"></i>{checkLabel(
+          <span
+            class="kitem"
+            class:req={r.kind === 'spec'}
+            data-line-kind={r.kind}
+            data-line-color={lineStyles[i]?.color}
+            ><i style={swatchStyle(lineStyles[i])}></i>{checkLabel(
               r,
             )}{#if r.kind === 'advisory'}&nbsp;·&nbsp;adv{/if}</span
           >
         {/each}
       </div>
+      {#if uncalculated.length}
+        <p class="feas" data-uncalculated-note>
+          Hatched: {uncalculated
+            .map(
+              (u) =>
+                `${fmt(u.lo)}${sweptUnit} to ${fmt(u.hi)}${sweptUnit}, ${u.label === 'beyond the table' ? 'where a device is read beyond its table' : 'where the engine could not calculate the design'}`,
+            )
+            .join('; ')}.
+        </p>
+      {/if}
       {#if feasWindow}
         <p class="feas" data-sweep-window>
           {windowSentences(feasWindow, swept.design === 'held', swept.x).join(' ')}
@@ -3686,10 +3770,13 @@
     gap: 0.25rem;
     color: var(--muted);
   }
+  .kitem.req {
+    color: var(--ink);
+  }
   .kitem i {
-    width: 0.7rem;
-    height: 0.24rem;
-    border-radius: 1px;
+    flex: none;
+    width: 0.9rem;
+    height: 0;
   }
   .feas {
     margin: 0;

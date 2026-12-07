@@ -21,7 +21,7 @@
     type OverlayLine,
   } from '@gmid/mostab-core';
   import type { Bench } from './families';
-  import { PALETTE, type ChartData, type CursorInfo } from './chart';
+  import { SERIES, type ChartData, type CursorInfo } from './chart';
   import { chartHost } from './chartHost.svelte';
   import { copyText, download } from './export';
   import { viridis, viridisGradient, LARGE_FAMILY } from './colormap';
@@ -224,13 +224,17 @@
         : ov.lines.map((_, k) => k);
 
     const drawnMeta = keep.map((k) => ov.meta[k]);
+    // The four series hues tell at most four family values apart; more than that drawn at once
+    // take the colormap by value, so no two curves share a colour.
+    const hues = new Set(drawnMeta.map((m) => m.famValue)).size <= SERIES.length;
     const colourOf = (m: OverlayLine, pos: number): string => {
-      if (mode === 'colorbar')
+      if (mode === 'colorbar' || (!hues && Number.isFinite(m.famValue)))
         return viridis(nFam <= 1 ? 0.5 : (m.famValue - famMin) / (famMax - famMin || 1));
-      if (mode === 'sample') return PALETTE[pos % PALETTE.length]; // single device, sequential
-      // discrete: colour by family-value index so the same value matches across devices
+      if (mode === 'sample') return SERIES[pos % SERIES.length]; // single device, sequential
+      // discrete: colour by family-value index so the same value matches across devices, in the
+      // fixed series order s1–s4
       const fi = Number.isFinite(m.famValue) ? (famIndex.get(m.famValue) ?? pos) : pos;
-      return PALETTE[fi % PALETTE.length];
+      return SERIES[fi % SERIES.length];
     };
     // Tag each table by the parts of (device, corner, temp) that VARY across the drawn
     // set: overlaying four corners of one device tags curves "tt"/"ss"/"ff", not four
