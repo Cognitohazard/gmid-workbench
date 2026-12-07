@@ -19,6 +19,8 @@
     net,
     options,
     refusal,
+    table,
+    generic,
     onclose,
   }: {
     /** The sheet's title, for the dialog's head and the file name. */
@@ -33,8 +35,30 @@
     /** Why no netlist is written, with the engine's reason in the panel's words; undefined when one
      *  is. */
     refusal: { why: string; reasons: readonly string[] } | undefined;
+    /** The device whose tables the sheet runs on, for the intro line. */
+    table?: string;
+    /** Whether a device is written with a generic nmos or pmos model name. */
+    generic?: boolean;
     onclose: () => void;
   } = $props();
+
+  const NUMBERS = [
+    'No',
+    'One',
+    'Two',
+    'Three',
+    'Four',
+    'Five',
+    'Six',
+    'Seven',
+    'Eight',
+    'Nine',
+    'Ten',
+    'Eleven',
+    'Twelve',
+  ];
+  /** A count spelt out at the start of a sentence, in digits past twelve. */
+  const spelt = (n: number): string => NUMBERS[n] ?? String(n);
 
   let withPoint = $state(false);
   let copied = $state(false);
@@ -51,6 +75,10 @@
     }.sp`,
   );
   const devices = $derived(net?.devices.reduce((n, d) => n + d.placements.length, 0) ?? 0);
+  /** The intro line: how many transistors, on what, at which condition. */
+  const intro = $derived(
+    `${spelt(devices)} ${devices === 1 ? 'transistor' : 'transistors'}${table ? ` on the ${table} tables` : ''}${options.condition ? ` at ${options.condition}` : ''}.`,
+  );
   /** Wires the netlist holds or leaves to the outside that the sheet gives no level: the text says
    *  so in a comment, and a simulator needs a source there. */
   const unleveled = $derived(
@@ -113,7 +141,7 @@
   </div>
   <div class="db">
     {#if refusal}
-      <div class="banner err" data-spice-refusal>
+      <div class="banner err" id="spice-why" data-spice-refusal>
         <span class="g fail" aria-hidden="true">✗</span>
         <p>
           <b>No netlist for this result.</b>
@@ -129,13 +157,10 @@
         </blockquote>
       {/if}
     {:else if text}
-      <p class="note">
-        {devices}
-        {devices === 1 ? 'transistor' : 'transistors'}{options.condition
-          ? ` at ${options.condition}`
-          : ''}. Nodes are the sheet's wires; gnd is written as 0. Each model name is the device the
-        transistor was sized on, or a generic nmos or pmos where the header says so: point it at
-        your process's model. Confirm by simulation.
+      <p class="note" data-spice-intro>
+        {intro} Nodes are the sheet's wires; gnd is written as 0.{generic
+          ? ' Devices bound to no device of their channel type carry a generic nmos or pmos model name, which the netlist notes.'
+          : ''} Confirm by simulation.
       </p>
       {#if unleveled.length}
         <div class="banner warn" data-spice-unleveled>
@@ -153,16 +178,12 @@
     {/if}
   </div>
   <div class="df">
-    <label class="pt">
-      <input
-        type="checkbox"
-        bind:checked={withPoint}
-        disabled={!!refusal}
-        aria-describedby={refusal ? 'spice-why' : undefined}
-        data-spice-op
-      />
-      include the operating point as comments
-    </label>
+    {#if !refusal}
+      <label class="pt">
+        <input type="checkbox" bind:checked={withPoint} data-spice-op />
+        include the operating point as comments
+      </label>
+    {/if}
     <span class="sp"></span>
     <span class="act">
       <button
@@ -181,9 +202,6 @@
       >
     </span>
   </div>
-  {#if refusal}
-    <div class="why" id="spice-why" data-spice-why>{refusal.why}</div>
-  {/if}
 </div>
 
 <style>
@@ -276,12 +294,6 @@
     gap: var(--s-1);
     align-items: center;
     font-size: 0.78125rem;
-  }
-  .why {
-    font: var(--t-note);
-    color: var(--faint);
-    padding: 0 var(--s-3) var(--s-2);
-    text-align: right;
   }
   .vchip {
     display: inline-flex;

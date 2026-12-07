@@ -37,17 +37,24 @@ test('SPICE export: the 5T OTA is written as a netlist with its verdict, copied 
   const pre = dlg.locator('[data-spice-text]');
   await expect(pre).toContainText('* 5T OTA, sized on characterization tables');
   await expect(pre).toContainText(`* verdict: ${verdict}`);
+  // Four header lines before the first card; the intro line spells the count.
+  const head = (await pre.innerText()).split('\n');
+  expect(head[4]).toMatch(/^Mbias /);
+  if (verdict === 'non-compliant')
+    expect(head[3]).toMatch(/^\* \S+ fails: .* against at most .*, margin -/);
+  await expect(dlg.locator('[data-spice-intro]')).toContainText(
+    'Six transistors on the nmos_demo tables at tt.',
+  );
   // Six transistors on the sheet's wires, ground as node 0, the bias current and the supply.
   const text = await pre.innerText();
   const ms = text.split('\n').filter((l) => /^M\w+ /.test(l));
-  expect(ms.map((l) => l.split(' ')[0]).sort()).toEqual(
-    ['Mbias', 'Min', 'Minr', 'Mld', 'Mldr', 'Mtail'].sort(),
-  );
+  // In the sheet's block order.
+  expect(ms.map((l) => l.split(' ')[0])).toEqual(['Mbias', 'Mtail', 'Min', 'Mldr', 'Minr', 'Mld']);
   expect(ms.find((l) => l.startsWith('Mtail '))).toMatch(
-    /^Mtail tail vbn 0 0 nmos_demo W=\S+ L=\S+$/,
+    /^Mtail +tail +vbn +0 +0 +nmos_demo +W=[\d.]+u +L=[\d.]+u$/,
   );
-  expect(text).toMatch(/^Ibias__iref vdd vbn \S+$/m);
-  expect(text).toMatch(/^Vvdd vdd 0 1\.8$/m);
+  expect(text).toMatch(/^Iiref +vdd +vbn +\S+$/m);
+  expect(text).toMatch(/^Vvdd +vdd +0 +1\.8$/m);
   expect(text).not.toMatch(/operating point/);
 
   // The operating point as comments, on request; no card is added.
@@ -108,7 +115,8 @@ test('SPICE export: an undetermined design is refused, with the engine’s reaso
     await expect(dlg.locator(b)).toBeDisabled();
     await expect(dlg.locator(b)).toHaveAttribute('aria-describedby', 'spice-why');
   }
-  await expect(dlg.locator('[data-spice-why]')).toHaveText('The design is undetermined.');
+  // As drawn: no option and no line under the buttons; the banner is their reason.
+  await expect(dlg.locator('[data-spice-op]')).toHaveCount(0);
   await dlg.screenshot({ path: `${SCREENS}/spice-refused.png` });
   await dlg.locator('[data-spice-close]').click();
   await expect(dlg).toHaveCount(0);

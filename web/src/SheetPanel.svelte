@@ -93,6 +93,8 @@
     hasNumber,
     lineText,
     sizedNetlist,
+    spiceNameClashes,
+    failsSummary,
     type NetlistDevice,
     type SizedNetlist,
     incompleteText,
@@ -1676,6 +1678,8 @@
       verdict,
       net: undefined,
       options: {},
+      table: undefined,
+      generic: false,
       refusal: { why, reasons },
     });
     if (spiceBlocked) return refused(spiceBlocked);
@@ -1692,13 +1696,25 @@
     if (!net.circuit) return refused('This sheet is not a circuit: it names no wiring.');
     const unsized = net.devices.filter((d) => !d.sized).map((d) => d.path || 'the sheet’s device');
     if (unsized.length) return refused(`Not every device is sized: ${unsized.join(', ')}.`);
+    const clashes = spiceNameClashes(net);
+    if (clashes.length)
+      return refused(
+        `SPICE reads node names without case, so ${clashes.map((g) => `the wires ${g.join(' and ')}`).join(', and ')} would be one node. Rename one of each in the sheet.`,
+      );
     const generic = net.devices.filter((d) => !spiceNamed(d)).map((d) => d.path || 'the sheet');
+    const failed = (shown?.failed ?? []).flatMap((f) => {
+      const item = f.path.length || f.end ? undefined : itemAt(result.items, f);
+      const line = item && failsSummary(item);
+      return line ? [line] : [];
+    });
     const options = {
       model: spiceModel,
       ...(refKey ? { condition: condLabel(refKey) } : {}),
       ...(holding && verdict ? { verdict: VERDICT_WORDS[verdict] } : {}),
+      // One line under the verdict: the requirement that fails, else the verdict's own reason.
+      ...(failed.length || reasons.length ? { summary: failed[0] ?? reasons.join(' ') } : {}),
       notes: [
-        ...reasons,
+        ...failed.slice(1),
         ...(generic.length
           ? [
               `written with a generic model name, as no device of its channel type is bound: ${generic.join(', ')}`,
@@ -1709,7 +1725,14 @@
         ...rangeNotes.map((n) => `note: ${n}`),
       ],
     };
-    return { verdict, net, options, refusal: undefined };
+    return {
+      verdict,
+      net,
+      options,
+      table: primary?.device,
+      generic: generic.length > 0,
+      refusal: undefined,
+    };
   });
 
   // One-click handoff of the EVALUATED numbers (name/value lines, engineering
@@ -3329,6 +3352,8 @@
     net={spice.net}
     options={spice.options}
     refusal={spice.refusal}
+    table={spice.table}
+    generic={spice.generic}
     onclose={() => {
       spiceOpen = false;
       spiceFrom?.focus();

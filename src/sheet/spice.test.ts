@@ -5,7 +5,14 @@
 
 import { describe, it, expect } from 'vitest';
 import { resolveSheetRefs, runSheet } from './index';
-import { sizedNetlist, spiceInstance, spiceNode, spiceText } from './spice';
+import {
+  sizedNetlist,
+  spiceElement,
+  spiceInstance,
+  spiceNameClashes,
+  spiceNode,
+  spiceText,
+} from './spice';
 import { parseEng } from '../units';
 import { REFS, sheet, table } from './library.fixtures';
 import type { SheetDoc, SheetResult } from './types';
@@ -20,7 +27,8 @@ describe('sizedNetlist', () => {
     const { doc, res } = run('otas/five-transistor-ota.json');
     const net = sizedNetlist(doc, res);
     expect(net.circuit).toBe(true);
-    expect(net.devices.map((d) => d.path)).toEqual(['bias', 'in', 'inr', 'ld', 'ldr', 'tail']);
+    // In the order the sheet draws them: its blocks in block order.
+    expect(net.devices.map((d) => d.path)).toEqual(doc.blocks!.map((b) => b.name));
     // The bias reference wires itself; its port vb is the parent's vbn through the port map.
     const bias = net.devices.find((d) => d.path === 'bias')!;
     expect(bias.placements).toEqual([{ d: 'vbn', g: 'vbn', s: 'gnd', b: 'gnd' }]);
@@ -78,6 +86,17 @@ describe('sizedNetlist', () => {
     const pair = run('otas/differential-pair-tail.json');
     const inp = sizedNetlist(pair.doc, pair.res).devices.find((d) => d.path === 'in')!;
     expect(inp.placements.map((p) => p.d)).toEqual(['outn', 'outp']);
+  });
+
+  it('finds wires whose names differ only in letter case', () => {
+    const { doc, res } = run('otas/five-transistor-ota.json');
+    const net = sizedNetlist(doc, res);
+    expect(spiceNameClashes(net)).toEqual([]);
+    const renamed = {
+      ...net,
+      ports: [...net.ports, { wire: 'Out', level: 0.9 }],
+    };
+    expect(spiceNameClashes(renamed)).toEqual([['Out', 'out']]);
   });
 
   it('gives a sheet that is not a circuit its figures and nothing else', () => {
@@ -142,12 +161,40 @@ describe('spiceText', () => {
   it('writes the 5T OTA so that every card reads back to the record it was written from', () => {
     const { doc, res } = run('otas/five-transistor-ota.json');
     const net = sizedNetlist(doc, res);
-    const text = spiceText(net, { condition: 'tt' });
-    expect(text.split('\n').slice(0, 3)).toEqual([
+    const text = spiceText(net, {
+      condition: 'tt',
+      summary: 'offset-spec fails: vos 15.9 mV against at most 10 mV, margin −59.3 %',
+      notes: ['rests on: something the document did not state'],
+    });
+    // Four header lines before the first card, in ASCII; the notes after the cards.
+    expect(text.split('\n').slice(0, 5)).toEqual([
       '* 5T OTA, sized on characterization tables',
       '* condition tt',
       `* verdict: ${net.verdict}`,
+      '* offset-spec fails: vos 15.9 mV against at most 10 mV, margin -59.3 %',
+      text.split('\n')[4],
     ]);
+    expect(text.split('\n')[4]).toMatch(/^Mbias /);
+    expect(text.indexOf('* rests on:')).toBeGreaterThan(text.lastIndexOf('\nV'));
+    expect(text).toMatch(/^[\x20-\x7e\n]*$/);
+    expect(
+      Math.max(
+        ...text
+          .split('\n')
+          .filter((l) => l.startsWith('*'))
+          .map((l) => l.length),
+      ),
+    ).toBeLessThanOrEqual(80);
+    // The cards in the sheet's block order, padded into columns; W and L in micrometres.
+    expect(
+      cards(text)
+        .map((c) => c[0])
+        .slice(0, 6),
+    ).toEqual(doc.blocks!.map((b) => `M${b.name}`));
+    const mLines = text.split('\n').filter((l) => l.startsWith('M'));
+    expect(new Set(mLines.map((l) => l.indexOf(' W=')))).toHaveProperty('size', 1);
+    expect(mLines.every((l) => / W=[\d.]+u +L=[\d.]+u$/.test(l))).toBe(true);
+    expect(text).toMatch(/^Iiref +vdd +vbn +20u$/m);
     const cs = cards(text);
 
     // One M card per placement of each device, with its nodes, model, W and L.
@@ -164,7 +211,7 @@ describe('spiceText', () => {
 
     // Each element as drawn, at its value.
     for (const el of net.elements) {
-      const c = cs.find((x) => x[0] === `${el.kind}${el.name}`)!;
+      const c = cs.find((x) => x[0] === spiceElement(el))!;
       expect(c.slice(1, 3)).toEqual(el.between.map(spiceNode));
       expect(close(valueOf(c[3]), el.value!)).toBe(true);
     }
@@ -181,7 +228,7 @@ describe('spiceText', () => {
     }
     expect(v('out')).toBeUndefined();
     expect(text).toMatch(
-      /^\* out is held by the sheet \(V_out_dc\) at 900 mV; the circuit balances its current/m,
+      /^\* out is held by the sheet \(V_out_dc\) at 900 mV; the circuit balances its$/m,
     );
     // Nothing else: every card is a device, an element or a source.
     expect(cs).toHaveLength(ms.length + net.elements.length + 1 + net.ports.length);

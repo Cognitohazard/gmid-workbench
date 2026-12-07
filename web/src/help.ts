@@ -151,7 +151,7 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
   exportStored:
     'Download the sheet exactly as it was stored, including the pieces this build could not read.',
   exportSpice:
-    'Write the design as a SPICE netlist from the run on screen: every sized transistor with its width and length on the sheet’s wires, the elements as drawn, and a source for each held level and port. Written for a design the engine found (feasible, or non-compliant with the verdict stated); a simulator confirms it.',
+    'Write the design as a SPICE netlist from the run on screen: every sized transistor with its width and length on the sheet’s wires, the elements as drawn, and a source for each held level and port. Written only for a design the engine found, with its verdict in the header; a simulator confirms it.',
   exportFlat:
     'Download a flattened copy: every referenced block inlined. Self-contained and frozen — later edits to the library sheets it referenced no longer change it.',
   userSheets:

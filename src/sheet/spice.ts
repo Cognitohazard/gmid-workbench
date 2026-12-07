@@ -115,6 +115,7 @@ export interface SizedNetlist {
   verdict: DesignVerdict;
   /** The run's feasibility flag (SheetResult.feasible), still written beside the verdict. */
   feasible: boolean;
+  /** In the order the sheet draws them: its own device, then each block's in block order. */
   devices: NetlistDevice[];
   elements: NetlistElement[];
   levels: NetlistLevel[];
@@ -339,7 +340,6 @@ export function sizedNetlist(doc: SheetDoc, res: SheetResult): SizedNetlist {
     const lvl = walked[w]?.level;
     return { wire: w, ...(lvl !== undefined ? { level: lvl } : {}) };
   });
-  devices.sort((x, y) => (x.path < y.path ? -1 : x.path > y.path ? 1 : 0));
 
   return {
     ...base,
@@ -371,18 +371,24 @@ export interface SpiceTextOptions {
   readonly model?: (d: NetlistDevice) => string;
   /** The condition the design was sized at, for the header. */
   readonly condition?: string;
-  /** Lines the header carries after the verdict: why the verdict is what it is. */
-  readonly notes?: readonly string[];
   /** The verdict the header states, where the reader was shown another word for the same run (a
    *  design held at another condition); by default the record's. */
   readonly verdict?: string;
-  /** Write each device's operating point as a comment under its instances. */
+  /** One line under the verdict saying why it is what it is: the requirement that fails, with its
+   *  value, limit and margin (`failsSummary`). */
+  readonly summary?: string;
+  /** Notes written after the cards: what the run rests on, its warnings. Every one is kept. */
+  readonly notes?: readonly string[];
+  /** Write each device's operating point as a comment under its cards. */
   readonly operatingPoint?: boolean;
 }
 
 /** A number as a SPICE value: engineering notation with the SPICE suffixes, six significant
- *  figures, so it reads back (parseEng) to the record’s value within five parts in a million. */
+ *  figures, so it reads back (parseEng) to the record's value within five parts in a million. */
 export const spiceNumber = (x: number): string => formatEng(x, 6);
+
+/** A width or length in micrometres, `0.85383u`: one scale for every geometry on the cards. */
+export const spiceMicrons = (x: number): string => `${Number((x * 1e6).toPrecision(6))}u`;
 
 /** A wire as a SPICE node: ground is node 0. */
 export const spiceNode = (w: string): string => (w === GROUND ? '0' : w);
@@ -394,9 +400,82 @@ export function spiceInstance(d: NetlistDevice, i: number): string {
   return d.placements.length > 1 ? `${base}_${i}` : base;
 }
 
-/** A comment line: SPICE reads nothing after `*` at the start of a line. Line breaks in the text
- *  become new comment lines, so no text can end up read as a card. */
-const comment = (text: string): string[] => text.split(/\r?\n/).map((l) => `* ${l}`.trimEnd());
+/** An element's card name: its kind letter and its own name, without the block prefix that makes
+ *  it unique in the record (`Iiref` for `bias__iref`). */
+export function spiceElement(el: NetlistElement): string {
+  const cut = el.name.lastIndexOf('__');
+  return `${el.kind}${cut < 0 ? el.name : el.name.slice(cut + 2)}`;
+}
+
+/**
+ * The wires of a netlist whose names differ only in letter case, in groups. SPICE compares node
+ * names without case, so each group would be one node in a simulator: a netlist is not written
+ * while there is one.
+ */
+export function spiceNameClashes(net: SizedNetlist): string[][] {
+  const by = new Map<string, Set<string>>();
+  const wires = [
+    ...Object.keys(net.wires),
+    ...net.elements.flatMap((e) => e.between),
+    ...net.levels.map((l) => l.wire),
+    ...net.ports.map((p) => p.wire),
+  ];
+  for (const w of wires) {
+    const k = w.toLowerCase();
+    by.set(k, (by.get(k) ?? new Set()).add(w));
+  }
+  return [...by.values()].filter((g) => g.size > 1).map((g) => [...g].sort());
+}
+
+/** Plain ASCII for a netlist file: typographic characters spelt as a simulator's reader expects. */
+const ASCII: Record<string, string> = {
+  '−': '-',
+  '–': '-',
+  '—': '--',
+  '’': "'",
+  '‘': "'",
+  '“': '"',
+  '”': '"',
+  '…': '...',
+  µ: 'u',
+  μ: 'u',
+  Ω: 'ohm',
+  '°': ' deg',
+  '≥': '>=',
+  '≤': '<=',
+  '≈': '~',
+  '·': '*',
+  '×': 'x',
+  '√': 'sqrt',
+  γ: 'gamma',
+  ' ': ' ',
+  ' ': ' ',
+};
+const ascii = (s: string): string => s.replace(/[^\x20-\x7e]/g, (c) => ASCII[c] ?? '?');
+
+/** The width a comment line is wrapped at. */
+const WRAP = 80;
+
+/** A comment, in ASCII and wrapped at WRAP columns: `* ` before the first line and `*   ` before
+ *  each line that continues it. Line breaks in the text start new comments, so no text can be
+ *  read as a card. */
+function comment(text: string): string[] {
+  const out: string[] = [];
+  for (const para of text.split(/\r?\n/).map(ascii)) {
+    let line = '*';
+    let first = true;
+    for (const word of para.split(/\s+/).filter(Boolean)) {
+      if (line.length + 1 + word.length > WRAP && line.length > 4) {
+        out.push(line);
+        line = '*  ';
+        first = false;
+      }
+      line += ` ${word}`;
+    }
+    if (line !== '*' || first) out.push(line);
+  }
+  return out;
+}
 
 /**
  * The directions DC current flows into each wire through what the netlist draws on it: +1 in, −1
@@ -431,44 +510,53 @@ function currentDirections(net: SizedNetlist): Map<string, Set<number>> {
 }
 
 /**
- * The sized netlist written as SPICE netlist text, for a simulator to confirm.
+ * The sized netlist written as SPICE netlist text, for a simulator to confirm. ASCII only.
  *
- * - The header comment gives the title, the condition (where given), the verdict and the notes.
- * - Each sized device is one `M` card per placement: drain, gate, source and body nodes, its
- *   model, `W` and `L`. A device that did not size is a comment saying why.
- * - Each element is a card of its kind (`I`, `V`, `R`, `C`) named by its unique name; an `I` or
- *   `V` is written between its wires in the record's order, which is SPICE's (current from the
- *   first node through the source to the second; V(first) − V(second) = value).
+ * - The header: the title, the condition (where given), the verdict, and the summary line.
+ * - Each sized device, in the order the sheet draws it, is one `M` card per placement: drain,
+ *   gate, source and body nodes, its model, `W` and `L` in micrometres. A device that did not size
+ *   is a comment saying why.
+ * - Each element is a card of its kind (`I`, `V`, `R`, `C`) named by its own name; an `I` or `V`
+ *   is written between its wires in the record's order, which is SPICE's (current from the first
+ *   node through the source to the second; V(first) − V(second) = value).
  * - Each held level and each top-sheet port is held by a voltage source to ground at its level,
  *   unless the circuit drawn balances that wire's current itself: current reaches the wire, and the
  *   wiring report's balance leaves nothing for a source to supply there (or, for a wire it does not
  *   balance, current reaches it from both directions, as at an output between an n and a p drain).
  *   A source there would fight the circuit, so the level is a comment instead. A port with no level
  *   is a comment.
- * - Every card is named uniquely, compared without case as SPICE compares names; a name already
- *   taken gets a numbered suffix.
- * - The run's error-severity warnings follow the notes in the header.
+ * - The cards' fields are padded into columns. Every card is named uniquely, compared without case
+ *   as SPICE compares names; a name already taken gets a numbered suffix.
+ * - After the cards: the notes, then the run's error-severity warnings. Comments wrap at 80
+ *   columns.
  *
  * A sheet that is not a circuit has no cards: its text is the header and a line saying so.
  */
 export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): string {
   const model =
     opts.model ?? ((d: NetlistDevice) => d.device ?? (d.polarity === 'p' ? 'pmos' : 'nmos'));
-  const lines: string[] = [
+  const head: string[] = [
     ...comment(`${net.title}, sized on characterization tables`),
     ...(opts.condition ? comment(`condition ${opts.condition}`) : []),
     ...comment(`verdict: ${opts.verdict ?? net.verdict}`),
-    ...(opts.notes ?? []).flatMap(comment),
-    ...net.errors.flatMap((e) => comment(`error: ${e}`)),
-    ...(opts.operatingPoint
-      ? comment("operating points as sized: id in A, biases in V in each table's axis convention")
-      : []),
+    ...(opts.summary ? comment(opts.summary) : []),
   ];
-  if (!net.circuit) {
-    lines.push(...comment('this sheet is not a circuit: it names no wiring, so no cards follow'));
-    return lines.join('\n') + '\n';
-  }
+  const tail: string[] = [
+    ...(opts.notes?.length ? ['*', ...comment('notes:'), ...opts.notes.flatMap(comment)] : []),
+    ...net.errors.flatMap((e) => comment(`error: ${e}`)),
+  ];
+  if (!net.circuit)
+    return (
+      [
+        ...head,
+        ...comment('this sheet is not a circuit: it names no wiring, so no cards follow'),
+        ...tail,
+      ].join('\n') + '\n'
+    );
 
+  /** The body in order: a card as its fields, or a comment line. */
+  const body: (string[] | string)[] = [];
+  const note = (text: string): void => void body.push(...comment(text));
   /** Card names already written, without case. */
   const taken = new Set<string>();
   const unique = (name: string): string => {
@@ -480,30 +568,32 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
 
   for (const d of net.devices) {
     if (!d.sized || d.W === undefined || d.L === undefined) {
-      const name = spiceInstance(d, 0);
-      lines.push(...comment(`${name} is not sized${d.error ? `: ${d.error}` : ''}`));
+      note(`${spiceInstance(d, 0)} is not sized${d.error ? `: ${d.error}` : ''}`);
       continue;
     }
-    d.placements.forEach((p, i) => {
-      const nodes = [p.d, p.g, p.s, p.b].map(spiceNode).join(' ');
-      lines.push(
-        `${unique(spiceInstance(d, i))} ${nodes} ${model(d)} W=${spiceNumber(d.W!)} L=${spiceNumber(d.L!)}`,
-      );
-    });
+    d.placements.forEach((p, i) =>
+      body.push([
+        unique(spiceInstance(d, i)),
+        ...[p.d, p.g, p.s, p.b].map(spiceNode),
+        model(d),
+        `W=${spiceMicrons(d.W!)}`,
+        `L=${spiceMicrons(d.L!)}`,
+      ]),
+    );
     if (opts.operatingPoint) {
       const pt = (['id', 'vgs', 'vds', 'vsb'] as const)
         .filter((k) => d.point[k] !== undefined)
         .map((k) => `${k}=${spiceNumber(d.point[k]!)}`);
-      if (pt.length)
-        lines.push(...comment(`${spiceInstance(d, 0)} operating point: ${pt.join(' ')}`));
+      if (pt.length) note(`${spiceInstance(d, 0)} operating point: ${pt.join(' ')}`);
     }
   }
 
   for (const el of net.elements) {
-    const card = `${unique(`${el.kind}${el.name}`)} ${el.between.map(spiceNode).join(' ')}`;
+    const name = unique(spiceElement(el));
+    const nodes = el.between.map(spiceNode);
     if (el.value === undefined)
-      lines.push(...comment(`${card}: ${String(el.expr)} did not evaluate, so it has no value`));
-    else lines.push(`${card} ${spiceNumber(el.value)}`);
+      note(`${name} ${nodes.join(' ')}: ${String(el.expr)} did not evaluate, so it has no value`);
+    else body.push([name, ...nodes, spiceNumber(el.value)]);
   }
 
   // Whether the circuit drawn balances a wire's current itself, so a source there would fight it.
@@ -527,16 +617,25 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
   const source = (w: string, level: number | undefined, what: string): void => {
     if (w === GROUND || sourced.has(w)) return;
     sourced.add(w);
-    if (level === undefined) lines.push(...comment(`${w} is ${what}, with no level to hold it at`));
+    if (level === undefined) note(`${w} is ${what}, with no level to hold it at`);
     else if (driven(w))
-      lines.push(
-        ...comment(
-          `${w} is ${what} at ${formatQuantity(level, 'V', 6)}; the circuit balances its current, so no source is written`,
-        ),
+      note(
+        `${w} is ${what} at ${formatQuantity(level, 'V', 6)}; the circuit balances its current, so no source is written`,
       );
-    else lines.push(`${unique(`V${w}`)} ${spiceNode(w)} 0 ${spiceNumber(level)}`);
+    else body.push([unique(`V${w}`), spiceNode(w), '0', spiceNumber(level)]);
   };
   for (const l of net.levels) source(l.wire, l.value, `held by the sheet (${l.expr})`);
   for (const p of net.ports) source(p.wire, p.level, 'a port');
-  return lines.join('\n') + '\n';
+
+  // Pad every field but a card's last into columns, so the cards read as a table.
+  const width: number[] = [];
+  for (const c of body)
+    if (Array.isArray(c))
+      c.slice(0, -1).forEach((f, k) => (width[k] = Math.max(width[k] ?? 0, f.length)));
+  const lines = body.map((c) =>
+    Array.isArray(c)
+      ? ascii(c.map((f, k) => (k < c.length - 1 ? f.padEnd(width[k]) : f)).join(' '))
+      : c,
+  );
+  return [...head, ...lines, ...tail].join('\n') + '\n';
 }
