@@ -513,7 +513,10 @@ test('design sheet: a param note surfaces as a title tooltip', async ({ page }) 
   const sp = page.locator('.grid .panel').last();
 
   // The CL spec param carries a note; it shows as the param row's title attribute.
-  await expect(sp.locator('.svar', { hasText: 'CL' })).toHaveAttribute('title', 'load capacitance');
+  // The note opens from the parameter's name, on click only.
+  await expect(sp.locator('.svar', { hasText: 'CL' })).not.toHaveAttribute('title');
+  await sp.locator('[data-note-toggle="CL"]').click();
+  await expect(sp.locator('[data-note="CL"]')).toHaveText('load capacitance');
 });
 
 test('design sheet: library topologies load from the grouped picker and evaluate', async ({
@@ -2551,6 +2554,36 @@ test('sheet panel: the verdict sentence leads, checks are grouped, and long text
   await expect(sp.locator('[data-note="CM_lo"]')).toHaveCount(0);
   // Only a solved field shows a line under it: where it was searched.
   await expect(sp.locator('[data-search="V_tail"]')).toBeVisible();
+
+  // A typed parameter with a range says what its slider spans. A range of a decade or more,
+  // above zero, moves in equal ratios: the middle of the tail current's slider is the geometric
+  // mean of its ends. A narrower range moves in equal steps.
+  await expect(sp.locator('[data-sweep-note="gm_id_in"]')).toHaveText('sweep 6 to 18');
+  await expect(sp.locator('[data-sweep-note="I_tail"]')).toHaveText('sweep 2 µA to 200 µA');
+  const slide = async (name: string, v: number) =>
+    sp.locator(`.svar[data-param="${name}"] .sld`).evaluate((el, v) => {
+      const i = el as HTMLInputElement;
+      i.value = String(v);
+      i.dispatchEvent(new Event('input', { bubbles: true }));
+    }, v);
+  const itail = sp.locator('.svar[data-param="I_tail"] .sld');
+  await expect(itail).toHaveAttribute('data-scale', 'log');
+  await slide('I_tail', (Math.log10(2e-6) + Math.log10(2e-4)) / 2);
+  await expect(sp.locator('.svar[data-param="I_tail"] .num')).toHaveValue('20 µA');
+  const gmid = sp.locator('.svar[data-param="gm_id_in"] .sld');
+  await expect(gmid).toHaveAttribute('data-scale', 'lin');
+  await slide('gm_id_in', 12);
+  await expect(sp.locator('.svar[data-param="gm_id_in"] .num')).toHaveValue('12');
+  // A typed value outside the slider's span is kept, and the row says so.
+  const gmidNum = sp.locator('.svar[data-param="gm_id_in"] .num');
+  await gmidNum.fill('20');
+  await gmidNum.press('Enter');
+  await expect(sp.locator('[data-sweep-outside="gm_id_in"]')).toHaveText(
+    'gm_id_in = 20 lies outside its sweep range 6 to 18',
+  );
+  await expect(gmidNum).toHaveValue('20');
+  await gmidNum.fill('12');
+  await gmidNum.press('Enter');
 
   // A value changed in this session reads as changed.
   const vos = sp.locator('.svar[data-param="vos_target"]');

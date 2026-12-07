@@ -1339,6 +1339,13 @@
   // ── Feasibility sweep: vary one slider parameter across its range and chart every check's
   // relative margin. Only finitely-bounded params can be swept (the sweep walks [min,max]).
   const sweepable = $derived(cfg.params.filter((p) => isSweepable(p)));
+  /** Whether a parameter's slider moves in equal ratios: a range all above zero that spans a
+   *  decade or more (a current, a length). */
+  const logSweep = (p: SheetVar): boolean =>
+    p.min !== undefined && p.max !== undefined && p.min > 0 && p.max / p.min >= 10;
+  /** The span a parameter's slider covers, as its fields write values. */
+  const sweepSpan = (p: SheetVar): string =>
+    `${fieldText(p.min ?? NaN, p.unit)} to ${fieldText(p.max ?? NaN, p.unit)}`;
   // The active sweep param, ignoring a stale selection that no longer names a sweepable var.
   const active = $derived(sweep && sweepable.some((p) => p.name === sweep) ? sweep : '');
   // The chart is drawn at ONE condition: the one asked about, or — with several on the page —
@@ -2315,7 +2322,6 @@
       class:solved={engineSolved(p)}
       class:changed={changedParam(p)}
       class:out={!!out}
-      title={p.note && mathPlain(p.note)}
       data-param={p.name}
       data-item={itemKey({ kind: engineSolved(p) ? 'search' : 'value', path: [], name: p.name })}
     >
@@ -2361,15 +2367,22 @@
           )}
       />
       {#if isSweepable(p)}
+        <!-- A range of a decade or more, all above zero, moves in equal ratios; any other range in
+             equal steps. -->
+        {@const log = logSweep(p)}
         <input
           class="sld"
           type="range"
-          aria-label="{p.name}, from {p.min} to {p.max}"
-          min={p.min}
-          max={p.max}
-          step={(p.max - p.min) / 100}
-          value={p.value}
-          oninput={(e) => setParam(p.name, +(e.currentTarget as HTMLInputElement).value)}
+          data-scale={log ? 'log' : 'lin'}
+          aria-label="{p.name}, swept {sweepSpan(p)}"
+          min={log ? Math.log10(p.min) : p.min}
+          max={log ? Math.log10(p.max) : p.max}
+          step={log ? (Math.log10(p.max) - Math.log10(p.min)) / 100 : (p.max - p.min) / 100}
+          value={log ? Math.log10(Math.max(p.value, p.min)) : p.value}
+          oninput={(e) => {
+            const x = +(e.currentTarget as HTMLInputElement).value;
+            setParam(p.name, log ? 10 ** x : x);
+          }}
         />
       {/if}
     </div>
@@ -2382,6 +2395,15 @@
           title={r.note}
           data-search={p.name}>solved · {searchText(r, p.unit)}</span
         >
+      {/if}
+    {/if}
+    {#if isSweepable(p)}
+      {#if p.value < p.min || p.value > p.max}
+        <span class="rng out vout" data-sweep-outside={p.name}
+          >{p.name} = {fieldText(p.value, p.unit)} lies outside its sweep range {sweepSpan(p)}</span
+        >
+      {:else}
+        <span class="rng ssweep" data-sweep-note={p.name}>sweep {sweepSpan(p)}</span>
       {/if}
     {/if}
     {#if out}
@@ -3240,7 +3262,11 @@
               {@const detail = runDetail(r)}
               {@const summary = runSummary(r)}
               {@const notes = rowNotes(r)}
-              <tr class="st-{runClass(r)}" data-corner-row={condLabel(r.key)}>
+              <tr
+                class="st-{runClass(r)}"
+                class:hl={runClass(r) === 'no'}
+                data-corner-row={condLabel(r.key)}
+              >
                 <td class="ccond">{condCell(r.key)}</td>
                 <td class="cdes" title={CONTROL_HELP.cornerDesign}>{designCell(r)}</td>
                 <td class="ccl">{centreCell(r)}</td>
@@ -4301,7 +4327,8 @@
     border: 0;
     background: none;
   }
-  .ssearch {
+  .ssearch,
+  .ssweep {
     display: block;
   }
   .pnote {
@@ -4716,7 +4743,7 @@
   .scorntab tr.st-ok .ccl {
     color: var(--ok);
   }
-  .scorntab tr.st-no {
+  .scorntab tr.hl {
     background: var(--fail-tint);
   }
   .scorntab tr.st-no .ccl {
