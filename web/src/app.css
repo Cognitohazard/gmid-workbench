@@ -10,17 +10,17 @@
 :root {
   color-scheme: light;
   /* Grounds and rules */
-  --bg: #ffffff;
-  --sunk: #f7f8fa;
-  --tint: #eef0f2;
-  --rule: #e3e5e8;
+  --bg: #f3f6fa;
+  --sunk: #ebeff5;
+  --tint: #e2e7ef;
+  --rule: #d4dae4;
   /* Inks: text, labels and group heads, units and search ranges */
   --ink: #1c1f24;
   --muted: #565c66;
-  --faint: #6b727c;
+  --faint: #5f6670;
   /* A field you can type into */
   --field: #ffffff;
-  --field-edge: #858c96;
+  --field-edge: #7a818b;
   --field-edge-hover: #565c66;
   /* Action and focus */
   --accent: #2a5fc0;
@@ -35,13 +35,13 @@
   --near: #8a5a00;
   --near-tint: #fbf1dc;
   --und: #565c66;
-  --und-tint: #eef0f2;
+  --und-tint: #e2e7ef;
   /* Series: four requirement hues in sheet order, and the advisory line */
   --s1: #2a5fc0;
   --s2: #e0662a;
   --s3: #0a9a7c;
   --s4: #a3307a;
-  --advisory: #8b929c;
+  --advisory: #7a818b;
   /* The soft shadow under a popover */
   --shadow: rgb(0 0 0 / 0.12);
 
