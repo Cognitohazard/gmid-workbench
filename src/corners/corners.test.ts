@@ -51,6 +51,7 @@ import {
   HELD_PRECEDENCE,
   heldVerdictOver,
   deviceIdentityOf,
+  deviceUidFrom,
   deviceUidOf,
   groupDevices,
   preflightCondition,
@@ -276,6 +277,8 @@ describe('device membership', () => {
       device: 'nch',
       polarity: 'n',
     });
+    // And forward again from the tuple alone, for a device no loaded table declares.
+    expect(deviceUidFrom({ pdk: 'sky130a', device: 'nch', polarity: 'n' })).toBe(deviceUidOf(t));
     expect(deviceIdentityOf('nch')).toBeUndefined();
     expect(deviceIdentityOf('{"pdk":"sky130a"}')).toBeUndefined();
   });
