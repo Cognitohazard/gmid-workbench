@@ -256,7 +256,7 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
 
   // Every condition: no bare verdict — the header states the aggregate over the set, and each
   // condition keeps its own answer beside its own label.
-  await sp.locator('[data-corner-conditions]').selectOption('all');
+  await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
   await expect(sp.locator('.scorntab tr')).toHaveCount(2);
   // One design across both: sized at the nominal condition, held at the other. The sized row
   // answers feasibility; the held row answers whether that same design complies there.
@@ -313,7 +313,7 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   // design THERE — no table of conditions, the verdict stamped with ss, and the one-point tools
   // back. Holding the nominal design is what asking about several conditions means.
   await child.locator('.dsel').selectOption({ index: 0 });
-  await sp.locator('[data-corner-conditions]').selectOption('chosen');
+  await sp.locator('[data-corner-conditions] [data-mode="chosen"]').click();
   await sp.locator('[data-corner-condition="ss@-40"] input').check();
   await sp.locator('[data-corner-condition="tt"] input').uncheck();
   await sp.locator('[data-corner-base]').selectOption({ label: 'ss@-40' });
@@ -361,7 +361,7 @@ test('sheet panel: the badge over several conditions holds the verdict word of t
   await page.getByRole('button', { name: '+ sheet' }).click();
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, '5T OTA');
-  await sp.locator('[data-corner-conditions]').selectOption('all');
+  await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
   await expect(sp.locator('[data-corner-row="tt"] .ccl')).toHaveText('✗ non-compliant', {
     timeout: 60_000,
   });
@@ -428,7 +428,7 @@ test('sheet panel: the worker is sent the tables a job evaluates, and the outlin
 
   // Every condition asked: the job carries the one table the worker does not hold yet, and no
   // outline — and the verdicts at both conditions are the ones the corner-mode test reads.
-  await sp.locator('[data-corner-conditions]').selectOption('all');
+  await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
   await expect(sp.locator('.scorntab tr')).toHaveCount(2);
   await expect(sp.locator('[data-corner-row="tt"] .ccl')).toHaveText('✓ feasible');
   await expect(sp.locator('[data-corner-row="ss@-40"] .ccl')).toHaveText('✗ does not comply');
@@ -451,7 +451,7 @@ test('sheet panel: a chosen condition that leaves is answered, not forgotten', a
   const sp = page.locator('.grid .panel').last();
 
   // Chosen starts from the base, and the other condition joins it.
-  await sp.locator('[data-corner-conditions]').selectOption('chosen');
+  await sp.locator('[data-corner-conditions] [data-mode="chosen"]').click();
   await expect(sp.locator('[data-corner-condition="tt"] input')).toBeChecked();
   await sp.locator('[data-corner-condition="ss@-40"] input').check();
   await expect(sp.locator('.scorntab tr')).toHaveCount(2);
@@ -677,7 +677,7 @@ test('sheet panel: the sweep chart is drawn at one condition — sized there, or
 
   // Several conditions: still one chart, at the condition picked beside the sweep — the one the
   // design is sized at until another is picked. No curve per condition, no condition legend.
-  await sp.locator('[data-corner-conditions]').selectOption('all');
+  await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
   await expect(sp.locator('[data-sweep-at]')).toHaveValue(/tt/);
   await expect(caption).toHaveAttribute('data-sweep-design', 'sized');
   await expect(sp.locator('.skey')).not.toContainText('ss@-40');
@@ -693,7 +693,7 @@ test('sheet panel: the sweep chart is drawn at one condition — sized there, or
 
   // One corner asked about alone and sized there: the chart re-sizes there too. Sized at the
   // nominal and held there, it is the held chart.
-  await sp.locator('[data-corner-conditions]').selectOption('chosen');
+  await sp.locator('[data-corner-conditions] [data-mode="chosen"]').click();
   await sp.locator('[data-corner-condition="ss@-40"] input').check();
   await sp.locator('[data-corner-condition="tt"] input').uncheck();
   await sp.locator('[data-corner-base]').selectOption({ label: 'ss@-40' });

@@ -537,7 +537,8 @@ test('design sheet: library topologies load from the grouped picker and evaluate
   // The targets it opens with are an example specification, labelled as one: a plausible number
   // for the class, to be replaced by the design's own.
   const example = sp.locator('[data-example-spec]');
-  await expect(example.locator('.glabel')).toHaveText('example spec — replace with your design’s');
+  await expect(example.locator('.glabel')).toHaveText('Targets');
+  await expect(example.locator('.gh')).toContainText('example values: replace with your design’s');
   await expect(example.locator('.glabel')).toHaveAttribute('title', /not a requirement/);
   await expect(example.locator('.svar[data-param="GBW_target"]')).toBeVisible();
 
@@ -2352,7 +2353,7 @@ test('design sheet: each device’s operating point, the current at each held wi
   // A solved value says where it was searched: the tail voltage between the wires around it.
   const search = sp.locator('[data-search="V_tail"]');
   await expect(search).toContainText(
-    /^searched .* to .*: between gnd and \S+, your range .* first/,
+    /^solved · searched .* to .*: between gnd and \S+, your range .* first/,
   );
   await sp.locator('[data-param="V_tail"]').screenshot({ path: `${SCREENS}/search-range.png` });
   await delivered.screenshot({ path: `${SCREENS}/delivered-current.png` });
@@ -2464,6 +2465,78 @@ test('design sheet: results by decision and by device property, each taken on re
   await gm.blur();
   await expect(sp.locator('[data-decisions-view]')).toHaveCount(0);
   await expect(sp.locator('[data-properties-view]')).toHaveCount(0);
+
+  expect(errors).toEqual([]);
+});
+
+test('sheet panel: the verdict sentence leads, checks are grouped, and long texts open one at a time', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  page.on('pageerror', (e) => errors.push(String(e)));
+
+  await page.goto('/');
+  await loadDemo(page);
+  await page.getByRole('button', { name: '+ sheet' }).click();
+  const sp = page.locator('.grid .panel').last();
+  await pickSheet(sp, '5T OTA');
+  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
+
+  // The verdict sentence is the first thing after the head: the word, where it was asked, and
+  // the core's reason. Before the inputs, the blocks and the checks.
+  const sentence = sp.locator('[data-verdict-sentence]');
+  await expect(sentence.locator('.slead')).toContainText(
+    /^Non-compliant at tt: offset-spec fails\./,
+  );
+  const order = await sp.evaluate((el) =>
+    ['[data-verdict-sentence]', '.sgroup', '.suses', '.srules'].map(
+      (q) => el.querySelector(q)?.getBoundingClientRect().top ?? -1,
+    ),
+  );
+  expect(order).toEqual([...order].sort((a, b) => a - b));
+  // The slot the edit controls will take is there, and takes no room while empty.
+  await expect(sp.locator('[data-slot="after-verdict"]')).toBeHidden();
+
+  // Checks are grouped: requirements, advisory, physical limits, in that order.
+  await expect(sp.locator('.srules tr.grp')).toHaveText([
+    'Requirements',
+    'Advisory',
+    'Physical limits',
+  ]);
+  await expect(sp.locator('.srules tr.req', { hasText: 'offset-spec' })).toHaveClass(/hl/);
+  await expect(sp.locator('.srules tr.adv', { hasText: 'gbw-spec' })).toBeVisible();
+
+  // The description, a parameter's note and a check's note each show one line, and open on
+  // their own: opening one leaves the others closed.
+  const desc = sp.locator('[data-clamp="desc"]');
+  const note = sp.locator('[data-clamp="param:VDD"]');
+  const check = sp.locator('[data-clamp="check:offset-spec"]');
+  const lineHeight = async (l: typeof desc) => (await l.boundingBox())?.height ?? 0;
+  const closed = await lineHeight(desc);
+  for (const l of [desc, note, check]) await expect(l).toHaveAttribute('aria-expanded', 'false');
+  await desc.click();
+  await expect(desc).toHaveAttribute('aria-expanded', 'true');
+  expect(await lineHeight(desc)).toBeGreaterThan(closed * 2);
+  await expect(note).toHaveAttribute('aria-expanded', 'false');
+  await expect(check).toHaveAttribute('aria-expanded', 'false');
+  // From the keyboard too.
+  await note.focus();
+  await page.keyboard.press('Enter');
+  await expect(note).toHaveAttribute('aria-expanded', 'true');
+  await expect(desc).toHaveAttribute('aria-expanded', 'true');
+  await expect(check).toHaveAttribute('aria-expanded', 'false');
+  await page.keyboard.press('Enter');
+  await expect(note).toHaveAttribute('aria-expanded', 'false');
+
+  // A value changed in this session reads as changed.
+  const vos = sp.locator('.svar[data-param="vos_target"]');
+  await expect(vos).not.toHaveClass(/changed/);
+  await vos.locator('.num').fill('20m');
+  await vos.locator('.num').press('Enter');
+  await expect(vos).toHaveClass(/changed/);
+  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'feasible');
+  await expect(sentence.locator('.slead')).toContainText(/^Feasible at tt/);
 
   expect(errors).toEqual([]);
 });
