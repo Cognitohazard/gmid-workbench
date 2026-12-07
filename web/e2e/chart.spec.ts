@@ -159,7 +159,7 @@ test('importer: loads a mostab CSV, swaps the device, surfaces QA, seeds the siz
   await expect(sizer.getByPlaceholder('%·µm')).toHaveValue('2');
   await expect(sizer.locator('[data-from="avth"]')).toHaveText('from the device');
   // The 1/f corner seeds from # FCO: 2e6 too, shown in engineering notation.
-  await expect(sizer.getByPlaceholder('Hz · e.g. 1meg')).toHaveValue('2meg');
+  await expect(sizer.getByPlaceholder('Hz · e.g. 1 MHz')).toHaveValue('2 MHz');
   await expect(sizer.locator('[data-fco-from]')).toHaveText('from the device (# FCO:)');
   await page.locator('header button.size').click(); // close
 
@@ -255,7 +255,7 @@ test('size: bind any two of {gm, gm/ID, ID} → width, vgs, feasibility', async 
   // vds slider (not a hidden midpoint): move vds to 1.2 V and the field reflects it.
   await expect(sizer.locator('.bias')).toContainText('VDS');
   await setSlider(page.locator('.viewbar .slider input').first(), '1.2');
-  await expect(sizer.locator('.bax input').first()).toHaveValue('1.2');
+  await expect(sizer.locator('.bax input').first()).toHaveValue('1.2 V');
   // And a typed value commits BACK to the shared bias — the slider label follows.
   await sizer.locator('.bax input').first().fill('900m');
   await sizer.locator('.bax input').first().dispatchEvent('change');
@@ -264,7 +264,7 @@ test('size: bind any two of {gm, gm/ID, ID} → width, vgs, feasibility', async 
   // readout must never claim an operating point the table cannot represent.
   await sizer.locator('.bax input').first().fill('5');
   await sizer.locator('.bax input').first().dispatchEvent('change');
-  await expect(sizer.locator('.bax input').first()).toHaveValue('1.2');
+  await expect(sizer.locator('.bax input').first()).toHaveValue('1.2 V');
   await expect(page.locator('.viewbar .slider .val').first()).toHaveText('1.2V');
   // ...and the clamp is SAID, not just snapped; an in-range commit clears the note.
   await expect(sizer.locator('.bnote')).toContainText('clamped to 1.2');
@@ -295,7 +295,7 @@ test('size: bind any two of {gm, gm/ID, ID} → width, vgs, feasibility', async 
   // 1/f corner increases it.
   const rms = sizer.locator('.noise dd').last();
   const rms0 = await rms.textContent();
-  await sizer.getByPlaceholder('Hz · e.g. 1meg').fill('100meg');
+  await sizer.getByPlaceholder('Hz · e.g. 1 MHz').fill('100meg');
   await expect(rms).not.toHaveText(rms0 ?? '');
   // Offset tracks the matching coefficient — doubling A_Vth changes σ(Vth)
   // (area-domain physics, separate from gm/ID).
@@ -329,7 +329,7 @@ test('size: bind any two of {gm, gm/ID, ID} → width, vgs, feasibility', async 
   await page.reload();
   await page.locator('header button.size').click();
   await expect(page.locator('aside.sizer').getByPlaceholder('1/V')).toHaveValue('60');
-  await expect(page.locator('aside.sizer').getByPlaceholder('A · e.g. 100u')).toHaveValue('100u');
+  await expect(page.locator('aside.sizer').getByPlaceholder('A · e.g. 100u')).toHaveValue('100 µA');
 });
 
 test('size: a spec-first bind — fT sets the operating point, and an unreachable one names the lengths that do', async ({
@@ -345,7 +345,7 @@ test('size: a spec-first bind — fT sets the operating point, and an unreachabl
   // is a target the shortest device meets and the longest cannot — the case where "which L?"
   // is the actual design question.
   await lSelect.selectOption({ label: '2 µm' });
-  await sizer.getByPlaceholder('Hz · e.g. 5g').fill('30g');
+  await sizer.getByPlaceholder('Hz · e.g. 5G').fill('30G');
   await sizer.getByPlaceholder('A · e.g. 100u').fill('100u');
 
   await expect(sizer.locator('.err')).toContainText('out of reach');

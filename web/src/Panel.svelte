@@ -8,9 +8,8 @@
     invertX,
     lookup,
     subsample,
-    formatEng,
     formatQuantity,
-    parseEng,
+    parseSI,
     noiseLabel,
     noiseSource,
     readsGamma,
@@ -33,6 +32,7 @@
   import { copyText, download } from './export';
   import { viridis, viridisGradient, viridisSpan, LARGE_FAMILY } from './colormap';
   import { axisUnit, qLabel, qPlain, quantityUnit } from './labels';
+  import { fieldMark, fieldText, markInvalid } from './eng';
   import { QUANTITY_HELP, CONTROL_HELP } from './help';
   import Help from './Help.svelte';
   import SheetPanel from './SheetPanel.svelte';
@@ -45,6 +45,7 @@
     MAX_SLOTS,
     UNRESTORED_SHEET,
     type Panel,
+    type LegendConfig,
     type Scale,
   } from './dashboard';
   import { sizeMark } from './sizemark.svelte';
@@ -717,21 +718,28 @@
 
   const fmt = (v: number | null | undefined, unit = '') =>
     v == null || Number.isNaN(v) ? '—' : formatQuantity(v, unit);
-  // Parse the "always include" field: comma-separated family values (engineering notation).
-  const parseIncludes = (s: string): number[] =>
-    s
+  // The "always include" field: comma-separated family values, read with SI prefixes in the
+  // family's unit. One value that cannot be read refuses the whole list, with the reason, and the
+  // list in force stays.
+  const famUnit = $derived(axisUnit(family) || undefined);
+  function commitIncludes(el: HTMLInputElement, lg: LegendConfig): void {
+    const values: number[] = [];
+    for (const t of el.value
       .split(',')
-      .map((t) => t.trim())
-      .filter(Boolean)
-      .map((t) => {
-        try {
-          return parseEng(t);
-        } catch {
-          return NaN;
-        }
-      })
-      .filter((x) => Number.isFinite(x))
-      .slice(0, 32);
+      .map((x) => x.trim())
+      .filter(Boolean)) {
+      try {
+        values.push(parseSI(t, famUnit));
+      } catch (e) {
+        markInvalid(el, `${(e as Error).message}; the list in force stays`);
+        return;
+      }
+    }
+    markInvalid(el, null);
+    const include = values.slice(0, 32);
+    el.value = include.map((v) => fieldText(v, famUnit)).join(', ');
+    onChange({ legend: { ...lg, include } });
+  }
 </script>
 
 <!-- A series swatch: its colour as a short stroke in its dash, with its marker where it has one. -->
@@ -881,14 +889,9 @@
               class="inc"
               placeholder="include e.g. 0.5, 0.7"
               title="family values to always show"
-              value={lg.include.map((v) => formatEng(v)).join(', ')}
-              onchange={(e) =>
-                onChange({
-                  legend: {
-                    ...lg,
-                    include: parseIncludes((e.currentTarget as HTMLInputElement).value),
-                  },
-                })}
+              use:fieldMark={lg.include}
+              value={lg.include.map((v) => fieldText(v, famUnit)).join(', ')}
+              onchange={(e) => commitIncludes(e.currentTarget, lg)}
             />
             <span class="of">{built.ov.famValues.length} total</span>
           {/if}
