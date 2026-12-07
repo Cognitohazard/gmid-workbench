@@ -70,3 +70,28 @@ export function removeJSON(key: string): void {
 /** The sizer's persisted problem (bound pair, band, chosen L) — defined here so the
  *  bench-wide "clear all" can wipe it without importing the component. */
 export const SIZER_KEY = 'gmid.sizer';
+
+/** Every key under which this app keeps something in localStorage. */
+export const APP_KEY_PREFIX = 'gmid.';
+
+/** What this app keeps in localStorage: each key with the length of its stored text (UTF-16 code
+ *  units, counted as two bytes each, the way browsers measure the quota). Empty when storage is
+ *  unavailable. */
+export function storedKeys(): { key: string; bytes: number }[] {
+  const out: { key: string; bytes: number }[] = [];
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key?.startsWith(APP_KEY_PREFIX)) continue;
+      out.push({ key, bytes: 2 * (key.length + (localStorage.getItem(key)?.length ?? 0)) });
+    }
+  } catch {
+    // unavailable: nothing can be listed, and nothing is stored
+  }
+  return out.sort((a, b) => a.key.localeCompare(b.key));
+}
+
+/** Remove every key this app keeps in localStorage. */
+export function removeAppKeys(): void {
+  for (const { key } of storedKeys()) removeJSON(key);
+}

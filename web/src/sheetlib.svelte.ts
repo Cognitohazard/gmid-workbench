@@ -15,7 +15,7 @@ import {
 } from '@gmid/mostab-core';
 import { CURATED_ENTRIES, SHEET_MENU, type SheetLibraryGroup } from './library';
 import { sanitizeSheet } from './dashboard';
-import { loadJSON, saveJSON } from './storage';
+import { loadJSON, removeJSON, saveJSON } from './storage';
 
 export interface UserSheet {
   name: string; // bare id (filename sans .json); addressable as `user/<name>` or bare
@@ -209,6 +209,20 @@ export function removeUserSheet(name: string): void {
     (d) => !(d.raw && typeof d.raw === 'object' && (d.raw as { name?: unknown }).name === name),
   );
   saveJSON(KEY, persisted(store.sheets));
+}
+
+/** Remove every imported sheet, with the stored entries the loader could not take in, and the
+ *  stored copy (in both spellings of its key). */
+export function clearUserSheets(): void {
+  store.sheets = [];
+  store.dropped = [];
+  removeJSON(KEY);
+  removeJSON(KEY_BEFORE);
+}
+
+/** The stored size of one imported sheet, in bytes of its JSON text. */
+export function userSheetBytes(s: UserSheet): number {
+  return 2 * JSON.stringify(s.doc).length;
 }
 
 // One index over both halves. Rebuilt when the user list changes; the curated half is

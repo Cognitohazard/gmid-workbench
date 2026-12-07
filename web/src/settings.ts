@@ -6,7 +6,7 @@
 // whole UI and the canvas chart follow, since both read the colour tokens and these vars.
 // Web-only; the pure core is unaware of any of this.
 
-import { loadJSON, saveJSON } from './storage';
+import { loadJSON, removeJSON, saveJSON } from './storage';
 
 export type Theme = 'auto' | 'light' | 'dark';
 
@@ -75,9 +75,12 @@ export function loadSettings(): Settings {
   return loadJSON(KEY, sanitizeSettings, () => ({ ...DEFAULTS }));
 }
 
-/** Persist settings (best-effort; a write failure is non-fatal). */
+/** Persist settings (best-effort; a write failure is non-fatal). Settings at their defaults
+ *  retain nothing: the key is removed, so a bench that changed nothing stores nothing. */
 export function saveSettings(s: Settings): void {
-  saveJSON(KEY, s);
+  const same = (Object.keys(DEFAULTS) as (keyof Settings)[]).every((k) => s[k] === DEFAULTS[k]);
+  if (same) removeJSON(KEY);
+  else saveJSON(KEY, s);
 }
 
 /** Apply settings to the document root: the theme (`data-theme`, which selects the colour

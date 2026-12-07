@@ -1,6 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { test, expect, type Page } from '@playwright/test';
-import { loadDemo, pickSheet, strip, confirmImport } from './helpers';
+import {
+  loadDemo,
+  pickSheet,
+  strip,
+  confirmImport,
+  openSettings,
+  closeSettings,
+  setPickerBound,
+} from './helpers';
 
 const SCREENS = 'e2e/__screens__';
 const FIX = 'e2e/fixtures';
@@ -636,8 +644,7 @@ test('picker: the search names its condition and goes stale when the bench moves
 
   // A few rows are enough — this is about the snapshot the rows belong to, not the ranking, so
   // the run is stopped as soon as the table has something in it.
-  await pk.locator('[data-budget="evals"]').fill('1');
-  await pk.locator('[data-budget="evals"]').blur();
+  await setPickerBound(page, 'evalBudget', '1');
   await pk.locator('.pbtn').click();
   await expect(pk.locator('tr.row').first()).toBeVisible({ timeout: 60_000 });
   await pk.locator('.pbtn').click(); // stop
@@ -729,10 +736,11 @@ test('solver settings: a changed setting is shown, marked on the panel, kept acr
   await expect(sp.locator('[data-solver-nondefault]')).toHaveCount(0);
 
   // The page lists every setting with its default; nothing is changed or stored yet.
-  const open = () => page.locator('details.solver > summary').click();
+  const open = () => openSettings(page, 'solver');
   await open();
   const pop = page.locator('[data-solver-settings]');
-  await expect(pop.locator('[data-setting]')).toHaveCount(7);
+  // The engine's seven, then the picker's two bounds.
+  await expect(pop.locator('[data-setting]')).toHaveCount(9);
   await expect(pop.locator('[data-setting="nearMiss"]')).toContainText('default 0.05');
   await expect(pop.locator('[data-changed]')).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem('gmid.solver'))).toBeNull();
@@ -776,8 +784,10 @@ test('solver settings: a changed setting is shown, marked on the panel, kept acr
   await field.fill('0.2');
   await field.press('Enter');
   await expect(sp2.locator('[data-solver-nondefault]')).toBeVisible();
+  await closeSettings(page);
   await page.locator('.dclear').click();
   expect(await page.evaluate(() => localStorage.getItem('gmid.solver'))).toBeNull();
+  await open();
   await expect(pop.locator('[data-changed]')).toHaveCount(0);
 
   expect(errors).toEqual([]);

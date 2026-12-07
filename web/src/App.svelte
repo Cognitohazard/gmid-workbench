@@ -48,21 +48,19 @@
     type ImportRow,
   } from './importscreen';
   import { CONTROL_HELP } from './help';
-  import {
-    loadSettings,
-    saveSettings,
-    applySettings,
-    FONT_RANGE,
-    TEXT_SCALE_RANGE,
-    type Settings,
-  } from './settings';
-  import { loadJSON, readJSON, removeJSON, saveJSON, SIZER_KEY } from './storage';
-  import SolverSettings from './SolverSettings.svelte';
-  import { resetSolverSettings } from './solver.svelte';
+  import { loadSettings, saveSettings, applySettings, DEFAULTS, type Settings } from './settings';
+  import { loadJSON, readJSON, removeAppKeys, removeJSON, saveJSON, SIZER_KEY } from './storage';
+  import SettingsPanel, {
+    type SettingsSection,
+    type SheetRow,
+    type TableRow,
+  } from './SettingsPanel.svelte';
+  import { resetPickerBudgets, resetSolverSettings } from './solver.svelte';
   import {
     droppedUserSheets,
     importSheetJSON,
     removeUserSheet,
+    clearUserSheets,
     userSheets,
   } from './sheetlib.svelte';
   import {
@@ -409,12 +407,6 @@
   // document root and persisted on every change. The whole UI and the canvas chart follow (both
   // read system colours + vars).
   let settings = $state<Settings>(loadSettings());
-  // Live readout while dragging the UI-zoom slider. The zoom (root font-size) drives EVERY rem
-  // in the layout — including the header this popover hangs off — so applying it mid-drag would
-  // move the slider under the pointer (a moving target). We commit it only on release (onchange);
-  // oninput just updates this display, so the drag stays still and the zoom snaps in on release.
-  // (Text size needs no such dance: it touches only panel text, never this chrome.)
-  let uiZoomDrag = $state(settings.fontUi);
   // `styleVersion` signals each Panel to chart.restyle() (the chart re-reads its themed colour
   // and tick font from CSS only at construction). It is bumped INSIDE the apply effect, AFTER
   // applySettings has committed color-scheme to the DOM — so the restyle reads the just-applied
@@ -504,13 +496,6 @@
     })),
   ]);
   const storedBytes = $derived(storedRows.reduce((n, r) => n + (r.bytes ?? 0), 0));
-  /** An import date as local `YYYY-MM-DD hh:mm`. */
-  const importStamp = (ms: number | undefined): string => {
-    if (ms === undefined) return 'not recorded';
-    const t = new Date(ms);
-    const p = (n: number): string => String(n).padStart(2, '0');
-    return `${t.getFullYear()}-${p(t.getMonth() + 1)}-${p(t.getDate())} ${p(t.getHours())}:${p(t.getMinutes())}`;
-  };
 
   // Operating point: sharedBias carries a value for EVERY non-sweep multi-value axis, so
   // any panel can pin the axes it doesn't fan. Seeded on a device/sweep change only (never
@@ -1125,6 +1110,7 @@
     // So are the solver settings the bench evaluated under: clearing the bench returns them to
     // their defaults and retains nothing.
     resetSolverSettings();
+    resetPickerBudgets();
     tables = [];
     activeIdx = 0;
     overlayIdx = [];
@@ -1141,6 +1127,89 @@
     importError = null;
     storeSkipped = [];
     storeFailed = [];
+  }
+
+  // ── Settings: one panel from the ⚙, with Stored data listing everything this browser keeps.
+  let settingsOpen = $state(false);
+  let settingsSection = $state<SettingsSection>('stored');
+  function openSettings(section?: SettingsSection): void {
+    if (section) settingsSection = section;
+    settingsOpen = true;
+  }
+  /** Every loaded table, and every stored record that could not be restored, as Stored data
+   *  lists them. */
+  const settingsTables = $derived<TableRow[]>([
+    ...tables.map((d) => ({
+      key: tableUid(d.table),
+      name: deviceKey(d.table),
+      bytes: d.stored ? tableBytes(d.table) : undefined,
+      importedAt: d.importedAt,
+      stored: d.stored,
+    })),
+    ...storeSkipped.map((s) => ({
+      key: s.key,
+      name: s.name,
+      importedAt: s.importedAt,
+      stored: true,
+      note: 'not restored',
+    })),
+  ]);
+  /** The sheets on the dashboard, kept in the browser with its layout. */
+  const settingsSheets = $derived<SheetRow[]>(
+    (dashboard?.tabs ?? []).flatMap((t) =>
+      t.panels
+        .filter((p) => p.render === 'sheet')
+        .map((p) => ({
+          id: p.id,
+          tab: t.name,
+          title: (p.sheet as { title?: string } | undefined)?.title || 'untitled sheet',
+          bytes: 2 * JSON.stringify(p.sheetStored ?? p.sheet ?? null).length,
+        })),
+    ),
+  );
+  function setStoredByKey(key: string, stored: boolean): void {
+    const i = tables.findIndex((d) => tableUid(d.table) === key);
+    if (i >= 0) setStored(i, stored);
+  }
+  /**
+   * Delete one stored table: its stored copy, and the table on the bench. The active table hands
+   * the bench to another one first; the last one leaves the bench empty, as at first start. A
+   * stored record that could not be restored is only deleted.
+   */
+  function deleteStoredTable(key: string): void {
+    const i = tables.findIndex((d) => tableUid(d.table) === key);
+    if (i < 0) {
+      storeSkipped = storeSkipped.filter((s) => s.key !== key);
+      void deleteTable(key);
+      return;
+    }
+    if (tables.length === 1) {
+      void deleteTable(key);
+      tables = [];
+      activeIdx = 0;
+      overlayIdx = [];
+      dashboard = null;
+      sizerOpen = false;
+      pickerOpen = false;
+      // The registry is saved only while the bench holds a table: say here that it holds none.
+      saveJSON(REG_KEY, { v: REGISTRY_VERSION, order: [], active: 0, nominalByFamily, dimensions });
+      return;
+    }
+    if (i === activeIdx) select(i === 0 ? 1 : 0);
+    removeDevice(i);
+  }
+  /** Remove a sheet panel, on whichever tab it is. */
+  function deleteSheetPanel(id: string): void {
+    if (!dashboard) return;
+    for (const t of dashboard.tabs) t.panels = t.panels.filter((p) => p.id !== id);
+  }
+  /** Delete everything this app keeps in the browser: the bench as clear all leaves it, and the
+   *  layout, the imported sheets and the settings too. */
+  function deleteEverything(): void {
+    clearAll();
+    clearUserSheets();
+    settings = { ...DEFAULTS };
+    removeAppKeys();
   }
 
   // Toggle device `i` into/out of the overlay set (the active device can't overlay itself).
@@ -1163,6 +1232,18 @@
   // the toggle and renders it while open, inside the device guard — the search needs a table.
   let pickerOpen = $state(false);
 </script>
+
+<SettingsPanel
+  bind:open={settingsOpen}
+  bind:section={settingsSection}
+  bind:settings
+  tables={settingsTables}
+  sheets={settingsSheets}
+  onSetStored={setStoredByKey}
+  onDeleteTable={deleteStoredTable}
+  onDeleteSheet={deleteSheetPanel}
+  onDeleteEverything={deleteEverything}
+/>
 
 <header>
   <h1>gm/ID Workbench</h1>
@@ -1278,74 +1359,13 @@
       onclick={() => (pickerOpen = !pickerOpen)}
       title={CONTROL_HELP.picker}>pick</button
     >{/if}
-  <SolverSettings />
-  <!-- Escape-to-dismiss is a keyboard ENHANCEMENT on a natively interactive disclosure -->
-  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-  <details class="prefs" onkeydown={closeOnEscape}>
-    <summary class="btn" title="settings: theme, font sizes, and whether new tables are kept"
-      >⚙</summary
-    >
-    <div class="prefs-pop">
-      <label class="prow"
-        >theme
-        <select bind:value={settings.theme} data-theme-select>
-          <option value="auto">auto</option>
-          <option value="light">light</option>
-          <option value="dark">dark</option>
-        </select>
-      </label>
-      <label class="prow" title="zoom the whole interface — layout, controls, and charts together"
-        >UI zoom
-        <input
-          type="range"
-          min={FONT_RANGE.min}
-          max={FONT_RANGE.max}
-          value={settings.fontUi}
-          oninput={(e) => (uiZoomDrag = +e.currentTarget.value)}
-          onchange={(e) => (settings.fontUi = +e.currentTarget.value)}
-        />
-        <span class="pval">{uiZoomDrag}px</span>
-      </label>
-      <label class="prow" title="panel text size, independent of the UI zoom (charts unaffected)"
-        >Text size
-        <input
-          type="range"
-          min={TEXT_SCALE_RANGE.min}
-          max={TEXT_SCALE_RANGE.max}
-          step="0.05"
-          bind:value={settings.textScale}
-        />
-        <span class="pval">{Math.round(settings.textScale * 100)}%</span>
-      </label>
-      <label class="prow"
-        >axis titles
-        <input
-          type="range"
-          min={FONT_RANGE.min}
-          max={FONT_RANGE.max}
-          bind:value={settings.fontAxisTitle}
-        />
-        <span class="pval">{settings.fontAxisTitle}px</span>
-      </label>
-      <label class="prow"
-        >axis labels
-        <input
-          type="range"
-          min={FONT_RANGE.min}
-          max={FONT_RANGE.max}
-          bind:value={settings.fontAxisLabel}
-        />
-        <span class="pval">{settings.fontAxisLabel}px</span>
-      </label>
-      <label class="prow" title={CONTROL_HELP.newTables}
-        >new tables
-        <select bind:value={settings.newTables} data-new-tables>
-          <option value="stored">kept after reload</option>
-          <option value="session">this session only</option>
-        </select>
-      </label>
-    </div>
-  </details>
+  <button
+    class="btn gear"
+    aria-label="Settings"
+    title="Settings: stored data, solver, appearance and export"
+    onclick={() => openSettings()}
+    data-open-settings>⚙</button
+  >
 </header>
 
 {#if layoutLost}
@@ -1590,39 +1610,16 @@
       onclick={clearAll}
       title="remove every loaded device and delete the locally stored copies">clear all</button
     >
-    <!-- What this browser holds, entry by entry. Escape-to-dismiss is a keyboard ENHANCEMENT on a
-         natively interactive disclosure. -->
-    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-    <details class="stored" onkeydown={closeOnEscape} data-stored-list>
-      <summary title={CONTROL_HELP.storedList}
-        >stored: {storedRows.length
-          ? `${storedRows.length} ${storedRows.length === 1 ? 'table' : 'tables'} · ${formatQuantity(storedBytes, 'B')}`
-          : 'nothing'}</summary
-      >
-      <div class="stored-pop">
-        {#if storedRows.length}
-          <table>
-            <thead><tr><th>table</th><th>size</th><th>imported</th></tr></thead>
-            <tbody>
-              <!-- An unrestorable record and the import replacing it share a key for a moment. -->
-              {#each storedRows as r (`${r.note}|${r.key}`)}
-                <tr data-stored-row>
-                  <td
-                    >{r.name}{#if r.note}<i> ({r.note})</i>{/if}</td
-                  >
-                  <td data-stored-size
-                    >{r.bytes === undefined ? 'unknown' : formatQuantity(r.bytes, 'B')}</td
-                  >
-                  <td data-stored-date>{importStamp(r.importedAt)}</td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
-        {:else}
-          <p>Nothing is stored in this browser: every loaded table is for this session only.</p>
-        {/if}
-      </div>
-    </details>
+    <!-- What this browser holds: listed, item by item and deletable, in Settings. -->
+    <button
+      class="stored"
+      onclick={() => openSettings('stored')}
+      title={CONTROL_HELP.storedList}
+      data-stored-list
+      >stored: {storedRows.length
+        ? `${storedRows.length} ${storedRows.length === 1 ? 'table' : 'tables'} · ${formatQuantity(storedBytes, 'B')}`
+        : 'nothing'}</button
+    >
   </nav>
 {/if}
 
@@ -1931,54 +1928,12 @@
   .btn.on {
     background: var(--tint);
   }
-  /* Appearance popover: a native <details> disclosure so there's no popover/positioning JS. */
-  /* Pinned to the header's top-right corner (out of the wrapping flex flow) so the ⚙ never
-     wraps onto a second line at the left — which would make its right-anchored popover open
-     off the left edge of the screen. Fixed here, the panel always opens down-and-left, on-screen. */
-  .prefs {
+  /* Pinned to the header's top-right corner (out of the wrapping flex flow), so the ⚙ stays put
+     however the toolbar wraps. */
+  .gear {
     position: absolute;
     top: 0.5rem;
     right: 0.75rem;
-  }
-  .prefs summary {
-    list-style: none;
-  }
-  .prefs summary::-webkit-details-marker {
-    display: none;
-  }
-  /* Fixed-size island: sized in px, not rem, so the appearance panel does NOT zoom with the
-     UI-scale control it hosts. Otherwise raising the scale would grow this popover (and its
-     sliders) without bound — the settings that set the zoom must stay put while you use them. */
-  .prefs-pop {
-    position: absolute;
-    right: 0;
-    top: calc(100% + 5px);
-    z-index: 20;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    width: 240px;
-    padding: 10px 12px;
-    font-size: 13px;
-    border: 1px solid var(--rule);
-    border-radius: 6px;
-    background: var(--bg);
-    box-shadow: 0 4px 16px var(--shadow);
-  }
-  .prow {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-  }
-  .prow input[type='range'] {
-    flex: 1 1 auto;
-    min-width: 90px;
-  }
-  .pval {
-    font-family: var(--mono);
-    min-width: 42px;
-    text-align: right;
   }
   .main {
     flex: 1 1 auto;
@@ -2211,53 +2166,18 @@
     border-color: var(--near);
   }
   .stored {
-    position: relative;
     margin-left: 0.4rem;
-  }
-  .stored summary {
     cursor: pointer;
-    list-style: none;
+    font: inherit;
     font-size: calc(0.72rem * var(--text-scale, 1));
     color: var(--faint);
+    background: none;
+    border: 0;
+    padding: 0;
   }
-  .stored summary::-webkit-details-marker {
-    display: none;
-  }
-  .stored[open] summary,
-  .stored summary:hover {
+  .stored:hover {
     color: var(--ink);
-  }
-  .stored-pop {
-    position: absolute;
-    right: 0;
-    top: 100%;
-    z-index: 30;
-    margin-top: 0.3rem;
-    padding: 0.4rem 0.6rem;
-    background: var(--bg);
-    border: 1px solid var(--rule);
-    border-radius: 4px;
-    box-shadow: 0 2px 10px var(--shadow);
-    white-space: nowrap;
-  }
-  .stored-pop table {
-    border-collapse: collapse;
-  }
-  .stored-pop th {
-    text-align: left;
-    font-weight: normal;
-    color: var(--faint);
-  }
-  .stored-pop th,
-  .stored-pop td {
-    padding: 0.1rem 0.5rem 0.1rem 0;
-  }
-  .stored-pop td i {
-    font-style: normal;
-    color: var(--near);
-  }
-  .stored-pop p {
-    margin: 0;
+    text-decoration: underline;
   }
   .drm {
     cursor: pointer;
