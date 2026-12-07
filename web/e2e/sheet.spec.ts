@@ -609,7 +609,8 @@ test('design sheet: a by-reference child resolves live, flattens to a frozen exp
   // Flatten export: the download inlines the referenced block — no `ref` keys survive,
   // the child doc is embedded, and the file is named after the sheet.
   const dlPromise = page.waitForEvent('download');
-  await sp.locator('.sexp button', { hasText: 'flat' }).click();
+  await sp.locator('.sexpmenu summary').click();
+  await sp.locator('.sexppop button', { hasText: 'flattened' }).click();
   const dl = await dlPromise;
   expect(dl.suggestedFilename()).toBe('two-stage-miller-ota.json');
   const flatText = readFileSync((await dl.path()) as string, 'utf8');
