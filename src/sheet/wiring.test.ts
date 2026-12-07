@@ -2121,7 +2121,9 @@ describe('the range a solved wire is searched in is the circuit’s own where th
     );
     expect(held.feasible).toBe(true);
     expect(held.rangeEnds?.[0].state).toBe('no-answer');
-    expect(heldVerdictOf(held.rangeEnds?.[0].items ?? []).verdict).toBe('undetermined');
+    // Held, the follower is sized from its width and its current, and its table shows the gate
+    // voltage rising with the node through both its drain and its body: proved, no operating point.
+    expect(heldVerdictOf(held.rangeEnds?.[0].items ?? []).verdict).toBe('no-operating-point');
     expect(held.rangeEnds?.[0].error).toContain('found no solution in [0, 1.8] V');
   });
 

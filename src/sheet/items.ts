@@ -29,6 +29,7 @@ import {
   endEntryNotWellFormed,
   heldVerdictOf,
   sheetVerdictOf,
+  withSimplifiedProof,
   type EndList,
   type HeldVerdict,
   type Verdict,
@@ -635,7 +636,12 @@ function deviceCause(s: SizingReport | undefined, doc: SheetDoc): Cause {
   if (s?.unswept?.length)
     return {
       kind: 'cannot-evaluate',
-      data: { why: 'no-sweep', name: s.unswept.join(', '), reason: s.error ?? '' },
+      data: {
+        why: 'no-sweep',
+        name: s.unswept.join(', '),
+        reason: s.error ?? '',
+        ...(s.bySimplification ? { bySimplification: true as const } : {}),
+      },
     };
   if (s?.needs?.length)
     return {
@@ -904,6 +910,7 @@ export const FINDING_CAUSES: Readonly<Record<string, FindingRead>> = {
   'sheet-check': entryNotWellFormed('check'),
   'sheet-tol': entryNotWellFormed('tolerance'),
   'sheet-givens': entryNotWellFormed('device'),
+  'sheet-simplification': entryNotWellFormed('simplification'),
   // Errors that already have their item, written where they were raised: a failed search, an
   // equation that gives no number, a block whose values from its parent did not resolve.
   'sheet-solve': 'covered',
@@ -1250,4 +1257,8 @@ export const designVerdict = (
   doc: SheetDoc | undefined,
   design: readonly Item[],
   ends: readonly EndList[] = [],
-): Verdict => sheetVerdictOf(design, ends, unreadValues(doc));
+  /** The simplified circuit's items, where the sheet declares a simplification (SimplifiedReport):
+   *  read only where the full circuit has no design (withSimplifiedProof). */
+  simplified?: readonly Item[],
+): Verdict =>
+  withSimplifiedProof(sheetVerdictOf(design, ends, unreadValues(doc)), design, simplified);

@@ -69,7 +69,10 @@ import {
   META_PUBLISHED,
   namesOf,
   parses,
+  SIMPLIFICATION_NAMES,
+  STRUCTURE_ASSUMPTIONS,
   type ParamClass,
+  type SimplificationName,
   type SheetDoc,
   type SheetGivens,
   type SheetEquation,
@@ -1755,6 +1758,7 @@ export function validateSheet(
   out.push(...givensProblems(doc, wiredAsDiode));
   out.push(...checkProblems(doc));
   out.push(...rangeProblems(doc));
+  out.push(...simplificationProblems(doc));
   out.push(...noiseFormProblems(doc));
   out.push(...polarityProblems(doc));
 
@@ -2192,6 +2196,157 @@ export function setReads(doc: SheetDoc, expr: unknown): string[] {
     if (p) return engineSolved(p) || holds(p);
     return equations.has(n) || !Object.hasOwn(CONSTANTS, n);
   });
+}
+
+/**
+ * The problems of the simplifications a sheet declares, on itself and on each block entry: a name
+ * the engine does not know, or one it does not evaluate yet (so a declaration is never silently
+ * ignored); a typed drain voltage that does not parse or reads anything but numbers, constants and
+ * typed params (setReads, the rule a range end's value keeps); and a bare declaration that covers a
+ * device whose givens declare it in triode, which reading the device at its own gate voltage would
+ * move out of the region it is designed in. A block's own sheet answers for its own declaration.
+ */
+function simplificationProblems(doc: SheetDoc): QAWarning[] {
+  const out: QAWarning[] = [];
+  const check = (list: unknown, location: string, covers: SheetDoc | undefined): void => {
+    if (list === undefined) return;
+    const problem = (message: string, about?: QAWarning['about']): void =>
+      void out.push({
+        rule: 'sheet-simplification',
+        severity: 'error',
+        message,
+        location,
+        ...(about ? { about } : {}),
+      });
+    const where = location === SIMPLIFICATIONS_LOCATION ? 'the sheet' : `block "${location}"`;
+    if (!Array.isArray(list)) {
+      problem(`the simplifications declared on ${where} are not a list`);
+      return;
+    }
+    for (const s of list) {
+      const name = typeof s === 'string' ? s : isObject(s) ? s.name : undefined;
+      if (typeof name !== 'string') {
+        problem(`a simplification declared on ${where} has no name`);
+        continue;
+      }
+      if (!SIMPLIFICATION_NAMES.includes(name as SimplificationName)) {
+        const known = STRUCTURE_ASSUMPTIONS.includes(name as never) && name !== 'fixed-vds-lookups';
+        problem(
+          known
+            ? `the simplification "${name}" declared on ${where} is not evaluated by the engine yet — remove it, or declare ${SIMPLIFICATION_NAMES.join(' or ')}`
+            : `"${name}", declared on ${where}, is not a simplification the engine knows — the one it evaluates is ${SIMPLIFICATION_NAMES.join(' or ')}`,
+          {
+            kind: 'entry',
+            field: 'name',
+            value: name,
+            problem: known ? 'not-evaluated' : 'unknown-name',
+          },
+        );
+        continue;
+      }
+      if (isObject(s)) {
+        const vds = s.vds;
+        if (typeof vds !== 'string' || !parses(vds)) {
+          problem(
+            `the drain voltage of the simplification "${name}" declared on ${where} does not parse`,
+            {
+              kind: 'entry',
+              field: 'vds',
+              value: vds,
+              problem: 'syntax',
+            },
+          );
+          continue;
+        }
+        const read = setReads(doc, vds);
+        if (read.length) {
+          problem(
+            `the drain voltage of the simplification "${name}" declared on ${where} reads ${quoted(read)}, which ${read.length > 1 ? 'are' : 'is'} not a typed value — type it from numbers, constants and typed params`,
+            { kind: 'entry', field: 'vds', value: vds, key: read[0], problem: 'not-typed' },
+          );
+          continue;
+        }
+        // One signed number over devices of both channel types is right for one of them only, on
+        // tables that keep a p-channel device's voltages negative.
+        const kinds = new Set(coveredDevices(covers).map((d) => d.polarity));
+        if (kinds.size > 1)
+          out.push({
+            rule: 'sheet-simplification',
+            severity: 'warning',
+            message: `the simplification "${name}" declared on ${where} types one drain voltage, ${vds}, for both n-channel and p-channel devices — on a table that keeps p-channel voltages negative, it is right for one channel type only. Declare the typed form on each block entry instead`,
+            location,
+          });
+        continue;
+      }
+      // The bare form, on each device it covers down to a nearer declaration.
+      for (const device of triodeCovered(covers))
+        problem(
+          `the simplification "${name}" declared on ${where} reads ${device ? `part "${device}"` : 'the device of this sheet'} at a drain voltage equal to its gate voltage, and its givens declare it in triode — type the drain voltage in the simplification`,
+          { kind: 'entry', field: 'name', value: name, key: device, problem: 'triode' },
+        );
+    }
+  };
+  check(doc.simplifications, SIMPLIFICATIONS_LOCATION, doc);
+  for (const b of doc.blocks ?? []) {
+    check(b.simplifications, b.name, declaresOwn(b.doc?.simplifications) ? undefined : b.doc);
+    // A block's own typed drain voltage reads its params as this sheet sets them: one this sheet
+    // sets from anything but typed values would move the drain voltage with every search.
+    for (const sim of Array.isArray(b.doc?.simplifications) ? b.doc.simplifications : []) {
+      if (!isObject(sim) || typeof sim.vds !== 'string' || !parses(sim.vds)) continue;
+      for (const n of namesOf(sim.vds)) {
+        const set = b.params?.[n];
+        const read = set === undefined ? [] : setReads(doc, set);
+        if (read.length)
+          out.push({
+            rule: 'sheet-simplification',
+            severity: 'error',
+            message: `the drain voltage of the simplification declared on block "${b.name}" reads "${n}", which this sheet sets from ${quoted(read)} — a typed drain voltage reads only typed values`,
+            location: b.name,
+            about: { kind: 'entry', field: 'vds', value: sim.vds, key: n, problem: 'not-typed' },
+          });
+      }
+    }
+  }
+  return out;
+}
+
+/** Whether a list declares a simplification the engine evaluates: one that covers anything. */
+const declaresOwn = (list: unknown): boolean =>
+  Array.isArray(list) &&
+  list.some((s) =>
+    SIMPLIFICATION_NAMES.includes(
+      (typeof s === 'string' ? s : isObject(s) ? s.name : undefined) as SimplificationName,
+    ),
+  );
+
+/** Where a finding about the sheet's own simplifications is located. */
+const SIMPLIFICATIONS_LOCATION = 'simplifications';
+
+/** The devices a bare declaration on `doc` covers whose givens declare triode and no diode
+ *  connection, by block path (empty for the sheet's own), down to the first block whose entry or
+ *  sheet declares a simplification of its own. */
+function triodeCovered(doc: SheetDoc | undefined): string[] {
+  return coveredDevices(doc)
+    .filter((d) => d.givens.region === 'triode' && d.givens.diode !== true)
+    .map((d) => d.at);
+}
+
+/** The devices a declaration on `doc` covers, by block path (empty for the sheet's own), with each
+ *  one's givens and channel type (n where its sheet declares none), down to the first block whose
+ *  entry or sheet declares a simplification of its own. */
+function coveredDevices(
+  doc: SheetDoc | undefined,
+  at = '',
+): { at: string; givens: SheetGivens; polarity: 'n' | 'p' }[] {
+  if (!doc) return [];
+  const out: { at: string; givens: SheetGivens; polarity: 'n' | 'p' }[] = doc.givens
+    ? [{ at, givens: doc.givens, polarity: doc.polarity === 'p' ? 'p' : 'n' }]
+    : [];
+  for (const b of doc.blocks ?? []) {
+    if (declaresOwn(b.simplifications) || declaresOwn(b.doc?.simplifications)) continue;
+    out.push(...coveredDevices(b.doc, at ? `${at}${PATH_SEP}${b.name}` : b.name));
+  }
+  return out;
 }
 
 /** The operating range's problems: each range end's shape, then what it reaches (see

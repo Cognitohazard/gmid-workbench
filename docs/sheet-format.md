@@ -1567,7 +1567,16 @@ A range the wiring reads holds every level the circuit can put the wire at, but 
 anywhere in it, even with both ends of the search read, shows only that the relation does not
 change sign there: a relation not shown to be monotonic in the wire's level may still cross and
 cross back between the points read. So it is "no solution found (not proved)", and the verdict is
-undetermined. A range of the author's own may simply be in the wrong place, and a set's member that
+undetermined, unless the engine shows that the relation only rises or only falls across the range.
+It shows that from the sheet's own expressions and the device tables, read at the table's
+resolution: it follows the relation back to the unknown through equations, overrides and givens,
+and checks each device the relation reads on its table (the gate voltage of a device sized at a
+fixed gm/ID along one moving bias axis; the stored drain current of a device sized from a width and
+a current, or from a gate voltage). The search must also be of the unknown alone, and every other
+unknown the relation reads must itself be shown to have only one root over the range its wiring
+allows. Then the outcome is "no solution (proved)": infeasible where the design is sized, no
+operating point where it is held. Where any of these fails, the result names the first that failed.
+A range of the author's own may simply be in the wrong place, and a set's member that
 found nothing did so where the other members happened to stand, so neither says anything about the
 design either. A search with an end that read a device beyond its table, or had a device refused,
 — or stepped in past a stretch that does not evaluate — has no answer whatever the range (see [What no crossing means](#the-range-a-wire-is-searched-in)).
@@ -1677,6 +1686,81 @@ design constraint over a child's is solved even when the child's relation reads 
 parameter: `P + Q = 1` above and `Q = P/2` below land on `P = 2/3`, `Q = 1/3`. A child whose own
 solve failed at a probe publishes nothing there, so the parent's relation does not evaluate at that
 point rather than steering by the numbers a failed solve left behind.
+
+### A declared simplification (`simplifications`)
+
+A sheet is always solved and judged on its **full circuit**: the circuit as the sheet states it.
+Every verdict, check and reported number is about it. A sheet may also declare the simplifications
+a designer would make by hand, and is then solved a second time on its **simplified circuit**: the
+same circuit read under those simplifications. The engine never applies a simplification the sheet
+does not declare.
+
+```json
+"simplifications": ["no-channel-length-modulation"]
+"simplifications": [{ "name": "no-channel-length-modulation", "vds": "VDD / 2" }]
+```
+
+Under `no-channel-length-modulation`, each transistor the declaration covers that is not
+diode-connected is read at a drain voltage equal to its own gate voltage, the diode diagonal its
+table already gives a diode-connected device. The object form types the drain voltage instead: an
+expression of numbers, constants and typed parameters of the declaring sheet, in the sign
+convention of the givens' own `vds`. One typed number reads every covered device at that signed
+value, so on a tree that mixes n- and p-channel devices on signed tables, declare the typed form on
+each block entry rather than once at the top; validation warns where one typed declaration covers
+both channel types. A diode-connected transistor is the same on both
+circuits.
+Declared on a sheet, it covers that sheet and every block below it; declared on a block entry, it
+covers that block and the blocks below it. The declaration nearest a device is the one it is read
+under.
+
+Where a declaration covers a tree that solves something, a run of the sheet does three things:
+
+1. it solves the simplified circuit on an evaluation budget of its own, the sheet's own solved
+   parameters one at a time, in the order the structural analysis gives under the simplification
+   that covers the sheet (`analyzeStructure` with `assume`). Every relation is read again after the
+   last search; one that no longer holds means the order missed a dependency, and the simplified
+   values are not used (`order-failed`). Where the declarations leave parameters that read each
+   other, nothing is searched (`not-separated`), and the report names the simplification that,
+   declared on the sheet, would separate them;
+2. it solves the full circuit with the same searches and the same fixed number of repetitions as
+   with nothing declared. This is the result. Where the simplified circuit found every solved
+   parameter, a group of the sheet's own parameters that read each other is searched one member at
+   a time with the others held at their simplified values rather than at the middle of their
+   ranges. A value is held only where it lies inside the range the full circuit's wiring allows its
+   wire with the others at theirs: the simplified circuit does not read a drain, so it can put two
+   wires in an order the full circuit cannot, and both are then held at the middle. Before the
+   searches, the full circuit is evaluated once with each member where it would be held; if a
+   device cannot be sized there, every member is held at the middle instead, and the report names
+   that device and why. Each search still brackets its own range and takes no starting value.
+   After any other outcome every member is held at the middle, as it would be with nothing
+   declared. On the library sheets, on both test devices, the result was the same either way to
+   within 3 parts in 10 million, in the same number of repetitions. The report says which start
+   each parameter had;
+3. where every solved parameter was found on the simplified circuit, it evaluates the full circuit
+   once more with each of them held at those values, and reads each relation of the sheet there:
+   what the simplification costs.
+
+Steps 1 and 3, and the start of step 2, are reported beside the result, as `simplified` on the sheet result (see
+`SimplifiedReport`), and `simplifiedText` gives their sentences. The simplified solve's search and
+device items stay in that report and never join the result's own list; the verdict reads them in
+one place only, for a proof, as below. A
+solution on the simplified circuit says nothing about the full circuit: the five-transistor OTA on
+the realistic device at a common mode of 1.6 V has a tail node on the simplified circuit and none
+found on the full one. Held runs, range ends and runs that hold solved values solve no simplified
+circuit.
+
+Where parameters that read each other do not settle on the full circuit, whether or not anything
+is declared, the result names each simplification under which the analysis finds them apart, so
+the designer can declare it. The engine applies none. A proof on the simplified circuit, a search
+that ends in "no solution (proved)", is read in one place for the verdict of a full circuit that
+has no design; until that is ruled, it leaves the verdict undetermined. No search proves that yet.
+
+Validation refuses a name that is not a simplification the engine evaluates (today only
+`no-channel-length-modulation`), so a declaration is never silently ignored; a typed drain voltage
+that reads anything but numbers, constants and typed parameters; and the bare form over a
+transistor whose givens declare it in triode, where the fix is to type the drain voltage. Where a
+device's gate voltage lies past the drain voltages its table holds, the bare form cannot read it,
+and the simplified circuit's report says so, with the same fix.
 
 ## A node under a gate (`hold`)
 

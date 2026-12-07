@@ -5,6 +5,7 @@
 
 import type { EntryProblem, NetlistAbout, OutsideTable } from '../types';
 import type { CheckKind, CheckOp, Region, SolveRange } from './types';
+import type { ProofDirection } from './proof';
 
 /** What an item is: the sheet itself (always the first item of a result), a value (a param or an
  *  equation), a device, a search (one solved param), or a requirement (a check). */
@@ -37,7 +38,15 @@ export interface NotReadData {
   readonly rule?: string;
   /** For a field that is not well formed: the kind of entry it is in, as its rule knows it. */
   readonly entry?:
-    'param' | 'selector' | 'check' | 'tolerance' | 'device' | 'block' | 'expression' | 'range-end';
+    | 'param'
+    | 'selector'
+    | 'check'
+    | 'tolerance'
+    | 'device'
+    | 'block'
+    | 'expression'
+    | 'range-end'
+    | 'simplification';
   /** For a field that is not well formed: the field, its value as the sheet writes it (absent
    *  where the field is missing), and for a field that maps names, the key. */
   readonly field?: {
@@ -126,6 +135,9 @@ export interface CannotEvaluateData {
   /** For the check a declared region adds: the device it tests, and what gave no number: the
    *  device, which is not sized, or its drain-source voltage or vdsat. */
   readonly region?: { readonly device: string; readonly missing: 'device' | 'vds' | 'vdsat' };
+  /** For a device refused for want of a vds sweep: the drain voltage was asked for by a declared
+   *  simplification, not by the device's own connection. */
+  readonly bySimplification?: true;
   /** For an equation that gives no number: the names it reads, among the sheet's values, that
    *  give no number themselves. Empty where each gives one, so its own arithmetic gives none. */
   readonly notFinite?: readonly string[];
@@ -204,7 +216,19 @@ export interface SearchData {
     readonly name: string;
     readonly value: number;
     readonly unit?: string;
+    /** The member was still at the simplified circuit's value it started from. */
+    readonly start?: 'simplified';
   }[];
+  /** The circuit the search ran on, where it is not the full circuit: the simplified circuit, read
+   *  under the simplifications the sheet declares (see SimplifiedReport). */
+  readonly circuit?: 'simplified';
+  /** For a member of a set that failed: the simplifications the engine evaluates under which the
+   *  structural analysis finds every member of the set alone. Named only, never applied. */
+  readonly separatedBy?: readonly string[];
+  /** For a search that found no crossing: which way its relation moves in the unknown across the
+   *  stretch, shown with the table checks it rests on, or not shown with the first reason (see
+   *  noSolutionCause). Absent where the engine did not look. */
+  readonly direction?: ProofDirection;
 }
 
 /** What a search that found no solution read: the two ends of the stretch it searched, and how it
@@ -222,13 +246,15 @@ export interface NoSolutionRead {
 }
 
 /** A search over the range the circuit allows, with no crossing there, where the relation was
- *  shown to be monotonic in the unknown across it — the only way a search proves there is none. No
- *  check shows that yet (see noSolutionCause). */
+ *  shown to be monotonic in the unknown across it — the only way a search proves there is none (see
+ *  noSolutionCause). `direction` holds how it was shown. */
 export interface NoSolutionData extends SearchData, NoSolutionRead {
   readonly shown: 'monotonic';
 }
 
-/** A search that found no crossing and proved nothing: why it is not a proof. */
+/** A search that found no crossing and proved nothing: why it is not a proof. An end not read
+ *  comes first; otherwise the relation was not shown to move one way, or the proof rests on
+ *  something not shown, and `direction` names the reason where the engine looked. */
 export interface NoCrossingData extends SearchData, NoSolutionRead {
   readonly notProof: 'not-monotonic' | 'end-not-read';
   readonly endsRead: boolean;
@@ -492,6 +518,9 @@ export type WithheldOn =
 
 /**
  * The choices not yet ruled on, in one place, so that each is a change here alone:
+ *  - `simplifiedProof`: what a proof on the simplified circuit — a search there that ends "no
+ *    solution (proved)" — does to the verdict of a full circuit that has no design. Read in one
+ *    place (withSimplifiedProof). It leaves the verdict undetermined until it is ruled.
  *  - `equationOnly`: the verdict of a sheet that sizes no device and solves nothing, where every
  *    item is ok. It has no design to be feasible; "feasible" stands until its word is ruled.
  *  - `unreadValue`: what a failed or withheld value that no requirement and no output reads
@@ -501,27 +530,66 @@ export type WithheldOn =
 export const OPEN_RULINGS: {
   readonly equationOnly: DesignVerdict;
   readonly unreadValue: 'undetermined' | 'not-calculated';
-} = { equationOnly: 'feasible', unreadValue: 'undetermined' };
+  readonly simplifiedProof: 'undetermined' | 'infeasible';
+} = { equationOnly: 'feasible', unreadValue: 'undetermined', simplifiedProof: 'undetermined' };
+
+/**
+ * The verdict of a sheet, given what its simplified circuit proved (SimplifiedReport.items): the
+ * one place that reads OPEN_RULINGS.simplifiedProof. Where the full circuit has a design, the full
+ * circuit decides and `v` stands. Where it has none, a search on the simplified circuit that ends
+ * "no solution (proved)", not as a member of a set, gives the verdict the ruling names; while that
+ * ruling is undetermined, `v` stands. A search that only found no solution proves nothing.
+ */
+export function withSimplifiedProof(
+  v: Verdict,
+  design: readonly Item[],
+  simplified: readonly Item[] | undefined,
+): Verdict {
+  // The full circuit decides where it has a design, and where it proved there is none.
+  if (!simplified?.length || hasDesign(design) || v.verdict === 'infeasible') return v;
+  const proved = failedItems(simplified).filter(
+    (f) => f.cause.kind === 'no-solution' && !setOf(f.cause),
+  );
+  if (!proved.length || OPEN_RULINGS.simplifiedProof === 'undetermined') return v;
+  return { verdict: 'infeasible', failed: proved };
+}
 
 /**
  * The cause of a search that found no solution in what it searched, from its data — where its
- * range came from (`range.from`) and how the search ended — and whether both ends of the stretch
- * read the design. The one place that decides whether a failed search is proved.
+ * range came from (`range.from`) and how the search ended — whether both ends of the stretch read
+ * the design, and the direction of its relation where the engine looked (`direction`, see
+ * proof.ts). The one place that decides whether a failed search is proved.
  *
- * "No solution (proved)" needs the relation shown to be monotonic in the unknown across the range,
- * and no check does that yet, so no search maps to it: a search over the circuit's own range with
- * no crossing, both ends read, is "no solution found (not proved)", undetermined.
+ * "No solution (proved)" needs all of: the stretch is the whole range the wiring allows, both its
+ * ends were read, the relation does not change sign across it, and the relation was shown to move
+ * one way there — every device inside its table, every earlier unknown it reads shown to have one
+ * root, the unknown searched alone (the direction says otherwise where one of these fails). Anything
+ * less is "no solution found (not proved)", undetermined, and names the first condition that
+ * failed.
  */
-export function noSolutionCause(data: SearchData & NoSolutionRead, endsRead: boolean): Cause {
+export function noSolutionCause(
+  data: SearchData & NoSolutionRead,
+  endsRead: boolean,
+  direction?: ProofDirection,
+): Cause {
   // In a stated range, no solution there only where both its ends were read: a search that
   // stopped short of an end did not look at what lies between.
   if (data.range.from !== 'wiring' && data.ended.kind === 'sign' && endsRead)
     return { kind: 'none-in-range', data: { ...data, endsRead } };
+  const looked = direction ? { direction } : {};
+  if (
+    data.range.from === 'wiring' &&
+    data.stage === 'physical' &&
+    data.ended.kind === 'sign' &&
+    endsRead &&
+    direction?.shown
+  )
+    return { kind: 'no-solution', data: { ...data, ...looked, shown: 'monotonic' } };
   // Over the circuit's own range with no proof, an end not read, a step across the target, or a
   // relation that singles out no value, in a range of any source: no crossing, and nothing proved.
   return {
     kind: 'no-crossing',
-    data: { ...data, endsRead, notProof: endsRead ? 'not-monotonic' : 'end-not-read' },
+    data: { ...data, ...looked, endsRead, notProof: endsRead ? 'not-monotonic' : 'end-not-read' },
   };
 }
 
@@ -559,17 +627,32 @@ export function memberOf(c: Cause): string | undefined {
 }
 
 /** A member's own cause with its set recorded, where the cause can carry one. */
-export function withSet(c: Cause, set: readonly SearchData[]): Cause | undefined {
+export function withSet(
+  c: Cause,
+  set: readonly SearchData[],
+  separatedBy: readonly string[] = [],
+): Cause | undefined {
+  const by = separatedBy.length ? { separatedBy } : {};
   switch (c.kind) {
     case 'no-solution':
-      return { kind: c.kind, data: { ...c.data, set } };
+      return { kind: c.kind, data: { ...c.data, set, ...by } };
     case 'no-crossing':
-      return { kind: c.kind, data: { ...c.data, set } };
+      return { kind: c.kind, data: { ...c.data, set, ...by } };
     case 'none-in-range':
-      return { kind: c.kind, data: { ...c.data, set } };
+      return { kind: c.kind, data: { ...c.data, set, ...by } };
     case 'cannot-evaluate':
       return c.data.unevaluable
-        ? { kind: c.kind, data: { ...c.data, unevaluable: { ...c.data.unevaluable, set } } }
+        ? {
+            kind: c.kind,
+            data: {
+              ...c.data,
+              unevaluable: {
+                ...c.data.unevaluable,
+                member: { ...c.data.unevaluable.member, ...by },
+                set,
+              },
+            },
+          }
         : undefined;
     case 'limit':
       return c.data.limit === 'probes' ? { kind: c.kind, data: { ...c.data, set } } : undefined;
@@ -735,6 +818,10 @@ const heldRule: VerdictRule = (items, failed) => {
 /** Rule 1. A search with the others of its set held where they stood says nothing about the set,
  *  even proved. */
 const provedRule: VerdictRule = (_items, failed) => {
+  // A proof rests on the sheet as written, its wiring among it: where the sheet itself is not read
+  // or does not determine one design, nothing is proved, and the verdict is undetermined.
+  if (failed.some((f) => f.cause.kind === 'not-read' || f.cause.kind === 'not-determined'))
+    return undefined;
   const proved = failed.filter((f) => f.cause.kind === 'no-solution' && !setOf(f.cause));
   return proved.length ? { verdict: 'infeasible', failed: proved } : undefined;
 };

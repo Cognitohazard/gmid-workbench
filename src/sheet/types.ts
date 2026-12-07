@@ -6,7 +6,7 @@
 // level derived from it is fed back into the design. Pure data; zero DOM imports.
 
 import type { OutsideTable, QAWarning } from '../types';
-import type { DesignVerdict, HeldVerdict, Item, Verdict } from './states';
+import type { DesignVerdict, HeldVerdict, Item, RelationField, Verdict } from './states';
 import { compileExpr, metaScalars, type FallbackNote, type NoiseSource } from '../derive';
 import { BASE_KEYS, BASE_QUANTITIES, DERIVED_QUANTITIES, SIZING_SCALARS } from '../namespace';
 import { BINDABLE } from '../device';
@@ -638,6 +638,10 @@ export interface SheetBlock {
    * may not carry both.
    */
   ports?: Record<string, string | null>;
+  /** The simplifications this block and every block below it are read under on the simplified
+   *  circuit (see SheetDoc.simplifications). A typed drain voltage reads this sheet's typed
+   *  params. */
+  simplifications?: SheetSimplification[];
 }
 
 /**
@@ -1130,6 +1134,12 @@ export interface SheetDoc {
   ports?: string[];
   /** Small-signal analyses asked for by name (see SheetAnalysis). */
   analyses?: SheetAnalysis[];
+  /**
+   * The simplifications this sheet and every block below it are read under on the simplified
+   * circuit (see SimplifiedReport). The sheet is still solved and judged on the full circuit; the
+   * simplified circuit is solved beside it and reported apart. A declaration nearer a device wins.
+   */
+  simplifications?: SheetSimplification[];
 }
 
 /**
@@ -1161,7 +1171,7 @@ export const CHECK_KEYS: ReadonlySet<string> = new Set<string>([
   'id', 'kind', 'lhs', 'op', 'rhs', 'tolPct', 'justification', 'note',
 ]); // prettier-ignore
 export const BLOCK_KEYS: ReadonlySet<string> = new Set<string>([
-  'name', 'doc', 'ref', 'device', 'params', ...WIRING_BLOCK_KEYS,
+  'name', 'doc', 'ref', 'device', 'params', 'simplifications', ...WIRING_BLOCK_KEYS,
 ]); // prettier-ignore
 export const RANGE_END_KEYS: ReadonlySet<string> = new Set<string>(['name', 'set', 'note']);
 export const OPERATING_AXIS_KEYS: ReadonlySet<string> = new Set<string>([
@@ -1172,7 +1182,8 @@ export const OPERATING_AXIS_KEYS: ReadonlySet<string> = new Set<string>([
 ]);
 export const DOC_KEYS: ReadonlySet<string> = new Set<string>([
   'title', 'description', 'polarity', 'params', 'givens', 'equations', 'checks', 'blocks',
-  'provides', 'operatingRange', 'operatingAxes', 'formatVersion', ...WIRING_DOC_KEYS,
+  'provides', 'operatingRange', 'operatingAxes', 'formatVersion', 'simplifications',
+  ...WIRING_DOC_KEYS,
 ]); // prettier-ignore
 /** Keys a block no longer carries in any format: the gate `wiring` of documents written before the
  *  netlist, which `nodes` state in format version 2. Named, so a document that still carries one
@@ -1213,6 +1224,13 @@ export function docExpressions(doc: SheetDoc): string[] {
     if (typeof e?.value === 'string') out.push(e.value);
   for (const a of Array.isArray(doc.analyses) ? doc.analyses : [])
     if (typeof a?.at === 'string') out.push(a.at);
+  for (const s of [
+    ...(Array.isArray(doc.simplifications) ? doc.simplifications : []),
+    ...(doc.blocks ?? []).flatMap((b) =>
+      Array.isArray(b.simplifications) ? b.simplifications : [],
+    ),
+  ])
+    if (isObject(s) && typeof s.vds === 'string') out.push(s.vds);
   return out;
 }
 
@@ -1642,6 +1660,10 @@ export interface SizingReport {
    *  failed sizing, and what marks it as REFUSED: the table cannot answer for this device at
    *  all, which no knob, search range or re-bias changes (see refusedIn). `error` says why. */
   unswept?: string[];
+  /** On a sizing refused for want of a vds sweep (`unswept`): the drain voltage was asked for by a
+   *  declared simplification, which reads the device at its own gate voltage, and not by the
+   *  device's own connection. */
+  bySimplification?: true;
   /** Where the device's thermal-noise figures (`vnth_m`, `svth_m`, `gamma`) come from: the table's
    *  own noise, or the γ = GAMMA_DEFAULT estimate (see noiseSource). A fact about the table it was
    *  sized on, carried on the sizing so a result can say which its noise rows are. Present on a
@@ -1751,6 +1773,139 @@ export interface SheetResult {
    *  words, written as a range end's is (endVerdict). Absent on any other run, and where the run's
    *  list is one sheet item that is not ok. `verdict` is still written beside it. */
   heldVerdict?: Verdict<HeldVerdict>;
+  /** The sheet solved on its simplified circuit, beside this result and never part of it (see
+   *  SimplifiedReport). Present only on a run of a sheet whose tree declares a simplification and
+   *  solves something; absent on held runs, range ends and runs that hold solved values. */
+  simplified?: SimplifiedReport;
+}
+
+/** A designer's simplification with an exact graph meaning: each deletes couplings, so the
+ *  structural analysis under it says which loops the simplification breaks. `fixed-vds-lookups` is
+ *  the first one under the name a lookup convention gives it; it is a name of the analysis only,
+ *  and a sheet does not declare it. */
+export type StructureAssumption =
+  'no-channel-length-modulation' | 'no-body-effect' | 'ideal-mirrors' | 'fixed-vds-lookups';
+
+export const STRUCTURE_ASSUMPTIONS: readonly StructureAssumption[] = [
+  'no-channel-length-modulation',
+  'no-body-effect',
+  'ideal-mirrors',
+  'fixed-vds-lookups',
+];
+
+/**
+ * A simplification the engine evaluates, by name (see SheetDoc.simplifications). Under
+ * `no-channel-length-modulation` each covered device that is not diode-connected is read at a drain
+ * voltage equal to its own gate voltage (the diode diagonal), or at the drain voltage the
+ * declaration types.
+ */
+export type SimplificationName = 'no-channel-length-modulation';
+
+/** The simplifications the engine evaluates. A name outside this list is refused by validation,
+ *  so a declared simplification is never silently ignored. */
+export const SIMPLIFICATION_NAMES: readonly SimplificationName[] = ['no-channel-length-modulation'];
+
+/** One declared simplification: its name alone, or its name with the drain voltage it reads each
+ *  covered device at, an expression of numbers, constants and typed params. */
+export type SheetSimplification = SimplificationName | { name: SimplificationName; vds: string };
+
+/** The exact key set of a declared simplification written as an object. */
+export const SIMPLIFICATION_KEYS: ReadonlySet<string> = new Set(['name', 'vds']);
+
+/** Where a declaration covers a device: its name, the drain voltage it reads the device at (its
+ *  own gate voltage, or a typed number), and where it is declared (`at`: the path of the block
+ *  whose sheet or entry declares it, empty for the top sheet). */
+export interface SimplificationRead {
+  name: SimplificationName;
+  vds: 'own-gate' | number;
+  at: readonly string[];
+}
+
+/**
+ * The sheet solved on its simplified circuit: the circuit the sheet states, read under the
+ * simplifications it declares. The result beside it is the full circuit's, solved as if nothing
+ * were declared; nothing here changes it, and a solution here says nothing about the full circuit.
+ *
+ * `outcome` is whether every solved param of the tree was found on the simplified circuit. `items`
+ * are that solve's search and device items, kept here so the result's own verdict rules never read
+ * them: only the place for a proof on the simplified circuit does (withSimplifiedProof). `values` holds each
+ * solved param found there, named as EvaluateOptions.pinned names it. `cost` reads each of the top
+ * sheet's relations on the full circuit with every solved param held at those values: what the
+ * simplification costs.
+ */
+export interface SimplifiedReport {
+  declared: SimplificationRead[];
+  /** `found`: every solved param was found. `not-found`: a search or a device failed.
+   *  `not-separated`: the declared simplifications leave a group of the sheet's own solved params
+   *  reading each other, and nothing was searched. `order-failed`: read again after the last
+   *  search, a relation of the sheet no longer holds, so the order missed a dependency and the
+   *  values are not used. */
+  outcome: 'found' | 'not-found' | 'not-separated' | 'order-failed';
+  items: Item[];
+  values: Record<string, number>;
+  /** The unit of each value that has one, by the same name. */
+  units?: Record<string, string>;
+  /** The sheet's own solved params in the order they are searched one at a time: the structural
+   *  analysis's under the simplification covering the sheet. */
+  order?: string[];
+  /** The groups of the sheet's own solved params the declared simplifications leave reading each
+   *  other (outcome `not-separated`). */
+  together?: string[][];
+  /** For `not-separated`: the simplifications the engine evaluates that, declared on the sheet,
+   *  would separate every group. Named only, never applied. */
+  separatedBy?: SimplificationName[];
+  /** How the full circuit's own solved params started: from the simplified circuit's values
+   *  (`from`), where it found every one, else from the middle of each range (`middle`); whether the
+   *  full circuit then found them all (`settled`), and the most repetitions a group of them took
+   *  (absent where none reads another). */
+  start?: {
+    from: string[];
+    middle: string[];
+    settled: boolean;
+    repetitions?: number;
+    /** Each param the simplified circuit found but the full circuit was not held at, because the
+     *  value lies outside the range the full circuit's wiring allows its wire. */
+    refused?: StartRefusal[];
+    /** Each device the full circuit could not size, by its path, evaluated once with each param
+     *  held where its search would start (the simplified value, else the middle), with its read
+     *  beyond its table where that is why. Where any is named, every param started from the
+     *  middle of its range. */
+    unsized?: { device: string; outside?: OutsideTable }[];
+    /** The params of `from` and `middle` that are members of a group, searched while the others
+     *  of their group are held; a param searched alone reads no held value of its own. */
+    grouped: string[];
+  };
+  /** Each device the cost evaluation could not size, by its path (empty for the sheet's own), with
+   *  its read beyond its table where that is why: no relation that reads it has a cost. */
+  unread?: { device: string; outside?: OutsideTable }[];
+  /** For `order-failed`: each param whose relation no longer held when read again, and the params
+   *  searched after it. */
+  changed?: { name: string; after: string[] }[];
+  cost?: SimplificationCost[];
+}
+
+/** A simplified value the full circuit was not held at: the param, its value, and the wire that
+ *  bounds it on the full circuit (`side` of it, at `at`) with the other params at theirs. */
+export interface StartRefusal {
+  name: string;
+  value: number;
+  unit?: string;
+  side: 'below' | 'above';
+  wire: string;
+  at: number;
+}
+
+/** One relation of the top sheet, read on the full circuit at the simplified circuit's values:
+ *  both sides, the unit they are in, and the tolerance the full solve holds it to. */
+export interface SimplificationCost {
+  name: string;
+  field: RelationField;
+  /** The relation as the sheet writes it. */
+  relation: { lhs: string; rhs: string };
+  lhs: number;
+  rhs: number;
+  unit?: string;
+  tolerance: number;
 }
 
 /**

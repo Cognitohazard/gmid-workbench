@@ -13,7 +13,11 @@ import {
   blockMessage,
   FORMAT_VERSION,
   REGION_CHECK_ID,
+  SIMPLIFICATION_NAMES,
   type CheckOp,
+  type SimplificationName,
+  type SimplificationRead,
+  type SimplifiedReport,
   type SolveRange,
 } from './types';
 import type {
@@ -42,6 +46,8 @@ import type {
   WithheldOn,
 } from './states';
 import { incompleteOn } from './states';
+import type { ProofReason } from './proof';
+import type { TableCheckRecord } from './tablecheck';
 
 // ── Numbers, units and names as a message quotes them ────────────────────────────────────────
 
@@ -183,8 +189,14 @@ export const outsideMessage = (r: OutsideTable): string =>
 // ── Today's messages, from the data ───────────────────────────────────────────────────────────
 
 /** The message of a search that found no solution in its stretch, in any of its three causes. */
-function noSolutionMessage(d: SearchData & NoSolutionRead, endsRead: boolean): string {
+function noSolutionMessage(
+  d: SearchData & NoSolutionRead,
+  endsRead: boolean,
+  proved = false,
+): string {
   const what = searchWhat(d);
+  const why = d.direction && !d.direction.shown ? proofReasonLines(d, d.direction.reason) : [];
+  const whyNot = why.length ? `. ${why.map(lineText).join(' ')}` : '';
   const rel = relationText(d);
   const given = givenText(d);
   const [lo, hi] = d.ends;
@@ -221,9 +233,15 @@ function noSolutionMessage(d: SearchData & NoSolutionRead, endsRead: boolean): s
     `${what} found no solution in ${sourced}: ${rel} does not change sign ` +
     `across it (${gOf(lo).toExponential(3)} at ${shown(lo.x)}, ${gOf(hi).toExponential(3)} at ` +
     `${shown(hi.x)}) — none, or an even number, of roots there. ` +
-    `${noCrossingAdvice(d.range.from, endsRead)}${given}`
+    `${proved ? provedAdvice(d) : noCrossingAdvice(d.range.from, endsRead)}${whyNot}${given}`
   );
 }
+
+/** What a proved search tells the author: the circuit can put the wire nowhere else, and the
+ *  relation only moves one way across that range. */
+const provedAdvice = (d: SearchData & NoSolutionRead): string =>
+  `The circuit can put the wire nowhere else, and across it ${lineText(monotonicText(d))} without reaching zero, so no solution ` +
+  `exists`;
 
 /** The message of searches that did not settle. */
 function didNotSettleMessage(d: DidNotSettleData): string {
@@ -345,7 +363,7 @@ export function causeMessage(c: Cause): string {
         });
       return c.data.reason;
     case 'no-solution':
-      return noSolutionMessage(c.data, true);
+      return noSolutionMessage(c.data, true, true);
     case 'no-crossing':
     case 'none-in-range':
       return noSolutionMessage(c.data, c.data.endsRead);
@@ -685,20 +703,28 @@ const sidesOf = (r: { lhs: string; rhs: string }): { lhs: Line; rhs: Line } =>
     ? { lhs: nameText(r.lhs), rhs: nameText(r.rhs) }
     : { lhs: t`the left side`, rhs: t`the right side` };
 
-/** What a monotonic relation would mean, in the words of its two sides: the right side changes
- *  more slowly than the unknown where the left side is the unknown itself; the left side only
- *  rises or falls where the right reads only typed values, so it is the same everywhere; otherwise
- *  the gap between them only grows or only shrinks. The way is read from the left side minus the
- *  right. Two equal end values do not make a side constant. */
+/** What a shown direction says about a relation, and no more: which way the left side minus the
+ *  right side moves with the unknown and, from its sign at the two ends, which it keeps, whether
+ *  its size grows or shrinks. The way is the shown one, else the one the ends read. */
 function monotonicText(d: SearchData & NoSolutionRead): Line {
   const { lhs, rhs } = sidesOf(d.relation);
   const U = unknownName(d);
   const [lo, hi] = d.ends;
-  const rises = hi.lhs - hi.rhs >= lo.lhs - lo.rhs;
-  if (d.relation.lhs.trim() === d.unknown) return t`${rhs} changes more slowly than ${U}`;
-  if (d.relation.rhsFixed) return t`${lhs} ${rises ? 'only rises' : 'only falls'} with ${U}`;
-  return t`the gap between the two sides only ${rises ? 'grows' : 'shrinks'} with ${U}`;
+  const g0 = lo.lhs - lo.rhs;
+  const g1 = hi.lhs - hi.rhs;
+  const rises = d.direction?.shown ? d.direction.way === 'rising' : g1 >= g0;
+  const above = g0 > 0 && g1 > 0;
+  const below = g0 < 0 && g1 < 0;
+  const way = rises ? 'rises' : 'falls';
+  if (!above && !below) return t`${lhs} minus ${rhs} only ${way} with ${U}`;
+  const grows = above === rises ? 'grows' : 'shrinks';
+  return t`${lhs} minus ${rhs} only ${way} with ${U}, so its size only ${grows}`;
 }
+
+/** Which side of zero the left side minus the right side stays on across a search with no
+ *  crossing. */
+const provedSide = (d: SearchData & NoSolutionRead): string =>
+  d.ends[0].lhs - d.ends[0].rhs > 0 ? 'above' : 'below';
 
 /** The unit the two sides of a relation are quoted in: the relation's own, or, until the relation
  *  carries one, the unknown's where the unknown is a level. */
@@ -859,14 +885,151 @@ function searchLines(
 
 /** For a member of a set that failed where the others were held: that they read each other. */
 const setLines = (d: SearchData): Line[] =>
-  d.set && d.set.length > 1 ? [t`${andLines(d.set.map(unknownName))} depend on each other.`] : [];
+  d.set && d.set.length > 1
+    ? [
+        t`${andLines(d.set.map(unknownName))} depend on each other.`,
+        ...separatingLines(d.separatedBy ?? []),
+      ]
+    : [];
 
 /** The other members of a set, where the engine held each during the search. */
 const givenLines = (d: SearchData): Line[] =>
-  (d.given ?? []).map(
-    (o) =>
-      t`The engine held ${nameText(o.name)} at ${quantityText(o.value, o.unit)} during this search.`,
+  (d.given ?? []).map((o) =>
+    o.start === 'simplified'
+      ? t`The engine held ${nameText(o.name)} at ${quantityText(o.value, o.unit)}, its value on the simplified circuit, during this search.`
+      : t`The engine held ${nameText(o.name)} at ${quantityText(o.value, o.unit)} during this search.`,
   );
+
+/** The words for a device quantity a proof names, by its key. */
+const proofQuantity = (q: string): string =>
+  q === 'W' ? 'width' : q === 'id/W' ? 'current density' : quantityWords(q).one;
+
+/** One table check a proof rests on, in one line. */
+function checkLine(c: TableCheckRecord): Line {
+  const part = upperFirst(partName(c.device));
+  if (c.check === 'gm/ID along one bias axis') {
+    const [axis] = Object.keys(c.moving);
+    return t`${part} was read at the table's resolution, ${String(c.nodes[axis])} ${quantityWords(axis).many} by ${String(c.nodes.vgs)} gate-source voltages.`;
+  }
+  return t`${part} was read at the table's resolution, on every drain-current point its range covers.`;
+}
+
+/** Why a search over the physical range, both ends read, is not a proof: the first condition that
+ *  failed, with the fix where one exists. */
+function proofReasonLines(d: SearchData, r: ProofReason): Line[] {
+  const U = unknownName(d);
+  const goes = (w: string): string =>
+    w === 'rising' ? 'rises' : w === 'falling' ? 'falls' : 'stays';
+  const tableOf = (device: string): Line => t`the table of ${partName(device)}`;
+  const num = (x: number): string => quantityText(x, undefined, 4);
+  switch (r.kind) {
+    case 'two-axes':
+      return [
+        t`${upperFirst(partName(r.device))} reads ${U} through both its drain-source and source-body voltages, and the check covers one.`,
+        t`Declaring no channel-length modulation removes the drain-source voltage, and the simplified circuit can then be proved.`,
+      ];
+    case 'no-rule':
+      return 'form' in r
+        ? [t`The engine has no rule for the ${r.form} in ${ex(r.expr)}.`]
+        : [
+            t`The engine has no rule for how the ${proofQuantity(r.quantity)} of ${partName(r.device)} moves with ${U}.`,
+          ];
+    case 'opposed-inputs':
+      return [
+        t`On ${partName(r.device)}, the ${proofQuantity(r.parts[0].input)} and the ${proofQuantity(r.parts[1].input)} move the ${proofQuantity(r.quantity)} opposite ways.`,
+      ];
+    case 'input-not-finite':
+      return [
+        t`The ${proofQuantity(r.input)} of ${partName(r.device)} has no value at an end of the range.`,
+      ];
+    case 'input-sign':
+      return [
+        t`The ${proofQuantity(r.input)} of ${partName(r.device)} is not positive at both ends of the range.`,
+      ];
+    case 'table-reach': {
+      const w = quantityWords(r.axis);
+      return [
+        r.asked[0] === r.asked[1]
+          ? t`${upperFirst(partName(r.device))} needs a ${w.one} of ${quantityText(r.asked[0], w.unit)}, and its table holds ${spanText(r.held[0], r.held[1], w.unit)}.`
+          : t`${upperFirst(partName(r.device))} needs ${w.many} ${spanText(r.asked[0], r.asked[1], w.unit)}, and its table holds ${spanText(r.held[0], r.held[1], w.unit)}.`,
+      ];
+    }
+    case 'table-shape':
+      return [t`On ${tableOf(r.device)}, the check does not read the axis ${nm(r.axis)}.`];
+    case 'table-mixed': {
+      const a = quantityWords(r.axis);
+      const [v0, v1] = r.example.values;
+      const vgs = r.example.at.vgs;
+      return [
+        t`On ${tableOf(r.device)}, ${proofQuantity(r.quantity)} both rises and falls along the ${a.one}.`,
+        vgs === undefined
+          ? t`Between ${a.many} of ${quantityText(r.example.from, a.unit)} and ${quantityText(r.example.to, a.unit)}, it ${v1 > v0 ? 'rises' : 'falls'} from ${num(v0)} to ${num(v1)}.`
+          : t`At a gate-source voltage of ${quantityText(vgs, 'V')}, it ${v1 > v0 ? 'rises' : 'falls'} from ${num(v0)} to ${num(v1)}.`,
+        ...(vgs === undefined
+          ? []
+          : [
+              t`That is between ${a.many} of ${quantityText(r.example.from, a.unit)} and ${quantityText(r.example.to, a.unit)}.`,
+            ]),
+      ];
+    }
+    case 'table-unordered':
+      return [
+        t`On ${tableOf(r.device)}, ${proofQuantity(r.quantity)} is not strictly ordered in gate-source voltage.`,
+        t`It reads ${num(r.values[0])} at ${quantityText(r.vgs[0], 'V')} and ${num(r.values[1])} at ${quantityText(r.vgs[1], 'V')}.`,
+      ];
+    case 'table-crossing': {
+      const a = quantityWords(r.axis);
+      return [
+        t`On ${tableOf(r.device)}, the gm/ID at ${quantityText(r.vgs[0], 'V')} and ${quantityText(r.vgs[1], 'V')} change order between table points.`,
+        t`That is between ${a.many} of ${quantityText(r.between[0], a.unit)} and ${quantityText(r.between[1], a.unit)}.`,
+      ];
+    }
+    case 'table-dropped':
+      return [
+        t`On ${tableOf(r.device)}, the gm/ID at ${quantityText(r.vgs, 'V')} has a value at some points and none at others.`,
+      ];
+    case 'table-id-not-positive':
+      return [
+        t`On ${tableOf(r.device)}, the drain current is not positive at a point the check reads.`,
+      ];
+    case 'opposed':
+      return [
+        t`In ${ex(r.expr)}, ${ex(r.parts[0].expr)} ${goes(r.parts[0].way)} and ${ex(r.parts[1].expr)} ${goes(r.parts[1].way)} with ${U}.`,
+        t`They move ${ex(r.expr)} opposite ways.`,
+      ];
+    case 'sign':
+      return [t`The engine needs the sign of ${ex(r.expr)}, and it is not the same at both ends.`];
+    case 'not-finite':
+      return [t`${ex(r.expr)} has no value at an end of the range.`];
+    case 'unknown-name':
+      return [t`The engine cannot follow ${nm(r.name)}.`];
+    case 'held':
+      return [t`The engine does not check the direction of a held value.`];
+    case 'range':
+      return [t`The search did not cover the whole physical range of ${U}.`];
+    case 'group':
+      // A member of a set that failed says it beside the set (setLines), with the fix.
+      return d.set && d.set.length > 1
+        ? []
+        : [
+            t`${U} is found together with ${andLines(r.members.filter((m) => m !== d.unknown).map((m) => [nm(m)]))} by repetition.`,
+          ];
+    case 'earlier':
+      return [t`The relation reads ${nm(r.name)}, which is not shown to have only one solution.`];
+    case 'block-search':
+      return [t`The relation reads ${nm(r.name)}, which its block finds by a search of its own.`];
+    case 'cycle':
+      return [t`${nm(r.name)} reads itself.`];
+    case 'level':
+      return [t`The relation does not move with ${U}.`];
+    case 'block':
+      return [t`The search runs inside a block, whose inputs its parent may still be finding.`];
+    case 'no-record':
+      return [
+        t`The engine kept no record of the ends of this search, so it did not check its direction.`,
+      ];
+  }
+}
 
 function noSolutionText(
   c: Extract<Cause, { kind: 'no-solution' | 'no-crossing' | 'none-in-range' }>,
@@ -893,24 +1056,48 @@ function noSolutionText(
     lines.push(
       t`${lhs} jumps past ${rhs} at ${U} = ${quantityText(e.at.x, d.unit)} without reaching it.`,
     );
-  if (c.kind === 'no-solution') lines.push(t`${monotonicText(d)}, so no solution exists.`);
-  else if (c.kind === 'no-crossing') {
+  if (c.kind === 'no-solution') {
+    lines.push(
+      t`${monotonicText(d)}.`,
+      t`It is ${provedSide(d)} zero at both ends, so no solution exists.`,
+    );
+    if (d.direction?.shown) {
+      lines.push(...d.direction.checks.map(checkLine));
+      if (d.direction.fullCircuit) lines.push(t`This proof is about the full circuit.`);
+    }
+  } else if (c.kind === 'no-crossing') {
     lines.push(t`This is not a proof.`);
     if (e.kind === 'sign' && c.data.notProof === 'not-monotonic')
-      lines.push(t`The engine did not show that ${monotonicText(d)}.`);
+      lines.push(
+        ...(d.direction && !d.direction.shown
+          ? proofReasonLines(d, d.direction.reason)
+          : [
+              t`The engine did not show that ${sidesOf(d.relation).lhs} minus ${sidesOf(d.relation).rhs} only rises or only falls.`,
+            ]),
+      );
   } else if (d.range.from === 'table')
     lines.push(t`Load a table that holds a wider range of lengths.`);
   else if (d.stage === 'sheet') lines.push(t`Widen the search range of ${U}.`);
   return [...lines, ...setLines(d), ...givenLines(d)];
 }
 
-/** The simplifications that would separate a set, as one sentence. */
-const simplificationLines = (d: DidNotSettleData): Line[] =>
-  d.simplifications.length
+/** The simplifications that would separate a set, and where to declare one. None is applied. */
+const separatingLines = (names: readonly string[]): Line[] =>
+  names.length
     ? [
-        t`A declared simplification can separate them, for example ${d.simplifications.join(' or ')}.`,
+        t`${upperText(names.map(simplificationWords).join(' or '))}, the analysis finds them apart.`,
+        t`A simplification declared on the sheet solves that circuit beside this one.`,
       ]
     : [];
+
+const simplificationLines = (d: DidNotSettleData): Line[] => separatingLines(d.simplifications);
+
+/** A simplification as the opening of a sentence names it: "without channel-length modulation". */
+const simplificationWords = (name: string): string =>
+  SIMPLIFICATION_WORDS[name as SimplificationName] ?? `with ${name}`;
+
+/** A sentence's opening words, with the first letter upper case. */
+const upperText = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
 function didNotSettleText(d: DidNotSettleData): Line[] {
   const names = andLines(d.members.map(unknownName));
@@ -1105,6 +1292,7 @@ function fieldLines(
           t`${nm(where)} is marked ${f.value} and is also solved by a solve-for entry.`,
           t`Remove the mark or the solve-for entry.`,
         ];
+  if (entry === 'simplification') return declarationLines(where, f);
   const line = fieldLine(entry, where, f);
   return line && [line];
 }
@@ -1158,8 +1346,55 @@ function fieldLine(
         : undefined;
     case 'no-sheet':
       return undefined;
+    case 'not-evaluated':
+    case 'not-typed':
+    case 'triode':
+      return undefined;
   }
 }
+
+/** What is wrong with a declared simplification, where the finding says (see
+ *  simplificationProblems): a name the engine does not know or does not evaluate yet, a typed drain
+ *  voltage that reads a value that is not typed or does not parse, or a bare declaration over a
+ *  device declared in triode. Each with its fix. */
+function declarationLines(where: string, f: NonNullable<NotReadData['field']>): Line[] {
+  const on = declaredOn(where);
+  switch (f.problem) {
+    case 'unknown-name':
+      return [
+        t`The simplification ${val(f.value)}, declared on ${on}, is not one that the engine knows.`,
+        t`Declare ${SIMPLIFICATION_LIST}.`,
+      ];
+    case 'not-evaluated':
+      return [
+        t`The engine does not evaluate the simplification ${val(f.value)}, declared on ${on}, yet.`,
+        t`Remove it, or declare ${SIMPLIFICATION_LIST}.`,
+      ];
+    case 'not-typed':
+      return [
+        t`The drain voltage of the simplification declared on ${on} reads ${nm(f.key ?? '')}, which is not typed.`,
+        t`Type it from numbers, constants and typed inputs.`,
+      ];
+    case 'triode':
+      return [
+        t`The simplification declared on ${on} puts the drain of ${f.key ? partName(f.key) : t`the device of this sheet`} at its gate voltage.`,
+        t`That device is declared in triode.`,
+        t`Type the drain voltage in the simplification.`,
+      ];
+    case 'syntax':
+      return [t`The drain voltage of the simplification declared on ${on} has a syntax error.`];
+    default:
+      return [entryLine('simplification', where)];
+  }
+}
+
+/** Where a simplification is declared, by the location its finding gives: the sheet, or a block's
+ *  entry. */
+const declaredOn = (where: string): Line =>
+  where === 'simplifications' ? t`the sheet` : t`block ${nm(where)}`;
+
+/** The simplifications the engine evaluates, as a sentence lists them. */
+const SIMPLIFICATION_LIST = SIMPLIFICATION_NAMES.join(' or ');
 
 function entryLine(entry: NonNullable<NotReadData['entry']>, where: string): Line {
   const n = nm(where);
@@ -1180,6 +1415,8 @@ function entryLine(entry: NonNullable<NotReadData['entry']>, where: string): Lin
         : t`A block of the sheet has no name.`;
     case 'expression':
       return t`The expression of ${n} is not well formed.`;
+    case 'simplification':
+      return t`A simplification declared on ${declaredOn(where)} is not well formed.`;
     case 'range-end':
       return where === 'operatingRange'
         ? t`A range end of the operating range is not well formed.`
@@ -1491,6 +1728,13 @@ function cannotEvaluateText(d: CannotEvaluateData, ref?: ItemRef): Line[] {
   if (ref?.kind === 'device') {
     const sized = t`${subject} cannot be sized.`;
     if (d.why === 'no-column') return [sized, t`The table holds no column for ${nm(d.name)}.`];
+    if (d.why === 'no-sweep' && d.bySimplification)
+      return [
+        sized,
+        t`The simplification reads it at a drain voltage equal to its gate voltage.`,
+        t`The table holds no sweep of ${andLines(d.name.split(', ').map((a) => [nm(a)]))}, so it holds no such voltage.`,
+        t`Type the drain voltage in the simplification.`,
+      ];
     if (d.why === 'no-sweep')
       return [
         sized,
@@ -1988,3 +2232,207 @@ export const incompleteMessage = (items: readonly Item[], options: DescribeOptio
   incompleteText(items, options)
     .flatMap((f) => (f.name ? [f.name, ...f.lines] : f.lines))
     .join('\n');
+
+// ── The simplified circuit ───────────────────────────────────────────────────────────────────
+
+/** What a reader is shown for the simplified circuit's report. */
+export const SIMPLIFIED_NAME = 'simplified circuit';
+
+/** A simplification as the opening of a sentence about the circuit it gives. */
+const SIMPLIFICATION_WORDS: { readonly [S in SimplificationName]: string } = {
+  'no-channel-length-modulation': 'without channel-length modulation',
+};
+
+/** The simplifications a report reads under, as the opening of a sentence: "Without
+ *  channel-length modulation". Always the first words of the sentence it opens. */
+const underText = (declared: readonly SimplificationRead[]): string => {
+  const words =
+    [...new Set(declared.map((d) => SIMPLIFICATION_WORDS[d.name]))].join(' and ') ||
+    'with the declared simplifications';
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
+
+/** Where a declaration reads the devices it covers, as a sentence. */
+const readAtText = (d: SimplificationRead, nearer: boolean): Line => {
+  const where = d.at.length
+    ? t` in block ${blockSegment(d.at)} and below`
+    : nearer
+      ? t` that no nearer declaration covers`
+      : t``;
+  return d.vds === 'own-gate'
+    ? t`On the simplified circuit, each transistor${where} has its drain at its own gate voltage.`
+    : t`On the simplified circuit, each transistor${where} has its drain at ${quantityText(d.vds, 'V')}.`;
+};
+
+/** A relation's field as a sentence names it. */
+const relationOf = (field: string): string =>
+  field === 'solveFor' ? 'the equation' : field === 'hold' ? 'the hold' : 'the constraint';
+
+/** Whether a cause, anywhere in its data, holds a read of a drain voltage beyond a table. */
+const readsDrainOutside = (x: unknown): boolean =>
+  typeof x === 'object' && x !== null
+    ? ((x as { quantity?: unknown }).quantity === 'vds' &&
+        Array.isArray((x as { held?: unknown }).held)) ||
+      Object.values(x).some(readsDrainOutside)
+    : false;
+
+/** A solved param by the path EvaluateOptions.pinned names it with. */
+const pinnedName = (key: string): Line => {
+  const parts = key.split('.');
+  const name = parts.pop() as string;
+  return inBlock(name, parts, { kind: 'search', path: parts, name });
+};
+
+/**
+ * Every statement about a sheet's simplified circuit (SimplifiedReport). Each says which circuit it
+ * is about. Where every solved param was found there: their values, how each declaration reads its
+ * devices, that the values are not the design, and each relation of the top sheet that the full
+ * circuit holds outside its tolerance at those values. Otherwise: each search or device that failed
+ * there, with its own text and its fix. The verdict never reads any of this.
+ */
+export function simplifiedText(r: SimplifiedReport): FindingText {
+  const under = underText(r.declared);
+  const lines: Line[] = [];
+  const close = t`The full circuit is solved apart from this.`;
+  // Where the full circuit's own searches started: from the values found here, or, where this
+  // circuit found none to start from, from the middle of each range.
+  const st = r.start;
+  const names = (ns: readonly string[]): Line => andLines(ns.map((n) => [nm(n)]));
+  // What each member of a group of the full circuit was held at while another was searched: its
+  // value here where the full circuit's wiring allows it, else the middle of its range, and why.
+  // Only a member of a group is held while another is searched, so only those are named.
+  const from = st ? st.from.filter((n) => st.grouped.includes(n)) : [];
+  const middle = st ? st.middle.filter((n) => st.grouped.includes(n)) : [];
+  const fromMiddle: Line[] = !st?.grouped.length
+    ? []
+    : !from.length
+      ? [
+          t`On the full circuit, each member of a group was held at the middle of its range until found.`,
+        ]
+      : !middle.length
+        ? [
+            t`On the full circuit, each member of a group was held at its simplified value until it was found.`,
+          ]
+        : [
+            from.length > 1
+              ? t`On the full circuit, ${names(from)} were held at their simplified values until found.`
+              : t`On the full circuit, ${names(from)} was held at its simplified value until found.`,
+            middle.length > 1
+              ? t`On the full circuit, ${names(middle)} were held at the middle of their ranges until found.`
+              : t`On the full circuit, ${names(middle)} was held at the middle of its range until found.`,
+          ];
+  // A device the full circuit cannot size at the simplified values sends every member to the
+  // middle; the wires that refused some of them are then not why.
+  for (const u of st?.unsized ?? [])
+    fromMiddle.push(
+      t`The simplified values were not used, since the full circuit cannot size ${partName(u.device)} at them.`,
+    );
+  if (!st?.unsized?.length)
+    for (const f of st?.refused ?? [])
+      fromMiddle.push(
+        t`On the simplified circuit, ${nm(f.name)} is ${quantityText(f.value, f.unit)}, ${f.side} wire ${nm(f.wire)} at ${quantityText(f.at, f.unit)}.`,
+        t`The full circuit's wiring puts it ${f.side === 'below' ? 'above' : 'below'} that wire, so it was held at the middle of its range.`,
+      );
+  if (r.outcome === 'not-separated') {
+    for (const g of r.together ?? [])
+      lines.push(t`With the declared simplifications, ${names(g)} still read each other.`);
+    if (r.separatedBy?.length)
+      lines.push(t`Declaring ${r.separatedBy.join(' or ')} on the sheet separates them.`);
+    lines.push(t`The engine did not search the simplified circuit.`);
+    lines.push(...fromMiddle, close);
+    return finding(SIMPLIFIED_NAME, unlinked(lines));
+  }
+  // The sheet's own solved params, searched one at a time in the analysis's order.
+  if ((r.order?.length ?? 0) > 1)
+    lines.push(t`${under}, the engine searched ${names(r.order ?? [])} in turn.`);
+  if (r.outcome === 'order-failed') {
+    for (const c of r.changed ?? []) {
+      const own = r.items.find((i) => i.kind === 'search' && !i.path.length && i.name === c.name);
+      const field =
+        own?.status === 'failed' && own.cause.kind === 'did-not-settle'
+          ? own.cause.data.members.find((m) => m.unknown === c.name)?.relation.field
+          : undefined;
+      lines.push(
+        t`${under}, ${relationOf(field ?? 'designConstraint')} of ${nm(c.name)} no longer held when read again after the last search.`,
+      );
+    }
+    lines.push(t`The simplified solution is not used.`);
+    lines.push(...fromMiddle, close);
+    return finding(SIMPLIFIED_NAME, unlinked(lines.map(upperFirst)));
+  }
+  if (r.outcome === 'found') {
+    const values = Object.entries(r.values).map(
+      ([k, v]) => t`${pinnedName(k)} = ${quantityText(v, r.units?.[k])}`,
+    );
+    // Three values to a line, so a sheet that solves many reads one sentence at a time.
+    for (let k = 0; k < values.length; k += 3)
+      lines.push(
+        k === 0
+          ? t`${under}, the simplified circuit has ${andLines(values.slice(k, k + 3))}.`
+          : t`The simplified circuit also has ${andLines(values.slice(k, k + 3))}.`,
+      );
+    lines.push(...r.declared.map((d) => readAtText(d, r.declared.length > 1)));
+    lines.push(t`A diode-connected transistor is the same on both circuits.`);
+    lines.push(t`These values are not the design, which is solved on the full circuit.`);
+    lines.push(...fromMiddle);
+    if (st) {
+      const times = st.repetitions === 1 ? '1 repetition' : `${st.repetitions} repetitions`;
+      if (!st.settled) lines.push(t`The full circuit did not find every value.`);
+      else if (st.repetitions !== undefined) lines.push(t`The full circuit settled in ${times}.`);
+    }
+    const cost = r.cost ?? [];
+    // A device the full circuit cannot size at these values leaves the relations that read it
+    // without a cost, so nothing is said to hold.
+    for (const u of r.unread ?? []) {
+      lines.push(
+        t`At these values the full circuit cannot size ${partName(u.device)}, and no relation that reads it has a cost.`,
+      );
+      if (u.outside) lines.push(...outsideTableText(u.outside));
+    }
+    if (
+      !r.unread?.length &&
+      cost.length &&
+      cost.every((c) => Math.abs(c.lhs - c.rhs) <= c.tolerance)
+    )
+      lines.push(
+        t`At these values the full circuit holds each relation of this sheet to its tolerance.`,
+      );
+    for (const c of cost) {
+      const off = c.lhs - c.rhs;
+      if (!(Math.abs(off) > c.tolerance)) continue;
+      const unit = c.unit ?? quantityUnitOf(c.relation.lhs) ?? quantityUnitOf(c.relation.rhs);
+      lines.push(
+        t`At these values on the full circuit, ${relationOf(c.field)} of ${nm(c.name)} on this sheet is off by ${quantityText(off, unit)}.`,
+      );
+    }
+    return finding(SIMPLIFIED_NAME, unlinked(lines.map(upperFirst)));
+  }
+  const ownGate = r.declared.some((d) => d.vds === 'own-gate');
+  for (const i of r.items) {
+    if (i.status !== 'failed') continue;
+    const ref = { kind: i.kind, path: i.path, name: i.name };
+    lines.push(
+      t`${under}, ${withheldClause({ ...ref, cause: i.cause.kind })} on the simplified circuit.`,
+    );
+    lines.push(...textOf(i.cause, ref).segments);
+    // A proof on this circuit is about this circuit: the full circuit keeps couplings it drops.
+    if (i.cause.kind === 'no-solution')
+      lines.push(
+        t`This proves nothing about the full circuit, which has the couplings this one drops.`,
+      );
+    // A device read at its own gate voltage past the drain voltages its table holds: the fix is
+    // a typed drain voltage.
+    if (ownGate && readsDrainOutside(i.cause))
+      lines.push(t`Type the drain voltage in the simplification.`);
+  }
+  if (!r.items.some((i) => i.status === 'failed'))
+    lines.push(t`${under}, the engine found no design on the simplified circuit.`);
+  lines.push(...fromMiddle, close);
+  return finding(SIMPLIFIED_NAME, unlinked(distinctLines(lines.map(upperFirst))));
+}
+
+/** Lines whose names link to no item: every item of a result is the full circuit's, so a name in a
+ *  statement about the simplified circuit is plain text, never a way to the full circuit's card. */
+function unlinked(lines: readonly Line[]): Line[] {
+  return lines.map((l) => l.map(({ ref: _ref, ...s }) => s));
+}

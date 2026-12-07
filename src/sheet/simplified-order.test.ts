@@ -1,0 +1,52 @@
+// The simplified circuit searched in an order that misses a dependency: the structural analysis's
+// order reversed. Read again after the last search, a relation no longer holds, and the simplified
+// values are not used.
+
+import { describe, expect, it, vi } from 'vitest';
+import { ekvTable } from '../demo/ekv.fixtures';
+
+vi.mock('./structure', async (importOriginal) => {
+  const real = await importOriginal<typeof import('./structure')>();
+  return {
+    ...real,
+    analyzeStructure: (...a: Parameters<typeof real.analyzeStructure>) => {
+      const r = real.analyzeStructure(...a);
+      return { ...r, sets: [...r.sets].reverse() };
+    },
+  };
+});
+
+import { lineText, runSheet, simplifiedText, standardProblems } from './index';
+import { REFS, sheet, table } from './library.fixtures';
+
+describe.each([
+  ['the simple device', () => table],
+  ['the realistic device', ekvTable],
+] as const)('an order that misses a dependency, on %s', (_device, tableOf) => {
+  it('is found when the relations are read again, and the values are not used', () => {
+    const doc = sheet('otas/telescopic-cascode-ota.json');
+    const plain = runSheet(doc, tableOf(), undefined, REFS);
+    const r = runSheet(
+      { ...doc, simplifications: ['no-channel-length-modulation'] },
+      tableOf(),
+      undefined,
+      REFS,
+    );
+    expect(JSON.stringify({ ...r, simplified: undefined })).toBe(JSON.stringify(plain));
+    const s = r.simplified!;
+    expect(s.outcome).toBe('order-failed');
+    expect(s.order).toEqual(['V_br', 'V_ar', 'V_b', 'V_a', 'V_tail', 'out_share']);
+    expect(s.values).toEqual({});
+    expect(s.changed?.map((c) => c.name)).toEqual(['V_ar', 'V_br']);
+    const text = simplifiedText(s);
+    expect(text.lines).toEqual([
+      'Without channel-length modulation, the engine searched V_br, V_ar, V_b, V_a, V_tail and out_share in turn.',
+      'Without channel-length modulation, the constraint of V_ar no longer held when read again after the last search.',
+      'Without channel-length modulation, the constraint of V_br no longer held when read again after the last search.',
+      'The simplified solution is not used.',
+      'On the full circuit, each member of a group was held at the middle of its range until found.',
+      'The full circuit is solved apart from this.',
+    ]);
+    for (const l of text.segments) expect(standardProblems(l), lineText(l)).toEqual([]);
+  });
+});
