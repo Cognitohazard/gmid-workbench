@@ -49,6 +49,13 @@ export default function globalSetup(): void {
     { id: 0.5, gm: 0.5, gmb: 0.5, sth: 0.5 },
   );
   writeFixture({ ...half, id: { ...half.id, device: 'nmos_half' } }, 'demo-half.mostab.csv');
+  // The same device at six lengths (body-grounded, vds in coarse steps), for the viewer's series
+  // rules: four lengths to a chart, so the fifth and sixth open a second chart.
+  const six = generateDemoDevice({
+    lengths: [180e-9, 250e-9, 350e-9, 500e-9, 1e-6, 2e-6],
+    vds: { min: 0.3, max: 1.2, step: 0.3 },
+  });
+  writeFixture({ ...six, id: { ...six.id, device: 'nmos_six' } }, 'demo-six-l.mostab.csv');
   // The same oracle recast as a signed-convention PMOS table (negative vgs/vds axes),
   // for the cross-polarity overlay test.
   writeFixture(signedMirrorDemo(demo), 'pmos-demo.mostab.csv');

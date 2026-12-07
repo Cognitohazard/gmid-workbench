@@ -11,19 +11,80 @@ async function loadPair(page: Page) {
   await confirmImport(page);
 }
 
-test('viewer: a family of curves takes the four series tokens in order', async ({ page }) => {
+test('viewer: a family of curves takes the four series slots in order, each with its own hue, dash and marker', async ({
+  page,
+}) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.goto('/');
   await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo.mostab.csv');
   await confirmImport(page);
-  const foot = page.locator('.grid .panel').first().locator('.pfoot');
-  await expect(foot).toContainText('l=2µm');
-  // The demo device holds four lengths: one per series slot, shortest first.
-  const swatches = foot.locator('.sw');
-  await expect(swatches).toHaveCount(4);
-  for (let i = 0; i < 4; i++)
-    await expect(swatches.nth(i)).toHaveAttribute('style', `background: var(--s${i + 1});`);
+  const p0 = page.locator('.grid .panel').first();
+  const foot = p0.locator('.pfoot');
+  // Every value is written by the one engineering formatter, with a space before its unit.
+  await expect(foot).toContainText('L = 180 nm');
+  await expect(foot).toContainText('L = 2 µm');
+  // The demo device holds four lengths: one per series slot, shortest first, in one chart.
+  await expect(p0.locator('canvas')).toHaveCount(1);
+  const lines = foot.locator('.sw line');
+  await expect(lines).toHaveCount(4);
+  const dashes = ['', '6 3', '2 2', '1 3'];
+  const marks = ['circle', 'rect', 'path', 'path'];
+  for (let i = 0; i < 4; i++) {
+    await expect(lines.nth(i)).toHaveAttribute('stroke', `var(--s${i + 1})`);
+    await expect(lines.nth(i)).toHaveAttribute('stroke-dasharray', dashes[i]);
+    await expect(foot.locator('.sw').nth(i).locator(marks[i])).toHaveCount(1);
+  }
+  // Axis titles carry their units.
+  await expect(p0.locator('.ylabel')).toContainText('(A/m)');
+  await expect(p0.locator('.xlabel')).toContainText('(1/V)');
+  expect(errors).toEqual([]);
+});
+
+test('viewer: a fifth length opens a second chart, and a length keeps its hue while it stays on', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.goto('/');
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-six-l.mostab.csv');
+  await confirmImport(page);
+  const p0 = page.locator('.grid .panel').first();
+  const slots = p0.locator('[data-slots]');
+  const chip = (label: string) => slots.locator('.schip', { hasText: label });
+  // Six lengths: four to the first chart, the fifth and sixth in a second.
+  await expect(p0.locator('canvas')).toHaveCount(2);
+  await expect(chip('180 nm')).toHaveAttribute('data-slot', '0');
+  await expect(chip('1 µm')).toHaveAttribute('data-slot', '4');
+  await expect(chip('2 µm')).toHaveAttribute('data-slot', '5');
+
+  // Switching the second length off empties its slot and repaints no other.
+  await chip('250 nm').click();
+  await expect(chip('250 nm')).toHaveAttribute('aria-pressed', 'false');
+  await expect(chip('350 nm')).toHaveAttribute('data-slot', '2');
+  await expect(chip('2 µm')).toHaveAttribute('data-slot', '5');
+  await expect(p0.locator('.pfoot')).not.toContainText('L = 250 nm');
+  // Switching the fifth and sixth off closes the second chart.
+  await chip('1 µm').click();
+  await chip('2 µm').click();
+  await expect(p0.locator('canvas')).toHaveCount(1);
+  // A length switched back on takes the first empty slot, in the first chart.
+  await chip('2 µm').click();
+  await expect(chip('2 µm')).toHaveAttribute('data-slot', '1');
+  await expect(p0.locator('canvas')).toHaveCount(1);
+  await expect(
+    p0.locator('.pfoot span', { hasText: 'L = 2 µm' }).locator('.sw line'),
+  ).toHaveAttribute('stroke', 'var(--s2)');
+
+  // The choice is kept with the panel across a reload.
+  await page.reload();
+  await expect(chip('2 µm')).toHaveAttribute('data-slot', '1', { timeout: 15_000 });
+  await expect(chip('250 nm')).toHaveAttribute('aria-pressed', 'false');
+  // The last length on cannot be switched off.
+  await chip('2 µm').click();
+  await chip('350 nm').click();
+  await chip('500 nm').click();
+  await expect(chip('180 nm')).toBeDisabled();
   expect(errors).toEqual([]);
 });
 

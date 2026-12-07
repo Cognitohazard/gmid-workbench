@@ -33,8 +33,8 @@ test('panels: canonical grid renders, every picker option computes, hover gives 
   expect(cbox!.height).toBeGreaterThan(120);
 
   // Each panel owns its L color key (uPlot's own legend is off): demo nMOS has 4 lengths.
-  await expect(p0.locator('.pfoot')).toContainText('l=180nm');
-  await expect(p0.locator('.pfoot')).toContainText('l=2µm');
+  await expect(p0.locator('.pfoot')).toContainText('L = 180 nm');
+  await expect(p0.locator('.pfoot')).toContainText('L = 2 µm');
 
   // Help icons explain the selected quantities in place via a native title tooltip, and pin
   // that text open on click so it can be read (and copied) while working the control.
@@ -140,7 +140,7 @@ test('importer: loads a mostab CSV, swaps the device, surfaces QA, seeds the siz
   await expect(page.locator('.qa')).toContainText('gm-consistency');
   // Panels re-seed for the new device and render (fixture has 2 L lines).
   await expect(page.locator('.grid canvas').first()).toBeVisible();
-  await expect(page.locator('.grid .panel').first().locator('.pfoot')).toContainText('l=');
+  await expect(page.locator('.grid .panel').first().locator('.pfoot')).toContainText('L = ');
   await page.screenshot({ path: `${SCREENS}/import-mostab.png` });
 
   // The matching panel seeds A_Vth / A_β from the table's Pelgrom metadata, not generic
@@ -485,8 +485,8 @@ test('dense family: colorbar by default, switchable to a sampled subset, persist
   await pg.locator('.num').blur();
   await expect(pg.locator('.cbar')).toHaveCount(0);
   await expect(pg.locator('.pfoot .sw')).toHaveCount(5);
-  await expect(pg.locator('.pfoot')).toContainText('vds=300mV');
-  await expect(pg.locator('.pfoot')).toContainText('vds=1.2V');
+  await expect(pg.locator('.pfoot')).toContainText('VDS = 300 mV');
+  await expect(pg.locator('.pfoot')).toContainText('VDS = 1.2 V');
 
   // The legend config persists across a reload: the device restores from local storage
   // and the saved layout — sampled legend, N=5 — restores against it.
@@ -590,7 +590,7 @@ test('overlay: a second loaded device draws alongside the active one, dashed and
   await expect(p0.locator('.pfoot')).toContainText('nmos_demo'); // overlay curves present
   expect(await p0.locator('.pfoot .sw').count()).toBeGreaterThan(before); // more curves than before
   await expect(p0.locator('.perr')).toHaveCount(0); // both devices resolve the panel's expressions
-  await expect(p0.locator('canvas')).toBeVisible();
+  await expect(p0.locator('canvas').first()).toBeVisible();
   await page.screenshot({ path: `${SCREENS}/overlay.png`, fullPage: true });
 
   // Removing the overlaid device drops its curves; the strip stays with the one left.

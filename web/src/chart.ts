@@ -18,6 +18,8 @@ export interface ChartData {
   lineColors?: string[];
   /** Optional per-line stroke width in CSS px; absent ⇒ 1.5. */
   lineWidth?: number[];
+  /** Optional per-line marker, drawn at every fourth sample; null/absent ⇒ none. */
+  lineMarker?: (Marker | null)[];
   /** Which lines carry a label at the right end of the plot, beside their last drawn value.
    *  Absent or all false ⇒ no end labels. The labels are drawn only where the chart is wide
    *  enough to spare a gutter for them and tall enough to set them apart; the caller's own
@@ -59,6 +61,14 @@ export interface CursorInfo {
 // The four series hues, in their fixed order s1–s4, as colour tokens so they follow light and
 // dark. Families of curves and the margin chart's requirements take them in this order.
 export const SERIES = ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)'] as const;
+
+/** The marker shapes, one per series slot. */
+export type Marker = 'circle' | 'square' | 'triangle' | 'diamond';
+
+/** Each series slot's dash (solid, 6 3, 2 2, 1 3) and marker, in the slot order s1–s4. Together
+ *  with the hue, a series is told apart without reading colour alone. */
+export const SLOT_DASH: readonly (readonly number[] | null)[] = [null, [6, 3], [2, 2], [1, 3]];
+export const SLOT_MARKER: readonly Marker[] = ['circle', 'square', 'triangle', 'diamond'];
 
 /** The kind of a check line on the margin chart (the sheet's `spec` is a requirement). */
 export type CheckLineKind = 'spec' | 'advisory' | 'physical';
@@ -115,8 +125,11 @@ interface Ink {
   bg: string;
 }
 
-/** Below this plot width (CSS px) the end labels are left to the caller's legend. */
-const END_LABEL_MIN_WIDTH = 480;
+/** The narrowest plot (CSS px) the end labels may leave beside their gutter; on a narrower chart
+ *  they are left to the caller's legend. */
+const END_LABEL_MIN_PLOT = 260;
+/** About how far apart (CSS px) a line's markers sit along x. */
+const MARKER_SPACING = 44;
 /** The widest gutter the end labels may take (CSS px); a longer label is cut with an ellipsis. */
 const END_LABEL_MAX_GUTTER = 170;
 const END_LABEL_FONT_PX = 11.5;
@@ -128,6 +141,7 @@ export class ChartAdapter {
   private colors: string[] = [];
   private dashes: (number[] | null)[] = [];
   private widths: number[] = [];
+  private markers: (Marker | null)[] = [];
   private endLabels: readonly boolean[] = [];
   private spans: readonly ChartSpan[] = [];
   private tok: Ink = { ink: '', muted: '', rule: '', bg: '' };
@@ -162,6 +176,7 @@ export class ChartAdapter {
     this.colors = data.lineColors ?? [];
     this.dashes = data.lineDash ?? [];
     this.widths = data.lineWidth ?? [];
+    this.markers = data.lineMarker ?? [];
     this.endLabels = data.endLabels ?? [];
     this.spans = data.spans ?? [];
     this.marks = data.marks ?? [];
@@ -227,6 +242,7 @@ export class ChartAdapter {
     this.colors = next;
     this.dashes = nextDash;
     this.widths = nextWidth;
+    this.markers = data.lineMarker ?? [];
     this.endLabels = nextLabels;
     this.spans = data.spans ?? [];
     this.marks = data.marks ?? [];
@@ -359,10 +375,7 @@ export class ChartAdapter {
         ? {
             padding: [
               null,
-              (u: uPlot) =>
-                u.width >= END_LABEL_MIN_WIDTH
-                  ? this.endGutter(data.lineLabels.filter((_, i) => this.endLabels[i]))
-                  : 8,
+              (u: uPlot) => this.labelGutter(u) || 8,
               null,
               null,
             ] as Options['padding'],
@@ -399,6 +412,7 @@ export class ChartAdapter {
         // updating marks or spans needs no rebuild, just a redraw.
         draw: [
           (self: uPlot) => {
+            this.drawMarkers(self);
             this.drawMarks(self);
             this.drawEndLabels(self);
           },
@@ -406,6 +420,15 @@ export class ChartAdapter {
       },
     };
     return new uPlot(opts, aligned(data), this.el);
+  }
+
+  /** The end-label gutter this chart takes (CSS px), or 0 where it carries no end labels or is too
+   *  narrow to spare one beside a plot of END_LABEL_MIN_PLOT. */
+  private labelGutter(u: uPlot): number {
+    if (!this.endLabels.some(Boolean)) return 0;
+    const g = this.endGutter(this.lastData.lineLabels.filter((_, i) => this.endLabels[i]));
+    // The y axis takes about 60 px on the left.
+    return u.width - g - 60 >= END_LABEL_MIN_PLOT ? g : 0;
   }
 
   /** The width of the end-label gutter: the swatch, the gap and the longest label, capped. */
@@ -482,6 +505,57 @@ export class ChartAdapter {
     ctx.restore();
   }
 
+  /** Each line's marker about every MARKER_SPACING px along x, hollow on the ground, in the line's
+   *  colour; each line starts at its own phase so markers of neighbouring lines do not sit on one
+   *  another. Clipped to the plot. */
+  private drawMarkers(self: uPlot): void {
+    if (!this.markers.some(Boolean)) return;
+    const { ctx, bbox } = self;
+    const dpr = devicePixelRatio;
+    const r = 3.4 * dpr;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(bbox.left, bbox.top, bbox.width, bbox.height);
+    ctx.clip();
+    ctx.lineWidth = 1.6 * dpr;
+    ctx.setLineDash([]);
+    ctx.fillStyle = this.tok.bg;
+    const xs = self.data[0];
+    const dx = bbox.width / dpr / Math.max(1, xs.length - 1);
+    const step = Math.max(1, Math.round(MARKER_SPACING / dx));
+    for (let i = 0; i < self.series.length - 1; i++) {
+      const m = this.markers[i];
+      if (!m || self.series[i + 1].show === false) continue;
+      ctx.strokeStyle = this.colorAt(i);
+      const col = self.data[i + 1];
+      const phase = Math.floor(step / 2) + Math.round((step * (i % 4)) / 4);
+      for (let k = phase % step; k < col.length; k += step) {
+        const v = col[k];
+        if (v == null || !Number.isFinite(v)) continue;
+        const x = self.valToPos(xs[k] as number, 'x', true);
+        const y = self.valToPos(v, 'y', true);
+        ctx.beginPath();
+        if (m === 'circle') ctx.arc(x, y, r, 0, 2 * Math.PI);
+        else if (m === 'square') ctx.rect(x - r * 0.9, y - r * 0.9, r * 1.8, r * 1.8);
+        else if (m === 'triangle') {
+          ctx.moveTo(x, y - r * 1.1);
+          ctx.lineTo(x + r, y + r * 0.8);
+          ctx.lineTo(x - r, y + r * 0.8);
+          ctx.closePath();
+        } else {
+          ctx.moveTo(x, y - r * 1.15);
+          ctx.lineTo(x + r * 1.15, y);
+          ctx.lineTo(x, y + r * 1.15);
+          ctx.lineTo(x - r * 1.15, y);
+          ctx.closePath();
+        }
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
   /** Dashed vertical rules in ink with a small label, e.g. "sized" at the bound gm/ID. */
   private drawMarks(self: uPlot): void {
     if (!this.marks.length) return;
@@ -516,7 +590,7 @@ export class ChartAdapter {
    * overlap are pushed apart, and kept inside the plot's height.
    */
   private drawEndLabels(self: uPlot): void {
-    if (!this.endLabels.some(Boolean) || self.width < END_LABEL_MIN_WIDTH) return;
+    if (!this.labelGutter(self)) return;
     const { ctx, bbox } = self;
     const dpr = devicePixelRatio;
     const ys = self.scales.y;
