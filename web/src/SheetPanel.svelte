@@ -2584,21 +2584,45 @@
           disabled={!result || !!restoreLost?.length}
           onclick={copyResults}>{copied ? 'copied ✓' : 'copy results'}</button
         >
-        <button
-          title={restoreLost?.length ? CONTROL_HELP.exportStored : CONTROL_HELP.exportSheet}
-          onclick={() => exportSheet(false)}>⤓ json</button
+        <!-- The export menu: the sheet as authored and, when it refers to other sheets, flattened.
+             Escape-to-dismiss is a keyboard ENHANCEMENT on a natively interactive disclosure. -->
+        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+        <details
+          class="sexpmenu"
+          onkeydown={(e) => {
+            if (e.key !== 'Escape') return;
+            const d = e.currentTarget as HTMLDetailsElement;
+            d.open = false;
+            (d.querySelector('summary') as HTMLElement | null)?.focus();
+          }}
         >
-        {#if hasRefs}
-          <button
-            disabled={flatBlocked || !!restoreLost?.length}
-            title={restoreLost?.length
-              ? CONTROL_HELP.restoreHeld
-              : flatBlocked
-                ? 'a reference did not resolve (see warnings) — a flattened export could not be self-contained'
-                : CONTROL_HELP.exportFlat}
-            onclick={() => exportSheet(true)}>⤓ flat</button
-          >
-        {/if}
+          <summary title="export this sheet">⤓ export</summary>
+          <div class="sexppop" role="menu">
+            <button
+              role="menuitem"
+              title={restoreLost?.length ? CONTROL_HELP.exportStored : CONTROL_HELP.exportSheet}
+              onclick={(e) => {
+                (e.currentTarget.closest('details') as HTMLDetailsElement).open = false;
+                exportSheet(false);
+              }}>sheet JSON</button
+            >
+            {#if hasRefs}
+              <button
+                role="menuitem"
+                disabled={flatBlocked || !!restoreLost?.length}
+                title={restoreLost?.length
+                  ? CONTROL_HELP.restoreHeld
+                  : flatBlocked
+                    ? 'a reference did not resolve (see warnings) — a flattened export could not be self-contained'
+                    : CONTROL_HELP.exportFlat}
+                onclick={(e) => {
+                  (e.currentTarget.closest('details') as HTMLDetailsElement).open = false;
+                  exportSheet(true);
+                }}>flattened JSON</button
+              >
+            {/if}
+          </div>
+        </details>
       </span>
     </div>
 
@@ -3998,6 +4022,44 @@
   .sexp {
     display: inline-flex;
     gap: 0.25rem;
+  }
+  .sexpmenu {
+    position: relative;
+  }
+  .sexpmenu summary {
+    list-style: none;
+    cursor: pointer;
+    font-family: var(--mono);
+    font-size: calc(0.72rem * var(--text-scale));
+    color: var(--muted);
+    border: 1px solid var(--rule);
+    border-radius: 3px;
+    padding: 0.05rem 0.4rem;
+  }
+  .sexpmenu summary::-webkit-details-marker {
+    display: none;
+  }
+  .sexpmenu summary:hover,
+  .sexpmenu[open] summary {
+    color: var(--ink);
+  }
+  .sexppop {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 3px);
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    padding: 0.3rem;
+    background: var(--bg);
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+    box-shadow: 0 2px 10px var(--shadow);
+  }
+  .sexppop button {
+    white-space: nowrap;
+    text-align: left;
   }
   .sexp button {
     font-size: calc(0.72rem * var(--text-scale));

@@ -1,5 +1,12 @@
 import { test, expect } from '@playwright/test';
-import { loadDemo, loadDemoNoVsb, pickQuantity, storedTables, confirmImport } from './helpers';
+import {
+  loadDemo,
+  loadDemoNoVsb,
+  pickQuantity,
+  storedTables,
+  confirmImport,
+  openSettings,
+} from './helpers';
 
 const SCREENS = 'e2e/__screens__';
 
@@ -715,7 +722,7 @@ test('settings: a forced theme overrides the OS scheme, keeping text and backgro
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.goto('/');
   await loadDemo(page);
-  await page.locator('.prefs summary').click();
+  await openSettings(page, 'appearance');
 
   // Mean luminance of the document root's resolved text + background colours.
   const root = () =>
@@ -752,14 +759,14 @@ test('settings: a forced theme overrides the OS scheme, keeping text and backgro
 
   // Forced light: a genuinely light background with darker text, despite the dark OS, AND the
   // canvas tick labels drawn dark (visible on the light plot — the reported bug was white-on-white).
-  await page.locator('.prefs-pop select[data-theme-select]').selectOption('light');
+  await page.locator('[data-theme-choice="light"]').click();
   await expect.poll(async () => (await root()).bg).toBeGreaterThan(170);
   expect((await root()).bg).toBeGreaterThan((await root()).fg);
   await expect.poll(async () => (await ticks()).dark).toBeGreaterThan(0);
   await page.screenshot({ path: `${SCREENS}/settings-light-on-dark-os.png`, fullPage: true });
 
   // Forced dark: a genuinely dark background with lighter text, AND the tick labels drawn light.
-  await page.locator('.prefs-pop select[data-theme-select]').selectOption('dark');
+  await page.locator('[data-theme-choice="dark"]').click();
   await expect.poll(async () => (await root()).bg).toBeLessThan(90);
   expect((await root()).bg).toBeLessThan((await root()).fg);
   await expect.poll(async () => (await ticks()).light).toBeGreaterThan(0);
@@ -779,15 +786,15 @@ test('theme: the colour tokens follow the system preference and an explicit choi
   await expect.poll(() => token('--bg')).toBe('#16181b');
   expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBeUndefined();
 
-  await page.locator('.prefs summary').click();
+  await openSettings(page, 'appearance');
   // An explicit light choice wins over a dark system, and dark over a light one.
-  await page.locator('.prefs-pop select[data-theme-select]').selectOption('light');
+  await page.locator('[data-theme-choice="light"]').click();
   await expect.poll(() => token('--bg')).toBe('#f3f6fa');
   await page.emulateMedia({ colorScheme: 'light' });
-  await page.locator('.prefs-pop select[data-theme-select]').selectOption('dark');
+  await page.locator('[data-theme-choice="dark"]').click();
   await expect.poll(() => token('--bg')).toBe('#16181b');
   // Back to auto: the light system applies again and the attribute is gone.
-  await page.locator('.prefs-pop select[data-theme-select]').selectOption('auto');
+  await page.locator('[data-theme-choice="auto"]').click();
   await expect.poll(() => token('--bg')).toBe('#f3f6fa');
   expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBeUndefined();
 });
@@ -803,12 +810,11 @@ test('settings: theme toggle and font sliders apply, rebuild the chart, and pers
   await loadDemo(page);
   await expect(page.locator('.grid canvas').first()).toBeVisible();
 
-  // Open the appearance popover (native <details>).
-  await page.locator('.prefs summary').click();
-  await expect(page.locator('.prefs-pop')).toBeVisible();
+  // Open Settings at Appearance.
+  await openSettings(page, 'appearance');
 
   // Dark theme forces color-scheme on the document root; the canvas chart still renders.
-  await page.locator('.prefs-pop select[data-theme-select]').selectOption('dark');
+  await page.locator('[data-theme-choice="dark"]').click();
   await expect
     .poll(() => page.evaluate(() => document.documentElement.style.colorScheme))
     .toBe('dark');
@@ -816,7 +822,10 @@ test('settings: theme toggle and font sliders apply, rebuild the chart, and pers
 
   // UI zoom (the root size) and text size (a content-only multiplier) are independent knobs:
   // bumping each updates its own custom property. UI zoom commits on release; both stay applied.
-  await setSlider(page.locator('.prow', { hasText: 'UI zoom' }).locator('input'), '20');
+  await setSlider(
+    page.locator('[data-settings] .row', { hasText: 'UI zoom' }).locator('input'),
+    '20',
+  );
   await expect
     .poll(() =>
       page.evaluate(() =>
@@ -824,7 +833,10 @@ test('settings: theme toggle and font sliders apply, rebuild the chart, and pers
       ),
     )
     .toBe('20px');
-  await setSlider(page.locator('.prow', { hasText: 'Text size' }).locator('input'), '1.4');
+  await setSlider(
+    page.locator('[data-settings] .row', { hasText: 'Text size' }).locator('input'),
+    '1.4',
+  );
   await expect
     .poll(() =>
       page.evaluate(() =>
@@ -834,7 +846,10 @@ test('settings: theme toggle and font sliders apply, rebuild the chart, and pers
     .toBe('1.4');
 
   // Bumping the tick (axis-label) font goes through the chart-rebuild path without error.
-  await setSlider(page.locator('.prow', { hasText: 'axis labels' }).locator('input'), '18');
+  await setSlider(
+    page.locator('[data-settings] .row', { hasText: 'Axis labels' }).locator('input'),
+    '18',
+  );
   await expect(page.locator('.grid canvas').first()).toBeVisible();
   await page.screenshot({ path: `${SCREENS}/settings-dark.png`, fullPage: true });
 
@@ -854,18 +869,14 @@ test('settings: theme toggle and font sliders apply, rebuild the chart, and pers
   expect(errors).toEqual([]);
 });
 
-test('settings: the appearance panel opens on-screen even when the toolbar wraps', async ({
-  page,
-}) => {
+test('settings: the panel opens on-screen even when the toolbar wraps', async ({ page }) => {
   // A narrow viewport forces the header to wrap onto several lines — the case where the ⚙
   // used to slide to the left and its right-anchored popover opened off the left edge.
   await page.setViewportSize({ width: 480, height: 820 });
   await page.goto('/');
   await loadDemo(page);
 
-  await page.locator('.prefs summary').click();
-  const pop = page.locator('.prefs-pop');
-  await expect(pop).toBeVisible();
+  const pop = await openSettings(page, 'appearance');
 
   const box = await pop.boundingBox();
   const vw = page.viewportSize()!.width;
