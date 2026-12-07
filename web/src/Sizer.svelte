@@ -586,7 +586,7 @@
     width: 17rem;
     flex: none;
     overflow: auto;
-    border-left: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+    border-left: 1px solid var(--rule);
     padding: 0.6rem 0.8rem;
     display: flex;
     flex-direction: column;
@@ -597,14 +597,14 @@
     margin: 0;
   }
   .sizer h2 small {
-    opacity: 0.5;
+    color: var(--faint);
     font-weight: 400;
   }
   .sizer h3 {
     font-size: calc(0.85rem * var(--text-scale));
     margin: 0.5rem 0 0;
     padding-top: 0.5rem;
-    border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+    border-top: 1px solid var(--rule);
   }
   .sizer label {
     display: flex;
@@ -621,13 +621,13 @@
     font-size: 0.85em;
     text-transform: lowercase;
     letter-spacing: 0.02em;
-    opacity: 0.6;
+    color: var(--faint);
   }
   .sizer input,
   .sizer select {
     width: 9rem;
     font: inherit;
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
     padding: 0.1rem 0.3rem;
   }
   .band {
@@ -645,15 +645,15 @@
     grid-template-columns: auto 1fr;
     gap: 0.12rem 0.6rem;
     margin: 0.3rem 0 0;
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
   }
   .sz dt,
   .budget dt,
   .noise dt {
-    opacity: 0.6;
+    color: var(--faint);
   }
   .noise dt small {
-    opacity: 0.7;
+    color: var(--muted);
   }
   .sz dd,
   .budget dd,
@@ -663,14 +663,14 @@
   }
   .feas {
     margin: 0.2rem 0 0;
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
   }
   .bax input {
     width: 4.5rem;
     font: inherit;
     color: inherit;
     background: none;
-    border: 1px solid #8884;
+    border: 1px solid var(--rule);
     border-radius: 3px;
     padding: 0 0.25rem;
     margin: 0 0.15rem;
@@ -681,41 +681,41 @@
     font-size: 0.85em;
     color: inherit;
     background: none;
-    border: 1px solid #8884;
+    border: 1px solid var(--rule);
     border-radius: 3px;
     padding: 0 0.4rem;
     margin-left: 0.5rem;
   }
   .copy:hover {
-    opacity: 0.8;
+    color: var(--muted);
   }
   .feas.ok {
     color: var(--ok);
   }
   .feas.bad {
-    color: var(--err);
+    color: var(--fail);
   }
   .bias,
   .match-note {
     margin: 0.1rem 0 0;
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
     font-size: 0.9em;
-    opacity: 0.6;
+    color: var(--faint);
   }
   .warns {
     margin: 0;
     padding: 0.25rem 0.5rem 0.25rem 1.4rem;
     list-style: disc;
     font-size: 0.88em;
-    color: var(--warn);
-    border-left: 2px solid color-mix(in srgb, var(--warn) 60%, transparent);
+    color: var(--near);
+    border-left: 2px solid var(--near);
   }
   .warns li {
     margin: 0.05rem 0;
   }
   .sizer .err {
-    color: var(--err);
-    font-family: ui-monospace, monospace;
+    color: var(--fail);
+    font-family: var(--mono);
   }
   .sizer .hint,
   .sizer .err {
@@ -723,6 +723,6 @@
     font-size: 0.92em;
   }
   .sizer .hint {
-    opacity: 0.55;
+    color: var(--faint);
   }
 </style>

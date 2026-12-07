@@ -73,26 +73,25 @@
     height: 1.05em;
     padding: 0;
     border-radius: 50%;
-    border: 1px solid color-mix(in srgb, currentColor 40%, transparent);
+    border: 1px solid var(--field-edge);
     font: inherit;
     font-size: 0.72em;
     font-weight: 600;
     line-height: 1;
-    color: inherit;
+    color: var(--faint);
     background: none;
-    opacity: 0.55;
     cursor: help;
     user-select: none;
     flex: none;
   }
   .help:hover {
-    opacity: 1;
+    color: var(--ink);
   }
   .help:focus-visible,
   .help:has(+ :popover-open) {
-    opacity: 1;
-    outline: 1px solid color-mix(in srgb, currentColor 55%, transparent);
-    outline-offset: 1px;
+    color: var(--ink);
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
   }
 
   /* Same chrome as the dashboard's other popovers. `inset: auto` overrides the popover UA
@@ -104,10 +103,10 @@
     max-width: min(42ch, 80vw);
     padding: 0.45rem 0.6rem;
     color: inherit;
-    background: var(--bg, canvas);
-    border: 1px solid #8884;
+    background: var(--bg);
+    border: 1px solid var(--rule);
     border-radius: 4px;
-    box-shadow: 0 2px 10px #0004;
+    box-shadow: 0 2px 10px var(--shadow);
     font-size: 0.85em;
     line-height: 1.45;
     /* Selectable: being able to copy a formula or a term out of the help is half the point. */
