@@ -29,8 +29,9 @@ const VDS = { min: 0, max: 1.2, step: 0.05 };
 const VSB = { min: 0, max: 0.9, step: 0.05 };
 
 // The same device on a coarser grid, for the tests that never read a number to four digits: the
-// ambiguity and naming tests, and the tests that load an edited copy of the device or of its ss
-// corner (a header dropped, added or changed). The fine-grid table is over 50 MB, which
+// ambiguity and naming tests, and the tests that load an edited copy of the device, of its ss
+// corner or of its PMOS mirror (a header dropped, added or changed), and the margin-chart test
+// that needs a sweep with spans the engine cannot calculate. The fine-grid table is over 50 MB, which
 // Playwright will not hand the page from memory, and the coarse one is a sixth of its size. A
 // test loads its tables all from one grid: two conditions of one device on different grids are
 // flagged by QA, which is not what these tests are about.
@@ -65,6 +66,8 @@ export default function globalSetup(): void {
   // The same oracle recast as a signed-convention PMOS table (negative vgs/vds axes),
   // for the cross-polarity overlay test.
   writeFixture(signedMirrorDemo(demo), 'pmos-demo.mostab.csv');
+  // The same on the coarse grid, for the tests that load an edited copy of it.
+  writeFixture(signedMirrorDemo(coarse), 'pmos-demo-coarse.mostab.csv');
   // A second characterization CONDITION of the same device: same headers apart from corner and
   // temperature, so it groups into one device, with the output conductance doubled — the
   // intrinsic gain therefore halves, which is what makes a per-condition verdict differ from

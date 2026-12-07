@@ -464,7 +464,7 @@ test('import screen: rows are grouped by process, with their polarity and every 
 }) => {
   const errors = watchErrors(page);
   await page.goto('/');
-  const PMOS = readFileSync('e2e/fixtures/pmos-demo.mostab.csv', 'utf8');
+  const PMOS = readFileSync('e2e/fixtures/pmos-demo-coarse.mostab.csv', 'utf8');
   await choose(page, [
     { name: 'a-tt.csv', text: demoWith({ add: ['# pdk: demo_a'] }) },
     {
