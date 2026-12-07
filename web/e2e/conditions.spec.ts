@@ -7,7 +7,7 @@ import { strip, confirmImport, pickSheet } from './helpers';
 // it the way a designer does and read the result from the bench and from IndexedDB itself.
 
 const SCREENS = 'e2e/__screens__';
-const DEMO = readFileSync('e2e/fixtures/demo.mostab.csv', 'utf8');
+const DEMO = readFileSync('e2e/fixtures/demo-coarse.mostab.csv', 'utf8');
 
 /** The demo table with its header lines rewritten: `drop` removes a `# key:` line, `add` puts
  *  lines after `# device:`. */
@@ -339,7 +339,7 @@ test('import screen: a new file is assigned to a device on the bench or to a new
 }) => {
   const errors = watchErrors(page);
   await page.goto('/');
-  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo.mostab.csv');
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-coarse.mostab.csv');
   await confirmImport(page);
 
   // A file that names no device: the importer takes the file name, and the screen says so.
@@ -464,7 +464,7 @@ test('import screen: rows are grouped by process, with their polarity and every 
 }) => {
   const errors = watchErrors(page);
   await page.goto('/');
-  const PMOS = readFileSync('e2e/fixtures/pmos-demo.mostab.csv', 'utf8');
+  const PMOS = readFileSync('e2e/fixtures/pmos-demo-coarse.mostab.csv', 'utf8');
   await choose(page, [
     { name: 'a-tt.csv', text: demoWith({ add: ['# pdk: demo_a'] }) },
     {
