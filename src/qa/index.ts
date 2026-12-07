@@ -387,34 +387,34 @@ export function validate(table: DeviceTable): QAWarning[] {
         notChecked(
           SATURATION,
           sweepName,
-          `${sweepName} runs from ${first} V to ${last} V, through zero, so which end of the sweep ` +
-            `is saturation is not known`,
+          `${sweepName} runs from ${first} V to ${last} V, through zero, so the direction in ` +
+            `which the device saturates is not known`,
         ),
       );
-    forEachLSlice(grid, (lIndex, lValue) => {
-      if (crossesZero) return;
-      const sl = sliceIndices(grid, lIndex, sweepName);
-      if (!sl) return;
-      let anyFall = false;
-      for (const raw of sl.indices) {
-        const line = descending ? [...raw].reverse() : raw;
-        for (let j = 1; j < line.length; j++) {
-          if (gds[line[j]] < gds[line[j - 1]]) {
-            anyFall = true;
-            break;
+    if (!crossesZero)
+      forEachLSlice(grid, (lIndex, lValue) => {
+        const sl = sliceIndices(grid, lIndex, sweepName);
+        if (!sl) return;
+        let anyFall = false;
+        for (const raw of sl.indices) {
+          const line = descending ? [...raw].reverse() : raw;
+          for (let j = 1; j < line.length; j++) {
+            if (gds[line[j]] < gds[line[j - 1]]) {
+              anyFall = true;
+              break;
+            }
           }
+          if (anyFall) break;
         }
-        if (anyFall) break;
-      }
-      if (!anyFall && sl.along.values.length > 1) {
-        out.push({
-          rule: 'no-saturation',
-          severity: 'info',
-          message: `gds never falls along ${sweepName} in ${fmtL(lValue)} — device may not reach saturation`,
-          location: `gds @ ${fmtL(lValue)}`,
-        });
-      }
-    });
+        if (!anyFall && sl.along.values.length > 1) {
+          out.push({
+            rule: 'no-saturation',
+            severity: 'info',
+            message: `gds never falls along ${sweepName} in ${fmtL(lValue)} — device may not reach saturation`,
+            location: `gds @ ${fmtL(lValue)}`,
+          });
+        }
+      });
   }
 
   // --- non-finite islands: any NaN/Inf poisons interpolation downstream ---

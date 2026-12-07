@@ -436,24 +436,43 @@ describe('validate: saturation', () => {
     it(`flags an NMOS slice whose gds never falls with ${sweep}`, () => {
       expect(flagged(along(sweep, pos, [...falling].reverse()))).toBe(true);
     });
-  }
 
-  it('does not run the check along a sweep that crosses zero, and says why', () => {
-    const t = along('vds', [-0.6, 0, 0.6], [1e-8, 5e-8, 1e-8]);
-    expect(flagged(t)).toBe(false);
-    expect(
-      validate(t)
-        .filter((x) => x.rule === 'not-checked')
-        .map((x) => [x.location, x.message]),
-    ).toEqual([
-      [
-        'vds',
-        'not checked: whether the device reaches saturation (gds falling along its sweep) — ' +
-          'vds runs from -0.6 V to 0.6 V, through zero, so which end of the sweep is saturation ' +
-          'is not known',
-      ],
-    ]);
-  });
+    // A typical export ends its sweep at exactly zero: -VDD..0 for PMOS, 0..VDD for NMOS.
+    it(`walks a signed PMOS ${sweep} sweep that ends at 0 toward larger |${sweep}|`, () => {
+      const to0 = [-1.8, -1.2, -0.6, 0];
+      expect(flagged(along(sweep, to0, [1e-9, 5e-9, 2e-8, 7e-8]))).toBe(false);
+      expect(flagged(along(sweep, to0, [7e-8, 2e-8, 5e-9, 1e-9]))).toBe(true);
+    });
+
+    it(`walks an NMOS ${sweep} sweep that starts at 0 toward larger ${sweep}`, () => {
+      const from0 = [0, 0.6, 1.2, 1.8];
+      expect(flagged(along(sweep, from0, [7e-8, 2e-8, 5e-9, 1e-9]))).toBe(false);
+      expect(flagged(along(sweep, from0, [1e-9, 5e-9, 2e-8, 7e-8]))).toBe(true);
+    });
+
+    it(`does not run the check along a ${sweep} sweep that crosses zero, and says why, once`, () => {
+      // Two lengths: the reason is given once for the shared axis, and no slice is judged.
+      const values = [-0.6, 0, 0.6];
+      const axes =
+        sweep === 'vds'
+          ? [axis('l', [1e-6, 2e-6]), axis('vds', values), axis('vgs', [0.9])]
+          : [axis('l', [1e-6, 2e-6]), axis('vgs', values)];
+      const t = makeTable(axes, { gds: [1e-8, 5e-8, 1e-8, 1e-8, 5e-8, 1e-8] });
+      expect(flagged(t)).toBe(false);
+      expect(
+        validate(t)
+          .filter((x) => x.rule === 'not-checked')
+          .map((x) => [x.location, x.message]),
+      ).toEqual([
+        [
+          sweep,
+          'not checked: whether the device reaches saturation (gds falling along its sweep) — ' +
+            `${sweep} runs from -0.6 V to 0.6 V, through zero, so the direction in which the ` +
+            'device saturates is not known',
+        ],
+      ]);
+    });
+  }
 
   it('says nothing about a check the demo table can run', () => {
     expect(validate(generateDemoDevice()).some((x) => x.rule === 'not-checked')).toBe(false);
