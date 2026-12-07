@@ -2546,5 +2546,15 @@ test('sheet panel: the verdict sentence leads, checks are grouped, and long text
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'feasible');
   await expect(sentence.locator('.slead')).toContainText(/^Feasible at tt/);
 
+  // Where the engine's own sentence names the verdict, the lead names it once.
+  const cm = sp.locator('.svar[data-param="CM_dc"] .num');
+  await cm.fill('1.7');
+  await cm.press('Enter');
+  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
+  await expect(sentence.locator('.slead')).toContainText(
+    /^At tt: The verdict is undetermined, because/,
+  );
+  expect((await sentence.locator('.slead').innerText()).match(/undetermined/gi)).toHaveLength(1);
+
   expect(errors).toEqual([]);
 });

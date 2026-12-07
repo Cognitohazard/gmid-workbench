@@ -632,6 +632,9 @@
     return distinct(lines);
   };
   const reasonLines = $derived(reasonOf(shownVerdict, result?.items, result?.rangeEnds));
+  /** How many of the reason's lines are the engine's own sentences naming the verdict
+   *  (verdictText): they lead the reason, so the sentence need not name the verdict itself. */
+  const verdictOwn = $derived(shownVerdict ? verdictText(shownVerdict).length : 0);
   /** The verdict sentence's opening: as many of the reason's first lines as read as one
    *  sentence (about two lines of text); the rest follow under it in the row size. */
   const LEAD_CHARS = 200;
@@ -2772,10 +2775,14 @@
       {:else}
         {@const v = shownVerdict?.verdict}
         {@const [lead, rest] = splitLead(reasonLines)}
+        <!-- Where the engine opens the reason with its own sentence naming the verdict, that
+             sentence carries the word, and the lead does not name the verdict a second time. -->
+        {@const ownsWord = verdictOwn > 0 && lead.length > 0}
         {#snippet leadLine()}
           <p class="slead">
-            <b class="vw {wordClass(v)}">{capital(VERDICT_WORDS[v ?? 'not-calculated'])}</b
-            >{verdictStamp}{#if lead.length}:
+            {#if ownsWord}{capital(verdictStamp.trim())}{#if verdictStamp}:{/if}{:else}<b
+                class="vw {wordClass(v)}">{capital(VERDICT_WORDS[v ?? 'not-calculated'])}</b
+              >{verdictStamp}{/if}{#if lead.length}{#if !ownsWord}:{/if}
               {#each lead as l, k (k)}<span class="sl">{@render line(l)}</span
                 >{/each}{:else if v === 'feasible' || v === 'compliant'}: every requirement holds.{:else}.{/if}
           </p>
@@ -4393,9 +4400,6 @@
   .rmar.neg {
     color: var(--fail);
   }
-  .srules tr.advisory .rmar.neg {
-    color: var(--near);
-  }
   /* The notes take what the row leaves, one line each until opened. */
   .srules td.f {
     max-width: 0;
@@ -4415,9 +4419,6 @@
   }
   .srules tr.adv .g {
     color: var(--muted);
-  }
-  .srules tr.adv .g.fail {
-    color: var(--near);
   }
   .bar .b-ok {
     background: var(--ok);
