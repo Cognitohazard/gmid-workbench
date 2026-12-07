@@ -87,7 +87,7 @@
     flex-direction: column;
     gap: 0.2rem;
     padding: 0.25rem 0.45rem;
-    border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+    border: 1px solid var(--rule);
     border-radius: 4px;
     min-width: 0;
   }
@@ -95,12 +95,12 @@
     font-size: calc(0.66rem * var(--text-scale));
     text-transform: uppercase;
     letter-spacing: 0.05em;
-    opacity: 0.6;
+    color: var(--faint);
   }
   .scap {
     margin: 0;
     font-size: calc(0.76rem * var(--text-scale));
-    opacity: 0.75;
+    color: var(--muted);
   }
   .stable {
     overflow-x: auto;
@@ -108,7 +108,7 @@
   }
   table {
     border-collapse: collapse;
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
     font-size: calc(0.72rem * var(--text-scale));
   }
   th,
@@ -116,7 +116,7 @@
     padding: 0.08rem 0.4rem;
     text-align: right;
     white-space: nowrap;
-    border-bottom: 1px solid color-mix(in srgb, currentColor 8%, transparent);
+    border-bottom: 1px solid var(--rule);
   }
   tbody th {
     text-align: left;
@@ -126,6 +126,6 @@
     font-weight: 600;
   }
   td.none {
-    background: color-mix(in srgb, currentColor 5%, transparent);
+    background: var(--sunk);
   }
 </style>

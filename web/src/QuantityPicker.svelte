@@ -146,7 +146,7 @@
     font: inherit;
     color: inherit;
     background: none;
-    border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+    border: 1px solid var(--field-edge);
     border-radius: 4px;
     padding: 0.05rem 0.4rem;
     cursor: pointer;
@@ -158,7 +158,7 @@
     white-space: nowrap;
   }
   .qcar {
-    opacity: 0.5;
+    color: var(--faint);
     font-size: 0.7em;
   }
   .qmenu {
@@ -172,9 +172,9 @@
     max-height: 16rem;
     overflow-y: auto;
     background: var(--bg);
-    border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+    border: 1px solid var(--field-edge);
     border-radius: 5px;
-    box-shadow: 0 4px 14px color-mix(in srgb, currentColor 22%, transparent);
+    box-shadow: 0 4px 14px var(--shadow);
     min-width: max-content;
   }
   .qopt {
@@ -193,23 +193,23 @@
     cursor: pointer;
   }
   .qopt:hover {
-    background: color-mix(in srgb, currentColor 12%, transparent);
+    background: var(--tint);
   }
   .qopt:focus-visible {
-    background: color-mix(in srgb, currentColor 12%, transparent);
-    outline: 1px solid color-mix(in srgb, currentColor 55%, transparent);
-    outline-offset: -1px;
+    background: var(--tint);
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
   }
   .qopt.sel {
-    background: color-mix(in srgb, currentColor 16%, transparent);
+    background: var(--tint);
     font-weight: 600;
   }
   .qopt .qeq {
-    opacity: 0.55;
+    color: var(--faint);
     font-size: 0.9em;
   }
   .qcustom {
-    opacity: 0.8;
+    color: var(--muted);
     font-style: italic;
   }
 </style>

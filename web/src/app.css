@@ -1,22 +1,86 @@
+/* Shared styles: the colour tokens, the type and spacing scales, and the component classes every
+   screen draws with. Every colour in the app comes from a token defined here; a component never
+   writes a literal colour, and muted text uses the --muted / --faint inks rather than an opacity
+   fade, so its contrast is known.
+
+   The tokens are plain values (not light-dark()) so a canvas can read them resolved through
+   getComputedStyle. Dark applies when the system prefers it and the user has not chosen light,
+   or when the user has chosen dark: settings.ts writes data-theme on the root for an explicit
+   choice and removes it for "auto". */
 :root {
-  color-scheme: light dark;
-  /* Theme palette: a creamy off-white paper in light, a warm near-black in dark, with warm
-     ink / parchment text. light-dark() resolves against the active (possibly forced)
-     color-scheme, so foreground and background flip together — no white-on-white or
-     dark-on-dark mismatch. Used (not the raw Canvas/CanvasText pair) so the surfaces are warm
-     rather than a clinical pure white. */
-  --bg: light-dark(#f6f1e7, #181612);
-  --fg: light-dark(#3a352c, #e9e5db);
-  /* Status colours (QA severities, sizing feasibility, sheet check pass/fail): a green/red pair
-     picked to read on both the light and dark surfaces, plus the universal amber for warnings. */
-  --ok: #3a9e5c;
-  --warn: #d98e00;
-  --err: #d2596a;
-  background-color: var(--bg);
-  color: var(--fg);
-  /* Font sizes are user-settable (settings.ts writes these vars + color-scheme on :root).
-     Declared here with the defaults so the first paint is correct before the app's settings
-     effect runs (no flash of tiny text). */
+  color-scheme: light;
+  /* Grounds and rules */
+  --bg: #ffffff;
+  --sunk: #f7f8fa;
+  --tint: #eef0f2;
+  --rule: #e3e5e8;
+  /* Inks: text, labels and group heads, units and search ranges */
+  --ink: #1c1f24;
+  --muted: #565c66;
+  --faint: #6b727c;
+  /* A field you can type into */
+  --field: #ffffff;
+  --field-edge: #858c96;
+  --field-edge-hover: #565c66;
+  /* Action and focus */
+  --accent: #2a5fc0;
+  --accent-ink: #ffffff;
+  --accent-tint: #e8eefa;
+  --focus: #2a5fc0;
+  /* Status: feasible / complies, fails, on its limit or a fallback, undetermined */
+  --ok: #1a7a48;
+  --ok-tint: #e7f4ec;
+  --fail: #b42318;
+  --fail-tint: #fbeae8;
+  --near: #8a5a00;
+  --near-tint: #fbf1dc;
+  --und: #565c66;
+  --und-tint: #eef0f2;
+  /* Series: four requirement hues in sheet order, and the advisory line */
+  --s1: #2a5fc0;
+  --s2: #e0662a;
+  --s3: #0a9a7c;
+  --s4: #a3307a;
+  --advisory: #8b929c;
+  /* The soft shadow under a popover */
+  --shadow: rgb(0 0 0 / 0.12);
+
+  /* Families: words in the system UI face, every value, unit and expression in monospace. The
+     operating system ships both, so the offline build carries no font file. */
+  --sans: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Type scale, as `font` shorthands (weight size/line family). In rem, so the UI-zoom setting
+     scales them; the sizes in the comments are at the default 16 px root. */
+  --t-title: 650 1.25rem/1.625rem var(--sans); /* 20/26: sheet and screen titles */
+  --t-verdict: 400 1rem/1.4375rem var(--sans); /* 16/23: the verdict sentence (word at 650) */
+  --t-row: 400 0.8125rem/1.3125rem var(--sans); /* 13/21: rows, labels, buttons, panel text */
+  --t-value: 400 0.8125rem/1.3125rem var(--mono); /* 13/21: values, units, expressions */
+  --t-head: 600 0.75rem/1rem var(--sans); /* 12/16: group heads, table heads, chip text */
+  --t-note: 400 0.71875rem/0.9375rem var(--sans); /* 11.5/15: search ranges, axis titles */
+
+  /* Spacing scale: a 4 px base with one half step */
+  --s-0: 0.125rem; /* 2: glyph to word */
+  --s-1: 0.25rem; /* 4: inside a chip, field padding */
+  --s-2: 0.5rem; /* 8: between controls in a row */
+  --s-3: 0.75rem; /* 12: panel padding, between rows of fields */
+  --s-4: 1rem; /* 16: pane padding, column gap */
+  --s-5: 1.5rem; /* 24: between groups */
+  --s-6: 2rem; /* 32: between screens and sections */
+
+  /* Fixed sizes */
+  --h-row: 1.3125rem; /* 21 */
+  --h-field: 1.5rem; /* 24 */
+  --h-button: 1.625rem; /* 26 */
+  --h-header: 2.75rem; /* 44 */
+  --h-chip: 1.375rem; /* 22 */
+  --r-field: 3px;
+  --r-button: 4px;
+  --r-panel: 6px;
+  --r-chip: 11px;
+
+  /* Font sizes are user-settable (settings.ts writes these vars on :root). Declared here with
+     the defaults so the first paint is correct before the app's settings effect runs. */
   --font-ui: 16px;
   --font-axis-title: 14px;
   --font-axis-label: 13px;
@@ -25,10 +89,81 @@
      text on top of it (each content font-size is calc(Xrem * var(--text-scale))). Using rem inside
      the calc keeps it absolute, so the multiplier never compounds down nested elements. */
   --text-scale: 1;
-  font-family: system-ui, sans-serif;
+
+  background-color: var(--bg);
+  color: var(--ink);
+  font-family: var(--sans);
   font-size: var(--font-ui);
   line-height: 1.45;
 }
+
+/* The dark tokens, twice: once for a system that prefers dark (unless the user chose light), once
+   for the user's explicit choice of dark. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+    --bg: #16181b;
+    --sunk: #1d2024;
+    --tint: #24282d;
+    --rule: #30343a;
+    --ink: #e7e9ec;
+    --muted: #a9b0ba;
+    --faint: #8d95a0;
+    --field: #101214;
+    --field-edge: #737b86;
+    --field-edge-hover: #a9b0ba;
+    --accent: #7aa5f0;
+    --accent-ink: #0f1114;
+    --accent-tint: #1f2a3d;
+    --focus: #7aa5f0;
+    --ok: #4cc38a;
+    --ok-tint: #16281f;
+    --fail: #f2786c;
+    --fail-tint: #2e1a18;
+    --near: #e0b341;
+    --near-tint: #2b2414;
+    --und: #a9b0ba;
+    --und-tint: #24282d;
+    --s1: #5b8ff0;
+    --s2: #e8743a;
+    --s3: #13a886;
+    --s4: #c65fd0;
+    --advisory: #7d8590;
+    --shadow: rgb(0 0 0 / 0.5);
+  }
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #16181b;
+  --sunk: #1d2024;
+  --tint: #24282d;
+  --rule: #30343a;
+  --ink: #e7e9ec;
+  --muted: #a9b0ba;
+  --faint: #8d95a0;
+  --field: #101214;
+  --field-edge: #737b86;
+  --field-edge-hover: #a9b0ba;
+  --accent: #7aa5f0;
+  --accent-ink: #0f1114;
+  --accent-tint: #1f2a3d;
+  --focus: #7aa5f0;
+  --ok: #4cc38a;
+  --ok-tint: #16281f;
+  --fail: #f2786c;
+  --fail-tint: #2e1a18;
+  --near: #e0b341;
+  --near-tint: #2b2414;
+  --und: #a9b0ba;
+  --und-tint: #24282d;
+  --s1: #5b8ff0;
+  --s2: #e8743a;
+  --s3: #13a886;
+  --s4: #c65fd0;
+  --advisory: #7d8590;
+  --shadow: rgb(0 0 0 / 0.5);
+}
+
 * {
   box-sizing: border-box;
 }
@@ -38,35 +173,396 @@ body,
   height: 100%;
   margin: 0;
 }
+body {
+  background: var(--bg);
+  color: var(--ink);
+}
 #app {
   display: flex;
   flex-direction: column;
 }
-/* Form controls must follow the theme explicitly: with `color-scheme: light dark`
-   a UA may adapt a control's background but not its text (or vice-versa), giving
-   dark-on-dark. Pin text to the inherited foreground and tint the background from it
-   so both track the active scheme. Option popups are the classic dark-on-dark spot,
-   so theme them with the same parchment/ink pair as the page. */
-input:not([type='range']):not([type='file']),
-select,
-textarea {
-  color: inherit;
-  background-color: color-mix(in srgb, currentColor 8%, transparent);
+/* Element defaults for form controls, inside :where() so any component class overrides them. A
+   box you can type into takes the field tokens and a visible edge with a heavier bottom, so it
+   reads as one in both themes and a UA never pairs its own background with the page's text; a
+   plain button takes the page's inks rather than the browser's grey. Option popups are the
+   classic dark-on-dark spot, so they take the page's ground and ink. The full looks are the .fld
+   and .btn classes below. */
+:where(
+  input:not([type='range'], [type='file'], [type='checkbox'], [type='radio']),
+  select,
+  textarea
+) {
+  color: var(--ink);
+  background-color: var(--field);
+  border: 1px solid var(--field-edge);
+  border-bottom-width: 2px;
+  border-radius: var(--r-field);
 }
-option {
-  color: var(--fg);
+:where(option) {
+  color: var(--ink);
   background-color: var(--bg);
+}
+:where(button) {
+  color: var(--ink);
+  background-color: var(--sunk);
+  border: 1px solid var(--field-edge);
+  border-radius: var(--r-button);
+}
+:where(button:hover:not(:disabled)) {
+  border-color: var(--field-edge-hover);
+}
+input[type='range'],
+input[type='checkbox'],
+input[type='radio'] {
+  accent-color: var(--accent);
+}
+
+/* ---------- Focus ring: keyboard focus only, 2 px in the action colour, 2 px off the control */
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.seg button:focus-visible {
+  /* inset, so the group's edge is not doubled */
+  outline-offset: -2px;
+}
+
+/* ---------- Values */
+.v {
+  font-family: var(--mono);
+}
+
+/* ---------- Button */
+.btn {
+  font: var(--t-row);
+  line-height: 1;
+  height: var(--h-button);
+  padding: 0 0.625rem;
+  border-radius: var(--r-button);
+  border: 1px solid var(--rule);
+  background: var(--bg);
+  color: var(--ink);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  white-space: nowrap;
+}
+.btn:hover {
+  border-color: var(--field-edge);
+}
+.btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.btn.quiet {
+  border-color: transparent;
+  background: transparent;
+  color: var(--accent);
+}
+.btn.quiet:hover {
+  background: var(--accent-tint);
+}
+.btn[disabled],
+.btn:disabled {
+  color: var(--faint);
+  background: var(--sunk);
+  border-color: var(--rule);
+  cursor: not-allowed;
+}
+
+/* ---------- Field: typed, changed, solved, invalid. A typed value is a box with a visible edge
+   and a heavier bottom edge; a changed one is tinted until saved; a solved one is dashed on the
+   sunk ground and read-only; an invalid one is red and says what is allowed (in .rng). */
+.fld {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+.fld input {
+  font: var(--t-value);
+  width: 5.25rem;
+  height: var(--h-field);
+  padding: 0 0.375rem;
+  border: 1px solid var(--field-edge);
+  border-bottom-width: 2px;
+  border-radius: var(--r-field);
+  background: var(--field);
+  color: var(--ink);
+}
+.fld input:hover {
+  border-color: var(--field-edge-hover);
+}
+.fld.changed input {
+  background: var(--accent-tint);
+  border-color: var(--accent);
+}
+.fld.bad input {
+  border-color: var(--fail);
+  background: var(--fail-tint);
+}
+.fld.solved input {
+  border: 1px dashed var(--field-edge);
+  background: var(--sunk);
+  color: var(--muted);
+}
+.fld .u {
+  color: var(--faint);
+  font-size: 0.75rem;
+}
+.rng {
+  font: var(--t-note);
+  color: var(--faint);
+  margin-top: -1px;
+}
+.fld.bad + .rng,
+.rng.bad {
+  color: var(--fail);
+}
+
+/* ---------- Segmented control: every option fits in one row and switching is frequent */
+.seg {
+  display: inline-flex;
+  border: 1px solid var(--field-edge);
+  border-radius: var(--r-button);
+  overflow: hidden;
+}
+.seg button {
+  font: var(--t-row);
+  line-height: 1;
+  height: var(--h-field);
+  padding: 0 0.625rem;
+  border: 0;
+  border-left: 1px solid var(--rule);
+  background: var(--bg);
+  color: var(--ink);
+  cursor: pointer;
+}
+.seg button:first-child {
+  border-left: 0;
+}
+.seg button[aria-pressed='true'] {
+  background: var(--ink);
+  color: var(--bg);
+  font-weight: 600;
+}
+select.sel {
+  font: var(--t-row);
+  height: var(--h-field);
+  border: 1px solid var(--field-edge);
+  border-radius: var(--r-field);
+  background: var(--field);
+  color: var(--ink);
+  padding: 0 0.25rem;
+}
+
+/* ---------- Chip: a status with its glyph and word, or a device / condition label */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3125rem;
+  height: var(--h-chip);
+  padding: 0 0.5rem;
+  border-radius: var(--r-chip);
+  font: var(--t-head);
+  white-space: nowrap;
+}
+.chip.ok {
+  background: var(--ok-tint);
+  color: var(--ok);
+}
+.chip.fail {
+  background: var(--fail-tint);
+  color: var(--fail);
+}
+.chip.near {
+  background: var(--near-tint);
+  color: var(--near);
+}
+.chip.und {
+  background: var(--und-tint);
+  color: var(--und);
+}
+.chip.out {
+  border: 1px solid var(--rule);
+  color: var(--muted);
+  font-weight: 500;
+}
+.chip.dev {
+  border: 1px solid var(--field-edge);
+  color: var(--ink);
+  font-weight: 500;
+  font-family: var(--mono);
+}
+.chip.cond {
+  border: 1px solid var(--rule);
+  color: var(--muted);
+  font-weight: 500;
+  font-family: var(--mono);
+}
+.chip.cond.on {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+/* ---------- Status glyph: ✓ ok, ✗ fail, ≈ on its limit, ? undetermined, – not run */
+.g {
+  font-family: var(--mono);
+  font-weight: 700;
+  display: inline-block;
+  width: 1.2em;
+  text-align: center;
+}
+.g.ok {
+  color: var(--ok);
+}
+.g.fail {
+  color: var(--fail);
+}
+.g.near {
+  color: var(--near);
+}
+.g.und {
+  color: var(--und);
+}
+.g.no {
+  color: var(--faint);
+}
+
+/* ---------- QA line: one line under the header for the active table */
+.qa {
+  display: flex;
+  gap: 0.625rem;
+  align-items: baseline;
+  padding: var(--s-1) var(--s-3);
+  border-bottom: 1px solid var(--rule);
+  background: var(--sunk);
+  font-size: 0.78125rem;
+}
+.qa > b {
+  font-size: 0.6875rem;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.qa .t {
+  color: var(--ink);
+}
+.qa .more {
+  margin-left: auto;
+}
+
+/* ---------- Banner: info (what the app just did), warn (a fallback), err (a withheld result),
+   ok. It sits at the top of the panel it is about. */
+.banner {
+  display: flex;
+  gap: 0.625rem;
+  align-items: flex-start;
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--r-button);
+  border-left: 3px solid;
+  font-size: 0.8125rem;
+  line-height: 1.1875rem;
+  color: var(--ink);
+}
+.banner.info {
+  background: var(--accent-tint);
+  border-color: var(--accent);
+}
+.banner.warn {
+  background: var(--near-tint);
+  border-color: var(--near);
+}
+.banner.err {
+  background: var(--fail-tint);
+  border-color: var(--fail);
+}
+.banner.ok {
+  background: var(--ok-tint);
+  border-color: var(--ok);
+}
+.banner .act {
+  margin-left: auto;
+  display: flex;
+  gap: 0.375rem;
+}
+.banner p {
+  margin: 0;
+}
+
+/* ---------- Checks table: rows grouped by kind; the kind is the left edge (ink for requirements,
+   grey dashed for advisory, a hairline for physical limits) */
+table.ct {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 0.8125rem;
+}
+table.ct td {
+  height: var(--h-row);
+  padding: 0 0.625rem 0 0;
+  border-bottom: 1px solid var(--rule);
+  white-space: nowrap;
+}
+table.ct td.f {
+  width: 100%;
+  white-space: normal;
+  color: var(--muted);
+}
+table.ct td.m {
+  font-family: var(--mono);
+  text-align: right;
+}
+table.ct tr.grp td {
+  font: var(--t-head);
+  color: var(--muted);
+  padding-top: 0.625rem;
+  border-bottom: 1px solid var(--ink);
+}
+table.ct tr.adv td {
+  color: var(--muted);
+}
+table.ct tr.adv td.name {
+  border-left: 2px dashed var(--advisory);
+  padding-left: 0.375rem;
+}
+table.ct tr.req td.name {
+  border-left: 2px solid var(--ink);
+  padding-left: 0.375rem;
+}
+table.ct tr.phy td.name {
+  border-left: 2px solid var(--rule);
+  padding-left: 0.375rem;
+}
+table.ct tr.hl {
+  background: var(--fail-tint);
+}
+/* The margin bar, cut at ±100 %: a track, the margin as a filled span, the zero as a tick */
+.bar {
+  display: inline-block;
+  width: 3.75rem;
+  height: 6px;
+  background: var(--tint);
+  border-radius: 3px;
+  position: relative;
+  vertical-align: middle;
+}
+.bar i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 3px;
 }
 
 /* The looks of the verdicts (verdict.ts gives each verdict its class and glyph). Each look differs
    from the others by its border and fill as well as its colour, so the four read apart without
    colour too:
-   - v-ok (feasible, compliant): solid fill.
+   - v-ok (feasible, compliant): tinted fill, solid edge.
    - v-fail (non-compliant): solid 2px border, no fill.
    - v-proved (infeasible, no operating point; only ever a proved verdict): 3px double border on a
-     dark fill.
+     solid fill.
    - v-open (undetermined): grey, dashed border, no fill. It is an open question, not a warning.
-   - v-none (not calculated): no border, dimmed italic, no verdict word. */
+   - v-none (not calculated): no border, faint italic, no verdict word. */
 .v-ok,
 .v-fail,
 .v-proved,
@@ -78,25 +574,25 @@ option {
   white-space: normal;
 }
 .v-ok {
-  background: var(--ok);
+  background: var(--ok-tint);
   border: 1px solid var(--ok);
-  color: #fff;
+  color: var(--ok);
 }
 .v-fail {
-  border: 2px solid var(--err);
-  color: var(--err);
+  border: 2px solid var(--fail);
+  color: var(--fail);
 }
 .v-proved {
-  border: 3px double #fff;
-  outline: 1px solid #7a1f2c;
-  background: #7a1f2c;
-  color: #fff;
+  border: 3px double var(--bg);
+  outline: 1px solid var(--fail);
+  background: var(--fail);
+  color: var(--bg);
 }
 .v-open {
   border: 1px dashed currentColor;
-  color: color-mix(in srgb, var(--fg) 60%, transparent);
+  color: var(--und);
 }
 .v-none {
   font-style: italic;
-  opacity: 0.55;
+  color: var(--faint);
 }

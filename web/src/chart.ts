@@ -190,12 +190,13 @@ export class ChartAdapter {
 
   private build(data: ChartData): uPlot {
     // uPlot paints axis labels/ticks/grid on the canvas with its own (light-theme)
-    // defaults, ignoring `color-scheme`. Resolve the container's current text colour
-    // so the chart tracks light/dark like the rest of the UI. (Re-read on rebuild.)
+    // defaults, ignoring `color-scheme`. Resolve the colour tokens on the container so the
+    // chart tracks light/dark like the rest of the UI: tick labels in the muted ink, grid and
+    // ticks in the rule colour. (Re-read on rebuild.)
     const cs = getComputedStyle(this.el);
-    const fg = cs.color || '#888';
-    const faint = fg.startsWith('rgb(') ? fg.replace('rgb(', 'rgba(').replace(')', ', 0.15)') : fg;
-    const axis = { stroke: fg, grid: { stroke: faint }, ticks: { stroke: faint } };
+    const tok = (name: string) => cs.getPropertyValue(name).trim() || cs.color;
+    const rule = tok('--rule');
+    const axis = { stroke: tok('--muted'), grid: { stroke: rule }, ticks: { stroke: rule } };
     // Tick-label font from the user setting (`--font-axis-label`, set on :root and inherited
     // here); numeric fallback so a missing var can't NaN the size. The x-axis gutter is then
     // sized to hug the ticks — uPlot's default reserves ~50px, far more than SI ticks need,
@@ -268,7 +269,7 @@ export class ChartAdapter {
     if (!this.marks.length) return;
     const { ctx } = self;
     const scale = self.scales.x;
-    const fg = getComputedStyle(this.el).color || '#888';
+    const fg = getComputedStyle(this.el).color;
     ctx.save();
     ctx.strokeStyle = fg;
     ctx.fillStyle = fg;

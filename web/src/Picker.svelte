@@ -537,7 +537,7 @@ one that stops the search first on a small table"
     width: min(48rem, 62vw);
     flex: none;
     overflow: auto;
-    border-left: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+    border-left: 1px solid var(--rule);
     padding: 0.6rem 0.8rem;
     display: flex;
     flex-direction: column;
@@ -551,19 +551,19 @@ one that stops the search first on a small table"
     font-size: calc(0.85rem * var(--text-scale));
     margin: 0.6rem 0 0;
     padding-top: 0.5rem;
-    border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+    border-top: 1px solid var(--rule);
   }
   .caveat {
     display: block;
     font-size: 0.8em;
-    color: var(--warn);
+    color: var(--near);
     cursor: help;
   }
   .lede,
   .hint {
     margin: 0;
     font-size: 0.85em;
-    opacity: 0.65;
+    color: var(--faint);
   }
   .spec {
     display: grid;
@@ -584,7 +584,7 @@ one that stops the search first on a small table"
     min-width: 0;
     background: transparent;
     color: inherit;
-    border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+    border: 1px solid var(--rule);
     border-radius: 3px;
     padding: 0.1rem 0.25rem;
   }
@@ -593,7 +593,7 @@ one that stops the search first on a small table"
     font: inherit;
     color: inherit;
     background: none;
-    border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+    border: 1px solid var(--field-edge);
     border-radius: 4px;
     padding: 0.15rem 0.5rem;
   }
@@ -609,7 +609,7 @@ one that stops the search first on a small table"
     align-items: baseline;
     gap: 0.3rem;
     font-size: 0.85em;
-    opacity: 0.75;
+    color: var(--muted);
   }
   .go .budget input {
     width: 4rem;
@@ -617,11 +617,11 @@ one that stops the search first on a small table"
   .fail {
     margin: 0;
     font-size: 0.85em;
-    color: var(--err);
+    color: var(--fail);
   }
   .prog {
     font-size: 0.85em;
-    opacity: 0.7;
+    color: var(--muted);
     font-variant-numeric: tabular-nums;
   }
   .sortbar {
@@ -638,15 +638,15 @@ one that stops the search first on a small table"
   .res th {
     text-align: left;
     font-weight: 500;
-    opacity: 0.6;
+    color: var(--faint);
     white-space: nowrap;
     padding: 0.15rem 0.3rem;
-    border-bottom: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+    border-bottom: 1px solid var(--rule);
   }
   .res td {
     padding: 0.2rem 0.3rem;
     vertical-align: top;
-    border-bottom: 1px solid color-mix(in srgb, currentColor 8%, transparent);
+    border-bottom: 1px solid var(--rule);
   }
   .res .name {
     min-width: 11rem;
@@ -669,7 +669,7 @@ one that stops the search first on a small table"
   .res .knobs {
     display: block;
     font-size: 0.85em;
-    opacity: 0.55;
+    color: var(--faint);
   }
   .res .knobs code {
     font-size: inherit;
@@ -699,26 +699,26 @@ one that stops the search first on a small table"
     border-radius: 3px;
     padding: 0 0.3rem;
     white-space: nowrap;
-    background: color-mix(in srgb, currentColor 12%, transparent);
+    background: var(--tint);
   }
   .v-closed .chip {
     color: var(--ok);
-    background: color-mix(in srgb, var(--ok) 16%, transparent);
+    background: var(--ok-tint);
   }
   .v-did-not-close .chip {
-    color: var(--err);
-    background: color-mix(in srgb, var(--err) 16%, transparent);
+    color: var(--fail);
+    background: var(--fail-tint);
   }
   /* "Not searched" is deliberately neutral, not red: the sheet made no claim either way. */
   .v-could-not-be-searched .chip {
-    background: color-mix(in srgb, currentColor 14%, transparent);
+    background: var(--tint);
   }
   .honesty {
     margin-top: 0.6rem;
     padding-top: 0.5rem;
-    border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+    border-top: 1px solid var(--rule);
     font-size: 0.8em;
-    opacity: 0.7;
+    color: var(--muted);
     display: flex;
     flex-direction: column;
     gap: 0.35rem;
