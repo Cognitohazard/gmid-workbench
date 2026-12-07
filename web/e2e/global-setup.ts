@@ -30,8 +30,8 @@ const VSB = { min: 0, max: 0.9, step: 0.05 };
 
 // The same device on a coarser grid, for the tests that never read a number to four digits: the
 // ambiguity and naming tests, and the tests that load an edited copy of the device, of its ss
-// corner or of its PMOS mirror (a header dropped, added or changed), and the margin-chart test
-// that needs a sweep with spans the engine cannot calculate. The fine-grid table is over 50 MB, which
+// corner or of its PMOS mirror (a header dropped, added or changed), the margin-chart test that
+// needs a sweep with spans the engine cannot calculate, and the process-switch tables. The fine-grid table is over 50 MB, which
 // Playwright will not hand the page from memory, and the coarse one is a sixth of its size. A
 // test loads its tables all from one grid: two conditions of one device on different grids are
 // flagged by QA, which is not what these tests are about.
@@ -91,8 +91,7 @@ export default function globalSetup(): void {
   // tt at half the current per unit width, and a second NMOS, nmos_demo_hv, so moving an NMOS
   // there is a choice. demo_c holds one NMOS characterized only from 1 µm to 4 µm and no PMOS: a
   // design typed at 500 nm reads outside its tables, and a PMOS block has nothing to move to.
-  // The vds and vsb sweeps are coarse: these tests check what the switch says, not the numbers.
-  const coarse = generateDemoDevice({ vds: { min: 0.3, max: 1.2, step: 0.3 }, vsb: VSB });
+  // They are on the coarse grid: these tests check what the switch says, not the numbers.
   const halfB = scaleQuantities(coarse, { id: 0.5, gm: 0.5, gmb: 0.5, sth: 0.5 });
   const named = (t: DeviceTable, device: string): DeviceTable => ({
     ...t,
@@ -112,8 +111,7 @@ export default function globalSetup(): void {
     named(
       generateDemoDevice({
         lengths: [1e-6, 2e-6, 4e-6],
-        vds: { min: 0.3, max: 1.2, step: 0.3 },
-        vsb: VSB,
+        ...COARSE,
       }),
       'nmos_c',
     ),
