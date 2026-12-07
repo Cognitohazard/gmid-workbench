@@ -254,6 +254,9 @@ test('value fields read SI prefixes: M is mega, m is milli, meg is mega, and an 
   const reason = await gbw.evaluate((el) => (el as HTMLInputElement).validationMessage);
   expect(reason).toContain('"x" in "8 x" is not an SI prefix or the unit Hz');
   expect(reason).toContain('still 8 MHz');
+  // The reason stays shown under the field, not only in a passing tooltip.
+  await expect(page.locator('.field-reason')).toHaveText(reason);
+  await expect(gbw).toHaveAttribute('aria-describedby', /field-reason-/);
   // So does a unit that is not the field's.
   await commit('8 MV');
   await expect(gbw).toHaveAttribute('aria-invalid', 'true');
@@ -261,4 +264,5 @@ test('value fields read SI prefixes: M is mega, m is milli, meg is mega, and an 
   await commit('10 MHz');
   await expect(gbw).toHaveValue('10 MHz');
   await expect(gbw).not.toHaveAttribute('aria-invalid', 'true');
+  await expect(page.locator('.field-reason')).toHaveCount(0);
 });

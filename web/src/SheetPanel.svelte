@@ -106,7 +106,7 @@
   import DecisionsView from './DecisionsView.svelte';
   import PropertiesView from './PropertiesView.svelte';
   import { changedSolverSettings, settingText, solverSettings } from './solver.svelte';
-  import { commitEng, fieldText, pct } from './eng';
+  import { commitEng, fieldMark, fieldText, pct } from './eng';
   import { sheetMenu, sheetRefIndex, withheldSheet } from './sheetlib.svelte';
   import { copyText, download } from './export';
   import { SheetEvaluator, type Answered, type JobOf } from './sheetEvaluator.svelte';
@@ -2126,6 +2126,7 @@
       readonly={engineSolved(p)}
       tabindex={engineSolved(p) ? -1 : undefined}
       title={solvedHelp(p)}
+      use:fieldMark={p.value}
       value={notFound(p)
         ? '—'
         : fieldText(engineSolved(p) ? (result?.values[p.name] ?? p.value) : p.value, p.unit)}
@@ -2213,6 +2214,7 @@
               inputmode="text"
               spellcheck="false"
               placeholder={need ? 'set' : ''}
+              use:fieldMark={decl ?? held}
               value={decl !== undefined
                 ? fieldText(+decl, 'V')
                 : held !== undefined
@@ -2226,7 +2228,7 @@
                   true,
                   'V',
                 )}
-            /><i>V</i>
+            />
           </label>
         {:else}
           <span class="bx ro" title={CONTROL_HELP.givensBias}
@@ -3770,7 +3772,7 @@
     margin-left: 0.25rem;
   }
   .num {
-    width: 5rem;
+    width: 6.5rem;
     font: inherit;
     font-family: var(--mono);
   }
@@ -4041,7 +4043,7 @@
     color: var(--muted);
   }
   .bx .num {
-    width: 4rem;
+    width: 5rem;
   }
   .bx i {
     color: var(--faint);

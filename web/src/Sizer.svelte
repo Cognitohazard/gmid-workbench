@@ -27,7 +27,7 @@
   import { untrack } from 'svelte';
   import { loadJSON, saveJSON, SIZER_KEY } from './storage';
   import { copyText } from './export';
-  import { fieldText, markInvalid } from './eng';
+  import { fieldMark, fieldText, markInvalid } from './eng';
 
   // The sizer reads only the active device and the dashboard's shared bias; everything
   // below (geometry, noise, matching) is a pure function of those two. The open/close
@@ -71,8 +71,17 @@
   // one device with no other in view, so there is nothing here to tie it to. Sheets, which
   // compose blocks, can bind all three.
   const BIND_FIELDS = ['gm_id', 'ft', 'gm_gds', 'id', 'gm', 'W'] as const;
-  // The unit restored text is written in: none for the ratios, which read as the number alone.
-  const SAVED_UNIT: Record<string, string | undefined> = { ft: 'Hz', id: 'A', gm: 'S', W: 'm' };
+  type BindKey = (typeof BIND_FIELDS)[number];
+  // Each bindable quantity's unit, shown beside its label. A value reads in engineering notation
+  // with a space before the unit; a ratio (1/V, V/V) as the number alone.
+  const BIND_UNIT: Record<BindKey, string> = {
+    gm_id: '1/V',
+    ft: 'Hz',
+    gm_gds: 'V/V',
+    id: 'A',
+    gm: 'S',
+    W: 'm',
+  };
   const bind: Record<string, string> = $state(
     // 'gmId' is the pre-rename name of this field; read it once so upgrading does not
     // silently blank a problem the user had entered (the persisting effect below fires
@@ -80,7 +89,7 @@
     Object.fromEntries(
       BIND_FIELDS.map((k) => [
         k,
-        sv(k, k === 'gm_id' ? sv('gmId', '', SAVED_UNIT[k]) : '', SAVED_UNIT[k]),
+        sv(k, k === 'gm_id' ? sv('gmId', '', BIND_UNIT[k]) : '', BIND_UNIT[k]),
       ]),
     ),
   );
@@ -123,18 +132,7 @@
     }
   };
 
-  // Each bindable quantity's unit, its label and the hint an empty field carries. The unit is shown
-  // beside the label; a value the sizer works out is shown in engineering notation with a space
-  // before the unit.
-  type BindKey = (typeof BIND_FIELDS)[number];
-  const BIND_UNIT: Record<BindKey, string> = {
-    gm_id: '1/V',
-    ft: 'Hz',
-    gm_gds: 'V/V',
-    id: 'A',
-    gm: 'S',
-    W: 'm',
-  };
+  // The hint an empty field carries.
   const BIND_HINT: Record<BindKey, string> = {
     gm_id: '1/V',
     ft: 'Hz · e.g. 5G',
@@ -155,8 +153,6 @@
   const POINT_FIELDS: readonly BindKey[] = ['gm_id', 'ft', 'gm_gds'];
   const SIZE_FIELDS: readonly BindKey[] = ['id', 'gm', 'W'];
   const unitOf = (k: string): string => BIND_UNIT[k as BindKey] ?? '';
-  /** A value with its unit; a ratio (1/V, V/V) reads as the number alone, its unit in the label. */
-  const show = fieldText;
 
   // The pair in force: the bindable fields that hold a number. Once two do, the other four are
   // what the sizer works out, and they take no typing until one of the two is released.
@@ -198,7 +194,7 @@
         // reports in the quantity that was bound, so this reads back what the user typed.
         err:
           e instanceof LookupRangeError
-            ? `${e.key} ${show(e.target, unitOf(e.key))} is out of reach at this L — it reaches ${show(e.min, unitOf(e.key))} … ${show(e.max, unitOf(e.key))} here`
+            ? `${e.key} ${fieldText(e.target, unitOf(e.key))} is out of reach at this L — it reaches ${fieldText(e.min, unitOf(e.key))} … ${fieldText(e.max, unitOf(e.key))} here`
             : e.message,
         fix: ls.length
           ? `works at L = ${ls.map((l) => formatQuantity(l, 'm')).join(', ')}`
@@ -321,6 +317,8 @@
   const inFco = $derived(
     fcoTyped ?? (fcoAuto.value !== undefined ? fieldText(fcoAuto.value, 'Hz') : ''),
   );
+  const avthReason = $derived(reasonOf(inAvth, AVTH_UNIT));
+  const abetaReason = $derived(reasonOf(inAbeta, ABETA_UNIT));
   const fcoReason = $derived(fcoTyped === null ? undefined : reasonOf(fcoTyped, 'Hz'));
   const bandReason = $derived(reasonOf(inFlo, 'Hz') ?? reasonOf(inFhi, 'Hz'));
   /** A field's text in the form it was understood, or the text as typed when it cannot be read. */
@@ -521,7 +519,7 @@
         ? [
             line(
               'vn_rms',
-              `${formatEng(noise.rms)}V (f_co ${fcInUse === undefined ? '?' : formatEng(fcInUse)}Hz, ${fcoSource})`,
+              `${formatEng(noise.rms)}V (f_co ${formatEng(fcInUse ?? NaN)}Hz, ${fcoSource})`,
             ),
           ]
         : []),
@@ -545,7 +543,7 @@
       <span class="k">{@html qLabel(k)} <span class="u">{BIND_UNIT[k]}</span></span>
       {#if st === 'solved'}
         <input
-          value={v === undefined ? '' : show(v, BIND_UNIT[k])}
+          value={v === undefined ? '' : fieldText(v, BIND_UNIT[k])}
           placeholder="—"
           readonly
           title="worked out by the sizer: release one of the two you set to type here"
@@ -557,7 +555,7 @@
           spellcheck="false"
           onchange={() => {
             const v = parseNum(bind[k], BIND_UNIT[k]);
-            if (v !== undefined) bind[k] = show(v, BIND_UNIT[k]); // what was understood
+            if (v !== undefined) bind[k] = fieldText(v, BIND_UNIT[k]); // what was understood
           }}
         />
       {/if}
@@ -581,7 +579,7 @@
   <div class="row" data-out={key}>
     <label class="fld solved">
       <span class="k">{@html label} <span class="u">{unit}</span></span>
-      <input value={v === undefined ? '' : show(v, unit)} placeholder="—" readonly />
+      <input value={v === undefined ? '' : fieldText(v, unit)} placeholder="—" readonly />
     </label>
   </div>
 {/snippet}
@@ -646,6 +644,7 @@
           <label class="fld bax"
             ><span class="k">{@html qLabel(k)} <span class="u">{axisUnit(k)}</span></span>
             <input
+              use:fieldMark={v}
               value={fieldText(v, axisUnit(k))}
               spellcheck="false"
               onchange={(e) => setBiasField(k, e.currentTarget as HTMLInputElement)}
@@ -725,8 +724,8 @@
       <div class="row">
         <label
           class="fld"
-          class:out={avthFrom === 'generic' && !reasonOf(inAvth, AVTH_UNIT)}
-          class:bad={reasonOf(inAvth, AVTH_UNIT)}
+          class:out={avthFrom === 'generic' && !avthReason}
+          class:bad={avthReason}
           for="sz-avth"
           ><span class="k"
             >A<sub>VT</sub> <span class="u">mV·µm</span> <Help text={CONTROL_HELP.avth} /></span
@@ -734,8 +733,8 @@
           <input id="sz-avth" bind:value={inAvth} placeholder="mV·µm" spellcheck="false" /></label
         >
       </div>
-      {#if reasonOf(inAvth, AVTH_UNIT)}
-        <div class="rng bad" role="alert">{reasonOf(inAvth, AVTH_UNIT)}</div>
+      {#if avthReason}
+        <div class="rng bad" role="alert">{avthReason}</div>
       {:else}
         <div class="rng" class:out={avthFrom === 'generic'} data-from="avth">
           {COEF_WORDS[avthFrom]}
@@ -746,8 +745,8 @@
       <div class="row">
         <label
           class="fld"
-          class:out={abetaFrom === 'generic' && !reasonOf(inAbeta, ABETA_UNIT)}
-          class:bad={reasonOf(inAbeta, ABETA_UNIT)}
+          class:out={abetaFrom === 'generic' && !abetaReason}
+          class:bad={abetaReason}
           for="sz-abeta"
           ><span class="k"
             >A<sub>β</sub> <span class="u">%·µm</span> <Help text={CONTROL_HELP.abeta} /></span
@@ -755,8 +754,8 @@
           <input id="sz-abeta" bind:value={inAbeta} placeholder="%·µm" spellcheck="false" /></label
         >
       </div>
-      {#if reasonOf(inAbeta, ABETA_UNIT)}
-        <div class="rng bad" role="alert">{reasonOf(inAbeta, ABETA_UNIT)}</div>
+      {#if abetaReason}
+        <div class="rng bad" role="alert">{abetaReason}</div>
       {:else}
         <div class="rng" class:out={abetaFrom === 'generic'} data-from="abeta">
           {COEF_WORDS[abetaFrom]}

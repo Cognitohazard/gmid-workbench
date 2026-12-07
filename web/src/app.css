@@ -306,6 +306,21 @@ input[aria-invalid='true'] {
   border-color: var(--fail);
   background: var(--fail-tint);
 }
+/* The reason a committed field refused its entry, laid just under the field (eng.ts). */
+.field-reason {
+  position: absolute;
+  z-index: 3;
+  max-width: 22rem;
+  padding: var(--s-0) var(--s-2);
+  font: var(--t-note);
+  color: var(--fail);
+  background: var(--bg);
+  border: 1px solid var(--fail);
+  border-radius: var(--r-field);
+  box-shadow: 0 2px 6px var(--shadow);
+  white-space: normal;
+  pointer-events: none;
+}
 .fld.out input {
   border-color: var(--near);
   border-style: solid;

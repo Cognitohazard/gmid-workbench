@@ -11,18 +11,58 @@ export const fieldText = (v: number, unit?: string): string =>
 /** Units a ratio is read in: its value reads as the number alone, the unit beside the field. */
 const RATIO_UNITS: ReadonlySet<string> = new Set(['1', '1/V', 'V/V']);
 
-/** Mark a field invalid with its reason, or clear the mark. The reason is the field's validation
- *  message, so the browser shows it beside the field and a screen reader reads it. */
+/** The reason shown under each field marked invalid. */
+const reasons = new WeakMap<HTMLInputElement, HTMLElement>();
+let reasonSeq = 0;
+
+/**
+ * Mark a field invalid with its reason, or clear the mark. The reason stays shown under the field
+ * (a note laid over what is below, so nothing moves) until the field is committed again or its
+ * value changes elsewhere; it is also the field's validation message, read by a screen reader
+ * through aria-describedby.
+ */
 export function markInvalid(el: HTMLInputElement, reason: string | null): void {
   el.setCustomValidity(reason ?? '');
+  let note = reasons.get(el);
   if (reason === null) {
     el.removeAttribute('aria-invalid');
-    el.removeAttribute('title');
+    el.removeAttribute('aria-describedby');
+    note?.remove();
+    reasons.delete(el);
     return;
   }
   el.setAttribute('aria-invalid', 'true');
-  el.title = reason;
-  el.reportValidity();
+  if (!note) {
+    note = document.createElement('span');
+    note.className = 'field-reason';
+    note.id = `field-reason-${++reasonSeq}`;
+    note.setAttribute('role', 'alert');
+    reasons.set(el, note);
+  }
+  note.textContent = reason;
+  // Placed in the field's offset parent, just under the field.
+  const host = el.offsetParent instanceof HTMLElement ? el.offsetParent : el.parentElement;
+  if (host) {
+    host.appendChild(note);
+    note.style.left = `${el.offsetLeft}px`;
+    note.style.top = `${el.offsetTop + el.offsetHeight + 2}px`;
+  }
+  el.setAttribute('aria-describedby', note.id);
+}
+
+/**
+ * Svelte action for a committed value field, given the value in force: when that value changes
+ * (a commit, a slider, a reset), a mark left by a refused entry no longer describes the field,
+ * so it is cleared; and it goes with the field.
+ */
+export function fieldMark(
+  el: HTMLInputElement,
+  _value: unknown,
+): { update: () => void; destroy: () => void } {
+  return {
+    update: () => markInvalid(el, null),
+    destroy: () => markInvalid(el, null),
+  };
 }
 
 /**

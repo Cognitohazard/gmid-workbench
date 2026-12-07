@@ -5,6 +5,7 @@
   // and one for all of them; the sheet panels mark their headers while any differs.
   import { DEFAULT_SETTINGS, SETTING_KEYS, parseSI, type Settings } from '@gmid/mostab-core';
   import { CONTROL_HELP, SOLVER_HELP } from './help';
+  import { fieldMark, markInvalid } from './eng';
   import {
     changedSolverSettings,
     resetSolverSetting,
@@ -20,14 +21,19 @@
   const plain = (v: number): string => String(Number(v.toPrecision(6)));
   const byDefault = (k: keyof Settings): string => settingText(k, DEFAULT_SETTINGS[k]);
 
-  /** Commit a field: a number (plain, exponent or SI-prefixed) is set, held to its limits, and the
-   *  field then shows the value it became; anything else restores the value in force. */
+  /** Commit a field: a number (plain, exponent or SI-prefixed, optionally in the setting's unit) is
+   *  set, held to its limits, and the field then shows the value it became; anything else marks
+   *  the field invalid with the reason and sets nothing. */
   function commit(k: keyof Settings, el: HTMLInputElement): void {
+    let v: number;
     try {
-      setSolverSetting(k, parseSI(el.value.trim()));
-    } catch {
-      // not a number: nothing is set
+      v = parseSI(el.value.trim(), SOLVER_HELP[k].unit || undefined);
+    } catch (e) {
+      markInvalid(el, `${(e as Error).message}; still ${plain(solverSettings()[k])}`);
+      return;
     }
+    markInvalid(el, null);
+    setSolverSetting(k, v);
     el.value = plain(solverSettings()[k]);
   }
 
@@ -61,6 +67,7 @@
             type="text"
             inputmode="text"
             spellcheck="false"
+            use:fieldMark={settings[k]}
             value={plain(settings[k])}
             onchange={(e) => commit(k, e.currentTarget)}
           />{#if SOLVER_HELP[k].unit}<i>{SOLVER_HELP[k].unit}</i>{/if}

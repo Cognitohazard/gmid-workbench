@@ -150,6 +150,11 @@ export function parseSI(s: string, unit?: string): number {
           `use ${SI_PREFIX_LIST}${u ? `, then ${u} if you like` : ''}`,
       );
     }
+    if (tail !== '' && tail !== u && u !== undefined && tail.trimStart() === u) {
+      throw new TypeError(
+        `"${trimmed}" has a space between the prefix and the unit: write ${m[0]} ${prefix}${u}`,
+      );
+    }
     if (tail !== '' && tail !== u) {
       throw new TypeError(
         u

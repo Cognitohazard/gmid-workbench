@@ -199,7 +199,9 @@ describe('parseSI', () => {
     expect(() => parseSI('5 V')).toThrow(/not an SI prefix/); // no unit on this field
     expect(() => parseSI('5 mV')).toThrow(/takes no unit/);
     expect(() => parseSI('5 Hz', '1')).toThrow(/not an SI prefix/); // dimensionless
-    expect(() => parseSI('1 k Hz', 'Hz')).toThrow(/not the unit Hz/); // no space after a prefix
+    expect(() => parseSI('1 k Hz', 'Hz')).toThrow(
+      /space between the prefix and the unit: write 1 kHz/,
+    );
     expect(() => parseSI('1.2.3')).toThrow(/not an SI prefix/);
     expect(() => parseSI('1e307T')).toThrow(/too large/);
     expect(() => parseSI('--1')).toThrow(/not a number/);
