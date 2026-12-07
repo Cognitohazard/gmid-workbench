@@ -272,3 +272,25 @@ test('a block bound to one table stays where it is', async ({ page }) => {
   await expect(banner(page)).toContainText('ld stays (pinned to a table of demo_a)');
   expect(await block(sp, 'ld').locator('.dsel').inputValue()).toBe(before);
 });
+
+test('the chosen conditions keep only those the new process holds, and come back', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await load(page, ...A, 'proc-b-nmos', 'proc-b-pmos');
+  await otaOnPmos(page);
+  const corners = page.locator('.grid .panel').last().locator('[data-corners]');
+  await corners.locator('[data-corner-conditions]').selectOption('chosen');
+  const ss = corners.locator('[data-corner-condition="ss@-40"] input');
+  await ss.check();
+  await expect(ss).toBeChecked();
+
+  // demo_b holds tt only: ss@-40 leaves the selection, and the banner says so.
+  await process(page, 'demo_b').click();
+  await expect(banner(page)).toContainText('Dropped ss@-40 from the conditions the bench checks');
+  await expect(corners.locator('[data-corner-condition="ss@-40"]')).toHaveCount(0);
+
+  // Switch back restores the selection as it was.
+  await page.locator('[data-switch-back]').click();
+  await expect(corners.locator('[data-corner-condition="ss@-40"] input')).toBeChecked();
+});

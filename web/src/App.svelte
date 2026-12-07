@@ -1282,8 +1282,9 @@
     /** Some device had several candidates, so there is a mapping to change. */
     asked: boolean;
     writes: { panelId: string; path: readonly number[]; before: string; after: string }[];
-    /** Chosen corner sets the switch narrowed to the conditions the new process holds. */
-    corners: { panelId: string; before: ConditionKey[]; dropped: string[] }[];
+    /** The bench's corner selection as it was, when the switch narrowed it to the conditions the
+     *  new process holds, and the conditions it dropped. */
+    corners: { before: CornerSelection; dropped: string[] } | undefined;
     activeBefore: string;
     stays: string[];
     /** The picks this switch was made with, offered again by "change mapping". */
@@ -1419,7 +1420,6 @@
           before: s.binding,
           after: bindingFor(r, chosen.get(r.source.deviceUid), plan.to),
         });
-    const corners: SwitchRecord['corners'] = [];
     for (const t of dashboard.tabs)
       for (const p of t.panels) {
         if (p.render !== 'sheet' || !p.sheet) continue;
@@ -1436,20 +1436,31 @@
           delete p.sheetStored;
           delete p.sheetLost;
         }
-        // A chosen corner set keeps only the conditions the device it moves to holds.
-        const keys = p.sheetCornerKeys;
-        if (target && p.sheetCornerMode === 'chosen' && keys?.length) {
-          const kept = keys.filter((k) => target.keys.some((h) => sameCondition(h, k)));
-          if (kept.length < keys.length) {
-            corners.push({
-              panelId: p.id,
-              before: [...keys],
-              dropped: keys.filter((k) => !kept.includes(k)).map((k) => conditionLabel(k)),
-            });
-            p.sheetCornerKeys = kept;
-          }
-        }
       }
+    // The bench's chosen conditions keep only those the device it moves to holds, and a base it
+    // does not hold gives way to that device's nominal; the banner names what was dropped, and
+    // switch back restores the selection as it was.
+    let corners: SwitchRecord['corners'];
+    const sel = dashboard.corners;
+    if (target && sel) {
+      const holds = (k: ConditionKey): boolean => target.keys.some((h) => sameCondition(h, k));
+      const chosen = sel.conditions === 'all' ? [] : sel.conditions;
+      const dropped = [...chosen, ...(sel.base ? [sel.base] : [])].filter((k) => !holds(k));
+      if (dropped.length) {
+        const { base, ...rest } = sel;
+        dashboard.corners = {
+          ...rest,
+          conditions: sel.conditions === 'all' ? 'all' : chosen.filter(holds),
+          ...(base && holds(base) ? { base } : {}),
+        };
+        corners = {
+          before: $state.snapshot(sel) as CornerSelection,
+          dropped: dropped
+            .map((k) => conditionLabel(k))
+            .filter((l, i, all) => all.indexOf(l) === i),
+        };
+      }
+    }
     const pair = pairKey(plan.from.key, plan.to.key);
     const askedRows = plan.rows.filter((r) => r.candidates.length > 1);
     if (asked && askedRows.length) {
@@ -1526,9 +1537,8 @@
             );
           p.sheet = doc;
         }
-        const c = rec.corners.find((x) => x.panelId === p.id);
-        if (c) p.sheetCornerKeys = [...c.before];
       }
+    if (rec.corners) dashboard.corners = rec.corners.before;
     const i = indexOfUid.get(rec.activeBefore);
     if (i !== undefined) select(i);
     lastSwitch = null;
@@ -1832,11 +1842,9 @@
         sheet reads through an expression is checked when it runs.
       {/if}
       {conditionsText(sw.to, primaryDevice)}
-      {#each sw.corners as c (c.panelId)}
-        Dropped {c.dropped.join(', ')} from the chosen conditions of {sheetPanels().find(
-          (p) => p.id === c.panelId,
-        )?.doc.title ?? 'a sheet'}.
-      {/each}
+      {#if sw.corners}
+        Dropped {sw.corners.dropped.join(', ')} from the conditions the bench checks.
+      {/if}
     </p>
     <span class="act">
       {#if sw.asked}
