@@ -1,5 +1,12 @@
 import { test, expect } from '@playwright/test';
-import { loadDemo, loadDemoNoVsb, pickQuantity, storedTables, confirmImport } from './helpers';
+import {
+  loadDemo,
+  loadDemoNoVsb,
+  pickQuantity,
+  storedTables,
+  confirmImport,
+  curves,
+} from './helpers';
 
 const SCREENS = 'e2e/__screens__';
 
@@ -33,8 +40,8 @@ test('panels: canonical grid renders, every picker option computes, hover gives 
   expect(cbox!.height).toBeGreaterThan(120);
 
   // Each panel owns its L color key (uPlot's own legend is off): demo nMOS has 4 lengths.
-  await expect(p0.locator('.pfoot')).toContainText('L = 180 nm');
-  await expect(p0.locator('.pfoot')).toContainText('L = 2 µm');
+  await expect.poll(() => curves(p0)).toContain('L = 180 nm');
+  await expect.poll(() => curves(p0)).toContain('L = 2 µm');
 
   // Help icons explain the selected quantities in place via a native title tooltip, and pin
   // that text open on click so it can be read (and copied) while working the control.
@@ -140,7 +147,7 @@ test('importer: loads a mostab CSV, swaps the device, surfaces QA, seeds the siz
   await expect(page.locator('.qa')).toContainText('gm-consistency');
   // Panels re-seed for the new device and render (fixture has 2 L lines).
   await expect(page.locator('.grid canvas').first()).toBeVisible();
-  await expect(page.locator('.grid .panel').first().locator('.pfoot')).toContainText('L = ');
+  await expect.poll(() => curves(page.locator('.grid .panel').first())).toContain('L = ');
   await page.screenshot({ path: `${SCREENS}/import-mostab.png` });
 
   // The matching panel seeds A_Vth / A_β from the table's Pelgrom metadata, not generic
@@ -581,14 +588,14 @@ test('overlay: a second loaded device draws alongside the active one, dashed and
   await expect(page.locator('.qa')).toContainText('gm-consistency');
 
   const p0 = page.locator('.grid .panel').first();
-  const before = await p0.locator('.pfoot .sw').count(); // active device's curves only
+  const before = (await curves(p0)).split(', ').length; // active device's curves only
   expect(before).toBeGreaterThan(0);
-  await expect(p0.locator('.pfoot')).not.toContainText('nmos_demo'); // demo not overlaid yet
+  await expect.poll(() => curves(p0)).not.toContain('nmos_demo'); // demo not overlaid yet
 
   // Overlay the demo (device 0, not the active one): its curves join every panel, device-prefixed.
   await page.locator('.devices .dev').first().locator('input[type=checkbox]').check();
-  await expect(p0.locator('.pfoot')).toContainText('nmos_demo'); // overlay curves present
-  expect(await p0.locator('.pfoot .sw').count()).toBeGreaterThan(before); // more curves than before
+  await expect.poll(() => curves(p0)).toContain('nmos_demo'); // overlay curves present
+  expect((await curves(p0)).split(', ').length).toBeGreaterThan(before); // more curves than before
   await expect(p0.locator('.perr')).toHaveCount(0); // both devices resolve the panel's expressions
   await expect(p0.locator('canvas').first()).toBeVisible();
   await page.screenshot({ path: `${SCREENS}/overlay.png`, fullPage: true });
@@ -596,7 +603,7 @@ test('overlay: a second loaded device draws alongside the active one, dashed and
   // Removing the overlaid device drops its curves; the strip stays with the one left.
   await page.locator('.devices .dev').first().locator('.drm').click();
   await expect(page.locator('.devices .dev')).toHaveCount(1);
-  await expect(p0.locator('.pfoot')).not.toContainText('nmos_demo');
+  await expect.poll(() => curves(p0)).not.toContain('nmos_demo');
 
   expect(errors).toEqual([]);
 });
@@ -620,7 +627,7 @@ test('overlay: NMOS vs signed-PMOS compares on shared gm/ID axes (bias mirrored,
   await page.locator('.devices .dev').first().locator('.dname').click();
   await page.locator('.devices .dev').nth(1).locator('input[type=checkbox]').check();
   const p0 = page.locator('.grid .panel').first();
-  await expect(p0.locator('.pfoot')).toContainText('pmos_demo'); // curves actually drew
+  await expect.poll(() => curves(p0)).toContain('pmos_demo'); // curves actually drew
   await expect(p0.locator('.pwarn', { hasText: 'mirrored' }).first()).toBeVisible(); // adaptation surfaced
   await expect(p0.locator('canvas')).toBeVisible();
 
@@ -637,7 +644,7 @@ test('overlay: a table read away from the pinned bias says where', async ({ page
   await page.locator('.devices .dev').first().locator('.dname').click();
   await page.locator('.devices .dev').nth(1).locator('input[type=checkbox]').check();
   const p0 = page.locator('.grid .panel').first();
-  await expect(p0.locator('.pfoot')).toContainText('nmos_half');
+  await expect.poll(() => curves(p0)).toContain('nmos_half');
   await expect(
     p0.locator('.pwarn', { hasText: 'nmos_half: vsb is not pinned on this chart' }),
   ).toBeVisible();

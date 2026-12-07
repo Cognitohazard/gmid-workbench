@@ -268,9 +268,8 @@
   /** Which chart (1-based, counting only the charts shown) slot `k` sits in once it is on. */
   function chartNumber(k: number, slots: readonly (number | null)[]): number {
     const chart = (i: number) => Math.floor(i / SERIES.length);
-    const shown = new Set(slots.flatMap((v, i) => (v === null ? [] : [chart(i)])));
-    shown.add(chart(k));
-    return [...shown].sort((a, b) => a - b).indexOf(chart(k)) + 1;
+    const shown = [...slots.flatMap((v, i) => (v === null ? [] : [chart(i)])), chart(k)];
+    return [...new Set(shown)].sort((a, b) => a - b).indexOf(chart(k)) + 1;
   }
   /** The slot a value switched on takes: the first empty one, else the next. */
   const nextSlot = (slots: readonly (number | null)[]): number => {
@@ -512,6 +511,65 @@
     }
   });
 
+  // The chart's header: what it plots, and the slice of the table it is read at — the device and
+  // every bias held fixed — so a screenshot or an exported image carries both.
+  const TITLES: Readonly<Record<string, string>> = {
+    id_w: 'Current density',
+    ft: 'Transit frequency',
+    gm_gds: 'Intrinsic gain',
+    av0: 'Intrinsic gain',
+    vstar: 'Overdrive voltage V*',
+    vnth_m: 'Input-referred thermal noise',
+    vnth: 'Input-referred thermal noise',
+    id: 'Drain current',
+    gm: 'Transconductance',
+    gm_id: 'Transconductance efficiency',
+    vgs: 'Gate–source voltage',
+  };
+  const chartTitle = $derived(
+    TITLES[cfg.yExpr] ?? `${qPlain(cfg.yExpr)} against ${qPlain(cfg.xExpr)}`,
+  );
+  /** The slice, as label and value pairs after the device: each bias held fixed. */
+  const sliceParts = $derived(
+    Object.entries(pinned).map(([k, v]) => ({ k, v: formatQuantity(v, axisUnit(k)) })),
+  );
+  const sliceText = $derived(
+    [
+      device.id.device + (overlaid ? ` + ${overlays.length} overlaid` : ''),
+      ...sliceParts.map((p) => `${qPlain(p.k)} ${p.v}`),
+    ].join(' · '),
+  );
+
+  /** The length switches, grouped by the chart each length is drawn in where there are two,
+   *  then those switched off. */
+  const chipSections = $derived.by((): { label: string; values: number[] }[] => {
+    const d = display;
+    if (!d?.slots) return [];
+    const slots = d.slots;
+    const on = d.famValues.filter((v) => slots.includes(v));
+    const numberOf = (v: number) => chartNumber(slots.indexOf(v), slots);
+    const charts = [...new Set(on.map(numberOf))].sort((a, b) => a - b);
+    if (charts.length <= 1) return [{ label: '', values: d.famValues }];
+    const off = d.famValues.filter((v) => !slots.includes(v));
+    return [
+      ...charts.map((n) => ({
+        label: `chart ${n}`,
+        values: on
+          .filter((v) => numberOf(v) === n)
+          .sort((a, b) => slots.indexOf(a) - slots.indexOf(b)),
+      })),
+      ...(off.length ? [{ label: 'off', values: off }] : []),
+    ];
+  });
+
+  // Whether each chart drew its end labels; where it did not, its own key is shown under it.
+  let labelsShown = $state<boolean[]>([]);
+  const onChartLabels = (chart: number, shown: boolean): void => {
+    const next = [...labelsShown];
+    next[chart] = shown;
+    labelsShown = next;
+  };
+
   // Each chart's lifecycle (destroy / create-or-refit / restyle) is hosted by its ChartBox; a null
   // display (bad expr / degenerate) leaves the last good charts up.
   // The charts on screen: the display's, or the last good ones while the display has none (a bad
@@ -542,23 +600,37 @@
   }
   function savePNG(): void {
     const canvases = Array.from(el?.querySelectorAll('canvas') ?? []);
-    if (!canvases.length) return;
+    if (!canvases.length || !el) return;
     const name = `${cfg.yExpr || 'chart'}-vs-${cfg.xExpr || 'x'}.png`.replace(/[\\/\s]+/g, '_');
-    if (canvases.length === 1) return download(name, canvases[0].toDataURL('image/png'));
-    // Several charts: one image of them as they sit in the panel.
-    const box = el!.getBoundingClientRect();
+    // One image of the charts as they sit in the panel, under a header band naming what is
+    // plotted and the slice it is read at.
+    const box = el.getBoundingClientRect();
     const scale = canvases[0].width / (canvases[0].getBoundingClientRect().width || 1);
+    const band = 26;
     const out = document.createElement('canvas');
     out.width = Math.round(box.width * scale);
-    out.height = Math.round(box.height * scale);
+    out.height = Math.round((box.height + band) * scale);
     const ctx = out.getContext('2d');
     if (!ctx) return;
+    const cs = getComputedStyle(el);
+    const tok = (n: string) => cs.getPropertyValue(n).trim() || cs.color;
+    ctx.fillStyle = tok('--bg');
+    ctx.fillRect(0, 0, out.width, out.height);
+    ctx.textBaseline = 'middle';
+    ctx.font = `600 ${13 * scale}px system-ui, sans-serif`;
+    ctx.fillStyle = tok('--ink');
+    ctx.textAlign = 'left';
+    ctx.fillText(chartTitle, 6 * scale, (band / 2) * scale);
+    ctx.font = `${12 * scale}px system-ui, sans-serif`;
+    ctx.fillStyle = tok('--muted');
+    ctx.textAlign = 'right';
+    ctx.fillText(sliceText, out.width - 6 * scale, (band / 2) * scale);
     for (const c of canvases) {
       const r = c.getBoundingClientRect();
       ctx.drawImage(
         c,
         (r.left - box.left) * scale,
-        (r.top - box.top) * scale,
+        (r.top - box.top + band) * scale,
         r.width * scale,
         r.height * scale,
       );
@@ -766,6 +838,16 @@
     {/if}
   </div>
 
+  {#if cfg.render !== 'sheet'}
+    <div class="phead" data-chart-head>
+      <span class="ptitle">{chartTitle}</span>
+      <span class="pslice"
+        >{device.id
+          .device}{#if overlaid}{` + ${overlays.length} overlaid`}{/if}{#each sliceParts as p (p.k)}&nbsp;·
+          {@html qLabel(p.k)}{` ${p.v}`}{/each}</span
+      >
+    </div>
+  {/if}
   {#if built.err}<p class="perr" title={built.err}>{built.err}</p>{/if}
   {#if cfg.render !== 'sheet' && cfg.family && !family}<p class="pnote" data-family-note>
       family {cfg.family}: this device does not sweep it, so one curve is drawn; the panel keeps it
@@ -793,24 +875,29 @@
     {@const on = display.slots.filter((v) => v !== null).length}
     <div class="pslots" data-slots>
       <span class="slab">{@html qLabel(display.famName)}</span>
-      {#each display.famValues as v (v)}
-        {@const k = display.slots.indexOf(v)}
-        <button
-          type="button"
-          class="schip"
-          class:on={k >= 0}
-          aria-pressed={k >= 0}
-          data-slot={k >= 0 ? k : undefined}
-          disabled={k >= 0 ? on <= 1 : on >= MAX_SLOTS}
-          title={k >= 0
-            ? `drawn in chart ${chartNumber(k, display.slots)}; click to hide`
-            : `click to draw it in chart ${chartNumber(nextSlot(display.slots), display.slots)}`}
-          onclick={() => toggleSlot(v)}
-          >{@render sw(k >= 0 ? slotLook(k) : undefined)}{formatQuantity(
-            v,
-            display.famUnit,
-          )}</button
-        >
+      {#each chipSections as sec (sec.label)}
+        <span class="ssec" data-chip-section={sec.label || undefined}>
+          {#if sec.label}<span class="sseclab">{sec.label}</span>{/if}
+          {#each sec.values as v (v)}
+            {@const k = display.slots.indexOf(v)}
+            <button
+              type="button"
+              class="schip"
+              class:on={k >= 0}
+              aria-pressed={k >= 0}
+              data-slot={k >= 0 ? k : undefined}
+              disabled={k >= 0 ? on <= 1 : on >= MAX_SLOTS}
+              title={k >= 0
+                ? `drawn in chart ${chartNumber(k, display.slots)}; click to hide`
+                : `click to draw it in chart ${chartNumber(nextSlot(display.slots), display.slots)}`}
+              onclick={() => toggleSlot(v)}
+              >{@render sw(k >= 0 ? slotLook(k) : undefined)}{formatQuantity(
+                v,
+                display.famUnit,
+              )}</button
+            >
+          {/each}
+        </span>
       {/each}
       <span class="snote"
         >{#if on === SERIES.length && display.famValues.length > on}{on} of {SERIES.length} slots used:
@@ -847,14 +934,31 @@
       <div class="ylabel">{@render axisTitle('y', 'Y', cfg.yExpr, yLog, effScale.y)}</div>
       <div class="charts" class:two={shownGroups.length > 1} bind:this={el}>
         {#each shownGroups as g, gi (gi)}
-          <ChartBox
-            data={g.data}
-            active={cfg.render === 'chart'}
-            {styleVersion}
-            onCursor={(info) => onChartCursor(gi, info)}
-            onAxisToggle={(axis) => toggleScale(axis)}
-            onScale={(eff) => gi === 0 && (effScale = eff)}
-          />
+          <div
+            class="cell"
+            role="figure"
+            aria-label={`${chartTitle}: ${g.idx.map((i) => display?.data.lineLabels[i] ?? '').join(', ')}`}
+            data-end-labels={labelsShown[gi] ? 'shown' : 'hidden'}
+          >
+            <ChartBox
+              data={g.data}
+              active={cfg.render === 'chart'}
+              {styleVersion}
+              onCursor={(info) => onChartCursor(gi, info)}
+              onAxisToggle={(axis) => toggleScale(axis)}
+              onScale={(eff) => gi === 0 && (effScale = eff)}
+              onEndLabels={(shown) => onChartLabels(gi, shown)}
+            />
+            <!-- This chart's own key, where its curves are not labelled at their ends (or where
+                 overlaid devices need their dashes named). -->
+            {#if display?.slots && (!labelsShown[gi] || overlaid)}
+              <div class="ckey" data-chart-key>
+                {#each g.idx as i (i)}<span
+                    >{@render sw(display.looks[i])}{display.data.lineLabels[i]}</span
+                  >{/each}
+              </div>
+            {/if}
+          </div>
         {/each}
       </div>
       {#if display && display.mode === 'colorbar'}
@@ -903,8 +1007,8 @@
               : undefined,
           )}{fmt(p.value, quantityUnit(cfg.yExpr))}</span
         >{/each}
-    {:else}
-      {#each seriesKey as s}<span>{@render sw(s.look)}{s.label}</span>{/each}
+    {:else if !display?.slots}
+      {#each seriesKey as s}<span class="key">{@render sw(s.look)}{s.label}</span>{/each}
     {/if}
   </div>
 </div>
@@ -1012,8 +1116,11 @@
   /* On a phone-width window the bench is one column and two charts stack (see .charts.two); the
      panel then takes the height of two charts, so each stays readable. */
   @media (max-width: 600px) {
+    .panel {
+      min-height: 400px;
+    }
     .panel.many {
-      min-height: 520px;
+      min-height: 620px;
     }
   }
   .charts {
@@ -1034,17 +1141,14 @@
   .charts.two {
     grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
   }
-  /* One row that scrolls sideways when it does not fit, so the switches never take the chart's
-     height on a narrow panel. */
+  /* The switches wrap onto a second line rather than hide any of themselves. */
   .pslots {
     flex: none;
     display: flex;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 0.3rem;
-    overflow-x: auto;
-    white-space: nowrap;
-    font-size: calc(0.72rem * var(--text-scale));
+    gap: 0.3rem 0.5rem;
+    font-size: calc(0.75rem * var(--text-scale));
     padding: 0.1rem 0 0.2rem;
   }
   .slab {
@@ -1064,7 +1168,8 @@
     background: var(--bg);
     color: var(--muted);
     font: inherit;
-    font-family: var(--mono);
+    font-family: var(--sans);
+    white-space: nowrap;
     cursor: pointer;
   }
   .schip.on {
@@ -1139,7 +1244,54 @@
     cursor: pointer;
   }
   .logtag {
-    font-size: 0.8em;
+    color: var(--muted);
+  }
+  .phead {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.1rem 0.6rem;
+    padding: 0.15rem 0 0.1rem;
+    border-bottom: 1px solid var(--rule);
+    margin-bottom: 0.2rem;
+    font-size: calc(0.8rem * var(--text-scale));
+  }
+  .ptitle {
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .pslice {
+    margin-left: auto;
+    color: var(--muted);
+  }
+  .cell {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+  }
+  .ckey {
+    flex: none;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.1rem 0.7rem;
+    font-size: calc(0.75rem * var(--text-scale));
+    color: var(--ink);
+    padding: 0.15rem 0 0 0.2rem;
+  }
+  .ckey span,
+  .key {
+    display: inline-flex;
+    align-items: center;
+    font-family: var(--sans);
+  }
+  .ssec {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.3rem;
+  }
+  .sseclab {
     color: var(--faint);
   }
   .ptable {

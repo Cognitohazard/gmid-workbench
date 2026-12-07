@@ -130,7 +130,7 @@ interface Ink {
 
 /** The narrowest plot (CSS px) the end labels may leave beside their gutter; on a narrower chart
  *  they are left to the caller's legend. */
-const END_LABEL_MIN_PLOT = 260;
+const END_LABEL_MIN_PLOT = 120;
 /** About how far apart (CSS px) a line's markers sit along x. */
 const MARKER_SPACING = 44;
 /** The widest gutter the end labels may take (CSS px); a longer label is cut with an ellipsis. */
@@ -145,6 +145,7 @@ export class ChartAdapter {
   private dashes: (number[] | null)[] = [];
   private widths: number[] = [];
   private markers: (Marker | null)[] = [];
+  private labelsShown: boolean | null = null;
   private endLabels: readonly boolean[] = [];
   private spans: readonly ChartSpan[] = [];
   private tok: Ink = { ink: '', muted: '', rule: '', bg: '' };
@@ -175,6 +176,9 @@ export class ChartAdapter {
     // ones when effLog downgrades a log axis to linear on non-positive data. The UI reads this
     // (not the request) so the axis label can never claim "log" while the chart renders linear.
     private onScale?: (eff: { x: boolean; y: boolean }) => void,
+    // Reports whether the end labels are drawn, each time that changes: the caller shows its own
+    // key under the chart only where they are not.
+    private onEndLabels?: (shown: boolean) => void,
   ) {
     this.colors = data.lineColors ?? [];
     this.dashes = data.lineDash ?? [];
@@ -357,14 +361,14 @@ export class ChartAdapter {
       axes: [
         {
           values: fmtTicks,
-          ...(this.xLog ? { splits: logSplits } : {}),
+          ...(this.xLog ? { splits: logSplits(labelPx), space: 4 } : {}),
           font: tickFont,
           size: Math.round(labelPx + 16),
           ...axis,
         },
         {
           values: fmtTicks,
-          ...(this.yLog ? { splits: logSplits } : {}),
+          ...(this.yLog ? { splits: logSplits(labelPx), space: 4 } : {}),
           font: tickFont,
           // Hug the widest tick label rather than uPlot's fixed 50 px.
           size: (_u: uPlot, values: string[] | null) =>
@@ -417,7 +421,11 @@ export class ChartAdapter {
           (self: uPlot) => {
             this.drawMarkers(self);
             this.drawMarks(self);
-            this.drawEndLabels(self);
+            const shown = this.drawEndLabels(self);
+            if (shown !== this.labelsShown) {
+              this.labelsShown = shown;
+              this.onEndLabels?.(shown);
+            }
           },
         ],
       },
@@ -597,14 +605,14 @@ export class ChartAdapter {
   /**
    * Each labelled line's name in the right gutter, level with the line's last drawn value: a short
    * stroke in the line's own colour, width and dash, then the words in ink. Labels that would
-   * overlap are pushed apart, and kept inside the plot's height.
+   * overlap are pushed apart, and kept inside the plot's height. Says whether they were drawn.
    */
-  private drawEndLabels(self: uPlot): void {
-    if (!this.labelGutter(self)) return;
+  private drawEndLabels(self: uPlot): boolean {
+    if (!this.labelGutter(self)) return false;
     const { ctx, bbox } = self;
     const dpr = devicePixelRatio;
     const ys = self.scales.y;
-    if (ys.min == null || ys.max == null) return;
+    if (ys.min == null || ys.max == null) return false;
     const items: { i: number; y: number }[] = [];
     for (let i = 0; i < self.series.length - 1; i++) {
       if (!this.endLabels[i]) continue;
@@ -623,7 +631,7 @@ export class ChartAdapter {
     }
     const gap = 13 * dpr;
     // Labels that cannot be set apart inside the plot's height are left to the legend.
-    if (!items.length || items.length * gap > bbox.height) return;
+    if (!items.length || items.length * gap > bbox.height) return false;
     items.sort((a, b) => a.y - b.y);
     const top = bbox.top + gap / 2;
     const bottom = bbox.top + bbox.height - gap / 2;
@@ -654,6 +662,7 @@ export class ChartAdapter {
       ctx.fillText(fitText(ctx, this.endText(i), maxText), x0 + 16 * dpr, y);
     }
     ctx.restore();
+    return true;
   }
 
   private emitCursor(self: uPlot): void {
@@ -724,22 +733,37 @@ function effLog(data: ChartData): { x: boolean; y: boolean } {
   };
 }
 
-/** Decade tick splits for a log axis (1×10^e, plus 2× and 5× when the span is ≤ 3 decades).
- *  Replaces uPlot's built-in generator, which infinite-loops on very small magnitudes; the
- *  count is hard-capped so no range can ever explode. */
-function logSplits(_u: uPlot, _axisIdx: number, scaleMin: number, scaleMax: number): number[] {
-  if (!(scaleMin > 0) || !(scaleMax > 0)) return [scaleMin];
-  const e0 = Math.floor(Math.log10(scaleMin));
-  const e1 = Math.ceil(Math.log10(scaleMax));
-  const mant = e1 - e0 <= 3 ? [1, 2, 5] : [1];
-  const out: number[] = [];
-  for (let e = e0; e <= e1 && out.length < 200; e++) for (const m of mant) out.push(m * 10 ** e);
-  // Keep only the splits inside the range: uPlot draws a grid line for every split it is given,
-  // so one below the minimum would rule a line through the tick labels under the plot.
-  const lo = scaleMin * (1 - 1e-9);
-  const hi = scaleMax * (1 + 1e-9);
-  const inside = out.filter((v) => v >= lo && v <= hi);
-  return inside.length ? inside : [scaleMin, scaleMax];
+/**
+ * Tick splits for a log axis, for labels `labelPx` high: every decade where each can carry its
+ * label, and otherwise every second, third… decade, so every gridline drawn carries a label. A
+ * span under one decade takes 1×, 2× and 5×. Replaces uPlot's built-in generator, which
+ * infinite-loops on very small magnitudes; the count is hard-capped so no range can explode.
+ */
+function logSplits(labelPx: number) {
+  return (u: uPlot, axisIdx: number, scaleMin: number, scaleMax: number): number[] => {
+    if (!(scaleMin > 0) || !(scaleMax > 0)) return [scaleMin];
+    const lo = scaleMin * (1 - 1e-9);
+    const hi = scaleMax * (1 + 1e-9);
+    const e0 = Math.floor(Math.log10(scaleMin));
+    const e1 = Math.ceil(Math.log10(scaleMax));
+    const decades = Math.log10(scaleMax / scaleMin);
+    const out: number[] = [];
+    if (decades < 1) {
+      for (let e = e0; e <= e1; e++) for (const m of [1, 2, 5]) out.push(m * 10 ** e);
+    } else {
+      // The room along the axis (CSS px) and what one label needs there: its height on the y axis,
+      // about three characters' width on the x axis.
+      const room = (axisIdx === 0 ? u.bbox.width : u.bbox.height) / devicePixelRatio;
+      const need = axisIdx === 0 ? labelPx * 3 : labelPx + 6;
+      const step = room > 0 ? Math.max(1, Math.ceil(need / (room / decades))) : 1;
+      for (let e = e0; e <= e1 && out.length < 200; e++)
+        if (((e % step) + step) % step === 0) out.push(10 ** e);
+    }
+    // Keep only the splits inside the range: uPlot draws a grid line for every split it is given,
+    // so one below the minimum would rule a line through the tick labels under the plot.
+    const inside = out.filter((v) => v >= lo && v <= hi);
+    return inside.length ? inside : [scaleMin, scaleMax];
+  };
 }
 
 /** Per-line dash arrays equal? (null === solid; compared structurally.) */

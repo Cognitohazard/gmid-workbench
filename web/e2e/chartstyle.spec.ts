@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { confirmImport, pickSheet } from './helpers';
+import { confirmImport, curves, pickSheet } from './helpers';
 
 // The chart style: series take the colour tokens --s1 to --s4 in a fixed order, and the margin
 // chart styles each check line by its kind and hatches the span the engine could not calculate.
@@ -20,21 +20,26 @@ test('viewer: a family of curves takes the four series slots in order, each with
   await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo.mostab.csv');
   await confirmImport(page);
   const p0 = page.locator('.grid .panel').first();
-  const foot = p0.locator('.pfoot');
   // Every value is written by the one engineering formatter, with a space before its unit.
-  await expect(foot).toContainText('L = 180 nm');
-  await expect(foot).toContainText('L = 2 µm');
-  // The demo device holds four lengths: one per series slot, shortest first, in one chart.
+  await expect.poll(() => curves(p0)).toContain('L = 180 nm');
+  await expect.poll(() => curves(p0)).toContain('L = 2 µm');
+  // The demo device holds four lengths: one per series slot, shortest first, in one chart, each
+  // named at its end where the chart has room (so no key repeats them under it).
   await expect(p0.locator('canvas')).toHaveCount(1);
-  const lines = foot.locator('.sw line');
-  await expect(lines).toHaveCount(4);
+  await expect(p0.locator('.cell')).toHaveAttribute('data-end-labels', 'shown');
+  await expect(p0.locator('[data-chart-key]')).toHaveCount(0);
+  const chips = p0.locator('[data-slots] .schip');
   const dashes = ['', '6 3', '2 2', '1 3'];
   const marks = ['circle', 'rect', 'path', 'path'];
   for (let i = 0; i < 4; i++) {
-    await expect(lines.nth(i)).toHaveAttribute('stroke', `var(--s${i + 1})`);
-    await expect(lines.nth(i)).toHaveAttribute('stroke-dasharray', dashes[i]);
-    await expect(foot.locator('.sw').nth(i).locator(marks[i])).toHaveCount(1);
+    const line = chips.nth(i).locator('.sw line');
+    await expect(line).toHaveAttribute('stroke', `var(--s${i + 1})`);
+    await expect(line).toHaveAttribute('stroke-dasharray', dashes[i]);
+    await expect(chips.nth(i).locator('.sw').locator(marks[i])).toHaveCount(1);
   }
+  // The chart's header names what it plots and the slice it is read at.
+  await expect(p0.locator('[data-chart-head]')).toContainText('Current density');
+  await expect(p0.locator('[data-chart-head]')).toContainText('nmos_demo');
   // Axis titles carry their units.
   await expect(p0.locator('.ylabel')).toContainText('(A/m)');
   await expect(p0.locator('.xlabel')).toContainText('(1/V)');
@@ -70,7 +75,7 @@ test('viewer: a fifth length opens a second chart, and a length keeps its hue wh
   await expect(chip('250 nm')).toHaveAttribute('aria-pressed', 'false');
   await expect(chip('350 nm')).toHaveAttribute('data-slot', '2');
   await expect(chip('2 µm')).toHaveAttribute('data-slot', '5');
-  await expect(p0.locator('.pfoot')).not.toContainText('L = 250 nm');
+  await expect.poll(() => curves(p0)).not.toContain('L = 250 nm');
   // Switching the fifth and sixth off closes the second chart.
   await chip('1 µm').click();
   await chip('2 µm').click();
@@ -79,9 +84,7 @@ test('viewer: a fifth length opens a second chart, and a length keeps its hue wh
   await chip('2 µm').click();
   await expect(chip('2 µm')).toHaveAttribute('data-slot', '1');
   await expect(p0.locator('canvas')).toHaveCount(1);
-  await expect(
-    p0.locator('.pfoot span', { hasText: 'L = 2 µm' }).locator('.sw line'),
-  ).toHaveAttribute('stroke', 'var(--s2)');
+  await expect(chip('2 µm').locator('.sw line')).toHaveAttribute('stroke', 'var(--s2)');
 
   // The choice is kept with the panel across a reload.
   await page.reload();

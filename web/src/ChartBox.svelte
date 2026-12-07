@@ -11,6 +11,7 @@
     onCursor,
     onAxisToggle,
     onScale,
+    onEndLabels,
     host = $bindable(),
   }: {
     data: ChartData | null | undefined;
@@ -19,6 +20,7 @@
     onCursor?: (info: CursorInfo | null) => void;
     onAxisToggle?: (axis: 'x' | 'y') => void;
     onScale?: (eff: { x: boolean; y: boolean }) => void;
+    onEndLabels?: (shown: boolean) => void;
     host?: HTMLDivElement;
   } = $props();
 
@@ -30,6 +32,7 @@
     onCursor: (info) => onCursor?.(info),
     onAxisToggle: (axis) => onAxisToggle?.(axis),
     onScale: (eff) => onScale?.(eff),
+    onEndLabels: (shown) => onEndLabels?.(shown),
   });
 </script>
 
