@@ -1,10 +1,10 @@
 // User settings: the appearance ones — theme, a UI-zoom (root size, scales the whole interface
 // via rem), a content text-scale (multiplies panel text only, independent of the zoom), and two
 // axis-font sizes for the chart — and whether newly imported device tables are kept across
-// reloads by default. Persisted to localStorage; the appearance ones are applied as
-// `color-scheme` + CSS custom properties on the document root — the whole UI and the canvas chart
-// follow, since both read system colours and these vars. Web-only; the pure core is unaware of
-// any of this.
+// reloads by default. Persisted to localStorage; the appearance ones are applied as a
+// `data-theme` attribute, `color-scheme` and CSS custom properties on the document root — the
+// whole UI and the canvas chart follow, since both read the colour tokens and these vars.
+// Web-only; the pure core is unaware of any of this.
 
 import { loadJSON, saveJSON } from './storage';
 
@@ -80,11 +80,14 @@ export function saveSettings(s: Settings): void {
   saveJSON(KEY, s);
 }
 
-/** Apply settings to the document root: `color-scheme` (theme), the UI-zoom root size, the
- *  content text-scale multiplier, and the two axis-font CSS vars. */
+/** Apply settings to the document root: the theme (`data-theme`, which selects the colour
+ *  tokens in app.css, and `color-scheme` for the browser's own controls), the UI-zoom root size,
+ *  the content text-scale multiplier, and the two axis-font CSS vars. */
 export function applySettings(s: Settings): void {
   const r = document.documentElement;
   r.style.colorScheme = s.theme === 'auto' ? 'light dark' : s.theme;
+  if (s.theme === 'auto') delete r.dataset.theme;
+  else r.dataset.theme = s.theme;
   r.style.setProperty('--font-ui', `${s.fontUi}px`);
   r.style.setProperty('--text-scale', `${s.textScale}`);
   r.style.setProperty('--font-axis-title', `${s.fontAxisTitle}px`);

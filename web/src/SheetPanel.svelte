@@ -1911,7 +1911,7 @@
   const otherParams = $derived(cfg.params.filter((p) => !p.role));
 
   // ── The 2-D map is imperative (uPlot draws XY lines only): paint it by hand on a canvas,
-  // reading --ok/--err/grid colours from CSS at draw time so it tracks the light/dark theme.
+  // reading the colour tokens from CSS at draw time so it tracks the light/dark theme.
   let mapEl: HTMLCanvasElement | undefined = $state();
   /** The map cell under the pointer, in words where it has no answer: its reads beyond a table. */
   let mapTip = $state('');
@@ -1976,14 +1976,7 @@
       const cs = getComputedStyle(canvas);
       const fill = MAP_FILL[v];
       ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.fillStyle =
-        fill.colour === 'ok'
-          ? cs.getPropertyValue('--ok').trim() || '#3a9e5c'
-          : fill.colour === 'err'
-            ? cs.getPropertyValue('--err').trim() || '#d2596a'
-            : fill.colour === 'grid'
-              ? cs.color
-              : fill.colour;
+      ctx.fillStyle = token(cs, fill.colour);
       ctx.globalAlpha = fill.alpha;
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       ctx.globalAlpha = 0.45;
@@ -1994,28 +1987,31 @@
         0,
         canvas.width,
         canvas.height,
-        v === 'infeasible' ? '#fff' : cs.color,
+        token(cs, v === 'infeasible' ? '--bg' : '--ink'),
       );
       ctx.globalAlpha = 1;
     };
     paint();
     return { update: paint };
   }
-  /** The fill under each verdict's pattern on the map: a status token or a colour, and how
-   *  strongly it is laid down. */
+  /** The fill under each verdict's pattern on the map: a colour token, and how strongly it is
+   *  laid down. Infeasible and non-compliant share the fail hue and differ by strength and
+   *  pattern. */
   const MAP_FILL: Readonly<Record<DesignVerdict, { colour: string; alpha: number }>> = {
-    feasible: { colour: 'ok', alpha: 0.55 },
-    'non-compliant': { colour: 'err', alpha: 0.4 },
-    infeasible: { colour: '#7a1f2c', alpha: 0.75 },
-    undetermined: { colour: 'grid', alpha: 0.12 },
+    feasible: { colour: '--ok', alpha: 0.55 },
+    'non-compliant': { colour: '--fail', alpha: 0.4 },
+    infeasible: { colour: '--fail', alpha: 0.75 },
+    undetermined: { colour: '--ink', alpha: 0.12 },
   };
+  /** A colour token resolved for a canvas, which cannot read a CSS variable itself. The text
+   *  colour stands in should a token be missing. */
+  const token = (cs: CSSStyleDeclaration, name: string): string =>
+    cs.getPropertyValue(name).trim() || cs.color;
   function drawMap(canvas: HTMLCanvasElement, s: SheetSweep2): void {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     const cs = getComputedStyle(canvas);
-    const ok = cs.getPropertyValue('--ok').trim() || '#3a9e5c';
-    const err = cs.getPropertyValue('--err').trim() || '#d2596a';
-    const grid = cs.color;
+    const grid = token(cs, '--ink');
     const dpr = window.devicePixelRatio || 1;
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
@@ -2053,14 +2049,7 @@
         for (let xi = 0; xi < nx; xi++) {
           const v = s.verdicts[yi]?.[xi] ?? 'undetermined';
           const fill = MAP_FILL[v];
-          ctx.fillStyle =
-            fill.colour === 'ok'
-              ? ok
-              : fill.colour === 'err'
-                ? err
-                : fill.colour === 'grid'
-                  ? grid
-                  : fill.colour;
+          ctx.fillStyle = token(cs, fill.colour);
           ctx.globalAlpha = fill.alpha;
           // +1 hides the seam between adjacent same-colour cells under sub-pixel rounding.
           ctx.fillRect(xi * cw, py, cw + 1, ch + 1);
@@ -2072,7 +2061,7 @@
             py,
             cw + 1,
             ch + 1,
-            v === 'infeasible' ? '#fff' : grid,
+            v === 'infeasible' ? token(cs, '--bg') : grid,
           );
         }
       }
@@ -2107,7 +2096,7 @@
     return () => ro.disconnect();
   });
   // styleVersion is read (always ≥ 0) only to register the dependency, so a theme flip
-  // that changes --ok/--err triggers a redraw.
+  // that changes the colour tokens triggers a redraw.
   $effect(() => {
     const canvas = mapEl;
     const s = swept2;
@@ -2175,7 +2164,7 @@
         class="iref"
         data-ref={itemKey(seg.ref)}
         onclick={(e) => goToItem(e, seg.ref!)}><code>{seg.text}</code></button
-      >{:else}<code class="seg">{seg.text}</code>{/if}{/each}
+      >{:else}<code class="eqseg">{seg.text}</code>{/if}{/each}
 {/snippet}
 
 <!-- A sized device's full operating point, collapsed: every table quantity at its point. -->
@@ -2985,7 +2974,7 @@
               data-item={itemKey({ kind: 'requirement', path: [], name: r.id })}
             >
               <td
-                class="chip"
+                class="rglyph"
                 title={r.status === 'amber'
                   ? CONTROL_HELP.amber
                   : r.status === 'na'
@@ -3269,8 +3258,8 @@
     gap: 0.4rem;
   }
   .bind {
-    font-family: ui-monospace, monospace;
-    opacity: 0.8;
+    font-family: var(--mono);
+    color: var(--muted);
   }
   /* The two headline badges — feasibility, and compliance beside it — so a red advisory
      check below them is never mistaken for the whole design failing. */
@@ -3282,7 +3271,7 @@
   }
   .sheldat {
     font-size: calc(0.72rem * var(--text-scale));
-    opacity: 0.75;
+    color: var(--muted);
   }
   .sreason,
   .sheld {
@@ -3297,7 +3286,7 @@
   .sheld :global(code),
   .sedge :global(code),
   .sblock :global(code) {
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
     font-size: 0.95em;
   }
   .iref {
@@ -3314,7 +3303,7 @@
   }
   @keyframes sflash {
     from {
-      background: color-mix(in srgb, currentColor 18%, transparent);
+      background: var(--tint);
     }
     to {
       background: transparent;
@@ -3350,7 +3339,6 @@
   }
   .sedge i {
     font-style: normal;
-    opacity: 0.85;
   }
   .feasb.ok,
   .compb.ok,
@@ -3365,37 +3353,36 @@
     letter-spacing: 0.03em;
   }
   .wireb.warn {
-    color: var(--warn);
+    color: var(--near);
   }
   .feasb.no,
   .compb.no,
   .sedge.no {
-    color: var(--err);
+    color: var(--fail);
   }
-  /* A point that was not run, or that could not be answered: the body text colour, dimmed.
+  /* A point that was not run, or that could not be answered: the faint ink.
      Deliberately neither status colour — both have to read as an open question, and green or
      red would each answer it. */
   .sedge.skip,
   .compb.skip,
   .wireb.skip,
   .feasb.skip {
-    color: var(--fg);
-    opacity: 0.55;
+    color: var(--faint);
     border-style: dashed;
   }
   /* Work in progress behind the numbers on screen: quiet, and pulsing so it reads as live. */
   .sbusy {
     font-size: calc(0.72rem * var(--text-scale));
     font-style: italic;
-    opacity: 0.75;
+    color: var(--muted);
     animation: sbusy 1.2s ease-in-out infinite alternate;
   }
   @keyframes sbusy {
     from {
-      opacity: 0.35;
+      color: var(--faint);
     }
     to {
-      opacity: 0.85;
+      color: var(--muted);
     }
   }
   @media (prefers-reduced-motion: reduce) {
@@ -3410,19 +3397,19 @@
     padding: 0.02rem 0.35rem;
     border-radius: 4px;
     border: 1px dashed currentColor;
-    opacity: 0.85;
+    color: var(--muted);
   }
   /* The condition a verdict was measured at. Quiet, and never optional. */
   .scond {
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
     font-size: calc(0.72rem * var(--text-scale));
-    opacity: 0.7;
+    color: var(--muted);
   }
   /* The assumed levels the verdict rests on. Quiet like the condition stamp, but never hidden. */
   .sassume,
   .snoise {
     font-size: calc(0.72rem * var(--text-scale));
-    opacity: 0.75;
+    color: var(--muted);
     font-style: italic;
   }
   .srange {
@@ -3452,14 +3439,14 @@
     display: inline-flex;
     align-items: center;
     gap: 0.15rem;
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
   }
   .ckey.absent {
-    opacity: 0.6;
+    color: var(--faint);
   }
   .ckey i {
     font-style: normal;
-    opacity: 0.7;
+    color: var(--muted);
   }
   /* What a stored bench ran before its panels shared one selection, and what it runs now. */
   .smigrated {
@@ -3474,7 +3461,7 @@
   }
   /* A condition that was refused, and why. Not a verdict colour: nothing was measured here. */
   .snotev {
-    border: 1px dashed color-mix(in srgb, currentColor 35%, transparent);
+    border: 1px dashed var(--field-edge);
     border-radius: 5px;
     padding: 0.3rem 0.5rem;
     display: flex;
@@ -3485,7 +3472,7 @@
     margin: 0;
   }
   .sissue {
-    opacity: 0.8;
+    color: var(--muted);
     font-size: calc(0.78rem * var(--text-scale));
   }
   .snomctl {
@@ -3498,7 +3485,7 @@
     font: inherit;
     color: inherit;
     background: none;
-    border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+    border: 1px solid var(--field-edge);
     border-radius: 4px;
     padding: 0.05rem 0.4rem;
   }
@@ -3514,16 +3501,16 @@
   }
   /* Which hardware the row measured — quiet, because it qualifies the verdict beside it. */
   .scorntab .cdes {
-    opacity: 0.7;
+    color: var(--muted);
     font-style: italic;
     white-space: nowrap;
   }
   .scorntab .ccond {
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
     font-weight: 600;
   }
   .scorntab .ccd {
-    opacity: 0.75;
+    color: var(--muted);
     max-width: 34rem;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -3533,13 +3520,13 @@
     color: var(--ok);
   }
   .scorntab tr.st-no .ccl {
-    color: var(--err);
+    color: var(--fail);
   }
   .scorntab tr.st-skip {
-    opacity: 0.7;
+    color: var(--muted);
   }
   .sstamp {
-    opacity: 0.75;
+    color: var(--muted);
   }
   /* The binding check rides inside the badge: same colour, but normal-case and lighter,
      so the verdict still reads as the headline and the cause as its subtitle. */
@@ -3548,18 +3535,17 @@
     font-weight: 400;
     text-transform: none;
     letter-spacing: 0;
-    opacity: 0.85;
     margin-left: 0.34rem;
   }
   .sbias {
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
     font-size: calc(0.76rem * var(--text-scale));
-    opacity: 0.68;
+    color: var(--faint);
   }
   .sdesc {
     margin: 0;
     font-size: calc(0.78rem * var(--text-scale));
-    opacity: 0.72;
+    color: var(--muted);
   }
   .swsel {
     margin-left: auto;
@@ -3567,7 +3553,7 @@
     align-items: center;
     gap: 0.3rem;
     font-size: calc(0.78rem * var(--text-scale));
-    opacity: 0.85;
+    color: var(--muted);
   }
   /* The 2-D map's × param select — same look as .swsel but no auto-margin (it trails the first). */
   .swsel2,
@@ -3576,7 +3562,7 @@
     align-items: center;
     gap: 0.3rem;
     font-size: calc(0.78rem * var(--text-scale));
-    opacity: 0.85;
+    color: var(--muted);
   }
   /* spec/choice param grouping (only when the doc tags roles). */
   .sgroup {
@@ -3589,7 +3575,7 @@
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.05em;
-    opacity: 0.5;
+    color: var(--faint);
   }
   /* 2-D feasibility heatmap: axis labels frame an imperative canvas painted from the status tokens. */
   .slegend {
@@ -3606,7 +3592,7 @@
   .lswatch {
     width: 14px;
     height: 10px;
-    border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+    border: 1px solid var(--field-edge);
   }
   .smap {
     display: grid;
@@ -3626,7 +3612,7 @@
     justify-self: center;
     align-self: center;
     font-size: calc(0.72rem * var(--text-scale));
-    opacity: 0.7;
+    color: var(--muted);
     white-space: nowrap;
   }
   .smapc {
@@ -3635,7 +3621,7 @@
     width: 100%;
     height: 100%;
     min-width: 0;
-    border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+    border: 1px solid var(--rule);
     border-radius: 3px;
   }
   .smx {
@@ -3643,13 +3629,13 @@
     grid-row: 2;
     text-align: center;
     font-size: calc(0.72rem * var(--text-scale));
-    opacity: 0.7;
+    color: var(--muted);
     white-space: nowrap;
   }
   .scap,
   .sdelivered {
     font-size: calc(0.76rem * var(--text-scale));
-    opacity: 0.7;
+    color: var(--muted);
   }
   /* The sweep chart with its axis titles, laid out like the map: y title left, x title below. */
   .schart {
@@ -3690,13 +3676,13 @@
     flex-wrap: wrap;
     gap: 0.15rem 0.7rem;
     font-size: calc(0.72rem * var(--text-scale));
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
   }
   .kitem {
     display: inline-flex;
     align-items: center;
     gap: 0.25rem;
-    opacity: 0.85;
+    color: var(--muted);
   }
   .kitem i {
     width: 0.7rem;
@@ -3705,9 +3691,9 @@
   }
   .feas {
     margin: 0;
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
     font-size: calc(0.78rem * var(--text-scale));
-    opacity: 0.85;
+    color: var(--muted);
   }
   .svars {
     display: grid;
@@ -3717,11 +3703,10 @@
   .ssearch {
     grid-column: 1 / -1;
     font-size: 0.85em;
-    opacity: 0.8;
+    color: var(--muted);
   }
   .ssearch.outside {
-    color: var(--warn, #b8860b);
-    opacity: 1;
+    color: var(--near);
   }
   .sop {
     font-size: 0.85em;
@@ -3737,7 +3722,7 @@
     row-gap: 0.1rem;
   }
   .sopv {
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
   }
   .swires {
     font-size: 0.85em;
@@ -3747,11 +3732,11 @@
   }
   .swires .wname,
   .swires .wlevel {
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
     white-space: nowrap;
   }
   .swires .wfloat {
-    opacity: 0.7;
+    color: var(--muted);
   }
   .svar {
     display: grid;
@@ -3760,25 +3745,25 @@
     gap: 0.3rem;
   }
   .vn {
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
   .vn i {
-    opacity: 0.5;
+    color: var(--faint);
     font-style: normal;
     margin-left: 0.25rem;
   }
   .num {
     width: 5rem;
     font: inherit;
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
   }
   /* A param the engine solves reads as a reported value, not a field you can type into. */
   .num.solved {
     border-style: dashed;
-    opacity: 0.75;
+    color: var(--muted);
     cursor: default;
   }
   .sld {
@@ -3805,17 +3790,17 @@
   }
   .seq {
     flex: 0 1 auto;
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
     font-size: calc(0.78rem * var(--text-scale));
-    opacity: 0.9;
+    color: var(--muted);
   }
   .seq .sval {
-    opacity: 0.75;
+    color: var(--muted);
   }
   /* Author comment explaining an equation or check — the "why", not the math. */
   .snote {
     font-size: calc(0.72rem * var(--text-scale));
-    opacity: 0.6;
+    color: var(--faint);
     white-space: normal;
     margin-top: 0.05rem;
   }
@@ -3834,19 +3819,19 @@
   .srules {
     border-collapse: collapse;
     width: 100%;
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
     font-size: calc(0.8rem * var(--text-scale));
   }
   .srules td {
     padding: 0.12rem 0.4rem;
-    border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+    border-top: 1px solid var(--rule);
     white-space: nowrap;
   }
   /* Where the check is tightest: long words in a narrow column, so it wraps and stays quiet. */
   .srules td.rworst {
     white-space: normal;
     font-size: calc(0.72rem * var(--text-scale));
-    opacity: 0.75;
+    color: var(--muted);
     min-width: 6rem;
   }
   /* Beside that column the check's text stops taking every spare pixel, so the two share it. */
@@ -3863,13 +3848,13 @@
     white-space: nowrap;
     font-weight: inherit;
   }
-  .chip {
+  .rglyph {
     width: 1.2rem;
     text-align: center;
     font-weight: 700;
   }
   .rid i {
-    opacity: 0.5;
+    color: var(--faint);
     font-style: normal;
     margin-left: 0.4rem;
     font-size: calc(0.72rem * var(--text-scale));
@@ -3887,7 +3872,7 @@
     flex-direction: column;
     gap: 0.15rem;
     padding: 0.3rem 0.45rem;
-    border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+    border: 1px solid var(--rule);
     border-left-width: 3px;
     border-radius: 4px;
     font-size: calc(0.8rem * var(--text-scale));
@@ -3901,7 +3886,7 @@
   .suse[data-verdict='non-compliant'],
   .suse[data-verdict='infeasible'],
   .suse[data-verdict='no-operating-point'] {
-    border-left-color: var(--err);
+    border-left-color: var(--fail);
   }
   .suse[data-verdict='undetermined'],
   .suse[data-verdict='not-calculated'] {
@@ -3920,14 +3905,14 @@
     flex-wrap: wrap;
   }
   .suseh i {
-    opacity: 0.55;
+    color: var(--faint);
     font-style: normal;
     font-size: calc(0.72rem * var(--text-scale));
   }
   .suseh .dsl {
     margin-left: auto;
     font-size: calc(0.68rem * var(--text-scale));
-    opacity: 0.6;
+    color: var(--faint);
   }
   .suseh .dsel {
     font-size: calc(0.72rem * var(--text-scale));
@@ -3935,10 +3920,10 @@
   }
   /* by-reference badge: the block's library id, pill-shaped so it reads as provenance */
   .refb {
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
     font-size: calc(0.68rem * var(--text-scale));
-    opacity: 0.7;
-    border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+    color: var(--muted);
+    border: 1px solid var(--rule);
     border-radius: 999px;
     padding: 0 0.35rem;
     white-space: nowrap;
@@ -3946,7 +3931,7 @@
   /* a pinned snapshot is local content — dashed rim to read as "was a ref, now frozen" */
   .refb.pinned {
     border-style: dashed;
-    opacity: 0.55;
+    color: var(--faint);
   }
   .detach,
   .sensb,
@@ -3954,26 +3939,25 @@
   .sexp button {
     font: inherit;
     font-size: calc(0.68rem * var(--text-scale));
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
     cursor: pointer;
     background: none;
-    color: inherit;
-    border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+    color: var(--muted);
+    border: 1px solid var(--rule);
     border-radius: 3px;
     padding: 0 0.3rem;
-    opacity: 0.7;
   }
   .detach:hover,
   .sensb:hover,
   .propb:hover,
   .sexp button:hover {
-    opacity: 1;
+    color: var(--ink);
   }
   /* The toggle stays lit while its snapshot is on screen, so it reads as a mode rather than a
      one-shot action — and goes dark by itself when a design edit retires the snapshot. */
   .sensb.on,
   .propb.on {
-    opacity: 1;
+    color: var(--ink);
     border-color: currentColor;
   }
   /* On-demand knob ranking for the binding (or limiting) check — a short block, deliberately:
@@ -3983,7 +3967,7 @@
     flex-direction: column;
     gap: 0.1rem;
     padding: 0.25rem 0.45rem;
-    border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+    border: 1px solid var(--rule);
     border-radius: 4px;
   }
   .skline {
@@ -3991,7 +3975,7 @@
     flex-wrap: wrap;
     align-items: baseline;
     gap: 0.15rem 0.9rem;
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
     font-size: calc(0.76rem * var(--text-scale));
   }
   .skline code {
@@ -4000,11 +3984,13 @@
   /* A knob that could not be probed states the reason in prose — no number, so no monospace
      column to line up with. */
   .skline.dead {
-    opacity: 0.6;
+    color: var(--faint);
     font-family: inherit;
   }
   .sexp button:disabled {
-    opacity: 0.35;
+    color: var(--faint);
+    background: var(--sunk);
+    border-color: var(--rule);
     cursor: not-allowed;
   }
   .sexp {
@@ -4017,12 +4003,12 @@
   }
   /* the block's own sized operating point — the module's "output pins" made concrete */
   .susebind {
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
     font-size: calc(0.74rem * var(--text-scale));
-    opacity: 0.85;
+    color: var(--muted);
   }
   .susebind .sbias {
-    opacity: 0.7;
+    color: var(--muted);
     margin-left: 0.3rem;
   }
   /* per-block operating-point editor: one compact field per live bias axis (vds/vsb). */
@@ -4031,36 +4017,38 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 0.15rem 0.5rem;
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
     font-size: calc(0.72rem * var(--text-scale));
   }
   .bx {
     display: inline-flex;
     align-items: center;
     gap: 0.2rem;
-    opacity: 0.85;
+    color: var(--muted);
   }
   .bx .num {
     width: 4rem;
   }
   .bx i {
-    opacity: 0.5;
+    color: var(--faint);
     font-style: normal;
   }
+  .bx.need i {
+    color: inherit;
+  }
   .bx.ro code {
-    opacity: 0.75;
+    color: var(--muted);
   }
   /* a bias the givens MUST state but haven't — the fail-closed remedy, flagged for the eye. */
   .bx.need {
-    color: var(--err);
-    opacity: 1;
+    color: var(--fail);
   }
   .bx.need .num {
-    border-color: var(--err);
+    border-color: var(--fail);
   }
   .sval.withheld {
     font-style: italic;
-    opacity: 0.7;
+    color: var(--muted);
   }
   .prov {
     display: flex;
@@ -4068,7 +4056,7 @@
     gap: 0.1rem 0.6rem;
   }
   .prov code {
-    opacity: 0.85;
+    color: var(--muted);
   }
   /* nested children: indent + a rail so the hierarchy is visible at a glance */
   .skids {
@@ -4077,14 +4065,14 @@
     gap: 0.35rem;
     margin-top: 0.15rem;
     padding-left: 0.5rem;
-    border-left: 1px dashed color-mix(in srgb, currentColor 20%, transparent);
+    border-left: 1px dashed var(--rule);
   }
   .rtext {
     width: 99%;
     white-space: normal;
   }
   .rtext .req {
-    opacity: 0.85;
+    color: var(--muted);
   }
   /* the note shares the checks cell but must not inherit its baseline nowrap siblings */
   .rtext .snote {
@@ -4094,27 +4082,27 @@
   .rmar {
     text-align: right;
   }
-  /* status colours read on both themes (system canvas backgrounds). */
-  .st-pass .chip,
+  /* status colours, from the tokens, so they read on both themes. */
+  .st-pass .rglyph,
   .st-pass .rmar {
     color: var(--ok);
   }
-  .st-amber .chip,
+  .st-amber .rglyph,
   .st-amber .rmar {
-    color: var(--warn);
+    color: var(--near);
   }
-  .st-fail .chip,
+  .st-fail .rglyph,
   .st-fail .rmar {
-    color: var(--err);
+    color: var(--fail);
   }
   /* An advisory check never gates feasibility — so even a failing one reads amber
      (a heads-up), not the hard-fail red a physical or spec check earns. */
-  .srules tr.advisory.st-fail .chip,
+  .srules tr.advisory.st-fail .rglyph,
   .srules tr.advisory.st-fail .rmar {
-    color: var(--warn);
+    color: var(--near);
   }
   .st-na {
-    opacity: 0.55;
+    color: var(--faint);
   }
   .perr,
   .pwarn,
@@ -4123,8 +4111,8 @@
     /* .sheet is a height-constrained flex column: without this a warning at the
        bottom is squashed to zero height (invisible) instead of scrolling. */
     flex-shrink: 0;
-    color: var(--warn);
-    font-family: ui-monospace, monospace;
+    color: var(--near);
+    font-family: var(--mono);
     font-size: calc(0.78rem * var(--text-scale));
     overflow: hidden;
     text-overflow: ellipsis;
@@ -4134,13 +4122,11 @@
      numbers at the end of the sentence — a loop's residual, a wire's unbalanced current — which a
      single clipped line throws away. Two or three lines in a scrolling panel is the cheaper cost. */
   .pwarn {
-    opacity: 0.8;
     white-space: normal;
   }
   /* A note, not a warning: the design closed. Same line treatment, none of the alarm colour. */
   .pinfo {
-    color: inherit;
-    opacity: 0.6;
+    color: var(--faint);
     white-space: normal;
   }
   /* The one line a document in a format this app does not read gets: the whole reason, wrapped. */

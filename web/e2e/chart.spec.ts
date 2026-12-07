@@ -687,6 +687,33 @@ test('settings: a forced theme overrides the OS scheme, keeping text and backgro
   await expect.poll(async () => (await ticks()).light).toBeGreaterThan(0);
 });
 
+test('theme: the colour tokens follow the system preference and an explicit choice', async ({
+  page,
+}) => {
+  const token = (name: string) =>
+    page.evaluate(
+      (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim(),
+      name,
+    );
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.goto('/');
+  // Auto follows the system: dark ground, no theme attribute.
+  await expect.poll(() => token('--bg')).toBe('#16181b');
+  expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBeUndefined();
+
+  await page.locator('.prefs summary').click();
+  // An explicit light choice wins over a dark system, and dark over a light one.
+  await page.locator('.prefs-pop select[data-theme-select]').selectOption('light');
+  await expect.poll(() => token('--bg')).toBe('#ffffff');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.locator('.prefs-pop select[data-theme-select]').selectOption('dark');
+  await expect.poll(() => token('--bg')).toBe('#16181b');
+  // Back to auto: the light system applies again and the attribute is gone.
+  await page.locator('.prefs-pop select[data-theme-select]').selectOption('auto');
+  await expect.poll(() => token('--bg')).toBe('#ffffff');
+  expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBeUndefined();
+});
+
 test('settings: theme toggle and font sliders apply, rebuild the chart, and persist', async ({
   page,
 }) => {

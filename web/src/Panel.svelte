@@ -627,7 +627,7 @@
     flex-direction: column;
     min-height: 300px;
     min-width: 0;
-    border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+    border: 1px solid var(--rule);
     border-radius: 5px;
     padding: 0.35rem 0.45rem;
   }
@@ -636,20 +636,20 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 0.3rem;
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
     font-size: calc(0.8rem * var(--text-scale));
   }
   .ptools .grow {
     flex: 1 1 auto;
   }
   .axl {
-    opacity: 0.55;
+    color: var(--faint);
     font-weight: 600;
   }
   .ex {
     width: 8rem;
     font: inherit;
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
     padding: 0.05rem 0.25rem;
   }
   .tiny {
@@ -663,7 +663,7 @@
     font: inherit;
     color: inherit;
     background: none;
-    border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+    border: 1px solid var(--field-edge);
     border-radius: 4px;
     padding: 0 0.35rem;
     line-height: 1.4;
@@ -671,21 +671,18 @@
   .perr,
   .pwarn {
     margin: 0.15rem 0 0;
-    color: var(--warn);
-    font-family: ui-monospace, monospace;
+    color: var(--near);
+    font-family: var(--mono);
     font-size: calc(0.78rem * var(--text-scale));
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .pwarn {
-    opacity: 0.8;
-  }
   .pnote {
     margin: 0.15rem 0 0;
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
     font-size: calc(0.78rem * var(--text-scale));
-    opacity: 0.7;
+    color: var(--muted);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -695,7 +692,7 @@
     align-items: center;
     gap: 0.3rem;
     font-size: calc(0.75rem * var(--text-scale));
-    opacity: 0.9;
+    color: var(--muted);
   }
   .plegend label {
     display: inline-flex;
@@ -705,16 +702,16 @@
   .num {
     width: 2.8rem;
     font: inherit;
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
   }
   .inc {
     width: 9rem;
     font: inherit;
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
     padding: 0.05rem 0.25rem;
   }
   .of {
-    opacity: 0.55;
+    color: var(--faint);
     white-space: nowrap;
   }
   .plotwrap {
@@ -743,13 +740,13 @@
     width: 2.6rem;
     padding-left: 0.2rem;
     font-size: calc(0.68rem * var(--text-scale));
-    opacity: 0.85;
+    color: var(--muted);
   }
   .cstrip {
     flex: 1 1 auto;
     width: 0.7rem;
     border-radius: 2px;
-    border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+    border: 1px solid var(--rule);
   }
   .ct {
     white-space: nowrap;
@@ -758,7 +755,7 @@
     writing-mode: vertical-rl;
     transform: rotate(180deg);
     font-size: var(--font-axis-title);
-    opacity: 0.7;
+    color: var(--muted);
   }
   .ylabel {
     position: absolute;
@@ -770,7 +767,7 @@
     align-items: center;
     justify-content: center;
     font-size: var(--font-axis-title);
-    opacity: 0.85;
+    color: var(--muted);
   }
   .ylabel .axlabel {
     transform: rotate(-90deg);
@@ -779,7 +776,7 @@
   .xlabel {
     text-align: center;
     font-size: var(--font-axis-title);
-    opacity: 0.85;
+    color: var(--muted);
     padding-top: 0.05rem;
   }
   /* Axis titles double as the linear⇄log toggle; reset the button chrome so they read as labels. */
@@ -793,7 +790,7 @@
   }
   .logtag {
     font-size: 0.8em;
-    opacity: 0.6;
+    color: var(--faint);
   }
   .ptable {
     flex: 1 1 auto;
@@ -803,7 +800,7 @@
   }
   .ptable table {
     border-collapse: collapse;
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
     font-size: calc(0.78rem * var(--text-scale));
     width: 100%;
   }
@@ -819,21 +816,21 @@
     background: var(--bg);
     text-align: right;
     font-weight: 600;
-    border-bottom: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+    border-bottom: 1px solid var(--rule);
   }
   .ptable th:first-child,
   .ptable td:first-child {
     text-align: left;
-    opacity: 0.6;
+    color: var(--faint);
   }
   .pfoot {
     display: flex;
     flex-wrap: wrap;
     gap: 0.15rem 0.7rem;
     align-items: center;
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
     font-size: calc(0.78rem * var(--text-scale));
-    opacity: 0.85;
+    color: var(--muted);
     padding-top: 0.2rem;
   }
   .pfoot span {
@@ -841,7 +838,7 @@
     align-items: center;
   }
   .pfoot .x {
-    opacity: 0.6;
+    color: var(--faint);
   }
   .sw {
     display: inline-block;

@@ -106,9 +106,11 @@
     font: inherit;
     color: inherit;
     background: none;
-    border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+    border: 1px solid var(--field-edge);
     border-radius: 4px;
     padding: 0.15rem 0.5rem;
+    /* the header keeps its own control size until it is redrawn on the shared button */
+    height: auto;
   }
   .btn.on {
     border-style: dashed;
@@ -128,15 +130,15 @@
     overflow: auto;
     padding: 10px 12px;
     font-size: 13px;
-    border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+    border: 1px solid var(--rule);
     border-radius: 6px;
     background: var(--bg);
-    box-shadow: 0 4px 16px color-mix(in srgb, currentColor 22%, transparent);
+    box-shadow: 0 4px 16px var(--shadow);
   }
   .lead,
   .what {
     margin: 0;
-    opacity: 0.8;
+    color: var(--muted);
     font-size: 12px;
   }
   .srow {
@@ -144,7 +146,7 @@
     flex-direction: column;
     gap: 3px;
     padding-top: 6px;
-    border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+    border-top: 1px solid var(--rule);
   }
   .shead {
     display: flex;
@@ -165,21 +167,21 @@
   .num {
     width: 7em;
     font: inherit;
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
     color: inherit;
     background: none;
-    border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+    border: 1px solid var(--field-edge);
     border-radius: 3px;
     padding: 1px 4px;
   }
   .sctl i {
     font-style: normal;
-    opacity: 0.7;
+    color: var(--muted);
   }
   .dflt {
     flex: 1 1 auto;
-    opacity: 0.65;
-    font-family: ui-monospace, monospace;
+    color: var(--faint);
+    font-family: var(--mono);
     font-size: 12px;
   }
   .reset,
@@ -188,13 +190,15 @@
     font: inherit;
     color: inherit;
     background: none;
-    border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+    border: 1px solid var(--field-edge);
     border-radius: 4px;
     padding: 0 6px;
   }
   .reset:disabled,
   .sfoot button:disabled {
-    opacity: 0.4;
+    color: var(--faint);
+    background: var(--sunk);
+    border-color: var(--rule);
     cursor: default;
   }
   .sfoot {
@@ -203,7 +207,7 @@
     justify-content: space-between;
     gap: 8px;
     padding-top: 6px;
-    border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+    border-top: 1px solid var(--rule);
     font-size: 12px;
   }
 </style>
