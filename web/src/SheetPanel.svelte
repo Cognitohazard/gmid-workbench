@@ -114,12 +114,13 @@
   import DecisionsView from './DecisionsView.svelte';
   import PropertiesView from './PropertiesView.svelte';
   import { changedSolverSettings, settingText, solverSettings } from './solver.svelte';
-  import { commitEng, pct } from './eng';
+  import { commitEng, fieldMark, fieldText, pct } from './eng';
   import { sheetMenu, sheetRefIndex, withheldSheet } from './sheetlib.svelte';
   import { copyText, download } from './export';
   import { SheetEvaluator, type Answered, type JobOf } from './sheetEvaluator.svelte';
   import type { JobKind, JobResults } from './sheetjobs';
   import { viridis } from './colormap';
+  import { outsideValues, spanText as outsideSpan, updateBlockAt } from './processswitch';
 
   let {
     cfg: stored,
@@ -595,6 +596,16 @@
    *  bound table (the sign hints). The evaluations project in the worker through the same core
    *  function, so nothing on the panel can mix conditions the verdict above it did not. */
   const resolveDevice = $derived(refKey ? projectingResolver(bench.deviceOf, refKey) : undefined);
+  /** Typed values a device reads as a table coordinate that lie outside that table, by param:
+   *  the field is marked and names the range the table holds. The engine refuses the read
+   *  itself; this says which number the designer typed caused it. */
+  const outsideMarks = $derived(
+    new Map(
+      outsideValues(rr.doc, (binding) => (binding ? resolveDevice?.(binding) : refTable)).map(
+        (o) => [o.param, o],
+      ),
+    ),
+  );
 
   // ── The verdict on screen, as the core gives it. On one condition the badge reads the reference
   // run's own verdict: the design's where it is sized, the held design's where it is held. The
@@ -1797,22 +1808,6 @@
   // `doc` with the block at `path` (a non-empty index path from the top sheet) replaced by
   // `fn(block)`, copying each doc on the way down; every block control edits the sheet this way. A
   // path through a block with no local doc (a live reference) changes nothing past that block.
-  function updateBlockAt(
-    doc: SheetDoc,
-    path: number[],
-    fn: (block: SheetBlock) => SheetBlock,
-    depth = 0,
-  ): SheetDoc {
-    return {
-      ...doc,
-      blocks: (doc.blocks ?? []).map((u, j) => {
-        if (j !== path[depth]) return u;
-        if (depth === path.length - 1) return fn(u);
-        return u.doc ? { ...u, doc: updateBlockAt(u.doc, path, fn, depth + 1) } : u;
-      }),
-    };
-  }
-
   // The AUTHORED block at `path` (childCard renders the resolved tree, which cannot tell
   // a live materialized ref from a hand-authored pinned ref+doc snapshot — only the raw
   // cfg can). Undefined once the path crosses into a referenced sheet's interior.
@@ -2313,11 +2308,13 @@
 
 {#snippet paramRow(p: SheetVar)}
   {@const key = `param:${p.name}`}
+  {@const out = engineSolved(p) ? undefined : outsideMarks.get(p.name)}
   <div class="sfield">
     <div
       class="svar fld"
       class:solved={engineSolved(p)}
       class:changed={changedParam(p)}
+      class:out={!!out}
       title={p.note && mathPlain(p.note)}
       data-param={p.name}
       data-item={itemKey({ kind: engineSolved(p) ? 'search' : 'value', path: [], name: p.name })}
@@ -2350,11 +2347,18 @@
         readonly={engineSolved(p)}
         tabindex={engineSolved(p) ? -1 : undefined}
         title={solvedHelp(p)}
+        use:fieldMark={p.value}
         value={notFound(p)
           ? '—'
-          : formatEng(engineSolved(p) ? (result?.values[p.name] ?? p.value) : p.value)}
+          : fieldText(engineSolved(p) ? (result?.values[p.name] ?? p.value) : p.value, p.unit)}
         onchange={(e) =>
-          commitEng(e.currentTarget, p.value, (v) => v != null && setParam(p.name, v))}
+          commitEng(
+            e.currentTarget,
+            p.value,
+            (v) => v != null && setParam(p.name, v),
+            false,
+            p.unit,
+          )}
       />
       {#if isSweepable(p)}
         <input
@@ -2379,6 +2383,11 @@
           data-search={p.name}>solved · {searchText(r, p.unit)}</span
         >
       {/if}
+    {/if}
+    {#if out}
+      <span class="rng out vout" data-outside={p.name}
+        >! outside {out.device}'s tables: {outsideSpan(out)}</span
+      >
     {/if}
     {#if p.note && opened.has(key)}<p class="snote pnote" data-note={p.name}>
         {@html mathText(p.note)}
@@ -2451,6 +2460,7 @@
         {@const decl = biasField(givens, ax)}
         {@const need = report?.needs?.includes(ax) ?? false}
         {@const beyond = beyondAxes(report).has(ax)}
+        {@const held = report?.bias?.[ax]}
         {#if isLiteral(decl)}
           <label
             class="bx"
@@ -2468,10 +2478,21 @@
               inputmode="text"
               spellcheck="false"
               placeholder={need ? 'set' : ''}
-              value={decl !== undefined ? formatEng(+decl) : (report?.bias?.[ax] ?? '')}
+              use:fieldMark={decl ?? held}
+              value={decl !== undefined
+                ? fieldText(+decl, 'V')
+                : held !== undefined
+                  ? fieldText(held, 'V')
+                  : ''}
               onchange={(e) =>
-                commitEng(e.currentTarget, report?.bias?.[ax], (v) => setBias(path, ax, v), true)}
-            /><i>V</i>
+                commitEng(
+                  e.currentTarget,
+                  report?.bias?.[ax],
+                  (v) => setBias(path, ax, v),
+                  true,
+                  'V',
+                )}
+            />
           </label>
         {:else}
           <span class="bx ro" title={CONTROL_HELP.givensBias}
@@ -4260,7 +4281,12 @@
   /* The field look is the shared .fld; here only the panel's text scale. */
   .svar .num {
     flex: none;
+    width: 6.5rem;
     font-size: var(--row);
+  }
+  /* A typed value outside the table that reads it names the range the table holds, under it. */
+  .vout {
+    display: block;
   }
   .svar .num.solved {
     cursor: default;
@@ -4462,7 +4488,7 @@
     color: var(--muted);
   }
   .bx .num {
-    width: 4rem;
+    width: 5rem;
     height: var(--h-field);
     font: var(--t-value);
     font-size: var(--head);
