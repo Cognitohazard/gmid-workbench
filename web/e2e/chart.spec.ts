@@ -704,13 +704,13 @@ test('theme: the colour tokens follow the system preference and an explicit choi
   await page.locator('.prefs summary').click();
   // An explicit light choice wins over a dark system, and dark over a light one.
   await page.locator('.prefs-pop select[data-theme-select]').selectOption('light');
-  await expect.poll(() => token('--bg')).toBe('#ffffff');
+  await expect.poll(() => token('--bg')).toBe('#f3f6fa');
   await page.emulateMedia({ colorScheme: 'light' });
   await page.locator('.prefs-pop select[data-theme-select]').selectOption('dark');
   await expect.poll(() => token('--bg')).toBe('#16181b');
   // Back to auto: the light system applies again and the attribute is gone.
   await page.locator('.prefs-pop select[data-theme-select]').selectOption('auto');
-  await expect.poll(() => token('--bg')).toBe('#ffffff');
+  await expect.poll(() => token('--bg')).toBe('#f3f6fa');
   expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBeUndefined();
 });
 

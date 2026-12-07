@@ -2973,9 +2973,11 @@
   :global(.sflash) {
     animation: sflash 1.2s ease-out;
   }
+  /* The accent tint, not --tint: a flashed row can hold status green, which does not hold 4.5:1
+     on --tint. */
   @keyframes sflash {
     from {
-      background: var(--tint);
+      background: var(--accent-tint);
     }
     to {
       background: transparent;
