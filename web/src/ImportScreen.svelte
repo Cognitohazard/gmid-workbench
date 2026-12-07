@@ -247,10 +247,10 @@
     overflow: auto;
     z-index: 50;
     background: var(--bg);
-    color: var(--fg);
-    border: 1px solid #8886;
+    color: var(--ink);
+    border: 1px solid var(--rule);
     border-radius: 8px;
-    box-shadow: 0 8px 32px #0005;
+    box-shadow: 0 8px 32px var(--shadow);
     padding: 1rem 1.25rem;
     font-size: calc(0.85rem * var(--text-scale, 1));
   }
@@ -260,7 +260,7 @@
   }
   .lead {
     margin: 0 0 0.75rem;
-    opacity: 0.85;
+    color: var(--muted);
   }
   .grid {
     overflow-x: auto;
@@ -272,11 +272,11 @@
   td {
     text-align: left;
     padding: 0.2rem 0.5rem;
-    border-bottom: 1px solid #8883;
+    border-bottom: 1px solid var(--rule);
     white-space: nowrap;
   }
   th .kind {
-    opacity: 0.6;
+    color: var(--faint);
     font-weight: normal;
     font-size: 0.85em;
   }
@@ -289,25 +289,25 @@
   }
   input.assumed {
     font-style: italic;
-    opacity: 0.75;
+    color: var(--muted);
   }
   .device-apart {
     display: block;
     font-size: 0.75rem;
-    color: var(--warn);
+    color: var(--near);
   }
   .assumed-tag {
     margin-left: 0.3rem;
     font-size: 0.8em;
-    color: var(--warn);
+    color: var(--near);
   }
   tr.bad td {
-    background: #f003;
+    background: var(--fail-tint);
   }
   .rowerr td,
   .err,
   .failed {
-    color: var(--err);
+    color: var(--fail);
   }
   .adddim,
   .actions {
