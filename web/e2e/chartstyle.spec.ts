@@ -38,9 +38,11 @@ test('margin chart: lines styled by check kind, and the span the engine could no
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, '5T OTA');
   await sp.locator('.swsel select').first().selectOption('CM_dc');
+  // Check each design at the ends of the operating range too, so the range ends' curves join.
+  await sp.locator('[data-sweep-range]').check();
   await expect(sp.locator('.pchart canvas')).toBeVisible({ timeout: 60_000 });
   const key = sp.locator('.skey');
-  await expect(key).toContainText('the high end of the CM_dc axis', { timeout: 60_000 });
+  await expect(key).toContainText('worst margin at CM_dc = 1.35 V', { timeout: 60_000 });
 
   const color = (label: string | RegExp) =>
     key.locator('.kitem', { hasText: label }).first().getAttribute('data-line-color');
@@ -49,8 +51,8 @@ test('margin chart: lines styled by check kind, and the span the engine could no
   expect(await color('gain-spec')).toBe('var(--s1)');
   expect(await color('sr-spec')).toBe('var(--s2)');
   expect(await color('offset-spec')).toBe('var(--s3)');
-  expect(await color('the low end of the CM_dc axis')).toBe('var(--s4)');
-  expect(await color('the high end of the CM_dc axis')).toBe('var(--ink)');
+  expect(await color('worst margin at CM_dc = 1 V')).toBe('var(--s4)');
+  expect(await color('worst margin at CM_dc = 1.35 V')).toBe('var(--ink)');
   // Every advisory check is the same grey; a physical limit is ink.
   for (const id of ['gbw-spec', 'pm-spec', 'noise-spec', 'input-sat-margin'])
     expect(await color(id)).toBe('var(--advisory)');
