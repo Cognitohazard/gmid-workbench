@@ -151,268 +151,273 @@
   onclose={() => (open = false)}
   data-settings
 >
-  <div class="hdr">
-    <h2 id="settings-title">Settings</h2>
-    <span class="sp"></span>
-    <button class="btn quiet" onclick={() => (open = false)} data-settings-close>Close</button>
-  </div>
-  <div class="set">
-    <div
-      class="nav"
-      role="tablist"
-      aria-label="settings sections"
-      aria-orientation="vertical"
-      tabindex="-1"
-      onkeydown={onNavKey}
-    >
-      {#each SECTIONS as s (s.id)}
-        <button
-          role="tab"
-          id="settings-tab-{s.id}"
-          aria-selected={section === s.id}
-          aria-controls="settings-panel"
-          tabindex={section === s.id ? 0 : -1}
-          class:on={section === s.id}
-          onclick={() => (section = s.id)}
-          data-settings-nav={s.id}>{s.label}</button
-        >
-      {/each}
+  {#if open}
+    <div class="hdr">
+      <h2 id="settings-title">Settings</h2>
+      <span class="sp"></span>
+      <button class="btn quiet" onclick={() => (open = false)} data-settings-close>Close</button>
     </div>
-    <div
-      class="sb"
-      id="settings-panel"
-      role="tabpanel"
-      aria-labelledby="settings-tab-{section}"
-      data-section={section}
-    >
-      {#if section === 'stored'}
-        <h3 class="gh">
-          Stored in this browser <span class="x"
-            >· {storedTables.length}
-            {storedTables.length === 1 ? 'table' : 'tables'} · {size(tableBytes + keyBytes)} · nothing
-            is sent anywhere</span
+    <div class="set">
+      <div
+        class="nav"
+        role="tablist"
+        aria-label="settings sections"
+        aria-orientation="vertical"
+        tabindex="-1"
+        onkeydown={onNavKey}
+      >
+        {#each SECTIONS as s (s.id)}
+          <button
+            role="tab"
+            id="settings-tab-{s.id}"
+            aria-selected={section === s.id}
+            aria-controls="settings-panel"
+            tabindex={section === s.id ? 0 : -1}
+            class:on={section === s.id}
+            onclick={() => (section = s.id)}
+            data-settings-nav={s.id}>{s.label}</button
           >
-        </h3>
-        <div class="row">
-          <label class="k" for="settings-new-tables">new tables</label>
-          <select
-            id="settings-new-tables"
-            class="sel"
-            bind:value={settings.newTables}
-            title={CONTROL_HELP.newTables}
-            data-new-tables
-          >
-            <option value="stored">kept after reload</option>
-            <option value="session">this session only</option>
-          </select>
-        </div>
+        {/each}
+      </div>
+      <div
+        class="sb"
+        id="settings-panel"
+        role="tabpanel"
+        aria-labelledby="settings-tab-{section}"
+        data-section={section}
+      >
+        {#if section === 'stored'}
+          <h3 class="gh">
+            Stored in this browser <span class="x"
+              >· {storedTables.length}
+              {storedTables.length === 1 ? 'table' : 'tables'} · {size(tableBytes + keyBytes)} · nothing
+              is sent anywhere</span
+            >
+          </h3>
+          <div class="row">
+            <label class="k" for="settings-new-tables">new tables</label>
+            <select
+              id="settings-new-tables"
+              class="sel"
+              bind:value={settings.newTables}
+              title={CONTROL_HELP.newTables}
+              data-new-tables
+            >
+              <option value="stored">kept after reload</option>
+              <option value="session">this session only</option>
+            </select>
+          </div>
 
-        <h4 class="sh">Device tables</h4>
-        {#each tables as t (`${t.note ?? ''}|${t.key}`)}
-          <div class="row" data-stored-row={t.key} data-stored={t.stored ? 'stored' : 'session'}>
-            <span class="k v" title={t.key}
-              >{t.name}{#if t.note}<i class="note"> ({t.note})</i>{/if}</span
-            >
-            <span class="note" data-stored-size>{t.stored ? size(t.bytes) : 'not stored'}</span>
-            <span class="note" data-stored-date
-              >{t.stored ? stamp(t.importedAt) : 'this session only'}</span
-            >
-            <span class="sp"></span>
-            {#if !t.note}
-              <label
-                class="keep"
-                title={t.stored ? CONTROL_HELP.storedTable : CONTROL_HELP.sessionTable}
+          <h4 class="sh">Device tables</h4>
+          {#each tables as t (`${t.note ?? ''}|${t.key}`)}
+            <div class="row" data-stored-row={t.key} data-stored={t.stored ? 'stored' : 'session'}>
+              <span class="k v" title={t.key}
+                >{t.name}{#if t.note}<i class="note"> ({t.note})</i>{/if}</span
               >
-                <input
-                  type="checkbox"
-                  checked={t.stored}
-                  onchange={(e) => {
-                    onSetStored(t.key, e.currentTarget.checked);
+              <span class="note" data-stored-size>{t.stored ? size(t.bytes) : 'not stored'}</span>
+              <span class="note" data-stored-date
+                >{t.stored ? stamp(t.importedAt) : 'this session only'}</span
+              >
+              <span class="sp"></span>
+              {#if !t.note}
+                <label
+                  class="keep"
+                  title={t.stored ? CONTROL_HELP.storedTable : CONTROL_HELP.sessionTable}
+                >
+                  <input
+                    type="checkbox"
+                    checked={t.stored}
+                    onchange={(e) => {
+                      onSetStored(t.key, e.currentTarget.checked);
+                      refresh();
+                    }}
+                    data-keep-table
+                  /> keep after reload</label
+                >
+              {/if}
+              {#if t.stored}
+                <button
+                  class="btn"
+                  onclick={() => {
+                    onDeleteTable(t.key);
                     refresh();
                   }}
-                  data-keep-table
-                /> keep after reload</label
-              >
-            {/if}
-            {#if t.stored}
+                  title="Delete the stored copy and take the table off the bench"
+                  data-delete-table>Delete</button
+                >
+              {/if}
+            </div>
+          {:else}
+            <p class="none">No device tables are loaded or stored.</p>
+          {/each}
+
+          <h4 class="sh">
+            Sheets on the dashboard <span class="x">· kept with the layout, edits included</span>
+          </h4>
+          {#each sheets as s (s.id)}
+            <div class="row" data-stored-sheet={s.id}>
+              <span class="k">{s.title}</span>
+              <span class="note">{s.tab} · {size(s.bytes)}</span>
+              <span class="sp"></span>
               <button
                 class="btn"
                 onclick={() => {
-                  onDeleteTable(t.key);
+                  onDeleteSheet(s.id);
                   refresh();
                 }}
-                title="Delete the stored copy and take the table off the bench"
-                data-delete-table>Delete</button
+                title="Remove this sheet panel and the copy kept with the layout"
+                data-delete-sheet>Delete</button
+              >
+            </div>
+          {:else}
+            <p class="none">No sheet is on the dashboard.</p>
+          {/each}
+
+          <h4 class="sh">Sheets you imported</h4>
+          {#each imported as s (s.name)}
+            <div class="row" data-stored-import={s.name}>
+              <span class="k v">{s.name}</span>
+              <span class="note">{size(userSheetBytes(s))}</span>
+              <span class="sp"></span>
+              <button
+                class="btn"
+                onclick={() => {
+                  removeUserSheet(s.name);
+                  refresh();
+                }}
+                title="Remove this sheet from the library. Designs that refer to it can no longer be calculated."
+                data-delete-import>Delete</button
+              >
+            </div>
+          {:else}
+            <p class="none">No sheet has been imported.</p>
+          {/each}
+
+          <h4 class="sh">
+            Every key this app keeps <span class="x"
+              >· localStorage; the tables above are in IndexedDB</span
+            >
+          </h4>
+          {#each keys as k (k.key)}
+            <div class="row" data-stored-key={k.key}>
+              <span class="k v">{k.key}</span>
+              <span class="note">{KEY_NAMES[k.key] ?? 'kept by this app'} · {size(k.bytes)}</span>
+            </div>
+          {:else}
+            <p class="none">Nothing.</p>
+          {/each}
+
+          <div class="danger">
+            {#if confirming}
+              <div
+                class="banner err"
+                role="alertdialog"
+                aria-labelledby="settings-confirm-text"
+                data-confirm
+              >
+                <p id="settings-confirm-text">
+                  <b>Delete everything stored?</b> Every table, sheet, layout and setting this app keeps
+                  in this browser is deleted, and the bench is cleared. This cannot be undone.
+                </p>
+                <span class="act">
+                  <button class="btn" onclick={() => (confirming = false)} data-cancel-delete
+                    >Cancel</button
+                  >
+                  <button class="btn danger-btn" onclick={deleteEverything} data-confirm-delete
+                    >Delete everything</button
+                  >
+                </span>
+              </div>
+            {:else}
+              <button
+                class="btn danger-btn"
+                onclick={() => (confirming = true)}
+                data-delete-everything>Delete everything stored…</button
               >
             {/if}
           </div>
-        {:else}
-          <p class="empty">No device tables are loaded or stored.</p>
-        {/each}
-
-        <h4 class="sh">
-          Sheets on the dashboard <span class="x">· kept with the layout, edits included</span>
-        </h4>
-        {#each sheets as s (s.id)}
-          <div class="row" data-stored-sheet={s.id}>
-            <span class="k">{s.title}</span>
-            <span class="note">{s.tab} · {size(s.bytes)}</span>
-            <span class="sp"></span>
-            <button
-              class="btn"
-              onclick={() => {
-                onDeleteSheet(s.id);
-                refresh();
-              }}
-              title="Remove this sheet panel and the copy kept with the layout"
-              data-delete-sheet>Delete</button
-            >
-          </div>
-        {:else}
-          <p class="empty">No sheet is on the dashboard.</p>
-        {/each}
-
-        <h4 class="sh">Sheets you imported</h4>
-        {#each imported as s (s.name)}
-          <div class="row" data-stored-import={s.name}>
-            <span class="k v">{s.name}</span>
-            <span class="note">{size(userSheetBytes(s))}</span>
-            <span class="sp"></span>
-            <button
-              class="btn"
-              onclick={() => {
-                removeUserSheet(s.name);
-                refresh();
-              }}
-              title="Remove this sheet from the library. Designs that refer to it can no longer be calculated."
-              data-delete-import>Delete</button
-            >
-          </div>
-        {:else}
-          <p class="empty">No sheet has been imported.</p>
-        {/each}
-
-        <h4 class="sh">
-          Every key this app keeps <span class="x"
-            >· localStorage; the tables above are in IndexedDB</span
-          >
-        </h4>
-        {#each keys as k (k.key)}
-          <div class="row" data-stored-key={k.key}>
-            <span class="k v">{k.key}</span>
-            <span class="note">{KEY_NAMES[k.key] ?? 'kept by this app'} · {size(k.bytes)}</span>
-          </div>
-        {:else}
-          <p class="empty">Nothing.</p>
-        {/each}
-
-        <div class="danger">
-          {#if confirming}
-            <div
-              class="banner err"
-              role="alertdialog"
-              aria-labelledby="settings-confirm-text"
-              data-confirm
-            >
-              <p id="settings-confirm-text">
-                <b>Delete everything stored?</b> Every table, sheet, layout and setting this app keeps
-                in this browser is deleted, and the bench is cleared. This cannot be undone.
-              </p>
-              <span class="act">
-                <button class="btn" onclick={() => (confirming = false)} data-cancel-delete
-                  >Cancel</button
+        {:else if section === 'solver'}
+          <SolverSettings />
+        {:else if section === 'appearance'}
+          <div class="row">
+            <span class="k" id="settings-theme">Theme</span>
+            <span class="seg" role="group" aria-labelledby="settings-theme">
+              {#each THEMES as t (t.id)}
+                <button
+                  aria-pressed={settings.theme === t.id}
+                  onclick={() => (settings.theme = t.id)}
+                  data-theme-choice={t.id}>{t.label}</button
                 >
-                <button class="btn danger-btn" onclick={deleteEverything} data-confirm-delete
-                  >Delete everything</button
-                >
-              </span>
-            </div>
-          {:else}
-            <button
-              class="btn danger-btn"
-              onclick={() => (confirming = true)}
-              data-delete-everything>Delete everything stored…</button
-            >
-          {/if}
-        </div>
-      {:else if section === 'solver'}
-        <SolverSettings />
-      {:else if section === 'appearance'}
-        <div class="row">
-          <span class="k" id="settings-theme">Theme</span>
-          <span class="seg" role="group" aria-labelledby="settings-theme">
-            {#each THEMES as t (t.id)}
-              <button
-                aria-pressed={settings.theme === t.id}
-                onclick={() => (settings.theme = t.id)}
-                data-theme-choice={t.id}>{t.label}</button
-              >
-            {/each}
-          </span>
-        </div>
-        <label class="row" title="zoom the whole interface: layout, controls and charts together">
-          <span class="k">UI zoom</span>
-          <input
-            type="range"
-            min={FONT_RANGE.min}
-            max={FONT_RANGE.max}
-            value={settings.fontUi}
-            oninput={(e) => (uiZoomDrag = +e.currentTarget.value)}
-            onchange={(e) => (settings.fontUi = +e.currentTarget.value)}
-            data-ui-zoom
-          />
-          <span class="pval">{uiZoomDrag} px</span>
-        </label>
-        <label class="row" title="panel text size, independent of the UI zoom (charts unaffected)">
-          <span class="k">Text size</span>
-          <input
-            type="range"
-            min={TEXT_SCALE_RANGE.min}
-            max={TEXT_SCALE_RANGE.max}
-            step="0.05"
-            bind:value={settings.textScale}
-          />
-          <span class="pval">{Math.round(settings.textScale * 100)} %</span>
-        </label>
-        <label class="row">
-          <span class="k">Axis titles</span>
-          <input
-            type="range"
-            min={FONT_RANGE.min}
-            max={FONT_RANGE.max}
-            bind:value={settings.fontAxisTitle}
-          />
-          <span class="pval">{settings.fontAxisTitle} px</span>
-        </label>
-        <label class="row">
-          <span class="k">Axis labels</span>
-          <input
-            type="range"
-            min={FONT_RANGE.min}
-            max={FONT_RANGE.max}
-            bind:value={settings.fontAxisLabel}
-          />
-          <span class="pval">{settings.fontAxisLabel} px</span>
-        </label>
-      {:else}
-        <p class="lead">What each export menu writes. A file is written on this machine only.</p>
-        <div class="row">
-          <span class="k">Sheet panel, export menu</span>
-          <span class="note"
-            >sheet JSON, as authored · flattened sheet JSON, every referenced block written in</span
+              {/each}
+            </span>
+          </div>
+          <label class="row" title="zoom the whole interface: layout, controls and charts together">
+            <span class="k">UI zoom</span>
+            <input
+              type="range"
+              min={FONT_RANGE.min}
+              max={FONT_RANGE.max}
+              value={settings.fontUi}
+              oninput={(e) => (uiZoomDrag = +e.currentTarget.value)}
+              onchange={(e) => (settings.fontUi = +e.currentTarget.value)}
+              data-ui-zoom
+            />
+            <span class="pval">{uiZoomDrag} px</span>
+          </label>
+          <label
+            class="row"
+            title="panel text size, independent of the UI zoom (charts unaffected)"
           >
-        </div>
-        <div class="row">
-          <span class="k">Sheet panel, copy results</span>
-          <span class="note">the results as plain text</span>
-        </div>
-        <div class="row">
-          <span class="k">Chart panel</span>
-          <span class="note">CSV of the curves · PNG of the chart</span>
-        </div>
-      {/if}
+            <span class="k">Text size</span>
+            <input
+              type="range"
+              min={TEXT_SCALE_RANGE.min}
+              max={TEXT_SCALE_RANGE.max}
+              step="0.05"
+              bind:value={settings.textScale}
+            />
+            <span class="pval">{Math.round(settings.textScale * 100)} %</span>
+          </label>
+          <label class="row">
+            <span class="k">Axis titles</span>
+            <input
+              type="range"
+              min={FONT_RANGE.min}
+              max={FONT_RANGE.max}
+              bind:value={settings.fontAxisTitle}
+            />
+            <span class="pval">{settings.fontAxisTitle} px</span>
+          </label>
+          <label class="row">
+            <span class="k">Axis labels</span>
+            <input
+              type="range"
+              min={FONT_RANGE.min}
+              max={FONT_RANGE.max}
+              bind:value={settings.fontAxisLabel}
+            />
+            <span class="pval">{settings.fontAxisLabel} px</span>
+          </label>
+        {:else}
+          <p class="lead">What each export menu writes. A file is written on this machine only.</p>
+          <div class="row">
+            <span class="k">Sheet panel, export menu</span>
+            <span class="note"
+              >sheet JSON, as authored · flattened sheet JSON, every referenced block written in</span
+            >
+          </div>
+          <div class="row">
+            <span class="k">Sheet panel, copy results</span>
+            <span class="note">the results as plain text</span>
+          </div>
+          <div class="row">
+            <span class="k">Chart panel</span>
+            <span class="note">CSV of the curves · PNG of the chart</span>
+          </div>
+        {/if}
+      </div>
     </div>
-  </div>
+  {/if}
 </dialog>
 
 <style>
@@ -526,7 +531,7 @@
   }
   .note,
   .lead,
-  .empty {
+  .none {
     color: var(--muted);
     font: var(--t-note);
     font-size: 0.78125rem;
@@ -534,7 +539,7 @@
   .lead {
     margin: 0 0 0.5rem;
   }
-  .empty {
+  .none {
     margin: 0.25rem 0;
   }
   .row > .btn {
