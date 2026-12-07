@@ -2517,8 +2517,8 @@ test('sheet panel: the verdict sentence leads, checks are grouped, and long text
   // The description, a parameter's note and a check's note each show one line, and open on
   // their own: opening one leaves the others closed.
   const desc = sp.locator('[data-clamp="desc"]');
-  const note = sp.locator('[data-clamp="param:VDD"]');
-  const check = sp.locator('[data-clamp="check:offset-spec"]');
+  const note = sp.locator('[data-clamp="param:CM_lo"]');
+  const check = sp.locator('[data-clamp="check:noise-spec"]');
   const lineHeight = async (l: typeof desc) => (await l.boundingBox())?.height ?? 0;
   const closed = await lineHeight(desc);
   for (const l of [desc, note, check]) await expect(l).toHaveAttribute('aria-expanded', 'false');

@@ -641,14 +641,14 @@
   /** A verdict word as the first word of a sentence. */
   const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
   /** The status colour of a verdict word: the shared glyph classes. */
-  const wordClass = (v: AnyVerdict | null | undefined): string =>
-    !v
-      ? 'no'
-      : v === 'feasible' || v === 'compliant'
-        ? 'ok'
-        : v === 'undetermined'
-          ? 'und'
-          : 'fail';
+  const WORD_CLASS: Record<string, string> = {
+    'v-ok': 'ok',
+    'v-fail': 'fail',
+    'v-proved': 'fail',
+    'v-open': 'und',
+    'v-none': 'no',
+  };
+  const wordClass = (v: AnyVerdict | null | undefined): string => WORD_CLASS[lookOf(v).cls];
   /** The values the run held instead of solving, each in the core's words. */
   const heldLines = $derived(
     distinct(
@@ -874,6 +874,9 @@
   );
   /** Where each check comes closest to failing, over every point measured — a column of the
    *  check rows whenever there is more than one point to read. */
+  /** How many points a check's worst value is taken over: those measured, not those that were
+   *  not run or gave no answer. */
+  const measuredCorners = $derived(agg.compliance.complies + agg.compliance.doesNotComply);
   const worstByCheck = $derived(hasCompliance ? worstPointByCheck(runs) : null);
 
   /** One condition's own answers, for the breakdown. Each is the run's own verdict beside its
@@ -2237,25 +2240,19 @@
         >
       {/if}
     {/if}
-    {#if p.note}{@render clamp(
-        `param:${p.name}`,
-        mathText(p.note),
-        'snote pnote',
-        `Note on ${p.name}`,
-      )}{/if}
+    {#if p.note}{@render clamp(`param:${p.name}`, mathText(p.note), 'snote pnote')}{/if}
   </div>
 {/snippet}
 
 <!-- A long text shown on one line until it is opened: the sheet's description, a parameter's
      note, a check's note. A button, so each opens and closes from the keyboard as well; each
      remembers its own state. -->
-{#snippet clamp(key: string, html: string, cls: string, label: string)}
+{#snippet clamp(key: string, html: string, cls: string)}
   <button
     type="button"
     class="clamp {cls}"
     class:open={opened.has(key)}
     aria-expanded={opened.has(key)}
-    aria-label={opened.has(key) ? undefined : `${label} (one line shown; press to show all)`}
     data-clamp={key}
     onclick={() => toggleOpen(key)}><span class="ctext">{@html html}</span></button
   >
@@ -2419,7 +2416,7 @@
                 >&nbsp;@ {biasStr(c.sizing.bias, c.sizing.assumed)}</span
               >{/if}</span
           >
-        {:else}
+        {:else if !c || c.sizing}
           <span class="v-none">— {VERDICT_WORDS['not-calculated']}</span>
         {/if}
       </span>
@@ -2446,12 +2443,7 @@
       <span class="bfree" data-slot="block"></span>
     </div>
     {#if block?.doc?.description}
-      {@render clamp(
-        `block:${within.join('.')}`,
-        mathText(block.doc.description),
-        'snote sudesc',
-        `Description of block ${within.join('.')}`,
-      )}
+      {@render clamp(`block:${within.join('.')}`, mathText(block.doc.description), 'snote sudesc')}
     {/if}
     {#if why.length}
       <div class="sblock" data-block-reason>
@@ -2651,18 +2643,16 @@
       </div>
       {#if result?.sizing && !multi}
         <div class="sbindrow">
-          {#if result?.sizing && !multi}
-            {#if result.sizing.ok}
-              <span class="bind"
-                >W={fmt(result.sizing.W)}m · V<sub>GS</sub>={fmt(result.sizing.vgs)}V · I<sub>D</sub
-                >={fmt(result.sizing.id)}A</span
-              >
-              {#if biasText}
-                <span class="sbias" title={biasHelp(result.sizing?.assumed)}>@ {biasText}</span>
-              {/if}
+          {#if result.sizing.ok}
+            <span class="bind"
+              >W={fmt(result.sizing.W)}m · V<sub>GS</sub>={fmt(result.sizing.vgs)}V · I<sub>D</sub
+              >={fmt(result.sizing.id)}A</span
+            >
+            {#if biasText}
+              <span class="sbias" title={biasHelp(result.sizing?.assumed)}>@ {biasText}</span>
             {/if}
-            {@render biasCtl(cfg.givens, result.sizing, [])}
           {/if}
+          {@render biasCtl(cfg.givens, result.sizing, [])}
         </div>
       {/if}
     </div>
@@ -2713,6 +2703,18 @@
         {/if}
       {/if}
     </div>
+    <!-- A condition refused before the engine ran has no items to read: its refusal is said in the
+       words the run gives for it. A run that started and did not complete shows what it
+       calculated before it stopped, said as such. -->
+    {#if refRun && refRun.state === 'not-evaluated' && !refRun.result}
+      <div class="snotev" data-not-evaluated={condLabel(refRun.key)}>
+        {#each refRun.issues as issue}
+          <p class="sissue">{explainRef(issue.message)}</p>
+        {/each}
+      </div>
+    {:else if refRun && refRun.state === 'not-evaluated'}
+      <p class="snotev sissue" data-not-evaluated={condLabel(refRun.key)}>{PARTIAL_VALUES}</p>
+    {/if}
     <!-- Kept free for the sheet's edit controls, which sit after the verdict line. -->
     <div class="sslot" data-slot="after-verdict"></div>
 
@@ -3011,23 +3013,25 @@
             >· the design sized at {condLabel(agg.base)}, checked at each condition</span
           >{/if}
       </div>
-      <table class="scorntab">
-        <tbody>
-          {#each runs as r (conditionKeyId(r.key))}
-            {@const detail = runDetail(r)}
-            {@const notes = rowNotes(r)}
-            <tr class="st-{runClass(r)}" data-corner-row={condLabel(r.key)}>
-              <td class="ccond">{condLabel(r.key)}</td>
-              <td class="cdes" title={CONTROL_HELP.cornerDesign}>{designCell(r)}</td>
-              <td class="ccl">{centreCell(r)}</td>
-              {#if hasRange}<td class="ccv" title={rangeTitle(r)}>{rangeCell(r)}</td>{/if}
-              <td class="ccd" title={[detail, ...notes].filter(Boolean).join('\n\n')}
-                >{#if notes.length}⚠&nbsp;{/if}{detail}</td
-              >
-            </tr>
-          {/each}
-        </tbody>
-      </table>
+      <div class="sscroll">
+        <table class="scorntab">
+          <tbody>
+            {#each runs as r (conditionKeyId(r.key))}
+              {@const detail = runDetail(r)}
+              {@const notes = rowNotes(r)}
+              <tr class="st-{runClass(r)}" data-corner-row={condLabel(r.key)}>
+                <td class="ccond">{condLabel(r.key)}</td>
+                <td class="cdes" title={CONTROL_HELP.cornerDesign}>{designCell(r)}</td>
+                <td class="ccl">{centreCell(r)}</td>
+                {#if hasRange}<td class="ccv" title={rangeTitle(r)}>{rangeCell(r)}</td>{/if}
+                <td class="ccd" title={[detail, ...notes].filter(Boolean).join('\n\n')}
+                  >{#if notes.length}⚠&nbsp;{/if}{detail}</td
+                >
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
     {/if}
 
     <!-- The values the run held instead of solving. A held value is not a fault. -->
@@ -3043,18 +3047,6 @@
         <span class="glabel">{simplifiedShown.name}</span>
         {#each simplifiedShown.segments as l, k (k)}<p>{@render line(l)}</p>{/each}
       </div>
-    {/if}
-    <!-- A condition refused before the engine ran has no items to read: its refusal is said in the
-       words the run gives for it. A run that started and did not complete shows what it
-       calculated before it stopped, said as such. -->
-    {#if refRun && refRun.state === 'not-evaluated' && !refRun.result}
-      <div class="snotev" data-not-evaluated={condLabel(refRun.key)}>
-        {#each refRun.issues as issue}
-          <p class="sissue">{explainRef(issue.message)}</p>
-        {/each}
-      </div>
-    {:else if refRun && refRun.state === 'not-evaluated'}
-      <p class="snotev sissue" data-not-evaluated={condLabel(refRun.key)}>{PARTIAL_VALUES}</p>
     {/if}
 
     {#if multi && result && refKey}
@@ -3102,7 +3094,7 @@
     {/if}
 
     {#if cfg.description}
-      {@render clamp('desc', mathText(cfg.description), 'sdesc', 'Sheet description')}
+      {@render clamp('desc', mathText(cfg.description), 'sdesc')}
     {/if}
 
     {#if hasRoles}
@@ -3199,12 +3191,7 @@
                   <span class="sval">{fmt(res.values[eq.name])}{eq.unit ?? ''}</span>
                 {/if}</span
               >
-              {#if eq.note}{@render clamp(
-                  `eq:${eq.name}`,
-                  mathText(eq.note),
-                  'snote',
-                  `Note on ${eq.name}`,
-                )}{/if}
+              {#if eq.note}{@render clamp(`eq:${eq.name}`, mathText(eq.note), 'snote')}{/if}
             </div>
           {/each}
         </div>
@@ -3212,80 +3199,77 @@
 
       <div class="gh">
         <span class="glabel">Checks</span><span class="x"
-          >· {worstByCheck
-            ? `worst over the ${agg.compliance.total} corners measured`
+          >· {worstByCheck && measuredCorners
+            ? `worst over the ${measuredCorners} ${measuredCorners === 1 ? 'corner' : 'corners'} measured`
             : refKey
               ? `at ${condLabel(refKey)}`
               : 'at the sizing condition'}</span
         >
       </div>
-      <table class="srules ct" class:worsted={worstByCheck !== null}>
-        <tbody>
-          {#each CHECK_GROUPS as g (g.kind)}
-            {@const rows = res.checks.filter((r) => r.kind === g.kind)}
-            {#if rows.length}
-              <tr class="grp"
-                ><td colspan={worstByCheck ? 7 : 6} title={CONTROL_HELP.checkKind}>{g.label}</td
-                ></tr
-              >
-              {#each rows as r}
-                {@const note = checkNote.get(r.id)}
-                <tr
-                  class="st-{r.status} {g.cls}"
-                  class:advisory={r.kind === 'advisory'}
-                  class:hl={r.status === 'fail' && r.kind === 'spec'}
-                  title={checkTitle(r)}
-                  data-item={itemKey({ kind: 'requirement', path: [], name: r.id })}
+      <div class="sscroll">
+        <table class="srules ct" class:worsted={worstByCheck !== null}>
+          <tbody>
+            {#each CHECK_GROUPS as g (g.kind)}
+              {@const rows = res.checks.filter((r) => r.kind === g.kind)}
+              {#if rows.length}
+                <tr class="grp"
+                  ><td colspan={worstByCheck ? 7 : 6} title={CONTROL_HELP.checkKind}>{g.label}</td
+                  ></tr
                 >
-                  <td class="name"
-                    ><span
-                      class="g {STATUS_GLYPH[r.status]}"
-                      title={r.status === 'amber'
-                        ? CONTROL_HELP.amber
-                        : r.status === 'na'
-                          ? CONTROL_HELP.checkNa
-                          : undefined}>{CHIP[r.status]}</span
-                    ><b class="rid">{r.id}</b></td
+                {#each rows as r}
+                  {@const note = checkNote.get(r.id)}
+                  <tr
+                    class="st-{r.status} {g.cls}"
+                    class:advisory={r.kind === 'advisory'}
+                    class:hl={r.status === 'fail' && r.kind === 'spec'}
+                    title={checkTitle(r)}
+                    data-item={itemKey({ kind: 'requirement', path: [], name: r.id })}
                   >
-                  <td class="m rel"><span class="req">{@html qFormula(r.text)}</span></td>
-                  {#if r.status === 'na'}
-                    <td class="m rnum na" colspan="3">— {VERDICT_WORDS['not-calculated']}</td>
-                  {:else}
-                    <td class="m rnum">{fmt(r.lhsValue)} / {fmt(r.rhsValue)}</td>
-                    <td class="m rmar" class:neg={r.marginPct < 0}>{pct(r.marginPct)}</td>
-                    <td class="rbar"
-                      >{@render marginBar(
-                        r.marginPct,
-                        r.kind === 'advisory' ? 'adv' : r.marginPct < 0 ? 'fail' : 'ok',
-                      )}</td
+                    <td class="name"
+                      ><span
+                        class="g {STATUS_GLYPH[r.status]}"
+                        title={r.status === 'amber'
+                          ? CONTROL_HELP.amber
+                          : r.status === 'na'
+                            ? CONTROL_HELP.checkNa
+                            : undefined}>{CHIP[r.status]}</span
+                      ><b class="rid">{r.id}</b></td
                     >
-                  {/if}
-                  <!-- Where this check is tightest over every point measured: the condition, and the
+                    <td class="m rel"><span class="req">{@html qFormula(r.text)}</span></td>
+                    {#if r.status === 'na'}
+                      <td class="m rnum na" colspan="3">— {VERDICT_WORDS['not-calculated']}</td>
+                    {:else}
+                      <td class="m rnum">{fmt(r.lhsValue)} / {fmt(r.rhsValue)}</td>
+                      <td class="m rmar" class:neg={r.marginPct < 0}>{pct(r.marginPct)}</td>
+                      <td class="rbar"
+                        >{@render marginBar(
+                          r.marginPct,
+                          r.kind === 'advisory' ? 'adv' : r.marginPct < 0 ? 'fail' : 'ok',
+                        )}</td
+                      >
+                    {/if}
+                    <!-- Where this check is tightest over every point measured: the condition, and the
                      range end or the design's own operating point. -->
-                  {#if worstByCheck}
-                    {@const w = worstByCheck.get(r.id)}
-                    <td class="m rworst" title={CONTROL_HELP.worstAt} data-worst-at={r.id}
-                      >{#if w}worst {pct(w.marginPct)} at {pointName(
-                          w.key,
-                          w.rangeEnd,
-                        )}{:else}—{/if}</td
-                    >
-                  {/if}
-                  <td class="f">
-                    {#if note}{@render clamp(
-                        `check:${r.id}`,
-                        mathText(note),
-                        'snote',
-                        `Note on ${r.id}`,
-                      )}{/if}
-                    {#if r.detail}<span class="snote sdetail">{r.detail}</span>{/if}
-                  </td>
-                </tr>
-              {/each}
-            {/if}
-          {/each}
-        </tbody>
-      </table>
+                    {#if worstByCheck}
+                      {@const w = worstByCheck.get(r.id)}
+                      <td class="m rworst" title={CONTROL_HELP.worstAt} data-worst-at={r.id}
+                        >{#if w}worst {pct(w.marginPct)} at {pointName(
+                            w.key,
+                            w.rangeEnd,
+                          )}{:else}—{/if}</td
+                      >
+                    {/if}
+                    <td class="f">
+                      {#if note}{@render clamp(`check:${r.id}`, mathText(note), 'snote')}{/if}
+                      {#if r.detail}<span class="snote sdetail">{r.detail}</span>{/if}
+                    </td>
+                  </tr>
+                {/each}
+              {/if}
+            {/each}
+          </tbody>
+        </table>
+      </div>
 
       {#if res.rangeEnds?.length}
         <div class="sedges">
@@ -3977,32 +3961,30 @@
     text-overflow: ellipsis;
   }
   .vn i {
-    color: var(--faint);
     font-style: normal;
-    font-size: var(--head);
     margin-left: var(--s-1);
   }
+  /* The field look is the shared .fld; here only the panel's text scale. */
   .svar .num {
-    font: var(--t-value);
-    font-size: var(--row);
     flex: none;
-    width: 5.25rem;
-    height: var(--h-field);
-    padding: 0 0.375rem;
+    font-size: var(--row);
   }
-  /* A param the engine solves reads as a reported value, not a field you can type into. */
   .svar .num.solved {
-    border: 1px dashed var(--field-edge);
-    background: var(--sunk);
-    color: var(--muted);
     cursor: default;
   }
-  .sld {
+  /* The slider is not a field: no box around it. */
+  .svar .sld {
     flex: 0 1 3.5rem;
     width: 3.5rem;
     min-width: 0;
+    height: auto;
+    padding: 0;
+    border: 0;
+    background: none;
   }
-  .ssearch,
+  .ssearch {
+    display: block;
+  }
   .pnote {
     display: block;
     font-size: var(--note);
@@ -4101,11 +4083,6 @@
   }
   .sblock p {
     margin: 0;
-  }
-  .suse[data-verdict='non-compliant'] .bverd,
-  .suse[data-verdict='infeasible'] .bverd,
-  .suse[data-verdict='no-operating-point'] .bverd {
-    color: var(--fail);
   }
   /* by-reference badge: the block's library id, as a chip that reads as provenance */
   .refb {
@@ -4341,16 +4318,14 @@
   .scorntab tr.st-skip {
     color: var(--muted);
   }
-  .scorntab,
-  .srules {
-    display: block;
+  /* A table wider than a narrow panel scrolls in its own box, not the whole panel. */
+  .sscroll {
     overflow-x: auto;
+    min-width: 0;
   }
-  .scorntab tbody,
-  .srules tbody {
-    display: table;
-    width: 100%;
+  .scorntab {
     border-collapse: collapse;
+    width: 100%;
   }
 
   /* ---------- Range ends of the operating range */
