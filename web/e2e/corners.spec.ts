@@ -824,7 +824,7 @@ test('a table with no # temp: header reads as an assumed 27 °C wherever it is s
   // So does a sizing on it.
   await page.locator('header button.size').click();
   const sizer = page.locator('aside.sizer');
-  await sizer.getByPlaceholder('S/A').fill('15');
+  await sizer.getByPlaceholder('1/V').fill('15');
   await sizer.getByPlaceholder('A · e.g. 100u').fill('100u');
   await expect(sizer.locator('.noise small').first()).toContainText('at 27 °C (assumed)');
   await expect(sizer.locator('.warns li', { hasText: 'no # temp: header' })).toBeVisible();
