@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { test, expect, type Locator } from '@playwright/test';
-import { loadDemo, confirmImport, tableFile } from './helpers';
+import { loadDemo, confirmImport } from './helpers';
 
 const SCREENS = 'e2e/__screens__';
 
@@ -187,12 +187,17 @@ test('topology picker: a result that rests on an assumption is marked, and its t
   page.on('pageerror', (e) => errors.push(String(e)));
 
   await page.goto('/');
-  // The demo device with its temperature header taken out: every device sized on it reads kT at
-  // an assumed 27 °C, which each candidate that sized one has to say.
-  const csv = readFileSync('e2e/fixtures/demo.mostab.csv', 'utf8').replace(/^# temp:.*\r?\n/m, '');
-  await page
-    .locator('.load input[type=file]')
-    .setInputFiles(tableFile('demo-no-temp.mostab.csv', csv));
+  // The demo device on its coarse grid, with its temperature header taken out: every device
+  // sized on it reads kT at an assumed 27 °C, which each candidate that sized one has to say.
+  const csv = readFileSync('e2e/fixtures/demo-coarse.mostab.csv', 'utf8').replace(
+    /^# temp:.*\r?\n/m,
+    '',
+  );
+  await page.locator('.load input[type=file]').setInputFiles({
+    name: 'demo-no-temp.mostab.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(csv),
+  });
   await confirmImport(page);
   await expect(page.locator('header .device')).toContainText('27°C (assumed)');
 

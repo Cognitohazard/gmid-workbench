@@ -1,13 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { test, expect, type Page } from '@playwright/test';
-import { strip, confirmImport, pickSheet, tableFile } from './helpers';
+import { strip, confirmImport, pickSheet } from './helpers';
 
 // The import screen: one row per table with its device and its value in each condition
 // dimension, opened on a batch of new files and reopened on the stored tables. These tests drive
 // it the way a designer does and read the result from the bench and from IndexedDB itself.
 
 const SCREENS = 'e2e/__screens__';
-const DEMO = readFileSync('e2e/fixtures/demo.mostab.csv', 'utf8');
+const DEMO = readFileSync('e2e/fixtures/demo-coarse.mostab.csv', 'utf8');
 
 /** The demo table with its header lines rewritten: `drop` removes a `# key:` line, `add` puts
  *  lines after `# device:`. */
@@ -22,7 +22,9 @@ function demoWith(edit: { drop?: string[]; add?: string[] }): string {
 async function choose(page: Page, files: { name: string; text: string }[]): Promise<void> {
   await page
     .locator('.load input[type=file]')
-    .setInputFiles(files.map((f) => tableFile(f.name, f.text)));
+    .setInputFiles(
+      files.map((f) => ({ name: f.name, mimeType: 'text/csv', buffer: Buffer.from(f.text) })),
+    );
   await expect(page.locator('[data-import-screen="new"]')).toBeVisible();
 }
 

@@ -28,9 +28,17 @@ import { importMostab, type DeviceTable } from '../../src/index';
 const VDS = { min: 0, max: 1.2, step: 0.05 };
 const VSB = { min: 0, max: 0.9, step: 0.05 };
 
+// The same device on a coarser grid, for the tests that never read a number to four digits: the
+// ambiguity and naming tests, and the tests that load an edited copy of the device or of its ss
+// corner (a header dropped, added or changed). The fine-grid table is over 50 MB, which Playwright will not hand the page
+// from memory, and the coarse one is a sixth of its size.
+const COARSE = { vds: { min: 0.3, max: 1.2, step: 0.05 }, vsb: { min: 0, max: 0.9, step: 0.3 } };
+
 export default function globalSetup(): void {
   const demo = generateDemoDevice({ vds: VDS, vsb: VSB });
   writeFixture(demo, 'demo.mostab.csv');
+  const coarse = generateDemoDevice(COARSE);
+  writeFixture(coarse, 'demo-coarse.mostab.csv');
   // The same device characterized body-grounded only: three axes, so the bench shows ONE bias
   // slider. For the chart tests whose subject is that slider row, and for the sheet test about
   // a table that lacks a sweep: a sheet with every source at its body runs on it, and one that
@@ -60,15 +68,17 @@ export default function globalSetup(): void {
   // intrinsic gain therefore halves, which is what makes a per-condition verdict differ from
   // the nominal one instead of merely being labelled differently.
   writeFixture(cornerCondition(demo, 'ss', -40, { gds: 2 }), 'demo-ss.mostab.csv');
+  // The same corner on the coarse grid, for the tests that load edited copies of it.
+  writeFixture(cornerCondition(coarse, 'ss', -40, { gds: 2 }), 'demo-ss-coarse.mostab.csv');
   // A SECOND table claiming the condition demo.mostab.csv already claims, with different data:
   // one device, one condition, two characterizations of it — the ambiguity nothing may project
   // from until the bench removes one.
-  writeFixture(cornerCondition(demo, 'tt', 27, { gds: 1.5 }), 'demo-tt-alt.mostab.csv');
+  writeFixture(cornerCondition(coarse, 'tt', 27, { gds: 1.5 }), 'demo-tt-alt.mostab.csv');
   // A device whose NAME begins with the discriminator a `family:` binding uses. Its table uid then
   // begins with that word too, which is exactly the string a binding resolver that tested the
   // prefix first would swallow — so a document naming this table by uid must still resolve.
   writeFixture(
-    { ...demo, id: { ...demo.id, device: 'family:demo' } },
+    { ...coarse, id: { ...coarse.id, device: 'family:demo' } },
     'legacy-family-name.mostab.csv',
   );
 }
