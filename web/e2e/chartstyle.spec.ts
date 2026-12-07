@@ -52,10 +52,17 @@ test('viewer: a fifth length opens a second chart, and a length keeps its hue wh
   const p0 = page.locator('.grid .panel').first();
   const slots = p0.locator('[data-slots]');
   const chip = (label: string) => slots.locator('.schip', { hasText: label });
-  // Six lengths: four to the first chart, the fifth and sixth in a second.
-  await expect(p0.locator('canvas')).toHaveCount(2);
+  // Six lengths: the first four are drawn, one to each slot of one chart.
+  await expect(p0.locator('canvas')).toHaveCount(1);
   await expect(chip('180 nm')).toHaveAttribute('data-slot', '0');
+  await expect(chip('500 nm')).toHaveAttribute('data-slot', '3');
+  await expect(chip('1 µm')).toHaveAttribute('aria-pressed', 'false');
+  await expect(slots).toContainText('4 of 4 slots used: a fifth L opens a second chart');
+  // A fifth length opens a second chart; a sixth joins it.
+  await chip('1 µm').click();
   await expect(chip('1 µm')).toHaveAttribute('data-slot', '4');
+  await expect(p0.locator('canvas')).toHaveCount(2);
+  await chip('2 µm').click();
   await expect(chip('2 µm')).toHaveAttribute('data-slot', '5');
 
   // Switching the second length off empties its slot and repaints no other.

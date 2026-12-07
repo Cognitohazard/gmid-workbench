@@ -227,7 +227,9 @@
     const have = new Set(Array.from(values));
     const stored = cfg.slots?.map((v) => (v !== null && have.has(v) ? v : null));
     const out =
-      stored && stored.some((v) => v !== null) ? stored : Array.from(values).slice(0, MAX_SLOTS);
+      stored && stored.some((v) => v !== null)
+        ? stored
+        : Array.from(values).slice(0, SERIES.length);
     while (out.length && out[out.length - 1] === null) out.pop();
     return out;
   }
@@ -237,19 +239,34 @@
   function toggleSlot(v: number): void {
     const cur = display?.slots;
     if (!cur) return;
-    const next = [...cur];
+    // Toggle over the stored slots where they hold, so a value this device does not sweep keeps
+    // its slot for a device that does; otherwise over what is drawn.
+    const stored = cfg.slots;
+    const next =
+      stored && stored.some((x) => x !== null && cur.includes(x)) ? [...stored] : [...cur];
     const k = next.indexOf(v);
     if (k >= 0) {
-      if (next.filter((x) => x !== null).length <= 1) return;
+      if (cur.filter((x) => x !== null).length <= 1) return;
       next[k] = null;
     } else {
-      const free = next.indexOf(null);
-      if (free >= 0) next[free] = v;
+      // The first empty slot, else a new one, else the slot of a value this device does not sweep.
+      const empty = next.indexOf(null);
+      const stale = next.findIndex((x) => x !== null && !cur.includes(x));
+      if (empty >= 0) next[empty] = v;
       else if (next.length < MAX_SLOTS) next.push(v);
+      else if (stale >= 0) next[stale] = v;
       else return;
     }
     onChange({ slots: next });
   }
+  /** The look of series slot `k`: its hue, dash and marker; the dash gives way to the device's
+   *  where devices are overlaid. */
+  const slotLook = (k: number, dash: number[] | null = null): LineLook => ({
+    color: SERIES[k % SERIES.length],
+    dash: overlaid ? dash : (SLOT_DASH[k % SLOT_DASH.length]?.slice() ?? null),
+    marker: SLOT_MARKER[k % SLOT_MARKER.length],
+    width: 2,
+  });
   /** One y range over every drawn line, so several charts of one panel read alike. Log axes use
    *  the positive values only. */
   function sharedRange(lines: (number | null)[][], log: boolean): [number, number] | undefined {
@@ -343,12 +360,7 @@
       const k = slotOf.get(m.famValue);
       if (k === undefined)
         return { color: colourOf(m, pos), dash: dashFor(m.tableIndex), marker: null, width: 1.5 };
-      return {
-        color: SERIES[k % SERIES.length],
-        dash: overlaid ? dashFor(m.tableIndex) : (SLOT_DASH[k % SLOT_DASH.length]?.slice() ?? null),
-        marker: SLOT_MARKER[k % SLOT_MARKER.length],
-        width: 2,
-      };
+      return slotLook(k, dashFor(m.tableIndex));
     };
     const looks = drawnMeta.map(styleOf);
     const lineColors = looks.map((l) => l.color);
@@ -373,7 +385,12 @@
     const chartOf = (i: number): number =>
       slots ? Math.floor((slotOf.get(drawnMeta[i].famValue) ?? 0) / SERIES.length) : 0;
     const groupIds = [...new Set(drawnMeta.map((_, i) => chartOf(i)))].sort((p, q) => p - q);
-    const yRange = groupIds.length > 1 ? sharedRange(lines, yLog) : undefined;
+    // Log is decided once for the panel, as the chart would decide it for all its lines together:
+    // only where every line is positive. Several charts then agree, and a shared range never cuts
+    // a line off on an axis that fell back to linear.
+    const panelYLog =
+      yLog && lines.every((ln) => ln.every((v) => v == null || v > 0) && ln.some((v) => v != null));
+    const yRange = groupIds.length > 1 ? sharedRange(lines, panelYLog) : undefined;
     const groups = groupIds.map((g) => {
       const idx = drawnMeta.map((_, i) => i).filter((i) => chartOf(i) === g);
       const gd: ChartData = {
@@ -392,7 +409,7 @@
             }
           : {}),
         xLog,
-        yLog,
+        yLog: panelYLog,
         ...(yRange ? { yRange } : {}),
         marks,
       };
@@ -771,21 +788,16 @@
             ? `drawn in chart ${Math.floor(k / SERIES.length) + 1}; click to hide`
             : 'click to draw'}
           onclick={() => toggleSlot(v)}
-          >{@render sw(
-            k >= 0
-              ? {
-                  color: SERIES[k % SERIES.length],
-                  dash: overlaid ? null : (SLOT_DASH[k % SLOT_DASH.length]?.slice() ?? null),
-                  marker: SLOT_MARKER[k % SLOT_MARKER.length],
-                  width: 2,
-                }
-              : undefined,
-          )}{formatQuantity(v, display.famUnit)}</button
+          >{@render sw(k >= 0 ? slotLook(k) : undefined)}{formatQuantity(
+            v,
+            display.famUnit,
+          )}</button
         >
       {/each}
       <span class="snote"
-        >{on} of {display.famValues.length} drawn · four to a chart{#if on === SERIES.length && display.famValues.length > on};
-          a fifth opens a second chart{/if}</span
+        >{#if on === SERIES.length && display.famValues.length > on}{on} of {SERIES.length} slots used:
+          a fifth {qPlain(display.famName)} opens a second chart{:else}{on} of {display.famValues
+            .length} drawn, four to a chart{/if}</span
       >
     </div>
   {/if}

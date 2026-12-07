@@ -480,9 +480,13 @@ export const MAX_SLOTS = 8;
 /** Coerce untrusted saved series slots, or undefined (⇒ every value, in order). */
 function sanitizeSlots(v: unknown): (number | null)[] | undefined {
   if (!Array.isArray(v)) return undefined;
-  const out = v
-    .slice(0, MAX_SLOTS)
-    .map((x) => (typeof x === 'number' && Number.isFinite(x) ? x : null));
+  const seen = new Set<number>();
+  // A value held twice keeps its first slot only, so a slot and its switch can never disagree.
+  const out = v.slice(0, MAX_SLOTS).map((x) => {
+    if (typeof x !== 'number' || !Number.isFinite(x) || seen.has(x)) return null;
+    seen.add(x);
+    return x;
+  });
   return out.some((x) => x !== null) ? out : undefined;
 }
 

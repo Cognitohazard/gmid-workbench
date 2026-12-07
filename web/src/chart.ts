@@ -18,7 +18,7 @@ export interface ChartData {
   lineColors?: string[];
   /** Optional per-line stroke width in CSS px; absent ⇒ 1.5. */
   lineWidth?: number[];
-  /** Optional per-line marker, drawn at every fourth sample; null/absent ⇒ none. */
+  /** Optional per-line marker, drawn about every MARKER_SPACING px along x; null/absent ⇒ none. */
   lineMarker?: (Marker | null)[];
   /** Which lines carry a label at the right end of the plot, beside their last drawn value.
    *  Absent or all false ⇒ no end labels. The labels are drawn only where the chart is wide
