@@ -60,6 +60,7 @@ import {
   sameCondition,
   sweepAtCondition,
   worstPointByCheck,
+  pointCheck,
   tableAt,
   conditionKeyId,
   conditionKeyOf,
@@ -1151,7 +1152,7 @@ describe('runCondition', () => {
     expect(ss.state === 'evaluated' && ss.design).toBe('held');
     const gate = tt.result!.held!.V_x;
     expect(notes(ss)).toEqual([
-      `the gate of this sheet's own device is held at its nominal value, ` +
+      `the gate of this sheet's own device is kept at its nominal value, ` +
         `${Number(gate.toPrecision(4))} V (the hold of "V_x", V_x + vgs) — a real bias branch ` +
         `would move it with the corner or condition, so the figures at this point are approximate`,
     ]);
@@ -2155,6 +2156,18 @@ describe('worstPointByCheck — where each check is tightest', () => {
       key: key('ss'),
       rangeEnd: 'lo',
     });
+  });
+
+  it('pointCheck gives the limiting check of one point of a run, not of its centre', () => {
+    const run = ran('ss', 'held', 'complies', 0.12, [
+      end('lo', 'does-not-comply', -0.1),
+      end('hi', 'complies', 0.2),
+    ]);
+    expect(pointCheck(run, 0)).toEqual({ id: 'r', marginPct: 0.12 });
+    expect(pointCheck(run, 1)).toEqual({ id: 'e', marginPct: -0.1 });
+    expect(pointCheck(run, 2)).toEqual({ id: 'e', marginPct: 0.2 });
+    // A point that was not measured has no check to report.
+    expect(pointCheck(ran('ss', 'held', 'no-answer', -0.9, [], 'off-hull'), 0)).toBeUndefined();
   });
 
   it('lists every check that has a margin, gating or not, a block’s by its path', () => {

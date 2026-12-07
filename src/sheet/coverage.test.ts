@@ -960,7 +960,7 @@ describe('range-end runs re-bias the design instead of re-sizing it', () => {
     expect(res.feasible).toBe(true);
     expect(heldGates(res.warnings)).toEqual([]);
     const note = (p: string, dev: string, hold: string): string =>
-      `${p}: the gate of "${dev}" is held at its nominal value, ${approx(res.held![p])} (the hold ` +
+      `${p}: the gate of "${dev}" is kept at its nominal value, ${approx(res.held![p])} (the hold ` +
       `of "${p}", ${hold}) — a real bias branch would move it with the corner or condition, so ` +
       `the figures at this point are approximate`;
     const end = res.rangeEnds![0];
@@ -994,7 +994,7 @@ describe('range-end runs re-bias the design instead of re-sizing it', () => {
     const res = runSheet(parent, dev);
     expect(heldGates(res.warnings)).toEqual([]);
     expect(heldGates(res.rangeEnds![0].warnings)).toEqual([
-      expect.stringMatching(/^k\.X: block "k": the gate of "m" is held at its nominal value, /),
+      expect.stringMatching(/^k\.X: block "k": the gate of "m" is kept at its nominal value, /),
     ]);
   });
 
@@ -1739,7 +1739,7 @@ describe('validation marks the reach of a range claim, and never repairs it', ()
     );
     expect(w).toHaveLength(1);
     expect(w[0]).toMatch(
-      /range end "hi" reaches the givens at "k", which fix a width, through "vsb"/,
+      /range end "hi" reaches the sizing inputs of "k", which fix a width, through "vsb"/,
     );
   });
 
@@ -1791,7 +1791,7 @@ describe('validation marks the reach of a range claim, and never repairs it', ()
     const w = warnings(doc);
     expect(w).toHaveLength(1);
     expect(w[0]).toMatch(
-      /range end "hi" reaches the givens at "k", which fix a width, through "vsb"/,
+      /range end "hi" reaches the sizing inputs of "k", which fix a width, through "vsb"/,
     );
   });
 
@@ -1803,8 +1803,8 @@ describe('validation marks the reach of a range claim, and never repairs it', ()
     const doc = withK({ L: '0.5u', gm_id: '10', id: 'I_c', vds: '0.6' }, { I_c: '20u * CM_dc' });
     expect(warnings(doc)).toEqual([]);
     expect(notes(doc)).toEqual([
-      'range end "hi" changes the current in the givens at "k": its expression reads "I_c", ' +
-        'which moves there, so the device is held at its width and carries a different current',
+      'range end "hi" changes the current set in the sizing inputs of "k": its expression reads "I_c", ' +
+        'which moves there, so the device keeps its width and carries a different current',
     ]);
   });
 
@@ -1815,7 +1815,7 @@ describe('validation marks the reach of a range claim, and never repairs it', ()
     const tied = withK({ L: '0.5u', W: '10u', vgs: '0.6', vds: 'V_x' }, { V_x: 'V_t' });
     expect(warnings(tied)).toEqual([]);
     expect(notes(tied)).toEqual([
-      'range end "hi" moves the "vds" of the givens at "k", whose current is read from the table ' +
+      'range end "hi" moves the "vds" in the sizing inputs of "k", and that device\'s current is read from the table ' +
         'rather than given — that current is different there, and so is any current derived from it',
     ]);
     // Given its current as well, the same device's current is the authored one: no note.
@@ -1845,8 +1845,8 @@ describe('validation marks the reach of a range claim, and never repairs it', ()
     });
     expect(warnings(doc)).toEqual([]);
     expect(notes(doc)).toEqual([
-      expect.stringMatching(/^range end "hi" changes the current in the givens at "r"/),
-      expect.stringMatching(/^range end "hi" moves the "vgs" of the givens at "k"/),
+      expect.stringMatching(/^range end "hi" changes the current set in the sizing inputs of "r"/),
+      expect.stringMatching(/^range end "hi" moves the "vgs" in the sizing inputs of "k"/),
     ]);
   });
 
@@ -1869,8 +1869,8 @@ describe('validation marks the reach of a range claim, and never repairs it', ()
       ],
     });
     expect(notes(doc)).toEqual([
-      expect.stringMatching(/^range end "hi" moves the "vds" of the givens at "t"/),
-      expect.stringMatching(/^range end "hi" changes the current in the givens at "k"/),
+      expect.stringMatching(/^range end "hi" moves the "vds" in the sizing inputs of "t"/),
+      expect.stringMatching(/^range end "hi" changes the current set in the sizing inputs of "k"/),
     ]);
     // With `t` given its current instead, that current is held and `k` is not reached.
     const typed = parent({
@@ -1927,7 +1927,7 @@ describe('validation marks the reach of a range claim, and never repairs it', ()
       operatingRange: [{ name: 'hi', set: { V_o: 'V_o_hi' } }],
     };
     expect(notes(doc)).toEqual([
-      expect.stringMatching(/^range end "hi" moves the "vds" of the givens at "t"/),
+      expect.stringMatching(/^range end "hi" moves the "vds" in the sizing inputs of "t"/),
     ]);
   });
 
@@ -1953,7 +1953,7 @@ describe('validation marks the reach of a range claim, and never repairs it', ()
     );
     expect(w).toHaveLength(1);
     expect(w[0]).toMatch(
-      /range end "hi" reaches the givens at "k", which fix a width, through "vsb"/,
+      /range end "hi" reaches the sizing inputs of "k", which fix a width, through "vsb"/,
     );
   });
 
@@ -1965,7 +1965,7 @@ describe('validation marks the reach of a range claim, and never repairs it', ()
       withK({ L: '0.5u', W: '10u * V_x', gm_id: '10', vds: '0.6' }, { V_x: 'V_t' }),
     );
     expect(w).toHaveLength(1);
-    expect(w[0]).toMatch(/range end "hi" moves the "W" of the givens at "k" — it sizes a/);
+    expect(w[0]).toMatch(/range end "hi" moves the "W" in the sizing inputs of "k" — it sizes a/);
   });
 
   it('reads a gate-tied device whose current a hold balances as one read from the table', () => {
@@ -1991,7 +1991,7 @@ describe('validation marks the reach of a range claim, and never repairs it', ()
       ],
     };
     expect(notes(parent(budget))).toEqual([
-      expect.stringMatching(/^range end "hi" changes the current in the givens at "k"/),
+      expect.stringMatching(/^range end "hi" changes the current set in the sizing inputs of "k"/),
     ]);
     expect(notes(balanced(budget, 'k'))).toEqual([]);
     const gate = {
@@ -2006,7 +2006,7 @@ describe('validation marks the reach of a range claim, and never repairs it', ()
     expect(notes(parent(gate))).toEqual([]);
     expect(warnings(balanced(gate, 'k'))).toEqual([]);
     expect(notes(balanced(gate, 'k'))).toEqual([
-      'range end "hi" moves the "vgs" of the givens at "k", whose current is read from the table ' +
+      'range end "hi" moves the "vgs" in the sizing inputs of "k", and that device\'s current is read from the table ' +
         'rather than given — that current is different there, and so is any current derived from it',
     ]);
     // And the current it reads moves whatever takes a share of it.
@@ -2025,8 +2025,8 @@ describe('validation marks the reach of a range claim, and never repairs it', ()
       ],
     };
     expect(notes(balanced(share, 't'))).toEqual([
-      expect.stringMatching(/^range end "hi" moves the "vgs" of the givens at "t"/),
-      expect.stringMatching(/^range end "hi" changes the current in the givens at "k"/),
+      expect.stringMatching(/^range end "hi" moves the "vgs" in the sizing inputs of "t"/),
+      expect.stringMatching(/^range end "hi" changes the current set in the sizing inputs of "k"/),
     ]);
     expect(notes(parent(share))).toEqual([]);
   });

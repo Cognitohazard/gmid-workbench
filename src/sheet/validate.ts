@@ -34,6 +34,7 @@ import {
   blockPath,
   idSepProblem,
   AXES_LOCATION,
+  axisEligible,
   axisOrder,
   MAX_BLOCK_DEPTH,
   docExpressions,
@@ -1555,21 +1556,22 @@ function complianceReach(doc: SheetDoc): QAWarning[] {
     (a) => typeof a?.param === 'string',
   );
   if (axes.length)
-    claims.push({ who: 'the operating axes', at: AXES_LOCATION, moves: axes.map((a) => a.param) });
+    claims.push({ who: 'the operating range', at: AXES_LOCATION, moves: axes.map((a) => a.param) });
   for (const { who, at, moves } of claims) {
     for (const { path, givens, reached } of reachedGivens(doc, moves)) {
       const readsMoved = (expr: unknown): boolean =>
         typeof expr === 'string' && namesOf(expr).some((n) => reached.has(n));
       const keyMoved = (k: string): boolean =>
         givenIsExpression(k) && readsMoved(givens[k as never]);
-      const where = path === 'givens' ? "this sheet's own givens" : `the givens at "${path}"`;
+      const where =
+        path === 'givens' ? "this sheet's own sizing inputs" : `the sizing inputs of "${path}"`;
       /** The note for a device whose current the range end reads from the table rather than
        *  holds, and moves the operating point of through `point`. */
       const readCurrentMoves = (point: string[]): QAWarning => ({
         rule: 'sheet-range',
         severity: 'info',
         message:
-          `${who} moves the ${quoted(point)} of ${where}, whose current is read ` +
+          `${who} moves the ${quoted(point)} in ${where}, and that device's current is read ` +
           `from the table rather than given — that current is different there, and so is any ` +
           `current derived from it`,
         location: at,
@@ -1599,7 +1601,7 @@ function complianceReach(doc: SheetDoc): QAWarning[] {
             rule: 'sheet-range',
             severity: 'warning',
             message:
-              `${who} moves the ${quoted(geometry)} of ${where} — it sizes a ` +
+              `${who} moves the ${quoted(geometry)} in ${where} — it sizes a ` +
               `DIFFERENT transistor there, so what it reports is not this design measured at ` +
               `another condition`,
             location: at,
@@ -1619,7 +1621,7 @@ function complianceReach(doc: SheetDoc): QAWarning[] {
             severity: 'warning',
             message:
               `${who} reaches ${where}, which fix a width, through ${quoted(bias)} — ` +
-              `width-first givens keep their authored operating-point spec at a range end, which ` +
+              `sizing inputs that fix a width keep their authored operating-point spec at a range end, which ` +
               `holds the same device only when the end moves vds alone`,
             location: at,
           });
@@ -1646,9 +1648,9 @@ function complianceReach(doc: SheetDoc): QAWarning[] {
           rule: 'sheet-range',
           severity: 'info',
           message:
-            `${who} changes the current in ${where}: its expression reads ` +
+            `${who} changes the current set in ${where}: its expression reads ` +
             `${quoted(through)}, which ${through.length > 1 ? 'move' : 'moves'} there, so the ` +
-            `device is held at its width and carries a different current`,
+            `device keeps its width and carries a different current`,
           location: at,
         });
       }
@@ -2407,7 +2409,7 @@ function rangeProblems(doc: SheetDoc): QAWarning[] {
             location: name,
             about: { kind: 'entry', field: 'set', key: k, problem: 'unknown-name' },
           });
-        } else if (engineSolved(p) || holds(p)) {
+        } else if (!axisEligible(p)) {
           out.push({
             rule: 'sheet-range',
             severity: 'error',
@@ -2478,7 +2480,7 @@ function axisProblems(doc: SheetDoc): QAWarning[] {
     seen.add(param);
     const p = paramByName.get(param);
     if (!p) error(`the operating axis "${param}" moves a name that is not a param of this sheet`);
-    else if (engineSolved(p) || holds(p))
+    else if (!axisEligible(p))
       error(
         engineSolved(p)
           ? `the operating axis "${param}" moves a param the engine solves — the solve would discard it`
