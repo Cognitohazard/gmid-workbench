@@ -233,7 +233,15 @@ function deviceKeyOf(t: DeviceTable): [string, string, DevicePolarity] {
  *  the bench's resolver aliases each member's own value here to its device so bindings written
  *  before such a merge keep resolving. */
 export function deviceUidOf(t: DeviceTable): string {
-  return JSON.stringify(deviceKeyOf(t));
+  const [pdk, device, polarity] = deviceKeyOf(t);
+  return deviceUidFrom({ pdk, device, polarity });
+}
+
+/** The identity a device with this tuple would carry — the serialization `deviceUidOf` writes,
+ *  for a caller that must name a device no loaded table declares (a binding to the counterpart a
+ *  process does not hold). The tuple is taken as normalized. */
+export function deviceUidFrom(id: DeviceIdentity): string {
+  return JSON.stringify([id.pdk, id.device, id.polarity]);
 }
 
 /** The grouping tuple a device identity was built from. */

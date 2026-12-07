@@ -27,6 +27,7 @@
     DERIVED_QUANTITIES,
     cloneDoc,
     withParams,
+    resolveSheetRefs,
     type CharacterizedDevice,
     type ConditionDimension,
     type QAWarning,
@@ -103,6 +104,31 @@
     provenanceOf,
     REGISTRY_VERSION,
   } from './families';
+  import ProcessSwitch from './ProcessSwitch.svelte';
+  import {
+    asks,
+    bindingFor,
+    deviceName,
+    landing,
+    outsideValues,
+    pairKey,
+    parsePairKey,
+    parsePicks,
+    planSwitch,
+    POLARITY_WORD,
+    polarityOf,
+    PICKS_KEY,
+    processesOf,
+    processKeyOf,
+    refusal,
+    slotsOf,
+    spanText,
+    updateBlockAt,
+    type Plan,
+    type Process,
+    type StoredPicks,
+  } from './processswitch';
+  import { sheetRefIndex } from './sheetlib.svelte';
 
   // The device-level core is the single source of truth. Devices are loaded at runtime by
   // importing a mostab file; the app boots EMPTY (no built-in data) and shows a load prompt
@@ -1122,6 +1148,10 @@
     // The sizer's persisted problem is design data too: "forget everything" must
     // leave no retained record the UI can no longer show or delete.
     removeJSON(SIZER_KEY);
+    // So are the device picks the process switch remembered.
+    savePicks({});
+    lastSwitch = null;
+    switchPlan = null;
     // So are the solver settings the bench evaluated under: clearing the bench returns them to
     // their defaults and retains nothing.
     resetSolverSettings();
@@ -1162,44 +1192,274 @@
   // ── Topology picker (the "which design-type" workflow). Same shape as the sizer: App owns
   // the toggle and renders it while open, inside the device guard — the search needs a table.
   let pickerOpen = $state(false);
+
+  // ── The process switch. The header names the process of the active device; another process is
+  // one click away, and the click moves the active device and every block bound by name to a
+  // device of the same polarity there (processswitch.ts). The record of the last switch keeps what
+  // it wrote, so "switch back" restores exactly that and nothing the designer changed since.
+  const processes = $derived(processesOf(devices));
+  const activeProcess = $derived(
+    primaryDevice ? processes.find((p) => p.key === processKeyOf(primaryDevice)) : undefined,
+  );
+  /** Picks remembered per ordered pair of processes. Stored in this browser, listed under ⚙ with
+   *  a delete for each, and removed by "clear all". */
+  let picks = $state<StoredPicks>(loadJSON(PICKS_KEY, parsePicks, () => ({})));
+  function savePicks(next: StoredPicks): void {
+    picks = next;
+    if (Object.keys(next).length) saveJSON(PICKS_KEY, next);
+    else removeJSON(PICKS_KEY);
+  }
+  function forgetPair(k: string): void {
+    const { [k]: _drop, ...rest } = picks;
+    savePicks(rest);
+  }
+  /** The label of a stored pair, by the processes' names where they are loaded. */
+  const pairLabel = (k: string): string => {
+    const pair = parsePairKey(k);
+    const name = (key: string) =>
+      processes.find((p) => p.key === key)?.label ?? (key || 'no process declared');
+    return pair ? `${name(pair[0])} → ${name(pair[1])}` : k;
+  };
+  /** Every sheet open on the dashboard, in every tab. */
+  const sheetPanels = (): { id: string; doc: SheetDoc }[] =>
+    (dashboard?.tabs ?? []).flatMap((t) =>
+      t.panels
+        .filter((p) => p.render === 'sheet' && p.sheet)
+        .map((p) => ({ id: p.id, doc: p.sheet! })),
+    );
+  let switchPlan = $state.raw<Plan | null>(null);
+  type SwitchRecord = {
+    from: Process;
+    to: Process;
+    lines: string[];
+    remembered: string | undefined;
+    writes: { panelId: string; path: readonly number[]; before: string; after: string }[];
+    activeBefore: string;
+    stays: string[];
+    /** The picks this switch was made with, offered again by "change mapping". */
+    chosen: Record<string, string>;
+  };
+  let lastSwitch = $state.raw<SwitchRecord | null>(null);
+
+  function planTo(to: Process, prefer?: Record<string, string>): Plan | undefined {
+    if (!primaryDevice || !activeProcess) return undefined;
+    const slots = sheetPanels().flatMap((p) => slotsOf(p.id, p.doc));
+    const remembered = prefer ?? picks[pairKey(activeProcess.key, to.key)] ?? {};
+    return planSwitch(devices, deviceOf, primaryDevice, slots, activeProcess, to, remembered);
+  }
+  function pickProcess(to: Process): void {
+    const plan = planTo(to);
+    if (!plan) return;
+    if (asks(plan) || refusal(plan)) switchPlan = plan;
+    else applySwitch(plan, new Map(plan.rows.map((r) => [r.source.deviceUid, r.pick])), false);
+  }
+  /** Where the active device lands under these picks, and the table each binding reads there. */
+  function readerUnder(
+    plan: Plan,
+    chosen: ReadonlyMap<string, CharacterizedDevice | undefined>,
+  ): {
+    target: CharacterizedDevice | undefined;
+    tableFor: (b: string | undefined) => DeviceTable | undefined;
+  } {
+    const key = conditionKeyOf((device ?? primaryDevice!.conditions[0]).id);
+    const moved = (f: CharacterizedDevice | undefined): CharacterizedDevice | undefined =>
+      f && plan.rows.some((r) => r.source.deviceUid === f.deviceUid) ? chosen.get(f.deviceUid) : f;
+    const target = moved(primaryDevice);
+    return {
+      target,
+      tableFor: (b) => {
+        const f = b === undefined ? target : moved(deviceOf(b));
+        return f ? landing(f, key) : undefined;
+      },
+    };
+  }
+  function outsideUnder(plan: Plan, chosen: ReadonlyMap<string, CharacterizedDevice | undefined>) {
+    const { tableFor } = readerUnder(plan, chosen);
+    return outsideIn(tableFor);
+  }
+  /** The typed values of every open sheet that lie outside the tables reading them. */
+  function outsideIn(tableFor: (b: string | undefined) => DeviceTable | undefined) {
+    const refs = sheetRefIndex();
+    return sheetPanels().flatMap((p) =>
+      outsideValues(resolveSheetRefs(p.doc, refs).doc, tableFor).map((o) => ({
+        ...o,
+        sheet: p.doc.title,
+      })),
+    );
+  }
+  function conditionsText(to: Process, target: CharacterizedDevice | undefined): string {
+    if (!target) return `${to.label} has no device for the active device to move to.`;
+    const n = target.keys.length;
+    const which = target.keys.map((k) => conditionLabel(k)).join(', ');
+    return n === 1
+      ? `${to.label} holds ${target.device} at ${which} only, so a sheet is checked at 1 condition.`
+      : `${to.label} holds ${target.device} at ${n} conditions (${which}).`;
+  }
+  function conditionsUnder(
+    plan: Plan,
+    chosen: ReadonlyMap<string, CharacterizedDevice | undefined>,
+  ): string {
+    return conditionsText(plan.to, readerUnder(plan, chosen).target);
+  }
+
+  function applySwitch(
+    plan: Plan,
+    chosen: ReadonlyMap<string, CharacterizedDevice | undefined>,
+    remember: boolean,
+  ): void {
+    if (!dashboard || !device || refusal(plan)) return;
+    const { target } = readerUnder(plan, chosen);
+    const key = conditionKeyOf(device.id);
+    const writes: SwitchRecord['writes'] = [];
+    for (const r of plan.rows)
+      for (const s of r.slots)
+        writes.push({
+          panelId: s.panelId,
+          path: s.path,
+          before: s.binding,
+          after: bindingFor(r, chosen.get(r.source.deviceUid), plan.to),
+        });
+    for (const t of dashboard.tabs)
+      for (const p of t.panels) {
+        const mine = writes.filter((w) => w.panelId === p.id);
+        if (!mine.length || !p.sheet) continue;
+        let doc = p.sheet;
+        for (const w of mine) doc = updateBlockAt(doc, w.path, (u) => ({ ...u, device: w.after }));
+        p.sheet = doc;
+      }
+    const pair = pairKey(plan.from.key, plan.to.key);
+    const asked = plan.rows.filter((r) => r.candidates.length > 1);
+    if (asked.length && switchPlan) {
+      if (remember)
+        savePicks({
+          ...picks,
+          [pair]: Object.fromEntries(
+            asked.flatMap((r) => {
+              const c = chosen.get(r.source.deviceUid);
+              return c ? [[r.source.deviceUid, c.deviceUid]] : [];
+            }),
+          ),
+        });
+      else if (picks[pair]) forgetPair(pair);
+    }
+    const lines = plan.rows.map((r) => {
+      const word = POLARITY_WORD[polarityOf(r.source)];
+      const c = chosen.get(r.source.deviceUid);
+      const how = !c
+        ? `${plan.to.label} holds none, so ${r.slots.map((s) => s.block).join(', ')} ${r.slots.length === 1 ? 'is' : 'are'} left unbound`
+        : r.candidates.length === 1
+          ? `the only ${word}`
+          : r.remembered && c === r.pick
+            ? `remembered pick of ${r.candidates.length}`
+            : `your pick of ${r.candidates.length}`;
+      const n = r.slots.length;
+      const what = [
+        r.active ? 'the active device' : '',
+        n ? `${n} ${n === 1 ? 'block' : 'blocks'}` : '',
+      ]
+        .filter(Boolean)
+        .join(', ');
+      return `${word} ${r.source.device} → ${c ? c.device : 'nothing'} (${how}; ${what})`;
+    });
+    const activeBefore = tableUid(device);
+    switchPlan = null;
+    if (target) {
+      const i = indexOfUid.get(tableUid(landing(target, key)));
+      if (i !== undefined) select(i);
+    }
+    lastSwitch = {
+      from: plan.from,
+      to: plan.to,
+      lines,
+      remembered:
+        asked.length && (remember || plan.rows.some((r) => r.remembered)) ? pair : undefined,
+      writes,
+      activeBefore,
+      stays: plan.stays.map((s) => `${s.slot.block} stays (${s.on})`),
+      chosen: Object.fromEntries(
+        plan.rows.flatMap((r) => {
+          const c = chosen.get(r.source.deviceUid);
+          return c ? [[r.source.deviceUid, c.deviceUid]] : [];
+        }),
+      ),
+    };
+  }
+  /** Undo the last switch: each binding it wrote goes back where it still reads as written, and
+   *  the active table returns when it is still loaded. */
+  function switchBack(): SwitchRecord | null {
+    const rec = lastSwitch;
+    if (!rec || !dashboard) return null;
+    for (const t of dashboard.tabs)
+      for (const p of t.panels) {
+        const mine = rec.writes.filter((w) => w.panelId === p.id);
+        if (!mine.length || !p.sheet) continue;
+        let doc = p.sheet;
+        for (const w of mine)
+          doc = updateBlockAt(doc, w.path, (u) =>
+            u.device === w.after ? { ...u, device: w.before } : u,
+          );
+        p.sheet = doc;
+      }
+    const i = indexOfUid.get(rec.activeBefore);
+    if (i !== undefined) select(i);
+    lastSwitch = null;
+    return rec;
+  }
+  function changeMapping(): void {
+    const rec = switchBack();
+    if (!rec) return;
+    const plan = planTo(rec.to, rec.chosen);
+    // Asked again whatever is remembered: the designer asked to change it.
+    if (plan) switchPlan = { ...plan, rows: plan.rows.map((r) => ({ ...r, remembered: false })) };
+  }
+  /** The typed values outside the tables the bench reads now, for the banner after a switch. */
+  const outsideNow = $derived.by(() => {
+    if (!lastSwitch) return [];
+    const key = device ? conditionKeyOf(device.id) : undefined;
+    return outsideIn((b) => {
+      if (b === undefined) return device;
+      const f = deviceOf(b);
+      return f && key ? landing(f, key) : undefined;
+    });
+  });
+  // A switch whose process is no longer the bench's (a table selected elsewhere, a clear) has
+  // nothing left to undo from the banner.
+  $effect(() => {
+    if (lastSwitch && activeProcess?.key !== lastSwitch.to.key) lastSwitch = null;
+  });
 </script>
 
 <header>
   <h1>gm/ID Workbench</h1>
+  {#if primaryDevice && device}
+    <span class="vr" aria-hidden="true"></span>
+    <ProcessSwitch
+      {processes}
+      active={activeProcess}
+      plan={switchPlan}
+      {outsideUnder}
+      {conditionsUnder}
+      onpick={pickProcess}
+      onconfirm={(chosen, remember) => switchPlan && applySwitch(switchPlan, chosen, remember)}
+      oncancel={() => (switchPlan = null)}
+    />
+    <!-- The conditions the active device is characterized at; the one the bench reads is ringed. -->
+    <span class="hgrp" data-header-conditions>
+      <span class="hlab">Conditions</span>
+      {#each primaryDevice.keys as k (conditionLabel(k))}
+        <span
+          class="chip cond"
+          class:on={conditionLabel(k) === conditionLabel(device)}
+          data-condition={conditionLabel(k)}>{conditionLabel(k)}</span
+        >
+      {/each}
+    </span>
+  {/if}
   <datalist id="exprs">
     {#each exprOptions as o}
       <option value={o.value} label={o.label}></option>
     {/each}
   </datalist>
-  {#if dashboard}
-    <label class="axis"
-      >sweep
-      <select
-        value={sweep}
-        onchange={(e) => dashboard && (dashboard.sweep = e.currentTarget.value)}
-      >
-        {#each multiAxes as ax}<option value={ax}>{ax}</option>{/each}
-      </select>
-    </label>
-    <Help text={CONTROL_HELP.sweep} />
-    {#if dashboard.sweep !== sweep}<span class="sweepnote" data-sweep-note
-        >{dashboard.sweep} is not swept by this device — {sweep} is used, and the layout keeps {dashboard.sweep}</span
-      >{/if}
-    {#each shownBiasAxes as a}
-      <label class="slider">
-        {a.name}
-        <input
-          type="range"
-          min={a.values[0]}
-          max={a.values[a.values.length - 1]}
-          step={niceStep(a.values[0], a.values[a.values.length - 1])}
-          bind:value={sharedBias[a.name]}
-        />
-        <span class="val">{formatEng(sharedBias[a.name])}{axisUnit(a.name)}</span>
-        <Help text={CONTROL_HELP.bias} />
-      </label>
-    {/each}
-  {/if}
   <span class="grow"></span>
   {#if device}
     <!-- Escape-to-dismiss is a keyboard ENHANCEMENT on a natively interactive disclosure -->
@@ -1344,10 +1604,113 @@
           <option value="session">this session only</option>
         </select>
       </label>
+      <!-- Stored data, shown and deletable where it is kept: the device picks the process switch
+           remembers. -->
+      <div class="prow picks" data-remembered-picks>
+        <span>remembered device picks</span>
+        {#if Object.keys(picks).length}
+          <ul>
+            {#each Object.entries(picks) as [k, m] (k)}
+              <li data-remembered-pair={pairLabel(k)}>
+                {pairLabel(k)}: {Object.entries(m)
+                  .map(([a, b]) => `${deviceName(a)} → ${deviceName(b)}`)
+                  .join(', ')}
+                <button
+                  class="btn quiet"
+                  onclick={() => forgetPair(k)}
+                  aria-label={`forget the picks for ${pairLabel(k)}`}
+                  data-forget-pair>×</button
+                >
+              </li>
+            {/each}
+          </ul>
+        {:else}
+          <i>none</i>
+        {/if}
+      </div>
     </div>
   </details>
 </header>
+<!-- The viewer's sweep and bias controls: what every chart on the dashboard is drawn against. -->
+{#if dashboard}
+  <div class="viewbar" data-viewbar>
+    <label class="axis"
+      >sweep
+      <select
+        value={sweep}
+        onchange={(e) => dashboard && (dashboard.sweep = e.currentTarget.value)}
+      >
+        {#each multiAxes as ax}<option value={ax}>{ax}</option>{/each}
+      </select>
+    </label>
+    <Help text={CONTROL_HELP.sweep} />
+    {#if dashboard.sweep !== sweep}<span class="sweepnote" data-sweep-note
+        >{dashboard.sweep} is not swept by this device — {sweep} is used, and the layout keeps {dashboard.sweep}</span
+      >{/if}
+    {#each shownBiasAxes as a}
+      <label class="slider">
+        {a.name}
+        <input
+          type="range"
+          min={a.values[0]}
+          max={a.values[a.values.length - 1]}
+          step={niceStep(a.values[0], a.values[a.values.length - 1])}
+          bind:value={sharedBias[a.name]}
+        />
+        <span class="val">{formatEng(sharedBias[a.name])}{axisUnit(a.name)}</span>
+        <Help text={CONTROL_HELP.bias} />
+      </label>
+    {/each}
+  </div>
+{/if}
 
+{#if lastSwitch}
+  {@const sw = lastSwitch}
+  <!-- What the last process switch did, with its undo. Typed values are never changed by it: one
+       outside the new tables is named here and marked amber on its field. -->
+  <div class="banner info switched" data-switch-banner>
+    <span class="g">i</span>
+    <p>
+      Switched to <span class="v">{sw.to.label}</span>. {sw.lines.join('; ')}.
+      {#if sw.stays.length}{sw.stays.join('; ')}.{/if}
+      {#if sw.remembered}Remembered for {sw.from.label} → {sw.to.label}.{/if}
+      {#if outsideNow.length}
+        <b
+          >{outsideNow.length === 1
+            ? 'One typed value lies'
+            : `${outsideNow.length} typed values lie`} outside {sw.to.label}'s tables:</b
+        >
+        {outsideNow
+          .map(
+            (o) =>
+              `${o.param} ${formatQuantity(o.value, o.unit)} in ${o.sheet} (${o.device}: ${spanText(o)})`,
+          )
+          .join('; ')}. Everything that reads {outsideNow.length === 1 ? 'it' : 'them'} is withheld.
+      {:else}
+        No typed value lies outside {sw.to.label}'s tables.
+      {/if}
+      {conditionsText(sw.to, primaryDevice)}
+    </p>
+    <span class="act">
+      <button class="btn quiet" onclick={changeMapping} data-switch-change>Change mapping</button>
+      {#if sw.remembered}
+        {@const k = sw.remembered}
+        <button
+          class="btn quiet"
+          onclick={() => {
+            forgetPair(k);
+            if (lastSwitch) lastSwitch = { ...lastSwitch, remembered: undefined };
+          }}
+          data-switch-forget>Forget</button
+        >
+      {/if}
+      <button class="btn quiet" onclick={switchBack} data-switch-back
+        >Switch back to {sw.from.label}</button
+      >
+      <button class="btn quiet" onclick={() => (lastSwitch = null)} aria-label="dismiss">×</button>
+    </span>
+  </div>
+{/if}
 {#if layoutLost}
   <!-- The saved layout lost tabs or panels on restore. Held: nothing is saved until the user keeps
        what was restored, so the stored layout is still there for a build that reads it. -->
@@ -1781,17 +2144,73 @@
   header {
     position: relative; /* anchors the appearance panel (⚙), pinned top-right below */
     display: flex;
-    align-items: baseline;
-    gap: 1rem;
+    align-items: center;
+    gap: 0.875rem;
     flex-wrap: wrap;
+    min-height: var(--h-header);
+    /* The page is a column that fits the window: a wrapped header grows rather than shrinking
+       under the rows below it. */
+    flex-shrink: 0;
+    box-sizing: border-box;
     /* right padding reserves the corner the absolutely-positioned ⚙ occupies, so wrapping
        toolbar items never slide under it. */
-    padding: 0.5rem 3rem 0.5rem 0.75rem;
+    padding: 0.25rem 3rem 0.25rem 0.75rem;
     border-bottom: 1px solid var(--rule);
   }
   h1 {
-    font-size: 1rem;
+    font-size: 0.875rem;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
     margin: 0;
+  }
+  .viewbar {
+    flex-shrink: 0;
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 1rem;
+    padding: var(--s-1) var(--s-3);
+    border-bottom: 1px solid var(--rule);
+  }
+  .vr {
+    width: 1px;
+    height: 1.25rem;
+    background: var(--rule);
+  }
+  .hgrp {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--s-1);
+  }
+  .hlab {
+    font-size: 0.6875rem;
+    color: var(--faint);
+    font-weight: 600;
+    margin-right: var(--s-0);
+  }
+  .banner.switched {
+    margin: var(--s-2) var(--s-3) 0;
+    flex-wrap: wrap;
+  }
+  /* The sentence takes the width; on a narrow window the actions wrap under it. */
+  .banner.switched p {
+    flex: 1 1 18rem;
+  }
+  .banner.switched .act {
+    flex-wrap: wrap;
+  }
+  .prow.picks {
+    display: block;
+  }
+  .prow.picks ul {
+    margin: var(--s-1) 0 0;
+    padding-left: var(--s-4);
+  }
+  .prow.picks i {
+    color: var(--muted);
+    margin-left: var(--s-2);
   }
   .axis {
     display: inline-flex;

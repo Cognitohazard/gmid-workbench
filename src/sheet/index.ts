@@ -109,6 +109,7 @@ export * from './properties';
 export * from './examples';
 export * from './propose';
 export * from './spice';
+export * from './axisreads';
 
 /** What a public evaluation takes besides its document and its devices. */
 export interface RunOptions {
