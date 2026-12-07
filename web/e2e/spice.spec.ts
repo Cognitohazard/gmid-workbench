@@ -30,6 +30,7 @@ test('SPICE export: the 5T OTA is written as a netlist with its verdict, copied 
   );
   const verdict = await sp.locator('[data-feasibility]').getAttribute('data-verdict');
 
+  await sp.locator('.sexpmenu summary').click();
   await sp.locator('[data-spice-open]').click();
   const dlg = page.locator('[data-spice-export="netlist"]');
   await expect(dlg).toBeVisible();
@@ -81,7 +82,7 @@ test('SPICE export: the 5T OTA is written as a netlist with its verdict, copied 
   expect(await dlg.evaluate((d) => d.contains(document.activeElement))).toBe(true);
   await page.keyboard.press('Escape');
   await expect(dlg).toHaveCount(0);
-  await expect(sp.locator('[data-spice-open]')).toBeFocused();
+  await expect(sp.locator('.sexpmenu summary')).toBeFocused();
   expect(errors).toEqual([]);
 });
 
@@ -96,11 +97,12 @@ test('SPICE export: an undetermined design is refused, with the engine’s reaso
   await pickSheet(sp, 'SC settling to OTA spec');
   // A drain voltage the demo table does not hold: the design is undetermined.
   const vds = sp.locator('.svar[data-param="vds_in"] .num');
-  await vds.fill('0.18');
+  await vds.fill('1.5');
   await vds.blur();
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
   const reason = await sp.locator('[data-verdict-reason]').innerText();
 
+  await sp.locator('.sexpmenu summary').click();
   await sp.locator('[data-spice-open]').click();
   const dlg = page.locator('[data-spice-export="refused"]');
   await expect(dlg).toBeVisible();

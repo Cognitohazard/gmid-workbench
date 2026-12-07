@@ -8,9 +8,8 @@
     invertX,
     lookup,
     subsample,
-    formatEng,
     formatSI,
-    parseEng,
+    parseSI,
     noiseLabel,
     noiseSource,
     readsGamma,
@@ -21,11 +20,12 @@
     type OverlayLine,
   } from '@gmid/mostab-core';
   import type { Bench } from './families';
-  import { PALETTE, type ChartData, type CursorInfo } from './chart';
+  import { SERIES, type ChartData, type CursorInfo } from './chart';
   import { chartHost } from './chartHost.svelte';
   import { copyText, download } from './export';
   import { viridis, viridisGradient, LARGE_FAMILY } from './colormap';
   import { axisUnit, qLabel } from './labels';
+  import { fieldMark, fieldText, markInvalid } from './eng';
   import { QUANTITY_HELP, CONTROL_HELP } from './help';
   import Help from './Help.svelte';
   import SheetPanel from './SheetPanel.svelte';
@@ -37,6 +37,7 @@
     GM_ID,
     UNRESTORED_SHEET,
     type Panel,
+    type LegendConfig,
     type Scale,
   } from './dashboard';
   import { sizeMark } from './sizemark.svelte';
@@ -224,13 +225,17 @@
         : ov.lines.map((_, k) => k);
 
     const drawnMeta = keep.map((k) => ov.meta[k]);
+    // The four series hues tell at most four family values apart; more than that drawn at once
+    // take the colormap by value, so no two curves share a colour.
+    const hues = new Set(drawnMeta.map((m) => m.famValue)).size <= SERIES.length;
     const colourOf = (m: OverlayLine, pos: number): string => {
-      if (mode === 'colorbar')
+      if (mode === 'colorbar' || (!hues && Number.isFinite(m.famValue)))
         return viridis(nFam <= 1 ? 0.5 : (m.famValue - famMin) / (famMax - famMin || 1));
-      if (mode === 'sample') return PALETTE[pos % PALETTE.length]; // single device, sequential
-      // discrete: colour by family-value index so the same value matches across devices
+      if (mode === 'sample') return SERIES[pos % SERIES.length]; // single device, sequential
+      // discrete: colour by family-value index so the same value matches across devices, in the
+      // fixed series order s1–s4
       const fi = Number.isFinite(m.famValue) ? (famIndex.get(m.famValue) ?? pos) : pos;
-      return PALETTE[fi % PALETTE.length];
+      return SERIES[fi % SERIES.length];
     };
     // Tag each table by the parts of (device, corner, temp) that VARY across the drawn
     // set: overlaying four corners of one device tags curves "tt"/"ss"/"ff", not four
@@ -368,21 +373,28 @@
   }
 
   const fmt = (v: number | null | undefined) => (v == null || Number.isNaN(v) ? '—' : formatSI(v));
-  // Parse the "always include" field: comma-separated family values (engineering notation).
-  const parseIncludes = (s: string): number[] =>
-    s
+  // The "always include" field: comma-separated family values, read with SI prefixes in the
+  // family's unit. One value that cannot be read refuses the whole list, with the reason, and the
+  // list in force stays.
+  const famUnit = $derived(axisUnit(family) || undefined);
+  function commitIncludes(el: HTMLInputElement, lg: LegendConfig): void {
+    const values: number[] = [];
+    for (const t of el.value
       .split(',')
-      .map((t) => t.trim())
-      .filter(Boolean)
-      .map((t) => {
-        try {
-          return parseEng(t);
-        } catch {
-          return NaN;
-        }
-      })
-      .filter((x) => Number.isFinite(x))
-      .slice(0, 32);
+      .map((x) => x.trim())
+      .filter(Boolean)) {
+      try {
+        values.push(parseSI(t, famUnit));
+      } catch (e) {
+        markInvalid(el, `${(e as Error).message}; the list in force stays`);
+        return;
+      }
+    }
+    markInvalid(el, null);
+    const include = values.slice(0, 32);
+    el.value = include.map((v) => fieldText(v, famUnit)).join(', ');
+    onChange({ legend: { ...lg, include } });
+  }
 </script>
 
 {#snippet sw(color: string)}<i class="sw" style:background={color}></i>{/snippet}
@@ -492,14 +504,9 @@
               class="inc"
               placeholder="include e.g. 0.5, 0.7"
               title="family values to always show"
-              value={lg.include.map((v) => formatEng(v)).join(', ')}
-              onchange={(e) =>
-                onChange({
-                  legend: {
-                    ...lg,
-                    include: parseIncludes((e.currentTarget as HTMLInputElement).value),
-                  },
-                })}
+              use:fieldMark={lg.include}
+              value={lg.include.map((v) => fieldText(v, famUnit)).join(', ')}
+              onchange={(e) => commitIncludes(e.currentTarget, lg)}
             />
             <span class="of">{built.ov.famValues.length} total</span>
           {/if}

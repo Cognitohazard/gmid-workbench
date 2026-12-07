@@ -103,7 +103,14 @@
   import { untrack } from 'svelte';
   import { describeBinding, deviceLabel, type Bench } from './families';
   import { tableUid, verdictLoss, type CornersBefore } from './dashboard';
-  import { PALETTE, type ChartData } from './chart';
+  import {
+    SERIES,
+    LINE,
+    checkLineStyles,
+    type ChartData,
+    type ChartSpan,
+    type LineStyle,
+  } from './chart';
   import { chartHost } from './chartHost.svelte';
   import { axisUnit, qFormula, qLabel, mathText, mathPlain } from './labels';
   import { CONTROL_HELP, SOLVER_HELP, VERDICT_TITLE, NOT_YET, PARTIAL_VALUES } from './help';
@@ -112,12 +119,13 @@
   import SpiceExport from './SpiceExport.svelte';
   import PropertiesView from './PropertiesView.svelte';
   import { changedSolverSettings, settingText, solverSettings } from './solver.svelte';
-  import { commitEng, pct } from './eng';
+  import { commitEng, fieldMark, fieldText, pct } from './eng';
   import { sheetMenu, sheetRefIndex, withheldSheet } from './sheetlib.svelte';
   import { copyText, download } from './export';
   import { SheetEvaluator, type Answered, type JobOf } from './sheetEvaluator.svelte';
   import type { JobKind, JobResults } from './sheetjobs';
   import { viridis } from './colormap';
+  import { outsideValues, spanText as outsideSpan, updateBlockAt } from './processswitch';
 
   let {
     cfg: stored,
@@ -578,6 +586,16 @@
    *  bound table (the sign hints). The evaluations project in the worker through the same core
    *  function, so nothing on the panel can mix conditions the verdict above it did not. */
   const resolveDevice = $derived(refKey ? projectingResolver(bench.deviceOf, refKey) : undefined);
+  /** Typed values a device reads as a table coordinate that lie outside that table, by param:
+   *  the field is marked and names the range the table holds. The engine refuses the read
+   *  itself; this says which number the designer typed caused it. */
+  const outsideMarks = $derived(
+    new Map(
+      outsideValues(rr.doc, (binding) => (binding ? resolveDevice?.(binding) : refTable)).map(
+        (o) => [o.param, o],
+      ),
+    ),
+  );
 
   // ── The verdict on screen, as the core gives it. On one condition the badge reads the reference
   // run's own verdict: the design's where it is sized, the held design's where it is held. The
@@ -1383,8 +1401,9 @@
     return [...ids];
   });
 
-  // One line per check, margin as a percentage; advisory checks dashed (never gate). The
-  // y = 0 gridline is where a check sits exactly on its limit; PALETTE cycles the colours by default.
+  // One line per check, margin as a percentage, styled by the check's kind and then its order:
+  // requirements in the four series hues, advisory checks grey and dashed (never gate), physical
+  // limits thin ink. The y = 0 line, in ink, is where a check sits exactly on its limit.
   //
   // The y window is FIXED at ±MARGIN_CLIP%. Checks like slew rate scale linearly with the swept
   // current and run to several thousand percent, which auto-scales every check near its boundary
@@ -1392,18 +1411,75 @@
   // fall outside the window, so every feasibility edge survives; the data stays true (the chart
   // clips the view, the numbers are not clamped) and the checks table carries exact values.
   const MARGIN_CLIP = 100;
+  /** One style per drawn line, in the order the chart strokes them; the key reads the same. */
+  const lineStyles = $derived.by((): LineStyle[] => {
+    if (!swept) return [];
+    if (plotted) return [{ color: SERIES[0], width: LINE.requirement, dash: null, label: true }];
+    return checkLineStyles(swept.checks.map((r) => r.kind));
+  });
+  /** Where along the knob the engine did not calculate the design: each run of samples whose
+   *  verdict is undetermined (or absent) and where none of the sheet's requirements has a margin,
+   *  from the last calculated sample before it to the first after it — or to a window edge pinned
+   *  between them. A sample where only some requirement could not be evaluated is not hatched. A
+   *  check the problem does not touch (a block sized apart from it) keeps its line across the
+   *  hatch, as the engine keeps its value. A run where a device is read beyond its table is named
+   *  so, the words the window sentence uses for it. */
+  const uncalculated = $derived.by((): ChartSpan[] => {
+    if (!swept || swept.x.length === 0) return [];
+    const x = swept.x;
+    const reqs = swept.checks.filter((c) => c.kind === 'spec' && !c.rangeEnd);
+    const off = swept.verdicts.map(
+      (v, k) => (v == null || v === 'undetermined') && reqs.every((c) => c.marginPct[k] == null),
+    );
+    const out: ChartSpan[] = [];
+    for (let i = 0; i < x.length; i++) {
+      if (!off[i]) continue;
+      let j = i;
+      while (j + 1 < x.length && off[j + 1]) j++;
+      let lo = i > 0 ? x[i - 1] : x[i];
+      let hi = j + 1 < x.length ? x[j + 1] : x[j];
+      let beyond = swept.outside.slice(i, j + 1).some((o) => o.length > 0);
+      for (const w of swept.windows ?? []) {
+        // A window that ends between the samples because the design is not calculated past it.
+        if (i > 0 && w.above?.length === 0 && w.hi > lo && w.hi < x[i]) {
+          lo = w.hi;
+          beyond ||= (w.aboveOutside?.length ?? 0) > 0;
+        }
+        if (j + 1 < x.length && w.below?.length === 0 && w.lo < hi && w.lo > x[j]) {
+          hi = w.lo;
+          beyond ||= (w.belowOutside?.length ?? 0) > 0;
+        }
+      }
+      if (hi > lo) out.push({ lo, hi, label: beyond ? 'beyond the table' : 'not calculated' });
+      i = j;
+    }
+    return out;
+  });
   const chartData = $derived.by((): ChartData | null => {
     if (!swept || swept.x.length === 0) return null;
+    const styled = {
+      lineColors: lineStyles.map((l) => l.color),
+      lineWidth: lineStyles.map((l) => l.width),
+      lineDash: lineStyles.map((l) => l.dash),
+      endLabels: lineStyles.map((l) => l.label),
+      spans: uncalculated,
+    };
     // One named result: its own scale, a gap wherever a sample does not determine it.
-    if (plotted) return curve ? { x: swept.x, lines: [curve.y], lineLabels: [curve.name] } : null;
+    if (plotted)
+      return curve ? { x: swept.x, lines: [curve.y], lineLabels: [curve.name], ...styled } : null;
     return {
       x: swept.x,
       lines: swept.checks.map((r) => r.marginPct.map((m) => (m == null ? null : m * 100))),
       lineLabels: swept.checks.map(checkLabel),
-      lineDash: swept.checks.map((r) => (r.kind === 'advisory' ? [4, 3] : null)),
+      ...styled,
       yRange: [-MARGIN_CLIP, MARGIN_CLIP],
     };
   });
+  /** The key's swatch for a line: its colour, width and dash, drawn as a short stroke. */
+  const swatchStyle = (l: LineStyle | undefined): string =>
+    l
+      ? `border-top: ${l.width}px ${l.dash ? 'dashed' : 'solid'} ${l.color}`
+      : 'border-top: 2px solid var(--ink)';
 
   // The contiguous span of the swept param where the design is feasible (the feasibility window)
   // — or, on a held sweep, where the held design complies at its own operating point.
@@ -1607,22 +1683,6 @@
   // `doc` with the block at `path` (a non-empty index path from the top sheet) replaced by
   // `fn(block)`, copying each doc on the way down; every block control edits the sheet this way. A
   // path through a block with no local doc (a live reference) changes nothing past that block.
-  function updateBlockAt(
-    doc: SheetDoc,
-    path: number[],
-    fn: (block: SheetBlock) => SheetBlock,
-    depth = 0,
-  ): SheetDoc {
-    return {
-      ...doc,
-      blocks: (doc.blocks ?? []).map((u, j) => {
-        if (j !== path[depth]) return u;
-        if (depth === path.length - 1) return fn(u);
-        return u.doc ? { ...u, doc: updateBlockAt(u.doc, path, fn, depth + 1) } : u;
-      }),
-    };
-  }
-
   // The AUTHORED block at `path` (childCard renders the resolved tree, which cannot tell
   // a live materialized ref from a hand-authored pinned ref+doc snapshot — only the raw
   // cfg can). Undefined once the path crosses into a referenced sheet's interior.
@@ -1646,7 +1706,7 @@
   // self-contained deliverable).
   // ── SPICE export: the run on screen written as a netlist, or refused with the engine's reason.
   let spiceOpen = $state(false);
-  /** The button the dialog was opened from, which takes focus back when it closes. */
+  /** The export menu the dialog was opened from, which takes focus back when it closes. */
   let spiceFrom: HTMLElement | undefined;
   const primaryPolarity = $derived(primary?.conditions[0]?.meta.polarity?.device);
   /** Whether a device is written with the sheet's own device, or bound to one of its own. A
@@ -2202,6 +2262,7 @@
 </script>
 
 {#snippet paramRow(p: SheetVar)}
+  {@const out = engineSolved(p) ? undefined : outsideMarks.get(p.name)}
   <label
     class="svar"
     title={p.note && mathPlain(p.note)}
@@ -2217,16 +2278,19 @@
     <input
       class="num"
       class:solved={engineSolved(p)}
+      class:out={!!out}
       type="text"
       inputmode="text"
       spellcheck="false"
       readonly={engineSolved(p)}
       tabindex={engineSolved(p) ? -1 : undefined}
       title={solvedHelp(p)}
+      use:fieldMark={p.value}
       value={notFound(p)
         ? '—'
-        : formatEng(engineSolved(p) ? (result?.values[p.name] ?? p.value) : p.value)}
-      onchange={(e) => commitEng(e.currentTarget, p.value, (v) => v != null && setParam(p.name, v))}
+        : fieldText(engineSolved(p) ? (result?.values[p.name] ?? p.value) : p.value, p.unit)}
+      onchange={(e) =>
+        commitEng(e.currentTarget, p.value, (v) => v != null && setParam(p.name, v), false, p.unit)}
     />
     {#if isSweepable(p)}
       <input
@@ -2249,6 +2313,11 @@
           data-search={p.name}>{searchText(r, p.unit)}</span
         >
       {/if}
+    {/if}
+    {#if out}
+      <span class="rng out vout" data-outside={p.name}
+        >! outside {out.device}'s tables: {outsideSpan(out)}</span
+      >
     {/if}
   </label>
 {/snippet}
@@ -2291,6 +2360,7 @@
         {@const decl = biasField(givens, ax)}
         {@const need = report?.needs?.includes(ax) ?? false}
         {@const beyond = beyondAxes(report).has(ax)}
+        {@const held = report?.bias?.[ax]}
         {#if isLiteral(decl)}
           <label
             class="bx"
@@ -2308,10 +2378,21 @@
               inputmode="text"
               spellcheck="false"
               placeholder={need ? 'set' : ''}
-              value={decl !== undefined ? formatEng(+decl) : (report?.bias?.[ax] ?? '')}
+              use:fieldMark={decl ?? held}
+              value={decl !== undefined
+                ? fieldText(+decl, 'V')
+                : held !== undefined
+                  ? fieldText(held, 'V')
+                  : ''}
               onchange={(e) =>
-                commitEng(e.currentTarget, report?.bias?.[ax], (v) => setBias(path, ax, v), true)}
-            /><i>V</i>
+                commitEng(
+                  e.currentTarget,
+                  report?.bias?.[ax],
+                  (v) => setBias(path, ax, v),
+                  true,
+                  'V',
+                )}
+            />
           </label>
         {:else}
           <span class="bx ro" title={CONTROL_HELP.givensBias}
@@ -2681,30 +2762,57 @@
           disabled={!result || !!restoreLost?.length}
           onclick={copyResults}>{copied ? 'copied ✓' : 'copy results'}</button
         >
-        <button
-          title={restoreLost?.length ? CONTROL_HELP.exportStored : CONTROL_HELP.exportSheet}
-          onclick={() => exportSheet(false)}>⤓ json</button
-        >
-        <button
-          title={spiceBlocked ?? CONTROL_HELP.exportSpice}
-          disabled={!!spiceBlocked}
-          onclick={(e) => {
-            spiceFrom = e.currentTarget;
-            spiceOpen = true;
+        <!-- The export menu: the sheet as authored and, when it refers to other sheets, flattened.
+             Escape-to-dismiss is a keyboard ENHANCEMENT on a natively interactive disclosure. -->
+        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+        <details
+          class="sexpmenu"
+          onkeydown={(e) => {
+            if (e.key !== 'Escape') return;
+            const d = e.currentTarget as HTMLDetailsElement;
+            d.open = false;
+            (d.querySelector('summary') as HTMLElement | null)?.focus();
           }}
-          data-spice-open>SPICE netlist…</button
         >
-        {#if hasRefs}
-          <button
-            disabled={flatBlocked || !!restoreLost?.length}
-            title={restoreLost?.length
-              ? CONTROL_HELP.restoreHeld
-              : flatBlocked
-                ? 'a reference did not resolve (see warnings) — a flattened export could not be self-contained'
-                : CONTROL_HELP.exportFlat}
-            onclick={() => exportSheet(true)}>⤓ flat</button
-          >
-        {/if}
+          <summary title="export this sheet">⤓ export</summary>
+          <div class="sexppop" role="menu">
+            <button
+              role="menuitem"
+              title={restoreLost?.length ? CONTROL_HELP.exportStored : CONTROL_HELP.exportSheet}
+              onclick={(e) => {
+                (e.currentTarget.closest('details') as HTMLDetailsElement).open = false;
+                exportSheet(false);
+              }}>sheet JSON</button
+            >
+            {#if hasRefs}
+              <button
+                role="menuitem"
+                disabled={flatBlocked || !!restoreLost?.length}
+                title={restoreLost?.length
+                  ? CONTROL_HELP.restoreHeld
+                  : flatBlocked
+                    ? 'a reference did not resolve (see warnings) — a flattened export could not be self-contained'
+                    : CONTROL_HELP.exportFlat}
+                onclick={(e) => {
+                  (e.currentTarget.closest('details') as HTMLDetailsElement).open = false;
+                  exportSheet(true);
+                }}>flattened JSON</button
+              >
+            {/if}
+            <button
+              role="menuitem"
+              disabled={!!spiceBlocked}
+              title={spiceBlocked ?? CONTROL_HELP.exportSpice}
+              onclick={(e) => {
+                const menu = e.currentTarget.closest('details') as HTMLDetailsElement;
+                menu.open = false;
+                spiceFrom = menu.querySelector('summary') ?? undefined;
+                spiceOpen = true;
+              }}
+              data-spice-open>SPICE netlist…</button
+            >
+          </div>
+        </details>
       </span>
     </div>
 
@@ -3280,7 +3388,8 @@
             <b>{active}</b>{#if swept.range === 'checked'}; a corner line is each design’s worst
               margin at that corner{/if}.
           {/if}
-          Above 0 the check passes; dashed lines are advisory; the view is cut at ±{MARGIN_CLIP}%.
+          Above 0 the check passes; requirements are in colour, advisory checks grey and dashed, physical
+          limits thin ink; the view is cut at ±{MARGIN_CLIP}%.
         </div>
       {/if}
       {#if rangeCount && swept.range !== 'checked'}
@@ -3294,24 +3403,42 @@
         <div class="scy" data-axis-title="y">
           {curve ? axisTitle(curve.name, curve.unit ?? '') : 'margin (%)'}
         </div>
-        <div class="pchart" bind:this={el}></div>
+        <div
+          class="pchart"
+          bind:this={el}
+          data-uncalculated={uncalculated.map((u) => `${fmt(u.lo)}–${fmt(u.hi)}`).join(' ')}
+        ></div>
         <div class="scx" data-axis-title="x">{axisTitle(active, sweptUnit)}</div>
       </div>
-      <!-- Colour key: ten unlabelled lines are unreadable, and this panel has no shared footer
-         legend the way a data panel does. Index order matches what ChartAdapter strokes. An
-         advisory check is dashed on the chart and tagged here, since an inline-styled swatch cannot
-         carry the dash. -->
+      <!-- Colour key: every line, in the order the chart strokes them, with its own colour, width
+         and dash. The chart labels the requirement lines at their right ends where it is wide
+         enough; this key is the complete one. -->
       <div class="skey">
-        {#if curve}<span class="kitem"><i style="background:{PALETTE[0]}"></i>{curve.name}</span
+        {#if curve}<span class="kitem" data-line-kind="curve"
+            ><i style={swatchStyle(lineStyles[0])}></i>{curve.name}</span
           >{/if}
         {#each curve ? [] : swept.checks as r, i}
-          <span class="kitem"
-            ><i style="background:{PALETTE[i % PALETTE.length]}"></i>{checkLabel(
+          <span
+            class="kitem"
+            class:req={r.kind === 'spec'}
+            data-line-kind={r.kind}
+            data-line-color={lineStyles[i]?.color}
+            ><i style={swatchStyle(lineStyles[i])}></i>{checkLabel(
               r,
             )}{#if r.kind === 'advisory'}&nbsp;·&nbsp;adv{/if}</span
           >
         {/each}
       </div>
+      {#if uncalculated.length}
+        <p class="feas" data-uncalculated-note>
+          Hatched: {uncalculated
+            .map(
+              (u) =>
+                `${fmt(u.lo)}${sweptUnit} to ${fmt(u.hi)}${sweptUnit}, ${u.label === 'beyond the table' ? 'where a device is read beyond its table' : 'where the engine could not calculate the design'}`,
+            )
+            .join('; ')}.
+        </p>
+      {/if}
       {#if feasWindow}
         <p class="feas" data-sweep-window>
           {windowSentences(feasWindow, swept.design === 'held', swept.x).join(' ')}
@@ -3422,9 +3549,11 @@
   :global(.sflash) {
     animation: sflash 1.2s ease-out;
   }
+  /* The accent tint, not --tint: a flashed row can hold status green, which does not hold 4.5:1
+     on --tint. */
   @keyframes sflash {
     from {
-      background: var(--tint);
+      background: var(--accent-tint);
     }
     to {
       background: transparent;
@@ -3805,10 +3934,13 @@
     gap: 0.25rem;
     color: var(--muted);
   }
+  .kitem.req {
+    color: var(--ink);
+  }
   .kitem i {
-    width: 0.7rem;
-    height: 0.24rem;
-    border-radius: 1px;
+    flex: none;
+    width: 0.9rem;
+    height: 0;
   }
   .feas {
     margin: 0;
@@ -3877,9 +4009,17 @@
     margin-left: 0.25rem;
   }
   .num {
-    width: 5rem;
+    width: 6.5rem;
     font: inherit;
     font-family: var(--mono);
+  }
+  /* A typed value outside the table that reads it: amber, with the range the table holds. */
+  .num.out {
+    border-color: var(--near);
+    background: var(--near-tint);
+  }
+  .vout {
+    grid-column: 1 / -1;
   }
   /* A param the engine solves reads as a reported value, not a field you can type into. */
   .num.solved {
@@ -4118,6 +4258,44 @@
     display: inline-flex;
     gap: 0.25rem;
   }
+  .sexpmenu {
+    position: relative;
+  }
+  .sexpmenu summary {
+    list-style: none;
+    cursor: pointer;
+    font-family: var(--mono);
+    font-size: calc(0.72rem * var(--text-scale));
+    color: var(--muted);
+    border: 1px solid var(--rule);
+    border-radius: 3px;
+    padding: 0.05rem 0.4rem;
+  }
+  .sexpmenu summary::-webkit-details-marker {
+    display: none;
+  }
+  .sexpmenu summary:hover,
+  .sexpmenu[open] summary {
+    color: var(--ink);
+  }
+  .sexppop {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 3px);
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    padding: 0.3rem;
+    background: var(--bg);
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+    box-shadow: 0 2px 10px var(--shadow);
+  }
+  .sexppop button {
+    white-space: nowrap;
+    text-align: left;
+  }
   .sexp button {
     font-size: calc(0.72rem * var(--text-scale));
     padding: 0.05rem 0.4rem;
@@ -4148,7 +4326,7 @@
     color: var(--muted);
   }
   .bx .num {
-    width: 4rem;
+    width: 5rem;
   }
   .bx i {
     color: var(--faint);

@@ -70,7 +70,7 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
   sessionTable:
     'Session only: held in memory and never written to browser storage — it will be gone after a reload. Click to keep it after a reload, which stores a copy in this browser.',
   storedList:
-    'What this browser holds: every stored table, with its approximate size and when it was imported. Session-only tables are not listed — nothing of them is stored. Delete a stored copy from its chip (× removes the table, or switch it to session only), or clear all.',
+    'What this browser holds: every stored table, with its approximate size and when it was imported. Session-only tables are not listed — nothing of them is stored. Opens Settings at Stored data, where each stored item can be deleted, or everything at once.',
   // characterized devices: one logical device characterized at several (corner, temperature)
   // conditions
   deviceConditions:
@@ -180,8 +180,10 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
     'The condition the chart is drawn at. At the sizing condition, the design is re-sized for each value of the knob. At another condition, the design is sized at the sizing condition for each value of the knob and then checked here unchanged — widths, lengths, currents and gate biases fixed — so the curves are that design’s margins here.',
   solverSettings:
     'The tolerances and caps every sheet evaluation and the topology picker run under. Each starts at the value the engine was built and tested with; a changed one is kept in this browser only, marked here and on every sheet panel, and can be reset alone or with the rest. Clearing the bench resets them too.',
+  pickerBudget:
+    'Each sheet the topology picker searches gets a bounded search: this much wall clock or this many evaluations, whichever runs out first. On a small table the evaluations bind; on a full PDK table, the clock. A changed value is kept in this browser only.',
   solverNonDefault:
-    'At least one solver setting differs from its default, so these numbers can differ from the same sheet evaluated with the defaults. The settings page (the header’s solver button) lists which.',
+    'At least one solver setting differs from its default, so these numbers can differ from the same sheet evaluated with the defaults. Settings (the ⚙ in the header), under Solver, lists which.',
   custom: 'Type any expression over the device quantities and constants (e.g. gm/(2*pi*cgg)).',
   size: "Bind an operating point (gm/ID, f_T or gm/g_ds) and a size (I_D, gm or W) at a chosen L. The sizer gives the width, V_GS and the other figures of merit, and says whether gm/ID is below the table's ceiling.",
   bind: 'Enter exactly two of gm/ID, f_T, gm/g_ds, I_D, gm, W; everything else — including the geometry — is solved at this L.',
@@ -266,3 +268,21 @@ export const NOT_YET = 'The engine has not calculated this sheet yet.';
 
 /** What the panel says under a run that did not complete, above the values it calculated. */
 export const PARTIAL_VALUES = `The run is not complete. Some values below are ${VERDICT_WORDS['not-calculated']}.`;
+
+/** The topology picker's per-sheet search bounds, as Settings shows them beside the solver's. */
+export const PICKER_BUDGET_HELP: Readonly<
+  Record<'msBudget' | 'evalBudget', { label: string; unit: string; text: string; floor: number }>
+> = {
+  msBudget: {
+    label: 'picker time per sheet',
+    unit: 'ms',
+    text: 'The wall clock the topology picker allows each sheet before its search stops and says so.',
+    floor: 10,
+  },
+  evalBudget: {
+    label: 'picker evaluations per sheet',
+    unit: '',
+    text: 'The sheet evaluations the topology picker allows each sheet: the bound that stops a search first on a small table.',
+    floor: 1,
+  },
+};
