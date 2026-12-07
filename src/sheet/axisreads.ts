@@ -8,7 +8,7 @@
 // table itself (SizingReport.outside), and nothing here guesses at it.
 
 import type { DeviceTable } from '../types';
-import type { SheetDoc, SheetVar } from './types';
+import { engineSolved, type SheetDoc } from './types';
 
 /** A given that names a table axis, by the axis it names. */
 const AXIS_OF_GIVEN: Readonly<Record<string, string>> = {
@@ -32,9 +32,6 @@ export interface AxisRead {
   readonly axis: string;
 }
 
-/** A param the designer types: neither solved for nor constrained, so its value is the one read. */
-const typed = (p: SheetVar): boolean => p.solveFor === undefined && !p.designConstraint;
-
 const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /**
@@ -46,7 +43,7 @@ export function typedAxisReads(doc: SheetDoc): AxisRead[] {
   const out: AxisRead[] = [];
   const top = new Map<string, string>();
   for (const p of Array.isArray(doc.params) ? doc.params : [])
-    if (p && typeof p.name === 'string' && typed(p)) top.set(p.name, p.name);
+    if (p && typeof p.name === 'string' && !engineSolved(p)) top.set(p.name, p.name);
   const visit = (d: SheetDoc, alias: ReadonlyMap<string, string>, path: number[]): void => {
     for (const [given, expr] of Object.entries(d.givens ?? {})) {
       const axis = AXIS_OF_GIVEN[given];

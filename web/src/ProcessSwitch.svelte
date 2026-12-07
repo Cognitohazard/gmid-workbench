@@ -3,7 +3,7 @@
   // the bench there; where a device has several candidates of its polarity in that process and no
   // remembered pick, this popover asks once (see processswitch.ts for the rule).
   import { tick } from 'svelte';
-  import type { CharacterizedDevice } from '@gmid/mostab-core';
+  import { axisSpan, formatQuantity, type CharacterizedDevice } from '@gmid/mostab-core';
   import {
     POLARITY_WORD,
     polarityOf,
@@ -44,48 +44,76 @@
     oncancel,
   }: Props = $props();
 
-  // The designer's choice per source device, seeded from the plan's default picks whenever a new
-  // plan opens.
+  // The designer's picks over the plan's defaults, cleared before a new plan first renders so a
+  // stale or empty pick never shows for a frame.
   let chosenUid = $state<Record<string, string>>({});
   let remember = $state(true);
+  let grp = $state<HTMLElement>();
   let pop = $state<HTMLElement>();
   let segEl = $state<HTMLElement>();
+  $effect.pre(() => {
+    if (!plan) return;
+    chosenUid = {};
+    remember = true;
+  });
   $effect(() => {
     if (!plan) return;
-    chosenUid = Object.fromEntries(
-      plan.rows.map((r) => [r.source.deviceUid, r.pick?.deviceUid ?? '']),
-    );
-    remember = true;
     void tick().then(() =>
-      pop?.querySelector<HTMLElement>('input[type=radio]:checked, [data-switch-confirm]')?.focus(),
+      (
+        pop?.querySelector<HTMLElement>(
+          'input[type=radio]:checked, [data-switch-confirm]:enabled',
+        ) ?? pop
+      )?.focus(),
     );
   });
   const chosen = $derived(
     new Map(
-      (plan?.rows ?? []).map((r) => [
-        r.source.deviceUid,
-        r.candidates.find((c) => c.deviceUid === chosenUid[r.source.deviceUid]),
-      ]),
+      (plan?.rows ?? []).map((r) => {
+        const uid = chosenUid[r.source.deviceUid] ?? r.pick?.deviceUid;
+        return [r.source.deviceUid, r.candidates.find((c) => c.deviceUid === uid)];
+      }),
     ),
   );
   const asked = $derived(plan ? plan.rows.some((r) => r.candidates.length > 1) : false);
   const blocked = $derived(plan ? refusal(plan) : undefined);
   const outside = $derived(plan ? outsideUnder(plan, chosen) : []);
 
-  function cancel(): void {
-    oncancel();
+  const focusActive = (): void =>
     void tick().then(() => segEl?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus());
+  function cancel(refocus = true): void {
+    oncancel();
+    if (refocus) focusActive();
   }
-  function onKey(e: KeyboardEvent): void {
-    if (e.key === 'Escape') {
+  function confirm(): void {
+    onconfirm(new Map(chosen), asked && remember);
+    focusActive();
+  }
+  // Escape closes the popover from anywhere, and a press outside it is a cancel.
+  function onWindowKey(e: KeyboardEvent): void {
+    if (plan && e.key === 'Escape') {
       e.stopPropagation();
       cancel();
     }
   }
+  function onWindowDown(e: PointerEvent): void {
+    if (plan && grp && !grp.contains(e.target as Node)) cancel(false);
+  }
+  /** What a candidate's table holds, as the design shows it: its length and drain-voltage spans. */
+  function holds(f: CharacterizedDevice): string {
+    const t = f.nominal ?? f.conditions[0];
+    if (!t) return '';
+    const span = (axis: string, word: string, unit: string): string => {
+      const s = axisSpan(t, axis);
+      return s ? `${word} ${formatQuantity(s[0], unit)} to ${formatQuantity(s[1], unit)}` : '';
+    };
+    return [span('l', 'L', 'm'), span('vds', 'vds', 'V')].filter(Boolean).join(' · ');
+  }
   const blocks = (n: number): string => `${n} ${n === 1 ? 'block' : 'blocks'}`;
 </script>
 
-<span class="grp" data-process-switch>
+<svelte:window onkeydown={onWindowKey} onpointerdown={onWindowDown} />
+
+<span class="grp" data-process-switch bind:this={grp}>
   <span class="lab" id="process-label">Process</span>
   <span class="seg" role="group" aria-labelledby="process-label" bind:this={segEl}>
     {#each processes as p (p.key)}
@@ -108,7 +136,6 @@
       aria-labelledby="switch-title"
       tabindex="-1"
       bind:this={pop}
-      onkeydown={onKey}
       data-switch-pop
     >
       <h4 id="switch-title">Switch the bench to {plan.to.label}</h4>
@@ -150,11 +177,12 @@
                         type="radio"
                         name={`pick-${r.source.deviceUid}`}
                         value={c.deviceUid}
-                        checked={chosenUid[r.source.deviceUid] === c.deviceUid}
+                        checked={chosen.get(r.source.deviceUid)?.deviceUid === c.deviceUid}
                         onchange={() => (chosenUid[r.source.deviceUid] = c.deviceUid)}
                         data-switch-option={c.device}
                       /><span class="v">{c.device}</span><span class="note"
-                        >{c.keys.length} {c.keys.length === 1 ? 'condition' : 'conditions'}</span
+                        >{holds(c)} · {c.keys.length}
+                        {c.keys.length === 1 ? 'condition' : 'conditions'}</span
                       >
                     </label>
                   {/each}
@@ -185,7 +213,8 @@
                   in {o.sheet} ({o.device}: {spanText(o)}){/each}. They are kept, and what reads
                 them is withheld.
               {:else}
-                <span class="g ok">✓</span> every typed value lies inside the chosen tables
+                <span class="g ok">✓</span> no length or bias voltage typed as a param lies outside the
+                chosen tables; a value read through an expression is checked when the sheet runs
               {/if}
             </td>
           </tr>
@@ -206,13 +235,13 @@
           >
         {/if}
         <span class="sp"></span>
-        <button type="button" class="btn quiet" onclick={cancel}>Cancel</button>
+        <button type="button" class="btn quiet" onclick={() => cancel()}>Cancel</button>
         <button
           type="button"
           class="btn primary"
           disabled={!!blocked}
           data-switch-confirm
-          onclick={() => onconfirm(new Map(chosen), asked && remember)}>Switch</button
+          onclick={confirm}>Switch</button
         >
       </div>
     </div>

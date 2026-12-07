@@ -58,9 +58,7 @@ export function processesOf(devices: readonly CharacterizedDevice[]): Process[] 
   const out: Process[] = [];
   for (const f of devices) {
     const key = processKeyOf(f);
-    if (out.some((p) => p.key === key)) continue;
-    const declared = f.conditions[0] ? pdkOf(f.conditions[0]) : '';
-    out.push({ key, label: declared || UNDECLARED });
+    if (!out.some((p) => p.key === key)) out.push({ key, label: labelOf(f) });
   }
   return out;
 }

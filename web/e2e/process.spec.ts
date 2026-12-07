@@ -44,7 +44,9 @@ async function otaOnPmos(page: Page): Promise<Locator> {
 test('the header names the process and conditions of the active device', async ({ page }) => {
   await page.goto('/');
   await load(page, ...A, 'proc-b-nmos', 'proc-b-pmos');
-  await expect(page.locator('header')).toHaveCSS('min-height', '40px');
+  // One 40 px row at a laptop width.
+  await page.setViewportSize({ width: 1280, height: 720 });
+  expect((await page.locator('header').boundingBox())?.height).toBe(40);
   await expect(process(page, 'demo_a')).toHaveAttribute('aria-pressed', 'true');
   await expect(process(page, 'demo_b')).toHaveAttribute('aria-pressed', 'false');
   const conds = page.locator('[data-header-conditions] .chip');
@@ -66,9 +68,11 @@ test('one device of each polarity: the switch maps by polarity and switches back
   await expect(page.locator('header details.device')).toContainText('nmos_demo');
   await expect(banner(page)).toContainText('NMOS nmos_demo → nmos_demo (the only NMOS');
   await expect(banner(page)).toContainText('PMOS pmos_demo → pmos_demo (the only PMOS; 2 blocks)');
-  await expect(banner(page)).toContainText('No typed value lies outside demo_b');
+  await expect(banner(page)).toContainText(
+    'No length or bias voltage typed as a param lies outside demo_b',
+  );
   // demo_b holds one condition, so the corner set falls to it, and the banner says so.
-  await expect(banner(page)).toContainText('at tt only, so a sheet is checked at 1 condition');
+  await expect(banner(page)).toContainText('demo_b holds nmos_demo at tt only');
   await expect(page.locator('[data-header-conditions] .chip')).toHaveText(['tt']);
   for (const name of ['ldr', 'ld'])
     await expect(block(sp, name).locator('.dsel option:checked')).toHaveText('pmos_demo · demo_b');
@@ -99,7 +103,7 @@ test('several candidates: asked once, remembered, listed under ⚙ and deletable
     'the only PMOS in demo_b',
   );
   await expect(pop(page).locator('[data-switch-values]')).toContainText(
-    'every typed value lies inside',
+    'no length or bias voltage typed as a param lies outside',
   );
   // Escape cancels: nothing moved.
   await page.keyboard.press('Escape');
@@ -125,6 +129,15 @@ test('several candidates: asked once, remembered, listed under ⚙ and deletable
   await process(page, 'demo_b').click();
   await expect(pop(page)).toHaveCount(0);
   await expect(banner(page)).toContainText('nmos_demo → nmos_demo_hv (remembered pick of 2');
+
+  // Change mapping asks again, and moves nothing until confirmed: cancelling keeps the switch.
+  await page.locator('[data-switch-change]').click();
+  await expect(pop(page)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(pop(page)).toHaveCount(0);
+  await expect(process(page, 'demo_b')).toHaveAttribute('aria-pressed', 'true');
+  await expect(banner(page)).toContainText('nmos_demo → nmos_demo_hv');
+  await expect(page.locator('header details.device')).toContainText('nmos_demo_hv');
 
   // Change mapping asks again, with the pick in force selected.
   await page.locator('[data-switch-change]').click();
@@ -216,7 +229,9 @@ test('before the switch: listed in the popover; no device to move to: refused wi
   await process(page, 'demo_b').click();
   // nmos_demo_hv is picked: it holds the lengths typed, so nothing is listed.
   await pop(page).locator('[data-switch-option="nmos_demo_hv"]').check();
-  await expect(pop(page).locator('[data-switch-values]')).toContainText('every typed value');
+  await expect(pop(page).locator('[data-switch-values]')).toContainText(
+    'no length or bias voltage',
+  );
   await page.keyboard.press('Escape');
 
   // The active device is the PMOS, and demo_c holds none: the switch says why and cannot go.

@@ -3378,7 +3378,6 @@
     font: inherit;
     font-family: var(--mono);
   }
-  /* A param the engine solves reads as a reported value, not a field you can type into. */
   /* A typed value outside the table that reads it: amber, with the range the table holds. */
   .num.out {
     border-color: var(--near);
@@ -3387,6 +3386,7 @@
   .vout {
     grid-column: 1 / -1;
   }
+  /* A param the engine solves reads as a reported value, not a field you can type into. */
   .num.solved {
     border-style: dashed;
     color: var(--muted);

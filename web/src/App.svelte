@@ -28,6 +28,8 @@
     cloneDoc,
     withParams,
     resolveSheetRefs,
+    tableAt,
+    type ConditionKey,
     type CharacterizedDevice,
     type ConditionDimension,
     type QAWarning,
@@ -127,6 +129,7 @@
     type Plan,
     type Process,
     type StoredPicks,
+    UNDECLARED,
   } from './processswitch';
   import { sheetRefIndex } from './sheetlib.svelte';
 
@@ -1212,12 +1215,14 @@
   function forgetPair(k: string): void {
     const { [k]: _drop, ...rest } = picks;
     savePicks(rest);
+    // The banner no longer has a remembered pick to speak of.
+    if (lastSwitch?.remembered === k) lastSwitch = { ...lastSwitch, remembered: undefined };
   }
   /** The label of a stored pair, by the processes' names where they are loaded. */
   const pairLabel = (k: string): string => {
     const pair = parsePairKey(k);
     const name = (key: string) =>
-      processes.find((p) => p.key === key)?.label ?? (key || 'no process declared');
+      processes.find((p) => p.key === key)?.label ?? (key || UNDECLARED);
     return pair ? `${name(pair[0])} → ${name(pair[1])}` : k;
   };
   /** Every sheet open on the dashboard, in every tab. */
@@ -1228,12 +1233,19 @@
         .map((p) => ({ id: p.id, doc: p.sheet! })),
     );
   let switchPlan = $state.raw<Plan | null>(null);
+  /** The open plan re-asks the last switch ("change mapping"): confirming it undoes that switch
+   *  first, cancelling it leaves the switch as it is. */
+  let switchChanging = false;
   type SwitchRecord = {
     from: Process;
     to: Process;
     lines: string[];
     remembered: string | undefined;
+    /** Some device had several candidates, so there is a mapping to change. */
+    asked: boolean;
     writes: { panelId: string; path: readonly number[]; before: string; after: string }[];
+    /** Chosen corner sets the switch narrowed to the conditions the new process holds. */
+    corners: { panelId: string; before: ConditionKey[]; dropped: string[] }[];
     activeBefore: string;
     stays: string[];
     /** The picks this switch was made with, offered again by "change mapping". */
@@ -1250,8 +1262,26 @@
   function pickProcess(to: Process): void {
     const plan = planTo(to);
     if (!plan) return;
+    switchChanging = false;
     if (asks(plan) || refusal(plan)) switchPlan = plan;
-    else applySwitch(plan, new Map(plan.rows.map((r) => [r.source.deviceUid, r.pick])), false);
+    else
+      applySwitch(plan, new Map(plan.rows.map((r) => [r.source.deviceUid, r.pick])), false, false);
+  }
+  /** The condition the bench reads now: where the device it moves to is read. */
+  const benchKey = (): ConditionKey | undefined => (device ? conditionKeyOf(device.id) : undefined);
+  /** The table a binding reads, as the engine would project it at `key`: a binding to one table
+   *  reads that table, a device reads its table at `key` or none. */
+  function readTable(
+    b: string,
+    key: ConditionKey | undefined,
+    move: (f: CharacterizedDevice) => CharacterizedDevice | undefined = (f) => f,
+  ): DeviceTable | undefined {
+    const f = deviceOf(b);
+    if (!f) return undefined;
+    const pinned = f.conditions.find((t) => tableUid(t) === b);
+    if (pinned) return pinned;
+    const g = move(f);
+    return g && key ? tableAt(g, key) : undefined;
   }
   /** Where the active device lands under these picks, and the table each binding reads there. */
   function readerUnder(
@@ -1261,21 +1291,23 @@
     target: CharacterizedDevice | undefined;
     tableFor: (b: string | undefined) => DeviceTable | undefined;
   } {
-    const key = conditionKeyOf((device ?? primaryDevice!.conditions[0]).id);
-    const moved = (f: CharacterizedDevice | undefined): CharacterizedDevice | undefined =>
-      f && plan.rows.some((r) => r.source.deviceUid === f.deviceUid) ? chosen.get(f.deviceUid) : f;
-    const target = moved(primaryDevice);
+    const key = benchKey();
+    const move = (f: CharacterizedDevice): CharacterizedDevice | undefined =>
+      plan.rows.some((r) => r.source.deviceUid === f.deviceUid) ? chosen.get(f.deviceUid) : f;
+    const source = plan.rows.find((r) => r.active)?.source;
+    const target = source && move(source);
     return {
       target,
-      tableFor: (b) => {
-        const f = b === undefined ? target : moved(deviceOf(b));
-        return f ? landing(f, key) : undefined;
-      },
+      tableFor: (b) =>
+        b === undefined
+          ? target && key
+            ? tableAt(target, key)
+            : undefined
+          : readTable(b, key, move),
     };
   }
   function outsideUnder(plan: Plan, chosen: ReadonlyMap<string, CharacterizedDevice | undefined>) {
-    const { tableFor } = readerUnder(plan, chosen);
-    return outsideIn(tableFor);
+    return outsideIn(readerUnder(plan, chosen).tableFor);
   }
   /** The typed values of every open sheet that lie outside the tables reading them. */
   function outsideIn(tableFor: (b: string | undefined) => DeviceTable | undefined) {
@@ -1289,11 +1321,10 @@
   }
   function conditionsText(to: Process, target: CharacterizedDevice | undefined): string {
     if (!target) return `${to.label} has no device for the active device to move to.`;
-    const n = target.keys.length;
     const which = target.keys.map((k) => conditionLabel(k)).join(', ');
-    return n === 1
-      ? `${to.label} holds ${target.device} at ${which} only, so a sheet is checked at 1 condition.`
-      : `${to.label} holds ${target.device} at ${n} conditions (${which}).`;
+    return target.keys.length === 1
+      ? `${to.label} holds ${target.device} at ${which} only.`
+      : `${to.label} holds ${target.device} at ${target.keys.length} conditions (${which}).`;
   }
   function conditionsUnder(
     plan: Plan,
@@ -1302,10 +1333,41 @@
     return conditionsText(plan.to, readerUnder(plan, chosen).target);
   }
 
+  /** Confirm the open plan with the designer's picks, against the bench as it is NOW: the plan is
+   *  rebuilt, so a block edited, moved or removed while the popover was open is not written over,
+   *  and a pick that has since left the bench asks again rather than half-switching. */
+  function confirmSwitch(
+    picked: ReadonlyMap<string, CharacterizedDevice | undefined>,
+    remember: boolean,
+  ): void {
+    const open = switchPlan;
+    if (!open) return;
+    if (switchChanging) switchBack();
+    switchChanging = false;
+    const uid = new Map([...picked].map(([k, v]) => [k, v?.deviceUid]));
+    const fresh = planTo(
+      open.to,
+      Object.fromEntries([...uid].filter((e) => e[1]) as [string, string][]),
+    );
+    if (!fresh) return void (switchPlan = null);
+    const chosen = new Map(
+      fresh.rows.map((r) => [
+        r.source.deviceUid,
+        r.candidates.length === 1
+          ? r.candidates[0]
+          : r.candidates.find((c) => c.deviceUid === uid.get(r.source.deviceUid)),
+      ]),
+    );
+    const lost = fresh.rows.some((r) => r.candidates.length > 1 && !chosen.get(r.source.deviceUid));
+    if (lost || refusal(fresh)) return void (switchPlan = fresh);
+    applySwitch(fresh, chosen, remember, true);
+  }
+
   function applySwitch(
     plan: Plan,
     chosen: ReadonlyMap<string, CharacterizedDevice | undefined>,
     remember: boolean,
+    asked: boolean,
   ): void {
     if (!dashboard || !device || refusal(plan)) return;
     const { target } = readerUnder(plan, chosen);
@@ -1319,28 +1381,50 @@
           before: s.binding,
           after: bindingFor(r, chosen.get(r.source.deviceUid), plan.to),
         });
+    const corners: SwitchRecord['corners'] = [];
     for (const t of dashboard.tabs)
       for (const p of t.panels) {
+        if (p.render !== 'sheet' || !p.sheet) continue;
         const mine = writes.filter((w) => w.panelId === p.id);
-        if (!mine.length || !p.sheet) continue;
-        let doc = p.sheet;
-        for (const w of mine) doc = updateBlockAt(doc, w.path, (u) => ({ ...u, device: w.after }));
-        p.sheet = doc;
+        if (mine.length) {
+          let doc = p.sheet;
+          for (const w of mine)
+            doc = updateBlockAt(doc, w.path, (u) =>
+              u.device === w.before ? { ...u, device: w.after } : u,
+            );
+          p.sheet = doc;
+          // The switched sheet is the designer's document from now on, as after any edit: a
+          // stored copy a lossy restore kept in its place would otherwise be put back over it.
+          delete p.sheetStored;
+          delete p.sheetLost;
+        }
+        // A chosen corner set keeps only the conditions the device it moves to holds.
+        const keys = p.sheetCornerKeys;
+        if (target && p.sheetCornerMode === 'chosen' && keys?.length) {
+          const kept = keys.filter((k) => target.keys.some((h) => sameCondition(h, k)));
+          if (kept.length < keys.length) {
+            corners.push({
+              panelId: p.id,
+              before: [...keys],
+              dropped: keys.filter((k) => !kept.includes(k)).map((k) => conditionLabel(k)),
+            });
+            p.sheetCornerKeys = kept;
+          }
+        }
       }
     const pair = pairKey(plan.from.key, plan.to.key);
-    const asked = plan.rows.filter((r) => r.candidates.length > 1);
-    if (asked.length && switchPlan) {
-      if (remember)
-        savePicks({
-          ...picks,
-          [pair]: Object.fromEntries(
-            asked.flatMap((r) => {
-              const c = chosen.get(r.source.deviceUid);
-              return c ? [[r.source.deviceUid, c.deviceUid]] : [];
-            }),
-          ),
-        });
-      else if (picks[pair]) forgetPair(pair);
+    const askedRows = plan.rows.filter((r) => r.candidates.length > 1);
+    if (asked && askedRows.length) {
+      // Only the devices asked about here change; a pick kept for another device of the pair
+      // stays as it was.
+      const kept: Record<string, string> = { ...(picks[pair] ?? {}) };
+      for (const r of askedRows) {
+        const c = chosen.get(r.source.deviceUid);
+        if (remember && c) kept[r.source.deviceUid] = c.deviceUid;
+        else delete kept[r.source.deviceUid];
+      }
+      const { [pair]: _old, ...others } = picks;
+      savePicks(Object.keys(kept).length ? { ...others, [pair]: kept } : others);
     }
     const lines = plan.rows.map((r) => {
       const word = POLARITY_WORD[polarityOf(r.source)];
@@ -1349,7 +1433,7 @@
         ? `${plan.to.label} holds none, so ${r.slots.map((s) => s.block).join(', ')} ${r.slots.length === 1 ? 'is' : 'are'} left unbound`
         : r.candidates.length === 1
           ? `the only ${word}`
-          : r.remembered && c === r.pick
+          : !asked && r.remembered
             ? `remembered pick of ${r.candidates.length}`
             : `your pick of ${r.candidates.length}`;
       const n = r.slots.length;
@@ -1372,8 +1456,12 @@
       to: plan.to,
       lines,
       remembered:
-        asked.length && (remember || plan.rows.some((r) => r.remembered)) ? pair : undefined,
+        askedRows.length && picks[pair] && (asked ? remember : askedRows.every((r) => r.remembered))
+          ? pair
+          : undefined,
+      asked: askedRows.length > 0,
       writes,
+      corners,
       activeBefore,
       stays: plan.stays.map((s) => `${s.slot.block} stays (${s.on})`),
       chosen: Object.fromEntries(
@@ -1384,43 +1472,55 @@
       ),
     };
   }
-  /** Undo the last switch: each binding it wrote goes back where it still reads as written, and
-   *  the active table returns when it is still loaded. */
-  function switchBack(): SwitchRecord | null {
+  /** Undo the last switch: each binding it wrote goes back where it still reads as written, each
+   *  corner set it narrowed is restored, and the active table returns when it is still loaded. */
+  function switchBack(): void {
     const rec = lastSwitch;
-    if (!rec || !dashboard) return null;
+    if (!rec || !dashboard) return;
     for (const t of dashboard.tabs)
       for (const p of t.panels) {
         const mine = rec.writes.filter((w) => w.panelId === p.id);
-        if (!mine.length || !p.sheet) continue;
-        let doc = p.sheet;
-        for (const w of mine)
-          doc = updateBlockAt(doc, w.path, (u) =>
-            u.device === w.after ? { ...u, device: w.before } : u,
-          );
-        p.sheet = doc;
+        if (mine.length && p.sheet) {
+          let doc = p.sheet;
+          for (const w of mine)
+            doc = updateBlockAt(doc, w.path, (u) =>
+              u.device === w.after ? { ...u, device: w.before } : u,
+            );
+          p.sheet = doc;
+        }
+        const c = rec.corners.find((x) => x.panelId === p.id);
+        if (c) p.sheetCornerKeys = [...c.before];
       }
     const i = indexOfUid.get(rec.activeBefore);
     if (i !== undefined) select(i);
     lastSwitch = null;
-    return rec;
   }
+  /** Ask the last switch's picks again. Nothing moves until the designer confirms; cancelling
+   *  leaves the switch as it is. The plan is the one the switch was made from: the bindings as
+   *  they were before it, from the active device it left. */
   function changeMapping(): void {
-    const rec = switchBack();
-    if (!rec) return;
-    const plan = planTo(rec.to, rec.chosen);
+    const rec = lastSwitch;
+    const from = rec && deviceOf(rec.activeBefore);
+    if (!rec || !from) return;
+    const slots = sheetPanels()
+      .flatMap((p) => slotsOf(p.id, p.doc))
+      .map((s) => {
+        const w = rec.writes.find(
+          (x) =>
+            x.panelId === s.panelId && x.after === s.binding && x.path.join() === s.path.join(),
+        );
+        return w ? { ...s, binding: w.before } : s;
+      });
+    const plan = planSwitch(devices, deviceOf, from, slots, rec.from, rec.to, rec.chosen);
+    switchChanging = true;
     // Asked again whatever is remembered: the designer asked to change it.
-    if (plan) switchPlan = { ...plan, rows: plan.rows.map((r) => ({ ...r, remembered: false })) };
+    switchPlan = { ...plan, rows: plan.rows.map((r) => ({ ...r, remembered: false })) };
   }
   /** The typed values outside the tables the bench reads now, for the banner after a switch. */
   const outsideNow = $derived.by(() => {
     if (!lastSwitch) return [];
-    const key = device ? conditionKeyOf(device.id) : undefined;
-    return outsideIn((b) => {
-      if (b === undefined) return device;
-      const f = deviceOf(b);
-      return f && key ? landing(f, key) : undefined;
-    });
+    const key = benchKey();
+    return outsideIn((b) => (b === undefined ? device : readTable(b, key)));
   });
   // A switch whose process is no longer the bench's (a table selected elsewhere, a clear) has
   // nothing left to undo from the banner.
@@ -1440,8 +1540,11 @@
       {outsideUnder}
       {conditionsUnder}
       onpick={pickProcess}
-      onconfirm={(chosen, remember) => switchPlan && applySwitch(switchPlan, chosen, remember)}
-      oncancel={() => (switchPlan = null)}
+      onconfirm={confirmSwitch}
+      oncancel={() => {
+        switchPlan = null;
+        switchChanging = false;
+      }}
     />
     <!-- The conditions the active device is characterized at; the one the bench reads is ringed. -->
     <span class="hgrp" data-header-conditions>
@@ -1687,12 +1790,20 @@
           )
           .join('; ')}. Everything that reads {outsideNow.length === 1 ? 'it' : 'them'} is withheld.
       {:else}
-        No typed value lies outside {sw.to.label}'s tables.
+        No length or bias voltage typed as a param lies outside {sw.to.label}'s tables; a value the
+        sheet reads through an expression is checked when it runs.
       {/if}
       {conditionsText(sw.to, primaryDevice)}
+      {#each sw.corners as c (c.panelId)}
+        Dropped {c.dropped.join(', ')} from the chosen conditions of {sheetPanels().find(
+          (p) => p.id === c.panelId,
+        )?.doc.title ?? 'a sheet'}.
+      {/each}
     </p>
     <span class="act">
-      <button class="btn quiet" onclick={changeMapping} data-switch-change>Change mapping</button>
+      {#if sw.asked}
+        <button class="btn quiet" onclick={changeMapping} data-switch-change>Change mapping</button>
+      {/if}
       {#if sw.remembered}
         {@const k = sw.remembered}
         <button
@@ -2145,7 +2256,7 @@
     position: relative; /* anchors the appearance panel (⚙), pinned top-right below */
     display: flex;
     align-items: center;
-    gap: 0.875rem;
+    gap: 0.5rem 0.625rem;
     flex-wrap: wrap;
     min-height: var(--h-header);
     /* The page is a column that fits the window: a wrapped header grows rather than shrinking
