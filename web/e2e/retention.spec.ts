@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { loadDemo, strip, confirmImport } from './helpers';
+import { loadDemo, strip, confirmImport, openSettings, closeSettings } from './helpers';
 
 // Where a loaded table lives: stored in this browser (IndexedDB) so a reload restores it, or held
 // for this session only and never written to browser storage. These tests read IndexedDB itself,
@@ -62,10 +62,10 @@ test('retention: a session-only import is never stored and is gone after a reloa
   await expect(stored).not.toHaveClass(/session/);
 
   // The list of what the browser holds names the stored table only, with a size and a date.
-  const list = page.locator('[data-stored-list]');
-  await expect(list.locator('summary')).toContainText('stored: 1 table');
-  await list.locator('summary').click();
-  const rows = list.locator('[data-stored-row]');
+  await expect(page.locator('[data-stored-list]')).toContainText('stored: 1 table');
+  await page.locator('[data-stored-list]').click();
+  const list = page.locator('dialog[data-settings] [data-section="stored"]');
+  const rows = list.locator('[data-stored-row][data-stored="stored"]');
   await expect(rows).toHaveCount(1);
   await expect(rows.first()).toContainText('nmos_demo');
   await expect(rows.first().locator('[data-stored-size]')).toHaveText(/^[\d.]+ [kMG]?B$/);
@@ -86,7 +86,7 @@ test('retention: a session-only import is never stored and is gone after a reloa
   await expect(chip(page, 'nch_lvt')).toHaveCount(0);
   await expect(page.locator('header .device')).toContainText('nmos_demo');
   // The import date is the one recorded with the table, not the time of the reload.
-  await page.locator('[data-stored-list] summary').click();
+  await page.locator('[data-stored-list]').click();
   await expect(page.locator('[data-stored-row] [data-stored-date]')).toHaveText(date ?? '');
 
   expect(errors).toEqual([]);
@@ -100,8 +100,9 @@ test('retention: the default is a setting, and a chip switches a table either wa
   page.on('pageerror', (e) => errors.push(String(e)));
 
   await page.goto('/');
-  await page.locator('details.prefs summary').click();
+  await openSettings(page, 'stored');
   await page.locator('[data-new-tables]').selectOption('session');
+  await closeSettings(page);
   // The box beside the load button follows the default at once, and on every later visit.
   await expect(page.locator('[data-keep-next]')).not.toBeChecked();
   await page.reload();
@@ -110,12 +111,12 @@ test('retention: the default is a setting, and a chip switches a table either wa
   await loadDemo(page);
   const ret = chip(page, 'nmos_demo').locator('[data-retention]');
   await expect(ret).toHaveAttribute('data-retention', 'session');
-  await expect(page.locator('[data-stored-list] summary')).toHaveText('stored: nothing');
+  await expect(page.locator('[data-stored-list]')).toHaveText('stored: nothing');
 
   // Session only → stored: the table is written, and the list shows it.
   await ret.click();
   await expect(ret).toHaveAttribute('data-retention', 'stored');
-  await expect(page.locator('[data-stored-list] summary')).toContainText('stored: 1 table');
+  await expect(page.locator('[data-stored-list]')).toContainText('stored: 1 table');
   await expect.poll(() => storedKeys(page), { timeout: 15_000 }).toHaveLength(1);
 
   // Stored → session only: the stored copy is deleted.
@@ -181,10 +182,10 @@ test('retention: a table stored before import dates were recorded restores and s
   });
   await page.reload();
   await expect(chip(page, 'bare_dev').locator('[data-retention]')).toHaveText('stored');
-  await page.locator('[data-stored-list] summary').click();
+  await page.locator('[data-stored-list]').click();
   const row = page.locator('[data-stored-row]');
   await expect(row).toContainText('bare_dev');
   // Three axis values and three columns of three, eight bytes each.
   await expect(row.locator('[data-stored-size]')).toHaveText('96 B');
-  await expect(row.locator('[data-stored-date]')).toHaveText('not recorded');
+  await expect(row.locator('[data-stored-date]')).toHaveText('import date not recorded');
 });

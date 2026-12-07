@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { test, expect, type Locator } from '@playwright/test';
-import { loadDemo, confirmImport } from './helpers';
+import { loadDemo, confirmImport, setPickerBound } from './helpers';
 
 const SCREENS = 'e2e/__screens__';
 
@@ -156,9 +156,7 @@ test('topology picker: with no spec typed, every sheet is screened at its own va
 
   // A short per-sheet budget: this run is about what the panel SAYS with an empty spec, not
   // about how deep the search gets, and it exercises the budget control at the same time.
-  const budget = pk.locator('input[data-budget="ms"]');
-  await budget.fill('30');
-  await budget.blur();
+  await setPickerBound(page, 'msBudget', '30');
 
   await pk.getByRole('button', { name: /^search \d+ sheets/ }).click();
   await expect(pk.getByRole('button', { name: /^search \d+ sheets/ })).toBeVisible({
@@ -203,9 +201,7 @@ test('topology picker: a result that rests on an assumption is marked, and its t
 
   await page.locator('header .btn.pick').click();
   const pk = page.locator('aside.picker');
-  const budget = pk.locator('input[data-budget="ms"]');
-  await budget.fill('30');
-  await budget.blur();
+  await setPickerBound(page, 'msBudget', '30');
   await pk.getByRole('button', { name: /^search \d+ sheets/ }).click();
   await expect(pk.getByRole('button', { name: /^search \d+ sheets/ })).toBeVisible({
     timeout: 120_000,

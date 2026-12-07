@@ -98,7 +98,7 @@ test('import screen: a header offered as a dimension is prefilled and declared; 
   // the value from the header, declared, and the dimension is a number.
   await choose(page, [{ name: 'demo-vdd.csv', text: demoWith({ add: ['# vdd: 1.62'] }) }]);
   await page.locator('[data-offer="vdd"]').click();
-  await expect(page.locator('th[data-dim="vdd"]')).toContainText('number');
+  await expect(page.locator('th[data-dim="vdd"]')).toHaveAttribute('data-kind', 'number');
   await expect(row(page, 'demo-vdd.csv').locator('input[data-cell="vdd"]')).toHaveValue('1.62');
   await expect(row(page, 'demo-vdd.csv').locator('[data-assumed="vdd"]')).toHaveCount(0);
   await confirmImport(page);
@@ -456,5 +456,73 @@ test('import screen: a stored table given another device takes its nominal desig
   await expect(notes).toContainText('block cs is bound to the device nmos_demo');
   await expect(notes).toContainText('bind the block to a device again');
 
+  expect(errors).toEqual([]);
+});
+
+test('import screen: rows are grouped by process, with their polarity and every QA finding', async ({
+  page,
+}) => {
+  const errors = watchErrors(page);
+  await page.goto('/');
+  const PMOS = readFileSync('e2e/fixtures/pmos-demo.mostab.csv', 'utf8');
+  await choose(page, [
+    { name: 'a-tt.csv', text: demoWith({ add: ['# pdk: demo_a'] }) },
+    {
+      name: 'a-ss.csv',
+      text: demoWith({ add: ['# pdk: DEMO_A'] }).replace('# corner: tt', '# corner: ss'),
+    },
+    { name: 'a-pmos.csv', text: PMOS.replace(/^(# device:.*)$/m, '$1\n# pdk: demo_a') },
+    { name: 'b-tt.csv', text: demoWith({ add: ['# pdk: demo_b'] }) },
+    { name: 'raw.csv', text: demoWith({ drop: ['temp'] }) },
+    { name: 'broken.csv', text: '# mostab: 0.1\n# device: x\nL,VGS\n1,2\n' },
+  ]);
+  const screen = page.locator('[data-import-screen="new"]');
+  await expect(screen.locator('h2')).toHaveText('Import 5 tables');
+  await expect(screen.locator('[data-import-sub]')).toHaveText(/from 6 files · 3 processes/);
+
+  // One head per process, in the order the files came, counting what each holds; a process is
+  // one whatever its letter case, as the bench groups it.
+  const heads = screen.locator('tr[data-process-group]');
+  await expect(heads).toHaveCount(3);
+  await expect(heads.nth(0)).toHaveText(/demo_a · 3 tables · 2 devices · 2 conditions/);
+  await expect(heads.nth(1)).toHaveText(/demo_b · 1 table · 1 device · 1 condition/);
+  await expect(heads.nth(2)).toHaveText(/no process declared · 1 table/);
+  await expect(row(page, 'b-tt.csv').locator('[data-process]')).toHaveText('demo_b');
+  await expect(row(page, 'raw.csv').locator('[data-process]')).toHaveText('not declared');
+  await expect(row(page, 'a-tt.csv').locator('[data-polarity]')).toHaveText('NMOS');
+  await expect(row(page, 'a-pmos.csv').locator('[data-polarity]')).toHaveText('PMOS, signed');
+
+  // A value the file does not declare is grey and marked; a file that cannot be read is named.
+  await expect(row(page, 'raw.csv').locator('input[data-cell="temp"]')).toHaveClass(/assumed/);
+  await expect(screen.locator('[data-import-failed] [data-failed="broken.csv"]')).toContainText(
+    'missing required',
+  );
+
+  // Every QA finding is counted on its row and listed in place, none dropped.
+  const qa = row(page, 'raw.csv').locator('[data-qa-toggle]');
+  const count = Number((await qa.innerText()).match(/(\d+) warnings?/)![1]);
+  expect(count).toBeGreaterThan(0);
+  await qa.click();
+  await expect(qa).toHaveAttribute('aria-expanded', 'true');
+  const list = screen.locator('[data-qa-list="raw.csv"] li');
+  await expect(list).toHaveCount(count);
+  await expect(screen.locator('[data-qa-list="raw.csv"]')).toContainText('no-temp');
+  await expect(screen.locator('[data-import-retention]')).toContainText('Stored in this browser');
+  await screen.screenshot({ path: `${SCREENS}/import-screen-grouped.png` });
+  await qa.click();
+  await expect(screen.locator('[data-qa-list="raw.csv"]')).toHaveCount(0);
+
+  // The row's error state: a blank device is refused on its row and nothing is applied.
+  await row(page, 'a-tt.csv').locator('input[data-cell="device"]').fill(' ');
+  await page.locator('[data-import-confirm]').click();
+  await expect(row(page, 'a-tt.csv')).toHaveClass(/bad/);
+  await expect(page.locator('[data-row-error="a-tt.csv"]')).toContainText('device name');
+  await expect(row(page, 'a-tt.csv').locator('input[data-cell="device"]')).toHaveAttribute(
+    'aria-invalid',
+    'true',
+  );
+  await expect(screen).toBeVisible();
+  await page.locator('[data-import-cancel]').click();
+  await expect(page.getByText(/broken\.csv/)).toBeVisible();
   expect(errors).toEqual([]);
 });
