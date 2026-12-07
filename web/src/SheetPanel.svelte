@@ -2392,6 +2392,7 @@
              into the doc that holds it. A block inside a live reference has none (authored is
              undefined there) — its entry belongs to the library sheet. -->
         {#if authored && (bench.options.length > 0 || authored.device)}
+          <span class="dsl" title={CONTROL_HELP.blockDevice}>device</span>
           <select
             class="dsel sel"
             aria-label="device of block {c?.name ?? block?.name}"
@@ -3248,7 +3249,7 @@
                   >
                   <td class="m rel"><span class="req">{@html qFormula(r.text)}</span></td>
                   {#if r.status === 'na'}
-                    <td class="m rnum na" colspan="3">not calculated</td>
+                    <td class="m rnum na" colspan="3">— {VERDICT_WORDS['not-calculated']}</td>
                   {:else}
                     <td class="m rnum">{fmt(r.lhsValue)} / {fmt(r.rhsValue)}</td>
                     <td class="m rmar" class:neg={r.marginPct < 0}>{pct(r.marginPct)}</td>
@@ -4027,7 +4028,7 @@
   }
   .suseh {
     display: grid;
-    grid-template-columns: 8rem minmax(8rem, 13rem) minmax(8rem, 11rem) minmax(0, 1fr) auto auto;
+    grid-template-columns: 8rem minmax(8rem, 13rem) minmax(10rem, 13rem) minmax(0, 1fr) auto auto;
     align-items: center;
     gap: var(--s-1) var(--s-3);
     min-height: var(--h-button);
@@ -4057,7 +4058,18 @@
     color: var(--muted);
     font-style: normal;
   }
+  .bdev {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--s-1);
+    min-width: 0;
+  }
+  .dsl {
+    font-size: var(--head);
+    color: var(--faint);
+  }
   .bdev .dsel {
+    min-width: 0;
     font: var(--t-value);
     font-size: var(--head);
     height: var(--h-field);

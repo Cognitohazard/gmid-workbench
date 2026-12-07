@@ -444,7 +444,14 @@ test('design sheet: a failing advisory check reads as advisory, distinct from a 
   await expect(headroom).not.toHaveClass(/advisory/);
   await expect(gbw).toHaveClass(/st-fail/);
   await expect(gbw).toHaveClass(/advisory/);
-  await expect(gbw).toContainText('advisory');
+  // The kind is the group the row sits in, and the row's dashed advisory edge.
+  await expect(gbw).toHaveClass(/\badv\b/);
+  await expect(gbw.locator('xpath=preceding-sibling::tr[contains(@class, "grp")][1]')).toHaveText(
+    'Advisory',
+  );
+  await expect(
+    headroom.locator('xpath=preceding-sibling::tr[contains(@class, "grp")][1]'),
+  ).not.toHaveText('Advisory');
 
   // Lower the efficiency knob so every HARD check passes → the design is feasible-labeled, yet the
   // advisory check still fails (cgg loads GBW below target) and still reads advisory — a red
