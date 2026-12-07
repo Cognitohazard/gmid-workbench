@@ -363,37 +363,50 @@ export function validate(table: DeviceTable): QAWarning[] {
   }
 
   // --- saturation: gds should fall as the device saturates ---
-  // Walk gds along vds (preferred) or vgs within each L-slice, in order of increasing magnitude
-  // of the sweep: ascending on a non-negative axis, descending on a non-positive one (a signed
-  // PMOS export, whose vds runs from -VDD up to 0, would otherwise be walked toward triode). If
-  // gds never decreases anywhere in a slice the device may not reach saturation. Without a gds
-  // column, along a sweep of one value, or along a sweep that crosses zero (where which end is
-  // saturation is not known), the question is not asked — and the import says so.
+  // Walk gds along vds within each L-slice, in order of increasing |vds|: ascending on a
+  // non-negative axis, descending on a non-positive one (a signed PMOS export, whose vds runs from
+  // -VDD up to 0, would otherwise be walked toward triode). On an axis that crosses zero the
+  // magnitude does not order the sweep, and the declared polarity does: an n-channel device
+  // saturates toward positive vds, a p-channel one toward negative. If gds never decreases
+  // anywhere in a slice the device may not reach saturation.
+  //
+  // The question is not asked — and the import says so — without a gds column, without a vds
+  // axis, along a vds sweep of one value, or along one that crosses zero on a table that declares
+  // no polarity. Without a vds axis there is nothing to judge from: at a fixed vds, gds rises
+  // with |vgs| in every region, so a sweep of vgs never shows gds falling, saturated or not.
   const gds = q.get('gds');
   const SATURATION = 'whether the device reaches saturation (gds falling along its sweep)';
+  const vdsAxis = grid.axes[axisIndex(grid, 'vds')];
   if (!gds) out.push(notChecked(SATURATION, 'gds', 'the table has no gds column'));
+  else if (!vdsAxis)
+    out.push(
+      notChecked(
+        SATURATION,
+        'vds',
+        'the table has no vds axis, so saturation cannot be judged from gds',
+      ),
+    );
+  else if (vdsAxis.values.length < 2)
+    out.push(notChecked(SATURATION, 'vds', 'the table holds vds at a single value'));
   else {
-    const sweepName = axisIndex(grid, 'vds') >= 0 ? 'vds' : 'vgs';
-    const along = grid.axes[axisIndex(grid, sweepName)];
-    const first = along ? along.values[0] : NaN;
-    const last = along ? along.values[along.values.length - 1] : NaN;
-    const crossesZero = first < 0 && last > 0;
-    // Axes are ascending, so a non-positive axis grows in magnitude toward index 0.
-    const descending = last <= 0;
-    if (along && along.values.length < 2)
-      out.push(notChecked(SATURATION, sweepName, `the table holds ${sweepName} at a single value`));
-    else if (crossesZero)
+    const first = vdsAxis.values[0];
+    const last = vdsAxis.values[vdsAxis.values.length - 1];
+    const declared = table.meta.polarity?.device;
+    // Axes are ascending, so walking toward larger |vds| (or toward a p-channel device's
+    // negative vds) runs back to front.
+    const descending = first < 0 && last > 0 ? declared === 'p' : last <= 0;
+    if (first < 0 && last > 0 && !declared)
       out.push(
         notChecked(
           SATURATION,
-          sweepName,
-          `${sweepName} runs from ${first} V to ${last} V, through zero, so the direction in ` +
-            `which the device saturates is not known`,
+          'vds',
+          `vds runs from ${first} V to ${last} V, through zero, and the table declares no ` +
+            `polarity, so the direction in which the device saturates is not known`,
         ),
       );
-    if (!crossesZero)
+    else
       forEachLSlice(grid, (lIndex, lValue) => {
-        const sl = sliceIndices(grid, lIndex, sweepName);
+        const sl = sliceIndices(grid, lIndex, 'vds');
         if (!sl) return;
         let anyFall = false;
         for (const raw of sl.indices) {
@@ -406,11 +419,11 @@ export function validate(table: DeviceTable): QAWarning[] {
           }
           if (anyFall) break;
         }
-        if (!anyFall && sl.along.values.length > 1) {
+        if (!anyFall) {
           out.push({
             rule: 'no-saturation',
             severity: 'info',
-            message: `gds never falls along ${sweepName} in ${fmtL(lValue)} — device may not reach saturation`,
+            message: `gds never falls along vds in ${fmtL(lValue)} — device may not reach saturation`,
             location: `gds @ ${fmtL(lValue)}`,
           });
         }
