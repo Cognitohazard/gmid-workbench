@@ -253,18 +253,18 @@ test('size: bind any two of {gm, gm/ID, ID} → width, vgs, feasibility', async 
   // The sizing bias is surfaced as an editable field that tracks the dashboard's shared
   // vds slider (not a hidden midpoint): move vds to 1.2 V and the field reflects it.
   await expect(sizer.locator('.bias')).toContainText('VDS');
-  await setSlider(page.locator('header .slider input').first(), '1.2');
+  await setSlider(page.locator('.viewbar .slider input').first(), '1.2');
   await expect(sizer.locator('.bax input').first()).toHaveValue('1.2');
   // And a typed value commits BACK to the shared bias — the slider label follows.
   await sizer.locator('.bax input').first().fill('900m');
   await sizer.locator('.bax input').first().dispatchEvent('change');
-  await expect(page.locator('header .slider .val').first()).toHaveText('900mV');
+  await expect(page.locator('.viewbar .slider .val').first()).toHaveText('900mV');
   // An out-of-range value is CLAMPED to the table's swept range at commit — the
   // readout must never claim an operating point the table cannot represent.
   await sizer.locator('.bax input').first().fill('5');
   await sizer.locator('.bax input').first().dispatchEvent('change');
   await expect(sizer.locator('.bax input').first()).toHaveValue('1.2');
-  await expect(page.locator('header .slider .val').first()).toHaveText('1.2V');
+  await expect(page.locator('.viewbar .slider .val').first()).toHaveText('1.2V');
   // ...and the clamp is SAID, not just snapped; an in-range commit clears the note.
   await expect(sizer.locator('.bnote')).toContainText('clamped to 1.2');
   await sizer.locator('.bax input').first().fill('800m');
@@ -511,7 +511,7 @@ test('near-constant X (gm/ID swept over L) draws with a non-fatal warning', asyn
   await loadDemo(page);
   const p0 = page.locator('.grid .panel').first();
   await p0.locator('select.fam').selectOption('vds'); // family ≠ l so the sweep ≠ family
-  await page.locator('header .axis select').selectOption('l'); // gm/ID barely varies along L
+  await page.locator('.viewbar .axis select').selectOption('l'); // gm/ID barely varies along L
   await expect(p0.locator('.pwarn')).toContainText(/nearly constant/i);
   await expect(p0.locator('canvas')).toBeVisible(); // non-fatal — the chart still draws
 });
@@ -524,14 +524,14 @@ test('a panel that does not fan L exposes an L bias slider (no silent first-L bi
   // body-bias sweep would put a second pinned axis in it from the start.
   await loadDemoNoVsb(page);
   // Overview: every panel fans L → only the vds slider is shown (L would be inert).
-  await expect(page.locator('header .slider')).toHaveCount(1);
-  await expect(page.locator('header .slider')).toContainText('vds');
+  await expect(page.locator('.viewbar .slider')).toHaveCount(1);
+  await expect(page.locator('.viewbar .slider')).toContainText('vds');
   // Make the first panel single-curve (family = none): it now pins L, so the L slider must
   // appear — otherwise L would be silently fixed to its first node with no control.
   await page.locator('.grid .panel').first().locator('select.fam').selectOption('');
-  await expect(page.locator('header .slider')).toHaveCount(2);
-  await expect(page.locator('header .slider').first()).toContainText('l'); // l axis, first
-  await expect(page.locator('header .slider').last()).toContainText('vds');
+  await expect(page.locator('.viewbar .slider')).toHaveCount(2);
+  await expect(page.locator('.viewbar .slider').first()).toContainText('l'); // l axis, first
+  await expect(page.locator('.viewbar .slider').last()).toContainText('vds');
 });
 
 test('column toggle: charts shrink back and do not overlap (2 → 1 → 2 columns)', async ({
@@ -669,9 +669,9 @@ test('dashboard: editing, tables, tabs, degeneracy, persistence', async ({ page 
 
   // One shared bias slider (vds): vgs is the sweep, l is every panel's family. Driving it
   // re-slices every panel with no error (fT / ID-W are vds-sensitive, gm/ID is not).
-  await expect(page.locator('header .slider')).toHaveCount(1);
-  await expect(page.locator('header .slider')).toContainText('vds');
-  await setSlider(page.locator('header .slider input'), '1.0');
+  await expect(page.locator('.viewbar .slider')).toHaveCount(1);
+  await expect(page.locator('.viewbar .slider')).toContainText('vds');
+  await setSlider(page.locator('.viewbar .slider input'), '1.0');
   await expect(page.locator('.grid canvas')).toHaveCount(5);
   await expect(page.locator('.grid .perr')).toHaveCount(0);
 
@@ -685,9 +685,9 @@ test('dashboard: editing, tables, tabs, degeneracy, persistence', async ({ page 
 
   // Degeneracy guard: gm/ID is ~constant along a vds sweep, so switching the sweep to vds
   // flags every panel instead of drawing a collapsed smear.
-  await page.locator('header .axis select').selectOption('vds');
+  await page.locator('.viewbar .axis select').selectOption('vds');
   await expect(page.locator('.grid .perr').first()).toContainText(/constant|monoton/i);
-  await page.locator('header .axis select').selectOption('vgs'); // restore
+  await page.locator('.viewbar .axis select').selectOption('vgs'); // restore
 
   // Tabs: add an empty tab (charts gone, hint shown), switch back (charts return; p0 is a
   // table now, so four canvases).

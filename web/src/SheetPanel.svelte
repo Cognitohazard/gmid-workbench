@@ -119,6 +119,7 @@
   import { SheetEvaluator, type Answered, type JobOf } from './sheetEvaluator.svelte';
   import type { JobKind, JobResults } from './sheetjobs';
   import { viridis } from './colormap';
+  import { outsideValues, spanText as outsideSpan, updateBlockAt } from './processswitch';
 
   let {
     cfg: stored,
@@ -579,6 +580,16 @@
    *  bound table (the sign hints). The evaluations project in the worker through the same core
    *  function, so nothing on the panel can mix conditions the verdict above it did not. */
   const resolveDevice = $derived(refKey ? projectingResolver(bench.deviceOf, refKey) : undefined);
+  /** Typed values a device reads as a table coordinate that lie outside that table, by param:
+   *  the field is marked and names the range the table holds. The engine refuses the read
+   *  itself; this says which number the designer typed caused it. */
+  const outsideMarks = $derived(
+    new Map(
+      outsideValues(rr.doc, (binding) => (binding ? resolveDevice?.(binding) : refTable)).map(
+        (o) => [o.param, o],
+      ),
+    ),
+  );
 
   // ── The verdict on screen, as the core gives it. On one condition the badge reads the reference
   // run's own verdict: the design's where it is sized, the held design's where it is held. The
@@ -1666,22 +1677,6 @@
   // `doc` with the block at `path` (a non-empty index path from the top sheet) replaced by
   // `fn(block)`, copying each doc on the way down; every block control edits the sheet this way. A
   // path through a block with no local doc (a live reference) changes nothing past that block.
-  function updateBlockAt(
-    doc: SheetDoc,
-    path: number[],
-    fn: (block: SheetBlock) => SheetBlock,
-    depth = 0,
-  ): SheetDoc {
-    return {
-      ...doc,
-      blocks: (doc.blocks ?? []).map((u, j) => {
-        if (j !== path[depth]) return u;
-        if (depth === path.length - 1) return fn(u);
-        return u.doc ? { ...u, doc: updateBlockAt(u.doc, path, fn, depth + 1) } : u;
-      }),
-    };
-  }
-
   // The AUTHORED block at `path` (childCard renders the resolved tree, which cannot tell
   // a live materialized ref from a hand-authored pinned ref+doc snapshot — only the raw
   // cfg can). Undefined once the path crosses into a referenced sheet's interior.
@@ -2170,6 +2165,7 @@
 </script>
 
 {#snippet paramRow(p: SheetVar)}
+  {@const out = engineSolved(p) ? undefined : outsideMarks.get(p.name)}
   <label
     class="svar"
     title={p.note && mathPlain(p.note)}
@@ -2185,6 +2181,7 @@
     <input
       class="num"
       class:solved={engineSolved(p)}
+      class:out={!!out}
       type="text"
       inputmode="text"
       spellcheck="false"
@@ -2217,6 +2214,11 @@
           data-search={p.name}>{searchText(r, p.unit)}</span
         >
       {/if}
+    {/if}
+    {#if out}
+      <span class="rng out vout" data-outside={p.name}
+        >! outside {out.device}'s tables: {outsideSpan(out)}</span
+      >
     {/if}
   </label>
 {/snippet}
@@ -3872,6 +3874,14 @@
     width: 5rem;
     font: inherit;
     font-family: var(--mono);
+  }
+  /* A typed value outside the table that reads it: amber, with the range the table holds. */
+  .num.out {
+    border-color: var(--near);
+    background: var(--near-tint);
+  }
+  .vout {
+    grid-column: 1 / -1;
   }
   /* A param the engine solves reads as a reported value, not a field you can type into. */
   .num.solved {
