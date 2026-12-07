@@ -88,8 +88,8 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
   // core never composes a blank cause is pinned in vitest across the whole library; what is
   // checked here is that the panel shows the verdicts this library produces. (The third,
   // "not searched", needs a sheet whose own evaluation does not settle; none ships.)
-  await expect(pk.locator('tr.v-closed .chip').first()).toHaveText('closed');
-  await expect(pk.locator('tr.v-did-not-close .chip').first()).toHaveText('did not close');
+  await expect(pk.locator('tr.v-closed .vchip').first()).toHaveText('closed');
+  await expect(pk.locator('tr.v-did-not-close .vchip').first()).toHaveText('did not close');
   const whys = await pk.locator('tr.row td.why').allInnerTexts();
   expect(whys).toHaveLength(SEARCHABLE);
   expect(whys.filter((t) => t.trim() === '')).toEqual([]);

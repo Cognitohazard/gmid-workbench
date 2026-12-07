@@ -22,7 +22,12 @@
     rangeEndCheck,
     rangeEndNames,
     rangePoints,
+    axisOrder,
+    axisEligible,
+    selectionRun,
+    selectedRange,
     namingRangeEnds,
+    pointCheck,
     worstPointByCheck,
     RANGE_END_SEP,
     DEFAULT_SETTINGS,
@@ -71,6 +76,8 @@
     type SheetResult,
     type ConditionAggregate,
     type ConditionKey,
+    type CornerSelection,
+    type SheetAxis,
     type ConditionRun,
     type ConditionSweep,
     type CompliancePoint,
@@ -88,8 +95,9 @@
     incompleteText,
     simplifiedText,
   } from '@gmid/mostab-core';
+  import { untrack } from 'svelte';
   import { describeBinding, deviceLabel, type Bench } from './families';
-  import { tableUid, verdictLoss, type SheetCornerMode } from './dashboard';
+  import { tableUid, verdictLoss, type CornersBefore } from './dashboard';
   import { PALETTE, type ChartData } from './chart';
   import { chartHost } from './chartHost.svelte';
   import { axisUnit, qFormula, qLabel, mathText, mathPlain } from './labels';
@@ -106,36 +114,24 @@
   import { viridis } from './colormap';
 
   let {
-    device,
     cfg: stored,
     sweep = '',
     sweep2 = '',
-    cornerMode = 'nominal',
-    cornerKeys = [],
-    cornerHold = false,
     restoreLost = undefined,
     unrestored = false,
     restoreStored = undefined,
+    cornersBefore = undefined,
     bench,
     styleVersion = 0,
     onChange,
     onSweep,
     onSweep2,
-    onCornerMode,
-    onCornerKeys,
-    onCornerHold,
+    onDismissCornersBefore = () => {},
   }: {
-    device: DeviceTable;
     cfg: SheetDoc;
     sweep?: string;
     /** The second (×) sweep param: with `sweep` set too, the panel draws a 2-D feasibility map. */
     sweep2?: string;
-    /** Which characterization conditions this panel evaluates at (bench state, never in `cfg`). */
-    cornerMode?: SheetCornerMode;
-    cornerKeys?: ConditionKey[];
-    /** With one condition asked about that is not the nominal one: hold the nominal design there
-     *  instead of sizing the design there (bench state, like the two above). */
-    cornerHold?: boolean;
     /** What restoring this panel's stored document lost (the loader's `lost` paths), when the
      *  restore lost anything. The stored copy is kept until the sheet is edited. */
     restoreLost?: readonly string[];
@@ -145,14 +141,15 @@
     /** The document exactly as it was stored, while a restore loss is recorded: what the panel
      *  exports in place of the restored copy, so an export never writes the loss either. */
     restoreStored?: unknown;
+    /** What this panel ran on a bench stored before the bench held one corner selection, until
+     *  the user dismisses the note that compares it with what the panel runs now. */
+    cornersBefore?: CornersBefore;
     bench: Bench;
     styleVersion?: number;
     onChange: (s: SheetDoc) => void;
     onSweep: (s: string) => void;
     onSweep2: (s: string) => void;
-    onCornerMode: (m: SheetCornerMode) => void;
-    onCornerKeys: (k: ConditionKey[]) => void;
-    onCornerHold: (hold: boolean) => void;
+    onDismissCornersBefore?: () => void;
   } = $props();
 
   // A document in a format this app does not read is kept as it was stored and shown only as the
@@ -344,6 +341,9 @@
   // cards all read the resolved tree, while every edit keeps targeting the raw cfg (so
   // a ref stays a ref in the persisted doc — that is what makes it live).
   const rr = $derived(resolveSheetRefs(cfg, refs));
+  /** The resolved tree with its operating range cut to the bench's corner selection, the sheet
+   *  the sweep and the map read. */
+  const rrCut = $derived(selectedRange(rr.doc, bench.corners));
 
   // ── Conditions. Corners do not add a third question to this panel: it still answers whether
   // the design is FEASIBLE where it is sized and whether that one design COMPLIES everywhere it
@@ -356,37 +356,92 @@
   const condLabel = (key: ConditionKey): string => conditionLabelIn(primary, key);
   /** Every condition the primary device holds, in load order. */
   const conditions = $derived<readonly ConditionKey[]>(primary?.keys ?? []);
-  const activeKey = $derived(conditionKeyOf(device.id));
   const nominalKey = $derived(primary?.nominal ? conditionKeyOf(primary.nominal.id) : undefined);
-  /** The conditions this panel is asking about. A chosen key that is no longer loaded stays in
-   *  the list: it is answered as its own not-evaluated row, where pruning it would silently
-   *  narrow the question. */
-  const keys = $derived.by((): readonly ConditionKey[] => {
-    if (!primary) return [];
-    if (cornerMode === 'active') return [activeKey];
-    if (cornerMode === 'all') return conditions;
-    if (cornerMode === 'chosen') return cornerKeys;
-    return nominalKey ? [nominalKey] : [];
-  });
-  /** Several conditions asked about: one design, sized at the nominal condition, held at the rest. */
+  /** The bench's corner selection: which conditions, operating axes and named range ends every
+   *  panel asks about, and where the design is sized. Bench state, never written into the sheet. */
+  const selection = $derived(bench.corners);
+  /** The corner run the selection asks for (core selectionRun): the sheet with its range cut to
+   *  the selection, the conditions named, and the base the design is sized at. A named condition
+   *  that is no longer loaded stays in the list: it is answered as its own not-evaluated row,
+   *  where pruning it would silently narrow the question. */
+  const asked = $derived(primary ? selectionRun(primary, cfg, selection) : undefined);
+  const keys = $derived<readonly ConditionKey[]>(asked?.keys ?? []);
+  /** Where the design is sized. */
+  const baseKey = $derived(asked?.base);
+  /** The sheet as every evaluation reads it: its operating range cut to the selection. */
+  const cut = $derived(asked?.doc ?? cfg);
+  /** Several conditions asked about: one design, sized at the base, held at the rest. */
   const multi = $derived(keys.length > 1);
   /** The one condition asked about, when there is one. */
   const single = $derived(keys.length === 1 ? keys[0] : undefined);
-  /** One condition asked about that is not the nominal one, while a nominal one exists: it can be
-   *  asked about two ways, and the control beside the mode offers both. */
-  const offNominal = $derived(
-    single !== undefined && nominalKey !== undefined && !sameCondition(single, nominalKey),
+  /** One condition asked about, with the design sized at another and held there — the same
+   *  two-condition question several conditions are, with one of them asked. */
+  const holding = $derived(
+    single !== undefined && baseKey !== undefined && !sameCondition(single, baseKey),
   );
-  /** That condition is asked about with the nominal design held there, not with a design sized
-   *  there — the same two-condition question several conditions are, with one of them asked. */
-  const holding = $derived(cornerHold && offNominal);
-  /** Why nothing can be evaluated, when nothing can be. `nominal` is the one that must never
-   *  fall back to the active table: "the device's nominal" is a designation, and quietly
-   *  substituting whatever is selected would report a verdict about a condition nobody chose. */
-  const blocked = $derived.by((): 'no-device' | 'undesignated' | 'none-chosen' | null => {
+  /** What this panel ran before the bench held one selection, as the conditions it asked about
+   *  and the one it sized at — undefined where that run was nothing, or cannot be told — and what
+   *  it runs now. A stored bench whose runs change says so beside the selection (cornersChange). */
+  const ranBefore = $derived.by(() => {
+    const b = cornersBefore;
+    if (!b || b.ran === 'none-chosen' || b.ran === 'active-unrecorded') return undefined;
+    const ks: readonly ConditionKey[] =
+      b.ran === 'nominal'
+        ? nominalKey
+          ? [nominalKey]
+          : []
+        : b.ran === 'all'
+          ? conditions
+          : b.ran === 'chosen'
+            ? b.keys
+            : [b.key];
+    const hold = (b.ran === 'chosen' || b.ran === 'active') && b.hold;
+    const one = ks.length === 1 ? ks[0] : undefined;
+    const sizedThere = one && !(hold && nominalKey && !sameCondition(one, nominalKey));
+    return { keys: ks, base: sizedThere ? one : nominalKey };
+  });
+  /** Every condition a run evaluates: those asked about, and the one the design is sized at,
+   *  which several conditions, or one held, always run as well. */
+  const runSet = (ks: readonly ConditionKey[], base: ConditionKey | undefined) =>
+    base && !ks.some((k) => sameCondition(k, base)) ? [...ks, base] : ks;
+  const runWords = (ks: readonly ConditionKey[], base: ConditionKey | undefined): string =>
+    `${ks.length ? ks.map(condLabel).join(', ') : 'no condition'}${base ? `, sized at ${condLabel(base)}` : ''}`;
+  const cornersChange = $derived.by((): { before: string; now: string } | undefined => {
+    const b = cornersBefore;
+    if (!b) return undefined;
+    const nowBase = baseKey ?? nominalKey;
+    // Several conditions and nowhere to size the design: nothing is evaluated until one is set.
+    const unsized = keys.length > 1 && nowBase === undefined;
+    const now = unsized
+      ? `nothing: ${keys.map(condLabel).join(', ')} are asked about, but no condition is set as the base the design is sized at — choose one under "sized at" in the corner selection`
+      : runWords(keys, nowBase);
+    // Nothing before and nothing now is no change.
+    if (b.ran === 'none-chosen')
+      return keys.length && !unsized
+        ? { before: 'nothing: no condition was chosen, so the panel did not evaluate', now }
+        : undefined;
+    if (b.ran === 'active-unrecorded')
+      return {
+        before: "the active table's condition, which the stored bench does not record",
+        now,
+      };
+    const was = ranBefore;
+    if (!was) return undefined;
+    const same = (a: readonly ConditionKey[], c: readonly ConditionKey[]) =>
+      a.length === c.length && a.every((k) => c.some((m) => sameCondition(k, m)));
+    const sameBase =
+      was.base === undefined || nowBase === undefined
+        ? was.base === nowBase
+        : sameCondition(was.base, nowBase);
+    if (same(runSet(was.keys, was.base), runSet(keys, nowBase)) && sameBase) return undefined;
+    return { before: runWords(was.keys, was.base), now };
+  });
+  /** Why nothing can be evaluated, when nothing can be. `undesignated` must never fall back to
+   *  the active table: "the device's nominal" is a designation, and quietly substituting whatever
+   *  is selected would report a verdict about a condition nobody chose. */
+  const blocked = $derived.by((): 'no-device' | 'undesignated' | null => {
     if (keys.length) return null;
-    if (!primary) return 'no-device';
-    return cornerMode === 'chosen' ? 'none-chosen' : 'undesignated';
+    return primary ? 'undesignated' : 'no-device';
   });
   // ONE run per condition, through the core's single transition: it preflights the devices,
   // refuses before the engine ever sees a missing or ambiguous table, and only calls a run
@@ -409,11 +464,11 @@
     answered: Answered<'run', number>;
   } | null>(null);
   $effect(() => {
-    const base = multi || holding ? nominalKey : undefined;
+    const base = baseKey;
     ask(
       'run',
       keys.length
-        ? { kind: 'run', doc: cfg, keys: [...keys], ...(base ? { base } : {}), settings: solver }
+        ? { kind: 'run', doc: cut, keys: [...keys], ...(base ? { base } : {}), settings: solver }
         : undefined,
       (r) => {
         runsAnswer = r && { runs: r.result, answered: r.answered };
@@ -657,17 +712,20 @@
     'no-answer': 'skip',
     'not-run': 'skip',
   };
-  /** The held design's own centre, while the nominal design is held at one condition. */
+  /** The centre of the one condition asked, while the hardware sized elsewhere is checked there. */
   const heldCentre = $derived(holding ? refRun?.points[0] : undefined);
   /** The feasibility badge's words — stamped with the condition it was asked at whenever more
    *  than one condition is on the page, so no verdict there is unattributed; saying where the
    *  design was sized whenever that is not the nominal condition, so a design sized at a corner
    *  never reads as the nominal one; and, while the nominal design is held at one condition,
    *  saying so with the compliance answer there in place of a feasibility it was not asked. */
+  const hardware = $derived(
+    baseKey ? `the hardware sized at ${condLabel(baseKey)}` : 'the same hardware',
+  );
   const feasText = $derived.by((): string => {
     if (holding && single)
       return (
-        `nominal design held at ${condLabel(single)}` +
+        `${condLabel(single)}, with ${hardware}` +
         (heldCentre ? `: ${POINT_TEXT[heldCentre.state]}` : '')
       );
     // The word of the sized design's verdict (ConditionAggregate.verdict), never another.
@@ -700,7 +758,7 @@
   });
   /** Whether the sheet claims an operating range at all — read from the doc, so the range
    *  column is there even when no condition could be evaluated. */
-  const hasRange = $derived(rangePoints(rr.doc).length > 0);
+  const hasRange = $derived(rangePoints(rrCut).length > 0);
   /** Compliance is a question only once there is more than one point to ask it at: several
    *  conditions, or a declared operating range. A lone centre is feasibility under another name. */
   const hasCompliance = $derived(agg.compliance.total > 1);
@@ -718,18 +776,18 @@
       noAnswer ? `${noAnswer} no answer` : '',
       notRun ? `${notRun} not run` : '',
     ].filter(Boolean);
-    return [`complies at ${complies} of ${total} points`, ...rest].join(' · ');
+    return [`complies at ${complies} of ${total} corners`, ...rest].join(' · ');
   });
 
   // ── Range ends, in words. Every place a range end is shown names it the one way the core puts
   // it (rangeEndNames): the quantity and value its `set` fixes and which end of the claimed range
   // it is, read from the run on screen — never the end's bare name.
-  const endNames = $derived(rangeEndNames(rr.doc, result?.rangeEnds ?? []));
+  const endNames = $derived(rangeEndNames(rrCut, result?.rangeEnds ?? []));
   const endName = (name: string): string => endNames.get(name) ?? name;
   /** A point as a reader is told it: its condition, then the range end or the design's own
    *  operating point. */
   const pointName = (key: ConditionKey, rangeEnd: string | undefined): string =>
-    `${condLabel(key)}, ${rangeEnd === undefined ? 'its own operating point' : endName(rangeEnd)}`;
+    `${condLabel(key)}, ${rangeEnd === undefined ? 'with its design values' : endName(rangeEnd)}`;
   /** The hard checks sitting exactly on their limit, each with every point where it sits there.
    *  The tightest-margin line skips a zero, so these are named beside it. */
   const onLimitText = $derived(
@@ -741,9 +799,16 @@
    *  margin positive, it is the tightest only among the checks off their limit. */
   const worstScope = $derived(
     agg.onLimit.length && (agg.worst?.marginPct ?? 0) > 0
-      ? 'off its limit over every point measured'
-      : 'over every point measured',
+      ? 'Worst check off its limit'
+      : 'Worst check',
   );
+  /** How far a margin sits from its limit, in words: misses it, or clears it, by that much. */
+  const marginWords = (m: number): string => {
+    const p = pct(Math.abs(m)).replace('+', '');
+    if (p === '—') return m < 0 ? 'misses its limit' : 'clears its limit';
+    if (p === '0%') return m < 0 ? 'misses its limit by under 1%' : 'clears its limit by under 1%';
+    return m < 0 ? `misses its limit by ${p}` : `clears its limit by ${p}`;
+  };
   /** A check id as shown: one qualified by a range end (`CM_dc=lo@sr-spec`) names the end. */
   const checkIdText = (id: string): string => {
     const at = id.indexOf(RANGE_END_SEP);
@@ -771,9 +836,11 @@
   /** One condition's own answers, for the breakdown. Each is the run's own verdict beside its
    *  own label — the header never stands in for one of these, and none of them ever stands in
    *  for the header. */
-  /** Whose hardware the row measured: the run that sized the design, or that design held. */
-  const designCell = (r: ConditionRun): string =>
-    r.state !== 'evaluated' ? '' : r.design === 'sized' ? 'sized here' : 'held';
+  /** Whose hardware the row measured: the run that sized the design, or that design checked at
+   *  another condition, named by where it was sized. */
+  const sizedWords = (r: ConditionRun): string =>
+    r.design === 'sized' || !baseKey ? 'sized here' : `sized at ${condLabel(baseKey)}`;
+  const designCell = (r: ConditionRun): string => (r.state !== 'evaluated' ? '' : sizedWords(r));
   /** The centre: the sized run answers feasibility in its own words, a held one compliance. */
   const centreCell = (r: ConditionRun): string => {
     const at = r.points[0].state;
@@ -783,15 +850,15 @@
       return `${LOOK[v].glyph} ${VERDICT_WORDS[v]}`;
     return `${POINT_MARK[at]} ${POINT_TEXT[at]}`;
   };
-  /** The range ends, as a count with the worst outcome's mark — the chips below carry each one. */
+  /** How many of the row's corners comply — the design point and each range end, the same
+   *  corners the "corners checked" total counts — with the worst outcome's mark. */
   const rangeCell = (r: ConditionRun): string => {
-    const ends = r.points.slice(1);
-    if (!ends.length) return '';
+    if (r.points.length < 2) return '';
     const worst = (['does-not-comply', 'no-answer', 'not-run', 'complies'] as const).find((st) =>
-      ends.some((e) => e.state === st),
+      r.points.some((e) => e.state === st),
     )!;
-    const ok = ends.filter((e) => e.state === 'complies').length;
-    return `${POINT_MARK[worst]} range ${ok}/${ends.length}`;
+    const ok = r.points.filter((e) => e.state === 'complies').length;
+    return `${POINT_MARK[worst]} ${ok} of ${r.points.length} corners comply`;
   };
   /** The range cell's tooltip: each range end of the row, named, with its answer. */
   const rangeTitle = (r: ConditionRun): string =>
@@ -807,10 +874,10 @@
   const assumedSourceNotes = (paths: readonly string[] | undefined): string[] =>
     paths?.length
       ? [
-          `⚠ the current of ${paths.map(deviceName).join(', ')} is held as an ideal source: ` +
-            `${paths.length === 1 ? 'its givens name' : 'their givens name'} neither a width nor ` +
+          `⚠ the current of ${paths.map(deviceName).join(', ')} is taken as an ideal source: ` +
+            `${paths.length === 1 ? 'its sizing inputs name' : 'their sizing inputs name'} neither a width nor ` +
             `a current, so nothing on the sheet says where the current comes from — state one ` +
-            `to hold the real source`,
+            `to model the real source`,
         ]
       : [];
   /** A row's notes. On a held row: that its figures rest on a gate held at its nominal value — the
@@ -835,35 +902,124 @@
       return r.issues.map((i) => explainRef(namingRangeEnds(i.message, endNames))).join(' · ');
     if (r.points[0].error) return namingRangeEnds(r.points[0].error, endNames);
     const b = r.result && (bindingCheck(r.result) ?? limitingCheck(r.result));
-    const centre = b ? `${b.id} ${pct(b.marginPct)}` : '';
-    const end = r.points.find((pt) => pt.rangeEnd !== undefined && pt.state !== 'complies');
-    return [centre, end ? `${endName(end.rangeEnd ?? '')}: ${pointText(end)}` : '']
-      .filter(Boolean)
-      .join(' · ');
+    // The range end the row reports: the one failing worst, else the first without an answer —
+    // said with its own margin, so a number beside a corner's name is that corner's.
+    const ends = r.points
+      .map((pt, i) => ({ pt, i, at: pt.rangeEnd === undefined ? undefined : pointCheck(r, i) }))
+      .filter(({ pt }) => pt.rangeEnd !== undefined && pt.state !== 'complies');
+    const failing = ends
+      .filter((e) => e.pt.state === 'does-not-comply' && e.at)
+      .sort((x, y) => x.at!.marginPct - y.at!.marginPct);
+    const end = failing[0] ?? ends[0];
+    const endText = end
+      ? `${end.at ? `${end.at.id} ${pct(end.at.marginPct)} at ` : ''}` +
+        `${endName(end.pt.rangeEnd ?? '')}: ${pointText(end.pt)}`
+      : '';
+    const centre = b ? `${end ? 'with its design values: ' : ''}${b.id} ${pct(b.marginPct)}` : '';
+    return [endText, centre].filter(Boolean).join(' · ');
   };
 
-  // The conditions the "chosen" mode offers: everything the device holds, plus any stored
-  // choice that is no longer loaded — kept visible and still selectable, because a chosen
-  // condition that vanished is an answer the panel owes ("not evaluated"), not a tidy-up.
-  const chosenOptions = $derived.by(() => {
+  // ── The corner selection control. It edits the bench's one selection (bench.setCorners), so
+  // every panel, the sweep, the map and the sensitivity view read the same corners. A condition
+  // the selection names that is no longer loaded stays listed and selectable: it is answered as
+  // not evaluated, never dropped from the question.
+  const namedList = $derived<readonly ConditionKey[]>(
+    selection.conditions === 'all' ? [] : selection.conditions,
+  );
+  const conditionOptions = $derived.by(() => {
     const out = conditions.map((key) => ({ key, absent: false }));
-    const have = new Set(conditions.map(conditionKeyId));
-    for (const key of cornerKeys)
-      if (!have.has(conditionKeyId(key))) out.push({ key, absent: true });
-    return out.map((o) => ({
-      ...o,
-      on: cornerKeys.some((k) => sameCondition(k, o.key)),
-    }));
+    for (const key of namedList)
+      if (!conditions.some((k) => sameCondition(k, key))) out.push({ key, absent: true });
+    return out.map((o) => ({ ...o, on: namedList.some((k) => sameCondition(k, o.key)) }));
   });
-  const toggleKey = (key: ConditionKey): void =>
-    onCornerKeys(
-      cornerKeys.some((k) => sameCondition(k, key))
-        ? cornerKeys.filter((k) => !sameCondition(k, key))
-        : [...cornerKeys, key],
-    );
-  // The control appears once there is a choice to make, and stays visible whenever a panel is
-  // in a non-default mode — a saved mode the user cannot see is a setting they cannot undo.
-  const showCornerCtl = $derived(conditions.length > 1 || cornerMode !== 'nominal');
+  const setSelection = (patch: Partial<CornerSelection>): void => {
+    const next = { ...selection, ...patch };
+    if ('base' in patch && patch.base === undefined) delete (next as { base?: ConditionKey }).base;
+    bench.setCorners(next);
+  };
+  const conditionMode = $derived(
+    selection.conditions === 'all' ? 'all' : selection.conditions.length ? 'chosen' : 'base',
+  );
+  function setConditionMode(mode: string): void {
+    if (mode === 'all') setSelection({ conditions: 'all' });
+    else if (mode === 'base') setSelection({ conditions: [] });
+    else {
+      // Choosing starts from the condition the design is sized at, or the first held one when no
+      // condition is the nominal, so the list is never empty and the choice holds.
+      const first = baseKey ?? conditions[0];
+      setSelection({ conditions: first ? [first] : [] });
+    }
+  }
+  const toggleCondition = (key: ConditionKey): void =>
+    setSelection({
+      conditions: namedList.some((k) => sameCondition(k, key))
+        ? namedList.filter((k) => !sameCondition(k, key))
+        : [...namedList, key],
+    });
+  /** The operating axes and named range ends this sheet declares. The selection stores the ones
+   *  the designer left out, so an axis added later counts until it is left out in its turn. */
+  const sheetAxes = $derived((rr.doc.operatingAxes ?? []).map((a) => a.param));
+  const sheetEnds = $derived((rr.doc.operatingRange ?? []).map((e) => e.name));
+  const toggleOut = (list: readonly string[], name: string): string[] =>
+    list.includes(name) ? list.filter((n) => n !== name) : [...list, name];
+  /** This sheet's axes and named ends the selection leaves out, said beside the count. */
+  const leftOut = $derived([
+    ...sheetAxes
+      .filter((a) => selection.excludeAxes.includes(a))
+      .map((a) => `${a} stays at its design value`),
+    ...sheetEnds.filter((n) => selection.excludeEnds.includes(n)).map((n) => `${n} is not checked`),
+  ]);
+  /** An operating axis's two ends as values (`VDD at 1.62 V and 1.98 V`): an end typed as a number
+   *  or as a param the engine does not solve reads that value; any other end is quoted as typed. */
+  const axisEndsText = (param: string): string => {
+    const a = (rr.doc.operatingAxes ?? []).find((x) => x.param === param);
+    if (!a) return param;
+    const unit = cfg.params.find((p) => p.name === param)?.unit;
+    const at = (expr: string): string => {
+      const text = String(expr).trim();
+      const n = text === '' ? NaN : Number(text);
+      const p = cfg.params.find((q) => q.name === text);
+      const v = Number.isFinite(n) ? n : p && !engineSolved(p) ? p.value : NaN;
+      return Number.isFinite(v) ? formatQuantity(v, unit) : text;
+    };
+    return `${param} at ${at(a.lo)} and ${at(a.hi)}`;
+  };
+  // ── The operating range editor. It writes operatingAxes, each end kept as the text typed, and
+  // leaves the named ends as they are; the params it offers, the order and the count are the
+  // core's (axisEligible, axisOrder, rangePoints), so the editor cannot disagree with the engine.
+  const axisChoices = $derived(cfg.params.filter(axisEligible).map((p) => p.name));
+  const ownAxes = $derived<readonly SheetAxis[]>(cfg.operatingAxes ?? []);
+  const axisPlan = $derived(axisOrder(cfg));
+  const ownPoints = $derived(rangePoints(cfg).length);
+  function setAxes(axes: readonly SheetAxis[]): void {
+    const next: SheetDoc = { ...cfg, operatingAxes: [...axes] };
+    if (!axes.length) delete next.operatingAxes;
+    onChange(next);
+  }
+  /** Whether the range editor is open: open at first when the sheet declares axes, then the
+   *  designer's to open and close. */
+  let rangeOpen = $state(untrack(() => ownAxes.length > 0));
+  function addAxis(): void {
+    const free = axisChoices.find((n) => !ownAxes.some((a) => a.param === n));
+    if (!free) return;
+    const at = String(cfg.params.find((p) => p.name === free)?.value ?? 0);
+    setAxes([...ownAxes, { param: free, lo: at, hi: at }]);
+  }
+  const editAxis = (i: number, patch: Partial<SheetAxis>): void =>
+    setAxes(ownAxes.map((a, k) => (k === i ? { ...a, ...patch } : a)));
+  const dropAxis = (i: number): void => setAxes(ownAxes.filter((_, k) => k !== i));
+
+  /** How many corners the selection asks about on this sheet (cornersOf, through the run). */
+  const cornerCount = $derived(asked?.corners.length ?? 0);
+  // The control appears once there is a choice to make, and stays visible whenever the selection
+  // is not the default one: a saved selection the user cannot see is a setting they cannot undo.
+  const showCornerCtl = $derived(
+    conditions.length > 1 ||
+      sheetAxes.length > 0 ||
+      sheetEnds.length > 0 ||
+      conditionMode !== 'base' ||
+      selection.base !== undefined,
+  );
 
   // The picker deliberately does NOT preview feasibility. A verdict at a sheet's shipped
   // defaults says nothing about whether that topology can meet YOUR spec — the defaults are
@@ -897,7 +1053,7 @@
   // disables taking a new one there.
   const oneSized = $derived(!multi && !holding);
   const shot = $derived(
-    oneSized && snap && snap.doc === cfg && snap.dev === refTable ? snap : null,
+    oneSized && snap && snap.doc === cut && snap.dev === refTable ? snap : null,
   );
   const sens = $derived(shot?.rows ?? null);
   // A retired snapshot stops RENDERING through `shot` immediately; this drops the reference so it
@@ -931,7 +1087,7 @@
   // A snapshot of a design that has since changed would not be shown, so stop computing it: the
   // worker runs one job at a time, and the verdict for the new design is waiting behind it.
   $effect(() => {
-    if (sensFor && (sensFor.doc !== cfg || sensFor.dev !== refTable)) stopSens();
+    if (sensFor && (sensFor.doc !== cut || sensFor.dev !== refTable)) stopSens();
   });
   function toggleSens(): void {
     if (shot) {
@@ -944,7 +1100,8 @@
     }
     if (!sensReady || !result || !refTable || !refKey || !primary) return;
     const focus = binding ?? rangeEndCheck(result) ?? limitingCheck(result);
-    const doc = cfg;
+    // The cut sheet: a range-end check is ranked only at a corner the selection counts.
+    const doc = cut;
     const dev = refTable;
     sensFor = { doc, dev };
     evaluator.request(
@@ -973,7 +1130,7 @@
     view: PropertySensitivities;
   } | null>(null);
   const propsShot = $derived(
-    oneSized && propsSnap && propsSnap.doc === cfg && propsSnap.dev === refTable ? propsSnap : null,
+    oneSized && propsSnap && propsSnap.doc === cut && propsSnap.dev === refTable ? propsSnap : null,
   );
   $effect(() => {
     if (propsSnap && propsSnap !== propsShot) propsSnap = null;
@@ -985,7 +1142,7 @@
     propsFor = null;
   }
   $effect(() => {
-    if (propsFor && (propsFor.doc !== cfg || propsFor.dev !== refTable)) stopProps();
+    if (propsFor && (propsFor.doc !== cut || propsFor.dev !== refTable)) stopProps();
   });
   function toggleProps(): void {
     if (propsShot) {
@@ -997,7 +1154,7 @@
       return;
     }
     if (!sensReady || !refTable || !refKey || !primary) return;
-    const doc = cfg;
+    const doc = cut;
     const dev = refTable;
     propsFor = { doc, dev };
     evaluator.request(
@@ -1060,9 +1217,9 @@
   // The chart is drawn at ONE condition: the one asked about, or — with several on the page —
   // the one picked beside the sweep control, the condition the design is sized at until another
   // is picked. Where the design is sized at that condition, each sample re-sizes it there with the
-  // knob at its value. Where the panel holds the nominal design at it (several conditions, or the
-  // hold mode of a single one), each sample sizes the design at the nominal condition with the
-  // knob at its value and holds it there, so the curves are that one design's margins at the
+  // knob at its value. Where the panel holds a design at it (sized at the base, another
+  // condition), each sample sizes the design at the base with the knob at its value and holds it
+  // there, so the curves are that one design's margins at the
   // condition — the same question the condition rows answer, asked along the knob. A condition
   // that was not evaluated has no design to sweep and draws nothing; its row says why.
   let sweepPick = $state<string | null>(null);
@@ -1073,9 +1230,36 @@
   });
   /** Where each sample's design is sized, when that is not the chart's own condition. */
   const sweepBase = $derived(
-    sweepKey && nominalKey && (multi || holding) && !sameCondition(sweepKey, nominalKey)
-      ? nominalKey
-      : undefined,
+    sweepKey && baseKey && !sameCondition(sweepKey, baseKey) ? baseKey : undefined,
+  );
+  // Whether each sample of the sweep, and each cell of the map, is also asked at every corner of
+  // the operating range the selection counts. Off by default: the range multiplies the work by the
+  // number of its points, and a chart drawn with it off says the range was not checked.
+  let sweepRange = $state(false);
+  let mapRange = $state(false);
+  /** The range points the selection counts on this sheet (rangePoints of the cut sheet). */
+  const rangeCount = $derived(rangePoints(rrCut).length);
+  /** The quantities the corner check moves, as the controls and notes name them: the selection's
+   *  operating axes, and its named range ends. */
+  const cornerParams = $derived([
+    ...new Set([
+      ...(rrCut.operatingAxes ?? []).map((a) => a.param),
+      ...(rrCut.operatingRange ?? []).flatMap((e) => Object.keys(e.set ?? {})),
+    ]),
+  ]);
+  const cornerParamsText = $derived(
+    cornerParams.length === 0
+      ? 'The corner quantities'
+      : cornerParams.length < 3
+        ? cornerParams.join(' and ')
+        : `${cornerParams.slice(0, -1).join(', ')} and ${cornerParams[cornerParams.length - 1]}`,
+  );
+  const stayWords = $derived(
+    cornerParams.length === 1 ? 'stays at its design value' : 'stay at their design values',
+  );
+  /** `4 VDD and CL corners`: how many corners the check adds, and over what. */
+  const cornersWords = $derived(
+    `${rangeCount}${cornerParams.length ? ` ${cornerParamsText}` : ''} ${rangeCount === 1 ? 'corner' : 'corners'}`,
   );
   const sweepRun = $derived(sweepKey && runs.find((r) => sameCondition(r.key, sweepKey)));
   /** Whether there is a design to sweep: a run at the chart's condition (refused runs have none),
@@ -1101,11 +1285,12 @@
       active && sweepKey && sweepReady
         ? {
             kind: 'sweep',
-            doc: rr.doc,
+            doc: rrCut,
             param: active,
             at: sweepKey,
             ...(sweepBase ? { base: sweepBase } : {}),
             points: SWEEP_POINTS,
+            range: sweepRange ? 'checked' : 'not-checked',
             settings: solver,
           }
         : undefined,
@@ -1119,11 +1304,14 @@
     const job = sweptAnswer?.answered.job;
     if (!job || !sweepKey || job.param !== active || !sameCondition(job.at, sweepKey)) return null;
     if ((job.base === undefined) !== (sweepBase === undefined)) return null;
+    if (job.range !== (sweepRange ? 'checked' : 'not-checked')) return null;
     return sweptAnswer?.sweep ?? null;
   });
 
   /** The swept parameter's unit — the caption's only use of it. */
   const sweptUnit = $derived(swept?.unit ?? '');
+  /** An axis title: the quantity and, where it has one, its unit in brackets. */
+  const axisTitle = (name: string, unit: string): string => (unit ? `${name} (${unit})` : name);
 
   // What the sweep draws: every check's margin (''), or one named result of the sheet, by name —
   // the names the sweep carries a curve for (its equations, solved values and what its blocks
@@ -1157,11 +1345,12 @@
       twoD && result !== undefined && refKey
         ? {
             kind: 'sweep2',
-            doc: rr.doc,
+            doc: rrCut,
             param: active,
             param2: active2,
             at: refKey,
             points: SWEEP2_POINTS,
+            range: mapRange ? 'checked' : 'not-checked',
             settings: solver,
             ...(plotted ? { value: plotted } : {}),
           }
@@ -1172,7 +1361,8 @@
   const swept2 = $derived(
     swept2Answer?.answered.job.param === active &&
       swept2Answer.answered.job.param2 === active2 &&
-      (swept2Answer.answered.job.value ?? '') === plotted
+      (swept2Answer.answered.job.value ?? '') === plotted &&
+      swept2Answer.answered.job.range === (mapRange ? 'checked' : 'not-checked')
       ? swept2Answer.map
       : null,
   );
@@ -1282,12 +1472,12 @@
     if (win.none)
       return [
         held
-          ? `No value of ${active} ${range} gives a ${VERDICT_WORDS.compliant} held design.`
+          ? `No value of ${active} ${range} keeps ${hardware} ${VERDICT_WORDS.compliant}.`
           : `No value of ${active} ${range} gives a ${VERDICT_WORDS.feasible} design.`,
       ];
     return [
       held
-        ? `The held design is ${VERDICT_WORDS.compliant} for ${active} ${spansText(win.windows)}.`
+        ? `With ${hardware}, the design is ${VERDICT_WORDS.compliant} for ${active} ${spansText(win.windows)}.`
         : `The sheet is ${VERDICT_WORDS.feasible} for ${active} ${spansText(win.windows)}.`,
       ...win.windows.flatMap(edgeSentences),
     ];
@@ -1620,7 +1810,9 @@
       .map((w) => `⚠ ${namingRangeEnds(w.message, endNames)}`)
       .join('\n');
     // The name the sheet gives the end comes first: it is how a warning or an export refers to it.
-    const at = `range end "${e.name}": ${endName(e.name)}`;
+    const at = e.corner
+      ? `corner at ${endName(e.name)}`
+      : `range end "${e.name}": ${endName(e.name)}`;
     return [
       at,
       rangeEndNote.get(e.name),
@@ -1635,7 +1827,7 @@
    *  series — consumers read the field, never parse the id's trailing separator. The words are
    *  the reading: the held design's tightest margin at that range end. */
   const checkLabel = (r: { id: string; rangeEnd?: string }): string =>
-    r.rangeEnd ? `margin at ${endName(r.rangeEnd)}` : r.id;
+    r.rangeEnd ? `worst margin at ${endName(r.rangeEnd)}` : r.id;
   const CHIP: Record<CheckStatus, string> = { pass: '✓', amber: '≈', fail: '✗', na: '—' };
 
   // Author check notes by id (a CheckResult carries no note — the physical-meaning note lives on
@@ -1719,7 +1911,7 @@
   const otherParams = $derived(cfg.params.filter((p) => !p.role));
 
   // ── The 2-D map is imperative (uPlot draws XY lines only): paint it by hand on a canvas,
-  // reading --ok/--err/grid colours from CSS at draw time so it tracks the light/dark theme.
+  // reading the colour tokens from CSS at draw time so it tracks the light/dark theme.
   let mapEl: HTMLCanvasElement | undefined = $state();
   /** The map cell under the pointer, in words where it has no answer: its reads beyond a table. */
   let mapTip = $state('');
@@ -1784,14 +1976,7 @@
       const cs = getComputedStyle(canvas);
       const fill = MAP_FILL[v];
       ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.fillStyle =
-        fill.colour === 'ok'
-          ? cs.getPropertyValue('--ok').trim() || '#3a9e5c'
-          : fill.colour === 'err'
-            ? cs.getPropertyValue('--err').trim() || '#d2596a'
-            : fill.colour === 'grid'
-              ? cs.color
-              : fill.colour;
+      ctx.fillStyle = token(cs, fill.colour);
       ctx.globalAlpha = fill.alpha;
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       ctx.globalAlpha = 0.45;
@@ -1802,28 +1987,31 @@
         0,
         canvas.width,
         canvas.height,
-        v === 'infeasible' ? '#fff' : cs.color,
+        token(cs, v === 'infeasible' ? '--bg' : '--ink'),
       );
       ctx.globalAlpha = 1;
     };
     paint();
     return { update: paint };
   }
-  /** The fill under each verdict's pattern on the map: a status token or a colour, and how
-   *  strongly it is laid down. */
+  /** The fill under each verdict's pattern on the map: a colour token, and how strongly it is
+   *  laid down. Infeasible and non-compliant share the fail hue and differ by strength and
+   *  pattern. */
   const MAP_FILL: Readonly<Record<DesignVerdict, { colour: string; alpha: number }>> = {
-    feasible: { colour: 'ok', alpha: 0.55 },
-    'non-compliant': { colour: 'err', alpha: 0.4 },
-    infeasible: { colour: '#7a1f2c', alpha: 0.75 },
-    undetermined: { colour: 'grid', alpha: 0.12 },
+    feasible: { colour: '--ok', alpha: 0.55 },
+    'non-compliant': { colour: '--fail', alpha: 0.4 },
+    infeasible: { colour: '--fail', alpha: 0.75 },
+    undetermined: { colour: '--ink', alpha: 0.12 },
   };
+  /** A colour token resolved for a canvas, which cannot read a CSS variable itself. The text
+   *  colour stands in should a token be missing. */
+  const token = (cs: CSSStyleDeclaration, name: string): string =>
+    cs.getPropertyValue(name).trim() || cs.color;
   function drawMap(canvas: HTMLCanvasElement, s: SheetSweep2): void {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     const cs = getComputedStyle(canvas);
-    const ok = cs.getPropertyValue('--ok').trim() || '#3a9e5c';
-    const err = cs.getPropertyValue('--err').trim() || '#d2596a';
-    const grid = cs.color;
+    const grid = token(cs, '--ink');
     const dpr = window.devicePixelRatio || 1;
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
@@ -1861,14 +2049,7 @@
         for (let xi = 0; xi < nx; xi++) {
           const v = s.verdicts[yi]?.[xi] ?? 'undetermined';
           const fill = MAP_FILL[v];
-          ctx.fillStyle =
-            fill.colour === 'ok'
-              ? ok
-              : fill.colour === 'err'
-                ? err
-                : fill.colour === 'grid'
-                  ? grid
-                  : fill.colour;
+          ctx.fillStyle = token(cs, fill.colour);
           ctx.globalAlpha = fill.alpha;
           // +1 hides the seam between adjacent same-colour cells under sub-pixel rounding.
           ctx.fillRect(xi * cw, py, cw + 1, ch + 1);
@@ -1880,7 +2061,7 @@
             py,
             cw + 1,
             ch + 1,
-            v === 'infeasible' ? '#fff' : grid,
+            v === 'infeasible' ? token(cs, '--bg') : grid,
           );
         }
       }
@@ -1915,7 +2096,7 @@
     return () => ro.disconnect();
   });
   // styleVersion is read (always ≥ 0) only to register the dependency, so a theme flip
-  // that changes --ok/--err triggers a redraw.
+  // that changes the colour tokens triggers a redraw.
   $effect(() => {
     const canvas = mapEl;
     const s = swept2;
@@ -1983,7 +2164,7 @@
         class="iref"
         data-ref={itemKey(seg.ref)}
         onclick={(e) => goToItem(e, seg.ref!)}><code>{seg.text}</code></button
-      >{:else}<code class="seg">{seg.text}</code>{/if}{/each}
+      >{:else}<code class="eqseg">{seg.text}</code>{/if}{/each}
 {/snippet}
 
 <!-- A sized device's full operating point, collapsed: every table quantity at its point. -->
@@ -2208,7 +2389,7 @@
       {:else if multi}
         <span
           class="feasb {feasClass}"
-          title={holding ? CONTROL_HELP.cornerHold : CONTROL_HELP.feasBadge}
+          title={holding ? CONTROL_HELP.cornerBase : CONTROL_HELP.feasBadge}
           data-feasibility
           data-verdict={agg.verdict?.verdict ?? 'not-calculated'}
         >
@@ -2218,16 +2399,14 @@
         {@const v = shownVerdict?.verdict}
         {@const look = lookOf(v)}
         {#if holding && single}
-          <span class="sheldat" data-badge-stamp
-            >the nominal design held at {condLabel(single)}</span
-          >
+          <span class="sheldat" data-badge-stamp>{condLabel(single)}, with {hardware}</span>
         {/if}
         <span
           class="vbadge {look.cls}"
           title={v === 'infeasible' || v === 'no-operating-point'
             ? VERDICT_TITLE[v]
             : holding
-              ? CONTROL_HELP.cornerHold
+              ? CONTROL_HELP.cornerBase
               : CONTROL_HELP.feasBadge}
           data-feasibility
           data-verdict={v ?? 'not-calculated'}
@@ -2259,7 +2438,7 @@
         >
       {/if}
       {#if refKey && !multi}
-        <span class="scond" data-condition={condLabel(refKey)} title={CONTROL_HELP.cornerMode}
+        <span class="scond" data-condition={condLabel(refKey)} title={CONTROL_HELP.cornerSelection}
           >at {condLabel(refKey)}</span
         >
       {/if}
@@ -2336,6 +2515,13 @@
           </select>
         </label>
       {/if}
+      <!-- Each sample also asked at every range point the selection counts: off by default. -->
+      {#if active && !twoD && rangeCount}
+        <label class="swrange" title={CONTROL_HELP.sweepRange}>
+          <input type="checkbox" data-sweep-range bind:checked={sweepRange} />Also check each design
+          at the {cornersWords} ({1 + rangeCount} times the evaluations)
+        </label>
+      {/if}
       <!-- With several conditions on the page the chart still draws one: this one. -->
       {#if active && multi && runs.length}
         <label class="swsel" title={CONTROL_HELP.sweepAt}>
@@ -2346,9 +2532,7 @@
             onchange={(e) => (sweepPick = (e.currentTarget as HTMLSelectElement).value)}
           >
             {#each runs as r (conditionKeyId(r.key))}
-              <option value={conditionKeyId(r.key)}
-                >{condLabel(r.key)}{r.design === 'sized' ? ' (sized)' : ' (held)'}</option
-              >
+              <option value={conditionKeyId(r.key)}>{condLabel(r.key)}, {sizedWords(r)}</option>
             {/each}
           </select>
         </label>
@@ -2382,6 +2566,18 @@
           </select>
         </label>
       {/if}
+      <!-- The map's cost is shown before its range switch is on: each cell is one evaluation, and
+         each range point adds one more per cell. -->
+      {#if twoD && rangeCount}
+        <label class="swrange" title={CONTROL_HELP.mapRange}>
+          <input type="checkbox" data-map-range bind:checked={mapRange} />Also check each design at
+          the {cornersWords}
+          <span data-map-count={SWEEP2_POINTS ** 2 * (1 + rangeCount)}
+            >({SWEEP2_POINTS ** 2 * (1 + rangeCount)} evaluations instead of {SWEEP2_POINTS **
+              2})</span
+          >
+        </label>
+      {/if}
       <span class="sexp">
         <button
           title={restoreLost?.length ? CONTROL_HELP.restoreHeld : CONTROL_HELP.copyResults}
@@ -2406,45 +2602,147 @@
       </span>
     </div>
 
-    <!-- Which conditions this panel asks about. Bench state, never written into the document:
-       the sheet describes the design; which corners are loaded is a property of this bench. -->
-    {#if showCornerCtl}
-      <div class="scorners">
-        <span class="glabel" title={CONTROL_HELP.cornerMode}>conditions</span>
-        <select
-          data-corner-mode
-          value={cornerMode}
-          onchange={(e) =>
-            onCornerMode((e.currentTarget as HTMLSelectElement).value as SheetCornerMode)}
+    <!-- The bench's corner selection: which conditions, which operating axes and which named range
+       ends count, and where the design is sized. Bench state, never written into the document —
+       the sheet describes the design; which corners count is a property of this bench, and every
+       panel, sweep, map and sensitivity view on it reads the same one. -->
+    <details
+      class="srange"
+      data-range-editor
+      open={rangeOpen}
+      ontoggle={(e) => (rangeOpen = (e.currentTarget as HTMLDetailsElement).open)}
+    >
+      <summary title={CONTROL_HELP.rangeEditor} data-range-count={ownPoints}
+        >Operating range</summary
+      >
+      {#each ownAxes as a, i (i)}
+        <div class="saxis" data-range-axis={a.param}>
+          <select
+            data-axis-param
+            value={a.param}
+            onchange={(e) => editAxis(i, { param: (e.currentTarget as HTMLSelectElement).value })}
+          >
+            {#each axisChoices as n (n)}
+              <option value={n} disabled={n !== a.param && ownAxes.some((b) => b.param === n)}
+                >{n}</option
+              >
+            {/each}
+            {#if !axisChoices.includes(a.param)}<option value={a.param}>{a.param}</option>{/if}
+          </select>
+          from
+          <input
+            data-axis-lo
+            value={a.lo}
+            onchange={(e) => editAxis(i, { lo: (e.currentTarget as HTMLInputElement).value })}
+          />
+          to
+          <input
+            data-axis-hi
+            value={a.hi}
+            onchange={(e) => editAxis(i, { hi: (e.currentTarget as HTMLInputElement).value })}
+          />
+          <button data-axis-drop onclick={() => dropAxis(i)} title="remove this axis">×</button>
+        </div>
+      {/each}
+      <div class="saxis">
+        <button
+          data-axis-add
+          disabled={!axisChoices.some((n) => !ownAxes.some((a) => a.param === n))}
+          onclick={addAxis}>add axis</button
         >
-          <option value="nominal">nominal</option>
-          <option value="active">active table</option>
-          <option value="chosen">chosen</option>
-          <option value="all">all ({conditions.length})</option>
+        {#if axisPlan.cycle}
+          <span class="serr" data-axis-order="refused"
+            >refused: {axisPlan.cycle.join(' → ')} read each other</span
+          >
+        {/if}
+        {#if cfg.operatingRange?.length}
+          <span data-range-named
+            >named ends: {cfg.operatingRange.map((e) => e.name).join(', ')}</span
+          >
+        {/if}
+      </div>
+    </details>
+
+    {#if showCornerCtl}
+      <div class="scorners" data-corners={cornerCount}>
+        <span class="glabel" title={CONTROL_HELP.cornerSelection}>check at</span>
+        <select
+          data-corner-conditions
+          title={CONTROL_HELP.cornerSelection}
+          value={conditionMode}
+          onchange={(e) => setConditionMode((e.currentTarget as HTMLSelectElement).value)}
+        >
+          <option value="base">sizing condition only</option>
+          <option value="chosen">chosen conditions</option>
+          <option value="all">all conditions ({conditions.length})</option>
         </select>
-        {#if cornerMode === 'chosen'}
-          {#each chosenOptions as c (conditionKeyId(c.key))}
-            <label class="ckey" class:absent={c.absent}>
-              <input type="checkbox" checked={c.on} onchange={() => toggleKey(c.key)} />{condLabel(
-                c.key,
-              )}{#if c.absent}<i>not loaded</i>{/if}
+        {#if conditionMode === 'chosen'}
+          {#each conditionOptions as c (conditionKeyId(c.key))}
+            <label class="ckey" class:absent={c.absent} data-corner-condition={condLabel(c.key)}>
+              <input
+                type="checkbox"
+                checked={c.on}
+                onchange={() => toggleCondition(c.key)}
+              />{condLabel(c.key)}{#if c.absent}<i>not loaded</i>{/if}
             </label>
           {/each}
         {/if}
-        <!-- One condition that is not the nominal one is two questions: a design sized there, or
-           the nominal design held there. Sized where asked is the default. -->
-        {#if offNominal}
+        <label class="ckey" title={CONTROL_HELP.cornerBase}>
+          sized at
           <select
-            data-corner-hold
-            title={CONTROL_HELP.cornerHold}
-            value={holding ? 'hold' : 'size'}
-            onchange={(e) => onCornerHold((e.currentTarget as HTMLSelectElement).value === 'hold')}
+            data-corner-base
+            value={selection.base ? conditionKeyId(selection.base) : ''}
+            onchange={(e) => {
+              const id = (e.currentTarget as HTMLSelectElement).value;
+              setSelection({ base: conditions.find((k) => conditionKeyId(k) === id) });
+            }}
           >
-            <option value="size">sized where asked</option>
-            <option value="hold">hold the nominal design here</option>
+            <option value="">nominal{nominalKey ? ` (${condLabel(nominalKey)})` : ''}</option>
+            {#each conditions as k (conditionKeyId(k))}
+              <option value={conditionKeyId(k)}>{condLabel(k)}</option>
+            {/each}
+            {#if selection.base && !conditions.some((k) => sameCondition(k, selection.base!))}
+              <option value={conditionKeyId(selection.base)}
+                >{condLabel(selection.base)} (not loaded)</option
+              >
+            {/if}
           </select>
+        </label>
+        {#each sheetAxes as a (a)}
+          <label class="ckey" data-corner-axis={a} title={CONTROL_HELP.cornerAxes}>
+            <input
+              type="checkbox"
+              checked={!selection.excludeAxes.includes(a)}
+              onchange={() => setSelection({ excludeAxes: toggleOut(selection.excludeAxes, a) })}
+            />{axisEndsText(a)}
+          </label>
+        {/each}
+        {#each sheetEnds as n (n)}
+          <label class="ckey" data-corner-end={n} title={CONTROL_HELP.cornerEnds}>
+            <input
+              type="checkbox"
+              checked={!selection.excludeEnds.includes(n)}
+              onchange={() => setSelection({ excludeEnds: toggleOut(selection.excludeEnds, n) })}
+            />{n}
+          </label>
+        {/each}
+        <span class="scount" data-corner-count
+          >{cornerCount} {cornerCount === 1 ? 'corner' : 'corners'} checked</span
+        >
+        {#if leftOut.length}
+          <span class="scount" data-corner-left-out>{leftOut.join('; ')}</span>
         {/if}
       </div>
+    {/if}
+    {#if cornersChange}
+      <!-- A stored bench from before the bench held one corner selection, whose run for this panel
+           changed when its panels' choices became the one selection: said, never silent. -->
+      <p class="smigrated" data-corner-migrated>
+        This bench was stored when each sheet panel chose its own conditions; its panels now share
+        one selection. Before, this panel ran <span data-corner-before>{cornersChange.before}</span
+        >; now it runs <span data-corner-now>{cornersChange.now}</span>.
+        <button data-corner-migrated-dismiss onclick={onDismissCornersBefore}>dismiss</button>
+      </p>
     {/if}
 
     <!-- Nothing to evaluate. Each of these states says which choice is missing and offers the
@@ -2465,10 +2763,6 @@
           {/each}
         </div>
       </div>
-    {:else if blocked === 'none-chosen'}
-      <div class="snotev" data-blocked="chosen">
-        <p>no condition is chosen — tick one above, or switch back to nominal.</p>
-      </div>
     {:else if blocked === 'no-device'}
       <div class="snotev" data-blocked="device">
         <p>no device is loaded for this panel.</p>
@@ -2485,11 +2779,11 @@
       {#if agg.worst || agg.onLimit.length}
         <p class="scap" title={CONTROL_HELP.compliance} data-worst>
           {#if agg.worst}
-            tightest hard check {worstScope}: {agg.worst.id}
-            {pct(agg.worst.marginPct)} at {pointName(agg.worst.key, agg.worst.rangeEnd)}
+            {worstScope}: {agg.worst.id}
+            {marginWords(agg.worst.marginPct)} at {pointName(agg.worst.key, agg.worst.rangeEnd)}.
           {/if}
           {#if agg.onLimit.length}
-            <span data-on-limit>{agg.worst ? '· ' : ''}on its limit: {onLimitText}</span>
+            <span data-on-limit>On its limit: {onLimitText}.</span>
           {/if}
         </p>
       {/if}
@@ -2521,7 +2815,7 @@
     <!-- The values the run held instead of solving. A held value is not a fault. -->
     {#if heldLines.length}
       <div class="sheld" data-held-values>
-        <span class="glabel">held</span>
+        <span class="glabel">kept fixed</span>
         {#each heldLines as l, k (k)}<p>{@render line(l)}</p>{/each}
       </div>
     {/if}
@@ -2551,8 +2845,8 @@
       </p>
     {:else if holding && result && refKey && agg.base}
       <p class="scap sstamp">
-        detail below is the design sized at <b>{condLabel(agg.base)}</b>, held at
-        <b>{condLabel(refKey)}</b>
+        detail below is <b>{condLabel(refKey)}</b>, with the hardware sized at
+        <b>{condLabel(agg.base)}</b>
       </p>
     {/if}
 
@@ -2680,7 +2974,7 @@
               data-item={itemKey({ kind: 'requirement', path: [], name: r.id })}
             >
               <td
-                class="chip"
+                class="rglyph"
                 title={r.status === 'amber'
                   ? CONTROL_HELP.amber
                   : r.status === 'na'
@@ -2717,7 +3011,7 @@
 
       {#if res.rangeEnds?.length}
         <div class="sedges">
-          <span class="glabel" title={CONTROL_HELP.operatingRange}>operating range</span>
+          <span class="glabel" title={CONTROL_HELP.operatingRange}>corners</span>
           {#each res.rangeEnds as e (e.name)}
             {@const lines = rangeEndLines(e)}
             {@const v = e.verdict?.verdict}
@@ -2726,6 +3020,7 @@
               class="sedge"
               title={rangeEndTitle(e, lines)}
               data-range-end={e.name}
+              data-corner={e.corner?.map((k) => `${k.param}=${k.end}`).join(',')}
               data-verdict={v ?? 'not-calculated'}
             >
               <span class="vbadge {look.cls}"
@@ -2742,7 +3037,7 @@
 
       {#if delivered.length}
         <p class="sdelivered" title={CONTROL_HELP.deliveredCurrent} data-delivered>
-          current delivered at each held wire: {delivered
+          current delivered at each fixed wire: {delivered
             .map((x) => `${x.wire} ${formatQuantity(x.current, 'A')}`)
             .join(' · ')}
         </p>
@@ -2757,7 +3052,7 @@
                   <td class="wname">{w}</td>
                   <td class="wlevel">{formatQuantity(l.level, 'V')}</td>
                   <td class="wvia"
-                    >{#if l.seed}{w === 'gnd' ? 'ground' : 'held by the sheet'}{:else}from {@html l.via
+                    >{#if l.seed}{w === 'gnd' ? 'ground' : 'set by the sheet'}{:else}from {@html l.via
                         .map(relationHtml)
                         .join(', ')}{/if}</td
                   >
@@ -2768,7 +3063,9 @@
                   <td class="wname">{group.join(', ')}</td>
                   <td class="wlevel">—</td>
                   <td class="wvia"
-                    >not determined: no held level reaches {group.length === 1 ? 'it' : 'them'}</td
+                    >not determined: no level the sheet sets reaches {group.length === 1
+                      ? 'it'
+                      : 'them'}</td
                   >
                 </tr>
               {/each}
@@ -2802,10 +3099,17 @@
           to the right, {active2} up).
         </div>
       {/if}
+      {#if rangeCount && swept2.range !== 'checked'}
+        <div class="scap" data-range-not-checked>
+          {cornerParamsText}
+          {stayWords} in every cell. To check the corners too, tick “Also check each design at the {cornersWords}”.
+        </div>
+      {/if}
       <div class="smap">
-        <div class="smy">
-          {active2}
-          {fmt(swept2.y[0])}…{fmt(swept2.y[swept2.y.length - 1])}{swept2.unitY}
+        <div class="smy" data-axis-title="y">
+          {axisTitle(active2, swept2.unitY)}, {fmt(swept2.y[0])} to {fmt(
+            swept2.y[swept2.y.length - 1],
+          )}
         </div>
         <canvas
           class="smapc"
@@ -2815,9 +3119,10 @@
           onmousemove={(e) => (mapTip = cellTip(e))}
           onmouseleave={() => (mapTip = '')}
         ></canvas>
-        <div class="smx">
-          {active}
-          {fmt(swept2.x[0])}…{fmt(swept2.x[swept2.x.length - 1])}{swept2.unitX}
+        <div class="smx" data-axis-title="x">
+          {axisTitle(active, swept2.unitX)}, {fmt(swept2.x[0])} to {fmt(
+            swept2.x[swept2.x.length - 1],
+          )}
         </div>
       </div>
       {#if !swept2.value}
@@ -2841,7 +3146,7 @@
     {:else if active && chartData && !twoD && swept}
       {@const at = condLabel(swept.key)}
       <!-- Which of the two curves this is: the design sized at the chart's condition at every
-         sample, or the nominal design held there. -->
+         sample, or the design sized at the base and held there. -->
       {#if curve}
         <div
           class="scap"
@@ -2852,28 +3157,40 @@
           The curve is <b>{curve.name}</b>{#if curve.unit}&nbsp;in {curve.unit}{/if} against
           <b>{active}</b>{#if sweptUnit}&nbsp;in {sweptUnit}{/if} at <b>{at}</b>, {swept.design ===
           'held'
-            ? 'with the nominal design held there'
-            : 'with the design sized at each sample'}. The curve has a gap where it reads a device
-          that is read beyond its table, or a value the solve did not find.
+            ? `with ${hardware} checked there unchanged`
+            : 'with the design re-sized for each value'}. The curve has a gap where it reads a
+          device that is read beyond its table, or a value the solve did not find.
         </div>
       {:else}
         <div class="scap" data-sweep-caption data-sweep-design={swept.design}>
-          margin (%) vs <b>{active}</b>{#if sweptUnit}
-            ({sweptUnit}){/if} at <b>{at}</b> —
           {#if swept.design === 'held'}
-            the nominal design held there: each sample sizes the design at {condLabel(swept.base)} with
-            {active} at that value and holds it at {at} — widths, lengths, currents and gate biases fixed
-            — so the curves are that design’s margins at {at}{#if rangePoints(cfg).length}, its own
-              range ends included{/if}.
+            Each line is one check’s margin at <b>{at}</b> for {hardware}, built once and kept as
+            <b>{active}</b>
+            changes{#if swept.range === 'checked'}; a corner line is that design’s worst margin at
+              that corner{/if}.
           {:else}
-            sized there: each sample re-sizes the design at {at} with {active} at that value{#if rangePoints(cfg).length}
-              · each sample holds its OWN design at the range ends, so the range-end curves move
-              with the sweep and never change the sheet's verdict{/if}.
+            Each line is one check’s margin with the design re-sized at <b>{at}</b> for each value
+            of
+            <b>{active}</b>{#if swept.range === 'checked'}; a corner line is each design’s worst
+              margin at that corner{/if}.
           {/if}
-          The 0 line is where a check sits exactly on its limit; dashed = advisory; clipped at ±{MARGIN_CLIP}%.
+          Above 0 the check passes; dashed lines are advisory; the view is cut at ±{MARGIN_CLIP}%.
         </div>
       {/if}
-      <div class="pchart" bind:this={el}></div>
+      {#if rangeCount && swept.range !== 'checked'}
+        <div class="scap" data-range-not-checked>
+          {cornerParamsText}
+          {stayWords} along the curves. To check the corners too, tick “Also check each design at the
+          {cornersWords}”.
+        </div>
+      {/if}
+      <div class="schart">
+        <div class="scy" data-axis-title="y">
+          {curve ? axisTitle(curve.name, curve.unit ?? '') : 'margin (%)'}
+        </div>
+        <div class="pchart" bind:this={el}></div>
+        <div class="scx" data-axis-title="x">{axisTitle(active, sweptUnit)}</div>
+      </div>
       <!-- Colour key: ten unlabelled lines are unreadable, and this panel has no shared footer
          legend the way a data panel does. Index order matches what ChartAdapter strokes. An
          advisory check is dashed on the chart and tagged here, since an inline-styled swatch cannot
@@ -2901,7 +3218,7 @@
       <!-- The sweep is a statement about a design, and there is no design here yet. -->
       <p class="feas">
         There is no design to sweep at {condLabel(sweepKey)}, because {sweepBase
-          ? 'the nominal design could not be held there'
+          ? `${hardware} could not be checked there`
           : 'the engine did not run this condition'}.
       </p>
     {/if}
@@ -2941,8 +3258,8 @@
     gap: 0.4rem;
   }
   .bind {
-    font-family: ui-monospace, monospace;
-    opacity: 0.8;
+    font-family: var(--mono);
+    color: var(--muted);
   }
   /* The two headline badges — feasibility, and compliance beside it — so a red advisory
      check below them is never mistaken for the whole design failing. */
@@ -2954,7 +3271,7 @@
   }
   .sheldat {
     font-size: calc(0.72rem * var(--text-scale));
-    opacity: 0.75;
+    color: var(--muted);
   }
   .sreason,
   .sheld {
@@ -2969,7 +3286,7 @@
   .sheld :global(code),
   .sedge :global(code),
   .sblock :global(code) {
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
     font-size: 0.95em;
   }
   .iref {
@@ -2986,7 +3303,7 @@
   }
   @keyframes sflash {
     from {
-      background: color-mix(in srgb, currentColor 18%, transparent);
+      background: var(--tint);
     }
     to {
       background: transparent;
@@ -3022,7 +3339,6 @@
   }
   .sedge i {
     font-style: normal;
-    opacity: 0.85;
   }
   .feasb.ok,
   .compb.ok,
@@ -3037,37 +3353,36 @@
     letter-spacing: 0.03em;
   }
   .wireb.warn {
-    color: var(--warn);
+    color: var(--near);
   }
   .feasb.no,
   .compb.no,
   .sedge.no {
-    color: var(--err);
+    color: var(--fail);
   }
-  /* A point that was not run, or that could not be answered: the body text colour, dimmed.
+  /* A point that was not run, or that could not be answered: the faint ink.
      Deliberately neither status colour — both have to read as an open question, and green or
      red would each answer it. */
   .sedge.skip,
   .compb.skip,
   .wireb.skip,
   .feasb.skip {
-    color: var(--fg);
-    opacity: 0.55;
+    color: var(--faint);
     border-style: dashed;
   }
   /* Work in progress behind the numbers on screen: quiet, and pulsing so it reads as live. */
   .sbusy {
     font-size: calc(0.72rem * var(--text-scale));
     font-style: italic;
-    opacity: 0.75;
+    color: var(--muted);
     animation: sbusy 1.2s ease-in-out infinite alternate;
   }
   @keyframes sbusy {
     from {
-      opacity: 0.35;
+      color: var(--faint);
     }
     to {
-      opacity: 0.85;
+      color: var(--muted);
     }
   }
   @media (prefers-reduced-motion: reduce) {
@@ -3082,20 +3397,36 @@
     padding: 0.02rem 0.35rem;
     border-radius: 4px;
     border: 1px dashed currentColor;
-    opacity: 0.85;
+    color: var(--muted);
   }
   /* The condition a verdict was measured at. Quiet, and never optional. */
   .scond {
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
     font-size: calc(0.72rem * var(--text-scale));
-    opacity: 0.7;
+    color: var(--muted);
   }
   /* The assumed levels the verdict rests on. Quiet like the condition stamp, but never hidden. */
   .sassume,
   .snoise {
     font-size: calc(0.72rem * var(--text-scale));
-    opacity: 0.75;
+    color: var(--muted);
     font-style: italic;
+  }
+  .srange {
+    font-size: calc(0.78rem * var(--text-scale));
+  }
+  .saxis {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.3rem 0.5rem;
+    margin: 0.2rem 0;
+  }
+  .serr {
+    color: var(--fail);
+  }
+  .saxis input {
+    width: 7rem;
   }
   .scorners {
     display: flex;
@@ -3108,18 +3439,29 @@
     display: inline-flex;
     align-items: center;
     gap: 0.15rem;
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
   }
   .ckey.absent {
-    opacity: 0.6;
+    color: var(--faint);
   }
   .ckey i {
     font-style: normal;
-    opacity: 0.7;
+    color: var(--muted);
+  }
+  /* What a stored bench ran before its panels shared one selection, and what it runs now. */
+  .smigrated {
+    margin: 0;
+    border: 1px dashed color-mix(in srgb, currentColor 35%, transparent);
+    border-radius: 5px;
+    padding: 0.3rem 0.5rem;
+    font-size: calc(0.78rem * var(--text-scale));
+  }
+  .smigrated span {
+    font-family: ui-monospace, monospace;
   }
   /* A condition that was refused, and why. Not a verdict colour: nothing was measured here. */
   .snotev {
-    border: 1px dashed color-mix(in srgb, currentColor 35%, transparent);
+    border: 1px dashed var(--field-edge);
     border-radius: 5px;
     padding: 0.3rem 0.5rem;
     display: flex;
@@ -3130,7 +3472,7 @@
     margin: 0;
   }
   .sissue {
-    opacity: 0.8;
+    color: var(--muted);
     font-size: calc(0.78rem * var(--text-scale));
   }
   .snomctl {
@@ -3143,7 +3485,7 @@
     font: inherit;
     color: inherit;
     background: none;
-    border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+    border: 1px solid var(--field-edge);
     border-radius: 4px;
     padding: 0.05rem 0.4rem;
   }
@@ -3159,16 +3501,16 @@
   }
   /* Which hardware the row measured — quiet, because it qualifies the verdict beside it. */
   .scorntab .cdes {
-    opacity: 0.7;
+    color: var(--muted);
     font-style: italic;
     white-space: nowrap;
   }
   .scorntab .ccond {
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
     font-weight: 600;
   }
   .scorntab .ccd {
-    opacity: 0.75;
+    color: var(--muted);
     max-width: 34rem;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -3178,13 +3520,13 @@
     color: var(--ok);
   }
   .scorntab tr.st-no .ccl {
-    color: var(--err);
+    color: var(--fail);
   }
   .scorntab tr.st-skip {
-    opacity: 0.7;
+    color: var(--muted);
   }
   .sstamp {
-    opacity: 0.75;
+    color: var(--muted);
   }
   /* The binding check rides inside the badge: same colour, but normal-case and lighter,
      so the verdict still reads as the headline and the cause as its subtitle. */
@@ -3193,18 +3535,17 @@
     font-weight: 400;
     text-transform: none;
     letter-spacing: 0;
-    opacity: 0.85;
     margin-left: 0.34rem;
   }
   .sbias {
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
     font-size: calc(0.76rem * var(--text-scale));
-    opacity: 0.68;
+    color: var(--faint);
   }
   .sdesc {
     margin: 0;
     font-size: calc(0.78rem * var(--text-scale));
-    opacity: 0.72;
+    color: var(--muted);
   }
   .swsel {
     margin-left: auto;
@@ -3212,7 +3553,7 @@
     align-items: center;
     gap: 0.3rem;
     font-size: calc(0.78rem * var(--text-scale));
-    opacity: 0.85;
+    color: var(--muted);
   }
   /* The 2-D map's × param select — same look as .swsel but no auto-margin (it trails the first). */
   .swsel2,
@@ -3221,7 +3562,7 @@
     align-items: center;
     gap: 0.3rem;
     font-size: calc(0.78rem * var(--text-scale));
-    opacity: 0.85;
+    color: var(--muted);
   }
   /* spec/choice param grouping (only when the doc tags roles). */
   .sgroup {
@@ -3234,7 +3575,7 @@
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.05em;
-    opacity: 0.5;
+    color: var(--faint);
   }
   /* 2-D feasibility heatmap: axis labels frame an imperative canvas painted from the status tokens. */
   .slegend {
@@ -3251,7 +3592,7 @@
   .lswatch {
     width: 14px;
     height: 10px;
-    border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+    border: 1px solid var(--field-edge);
   }
   .smap {
     display: grid;
@@ -3271,7 +3612,7 @@
     justify-self: center;
     align-self: center;
     font-size: calc(0.72rem * var(--text-scale));
-    opacity: 0.7;
+    color: var(--muted);
     white-space: nowrap;
   }
   .smapc {
@@ -3280,7 +3621,7 @@
     width: 100%;
     height: 100%;
     min-width: 0;
-    border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+    border: 1px solid var(--rule);
     border-radius: 3px;
   }
   .smx {
@@ -3288,17 +3629,46 @@
     grid-row: 2;
     text-align: center;
     font-size: calc(0.72rem * var(--text-scale));
-    opacity: 0.7;
+    color: var(--muted);
     white-space: nowrap;
   }
   .scap,
   .sdelivered {
     font-size: calc(0.76rem * var(--text-scale));
-    opacity: 0.7;
+    color: var(--muted);
+  }
+  /* The sweep chart with its axis titles, laid out like the map: y title left, x title below. */
+  .schart {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    gap: 0.1rem 0.2rem;
+    min-width: 0;
   }
   .pchart {
+    grid-column: 2;
+    grid-row: 1;
     height: 220px;
     min-width: 0;
+  }
+  .scy {
+    grid-column: 1;
+    grid-row: 1;
+    writing-mode: vertical-rl;
+    transform: rotate(180deg);
+    justify-self: center;
+    align-self: center;
+    font-size: calc(0.72rem * var(--text-scale));
+    opacity: 0.85;
+    white-space: nowrap;
+  }
+  .scx {
+    grid-column: 2;
+    grid-row: 2;
+    text-align: center;
+    font-size: calc(0.72rem * var(--text-scale));
+    opacity: 0.85;
+    white-space: nowrap;
   }
   /* Colour key for the margin chart — the chart canvas carries no legend of its own. */
   .skey {
@@ -3306,13 +3676,13 @@
     flex-wrap: wrap;
     gap: 0.15rem 0.7rem;
     font-size: calc(0.72rem * var(--text-scale));
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
   }
   .kitem {
     display: inline-flex;
     align-items: center;
     gap: 0.25rem;
-    opacity: 0.85;
+    color: var(--muted);
   }
   .kitem i {
     width: 0.7rem;
@@ -3321,9 +3691,9 @@
   }
   .feas {
     margin: 0;
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
     font-size: calc(0.78rem * var(--text-scale));
-    opacity: 0.85;
+    color: var(--muted);
   }
   .svars {
     display: grid;
@@ -3333,11 +3703,10 @@
   .ssearch {
     grid-column: 1 / -1;
     font-size: 0.85em;
-    opacity: 0.8;
+    color: var(--muted);
   }
   .ssearch.outside {
-    color: var(--warn, #b8860b);
-    opacity: 1;
+    color: var(--near);
   }
   .sop {
     font-size: 0.85em;
@@ -3353,7 +3722,7 @@
     row-gap: 0.1rem;
   }
   .sopv {
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
   }
   .swires {
     font-size: 0.85em;
@@ -3363,11 +3732,11 @@
   }
   .swires .wname,
   .swires .wlevel {
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
     white-space: nowrap;
   }
   .swires .wfloat {
-    opacity: 0.7;
+    color: var(--muted);
   }
   .svar {
     display: grid;
@@ -3376,25 +3745,25 @@
     gap: 0.3rem;
   }
   .vn {
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
   .vn i {
-    opacity: 0.5;
+    color: var(--faint);
     font-style: normal;
     margin-left: 0.25rem;
   }
   .num {
     width: 5rem;
     font: inherit;
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
   }
   /* A param the engine solves reads as a reported value, not a field you can type into. */
   .num.solved {
     border-style: dashed;
-    opacity: 0.75;
+    color: var(--muted);
     cursor: default;
   }
   .sld {
@@ -3421,17 +3790,17 @@
   }
   .seq {
     flex: 0 1 auto;
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
     font-size: calc(0.78rem * var(--text-scale));
-    opacity: 0.9;
+    color: var(--muted);
   }
   .seq .sval {
-    opacity: 0.75;
+    color: var(--muted);
   }
   /* Author comment explaining an equation or check — the "why", not the math. */
   .snote {
     font-size: calc(0.72rem * var(--text-scale));
-    opacity: 0.6;
+    color: var(--faint);
     white-space: normal;
     margin-top: 0.05rem;
   }
@@ -3450,19 +3819,19 @@
   .srules {
     border-collapse: collapse;
     width: 100%;
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
     font-size: calc(0.8rem * var(--text-scale));
   }
   .srules td {
     padding: 0.12rem 0.4rem;
-    border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+    border-top: 1px solid var(--rule);
     white-space: nowrap;
   }
   /* Where the check is tightest: long words in a narrow column, so it wraps and stays quiet. */
   .srules td.rworst {
     white-space: normal;
     font-size: calc(0.72rem * var(--text-scale));
-    opacity: 0.75;
+    color: var(--muted);
     min-width: 6rem;
   }
   /* Beside that column the check's text stops taking every spare pixel, so the two share it. */
@@ -3479,13 +3848,13 @@
     white-space: nowrap;
     font-weight: inherit;
   }
-  .chip {
+  .rglyph {
     width: 1.2rem;
     text-align: center;
     font-weight: 700;
   }
   .rid i {
-    opacity: 0.5;
+    color: var(--faint);
     font-style: normal;
     margin-left: 0.4rem;
     font-size: calc(0.72rem * var(--text-scale));
@@ -3503,7 +3872,7 @@
     flex-direction: column;
     gap: 0.15rem;
     padding: 0.3rem 0.45rem;
-    border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+    border: 1px solid var(--rule);
     border-left-width: 3px;
     border-radius: 4px;
     font-size: calc(0.8rem * var(--text-scale));
@@ -3517,7 +3886,7 @@
   .suse[data-verdict='non-compliant'],
   .suse[data-verdict='infeasible'],
   .suse[data-verdict='no-operating-point'] {
-    border-left-color: var(--err);
+    border-left-color: var(--fail);
   }
   .suse[data-verdict='undetermined'],
   .suse[data-verdict='not-calculated'] {
@@ -3536,14 +3905,14 @@
     flex-wrap: wrap;
   }
   .suseh i {
-    opacity: 0.55;
+    color: var(--faint);
     font-style: normal;
     font-size: calc(0.72rem * var(--text-scale));
   }
   .suseh .dsl {
     margin-left: auto;
     font-size: calc(0.68rem * var(--text-scale));
-    opacity: 0.6;
+    color: var(--faint);
   }
   .suseh .dsel {
     font-size: calc(0.72rem * var(--text-scale));
@@ -3551,10 +3920,10 @@
   }
   /* by-reference badge: the block's library id, pill-shaped so it reads as provenance */
   .refb {
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
     font-size: calc(0.68rem * var(--text-scale));
-    opacity: 0.7;
-    border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+    color: var(--muted);
+    border: 1px solid var(--rule);
     border-radius: 999px;
     padding: 0 0.35rem;
     white-space: nowrap;
@@ -3562,7 +3931,7 @@
   /* a pinned snapshot is local content — dashed rim to read as "was a ref, now frozen" */
   .refb.pinned {
     border-style: dashed;
-    opacity: 0.55;
+    color: var(--faint);
   }
   .detach,
   .sensb,
@@ -3570,26 +3939,25 @@
   .sexp button {
     font: inherit;
     font-size: calc(0.68rem * var(--text-scale));
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
     cursor: pointer;
     background: none;
-    color: inherit;
-    border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+    color: var(--muted);
+    border: 1px solid var(--rule);
     border-radius: 3px;
     padding: 0 0.3rem;
-    opacity: 0.7;
   }
   .detach:hover,
   .sensb:hover,
   .propb:hover,
   .sexp button:hover {
-    opacity: 1;
+    color: var(--ink);
   }
   /* The toggle stays lit while its snapshot is on screen, so it reads as a mode rather than a
      one-shot action — and goes dark by itself when a design edit retires the snapshot. */
   .sensb.on,
   .propb.on {
-    opacity: 1;
+    color: var(--ink);
     border-color: currentColor;
   }
   /* On-demand knob ranking for the binding (or limiting) check — a short block, deliberately:
@@ -3599,7 +3967,7 @@
     flex-direction: column;
     gap: 0.1rem;
     padding: 0.25rem 0.45rem;
-    border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+    border: 1px solid var(--rule);
     border-radius: 4px;
   }
   .skline {
@@ -3607,7 +3975,7 @@
     flex-wrap: wrap;
     align-items: baseline;
     gap: 0.15rem 0.9rem;
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
     font-size: calc(0.76rem * var(--text-scale));
   }
   .skline code {
@@ -3616,11 +3984,13 @@
   /* A knob that could not be probed states the reason in prose — no number, so no monospace
      column to line up with. */
   .skline.dead {
-    opacity: 0.6;
+    color: var(--faint);
     font-family: inherit;
   }
   .sexp button:disabled {
-    opacity: 0.35;
+    color: var(--faint);
+    background: var(--sunk);
+    border-color: var(--rule);
     cursor: not-allowed;
   }
   .sexp {
@@ -3633,12 +4003,12 @@
   }
   /* the block's own sized operating point — the module's "output pins" made concrete */
   .susebind {
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
     font-size: calc(0.74rem * var(--text-scale));
-    opacity: 0.85;
+    color: var(--muted);
   }
   .susebind .sbias {
-    opacity: 0.7;
+    color: var(--muted);
     margin-left: 0.3rem;
   }
   /* per-block operating-point editor: one compact field per live bias axis (vds/vsb). */
@@ -3647,36 +4017,38 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 0.15rem 0.5rem;
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
     font-size: calc(0.72rem * var(--text-scale));
   }
   .bx {
     display: inline-flex;
     align-items: center;
     gap: 0.2rem;
-    opacity: 0.85;
+    color: var(--muted);
   }
   .bx .num {
     width: 4rem;
   }
   .bx i {
-    opacity: 0.5;
+    color: var(--faint);
     font-style: normal;
   }
+  .bx.need i {
+    color: inherit;
+  }
   .bx.ro code {
-    opacity: 0.75;
+    color: var(--muted);
   }
   /* a bias the givens MUST state but haven't — the fail-closed remedy, flagged for the eye. */
   .bx.need {
-    color: var(--err);
-    opacity: 1;
+    color: var(--fail);
   }
   .bx.need .num {
-    border-color: var(--err);
+    border-color: var(--fail);
   }
   .sval.withheld {
     font-style: italic;
-    opacity: 0.7;
+    color: var(--muted);
   }
   .prov {
     display: flex;
@@ -3684,7 +4056,7 @@
     gap: 0.1rem 0.6rem;
   }
   .prov code {
-    opacity: 0.85;
+    color: var(--muted);
   }
   /* nested children: indent + a rail so the hierarchy is visible at a glance */
   .skids {
@@ -3693,14 +4065,14 @@
     gap: 0.35rem;
     margin-top: 0.15rem;
     padding-left: 0.5rem;
-    border-left: 1px dashed color-mix(in srgb, currentColor 20%, transparent);
+    border-left: 1px dashed var(--rule);
   }
   .rtext {
     width: 99%;
     white-space: normal;
   }
   .rtext .req {
-    opacity: 0.85;
+    color: var(--muted);
   }
   /* the note shares the checks cell but must not inherit its baseline nowrap siblings */
   .rtext .snote {
@@ -3710,27 +4082,27 @@
   .rmar {
     text-align: right;
   }
-  /* status colours read on both themes (system canvas backgrounds). */
-  .st-pass .chip,
+  /* status colours, from the tokens, so they read on both themes. */
+  .st-pass .rglyph,
   .st-pass .rmar {
     color: var(--ok);
   }
-  .st-amber .chip,
+  .st-amber .rglyph,
   .st-amber .rmar {
-    color: var(--warn);
+    color: var(--near);
   }
-  .st-fail .chip,
+  .st-fail .rglyph,
   .st-fail .rmar {
-    color: var(--err);
+    color: var(--fail);
   }
   /* An advisory check never gates feasibility — so even a failing one reads amber
      (a heads-up), not the hard-fail red a physical or spec check earns. */
-  .srules tr.advisory.st-fail .chip,
+  .srules tr.advisory.st-fail .rglyph,
   .srules tr.advisory.st-fail .rmar {
-    color: var(--warn);
+    color: var(--near);
   }
   .st-na {
-    opacity: 0.55;
+    color: var(--faint);
   }
   .perr,
   .pwarn,
@@ -3739,8 +4111,8 @@
     /* .sheet is a height-constrained flex column: without this a warning at the
        bottom is squashed to zero height (invisible) instead of scrolling. */
     flex-shrink: 0;
-    color: var(--warn);
-    font-family: ui-monospace, monospace;
+    color: var(--near);
+    font-family: var(--mono);
     font-size: calc(0.78rem * var(--text-scale));
     overflow: hidden;
     text-overflow: ellipsis;
@@ -3750,13 +4122,11 @@
      numbers at the end of the sentence — a loop's residual, a wire's unbalanced current — which a
      single clipped line throws away. Two or three lines in a scrolling panel is the cheaper cost. */
   .pwarn {
-    opacity: 0.8;
     white-space: normal;
   }
   /* A note, not a warning: the design closed. Same line treatment, none of the alarm colour. */
   .pinfo {
-    color: inherit;
-    opacity: 0.6;
+    color: var(--faint);
     white-space: normal;
   }
   /* The one line a document in a format this app does not read gets: the whole reason, wrapped. */

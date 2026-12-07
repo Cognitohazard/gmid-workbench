@@ -33,6 +33,7 @@
     type DeviceTable,
     type Grid,
     type SheetDoc,
+    type CornerSelection,
   } from '@gmid/mostab-core';
   import { axisUnit, baseUnit } from './labels';
   import Panel from './Panel.svelte';
@@ -66,9 +67,11 @@
     userSheets,
   } from './sheetlib.svelte';
   import {
+    DEFAULT_CORNERS,
     presetDashboard,
     persistedDashboard,
     sanitizeDashboard,
+    type RestoreContext,
     reseatDashboard,
     canPlot,
     deviceKey,
@@ -227,6 +230,10 @@
   // Cross-device identity warnings (a join grouping refused): bench-level, because no single
   // device can see the sibling it stayed apart from.
   const benchQA = $derived(validateDevices(devices));
+  // Null until the first device loads — the dashboard is seeded against a device
+  // (presetDashboard needs one). The saved layout in localStorage is
+  // restored at that point, so a customized dashboard still survives a reload.
+  let dashboard = $state<Dashboard | null>(null);
   const bench = $derived({
     devices,
     deviceOf,
@@ -236,6 +243,11 @@
     options: deviceOptions(devices),
     revision: deviceRevision(devices),
     designate,
+    // One corner selection for every sheet on the bench, stored with the layout.
+    corners: dashboard?.corners ?? DEFAULT_CORNERS,
+    setCorners: (c: CornerSelection) => {
+      if (dashboard) dashboard.corners = c;
+    },
   });
   // Position of a table in `tables` — the strip renders devices, but select/overlay/remove
   // still address the flat list.
@@ -362,6 +374,20 @@
   // (keepLayout). A loss read from the earlier slot is said without holding anything: that slot
   // is never written.
   let layoutLost = $state<{ lost: string[]; held: boolean } | null>(null);
+  /** What a stored layout from before the bench held one corner selection is read against: the
+   *  condition of the table the stored registry records as active, when that table is loaded, and
+   *  the nominal condition of the device being opened and the conditions it holds. */
+  const restoreContext = (dev: DeviceTable): RestoreContext => {
+    const activeUid = bootReg?.order[bootReg.active];
+    const active = tables.find((t) => tableUid(t.table) === activeUid)?.table;
+    const device = deviceOf(tableUid(dev));
+    const nominal = device?.nominal;
+    return {
+      ...(active ? { active: conditionKeyOf(active.id) } : {}),
+      ...(nominal ? { nominal: conditionKeyOf(nominal.id) } : {}),
+      ...(device ? { loaded: device.keys } : {}),
+    };
+  };
   const loadDashboard = (dev: DeviceTable): Dashboard => {
     const restore = (key: string): { dash: Dashboard | null; lost: string[] } | undefined => {
       const stored = readJSON(key);
@@ -369,7 +395,7 @@
       if ('corrupt' in stored)
         return { dash: null, lost: ['the stored layout is not text this build can read'] };
       const lost: string[] = [];
-      const dash = sanitizeDashboard(stored.value, lost);
+      const dash = sanitizeDashboard(stored.value, lost, restoreContext(dev));
       if (!dash && !lost.length) lost.push('the stored layout is not a layout this build reads');
       return { dash, lost };
     };
@@ -384,10 +410,6 @@
   function keepLayout(): void {
     layoutLost = null;
   }
-  // Null until the first device loads — the dashboard is seeded against a device
-  // (presetDashboard needs one). The saved layout in localStorage is
-  // restored at that point, so a customized dashboard still survives a reload.
-  let dashboard = $state<Dashboard | null>(null);
   const activeTab = $derived(
     dashboard ? (dashboard.tabs[dashboard.activeTab] ?? dashboard.tabs[0]) : undefined,
   );
@@ -868,8 +890,8 @@
    * Apply the screen reopened on the loaded tables. A table whose condition changed takes its new
    * condition in place: its chip stays where it was, its stored copy is replaced by one under the
    * new identity (the old record is deleted only once the new one is written), the nominal
-   * designation that named it names it still, and a sheet's chosen conditions that named the old
-   * condition follow it — replaced by the new one when no table on the bench still holds the old,
+   * designation that named it names it still, and the bench's chosen conditions and base that
+   * named the old condition follow it — replaced by the new one when no table on the bench still holds the old,
    * joined by it when one does. A table given another device follows the same rules: the nominal
    * designation that named it moves with it to its new device unless that device already has
    * one (the old device's is dropped when it is left with no table), and a sheet block bound to
@@ -960,26 +982,31 @@
         primary?.deviceUid === m.was.deviceUid &&
         !primary.keys.some((k) => sameCondition(k, conditionKeyOf(m.p.from.id))),
     );
+    // The bench's chosen conditions and its base follow a condition that changed.
+    const sel = dashboard?.corners;
+    if (dashboard && sel) {
+      let { conditions, base } = sel;
+      for (const p of plan) {
+        const from = conditionKeyOf(p.from.id);
+        const to = conditionKeyOf(p.to.id);
+        const held = next.some((d) => sameCondition(conditionKeyOf(d.table.id), from));
+        if (conditions !== 'all') conditions = followCornerKeys(conditions, from, to, held);
+        if (base && !held && sameCondition(conditionKeyOf(base), from)) base = to;
+      }
+      dashboard.corners = { ...sel, conditions, ...(base ? { base } : {}) };
+      const chosen = [...(conditions === 'all' ? [] : conditions), ...(base ? [base] : [])];
+      for (const m of lost)
+        if (chosen.some((k) => sameCondition(conditionKeyOf(k), conditionKeyOf(m.p.from.id))))
+          notes.push(
+            `the corner selection: its chosen condition ${conditionLabel(m.p.from.id)} is no longer in ${m.was.device} — that table now belongs to ${m.now.device}; choose again`,
+          );
+    }
     for (const tab of dashboard?.tabs ?? [])
       for (const panel of tab.panels) {
         if (panel.render !== 'sheet') continue;
         const name = `${panel.sheet?.title || 'untitled sheet'}" on tab "${tab.name}`;
-        for (const p of plan) {
-          const from = conditionKeyOf(p.from.id);
-          const to = conditionKeyOf(p.to.id);
-          if (panel.sheetCornerKeys) {
-            const held = next.some((d) => sameCondition(conditionKeyOf(d.table.id), from));
-            panel.sheetCornerKeys = followCornerKeys(panel.sheetCornerKeys, from, to, held);
-          }
-          notes.push(...boundBlocks(`sheet "${name}"`, panel.sheet, p));
-        }
+        for (const p of plan) notes.push(...boundBlocks(`sheet "${name}"`, panel.sheet, p));
         for (const m of moved) notes.push(...boundDevice(`sheet "${name}"`, panel.sheet, m));
-        const chosen = (panel.sheetCornerKeys ?? []).map(conditionKeyOf);
-        for (const m of lost)
-          if (chosen.some((k) => sameCondition(k, conditionKeyOf(m.p.from.id))))
-            notes.push(
-              `sheet "${name}": its chosen condition ${conditionLabel(m.p.from.id)} is no longer in ${m.was.device} — that table now belongs to ${m.now.device}; choose again`,
-            );
       }
     for (const lib of userSheets()) {
       for (const p of plan) notes.push(...boundBlocks(`library sheet "${lib.name}"`, lib.doc, p));
@@ -1737,6 +1764,8 @@
             // swap instead of being regenerated away (reseatDashboard preserves non-auto panels).
             Object.assign(cfg, patch);
             if (cfg.auto) cfg.auto = false;
+            // A dismissed note of what a stored bench ran before is gone, not kept as undefined.
+            if ('cornersBefore' in patch && !patch.cornersBefore) delete cfg.cornersBefore;
             // An edited sheet is the user's document from now on: the stored copy a lossy restore
             // kept in its place (and the record of the loss) give way to it.
             if (patch.sheet !== undefined && cfg.sheetLost) {
@@ -1787,7 +1816,7 @@
     /* right padding reserves the corner the absolutely-positioned ⚙ occupies, so wrapping
        toolbar items never slide under it. */
     padding: 0.5rem 3rem 0.5rem 0.75rem;
-    border-bottom: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+    border-bottom: 1px solid var(--rule);
   }
   h1 {
     font-size: 1rem;
@@ -1797,11 +1826,11 @@
     display: inline-flex;
     align-items: baseline;
     gap: 0.3rem;
-    opacity: 0.85;
+    color: var(--muted);
   }
   .sweepnote {
     font-size: 0.85em;
-    opacity: 0.75;
+    color: var(--muted);
   }
   .axis select {
     font: inherit;
@@ -1815,7 +1844,7 @@
     width: 8rem;
   }
   .slider .val {
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
     min-width: 3.5rem;
   }
   .grow {
@@ -1823,15 +1852,15 @@
   }
   .device {
     position: relative;
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
   }
   .device summary {
     cursor: pointer;
     list-style: none;
-    opacity: 0.75;
+    color: var(--muted);
   }
   .device[open] summary {
-    opacity: 1;
+    color: var(--ink);
   }
   .device .prov {
     position: absolute;
@@ -1843,14 +1872,14 @@
     gap: 0.15rem 0.7rem;
     margin: 0.3rem 0 0;
     padding: 0.5rem 0.7rem;
-    background: var(--bg, canvas);
-    border: 1px solid #8884;
+    background: var(--bg);
+    border: 1px solid var(--rule);
     border-radius: 4px;
-    box-shadow: 0 2px 10px #0004;
+    box-shadow: 0 2px 10px var(--shadow);
     white-space: nowrap;
   }
   .device .prov dt {
-    opacity: 0.6;
+    color: var(--faint);
   }
   .device .prov dd {
     margin: 0;
@@ -1864,9 +1893,11 @@
     font: inherit;
     color: inherit;
     background: none;
-    border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+    border: 1px solid var(--field-edge);
     border-radius: 4px;
     padding: 0.15rem 0.5rem;
+    /* the header keeps its own control size until it is redrawn on the shared button */
+    height: auto;
   }
   .load input {
     display: none;
@@ -1882,7 +1913,7 @@
     align-items: center;
     gap: 0.2rem;
     font-size: 0.85em;
-    opacity: 0.85;
+    color: var(--muted);
   }
   .qa {
     display: flex;
@@ -1890,17 +1921,22 @@
     gap: 0.5rem 0.9rem;
     align-items: baseline;
     padding: 0.3rem 0.75rem;
-    border-bottom: 1px solid color-mix(in srgb, currentColor 18%, transparent);
-    font-family: ui-monospace, monospace;
+    border-bottom: 1px solid var(--rule);
+    font-family: var(--mono);
     font-size: 0.92em;
   }
+  /* A notice in the QA strip's place is not the QA line: no sunk ground. */
+  .qa.error,
+  .qa.warning {
+    background: none;
+  }
   .qa.error {
-    color: var(--err);
+    color: var(--fail);
   }
   /* A sentence with an action in it, not a row of findings. */
   .qa.warning {
     display: block;
-    color: var(--warn);
+    color: var(--near);
   }
   .qa .w::before {
     content: '';
@@ -1913,16 +1949,16 @@
     vertical-align: middle;
   }
   .qa .w.error {
-    color: var(--err);
+    color: var(--fail);
   }
   .qa .w.warning {
-    color: var(--warn);
+    color: var(--near);
   }
   .qa .w.info {
-    opacity: 0.6;
+    color: var(--faint);
   }
   .btn.on {
-    background: color-mix(in srgb, currentColor 15%, transparent);
+    background: var(--tint);
   }
   /* Appearance popover: a native <details> disclosure so there's no popover/positioning JS. */
   /* Pinned to the header's top-right corner (out of the wrapping flex flow) so the ⚙ never
@@ -1953,10 +1989,10 @@
     width: 240px;
     padding: 10px 12px;
     font-size: 13px;
-    border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+    border: 1px solid var(--rule);
     border-radius: 6px;
     background: var(--bg);
-    box-shadow: 0 4px 16px color-mix(in srgb, currentColor 22%, transparent);
+    box-shadow: 0 4px 16px var(--shadow);
   }
   .prow {
     display: flex;
@@ -1969,7 +2005,7 @@
     min-width: 90px;
   }
   .pval {
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
     min-width: 42px;
     text-align: right;
   }
@@ -1980,7 +2016,7 @@
     position: relative;
   }
   .main.dragging {
-    outline: 2px dashed color-mix(in srgb, currentColor 50%, transparent);
+    outline: 2px dashed var(--accent);
     outline-offset: -4px;
   }
   .grid {
@@ -1995,7 +2031,7 @@
   }
   .empty {
     grid-column: 1 / -1;
-    opacity: 0.5;
+    color: var(--faint);
     text-align: center;
     padding: 2rem;
   }
@@ -2007,7 +2043,7 @@
     justify-content: center;
     gap: 0.5rem;
     text-align: center;
-    opacity: 0.75;
+    color: var(--muted);
     padding: 2rem;
   }
   .welcome h2 {
@@ -2016,11 +2052,11 @@
     font-size: 1.1rem;
   }
   .welcome .hint {
-    opacity: 0.7;
+    color: var(--muted);
     font-size: 0.9em;
   }
   .welcome code {
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
   }
   .tabs {
     display: flex;
@@ -2028,24 +2064,20 @@
     gap: 0.3rem;
     flex-wrap: wrap;
     padding: 0.3rem 0.75rem;
-    border-bottom: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+    border-bottom: 1px solid var(--rule);
   }
   .tab {
     cursor: pointer;
     font: inherit;
     color: inherit;
     background: none;
-    border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+    border: 1px solid var(--rule);
     border-radius: 4px 4px 0 0;
     padding: 0.1rem 0.6rem;
   }
   .tab.on {
-    background: color-mix(in srgb, currentColor 15%, transparent);
+    background: var(--tint);
     font-weight: 600;
-  }
-  .tab:focus-visible {
-    outline: 1px solid color-mix(in srgb, currentColor 55%, transparent);
-    outline-offset: 1px;
   }
   /* The inline rename box replaces the tab button in place; match its metrics so the strip
      does not reflow while editing. */
@@ -2053,7 +2085,7 @@
     font: inherit;
     color: inherit;
     background: var(--bg);
-    border: 1px solid color-mix(in srgb, currentColor 45%, transparent);
+    border: 1px solid var(--field-edge);
     border-radius: 4px 4px 0 0;
     padding: 0.1rem 0.6rem;
     width: 7rem;
@@ -2062,9 +2094,9 @@
     display: inline-flex;
     align-items: center;
     gap: 0.3rem;
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
     font-size: 0.85em;
-    opacity: 0.85;
+    color: var(--muted);
   }
   .devices {
     display: flex;
@@ -2072,12 +2104,12 @@
     gap: 0.4rem;
     flex-wrap: wrap;
     padding: 0.3rem 0.75rem;
-    font-family: ui-monospace, monospace;
+    font-family: var(--mono);
     font-size: 0.8rem;
-    border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+    border-bottom: 1px solid var(--rule);
   }
   .devices .dlabel {
-    opacity: 0.55;
+    color: var(--faint);
     text-transform: uppercase;
     letter-spacing: 0.04em;
     font-size: 0.72rem;
@@ -2086,7 +2118,7 @@
     display: inline-flex;
     align-items: center;
     gap: 0.25rem;
-    border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+    border: 1px solid var(--rule);
     border-radius: 5px;
     padding: 0.05rem 0.3rem;
   }
@@ -2098,7 +2130,7 @@
     gap: 0.25rem 0.4rem;
   }
   .fam.multi {
-    border: 1px dashed color-mix(in srgb, currentColor 22%, transparent);
+    border: 1px dashed var(--rule);
     border-radius: 7px;
     padding: 0.1rem 0.35rem;
   }
@@ -2109,11 +2141,11 @@
     display: inline-flex;
     align-items: center;
     gap: 0.15rem;
-    opacity: 0.85;
+    color: var(--muted);
   }
   .dprov {
     font-style: normal;
-    opacity: 0.5;
+    color: var(--faint);
     font-size: 0.92em;
   }
   .fw {
@@ -2123,29 +2155,28 @@
     white-space: nowrap;
   }
   .fw.error {
-    color: var(--err);
+    color: var(--fail);
   }
   .fw.warning {
-    color: var(--warn);
+    color: var(--near);
   }
   .dnom {
     cursor: pointer;
     font: inherit;
     font-size: 0.92em;
-    color: inherit;
+    color: var(--faint);
     background: none;
-    border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+    border: 1px solid var(--rule);
     border-radius: 999px;
     padding: 0 0.35rem;
-    opacity: 0.55;
   }
   .dnom.on {
-    opacity: 1;
-    border-color: color-mix(in srgb, currentColor 55%, transparent);
+    color: var(--ink);
+    border-color: var(--field-edge);
   }
   .dev.active {
-    border-color: color-mix(in srgb, currentColor 45%, transparent);
-    background: color-mix(in srgb, currentColor 8%, transparent);
+    border-color: var(--field-edge);
+    background: var(--sunk);
   }
   .dname {
     cursor: pointer;
@@ -2162,27 +2193,28 @@
     display: inline-flex;
     align-items: center;
     gap: 0.15rem;
-    opacity: 0.85;
+    color: var(--muted);
   }
   .dov input:disabled {
-    opacity: 0.3;
+    color: var(--faint);
+    background: var(--sunk);
+    border-color: var(--rule);
   }
   .dclear,
   .dcond {
     cursor: pointer;
     font: inherit;
     font-size: calc(0.72rem * var(--text-scale, 1));
-    color: inherit;
+    color: var(--faint);
     background: none;
-    border: 1px solid #8884;
+    border: 1px solid var(--rule);
     border-radius: 999px;
     padding: 0 0.5rem;
-    opacity: 0.6;
     margin-left: 0.4rem;
   }
   .dclear:hover,
   .dcond:hover {
-    opacity: 1;
+    color: var(--ink);
   }
   /* Where a table lives. Stored is the quiet case; session only is marked on the chip itself
      (dashed outline) and on this pill, since it is the one that disappears on reload. */
@@ -2190,24 +2222,22 @@
     cursor: pointer;
     font: inherit;
     font-size: 0.92em;
-    color: inherit;
+    color: var(--faint);
     background: none;
-    border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+    border: 1px solid var(--rule);
     border-radius: 999px;
     padding: 0 0.35rem;
-    opacity: 0.55;
   }
   .dret:hover {
-    opacity: 1;
+    color: var(--ink);
   }
   .dret.session {
-    opacity: 1;
-    color: var(--warn);
+    color: var(--near);
     border-color: currentColor;
   }
   .dev.session {
     border-style: dashed;
-    border-color: color-mix(in srgb, var(--warn) 70%, transparent);
+    border-color: var(--near);
   }
   .stored {
     position: relative;
@@ -2217,14 +2247,14 @@
     cursor: pointer;
     list-style: none;
     font-size: calc(0.72rem * var(--text-scale, 1));
-    opacity: 0.6;
+    color: var(--faint);
   }
   .stored summary::-webkit-details-marker {
     display: none;
   }
   .stored[open] summary,
   .stored summary:hover {
-    opacity: 1;
+    color: var(--ink);
   }
   .stored-pop {
     position: absolute;
@@ -2233,10 +2263,10 @@
     z-index: 30;
     margin-top: 0.3rem;
     padding: 0.4rem 0.6rem;
-    background: var(--bg, canvas);
-    border: 1px solid #8884;
+    background: var(--bg);
+    border: 1px solid var(--rule);
     border-radius: 4px;
-    box-shadow: 0 2px 10px #0004;
+    box-shadow: 0 2px 10px var(--shadow);
     white-space: nowrap;
   }
   .stored-pop table {
@@ -2245,7 +2275,7 @@
   .stored-pop th {
     text-align: left;
     font-weight: normal;
-    opacity: 0.6;
+    color: var(--faint);
   }
   .stored-pop th,
   .stored-pop td {
@@ -2253,7 +2283,7 @@
   }
   .stored-pop td i {
     font-style: normal;
-    color: var(--warn);
+    color: var(--near);
   }
   .stored-pop p {
     margin: 0;
@@ -2261,14 +2291,13 @@
   .drm {
     cursor: pointer;
     font: inherit;
-    color: inherit;
+    color: var(--faint);
     background: none;
     border: none;
-    opacity: 0.5;
     padding: 0 0.15rem;
   }
   .drm:hover {
-    opacity: 1;
+    color: var(--ink);
   }
   /* imported-sheet chips reuse the device-chip look; the name is a label, not a button */
   .usheets .dname {
@@ -2283,7 +2312,7 @@
     font:
       600 1rem system-ui,
       sans-serif;
-    background: color-mix(in srgb, Canvas 70%, transparent);
+    background: color-mix(in srgb, var(--bg) 70%, transparent);
     pointer-events: none;
   }
 </style>

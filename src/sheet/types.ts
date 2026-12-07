@@ -968,6 +968,11 @@ const axesOf = (doc: Pick<SheetDoc, 'operatingAxes'>): SheetAxis[] =>
     (a) => isObject(a) && typeof a.param === 'string',
   );
 
+/** Whether a param may be moved by an operating axis: a typed value of the sheet. A param the
+ *  engine solves, or one that carries `hold`, is worked out again at every corner, so a value an
+ *  axis gave it would be discarded. The one rule validation and the range editor share. */
+export const axisEligible = (p: SheetVar): boolean => !engineSolved(p) && !holds(p);
+
 /**
  * The axes in the order their ends can be evaluated: an axis after every axis whose param its `lo`
  * or `hi` reads, document order breaking ties. `cycle` names the axes, in reading order, that read
@@ -1480,8 +1485,8 @@ export type PointState = 'complies' | 'does-not-comply' | 'no-answer' | 'not-run
  * end. An end that is neither — the only one, a tie, one in between, a value not known — says its
  * authored name instead (`CM_dc = 1.2 V, range end cm-mid`). An end that fixes several quantities
  * names them all and is placed by the first. A corner of the operating axes names the value of
- * each axis param there and the end of each axis it takes (`CM_dc = 1 V, the low end of the CM_dc
- * axis`). Keyed by the end's name; every corner and every declared end has an entry.
+ * each axis param there (`VDD = 1.62 V, CL = 4 pF`), and adds the end of each axis it takes only
+ * when one of those values is not known (`VDD = VDD_lo (low VDD)`). Keyed by the end's name; every corner and every declared end has an entry.
  */
 export function rangeEndNames(
   doc: Pick<SheetDoc, 'params' | 'operatingRange' | 'operatingAxes'>,
@@ -1513,18 +1518,26 @@ export function rangeEndNames(
       ? `${param} = ${expr}`
       : `${param} = ${formatQuantity(value, params.get(param)?.unit)}`;
   };
-  // A corner is placed by its axes: the end of each axis it takes, in axis order.
+  // A corner is placed by its axes: the end of each axis it takes, in axis order. Its values name
+  // it; where a value is not known, or two corners would read the same (an axis whose two ends
+  // are equal), it also says which end of each axis it takes.
+  const cornerNames: { name: string; values: string; which: string; known: boolean }[] = [];
   for (const c of points) {
     if (!c.corner) continue;
     const report = reports.find((r) => r.name === c.name);
     const quantities = c.corner.map(({ param }) =>
       quantity(param, c.set[param], report?.set[param]),
     );
-    const which =
-      c.corner.length === 1
-        ? `the ${c.corner[0].end === 'lo' ? 'low' : 'high'} end of the ${c.corner[0].param} axis`
-        : `the corner at ${c.corner.map((k) => `${k.end === 'lo' ? 'low' : 'high'} ${k.param}`).join(', ')}`;
-    names.set(c.name, [...quantities, which].join(', '));
+    // The values place the corner; only where one is not known does it also say which end.
+    const known = c.corner.every(
+      ({ param }) => valueOf(c.set[param], report?.set[param]) !== undefined,
+    );
+    const which = c.corner.map((k) => `${k.end === 'lo' ? 'low' : 'high'} ${k.param}`).join(', ');
+    cornerNames.push({ name: c.name, values: quantities.join(', '), which, known });
+  }
+  for (const c of cornerNames) {
+    const unique = cornerNames.every((o) => o === c || o.values !== c.values);
+    names.set(c.name, c.known && unique ? c.values : `${c.values} (${c.which})`);
   }
   ends.forEach((e, i) => {
     const first = fixed[i][0];
