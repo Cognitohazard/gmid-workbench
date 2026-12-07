@@ -14,9 +14,9 @@ import {
   type Settings,
 } from '@gmid/mostab-core';
 import { PICKER_BUDGET_HELP, SOLVER_HELP } from './help';
-import { loadJSON, removeJSON, saveJSON } from './storage';
+import { loadJSON, removeJSON, saveJSON, storedKey } from './storage';
 
-export const SOLVER_KEY = 'gmid.solver';
+export const SOLVER_KEY = storedKey('gmid.solver', 'the solver settings you changed');
 
 const store = $state<{ settings: Settings }>({
   settings: loadJSON(SOLVER_KEY, settingsFrom, () => ({ ...DEFAULT_SETTINGS })),
@@ -66,7 +66,7 @@ export function settingText(key: keyof Settings, v: number): string {
 
 // The topology picker's two per-sheet search bounds. Kept beside the solver's settings, on the
 // same terms: only a value that differs from its default is stored, and each can be reset.
-export const PICKER_KEY = 'gmid.picker';
+export const PICKER_KEY = storedKey('gmid.picker', 'the picker bounds you changed');
 export type PickerBudget = { msBudget: number; evalBudget: number };
 export const PICKER_BUDGET_KEYS = ['msBudget', 'evalBudget'] as const;
 export const DEFAULT_PICKER_BUDGET: PickerBudget = {

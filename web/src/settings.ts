@@ -6,7 +6,7 @@
 // whole UI and the canvas chart follow, since both read the colour tokens and these vars.
 // Web-only; the pure core is unaware of any of this.
 
-import { loadJSON, removeJSON, saveJSON } from './storage';
+import { loadJSON, removeJSON, saveJSON, storedKey } from './storage';
 
 export type Theme = 'auto' | 'light' | 'dark';
 
@@ -38,7 +38,7 @@ export const FONT_RANGE = { min: 9, max: 24 } as const;
 /** Text-scale clamp [min, max] as a unitless multiplier — bounds the value and the slider. */
 export const TEXT_SCALE_RANGE = { min: 0.8, max: 1.6 } as const;
 
-const KEY = 'gmid.settings';
+const KEY = storedKey('gmid.settings', 'the appearance and new-table settings you changed');
 
 // Clamp an untrusted value into [min, max], falling back on non-numbers; `round` snaps to an
 // integer (px fonts) while the text-scale multiplier keeps its fractional step.

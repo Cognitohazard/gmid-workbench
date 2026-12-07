@@ -79,7 +79,38 @@ test('settings: every solver setting resets alone, and all reset together', asyn
     await expect(dlg.locator(`[data-setting="${key}"] input`)).toHaveValue(byDefault);
   expect(await appKeys(page)).not.toContain('gmid.solver');
   expect(await appKeys(page)).not.toContain('gmid.picker');
+
+  // A changed value is kept across a reload, and still marked as changed.
+  for (const [key, value] of [SETTINGS[6], SETTINGS[7]]) {
+    const field = dlg.locator(`[data-setting="${key}"] input`);
+    await field.fill(value);
+    await field.press('Enter');
+  }
+  await page.reload();
+  await openSettings(page, 'solver');
+  await expect(dlg.locator('[data-setting="nearMiss"] input')).toHaveValue('0.1');
+  await expect(dlg.locator('[data-setting="msBudget"] input')).toHaveValue('300');
+  await expect(dlg.locator('[data-changed]')).toHaveCount(2);
   expect(errors).toEqual([]);
+});
+
+test('settings: deleting the only table leaves an empty bench, and it stays gone after a reload', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await loadDemo(page);
+  await storedTables(page, 1);
+  const dlg = await openSettings(page, 'stored');
+  await dlg.locator('[data-stored-row] [data-delete-table]').click();
+  await expect(dlg.locator('[data-stored-row]')).toHaveCount(0);
+  // Focus stays in the panel rather than falling to the page.
+  await expect(dlg.locator('#settings-panel')).toBeFocused();
+  await storedTables(page, 0);
+  await closeSettings(page);
+  await expect(page.locator('.welcome')).toBeVisible();
+  await page.reload();
+  await expect(page.locator('.welcome')).toBeVisible();
+  await storedTables(page, 0);
 });
 
 test('settings: stored data deletes one table, a sheet, then everything, and none comes back after a reload', async ({

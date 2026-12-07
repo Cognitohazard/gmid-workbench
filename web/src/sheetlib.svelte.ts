@@ -15,7 +15,7 @@ import {
 } from '@gmid/mostab-core';
 import { CURATED_ENTRIES, SHEET_MENU, type SheetLibraryGroup } from './library';
 import { sanitizeSheet } from './dashboard';
-import { loadJSON, removeJSON, saveJSON } from './storage';
+import { loadJSON, removeJSON, saveJSON, storedKey } from './storage';
 
 export interface UserSheet {
   name: string; // bare id (filename sans .json); addressable as `user/<name>` or bare
@@ -50,8 +50,8 @@ const persisted = (sheets: readonly UserSheet[]): unknown[] => [
 // `.v2` since the document's keys were renamed: a build from before the rename reads a sheet
 // in the new keys as an empty one, so it must not find them in its own slot. The earlier slot
 // is read once, when this one is empty, and then left alone for that earlier build.
-const KEY = 'gmid.sheets.v2';
-const KEY_BEFORE = 'gmid.sheets';
+const KEY = storedKey('gmid.sheets.v2', 'the sheets you imported');
+const KEY_BEFORE = storedKey('gmid.sheets', 'the sheets you imported, in an earlier format');
 
 /** A sheet document is KBs; this cap (on the raw JSON text) refuses a multi-MB import
  *  before it is parsed or persisted — the resolver's expansion budget bounds ref

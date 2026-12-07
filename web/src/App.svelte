@@ -49,7 +49,15 @@
   } from './importscreen';
   import { CONTROL_HELP } from './help';
   import { loadSettings, saveSettings, applySettings, DEFAULTS, type Settings } from './settings';
-  import { loadJSON, readJSON, removeAppKeys, removeJSON, saveJSON, SIZER_KEY } from './storage';
+  import {
+    loadJSON,
+    readJSON,
+    removeAppKeys,
+    removeJSON,
+    saveJSON,
+    SIZER_KEY,
+    storedKey,
+  } from './storage';
   import SettingsPanel, {
     type SettingsSection,
     type SheetRow,
@@ -145,7 +153,10 @@
   // failed delete left behind cannot bring a session-only table back. A designation naming a
   // session-only table is kept, like one naming a removed table: after a reload it reads as
   // unresolved rather than letting the device quietly designate another condition.
-  const REG_KEY = 'gmid.devreg';
+  const REG_KEY = storedKey(
+    'gmid.devreg',
+    'which stored tables load, in what order, and each device’s nominal',
+  );
   $effect(() => {
     if (tables.length) {
       const kept = tables.filter((d) => d.stored);
@@ -352,8 +363,8 @@
   // reads a sheet in the new keys as an empty one and saves it back that way, so the two must
   // not share a slot. The earlier slot is read once, when this one is empty — the loader brings
   // its sheets up to the current keys — and is then left alone for that earlier build.
-  const DASH_KEY = 'gmid.dash.v3';
-  const DASH_KEY_BEFORE = 'gmid.dash.v2';
+  const DASH_KEY = storedKey('gmid.dash.v3', 'the dashboard layout, with the sheets on it');
+  const DASH_KEY_BEFORE = storedKey('gmid.dash.v2', 'the dashboard layout, in an earlier format');
   // A saved layout this build could not restore whole: what it lost, and whether the copy that
   // lost it is this build's own slot. While `held`, nothing on the dashboard is saved, so the
   // stored layout stays exactly as it was until the user chooses to keep what was restored
@@ -475,26 +486,26 @@
     d.stored = stored;
     void retain(d, true);
   }
-  /** What the browser holds, for the list in the strip: every stored table on the bench, and every
-   *  stored record that could not be restored. */
-  type StoredRow = { key: string; name: string; bytes?: number; importedAt?: number; note: string };
-  const storedRows = $derived<StoredRow[]>([
-    ...tables
-      .filter((d) => d.stored)
-      .map((d) => ({
-        key: tableUid(d.table),
-        name: deviceKey(d.table),
-        bytes: tableBytes(d.table),
-        importedAt: d.importedAt,
-        note: '',
-      })),
+  /** Every loaded table, and every stored record that could not be restored, as Stored data
+   *  lists them. */
+  const settingsTables = $derived<TableRow[]>([
+    ...tables.map((d) => ({
+      key: tableUid(d.table),
+      name: deviceKey(d.table),
+      bytes: d.stored ? tableBytes(d.table) : undefined,
+      importedAt: d.importedAt,
+      stored: d.stored,
+    })),
     ...storeSkipped.map((s) => ({
       key: s.key,
       name: s.name,
       importedAt: s.importedAt,
+      stored: true,
       note: 'not restored',
     })),
   ]);
+  /** What the browser holds, for the summary in the strip. */
+  const storedRows = $derived(settingsTables.filter((t) => t.stored));
   const storedBytes = $derived(storedRows.reduce((n, r) => n + (r.bytes ?? 0), 0));
 
   // Operating point: sharedBias carries a value for EVERY non-sweep multi-value axis, so
@@ -1136,24 +1147,6 @@
     if (section) settingsSection = section;
     settingsOpen = true;
   }
-  /** Every loaded table, and every stored record that could not be restored, as Stored data
-   *  lists them. */
-  const settingsTables = $derived<TableRow[]>([
-    ...tables.map((d) => ({
-      key: tableUid(d.table),
-      name: deviceKey(d.table),
-      bytes: d.stored ? tableBytes(d.table) : undefined,
-      importedAt: d.importedAt,
-      stored: d.stored,
-    })),
-    ...storeSkipped.map((s) => ({
-      key: s.key,
-      name: s.name,
-      importedAt: s.importedAt,
-      stored: true,
-      note: 'not restored',
-    })),
-  ]);
   /** The sheets on the dashboard, kept in the browser with its layout. */
   const settingsSheets = $derived<SheetRow[]>(
     (dashboard?.tabs ?? []).flatMap((t) =>
@@ -1189,6 +1182,10 @@
       activeIdx = 0;
       overlayIdx = [];
       dashboard = null;
+      layoutLost = null;
+      screen = null;
+      conditionNotes = [];
+      importError = null;
       sizerOpen = false;
       pickerOpen = false;
       // The registry is saved only while the bench holds a table: say here that it holds none.
@@ -1198,18 +1195,32 @@
     if (i === activeIdx) select(i === 0 ? 1 : 0);
     removeDevice(i);
   }
-  /** Remove a sheet panel, on whichever tab it is. */
+  /** Remove a sheet panel, on whichever tab it is. Refused while the restored layout is held
+   *  unsaved: the stored copy would keep the sheet, and it would come back after a reload. */
   function deleteSheetPanel(id: string): void {
-    if (!dashboard) return;
+    if (!dashboard || layoutLost?.held) return;
     for (const t of dashboard.tabs) t.panels = t.panels.filter((p) => p.id !== id);
   }
-  /** Delete everything this app keeps in the browser: the bench as clear all leaves it, and the
-   *  layout, the imported sheets and the settings too. */
-  function deleteEverything(): void {
+  /**
+   * Delete everything this app keeps in the browser: the bench as clear all leaves it, and the
+   * layout, the imported sheets and the settings too. The empty registry clear all writes is kept
+   * until the stored tables are known to be deleted: while it lists nothing, the next start deletes
+   * any table left in IndexedDB, so a reload during the delete, or a delete the browser refused,
+   * cannot bring a table back. A delete that fails is said, and the registry stays.
+   */
+  function deleteEverything(): Promise<void> {
     clearAll();
     clearUserSheets();
     settings = { ...DEFAULTS };
-    removeAppKeys();
+    removeAppKeys([REG_KEY]);
+    return clearTables().then((ok) => {
+      if (ok) removeJSON(REG_KEY);
+      else
+        storeFailed = [
+          ...storeFailed,
+          'the stored tables could not be deleted from this browser — they will be deleted the next time the page opens',
+        ];
+    });
   }
 
   // Toggle device `i` into/out of the overlay set (the active device can't overlay itself).
@@ -1239,6 +1250,7 @@
   bind:settings
   tables={settingsTables}
   sheets={settingsSheets}
+  sheetsHeld={!!layoutLost?.held}
   onSetStored={setStoredByKey}
   onDeleteTable={deleteStoredTable}
   onDeleteSheet={deleteSheetPanel}

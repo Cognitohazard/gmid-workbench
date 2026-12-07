@@ -67,9 +67,19 @@ export function removeJSON(key: string): void {
   }
 }
 
+/** What each localStorage key holds, in words, for the list of stored data in Settings. Filled
+ *  where each key is defined (storedKey), so a renamed key keeps its description. */
+export const KEY_LABELS: Record<string, string> = {};
+
+/** A localStorage key, recorded with what it holds. */
+export function storedKey(key: string, label: string): string {
+  KEY_LABELS[key] = label;
+  return key;
+}
+
 /** The sizer's persisted problem (bound pair, band, chosen L) — defined here so the
  *  bench-wide "clear all" can wipe it without importing the component. */
-export const SIZER_KEY = 'gmid.sizer';
+export const SIZER_KEY = storedKey('gmid.sizer', 'the sizer’s last problem');
 
 /** Every key under which this app keeps something in localStorage. */
 export const APP_KEY_PREFIX = 'gmid.';
@@ -91,7 +101,7 @@ export function storedKeys(): { key: string; bytes: number }[] {
   return out.sort((a, b) => a.key.localeCompare(b.key));
 }
 
-/** Remove every key this app keeps in localStorage. */
-export function removeAppKeys(): void {
-  for (const { key } of storedKeys()) removeJSON(key);
+/** Remove every key this app keeps in localStorage, except those in `keep`. */
+export function removeAppKeys(keep: readonly string[] = []): void {
+  for (const { key } of storedKeys()) if (!keep.includes(key)) removeJSON(key);
 }

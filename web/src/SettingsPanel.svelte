@@ -26,7 +26,7 @@
   import SolverSettings from './SolverSettings.svelte';
   import { CONTROL_HELP } from './help';
   import { FONT_RANGE, TEXT_SCALE_RANGE, type Settings, type Theme } from './settings';
-  import { storedKeys } from './storage';
+  import { KEY_LABELS, storedKeys } from './storage';
   import { removeUserSheet, userSheetBytes, userSheets } from './sheetlib.svelte';
 
   let {
@@ -35,6 +35,7 @@
     settings = $bindable(),
     tables,
     sheets,
+    sheetsHeld = false,
     onSetStored,
     onDeleteTable,
     onDeleteSheet,
@@ -45,10 +46,13 @@
     settings: Settings;
     tables: readonly TableRow[];
     sheets: readonly SheetRow[];
+    /** The restored layout is held unsaved, so a sheet deleted from it would still be stored. */
+    sheetsHeld?: boolean;
     onSetStored: (key: string, stored: boolean) => void;
     onDeleteTable: (key: string) => void;
     onDeleteSheet: (id: string) => void;
-    onDeleteEverything: () => void;
+    /** Resolves once the stored tables are deleted (or the delete has failed and said so). */
+    onDeleteEverything: () => Promise<void>;
   } = $props();
 
   const SECTIONS: { id: SettingsSection; label: string }[] = [
@@ -81,17 +85,6 @@
     void section;
     refresh();
   });
-  const KEY_NAMES: Record<string, string> = {
-    'gmid.devreg': 'which stored tables load, in what order, and each device’s nominal',
-    'gmid.dash.v3': 'the dashboard layout, with the sheets on it',
-    'gmid.dash.v2': 'the dashboard layout, in an earlier format',
-    'gmid.sizer': 'the sizer’s last problem',
-    'gmid.solver': 'the solver settings you changed',
-    'gmid.picker': 'the picker bounds you changed',
-    'gmid.settings': 'the appearance and new-table settings you changed',
-    'gmid.sheets.v2': 'the sheets you imported',
-    'gmid.sheets': 'the sheets you imported, in an earlier format',
-  };
   const keys = $derived.by(() => {
     void version;
     return storedKeys();
@@ -121,23 +114,45 @@
     return `${t.getFullYear()}-${p(t.getMonth() + 1)}-${p(t.getDate())} ${p(t.getHours())}:${p(t.getMinutes())}`;
   };
 
+  /** Move keyboard focus to the element `sel` names once the DOM has caught up. */
+  const focusSoon = (sel: string): void => {
+    void tick().then(() => (dialog?.querySelector(sel) as HTMLElement | null)?.focus());
+  };
+  /** After a row deletes itself, focus goes to the section rather than falling to the page. */
+  function afterDelete(): void {
+    refresh();
+    focusSoon('#settings-panel');
+  }
+  function askDeleteEverything(): void {
+    confirming = true;
+    focusSoon('[data-cancel-delete]');
+  }
+  function cancelDeleteEverything(): void {
+    confirming = false;
+    focusSoon('[data-delete-everything]');
+  }
   function deleteEverything(): void {
     confirming = false;
-    onDeleteEverything();
-    refresh();
+    void onDeleteEverything().then(refresh);
+    afterDelete();
   }
-  /** Arrow keys move between sections, as in a tab list. */
+  /** Arrow keys, Home and End move between sections, as in a tab list. */
   function onNavKey(e: KeyboardEvent): void {
     const i = SECTIONS.findIndex((s) => s.id === section);
-    const step =
+    const n = SECTIONS.length;
+    const to =
       e.key === 'ArrowDown' || e.key === 'ArrowRight'
-        ? 1
+        ? (i + 1) % n
         : e.key === 'ArrowUp' || e.key === 'ArrowLeft'
-          ? -1
-          : 0;
-    if (!step) return;
+          ? (i - 1 + n) % n
+          : e.key === 'Home'
+            ? 0
+            : e.key === 'End'
+              ? n - 1
+              : -1;
+    if (to < 0) return;
     e.preventDefault();
-    section = SECTIONS[(i + step + SECTIONS.length) % SECTIONS.length].id;
+    section = SECTIONS[to].id;
     void tick().then(() =>
       (dialog?.querySelector(`[data-settings-nav="${section}"]`) as HTMLElement | null)?.focus(),
     );
@@ -182,6 +197,7 @@
       <div
         class="sb"
         id="settings-panel"
+        tabindex="-1"
         role="tabpanel"
         aria-labelledby="settings-tab-{section}"
         data-section={section}
@@ -240,7 +256,7 @@
                   class="btn"
                   onclick={() => {
                     onDeleteTable(t.key);
-                    refresh();
+                    afterDelete();
                   }}
                   title="Delete the stored copy and take the table off the bench"
                   data-delete-table>Delete</button
@@ -261,11 +277,14 @@
               <span class="sp"></span>
               <button
                 class="btn"
+                disabled={sheetsHeld}
                 onclick={() => {
                   onDeleteSheet(s.id);
-                  refresh();
+                  afterDelete();
                 }}
-                title="Remove this sheet panel and the copy kept with the layout"
+                title={sheetsHeld
+                  ? 'The restored layout is not saved until you keep it (see the line above the dashboard), so the stored copy would keep this sheet. Keep the layout first.'
+                  : 'Remove this sheet panel and the copy kept with the layout'}
                 data-delete-sheet>Delete</button
               >
             </div>
@@ -283,7 +302,7 @@
                 class="btn"
                 onclick={() => {
                   removeUserSheet(s.name);
-                  refresh();
+                  afterDelete();
                 }}
                 title="Remove this sheet from the library. Designs that refer to it can no longer be calculated."
                 data-delete-import>Delete</button
@@ -301,7 +320,7 @@
           {#each keys as k (k.key)}
             <div class="row" data-stored-key={k.key}>
               <span class="k v">{k.key}</span>
-              <span class="note">{KEY_NAMES[k.key] ?? 'kept by this app'} · {size(k.bytes)}</span>
+              <span class="note">{KEY_LABELS[k.key] ?? 'kept by this app'} · {size(k.bytes)}</span>
             </div>
           {:else}
             <p class="none">Nothing.</p>
@@ -311,7 +330,7 @@
             {#if confirming}
               <div
                 class="banner err"
-                role="alertdialog"
+                role="group"
                 aria-labelledby="settings-confirm-text"
                 data-confirm
               >
@@ -320,7 +339,7 @@
                   in this browser is deleted, and the bench is cleared. This cannot be undone.
                 </p>
                 <span class="act">
-                  <button class="btn" onclick={() => (confirming = false)} data-cancel-delete
+                  <button class="btn" onclick={cancelDeleteEverything} data-cancel-delete
                     >Cancel</button
                   >
                   <button class="btn danger-btn" onclick={deleteEverything} data-confirm-delete
@@ -329,10 +348,8 @@
                 </span>
               </div>
             {:else}
-              <button
-                class="btn danger-btn"
-                onclick={() => (confirming = true)}
-                data-delete-everything>Delete everything stored…</button
+              <button class="btn danger-btn" onclick={askDeleteEverything} data-delete-everything
+                >Delete everything stored…</button
               >
             {/if}
           </div>
@@ -399,20 +416,26 @@
             <span class="pval">{settings.fontAxisLabel} px</span>
           </label>
         {:else}
-          <p class="lead">What each export menu writes. A file is written on this machine only.</p>
+          <p class="lead">
+            What the app exports, and where it goes. Everything is written or copied on this machine
+            only.
+          </p>
           <div class="row">
             <span class="k">Sheet panel, export menu</span>
             <span class="note"
-              >sheet JSON, as authored · flattened sheet JSON, every referenced block written in</span
+              >downloads sheet JSON, as authored · flattened sheet JSON, every referenced block
+              written in</span
             >
           </div>
           <div class="row">
             <span class="k">Sheet panel, copy results</span>
-            <span class="note">the results as plain text</span>
+            <span class="note">copies the results to the clipboard as plain text</span>
           </div>
           <div class="row">
             <span class="k">Chart panel</span>
-            <span class="note">CSV of the curves · PNG of the chart</span>
+            <span class="note"
+              >csv copies the curves to the clipboard · png downloads the chart as an image</span
+            >
           </div>
         {/if}
       </div>
