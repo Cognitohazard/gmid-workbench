@@ -402,8 +402,127 @@ describe('validate: saturation', () => {
     ]);
   });
 
+  // gds along vds, in the axis's own ascending order, for a one-L table with vgs held at one
+  // value, and the polarity the table declares (none by default).
+  const alongVds = (values: number[], gds: number[], meta: TableMeta = {}) =>
+    makeTable([axis('l', [1e-6]), axis('vds', values), axis('vgs', [0.9])], { gds }, meta);
+  const flagged = (t: DeviceTable) => validate(t).some((x) => x.rule === 'no-saturation');
+  const skipped = (t: DeviceTable) =>
+    validate(t)
+      .filter((x) => x.rule === 'not-checked')
+      .map((x) => [x.location, x.message]);
+  const NOT_CHECKED =
+    'not checked: whether the device reaches saturation (gds falling along its sweep) — ';
+  const nPol: TableMeta = { polarity: { device: 'n', signedInput: false } };
+  const pPol: TableMeta = { polarity: { device: 'p', signedInput: true } };
+
+  // Saturating: gds falls as |vds| grows.
+  const falling = [6.7e-8, 2e-8, 5e-9, 8.8e-10]; // at |vds| 0.1, 0.6, 1.2, 1.8
+  const neg = [-1.8, -1.2, -0.6, -0.1];
+  const pos = [0.1, 0.6, 1.2, 1.8];
+
+  it('does not flag a signed PMOS slice whose gds falls with |vds|', () => {
+    // Stored ascending (-1.8 first), so the column reads the falling curve back to front.
+    expect(flagged(alongVds(neg, [...falling].reverse()))).toBe(false);
+    expect(flagged(alongVds(neg, [...falling].reverse(), pPol))).toBe(false);
+  });
+
+  it('flags a signed PMOS slice whose gds never falls with |vds|', () => {
+    // Rising with |vds|: read ascending from -1.8 it falls, which must not pass for saturation.
+    expect(flagged(alongVds(neg, [...falling]))).toBe(true);
+  });
+
+  it('does not flag an NMOS slice whose gds falls with vds', () => {
+    expect(flagged(alongVds(pos, [...falling]))).toBe(false);
+  });
+
+  it('flags an NMOS slice whose gds never falls with vds', () => {
+    expect(flagged(alongVds(pos, [...falling].reverse()))).toBe(true);
+  });
+
+  it('walks a p-channel table exported as magnitudes toward larger vds', () => {
+    // A p-channel device characterized with positive vds: the magnitude, not the declared
+    // polarity, orders a sweep that does not cross zero.
+    expect(flagged(alongVds(pos, [...falling], pPol))).toBe(false);
+    expect(flagged(alongVds(pos, [...falling].reverse(), pPol))).toBe(true);
+  });
+
+  // A typical export ends its sweep at exactly zero: -VDD..0 for PMOS, 0..VDD for NMOS.
+  it('walks a signed PMOS sweep that ends at 0 toward larger |vds|', () => {
+    const to0 = [-1.8, -1.2, -0.6, 0];
+    expect(flagged(alongVds(to0, [1e-9, 5e-9, 2e-8, 7e-8]))).toBe(false);
+    expect(flagged(alongVds(to0, [7e-8, 2e-8, 5e-9, 1e-9]))).toBe(true);
+  });
+
+  it('walks an NMOS sweep that starts at 0 toward larger vds', () => {
+    const from0 = [0, 0.6, 1.2, 1.8];
+    expect(flagged(alongVds(from0, [7e-8, 2e-8, 5e-9, 1e-9]))).toBe(false);
+    expect(flagged(alongVds(from0, [1e-9, 5e-9, 2e-8, 7e-8]))).toBe(true);
+  });
+
+  describe('along a vds sweep that crosses zero', () => {
+    const cross = [-0.6, -0.1, 0.1, 0.6];
+    // Saturating toward positive vds (an n-channel device) and toward negative (a p-channel one).
+    const nSat = [2e-6, 1e-6, 5e-8, 1e-8];
+    const pSat = [1e-8, 5e-8, 1e-6, 2e-6];
+
+    it('walks toward positive vds on a declared n-channel table', () => {
+      expect(flagged(alongVds(cross, nSat, nPol))).toBe(false);
+      expect(flagged(alongVds(cross, pSat, nPol))).toBe(true);
+      expect(skipped(alongVds(cross, nSat, nPol))).toEqual([]);
+    });
+
+    it('walks toward negative vds on a declared p-channel table', () => {
+      expect(flagged(alongVds(cross, pSat, pPol))).toBe(false);
+      expect(flagged(alongVds(cross, nSat, pPol))).toBe(true);
+      expect(skipped(alongVds(cross, pSat, pPol))).toEqual([]);
+    });
+
+    it('does not run the check on a table that declares no polarity, and says why, once', () => {
+      // Two lengths: the reason is given once for the shared axis, and no slice is judged.
+      const t = makeTable([axis('l', [1e-6, 2e-6]), axis('vds', cross), axis('vgs', [0.9])], {
+        gds: [...nSat, ...pSat],
+      });
+      expect(flagged(t)).toBe(false);
+      expect(skipped(t)).toEqual([
+        [
+          'vds',
+          NOT_CHECKED +
+            'vds runs from -0.6 V to 0.6 V, through zero, and the table declares no polarity, ' +
+            'so the direction in which the device saturates is not known',
+        ],
+      ]);
+    });
+  });
+
+  describe('without a vds axis', () => {
+    // At fixed vds a healthy device's gds rises with |vgs|: there is nothing to judge from.
+    const vgsOnly = (values: number[], gds: number[]) =>
+      makeTable([axis('l', [1e-6]), axis('vgs', values)], { gds });
+
+    it('does not flag a healthy NMOS or signed PMOS table, and says why', () => {
+      for (const t of [
+        vgsOnly([0.3, 0.6, 0.9, 1.2], [1e-9, 2e-8, 3e-7, 1e-6]),
+        vgsOnly([-1.2, -0.9, -0.6, -0.3], [1e-6, 3e-7, 2e-8, 1e-9]),
+      ]) {
+        expect(flagged(t)).toBe(false);
+        expect(skipped(t)).toEqual([
+          [
+            'vds',
+            NOT_CHECKED + 'the table has no vds axis, so saturation cannot be judged from gds',
+          ],
+        ]);
+      }
+    });
+  });
+
   it('says nothing about a check the demo table can run', () => {
-    expect(validate(generateDemoDevice()).some((x) => x.rule === 'not-checked')).toBe(false);
+    const swept = generateDemoDevice({ vds: { min: 0.3, max: 1.2, step: 0.05 } });
+    expect(validate(swept).some((x) => x.rule === 'not-checked')).toBe(false);
+    // The default demo device sweeps no vds, so the saturation check is the one it cannot run.
+    expect(skipped(generateDemoDevice())).toEqual([
+      ['vds', NOT_CHECKED + 'the table has no vds axis, so saturation cannot be judged from gds'],
+    ]);
   });
 });
 
