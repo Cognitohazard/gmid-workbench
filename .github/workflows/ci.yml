@@ -184,7 +184,9 @@ jobs:
   result:
     name: CI result · ${{ needs.plan.outputs.tier_name || 'not planned' }}
     needs: [plan, checks, core-tests, e2e]
-    if: always() && needs.plan.result != 'skipped'
+    # A run cancelled because a newer one replaced it (a new commit, or the full-ci label) reports
+    # nothing: the newer run's result is the one that counts, and a cancelled part is not a failure.
+    if: ${{ !cancelled() && needs.plan.result != 'skipped' }}
     runs-on: ubuntu-latest
     steps:
       - env:
