@@ -233,3 +233,29 @@ test('viewer: a length switch names the chart it is drawn in, or would open', as
   await expect(page.locator('.grid .panel').first().locator('canvas')).toHaveCount(1);
   await expect(chip('1 µm')).toHaveAttribute('title', /drawn in chart 1/);
 });
+
+test('viewer: the png export carries a header band, the axis titles and the charts together', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-six-l.mostab.csv');
+  await confirmImport(page);
+  const p0 = page.locator('.grid .panel').first();
+  await p0.locator('[data-slots] .schip', { hasText: '1 µm' }).click();
+  await expect(p0.locator('canvas')).toHaveCount(2);
+  const charts = (await p0.locator('.charts').boundingBox())!;
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    p0.locator('button.png').click(),
+  ]);
+  const path = await download.path();
+  const { readFileSync } = await import('node:fs');
+  const png = readFileSync(path!);
+  // PNG header: width and height, big-endian, at bytes 16 and 20.
+  const w = png.readUInt32BE(16);
+  const h = png.readUInt32BE(20);
+  const dpr = await page.evaluate(() => devicePixelRatio);
+  // Wider than the charts by the y-title margin, taller by the header and x-title bands.
+  expect(w / dpr).toBeGreaterThan(charts.width + 15);
+  expect(h / dpr).toBeGreaterThan(charts.height + 40);
+});

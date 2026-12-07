@@ -598,45 +598,122 @@
       rows.push([d.x[i], ...d.lines.map((ln) => ln[i] ?? '')].join('\t'));
     copyText(rows.join('\n'), (on) => (csvCopied = on));
   }
+  /** An axis title as plain text, as the page shows it: the quantity, its unit, and the log tag. */
+  const axisText = (expr: string, log: boolean): string => {
+    const u = quantityUnit(expr);
+    return `${qPlain(expr)}${u ? ` (${u})` : ''}${log ? ', log' : ''}`;
+  };
   function savePNG(): void {
     const canvases = Array.from(el?.querySelectorAll('canvas') ?? []);
     if (!canvases.length || !el) return;
     const name = `${cfg.yExpr || 'chart'}-vs-${cfg.xExpr || 'x'}.png`.replace(/[\\/\s]+/g, '_');
-    // One image of the charts as they sit in the panel, under a header band naming what is
-    // plotted and the slice it is read at.
+    // One image that reads on its own: a header band naming what is plotted and the slice it is
+    // read at, the y title in a margin on the left, the charts and each chart's key as they sit in
+    // the panel, and the x title in a band below.
     const box = el.getBoundingClientRect();
     const scale = canvases[0].width / (canvases[0].getBoundingClientRect().width || 1);
-    const band = 26;
+    const head = 26;
+    const left = 22;
+    const foot = 22;
     const out = document.createElement('canvas');
-    out.width = Math.round(box.width * scale);
-    out.height = Math.round((box.height + band) * scale);
+    out.width = Math.round((box.width + left) * scale);
+    out.height = Math.round((box.height + head + foot) * scale);
     const ctx = out.getContext('2d');
     if (!ctx) return;
     const cs = getComputedStyle(el);
     const tok = (n: string) => cs.getPropertyValue(n).trim() || cs.color;
+    const at = (r: DOMRect) => ({
+      x: (r.left - box.left + left) * scale,
+      y: (r.top - box.top + head) * scale,
+    });
     ctx.fillStyle = tok('--bg');
     ctx.fillRect(0, 0, out.width, out.height);
     ctx.textBaseline = 'middle';
     ctx.font = `600 ${13 * scale}px system-ui, sans-serif`;
     ctx.fillStyle = tok('--ink');
     ctx.textAlign = 'left';
-    ctx.fillText(chartTitle, 6 * scale, (band / 2) * scale);
+    ctx.fillText(chartTitle, 6 * scale, (head / 2) * scale);
     ctx.font = `${12 * scale}px system-ui, sans-serif`;
     ctx.fillStyle = tok('--muted');
     ctx.textAlign = 'right';
-    ctx.fillText(sliceText, out.width - 6 * scale, (band / 2) * scale);
+    ctx.fillText(sliceText, out.width - 6 * scale, (head / 2) * scale);
+    // Axis titles, centred on the charts.
+    ctx.fillStyle = tok('--ink');
+    ctx.textAlign = 'center';
+    ctx.fillText(
+      axisText(cfg.xExpr, effScale.x),
+      (left + box.width / 2) * scale,
+      (head + box.height + foot / 2) * scale,
+    );
+    ctx.save();
+    ctx.translate((left / 2) * scale, (head + box.height / 2) * scale);
+    ctx.rotate(-Math.PI / 2);
+    ctx.fillText(axisText(cfg.yExpr, effScale.y), 0, 0);
+    ctx.restore();
     for (const c of canvases) {
+      const p = at(c.getBoundingClientRect());
       const r = c.getBoundingClientRect();
-      ctx.drawImage(
-        c,
-        (r.left - box.left) * scale,
-        (r.top - box.top + band) * scale,
-        r.width * scale,
-        r.height * scale,
-      );
+      ctx.drawImage(c, p.x, p.y, r.width * scale, r.height * scale);
     }
+    // Each chart's key, where it shows one, drawn where it sits: a short stroke in the line's
+    // colour and dash, its marker, and its label.
+    const looks = display?.looks ?? [];
+    el.querySelectorAll<HTMLElement>('.cell').forEach((cell, gi) => {
+      const g = shownGroups[gi];
+      if (!g) return;
+      cell.querySelectorAll<HTMLElement>('[data-chart-key] > span').forEach((item, j) => {
+        const look = looks[g.idx[j]];
+        const label = display?.data.lineLabels[g.idx[j]] ?? '';
+        if (!look) return;
+        const p = at(item.getBoundingClientRect());
+        const h = item.getBoundingClientRect().height * scale;
+        const y = p.y + h / 2;
+        ctx.save();
+        ctx.strokeStyle = resolveColor(look.color, cs);
+        ctx.lineWidth = 2 * scale;
+        ctx.setLineDash((look.dash ?? []).map((d) => d * scale));
+        ctx.beginPath();
+        ctx.moveTo(p.x + 1 * scale, y);
+        ctx.lineTo(p.x + 21 * scale, y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        if (look.marker) {
+          ctx.fillStyle = tok('--bg');
+          ctx.lineWidth = 1.5 * scale;
+          const cx = p.x + 11 * scale;
+          const r = 3 * scale;
+          ctx.beginPath();
+          if (look.marker === 'circle') ctx.arc(cx, y, r, 0, 2 * Math.PI);
+          else if (look.marker === 'square') ctx.rect(cx - r * 0.9, y - r * 0.9, r * 1.8, r * 1.8);
+          else if (look.marker === 'triangle') {
+            ctx.moveTo(cx, y - r * 1.1);
+            ctx.lineTo(cx + r, y + r * 0.8);
+            ctx.lineTo(cx - r, y + r * 0.8);
+            ctx.closePath();
+          } else {
+            ctx.moveTo(cx, y - r * 1.2);
+            ctx.lineTo(cx + r * 1.2, y);
+            ctx.lineTo(cx, y + r * 1.2);
+            ctx.lineTo(cx - r * 1.2, y);
+            ctx.closePath();
+          }
+          ctx.fill();
+          ctx.stroke();
+        }
+        ctx.fillStyle = tok('--ink');
+        ctx.font = `${12 * scale}px system-ui, sans-serif`;
+        ctx.textAlign = 'left';
+        ctx.fillText(label, p.x + 26 * scale, y);
+        ctx.restore();
+      });
+    });
     download(name, out.toDataURL('image/png'));
   }
+  /** A colour as the canvas takes it: a `var(--name)` token resolved on the panel. */
+  const resolveColor = (c: string, cs: CSSStyleDeclaration): string => {
+    const m = /^var\((--[\w-]+)\)$/.exec(c.trim());
+    return m ? cs.getPropertyValue(m[1]).trim() || cs.color : c;
+  };
 
   const fmt = (v: number | null | undefined, unit = '') =>
     v == null || Number.isNaN(v) ? '—' : formatQuantity(v, unit);
