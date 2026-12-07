@@ -40,15 +40,15 @@ export interface CursorInfo {
 }
 
 // The qualitative palette for families of curves, distinguishable on both the light and dark
-// grounds.
+// grounds: each hue holds at least 3:1 against both --bg values.
 export const PALETTE = [
   '#d2596a',
-  '#5b9e6f',
+  '#58996c',
   '#5277c4',
-  '#d98a4a',
+  '#cf752b',
   '#9a6cb0',
-  '#3fa0a8',
-  '#b6953f',
+  '#3c979f',
+  '#a58739',
   '#c56fa6',
 ];
 
