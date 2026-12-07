@@ -11,6 +11,7 @@ import type { DeviceTable } from '../types';
 import { REFS, namedEnds, sheet, table } from './library.fixtures';
 import {
   evaluateSheet,
+  limitingCheck,
   runSheet,
   sheetSensitivities,
   sweepSheet,
@@ -385,6 +386,29 @@ describe('operating axes — the corners of a claimed box, checked on the held d
     expect(on.feasible).toEqual(off.feasible);
     expect(off.range).toBe('not-checked');
     expect(off.rangeEnds).toBeUndefined();
+  });
+
+  it('a map names each cell’s limiting check and its margin, as one run of that cell does', () => {
+    const doc = mk();
+    const map = sweepSheet2(doc, 'x_floor', 'slack', dev, 3);
+    expect(map.limiting).toHaveLength(3);
+    for (let yi = 0; yi < 3; yi++)
+      for (let xi = 0; xi < 3; xi++) {
+        const cell = evaluateSheet(
+          {
+            ...doc,
+            params: doc.params.map((p) =>
+              p.name === 'x_floor'
+                ? { ...p, value: map.x[xi] }
+                : p.name === 'slack'
+                  ? { ...p, value: map.y[yi] }
+                  : p,
+            ),
+          },
+          dev,
+        );
+        expect(map.limiting?.[yi][xi] ?? undefined).toEqual(limitingCheck(cell));
+      }
   });
 
   it('a ranking probe on a corner check asks the design point and that one corner only', () => {

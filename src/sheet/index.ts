@@ -782,6 +782,7 @@ export function sweepSheet2(
   const feasible: boolean[][] = [];
   const verdicts: DesignVerdict[][] = [];
   const binding: (string | null)[][] = [];
+  const limiting: ({ id: string; marginPct: number } | null)[][] = [];
   const beyond: OutsideTable[][][] = [];
   const asked = opts.value;
   const z: (number | null)[][] = [];
@@ -793,6 +794,7 @@ export function sweepSheet2(
     const frow: boolean[] = [];
     const vrow: DesignVerdict[] = [];
     const brow: (string | null)[] = [];
+    const lrow: ({ id: string; marginPct: number } | null)[] = [];
     const orow: OutsideTable[][] = [];
     const zrow: (number | null)[] = [];
     const erow: RangeEndReport[][] = [];
@@ -808,6 +810,7 @@ export function sweepSheet2(
       // infeasibility came from something other than a failing check (sizing error, child
       // structural error), which bindingCheck reports as "no check to name".
       brow.push(verdict === 'feasible' ? null : (bindingCheck(res)?.id ?? null));
+      lrow.push(limitingCheck(res) ?? null);
       orow.push(outsideIn(res));
       if (checked) erow.push(res.rangeEnds ?? []);
       if (asked !== undefined) {
@@ -818,6 +821,7 @@ export function sweepSheet2(
     feasible.push(frow);
     verdicts.push(vrow);
     binding.push(brow);
+    limiting.push(lrow);
     beyond.push(orow);
     if (asked !== undefined) z.push(zrow);
     if (checked) ends.push(erow);
@@ -829,6 +833,7 @@ export function sweepSheet2(
     feasible,
     verdicts,
     binding,
+    limiting,
     outside: beyond,
     ...(checked ? { rangeEnds: ends } : {}),
     ...(asked === undefined
