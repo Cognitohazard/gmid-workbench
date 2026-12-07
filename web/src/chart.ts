@@ -13,8 +13,16 @@ export interface ChartData {
   lines: (number | null)[][];
   /** One label per line (legend + cursor readout). */
   lineLabels: string[];
-  /** Optional per-line stroke colours (e.g. a colormap gradient); else PALETTE cycles. */
+  /** Optional per-line stroke colours: a CSS colour (e.g. a colormap gradient) or a colour token
+   *  written `var(--name)`, which the chart resolves on its container. Absent ⇒ SERIES cycles. */
   lineColors?: string[];
+  /** Optional per-line stroke width in CSS px; absent ⇒ 1.5. */
+  lineWidth?: number[];
+  /** Which lines carry a label at the right end of the plot, beside their last drawn value.
+   *  Absent or all false ⇒ no end labels. The labels are drawn only where the chart is wide
+   *  enough to spare a gutter for them and tall enough to set them apart; the caller's own
+   *  legend stays the complete key. */
+  endLabels?: readonly boolean[];
   /** Optional per-line dash pattern (uPlot `[on, off]`); null/absent ⇒ a solid line.
    *  Used to distinguish overlaid devices (solid = primary, dashed = overlays). */
   lineDash?: (number[] | null)[];
@@ -28,6 +36,15 @@ export interface ChartData {
   yRange?: readonly [number, number];
   /** Vertical reference marks (e.g. the sized gm/ID); drawn as dashed rules with a label. */
   marks?: readonly { x: number; label?: string }[];
+  /** Spans of X the chart must not be read across (e.g. where the engine could not calculate the
+   *  design): hatched behind the lines, with a label where it fits. */
+  spans?: readonly ChartSpan[];
+}
+
+export interface ChartSpan {
+  lo: number;
+  hi: number;
+  label?: string;
 }
 
 export interface CursorInfo {
@@ -39,18 +56,70 @@ export interface CursorInfo {
   perLine: { label: string; value: number | null; color: string }[];
 }
 
-// The qualitative palette for families of curves, distinguishable on both the light and dark
-// grounds: each hue holds at least 3:1 against both --bg values.
-export const PALETTE = [
-  '#d2596a',
-  '#58996c',
-  '#5277c4',
-  '#cf752b',
-  '#9a6cb0',
-  '#3c979f',
-  '#a58739',
-  '#c56fa6',
-];
+// The four series hues, in their fixed order s1–s4, as colour tokens so they follow light and
+// dark. Families of curves and the margin chart's requirements take them in this order.
+export const SERIES = ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)'] as const;
+
+/** The kind of a check line on the margin chart (the sheet's `spec` is a requirement). */
+export type CheckLineKind = 'spec' | 'advisory' | 'physical';
+
+export interface LineStyle {
+  color: string;
+  width: number;
+  dash: number[] | null;
+  /** Whether the line carries a direct label at its right end. */
+  label: boolean;
+}
+
+/** Stroke widths and the advisory dash of the margin chart's line kinds. */
+export const LINE = {
+  requirement: 2,
+  advisory: 1.5,
+  physical: 1,
+  advisoryDash: [5, 4],
+} as const;
+
+/**
+ * One style per check line, by its kind and then its order: requirements take the four series
+ * hues in the order they are listed, solid, 2 px, and a fifth or later is ink at the same width;
+ * every advisory check is the same grey, dashed, 1.5 px; a physical limit is ink, 1 px. A line's
+ * colour depends only on its kind and its place among the lines of that kind, never on its value.
+ */
+export function checkLineStyles(kinds: readonly CheckLineKind[]): LineStyle[] {
+  let req = 0;
+  return kinds.map((k): LineStyle => {
+    if (k === 'advisory')
+      return {
+        color: 'var(--advisory)',
+        width: LINE.advisory,
+        dash: [...LINE.advisoryDash],
+        label: false,
+      };
+    if (k === 'physical')
+      return { color: 'var(--ink)', width: LINE.physical, dash: null, label: false };
+    const slot = req++;
+    return {
+      color: slot < SERIES.length ? SERIES[slot] : 'var(--ink)',
+      width: LINE.requirement,
+      dash: null,
+      label: true,
+    };
+  });
+}
+
+/** The chart's colours, read from the tokens on its container at each build. */
+interface Ink {
+  ink: string;
+  muted: string;
+  rule: string;
+  bg: string;
+}
+
+/** Below this plot width (CSS px) the end labels are left to the caller's legend. */
+const END_LABEL_MIN_WIDTH = 480;
+/** The widest gutter the end labels may take (CSS px); a longer label is cut with an ellipsis. */
+const END_LABEL_MAX_GUTTER = 170;
+const END_LABEL_FONT_PX = 11.5;
 
 export class ChartAdapter {
   private u: uPlot;
@@ -58,6 +127,11 @@ export class ChartAdapter {
   private focusedSeries: number | null = null;
   private colors: string[] = [];
   private dashes: (number[] | null)[] = [];
+  private widths: number[] = [];
+  private endLabels: readonly boolean[] = [];
+  private spans: readonly ChartSpan[] = [];
+  private tok: Ink = { ink: '', muted: '', rule: '', bg: '' };
+  private resolve: (c: string) => string = (c) => c;
   private marks: readonly { x: number; label?: string }[] = [];
   private xLog = false;
   private yLog = false;
@@ -65,9 +139,9 @@ export class ChartAdapter {
   private lastData: ChartData;
   private onCtx: (e: MouseEvent) => void;
 
-  /** Stroke colour for line `i`: the supplied per-line colour, else the PALETTE cycle. */
+  /** Stroke colour for line `i`, resolved: the supplied per-line colour, else the SERIES cycle. */
   private colorAt(i: number): string {
-    return this.colors[i] ?? PALETTE[i % PALETTE.length];
+    return this.resolve(this.colors[i] ?? SERIES[i % SERIES.length]);
   }
 
   /** Dash pattern for line `i`, or undefined (solid). */
@@ -87,6 +161,9 @@ export class ChartAdapter {
   ) {
     this.colors = data.lineColors ?? [];
     this.dashes = data.lineDash ?? [];
+    this.widths = data.lineWidth ?? [];
+    this.endLabels = data.endLabels ?? [];
+    this.spans = data.spans ?? [];
     this.marks = data.marks ?? [];
     const eff = effLog(data);
     this.xLog = eff.x;
@@ -122,14 +199,25 @@ export class ChartAdapter {
     this.ro.observe(el);
   }
 
-  /** Replace the data. Recreates if the line count OR the per-line colours OR dashes changed
-   * (uPlot fixes all three at construction); else refits in place. */
+  /** Replace the data. Recreates if the line count, the per-line colours, dashes or widths, or
+   * whether lines carry end labels changed (uPlot fixes these at construction); else refits in
+   * place. */
   setData(data: ChartData): void {
     const next = data.lineColors ?? [];
     const nextDash = data.lineDash ?? [];
     const sameColors =
       next.length === this.colors.length && next.every((c, i) => c === this.colors[i]);
     const sameDash = sameDashes(nextDash, this.dashes);
+    const nextWidth = data.lineWidth ?? [];
+    const sameWidth =
+      nextWidth.length === this.widths.length && nextWidth.every((w, i) => w === this.widths[i]);
+    const nextLabels = data.endLabels ?? [];
+    // The labels are fixed on the series at construction and read by the end labels and the
+    // gutter, so a renamed line needs a rebuild too.
+    const sameLabels =
+      nextLabels.some(Boolean) === this.endLabels.some(Boolean) &&
+      data.lineLabels.length === this.lastData.lineLabels.length &&
+      data.lineLabels.every((l, i) => l === this.lastData.lineLabels[i]);
     const eff = effLog(data);
     const sameScale = eff.x === this.xLog && eff.y === this.yLog;
     // A fixed y-range is baked into the scale at construction, so a CHANGED one needs a rebuild
@@ -138,6 +226,9 @@ export class ChartAdapter {
       data.yRange?.[0] === this.yRange?.[0] && data.yRange?.[1] === this.yRange?.[1];
     this.colors = next;
     this.dashes = nextDash;
+    this.widths = nextWidth;
+    this.endLabels = nextLabels;
+    this.spans = data.spans ?? [];
     this.marks = data.marks ?? [];
     this.xLog = eff.x;
     this.yLog = eff.y;
@@ -146,6 +237,8 @@ export class ChartAdapter {
     if (
       sameColors &&
       sameDash &&
+      sameWidth &&
+      sameLabels &&
       sameScale &&
       sameRange &&
       this.u.series.length - 1 === data.lines.length
@@ -192,11 +285,22 @@ export class ChartAdapter {
     // uPlot paints axis labels/ticks/grid on the canvas with its own (light-theme)
     // defaults, ignoring `color-scheme`. Resolve the colour tokens on the container so the
     // chart tracks light/dark like the rest of the UI: tick labels in the muted ink, grid and
-    // ticks in the rule colour. (Re-read on rebuild.)
+    // ticks in the rule colour, the zero line and marks in ink, series from their own tokens.
+    // (Re-read on every rebuild, which a theme change triggers.)
     const cs = getComputedStyle(this.el);
     const tok = (name: string) => cs.getPropertyValue(name).trim() || cs.color;
-    const rule = tok('--rule');
-    const axis = { stroke: tok('--muted'), grid: { stroke: rule }, ticks: { stroke: rule } };
+    this.resolve = (c: string) => {
+      const m = /^var\((--[\w-]+)\)$/.exec(c.trim());
+      return m ? tok(m[1]) : c;
+    };
+    this.tok = { ink: tok('--ink'), muted: tok('--muted'), rule: tok('--rule'), bg: tok('--bg') };
+    const rule = this.tok.rule;
+    const axis = {
+      stroke: this.tok.muted,
+      grid: { stroke: rule, width: 1 },
+      ticks: { stroke: rule, width: 1, size: 4 },
+      gap: 4,
+    };
     // Tick-label font from the user setting (`--font-axis-label`, set on :root and inherited
     // here); numeric fallback so a missing var can't NaN the size. The x-axis gutter is then
     // sized to hug the ticks — uPlot's default reserves ~50px, far more than SI ticks need,
@@ -223,7 +327,11 @@ export class ChartAdapter {
         },
       },
       legend: { show: false }, // we own the readout/color-key in the app footer
-      cursor: { focus: { prox: 24 } },
+      cursor: {
+        focus: { prox: 24 },
+        points: { size: 8, width: 2, fill: this.tok.bg },
+      },
+      focus: { alpha: 0.25 }, // the other lines dim while one is focused
       // On log axes we supply our own decade splits: uPlot's built-in log-tick generator
       // infinite-loops on very small magnitudes (noise PSDs ~1e-24), throwing "Invalid array
       // length". Ours is bounded and correct across the full magnitude range.
@@ -235,15 +343,38 @@ export class ChartAdapter {
           size: Math.round(labelPx + 16),
           ...axis,
         },
-        { values: fmtTicks, ...(this.yLog ? { splits: logSplits } : {}), font: tickFont, ...axis },
+        {
+          values: fmtTicks,
+          ...(this.yLog ? { splits: logSplits } : {}),
+          font: tickFont,
+          // Hug the widest tick label rather than uPlot's fixed 50 px.
+          size: (_u: uPlot, values: string[] | null) =>
+            Math.ceil(maxTextWidth(values ?? [], tickFont)) + axis.ticks.size + axis.gap + 6,
+          ...axis,
+        },
       ],
+      // The end labels take a gutter on the right, sized to the longest label, only where the
+      // chart is wide enough to spare it.
+      ...(this.endLabels.some(Boolean)
+        ? {
+            padding: [
+              null,
+              (u: uPlot) =>
+                u.width >= END_LABEL_MIN_WIDTH
+                  ? this.endGutter(data.lineLabels.filter((_, i) => this.endLabels[i]))
+                  : 8,
+              null,
+              null,
+            ] as Options['padding'],
+          }
+        : {}),
       series: [
         {},
         ...data.lineLabels.map((label, i): Series => ({
           label,
           stroke: this.colorAt(i),
           dash: this.dashAt(i),
-          width: 1.5,
+          width: this.widths[i] ?? 1.5,
           points: { show: false },
         })),
       ],
@@ -255,37 +386,188 @@ export class ChartAdapter {
           },
         ],
         setCursor: [(self: uPlot) => this.emitCursor(self)],
-        // The reference marks re-draw on every paint (they live on the canvas, so a
-        // zoom/refit repositions them for free). The draw hook reads `this.marks`
-        // live — updating marks needs no rebuild, just a redraw.
-        draw: [(self: uPlot) => this.drawMarks(self)],
+        // The spans and the zero line sit behind the lines: drawn after the grid, before the series, so
+        // a line lying exactly on its limit stays visible.
+        drawAxes: [
+          (self: uPlot) => {
+            this.drawSpans(self);
+            this.drawZero(self);
+          },
+        ],
+        // The reference marks and end labels re-draw on every paint (they live on the
+        // canvas, so a zoom/refit repositions them for free). The hooks read their data live —
+        // updating marks or spans needs no rebuild, just a redraw.
+        draw: [
+          (self: uPlot) => {
+            this.drawMarks(self);
+            this.drawEndLabels(self);
+          },
+        ],
       },
     };
     return new uPlot(opts, aligned(data), this.el);
   }
 
-  /** Dashed vertical rules with a small label, e.g. "sized" at the bound gm/ID. */
+  /** The width of the end-label gutter: the swatch, the gap and the longest label, capped. */
+  private endGutter(labels: readonly string[]): number {
+    const w = maxTextWidth(labels, `${END_LABEL_FONT_PX}px system-ui, sans-serif`);
+    return Math.min(END_LABEL_MAX_GUTTER, Math.ceil(w) + 26);
+  }
+
+  /** The y = 0 line in ink, on a linear y axis whose range crosses zero. */
+  private drawZero(self: uPlot): void {
+    const s = self.scales.y;
+    if (this.yLog || s.min == null || s.max == null || !(s.min < 0 && s.max > 0)) return;
+    const { ctx } = self;
+    const lw = Math.max(1, Math.round(devicePixelRatio));
+    // A line of odd device width sits on a half pixel to stay crisp.
+    const y = Math.round(self.valToPos(0, 'y', true)) + (lw % 2 ? 0.5 : 0);
+    ctx.save();
+    ctx.strokeStyle = this.tok.ink;
+    ctx.lineWidth = lw;
+    ctx.beginPath();
+    ctx.moveTo(self.bbox.left, y);
+    ctx.lineTo(self.bbox.left + self.bbox.width, y);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /** Each span hatched at 45° in the rule colour, with its label at the top where it fits. */
+  private drawSpans(self: uPlot): void {
+    if (!this.spans.length) return;
+    const { ctx, bbox } = self;
+    const sx = self.scales.x;
+    if (sx.min == null || sx.max == null) return;
+    const dpr = devicePixelRatio;
+    ctx.save();
+    for (const sp of this.spans) {
+      const lo = Math.max(sp.lo, sx.min);
+      const hi = Math.min(sp.hi, sx.max);
+      if (!(hi > lo)) continue;
+      const x0 = self.valToPos(lo, 'x', true);
+      const x1 = self.valToPos(hi, 'x', true);
+      const left = Math.min(x0, x1);
+      const w = Math.abs(x1 - x0);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(left, bbox.top, w, bbox.height);
+      ctx.clip();
+      ctx.strokeStyle = this.tok.rule;
+      ctx.lineWidth = 2 * dpr;
+      const step = 6 * Math.SQRT2 * dpr; // 6 px between the 45° lines
+      ctx.beginPath();
+      for (let d = -bbox.height; d < w + bbox.height; d += step) {
+        ctx.moveTo(left + d, bbox.top + bbox.height);
+        ctx.lineTo(left + d + bbox.height, bbox.top);
+      }
+      ctx.stroke();
+      ctx.restore();
+      if (sp.label) {
+        ctx.font = `${END_LABEL_FONT_PX * dpr}px system-ui, sans-serif`;
+        const tw = ctx.measureText(sp.label).width;
+        if (tw + 8 * dpr <= w) {
+          // A ground-coloured plate under the words, so the hatch does not run through them.
+          const cx = left + w / 2;
+          const ty = bbox.top + 6 * dpr;
+          const th = END_LABEL_FONT_PX * dpr * 1.3;
+          ctx.fillStyle = this.tok.bg;
+          ctx.fillRect(cx - tw / 2 - 3 * dpr, ty, tw + 6 * dpr, th);
+          ctx.fillStyle = this.tok.muted;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'top';
+          ctx.fillText(sp.label, cx, ty + 1.5 * dpr);
+        }
+      }
+    }
+    ctx.restore();
+  }
+
+  /** Dashed vertical rules in ink with a small label, e.g. "sized" at the bound gm/ID. */
   private drawMarks(self: uPlot): void {
     if (!this.marks.length) return;
     const { ctx } = self;
     const scale = self.scales.x;
-    const fg = getComputedStyle(this.el).color;
     ctx.save();
-    ctx.strokeStyle = fg;
-    ctx.fillStyle = fg;
-    ctx.globalAlpha = 0.55;
-    ctx.setLineDash([4 * devicePixelRatio, 4 * devicePixelRatio]);
+    ctx.strokeStyle = this.tok.ink;
+    ctx.fillStyle = this.tok.muted;
+    ctx.setLineDash([3 * devicePixelRatio, 3 * devicePixelRatio]);
     ctx.lineWidth = devicePixelRatio;
-    ctx.font = `${11 * devicePixelRatio}px system-ui, sans-serif`;
+    ctx.font = `${END_LABEL_FONT_PX * devicePixelRatio}px system-ui, sans-serif`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
     for (const m of this.marks) {
       if (scale.min == null || scale.max == null || m.x < scale.min || m.x > scale.max) continue;
       const x = self.valToPos(m.x, 'x', true);
       const top = self.bbox.top;
+      ctx.globalAlpha = 0.7;
       ctx.beginPath();
       ctx.moveTo(x, top);
       ctx.lineTo(x, top + self.bbox.height);
       ctx.stroke();
+      ctx.globalAlpha = 1;
       if (m.label) ctx.fillText(m.label, x + 4 * devicePixelRatio, top + 12 * devicePixelRatio);
+    }
+    ctx.restore();
+  }
+
+  /**
+   * Each labelled line's name in the right gutter, level with the line's last drawn value: a short
+   * stroke in the line's own colour, width and dash, then the words in ink. Labels that would
+   * overlap are pushed apart, and kept inside the plot's height.
+   */
+  private drawEndLabels(self: uPlot): void {
+    if (!this.endLabels.some(Boolean) || self.width < END_LABEL_MIN_WIDTH) return;
+    const { ctx, bbox } = self;
+    const dpr = devicePixelRatio;
+    const ys = self.scales.y;
+    if (ys.min == null || ys.max == null) return;
+    const items: { i: number; y: number }[] = [];
+    for (let i = 0; i < self.series.length - 1; i++) {
+      if (!this.endLabels[i]) continue;
+      const col = self.data[i + 1];
+      let last: number | null = null;
+      for (let k = col.length - 1; k >= 0; k--) {
+        const v = col[k];
+        if (v != null && Number.isFinite(v)) {
+          last = v;
+          break;
+        }
+      }
+      if (last == null) continue;
+      const clamped = Math.min(ys.max, Math.max(ys.min, last));
+      items.push({ i, y: self.valToPos(clamped, 'y', true) });
+    }
+    const gap = 13 * dpr;
+    // Labels that cannot be set apart inside the plot's height are left to the legend.
+    if (!items.length || items.length * gap > bbox.height) return;
+    items.sort((a, b) => a.y - b.y);
+    const top = bbox.top + gap / 2;
+    const bottom = bbox.top + bbox.height - gap / 2;
+    for (let k = 0; k < items.length; k++)
+      items[k].y = Math.max(items[k].y, k ? items[k - 1].y + gap : top);
+    // Pushed past the bottom: walk back up so the last label sits at the bottom edge.
+    if (items[items.length - 1].y > bottom) {
+      items[items.length - 1].y = bottom;
+      for (let k = items.length - 2; k >= 0; k--)
+        items[k].y = Math.min(items[k].y, items[k + 1].y - gap);
+    }
+    const x0 = bbox.left + bbox.width + 6 * dpr;
+    const maxText = (END_LABEL_MAX_GUTTER - 26) * dpr;
+    ctx.save();
+    ctx.font = `${END_LABEL_FONT_PX * dpr}px system-ui, sans-serif`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    for (const { i, y } of items) {
+      const dash = this.dashAt(i);
+      ctx.strokeStyle = this.colorAt(i);
+      ctx.lineWidth = (this.widths[i] ?? 1.5) * dpr;
+      ctx.setLineDash(dash ? dash.map((d) => d * dpr) : []);
+      ctx.beginPath();
+      ctx.moveTo(x0, y);
+      ctx.lineTo(x0 + 12 * dpr, y);
+      ctx.stroke();
+      ctx.fillStyle = this.tok.ink;
+      ctx.fillText(fitText(ctx, String(self.series[i + 1].label ?? ''), maxText), x0 + 16 * dpr, y);
     }
     ctx.restore();
   }
@@ -310,6 +592,25 @@ export class ChartAdapter {
     const fs = this.focusedSeries;
     this.onCursor({ x, focusedLine: fs != null && fs > 0 ? fs - 1 : null, perLine });
   }
+}
+
+let measureCtx: CanvasRenderingContext2D | null = null;
+/** The widest of some strings in a font, in CSS px. */
+function maxTextWidth(texts: readonly (string | null)[], font: string): number {
+  measureCtx ??= document.createElement('canvas').getContext('2d');
+  if (!measureCtx) return 40;
+  measureCtx.font = font;
+  let w = 0;
+  for (const t of texts) if (t) w = Math.max(w, measureCtx.measureText(t).width);
+  return w;
+}
+
+/** The text cut with an ellipsis to fit a width in the context's current font. */
+function fitText(ctx: CanvasRenderingContext2D, text: string, max: number): string {
+  if (ctx.measureText(text).width <= max) return text;
+  let n = text.length;
+  while (n > 1 && ctx.measureText(text.slice(0, n) + '…').width > max) n--;
+  return text.slice(0, n) + '…';
 }
 
 function aligned(data: ChartData): AlignedData {
@@ -341,7 +642,7 @@ function effLog(data: ChartData): { x: boolean; y: boolean } {
 
 /** Decade tick splits for a log axis (1×10^e, plus 2× and 5× when the span is ≤ 3 decades).
  *  Replaces uPlot's built-in generator, which infinite-loops on very small magnitudes; the
- *  count is hard-capped so no range can ever explode. uPlot clips ticks outside [min,max]. */
+ *  count is hard-capped so no range can ever explode. */
 function logSplits(_u: uPlot, _axisIdx: number, scaleMin: number, scaleMax: number): number[] {
   if (!(scaleMin > 0) || !(scaleMax > 0)) return [scaleMin];
   const e0 = Math.floor(Math.log10(scaleMin));
@@ -349,7 +650,12 @@ function logSplits(_u: uPlot, _axisIdx: number, scaleMin: number, scaleMax: numb
   const mant = e1 - e0 <= 3 ? [1, 2, 5] : [1];
   const out: number[] = [];
   for (let e = e0; e <= e1 && out.length < 200; e++) for (const m of mant) out.push(m * 10 ** e);
-  return out;
+  // Keep only the splits inside the range: uPlot draws a grid line for every split it is given,
+  // so one below the minimum would rule a line through the tick labels under the plot.
+  const lo = scaleMin * (1 - 1e-9);
+  const hi = scaleMax * (1 + 1e-9);
+  const inside = out.filter((v) => v >= lo && v <= hi);
+  return inside.length ? inside : [scaleMin, scaleMax];
 }
 
 /** Per-line dash arrays equal? (null === solid; compared structurally.) */
