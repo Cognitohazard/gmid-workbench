@@ -3,7 +3,7 @@
 // path is framework-free. uPlot's own CSS must be imported or it won't lay out.
 import uPlot from 'uplot';
 import type { AlignedData, Options, Series } from 'uplot';
-import { formatSI } from '@gmid/mostab-core';
+import { formatTick } from '@gmid/mostab-core';
 import 'uplot/dist/uPlot.min.css';
 
 export interface ChartData {
@@ -332,7 +332,7 @@ export class ChartAdapter {
     // uPlot's log axis nulls out minor-tick labels (the 2×/5× between decades) to leave them as
     // unlabelled gridlines; those null splits must map back to null, not the string "null".
     const fmtTicks = (_u: uPlot, splits: number[]) =>
-      splits.map((v) => (Number.isFinite(v) ? formatSI(v, 3) : null));
+      splits.map((v) => (Number.isFinite(v) ? formatTick(v, 3) : null));
     const opts: Options = {
       width: this.el.clientWidth || 800,
       height: this.el.clientHeight || 360,

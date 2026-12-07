@@ -171,6 +171,13 @@ export function formatQuantity(x: number, unit?: string, sig = 4): string {
   return `${p.number} ${p.prefix}${unit}`;
 }
 
+/** An axis tick as formatQuantity writes a value whose unit is in the axis title: the number, then
+ *  its SI prefix set off by a space — `10 m`, `100 M`, `1`. `sig` significant figures. */
+export function formatTick(x: number, sig = 3): string {
+  const p = ladderParts(x, sig, SI_SUFFIXES);
+  return p.prefix ? `${p.number} ${p.prefix}` : p.number;
+}
+
 /** Round a positive value to `sig` significant figures. */
 function roundSig(v: number, sig: number): number {
   if (v === 0) return 0;

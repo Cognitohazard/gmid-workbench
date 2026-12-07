@@ -31,7 +31,7 @@
   } from './chart';
   import ChartBox from './ChartBox.svelte';
   import { copyText, download } from './export';
-  import { viridis, viridisGradient, LARGE_FAMILY } from './colormap';
+  import { viridis, viridisGradient, viridisSpan, LARGE_FAMILY } from './colormap';
   import { axisUnit, qLabel, qPlain, quantityUnit } from './labels';
   import { QUANTITY_HELP, CONTROL_HELP } from './help';
   import Help from './Help.svelte';
@@ -206,7 +206,13 @@
 
   // Decide how a many-valued family renders: a small family always uses the discrete palette +
   // per-curve legend; a large one defaults to a colormap+colorbar, or the sampled subset chosen.
-  const cbarGradient = viridisGradient();
+  // The part of the colormap whose colours hold 3:1 against this theme's ground (viridisSpan):
+  // read again whenever the theme changes.
+  const span = $derived.by(() => {
+    void styleVersion;
+    return viridisSpan(getComputedStyle(document.documentElement).getPropertyValue('--bg'));
+  });
+  const cbarGradient = $derived(viridisGradient(span));
   function resolveMode(ov: OverlayCurvesXY): 'discrete' | 'colorbar' | 'sample' {
     if (ov.famName === '' || ov.famValues.length <= LARGE_FAMILY) return 'discrete';
     return cfg.legend?.mode === 'sample' ? 'sample' : 'colorbar';
@@ -259,6 +265,18 @@
     }
     onChange({ slots: next });
   }
+  /** Which chart (1-based, counting only the charts shown) slot `k` sits in once it is on. */
+  function chartNumber(k: number, slots: readonly (number | null)[]): number {
+    const chart = (i: number) => Math.floor(i / SERIES.length);
+    const shown = new Set(slots.flatMap((v, i) => (v === null ? [] : [chart(i)])));
+    shown.add(chart(k));
+    return [...shown].sort((a, b) => a - b).indexOf(chart(k)) + 1;
+  }
+  /** The slot a value switched on takes: the first empty one, else the next. */
+  const nextSlot = (slots: readonly (number | null)[]): number => {
+    const e = slots.indexOf(null);
+    return e >= 0 ? e : slots.length;
+  };
   /** The look of series slot `k`: its hue, dash and marker; the dash gives way to the device's
    *  where devices are overlaid. */
   const slotLook = (k: number, dash: number[] | null = null): LineLook => ({
@@ -317,7 +335,7 @@
     const hues = new Set(drawnMeta.map((m) => m.famValue)).size <= SERIES.length;
     const colourOf = (m: OverlayLine, pos: number): string => {
       if (mode === 'colorbar' || (!hues && Number.isFinite(m.famValue)))
-        return viridis(nFam <= 1 ? 0.5 : (m.famValue - famMin) / (famMax - famMin || 1));
+        return viridis(nFam <= 1 ? 0.5 : (m.famValue - famMin) / (famMax - famMin || 1), span);
       if (mode === 'sample') return SERIES[pos % SERIES.length]; // single device, sequential
       const fi = Number.isFinite(m.famValue) ? (famIndex.get(m.famValue) ?? pos) : pos;
       return SERIES[fi % SERIES.length];
@@ -785,8 +803,8 @@
           data-slot={k >= 0 ? k : undefined}
           disabled={k >= 0 ? on <= 1 : on >= MAX_SLOTS}
           title={k >= 0
-            ? `drawn in chart ${Math.floor(k / SERIES.length) + 1}; click to hide`
-            : 'click to draw'}
+            ? `drawn in chart ${chartNumber(k, display.slots)}; click to hide`
+            : `click to draw it in chart ${chartNumber(nextSlot(display.slots), display.slots)}`}
           onclick={() => toggleSlot(v)}
           >{@render sw(k >= 0 ? slotLook(k) : undefined)}{formatQuantity(
             v,

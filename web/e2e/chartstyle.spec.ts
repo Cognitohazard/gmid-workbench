@@ -174,3 +174,59 @@ test('margin chart: a sweep the engine calculates throughout has no hatched span
   await expect(sp.locator('.pchart')).toHaveAttribute('data-uncalculated', '');
   await expect(sp.locator('[data-uncalculated-note]')).toHaveCount(0);
 });
+
+for (const scheme of ['light', 'dark'] as const) {
+  test(`viewer colormap (${scheme}): both ends of a many-valued family hold 3:1 against the ground`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.goto('/');
+    await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo.mostab.csv');
+    await confirmImport(page);
+    const p0 = page.locator('.grid .panel').first();
+    // vds holds 19 values: too many for series, so the panel colours them by the colormap.
+    await p0.locator('select.fam').selectOption('vds');
+    const strip = p0.locator('.cstrip');
+    await expect(strip).toBeVisible();
+    const { ends, bg } = await strip.evaluate((el) => {
+      const g = getComputedStyle(el).backgroundImage;
+      const cols = [...g.matchAll(/rgb\(\d+, \d+, \d+\)/g)].map((m) => m[0]);
+      return {
+        ends: [cols[0], cols[cols.length - 1]],
+        bg: getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(),
+      };
+    });
+    const rgb = (c: string): number[] =>
+      c.startsWith('#')
+        ? [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16))
+        : (c.match(/\d+/g) ?? []).slice(0, 3).map(Number);
+    const lum = (c: number[]) => {
+      const [r, g, b] = c.map((v) => {
+        const s = v / 255;
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const ratio = (a: number[], b: number[]) =>
+      (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+    expect(ends).toHaveLength(2);
+    for (const end of ends) expect(ratio(rgb(end), rgb(bg))).toBeGreaterThanOrEqual(3);
+  });
+}
+
+test('viewer: a length switch names the chart it is drawn in, or would open', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-six-l.mostab.csv');
+  await confirmImport(page);
+  const slots = page.locator('.grid .panel').first().locator('[data-slots]');
+  const chip = (label: string) => slots.locator('.schip', { hasText: label });
+  await expect(chip('180 nm')).toHaveAttribute('title', /drawn in chart 1/);
+  // With four on, a fifth would open the second chart.
+  await expect(chip('1 µm')).toHaveAttribute('title', /click to draw it in chart 2/);
+  await chip('1 µm').click();
+  await expect(chip('1 µm')).toHaveAttribute('title', /drawn in chart 2/);
+  // With the first chart's lengths all off, the one chart shown is chart 1.
+  for (const l of ['180 nm', '250 nm', '350 nm', '500 nm']) await chip(l).click();
+  await expect(page.locator('.grid .panel').first().locator('canvas')).toHaveCount(1);
+  await expect(chip('1 µm')).toHaveAttribute('title', /drawn in chart 1/);
+});
