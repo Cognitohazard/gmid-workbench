@@ -1821,38 +1821,6 @@
     data-open-settings>⚙</button
   >
 </header>
-<!-- The viewer's sweep and bias controls: what every chart on the dashboard is drawn against. -->
-{#if dashboard && view !== 'picker'}
-  <div class="viewbar" data-viewbar>
-    <label class="axis"
-      >sweep
-      <select
-        value={sweep}
-        onchange={(e) => dashboard && (dashboard.sweep = e.currentTarget.value)}
-      >
-        {#each multiAxes as ax}<option value={ax}>{ax}</option>{/each}
-      </select>
-    </label>
-    <Help text={CONTROL_HELP.sweep} />
-    {#if dashboard.sweep !== sweep}<span class="sweepnote" data-sweep-note
-        >{dashboard.sweep} is not swept by this device — {sweep} is used, and the layout keeps {dashboard.sweep}</span
-      >{/if}
-    {#each shownBiasAxes as a}
-      <label class="slider">
-        {a.name}
-        <input
-          type="range"
-          min={a.values[0]}
-          max={a.values[a.values.length - 1]}
-          step={niceStep(a.values[0], a.values[a.values.length - 1])}
-          bind:value={sharedBias[a.name]}
-        />
-        <span class="val">{formatEng(sharedBias[a.name])}{axisUnit(a.name)}</span>
-        <Help text={CONTROL_HELP.bias} />
-      </label>
-    {/each}
-  </div>
-{/if}
 
 {#if lastSwitch}
   {@const sw = lastSwitch}
@@ -2241,6 +2209,39 @@
         onclick={() => (view = v.id)}
         data-view={v.id}>{v.label}</button
       >
+    {/each}
+  </div>
+{/if}
+<!-- The sweep and bias every chart is drawn against, and the sizer sizes at: under the tabs of
+     the views that read them. -->
+{#if dashboard && view !== 'picker'}
+  <div class="viewbar" data-viewbar>
+    <label class="axis"
+      >sweep
+      <select
+        value={sweep}
+        onchange={(e) => dashboard && (dashboard.sweep = e.currentTarget.value)}
+      >
+        {#each multiAxes as ax}<option value={ax}>{ax}</option>{/each}
+      </select>
+    </label>
+    <Help text={CONTROL_HELP.sweep} />
+    {#if dashboard.sweep !== sweep}<span class="sweepnote" data-sweep-note
+        >{dashboard.sweep} is not swept by this device — {sweep} is used, and the layout keeps {dashboard.sweep}</span
+      >{/if}
+    {#each shownBiasAxes as a}
+      <label class="slider">
+        {a.name}
+        <input
+          type="range"
+          min={a.values[0]}
+          max={a.values[a.values.length - 1]}
+          step={niceStep(a.values[0], a.values[a.values.length - 1])}
+          bind:value={sharedBias[a.name]}
+        />
+        <span class="val">{formatEng(sharedBias[a.name])}{axisUnit(a.name)}</span>
+        <Help text={CONTROL_HELP.bias} />
+      </label>
     {/each}
   </div>
 {/if}
