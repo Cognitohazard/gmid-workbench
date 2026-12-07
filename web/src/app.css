@@ -301,7 +301,8 @@ input[type='radio'] {
   background: var(--accent-tint);
   border-color: var(--accent);
 }
-.fld.bad input {
+.fld.bad input,
+input[aria-invalid='true'] {
   border-color: var(--fail);
   background: var(--fail-tint);
 }

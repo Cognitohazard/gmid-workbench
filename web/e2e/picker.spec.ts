@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { test, expect, type Locator } from '@playwright/test';
 import { loadDemo, confirmImport } from './helpers';
+import { parseEng, parseSI } from '../../src/index';
 
 const SCREENS = 'e2e/__screens__';
 
@@ -52,12 +53,12 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
   const pk = page.locator('aside.picker');
   await expect(pk).toBeVisible();
 
-  // Spec entry commits engineering notation on change and normalizes the display.
+  // Spec entry commits on change and shows what was understood, with SI prefixes and the unit.
   const spec: [string, string, string][] = [
-    ['VDD', '1.8', '1.8'],
-    ['CL', '2p', '2p'],
+    ['VDD', '1.8', '1.8 V'],
+    ['CL', '2p', '2 pF'],
     ['Av_target', '40', '40'],
-    ['GBW_target', '1e7', '10meg'], // SPICE convention: mega is "meg", not "M"
+    ['GBW_target', '1e7', '10 MHz'],
   ];
   for (const [name, typed, shown] of spec) {
     const box = pk.locator(`input[data-spec="${name}"]`);
@@ -127,9 +128,15 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
   await expect(page.locator('.grid .panel')).toHaveCount(7);
   const opened = page.locator('.grid .panel').nth(6);
   await expect(opened.locator('.shead strong')).toHaveText('Two-stage Miller OTA');
-  await expect(opened.locator(`.svar[data-param="${knobName}"] .num`)).toHaveValue(knobValue);
-  await expect(opened.locator('.svar[data-param="VDD"] .num')).toHaveValue('1.8');
-  await expect(opened.locator('.svar[data-param="CL"] .num')).toHaveValue('2p');
+  // The row reads the knob in SPICE notation, the field in SI form with its unit: the same number.
+  const knobField = opened.locator(`.svar[data-param="${knobName}"]`);
+  const knobUnit = (await knobField.locator('.vn i').count())
+    ? await knobField.locator('.vn i').innerText()
+    : undefined;
+  const fieldValue = parseSI(await knobField.locator('.num').inputValue(), knobUnit);
+  expect(fieldValue / parseEng(knobValue)).toBeCloseTo(1, 3);
+  await expect(opened.locator('.svar[data-param="VDD"] .num')).toHaveValue('1.8 V');
+  await expect(opened.locator('.svar[data-param="CL"] .num')).toHaveValue('2 pF');
 
   // The designer's own sheet panel is untouched — the handoff appends, it never adopts.
   await expect(own.locator('.shead strong')).toHaveText('Single NMOS gm/ID sizing');
@@ -215,4 +222,43 @@ test('topology picker: a result that rests on an assumption is marked, and its t
   await expect(marked.first()).toHaveAttribute('title', /at 27 °C \(assumed\)/);
 
   expect(errors).toEqual([]);
+});
+
+test('value fields read SI prefixes: M is mega, m is milli, meg is mega, and an unknown suffix is refused', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await loadDemo(page);
+  await page.locator('header .btn.pick').click();
+  const gbw = page.locator('aside.picker input[data-spec="GBW_target"]'); // a field in Hz
+  const commit = async (text: string) => {
+    await gbw.fill(text);
+    await gbw.blur();
+  };
+
+  // Each commit reformats the field to what was understood.
+  await commit('8 M');
+  await expect(gbw).toHaveValue('8 MHz');
+  await commit('8 m');
+  await expect(gbw).toHaveValue('8 mHz');
+  await commit('1meg');
+  await expect(gbw).toHaveValue('1 MHz');
+  await commit('8MHz');
+  await expect(gbw).toHaveValue('8 MHz');
+  await expect(gbw).not.toHaveAttribute('aria-invalid', 'true');
+
+  // An unknown suffix is refused: the field turns invalid and says why, and the value in force
+  // stays.
+  await commit('8 x');
+  await expect(gbw).toHaveAttribute('aria-invalid', 'true');
+  const reason = await gbw.evaluate((el) => (el as HTMLInputElement).validationMessage);
+  expect(reason).toContain('"x" in "8 x" is not an SI prefix or the unit Hz');
+  expect(reason).toContain('still 8 MHz');
+  // So does a unit that is not the field's.
+  await commit('8 MV');
+  await expect(gbw).toHaveAttribute('aria-invalid', 'true');
+  // A good entry clears the mark.
+  await commit('10 MHz');
+  await expect(gbw).toHaveValue('10 MHz');
+  await expect(gbw).not.toHaveAttribute('aria-invalid', 'true');
 });

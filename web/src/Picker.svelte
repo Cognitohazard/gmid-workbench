@@ -31,7 +31,7 @@
   } from '@gmid/mostab-core';
   import Help from './Help.svelte';
   import { CONTROL_HELP } from './help';
-  import { commitEng, pct } from './eng';
+  import { commitEng, fieldText, pct } from './eng';
   import { SEARCHABLE_SHEETS } from './library';
   import { tableUid } from './dashboard';
   import { sheetRefIndex } from './sheetlib.svelte';
@@ -399,8 +399,8 @@
           data-spec={f.name}
           placeholder={f.unit}
           spellcheck="false"
-          value={v === undefined ? '' : formatEng(v)}
-          onchange={(e) => commitEng(e.currentTarget, v, (x) => setField(f.name, x), true)}
+          value={v === undefined ? '' : fieldText(v, f.unit)}
+          onchange={(e) => commitEng(e.currentTarget, v, (x) => setField(f.name, x), true, f.unit)}
         />
       </label>
     {/each}

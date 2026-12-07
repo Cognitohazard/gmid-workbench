@@ -8,9 +8,9 @@
     invertX,
     lookup,
     subsample,
-    formatEng,
+    formatQuantity,
     formatSI,
-    parseEng,
+    parseSI,
     noiseLabel,
     noiseSource,
     readsGamma,
@@ -368,7 +368,7 @@
   }
 
   const fmt = (v: number | null | undefined) => (v == null || Number.isNaN(v) ? '—' : formatSI(v));
-  // Parse the "always include" field: comma-separated family values (engineering notation).
+  // Parse the "always include" field: comma-separated family values, read with SI prefixes.
   const parseIncludes = (s: string): number[] =>
     s
       .split(',')
@@ -376,7 +376,7 @@
       .filter(Boolean)
       .map((t) => {
         try {
-          return parseEng(t);
+          return parseSI(t);
         } catch {
           return NaN;
         }
@@ -492,7 +492,7 @@
               class="inc"
               placeholder="include e.g. 0.5, 0.7"
               title="family values to always show"
-              value={lg.include.map((v) => formatEng(v)).join(', ')}
+              value={lg.include.map((v) => formatQuantity(v)).join(', ')}
               onchange={(e) =>
                 onChange({
                   legend: {

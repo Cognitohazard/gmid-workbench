@@ -3,7 +3,7 @@
   // evaluate under, each with its default, what it decides, and a field to change it. A changed
   // value is kept in this browser (solver.svelte.ts) and shown here as changed, with a reset for it
   // and one for all of them; the sheet panels mark their headers while any differs.
-  import { DEFAULT_SETTINGS, SETTING_KEYS, parseEng, type Settings } from '@gmid/mostab-core';
+  import { DEFAULT_SETTINGS, SETTING_KEYS, parseSI, type Settings } from '@gmid/mostab-core';
   import { CONTROL_HELP, SOLVER_HELP } from './help';
   import {
     changedSolverSettings,
@@ -24,7 +24,7 @@
    *  field then shows the value it became; anything else restores the value in force. */
   function commit(k: keyof Settings, el: HTMLInputElement): void {
     try {
-      setSolverSetting(k, parseEng(el.value.trim()));
+      setSolverSetting(k, parseSI(el.value.trim()));
     } catch {
       // not a number: nothing is set
     }

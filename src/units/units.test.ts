@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseEng, formatEng, formatSI } from './index';
+import { parseEng, parseSI, formatEng, formatSI, formatQuantity } from './index';
 
 describe('parseEng', () => {
   it('parses the spec examples', () => {
@@ -123,5 +123,103 @@ describe('formatSI', () => {
     expect(formatSI(1e-3)).toBe('1m');
     expect(formatSI(0)).toBe('0');
     expect(formatSI(-2.5e9)).toBe('-2.5G');
+  });
+});
+
+describe('parseSI', () => {
+  const close = (got: number, want: number) => expect(got / want).toBeCloseTo(1, 12);
+
+  it('reads plain numbers and exponents', () => {
+    expect(parseSI('1.8')).toBe(1.8);
+    expect(parseSI('-3')).toBe(-3);
+    expect(parseSI('.5')).toBe(0.5);
+    close(parseSI('2.5e3'), 2500);
+    expect(parseSI('  0  ')).toBe(0);
+  });
+
+  it('reads prefixes case-sensitively: m is milli, M is mega', () => {
+    close(parseSI('8m'), 8e-3);
+    close(parseSI('8M'), 8e6);
+    close(parseSI('8 m', 'Hz'), 8e-3);
+    close(parseSI('8 M', 'Hz'), 8e6);
+    close(parseSI('8 mHz', 'Hz'), 8e-3);
+    close(parseSI('8 MHz', 'Hz'), 8e6);
+    close(parseSI('1k'), 1e3);
+    close(parseSI('1G'), 1e9);
+    close(parseSI('1T'), 1e12);
+    close(parseSI('1n'), 1e-9);
+    close(parseSI('1p'), 1e-12);
+    close(parseSI('1f'), 1e-15);
+  });
+
+  it('reads all three micro spellings', () => {
+    close(parseSI('0.5u'), 0.5e-6);
+    close(parseSI('150 \u00b5S', 'S'), 150e-6);
+    close(parseSI('150 \u03bcS', 'S'), 150e-6);
+  });
+
+  it('reads meg in any case as mega', () => {
+    close(parseSI('1meg'), 1e6);
+    close(parseSI('1MEG'), 1e6);
+    close(parseSI('1Meg', 'Hz'), 1e6);
+    close(parseSI('1 megHz', 'Hz'), 1e6);
+  });
+
+  it("allows the field's unit, alone or after a prefix, with or without a space", () => {
+    expect(parseSI('5 V', 'V')).toBe(5);
+    expect(parseSI('5V', 'V')).toBe(5);
+    close(parseSI('750 mV', 'V'), 0.75);
+    close(parseSI('750mV', 'V'), 0.75);
+    expect(parseSI('5 mV·µm', 'mV·µm')).toBe(5); // a unit that starts with a prefix letter
+    expect(parseSI('15', '1/V')).toBe(15);
+    expect(parseSI('15 1/V', '1/V')).toBe(15);
+    expect(parseSI('2 F', 'F')).toBe(2); // capital F is farad, never femto
+    close(parseSI('2f', 'F'), 2e-15);
+  });
+
+  it('reads a unit that is itself a prefix letter only after a space', () => {
+    close(parseSI('5m', 'm'), 5e-3); // the SPICE habit: milli
+    expect(parseSI('5 m', 'm')).toBe(5); // the displayed form: metres
+    close(parseSI('5 mm', 'm'), 5e-3);
+    close(parseSI('5mm', 'm'), 5e-3);
+    close(parseSI('180 nm', 'm'), 180e-9);
+  });
+
+  it('refuses what it cannot read, and guesses nothing', () => {
+    expect(() => parseSI('')).toThrow(/empty/);
+    expect(() => parseSI('   ')).toThrow(/empty/);
+    expect(() => parseSI('abc')).toThrow(/not a number/);
+    expect(() => parseSI('5O0n')).toThrow(TypeError);
+    expect(() => parseSI('1g')).toThrow(/not an SI prefix/); // SPICE g: not SI
+    expect(() => parseSI('1x', 'Hz')).toThrow(/not an SI prefix or the unit Hz/);
+    expect(() => parseSI('8 Mhz', 'Hz')).toThrow(/"hz" .* is not the unit Hz/);
+    expect(() => parseSI('8 MHZ', 'Hz')).toThrow(/not the unit Hz/);
+    expect(() => parseSI('5 A', 'V')).toThrow(/not an SI prefix or the unit V/);
+    expect(() => parseSI('5 mA', 'V')).toThrow(/"A" .* is not the unit V/);
+    expect(() => parseSI('5 V')).toThrow(/not an SI prefix/); // no unit on this field
+    expect(() => parseSI('5 mV')).toThrow(/takes no unit/);
+    expect(() => parseSI('5 Hz', '1')).toThrow(/not an SI prefix/); // dimensionless
+    expect(() => parseSI('1 k Hz', 'Hz')).toThrow(/not the unit Hz/); // no space after a prefix
+    expect(() => parseSI('1.2.3')).toThrow(/not an SI prefix/);
+    expect(() => parseSI('1e307T')).toThrow(/too large/);
+    expect(() => parseSI('--1')).toThrow(/not a number/);
+  });
+
+  it('reads back every formatQuantity output in its unit', () => {
+    const units = ['V', 'A', 'Hz', 'S', 'm', 'F', 'ohm', 'V/sqrt(Hz)', 'mV·µm', '1', '1/V'];
+    const xs = [0, 1, -1, 0.75, 3.168e6, 150e-6, 180e-9, 5, 2.5e-15, 1.234e12, -42e-3, 7e15, 3e-18];
+    for (const unit of units)
+      for (const x of xs) {
+        const shown = formatQuantity(x, unit);
+        const back = parseSI(shown, unit);
+        // formatQuantity rounds to four significant figures
+        if (x === 0) expect(back).toBe(0);
+        else expect(Math.abs(back / x - 1)).toBeLessThan(1e-3);
+      }
+  });
+
+  it('leaves parseEng with its SPICE meaning', () => {
+    close(parseEng('8M'), 8e-3); // parseEng: M is milli
+    close(parseSI('8M'), 8e6); // parseSI: M is mega
   });
 });

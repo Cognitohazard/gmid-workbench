@@ -106,7 +106,7 @@
   import DecisionsView from './DecisionsView.svelte';
   import PropertiesView from './PropertiesView.svelte';
   import { changedSolverSettings, settingText, solverSettings } from './solver.svelte';
-  import { commitEng, pct } from './eng';
+  import { commitEng, fieldText, pct } from './eng';
   import { sheetMenu, sheetRefIndex, withheldSheet } from './sheetlib.svelte';
   import { copyText, download } from './export';
   import { SheetEvaluator, type Answered, type JobOf } from './sheetEvaluator.svelte';
@@ -2128,8 +2128,9 @@
       title={solvedHelp(p)}
       value={notFound(p)
         ? '—'
-        : formatEng(engineSolved(p) ? (result?.values[p.name] ?? p.value) : p.value)}
-      onchange={(e) => commitEng(e.currentTarget, p.value, (v) => v != null && setParam(p.name, v))}
+        : fieldText(engineSolved(p) ? (result?.values[p.name] ?? p.value) : p.value, p.unit)}
+      onchange={(e) =>
+        commitEng(e.currentTarget, p.value, (v) => v != null && setParam(p.name, v), false, p.unit)}
     />
     {#if isSweepable(p)}
       <input
@@ -2194,6 +2195,7 @@
         {@const decl = biasField(givens, ax)}
         {@const need = report?.needs?.includes(ax) ?? false}
         {@const beyond = beyondAxes(report).has(ax)}
+        {@const held = report?.bias?.[ax]}
         {#if isLiteral(decl)}
           <label
             class="bx"
@@ -2211,9 +2213,19 @@
               inputmode="text"
               spellcheck="false"
               placeholder={need ? 'set' : ''}
-              value={decl !== undefined ? formatEng(+decl) : (report?.bias?.[ax] ?? '')}
+              value={decl !== undefined
+                ? fieldText(+decl, 'V')
+                : held !== undefined
+                  ? fieldText(held, 'V')
+                  : ''}
               onchange={(e) =>
-                commitEng(e.currentTarget, report?.bias?.[ax], (v) => setBias(path, ax, v), true)}
+                commitEng(
+                  e.currentTarget,
+                  report?.bias?.[ax],
+                  (v) => setBias(path, ax, v),
+                  true,
+                  'V',
+                )}
             /><i>V</i>
           </label>
         {:else}

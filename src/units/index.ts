@@ -71,6 +71,101 @@ export function parseEng(s: string): number {
   return value;
 }
 
+// SI prefixes for parseSI: case-sensitive, so lowercase m is milli and uppercase M is mega. Both
+// micro signs are read (U+00B5, which formatQuantity writes, and the Greek mu U+03BC), and so is
+// the ASCII u.
+const SI_PREFIX_FACTORS: Readonly<Record<string, number>> = {
+  f: 1e-15,
+  p: 1e-12,
+  n: 1e-9,
+  u: 1e-6,
+  '\u00b5': 1e-6,
+  '\u03bc': 1e-6,
+  m: 1e-3,
+  k: 1e3,
+  M: 1e6,
+  G: 1e9,
+  T: 1e12,
+};
+const SI_PREFIX_LIST = 'f p n u µ m k M G T, or meg';
+
+/**
+ * Parse a value typed into a field whose quantity has the unit `unit`, reading SI prefixes the
+ * way they are displayed: case-sensitive, so `m` is milli and `M` is mega. `meg` in any case is
+ * mega too, for SPICE habits. A space may stand between the number and what follows it, and the
+ * field's own unit may follow the prefix: with unit `Hz`, "8 MHz", "8M", "8 mHz", "1meg" and "8"
+ * all parse. Anything else throws, with the reason as its message; nothing is guessed.
+ *
+ * One reading needs a rule: where the unit is itself a prefix letter (`m`, metres), "5m" is
+ * 5 milli (the SPICE habit, as without a unit) and "5 m", with a space, is 5 metres, the form
+ * formatQuantity writes. "5 mm" is 5 milli-metres either way.
+ *
+ * Unlike parseEng, which keeps the SPICE meaning scripts rely on (case-insensitive, `M` is
+ * milli), every formatQuantity(x, unit) output reads back through parseSI(…, unit).
+ *
+ * @throws {TypeError} on empty input, a malformed number, an unknown prefix, a unit other than
+ *   the field's, or a value that overflows.
+ */
+export function parseSI(s: string, unit?: string): number {
+  if (typeof s !== 'string') {
+    throw new TypeError(`expected text, got ${typeof s}`);
+  }
+  const trimmed = s.trim();
+  if (trimmed === '') {
+    throw new TypeError('empty: type a number');
+  }
+  const m = NUMBER_BODY.exec(trimmed);
+  const mantissa = m === null ? NaN : Number(m[0]);
+  if (m === null || !Number.isFinite(mantissa)) {
+    throw new TypeError(`not a number: "${trimmed}"`);
+  }
+  const after = trimmed.slice(m[0].length);
+  const rest = after.trimStart();
+  const spaced = rest.length < after.length;
+  // A dimensionless field ('1' or none) takes no trailing unit.
+  const u = unit && unit !== '1' ? unit : undefined;
+
+  let factor: number;
+  if (rest === '') {
+    factor = 1;
+  } else if (
+    u !== undefined &&
+    rest === u &&
+    (spaced || !Object.prototype.hasOwnProperty.call(SI_PREFIX_FACTORS, u))
+  ) {
+    // The unit alone. A unit that is itself a prefix letter reads as the unit only after a space.
+    factor = 1;
+  } else {
+    const meg = /^meg/i.exec(rest);
+    const prefix = meg ? meg[0] : rest[0];
+    const f = meg
+      ? 1e6
+      : Object.prototype.hasOwnProperty.call(SI_PREFIX_FACTORS, prefix)
+        ? SI_PREFIX_FACTORS[prefix]
+        : undefined;
+    const tail = rest.slice(prefix.length);
+    if (f === undefined) {
+      throw new TypeError(
+        `"${rest}" in "${trimmed}" is not an SI prefix${u ? ` or the unit ${u}` : ''}: ` +
+          `use ${SI_PREFIX_LIST}${u ? `, then ${u} if you like` : ''}`,
+      );
+    }
+    if (tail !== '' && tail !== u) {
+      throw new TypeError(
+        u
+          ? `"${tail}" in "${trimmed}" is not the unit ${u}`
+          : `"${tail}" in "${trimmed}" follows the prefix, and this value takes no unit`,
+      );
+    }
+    factor = f;
+  }
+  const value = mantissa * factor;
+  if (!Number.isFinite(value)) {
+    throw new TypeError(`"${trimmed}" is too large a number`);
+  }
+  return value;
+}
+
 // Engineering-suffix ladder for formatting. Index 0 is the lowest group; entries
 // step by 1e3, '' is the unity group. The ladder deliberately mirrors the
 // `parseEng` suffix set EXACTLY (and uses SPICE 'meg' for mega rather than SI
