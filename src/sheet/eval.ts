@@ -48,6 +48,7 @@ import {
   prefixBlockWarning,
   REGION_CHECK_ID,
   lastSolveFailure,
+  isConstantName,
   namesOf,
   DEVICE_NAMES,
   ranged,
@@ -1139,13 +1140,13 @@ function causeIn(
   if (!withheld.size) return undefined;
   let cause: string | undefined;
   for (const n of namesOf(src)) {
-    if (
-      Object.prototype.hasOwnProperty.call(values, n) ||
-      Object.prototype.hasOwnProperty.call(CONSTANTS, n)
-    )
-      continue;
+    if (Object.prototype.hasOwnProperty.call(values, n)) continue;
+    // A sheet name withheld is read before a constant of the same name, as the evaluator reads it.
     const from = withheld.get(n);
-    if (from === undefined) return undefined;
+    if (from === undefined) {
+      if (isConstantName(n)) continue;
+      return undefined;
+    }
     cause ??= from;
   }
   return cause;
@@ -1327,9 +1328,17 @@ function readOverride(
       read.sources.push(r);
   };
   for (const n of namesOf(expr)) {
-    if (Object.prototype.hasOwnProperty.call(CONSTANTS, n)) continue;
     if (Object.prototype.hasOwnProperty.call(values, n) && Number.isFinite(values[n])) continue;
     const from = withheld.get(n);
+    // A constant's name the sheet neither defines nor withholds is the constant.
+    if (
+      from === undefined &&
+      isConstantName(n) &&
+      !Object.prototype.hasOwnProperty.call(values, n) &&
+      !parent.params.some((q) => q.name === n) &&
+      !parent.equations.some((e) => e.name === n)
+    )
+      continue;
     const blockOf = (path: string): ItemRef | undefined =>
       parent.blocks?.some((b) => b.name === path.split(PATH_SEP)[0])
         ? { kind: 'sheet', path: path.split(PATH_SEP), name: '' }
@@ -2880,11 +2889,12 @@ function unevaluableCause(
 /** Whether an expression reads only values the designer types and constants: it is the same at
  *  every value of a solved param. */
 const fixedIn = (doc: SheetDoc, expr: string): boolean =>
-  namesOf(expr).every(
-    (n) =>
-      Object.prototype.hasOwnProperty.call(CONSTANTS, n) ||
-      doc.params.some((p) => p.name === n && !engineSolved(p) && !p.hold),
-  );
+  namesOf(expr).every((n) => {
+    const p = doc.params.find((q) => q.name === n);
+    if (p) return !engineSolved(p) && !p.hold;
+    // A constant's name is the constant unless the sheet defines it some other way.
+    return isConstantName(n) && !doc.equations.some((e) => e.name === n);
+  });
 
 /** What a hold that gives no number reads that has none: the first name it reads with no value,
  *  as the item it is, with the record of a device read beyond its table where that is why. */
@@ -2894,7 +2904,7 @@ function holdNoNumberBy(
   expr: string,
 ): { by?: ItemRef; outside?: OutsideTable } {
   for (const n of namesOf(expr)) {
-    if (n in res.values || Object.prototype.hasOwnProperty.call(CONSTANTS, n)) continue;
+    if (n in res.values || (isConstantName(n) && res.withheld?.[n] === undefined)) continue;
     const [b, key] = n.split(PROVIDE_SEP);
     const report = key !== undefined ? res.blocks?.find((r) => r.name === b) : undefined;
     if (report) {
@@ -4696,38 +4706,55 @@ function solveNode(node: NodeRef): SheetResult {
     }
     last = outcome.res;
   }
-  if (failed.length) return ranged(withUnfound(node, failed, unfound, at));
-
-  const final = last as SheetResult;
   const { solveTolRel } = node.settings;
-  const off = unknowns
-    .filter((u) => !holdsAt(u, final, slope, solveTolRel))
-    .map((u) => ({ u, g: relationAt(u, final), tol: tolOf(u, slope, solveTolRel) }));
-  if (off.length) {
-    const failed = failOn({
+  /** The failure of the params of `off`, read off their tolerance at `res`. */
+  const verification = (off: readonly Unknown[], res: SheetResult): Failed => ({
+    ...failOn({
       kind: 'did-not-settle',
       data: {
-        members: off.map((o) => searchDataOf(ctx, o.u, [])),
+        members: off.map((u) => searchDataOf(ctx, u, [])),
         simplifications: [],
         why: {
           kind: 'verification',
           tolRel: solveTolRel,
-          off: off.map(({ u, tol }) => {
-            const { lhs, rhs } = relationSides(u, final);
+          off: off.map((u) => {
+            const { lhs, rhs } = relationSides(u, res);
             return {
               name: u.p.name,
               ...(lhs !== undefined ? { lhs } : {}),
               ...(rhs !== undefined ? { rhs } : {}),
-              tolerance: tol,
+              tolerance: tolOf(u, slope, solveTolRel),
             };
           }),
         },
       },
+    }),
+    probe: res,
+  });
+  if (failed.length && unknowns.some((u) => !unfound.has(u.p.name))) {
+    // Every param that landed is read again too, with what was not found withheld: one whose
+    // relation reads a value a later search moved is off its tolerance, and is not found. One
+    // that reads a param not found cannot be read, and withUnfound withholds it.
+    const check = evaluateOnce({ ...ctx, budget: freshBudget(node.settings) }, at, unfound);
+    const off = unknowns.filter((u) => {
+      if (unfound.has(u.p.name)) return false;
+      const g = relationAt(u, check);
+      return g !== undefined && Math.abs(g) > tolOf(u, slope, solveTolRel);
     });
+    if (off.length) {
+      failed.push(verification(off, check));
+      for (const u of off) unfound.set(u.p.name, u.p.name);
+    }
+  }
+  if (failed.length) return ranged(withUnfound(node, failed, unfound, at));
+
+  const final = last as SheetResult;
+  const off = unknowns.filter((u) => !holdsAt(u, final, slope, solveTolRel));
+  if (off.length) {
     // Only the params read off their tolerance are not found: every other one verified where it
     // landed, unless it landed by reading one of them (withUnfound).
-    const off_ = new Map(off.map((o) => [o.u.p.name, o.u.p.name]));
-    return ranged(withUnfound(node, [{ ...failed, probe: final }], off_, at));
+    const off_ = new Map(off.map((u) => [u.p.name, u.p.name]));
+    return ranged(withUnfound(node, [verification(off, final)], off_, at));
   }
   const settled: SheetResult = ranged({ ...final, solve: { kind: 'settled' } });
   SOLVE_SLOPES.set(settled, slope);

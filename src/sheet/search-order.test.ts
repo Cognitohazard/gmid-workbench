@@ -5,7 +5,7 @@
 // whole-device reading joined.
 
 import { describe, expect, it } from 'vitest';
-import { runSheet } from './index';
+import { evaluateSheet, runSheet, validateSheet } from './index';
 import { holdHardware } from './coverage';
 import { loadLibrary, REFS, sheet, table } from './library.fixtures';
 import { structuralDiodes } from './nodes';
@@ -120,5 +120,106 @@ describe('the full circuit searches in the structural analysis order', () => {
       equations: [...doc.equations, { name: 'c', expr: 'nope * 2' }],
     };
     expect(searchOrder(through)).toEqual([['z', 'x']]);
+  });
+
+  it('orders a param the analysis places in no set by what it reads', () => {
+    // Y's relation does not read Y, so Y and X, which both pin X, lie outside the well-determined
+    // part. A reads X, so X is searched before A, not after it: A lands at 3. Y is not found.
+    const doc: SheetDoc = {
+      title: 'leftover',
+      polarity: 'n',
+      params: [
+        { name: 'A', value: 0, min: 0, max: 10, designConstraint: { lhs: 'A + X', rhs: '5' } },
+        { name: 'Y', value: 0, min: 0, max: 10, designConstraint: { lhs: 'X', rhs: '2' } },
+        { name: 'X', value: 0, min: 0, max: 10, designConstraint: { lhs: 'X', rhs: '2' } },
+      ],
+      equations: [],
+      checks: [],
+    };
+    expect(searchOrder(doc)).toEqual([['X'], ['A'], ['Y']]);
+    const res = evaluateSheet(doc);
+    expect(res.values.A).toBeCloseTo(3, 5);
+    expect(res.values.X).toBeCloseTo(2, 5);
+    expect(res.values.Y).toBeUndefined();
+    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(res.verdict?.failed.map((f) => f.name)).toEqual(['Y']);
+  });
+
+  it('reads a sheet name that is also a constant’s as the sheet’s, and warns of it', () => {
+    // T is the constant 300.15 K, but this sheet defines an equation T, which the evaluator reads
+    // first: A reads B through it, and B reads A, so the two are one set.
+    const doc: SheetDoc = {
+      title: 'shadow',
+      polarity: 'n',
+      params: [
+        { name: 'A', value: 0, min: 0, max: 10, designConstraint: { lhs: 'A + T', rhs: '5' } },
+        { name: 'B', value: 0, min: 0, max: 10, designConstraint: { lhs: 'B - A', rhs: '-2' } },
+      ],
+      equations: [{ name: 'T', expr: 'B/10' }],
+      checks: [],
+    };
+    expect(searchOrder(doc)).toEqual([['A', 'B']]);
+    const res = evaluateSheet(doc);
+    // A + (A - 2)/10 = 5.
+    expect(res.values.A).toBeCloseTo(52 / 11, 5);
+    expect(res.values.B).toBeCloseTo(30 / 11, 5);
+    expect(res.solve?.kind).toBe('settled');
+    expect(
+      validateSheet(doc)
+        .filter((w) => w.rule === 'sheet-collision')
+        .map((w) => [w.severity, w.location, w.message]),
+    ).toEqual([
+      [
+        'warning',
+        'T',
+        expect.stringMatching(/^equation "T" has the name of the constant T \(300\.15\)/),
+      ],
+    ]);
+    // A constant's name the sheet does not define is still the constant.
+    const plain: SheetDoc = {
+      ...doc,
+      params: [{ name: 'A', value: 0, min: 0, max: 400, designConstraint: { lhs: 'A', rhs: 'T' } }],
+      equations: [],
+    };
+    expect(validateSheet(plain).filter((w) => w.severity === 'error')).toEqual([]);
+    expect(evaluateSheet(plain).values.A).toBeCloseTo(300.15, 3);
+  });
+
+  it('takes a parent relation that reads a block’s solved param resting on an unplaced name to read every solved param', () => {
+    // The block solves Q from a relation that reads `nope`; P reads Q. P is therefore not searched
+    // ahead of R, which it may wait on through whatever `nope` turns out to be.
+    const doc: SheetDoc = {
+      title: 'parent',
+      polarity: 'n',
+      params: [
+        { name: 'P', value: 0, min: 0, max: 1, designConstraint: { lhs: 'P + c__Q', rhs: '1' } },
+        { name: 'R', value: 0, min: 0, max: 2, designConstraint: { lhs: 'R + P', rhs: '2' } },
+      ],
+      equations: [],
+      checks: [],
+      blocks: [
+        {
+          name: 'c',
+          doc: {
+            title: 'child',
+            polarity: 'n',
+            provides: ['Q'],
+            params: [
+              {
+                name: 'Q',
+                value: 0,
+                min: 0,
+                max: 1,
+                designConstraint: { lhs: 'Q + nope', rhs: '0.5' },
+              },
+            ],
+            equations: [],
+            checks: [],
+          },
+        },
+      ],
+    };
+    expect(ownSets(doc, 'size')).toEqual([['P'], ['R']]);
+    expect(searchOrder(doc)).toEqual([['P', 'R']]);
   });
 });

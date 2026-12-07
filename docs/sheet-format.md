@@ -424,7 +424,10 @@ table carries thermal noise, else the default 1.0; see below). A stored or bound
 spelling shadows a constant, so explicit values win — with one exception: a level that sizes a
 device merges everything the sizing publishes into its scope after its params, so a param named
 like one of those quantities (`T`, `gamma`, `vds`, …) is overwritten there on a table that
-carries it, and validation warns about it (`sheet-collision`); rename the param.
+carries it, and validation warns about it (`sheet-collision`); rename the param. A param or
+equation that takes a constant's name (`k`, `T`, `eps`, …) is what every expression of the sheet
+reads under that name, and what the engine follows when it works out what reads what; validation
+warns about it too, naming the constant it shadows.
 
 ### Body effect and noise-model defaults
 
@@ -1665,11 +1668,15 @@ A relation that reads a name nothing on the sheet places, directly or through an
 column of a device's table that the analysis does not know, say), is taken to read every solved
 parameter of the sheet, so it is never searched alone ahead of one it may wait on.
 
+A solved parameter whose relation the analysis places in no set (one whose relation does not read
+it, or two relations that pin the same parameter) is searched alone, and still ordered by what it
+reads: it comes after the parameters it reads and before the ones that read it.
+
 The analysis can miss a dependency only the evaluation sees: a param named like a quantity of the
 sheet's own device, which the evaluation reads as the device's, say. The searches then run in an
 order that holds fixed a value that moves, and the check after the last search, which reads every
 relation again, finds it: the parameter is not found and the verdict is undetermined, never
-feasible.
+feasible. That check reads every parameter that landed even where another search failed.
 
 A set of several — parameters that read each other, like the 5T's tail node and the share of the
 tail current its output-side pair transistor carries — is settled by **sweeps**. Each sweep

@@ -10,6 +10,9 @@
 import type { LevelRefusal, QAWarning } from '../types';
 import { compileExpr } from '../derive';
 import { CONSTANTS } from '../constants';
+
+/** The names of the constants every expression may read. */
+const CONSTANT_NAMES: ReadonlySet<string> = new Set(Object.keys(CONSTANTS));
 import { createEngine, scalarScope } from '../expr';
 import { BINDABLE, bindProblem } from '../device';
 import { PER_WIDTH_KEYS, TABLE_AFFIX, affixedColumn } from '../namespace';
@@ -66,6 +69,7 @@ import {
   heldOnGate,
   isObject,
   META_PUBLISHED,
+  isConstantName,
   namesOf,
   parses,
   SIMPLIFICATION_NAMES,
@@ -500,8 +504,8 @@ const SIZED_META: ReadonlySet<string> = new Set(
  *  - `provide`: a child's provided scalar, read inside the child;
  *  - `device`: the quantity `key` of a level's sized device, which reads that device's givens;
  *  - `given`: one given expression, `key` the quantity it gives.
- * `root` marks a param nothing above replaces and `meta` a table metadata scalar: neither reads
- * anything further.
+ * `root` marks a param nothing above replaces and `meta` a table metadata scalar or a named
+ * constant the level does not define: neither reads anything further.
  */
 type Edge =
   | Reads
@@ -665,7 +669,8 @@ function edgesOf(lv: Level, name: string, sized: boolean, policy: TraversalPolic
     return provideEdges(kid, split[1], policy);
   if (lv.doc.givens && (DEVICE_QUANTITIES.has(name) || sized))
     return [{ kind: 'device', lv, key: name }];
-  return META_PUBLISHED.has(name) ? [{ kind: 'meta' }] : [];
+  // A constant's name the level does not define is the constant, as the evaluator reads it.
+  return META_PUBLISHED.has(name) || isConstantName(name) ? [{ kind: 'meta' }] : [];
 }
 
 /** The roots a walk reaches, by qualified name: the param, and the devices whose givens the paths
@@ -936,7 +941,7 @@ export function exprRoots(
   );
   for (const n of namesOf(expr)) {
     if (lv) visit(lv, n, false, true, '');
-    else found.unresolved.add(`${path}${n}`);
+    else if (!isConstantName(n)) found.unresolved.add(`${path}${n}`);
   }
 
   const { unresolved, device, equation, solved, constraints, cycles, selfRead } = found;
@@ -1169,7 +1174,7 @@ function levelReasons(doc: SheetDoc, level: string, expr: string): LevelRefusal[
   };
   for (const n of namesOf(expr)) {
     if (at) step(at, n, []);
-    else add({ reason: 'unresolved', name: `${levelPrefix(level)}${n}` });
+    else if (!isConstantName(n)) add({ reason: 'unresolved', name: `${levelPrefix(level)}${n}` });
   }
   return out;
 }
@@ -2018,6 +2023,22 @@ function givensProblems(doc: SheetDoc, wiredAsDiode: boolean): QAWarning[] {
         });
     }
   }
+
+  // A param or equation named like a constant shadows it: every expression of the sheet that
+  // names it reads the sheet's value, not the constant's. Where a device is sized and publishes
+  // the name too, the warning below says more and is the one given.
+  out.push(
+    ...collisions(
+      doc,
+      doc.givens
+        ? new Set([...CONSTANT_NAMES].filter((n) => !DEVICE_NAMES.has(n)))
+        : CONSTANT_NAMES,
+      (n) =>
+        `param "${n}" has the name of the constant ${n} (${CONSTANTS[n]}), so the sheet reads this param wherever it names ${n}, not the constant; rename it`,
+      (n) =>
+        `equation "${n}" has the name of the constant ${n} (${CONSTANTS[n]}), so the sheet reads this equation wherever it names ${n}, not the constant; rename it`,
+    ),
+  );
 
   // A level that sizes a device merges everything the sizing publishes into its scope after its
   // params are seeded (eval.ts, runSizing): every namespace quantity the table supports, the

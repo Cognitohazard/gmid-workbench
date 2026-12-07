@@ -10,7 +10,8 @@ import type { DesignVerdict, HeldVerdict, Item, RelationField, Verdict } from '.
 import { compileExpr, metaScalars, type FallbackNote, type NoiseSource } from '../derive';
 import { BASE_KEYS, BASE_QUANTITIES, DERIVED_QUANTITIES, SIZING_SCALARS } from '../namespace';
 import { BINDABLE } from '../device';
-import { additiveCoefficient } from '../expr';
+import { additiveCoefficient, createEngine } from '../expr';
+import { CONSTANTS } from '../constants';
 import { formatQuantity } from '../units';
 
 /** How a name is spelt: a param, an equation, a wire, an element. */
@@ -31,14 +32,34 @@ export function parses(expr: string): boolean {
   }
 }
 
-/** Free names of an expression, or none when it is not a string or does not parse. */
+/** An engine with no constants: its names are every identifier an expression reads, a constant's
+ *  name included. */
+const ALL_NAMES = createEngine({});
+const ALL_NAMES_CACHE = new Map<string, readonly string[]>();
+
+/** Whether `name` is one of the named constants (constants.ts). */
+export const isConstantName = (name: string): boolean => Object.hasOwn(CONSTANTS, name);
+
+/**
+ * The names an expression looks up in the sheet's scope, as the evaluator reads it: every free
+ * identifier, a constant's name included. The evaluator reads the sheet's scope first and the
+ * constants after it, so a sheet name that is also a constant's (a param `k`, an equation `T`)
+ * is the sheet's, and a reader of the expression depends on it. A constant's name the sheet does
+ * not define is the constant: a caller that resolves names says so with isConstantName rather
+ * than calling it undefined. None when the expression is not a string or does not parse.
+ */
 export function namesOf(expr: unknown): readonly string[] {
   if (typeof expr !== 'string') return [];
-  try {
-    return compileExpr(expr).names;
-  } catch {
-    return [];
+  let names = ALL_NAMES_CACHE.get(expr);
+  if (names === undefined) {
+    try {
+      names = ALL_NAMES.compile(expr).names;
+    } catch {
+      names = [];
+    }
+    ALL_NAMES_CACHE.set(expr, names);
   }
+  return names;
 }
 
 /**
