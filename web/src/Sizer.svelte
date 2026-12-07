@@ -51,22 +51,22 @@
     if (!unit || !full.endsWith(unit)) return full;
     const short = full.slice(0, -unit.length).trimEnd();
     try {
-      const back = parseSI(short, unit);
-      if (v === 0 ? back === 0 : Math.abs(back / v - 1) < 1e-3) return short;
+      if (parseSI(short, unit) === parseSI(full, unit)) return short;
     } catch {
       // not read back: keep the unit
     }
     return full;
   };
-  // Text saved before the fields read SI prefixes (no `si` mark) was read the SPICE way, where `M`
-  // is milli; it is restored in the form it was understood, so a reload never changes a value.
+  // Saved text is restored in the form the field shows. Text saved before the fields read SI
+  // prefixes (no `si` mark) was read the SPICE way, where `M` is milli, and is restored in the
+  // meaning it had then, so a reload never changes a value.
   const savedSpice = saved !== null && saved.si !== true;
   const sv = (k: string, fallback: string, unit?: string): string => {
     if (typeof saved?.[k] !== 'string') return fallback;
     const text = saved[k] as string;
-    if (!savedSpice || text.trim() === '') return text;
+    if (text.trim() === '') return text;
     try {
-      return fieldValue(parseEng(text), unit);
+      return fieldValue(savedSpice ? parseEng(text) : parseSI(text, unit), unit);
     } catch {
       return text;
     }
@@ -87,8 +87,8 @@
   // compose blocks, can bind all three.
   const BIND_FIELDS = ['gm_id', 'ft', 'gm_gds', 'id', 'gm', 'W'] as const;
   type BindKey = (typeof BIND_FIELDS)[number];
-  // Each bindable quantity's unit, shown beside its label. A value reads in engineering notation
-  // with a space before the unit; a ratio (1/V, V/V) as the number alone.
+  // Each bindable quantity's unit, shown beside its label. A field's value reads in engineering
+  // notation with its prefix only (fieldValue); a ratio (1/V, V/V) as the number alone.
   const BIND_UNIT: Record<BindKey, string> = {
     gm_id: '1/V',
     ft: 'Hz',
@@ -453,7 +453,7 @@
     const reason =
       reasonOf(el.value, unit) ?? (el.value.trim() === '' ? 'empty: type a number' : null);
     if (reason !== null) {
-      markInvalid(el, `${reason}; still ${fieldValue(sharedBias[axis] ?? 0, unit)}`);
+      markInvalid(el, `${reason}; still ${fieldText(sharedBias[axis] ?? 0, unit)}`);
       return;
     }
     markInvalid(el, null);
@@ -547,7 +547,7 @@
   }
 </script>
 
-<!-- One bindable quantity: typed (white), worked out by the sizer (dashed and sunk, read-only while
+<!-- One bindable quantity: typed (accent-tinted), worked out by the sizer (dashed and sunk, read-only while
      a pair is in force), open for typing, or not a number (red, with why). -->
 {#snippet bindField(k: BindKey)}
   {@const st = stateOf(k)}

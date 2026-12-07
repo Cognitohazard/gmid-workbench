@@ -424,7 +424,7 @@ test('size: two columns where its container is wide, one where it is narrow', as
   const sizer = page.locator('aside.sizer');
   const top = (label: string) =>
     sizer
-      .locator('.gh', { hasText: new RegExp(`^\s*${label}`) })
+      .locator('.gh', { hasText: new RegExp('^\\s*' + label) })
       .evaluate((el) => el.getBoundingClientRect());
 
   // Beside the charts: one column, size below the operating point and its bias.
@@ -443,6 +443,15 @@ test('size: two columns where its container is wide, one where it is narrow', as
   expect(Math.abs(size.top - op.top)).toBeLessThan(4);
   const bias = await top('Bias');
   expect(bias.left).toBeCloseTo(op.left, 0);
+
+  // Hosted 400 px wide, it falls back to one column.
+  await sizer.evaluate((el) => {
+    (el as HTMLElement).style.width = '400px';
+  });
+  op = await top('Operating point');
+  size = await top('Size');
+  expect(size.top).toBeGreaterThan(op.top);
+  expect(size.left).toBeCloseTo(op.left, 0);
 });
 
 test('size: a coefficient that is a placeholder, not from the process, reads amber with its note', async ({
