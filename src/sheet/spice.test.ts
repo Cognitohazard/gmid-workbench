@@ -5,7 +5,8 @@
 
 import { describe, it, expect } from 'vitest';
 import { resolveSheetRefs, runSheet } from './index';
-import { sizedNetlist } from './spice';
+import { sizedNetlist, spiceInstance, spiceNode, spiceText } from './spice';
+import { parseEng } from '../units';
 import { REFS, sheet, table } from './library.fixtures';
 import type { SheetDoc, SheetResult } from './types';
 
@@ -124,5 +125,120 @@ describe('the header of a sized netlist', () => {
     expect(header(soft)).toEqual([true, 'feasible']);
     // Feasible today, undetermined by its verdict: an equation reads a name no entry declares.
     expect(header(ghost)).toEqual([true, 'undetermined']);
+  });
+});
+
+/** The cards of a SPICE text: every line that is not a comment, split into fields. */
+const cards = (text: string): string[][] =>
+  text
+    .split('\n')
+    .filter((l) => l.trim() !== '' && !l.startsWith('*'))
+    .map((l) => l.trim().split(/\s+/));
+/** A SPICE value read back: the suffix ladder parseEng reads, `key=` stripped. */
+const valueOf = (field: string): number => parseEng(field.replace(/^[A-Za-z]+=/, ''));
+const close = (a: number, b: number): boolean => Math.abs(a - b) <= 5e-6 * Math.abs(b);
+
+describe('spiceText', () => {
+  it('writes the 5T OTA so that every card reads back to the record it was written from', () => {
+    const { doc, res } = run('otas/five-transistor-ota.json');
+    const net = sizedNetlist(doc, res);
+    const text = spiceText(net, { condition: 'tt' });
+    expect(text.split('\n').slice(0, 3)).toEqual([
+      '* 5T OTA, sized on characterization tables',
+      '* condition tt',
+      `* verdict: ${net.verdict}`,
+    ]);
+    const cs = cards(text);
+
+    // One M card per placement of each device, with its nodes, model, W and L.
+    const ms = cs.filter((c) => c[0].startsWith('M'));
+    expect(ms).toHaveLength(net.devices.reduce((n, d) => n + d.placements.length, 0));
+    for (const d of net.devices)
+      d.placements.forEach((p, i) => {
+        const c = ms.find((m) => m[0] === spiceInstance(d, i))!;
+        expect(c.slice(1, 5)).toEqual([p.d, p.g, p.s, p.b].map(spiceNode));
+        expect(c[5]).toBe(d.polarity === 'p' ? 'pmos' : 'nmos');
+        expect(close(valueOf(c[6]), d.W!)).toBe(true);
+        expect(close(valueOf(c[7]), d.L!)).toBe(true);
+      });
+
+    // Each element as drawn, at its value.
+    for (const el of net.elements) {
+      const c = cs.find((x) => x[0] === `${el.kind}${el.name}`)!;
+      expect(c.slice(1, 3)).toEqual(el.between.map(spiceNode));
+      expect(close(valueOf(c[3]), el.value!)).toBe(true);
+    }
+
+    // The supply and the input ports are held at their levels; the output, which the two drains
+    // drive from both sides, is left to the circuit and said in a comment.
+    const v = (w: string) => cs.find((c) => c[0] === `V${w}`);
+    expect(close(valueOf(v('vdd')![3]), net.levels.find((l) => l.wire === 'vdd')!.value!)).toBe(
+      true,
+    );
+    for (const p of net.ports) {
+      expect(v(p.wire)!.slice(1, 3)).toEqual([p.wire, '0']);
+      expect(close(valueOf(v(p.wire)![3]), p.level!)).toBe(true);
+    }
+    expect(v('out')).toBeUndefined();
+    expect(text).toMatch(
+      /^\* out is held by the sheet \(V_out_dc\) at 900 mV; the circuit drives it/m,
+    );
+    // Nothing else: every card is a device, an element or a source.
+    expect(cs).toHaveLength(ms.length + net.elements.length + 1 + net.ports.length);
+  });
+
+  it('writes the operating point as comments only when asked, at the record’s values', () => {
+    const { doc, res } = run('otas/five-transistor-ota.json');
+    const net = sizedNetlist(doc, res);
+    expect(spiceText(net)).not.toMatch(/operating point/);
+    const text = spiceText(net, { operatingPoint: true });
+    const tail = net.devices.find((d) => d.path === 'tail')!;
+    const line = text.split('\n').find((l) => l.startsWith('* Mtail operating point:'))!;
+    const read = Object.fromEntries(
+      line
+        .split(': ')[1]
+        .split(' ')
+        .map((f) => [f.split('=')[0], valueOf(f)]),
+    );
+    expect(close(read.id, tail.point.id!)).toBe(true);
+    expect(close(read.vgs, tail.point.vgs!)).toBe(true);
+    expect(close(read.vds, tail.point.vds!)).toBe(true);
+    // The comments add no card.
+    expect(cards(text)).toEqual(cards(spiceText(net)));
+  });
+
+  it('names each device by the model it is given, and keeps every note a comment', () => {
+    const { doc, res } = run('otas/five-transistor-ota.json');
+    const net = sizedNetlist(doc, res);
+    const text = spiceText(net, {
+      model: (d) => (d.polarity === 'p' ? 'pmos_demo' : 'nmos_demo'),
+      notes: ['offset fails\nMbogus 1 2 3 4 nmos W=1u L=1u'],
+    });
+    expect(text).toContain('* offset fails\n* Mbogus 1 2 3 4');
+    expect(cards(text).filter((c) => c[0] === 'Mbogus')).toEqual([]);
+    expect(cards(text).find((c) => c[0] === 'Mld')![5]).toBe('pmos_demo');
+  });
+
+  it('writes a device that did not size as a comment, and a sheet that is not a circuit with no cards', () => {
+    const doc: SheetDoc = {
+      title: 'one device',
+      formatVersion: 2,
+      polarity: 'n',
+      params: [{ name: 'VDD', value: 1.8, class: 'independent' }],
+      givens: { L: '0.5e-6', id: '10e-6', gm_id: '999', diode: true },
+      nodes: { d: 'x', g: 'x', s: 'gnd', b: 'gnd' },
+      levels: { vdd: 'VDD' },
+      elements: [{ name: 'ib', kind: 'I', between: ['vdd', 'x'], value: 10e-6 }],
+      equations: [],
+      checks: [],
+    };
+    const text = spiceText(sizedNetlist(doc, runSheet(doc, table)));
+    expect(text).toMatch(/^\* Mself is not sized: /m);
+    expect(cards(text).map((c) => c[0])).toEqual(['Iib', 'Vvdd']);
+
+    const filter = run('applications/gm-c-filter-pole.json');
+    const flat = spiceText(sizedNetlist(filter.doc, filter.res));
+    expect(cards(flat)).toEqual([]);
+    expect(flat).toContain('not a circuit');
   });
 });

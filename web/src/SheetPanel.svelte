@@ -92,6 +92,9 @@
     describe as describeItem,
     hasNumber,
     lineText,
+    sizedNetlist,
+    type NetlistDevice,
+    type SizedNetlist,
     incompleteText,
     simplifiedText,
   } from '@gmid/mostab-core';
@@ -104,6 +107,7 @@
   import { CONTROL_HELP, SOLVER_HELP, VERDICT_TITLE, NOT_YET, PARTIAL_VALUES } from './help';
   import { LOOK, lookOf, drawPattern, type AnyVerdict } from './verdict';
   import DecisionsView from './DecisionsView.svelte';
+  import SpiceExport from './SpiceExport.svelte';
   import PropertiesView from './PropertiesView.svelte';
   import { changedSolverSettings, settingText, solverSettings } from './solver.svelte';
   import { commitEng, pct } from './eng';
@@ -1641,6 +1645,44 @@
   // One-click handoff of the EVALUATED numbers (name/value lines, engineering
   // notation): every computed value plus each child's, already child__-prefixed —
   // the recipe exports as JSON, the answers copy as text.
+  // ── SPICE export: the run on screen written as a netlist, or refused with the engine's reason.
+  let spiceOpen = $state(false);
+  /** The model a device is written with: the device its block is bound to, else the sheet's own
+   *  device where the channel types agree, else a generic nmos / pmos. */
+  const spiceModel = (d: NetlistDevice): string => {
+    if (d.device) return bench.deviceOf(d.device)?.device ?? d.device;
+    const own = primary?.conditions[0]?.meta.polarity?.device;
+    return primary && own === d.polarity ? primary.device : d.polarity === 'p' ? 'pmos' : 'nmos';
+  };
+  /** What the export dialog shows: the netlist and how it is written, or why none is. Read only
+   *  while the dialog is open. */
+  const spice = $derived.by(() => {
+    if (!spiceOpen) return undefined;
+    const verdict = result?.verdict?.verdict;
+    const reasons = reasonOf(result?.verdict, result?.items, result?.rangeEnds).map(lineText);
+    const options = {
+      model: spiceModel,
+      ...(refKey ? { condition: condLabel(refKey) } : {}),
+      notes: reasons,
+    };
+    const refused = (why: string) => ({
+      verdict,
+      net: undefined,
+      options,
+      refusal: { why, reasons },
+    });
+    if (!result) return refused('The sheet was not evaluated at this condition.');
+    if (verdict !== 'feasible' && verdict !== 'non-compliant')
+      return refused(`The design is ${VERDICT_WORDS[verdict ?? 'undetermined']}.`);
+    if (result.withheld && Object.keys(result.withheld).length)
+      return refused('Part of the design is withheld, so no design was found.');
+    const net: SizedNetlist = sizedNetlist(rrCut, result);
+    if (!net.circuit) return refused('This sheet is not a circuit: it names no wiring.');
+    const unsized = net.devices.filter((d) => !d.sized).map((d) => d.path || 'the sheet’s device');
+    if (unsized.length) return refused(`Not every device is sized: ${unsized.join(', ')}.`);
+    return { verdict, net, options, refusal: undefined };
+  });
+
   let copied = $state(false);
   /** "copy results" as text: the values under comment lines carrying what the panel says beside
    *  them — the verdict and the condition it was asked at, what the run rests on that the document
@@ -2588,6 +2630,9 @@
           title={restoreLost?.length ? CONTROL_HELP.exportStored : CONTROL_HELP.exportSheet}
           onclick={() => exportSheet(false)}>⤓ json</button
         >
+        <button title={CONTROL_HELP.exportSpice} onclick={() => (spiceOpen = true)} data-spice-open
+          >SPICE netlist…</button
+        >
         {#if hasRefs}
           <button
             disabled={flatBlocked || !!restoreLost?.length}
@@ -3239,6 +3284,16 @@
     {/each}
   {/if}
 </div>
+{#if spice}
+  <SpiceExport
+    title={cfg.title}
+    verdict={spice.verdict}
+    net={spice.net}
+    options={spice.options}
+    refusal={spice.refusal}
+    onclose={() => (spiceOpen = false)}
+  />
+{/if}
 
 <style>
   .sheet {

@@ -1187,7 +1187,13 @@ A sheet's wiring is a netlist a simulator can run. `sizedNetlist(doc, result)` (
 imported from there by a script) reads an evaluated sheet back as a sized netlist: every sized
 device with its width, length and channel type on the wires its placements name, through every
 port map, every element at its value, every held level, the top sheet's ports at the levels its
-wiring derives, and the sheet's figures by name. It reads the result and nothing else. The tools
+wiring derives, and the sheet's figures by name. It reads the result and nothing else.
+`spiceText(netlist, options)` writes that record as SPICE netlist text: the verdict in a header
+comment, one `M` card per placement of each sized device with its `W` and `L`, the elements as
+drawn, and a voltage source for each held level and port that the circuit drawn does not drive from
+both sides (an output between two drains is left to the circuit and named in a comment). Each
+device's operating point can be added as comments. The app's export dialog writes it for a design
+the engine found and refuses it, quoting the engine's reason, for one it did not. The tools
 in `tools/verify` turn the netlist of every library sheet into an ngspice deck that drives nothing
 but the supplies, the inputs and the wires the sheet leaves to the application, run it, and
 compare the sheet's figures with the simulation. The load and compensation capacitors a sheet's
