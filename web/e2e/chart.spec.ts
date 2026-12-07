@@ -149,10 +149,10 @@ test('importer: loads a mostab CSV, swaps the device, surfaces QA, seeds the siz
   const sizer = page.locator('aside.sizer');
   await expect(sizer.getByPlaceholder('mV·µm')).toHaveValue('3.5');
   await expect(sizer.getByPlaceholder('%·µm')).toHaveValue('2');
-  await expect(sizer).toContainText('from device');
+  await expect(sizer.locator('[data-from="avth"]')).toHaveText('from the device');
   // The 1/f corner seeds from # FCO: 2e6 too, shown in engineering notation.
   await expect(sizer.getByPlaceholder('Hz · e.g. 1meg')).toHaveValue('2meg');
-  await expect(sizer).toContainText('corner from device');
+  await expect(sizer.locator('[data-fco-from]')).toHaveText('from the device (# FCO:)');
   await page.locator('header button.size').click(); // close
 
   // Switch back to the demo via the device strip (the import accumulated, so both are loaded).
@@ -234,17 +234,18 @@ test('size: bind any two of {gm, gm/ID, ID} → width, vgs, feasibility', async 
   const sizer = page.locator('aside.sizer');
   await expect(sizer).toBeVisible();
   await expect(sizer).toContainText('enter exactly two'); // nothing entered yet
+  await expect(sizer.locator('[data-pair]')).toContainText('Type any two');
 
   // gm/ID = 15 (below the demo's ~30 ceiling) at ID = 100 µA.
   await sizer.getByPlaceholder('S/A').fill('15');
   await sizer.getByPlaceholder('A · e.g. 100u').fill('100u');
 
-  await expect(sizer.locator('.sz')).toContainText('W'); // solved a width
+  await expect(sizer.locator('[data-bind="W"] input')).toHaveValue(/ [nµ]m$/); // solved a width
   await expect(sizer.locator('.feas.ok')).toBeVisible(); // 15 < ceiling → feasible
 
   // The sizing bias is surfaced as an editable field that tracks the dashboard's shared
   // vds slider (not a hidden midpoint): move vds to 1.2 V and the field reflects it.
-  await expect(sizer.locator('.bias')).toContainText('vds');
+  await expect(sizer.locator('.bias')).toContainText('VDS');
   await setSlider(page.locator('header .slider input').first(), '1.2');
   await expect(sizer.locator('.bax input').first()).toHaveValue('1.2');
   // And a typed value commits BACK to the shared bias — the slider label follows.
@@ -265,12 +266,16 @@ test('size: bind any two of {gm, gm/ID, ID} → width, vgs, feasibility', async 
   // Matching & noise budget: the sized geometry yields a Pelgrom offset, and the
   // thermal-noise density sits in its own line, labelled with where its γ comes from — the
   // demo table stores a gamma column of its own.
-  await expect(sizer).toContainText('matching');
+  await expect(sizer).toContainText('Noise and matching');
   await expect(sizer.locator('.budget')).toContainText('σ(Vos) pair');
   // The demo declares neither Pelgrom coefficient: each is labelled a placeholder on its own, and
   // the budget says what rests on them.
-  await expect(sizer.locator('[data-match-from]')).toContainText('Vth generic placeholder');
-  await expect(sizer.locator('[data-match-from]')).toContainText('β generic placeholder');
+  await expect(sizer.locator('[data-from="avth"]')).toContainText(
+    'placeholder, not from the process',
+  );
+  await expect(sizer.locator('[data-from="abeta"]')).toContainText(
+    'placeholder, not from the process',
+  );
   await expect(sizer.locator('[data-match-note]')).toContainText(
     'A_Vth and A_β are generic placeholders',
   );
@@ -290,7 +295,8 @@ test('size: bind any two of {gm, gm/ID, ID} → width, vgs, feasibility', async 
   await expect(sigVth).not.toHaveText(before ?? '');
   // A typed A_Vth is labelled as entered; A_β alone is still a placeholder, and only the figures
   // that read it are said to rest on it.
-  await expect(sizer.locator('[data-match-from]')).toContainText('Vth entered');
+  await expect(sizer.locator('[data-from="avth"]')).toHaveText('entered');
+  await expect(sizer.locator('[data-from="abeta"]')).toContainText('placeholder');
   await expect(sizer.locator('[data-match-note]')).toContainText(
     'A_β is a generic placeholder (1 %·µm)',
   );
@@ -328,7 +334,7 @@ test('size: a spec-first bind — fT sets the operating point, and an unreachabl
   // The demo's fT reaches ~171 GHz at L = 180 nm but only ~1.3 GHz at L = 2 µm, so 30 GHz
   // is a target the shortest device meets and the longest cannot — the case where "which L?"
   // is the actual design question.
-  await lSelect.selectOption({ label: '2µm' });
+  await lSelect.selectOption({ label: '2 µm' });
   await sizer.getByPlaceholder('Hz · e.g. 5g').fill('30g');
   await sizer.getByPlaceholder('A · e.g. 100u').fill('100u');
 
@@ -337,21 +343,91 @@ test('size: a spec-first bind — fT sets the operating point, and an unreachabl
   await expect(sizer.locator('.err')).toContainText('it reaches');
   await expect(sizer.locator('.err')).not.toContainText('e+');
   // Exactly the lengths that work — a filter that dropped nothing would list all four.
-  await expect(sizer.locator('.hint')).toHaveText('works at L = 180nm');
+  await expect(sizer.locator('.hint')).toHaveText('works at L = 180 nm');
 
   // Take that advice and the same spec sizes: fT is bound, so gm/ID and the width follow —
   // and the device that comes back actually meets the 30 GHz it was sized to.
-  await lSelect.selectOption({ label: '180nm' });
+  await lSelect.selectOption({ label: '180 nm' });
   await expect(sizer.locator('.err')).toHaveCount(0);
   await expect(sizer.locator('.feas.ok')).toBeVisible();
-  const ftOut = sizer.locator('.sz dt', { hasText: /^fT$/ }).locator('+ dd');
-  await expect(ftOut).toHaveText('30GHz');
+  // fT is typed; gm/ID is worked out, so it sits in a sunk, read-only field.
+  await expect(sizer.locator('[data-bind="ft"]')).toHaveAttribute('data-state', 'typed');
+  await expect(sizer.locator('[data-bind="gm_id"] input')).not.toHaveValue('');
+  await expect(sizer.locator('[data-bind="gm_id"] input')).toHaveAttribute('readonly', '');
 
   // Two operating-point targets and no size: they over-determine vgs and say so by name,
   // rather than silently letting one win.
   await sizer.getByPlaceholder('A · e.g. 100u').fill('');
   await sizer.getByPlaceholder('S/A').fill('15');
   await expect(sizer.locator('.err')).toContainText('both set the operating point');
+});
+
+test('size: the pair in force is named, the rest is worked out, and releasing one reopens the fields', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await loadDemo(page);
+  await page.locator('header button.size').click();
+  const sizer = page.locator('aside.sizer');
+  const field = (k: string) => sizer.locator(`[data-bind="${k}"]`);
+
+  await field('gm_id').locator('input').fill('15');
+  await expect(sizer.locator('[data-pair]')).toContainText('You set gm/ID. Type one more.');
+  // One typed value determines nothing: every other field stays open for typing.
+  await expect(field('ft')).toHaveAttribute('data-state', 'open');
+
+  await field('id').locator('input').fill('10u');
+  await expect(sizer.locator('[data-pair]')).toContainText('You set gm/ID and ID.');
+  // The other four are worked out: sunk, read-only, in engineering notation with a space before
+  // the unit.
+  for (const k of ['ft', 'gm_gds', 'gm', 'W']) {
+    await expect(field(k)).toHaveAttribute('data-state', 'solved');
+    await expect(field(k).locator('input')).toHaveAttribute('readonly', '');
+  }
+  await expect(field('gm').locator('input')).toHaveValue('150 µS');
+  await expect(field('W').locator('input')).toHaveValue(/^\d+(\.\d+)? [nµ]m$/);
+  await expect(sizer.locator('[data-out="vgs"] input')).toHaveValue(/ mV$/);
+
+  // Releasing one of the two clears it; the worked-out values are withheld, never left standing,
+  // and the fields take typing again.
+  await sizer.getByRole('button', { name: 'release id' }).click();
+  await expect(field('id').locator('input')).toHaveValue('');
+  await expect(sizer.locator('[data-pair]')).toContainText('You set gm/ID. Type one more.');
+  for (const k of ['ft', 'gm_gds', 'gm', 'W', 'id']) {
+    await expect(field(k)).toHaveAttribute('data-state', 'open');
+    await expect(field(k).locator('input')).toHaveValue('');
+  }
+  await expect(sizer.locator('[data-out="vgs"] input')).toHaveValue('');
+
+  // A different pair: gm/ID with W, and now ID is the worked-out one.
+  await field('W').locator('input').fill('1u');
+  await expect(sizer.locator('[data-pair]')).toContainText('You set gm/ID and W.');
+  await expect(field('id')).toHaveAttribute('data-state', 'solved');
+  await expect(field('id').locator('input')).toHaveValue(/ µA$/);
+});
+
+test('size: a coefficient that is a placeholder, not from the process, reads amber with its note', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await loadDemo(page);
+  await page.locator('header button.size').click();
+  const sizer = page.locator('aside.sizer');
+  // The demo declares no Pelgrom coefficients: both fields are the amber placeholder state.
+  const abeta = sizer.locator('label.fld', { has: page.locator('#sz-abeta') });
+  await expect(abeta).toHaveClass(/\bout\b/);
+  await expect(sizer.locator('[data-from="abeta"]')).toHaveText(
+    '! placeholder, not from the process: type your foundry’s value',
+  );
+  await expect(sizer.locator('[data-from="abeta"]')).toHaveClass(/\bout\b/);
+  // Typing the foundry's value replaces the placeholder: the field turns white and says so.
+  await sizer.locator('#sz-abeta').fill('0.8');
+  await expect(abeta).not.toHaveClass(/\bout\b/);
+  await expect(sizer.locator('[data-from="abeta"]')).toHaveText('entered');
+  // A_VT is still the placeholder.
+  await expect(sizer.locator('label.fld', { has: page.locator('#sz-avth') })).toHaveClass(
+    /\bout\b/,
+  );
 });
 
 test('export: csv copies the plotted curves, png downloads the chart image', async ({
