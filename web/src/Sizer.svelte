@@ -264,7 +264,7 @@
   // Where each coefficient in its field comes from, said per coefficient: a device may declare one
   // and not the other, and a figure resting on a generic placeholder is not this device's.
   type CoefFrom = 'device' | 'entered' | 'generic';
-  const PLACEHOLDER_NOTE = '! placeholder, not from the process: type your foundry’s value';
+  const PLACEHOLDER_NOTE = 'placeholder: type your foundry’s value';
   const coefFrom = (field: string, seed: string, declared: boolean): CoefFrom =>
     field.trim() !== seed ? 'entered' : declared ? 'device' : 'generic';
   const avthFrom = $derived(coefFrom(inAvth, avthSeed, device.meta.AVT !== undefined));
@@ -278,21 +278,25 @@
    *  σ(Vos) and σ(I)/I read both. */
   const genericIn = (reads: ('avth' | 'abeta')[]): ('avth' | 'abeta')[] =>
     reads.filter((c) => (c === 'avth' ? avthFrom : abetaFrom) === 'generic');
-  /** What the matching budget rests on when a coefficient is neither the device's nor typed. */
+  /** What the matching budget rests on when a coefficient is neither the device's nor typed, as
+   *  markup: the coefficients are named as their fields are labelled. */
   const matchNote = $derived.by((): string | undefined => {
     const generic = genericIn(['avth', 'abeta']);
     if (!generic.length) return undefined;
     const one = generic.length === 1;
-    const names = generic.map((c) => (c === 'avth' ? 'A_Vth' : 'A_β')).join(' and ');
+    const names = generic
+      .map((c) => (c === 'avth' ? 'A<sub>VT</sub>' : 'A<sub>β</sub>'))
+      .join(' and ');
     const values = generic
       .map((c) => (c === 'avth' ? `${AVTH_GENERIC} mV·µm` : `${ABETA_GENERIC} %·µm`))
       .join(', ');
-    const headers = generic.map((c) => (c === 'avth' ? '# AVT:' : '# ABETA:')).join(' or ');
-    const reads = avthFrom === 'generic' ? 'every σ below rests' : 'σ(V_os) and σ(I)/I rest';
+    const reads =
+      avthFrom === 'generic' ? 'every σ above rests' : 'σ(V<sub>os</sub>) and σ(I)/I above rest';
     return (
-      `${names} ${one ? 'is a generic placeholder' : 'are generic placeholders'} (${values}): ` +
-      `the device declares no ${headers} header, so ${reads} on ${one ? 'a typical value' : 'typical values'}, ` +
-      `not this device's — type the PDK's ${one ? 'coefficient' : 'coefficients'} to replace ${one ? 'it' : 'them'}`
+      `${names} ${one ? 'is a generic placeholder' : 'are generic placeholders'} (${values}), ` +
+      `not this device's: the device declares ${one ? 'no value' : 'neither'}, so ${reads} on ` +
+      `${one ? 'a typical value' : 'typical values'}. Type your foundry's ` +
+      `${one ? 'value' : 'values'} to replace ${one ? 'it' : 'them'}.`
     );
   });
 
@@ -361,7 +365,11 @@
       ? PLACEHOLDER_NOTE
       : fcoTyped === null && fcoAuto.from === 'point' && !sizing.result
         ? 'read from the table once a point is sized'
-        : fcoSource,
+        : fcoTyped === null && fcoAuto.from === 'point'
+          ? 'from the table; type a value to override'
+          : fcoTyped === null && fcoAuto.from === 'header'
+            ? 'from the device; type a value to override'
+            : fcoSource,
   );
   /** What a band RMS read on a corner other than the table's own carries, when it is not typed:
    *  the generic corner is not this device's, and a source passed over says why. */
@@ -686,8 +694,7 @@
       <!-- Noise and matching parameters are device and process properties (seeded from metadata), so
            they show whenever the sizer is open; the budgets fill in once a geometry is sized. -->
       <div class="gh">
-        Noise and matching <Help text={CONTROL_HELP.noise} />
-        <Help text={CONTROL_HELP.matching} />
+        Noise and matching <Help text={`${CONTROL_HELP.noise} ${CONTROL_HELP.matching}`} />
       </div>
       <div class="fields">
         <!-- Help renders a <button> (a labelable element), so each label needs an explicit `for` —
@@ -851,7 +858,7 @@
         <dd>{`${Number((mism.sigmaIrel * 100).toPrecision(4))} %`}</dd>
       </dl>
       {#if matchNote}
-        <ul class="warns" data-match-note><li>{matchNote}</li></ul>
+        <ul class="warns" data-match-note><li>{@html matchNote}</li></ul>
       {/if}
     {/if}
     <div class="acts">
@@ -1001,6 +1008,8 @@
     gap: 0 var(--s-3);
     margin: var(--s-2) 0 0;
     font: var(--t-value);
+    /* a label and its value stay within reach of each other at any width */
+    max-width: 32rem;
   }
   .sz dt,
   .budget dt,
@@ -1023,6 +1032,7 @@
     margin-top: var(--s-3);
   }
   .warns {
+    max-width: 32rem;
     margin: var(--s-1) 0 0;
     padding: var(--s-1) var(--s-2) var(--s-1) 1.4rem;
     list-style: disc;

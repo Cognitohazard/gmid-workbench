@@ -159,7 +159,9 @@ test('importer: loads a mostab CSV, swaps the device, surfaces QA, seeds the siz
   await expect(sizer.locator('[data-from="avth"]')).toHaveText('from the device');
   // The 1/f corner seeds from # FCO: 2e6 too, shown in engineering notation.
   await expect(sizer.getByPlaceholder('Hz · e.g. 1 MHz')).toHaveValue('2 M'); // the label carries the unit
-  await expect(sizer.locator('[data-fco-from]')).toHaveText('from the device (# FCO:)');
+  await expect(sizer.locator('[data-fco-from]')).toHaveText(
+    'from the device; type a value to override',
+  );
   await page.locator('header button.size').click(); // close
 
   // Switch back to the demo via the device strip (the import accumulated, so both are loaded).
@@ -280,14 +282,17 @@ test('size: bind any two of {gm, gm/ID, ID} → width, vgs, feasibility', async 
   // The demo declares neither Pelgrom coefficient: each is labelled a placeholder on its own, and
   // the budget says what rests on them.
   await expect(sizer.locator('[data-from="avth"]')).toContainText(
-    'placeholder, not from the process',
+    'placeholder: type your foundry’s value',
   );
   await expect(sizer.locator('[data-from="abeta"]')).toContainText(
-    'placeholder, not from the process',
+    'placeholder: type your foundry’s value',
   );
   await expect(sizer.locator('[data-match-note]')).toContainText(
-    'A_Vth and A_β are generic placeholders',
+    'AVT and Aβ are generic placeholders',
   );
+  // It names the coefficients as their fields are labelled, and the figures above it.
+  await expect(sizer.locator('[data-match-note]')).toContainText('every σ above rests');
+  await expect(sizer.locator('[data-match-note] sub').first()).toHaveText('VT');
   await expect(sizer.locator('.noise')).toContainText('V/√Hz'); // thermal noise
   await expect(sizer.locator('.noise small').first()).toHaveText('γ from the table');
   // Total integrated input-referred noise (thermal + 1/f over the band); raising the
@@ -307,9 +312,9 @@ test('size: bind any two of {gm, gm/ID, ID} → width, vgs, feasibility', async 
   await expect(sizer.locator('[data-from="avth"]')).toHaveText('entered');
   await expect(sizer.locator('[data-from="abeta"]')).toContainText('placeholder');
   await expect(sizer.locator('[data-match-note]')).toContainText(
-    'A_β is a generic placeholder (1 %·µm)',
+    'Aβ is a generic placeholder (1 %·µm)',
   );
-  await expect(sizer.locator('[data-match-note]')).toContainText('σ(V_os) and σ(I)/I rest');
+  await expect(sizer.locator('[data-match-note]')).toContainText('σ(Vos) and σ(I)/I above rest');
   // Noise is independent of the matching coeffs: a garbage A_Vth hides the matching
   // budget but the noise line stays visible.
   await sizer.getByPlaceholder('mV·µm').fill('oops');
@@ -465,7 +470,7 @@ test('size: a coefficient that is a placeholder, not from the process, reads amb
   const abeta = sizer.locator('label.fld', { has: page.locator('#sz-abeta') });
   await expect(abeta).toHaveClass(/\bout\b/);
   await expect(sizer.locator('[data-from="abeta"]')).toHaveText(
-    '! placeholder, not from the process: type your foundry’s value',
+    'placeholder: type your foundry’s value',
   );
   await expect(sizer.locator('[data-from="abeta"]')).toHaveClass(/\bout\b/);
   // Typing the foundry's value replaces the placeholder: the field turns white and says so.
