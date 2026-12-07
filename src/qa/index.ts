@@ -363,22 +363,41 @@ export function validate(table: DeviceTable): QAWarning[] {
   }
 
   // --- saturation: gds should fall as the device saturates ---
-  // Walk gds along vds (preferred) or vgs within each L-slice; if it never
-  // decreases anywhere in a slice the device may not reach saturation. Without a gds column, or
-  // along a sweep of one value, the question is not asked — and the import says so.
+  // Walk gds along vds (preferred) or vgs within each L-slice, in order of increasing magnitude
+  // of the sweep: ascending on a non-negative axis, descending on a non-positive one (a signed
+  // PMOS export, whose vds runs from -VDD up to 0, would otherwise be walked toward triode). If
+  // gds never decreases anywhere in a slice the device may not reach saturation. Without a gds
+  // column, along a sweep of one value, or along a sweep that crosses zero (where which end is
+  // saturation is not known), the question is not asked — and the import says so.
   const gds = q.get('gds');
   const SATURATION = 'whether the device reaches saturation (gds falling along its sweep)';
   if (!gds) out.push(notChecked(SATURATION, 'gds', 'the table has no gds column'));
   else {
     const sweepName = axisIndex(grid, 'vds') >= 0 ? 'vds' : 'vgs';
     const along = grid.axes[axisIndex(grid, sweepName)];
+    const first = along ? along.values[0] : NaN;
+    const last = along ? along.values[along.values.length - 1] : NaN;
+    const crossesZero = first < 0 && last > 0;
+    // Axes are ascending, so a non-positive axis grows in magnitude toward index 0.
+    const descending = last <= 0;
     if (along && along.values.length < 2)
       out.push(notChecked(SATURATION, sweepName, `the table holds ${sweepName} at a single value`));
+    else if (crossesZero)
+      out.push(
+        notChecked(
+          SATURATION,
+          sweepName,
+          `${sweepName} runs from ${first} V to ${last} V, through zero, so which end of the sweep ` +
+            `is saturation is not known`,
+        ),
+      );
     forEachLSlice(grid, (lIndex, lValue) => {
+      if (crossesZero) return;
       const sl = sliceIndices(grid, lIndex, sweepName);
       if (!sl) return;
       let anyFall = false;
-      for (const line of sl.indices) {
+      for (const raw of sl.indices) {
+        const line = descending ? [...raw].reverse() : raw;
         for (let j = 1; j < line.length; j++) {
           if (gds[line[j]] < gds[line[j - 1]]) {
             anyFall = true;
