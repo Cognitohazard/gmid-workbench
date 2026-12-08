@@ -34,7 +34,7 @@ test('a declaration on the sheet reads each device, and the simplified circuit i
   const report = sp.locator('[data-simplified]');
   await expect(report).toBeVisible({ timeout: 60_000 });
   await expect(sp.locator('[data-simplified-mark]')).toHaveText(
-    'simplified circuit · drain voltage held at the gate voltage · declared on the sheet',
+    'simplified circuit · drain effects ignored (V_DS held at V_GS) · declared on the sheet',
   );
   // The engine says how each device is read: the diode-connected ones as they are.
   await expect(sp.locator('[data-block="bias"] [data-read-as]')).toHaveAttribute(
@@ -51,7 +51,7 @@ test('a declaration on the sheet reads each device, and the simplified circuit i
   // The report: its own title, the values found beside the design's, and what it costs.
   await expect(report).toContainText('Simplified circuit — not the design');
   await expect(report).toContainText(
-    'The simplified circuit has the drain voltage held at the gate voltage.',
+    'The simplified circuit has drain effects ignored and V_DS held at V_GS.',
   );
   await expect(report.locator('[data-simplified-declared]')).toContainText(
     'bias, ldr are diode-connected and the same on both circuits',
@@ -68,10 +68,23 @@ test('a declaration on the sheet reads each device, and the simplified circuit i
     { timeout: 60_000 },
   );
   await expect(sp.locator('[data-block="ld"] [data-read-as]')).toContainText(
-    'declared on this block, drain voltage held at a typed value',
+    'declared on this block, drain effects ignored (V_DS held at ',
   );
   await expect(sp.locator('[data-block="in"] [data-read-as]')).toHaveText(
     'simplified · from the sheet',
+  );
+
+  // The sheet takes the typed form too: nothing is declared until its drain voltage is typed.
+  await sp.locator('[data-block-simplification="ld"]').selectOption('none');
+  await sp.locator('[data-sheet-simplification]').selectOption('typed');
+  const vds = sp.locator('[data-sheet-vds]');
+  await expect(vds).toBeVisible();
+  await expect(sp.locator('[data-simplified-mark]')).toContainText('(V_DS held at V_GS)');
+  await vds.fill('0.9');
+  await vds.press('Enter');
+  await expect(sp.locator('[data-simplified-mark]')).toHaveText(
+    'simplified circuit · drain effects ignored (V_DS held at 0.9 V) · declared on the sheet',
+    { timeout: 60_000 },
   );
 
   // Taken back on the sheet and on the block, the report goes.

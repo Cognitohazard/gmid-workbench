@@ -120,7 +120,9 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
     // The simplified items stay in the report: the result's own list is the full circuit's.
     expect(r.items).toEqual(plain.items);
     const lines = simplifiedText(s).lines;
-    expect(lines[0]).toBe('The simplified circuit has the drain voltage held at the gate voltage.');
+    expect(lines[0]).toBe(
+      'The simplified circuit has drain effects ignored and V_DS held at V_GS.',
+    );
     expect(lines[1]).toBe(
       'On the simplified circuit, the engine searched out_share and V_tail in turn.',
     );
@@ -304,7 +306,9 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
     expect(fullOf(r)).toBe(bare(plain));
     expect(r.simplified!.outcome).toBe('not-found');
     const lines = simplifiedText(r.simplified!).lines;
-    expect(lines[0]).toBe('The simplified circuit has the drain voltage held at the gate voltage.');
+    expect(lines[0]).toBe(
+      'The simplified circuit has drain effects ignored and V_DS held at V_GS.',
+    );
     expect(lines[1]).toBe('The engine could not calculate V_tail on the simplified circuit.');
     expect(lines).toContain(
       `At V_tail = 0 V, part in asks for a drain-source voltage of ${simple ? '0.825 V' : '1.42 V'}.`,
@@ -458,7 +462,9 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
     if (simple) expect(ends.map((e) => Number(e.lhs.toFixed(3)))).toEqual([0.567, 1.647]);
     else expect(ends.every((e) => e.stepped !== undefined)).toBe(true);
     const lines = simplifiedText(s).lines;
-    expect(lines[0]).toBe('The simplified circuit has the drain voltage held at the gate voltage.');
+    expect(lines[0]).toBe(
+      'The simplified circuit has drain effects ignored and V_DS held at V_GS.',
+    );
     expect(lines[1]).toBe('V_tail has no solution on the simplified circuit.');
     expect(lines).toContain('CM_in minus CM_dc only rises with V_tail, so its size only shrinks.');
     expect(lines).toContain('It is below zero at both ends, so no solution exists.');
@@ -625,7 +631,7 @@ describe.each(DEVICES)(
       expect(tail.cause.data.separatedBy).toEqual(['no-channel-length-modulation']);
       const lines = describeItem(tail).lines;
       expect(lines).toContain(
-        'With the drain voltage held at the gate voltage, the analysis finds them apart.',
+        'With drain effects ignored and V_DS held at V_GS, the analysis finds them apart.',
       );
       expect(lines).toContain(
         'A simplification declared on the sheet solves that circuit beside this one.',
@@ -661,9 +667,9 @@ describe.each(DEVICES)(
       });
       const lines = simplifiedText(r.simplified!).lines;
       expect(lines).toEqual([
-        'The simplified circuit has the drain voltage held at the gate voltage.',
+        'The simplified circuit has drain effects ignored and V_DS held at V_GS.',
         'With the declared simplifications, V_tail and out_share still read each other.',
-        'Declaring the drain voltage held at the gate voltage on the sheet separates them.',
+        'Declaring drain effects ignored and V_DS held at V_GS on the sheet separates them.',
         'The engine did not search the simplified circuit.',
         'On the full circuit, each member of a group was held at the middle of its range until found.',
         'The full circuit is solved apart from this.',

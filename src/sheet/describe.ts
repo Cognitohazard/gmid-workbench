@@ -1068,11 +1068,11 @@ const simplificationLines = (d: DidNotSettleData, ref?: ItemRef): Line[] =>
   separatingLines(undeclared(d.simplifications, d.declared, ref));
 
 /** A simplification the engine names as one that would separate a set, as the opening of a
- *  sentence names it, by the label of the form the sheet declares it in: "with the drain voltage
- *  held at the gate voltage". */
+ *  sentence names it, by the label of the form the sheet declares it in: "with drain effects
+ *  ignored and V_DS held at V_GS". */
 const simplificationWords = (name: string): string =>
   SIMPLIFICATION_NAMES.includes(name as SimplificationName)
-    ? `with the ${simplificationLabelWords(false)}`
+    ? `with ${simplificationPhrase('own-gate')}`
     : `with ${name}`;
 
 /** A sentence's opening words, with the first letter upper case. */
@@ -2502,27 +2502,46 @@ export const SIMPLIFIED_NAME = 'simplified circuit';
 
 /** A simplification as the opening of a sentence about the circuit it gives. */
 
-/** The one label of a declared simplification, in its bare form (each covered transistor that is
- *  not diode-connected read with its drain at its own gate voltage) and its typed form (at a typed
- *  drain voltage). The report of the simplified circuit names a declaration by it, and so does
- *  every control and mark that declares or shows one. */
+/** The one label of a declared simplification: its name, and as its detail the drain voltage each
+ *  covered transistor that is not diode-connected is held at, its own gate voltage (the bare form)
+ *  or a typed one. Every control, mark, report and sentence that names a declaration reads it from
+ *  here, through simplificationLabel. */
 export const SIMPLIFICATION_LABEL = {
-  bare: 'Drain voltage held at the gate voltage',
-  typed: 'Drain voltage held at a typed value',
+  name: 'Drain effects ignored',
+  held: 'V_DS held at',
+  gate: 'V_GS',
+  typed: 'a typed value',
 } as const;
 
-/** A declaration's label for its form, lower-cased for use inside a sentence. */
-export const simplificationLabelWords = (typed: boolean): string => {
-  const s = SIMPLIFICATION_LABEL[typed ? 'typed' : 'bare'];
-  return s.charAt(0).toLowerCase() + s.slice(1);
-};
+/** A declaration by its label: "Drain effects ignored (V_DS held at V_GS)", or for the typed form
+ *  the drain voltage it holds ("… (V_DS held at 0.9 V)"), "a typed value" where none is known yet.
+ *  `lower` starts it lower case, for use inside a sentence. */
+export function simplificationLabel(vds: 'own-gate' | number | 'typed', lower = false): string {
+  const L = SIMPLIFICATION_LABEL;
+  const name = lower ? L.name.charAt(0).toLowerCase() + L.name.slice(1) : L.name;
+  return `${name} (${L.held} ${heldAt(vds)})`;
+}
+
+/** What a declaration holds the drain at, as its label's detail ends: V_GS, a typed voltage in
+ *  volts as it is typed ("0.9 V"), or "a typed value" where none is known yet. */
+const heldAt = (vds: 'own-gate' | number | 'typed'): string =>
+  vds === 'own-gate'
+    ? SIMPLIFICATION_LABEL.gate
+    : typeof vds === 'number' && Number.isFinite(vds)
+      ? `${Number(vds.toPrecision(4))} V`
+      : SIMPLIFICATION_LABEL.typed;
+
+/** A declaration by its label inside an engine sentence, which takes no bracketed aside: "drain
+ *  effects ignored and V_DS held at V_GS". */
+export function simplificationPhrase(vds: 'own-gate' | number | 'typed'): string {
+  const L = SIMPLIFICATION_LABEL;
+  return `${L.name.charAt(0).toLowerCase() + L.name.slice(1)} and ${L.held} ${heldAt(vds)}`;
+}
 
 /** The declarations a report reads under, by the label of each, as a sentence: "The simplified
- *  circuit has the drain voltage held at the gate voltage". */
+ *  circuit has drain effects ignored and V_DS held at V_GS". */
 const underText = (declared: readonly SimplificationRead[]): string => {
-  const words = [
-    ...new Set(declared.map((d) => `the ${simplificationLabelWords(d.vds !== 'own-gate')}`)),
-  ];
+  const words = [...new Set(declared.map((d) => simplificationPhrase(d.vds)))];
   const all =
     words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}` : words[0];
   return `The simplified circuit has ${all}`;
@@ -2615,7 +2634,7 @@ export function simplifiedText(r: SimplifiedReport, opts: { tables?: boolean } =
       lines.push(t`With the declared simplifications, ${names(g)} still read each other.`);
     if (r.separatedBy?.length)
       // Each engine-evaluated simplification is the bare form here: the one the sheet can declare.
-      lines.push(t`Declaring the ${simplificationLabelWords(false)} on the sheet separates them.`);
+      lines.push(t`Declaring ${simplificationPhrase('own-gate')} on the sheet separates them.`);
     lines.push(t`The engine did not search the simplified circuit.`);
     lines.push(...fromMiddle, close);
     return finding(SIMPLIFIED_NAME, unlinked(lines));

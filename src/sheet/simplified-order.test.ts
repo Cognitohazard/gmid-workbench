@@ -46,7 +46,7 @@ describe.each([
     expect(s.changed?.map((c) => c.name)).toEqual(['V_ar', 'V_br']);
     const text = simplifiedText(s);
     expect(text.lines).toEqual([
-      'The simplified circuit has the drain voltage held at the gate voltage.',
+      'The simplified circuit has drain effects ignored and V_DS held at V_GS.',
       'On the simplified circuit, the engine searched V_br, V_ar, V_b, V_a, V_tail and out_share in turn.',
       'On the simplified circuit, the constraint of V_ar no longer held when read again after the last search.',
       'On the simplified circuit, the constraint of V_br no longer held when read again after the last search.',

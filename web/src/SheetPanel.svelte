@@ -122,9 +122,8 @@
     qLabel,
     mathText,
     mathPlain,
-    simplificationWords,
+    simplificationLabel,
     valueWithUnit,
-    SIMPLIFICATION_LABEL,
   } from './labels';
   import SimplifiedReport from './SimplifiedReport.svelte';
   import { CONTROL_HELP, SOLVER_HELP, VERDICT_TITLE, NOT_YET, PARTIAL_VALUES } from './help';
@@ -2272,21 +2271,15 @@
     const r = s.read;
     if (!r) return { cls: 'full', text: 'not simplified: no declaration covers it' };
     const typed = r.vds !== 'own-gate';
-    const at = !typed
-      ? ''
-      : Number.isFinite(r.vds)
-        ? ` (${formatQuantity(r.vds as number, 'V')})`
-        : ' (its drain voltage did not evaluate)';
+    // A typed drain voltage that did not evaluate is said so, not shown as a number.
+    const label =
+      typed && !Number.isFinite(r.vds)
+        ? `${simplificationLabel('typed', true)}, whose drain voltage did not evaluate`
+        : simplificationLabel(r.vds, true);
     if (r.at.join('.') === within.join('.'))
-      return {
-        cls: 'own',
-        text: `simplified · declared on this block, ${simplificationWords(typed)}${at}`,
-      };
+      return { cls: 'own', text: `simplified · declared on this block, ${label}` };
     const from = r.at.length ? `from block ${r.at.join('.')}` : 'from the sheet';
-    return {
-      cls: 'sim',
-      text: `simplified · ${from}${typed ? `, ${simplificationWords(true)}${at}` : ''}`,
-    };
+    return { cls: 'sim', text: `simplified · ${from}${typed ? `, ${label}` : ''}` };
   }
 
   /** Each group of the sheet's own solved params that did not settle and that a simplification
@@ -2341,6 +2334,9 @@
     declaredHere = null;
   }
   const sheetForm = $derived(formOf(cfg.simplifications));
+  /** The typed form chosen on the sheet's control, its drain voltage not typed yet. */
+  let sheetTypedPending = $state(false);
+  const sheetTyped = $derived(sheetForm.form === 'typed' || sheetTypedPending);
 </script>
 
 {#snippet paramRow(p: SheetVar)}
@@ -2685,8 +2681,8 @@
             <option value="none"
               >{path.length === 1 ? 'inherit from the sheet' : 'inherit from the parent'}</option
             >
-            <option value="bare">{simplificationWords(false)}</option>
-            <option value="typed">{simplificationWords(true)}</option>
+            <option value="bare">{simplificationLabel('own-gate', true)}</option>
+            <option value="typed">{simplificationLabel('typed', true)}</option>
           </select>
           {#if bf.form === 'typed'}
             <label class="fld bvds"
@@ -3056,20 +3052,38 @@
             class="sel"
             aria-label="Simplification for the whole sheet"
             data-sheet-simplification
-            value={sheetForm.form}
-            onchange={(e) =>
-              setSimplification(
-                null,
-                (e.currentTarget as HTMLSelectElement).value as Form,
-                sheetForm.vds,
-              )}
+            value={sheetTyped ? 'typed' : sheetForm.form}
+            onchange={(e) => {
+              const f = (e.currentTarget as HTMLSelectElement).value as Form;
+              // The typed form is declared once its drain voltage is typed: until then the field
+              // waits, and nothing is written.
+              sheetTypedPending = f === 'typed' && sheetForm.form !== 'typed';
+              if (!sheetTypedPending) setSimplification(null, f, sheetForm.vds);
+            }}
           >
             <option value="none">none declared</option>
-            <option value="bare">{SIMPLIFICATION_LABEL.bare}</option>
-            {#if sheetForm.form === 'typed'}
-              <option value="typed">{SIMPLIFICATION_LABEL.typed} ({sheetForm.vds})</option>
-            {/if}
+            <option value="bare">{simplificationLabel('own-gate')}</option>
+            <option value="typed">{simplificationLabel('typed')}</option>
           </select>
+          {#if sheetTyped}
+            <label class="fld bvds"
+              ><input
+                value={sheetForm.vds}
+                size={Math.max(3, sheetForm.vds.length)}
+                placeholder="V_DS"
+                aria-label="drain voltage for the whole sheet"
+                data-sheet-vds
+                onchange={(e) => {
+                  // An empty drain voltage is not a declaration: the field keeps the last one.
+                  const v = e.currentTarget.value.trim();
+                  if (v) {
+                    sheetTypedPending = false;
+                    setSimplification(null, 'typed', v);
+                  } else e.currentTarget.value = sheetForm.vds;
+                }}
+              /><span class="u">V</span></label
+            >
+          {/if}
         </label>
         {#if result?.simplified?.declared.length}
           <span class="mk sim" data-simplified-mark
@@ -3086,11 +3100,11 @@
       {#each separable as g (g.key)}
         <div class="sgroup" data-separate={g.key}>
           <span
-            >{g.members.join(' · ')} did not settle. With the {simplificationWords(false)}, they no
-            longer read each other.</span
+            >{g.members.join(' · ')} did not settle. With {simplificationLabel('own-gate', true)},
+            they no longer read each other.</span
           >
           <button type="button" class="btn primary" onclick={declareFromOffer}
-            >Declare “{simplificationWords(false)}” on the sheet</button
+            >Declare “{simplificationLabel('own-gate', true)}” on the sheet</button
           >
         </div>
       {/each}
@@ -3098,9 +3112,9 @@
         <div class="banner info sdeclared" data-declared>
           <p>
             <b>Declared on the sheet:</b>
-            {simplificationWords(false)}. The full circuit’s searches now start from the simplified
-            circuit’s values, and the simplified circuit is reported apart. The design is still
-            solved on the full circuit.
+            {simplificationLabel('own-gate', true)}. The full circuit’s searches now start from the
+            simplified circuit’s values, and the simplified circuit is reported apart. The design is
+            still solved on the full circuit.
             {#if stillUnsettled}
               <b data-still-unsettled
                 >The full circuit still did not settle after the declaration.</b
