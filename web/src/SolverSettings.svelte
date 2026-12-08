@@ -20,6 +20,7 @@
     resetSolverSettings,
     setPickerBudget,
     setSolverSetting,
+    settingNumber,
     settingText,
     solverSettings,
     type PickerBudget,
@@ -29,8 +30,8 @@
   const changed = $derived(changedSolverSettings());
   const budget = $derived(pickerBudget());
   const budgetChanged = $derived(changedPickerBudget());
-  /** A number as the field shows it: plain, without the unit the field carries beside it. */
-  const plain = (v: number): string => String(Number(v.toPrecision(6)));
+  /** A number as the field shows it, without the unit the field carries beside it. */
+  const plain = settingNumber;
   const byDefault = (k: keyof Settings): string => settingText(k, DEFAULT_SETTINGS[k]);
   const budgetText = (k: keyof PickerBudget, v: number): string =>
     `${plain(v)}${PICKER_BUDGET_HELP[k].unit ? ` ${PICKER_BUDGET_HELP[k].unit}` : ''}`;

@@ -18,7 +18,7 @@ const SCREENS = 'e2e/__screens__';
 
 /** Each setting, a value other than its default that it can take, and the default as shown. */
 const SETTINGS: [key: string, value: string, byDefault: string][] = [
-  ['solveTolRel', '0.00001', '0.000001'],
+  ['solveTolRel', '1e-5', '1e-6'],
   ['solveSweeps', '4', '6'],
   ['solveEvaluations', '5000', '10000'],
   ['inwardSteps', '30', '50'],
@@ -220,4 +220,24 @@ test('settings: the theme is system, light or dark, and the choice is kept', asy
   await expect.poll(token).toBe('#f3f6fa');
   expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBeUndefined();
   expect(await appKeys(page)).not.toContain('gmid.settings');
+});
+
+test('settings: a small setting reads in exponent form, and is typed in any form', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const dlg = await openSettings(page, 'solver');
+  const row = dlg.locator('[data-setting="solveTolRel"]');
+  const field = row.locator('input');
+  // Shown as 1e-6, never as a run of zeros to count, and its default says the same.
+  await expect(field).toHaveValue('1e-6');
+  await expect(row).toContainText('default 1e-6');
+  // Read back in every form a designer types: plain, exponent, or SI prefix.
+  for (const typed of ['0.00002', '2e-5', '20 µ', '20u']) {
+    await field.fill(typed);
+    await field.press('Enter');
+    await expect(field).toHaveValue('2e-5');
+  }
+  await row.getByRole('button', { name: 'Reset' }).click();
+  await expect(field).toHaveValue('1e-6');
 });
