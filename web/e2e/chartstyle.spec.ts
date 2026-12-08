@@ -52,6 +52,17 @@ test('viewer: a family of curves takes the four series slots in order, each with
   expect(errors).toEqual([]);
 });
 
+test('viewer: the overview draws the gm/ID design charts, the fourth V_GS', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo.mostab.csv');
+  await confirmImport(page);
+  const titles = page.locator('.grid .panel .ptitle');
+  await expect(titles.nth(3)).toHaveText('Gate–source voltage');
+  await expect(titles.first()).toHaveText('Current density');
+  // V* is 2/(gm/ID), the overview's own x axis: offered in the menu, not drawn by default.
+  await expect(titles.filter({ hasText: /V\*|overdrive/i })).toHaveCount(0);
+});
+
 test('viewer: a fifth length opens a second chart, and a length keeps its hue while it stays on', async ({
   page,
 }) => {
@@ -130,8 +141,14 @@ test('margin chart: lines styled by check kind, and the span the engine could no
   // Requirements take s1–s4 in the order the sheet lists them (the range ends' curves are
   // requirements too, after the authored ones); a fifth is ink.
   expect(await color('gain-spec')).toBe('var(--s1)');
-  // The key names each check in the sheet's words.
+  // The key names each check in the sheet's words, a block's by its own sheet's label, even where
+  // the block is a reference to a library sheet; no line is named by its internal id.
   await expect(item('gain-spec')).toHaveText('gain');
+  await expect(item('bias.feasible-inversion')).toHaveText('gm/ID within the table of bias');
+  for (const entry of await key.locator('.kitem[data-check]').all())
+    expect(await entry.innerText(), 'a key entry named by its id').not.toContain(
+      (await entry.getAttribute('data-check'))!,
+    );
   expect(await color('sr-spec')).toBe('var(--s2)');
   expect(await color('offset-spec')).toBe('var(--s3)');
   expect(await color('worst margin at CM_dc = 1 V')).toBe('var(--s4)');
