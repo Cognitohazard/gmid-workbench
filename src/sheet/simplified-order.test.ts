@@ -9,9 +9,10 @@ vi.mock('./structure', async (importOriginal) => {
   const real = await importOriginal<typeof import('./structure')>();
   return {
     ...real,
-    analyzeStructure: (...a: Parameters<typeof real.analyzeStructure>) => {
-      const r = real.analyzeStructure(...a);
-      return { ...r, sets: [...r.sets].reverse() };
+    // Under a simplification only: the full circuit keeps its own order.
+    searchOrder: (...a: Parameters<typeof real.searchOrder>) => {
+      const sets = real.searchOrder(...a);
+      return a[1]?.length ? [...sets].reverse() : sets;
     },
   };
 });

@@ -194,11 +194,51 @@ describe('a failed top-level search withholds what it did not find', () => {
     };
     const res = evaluateSheet(doc, dev);
     expect(res.solve).toMatchObject({ kind: 'not-settled', why: 'verification', unknowns: ['A'] });
+    // A missed dependency is never a design: the verdict says the sheet is not determined.
+    expect(res.verdict?.verdict).toBe('undetermined');
     expect(res.values.A).toBeUndefined();
     expect(res.values.B).toBeUndefined();
     expect(res.withheld).toMatchObject({ A: 'A', B: 'A' });
     expect(res.values.I).toBeCloseTo(2e-5, 9);
     expect(res.sizing?.ok).toBe(true);
+  });
+
+  it('reads every param that landed again where another search failed', () => {
+    // The sheet above, with F, whose search fails: no F in [0, 1] reads 20. A still lands before
+    // I moves, and is read off its tolerance though the solve did not end settled.
+    const I0 = (1e-6 + 1e-4) / 2;
+    const doc: SheetDoc = {
+      title: 'exact root and a failure',
+      polarity: 'n',
+      params: [
+        { name: 'L', value: 0.5e-6 },
+        { name: 'gm', value: 1 },
+        { name: 'I0', value: I0 },
+        {
+          name: 'A',
+          value: 0,
+          min: 0,
+          max: 1,
+          designConstraint: { lhs: '100*(A - r)^3 + 0.01*(A - r)', rhs: '0' },
+        },
+        { name: 'I', value: 0, min: 1e-6, max: 1e-4, designConstraint: { lhs: 'I*1e5', rhs: '2' } },
+        { name: 'F', value: 0, min: 0, max: 1, designConstraint: { lhs: 'F', rhs: '20' } },
+      ],
+      givens: { L: 'L', id: 'I', gm_id: '10', vds: '0.6' },
+      equations: [{ name: 'r', expr: '0.5 + (gm - 10*I0)/3' }],
+      checks: [],
+    };
+    const res = evaluateSheet(doc, dev);
+    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(res.values.A).toBeUndefined();
+    expect(res.values.F).toBeUndefined();
+    expect(res.withheld).toMatchObject({ A: 'A', F: 'F' });
+    const a = res.items?.find((i) => i.kind === 'search' && i.name === 'A');
+    expect(a).toMatchObject({
+      status: 'failed',
+      cause: { kind: 'did-not-settle', data: { why: { kind: 'verification' } } },
+    });
+    expect(res.values.I).toBeCloseTo(2e-5, 9);
   });
 
   it('says what follows from the failed search apart from what follows from a block', () => {

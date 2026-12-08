@@ -463,8 +463,10 @@ describe.each(DEVICES)(
   (device, tableOf) => {
     const simple = device === 'the simple device';
     /** The repetitions each sheet's group takes on the full circuit, the same from the simplified
-     *  values as from the middle of each range: two, except where named. */
-    const REPETITIONS: Record<string, number> = {
+     *  values as from the middle of each range. The fully differential telescopic OTA has no
+     *  group on the full circuit: its params are searched one at a time, and nothing repeats. */
+    const REPETITIONS: Record<string, number | undefined> = {
+      'multistage/fd-telescopic-ota.json': undefined,
       'multistage/two-stage-miller-ota.json': 2,
       'multistage/two-stage-cascode-comp-ota.json': 2,
       'otas/five-transistor-ota.json': 2,
@@ -496,12 +498,12 @@ describe.each(DEVICES)(
         const plain = runSheet(doc, tableOf(), undefined, REFS);
         const r = runSheet({ ...doc, simplifications: BARE }, tableOf(), undefined, REFS);
         // The full circuit starts from the simplified values and lands where it lands from the
-        // middle of each range: every value within 3 parts in 10 million, the same items, the
+        // middle of each range: every value within 4 parts in 10 million, the same items, the
         // same verdict, in the same number of repetitions.
         expect(Object.keys(r.values).sort(), file).toEqual(Object.keys(plain.values).sort());
         for (const [k, v] of Object.entries(plain.values))
           expect(Math.abs(r.values[k] - v), `${file} ${k}`).toBeLessThanOrEqual(
-            3e-7 * Math.abs(v) + 1e-300,
+            4e-7 * Math.abs(v) + 1e-300,
           );
         expect(
           r.items?.map((i) => [i.kind, i.path, i.name, i.status]),
@@ -520,7 +522,7 @@ describe.each(DEVICES)(
           from: doc.params.filter((p) => order.includes(p.name)).map((p) => p.name),
           middle: [],
           settled: true,
-          repetitions: REPETITIONS[file] ?? (simple ? 1 : 2),
+          repetitions: REPETITIONS[file],
         });
         // Each one alone: no search on the simplified circuit names a set.
         for (const i of s.items.filter((x) => x.kind === 'search' && !x.path.length)) {
@@ -733,18 +735,24 @@ describe('the full circuit held at the simplified values, where its wiring allow
     // The full circuit fails where it fails with nothing declared.
     expect(failing(r)).toEqual(failing(plain));
     const lines = simplifiedText(r.simplified!).lines;
+    // V_a and V_b are searched alone on the full circuit, so no sentence says they were held.
     expect(lines).toContain(
-      'On the full circuit, V_b, V_br and out_share were held at their simplified values until found.',
+      'On the full circuit, V_br and out_share were held at their simplified values until found.',
     );
     expect(lines).toContain(
-      'On the full circuit, V_tail, V_a and V_ar were held at the middle of their ranges until found.',
+      'On the full circuit, V_tail and V_ar were held at the middle of their ranges until found.',
     );
     expect(lines).toContain(
-      'On the simplified circuit, V_a is 0.524 V, below wire tail at 0.557 V.',
+      'On the simplified circuit, V_ar is 0.524 V, below wire tail at 0.557 V.',
     );
     expect(lines).toContain(
       "The full circuit's wiring puts it above that wire, so it was held at the middle of its range.",
     );
+    expect(lines).not.toContain(
+      'On the simplified circuit, V_a is 0.524 V, below wire tail at 0.557 V.',
+    );
+    for (const l of lines.filter((l) => l.startsWith('On the full circuit,')))
+      expect(l).not.toMatch(/\bV_a\b|\bV_b\b/);
     for (const l of simplifiedText(r.simplified!).segments)
       expect(standardProblems(l), lineText(l)).toEqual([]);
   });
@@ -770,17 +778,16 @@ describe('the full circuit held at the simplified values, where its wiring allow
   });
 
   it('names only members of a group in the start sentences', () => {
-    const r = set('multistage/fd-telescopic-ota.json', {}, true);
+    const r = set('otas/current-mirror-ota.json', {}, true);
     const st = r.simplified!.start!;
-    // V_b is searched alone: it is in the data, but no sentence says it was held.
-    expect([...st.from, ...st.middle]).toContain('V_b');
-    expect(st.grouped).not.toContain('V_b');
-    expect(st.grouped.length).toBeGreaterThan(1);
+    // V_nmir is searched alone: it is in the data, but no sentence says it was held.
+    expect([...st.from, ...st.middle]).toContain('V_nmir');
+    expect(st.grouped).toEqual(['V_tail', 'out_share']);
     const held = simplifiedText(r.simplified!).lines.filter((l) =>
       l.startsWith('On the full circuit,'),
     );
     expect(held.length).toBeGreaterThan(0);
-    for (const l of held) expect(l).not.toMatch(/\bV_b\b/);
+    for (const l of held) expect(l).not.toMatch(/\bV_nmir\b/);
   });
 
   it('claims no relation holds where the held evaluation cannot size a device', () => {

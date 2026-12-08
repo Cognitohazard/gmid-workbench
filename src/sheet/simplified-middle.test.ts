@@ -1,7 +1,7 @@
 // The full circuit started from the middle of each range on a sheet that declares a simplification:
-// the structural analysis made to leave every solved param together, so the simplified circuit is
-// not searched and every search starts where it does with nothing declared. Each group then takes
-// as many repetitions as it does from the simplified values.
+// the order under the simplification made to leave every solved param together, so the simplified
+// circuit is not searched and every search starts where it does with nothing declared. Each group
+// then takes as many repetitions as it does from the simplified values.
 
 import { describe, expect, it, vi } from 'vitest';
 import { ekvTable } from '../demo/ekv.fixtures';
@@ -10,9 +10,10 @@ vi.mock('./structure', async (importOriginal) => {
   const real = await importOriginal<typeof import('./structure')>();
   return {
     ...real,
-    analyzeStructure: (...a: Parameters<typeof real.analyzeStructure>) => {
-      const r = real.analyzeStructure(...a);
-      return { ...r, sets: [{ params: r.sets.flatMap((s) => s.params), relations: [] }] };
+    // Under a simplification only: the full circuit keeps its own order.
+    searchOrder: (...a: Parameters<typeof real.searchOrder>) => {
+      const sets = real.searchOrder(...a);
+      return a[1]?.length ? [sets.flat()] : sets;
     },
   };
 });
@@ -21,11 +22,12 @@ import { runSheet } from './index';
 import { REFS, sheet, table } from './library.fixtures';
 
 describe.each([
-  ['the simple device', () => table, 1],
-  ['the realistic device', ekvTable, 2],
-] as const)('repetitions from the middle of each range, on %s', (_device, tableOf, fd) => {
-  const REPETITIONS: Record<string, number> = {
-    'multistage/fd-telescopic-ota.json': fd,
+  ['the simple device', () => table],
+  ['the realistic device', ekvTable],
+] as const)('repetitions from the middle of each range, on %s', (_device, tableOf) => {
+  const REPETITIONS: Record<string, number | undefined> = {
+    // Its params are searched one at a time on the full circuit: no group, nothing repeated.
+    'multistage/fd-telescopic-ota.json': undefined,
     'multistage/two-stage-miller-ota.json': 2,
     'multistage/two-stage-cascode-comp-ota.json': 2,
     'otas/five-transistor-ota.json': 2,

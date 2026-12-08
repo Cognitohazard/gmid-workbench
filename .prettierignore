@@ -9,6 +9,8 @@ release/
 web/e2e/__screens__/
 web/test-results/
 web/playwright-report/
+# Written by the library pin test (src/sheet/library.pin.test.ts), one line per run.
+src/sheet/fixtures/library.pin.json
 # Prose is authored by hand; don't reflow it.
 *.md
 # Python tooling is formatted by ruff conventions, not prettier.
