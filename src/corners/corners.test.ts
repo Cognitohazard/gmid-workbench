@@ -774,12 +774,41 @@ describe('runCondition', () => {
     );
   });
 
-  it('refuses a condition two loaded tables claim', () => {
-    const ambiguous = soleDevice([retag(dev, 'tt'), retag(dev, 'tt')]);
+  it('sizes around the sheet’s own device where more than one table claims the condition', () => {
+    // The design's verdict is the engine's: undetermined, naming the device and its fix, and the
+    // same as runSheet gives with no table and a resolver that says why.
+    const ambiguous = soleDevice([retag(dev, 'tt'), retag(dev, 'tt'), retag(dev, 'tt')]);
     const run = runCondition(gainDoc(20), ambiguous, key('tt'), noDevices);
     expect(run.state).toBe('not-evaluated');
     if (run.state !== 'not-evaluated') return;
-    expect(run.issues.map((i) => i.kind)).toEqual(['ambiguous-condition']);
+    expect(run.issues.map((i) => i.kind)).toEqual(['ambiguous-condition', 'runtime-evaluation']);
+    const why = Object.assign((): undefined => undefined, {
+      ownDevice: { name: ambiguous.device, problem: 'ambiguous' as const },
+    });
+    const script = runSheet(gainDoc(20), undefined, why);
+    expect(script.verdict?.verdict).toBe('undetermined');
+    expect(run.result?.verdict).toEqual(script.verdict);
+    expect(run.result?.items).toEqual(script.items);
+    expect(run.points[0].state).toBe(script.point?.state);
+    expect(verdictText(script.verdict!).map(lineText)).toEqual([
+      `The verdict is undetermined, because more than one table of the device ${ambiguous.device} claims this condition, and this sheet is sized on it. Remove all but one of them.`,
+    ]);
+    expect(script.warnings.map((w) => w.message)).toContain(
+      `device "${ambiguous.device}" has more than one table that claims this condition`,
+    );
+    // The aggregate reads the engine's verdict, not a refusal.
+    expect(aggregateConditionRuns([run]).verdict?.verdict).toBe('undetermined');
+    // A held condition is still refused while the sheet's device cannot project there.
+    const both = soleDevice([retag(dev, 'tt'), retag(dev, 'tt', 85), retag(dev, 'tt', 85)]);
+    const [, held] = runConditions(
+      gainDoc(20),
+      both,
+      [key('tt'), key('tt', 85)],
+      noDevices,
+      undefined,
+      key('tt'),
+    );
+    expect(held.state === 'not-evaluated' && held.result).toBeUndefined();
   });
 
   it('projects every named child to the run’s condition, never to the child’s own nominal', () => {
@@ -1054,7 +1083,17 @@ describe('runCondition', () => {
     const run = runCondition(gainDoc(20), device, key('tt'), noDevices);
     expect(run.state).toBe('not-evaluated');
     if (run.state !== 'not-evaluated') return;
-    expect(run.issues.map((i) => i.kind)).toEqual(['incompatible-table']);
+    expect(run.issues.map((i) => i.kind)).toEqual(['incompatible-table', 'runtime-evaluation']);
+    // The design is sized around the sheet's own device, as runSheet does when told why.
+    const why = Object.assign((): undefined => undefined, {
+      ownDevice: { name: device.device, problem: 'incompatible' as const },
+    });
+    const script = runSheet(gainDoc(20), undefined, why);
+    expect(run.result?.verdict).toEqual(script.verdict);
+    expect(run.result?.items).toEqual(script.items);
+    expect(verdictText(script.verdict!).map(lineText)).toEqual([
+      `The verdict is undetermined, because the tables of the device ${device.device} do not sweep the same axes, and this sheet is sized on it. Load tables of ${device.device} that sweep the same axes.`,
+    ]);
   });
 
   it('screens a condition on the same grounds without evaluating it', () => {

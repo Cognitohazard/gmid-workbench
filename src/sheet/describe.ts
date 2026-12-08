@@ -1239,6 +1239,8 @@ function statementFalseText(d: StatementFalseData): Line[] {
 }
 
 function notReadText(d: NotReadData): Line[] {
+  // A device with no table to size on: what is wrong with it, as the verdict says it.
+  if (d.device) return [upperFirst(t`${UNRESOLVED_TEXT[d.device.problem](nm(d.device.name))[0]}.`)];
   const where = d.where.replace(/"/g, '');
   const reason =
     d.why === 'format'
@@ -2222,6 +2224,7 @@ const unevaluableFix = (at: UnevaluableAt): Line | undefined => {
 };
 
 function notReadFix(d: NotReadData): Line | undefined {
+  if (d.device) return UNRESOLVED_TEXT[d.device.problem](nm(d.device.name))[1];
   const where = d.where.replace(/"/g, '');
   // A sheet in a format this app does not read: whether a newer app or a damaged file wrote it,
   // the data do not say, so no change is named.
@@ -2624,22 +2627,39 @@ export function verdictText(
   // so in its own list; it names no fix of its own.
   const unresolved = new Map<
     string,
-    { device: string; problem: UnresolvedDevice; blocks: string[] }
+    { device: string; problem: UnresolvedDevice; blocks: string[]; refs: ItemRef[] }
   >();
   for (const f of v.verdict === 'undetermined' ? v.failed.map(rooted) : []) {
     const d = unresolvedDevice(f);
     if (!d) continue;
     const k = `${d.problem}\u0000${d.name}`;
-    const at = unresolved.get(k) ?? { device: d.name, problem: d.problem, blocks: [] };
+    const at = unresolved.get(k) ?? { device: d.name, problem: d.problem, blocks: [], refs: [] };
     at.blocks.push(f.path.join('.'));
+    at.refs.push({ kind: f.kind, path: f.path, name: f.name });
     unresolved.set(k, at);
   }
-  for (const { device, problem, blocks } of unresolved.values()) {
-    const which =
-      blocks.length > 1
-        ? t`blocks ${andLines(blocks.map((b) => [nm(b)]))} are`
-        : t`block ${nm(blocks[0])} is`;
-    const [why, fix] = UNRESOLVED_TEXT[problem](nm(device));
+  for (const { device, problem, blocks, refs } of unresolved.values()) {
+    // The sheet's own device has no block path: it is "this sheet", said first.
+    const own = blocks.includes('');
+    const named = blocks.filter((b) => b !== '');
+    const blockWords =
+      named.length > 1
+        ? t`blocks ${andLines(named.map((b) => [nm(b)]))}`
+        : named.length
+          ? t`block ${nm(named[0])}`
+          : t``;
+    const which = own
+      ? named.length
+        ? t`this sheet and ${blockWords} are`
+        : t`this sheet is`
+      : named.length > 1
+        ? t`${blockWords} are`
+        : t`${blockWords} is`;
+    // One item: the device's name points at it, so a reader that also lists the item's own text
+    // knows this line says it.
+    const [why, fix] = UNRESOLVED_TEXT[problem](
+      nm(device, refs.length === 1 ? refs[0] : undefined),
+    );
     lines.push(
       lead
         ? t`The verdict is ${VERDICT_WORDS.undetermined}, because ${why}, and ${which} sized on it. ${fix}`

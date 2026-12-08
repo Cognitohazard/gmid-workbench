@@ -266,6 +266,50 @@ test('a block whose device more than one table claims at the sizing condition: t
   expect(errors).toEqual([]);
 });
 
+test('a sheet sized where more than one table of its own device claims the condition: the engine says so, and its fix', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.goto('/');
+  // nmos_twice: two tables at tt, one at ss. With ss designated nominal the bench has a nominal,
+  // and the design can still be asked to size at tt.
+  await load(page, 'twice-a.mostab.csv', 'twice-b.mostab.csv', 'twice-ss.mostab.csv');
+  await designateNominal(page, 'ss@-40');
+  await page.locator('.load input[type=file]').setInputFiles({
+    name: 'gain.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(
+      JSON.stringify({
+        title: 'Gain on its own device',
+        formatVersion: 2,
+        nodes: 'none',
+        polarity: 'n',
+        params: [{ name: 'L', value: 5e-7 }],
+        givens: { L: 'L', gm_id: '12', id: '2e-5', vds: '0.5' },
+        equations: [{ name: 'A', expr: 'gm_gds' }],
+        checks: [],
+      }),
+    ),
+  });
+  await addSheet(page);
+  const sp = page.locator('.grid .panel').last();
+  await pickSheet(sp, 'Gain on its own device');
+  await sp.locator('[data-corner-conditions] [data-mode="chosen"]').click();
+  await sp.locator('[data-corner-condition="tt"] input').check();
+  await sp.locator('[data-corner-condition="ss@-40"] input').uncheck();
+  await sp.locator('[data-corner-base]').selectOption({ label: 'tt' });
+
+  // Sized at tt, the design reads the engine's verdict, with the device and its fix.
+  const badge = sp.locator('[data-feasibility]').first();
+  await expect(badge).toHaveAttribute('data-verdict', 'undetermined');
+  await expect(sp.locator('[data-verdict-sentence]')).toContainText(
+    'More than one table of the device nmos_twice claims this condition, and this sheet is sized on it. Remove all but one of them.',
+  );
+  await expect(sp.locator('[data-load-prompt]')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test('staged import: one selection is one transaction — superseded, duplicated, or partly bad', async ({
   page,
 }) => {

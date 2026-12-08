@@ -819,7 +819,10 @@ table, remove one of the two tables, or load tables that sweep the same axes) â€
 `runSheet` gives with the projecting resolver. Where a table is missing, the app leads with the
 device to load and the blocks sized on it, and runs the sheet again once that table is loaded. A
 condition the design is only held at is not run at all while one of its devices gives no table
-there. The block's
+there. The sheet's own device is treated the same way where more than one of its tables claims
+the condition the design is sized at, or its tables do not sweep the same axes: the verdict names
+the device, says "this sheet is sized on it", and gives the fix. A sheet asked to size at a
+condition its own device has no table at is not run. The block's
 menu, where it has one (below), shows the binding as *(not loaded)*. Picking a device from the
 menu rewrites the binding in the `family:` form.
 

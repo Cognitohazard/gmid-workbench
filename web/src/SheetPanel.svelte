@@ -819,6 +819,9 @@
         if (!names(f) && text.length) lines.push(text[0]);
         continue;
       }
+      // An item of this sheet the verdict line already says in full (a device with no table to
+      // size on) is not said again.
+      if (names(f)) continue;
       lines.push(...text);
       // A finding's first line says what happened; the lines after it are its detail.
       for (const l of text.slice(1)) DETAIL.add(l);
