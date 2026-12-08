@@ -277,9 +277,9 @@ export async function showView(page: Page, view: 'viewer' | 'sizer' | 'sheets' |
   await expect(tab).toHaveAttribute('aria-selected', 'true');
 }
 
-/** The QA summary's count of the tables on the bench, shown in every view. */
+/** The QA strip's count of the tables on the bench, in every view: the open list's last line. */
 export const tablesChecked = (page: Page, n: number) =>
-  expect(page.locator('[data-qa-toggle]')).toContainText(
+  expect(page.locator('[data-qa-checked]')).toHaveText(
     `${n} ${n === 1 ? 'table' : 'tables'} checked`,
   );
 
