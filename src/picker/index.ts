@@ -18,6 +18,7 @@ import { noiseLabel } from '../derive';
 import { blockWires } from '../sheet/nodes';
 import { isComplete } from '../sheet/states';
 import { checkLabelOf, checkSideText } from '../sheet/labels';
+import { marginText } from '../sheet/quantity';
 import {
   bindingCheck,
   choiceKnobs,
@@ -443,7 +444,7 @@ function causeOf(res: SheetResult, doc: SheetDoc): string {
     const side = (v: number) => checkSideText(doc, b.id, v);
     const bound = r?.op === '>=' ? 'at least ' : r?.op === '<=' ? 'at most ' : '';
     parts.push(
-      `${checkLabelOf(doc, b.id)} fails by ${(b.marginPct * 100).toFixed(1)}%` +
+      `${checkLabelOf(doc, b.id)} fails by ${marginText(b.marginPct)}` +
         (r ? `: ${side(r.lhsValue)} against ${bound}${side(r.rhsValue)}` : ''),
     );
   }

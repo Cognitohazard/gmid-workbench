@@ -11,7 +11,7 @@ import {
   displayConversion,
   formatQuantity,
   parseDisplay,
-  spellUnit,
+  shownUnit,
   type SheetDoc,
   type SpecName,
 } from '@gmid/mostab-core';
@@ -37,9 +37,12 @@ export interface SpecFieldView {
   readonly converted: boolean;
 }
 
-/** The relation a sheet's check states against a spec param: ≥ for a floor, ≤ for a ceiling. */
+/** The relation a sheet's requirement states against a spec param: ≥ for a floor, ≤ for a
+ *  ceiling. Only a requirement (kind spec) says what the param is a target for; a physical check
+ *  that reads it (the common mode inside its range, a stack under the supply) does not. */
 function relationOf(doc: SheetDoc, name: string): '≥' | '≤' | '' {
   for (const c of doc.checks) {
+    if (c.kind !== 'spec') continue;
     const onRight = c.rhs.trim() === name;
     const onLeft = c.lhs.trim() === name;
     if (!onRight && !onLeft) continue;
@@ -64,7 +67,7 @@ export const SPEC_VIEW: readonly SpecFieldView[] = SPEC_FIELDS.map((f) => {
     word,
     label: rel ? `${word} ${rel}` : word,
     display: c ? p?.displayUnit : undefined,
-    unit: spellUnit(c?.unit ?? f.unit),
+    unit: shownUnit(f.unit, p?.displayUnit),
     siUnit: f.unit,
     note: f.note,
     // A prefix written into the unit (nV/√Hz for V/√Hz) reads the same number either way, so only

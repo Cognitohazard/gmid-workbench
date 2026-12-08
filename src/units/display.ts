@@ -111,6 +111,22 @@ export function formatDisplay(
   return formatQuantity(v, spelled && unit !== undefined ? spellUnit(unit) : unit);
 }
 
+/** The unit a field's label carries, spelled as a reader writes it: the display unit where it
+ *  converts the value, else the value's own unit ('' for a pure number). The field and its label
+ *  read one unit, even where a sheet names a display unit that does not apply. */
+export const shownUnit = (unit: string | undefined, display: string | undefined): string =>
+  spellUnit(displayConversion(unit, display)?.unit ?? unit ?? '1');
+
+/** Text typed with a unit as a reader spells it, with that unit written as the sheet writes it
+ *  (`60°` → `60deg`), so the parser reads either spelling. */
+function unwrite(t: string, unit: string | undefined): string {
+  if (unit === undefined) return t;
+  const spelled = spellUnit(unit);
+  return spelled && spelled !== unit && t.endsWith(spelled)
+    ? `${t.slice(0, -spelled.length).trimEnd()} ${unit}`
+    : t;
+}
+
 /** Units a ratio is read in: in a field its value reads as the number alone, the unit beside it. */
 export const BARE_UNITS: ReadonlySet<string> = new Set(['1', '1/V', 'V/V']);
 
@@ -127,22 +143,26 @@ export function parseDisplay(
   display: string | undefined,
 ): number {
   const c = displayConversion(unit, display);
-  if (!c) return parseSI(text, unit);
+  // A unit may be typed as the field shows it (`60°`, `5 nV/√Hz`) or as the sheet writes it.
   const t = text.trim();
-  // The display unit may be typed with an ASCII u for µ (`V/us`).
-  const suffix = [c.unit, c.unit.replace('µ', 'u')].find((u) => t.endsWith(u));
+  if (!c) return parseSI(unwrite(t, unit), unit);
+  // The display unit may also be typed with an ASCII u for µ (`V/us`).
+  const suffix = [c.unit, spellUnit(c.unit), c.unit.replace('µ', 'u')].find((u) => t.endsWith(u));
   const body = suffix ? t.slice(0, -suffix.length).trim() : t;
   const d = Number(body);
   if (body !== '' && Number.isFinite(d)) return c.from(d);
   // Not a number in the display unit: the value may be typed in its own unit instead, written
   // out (`15 V/V` in a dB field, `5e6 V/s` in a V/µs one). A prefix alone is refused: "5n" in a
   // nV/√Hz field could mean either unit, and read the wrong way it is scaled twice.
-  if (unit !== undefined && t.endsWith(unit)) {
+  const own = unwrite(t, unit);
+  if (unit !== undefined && own.endsWith(unit)) {
     try {
-      return parseSI(t, unit);
+      return parseSI(own, unit);
     } catch {
       // fall through to the reason below
     }
   }
-  throw new TypeError(`type a plain number in ${c.unit}, without a prefix, or a value in ${unit}`);
+  throw new TypeError(
+    `type a plain number in ${spellUnit(c.unit)}, without a prefix, or a value in ${spellUnit(unit ?? '')}`,
+  );
 }

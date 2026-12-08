@@ -318,7 +318,8 @@ export function pinnedElsewhere(
   for (const a of table.grid.axes) {
     // A value as every reader writes one: engineering notation with the axis's unit.
     const unit = BASE_QUANTITIES.find((q) => q.key === a.name)?.unit;
-    const num = (v: number): string => formatQuantity(v, unit);
+    // Six figures, so a pin just past an end reads apart from the end it is read at.
+    const num = (v: number): string => formatQuantity(v, unit, 6);
     if (a.name === sweepName || a.name === famName) continue;
     const lo = a.values[0];
     const hi = a.values[a.values.length - 1];

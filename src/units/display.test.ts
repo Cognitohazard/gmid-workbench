@@ -44,6 +44,11 @@ describe('display units', () => {
     expect(() => parseDisplay('', 'V/s', 'V/µs')).toThrow(TypeError);
   });
 
+  it('reads a unit typed as the field shows it', () => {
+    expect(parseDisplay('5 nV/√Hz', 'V/sqrt(Hz)', 'nV/sqrt(Hz)')).toBeCloseTo(5e-9, 20);
+    expect(parseDisplay('60°', 'deg', undefined)).toBe(60);
+  });
+
   it('spells a unit as a reader writes it', () => {
     expect(spellUnit('V/sqrt(Hz)')).toBe('V/√Hz');
     expect(spellUnit('ohm')).toBe('Ω');

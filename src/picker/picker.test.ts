@@ -296,7 +296,7 @@ describe('the search', () => {
     expect(c.cause).toBe(
       'the budget admitted no search round — no knob was ever scanned, so no design point ' +
         "other than the sheet's own was tried (the limits were 20 evaluations and 1500 ms); " +
-        'at the last point searched, gain fails by -80.3%: 31.9 dB against at least 46.02 dB',
+        'at the last point searched, gain fails by -80%: 31.9 dB against at least 46.02 dB',
     );
   });
 

@@ -7,8 +7,9 @@
   // cell with no number is empty and says why under the pointer.
   import {
     RANGE_END_SEP,
+    displayConversion,
     formatTick,
-    spellUnit,
+    shownUnit,
     type SheetSensitivity,
     type SheetVar,
   } from '@gmid/mostab-core';
@@ -50,12 +51,21 @@
    *  one. */
   const unitOf = (name: string): string => {
     const p = paramOf(name);
-    return p?.displayUnit ?? spellUnit(p?.unit ?? '1');
+    return shownUnit(p?.unit, p?.displayUnit);
   };
   /** A knob's value as its field shows it: the prefix only, the unit beside the knob's name. */
   const knobValue = (name: string, v: number): string => {
     const p = paramOf(name);
     return fieldText(v, p?.unit, p?.displayUnit);
+  };
+  /** A knob's step in the same unit: a difference, so in a display unit that is not a scale (dB)
+   *  it is the difference the step makes there, not the step converted as a value. */
+  const knobStep = (name: string, v: number, step: number): string => {
+    const p = paramOf(name);
+    const c = displayConversion(p?.unit, p?.displayUnit);
+    if (!c) return fieldText(step, p?.unit);
+    const d = c.to(v + step) - c.to(v);
+    return Number.isFinite(d) ? formatTick(d, 3) : '';
   };
 
   /** The requirement columns: the limiting check first, then every other top-level requirement
@@ -171,7 +181,7 @@
             >
             <td class="l" data-helps>{helps(k.plus, k.minus)}</td>
             <td data-value>{knobValue(k.row.param, k.row.value)}</td>
-            <td data-step>{knobValue(k.row.param, k.row.step)}</td>
+            <td data-step>{knobStep(k.row.param, k.row.value, k.row.step)}</td>
             {#each columns as id, i (id)}
               {@const c = cell(k.row, id)}
               <td class:lim={i === 0} class:zero={c.zero} class:none={!c.text} title={c.why}

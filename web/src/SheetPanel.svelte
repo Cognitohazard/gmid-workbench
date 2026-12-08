@@ -96,6 +96,7 @@
     checkSideText,
     formatDisplay,
     paramLabel,
+    shownUnit,
     spellUnit,
     hasNumber,
     lineText,
@@ -724,7 +725,11 @@
     for (const f of v.failed) {
       const list = f.end === undefined ? items : ends.find((e) => e.name === f.end)?.items;
       const item = itemAt(list, f);
-      if (!item) continue;
+      // An item the list does not hold still has its clause: the core's own sentence for it.
+      if (!item) {
+        lines.push(...verdictText({ ...v, held: [], failed: [f] }));
+        continue;
+      }
       const text = findingLines(describeItem(item, [], { end: f.end }));
       // An item inside a block is told in full in that block's card. Here it is named once: by
       // the verdict line where that line names it, else by the first line of its own text, whose
@@ -1504,6 +1509,9 @@
 
   /** The swept parameter's unit — the caption's only use of it. */
   const sweptUnit = $derived(swept?.unit ?? '');
+  /** A value of the swept param, as every reader writes one: with its prefix and unit. */
+  const sweptText = (v: number): string =>
+    Number.isFinite(v) ? formatQuantity(v, sweptUnit ? spellUnit(sweptUnit) : undefined) : '—';
   /** An axis title: the quantity and, where it has one, its unit in brackets. */
   const axisTitle = (name: string, unit: string): string => (unit ? `${name} (${unit})` : name);
 
@@ -1670,8 +1678,7 @@
     return out;
   };
   /** A window's span, as the caption reads it: "from a to b". */
-  const spanText = (w: SweepWindow): string =>
-    `from ${fmt(w.lo)}${sweptUnit} to ${fmt(w.hi)}${sweptUnit}`;
+  const spanText = (w: SweepWindow): string => `from ${sweptText(w.lo)} to ${sweptText(w.hi)}`;
   /** Spans as a list reads: "from a to b and from c to d". */
   const spansText = (ws: readonly SweepWindow[]): string =>
     ws.length > 1
@@ -1686,13 +1693,13 @@
         ? []
         : [
             ids.length
-              ? `${side} ${fmt(at)}${sweptUnit}, ${ids.join(' and ')} ${ids.length > 1 ? 'fail' : 'fails'}.`
-              : `${side} ${fmt(at)}${sweptUnit}, the engine could not calculate the design.`,
+              ? `${side} ${sweptText(at)}, ${ids.map(checkIdText).join(' and ')} ${ids.length > 1 ? 'fail' : 'fails'}.`
+              : `${side} ${sweptText(at)}, the engine could not calculate the design.`,
           ];
     // An edge past which a device was read beyond its table ends where the table ends, not where a
     // requirement fails (SweepWindow.belowOutside/aboveOutside).
     const tableEnds = (side: 'Below' | 'Above', at: number, r: readonly OutsideTable[]) => [
-      `${side} ${fmt(at)}${sweptUnit}, the table ends: ${r.map(beyondText).join('; ')}.`,
+      `${side} ${sweptText(at)}, the table ends: ${r.map(beyondText).join('; ')}.`,
     ];
     return [
       ...(w.belowOutside?.length
@@ -1710,7 +1717,7 @@
     held: boolean,
     x: readonly number[],
   ): string[] => {
-    const range = `from ${fmt(x[0])}${sweptUnit} to ${fmt(x[x.length - 1])}${sweptUnit}`;
+    const range = `from ${sweptText(x[0])} to ${sweptText(x[x.length - 1])}`;
     if (win.none)
       return [
         held
@@ -2030,11 +2037,16 @@
 
   const fmt = (v: number | undefined): string =>
     v == null || !Number.isFinite(v) ? '—' : formatSI(v);
+  /** A param's value as prose reads it: in its display unit where it has one, with its unit. */
+  const paramValueText = (name: string, v: number): string => {
+    const p = cfg.params.find((q) => q.name === name);
+    return valueText(v, p?.unit, p?.displayUnit);
+  };
   /** One read beyond a device's table, from its record (SizingReport.outside): what was asked and
    *  what the table holds. Decided by the typed field, never from the error's wording. */
   const beyondText = (r: OutsideTable): string =>
-    `${r.quantity} = ${fmt(r.asked)}${axisUnit(r.quantity)} asked — the table holds ` +
-    `${fmt(r.held[0])} … ${fmt(r.held[1])}${axisUnit(r.quantity)}`;
+    `${r.quantity} = ${formatQuantity(r.asked, axisUnit(r.quantity))} asked — the table holds ` +
+    `${formatQuantity(r.held[0], axisUnit(r.quantity))} … ${formatQuantity(r.held[1], axisUnit(r.quantity))}`;
   /** The bias axes a device's givens asked beyond its table, which its bias fields mark. */
   const beyondAxes = (report: SizingReport | undefined): Set<string> =>
     new Set((report?.outside ?? []).map((r) => r.quantity));
@@ -2105,7 +2117,7 @@
 
   const rangeEndSolved = (e: RangeEndReport): string =>
     Object.entries(e.solved)
-      .map(([k, v]) => `${k} ${fmt(v)}`)
+      .map(([k, v]) => `${paramLabelOf(cfg, k)} ${paramValueText(k, v)}`)
       .join(' · ');
   /** What a range-end chip says beside its verdict: where the held design's bias landed, where it
    *  is compliant there; otherwise why, in the core's words — the reason for its verdict, or, at an
@@ -2322,7 +2334,7 @@
       )}
   <!-- The unit the field is read in: its display unit where it has one, spelled as a reader
        writes it beside the label (the field keeps the spelling it is typed in). -->
-  {@const unitShown = p.displayUnit ?? (p.unit !== undefined ? spellUnit(p.unit) : undefined)}
+  {@const unitShown = shownUnit(p.unit, p.displayUnit) || undefined}
   <div class="sfield">
     <div
       class="svar fld"
@@ -2718,7 +2730,13 @@
   {#if refusal}
     <!-- A document in a format this app does not read: the reason, and the picker that replaces
        it. Nothing else is read from it. -->
-    <div class="shead">{@render picker()}</div>
+    <div class="shead">
+      {@render picker()}{#if onRemove}<button
+          class="rm sclose"
+          onclick={onRemove}
+          title="remove panel">×</button
+        >{/if}
+    </div>
     <p class="perr prefused" data-refused>{refusal}</p>
     {#if verdictLost.length || (unrestored && restoreStored !== undefined)}
       <div class="srestorebar">
@@ -2836,7 +2854,7 @@
               >holds {Object.entries(result.held)
                 .map(
                   ([name, v]) =>
-                    `${cfg.params.find((p) => p.name === name)?.hold ?? name} at ${fmt(v)}`,
+                    `${cfg.params.find((p) => p.name === name)?.hold ?? name} at ${paramValueText(name, v)}`,
                 )
                 .join(' · ')}</span
             >
@@ -3798,7 +3816,7 @@
           Hatched: {uncalculated
             .map(
               (u) =>
-                `${fmt(u.lo)}${sweptUnit} to ${fmt(u.hi)}${sweptUnit}, ${u.label === 'beyond the table' ? 'where a device is read beyond its table' : 'where the engine could not calculate the design'}`,
+                `${sweptText(u.lo)} to ${sweptText(u.hi)}, ${u.label === 'beyond the table' ? 'where a device is read beyond its table' : 'where the engine could not calculate the design'}`,
             )
             .join('; ')}.
         </p>

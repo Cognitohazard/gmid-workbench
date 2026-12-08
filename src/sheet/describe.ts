@@ -1947,9 +1947,7 @@ export function failsSummary(item: Item): string | undefined {
     return undefined;
   const d = item.cause.data;
   const left = isName(d.text.lhs) ? nameText(d.text.lhs) : t`the left side`;
-  const sign = d.margin >= 0 ? '+' : '−';
-  const margin =
-    Math.abs(d.rhs) > 0 ? `, margin ${sign}${quantityText(Math.abs(d.marginPct) * 100)} %` : '';
+  const margin = Math.abs(d.rhs) > 0 ? `, margin ${marginText(d.marginPct)}` : '';
   return lineText([
     ...itemName(item),
     ...t`${' fails: '}${left} ${quantityText(d.lhs, d.unit)} against ${requires(d.text.op)} ${quantityText(d.rhs, d.unit)}${margin}`,

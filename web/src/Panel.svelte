@@ -997,7 +997,10 @@
         {open}
       />
     {:else}
-      <p class="perr">this panel has no sheet</p>
+      <p class="perr">
+        this panel has no sheet <button class="rm" onclick={onRemove} title="remove panel">×</button
+        >
+      </p>
     {/if}
   {:else if cfg.render === 'chart'}
     <div class="plotwrap">
