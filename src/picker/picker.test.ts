@@ -632,7 +632,7 @@ describe('the search', () => {
     const noBody = generateDemoDevice({ vds: { min: 0, max: 1.2, step: 0.3 } });
     const c = pickTopology({}, { path: 'synthetic/refused', doc }, noBody, undefined, {});
     expect(c.verdict).toBe('could-not-be-searched');
-    expect(c.cause).toMatch(/^given vsb = 0\.3 asks for a body bias the table cannot give/);
+    expect(c.cause).toMatch(/^given vsb = 0\.3 V asks for a body bias the table cannot give/);
     expect(c.cause).not.toContain('budget fails by');
     expect(c.bindingCheck).toBeUndefined();
     expect(c.worstMargin).toBeUndefined();
