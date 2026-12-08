@@ -9,6 +9,8 @@ import {
   paramLabelOf,
 } from './labels';
 import { validateSheet } from './validate';
+import { loadLibrary } from './library.fixtures';
+import { EXAMPLES } from './examples';
 import { sanitizeSheet } from './load';
 import type { SheetDoc } from './types';
 
@@ -96,5 +98,33 @@ describe('labels and units of a sheet', () => {
     expect(checkLabelOf(doc, 'lib.gain-spec', () => inner as unknown as SheetDoc)).toBe(
       'gain of lib',
     );
+  });
+
+  it('gives every field and check of every shipped sheet a label, nested blocks included', () => {
+    const missing: string[] = [];
+    const walk = (doc: SheetDoc, where: string): void => {
+      for (const p of doc.params) if (!p.label) missing.push(`${where}: param ${p.name}`);
+      for (const c of doc.checks) if (!c.label) missing.push(`${where}: check ${c.id}`);
+      for (const b of doc.blocks ?? []) if (b.doc) walk(b.doc, `${where} › ${b.name}`);
+    };
+    for (const { file, doc } of loadLibrary()) walk(doc, file);
+    for (const doc of EXAMPLES) walk(doc, `example ${doc.title}`);
+    expect(missing).toEqual([]);
+  });
+
+  it('shows a noise density and a voltage gain of a shipped sheet in its display unit', () => {
+    const wrong: string[] = [];
+    const walk = (doc: SheetDoc, where: string): void => {
+      for (const p of doc.params) {
+        if (p.role !== 'spec') continue;
+        if (p.unit === 'V/sqrt(Hz)' && p.displayUnit !== 'nV/sqrt(Hz)')
+          wrong.push(`${where}: ${p.name}`);
+        if (p.unit === 'V/V' && p.displayUnit !== 'dB') wrong.push(`${where}: ${p.name}`);
+      }
+      for (const b of doc.blocks ?? []) if (b.doc) walk(b.doc, `${where} › ${b.name}`);
+    };
+    for (const { file, doc } of loadLibrary()) walk(doc, file);
+    for (const doc of EXAMPLES) walk(doc, `example ${doc.title}`);
+    expect(wrong).toEqual([]);
   });
 });
