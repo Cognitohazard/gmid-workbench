@@ -4314,7 +4314,7 @@
           dpt?.state === 'complies' ? undefined : dpt?.error ? undefined : reasonLines[0]}
         <!-- An advisory never decides a corner's verdict, but one that fails there is said beside
              it, with the advisory check's mark, so "compliant" never hides it. -->
-        <!-- Every corner chip reads one way: its verdict, a "·", then each segment after a "·". -->
+        <!-- Every corner chip reads one way: its verdict, then a "·" before the next segment. -->
         {#snippet advisoryFails(checks: readonly CheckResult[])}
           {@const n = checks.filter((c) => c.kind === 'advisory' && c.status === 'fail').length}
           {#if n}<span class="advf" data-advisory-fails={n}
