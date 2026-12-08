@@ -77,16 +77,20 @@ export function qaLines(warnings: readonly QAWarning[]): QALine[] {
 
 /** The count the summary gives, matching the lines the list shows: one per folded line, with the
  *  lengths a single line folds, or the findings several lines fold ("1 warning (4 lengths)").
- *  Errors are counted apart from the rest ("1 error, 2 warnings"), so a closed summary never
- *  reads an error as a warning. */
+ *  Each severity is counted under its own word ("1 error, 3 warnings, 2 notes"), so a closed
+ *  summary never reads an error as a warning, or a note as one. */
 export function qaCountText(warnings: readonly QAWarning[]): string {
   if (!warnings.length) return 'no warnings';
   const lines = qaLines(warnings);
   const n = lines.length;
   const count = (k: number, one: string, many: string): string =>
     k ? `${k} ${k === 1 ? one : many}` : '';
-  const errors = lines.filter((l) => l.severity === 'error').length;
-  const head = [count(errors, 'error', 'errors'), count(n - errors, 'warning', 'warnings')]
+  const of = (sev: Severity) => lines.filter((l) => l.severity === sev).length;
+  const head = [
+    count(of('error'), 'error', 'errors'),
+    count(of('warning'), 'warning', 'warnings'),
+    count(of('info'), 'note', 'notes'),
+  ]
     .filter(Boolean)
     .join(', ');
   if (n === warnings.length) return head;
@@ -100,4 +104,9 @@ export function worstSeverity(warnings: readonly QAWarning[]): Severity | undefi
   if (warnings.some((w) => w.severity === 'error')) return 'error';
   if (warnings.some((w) => w.severity === 'warning')) return 'warning';
   return warnings.length ? 'info' : undefined;
+}
+
+/** What the findings of several tables are called together, by the most severe among them. */
+export function severityWord(sev: Severity | undefined): string {
+  return sev === 'error' ? 'errors' : sev === 'warning' ? 'warnings' : 'notes';
 }

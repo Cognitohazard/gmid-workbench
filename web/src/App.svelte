@@ -119,7 +119,7 @@
     REGISTRY_VERSION,
   } from './families';
   import ProcessSwitch from './ProcessSwitch.svelte';
-  import { qaCountText, qaLines, worstSeverity } from './qalines';
+  import { qaCountText, qaLines, severityWord, worstSeverity } from './qalines';
   import {
     asks,
     bindingFor,
@@ -1529,7 +1529,7 @@
   /** What the summary says of the other tables, after the table the bench reads. */
   const qaOthersText = $derived(
     tables.length > 1
-      ? ` · ${qaOthers.length ? `${qaOthers.length} other ${qaOthers.length === 1 ? 'table has' : 'tables have'} warnings` : 'the other tables are clean'}`
+      ? ` · ${qaOthers.length ? `${qaOthers.length} other ${qaOthers.length === 1 ? 'table has' : 'tables have'} ${severityWord(worstSeverity(qaOthers.flatMap((o) => o.t.warnings)))}` : 'the other tables are clean'}`
       : '',
   );
   /** The part of the summary after the count. A flex item drops a leading space, so it starts

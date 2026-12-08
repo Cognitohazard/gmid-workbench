@@ -12,9 +12,7 @@ test('the QA summary is one line that opens and closes on click', async ({ page 
   // The demo table has findings: the summary says so in its one line, and stays closed until it
   // is clicked.
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  await expect(toggle).toContainText(
-    '1 table checked · nmos_demo · tt · 27°C: 1 warning (4 lengths)',
-  );
+  await expect(toggle).toContainText('1 table checked · nmos_demo · tt · 27°C: 1 note (4 lengths)');
   await expect(toggle).toContainText('click to open');
   await expect(qa.locator('.qalist')).toBeHidden();
   // Closed, it is one line: the mock's QA row is about 30 px, and two lines would be far taller.
@@ -47,7 +45,7 @@ test('the QA summary is one line that opens and closes on click', async ({ page 
   await expect(qa.locator('.qalist')).toBeVisible();
 });
 
-test('the QA summary stays one line when several tables warn; opened, its lines read from the left', async ({
+test('the QA summary stays one line when several tables have findings; opened, its lines read from the left', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -59,7 +57,7 @@ test('the QA summary stays one line when several tables warn; opened, its lines 
   const qa = page.locator('[data-qa]');
   const toggle = qa.locator('[data-qa-toggle]');
   await expect(toggle).toContainText('2 tables checked');
-  await expect(toggle).toContainText('1 other table has warnings');
+  await expect(toggle).toContainText('1 other table has notes');
   // Still one closed line: nothing pushes the views down until the reader asks.
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await expect(qa.locator('.qalist')).toBeHidden();
@@ -95,8 +93,8 @@ test('the QA summary stays one line when several tables warn; opened, its lines 
   // in the button's name and tooltip.
   await page.setViewportSize({ width: 400, height: 800 });
   await expect.poll(async () => (await qa.boundingBox())!.height).toBeLessThanOrEqual(30);
-  await expect(toggle).toHaveAttribute('title', /2 tables checked .* 1 other table has warnings/);
-  await expect(toggle).toHaveAccessibleName(/1 other table has warnings/);
+  await expect(toggle).toHaveAttribute('title', /2 tables checked .* 1 other table has notes/);
+  await expect(toggle).toHaveAccessibleName(/1 other table has notes/);
 });
 
 test('the views are 32 px tabs; the sizer and the picker each take the full width', async ({
@@ -185,7 +183,7 @@ test('the QA summary counts the device’s findings and opens to another table�
   // The other table's findings are one click away from the list.
   const other = qa.locator('[data-qa-other]');
   await expect(other).toHaveCount(1);
-  await expect(other).toContainText('1 warning (4 lengths)');
+  await expect(other).toContainText('1 note (4 lengths)');
 });
 
 test('a table QA finds nothing in reads clean, closed, and opens to its provenance', async ({
@@ -206,7 +204,7 @@ test('a table QA finds nothing in reads clean, closed, and opens to its provenan
   await expect(qa.locator('[data-provenance]')).toContainText('nmos_clean');
 });
 
-test('closed, the QA summary marks an error as an error, and a phone still shows the count', async ({
+test('closed, the QA summary marks an error as an error, counts each severity, and a phone still shows the count', async ({
   page,
 }) => {
   // The gate-voltage column written in millivolts: the data check reports an error, not a
@@ -231,7 +229,8 @@ test('closed, the QA summary marks an error as an error, and a phone still shows
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await expect(qa.locator('[data-qa-mark]')).toHaveAttribute('data-qa-mark', 'error');
   await expect(qa.locator('[data-qa-mark]')).toHaveText('✗');
-  await expect(qa.locator('[data-qa-count]')).toContainText('1 error');
+  // Each severity under its own word: the error, the warnings, and the note.
+  await expect(qa.locator('[data-qa-count]')).toHaveText(': 1 error, 2 warnings, 1 note');
   await expect(toggle).toHaveAccessibleName(/1 error/);
 
   // On a phone the line is cut short before the count is: the count is shown whole.
