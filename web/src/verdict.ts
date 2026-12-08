@@ -18,14 +18,15 @@ export interface VerdictLook {
 export type MapPattern = 'plain' | 'dots' | 'hatch' | 'cross';
 
 /** The four looks. A held verdict shares the look of the design verdict it stands beside:
- *  compliant with feasible, no operating point with infeasible (both are proved). */
+ *  compliant with feasible, no operating point with infeasible (both are proved). On a map a
+ *  non-compliant cell is hatched, an infeasible one cross-hatched, and an undetermined one plain. */
 export const LOOK: Readonly<Record<AnyVerdict, VerdictLook>> = {
   feasible: { cls: 'v-ok', glyph: '✓', pattern: 'plain' },
   compliant: { cls: 'v-ok', glyph: '✓', pattern: 'plain' },
-  'non-compliant': { cls: 'v-fail', glyph: '✗', pattern: 'dots' },
+  'non-compliant': { cls: 'v-fail', glyph: '✗', pattern: 'hatch' },
   infeasible: { cls: 'v-proved', glyph: '⊘', pattern: 'cross' },
   'no-operating-point': { cls: 'v-proved', glyph: '⊘', pattern: 'cross' },
-  undetermined: { cls: 'v-open', glyph: '?', pattern: 'hatch' },
+  undetermined: { cls: 'v-open', glyph: '?', pattern: 'plain' },
 };
 
 /** The look of a value or a point that was not calculated: no verdict, an em dash, dimmed. */
