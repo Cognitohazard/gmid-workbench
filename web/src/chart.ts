@@ -738,20 +738,21 @@ export class ChartAdapter {
    *  narrow to spare one beside a plot of END_LABEL_MIN_PLOT. */
   private labelGutter(u: uPlot): number {
     if (!this.endLabels.some(Boolean)) return 0;
-    // The gutter holds the names, and a clip's words on the row under a name, in the smaller type;
-    // an envelope's segment that finds no room inside is named there too, with where it starts on
-    // the row under its name.
+    // The gutter is sized on the names and a clip's words, the rows every chart needs. It grows
+    // for the rows only some charts add (a line's two clips said together, an envelope's segment
+    // named there with where it starts) only where the plot keeps its room; else those rows are
+    // cut to fit, and never cost the names their gutter.
     const x = this.lastData.x;
-    const g = Math.max(
-      this.endGutter([
-        ...this.lastData.lineLabels
-          .map((_, i) => this.endText(i))
-          .filter((_, i) => this.endLabels[i]),
-        ...this.segmentNames(),
-      ]),
+    const base = this.endGutter([
+      ...this.lastData.lineLabels
+        .map((_, i) => this.endText(i))
+        .filter((_, i) => this.endLabels[i]),
+      ...(this.clipNotes ? [this.clipNotes.above, this.clipNotes.below] : []),
+    ]);
+    const extra = Math.max(
+      this.endGutter(this.segmentNames()),
       this.endGutter(
         [
-          ...(this.clipNotes ? [this.clipNotes.above, this.clipNotes.below] : []),
           ...(this.clipNotes && this.strips
             ? [joinClips(this.clipNotes.above, this.clipNotes.below)!]
             : []),
@@ -761,7 +762,15 @@ export class ChartAdapter {
       ),
     );
     // The y axis takes about 60 px on the left.
-    return u.width - g - 60 >= END_LABEL_MIN_PLOT ? g : 0;
+    const room = (g: number): boolean => u.width - g - 60 >= END_LABEL_MIN_PLOT;
+    const g = room(Math.max(base, extra)) ? Math.max(base, extra) : room(base) ? base : 0;
+    // How much wider the names could be set and still leave the plot its room (CSS px): published
+    // so a test can hold a narrow chart to keeping its labels in a wider font than its own.
+    this.el.dataset.gutterSpare = g
+      ? String(Math.round(u.width - 60 - END_LABEL_MIN_PLOT - base))
+      : '';
+    this.el.dataset.gutterNames = g ? String(base - 26) : '';
+    return g;
   }
 
   /** The names of the envelope's segments that are named before its end, in order. */

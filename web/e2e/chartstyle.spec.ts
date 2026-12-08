@@ -472,8 +472,12 @@ test('margin chart: a narrow plot still carries two or more x ticks', async ({ p
   const chart = sp.locator('.pchart');
   await expect(chart).toHaveAttribute('data-x-ticks', /^\d+$/, { timeout: 60_000 });
   expect(Number(await chart.getAttribute('data-x-ticks'))).toBeGreaterThanOrEqual(2);
-  // Narrow, the labels inside the plot still clear every line.
+  // Narrow, the chart keeps its labels, with room to spare for a wider font than this machine's:
+  // the names could be set a quarter wider and the plot would still keep its least width.
   await expect(chart).toHaveAttribute('data-end-labels', /slew rate/);
+  const spare = Number(await chart.getAttribute('data-gutter-spare'));
+  const names = Number(await chart.getAttribute('data-gutter-names'));
+  expect(spare).toBeGreaterThanOrEqual(0.25 * names);
   const placed = JSON.parse((await chart.getAttribute('data-end-labels')) ?? '[]') as EndLabel[];
   shortInside(placed);
   onceInChart(placed);
