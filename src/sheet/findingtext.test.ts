@@ -179,6 +179,43 @@ describe('the fix, kind by kind, on a table whose drain voltages start at 0.3 V'
     expect(fixes.filter((f) => f.startsWith('Declare no-channel-length-modulation'))).toEqual([]);
   });
 
+  it('names no declaration for a set inside a block, where none changes how the set is solved', () => {
+    // A block's searches never start from the simplified circuit, and a declaration on the parent
+    // or on the block's entry may already cover it: the fix names none, wherever one is declared.
+    const ota = sheet('otas/telescopic-cascode-ota.json');
+    const top = (over: object, entry: object = {}) =>
+      runSheet(
+        {
+          title: 'top',
+          polarity: 'n',
+          params: [{ name: 'k', value: 1 }],
+          equations: [],
+          checks: [],
+          blocks: [{ name: 'ota', doc: ota, ...entry }],
+          ...over,
+        },
+        short,
+        undefined,
+        REFS,
+      );
+    for (const res of [
+      top({}),
+      top({ simplifications: ['no-channel-length-modulation'] }),
+      top({}, { simplifications: ['no-channel-length-modulation'] }),
+    ]) {
+      const texts = lists(res).flatMap(({ items }) =>
+        items
+          .filter((i) => i.status !== 'ok')
+          .map((i) => describeItem(i, [], { list: items, design: res.items })),
+      );
+      expect(texts.length).toBeGreaterThan(0);
+      expect(texts.filter((f) => f.fixText?.startsWith('Declare'))).toEqual([]);
+      expect(
+        texts.flatMap((f) => f.lines).filter((l) => /simplification declared/.test(l)),
+      ).toEqual([]);
+    }
+  });
+
   it('names none where the points a search tried fail on different parts: no one change is shown to clear them', () => {
     const { item, items } = find(
       run('otas/gain-boosted-cascode-ota.json'),

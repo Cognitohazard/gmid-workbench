@@ -4567,6 +4567,7 @@ function settle(
   const share = (i: number): number => moves[i] / set[i].span;
   let worst = 0;
   for (let i = 1; i < set.length; i++) if (share(i) > share(worst)) worst = i;
+  const declared = declaredOn(ctx.doc);
   return {
     ok: false,
     res: res as SheetResult,
@@ -4578,7 +4579,7 @@ function settle(
           ctx.doc,
           set.map((o) => o.p.name),
         ),
-        ...(declaredOn(ctx.doc).length ? { declared: declaredOn(ctx.doc) } : {}),
+        ...(declared.length ? { declared } : {}),
         why: {
           kind: 'sweeps',
           sweeps: solveSweeps,
