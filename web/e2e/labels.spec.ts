@@ -274,7 +274,7 @@ test('sheet panel: a corner chip says an advisory fails there, and keeps its ver
   // The input headroom is advisory, and it fails only at the top of the common-mode range.
   const chip = sp.locator('.sedge[data-range-end]', { has: page.locator('[data-advisory-fails]') });
   await expect(chip).toHaveCount(1);
-  await expect(chip.locator('[data-advisory-fails]')).toHaveText('· ✗ 1 advisory fails ·');
+  await expect(chip.locator('[data-advisory-fails]')).toHaveText('✗ 1 advisory fails');
   await expect(chip).toContainText('CM_dc = 1.35 V');
   await expect(chip).toHaveAttribute('data-verdict', 'non-compliant');
   await expect(sp.locator('.sedge[data-design-point] [data-advisory-fails]')).toHaveCount(0);
@@ -320,7 +320,7 @@ test('a held design that complies with a corner open says its requirements hold 
   // design values, and the open corner is said apart.
   const lead = sp.locator('[data-verdict-sentence] .slead');
   await expect(lead).toContainText(
-    /^Compliant at ss · −40\u00a0°C, with the hardware sized at tt: every requirement holds with its design values\./,
+    /^Compliant at ss\u00a0·\u00a0−40\u00a0°C, with the hardware sized at tt: every requirement holds with its design values\./,
   );
   await expect(lead).not.toContainText('design point');
   await expect(lead.locator('[data-open-corner]')).toHaveText(

@@ -14,6 +14,7 @@
     conditionKeyOf,
     conditionLabelIn,
     conditionPartText,
+    CONDITION_SEP,
     conditionTextIn,
     sweepable as isSweepable,
     torn,
@@ -98,6 +99,7 @@
     VERDICT_WORDS,
     verdictText,
     unloadedDevice,
+    unresolvedDevice,
     describe as describeItem,
     failsBrief,
     tightestBrief,
@@ -796,6 +798,9 @@
         l.some((seg) => seg.ref && itemKey(seg.ref) === itemKey(f) && seg.ref.name === f.name),
       );
     for (const f of v.failed) {
+      // A device with no table to size on is said, with the blocks on it and its fix, in the
+      // verdict's own line (verdictText); its items are not said again.
+      if (unresolvedDevice(f)) continue;
       const list = f.end === undefined ? items : ends.find((e) => e.name === f.end)?.items;
       const item = itemAt(list, f);
       // An item the list does not hold still has its clause: the core's own sentence for it.
@@ -1205,14 +1210,15 @@
     return `${POINT_MARK[at]} ${pointWord(r.points[0])}`;
   };
   /** How many of the row's corners comply — the design point and each range end, the same
-   *  corners the "corners checked" total counts — with the worst outcome's mark. */
-  const rangeCell = (r: ConditionRun): string => {
+   *  corners the "corners checked" total counts — with the worst outcome's mark: the count
+   *  before "corners comply", or '' where the row has no range ends. */
+  const rowCornerCount = (r: ConditionRun): string => {
     if (r.points.length < 2) return '';
     const worst = (['does-not-comply', 'no-answer', 'not-run', 'complies'] as const).find((st) =>
       r.points.some((e) => e.state === st),
     )!;
     const ok = r.points.filter((e) => e.state === 'complies').length;
-    return `${POINT_MARK[worst]} ${ok} of ${r.points.length} corners comply`;
+    return `${POINT_MARK[worst]} ${ok} of ${r.points.length}`;
   };
   /** The range cell's tooltip: each range end of the row, named, with its answer. */
   const rangeTitle = (r: ConditionRun): string =>
@@ -1230,7 +1236,7 @@
   /** A condition as the corner table writes it: its corner, then its temperature. */
   const condCell = (key: ConditionKey): string => {
     const parts = Object.entries(key).map(([k, v]) => conditionPartText(k, v));
-    return parts.length ? parts.join(' · ') : condText(key);
+    return parts.length ? parts.join(CONDITION_SEP) : condText(key);
   };
   /** The row's detail in one line, from the run's own records: the range end that fails worst or
    *  has no answer, with its state, and what binds at the design point. The engine's full text
@@ -1355,9 +1361,8 @@
    *  the designer left out, so an axis added later counts until it is left out in its turn. */
   const sheetAxes = $derived((rr.doc.operatingAxes ?? []).map((a) => a.param));
   /** The head of the corner table's range column: the operating axes it reads. */
-  const cornerAxesHead = $derived(
-    sheetAxes.length ? `${sheetAxes.join(', ')} corners` : 'Range ends',
-  );
+  const cornerAxesWords = $derived(sheetAxes.join(', '));
+  const cornerAxesHead = $derived(cornerAxesWords ? `${cornerAxesWords} corners` : 'Range ends');
   const sheetEnds = $derived((rr.doc.operatingRange ?? []).map((e) => e.name));
   const toggleOut = (list: readonly string[], name: string): string[] =>
     list.includes(name) ? list.filter((n) => n !== name) : [...list, name];
@@ -1854,6 +1859,22 @@
   // fall outside the window, so every feasibility edge survives; the data stays true (the chart
   // clips the view, the numbers are not clamped) and the checks table carries exact values.
   const MARGIN_CLIP = 100;
+  /** Where a margin line leaves the window, as its key says it: "above 100 %" or "below −100 %",
+   *  both in the order the line makes them; '' where it stays inside. The chart's end labels say
+   *  the same where they are drawn; the key says it always, so it carries every clip where the
+   *  names fall back to it. */
+  const clipsOf = (pct: readonly (number | null)[]): string => {
+    const above = pct.findIndex((m) => m != null && m * 100 > MARGIN_CLIP);
+    const below = pct.findIndex((m) => m != null && m * 100 < -MARGIN_CLIP);
+    const said = [
+      { at: above, text: `above ${MARGIN_CLIP}\u00a0%` },
+      { at: below, text: `below −${MARGIN_CLIP}\u00a0%` },
+    ].filter((c) => c.at >= 0);
+    return said
+      .sort((a, b) => a.at - b.at)
+      .map((c) => c.text)
+      .join(', ');
+  };
   /** One style per drawn line, in the order the chart strokes them; the key reads the same. */
   const lineStyles = $derived.by((): LineStyle[] => {
     if (!swept) return [];
@@ -3985,7 +4006,7 @@
               <th role={ROLE.columnheader}>Condition</th>
               <th role={ROLE.columnheader}>Sized</th>
               <th role={ROLE.columnheader}>Verdict</th>
-              {#if hasRange}<th role={ROLE.columnheader}>{cornerAxesHead}</th>{/if}
+              {#if hasRange}<th role={ROLE.columnheader} data-range-head>{cornerAxesHead}</th>{/if}
               <th role={ROLE.columnheader}>Detail</th>
             </tr>
           </thead>
@@ -3994,6 +4015,7 @@
               {@const detail = runDetail(r)}
               {@const summary = runSummary(r)}
               {@const notes = rowNotes(r)}
+              {@const count = rowCornerCount(r)}
               <tr
                 role={ROLE.row}
                 class="st-{runClass(r)}"
@@ -4006,7 +4028,9 @@
                 >
                 <td role={ROLE.cell} class="ccl">{centreCell(r)}</td>
                 {#if hasRange}<td role={ROLE.cell} class="ccv" title={rangeTitle(r)}
-                    >{rangeCell(r)}</td
+                    >{#if count}{count}
+                      {#if cornerAxesWords}<span class="caxes">{`${cornerAxesWords} `}</span
+                        >{/if}corners comply{/if}</td
                   >{/if}
                 <td role={ROLE.cell} class="ccd"
                   >{#if notes.length}⚠&nbsp;{/if}{summary}{#if (detail && detail !== summary) || notes.length}
@@ -4313,13 +4337,15 @@
           dpt?.state === 'complies' ? undefined : dpt?.error ? undefined : reasonLines[0]}
         <!-- An advisory never decides a corner's verdict, but one that fails there is said beside
              it, with the advisory check's mark, so "compliant" never hides it. -->
-        {#snippet advisoryFails(checks: readonly CheckResult[], then = '')}
+        <!-- Every corner chip reads one way: its verdict, then a "·" before the next segment. -->
+        {#snippet advisoryFails(checks: readonly CheckResult[])}
           {@const n = checks.filter((c) => c.kind === 'advisory' && c.status === 'fail').length}
           {#if n}<span class="advf" data-advisory-fails={n}
-              >· <span class="g">{CHIP.fail}</span>
+              ><span class="g">{CHIP.fail}</span>
               {n}
-              {n === 1 ? 'advisory fails' : 'advisories fail'}{then}</span
-            >{/if}
+              {n === 1 ? 'advisory fails' : 'advisories fail'}</span
+            >
+            ·{/if}
         {/snippet}
         <div class="sedges">
           <span class="glabel" title={CONTROL_HELP.operatingRange}
@@ -4332,10 +4358,11 @@
               >{dlook.glyph}
               {(loadContext(dv) ? capital : String)(VERDICT_WORDS[dv])}{loadContext(dv)}</span
             >
+            ·
             {#if dpt?.state === 'complies' || dpt?.state === 'does-not-comply'}{@render advisoryFails(
                 res.checks,
               )}{/if}
-            · {designPointName(res.values)}
+            {designPointName(res.values)}
             {#if missingDevices.length}<i data-load-short
                 >· blocks {missingDevices.flatMap((m) => m.blocks).join(', ')}</i
               >{:else if dline}<i>{@render line(dline)}</i>{:else if dpt?.error}<i>{dpt.error}</i
@@ -4358,9 +4385,9 @@
                   ? ` ${VERDICT_WORDS[v ?? 'not-calculated']}`
                   : ''}</span
               >
+              ·
               {#if e.state === 'complies' || e.state === 'does-not-comply'}{@render advisoryFails(
                   e.checks,
-                  ' ·',
                 )}{/if}
               {endName(e.name)}{#if rangeEndWarns(e).length || e.assumedSource?.length}&nbsp;⚠{/if}
               {#if v === 'compliant'}<i>{rangeEndSolved(e)}</i>{:else if lines.length}<i
@@ -4385,11 +4412,11 @@
                   data-verdict={w}
                 >
                   <span class="vbadge {lk.cls}">{lk.glyph} {VERDICT_WORDS[w]}</span>
+                  ·
                   {#if pt.state === 'complies' || pt.state === 'does-not-comply'}{@render advisoryFails(
                       (pt.rangeEnd === undefined
                         ? r.result?.checks
                         : r.result?.rangeEnds?.find((e) => e.name === pt.rangeEnd)?.checks) ?? [],
-                      ' ·',
                     )}{/if}
                   {pt.rangeEnd !== undefined
                     ? endName(pt.rangeEnd)
@@ -4554,6 +4581,7 @@
                 <span class="klabel">{g.label}</span>
                 {#each members as { r, i } (i)}
                   {@const flat = levelLine(r.marginPct)}
+                  {@const clips = clipsOf(r.marginPct)}
                   <span
                     class="kitem"
                     class:req={r.kind === 'spec'}
@@ -4563,8 +4591,13 @@
                     data-level={flat ? '' : undefined}
                     title={flat ? `${seriesLabel(r)} does not move with ${active}` : undefined}
                     data-folded={folded.hidden.has(i) ? '' : undefined}
-                    >{#if !folded.hidden.has(i)}<i style={swatchStyle(lineStyles[i])}
-                      ></i>{/if}{seriesLabel(r)}{#if flat}&nbsp;·&nbsp;level{/if}</span
+                    >{#if !folded.hidden.has(i)}<i style={swatchStyle(lineStyles[i])}></i>{/if}<span
+                      class="ktext"
+                      >{seriesLabel(r)}{#if flat}&nbsp;·&nbsp;level{/if}{#if clips}&nbsp;<span
+                          class="kclip"
+                          data-clip={clips}>·&nbsp;{clips}</span
+                        >{/if}</span
+                    ></span
                   >
                 {/each}
               </span>
@@ -5733,6 +5766,11 @@
   .scorntab .ccv {
     white-space: nowrap;
   }
+  /* The axes the corners are on: the column head names them wide; narrow, where the head is
+     hidden, the row names them itself. */
+  .scorntab .caxes {
+    display: none;
+  }
   .scorntab tr.st-ok .ccl {
     color: var(--ok);
   }
@@ -5781,6 +5819,13 @@
       border-bottom: 0;
       padding: 0;
     }
+    /* The axes make the count longer; it wraps inside the line rather than run past the panel. */
+    .scorntab .ccv {
+      white-space: normal;
+    }
+    .scorntab .caxes {
+      display: inline;
+    }
     /* An empty cell (a condition not sized) takes no place and no gap in the line. */
     .scorntab td:empty {
       display: none;
@@ -5807,9 +5852,11 @@
     gap: var(--s-1) var(--s-2);
     margin-top: var(--s-2);
   }
-  /* An advisory that fails at a corner, in the advisory hue: never a status colour. */
+  /* An advisory that fails at a corner, as the checks table marks an advisory row: muted text,
+     never a status colour. The advisory hue itself is too light for text (3.6:1 on the light
+     ground); muted text reads at 4.5:1 or more in both themes. */
   .advf {
-    color: var(--advisory);
+    color: var(--muted);
   }
   /* A corner chip holds its reason in full: it wraps, and is never cut. */
   .sedge {
@@ -5907,6 +5954,9 @@
   }
   .kitem {
     white-space: nowrap;
+  }
+  .kclip {
+    color: var(--muted);
   }
   .kitem i {
     flex: none;

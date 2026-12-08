@@ -6,7 +6,14 @@
 // level derived from it is fed back into the design. Pure data; zero DOM imports.
 
 import type { OutsideTable, QAWarning } from '../types';
-import type { DesignVerdict, HeldVerdict, Item, RelationField, Verdict } from './states';
+import type {
+  DesignVerdict,
+  HeldVerdict,
+  Item,
+  RelationField,
+  UnresolvedDevice,
+  Verdict,
+} from './states';
 import type { StructureFinding } from './gate';
 import { compileExpr, metaScalars, type FallbackNote, type NoiseSource } from '../derive';
 import { BASE_KEYS, BASE_QUANTITIES, DERIVED_QUANTITIES, SIZING_SCALARS } from '../namespace';
@@ -1704,6 +1711,9 @@ export interface SizingReport {
    *  width — is not a positive finite number at the operating point the table gives: which, and
    *  the value it came to. */
   notPositive?: { quantity: 'gm' | 'gm_id' | 'id' | 'W'; value: number };
+  /** No table was given to size on, and the caller said why (DeviceResolver.ownDevice): the
+   *  device, and the one fix (see UnresolvedDevice). */
+  unresolved?: { readonly name: string; readonly problem: UnresolvedDevice };
   /** Bias axes whose coordinate the engine ASSUMED (the namespace default) because the givens
    *  left them undeclared — an authored operating point and a filled-in one must be tellable
    *  apart. Reported rather than warned, so the UI can mark it in place; see

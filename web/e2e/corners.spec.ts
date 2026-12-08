@@ -154,7 +154,7 @@ test('device conditions: overlaying the corners is a chart menu control, absent 
   expect(errors).toEqual([]);
 });
 
-test('device conditions: two tables claiming one condition are an ambiguity nothing projects from', async ({
+test('device conditions: two tables claiming one condition are an ambiguity a sheet is told of, with its fix', async ({
   page,
 }) => {
   const errors: string[] = [];
@@ -170,25 +170,24 @@ test('device conditions: two tables claiming one condition are an ambiguity noth
   const qa = await qaList(page);
   await expect(qa.locator('[data-rule="device-duplicate-condition"]')).toHaveClass(/error/);
   await expect(qa).toContainText('remove all but one of them, or replace it explicitly');
-  await expect(qa).toContainText('no nominal condition');
+  // Not "designate one": designating does not settle a condition its tables are ambiguous at.
+  await expect(qa).not.toContainText('no nominal condition');
 
-  // And nothing evaluates there: a sheet asks for the nominal condition and is told the bench
-  // has not got one, rather than being handed whichever table loaded last.
+  // A sheet is still sized at that condition, never on whichever table loaded last: the engine
+  // reads its own device as having no table there, and the verdict says which device and the fix.
+  // No "designate" choice is offered: the condition is known; its tables are the problem.
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
-  await expect(sp.locator('[data-blocked="nominal"]')).toBeVisible();
-
-  // Designating one of the two does not resolve it either — the CONDITION is ambiguous, not the
-  // choice between two conditions.
-  await sp.locator('.snomctl button').first().click();
-  await expect(page.locator('#qa-list')).toContainText('claimed by more than one table');
-  await expect(sp.locator('[data-blocked="nominal"]')).toBeVisible();
+  await expect(sp.locator('[data-blocked="nominal"]')).toHaveCount(0);
+  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
+  await expect(sp.locator('[data-verdict-sentence]')).toContainText(
+    'More than one table of the device nmos_demo claims this condition, and this sheet is sized on it. Remove all but one of them.',
+  );
 
   // Removing one settles it, and the design evaluates again.
   await openSettings(page, 'stored');
   await storedRows(page).nth(1).locator('[data-delete-table]').click();
   await closeSettings(page);
-  await expect(sp.locator('[data-blocked="nominal"]')).toHaveCount(0);
   await expect(sp.locator('[data-feasibility]')).toHaveText(/feasible|non-compliant/);
 
   expect(errors).toEqual([]);
@@ -263,6 +262,84 @@ test('a block whose device more than one table claims at the sizing condition: t
   const sized = sp.locator('[data-corner-row="tt"]');
   await expect(sized.locator('.ccl')).toHaveText('? undetermined');
   await expect(sized.locator('.ccd')).not.toContainText('not calculated');
+  expect(errors).toEqual([]);
+});
+
+test('a device whose only condition more than one table claims: the sheet is sized there, and told the fix', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await load(page, 'twice-a.mostab.csv', 'twice-b.mostab.csv');
+  await page.locator('.load input[type=file]').setInputFiles({
+    name: 'gain.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(
+      JSON.stringify({
+        title: 'Gain on its own device',
+        formatVersion: 2,
+        nodes: 'none',
+        polarity: 'n',
+        params: [{ name: 'L', value: 5e-7 }],
+        givens: { L: 'L', gm_id: '12', id: '2e-5', vds: '0.5' },
+        equations: [{ name: 'A', expr: 'gm_gds' }],
+        checks: [],
+      }),
+    ),
+  });
+  await addSheet(page);
+  const sp = page.locator('.grid .panel').last();
+  await pickSheet(sp, 'Gain on its own device');
+  // Never "not calculated", and no designate choice: the badge is the engine's verdict, and the
+  // line names the device and its fix.
+  await expect(sp.locator('[data-blocked="nominal"]')).toHaveCount(0);
+  const badge = sp.locator('[data-feasibility]').first();
+  await expect(badge).toHaveAttribute('data-verdict', 'undetermined');
+  await expect(sp.locator('[data-verdict-sentence]')).toContainText(
+    'More than one table of the device nmos_twice claims this condition, and this sheet is sized on it. Remove all but one of them.',
+  );
+});
+
+test('a sheet sized where more than one table of its own device claims the condition: the engine says so, and its fix', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.goto('/');
+  // nmos_twice: two tables at tt, one at ss. With ss designated nominal the bench has a nominal,
+  // and the design can still be asked to size at tt.
+  await load(page, 'twice-a.mostab.csv', 'twice-b.mostab.csv', 'twice-ss.mostab.csv');
+  await designateNominal(page, 'ss@-40');
+  await page.locator('.load input[type=file]').setInputFiles({
+    name: 'gain.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(
+      JSON.stringify({
+        title: 'Gain on its own device',
+        formatVersion: 2,
+        nodes: 'none',
+        polarity: 'n',
+        params: [{ name: 'L', value: 5e-7 }],
+        givens: { L: 'L', gm_id: '12', id: '2e-5', vds: '0.5' },
+        equations: [{ name: 'A', expr: 'gm_gds' }],
+        checks: [],
+      }),
+    ),
+  });
+  await addSheet(page);
+  const sp = page.locator('.grid .panel').last();
+  await pickSheet(sp, 'Gain on its own device');
+  await sp.locator('[data-corner-conditions] [data-mode="chosen"]').click();
+  await sp.locator('[data-corner-condition="tt"] input').check();
+  await sp.locator('[data-corner-condition="ss@-40"] input').uncheck();
+  await sp.locator('[data-corner-base]').selectOption({ label: 'tt' });
+
+  // Sized at tt, the design reads the engine's verdict, with the device and its fix.
+  const badge = sp.locator('[data-feasibility]').first();
+  await expect(badge).toHaveAttribute('data-verdict', 'undetermined');
+  await expect(sp.locator('[data-verdict-sentence]')).toContainText(
+    'More than one table of the device nmos_twice claims this condition, and this sheet is sized on it. Remove all but one of them.',
+  );
+  await expect(sp.locator('[data-load-prompt]')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
@@ -382,7 +459,7 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   // Every check row says where that check is tightest over the points measured: the gain target
   // is missed where the design is held, at its own operating point.
   await expect(sp.locator('[data-worst-at="gain-spec"]')).toContainText(
-    /^worst −\d+\u00a0% at ss · −40\u00a0°C$/,
+    /^worst −\d+\u00a0% at ss\u00a0·\u00a0−40\u00a0°C$/,
   );
   // The tightest margin over the set names its check; no hard check sits exactly on its limit
   // here, so the line names none.
@@ -426,6 +503,8 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   await sp.locator('[data-corner-base]').selectOption({ label: 'ss · −40 °C' });
   await expect(sp.locator('.scorntab')).toHaveCount(0);
   await expect(sp.locator('.scond')).toHaveText('at ss · −40 °C');
+  // The condition never breaks inside: its spaces are no-break spaces.
+  expect(await sp.locator('.scond').textContent()).toContain('ss\u00a0·\u00a0−40\u00a0°C');
   // Sized at a corner, the badge says so: this is not the nominal design.
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
   await expect(sp.locator('[data-badge-stamp]')).toHaveText('sized at ss · −40 °C');
@@ -1098,4 +1177,21 @@ test('corner table at 400 px: every row reads whole inside the panel, its detail
       .map((td) => getComputedStyle(td).display),
   );
   for (const d of gaps) expect(d).toBe('none');
+  // With the column heads hidden, a row's corner count names the axes its heading names; the
+  // condition reads with its temperature set off from the unit.
+  const head = (await sp.locator('.scorntab [data-range-head]').textContent())!.trim();
+  expect(head).toMatch(/ corners$/);
+  const count = rows.first().locator('.ccv');
+  const [mark, ok, , of] = (await count.innerText()).split(' ');
+  expect(await count.innerText()).toBe(`${mark} ${ok} of ${of} ${head} comply`);
+  expect(Number(of)).toBeGreaterThan(1);
+  await expect(rows.first().locator('.ccond')).toHaveText(/\s·\s27\s°C$/);
+  // Wide, the heading names them and the row does not repeat it.
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect
+    .poll(() =>
+      sp.locator('.scorntab [data-range-head]').evaluate((th) => th.getBoundingClientRect().width),
+    )
+    .toBeGreaterThan(20);
+  expect(await count.innerText()).toMatch(/^\S+ \d+ of \d+ corners comply$/);
 });

@@ -14,6 +14,7 @@ import {
   conditionOf,
   conditionPart,
   conditionPartText,
+  CONDITION_SEP,
   type ConditionKey,
   type CornerSelection,
   sanitizeSheet as loadSheet,
@@ -122,7 +123,7 @@ export function deviceKey(t: DeviceTable): string {
 export function tableConditionText(t: DeviceTable): string {
   return Object.entries(conditionOf(t.id))
     .map(([name, v]) => assumed(t, name, conditionPartText(name, v)))
-    .join(' · ');
+    .join(CONDITION_SEP);
 }
 
 const assumed = (t: DeviceTable, field: string, text: string): string =>
