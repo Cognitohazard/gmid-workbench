@@ -266,6 +266,8 @@ export class ChartAdapter {
     this.endLabels = nextLabels;
     this.spans = data.spans ?? [];
     this.clipNotes = data.clipNotes;
+    // Tick words are made only when a scale moves, so a change of form alone rebuilds.
+    const samePlain = this.plain.x === !!data.xPlain && this.plain.y === !!data.yPlain;
     this.plain = { x: !!data.xPlain, y: !!data.yPlain };
     this.marks = data.marks ?? [];
     this.xLog = eff.x;
@@ -279,6 +281,7 @@ export class ChartAdapter {
       sameLabels &&
       sameScale &&
       sameRange &&
+      samePlain &&
       this.u.series.length - 1 === data.lines.length
     ) {
       this.u.setData(aligned(data)); // resetScales: true — refit to the new quantity's range
@@ -843,6 +846,8 @@ export class ChartAdapter {
       leader: boolean;
       clear?: boolean;
       noteY?: number;
+      route?: number[];
+      box?: number[];
     }[] = [];
 
     // The gutter: set apart by the least movement, each joined to its exit by a leader where it
@@ -861,12 +866,21 @@ export class ChartAdapter {
       }
       const fromEdge = exitX < right - 1;
       const leader = fromEdge || Math.abs(y - exitY) > 2 * dpr;
-      if (fromEdge) leaderTo(i, exitX, exitY, right, exitY, x0 - 2 * dpr, y);
-      else if (leader) leaderTo(i, right, exitY, x0 - 2 * dpr, y);
+      const route = fromEdge
+        ? [exitX, exitY, right, exitY, x0 - 2 * dpr, y]
+        : [right, exitY, x0 - 2 * dpr, y];
+      if (leader) leaderTo(i, ...route);
       swatch(i, x0, y);
       ctx.fillStyle = this.tok.ink;
       ctx.fillText(fitText(ctx, this.endText(i), maxText), x0 + 16 * dpr, y);
-      placed.push({ name: this.endText(i), clip, labelY: y / dpr, exitY: exitY / dpr, leader });
+      placed.push({
+        name: this.endText(i),
+        clip,
+        labelY: y / dpr,
+        exitY: exitY / dpr,
+        leader,
+        ...(fromEdge ? { route: route.map((v) => Math.round(v / dpr)) } : {}),
+      });
     }
     for (const { e, at, two } of inside) {
       const { from, y, box } = at;
@@ -884,6 +898,7 @@ export class ChartAdapter {
         exitY: e.exitY / dpr,
         leader,
         clear: !onLine(box),
+        box: [box.x0, box.y0, box.x1, box.y1].map((v) => Math.round(v / dpr)),
       });
     }
     ctx.restore();

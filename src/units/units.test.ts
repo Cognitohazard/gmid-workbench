@@ -298,6 +298,11 @@ describe('formatPlainTicks', () => {
     expect(formatPlainTicks([5e5, 1e6, 1.5e6])).toEqual(['5e5', '1e6', '1.5e6']);
     expect(formatPlainTicks([2e-4, 4e-4, 6e-4])).toEqual(['2e-4', '4e-4', '6e-4']);
   });
+  it('chooses the form on the largest tick as written', () => {
+    expect(formatPlainTicks([0, 5e5, 999999.7])).toEqual(['0', '5e5', '1e6']);
+    expect(formatPlainTicks([0, 0.0009999999])).toEqual(['0', '0.001']);
+    expect(formatPlainTicks([-1e6, 0, 1e6])).toEqual(['-1e6', '0', '1e6']);
+  });
   it('reads a tick that is zero but for rounding as 0, and leaves a gap for a non-finite one', () => {
     expect(formatPlainTicks([-1e-17, 0.1, NaN])).toEqual(['0', '0.1', null]);
   });

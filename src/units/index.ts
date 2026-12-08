@@ -342,8 +342,10 @@ export function formatAxisTicks(
  * that is not finite is null; a tick that is zero but for rounding reads 0.
  */
 export function formatPlainTicks(values: readonly number[], sig = 6): (string | null)[] {
+  // The form is chosen on the largest tick as written: 999999.7 is 1e6, 0.0009999999 is 0.001.
   const big = Math.max(0, ...values.filter(Number.isFinite).map(Math.abs));
-  const exp = big > 0 && (big < 1e-3 || Number(big.toPrecision(sig)) >= 1e6);
+  const top = Number(big.toPrecision(sig));
+  const exp = top > 0 && (top < 1e-3 || top >= 1e6);
   return values.map((v) => {
     if (!Number.isFinite(v)) return null;
     if (Math.abs(v) < big * 1e-9) return '0';

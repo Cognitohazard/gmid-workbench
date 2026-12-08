@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { segmentHitsBox } from '../src/labelgeom';
 import { confirmImport, curves, loadDemo, pickQuantity, pickSheet, addSheet } from './helpers';
 
 /** A label as the chart publishes it (data-end-labels); clear is set for one inside the plot. */
@@ -10,6 +11,8 @@ type EndLabel = {
   leader: boolean;
   clear?: boolean;
   noteY?: number;
+  route?: number[];
+  box?: number[];
 };
 
 // The chart style: series take the colour tokens --s1 to --s4 in a fixed order, and the margin
@@ -397,6 +400,20 @@ test('margin chart: a narrow plot still carries two or more x ticks', async ({ p
   const placed = JSON.parse((await chart.getAttribute('data-end-labels')) ?? '[]') as EndLabel[];
   for (const p of placed.filter((p) => p.clear !== undefined))
     expect(p.clear, `${p.name} clears every line`).toBe(true);
+  // A label sent to the gutter from an edge is joined to its exit by a leader that crosses no
+  // label inside the plot.
+  const routed = placed.filter((p) => p.route);
+  expect(routed.length).toBeGreaterThan(0);
+  for (const r of routed)
+    for (const p of placed.filter((p) => p.box)) {
+      const [x0, y0, x1, y1] = p.box!;
+      const ps = r.route!;
+      for (let k = 0; k + 3 < ps.length; k += 2)
+        expect(
+          segmentHitsBox(ps[k], ps[k + 1], ps[k + 2], ps[k + 3], { x0, y0, x1, y1 }),
+          `${r.name}'s leader crosses ${p.name}`,
+        ).toBe(false);
+    }
 });
 
 test('chart: an axis whose unit is a pure number reads plain numbers, never a prefix', async ({
