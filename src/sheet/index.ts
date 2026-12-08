@@ -424,6 +424,21 @@ export function bindingCheck(res: {
 }
 
 /**
+ * The TIGHTEST REQUIREMENT of one run: the requirement (a `spec` check, the Requirements group of
+ * the checks table) with the smallest finite relative margin anywhere in the composition, by the
+ * same walk and tree-keyed ids as limitingCheck. A physical limit or an advisory check is never
+ * it: this is what a design that holds says of the specification it meets. A block's requirement
+ * is named by its path (`amp.gain-spec`), so a reader that speaks only of the sheet's own
+ * requirements can tell when a block's is tighter. `undefined` when no requirement has a margin.
+ */
+export function tightestRequirement(res: {
+  checks: readonly CheckResult[];
+  blocks?: readonly SheetBlockReport[];
+}): { id: string; marginPct: number } | undefined {
+  return worstBy(ownChecks(res), (rr) => rr.kind === 'spec' && isMeasurable(rr));
+}
+
+/**
  * The LIMITING check of one run: the hard check with the smallest finite relative margin
  * anywhere in the composition, whatever its status — the same walk and the same tree-keyed ids as
  * bindingCheck, over a wider net. The two answer different questions and are kept apart on

@@ -19,8 +19,8 @@
     engineSolved,
     bindingCheck,
     limitingCheck,
+    tightestRequirement,
     treeCheckResults,
-    REGION_CHECK_ID,
     rangeEndCheck,
     rangeEndNames,
     rangePoints,
@@ -92,6 +92,7 @@
     verdictText,
     describe as describeItem,
     failsBrief,
+    tightestBrief,
     findingLines,
     checkLabelOf,
     checkUnitOf,
@@ -1344,27 +1345,19 @@
   // table below at all. Core owns the definition, so the badge and the 2-D map's per-cell cause
   // can never disagree about which check binds.
   const binding = $derived(result ? bindingCheck(result) : undefined);
-  /** The requirement that decides a design that holds, in one line: the check the badge reads
-   *  (the binding one, else the one closest to its limit), its value against its limit and its
-   *  margin, quoted from that check's own record so the headline and the badge never disagree. */
+  /** The requirement a design that holds is closest to breaking: the tightest of the Requirements
+   *  group (a physical limit or advisory check is not a requirement), its value against its limit
+   *  and its margin, quoted from that check's own result. Only the sheet's own: where a block's
+   *  requirement is the tightest, naming a requirement of this sheet would be a wrong claim, and the
+   *  block's is told in its card. */
   const tightest = $derived.by((): Line | undefined => {
-    const b = result && (binding ?? limitingCheck(result));
+    const b = result && tightestRequirement(result);
     const c = b && treeCheckResults({ checks: result!.checks, blocks: result!.blocks }).get(b.id);
-    // The sheet's own checks only: a block's check is named by its card, as the verdict line
-    // names one (reasonOf), and here would read in another form than the badge's.
     if (!c || c.id !== b.id) return undefined;
-    // The check a declared region adds compares voltages the sheet writes no unit for.
-    const side = (x: number) =>
-      c.id === REGION_CHECK_ID ? valueText(x, 'V') : checkSideText(rr.doc, c.id, x);
-    const data = {
-      text: { lhs: '', op: c.op, rhs: '' },
-      lhs: c.lhsValue,
-      rhs: c.rhsValue,
-      margin: c.margin,
-      marginPct: c.marginPct,
-      hard: true,
-    };
-    return failsBrief(data, { kind: 'requirement', path: [], name: c.id }, side);
+    const sides = { op: c.op, lhs: c.lhsValue, rhs: c.rhsValue, marginPct: c.marginPct };
+    return tightestBrief(sides, { kind: 'requirement', path: [], name: c.id }, (x) =>
+      checkSideText(rr.doc, c.id, x),
+    );
   });
 
   // ── Sensitivity readout: the missing half of a margin. A margin says how much room is left;
@@ -3279,10 +3272,9 @@
             <b class="vw {wordClass(v)}">{capital(VERDICT_WORDS[v ?? 'not-calculated'])}</b
             >{verdictStamp}{#if lead.length}:
               {#each lead as l, k (k)}<span class="sl">{@render line(l)}</span
-                >{/each}{:else if v === 'feasible' || v === 'compliant'}: every requirement holds.{:else}.{/if}
-            {#if v === 'feasible' && !lead.length && tightest}<span class="sl" data-tightest
-                >{@render line(tightest)}.</span
-              >{/if}{#if v === 'feasible' || v === 'compliant'}{@render openCornerLines()}{/if}
+                >{/each}{:else if v === 'feasible' || v === 'compliant'}: every requirement holds{#if v === 'feasible' && tightest};
+                <span data-tightest>{@render line(tightest)}</span>{/if}.{:else}.{/if}
+            {#if v === 'feasible' || v === 'compliant'}{@render openCornerLines()}{/if}
           </p>
           <!-- Everything past the lead — the search steps, a run that did not complete — is one
                click away, so the verdict stays a few lines and the controls follow it. -->
