@@ -342,6 +342,9 @@ export interface PointPlace {
   readonly doc?: SheetDoc;
   /** How a device binding a block names is written (conditionIssueText); as stored without one. */
   readonly nameBinding?: BindingNamer;
+  /** The items of the run that sized the design, for why a held point waits on it
+   *  (noDesignClause); without them, it is said to have no design. */
+  readonly base?: readonly Item[];
 }
 
 /**
@@ -354,7 +357,7 @@ export interface PointPlace {
  * - A point with no verdict: that the engine did not calculate or run it, and why.
  */
 export function pointText(place: PointPlace): Said {
-  const { run, index, device, doc, nameBinding } = place;
+  const { run, index, device, doc, nameBinding, base } = place;
   const point: CompliancePoint | undefined = run.points[index];
   const notes = notesOf(device, [run.key]);
   if (!point) return { lines: [], notes: [] };
@@ -379,7 +382,7 @@ export function pointText(place: PointPlace): Said {
     return said(
       noDesignToHold(run)
         ? [
-            t`The engine did not calculate the held design at ${where}, because ${noDesignClause()}.`,
+            t`The engine did not calculate the held design at ${where}, because ${noDesignClause(base)}.`,
           ]
         : issueLines(run, device, nameBinding),
     );
@@ -416,7 +419,7 @@ export function pointText(place: PointPlace): Said {
     ]);
   // A condition declined before anything ran: its range ends were never run.
   const ran = t`The engine did not run range end ${nm(name)} at ${where}`;
-  return said(noDesignToHold(run) ? [t`${ran}, because ${noDesignClause()}.`] : [t`${ran}.`]);
+  return said(noDesignToHold(run) ? [t`${ran}, because ${noDesignClause(base)}.`] : [t`${ran}.`]);
 }
 
 /** Whether a condition was declined because the design was not evaluated where it is sized. */
@@ -610,7 +613,7 @@ export function conditionIssueText(
     case 'no-design':
       return issue.reason === 'no-design-at-base'
         ? said([
-            t`The engine did not run ${where}, because ${noDesignClause()}.`,
+            t`The engine did not run ${where}, because ${noDesignClause(design)}.`,
             ...issue.on.flatMap((r) => {
               const i = design && pointedAt(r, design);
               return i ? [designLine(i)] : [];

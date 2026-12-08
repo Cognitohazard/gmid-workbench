@@ -7,7 +7,7 @@
 //   - a fixed SI prefix on a quotient's denominator: `V/µs` for V/s.
 // Anything else is not a display unit of that quantity, and the value is shown in its own unit.
 
-import { formatQuantity, formatTick, parseSI } from './index';
+import { formatQuantity, formatTick, isPureNumberUnit, parseSI, plainNumber } from './index';
 
 /** SI prefix → power of ten, as a display unit may fix one. */
 const PREFIX_POWER: Readonly<Record<string, number>> = {
@@ -108,7 +108,11 @@ export function formatDisplay(
   const d = c?.to(v);
   if (c && d !== undefined && Number.isFinite(d))
     return `${displayNumber(d, c.unit)} ${spelled ? spellUnit(c.unit) : c.unit}`;
-  // A ratio reads as the number and its prefix set off by a space (`517.6 m`), the unit beside.
+  // A pure number is plain wherever it is read (`0.5176`). A ratio whose unit is read beside it
+  // takes its prefix set off by a space (`517.6 m`).
+  // A gain the display unit could not write keeps its unit, which says it is not in that unit.
+  if (isPureNumberUnit(unit))
+    return c && unit !== '1' ? `${plainNumber(v, 4)} ${unit}` : plainNumber(v, 4);
   if (ratioBare && !c && unit !== undefined && BARE_UNITS.has(unit)) return formatTick(v, 4);
   return formatQuantity(v, spelled && unit !== undefined ? spellUnit(unit) : unit);
 }

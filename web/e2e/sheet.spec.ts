@@ -329,20 +329,21 @@ test('design sheet: a composed child sizes against a chosen loaded device (multi
   await expect(sp2.locator('.pwarn', { hasText: 'nmos_half' })).toHaveCount(0);
   await expect(sp2.locator('.suse', { hasText: 'cs' })).toHaveAttribute('data-verdict', 'feasible');
 
-  // Removing the chosen device leaves the choice set-but-absent: the run is refused before the
-  // engine sees it and says which device is missing — not a design that fails, and never a
-  // silent fallback to the active device. The block still renders its device control, since
-  // that is what the refusal is fixed with.
+  // Removing the chosen device leaves the choice set-but-absent: the design is sized around the
+  // block and is undetermined, as a script reads it, and the panel says which device to load —
+  // not a design that fails, and never a silent fallback to the active device. The block still
+  // renders its device control, since that is the other way to fix it.
   await removeTable(page, 'nmos_half');
-  await expect(sp2.locator('[data-not-evaluated]')).toContainText('nmos_half');
-  await expect(sp2.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'not-calculated');
+  await expect(sp2.locator('[data-load-prompt]')).toContainText('nmos_half');
+  await expect(sp2.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
   await expect(sp2.locator('.suse', { hasText: 'cs' })).toHaveAttribute(
     'data-verdict',
-    'not-calculated',
+    'undetermined',
   );
   await expect(sp2.locator('.suse', { hasText: 'cs' }).locator('.dsel')).toContainText(
     'not loaded',
   );
+  await expect(sp2.locator('[data-feasibility]')).toContainText('Undetermined: load nmos_half');
 
   expect(errors).toEqual([]);
 });
@@ -972,7 +973,7 @@ test('design sheet: a sweep reads its param in the unit its field shows', async 
         formatVersion: 2,
         params: [
           { name: 'L', value: 5e-7 },
-          { name: 'Ib', value: 1e-5 },
+          { name: 'Ib', value: 1e-5, min: 2e-6, max: 5e-5, unit: 'A' },
           {
             name: 'Av_target',
             value: 30,
@@ -1009,6 +1010,28 @@ test('design sheet: a sweep reads its param in the unit its field shows', async 
   await sp.locator('[data-plot]').selectOption('Av');
   const caption = sp.locator('[data-sweep-caption][data-plot-curve="Av"]');
   await expect(caption).toContainText('against Av_target in dB', { timeout: 60_000 });
+
+  // On the map the gain target reads dB too: its title says so, and its ticks are round in dB,
+  // placed where those dB values fall among cells spaced evenly in the ratio.
+  await sp.locator('.swsel2 select').selectOption('Ib');
+  const map = sp.locator('[data-sweep-map]');
+  await expect(map.locator('.smapc[data-map-verdicts]')).toBeVisible({ timeout: 120_000 });
+  await expect(map.locator('[data-axis-title="x"]')).toContainText('Av_target (dB)');
+  const xt = map.locator('.xticks span');
+  const texts = await xt.allInnerTexts();
+  expect(texts.length).toBeGreaterThan(1);
+  for (const t of texts) expect(Number(t) % 5, `${t} is a round dB value`).toBe(0);
+  const at = await xt.evaluateAll((els) =>
+    els.map((e) => parseFloat((e as HTMLElement).style.left)),
+  );
+  // 20 dB is the first cell's centre and 40 dB the last's; 30 dB (31.6 V/V) lies a quarter of the
+  // way across in the ratio, not halfway.
+  const i30 = texts.indexOf('30');
+  expect(i30).toBeGreaterThanOrEqual(0);
+  expect(at[i30]).toBeLessThan(40);
+  // A click sets the field to the cell's value, read back in dB.
+  await map.locator('.smapc').click({ position: { x: 4, y: 4 } });
+  await expect(sp.locator('[data-map-set]')).toContainText('Av_target = 20');
 });
 
 test('design sheet: an imported diode connection survives import and reload (not silently stripped)', async ({
@@ -1176,11 +1199,11 @@ test('design sheet: an imported hold survives import and reload, and its gate bi
   await addSheet(page);
   await pickSheet(page, 'Held node');
   const held = page.locator('.sheet').first().locator('[data-held]');
-  await expect(held).toContainText('holds X + B at 300m');
+  await expect(held).toContainText('holds X + B at 0.3');
 
   await page.reload();
   await expect(page.locator('.sheet').first().locator('[data-held]')).toContainText(
-    'holds X + B at 300m',
+    'holds X + B at 0.3',
   );
 
   expect(errors).toEqual([]);
@@ -1561,7 +1584,9 @@ test('operating range: chips report each range end; an end the solve cannot reac
   await expect(sp.locator('.sedges .glabel')).toHaveText('corners');
   // The second question has its own badge, a count of points: the centre and the two ends.
   // On the demo device the design misses its offset target where it is sized and at both ends.
-  await expect(sp.locator('[data-compliance]')).toHaveText('Complies at 0 of 3 corners · 3 fail');
+  await expect(sp.locator('[data-compliance]')).toHaveText(
+    'Complies at 0 of 3 corners · 3 non-compliant',
+  );
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
   await expect(sp.locator('[data-verdict-reason]')).toContainText(
     /offset [\d.]+ mV against at most 10 mV/,
@@ -1606,7 +1631,7 @@ test('operating range: chips report each range end; an end the solve cannot reac
   await expect(chips.nth(0)).toContainText('No value of V_tail makes CM_in equal to CM_dc');
   await expect(chips.nth(0)).not.toContainText('The verdict is');
   await expect(sp.locator('[data-compliance]')).toHaveText(
-    'Complies at 0 of 3 corners · 2 fail · 1 undetermined',
+    'Complies at 0 of 3 corners · 2 non-compliant · 1 undetermined',
   );
 });
 
@@ -1770,7 +1795,9 @@ test('operating range: a range end that was not run reads as a question nobody a
 
   for (const i of [0, 1]) {
     await expect(chips.nth(i)).toHaveAttribute('data-verdict', 'not-calculated');
-    await expect(chips.nth(i)).toContainText('— not calculated');
+    // Said once, in the chip's sentence, after the mark.
+    await expect(chips.nth(i)).toContainText('—');
+    await expect(chips.nth(i)).toContainText('is not calculated');
     await expect(chips.nth(i)).not.toContainText('non-compliant');
     await expect(chips.nth(i)).not.toContainText('✗');
   }
@@ -1779,7 +1806,7 @@ test('operating range: a range end that was not run reads as a question nobody a
   // (asked, unanswered) apart from the two ends (never asked).
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
   await expect(sp.locator('[data-compliance]')).toHaveText(
-    'Complies at 0 of 3 corners · 1 undetermined · 2 not calculated',
+    '0 of 3 corners decided · 1 undetermined · 2 not calculated',
   );
   await expect(sp.locator('[data-not-evaluated]')).toContainText('The run is not complete.');
 

@@ -393,6 +393,16 @@ export const spiceMicrons = (x: number): string => `${Number((x * 1e6).toPrecisi
 /** A wire as a SPICE node: ground is node 0. */
 export const spiceNode = (w: string): string => (w === GROUND ? '0' : w);
 
+/** A name as a SPICE model name: letters, digits and underscores, every other run of characters
+ *  one underscore, never opening with a digit. For a device written under a name the caller gives
+ *  it rather than a loaded device's own, such as one that is not loaded ("pmos_demo · demo_c"
+ *  reads `pmos_demo_demo_c`). A name with nothing to keep reads `model`. */
+export function spiceModelName(name: string): string {
+  const kept = name.replace(/[^A-Za-z0-9_]+/g, '_').replace(/^_+|_+$/g, '');
+  if (!kept) return 'model';
+  return /^[0-9]/.test(kept) ? `m_${kept}` : kept;
+}
+
 /** A device's instance name for one placement: `M` and its block path (`self` for the top
  *  sheet's own device), with the placement's index where it has several. */
 export function spiceInstance(d: NetlistDevice, i: number): string {

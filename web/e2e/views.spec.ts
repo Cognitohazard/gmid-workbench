@@ -275,4 +275,22 @@ test('closed, the QA summary marks an error as an error, counts each severity, a
   const c = (await count.boundingBox())!;
   expect(c.x + c.width).toBeLessThanOrEqual(401);
   expect(await count.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+
+  // Opened on a phone, a finding that wraps continues under its text, never under the marks.
+  await toggle.click();
+  const hang = await qa.locator('.qalist > .w[data-rule]').evaluateAll((ws) =>
+    ws.map((w) => {
+      const g = w.querySelector('.g')!;
+      const r = document.createRange();
+      r.setStartAfter(g);
+      r.setEndAfter(w.lastChild!);
+      const rects = [...r.getClientRects()].filter((x) => x.width > 0);
+      return {
+        lines: new Set(rects.map((x) => Math.round(x.y))).size,
+        clear: Math.min(...rects.map((x) => x.x)) >= g.getBoundingClientRect().right - 0.5,
+      };
+    }),
+  );
+  expect(hang.some((h) => h.lines > 1)).toBe(true);
+  for (const h of hang) expect(h.clear).toBe(true);
 });

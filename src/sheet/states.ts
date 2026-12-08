@@ -35,6 +35,9 @@ export interface NotReadData {
   readonly message: string;
   /** For a format this app does not read: the version the document declares. */
   readonly declared?: unknown;
+  /** For a block whose device has no table to size on: the binding the block names, and the name
+   *  it is said by (the resolver's `nameOf`, else the binding). Loading that table is the fix. */
+  readonly device?: { readonly binding: string; readonly name: string };
   /** For a finding whose rule the finding table does not list: that rule. */
   readonly rule?: string;
   /** For a field that is not well formed: the kind of entry it is in, as its rule knows it. */

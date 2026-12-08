@@ -59,7 +59,8 @@ describe('numbers in finding text', () => {
     // An upper end that three digits would read as the lower one takes a fourth.
     expect(rangeText(0.3, 0.3004, 'V')).toBe('[0.3 V, 0.3004 V]');
     expect(residualText(-0.4422)).toBe('−0.442');
-    expect(residualText(1e-9)).toBe('1n');
+    // A unitless value never takes an SI prefix: a tiny one takes an exponent.
+    expect(residualText(1e-9)).toBe('1e-9');
   });
 
   it('writes a margin in one form: whole percents, and the first digit below half a percent', () => {

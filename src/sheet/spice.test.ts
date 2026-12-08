@@ -10,6 +10,7 @@ import {
   spiceElement,
   spiceInstance,
   spiceNameClashes,
+  spiceModelName,
   spiceNode,
   spiceText,
 } from './spice';
@@ -156,6 +157,17 @@ const cards = (text: string): string[][] =>
 /** A SPICE value read back: the suffix ladder parseEng reads, `key=` stripped. */
 const valueOf = (field: string): number => parseEng(field.replace(/^[A-Za-z]+=/, ''));
 const close = (a: number, b: number): boolean => Math.abs(a - b) <= 5e-6 * Math.abs(b);
+
+describe('spiceModelName', () => {
+  it('keeps a model name SPICE reads, and writes any other as one', () => {
+    expect(spiceModelName('pmos_demo')).toBe('pmos_demo');
+    expect(spiceModelName('pmos_demo · demo_c')).toBe('pmos_demo_demo_c');
+    // A stored identity key a reader should never meet reads as plain words.
+    expect(spiceModelName('family:["demo_c","pmos_demo","p"]')).toBe('family_demo_c_pmos_demo_p');
+    expect(spiceModelName('3v3 nch')).toBe('m_3v3_nch');
+    expect(spiceModelName(' · ')).toBe('model');
+  });
+});
 
 describe('spiceText', () => {
   it('writes the 5T OTA so that every card reads back to the record it was written from', () => {

@@ -6,7 +6,6 @@
   // values and the misses, which the two tables carry.
   import {
     formatQuantity,
-    formatTick,
     simplifiedText,
     type RelationField,
     type SheetBlockReport,
@@ -62,15 +61,10 @@
     hold: 'hold',
   };
 
-  /** A number in the report's own unit, with a true minus; where the engine gives none, the
-   *  number with its prefix set off by a space, as the axes write it ("9.467 µ"). */
+  /** A number in the report's own unit, with a true minus; a pure number plainly, never with a
+   *  prefix ("0.5179", "2.5e-6"). */
   const q = (v: number, unit: string | undefined): string =>
-    !Number.isFinite(v)
-      ? '—'
-      : (unit && unit !== '1' ? formatQuantity(v, unit) : formatTick(v, 4)).replace(/^-/, '−');
-  /** A found value: with its unit, or a plain number for a ratio. */
-  const qv = (v: number, unit: string): string =>
-    (unit && unit !== '1') || !Number.isFinite(v) ? q(v, unit) : String(Number(v.toPrecision(4)));
+    !Number.isFinite(v) ? '—' : formatQuantity(v, unit).replace(/^-/, '−');
 
   /** How far a relation misses, as a multiple of its tolerance, to two significant figures. */
   const ratio = (miss: number, tol: number): string => {
@@ -106,8 +100,8 @@
             {#each values as v (v.name)}
               <tr data-value={v.name}>
                 <td class="l"><code>{v.name}</code></td>
-                <td><span class="sv">{qv(v.simplified, v.unit)}</span></td>
-                <td>{v.design === undefined ? '—' : qv(v.design, v.unit)}</td>
+                <td><span class="sv">{q(v.simplified, v.unit)}</span></td>
+                <td>{v.design === undefined ? '—' : q(v.design, v.unit)}</td>
               </tr>
             {/each}
           </tbody>

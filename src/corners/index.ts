@@ -564,7 +564,8 @@ export type ConditionIssueKind =
  * sentence, kept until the fields that read it are removed; nothing new reads it.
  *  - `absent-condition`: a device the run needs is not there. `missing: 'device'` — a block names a
  *    device that is not loaded (`block` is the block's path); `missing: 'condition'` — the device
- *    has no table at this condition (`block`, where a block asked for it).
+ *    has no table at this condition (`block`, where a block asked for it). Where blocks ask,
+ *    `blocks` is every block that names the same binding, `block` first; the issue is said once.
  *  - `ambiguous-condition`: two or more tables of `device` claim this condition.
  *  - `incompatible-table`: the tables of `device` do not sweep the same axes, so none projects.
  *  - `invalid-sheet-or-ref`: validation found an error; `on` is the item it is on, in the item list
@@ -583,9 +584,20 @@ export type ConditionIssue = { readonly message: string } & (
       readonly device: string;
       readonly missing: 'device' | 'condition';
       readonly block?: string;
+      readonly blocks?: readonly string[];
     }
-  | { readonly kind: 'ambiguous-condition'; readonly device: string; readonly block?: string }
-  | { readonly kind: 'incompatible-table'; readonly device: string; readonly block?: string }
+  | {
+      readonly kind: 'ambiguous-condition';
+      readonly device: string;
+      readonly block?: string;
+      readonly blocks?: readonly string[];
+    }
+  | {
+      readonly kind: 'incompatible-table';
+      readonly device: string;
+      readonly block?: string;
+      readonly blocks?: readonly string[];
+    }
   | { readonly kind: 'invalid-sheet-or-ref'; readonly on: readonly ItemRef[] }
   | { readonly kind: 'runtime-evaluation'; readonly on: readonly ItemRef[] }
   | { readonly kind: 'no-design'; readonly reason: 'no-base' }
@@ -748,10 +760,11 @@ function preflightBindings(
 ): ConditionPreflight {
   const issues: ConditionIssue[] = [];
   const primary = memberFor(primaryDevice, key, 'the primary device', issues);
-  const bound = new Set<string>();
-  for (const b of bindings) {
-    if (bound.has(b.binding)) continue;
-    bound.add(b.binding);
+  // Each binding is asked once, and its issue names every block that names it.
+  const blocksOf = new Map<string, string[]>();
+  for (const b of bindings) blocksOf.set(b.binding, [...(blocksOf.get(b.binding) ?? []), b.path]);
+  for (const [binding, blocks] of blocksOf) {
+    const b = { binding, path: blocks[0] };
     const device = deviceOf(b.binding);
     if (!device) {
       issues.push({
@@ -759,6 +772,7 @@ function preflightBindings(
         device: b.binding,
         missing: 'device',
         block: b.path,
+        blocks,
         message: `block "${b.path}" names device "${deviceOf.nameOf?.(b.binding) ?? b.binding}", which is not loaded`,
       });
       continue;
@@ -766,7 +780,7 @@ function preflightBindings(
     // A child bound to the primary's own device was already preflighted above; a second
     // issue for the same missing condition would list one problem twice.
     if (device.deviceUid === primaryDevice.deviceUid) continue;
-    memberFor(device, key, `block "${b.path}"`, issues, primaryDevice, b.path);
+    memberFor(device, key, `block "${b.path}"`, issues, primaryDevice, blocks);
   }
   return { primary, issues };
 }
@@ -1113,7 +1127,14 @@ function runPrepared(
   if (prepared.blockers.length) return refused(prepared, key, design, 'not-run', prepared.blockers);
 
   const { primary, issues } = preflightBindings(prepared.bindings, primaryDevice, key, deviceOf);
-  if (issues.length || primary === undefined)
+  // A block whose own device has no table here does not stop the design from being sized: the
+  // engine sizes the rest, withholds that block and what reads it, and says so in its verdict, so
+  // the run answers as runSheet does for the same sheet. The issues stay on the run, naming each
+  // device to load. A held condition has no design of its own and is refused as before.
+  const unbound = issues.filter(unboundBlock);
+  const sizedWithout =
+    !held && primary !== undefined && unbound.length > 0 && unbound.length === issues.length;
+  if ((issues.length && !sizedWithout) || primary === undefined)
     return refused(prepared, key, design, 'not-run', issues);
   // A hold the base run recorded no value for has nothing to be held at (see holdHardware).
   if (held?.unheld.length)
@@ -1181,12 +1202,12 @@ function runPrepared(
 
   const endsVerdict = heldVerdictOver(points.slice(1).map((point) => ({ key, point })));
   const ends = endsVerdict ? { endsVerdict } : {};
-  if (!completed)
+  if (!completed || unbound.length)
     return {
       state: 'not-evaluated',
       key,
       design,
-      issues: runtimeIssues(result),
+      issues: [...unbound, ...runtimeIssues(result)],
       points,
       ...ends,
       result,
@@ -1251,19 +1272,24 @@ function memberFor(
   where: string,
   issues: ConditionIssue[],
   asked: CharacterizedDevice = device,
-  block?: string,
+  blocks?: readonly string[],
 ): DeviceTable | undefined {
   const issue = canProjectAt(device, key, asked);
   if (issue) {
     issues.push({
       ...issue,
-      ...(block === undefined ? {} : { block }),
+      ...(blocks === undefined ? {} : { block: blocks[0], blocks }),
       message: `${where}: ${issue.message}`,
     });
     return undefined;
   }
   return tableAt(device, key);
 }
+
+/** A preflight issue about a device a block names, not loaded or with no table at the condition:
+ *  the one the engine can size around (runPrepared). */
+const unboundBlock = (i: ConditionIssue): boolean =>
+  i.kind === 'absent-condition' && i.block !== undefined;
 
 /** Why an evaluation did not complete, from the result itself (see unfinishedBecause). Each issue
  *  points at the failed items whose number is not there (incompleteOn), whose own text says why. */

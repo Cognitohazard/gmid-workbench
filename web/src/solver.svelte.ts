@@ -58,16 +58,16 @@ export function resetSolverSettings(): void {
 }
 
 /** A setting's number as a field and its default show it: plain where that reads at a glance
- *  (6, 10000, 0.05), and in exponent form where a run of zeros would have to be counted
- *  (1e-6, not 0.000001). The field reads either form back, and SI prefixes too. */
+ *  (6, 10000, 0.05, 0.002), and in exponent form from 1e-3 down, where a run of zeros would
+ *  have to be counted (1e-3 and 1e-6, not 0.001 and 0.000001). The field reads either form back, and SI prefixes too. */
 export function settingNumber(v: number): string {
   const r = Number(v.toPrecision(6));
   const a = Math.abs(r);
-  return a !== 0 && (a < 1e-3 || a >= 1e6) ? r.toExponential().replace('e+', 'e') : String(r);
+  return a !== 0 && (a <= 1e-3 || a >= 1e6) ? r.toExponential().replace('e+', 'e') : String(r);
 }
 
 /** A setting's value as the settings page and the panel marker show it: its number as
- *  settingNumber writes it (plain, or exponent form below 1e-3: a tolerance reads `1e-6`), with its
+ *  settingNumber writes it (plain, or exponent form from 1e-3 down: a tolerance reads `1e-6`), with its
  *  unit where it has one. */
 export function settingText(key: keyof Settings, v: number): string {
   const unit = SOLVER_HELP[key].unit;

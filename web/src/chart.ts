@@ -2,6 +2,7 @@
 // Svelte only calls create / setData / destroy — so the 60 Hz render + cursor
 // path is framework-free. uPlot's own CSS must be imported or it won't lay out.
 import uPlot from 'uplot';
+import { drawnPath, pathHitsBox, type DrawnPath, type LabelBox } from './labelgeom';
 import type { AlignedData, Options, Series } from 'uplot';
 import { formatAxisTicks, formatTick } from '@gmid/mostab-core';
 import 'uplot/dist/uPlot.min.css';
@@ -44,6 +45,9 @@ export interface ChartData {
   /** Spans of X the chart must not be read across (e.g. where the engine could not calculate the
    *  design): hatched behind the lines, with a label where it fits. */
   spans?: readonly ChartSpan[];
+  /** Words for a labelled line that leaves the plot through its top or bottom edge, said at the
+   *  clip beside its name (`above 100 %` on a chart cut at ±100 %); absent ⇒ nothing is said. */
+  clipNotes?: { above: string; below: string };
 }
 
 export interface ChartSpan {
@@ -148,6 +152,7 @@ export class ChartAdapter {
   private labelsShown: boolean | null = null;
   private endLabels: readonly boolean[] = [];
   private spans: readonly ChartSpan[] = [];
+  private clipNotes: ChartData['clipNotes'];
   private tok: Ink = { ink: '', muted: '', rule: '', bg: '' };
   private resolve: (c: string) => string = (c) => c;
   private marks: readonly { x: number; label?: string }[] = [];
@@ -186,6 +191,7 @@ export class ChartAdapter {
     this.markers = data.lineMarker ?? [];
     this.endLabels = data.endLabels ?? [];
     this.spans = data.spans ?? [];
+    this.clipNotes = data.clipNotes;
     this.marks = data.marks ?? [];
     const eff = effLog(data);
     this.xLog = eff.x;
@@ -252,6 +258,7 @@ export class ChartAdapter {
     this.markers = data.lineMarker ?? [];
     this.endLabels = nextLabels;
     this.spans = data.spans ?? [];
+    this.clipNotes = data.clipNotes;
     this.marks = data.marks ?? [];
     this.xLog = eff.x;
     this.yLog = eff.y;
@@ -366,8 +373,20 @@ export class ChartAdapter {
       // length". Ours is bounded and correct across the full magnitude range.
       axes: [
         {
-          values: fmtTicks(this.xLog),
-          ...(this.xLog ? { splits: logSplits(labelPx), space: 4 } : {}),
+          // The count of labelled x ticks is published, so a narrow axis can be held to two or more.
+          values: (u: uPlot, splits: number[]) => {
+            const t = fmtTicks(this.xLog)(u, splits);
+            this.el.dataset.xTicks = String(t.filter((v) => v !== null).length);
+            return t;
+          },
+          // A narrow linear axis still gets at least two ticks: their spacing is held to a fifth of
+          // the plot's width, since round steps can leave a span of up to twice the spacing bare.
+          ...(this.xLog
+            ? { splits: logSplits(labelPx), space: 4 }
+            : {
+                space: (_u: uPlot, _a: number, _lo: number, _hi: number, dim: number) =>
+                  Math.max(20, Math.min(50, dim / 5)),
+              }),
           font: tickFont,
           size: Math.round(labelPx + 16),
           ...axis,
@@ -616,11 +635,14 @@ export class ChartAdapter {
    * the top or bottom edge where it crosses out for good, for one that leaves earlier. A short
    * stroke in the line's own colour, width and dash, then the words in ink. Gutter labels that
    * would overlap are set apart by the least total movement; edge labels that would overlap step
-   * inward a row at a time; a label moved off its line's exit is joined to it by a thin leader. The placements are published on the chart's element (data-end-labels, in CSS
-   * pixels) so a test can hold each label to its line. Says whether they were drawn.
+   * inward a row at a time; a label moved off its line's exit is joined to it by a thin leader. A clip is named with
+   * the label, or for a gutter label by one mark inside the plot at the corner. The placements (in
+   * CSS pixels, each with the words drawn and its clip) and the corner marks are published on the
+   * chart's element (data-end-labels, data-clip-marks) so a test can hold each label to its line. Says whether they were drawn.
    */
   private drawEndLabels(self: uPlot): boolean {
     this.el.dataset.endLabels = '';
+    this.el.dataset.clipMarks = '';
     if (!this.labelGutter(self)) return false;
     const { ctx, bbox } = self;
     const dpr = devicePixelRatio;
@@ -633,23 +655,142 @@ export class ChartAdapter {
     const font = `${END_LABEL_FONT_PX * dpr}px system-ui, sans-serif`;
     // A line that reaches the right edge is named in the gutter, level with its end; one that leaves
     // through the top or bottom first is named inside the plot, beside the point where it leaves.
-    const side: { i: number; exitX: number; exitY: number; y: number }[] = [];
-    const edge: { i: number; exitX: number; exitY: number; up: boolean }[] = [];
+    const side: { i: number; exitX: number; exitY: number; y: number; clip?: string }[] = [];
+    const edge: { i: number; exitX: number; exitY: number; up: boolean; clip?: string }[] = [];
+    /** A line's name, with what its clip says where it leaves through an edge. */
+    const named = (i: number, clip?: string): string =>
+      clip ? `${this.endText(i)}, ${clip}` : this.endText(i);
     for (let i = 0; i < self.series.length - 1; i++) {
       if (!this.endLabels[i]) continue;
       const exit = this.exitOf(self, i);
       if (!exit) continue;
-      if (exit.x >= right - 1) side.push({ i, exitX: exit.x, exitY: exit.y, y: exit.y });
-      else edge.push({ i, exitX: exit.x, exitY: exit.y, up: exit.y <= topY + 1 });
+      const clip = exit.clip && this.clipNotes ? this.clipNotes[exit.clip] : undefined;
+      // In the gutter the name stands alone, and the clip is marked inside the plot, at its corner.
+      if (exit.x >= right - 1) side.push({ i, exitX: exit.x, exitY: exit.y, y: exit.y, clip });
+      else edge.push({ i, exitX: exit.x, exitY: exit.y, up: exit.y <= topY + 1, clip });
+      // A line that comes into view through the top or bottom is named there too, with its clip.
+      const entry = this.clipNotes ? this.entryOf(self, i) : null;
+      if (entry && entry.x > bbox.left + 1)
+        edge.push({
+          i,
+          exitX: entry.x,
+          exitY: entry.y,
+          up: entry.clip === 'above',
+          clip: this.clipNotes![entry.clip],
+        });
     }
-    // Labels that cannot be set apart inside the plot's height are left to the legend.
     if (!side.length && !edge.length) return false;
-    if (side.length * gap > bbox.height) return false;
-    placeApart(side, gap, topY + gap / 2, bottomY - gap / 2);
     ctx.save();
     ctx.font = font;
     ctx.textBaseline = 'middle';
-    const placed: { name: string; labelY: number; exitY: number; leader: boolean }[] = [];
+    const smallFont = `${(END_LABEL_FONT_PX - 1.5) * dpr}px system-ui, sans-serif`;
+    const widthIn = (text: string, f: string): number => {
+      ctx.save();
+      ctx.font = f;
+      const w = ctx.measureText(text).width;
+      ctx.restore();
+      return w;
+    };
+
+    // Everything is placed before anything is drawn, so a fall back to the legend leaves no mark.
+    // Inside the plot each label takes the nearest spot to its anchor, along its edge's first row or
+    // a row inward, that no drawn line crosses and no label already placed overlaps; it is joined to
+    // its anchor by a leader where it moved.
+    const left = bbox.left;
+    const paths = this.drawnPaths(self);
+    const boxes: LabelBox[] = [];
+    const onLine = (b: LabelBox): boolean => paths.some((p) => pathHitsBox(p, b));
+    const blocked = (b: LabelBox): boolean =>
+      boxes.some((o) => o.x0 < b.x1 && b.x0 < o.x1 && o.y0 < b.y1 && b.y0 < o.y1) || onLine(b);
+    const maxRow = Math.max(0, Math.floor(bbox.height / 2 / gap) - 1);
+    const step = 6 * dpr;
+    type Spot = { from: number; row: number; y: number; box: LabelBox };
+    /** The nearest clear spot for a label w wide and `lines` rows tall, anchored at ax on an edge
+     *  (y is its first row's middle), or none. */
+    const spot = (ax: number, w: number, up: boolean, lines = 1): Spot | null => {
+      const lo = left + 2 * dpr;
+      const hi = right - 2 * dpr - w;
+      if (hi < lo) return null;
+      let best: Spot | null = null;
+      let bestCost = Infinity;
+      for (let row = 0; row <= maxRow && row * 40 < bestCost; row++) {
+        const y = up ? topY + gap / 2 + row * gap : bottomY - gap / 2 - (row + lines - 1) * gap;
+        const tried = new Set<number>();
+        for (let d = 0; ; d++) {
+          const froms = [ax + d * step, ax - d * step].map((f) => Math.min(hi, Math.max(lo, f)));
+          const costs = froms.map((f) => Math.abs(f - ax) / dpr + row * 40);
+          // Done once each side is tried or costs more than the best found.
+          if (froms.every((f, k) => tried.has(f) || costs[k] >= bestCost)) break;
+          for (let k = 0; k < 2; k++) {
+            if (tried.has(froms[k]) || costs[k] >= bestCost) continue;
+            tried.add(froms[k]);
+            const box = {
+              x0: froms[k],
+              x1: froms[k] + w,
+              y0: y - gap / 2 + dpr,
+              y1: y + (lines - 0.5) * gap - dpr,
+            };
+            if (blocked(box)) continue;
+            best = { from: froms[k], row, y, box };
+            bestCost = costs[k];
+          }
+        }
+      }
+      if (best) boxes.push(best.box);
+      return best;
+    };
+
+    // A gutter line's clip is said once per corner, by a mark just inside the plot; where no clear
+    // spot is left for the mark, the clip goes under each such line's name in the gutter instead.
+    const corners: { up: boolean; clip: string; at: Spot | null }[] = [];
+    for (const { exitY, clip } of side) {
+      const up = exitY <= topY + 1;
+      if (!clip || corners.some((c) => c.up === up)) continue;
+      const w = widthIn(clip, smallFont) + 6 * dpr;
+      corners.push({ up, clip, at: spot(right - 2 * dpr - w, w, up) });
+    }
+
+    // Edge labels: on one row, else the clip under the name on a second; one that finds no clear
+    // spot goes to the gutter, its clip on the row under its name, joined to its exit by a leader.
+    const inside: { e: (typeof edge)[number]; at: Spot; two: boolean }[] = [];
+    type Row = {
+      i: number;
+      exitX: number;
+      exitY: number;
+      y: number;
+      clip?: string;
+      note?: boolean;
+    };
+    const gutter: Row[] = [];
+    const toGutter = (r: Omit<Row, 'y' | 'note'>, withNote: boolean): void => {
+      // A tiny step per row keeps each name and its note together, in order, through the sort.
+      const y = r.exitY + gutter.length * 0.02;
+      gutter.push({ ...r, y });
+      if (withNote && r.clip) gutter.push({ ...r, y: y + 0.01, note: true });
+    };
+    for (const r of side) {
+      const up = r.exitY <= topY + 1;
+      toGutter(r, !corners.find((c) => c.up === up)?.at);
+    }
+    for (const e of edge.sort((a, b) => a.exitX - b.exitX)) {
+      const ax = e.exitX + 4 * dpr;
+      let at = spot(ax, 20 * dpr + ctx.measureText(named(e.i, e.clip)).width, e.up);
+      let two = false;
+      if (!at && e.clip) {
+        const w2 =
+          20 * dpr + Math.max(ctx.measureText(this.endText(e.i)).width, widthIn(e.clip, smallFont));
+        at = spot(ax, w2, e.up, 2);
+        two = !!at;
+      }
+      if (at) inside.push({ e, at, two });
+      else toGutter(e, true);
+    }
+    // Labels that cannot be set apart inside the plot's height are left to the legend.
+    if (gutter.length * gap > bbox.height) {
+      ctx.restore();
+      return false;
+    }
+
     const leaderTo = (i: number, fx: number, fy: number, tx: number, ty: number): void => {
       ctx.strokeStyle = this.colorAt(i);
       ctx.globalAlpha = 0.7;
@@ -671,45 +812,71 @@ export class ChartAdapter {
       ctx.lineTo(x + 12 * dpr, y);
       ctx.stroke();
     };
-    // The gutter.
-    const x0 = right + 6 * dpr;
-    const maxText = (END_LABEL_MAX_GUTTER - 26) * dpr;
-    ctx.textAlign = 'left';
-    for (const { i, exitY, y } of side) {
-      const leader = Math.abs(y - exitY) > 2 * dpr;
-      if (leader) leaderTo(i, right, exitY, x0 - 2 * dpr, y);
-      swatch(i, x0, y);
-      ctx.fillStyle = this.tok.ink;
-      ctx.fillText(fitText(ctx, this.endText(i), maxText), x0 + 16 * dpr, y);
-      placed.push({ name: this.endText(i), labelY: y / dpr, exitY: exitY / dpr, leader });
-    }
-    // The edges: each label starts just past its line's exit; labels that would overlap along an
-    // edge step inward a row at a time, each joined to its exit by a short leader.
-    const rows: { row: number; from: number; to: number }[][] = [];
-    for (const e of edge.sort((a, b) => a.exitX - b.exitX)) {
-      const text = this.endText(e.i);
-      const w = 16 * dpr + ctx.measureText(text).width;
-      const from = Math.min(e.exitX + 4 * dpr, right - w);
-      let row = 0;
-      const key = e.up ? 0 : 1;
-      rows[key] ??= [];
-      const taken = rows[key];
-      while (taken.some((t) => t.row === row && t.from < from + w && from < t.to)) row++;
-      taken.push({ row, from, to: from + w + 6 * dpr });
-      const y = e.up ? topY + gap / 2 + row * gap : bottomY - gap / 2 - row * gap;
-      const leader = row > 0;
-      if (leader) leaderTo(e.i, e.exitX, e.exitY, from, y);
-      // A halo in the ground colour keeps the words legible over the lines beneath.
-      swatch(e.i, from, y);
+    /** Words on a halo of the ground colour, legible over the grid beneath; muted in the smaller
+     *  type for a clip. */
+    const words = (text: string, x: number, y: number, small = false): void => {
+      ctx.save();
+      if (small) ctx.font = smallFont;
+      ctx.textAlign = 'left';
       ctx.lineWidth = 3 * dpr;
       ctx.setLineDash([]);
       ctx.strokeStyle = this.tok.bg;
-      ctx.strokeText(text, from + 16 * dpr, y);
+      ctx.strokeText(text, x, y);
+      ctx.fillStyle = small ? this.tok.muted : this.tok.ink;
+      ctx.fillText(text, x, y);
+      ctx.restore();
+    };
+    const placed: {
+      name: string;
+      clip?: string;
+      labelY: number;
+      exitY: number;
+      leader: boolean;
+      clear?: boolean;
+    }[] = [];
+
+    // The gutter: set apart by the least movement, each joined to its exit by a leader where it
+    // moved or comes from an edge.
+    placeApart(gutter, gap, topY + gap / 2, bottomY - gap / 2);
+    const x0 = right + 6 * dpr;
+    const maxText = (END_LABEL_MAX_GUTTER - 26) * dpr;
+    ctx.textAlign = 'left';
+    for (const { i, exitX, exitY, y, clip, note } of gutter) {
+      if (note) {
+        words(fitText(ctx, clip ?? '', maxText), x0 + 16 * dpr, y, true);
+        continue;
+      }
+      const fromEdge = exitX < right - 1;
+      const leader = fromEdge || Math.abs(y - exitY) > 2 * dpr;
+      if (leader) leaderTo(i, fromEdge ? exitX : right, exitY, x0 - 2 * dpr, y);
+      swatch(i, x0, y);
       ctx.fillStyle = this.tok.ink;
-      ctx.fillText(text, from + 16 * dpr, y);
-      placed.push({ name: text, labelY: y / dpr, exitY: e.exitY / dpr, leader });
+      ctx.fillText(fitText(ctx, this.endText(i), maxText), x0 + 16 * dpr, y);
+      placed.push({ name: this.endText(i), clip, labelY: y / dpr, exitY: exitY / dpr, leader });
+    }
+    for (const { clip, at } of corners) if (at) words(clip, at.from + 3 * dpr, at.y, true);
+    for (const { e, at, two } of inside) {
+      const { from, y, box } = at;
+      const ax = e.exitX + 4 * dpr;
+      const leader = Math.abs(from - ax) > 2 * dpr || Math.abs(y - e.exitY) > 8 * dpr;
+      // A label set left of its exit is joined at its right end, clear of its own words.
+      if (leader) leaderTo(e.i, e.exitX, e.exitY, from < ax ? box.x1 : from, y);
+      swatch(e.i, from, y);
+      words(two ? this.endText(e.i) : named(e.i, e.clip), from + 16 * dpr, y);
+      if (two && e.clip) words(e.clip, from + 16 * dpr, y + gap, true);
+      placed.push({
+        name: named(e.i, e.clip),
+        clip: e.clip,
+        labelY: y / dpr,
+        exitY: e.exitY / dpr,
+        leader,
+        clear: !onLine(box),
+      });
     }
     ctx.restore();
+    this.el.dataset.clipMarks = JSON.stringify(
+      corners.filter((c) => c.at).map((c) => ({ clip: c.clip, clear: !onLine(c.at!.box) })),
+    );
     this.el.dataset.endLabels = JSON.stringify(
       placed.map((p) => ({ ...p, labelY: Math.round(p.labelY), exitY: Math.round(p.exitY) })),
     );
@@ -721,7 +888,10 @@ export class ChartAdapter {
    * plot's height, else the point on the top or bottom edge where it last crossed out of it. None
    * for a line with no drawn value.
    */
-  private exitOf(self: uPlot, i: number): { x: number; y: number } | null {
+  private exitOf(
+    self: uPlot,
+    i: number,
+  ): { x: number; y: number; clip?: 'above' | 'below' } | null {
     const xs = self.data[0];
     const col = self.data[i + 1];
     const ys = self.scales.y;
@@ -736,16 +906,72 @@ export class ChartAdapter {
       y: self.valToPos(Math.min(hi, Math.max(lo, v)), 'y', true),
     });
     if (last >= lo && last <= hi) return at(xs[k] as number, last);
-    // Past an edge at its end: walk back to the last point inside, and cross the edge between.
+    // Past an edge at its end: walk back to the last point inside, and cross the edge between. The
+    // clip is named for the edge the line leaves by.
     let j = k;
     while (j >= 0 && col[j] != null && ((col[j] as number) > hi || (col[j] as number) < lo)) j--;
-    if (j < 0 || col[j] == null) return at(xs[k] as number, last);
-    const a = col[j] as number;
-    const b = col[j + 1] as number;
-    const edge = b > hi ? hi : lo;
-    const t = (edge - a) / (b - a);
-    const x = (xs[j] as number) + t * ((xs[j + 1] as number) - (xs[j] as number));
-    return at(x, edge);
+    if (j < 0 || col[j] == null)
+      return { ...at(xs[k] as number, last), clip: last > hi ? 'above' : 'below' };
+    return crossing(self, j, j + 1, i, (col[j + 1] as number) > hi ? 'above' : 'below');
+  }
+
+  /**
+   * Where a line first comes into the plot through its top or bottom edge, in canvas pixels, with
+   * the edge it crosses; none for a line whose first drawn value is inside the plot, or that never
+   * comes into it.
+   */
+  private entryOf(
+    self: uPlot,
+    i: number,
+  ): { x: number; y: number; clip: 'above' | 'below' } | null {
+    const col = self.data[i + 1];
+    const lo = self.scales.y.min as number;
+    const hi = self.scales.y.max as number;
+    let k = 0;
+    while (k < col.length && (col[k] == null || !Number.isFinite(col[k] as number))) k++;
+    if (k >= col.length) return null;
+    const first = col[k] as number;
+    if (first >= lo && first <= hi) return null;
+    let j = k;
+    while (j < col.length && col[j] != null && ((col[j] as number) > hi || (col[j] as number) < lo))
+      j++;
+    if (j >= col.length || col[j] == null) return null;
+    return crossing(self, j - 1, j, i, (col[j - 1] as number) > hi ? 'above' : 'below');
+  }
+
+  /** Every line drawn in the plot, in canvas pixels: each shown series as one polyline per
+   *  unbroken run of values, the zero line and the vertical marks. */
+  private drawnPaths(self: uPlot): DrawnPath[] {
+    const xs = self.data[0];
+    const out: number[][] = [];
+    for (let s = 1; s < self.series.length; s++) {
+      if (self.series[s].show === false) continue;
+      const col = self.data[s];
+      let run: number[] = [];
+      for (let k = 0; k < col.length; k++) {
+        const v = col[k];
+        if (v == null || !Number.isFinite(v)) {
+          if (run.length >= 4) out.push(run);
+          run = [];
+          continue;
+        }
+        run.push(self.valToPos(xs[k] as number, 'x', true), self.valToPos(v, 'y', true));
+      }
+      if (run.length >= 4) out.push(run);
+    }
+    const { left, top, width, height } = self.bbox;
+    const ys = self.scales.y;
+    if (!this.yLog && ys.min != null && ys.max != null && ys.min < 0 && ys.max > 0) {
+      const y = self.valToPos(0, 'y', true);
+      out.push([left, y, left + width, y]);
+    }
+    const xsc = self.scales.x;
+    for (const m of this.marks)
+      if (xsc.min != null && xsc.max != null && m.x >= xsc.min && m.x <= xsc.max) {
+        const x = self.valToPos(m.x, 'x', true);
+        out.push([x, top, x, top + height]);
+      }
+    return out.map(drawnPath);
   }
 
   private emitCursor(self: uPlot): void {
@@ -896,4 +1122,27 @@ function sameDashes(a: (number[] | null)[], b: (number[] | null)[]): boolean {
     }
   }
   return true;
+}
+
+/**
+ * Where a line crosses the top or bottom edge between two of its points, in canvas pixels, with
+ * the edge it crosses: interpolated where it is drawn, between the two points' positions.
+ */
+function crossing(
+  self: uPlot,
+  j0: number,
+  j1: number,
+  i: number,
+  clip: 'above' | 'below',
+): { x: number; y: number; clip: 'above' | 'below' } {
+  const col = self.data[i + 1];
+  const xs = self.data[0];
+  const edge = (clip === 'above' ? self.scales.y.max : self.scales.y.min) as number;
+  const ya = self.valToPos(col[j0] as number, 'y', true);
+  const yb = self.valToPos(col[j1] as number, 'y', true);
+  const ye = self.valToPos(edge, 'y', true);
+  const xa = self.valToPos(xs[j0] as number, 'x', true);
+  const xb = self.valToPos(xs[j1] as number, 'x', true);
+  const t = yb === ya ? 0 : (ye - ya) / (yb - ya);
+  return { x: xa + t * (xb - xa), y: ye, clip };
 }

@@ -263,12 +263,39 @@ export function formatSI(x: number, sig = 4): string {
 }
 
 /** A value with its unit as a reader reads one: the SI prefix joined to the unit and set off from
- *  the number — `900 mV`, `10 µA`. A dimensionless value (no unit, or `1`) is the number alone.
- *  `sig` significant figures, as formatSI. */
+ *  the number — `900 mV`, `10 µA`. `sig` significant figures, as formatSI.
+ *
+ *  A dimensionless value (no unit, `1`, or a ratio of like units: `V/V`, `A/A`) is a plain
+ *  number and never takes a prefix, since a
+ *  prefix with no unit after it reads as a unit (`517.9 m` is not metres): `0.5179`, `12`,
+ *  `1500`. Only a magnitude a plain number cannot hold readably, below 0.001 or from a million
+ *  up, is written with an exponent: `2.5e-6`. */
 export function formatQuantity(x: number, unit?: string, sig = 4): string {
+  if (isPureNumberUnit(unit)) return plainNumber(x, sig);
   const p = ladderParts(x, sig, SI_SUFFIXES);
-  if (!unit || unit === '1') return p.number + p.prefix;
   return `${p.number} ${p.prefix}${unit}`;
+}
+
+/** A dimensionless value as a plain number with `sig` significant figures (trailing zeros
+ *  dropped), or with an exponent below 0.001 or from a million up. */
+export function plainNumber(x: number, sig = 4): string {
+  if (!Number.isFinite(x)) return String(x);
+  const s = Math.max(1, Math.floor(sig));
+  // Rounded first, so the form is chosen on the number written: 999999.7 is 1e6, 0.00099996 is
+  // 0.001.
+  const r = Number(x.toPrecision(s));
+  if (r === 0) return '0';
+  const a = Math.abs(r);
+  if (a < 1e-3 || a >= 1e6) {
+    const [m, e] = r.toExponential(s - 1).split('e');
+    return `${String(Number(m))}e${Number(e)}`;
+  }
+  return String(r);
+}
+
+/** Whether a unit names a pure number: none, `1`, or a ratio of like units (`V/V`, `A/A`). */
+export function isPureNumberUnit(unit: string | undefined): boolean {
+  return !unit || unit === '1' || unit === 'V/V' || unit === 'A/A';
 }
 
 /** An axis tick as formatQuantity writes a value whose unit is in the axis title: the number, then

@@ -22,7 +22,7 @@ const SETTINGS: [key: string, value: string, byDefault: string][] = [
   ['solveSweeps', '4', '6'],
   ['solveEvaluations', '5000', '10000'],
   ['inwardSteps', '30', '50'],
-  ['kclTolRel', '0.002', '0.001'],
+  ['kclTolRel', '0.002', '1e-3'],
   ['closureTol', '0.02', '0.01'],
   ['nearMiss', '0.1', '0.05'],
   ['msBudget', '300', '1500'],
@@ -240,4 +240,17 @@ test('settings: a small setting reads in exponent form, and is typed in any form
   }
   await row.getByRole('button', { name: 'Reset' }).click();
   await expect(field).toHaveValue('1e-6');
+
+  // 1e-3 itself reads in exponent form, as the tolerances below it do; a value just above it
+  // reads plain.
+  const kcl = dlg.locator('[data-setting="kclTolRel"]');
+  const kclField = kcl.locator('input');
+  await expect(kclField).toHaveValue('1e-3');
+  await expect(kcl).toContainText('default 1e-3');
+  await kclField.fill('0.0011');
+  await kclField.press('Enter');
+  await expect(kclField).toHaveValue('0.0011');
+  await kclField.fill('0.001');
+  await kclField.press('Enter');
+  await expect(kclField).toHaveValue('1e-3');
 });

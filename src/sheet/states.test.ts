@@ -1703,7 +1703,7 @@ group('a range end that is not calculated', () => {
       { end: 'cm-lo', design: [searchFailed] },
     ).lines;
     expect(said).toEqual([
-      'Range end cm-lo is not calculated, because the design point has no design.',
+      'Range end cm-lo is not calculated, because the design point is undetermined.',
       'At the design point, the engine could not calculate V_tail.',
     ]);
   });
@@ -1741,7 +1741,7 @@ group('a range end that is not calculated', () => {
       'cm-lo',
       [noCrossing],
       [
-        'Range end cm-lo is not calculated, because the design point has no design.',
+        'Range end cm-lo is not calculated, because the design point is undetermined.',
         'At the design point, the engine found no solution for V_tail.',
       ],
     );
@@ -1806,7 +1806,7 @@ group('why a range end that is not calculated is not complete', () => {
       },
     ];
     expect(incompleteMessage(items, { end: 'cm-lo', design }).split('\n').slice(1)).toEqual([
-      'Range end cm-lo is not calculated, because the design point has no design.',
+      'Range end cm-lo is not calculated, because the design point is undetermined.',
       'At the design point, the engine could not calculate V_tail.',
     ]);
   });
