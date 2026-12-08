@@ -85,7 +85,7 @@
   const notes = $derived.by(() => {
     const out: string[] = [];
     const devices = [...new Set(view.columns.map((c) => c.device))];
-    const lacking = new Map<string, string[]>();
+    const lacking: Record<string, string[]> = {};
     const later: string[] = [];
     for (const d of devices) {
       const of = view.columns.filter((c) => c.device === d);
@@ -96,7 +96,7 @@
       if (unread.length) out.push(`No formula reads ${listHtml(unread, 'or')} of ${who}.`);
       if (missing.length) {
         const key = missing.join(' ');
-        lacking.set(key, [...(lacking.get(key) ?? []), deviceWords(d)]);
+        lacking[key] = [...(lacking[key] ?? []), deviceWords(d)];
       }
       for (const c of broken) later.push(escapeHtml(c.error as string));
       const placed = of.find((c) => c.placements)?.placements;
@@ -105,7 +105,7 @@
           `One sizing of ${who} stands in ${placed} places, so its properties move in all of them together; this view cannot answer for one side of the pair.`,
         );
     }
-    for (const [key, who] of lacking) {
+    for (const [key, who] of Object.entries(lacking)) {
       const names = who.map(escapeHtml);
       const many = names.length > 1;
       const list = many
