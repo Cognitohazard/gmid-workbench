@@ -8,6 +8,8 @@ import { evaluateSheet, runSheet } from './index';
 import { describe as describeItem } from './describe';
 import { loadLibrary, REFS, table } from './library.fixtures';
 import { analyzeStructure } from './structure';
+import { holdHardware } from './coverage';
+import { structuralDiodes } from './nodes';
 import type { Item } from './states';
 import type { SheetDoc, SheetResult } from './types';
 
@@ -141,6 +143,26 @@ describe('the structure gate', () => {
       status: 'failed',
       cause: { kind: 'not-determined', data: { why: 'unresolved', names: ['table__xcol'] } },
     });
+  });
+
+  it('reads a column whose name the sheet already uses under its affixed name, as the sizing does', () => {
+    // The sheet has a param called xcol, so the sizing puts the column of that name in scope as
+    // table__xcol; the gate reads it there too, and under its own name the param.
+    const id = table.grid.quantities.get('id') as Float64Array;
+    const carrying: DeviceTable = {
+      ...table,
+      grid: {
+        ...table.grid,
+        quantities: new Map([...table.grid.quantities, ['xcol', id.map((v) => v * 2)]]),
+      },
+      passthrough: new Set(['xcol']),
+    };
+    const res = runSheet(
+      sized([{ name: 'both', expr: 'table__xcol*xcol' }], [{ name: 'xcol', value: 3 }]),
+      carrying,
+    );
+    expect(res.structure).toBeUndefined();
+    expect(Number.isFinite(res.values.both)).toBe(true);
   });
 
   it('withholds equations that define each other, naming the loop', () => {
@@ -282,6 +304,141 @@ describe('the structure gate', () => {
         status: 'failed',
         cause: { kind: 'not-determined', data: { why: 'cycle' } },
       });
+  });
+
+  it('withholds a solved param whose relation does not move with it, before any search', () => {
+    // With gm/ID fixed, the gate-source voltage does not depend on the current: the relation of I
+    // reads the device, which validation's whole-device reading takes to read I, but no quantity
+    // it reads moves with I. Nothing determines I.
+    const doc = {
+      title: 'current',
+      polarity: 'n',
+      formatVersion: 2,
+      nodes: 'none',
+      params: [
+        {
+          name: 'I',
+          value: 1e-5,
+          min: 1e-6,
+          max: 1e-4,
+          designConstraint: { lhs: 'vgs', rhs: '0.5' },
+        },
+      ],
+      givens: { L: '1e-6', gm_id: '12', id: 'I', vds: '0.9' },
+      equations: [],
+      checks: [],
+    } as SheetDoc;
+    const res = runSheet(doc, table);
+    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(sheetItem(res)).toMatchObject({
+      status: 'failed',
+      cause: {
+        kind: 'not-determined',
+        data: {
+          why: 'under',
+          structure: [
+            {
+              why: 'under',
+              names: ['I'],
+              relations: ['I'],
+              fix: 'Give I a relation that moves with it, or type its value.',
+            },
+          ],
+        },
+      },
+    });
+    expect(item(res, 'I')).toMatchObject({ status: 'withheld', on: [{ kind: 'sheet' }] });
+    // No search ran: none failed on its own.
+    expect(res.items?.some((i) => i.kind === 'search' && i.status === 'failed')).toBe(false);
+    expect(res.warnings.filter((w) => w.rule === 'sheet-solve').map((w) => w.message)).toEqual([
+      'Nothing determines I, since no relation moves with it. Give I a relation that moves with ' +
+        'it, or type its value.',
+    ]);
+  });
+
+  it('leaves to validation a relation that does not read its param, and reports it once', () => {
+    const doc: SheetDoc = {
+      title: 'not read',
+      polarity: 'n',
+      params: [
+        { name: 'x', value: 0, min: 0, max: 1, designConstraint: { lhs: 'q', rhs: '2' } },
+        { name: 'q', value: 1 },
+      ],
+      equations: [],
+      checks: [],
+    };
+    const res = runSheet(doc);
+    expect(res.structure).toBeUndefined();
+    expect(res.warnings.filter((w) => /does not read x/.test(w.message))).toHaveLength(1);
+  });
+
+  it('takes a pinned param as a value: what reads it is evaluated', () => {
+    const doc = (equations: SheetDoc['equations']): SheetDoc => ({
+      title: 'pinned',
+      polarity: 'n',
+      params: [
+        { name: 'X', value: 0, min: 0, max: 10, designConstraint: { lhs: 'X + nope', rhs: '1' } },
+      ],
+      equations,
+      checks: [],
+    });
+    const direct = evaluateSheet(doc([{ name: 'y', expr: 'X*2' }]), undefined, undefined, {
+      pinned: { X: 3 },
+    });
+    expect(direct.values.y).toBe(6);
+    expect(direct.withheld).toBeUndefined();
+    expect(direct.structure).toBeUndefined();
+    const through = evaluateSheet(
+      doc([
+        { name: 'z', expr: 'X + 1' },
+        { name: 'y', expr: 'z*2' },
+      ]),
+      undefined,
+      undefined,
+      { pinned: { X: 3 } },
+    );
+    expect(through.values.y).toBe(8);
+    expect(through.withheld).toBeUndefined();
+  });
+
+  it('finds at a range end a problem only the held design has', () => {
+    // gm/ID is solved against the gate-source voltage. At the design point the voltage reads the
+    // gm/ID the device is placed by; held, the device keeps its width and current, its voltage no
+    // longer reads gm/ID, and nothing determines G there. Validation reads the sheet as written,
+    // where G is determined, so the gate reports it at the end.
+    const doc = {
+      title: 'held only',
+      polarity: 'n',
+      formatVersion: 2,
+      nodes: 'none',
+      params: [
+        { name: 'b', value: 0.9, min: 0.8, max: 1, class: 'independent' },
+        { name: 'G', value: 12, min: 5, max: 20, designConstraint: { lhs: 'vgs', rhs: '0.5' } },
+      ],
+      givens: { L: '1e-6', gm_id: 'G', id: '1e-6', vds: 'b' },
+      equations: [{ name: 'gg', expr: 'G*2' }],
+      checks: [],
+      operatingRange: [{ name: 'hi', set: { b: '1' } }],
+    } as unknown as SheetDoc;
+    const res = runSheet(doc, table);
+    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.structure).toBeUndefined();
+    const [end] = res.rangeEnds ?? [];
+    expect(end.verdict?.verdict).toBe('undetermined');
+    expect(end.items?.find((i) => i.kind === 'sheet' && !i.path.length)).toMatchObject({
+      status: 'failed',
+      cause: { kind: 'not-determined', data: { why: 'under', structure: [{ names: ['G'] }] } },
+    });
+    expect(end.items?.find((i) => i.name === 'gg')?.status).toBe('withheld');
+    // The held document read as written (the engine's reading) and the sheet read in verify mode
+    // (the analysis's own rewrite of a held design) find the same.
+    const held = holdHardware(structuralDiodes(doc), res).doc;
+    const asHeld = analyzeStructure(held);
+    const verify = analyzeStructure(doc, { mode: 'verify' });
+    expect({ over: asHeld.over, under: asHeld.under }).toEqual({
+      over: verify.over,
+      under: verify.under,
+    });
   });
 
   it('gives a script the result the app gets', () => {

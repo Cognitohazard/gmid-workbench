@@ -1,12 +1,15 @@
 // The structure gate: before a sheet is evaluated, its structural analysis (structure.ts) must
 // show that its statements determine one design. Every unknown is determined by exactly one
 // relation or found by one search, no relation is left over, nothing defines itself, and every
-// name resolves. The gate counts the two that can fail once validation has refused a solved
-// relation that does not read its own param: a name nothing defines, and values defined in terms
-// of each other. What a problem touches, and everything that reads it, is withheld from the
+// name resolves. What a problem touches, and everything that reads it, is withheld from the
 // evaluation; the rest is evaluated as usual. Pure and table-free: it reads one report.
 
-import { identifiersOf, type StructureReport, type StructureRelation } from './structure';
+import {
+  decomposeGraph,
+  identifiersOf,
+  type StructureReport,
+  type StructureRelation,
+} from './structure';
 import { PATH_SEP, parses } from './types';
 
 /** The cause a name the structure gate withholds carries (SheetResult.withheld): the sheet's own
@@ -14,15 +17,17 @@ import { PATH_SEP, parses } from './types';
 export const STRUCTURE = '';
 
 /** Which way a sheet's statements fail to determine one design:
+ *  - `over`: a relation left over: more relations pin a set of solved params than it has;
+ *  - `under`: a solved param nothing determines: no relation is left to pin it;
  *  - `cycle`: values that define each other, which no forward evaluation computes;
  *  - `unresolved`: a name that nothing on the sheet, its device's table or the constants define. */
-export type StructureWhy = 'cycle' | 'unresolved';
+export type StructureWhy = 'over' | 'under' | 'cycle' | 'unresolved';
 
 /** One problem the gate found, at the level it is about. Names are as the level reads them. */
 export interface StructureFinding {
   readonly why: StructureWhy;
-  /** The unknowns the problem is about: the values on the loop, or the name that does not
-   *  resolve. */
+  /** The unknowns the problem is about: the params pinned twice, the params nothing determines,
+   *  the values on the loop, or the name that does not resolve. */
   readonly names: readonly string[];
   /** The statements involved, by the name they are about: a solved param's relation by the
    *  param, an equation by its name, a device's given by the quantity it gives. */
@@ -36,6 +41,15 @@ export interface StructureFinding {
  *  structureProblems in describe.ts, which writes it). */
 export interface StructureProblem extends StructureFinding {
   readonly fix: string;
+}
+
+/** What the gate is told of the run it reads for. */
+export interface GateOptions {
+  /** The level's params the run pins at given values: values, not unknowns. */
+  readonly pinned?: Iterable<string>;
+  /** The level's solved params whose relations validation refuses as ones that do not read them
+   *  (notReadByItsRelation): that refusal reports them. */
+  readonly refused?: Iterable<string>;
 }
 
 /** What the gate withholds at the level it reads, and why. */
@@ -67,11 +81,18 @@ const nameOf = (id: string): string => id.slice(2);
  * evaluated; an output of the block they withhold is withheld in this level by that evaluation, as
  * following from the block.
  */
-export function structureGate(r: StructureReport): StructureGate {
+export function structureGate(r: StructureReport, opts: GateOptions = {}): StructureGate {
   const unknowns = new Map(r.unknowns.map((u) => [u.id, u]));
+  const relations = new Map(r.relations.map((x) => [x.id, x]));
   const isOwn = (id: string): boolean => own(unknowns.get(id)?.level ?? '');
-  const problems: StructureFinding[] = [];
-  const touched = new Set<string>();
+  const pinned = new Set([...(opts.pinned ?? [])].map((n) => `p:${n}`));
+  // Each problem with what it touches. A pinned param is a value in the run that pins it: nothing
+  // about it is found, so it is no unknown a problem can leave undetermined.
+  const found: { finding: StructureFinding; touches: string[] }[] = [];
+  const add = (finding: StructureFinding, touches: Iterable<string>): void => {
+    const left = [...touches].filter((u) => !pinned.has(u));
+    if (left.length) found.push({ finding, touches: left });
+  };
   const statement = (x: StructureRelation): string => nameOf(targetOf(x));
 
   // Names that resolve to nothing: each, with the statements that read it. Where the level sizes a
@@ -92,13 +113,15 @@ export function structureGate(r: StructureReport): StructureGate {
         identifiersOf(x.expr).includes(q),
     );
     if (!readers.length) continue;
-    for (const x of readers) touched.add(targetOf(x));
-    problems.push({
-      why: 'unresolved',
-      names: [q],
-      relations: readers.map(statement),
-      ...(sized ? { column: true as const } : {}),
-    });
+    add(
+      {
+        why: 'unresolved',
+        names: [q],
+        relations: readers.map(statement),
+        ...(sized ? { column: true as const } : {}),
+      },
+      readers.map(targetOf),
+    );
   }
 
   // An expression of this level that does not parse reads nothing the analysis can see, so the
@@ -110,20 +133,65 @@ export function structureGate(r: StructureReport): StructureGate {
   // gives) is validation's to refuse, as a device that depends on its own operating point.
   for (const cycle of unread ? [] : r.cycles) {
     if (!cycle.some(isOwn) || cycle.some((u) => unknowns.get(u)?.kind === 'device')) continue;
-    for (const u of cycle) touched.add(u);
-    problems.push({
-      why: 'cycle',
-      names: cycle.map(nameOf),
-      relations: cycle.map(nameOf),
-    });
+    add({ why: 'cycle', names: cycle.map(nameOf), relations: cycle.map(nameOf) }, cycle);
   }
 
-  // No relation left over and no solved param nothing determines are counted: validation refuses a
-  // solved relation that does not read its own param, in its own words, and where every one reads
-  // its own, each pins its own param, and the solved params and their relations always match one
-  // to one.
+  // Relations left over, and solved params nothing determines. A param whose relation validation
+  // refuses as one that does not read it (`refused`) is that refusal's, in its own words: it and
+  // its relation are set aside and the rest is counted again, so one defect is reported once.
+  let over = r.over;
+  let under = r.under.filter((u) => unknowns.get(u)?.kind !== 'device');
+  const refused = new Set([...(opts.refused ?? [])].map((n) => `p:${n}`));
+  if (refused.size && (over.length || under.length)) {
+    const prefer = new Map<string, string>();
+    for (const x of r.relations) if (x.determines === null) prefer.set(x.id, `p:${x.about}`);
+    const aside = new Set([...prefer].filter(([, p]) => refused.has(p)).map(([id]) => id));
+    const d = decomposeGraph(
+      {
+        unknowns: r.unknowns.filter((u) => u.solved && !refused.has(u.id)).map((u) => u.id),
+        relations: Object.entries(r.depends)
+          .filter(([id]) => !aside.has(id))
+          .map(([id, reads]) => ({ id, reads })),
+      },
+      prefer,
+    );
+    over = d.over;
+    under = d.under;
+  }
+  // A relation left over that is the own relation of a param nothing determines is one defect,
+  // the relation not moving with its param: it is reported once, as that param's.
+  const loose = new Set(under);
+  const left = unread
+    ? []
+    : over
+        .map((id) => relations.get(id))
+        .filter((x): x is StructureRelation => !!x && own(x.level) && !loose.has(`p:${x.about}`));
+  if (left.length) {
+    const pinnedDown = [...new Set(left.flatMap((x) => r.depends[x.id] ?? []))].filter(isOwn);
+    add({ why: 'over', names: pinnedDown.map(nameOf), relations: left.map(statement) }, [
+      ...pinnedDown,
+      ...left.map(targetOf),
+    ]);
+  }
+  // A coordinate of the device nothing places (a drain voltage the givens leave out) is the
+  // sizing's to refuse, in its own words and with the axes it asks for, and is not counted here.
+  const undetermined = unread ? [] : under.filter(isOwn);
+  if (undetermined.length)
+    add(
+      {
+        why: 'under',
+        names: undetermined.map(nameOf),
+        // Its own relation, where that is one left over: the relation that does not move with it.
+        relations: over
+          .map((id) => relations.get(id))
+          .filter((x): x is StructureRelation => !!x && undetermined.includes(`p:${x.about}`))
+          .map(statement),
+      },
+      undetermined,
+    );
 
-  // What reads what was touched, through the whole tree.
+  // What reads what was touched, through the whole tree. A pinned param is a value: nothing is
+  // reached through it.
   const readers = new Map<string, string[]>();
   for (const x of r.relations) {
     const to = targetOf(x);
@@ -134,12 +202,12 @@ export function structureGate(r: StructureReport): StructureGate {
         readers.set(v, list);
       }
   }
-  const reached = new Set(touched);
-  const queue = [...touched];
+  const reached = new Set(found.flatMap((f) => f.touches));
+  const queue = [...reached];
   while (queue.length) {
     const u = queue.pop() as string;
     for (const v of readers.get(u) ?? [])
-      if (!reached.has(v)) {
+      if (!reached.has(v) && !pinned.has(v)) {
         reached.add(v);
         queue.push(v);
       }
@@ -154,5 +222,5 @@ export function structureGate(r: StructureReport): StructureGate {
     else if (u.kind === 'equation') equations.add(u.name);
     else device = true;
   }
-  return { problems, params, equations, device };
+  return { problems: found.map((f) => f.finding), params, equations, device };
 }

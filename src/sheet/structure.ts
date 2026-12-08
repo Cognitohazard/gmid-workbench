@@ -39,6 +39,8 @@ import {
   holds,
   namesOf,
   splitProvide,
+  sameStructure,
+  structureOrigin,
   type SheetBlock,
   type SheetDoc,
   type SheetGivens,
@@ -1081,7 +1083,7 @@ export function searchOrder(
   assume: readonly StructureAssumption[] = [],
 ): string[][] {
   const key = assume.join('|');
-  const origin = SAME_STRUCTURE.get(doc) ?? doc;
+  const origin = structureOrigin(doc);
   let byAssume = SEARCH_ORDER.get(origin);
   if (!byAssume) SEARCH_ORDER.set(origin, (byAssume = new Map()));
   let order = byAssume.get(key);
@@ -1190,7 +1192,7 @@ export function structureOf(
   assume: readonly StructureAssumption[] = [],
 ): StructureReport {
   const key = assume.join('|');
-  const origin = SAME_STRUCTURE.get(doc) ?? doc;
+  const origin = structureOrigin(doc);
   let byAssume = STRUCTURE_OF.get(origin);
   if (!byAssume) STRUCTURE_OF.set(origin, (byAssume = new Map()));
   let report = byAssume.get(key);
@@ -1199,18 +1201,7 @@ export function structureOf(
 }
 const STRUCTURE_OF = new WeakMap<SheetDoc, Map<string, StructureReport>>();
 
-/** Documents that differ from another only in their params' typed values, by that other: the
- *  analysis reads no value, so the two share one report (structureOf). */
-const SAME_STRUCTURE = new WeakMap<SheetDoc, SheetDoc>();
-
-/** Record that `derived` differs from `origin` only in its params' typed values (a block's
- *  document with the values its parent sets), so structureOf reads `origin`'s report for it. */
-export function sameStructure(derived: SheetDoc, origin: SheetDoc): void {
-  SAME_STRUCTURE.set(derived, SAME_STRUCTURE.get(origin) ?? origin);
-}
-
-/** The document whose analysis `doc` shares (sameStructure): itself, where it shares none. */
-export const structureOrigin = (doc: SheetDoc): SheetDoc => SAME_STRUCTURE.get(doc) ?? doc;
+export { sameStructure, structureOrigin };
 
 /** One line per report, the shape the library census pins: counts, the loops by size, and the
  *  sets in order with each loop's params joined by `+`. */

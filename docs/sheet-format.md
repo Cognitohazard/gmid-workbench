@@ -622,16 +622,25 @@ every name an expression reads must resolve. The analysis is the one that orders
 point, at each range end and other condition (on the design as it is held there), and in each block,
 where the block is evaluated.
 
-Validation already refuses a solved relation that does not read its own parameter. Where every
-solved relation reads its own, each one pins its own parameter, so no relation is left over and no
-solved parameter is left undetermined. The gate therefore reports the two problems that remain,
-each with its fix:
+It reports four problems, each with its fix:
 
 - **a name nothing defines**: a name an equation or a solved relation reads that is no parameter,
   equation or block output of the sheet, no quantity of its device, no column of the table the
   device is sized on, and no constant;
 - **a loop of definitions**: equations that are defined in terms of each other, which no forward
-  evaluation computes.
+  evaluation computes;
+- **a relation left over**: more relations pin a set of solved parameters than the set has;
+- **a parameter nothing determines**: a solved parameter whose relation does not move with it. The
+  analysis reads a device one quantity at a time, so it finds this where validation, which reads a
+  device whole, does not: with gm/ID given, a current solved against the gate-source voltage reads
+  the device, but the voltage does not move with the current.
+
+Validation refuses a solved relation that does not read its parameter at all, in its own words; the
+gate does not report that parameter again. A held design (a range end, another condition) is read
+as the engine evaluates it, with its widths and currents fixed, and validation never reads that
+document, so a problem only the held design has (a gm/ID solved against the gate-source voltage,
+which no longer moves with it once the current is fixed) is the gate's at that end, and the design
+point is unaffected. A parameter a run pins at a given value is a value there, not an unknown.
 
 What a problem touches, and everything that reads it, directly or through other values, is
 withheld: not evaluated, and shown as not calculated. Everything else is evaluated and shown as

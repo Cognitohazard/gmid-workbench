@@ -892,13 +892,29 @@ export const cloneDoc = (doc: SheetDoc): SheetDoc => JSON.parse(JSON.stringify(d
  *  sweeps and the range ends share, so a change to what an override must touch
  *  (e.g. clearing a solver field) has exactly one home. */
 export function withParams(doc: SheetDoc, o: Record<string, number>): SheetDoc {
-  return {
+  const out = {
     ...doc,
     params: doc.params.map((p) =>
       Object.prototype.hasOwnProperty.call(o, p.name) ? { ...p, value: o[p.name] } : p,
     ),
   };
+  // Only typed values differ: the structural analysis of `doc` is the new document's too.
+  sameStructure(out, doc);
+  return out;
 }
+
+/** Documents that differ from another only in their params' typed values, by that other: the
+ *  structural analysis reads no value, so the two share one report (structureOf in structure.ts). */
+const SAME_STRUCTURE = new WeakMap<SheetDoc, SheetDoc>();
+
+/** Record that `derived` differs from `origin` only in its params' typed values: a block's document
+ *  with the values its parent sets, a sweep's sample, a range end's held design at that end. */
+export function sameStructure(derived: SheetDoc, origin: SheetDoc): void {
+  SAME_STRUCTURE.set(derived, SAME_STRUCTURE.get(origin) ?? origin);
+}
+
+/** The document whose structural analysis `doc` shares (sameStructure): itself, where none. */
+export const structureOrigin = (doc: SheetDoc): SheetDoc => SAME_STRUCTURE.get(doc) ?? doc;
 
 /** The cause (QAWarning.cause, SheetResult.withheld) a finding carries when it follows from the
  *  sheet's own device, which was not sized because the givens read it beyond its table: the name

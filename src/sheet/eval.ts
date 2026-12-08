@@ -60,6 +60,7 @@ import {
   PROVIDE_SEP,
   unitOfSides,
   stands,
+  providedNames,
   unfinishedBecause,
   withParams,
   rangePoints,
@@ -85,6 +86,7 @@ import { relationDirection, type ProofDirection, type ProofLevel } from './proof
 import {
   dcInputs,
   openRanges,
+  notReadByItsRelation,
   paramsOfTree,
   solvedRelation,
   spelled,
@@ -1456,6 +1458,7 @@ function evalBlocks(
     covered,
     path: here,
     declared,
+    heldTree,
   }: NodeRef,
   values: Record<string, number>,
   scope: Scope,
@@ -1604,7 +1607,7 @@ function evalBlocks(
       budget,
       settings,
       found?.blocks.get(block.name),
-      held(block.name, pinned, perturb),
+      { ...held(block.name, pinned, perturb), ...(heldTree ? { heldTree } : {}) },
       circuit ? childCircuit(declared, circuit, path, covered, block, parent) : {},
     );
 
@@ -1815,7 +1818,7 @@ function evaluateChild(
   budget: SolveBudget,
   settings: Settings,
   found?: FoundNode,
-  hold: Pick<NodeRef, 'pinned' | 'perturb'> = {},
+  hold: Pick<NodeRef, 'pinned' | 'perturb' | 'heldTree'> = {},
   simplified: Pick<NodeRef, 'circuit' | 'covered' | 'path' | 'declared'> = {},
 ): SheetResult {
   const values = doc.params.map((p) => p.value);
@@ -2022,6 +2025,9 @@ interface NodeRef {
     readonly equations: ReadonlySet<string>;
     readonly device: boolean;
   };
+  /** The node is of a held design (a range end, another condition), at the top or in a block: its
+   *  document is the held one, which validation never read (see structureGateOf). */
+  heldTree?: true;
 }
 
 /**
@@ -2033,20 +2039,33 @@ interface NodeRef {
 function structureGateOf(node: NodeRef): StructureGate | undefined {
   const { doc, table } = node;
   let report = structureOf(doc);
+  // The common case, every library sheet: nothing to find.
+  if (
+    !report.unresolved.length &&
+    !report.cycles.length &&
+    !report.over.length &&
+    !report.under.some((u) => u.startsWith('p:'))
+  )
+    return undefined;
   const ownUnplaced = report.unresolved.some((q) => !q.includes(PATH_SEP));
   if (ownUnplaced && table && doc.givens) report = withColumns(doc, table);
-  const gate = structureGate(report);
-  if (!gate.problems.length) return undefined;
-  // A param a run pins is no unknown of that run: it takes its value as a typed one does.
-  const pinned = node.pinned;
-  return pinned
-    ? { ...gate, params: new Set([...gate.params].filter((n) => !(n in pinned))) }
-    : gate;
+  // A param validation refuses as one its relation does not read is that refusal's to report; read
+  // only where the analysis finds a part that is not well determined, which is rare. Validation
+  // reads the sheet as written: a held design's document it never reads, so there the gate reports
+  // every such param itself.
+  const loose =
+    !node.heldTree && (report.over.length > 0 || report.under.some((u) => u.startsWith('p:')));
+  const gate = structureGate(report, {
+    // A param a run pins is no unknown of that run: it takes its value as a typed one does.
+    pinned: Object.keys(node.pinned ?? {}),
+    refused: loose ? doc.params.filter((p) => notReadByItsRelation(doc, p)).map((p) => p.name) : [],
+  });
+  return gate.problems.length ? gate : undefined;
 }
 
 /** The structural analysis of a sized document whose names include columns of `table`: each
  *  pass-through column under the name the sizing puts it in scope by (mergeSized), its own or,
- *  where the engine or the sheet already means something by that, `table__<column>`. Read once per
+ *  where the engine or the sheet's scope already holds that name, `table__<column>`. Read once per
  *  document and table. */
 function withColumns(doc: SheetDoc, table: DeviceTable): ReturnType<typeof analyzeStructure> {
   const origin = structureOrigin(doc);
@@ -2054,7 +2073,14 @@ function withColumns(doc: SheetDoc, table: DeviceTable): ReturnType<typeof analy
   if (!byTable) WITH_COLUMNS.set(origin, (byTable = new WeakMap()));
   let report = byTable.get(table);
   if (!report) {
-    const own = new Set([...doc.params.map((p) => p.name), ...doc.equations.map((e) => e.name)]);
+    // The names the sheet's scope already holds where the sizing merges its columns: its params,
+    // its equations, its blocks' outputs and the table's metadata scalars (`T`, `UT`, `w`).
+    const own = new Set([
+      ...doc.params.map((p) => p.name),
+      ...doc.equations.map((e) => e.name),
+      ...(doc.blocks ?? []).flatMap(providedNames),
+      ...Object.keys(metaScalars(table.meta)),
+    ]);
     const columns = new Set(
       passthroughKeys(table.grid).map((c) => {
         const name = passthroughName(c);
@@ -2758,6 +2784,8 @@ interface NodeOptions extends EvaluateOptions {
   covered?: NodeRef['covered'];
   path?: NodeRef['path'];
   declared?: NodeRef['declared'];
+  /** A block of a held design (see NodeRef.heldTree); the top of one says `held`. */
+  heldTree?: true;
 }
 
 /**
@@ -2803,6 +2831,7 @@ function evaluateNode(
     ...(opts.circuit ? { circuit: opts.circuit, path } : {}),
     ...(opts.declared ? { declared: opts.declared } : {}),
     ...(covered ? { covered } : {}),
+    ...(opts.held === true || opts.heldTree ? { heldTree: true as const } : {}),
   };
   // A sheet that declares a simplification is solved on its simplified circuit first, and reported
   // beside the result (simplifiedReport); never where the run holds hardware or solved values.

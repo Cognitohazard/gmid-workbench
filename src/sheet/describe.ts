@@ -1456,6 +1456,8 @@ function notDeterminedText(d: NotDeterminedData, ref?: ItemRef): Line[] {
           ? t`Range end ${nm(d.names[0])} holds a value that is not valid.`
           : t`The operating range holds an entry that is not valid.`,
       ];
+    case 'over':
+    case 'under':
     case 'cycle':
     case 'unresolved':
       return [head, ...(d.structure ?? []).flatMap(structureLines)];
@@ -1497,6 +1499,14 @@ function structureFix(f: StructureFinding): Line {
       return f.column
         ? t`Define ${names(f.names, 'and')}, change ${names(f.relations, 'or')}, or evaluate on a table with a column of that name.`
         : t`Define ${names(f.names, 'and')}, or change ${names(f.relations, 'or')}.`;
+    case 'over':
+      return f.relations.length > 1
+        ? t`Remove one of the relations of ${names(f.relations, 'and')}, or write it in terms of a value only it reads.`
+        : t`Remove the relation of ${names(f.relations, 'and')}, or write it in terms of a value only it reads.`;
+    case 'under':
+      return f.names.length > 1
+        ? t`Give each of ${names(f.names, 'and')} a relation that moves with it, or type their values.`
+        : t`Give ${names(f.names, 'and')} a relation that moves with it, or type its value.`;
     case 'cycle':
       return f.names.length > 1
         ? t`Give ${names(f.names, 'or')} a value, or let a constraint solve one of them.`
@@ -1514,6 +1524,14 @@ function structureLines(p: StructureFinding): Line[] {
         return p.relations.length
           ? t`Nothing defines ${names}, which ${read} ${p.relations.length > 1 ? 'read' : 'reads'}.`
           : t`Nothing defines ${names}.`;
+      case 'over':
+        return p.relations.length > 1
+          ? t`The relations of ${read} pin ${p.names.length ? names : 'the same values'}, and only one may.`
+          : t`The relation of ${read} pins ${p.names.length ? names : 'a value'} that another relation already sets.`;
+      case 'under':
+        return p.names.length > 1
+          ? t`Nothing determines ${names}, since no relation moves with them.`
+          : t`Nothing determines ${names}, since no relation moves with it.`;
       case 'cycle':
         return p.names.length > 1
           ? t`${names} are defined in terms of each other.`
@@ -2187,6 +2205,8 @@ function notDeterminedFix(d: NotDeterminedData): Line | undefined {
     case 'netlist':
       return undefined;
     // The structure gate: one problem names its own change; several name no single one.
+    case 'over':
+    case 'under':
     case 'cycle':
     case 'unresolved':
       return d.structure?.length === 1 ? structureFix(d.structure[0]) : undefined;
