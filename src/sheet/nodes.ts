@@ -453,6 +453,8 @@ export function carriedDocWiring(o: Record<string, unknown>, lost?: string[]): P
       lost,
     );
   else if (o.analyses !== undefined) lost?.push('analyses');
+  if (isObject(o.feedback)) out.feedback = keptValues(o.feedback, isString, 'feedback', lost);
+  else if (o.feedback !== undefined) lost?.push('feedback');
   return out;
 }
 
@@ -783,6 +785,30 @@ function levelProblems(ctx: LintContext): void {
   }
 }
 
+/** Feedback: each entry names a wire this sheet holds and a port of it, the input the loop drives. */
+function feedbackProblems(ctx: LintContext): void {
+  const fb: unknown = ctx.doc.feedback;
+  if (fb === undefined) return;
+  if (!isObject(fb)) {
+    ctx.err('feedback must map each held wire to the port the loop drives', 'feedback');
+    return;
+  }
+  for (const [w, input] of Object.entries(fb)) {
+    if (!ctx.held.has(w))
+      ctx.err(
+        `feedback: "${w}" is not a wire this sheet holds — a loop outside the sheet holds a wire ` +
+          `listed in levels`,
+        'feedback',
+      );
+    if (typeof input !== 'string' || !ctx.ports.has(input))
+      ctx.err(
+        `feedback "${w}": the loop drives an input, which is one of this sheet's ports, got ` +
+          JSON.stringify(input),
+        'feedback',
+      );
+  }
+}
+
 /** Incidence: a wire joins two terminals, or is held, or is a port — one terminal on a wire of its
  *  own is nearly always a misspelt name. And a wire only gates touch draws no current and is set by
  *  nothing on the sheet: the walk would read its level off one gate's vgs and report it clean, so
@@ -813,7 +839,9 @@ function noneExclusivity(ctx: LintContext): void {
   const { doc } = ctx;
   if (doc.nodes !== 'none') return;
   const also = [
-    ...(['levels', 'elements', 'analyses'] as const).filter((k) => doc[k] !== undefined),
+    ...(['levels', 'elements', 'analyses', 'feedback'] as const).filter(
+      (k) => doc[k] !== undefined,
+    ),
     ...ctx.blocks.filter((b) => b?.nodes !== undefined).map((b) => `block "${b.name}" nodes`),
   ];
   if (also.length)
@@ -1004,6 +1032,7 @@ export function nodesProblems(doc: SheetDoc): QAWarning[] {
   elementProblems(ctx);
   portProblems(ctx);
   levelProblems(ctx);
+  feedbackProblems(ctx);
   incidenceProblems(ctx);
   noneExclusivity(ctx);
   analysisProblems(ctx);

@@ -116,7 +116,6 @@
     lineText,
     sizedNetlist,
     spiceNameClashes,
-    failsSummary,
     type NetlistDevice,
     type SizedNetlist,
     incompleteText,
@@ -2277,19 +2276,25 @@
         : d.polarity === 'p'
           ? 'pmos'
           : 'nmos';
+  /** The process the table a device is written from declares (its `# pdk:` header): the device
+   *  its block is bound to, else the sheet's own; none for a device written under a generic name,
+   *  which is not on a table of its own channel type. */
+  const spicePdk = (d: NetlistDevice): string | undefined => {
+    const dev = d.device ? bench.deviceOf(d.device) : spiceNamed(d) ? primary : undefined;
+    return dev?.conditions.find((t) => t.meta.pdk)?.meta.pdk;
+  };
   /** Why the SPICE export cannot be opened at all, or undefined. */
   const spiceBlocked = $derived(restoreLost?.length ? CONTROL_HELP.restoreHeld : undefined);
   /** What the export dialog shows: the netlist and how it is written, or why none is. Read only
    *  while the dialog is open. The verdict and its reason are the ones the panel shows for the run
-   *  on screen (the held design's, while it is held at another condition); the header also carries
-   *  what the run rests on and every warning and note, as "copy results" does. */
+   *  on screen (the held design's, while it is held at another condition); the header carries the
+   *  verdict and the condition, and the process the tables declare loads its models. */
   const spice = $derived.by(() => {
     if (!spiceOpen) return undefined;
     const shown = holding ? result?.heldVerdict : result?.verdict;
     const verdict = shown?.verdict;
-    // As segments for the dialog's quote, which marks the names in them; as text for the header.
+    // As segments for the dialog's quote, which marks the names in them.
     const reasonLines = reasonOf(shown, result?.items, result?.rangeEnds);
-    const reasons = reasonLines.map(lineText);
     const refused = (why: string) => ({
       verdict,
       net: undefined,
@@ -2318,38 +2323,15 @@
         `SPICE reads node names without case, so ${clashes.map((g) => `the wires ${g.join(' and ')}`).join(', and ')} would be one node. Rename one of each in the sheet.`,
       );
     const generic = net.devices.filter((d) => !spiceNamed(d)).map((d) => d.path || 'the sheet');
-    // A device bound to a table that is not loaded is written under its name, and said so.
-    const unloaded = net.devices.flatMap((d) =>
-      d.device && !bench.deviceOf(d.device)
-        ? [
-            `model ${bindingModelName(d.device)} names ${describeBinding(d.device)}, which is not loaded`,
-          ]
-        : [],
-    );
-    const failed = (shown?.failed ?? []).flatMap((f) => {
-      const item = f.path.length || f.end ? undefined : itemAt(result.items, f);
-      const line = item && failsSummary(item);
-      return line ? [line] : [];
-    });
+    const corner = refKey?.corner;
+    const temp = refKey?.temp;
     const options = {
       model: spiceModel,
+      pdk: spicePdk,
       ...(refKey ? { condition: condLabel(refKey) } : {}),
+      ...(typeof corner === 'string' ? { corner } : {}),
+      ...(typeof temp === 'number' ? { temp } : {}),
       ...(holding && verdict ? { verdict: VERDICT_WORDS[verdict] } : {}),
-      // One line under the verdict: the requirement that fails, else the verdict's own reason.
-      ...(failed.length || reasons.length ? { summary: failed[0] ?? reasons.join(' ') } : {}),
-      notes: [
-        ...failed.slice(1),
-        ...[...new Set(unloaded)],
-        ...(generic.length
-          ? [
-              `written with a generic model name, as no device of its channel type is bound: ${generic.join(', ')}`,
-            ]
-          : []),
-        ...runCaveats(result, rr.doc).sentences.map((c) => `rests on: ${c}`),
-        ...warnLines.map((w) => `warning: ${w}`),
-        ...restatedWarnings.map((w) => `warning: ${w}`),
-        ...rangeNotes.map((n) => `note: ${n}`),
-      ],
     };
     return {
       verdict,

@@ -1857,3 +1857,35 @@ describe("a device's polarity: compared with the table it inherits, and assumed 
     expect(mismatch[0].message).toContain('declares no polarity and is read as n');
   });
 });
+
+describe('the feedback a sheet says holds a wire', () => {
+  const doc = sheet('otas/five-transistor-ota.json');
+  const errs = (feedback: unknown): string[] =>
+    validateSheet({ ...doc, feedback } as SheetDoc)
+      .filter((w) => w.severity === 'error' && w.location === 'feedback')
+      .map((w) => w.message);
+
+  it('accepts a held wire and the port the loop drives', () => {
+    expect(doc.feedback).toEqual({ out: 'vinn' });
+    expect(errs({ out: 'vinn' })).toEqual([]);
+  });
+
+  it('refuses a wire the sheet does not hold, an input that is not a port, and the wrong shape', () => {
+    expect(errs({ mir: 'vinn' })).toEqual([
+      'feedback: "mir" is not a wire this sheet holds — a loop outside the sheet holds a wire listed in levels',
+    ]);
+    expect(errs({ out: 'tail' })).toEqual([
+      'feedback "out": the loop drives an input, which is one of this sheet\'s ports, got "tail"',
+    ]);
+    expect(errs(['out'])).toEqual(['feedback must map each held wire to the port the loop drives']);
+  });
+
+  it('is a key of the netlist format, refused in the earlier one', () => {
+    const { formatVersion: _, ...earlier } = { ...doc, feedback: { out: 'vinn' } };
+    expect(
+      validateSheet(earlier as SheetDoc).some(
+        (w) => w.severity === 'error' && w.message.includes('feedback'),
+      ),
+    ).toBe(true);
+  });
+});
