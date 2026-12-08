@@ -178,7 +178,7 @@ const NMOS_NOISE_MATCHING: SheetDoc = {
       value: 5e-9,
       unit: 'V*m',
       role: 'spec',
-      note: 'Pelgrom A_VT (~5 mV*um); from the PDK',
+      note: 'Pelgrom A_VT (~5\u00a0mV*um); from the PDK',
     },
     {
       name: 'abeta',

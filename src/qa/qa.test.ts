@@ -41,7 +41,7 @@ function fill(
 
 describe('validate: vgs step', () => {
   it('flags a 50 mV vgs step as a vgs-step warning', () => {
-    const vgs = [0, 0.05, 0.1, 0.15]; // 50 mV spacing
+    const vgs = [0, 0.05, 0.1, 0.15]; // 50\u00a0mV spacing
     const t = makeTable([axis('vgs', vgs)], {
       gm: [1e-3, 1e-3, 1e-3, 1e-3],
       id: [1e-3, 1e-3, 1e-3, 1e-3],
@@ -50,7 +50,7 @@ describe('validate: vgs step', () => {
     const step = w.find((x) => x.rule === 'vgs-step');
     expect(step).toBeDefined();
     expect(step?.severity).toBe('warning');
-    expect(step?.message).toMatch(/vgs step up to 50 mV exceeds 10 mV/);
+    expect(step?.message).toMatch(/vgs step up to 50\u00a0mV exceeds 10\u00a0mV/);
   });
 
   it('does not flag a 10 mV step', () => {
@@ -73,7 +73,7 @@ describe('validate: vgs step', () => {
     validate(flatTable(vgs)).find((x) => x.rule === 'vgs-step');
 
   it('does not flag a 10 mV axis built from floats', () => {
-    const n = 121; // 0 … 1.2 V
+    const n = 121; // 0 … 1.2\u00a0V
     // As the demo device and most exporters build it: start + i·step.
     const scaled = Array.from({ length: n }, (_, i) => i * 0.01);
     // As a running sum, which drifts further from the decimal values with every step.
@@ -92,7 +92,7 @@ describe('validate: vgs step', () => {
   it('still flags a step just past 10 mV, and says by how much', () => {
     const w = stepWarning([0, 0.01, 0.02004, 0.03]);
     expect(w).toBeDefined();
-    expect(w?.message).toMatch(/10\.04 mV exceeds 10 mV/);
+    expect(w?.message).toMatch(/10\.04\u00a0mV exceeds 10\u00a0mV/);
   });
 });
 
@@ -167,9 +167,9 @@ describe('validate: gm/ID ceiling', () => {
     const filled = makeTable([axis('vgs', vgs)], { gm, id }, { filled: ['temp'] });
     const c = validate(filled).find((x) => x.rule === 'gm-id-ceiling');
     expect(c?.severity).toBe('warning');
-    expect(c?.message).toContain('27 °C (assumed: no readable # temp:)');
+    expect(c?.message).toContain('27\u00a0°C (assumed: no readable # temp:)');
     expect(c?.message).toMatch(
-      /or a characterization at or below about -32 °C, where it is physical/,
+      /or a characterization at or below about -32\u00a0°C, where it is physical/,
     );
     const declared = makeTable([axis('vgs', vgs)], { gm, id }, { temp: 27 });
     const d = validate(declared).find((x) => x.rule === 'gm-id-ceiling');
@@ -211,7 +211,7 @@ describe('validate: identity the importer filled in', () => {
   it('names what rests on an assumed temperature', () => {
     const t = makeTable([axis('vgs', [0.2, 0.4])], { gm: [1e-3, 1e-3] }, { filled: ['temp'] });
     const w = validate(t).find((x) => x.rule === 'no-temp');
-    expect(w?.message).toContain('read at 27 °C');
+    expect(w?.message).toContain('read at 27\u00a0°C');
     expect(w?.message).toContain('kT');
     expect(w?.message).toContain('gm/ID ceiling');
   });
@@ -249,7 +249,7 @@ describe('validate: recognized headers it could not read', () => {
       ['polarity', 'warning'],
       ['type', 'warning'],
     ]);
-    expect(got[0].message).toContain('read at 27 °C');
+    expect(got[0].message).toContain('read at 27\u00a0°C');
     expect(got[4].message).toContain('declares no polarity');
   });
 
@@ -320,7 +320,7 @@ describe('validate: unit-vgs', () => {
     expect(u).toBeDefined();
     expect(u?.severity).toBe('error');
     // The value in the prefix that fits it, no bars.
-    expect(u?.message).toBe('vgs reaches 300 V in magnitude — axis is likely in mV, not V');
+    expect(u?.message).toBe('vgs reaches 300\u00a0V in magnitude — axis is likely in mV, not V');
   });
 });
 
@@ -490,7 +490,7 @@ describe('validate: saturation', () => {
         [
           'vds',
           NOT_CHECKED +
-            'vds runs from -0.6 V to 0.6 V, through zero, and the table declares no polarity, ' +
+            'vds runs from -0.6\u00a0V to 0.6\u00a0V, through zero, and the table declares no polarity, ' +
             'so the direction in which the device saturates is not known',
         ],
       ]);
@@ -556,7 +556,7 @@ describe('validate: gm consistency with d(id)/d(vgs)', () => {
     expect(c).toBeDefined();
     expect(c?.severity).toBe('warning');
     // A percentage is set off from its number, as every unit is.
-    expect(c?.message).toMatch(/on \d+ % of a vgs sweep/);
+    expect(c?.message).toMatch(/on \d+\u00a0% of a vgs sweep/);
   });
 
   it('is silent when stored gm equals the id derivative', () => {

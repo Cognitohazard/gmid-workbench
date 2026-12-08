@@ -5,7 +5,7 @@
 import type { LevelRefusal, NetlistAbout, OutsideTable, PlacementFault } from '../types';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
 import { amps } from './nodes';
-import { formatQuantity, withMinus } from '../units';
+import { UNIT_SPACE, formatQuantity, withMinus } from '../units';
 import { apartText, marginText, quantityText, rangeText, residualText, sideText } from './quantity';
 
 export { marginText, quantityText, rangeText, residualText } from './quantity';
@@ -618,7 +618,7 @@ const spanText = (lo: number, hi: number, unit?: string): string => {
     return withMinus(String(n === 0 ? 0 : n));
   };
   const prefix = exp3 === 0 ? '' : (SI_PREFIX[exp3] ?? '');
-  return `from ${num(lo)} ${prefix}${unit} to ${num(hi)} ${prefix}${unit}`;
+  return `from ${num(lo)}${UNIT_SPACE}${prefix}${unit} to ${num(hi)}${UNIT_SPACE}${prefix}${unit}`;
 };
 
 /** A block by its path, naming its sheet item. */
@@ -1334,7 +1334,7 @@ function fieldLine(
         if (!has) return undefined;
         // A number below zero: what it is, and what a tolerance must be. Anything else: not a number.
         return typeof f.value === 'number' && Number.isFinite(f.value)
-          ? t`The tolerance of check ${n} is ${quantityText(f.value)} %, and a tolerance must be zero or more.`
+          ? t`The tolerance of check ${n} is ${quantityText(f.value)}${UNIT_SPACE}%, and a tolerance must be zero or more.`
           : t`The engine cannot read the tolerance of check ${n}, because its value ${v} is not a number.`;
       }
       if (entry === 'param')
@@ -2792,7 +2792,7 @@ const heldAt = (vds: 'own-gate' | number | 'typed'): string =>
   vds === 'own-gate'
     ? SIMPLIFICATION_LABEL.gate
     : typeof vds === 'number' && Number.isFinite(vds)
-      ? `${withMinus(String(Number(vds.toPrecision(4))))} V`
+      ? `${withMinus(String(Number(vds.toPrecision(4))))}${UNIT_SPACE}V`
       : SIMPLIFICATION_LABEL.typed;
 
 /** A declaration by its label inside an engine sentence, which takes no bracketed aside: "drain

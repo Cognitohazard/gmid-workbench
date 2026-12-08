@@ -42,8 +42,8 @@ test('viewer: a family of curves takes the four series slots in order, each with
   await confirmImport(page);
   const p0 = page.locator('.grid .panel').first();
   // Every value is written by the one engineering formatter, with a space before its unit.
-  await expect.poll(() => curves(p0)).toContain('L = 180 nm');
-  await expect.poll(() => curves(p0)).toContain('L = 2 µm');
+  await expect.poll(() => curves(p0)).toContain('L = 180\u00a0nm');
+  await expect.poll(() => curves(p0)).toContain('L = 2\u00a0µm');
   // The demo device holds four lengths: one per series slot, shortest first, in one chart, each
   // named at its end where the chart has room (so no key repeats them under it).
   await expect(p0.locator('canvas')).toHaveCount(1);
@@ -100,42 +100,42 @@ test('viewer: a fifth length opens a second chart, and a length keeps its hue wh
   const chip = (label: string) => slots.locator('.schip', { hasText: label });
   // Six lengths: the first four are drawn, one to each slot of one chart.
   await expect(p0.locator('canvas')).toHaveCount(1);
-  await expect(chip('180 nm')).toHaveAttribute('data-slot', '0');
-  await expect(chip('500 nm')).toHaveAttribute('data-slot', '3');
-  await expect(chip('1 µm')).toHaveAttribute('aria-pressed', 'false');
+  await expect(chip('180\u00a0nm')).toHaveAttribute('data-slot', '0');
+  await expect(chip('500\u00a0nm')).toHaveAttribute('data-slot', '3');
+  await expect(chip('1\u00a0µm')).toHaveAttribute('aria-pressed', 'false');
   await expect(slots).toContainText('4 of 4 slots used: a fifth L opens a second chart');
   // A fifth length opens a second chart; a sixth joins it.
-  await chip('1 µm').click();
-  await expect(chip('1 µm')).toHaveAttribute('data-slot', '4');
+  await chip('1\u00a0µm').click();
+  await expect(chip('1\u00a0µm')).toHaveAttribute('data-slot', '4');
   await expect(p0.locator('canvas')).toHaveCount(2);
-  await chip('2 µm').click();
-  await expect(chip('2 µm')).toHaveAttribute('data-slot', '5');
+  await chip('2\u00a0µm').click();
+  await expect(chip('2\u00a0µm')).toHaveAttribute('data-slot', '5');
 
   // Switching the second length off empties its slot and repaints no other.
-  await chip('250 nm').click();
-  await expect(chip('250 nm')).toHaveAttribute('aria-pressed', 'false');
-  await expect(chip('350 nm')).toHaveAttribute('data-slot', '2');
-  await expect(chip('2 µm')).toHaveAttribute('data-slot', '5');
-  await expect.poll(() => curves(p0)).not.toContain('L = 250 nm');
+  await chip('250\u00a0nm').click();
+  await expect(chip('250\u00a0nm')).toHaveAttribute('aria-pressed', 'false');
+  await expect(chip('350\u00a0nm')).toHaveAttribute('data-slot', '2');
+  await expect(chip('2\u00a0µm')).toHaveAttribute('data-slot', '5');
+  await expect.poll(() => curves(p0)).not.toContain('L = 250\u00a0nm');
   // Switching the fifth and sixth off closes the second chart.
-  await chip('1 µm').click();
-  await chip('2 µm').click();
+  await chip('1\u00a0µm').click();
+  await chip('2\u00a0µm').click();
   await expect(p0.locator('canvas')).toHaveCount(1);
   // A length switched back on takes the first empty slot, in the first chart.
-  await chip('2 µm').click();
-  await expect(chip('2 µm')).toHaveAttribute('data-slot', '1');
+  await chip('2\u00a0µm').click();
+  await expect(chip('2\u00a0µm')).toHaveAttribute('data-slot', '1');
   await expect(p0.locator('canvas')).toHaveCount(1);
-  await expect(chip('2 µm').locator('.sw line')).toHaveAttribute('stroke', 'var(--s2)');
+  await expect(chip('2\u00a0µm').locator('.sw line')).toHaveAttribute('stroke', 'var(--s2)');
 
   // The choice is kept with the panel across a reload.
   await page.reload();
-  await expect(chip('2 µm')).toHaveAttribute('data-slot', '1', { timeout: 15_000 });
-  await expect(chip('250 nm')).toHaveAttribute('aria-pressed', 'false');
+  await expect(chip('2\u00a0µm')).toHaveAttribute('data-slot', '1', { timeout: 15_000 });
+  await expect(chip('250\u00a0nm')).toHaveAttribute('aria-pressed', 'false');
   // The last length on cannot be switched off.
-  await chip('2 µm').click();
-  await chip('350 nm').click();
-  await chip('500 nm').click();
-  await expect(chip('180 nm')).toHaveAttribute('aria-disabled', 'true');
+  await chip('2\u00a0µm').click();
+  await chip('350\u00a0nm').click();
+  await chip('500\u00a0nm').click();
+  await expect(chip('180\u00a0nm')).toHaveAttribute('aria-disabled', 'true');
   expect(errors).toEqual([]);
 });
 
@@ -154,7 +154,9 @@ test('margin chart: lines styled by check kind, and the span the engine could no
   await sp.locator('[data-sweep-range]').check();
   await expect(sp.locator('.pchart canvas')).toBeVisible({ timeout: 60_000 });
   const key = sp.locator('.skey');
-  await expect(key).toContainText('worst margin at CM_dc = 1.35 V', { timeout: 60_000 });
+  await expect(key).toContainText('worst margin at CM_dc\u00a0=\u00a01.35\u00a0V', {
+    timeout: 60_000,
+  });
 
   // A check's line by its id; a range end's by the words of its curve.
   const item = (id: string) =>
@@ -190,8 +192,8 @@ test('margin chart: lines styled by check kind, and the span the engine could no
     );
   expect(await color('sr-spec')).toBe('var(--s2)');
   expect(await color('offset-spec')).toBe('var(--s3)');
-  expect(await color('worst margin at CM_dc = 1 V')).toBe('var(--s4)');
-  expect(await color('worst margin at CM_dc = 1.35 V')).toBe('var(--ink)');
+  expect(await color('worst margin at CM_dc\u00a0=\u00a01\u00a0V')).toBe('var(--s4)');
+  expect(await color('worst margin at CM_dc\u00a0=\u00a01.35\u00a0V')).toBe('var(--ink)');
   // Every advisory check is the same grey; a physical limit is ink.
   for (const id of ['gbw-spec', 'pm-spec', 'noise-spec', 'input-sat-margin'])
     expect(await color(id)).toBe('var(--advisory)');
@@ -291,15 +293,16 @@ test('viewer: a length switch names the chart it is drawn in, or would open', as
   await confirmImport(page);
   const slots = page.locator('.grid .panel').first().locator('[data-slots]');
   const chip = (label: string) => slots.locator('.schip', { hasText: label });
-  await expect(chip('180 nm')).toHaveAttribute('title', /drawn in chart 1/);
+  await expect(chip('180\u00a0nm')).toHaveAttribute('title', /drawn in chart 1/);
   // With four on, a fifth would open the second chart.
-  await expect(chip('1 µm')).toHaveAttribute('title', /click to draw it in chart 2/);
-  await chip('1 µm').click();
-  await expect(chip('1 µm')).toHaveAttribute('title', /drawn in chart 2/);
+  await expect(chip('1\u00a0µm')).toHaveAttribute('title', /click to draw it in chart 2/);
+  await chip('1\u00a0µm').click();
+  await expect(chip('1\u00a0µm')).toHaveAttribute('title', /drawn in chart 2/);
   // With the first chart's lengths all off, the one chart shown is chart 1.
-  for (const l of ['180 nm', '250 nm', '350 nm', '500 nm']) await chip(l).click();
+  for (const l of ['180\u00a0nm', '250\u00a0nm', '350\u00a0nm', '500\u00a0nm'])
+    await chip(l).click();
   await expect(page.locator('.grid .panel').first().locator('canvas')).toHaveCount(1);
-  await expect(chip('1 µm')).toHaveAttribute('title', /drawn in chart 1/);
+  await expect(chip('1\u00a0µm')).toHaveAttribute('title', /drawn in chart 1/);
 });
 
 test('viewer: the png export carries a header band, the axis titles and the charts together', async ({
@@ -309,7 +312,7 @@ test('viewer: the png export carries a header band, the axis titles and the char
   await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-six-l.mostab.csv');
   await confirmImport(page);
   const p0 = page.locator('.grid .panel').first();
-  await p0.locator('[data-slots] .schip', { hasText: '1 µm' }).click();
+  await p0.locator('[data-slots] .schip', { hasText: '1\u00a0µm' }).click();
   await expect(p0.locator('canvas')).toHaveCount(2);
   const charts = (await p0.locator('.charts').boundingBox())!;
   const [download] = await Promise.all([
@@ -367,9 +370,9 @@ test('margin chart: the level physical limits are drawn as one line, the others 
     expect(p.leader || Math.abs(p.labelY - p.exitY) <= 8, `${p.name} sits at its exit`).toBe(true);
   // Slew rate is clipped at the top of the plot, and its name says so.
   const slew = placed.find((p) => p.name.startsWith('slew rate'))!;
-  expect(slew.name).toBe('slew rate, above 100 %');
+  expect(slew.name).toBe('slew rate, above 100\u00a0%');
   // Offset comes into view from below −100 %, and is named there too.
-  expect(placed.map((p) => p.name)).toContain('offset, below −100 %');
+  expect(placed.map((p) => p.name)).toContain('offset, below −100\u00a0%');
   // A gutter label keeps its bare name, and its clip is said on the row under it.
   const gutterClipped = placed.filter((p) => p.clip && !p.name.endsWith(p.clip));
   expect(gutterClipped.length).toBeGreaterThan(0);

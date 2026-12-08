@@ -27,13 +27,13 @@ export const QUANTITY_HELP: Readonly<Record<string, string>> = {
   vnth: 'Input-referred thermal-noise density √S_id/gm (V/√Hz), from the stored drain-noise PSD (measured).',
   vnth_m:
     'Input-referred thermal-noise density √(4kTγ·(gm + g_mb))/gm (V/√Hz): the channel’s noise conductance is gm + g_mb in saturation. Always available; falls as 1/√gm. γ is read from the table’s stored drain noise where it has one, so this equals the measured v_n,th there; from the table’s own gamma column where it stores one, ahead of the drain noise; and is 1.0 (an estimate) where it has neither. On a table without a g_mb column it is √(4kTγ/gm), and the result says so.',
-  vnfl: 'Input-referred 1/f (flicker) noise density at 1 Hz (V/√Hz), from the stored flicker PSD (measured).',
+  vnfl: 'Input-referred 1/f (flicker) noise density at 1\u00a0Hz (V/√Hz), from the stored flicker PSD (measured).',
   svth: 'Input-referred thermal-noise PSD S_id/gm² (V²/Hz), measured.',
   svth_m:
     'Input-referred thermal-noise PSD 4kTγ·(gm + g_mb)/gm² (V²/Hz), with γ from the table’s own gamma column or its stored drain noise where it has either, and 1.0 where it has neither. On a table without a g_mb column it is 4kTγ/gm, and the result says so.',
   gamma:
     'Thermal-noise factor γ = S_th/(4kT·(gm + g_mb)), read from the stored drain-noise PSD at the table’s temperature. On a table without a g_mb column it is S_th/(4kT·gm), which carries the body-effect factor 1 + g_mb/gm; where the table stores no thermal noise it is the 1.0 default. Either way the result says so.',
-  svfl: 'Input-referred 1/f noise PSD at 1 Hz (V²/Hz), measured.',
+  svfl: 'Input-referred 1/f noise PSD at 1\u00a0Hz (V²/Hz), measured.',
   // base quantities
   vgs: 'Gate-source voltage (V) — the usual sweep axis.',
   vds: 'Drain-source voltage (V).',
@@ -72,7 +72,7 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
   cornerOverlay:
     'Draw every other condition of this device alongside the one the bench reads, so the corner spread shows on every chart at once.',
   nominal:
-    'The condition this bench means by “nominal”, starred on its chip. Sheets evaluate there by default and the topology picker always searches there. Marked as chosen by the rule when the tt-at-27 °C rule picked it and nothing has been designated — designate it to pin that choice, so a later import cannot move it; clear a designation to hand the choice back to the rule.',
+    'The condition this bench means by “nominal”, starred on its chip. Sheets evaluate there by default and the topology picker always searches there. Marked as chosen by the rule when the tt-at-27\u00a0°C rule picked it and nothing has been designated — designate it to pin that choice, so a later import cannot move it; clear a designation to hand the choice back to the rule.',
   cornerSelection:
     'Which corners every sheet on this bench is asked about — one selection, shared by the corner run, the sweep, the map and the sensitivity view, so they never disagree about what a corner is. A corner is a condition, alone or at one point of the sheet’s operating range. Every run fixes ONE condition and evaluates the whole composition there — the primary device and every named block — because a verdict assembled from a fast input pair and a slow tail describes a chip that does not exist. sizing condition only = the condition the design is sized at; chosen conditions = the ones you tick (a condition no longer loaded stays listed, and is answered as not evaluated); all conditions = every condition loaded for this device. With several it is one design: sized at one condition and checked, unchanged, at the others. Untick an operating axis to keep its parameter at its design value at every corner, or a named end to leave it out.',
   cornerBase:
@@ -111,9 +111,9 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
   feasBadge: `A ${VERDICT_WORDS.feasible} design meets every hard requirement at the design point. A ${VERDICT_WORDS['non-compliant']} design fails at least one hard requirement, and the failed requirement shows its margin. An ${VERDICT_WORDS.undetermined} design has no verdict yet, and the lines under the badge say why.`,
   sensitivity: `This ranks the design choices by how far one small step of each moves the tightest requirement's margin. It is taken when you ask, and cleared when you change the design.`,
   decisionsView:
-    'How each result of the sheet moves with each decision you made. Each cell is the percent change of the result for a 1 % larger decision, from evaluations of the whole design sized and solved again, so it is what the circuit as the sheet describes it does. A result that is zero at the design has no percent change, and its cell is empty with the reason under the pointer.',
+    'How each result of the sheet moves with each decision you made. Each cell is the percent change of the result for a 1\u00a0% larger decision, from evaluations of the whole design sized and solved again, so it is what the circuit as the sheet describes it does. A result that is zero at the design has no percent change, and its cell is empty with the reason under the pointer.',
   propertiesView:
-    'Which property of which transistor each formula leans on, and how hard. Each cell is the percent change of a result when one small-signal property of one device is 1 % larger and everything else is kept as it is: the sizing, every voltage and current, every solved value. It reads the formulas only. A real change of a property also moves the operating point, and that is not in these numbers. A solved value, and a requirement on voltages or regions, is not shown as a row: no property moves it here, and a 0 would say the hardware does not care. One sizing placed twice moves in both places together.',
+    'Which property of which transistor each formula leans on, and how hard. Each cell is the percent change of a result when one small-signal property of one device is 1\u00a0% larger and everything else is kept as it is: the sizing, every voltage and current, every solved value. It reads the formulas only. A real change of a property also moves the operating point, and that is not in these numbers. A solved value, and a requirement on voltages or regions, is not shown as a row: no property moves it here, and a 0 would say the hardware does not care. One sizing placed twice moves in both places together.',
   devicePropertiesButton:
     'Read which device property each formula leans on: two evaluations of the design for each property of each device, taken when you ask and retired when the design changes.',
   evaluating:
@@ -129,7 +129,7 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
   // design-sheet vocabulary (check kinds, statuses, composition, bias, param roles)
   checkKind: `A physical or spec requirement is hard, and a ${VERDICT_WORDS.feasible} design meets every hard requirement. An advisory requirement is shown and never decides the verdict.`,
   amber:
-    'The check holds but by less than the near-miss margin (5 % unless the solver settings say otherwise) — a near-miss worth a look. A spec set by its own givens snaps to amber instead of coin-flipping pass/fail on rounding.',
+    'The check holds but by less than the near-miss margin (5\u00a0% unless the solver settings say otherwise) — a near-miss worth a look. A spec set by its own givens snaps to amber instead of coin-flipping pass/fail on rounding.',
   checkNa:
     'na = a side could not be computed (an undeclared name or a non-finite value). Never a silent pass: a hard check reading na fails the design closed.',
   provide:
@@ -191,10 +191,10 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
     'How big the device is. Pick ONE to scale the operating point above into a real device — or two of these on their own, which pins the operating point between them (gm and I_D fix gm/ID; W with either fixes a current or transconductance density).',
   noise: 'Input-referred noise at the sized gm: thermal density and the total RMS over the band.',
   noiseSource:
-    'Where the thermal-noise figures come from: “measured” reads γ from the drain noise the table stores (sth), “γ from the table” from its own gamma column, and “estimated” uses γ = 1.0 because it stores neither — which can be well under the real noise of a short-channel NMOS (about 60 % of the power for sky130’s at gm/ID 12). The channel’s noise is 4kTγ·(gm + gmb). “No gmb column” names the figures that had to leave the body-effect term out: still the table’s own noise where γ is measured, since γ then carries the term, but low by the factor 1 + gmb/gm in power where γ is the estimate; a stored gamma column is right there only if it was built against gm alone. “At 27 °C (assumed)” means the table declares no temperature (# temp:), so kT is taken at the 27 °C default. Hover a sheet’s noise line for each fallback in full.',
+    'Where the thermal-noise figures come from: “measured” reads γ from the drain noise the table stores (sth), “γ from the table” from its own gamma column, and “estimated” uses γ = 1.0 because it stores neither — which can be well under the real noise of a short-channel NMOS (about 60\u00a0% of the power for sky130’s at gm/ID 12). The channel’s noise is 4kTγ·(gm + gmb). “No gmb column” names the figures that had to leave the body-effect term out: still the table’s own noise where γ is measured, since γ then carries the term, but low by the factor 1 + gmb/gm in power where γ is the estimate; a stored gamma column is right there only if it was built against gm alone. “At 27\u00a0°C (assumed)” means the table declares no temperature (# temp:), so kT is taken at the 27\u00a0°C default. Hover a sheet’s noise line for each fallback in full.',
   passthrough:
     'Columns the table carries that the format has no name for, which the sheet reads under their own names — or as table__<name> where the sheet already uses the name (a param, an equation, a block’s value, a constant such as k), so the sheet’s meaning stands and the column stays readable. Each is read as characterized — at the characterization width w0, not rescaled to the sized width W, because nothing says how it scales. Where one is per unit of width, scale it yourself with W/w0.',
-  fco: 'Flicker (1/f) noise corner frequency f_co (Hz). Read from the table where it stores flicker and thermal drain noise (sfl/sth at the sized point, so it follows the operating point), else from the device’s # FCO: header, else a generic 1 MHz that is not this device’s — the label above says which. A value typed here replaces it until the device changes.',
+  fco: 'Flicker (1/f) noise corner frequency f_co (Hz). Read from the table where it stores flicker and thermal drain noise (sfl/sth at the sized point, so it follows the operating point), else from the device’s # FCO: header, else a generic 1\u00a0MHz that is not this device’s — the label above says which. A value typed here replaces it until the device changes.',
   band: 'Integration band [f_lo, f_hi] (Hz) for the total RMS input-referred noise.',
   matching: 'Pelgrom mismatch budget on the sized geometry: σ(V_th), pair offset, and σ(I)/I.',
   // topology picker (design-type search)

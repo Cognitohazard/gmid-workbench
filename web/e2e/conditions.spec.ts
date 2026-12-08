@@ -170,7 +170,7 @@ test('import screen: a typed temperature is declared and is the one the engine r
   await expect(qa.locator('[data-rule="no-temp"]')).toHaveCount(0);
   // The demo's weak-inversion gm/ID sits under the 27 °C ceiling and above the 125 °C one.
   await expect(qa.locator('[data-rule="gm-id-ceiling"]').first()).toBeAttached();
-  await expect(qa).toContainText('1/U_T at 125 °C)');
+  await expect(qa).toContainText('1/U_T at 125\u00a0°C)');
 
   expect(errors).toEqual([]);
 });
@@ -261,7 +261,7 @@ test('import screen: without a temperature dimension or header, 27 °C is assume
   expect(t.filled).toContain('temp');
   await expect(page.locator('.qa [data-rule="no-temp"]').first()).toBeAttached();
   await expect((await deviceDetails(page)).locator('[data-noise]')).toContainText(
-    'at 27 °C (assumed)',
+    'at 27\u00a0°C (assumed)',
   );
 
   expect(errors).toEqual([]);

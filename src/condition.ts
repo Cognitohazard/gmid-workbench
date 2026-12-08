@@ -12,7 +12,7 @@ import type {
   TableId,
 } from './types';
 import { DEFAULT_CORNER, DEFAULT_TEMP_C } from './constants';
-import { withMinus } from './units';
+import { UNIT_SPACE, withMinus } from './units';
 
 /** The condition dimensions a bench uses when the designer names none: the corner, filled as
  *  `tt`, and the temperature in °C, filled as 27. */
@@ -60,7 +60,7 @@ export function conditionPartText(name: string, v: ConditionValue): string {
 
 /** A temperature as a reader reads it: the minus sign, and the unit after a space (`−40 °C`). */
 export function temperatureText(v: ConditionValue): string {
-  return `${withMinus(String(v).trim())} °C`;
+  return `${withMinus(String(v).trim())}${UNIT_SPACE}°C`;
 }
 
 /**

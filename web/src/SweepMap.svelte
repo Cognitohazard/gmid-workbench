@@ -506,7 +506,7 @@
     <div class="legend" data-map-legend>
       <span data-legend="margin"
         ><canvas use:swatch={{ look: { ramp: true }, style: styleVersion }} width="36" height="14"
-        ></canvas>margin 0 to +{FULL_MARGIN * 100} %, faint to strong</span
+        ></canvas>margin 0 to +{FULL_MARGIN * 100}&nbsp;%, faint to strong</span
       >
       {#each ['non-compliant', 'infeasible', 'undetermined'] as const as v (v)}
         <span data-legend={v}

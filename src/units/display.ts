@@ -8,6 +8,7 @@
 // Anything else is not a display unit of that quantity, and the value is shown in its own unit.
 
 import {
+  UNIT_SPACE,
   asciiMinus,
   formatQuantity,
   formatTick,
@@ -118,13 +119,13 @@ export function formatDisplay(
   // unit, which says it is not in the display unit.
   const d = c?.to(v);
   if (c && d !== undefined && Number.isFinite(d))
-    return `${displayNumber(d, c.unit, trailing)} ${spelled ? spellUnit(c.unit) : c.unit}`;
+    return `${displayNumber(d, c.unit, trailing)}${UNIT_SPACE}${spelled ? spellUnit(c.unit) : c.unit}`;
   // A pure number is plain wherever it is read (`0.5176`). A ratio whose unit is read beside it
   // takes its prefix set off by a space (`517.6 m`).
   // A gain the display unit could not write keeps its unit, which says it is not in that unit.
   if (isPureNumberUnit(unit))
     return c && unit !== '1'
-      ? `${plainNumber(v, 4, trailing)} ${unit}`
+      ? `${plainNumber(v, 4, trailing)}${UNIT_SPACE}${unit}`
       : plainNumber(v, 4, trailing);
   if (ratioBare && !c && unit !== undefined && BARE_UNITS.has(unit))
     return formatTick(v, 4, trailing);

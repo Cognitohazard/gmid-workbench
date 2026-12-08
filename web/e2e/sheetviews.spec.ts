@@ -26,7 +26,7 @@ test('map: names each cell under the pointer, outlines the design, and a click s
   await expect(map.locator('[data-axis-title="y"]')).toContainText('length (m)');
   const ticks = await map.locator('.yticks span').allInnerTexts();
   expect(ticks.length).toBeGreaterThan(1);
-  for (const t of ticks) expect(t).toMatch(/^[\d.]+ µ$/);
+  for (const t of ticks) expect(t).toMatch(/^[\d.]+\u00a0µ$/);
   await expect(map.locator('[data-legend]')).toHaveCount(5);
   // Every feasible cell is shaded by a measured margin; the rest take their verdict's look.
   await expect(cells).toHaveAttribute('data-map-looks', /margin:\d+/);
@@ -47,7 +47,7 @@ test('map: names each cell under the pointer, outlines the design, and a click s
   const gmBefore = await gm.inputValue();
   const lBefore = await len.inputValue();
   await cells.click({ position: { x: box.width - 4, y: 4 } });
-  await expect(sp.locator('[data-map-set]')).toContainText('Set from the map: gm/ID = ');
+  await expect(sp.locator('[data-map-set]')).toContainText('Set from the map: gm/ID\u00a0=\u00a0');
   await expect(gm).not.toHaveValue(gmBefore);
   await expect(cells).not.toHaveAttribute('data-design-cell', before!, { timeout: 30_000 });
   await sp.locator('[data-map-set] button', { hasText: 'undo' }).click();

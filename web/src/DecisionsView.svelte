@@ -43,7 +43,7 @@
     if (r?.relPerPct !== undefined)
       return {
         text: signed(r.relPerPct),
-        why: `${resultName(name)} moves ${signed(r.relPerPct)} % for 1 % of ${knobName(k.param)}.`,
+        why: `${resultName(name)} moves ${signed(r.relPerPct)}\u00a0% for 1\u00a0% of ${knobName(k.param)}.`,
         zero: isRatioZero(r.relPerPct),
       };
     return {
@@ -67,8 +67,8 @@
       >
     </div>
     <p class="scap">
-      Each cell gives how many percent a result moves when the decision above it is 1 % larger. The
-      design is sized and solved again for every cell.
+      Each cell gives how many percent a result moves when the decision above it is 1&nbsp;% larger.
+      The design is sized and solved again for every cell.
     </p>
     <div class="stable">
       <table>

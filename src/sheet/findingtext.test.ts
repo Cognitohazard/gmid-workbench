@@ -53,22 +53,22 @@ function strings(x: unknown, path: string, out: [string, string][]): [string, st
 
 describe('numbers in finding text', () => {
   it('quotes a value, a range and a residual in engineering notation with the unit', () => {
-    expect(quantityText(0.300000143051, 'V')).toBe('0.3 V');
+    expect(quantityText(0.300000143051, 'V')).toBe('0.3\u00a0V');
     expect(quantityText(0.517586402322)).toBe('0.518');
-    expect(rangeText(1e-6, 1e-4, 'A')).toBe('[1 µA, 100 µA]');
+    expect(rangeText(1e-6, 1e-4, 'A')).toBe('[1\u00a0µA, 100\u00a0µA]');
     // An upper end that three digits would read as the lower one takes a fourth.
-    expect(rangeText(0.3, 0.3004, 'V')).toBe('[0.3 V, 0.3004 V]');
+    expect(rangeText(0.3, 0.3004, 'V')).toBe('[0.3\u00a0V, 0.3004\u00a0V]');
     expect(residualText(-0.4422)).toBe('−0.442');
     // A unitless value never takes an SI prefix: a tiny one takes an exponent.
     expect(residualText(1e-9)).toBe('1e-9');
   });
 
   it('writes a margin in one form: whole percents, and the first digit below half a percent', () => {
-    expect(marginText(-0.617)).toBe('−62 %');
-    expect(marginText(0.3)).toBe('+30 %');
-    expect(marginText(-0.0022)).toBe('−0.2 %');
-    expect(marginText(0.00096)).toBe('+0.1 %');
-    expect(marginText(-2e-16)).toBe('−<0.0001 %');
+    expect(marginText(-0.617)).toBe('−62\u00a0%');
+    expect(marginText(0.3)).toBe('+30\u00a0%');
+    expect(marginText(-0.0022)).toBe('−0.2\u00a0%');
+    expect(marginText(0.00096)).toBe('+0.1\u00a0%');
+    expect(marginText(-2e-16)).toBe('−<0.0001\u00a0%');
     expect(marginText(2e4)).toBe('—');
   });
 
@@ -178,19 +178,19 @@ describe('the fix, kind by kind, on a table whose drain voltages start at 0.3 V'
 
   it('a given the table does not reach: change the given, or load a table that reaches it', () => {
     expect(fixOfItem(run('stages/sampling-switch.json'), failed('outside-table', 'givens'))).toBe(
-      'Change vds_test, or load a table of the device of this sheet that holds a drain-source voltage of 50 mV.',
+      'Change vds_test, or load a table of the device of this sheet that holds a drain-source voltage of 50\u00a0mV.',
     );
   });
 
   it('a search stepped in because a part left its table: a table that reaches past its end', () => {
     expect(fixOfItem(run('otas/current-mirror-ota.json'), failed('no-crossing', 'V_tail'))).toBe(
-      'Load a table of part tail that holds drain-source voltages below 0.3 V.',
+      'Load a table of part tail that holds drain-source voltages below 0.3\u00a0V.',
     );
   });
 
   it('a search past the wiring’s range: only the table, since the circuit can put the wire nowhere else', () => {
     expect(fixOfItem(run('otas/five-transistor-ota.json'), failed('no-crossing', 'V_tail'))).toBe(
-      'Load a table of part tail that holds drain-source voltages below 0.3 V.',
+      'Load a table of part tail that holds drain-source voltages below 0.3\u00a0V.',
     );
   });
 
@@ -276,7 +276,7 @@ describe('the fix, kind by kind, on a table whose drain voltages start at 0.3 V'
       (i) => i.status === 'withheld' && i.on.some((r) => r.name === 'V_tail'),
     );
     expect(describeItem(withheld, [], { list: items }).fixText).toBe(
-      'Load a table of part tail that holds drain-source voltages below 0.3 V.',
+      'Load a table of part tail that holds drain-source voltages below 0.3\u00a0V.',
     );
     // Without the list it reads, a withheld item names no fix rather than a guess.
     expect(describeItem(withheld).fix).toBeUndefined();
@@ -365,10 +365,10 @@ describe('the tightest requirement of a design that holds', () => {
     const line = tightestBrief(
       { op: '<=', lhs: 0.0159, rhs: 0.02, marginPct: 0.2 },
       { kind: 'requirement', path: [], name: 'offset-spec' },
-      (v) => `${(v * 1e3).toFixed(1)} mV`,
+      (v) => `${(v * 1e3).toFixed(1)}\u00a0mV`,
     );
     expect(lineText(line)).toBe(
-      'the tightest is offset-spec, 15.9 mV against at most 20.0 mV, margin +20 %',
+      'the tightest is offset-spec, 15.9\u00a0mV against at most 20.0\u00a0mV, margin +20\u00a0%',
     );
     // The name is a segment the reader shows by the check's label.
     expect(line.some((seg) => seg.ref?.name === 'offset-spec')).toBe(true);

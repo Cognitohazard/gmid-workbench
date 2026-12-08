@@ -175,7 +175,9 @@ describe('spiceText', () => {
     const net = sizedNetlist(doc, res);
     const text = spiceText(net, {
       condition: 'tt',
-      summary: 'offset-spec fails: vos 15.9 mV against at most 10 mV, margin −59.3 %',
+      // A reader's text joins a value to its unit with a no-break space; the netlist writes a space.
+      summary:
+        'offset-spec fails: vos 15.9\u00a0mV against at most 10\u00a0mV, margin −59.3\u00a0%',
       notes: ['rests on: something the document did not state'],
     });
     // Four header lines before the first card, in ASCII; the notes after the cards.

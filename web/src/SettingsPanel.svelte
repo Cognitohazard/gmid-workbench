@@ -465,7 +465,7 @@
               step="0.05"
               bind:value={settings.textScale}
             />
-            <span class="pval">{Math.round(settings.textScale * 100)} %</span>
+            <span class="pval">{Math.round(settings.textScale * 100)}&nbsp;%</span>
           </label>
           <label class="row">
             <span class="k">Axis titles</span>

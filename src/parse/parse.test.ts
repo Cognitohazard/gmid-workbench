@@ -280,7 +280,7 @@ L,VGS,ID,GM
   });
 
   it('strips a UTF-8 BOM before the metadata block', () => {
-    const ds = expectOk(parseMostabCsv('﻿' + CSV));
+    const ds = expectOk(parseMostabCsv('\ufeff' + CSV));
     expect(ds.tables[0].id.device).toBe('nch_lvt');
   });
 

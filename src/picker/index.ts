@@ -19,6 +19,7 @@ import { blockWires } from '../sheet/nodes';
 import { isComplete } from '../sheet/states';
 import { checkLabelOf, checkSideText } from '../sheet/labels';
 import { marginText } from '../sheet/quantity';
+import { UNIT_SPACE } from '../units';
 import {
   bindingCheck,
   choiceKnobs,
@@ -666,7 +667,7 @@ function repair(
   /** The budget stop, phrased for what it interrupted. Set only on a budget exit, so a caller
    *  can tell "the budget stopped this" from "the search ran out of ideas". */
   const starved = (): RepairOutcome => {
-    const limits = `the limits were ${meter.evalBudget} evaluations and ${meter.msBudget} ms`;
+    const limits = `the limits were ${meter.evalBudget} evaluations and ${meter.msBudget}${UNIT_SPACE}ms`;
     return {
       doc,
       res,

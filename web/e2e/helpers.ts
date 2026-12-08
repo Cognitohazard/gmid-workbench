@@ -308,3 +308,26 @@ export async function deviceDetails(page: Page) {
   if ((await d.getAttribute('open')) === null) await d.locator('summary').click();
   return d.locator('[data-provenance]');
 }
+
+/** The matches of `pattern` in an element's text that a line break splits: each match whose
+ *  characters do not all lie on one rendered line. `pattern` must carry the g flag; a match must
+ *  lie within one text node. */
+export async function splitAcrossLines(el: Locator, pattern: RegExp): Promise<string[]> {
+  return el.evaluate(
+    (node, [source, flags]) => {
+      const out: string[] = [];
+      const walk = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+      for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+        for (const m of (n.textContent ?? '').matchAll(new RegExp(source, flags))) {
+          const r = document.createRange();
+          r.setStart(n, m.index);
+          r.setEnd(n, m.index + m[0].length);
+          const tops = new Set([...r.getClientRects()].map((q) => Math.round(q.top)));
+          if (tops.size > 1) out.push(m[0]);
+        }
+      }
+      return out;
+    },
+    [pattern.source, pattern.flags] as const,
+  );
+}

@@ -382,12 +382,12 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   // Every check row says where that check is tightest over the points measured: the gain target
   // is missed where the design is held, at its own operating point.
   await expect(sp.locator('[data-worst-at="gain-spec"]')).toContainText(
-    /^worst −\d+ % at ss · −40 °C$/,
+    /^worst −\d+\u00a0% at ss · −40\u00a0°C$/,
   );
   // The tightest margin over the set names its check; no hard check sits exactly on its limit
   // here, so the line names none.
   await expect(sp.locator('[data-worst]')).toContainText(
-    /^Worst check: \S+\s+misses its limit by \d+ % at /,
+    /^Worst check: \S+\s+misses its limit by \d+\u00a0% at /,
   );
   await expect(sp.locator('[data-worst] [data-on-limit]')).toHaveCount(0);
   await sp.locator('.srules').screenshot({ path: `${SCREENS}/corner-worst-per-check.png` });
@@ -933,8 +933,8 @@ test('a table with no # temp: header reads as an assumed 27 °C wherever it is s
   const header = page.locator('[data-qa]');
   await expect(header.locator('[data-device]')).toHaveText('nmos_demo · tt · 27 °C (assumed)');
   const details = await deviceDetails(page);
-  await expect(details.locator('[data-temp]')).toContainText('27 °C (assumed: no # temp:)');
-  await expect(details.locator('[data-noise]')).toContainText('at 27 °C (assumed)');
+  await expect(details.locator('[data-temp]')).toContainText('27\u00a0°C (assumed: no # temp:)');
+  await expect(details.locator('[data-noise]')).toContainText('at 27\u00a0°C (assumed)');
   await expect(page.locator('.qa [data-rule="no-temp"]').first()).toBeAttached();
 
   // So does a sizing on it.
@@ -942,7 +942,7 @@ test('a table with no # temp: header reads as an assumed 27 °C wherever it is s
   const sizer = page.locator('aside.sizer');
   await sizer.getByPlaceholder('1/V').fill('15');
   await sizer.getByPlaceholder('A · e.g. 100u').fill('100u');
-  await expect(sizer.locator('.noise small').first()).toContainText('at 27 °C (assumed)');
+  await expect(sizer.locator('.noise small').first()).toContainText('at 27\u00a0°C (assumed)');
   await expect(sizer.locator('.warns li', { hasText: 'no # temp: header' })).toBeVisible();
   await page.locator('[data-view="viewer"]').click();
 
@@ -950,13 +950,13 @@ test('a table with no # temp: header reads as an assumed 27 °C wherever it is s
   // does not become the nominal condition by default: the device asks for one to be designated.
   await load(page, 'demo-ss-coarse.mostab.csv');
   // The shown name carries the mark.
-  await expect(conditionChip(page, 'tt@27 °C (assumed)')).toHaveText('tt · 27 °C (assumed)');
+  await expect(conditionChip(page, 'tt@27 °C (assumed)')).toHaveText('tt · 27\u00a0°C (assumed)');
   await expect(conditionChip(page, 'ss@-40')).toBeVisible();
   const qa = await qaList(page);
   await expect(qa.locator('[data-rule="nominal-none"]')).toBeVisible();
   // ...and says which table it set aside, and why.
   await expect(qa.locator('[data-rule="nominal-passed-over"]')).toContainText(
-    'tt · 27 °C (assumed) is not chosen as nominal automatically',
+    'tt · 27\u00a0°C (assumed) is not chosen as nominal automatically',
   );
 
   expect(errors).toEqual([]);

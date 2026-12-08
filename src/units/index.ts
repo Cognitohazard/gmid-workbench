@@ -168,7 +168,7 @@ export function parseSI(s: string, unit?: string): number {
     }
     if (tail !== '' && tail !== u && u !== undefined && tail.trimStart() === u) {
       throw new TypeError(
-        `"${trimmed}" has a space between the prefix and the unit: write ${m[0]} ${prefix}${u}`,
+        `"${trimmed}" has a space between the prefix and the unit: write ${m[0]}${UNIT_SPACE}${prefix}${u}`,
       );
     }
     if (tail !== '' && tail !== u) {
@@ -287,6 +287,10 @@ export function formatSI(x: number, sig = 4): string {
   return p.number + p.prefix;
 }
 
+/** What joins a number to its unit or prefix in text a reader reads: a no-break space, so a line
+ *  never breaks between `20` and `mV`. Text a machine reads (a netlist) writes an ordinary space. */
+export const UNIT_SPACE = '\u00a0';
+
 /** A value with its unit as a reader reads one: the SI prefix joined to the unit and set off from
  *  the number — `900 mV`, `10 µA`. `sig` significant figures, as formatSI; with `trailing`, all
  *  of them are written (`370.0 mV`), so values read side by side carry the same figures.
@@ -299,7 +303,7 @@ export function formatSI(x: number, sig = 4): string {
 export function formatQuantity(x: number, unit?: string, sig = 4, trailing = false): string {
   if (isPureNumberUnit(unit)) return plainNumber(x, sig, trailing);
   const p = siParts(x, sig, trailing);
-  return `${p.number} ${p.prefix}${unit}`;
+  return `${p.number}${UNIT_SPACE}${p.prefix}${unit}`;
 }
 
 /** A dimensionless value as a plain number with `sig` significant figures (trailing zeros
@@ -328,7 +332,7 @@ export function isPureNumberUnit(unit: string | undefined): boolean {
  *  its SI prefix set off by a space — `10 m`, `100 M`, `1`. `sig` significant figures. */
 export function formatTick(x: number, sig = 3, trailing = false): string {
   const p = siParts(x, sig, trailing);
-  return p.prefix ? `${p.number} ${p.prefix}` : p.number;
+  return p.prefix ? `${p.number}${UNIT_SPACE}${p.prefix}` : p.number;
 }
 
 /**
@@ -357,7 +361,7 @@ export function formatAxisTicks(
     // A tick that is zero but for rounding in the splits reads 0, not an exponent.
     const r = (v / f).toPrecision(sig);
     const n = Math.abs(v) < big * 1e-9 ? '0' : trailing ? r : String(Number(r));
-    return withMinus(prefix && n !== '0' ? `${n} ${prefix}` : n);
+    return withMinus(prefix && n !== '0' ? `${n}${UNIT_SPACE}${prefix}` : n);
   });
 }
 

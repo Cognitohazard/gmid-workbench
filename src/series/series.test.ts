@@ -393,9 +393,9 @@ describe('overlayCurvesXY says where a table is read away from the pinned bias',
     const ov = overlayCurvesXY([primary, short], 'gm/id', 'id', 'vgs', 'l', { vds: 1.2 });
     expect(ov.notes).toEqual([null, null]);
     expect(ov.warning).toContain(
-      'nmos_short: vds = 1.2 V is outside its swept range 300 mV … 900 mV',
+      'nmos_short: vds = 1.2\u00a0V is outside its swept range 300\u00a0mV … 900\u00a0mV',
     );
-    expect(ov.warning).toContain('read at 900 mV');
+    expect(ov.warning).toContain('read at 900\u00a0mV');
     // The edge read is what the drawn curve is: the overlay equals the table pinned at its edge.
     const atEdge = familyCurvesXY(short, 'gm/id', 'id', 'vgs', 'l', { vds: 0.9, vsb: 0 });
     const clamped = familyCurvesXY(short, 'gm/id', 'id', 'vgs', 'l', { vds: 1.2 });
@@ -405,7 +405,7 @@ describe('overlayCurvesXY says where a table is read away from the pinned bias',
   it('names an axis the pins do not carry, read at its first node', () => {
     const ov = overlayCurvesXY([primary, short], 'gm/id', 'id', 'vgs', 'l', { vds: 0.6 });
     expect(ov.warning).toContain(
-      'nmos_short: vsb is not pinned on this chart, read at its first node 0 V',
+      'nmos_short: vsb is not pinned on this chart, read at its first node 0\u00a0V',
     );
     expect(ov.warning).not.toContain('outside');
     // The primary is read exactly where it is pinned, so nothing is said about it.
@@ -423,7 +423,7 @@ describe('overlayCurvesXY says where a table is read away from the pinned bias',
     const one = { ...oneRaw, id: { ...oneRaw.id, device: 'nmos_one' } };
     expect(pinnedElsewhere(one, {}, 'vgs', 'l')).toEqual([]);
     expect(pinnedElsewhere(one, { vsb: 0.3 }, 'vgs', 'l')).toEqual([
-      'vsb = 300 mV is outside its swept range 0 V … 0 V, read at 0 V',
+      'vsb = 300\u00a0mV is outside its swept range 0\u00a0V … 0\u00a0V, read at 0\u00a0V',
     ]);
     // A pin past an edge by float rounding only is the edge itself.
     expect(0.4 + 0.2 + 0.3).toBeGreaterThan(0.9);
@@ -433,7 +433,7 @@ describe('overlayCurvesXY says where a table is read away from the pinned bias',
   it('the single-table path reports the same, and a mirrored pin is not an edge read', () => {
     const lone = overlayCurvesXY([short], 'gm/id', 'id', 'vgs', 'l', { vds: 2 });
     expect(lone.warning).toContain(
-      'vds = 2 V is outside its swept range 300 mV … 900 mV, read at 900 mV',
+      'vds = 2\u00a0V is outside its swept range 300\u00a0mV … 900\u00a0mV, read at 900\u00a0mV',
     );
     expect(lone.warning).toContain('vsb is not pinned on this chart');
     const n = generateDemoDevice({ vds: { min: 0.3, max: 1.2, step: 0.3 } });
