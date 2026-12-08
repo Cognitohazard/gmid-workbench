@@ -634,11 +634,14 @@ export class ChartAdapter {
    * the top or bottom edge where it crosses out for good, for one that leaves earlier. A short
    * stroke in the line's own colour, width and dash, then the words in ink. Gutter labels that
    * would overlap are set apart by the least total movement; edge labels that would overlap step
-   * inward a row at a time; a label moved off its line's exit is joined to it by a thin leader. The placements are published on the chart's element (data-end-labels, in CSS
-   * pixels) so a test can hold each label to its line. Says whether they were drawn.
+   * inward a row at a time; a label moved off its line's exit is joined to it by a thin leader. A clip is named with
+   * the label, or for a gutter label by one mark inside the plot at the corner. The placements (in
+   * CSS pixels, each with the words drawn and its clip) and the corner marks are published on the
+   * chart's element (data-end-labels, data-clip-marks) so a test can hold each label to its line. Says whether they were drawn.
    */
   private drawEndLabels(self: uPlot): boolean {
     this.el.dataset.endLabels = '';
+    this.el.dataset.clipMarks = '';
     if (!this.labelGutter(self)) return false;
     const { ctx, bbox } = self;
     const dpr = devicePixelRatio;
@@ -672,7 +675,13 @@ export class ChartAdapter {
     ctx.save();
     ctx.font = font;
     ctx.textBaseline = 'middle';
-    const placed: { name: string; labelY: number; exitY: number; leader: boolean }[] = [];
+    const placed: {
+      name: string;
+      clip?: string;
+      labelY: number;
+      exitY: number;
+      leader: boolean;
+    }[] = [];
     const leaderTo = (i: number, fx: number, fy: number, tx: number, ty: number): void => {
       ctx.strokeStyle = this.colorAt(i);
       ctx.globalAlpha = 0.7;
@@ -705,14 +714,15 @@ export class ChartAdapter {
       swatch(i, x0, y);
       ctx.fillStyle = this.tok.ink;
       ctx.fillText(fitText(ctx, this.endText(i), maxText), x0 + 16 * dpr, y);
-      if (clip) corners.push({ up: exitY <= topY + 1, clip });
-      placed.push({ name: named(i, clip), labelY: y / dpr, exitY: exitY / dpr, leader });
+      const up = exitY <= topY + 1;
+      if (clip && !corners.some((c) => c.up === up)) corners.push({ up, clip });
+      placed.push({ name: this.endText(i), clip, labelY: y / dpr, exitY: exitY / dpr, leader });
     }
     // The edges: each label starts just past its line's exit; labels that would overlap along an
     // edge step inward a row at a time, each joined to its exit by a short leader.
     const rows: { row: number; from: number; to: number }[][] = [];
-    // A gutter line's clip is said just inside the plot, in the corner it leaves by, on the first
-    // row of that edge; edge labels step past it as they step past each other.
+    // A gutter line's clip is said once per corner, just inside the plot where the line leaves, on
+    // the first row of that edge; edge labels step past it as they step past each other.
     const cornerFont = `${(END_LABEL_FONT_PX - 1.5) * dpr}px system-ui, sans-serif`;
     for (const { up, clip } of corners) {
       ctx.save();
@@ -754,9 +764,10 @@ export class ChartAdapter {
       ctx.strokeText(text, from + 16 * dpr, y);
       ctx.fillStyle = this.tok.ink;
       ctx.fillText(text, from + 16 * dpr, y);
-      placed.push({ name: text, labelY: y / dpr, exitY: e.exitY / dpr, leader });
+      placed.push({ name: text, clip: e.clip, labelY: y / dpr, exitY: e.exitY / dpr, leader });
     }
     ctx.restore();
+    this.el.dataset.clipMarks = JSON.stringify(corners.map((c) => c.clip));
     this.el.dataset.endLabels = JSON.stringify(
       placed.map((p) => ({ ...p, labelY: Math.round(p.labelY), exitY: Math.round(p.exitY) })),
     );
@@ -786,17 +797,18 @@ export class ChartAdapter {
       y: self.valToPos(Math.min(hi, Math.max(lo, v)), 'y', true),
     });
     if (last >= lo && last <= hi) return at(xs[k] as number, last);
-    const clip = last > hi ? ('above' as const) : ('below' as const);
-    // Past an edge at its end: walk back to the last point inside, and cross the edge between.
+    // Past an edge at its end: walk back to the last point inside, and cross the edge between. The
+    // clip is named for the edge the line leaves by.
     let j = k;
     while (j >= 0 && col[j] != null && ((col[j] as number) > hi || (col[j] as number) < lo)) j--;
-    if (j < 0 || col[j] == null) return { ...at(xs[k] as number, last), clip };
+    if (j < 0 || col[j] == null)
+      return { ...at(xs[k] as number, last), clip: last > hi ? 'above' : 'below' };
     const a = col[j] as number;
     const b = col[j + 1] as number;
     const edge = b > hi ? hi : lo;
     const t = (edge - a) / (b - a);
     const x = (xs[j] as number) + t * ((xs[j + 1] as number) - (xs[j] as number));
-    return { ...at(x, edge), clip };
+    return { ...at(x, edge), clip: b > hi ? 'above' : 'below' };
   }
 
   private emitCursor(self: uPlot): void {

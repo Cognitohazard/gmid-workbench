@@ -343,7 +343,7 @@ test('margin chart: the level physical limits are drawn as one line, the others 
   await expect(sp.locator('.pchart')).toHaveAttribute('data-end-labels', /slew rate/);
   const placed = JSON.parse(
     (await sp.locator('.pchart').getAttribute('data-end-labels')) ?? '[]',
-  ) as { name: string; labelY: number; exitY: number; leader: boolean }[];
+  ) as { name: string; clip?: string; labelY: number; exitY: number; leader: boolean }[];
   expect(placed.length).toBeGreaterThanOrEqual(8);
   for (const p of placed)
     expect(p.leader || Math.abs(p.labelY - p.exitY) <= 8, `${p.name} sits at its exit`).toBe(true);
@@ -351,6 +351,14 @@ test('margin chart: the level physical limits are drawn as one line, the others 
   const slew = placed.find((p) => p.name.startsWith('slew rate'))!;
   expect(slew.name).toBe('slew rate, above 100 %');
   expect(Math.abs(slew.labelY - slew.exitY)).toBeLessThanOrEqual(8);
+  // A gutter label keeps its bare name, and its clip is marked once inside the plot, at the corner.
+  const marks = JSON.parse(
+    (await sp.locator('.pchart').getAttribute('data-clip-marks')) ?? '[]',
+  ) as string[];
+  const gutterClipped = placed.filter((p) => p.clip && !p.name.endsWith(p.clip));
+  expect(gutterClipped.length).toBeGreaterThan(0);
+  for (const p of gutterClipped) expect(marks).toContain(p.clip);
+  expect(new Set(marks).size).toBe(marks.length);
 });
 
 test('margin chart: a narrow plot still carries two or more x ticks', async ({ page }) => {
@@ -364,6 +372,8 @@ test('margin chart: a narrow plot still carries two or more x ticks', async ({ p
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, '5T OTA');
   await sp.locator('.swsel select').first().selectOption('I_tail');
+  // The tail-current sweep is drawn: its key is up.
+  await expect(sp.locator('.skey .kitem').first()).toBeVisible({ timeout: 60_000 });
   const chart = sp.locator('.pchart');
   await expect(chart).toHaveAttribute('data-x-ticks', /^\d+$/, { timeout: 60_000 });
   expect(Number(await chart.getAttribute('data-x-ticks'))).toBeGreaterThanOrEqual(2);

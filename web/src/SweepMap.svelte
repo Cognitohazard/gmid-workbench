@@ -338,13 +338,15 @@
     const hi = Math.max(shown[0], shown[n - 1]);
     const span = hi - lo;
     /** Where a value falls along the cells, as a fraction of the axis. */
-    const posOf = (t: number): number => {
+    const posOf = (v: number): number => {
+      // A round tick a hair past an end (float noise) belongs at that end.
+      const t = Math.min(hi, Math.max(lo, v));
       for (let k = 0; k + 1 < n; k++) {
         const a = shown[k];
         const b = shown[k + 1];
         if ((t - a) * (t - b) <= 0 && a !== b) return (0.5 + k + (t - a) / (b - a)) / n;
       }
-      return 0.5 / n;
+      return Math.abs(t - shown[0]) <= Math.abs(t - shown[n - 1]) ? 0.5 / n : (n - 0.5) / n;
     };
     const at: number[] = [];
     if (!(span > 0)) at.push(lo);
