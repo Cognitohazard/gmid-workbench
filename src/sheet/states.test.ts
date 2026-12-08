@@ -1013,7 +1013,10 @@ group('the texts of a finding with no item of its own', () => {
       ],
       [
         { problem: 'selector', devices: ['givens'], param: 's' },
-        ['The axis-sign selector s does not match the table of the device of this sheet.'],
+        [
+          'The axis-sign selector s cannot be read from the table of the device of this sheet.',
+          'Its gate voltages run both ways.',
+        ],
       ],
     ];
     for (const [about, want] of cases) {

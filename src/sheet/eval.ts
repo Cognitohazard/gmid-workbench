@@ -41,7 +41,10 @@ import {
   joinProvide,
   constraintIssue,
   constrained,
+  andList,
   deviceName,
+  type SelectorDevice,
+  type SelectorSource,
   drainProblem,
   engineChecks,
   prefixBlockPath,
@@ -141,7 +144,6 @@ import {
   withStatements,
 } from './items';
 import {
-  axisDirection,
   blockWires,
   flattened,
   formatOf,
@@ -153,7 +155,7 @@ import {
   statedTwice,
   structuralDiodes,
   unwalkedReport,
-  selectorsBeyondTable,
+  selectorSources,
   withNodes,
   withoutWalk,
   type SolvedWire,
@@ -881,8 +883,6 @@ function runSizing(
     const refused = fail(outside.map(outsideTableMessage).join('; '), {
       outside: outside.map((r) => ({ ...r, device: OWN_DEVICE })),
     });
-    const axis = table ? axisDirection(table, 'vgs') : undefined;
-    if (axis !== undefined) refused.report.vgsAxis = axis;
     return refused;
   };
 
@@ -1475,6 +1475,84 @@ function providesOf(parent: SheetDoc, block: SheetBlock): string[] {
   };
   visit(parent);
   return [...found];
+}
+
+/** The selectors of a node, read once for each document, table and resolver (selectorSources). */
+const SELECTOR_SOURCES = new WeakMap<
+  SheetDoc,
+  WeakMap<object, WeakMap<object, SelectorSource[]>>
+>();
+
+function selectorSourcesOf(node: NodeRef): SelectorSource[] {
+  const { doc, table, resolveDevice } = node;
+  let byTable = SELECTOR_SOURCES.get(doc);
+  if (!byTable) SELECTOR_SOURCES.set(doc, (byTable = new WeakMap()));
+  let byResolver = byTable.get(table ?? NO_KEY);
+  if (!byResolver) byTable.set(table ?? NO_KEY, (byResolver = new WeakMap()));
+  let out = byResolver.get(resolveDevice ?? NO_KEY);
+  if (!out)
+    byResolver.set(resolveDevice ?? NO_KEY, (out = selectorSources(doc, table, resolveDevice)));
+  return out;
+}
+
+/** A sign as a sentence writes it: +1 or −1. */
+const signText = (v: number): string => (v === 1 ? '+1' : v === -1 ? '−1' : String(v));
+
+/** The devices of a selector's sentence, by their tables: "blocks ldr and ld, on table p". */
+const onTables = (devices: readonly SelectorDevice[]): string => {
+  const byTable = new Map<string, string[]>();
+  for (const d of devices) byTable.set(d.table, [...(byTable.get(d.table) ?? []), d.device]);
+  return [...byTable]
+    .map(([t, ds]) => `${andList(ds.map(deviceName))} on table ${t}`)
+    .join(' and ');
+};
+
+/** What the result says of each selector whose value a table gives or whose tables disagree: a
+ *  note naming the selector, the table and the sign, and an error for a conflict, on the netlist
+ *  check's terms so the selector's item carries it. */
+function selectorWarnings(selectors: readonly SelectorSource[]): QAWarning[] {
+  return selectors.flatMap((s): QAWarning[] => {
+    if (s.from === 'table') {
+      const typed = s.declared !== s.value ? `; the sheet types ${signText(s.declared)}` : '';
+      return [
+        {
+          rule: 'sheet-selector',
+          severity: 'info',
+          message:
+            `${s.name} is ${signText(s.value)}, the vgs axis sign of the table its devices are ` +
+            `sized on: ${onTables(s.devices)}${typed}`,
+          location: s.name,
+        },
+      ];
+    }
+    if (s.from === 'conflict')
+      return [
+        {
+          rule: 'sheet-nodes',
+          severity: 'error',
+          message:
+            `param "${s.name}" is an axis-sign selector, and the devices that read it are sized on ` +
+            `tables whose vgs axes run opposite ways: ${s.devices
+              .filter((d) => d.sign !== undefined)
+              .map(
+                (d) =>
+                  `${deviceName(d.device)} on table ${d.table} (${signText(d.sign as number)})`,
+              )
+              .join(', ')} — size them on tables of one convention, or give each its own selector`,
+          location: 'nodes',
+          about: {
+            kind: 'netlist',
+            problem: 'selector',
+            devices: s.devices.map((d) => d.device),
+            param: s.name,
+            tables: s.devices.flatMap((d) =>
+              d.sign === undefined ? [] : [{ device: d.device, table: d.table, sign: d.sign }],
+            ),
+          },
+        },
+      ];
+    return [];
+  });
 }
 
 /** `rec[key]` where `rec` holds `key` itself, never what a plain object inherits: a param named
@@ -2580,6 +2658,12 @@ function evaluateOnce(
     const v = ownOf(solved, p.name) ?? ownOf(node.pinned, p.name) ?? p.value;
     if (Number.isFinite(v)) values[p.name] = v;
   }
+  // 1b. A declared axis-sign selector is a fact about a table, not a decision: it takes the axis
+  //     direction of the tables its devices read, as T, UT and w are read from the table, and the
+  //     result says so (selectorWarnings). Where none records a direction the typed value stands.
+  const selectors = selectorSourcesOf(node);
+  for (const s of selectors) if (s.from === 'table') values[s.name] = s.value;
+  for (const w of selectorWarnings(selectors)) warn(w);
   const scope = scalarScope(values); // closes over the mutated `values`
 
   // 2. Compose children FIRST, so the parent can reference their provided scalars
@@ -2718,6 +2802,7 @@ function evaluateOnce(
     warnings,
     ...(blocks ? { blocks } : {}),
     ...(withheld.size ? { withheld: Object.fromEntries(withheld) } : {}),
+    ...(selectors.length ? { selectors } : {}),
     ...(node.unsearched?.size ? { unsearched: Object.fromEntries(node.unsearched) } : {}),
     ...(node.gated ? { structure: node.gated.problems } : {}),
   };
@@ -3121,27 +3206,8 @@ function evaluateNode(
   const point = pointOutcome(res, opts.held === true, opts.assumed);
   const keepPoint = opts.operatingPoint === true;
   if (!point.sized) {
-    // No walk, but a declared axis-sign selector is still held to the table of a device that was
-    // refused for reading beyond it: the wrong sign is the likeliest reason it did (see
-    // selectorsBeyondTable).
     const unwalked = withoutWalk(doc, finishWiring(res, false, settings, keepPoint));
-    const selectors = selectorsBeyondTable(doc, res);
-    if (!selectors.length) return top(withItems(doc, { ...unwalked, point }, opts.assumed));
-    return top(
-      withItems(
-        doc,
-        {
-          ...unwalked,
-          warnings: [...unwalked.warnings, ...selectors],
-          feasible: false,
-          ...(unwalked.nodes
-            ? { nodes: { ...unwalked.nodes, findings: unwalked.nodes.findings + selectors.length } }
-            : {}),
-          point,
-        },
-        opts.assumed,
-      ),
-    );
+    return top(withItems(doc, { ...unwalked, point }, opts.assumed));
   }
   const out = withNodes(
     doc,

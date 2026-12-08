@@ -23,6 +23,7 @@ import {
   sheet as librarySheet,
   table as libTable,
   notACircuit,
+  twoWayVgs,
 } from '../sheet/library.fixtures';
 import { incompleteOn, isComplete, type Item } from '../sheet/states';
 import {
@@ -2767,11 +2768,11 @@ describe('the verdict beside the answers the corners module gives today', () => 
   });
 
   it('keeps a wiring error found after the point is read apart from the failed requirement', () => {
-    // A p cascode on a signed p table whose axis-sign selector reads +1, a value validation
-    // accepts. Its drain expression is written so the device still sizes at -0.5 V; the DC walk
-    // then finds the selector disagrees with the table's negative axis, an error raised after the
-    // operating point was read. One hard check fails outright as well.
-    const p = at(signedMirrorDemo(libTable));
+    // A p cascode on a signed p table whose gate voltages cross zero, so the table records no
+    // direction and the typed axis-sign selector (+1) stands. Its drain expression is written so
+    // the device still sizes at -0.5 V; the DC walk then holds the selector to the table, an error
+    // raised after the operating point was read. One hard check fails outright as well.
+    const p = at(twoWayVgs(signedMirrorDemo(libTable)));
     const doc: SheetDoc = {
       title: 'p cascode',
       polarity: 'n',

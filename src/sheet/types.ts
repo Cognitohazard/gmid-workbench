@@ -190,6 +190,43 @@ export interface SheetVar {
   convention?: 'axis-sign';
 }
 
+/** One device that reads a declared axis-sign selector: its name as the walk gives it, the table it
+ *  is sized on, and that table's vgs axis direction (undefined where the table records none). */
+export interface SelectorDevice {
+  readonly device: string;
+  readonly table: string;
+  readonly sign: 1 | -1 | undefined;
+}
+
+/**
+ * Where each axis-sign selector a sheet declares takes its value from (SheetResult.selectors):
+ *  - `table`: every device that reads it is sized on a table whose vgs axis runs one way, and the
+ *    selector is that direction, whatever the sheet types;
+ *  - `declared`: no device that reads it is sized on a table that records a direction, so the typed
+ *    value stands, and the check still holds it to each table;
+ *  - `conflict`: its devices' tables run opposite ways, so no one value is right for all of them.
+ */
+export type SelectorSource =
+  | {
+      readonly name: string;
+      readonly from: 'table';
+      readonly value: 1 | -1;
+      readonly declared: number;
+      readonly devices: readonly SelectorDevice[];
+    }
+  | {
+      readonly name: string;
+      readonly from: 'declared';
+      readonly value: number;
+      readonly devices: readonly SelectorDevice[];
+    }
+  | {
+      readonly name: string;
+      readonly from: 'conflict';
+      readonly declared: number;
+      readonly devices: readonly SelectorDevice[];
+    };
+
 /** The values SheetVar.convention may take. */
 export const PARAM_CONVENTIONS: ReadonlySet<string> = new Set(['axis-sign']);
 
@@ -1716,11 +1753,6 @@ export interface SizingReport {
    *  is not sized, everything that reads it is withheld with the device as its cause, and the
    *  point it belongs to has no answer (see outsideIn). */
   outside?: OutsideTable[];
-  /** On a sizing refused for a read beyond its table (`outside`): the direction of that table's vgs
-   *  axis, +1 where it holds no negative value and -1 where it holds no positive one (absent where
-   *  it spans both). The device has no operating point for the wiring check to read, and a
-   *  declared axis-sign selector its bias axes read is still held to this (selectorsBeyondTable). */
-  vgsAxis?: 1 | -1;
   /** Axes the givens use and the table does not sweep (`vds`, `vsb`, `l`) — present only on a
    *  failed sizing, and what marks it as REFUSED: the table cannot answer for this device at
    *  all, which no knob, search range or re-bias changes (see refusedIn). `error` says why. */
@@ -1828,6 +1860,10 @@ export interface SheetResult {
    *  What follows from one says why it was not searched, never that a search did not find it.
    *  Absent where every solved param was searched. */
   unsearched?: Record<string, Unsearched>;
+  /** Each axis-sign selector this sheet declares, with where its value comes from: the axis
+   *  direction of the tables its devices read, the typed value where none records one, or a
+   *  conflict between tables of opposite sign (SelectorSource). Absent where it declares none. */
+  selectors?: SelectorSource[];
   /** The problems the structure gate found at this sheet's own level, where it found any (see
    *  StructureProblem in gate.ts): what each withholds is in `withheld` under the gate's cause, the
    *  empty string. Absent where the sheet's statements determine one design. */

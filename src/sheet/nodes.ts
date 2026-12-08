@@ -71,8 +71,9 @@ import {
   type SheetElement,
   type SheetGivens,
   type SheetResult,
-  type SizingReport,
   type SheetVar,
+  type SelectorDevice,
+  type SelectorSource,
   type WiringValues,
 } from './types';
 import {
@@ -1984,6 +1985,10 @@ function selectorProblems(
     const pt = dev.point;
     if (!pt) continue;
     const seen = new Set<string>();
+    // A table that records its direction sets the selector itself (selectorSources), and tables
+    // that disagree are a conflict raised where the value is set: the check holds a selector only
+    // to a table that records none, where the typed value is what the engine reads.
+    if (pt.axis !== undefined) continue;
     for (const r of selectorReads(root, dev.chain, dev.givens)) {
       const v = sym.valueAt(r.name, r.chain);
       if (v === pt.axis || seen.has(r.name)) continue;
@@ -2007,45 +2012,43 @@ function selectorProblems(
 }
 
 /**
- * The declared axis-sign selectors held to the tables of the devices that were refused for reading
- * beyond them (SizingReport.outside) — each device of `doc`'s tree, its own included, read through
- * the table direction its refusal records (SizingReport.vgsAxis). Such a device has no operating
- * point, so no walk reads it; a selector of the wrong sign is the likeliest reason a gate voltage
- * lands past the table at all, and is named as it would be on a sized device. Empty on a document
- * in the earlier format, which declares no selectors.
+ * The axis-sign selectors `doc` declares, each with where its value comes from: the vgs axis
+ * direction of the tables of the devices that read it (its own device on `table`, a block's on the
+ * table its binding resolves to, else its parent's), as the engine reads a table scalar such as
+ * T or w. A selector no device reads keeps its typed value. Empty on a document in the earlier
+ * format, which declares no selectors.
  */
-export function selectorsBeyondTable(doc: SheetDoc, res: SheetResult): QAWarning[] {
-  if (formatOf(doc) !== 2) return [];
-  const devices: {
-    name: string;
-    givens: SheetGivens;
-    point: { axis: 1 | -1 };
-    chain: SheetBlock[];
-  }[] = [];
-  const refusedAxis = (s: SizingReport | undefined): 1 | -1 | undefined =>
-    s?.outside?.length ? s.vgsAxis : undefined;
-  // Every device of the tree, whatever wiring each sheet states: a sheet that declares
-  // `nodes: "none"` still holds its selectors to its devices' tables.
-  const visit = (
-    d: SheetDoc,
-    r: { sizing?: SizingReport; blocks?: readonly SheetBlockReport[] } | undefined,
-    chain: SheetBlock[],
-  ): void => {
-    const axis = refusedAxis(r?.sizing);
-    if (d.givens && axis !== undefined)
-      devices.push({
-        name: chain.map((b) => b.name).join(PATH_SEP) || 'givens',
-        givens: d.givens,
-        point: { axis },
-        chain,
-      });
+export function selectorSources(
+  doc: SheetDoc,
+  table: DeviceTable | undefined,
+  resolve: ((id: string) => DeviceTable | undefined) | undefined,
+): SelectorSource[] {
+  const declared = doc.params.filter((p) => isSelector(doc, p));
+  if (!declared.length) return [];
+  const reading = new Map<string, SelectorDevice[]>(declared.map((p) => [p.name, []]));
+  const visit = (d: SheetDoc, chain: SheetBlock[], t: DeviceTable | undefined): void => {
+    if (d.givens && t) {
+      const device = chain.map((b) => b.name).join(PATH_SEP) || 'givens';
+      for (const r of selectorReads(doc, chain, d.givens)) {
+        const list = r.chain.length === 0 ? reading.get(r.name) : undefined;
+        if (list && !list.some((x) => x.device === device))
+          list.push({ device, table: t.id.device, sign: axisDirection(t, 'vgs') });
+      }
+    }
     if (chain.length >= MAX_BLOCK_DEPTH) return;
-    (Array.isArray(d.blocks) ? d.blocks : []).forEach((b, i) => {
-      if (b?.doc) visit(b.doc, r?.blocks?.[i], [...chain, b]);
-    });
+    for (const b of Array.isArray(d.blocks) ? d.blocks : [])
+      if (b?.doc) visit(b.doc, [...chain, b], b.device !== undefined ? resolve?.(b.device) : t);
   };
-  visit(doc, res, []);
-  return devices.length ? selectorProblems(devices, doc, symbolsOf(doc, res.values)) : [];
+  visit(doc, [], table);
+  return declared.map((p): SelectorSource => {
+    const devices = reading.get(p.name) ?? [];
+    const signs = new Set(devices.flatMap((x) => (x.sign === undefined ? [] : [x.sign])));
+    if (signs.size > 1) return { name: p.name, from: 'conflict', declared: p.value, devices };
+    const [sign] = signs;
+    return sign === undefined
+      ? { name: p.name, from: 'declared', value: p.value, devices }
+      : { name: p.name, from: 'table', value: sign, declared: p.value, devices };
+  });
 }
 
 /** The levels of one walk: its own sheet and, recursively, every sheet whose wiring joins it.

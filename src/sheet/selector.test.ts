@@ -1,0 +1,159 @@
+// A declared axis-sign selector is a fact about a table, not a decision: it takes the vgs axis
+// direction of the tables its devices are sized on, and the result says so. Where a table records
+// no direction the typed value stands and the check holds it; tables of opposite sign are a
+// conflict; and a selector its table contradicts is the first thing the verdict names.
+
+import { describe, expect, it } from 'vitest';
+import { signedMirrorDemo } from '../demo';
+import { REFS, sheet, table, twoWayVgs } from './library.fixtures';
+import { evaluateSheet, runSheet } from './index';
+import { describe as describeItem, lineText, verdictText } from './describe';
+import type { DeviceTable } from '../types';
+import type { SheetDoc } from './types';
+
+const pmos = signedMirrorDemo(table);
+const ota = sheet('otas/five-transistor-ota.json');
+
+/** The 5T OTA with its load mirror on `load`, and ld_sign typed as `typed`. */
+function otaOn(load: DeviceTable, typed: number) {
+  const doc: SheetDoc = {
+    ...ota,
+    params: ota.params.map((q) => (q.name === 'ld_sign' ? { ...q, value: typed } : q)),
+    blocks: ota.blocks?.map((b) =>
+      b.name === 'ldr' || b.name === 'ld' ? { ...b, device: 'p' } : b,
+    ),
+  };
+  return runSheet(doc, table, (id) => (id === 'p' ? load : undefined), REFS);
+}
+
+describe('an axis-sign selector read from its table', () => {
+  it('reads the 5T OTA on a signed p table at its own sign, whatever the sheet types', () => {
+    for (const typed of [1, -1]) {
+      const res = otaOn(pmos, typed);
+      expect(res.verdict?.verdict, `typed ${typed}`).toBe('non-compliant');
+      expect(res.values.ld_sign).toBe(-1);
+      // The systematic offset, against the 10 mV the sheet asks for.
+      expect(res.values.vos).toBeCloseTo(16.17e-3, 4);
+      expect(res.verdict?.failed.map((f) => f.name)).toEqual(['offset-spec']);
+      expect(res.selectors).toEqual([
+        {
+          name: 'ld_sign',
+          from: 'table',
+          value: -1,
+          declared: typed,
+          devices: [{ device: 'ld', table: 'pmos_demo', sign: -1 }],
+        },
+      ]);
+    }
+    // One note names the selector, the table and the sign, and what the sheet typed instead.
+    expect(otaOn(pmos, 1).warnings.filter((w) => w.rule === 'sheet-selector')).toEqual([
+      {
+        rule: 'sheet-selector',
+        severity: 'info',
+        message:
+          'ld_sign is −1, the vgs axis sign of the table its devices are sized on: "ld" on table ' +
+          'pmos_demo; the sheet types +1',
+        location: 'ld_sign',
+      },
+    ]);
+  });
+
+  it('keeps the typed value on a table that records no direction, and the check holds it', () => {
+    const twoWay = twoWayVgs(pmos);
+    const res = otaOn(twoWay, -1);
+    expect(res.selectors?.[0]).toMatchObject({ name: 'ld_sign', from: 'declared', value: -1 });
+    expect(res.values.ld_sign).toBe(-1);
+    expect(res.warnings.some((w) => w.rule === 'sheet-selector')).toBe(false);
+    expect(
+      res.warnings.some(
+        (w) =>
+          w.severity === 'error' &&
+          w.message.startsWith('param "ld_sign" is an axis-sign selector') &&
+          w.message.includes('runs both ways'),
+      ),
+    ).toBe(true);
+    const item = res.items?.find((i) => i.kind === 'value' && i.name === 'ld_sign');
+    const said = item ? describeItem(item) : undefined;
+    expect(said?.lines).toEqual(
+      expect.arrayContaining([
+        'The axis-sign selector ld_sign cannot be read from the table of part ld.',
+        'Its gate voltages run both ways.',
+      ]),
+    );
+    expect(said?.fix && lineText(said.fix)).toBe(
+      'Load a table of part ld whose gate voltages run one way.',
+    );
+  });
+});
+
+describe('a selector whose devices are sized on tables of opposite sign', () => {
+  /** Two devices whose drain voltages one selector signs, each on its own table. */
+  const pair = (a: DeviceTable, b: DeviceTable) => {
+    const leaf = (polarity: 'n' | 'p'): SheetDoc => ({
+      title: polarity,
+      polarity,
+      params: [{ name: 'vd', value: 0.5 }],
+      givens: { L: '0.5e-6', id: '10e-6', gm_id: '10', vds: 'vd' },
+      equations: [],
+      checks: [],
+      provides: ['gm'],
+    });
+    const doc: SheetDoc = {
+      title: 'one selector, two conventions',
+      polarity: 'n',
+      formatVersion: 2,
+      params: [{ name: 's', value: 1, convention: 'axis-sign' }],
+      blocks: [
+        { name: 'a', device: 'a', doc: leaf('n'), params: { vd: 's*0.5' } },
+        { name: 'b', device: 'b', doc: leaf('p'), params: { vd: 's*0.5' } },
+      ],
+      equations: [],
+      checks: [],
+    };
+    const resolve = (id: string) => (id === 'a' ? a : id === 'b' ? b : undefined);
+    return { run: runSheet(doc, table, resolve), bare: evaluateSheet(doc, table, resolve) };
+  };
+
+  it('is undetermined, names both tables, and names the conflict first', () => {
+    const { run, bare } = pair(table, pmos);
+    for (const res of [run, bare]) {
+      expect(res.selectors?.[0]).toMatchObject({ name: 's', from: 'conflict', declared: 1 });
+      const conflict = res.warnings.find(
+        (w) => w.severity === 'error' && w.message.startsWith('param "s" is an axis-sign selector'),
+      );
+      expect(conflict?.message).toBe(
+        'param "s" is an axis-sign selector, and the devices that read it are sized on tables ' +
+          'whose vgs axes run opposite ways: "a" on table nmos_demo (+1), "b" on table ' +
+          'pmos_demo (−1) — size them on tables of one convention, or give each its own selector',
+      );
+    }
+    expect(run.verdict?.verdict).toBe('undetermined');
+    // The selector is the root: what failed because of it comes after.
+    expect(run.verdict?.failed[0]).toMatchObject({ kind: 'value', name: 's' });
+    expect(lineText(verdictText(run.verdict!)[0])).toBe(
+      'The verdict is undetermined, because the devices that read the axis-sign selector s are ' +
+        'sized on tables of opposite sign.',
+    );
+    // Its item names both tables and the change, ahead of the part the typed value put past its
+    // table.
+    const item = run.items?.find((i) => i.kind === 'value' && i.name === 's');
+    const said = item ? describeItem(item) : undefined;
+    expect(said?.lines).toEqual(
+      expect.arrayContaining([
+        'The axis-sign selector s is read by devices on tables of opposite sign.',
+        'Part a is sized on table nmos_demo, whose sign is +1.',
+        'Part b is sized on table pmos_demo, whose sign is −1.',
+      ]),
+    );
+    expect(said?.fix && lineText(said.fix)).toBe(
+      'Size the devices that read s on tables of one convention, or give each its own selector.',
+    );
+    expect(run.verdict?.failed.map((f) => f.kind)).toContain('device');
+  });
+
+  it('reads one value where both tables run one way', () => {
+    const { run } = pair(pmos, pmos);
+    expect(run.selectors?.[0]).toMatchObject({ name: 's', from: 'table', value: -1 });
+    expect(run.warnings.some((w) => w.message.includes('opposite ways'))).toBe(false);
+  });
+});
