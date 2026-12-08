@@ -2983,13 +2983,8 @@
   .qalist .w.error .g {
     color: var(--fail);
   }
-  /* Every mark in one box of the same width, centred, so the marks share a column. */
-  .qalist .w .g,
-  .qahead .g {
-    display: inline-block;
-    width: 1.1em;
-    text-align: center;
-  }
+  /* Every mark sits centred in the status glyph's one box (app.css), so the marks share a
+     column whatever their glyph. */
   /* A note's mark: a letter in its own circle, so a note never reads as a warning by colour. */
   .ic {
     display: inline-grid;
@@ -3001,7 +2996,8 @@
     font-size: 0.75em;
     font-style: italic;
     font-weight: 600;
-    vertical-align: 0.1em;
+    line-height: 1;
+    vertical-align: 0.05em;
   }
   .qalist .w.info .g,
   .qahead .g.note {
