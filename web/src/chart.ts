@@ -158,6 +158,9 @@ const MARKER_SPACING = 44;
 /** The widest gutter the end labels may take (CSS px); a longer label is cut with an ellipsis. */
 const END_LABEL_MAX_GUTTER = 170;
 const END_LABEL_FONT_PX = 11.5;
+/** The longest leader a label inside the plot may have, in CSS px: a short diagonal from where its
+ *  line leaves, never a line across the data. A label that needs more goes to the gutter. */
+const MAX_LEAD = 36;
 /** uPlot's own top padding: a third of its default axis size (50 px), whatever the axes set. */
 const TOP_PAD = 17;
 /** The most leaders the margin above a chart is grown to hold; past that a line ends in a tick. */
@@ -788,7 +791,7 @@ export class ChartAdapter {
     /** The nearest clear spot for a label w wide and `lines` rows tall, anchored at ax on an edge
      *  (nearestClearSpot); a spot taken is kept clear of the labels after it. */
     const spot = (ax: number, w: number, up: boolean, lines = 1): Spot | null => {
-      const at = nearestClearSpot(ax, w, up, lines, plot, blocked);
+      const at = nearestClearSpot(ax, w, up, lines, plot, blocked, MAX_LEAD * dpr);
       if (at) boxes.push(at.box);
       return at;
     };

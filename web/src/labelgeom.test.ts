@@ -170,6 +170,24 @@ describe('nearestClearSpot', () => {
     const b = at.box;
     expect(b.x0 < words.x1 && words.x0 < b.x1 && b.y0 < words.y1 && words.y0 < b.y1).toBe(false);
   });
+  it('takes no spot whose leader would be more than a short diagonal', () => {
+    // Words fill the first three rows near the exit: the clear spot lies far off.
+    const words = [{ x0: 0, x1: 300, y0: 0, y1: 40 }];
+    const far = nearestClearSpot(50, 80, true, 1, plot, clearOf(words))!;
+    expect(Math.hypot(far.from - 46, far.y)).toBeGreaterThan(36);
+    expect(nearestClearSpot(50, 80, true, 1, plot, clearOf(words), 36)).toBeNull();
+    // A spot a row in, beside its exit, is a short diagonal and is taken.
+    const near = nearestClearSpot(
+      50,
+      80,
+      true,
+      1,
+      plot,
+      clearOf([{ x0: 40, x1: 140, y0: 0, y1: 13 }]),
+      36,
+    )!;
+    expect(Math.hypot(near.from - 46, near.y)).toBeLessThanOrEqual(36);
+  });
   it('gives none where nothing is clear', () => {
     expect(nearestClearSpot(50, 80, true, 1, plot, () => true)).toBeNull();
   });

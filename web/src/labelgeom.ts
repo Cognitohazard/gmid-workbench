@@ -98,7 +98,9 @@ export type Spot = { from: number; row: number; y: number; box: LabelBox };
  * top or bottom edge: along the edge's first row, a step of 6 px at a time either way, else a row
  * inward (a row costs as much as 40 px along it), down to half the plot's height. A spot is
  * clear where `blocked` says nothing is in its box (drawn lines, labels already placed, the words
- * of spans and marks). None where no spot is clear. Canvas pixels; `gap` is a row's height.
+ * of spans and marks), and whose leader from the exit (4 px left of `ax`, on the edge) is no
+ * longer than `maxLead`: inside the plot a leader is only a short diagonal, never a line across the
+ * data. None where no spot is clear. Canvas pixels; `gap` is a row's height.
  */
 export function nearestClearSpot(
   ax: number,
@@ -107,8 +109,17 @@ export function nearestClearSpot(
   lines: number,
   plot: { left: number; right: number; top: number; bottom: number; gap: number; dpr: number },
   blocked: (b: LabelBox) => boolean,
+  maxLead = Infinity,
 ): Spot | null {
   const { left, right, top, bottom, gap, dpr } = plot;
+  const exitX = ax - 4 * dpr;
+  const edgeY = up ? top : bottom;
+  /** The leader a label at `from` on the row through `y` would need, as drawn: none where it sits
+   *  at its exit; else to its left end, or to its right end where it lies left of the exit. */
+  const lead = (from: number, y: number, x1: number): number =>
+    Math.abs(from - ax) <= 2 * dpr && Math.abs(y - edgeY) <= 8 * dpr
+      ? 0
+      : Math.hypot((from < ax ? x1 : from) - exitX, y - edgeY);
   const maxRow = Math.max(0, Math.floor((bottom - top) / 2 / gap) - 1);
   const step = 6 * dpr;
   const lo = left + 2 * dpr;
@@ -127,6 +138,7 @@ export function nearestClearSpot(
       for (let k = 0; k < 2; k++) {
         if (tried.has(froms[k]) || costs[k] >= bestCost) continue;
         tried.add(froms[k]);
+        if (lead(froms[k], y, froms[k] + w) > maxLead) continue;
         const box = {
           x0: froms[k],
           x1: froms[k] + w,
