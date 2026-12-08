@@ -37,16 +37,39 @@ Run these locally on the head you push, and report the results:
 | Svelte | `npm run check` (`web/`), zero errors and zero warnings | every change |
 | Offline build | `npm run build` (`web/`) | every change |
 | Core tests | `npm test` (root) | any change under `src/`, `sheets/`, `data/`, `scripts/`, `tools/`, or to the root build files |
-| Browser tests | `npm run test:e2e` (`web/`), the **whole** suite | any change under `web/` or `src/` |
+| Browser tests | `npm run test:e2e` (`web/`), the **whole** suite | any change under `web/` or `src/`; a light-lane change runs only the specs that cover its screens |
 
-Run the whole browser suite, not only the specs the change touches. The quick CI tier does not run
-the browser tests, so the author's run is the only browser evidence until the change is
-integrated, and a change can break a spec in a part of the app it never touched.
+Outside the light lane, run the whole browser suite, not only the specs the change touches. The
+quick CI tier does not run the browser tests, so the author's run is the only browser evidence until
+the change is integrated, and a change can break a spec in a part of the app it never touched.
 
 A change to the user interface also carries screenshots of every state it changes, light and dark,
 at 1280 px and 400 px wide, each beside the mock it implements. Screenshots use the synthetic demo
 device or open-PDK tables only; characterization data from a foundry never appears in a screenshot,
 a test or a commit.
+
+### The light lane
+
+A change to the user interface alone takes the light lane. It touches only `web/src/` and the
+browser tests that cover it, and it changes only how a result is laid out or styled. A change under
+`web/src/` also takes the full lane when it changes what the engine is given (a table, resolver,
+condition, binding, pinned or swept value), which verdict, value, reason or fix is shown, or how a
+value is read or written in storage. A change under `src/`, `sheets/` or `data/`, to a stored
+format or to CI takes the full lane, which is the rest of this document. When in doubt, take the
+full lane.
+
+A light-lane change differs from the full lane in three points:
+
+- **Local checks.** The author runs the type check, lint, the format check, `svelte-check`, the
+  offline build, and the browser specs that cover the screens the change touches. The whole browser
+  suite runs once, on the batch (section 4). A light-lane change that breaks a spec elsewhere leaves
+  the batch and goes back to its author.
+- **Screenshots.** Light and dark, of each state the change alters, at each width where it alters
+  that state, beside the mock.
+- **Review.** The design review (section 2) is required. The code review is the integrator's read
+  of the diff when it assembles the batch. A fix that answers a design finding and changes nothing
+  else is checked by the integrator against that finding, from the diff and new screenshots of the
+  changed state. The design reviewer sees the fix again only when it goes beyond the finding.
 
 ## 2. Review
 
@@ -54,7 +77,8 @@ Every pull request is reviewed before it is integrated.
 
 - **Code review.** A reviewer reads the diff and the evidence. Findings are either must-fix or
   non-blocking. A must-fix is resolved on the pull request before integration; a non-blocking
-  finding is fixed in the same change or recorded for a named follow-up.
+  finding is fixed in the same change or recorded for a named follow-up. For a light-lane change,
+  the integrator's read of the diff is this review (section 1).
 - **Independent review, for high-risk changes.** A change is high-risk when it can alter a result
   without a test failing: how the engine orders, searches, proves or withholds; verdict rules; a
   stored format or its migration; CI itself. Its reviewer re-runs the evidence, tries to construct
@@ -96,7 +120,9 @@ several ready pull requests and proves them together on the full tier, once.
    that reads them, and a pull request built on another after the one it is built on;
 3. resolves every conflict in the batch branch, never on an author's branch. A resolution that
    changes behaviour or a test is its own commit, whose message says what changed and why;
-4. runs the checks of section 1 on the batch, the whole browser suite included where it can run;
+4. where step 3 resolved a conflict or changed a test, runs the checks of section 1 on the batch,
+   the whole browser suite included where it can run. Where every merge was clean, the batch's
+   full tier (section 3) is that run;
 5. opens one pull request for the batch. Its description lists the pull requests it replaces, what
    each does, every resolution that changed behaviour or a test, and the evidence.
 
