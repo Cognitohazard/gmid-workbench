@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { generateDemoDevice } from '../demo';
-import { NO_WIDTH_HEADER, SIZER_READOUT, sizeDevice } from '../device';
+import { SIZER_READOUT, sizeDevice } from '../device';
 import { NO_LENGTH_SWEEP } from '../lookup';
 import { overlayCurvesXY, plottableQuantities } from '../series';
 import { validate } from '../qa';
@@ -18,6 +18,7 @@ import {
   missingShort,
   quantityAvailability,
   unavailableText,
+  widthHeaderText,
 } from './index';
 
 const demo = generateDemoDevice({ vds: { min: 0.3, max: 1.2, step: 0.1 } });
@@ -94,6 +95,26 @@ describe('what a table can compute, and what it lacks', () => {
     expect(a.fallback?.missing).toEqual(['gmb']);
   });
 
+  it('names what would restore a quantity with a fallback, not every column its definition reads', () => {
+    // gamma's definition reads sth and gmb; its fallback needs sth alone, so sth is what is named.
+    const a = availabilityOf(without(['sth', 'sfl', 'gamma', 'gmb']), 'gamma')!;
+    expect(a.available).toBe(false);
+    expect(a.missing).toEqual(['sth']);
+    expect(
+      missingInputNotes(without(['sth', 'sfl', 'gamma', 'gmb'])).some(
+        (n) => n.missing === 'gmb' && /gamma/.test(n.message),
+      ),
+    ).toBe(false);
+  });
+
+  it('counts a column stored under a derived name as what a chart of it draws', () => {
+    const q = new Map(demo.grid.quantities);
+    q.set('ft', Float64Array.from(q.get('gm')!));
+    q.delete('cgg');
+    const t: DeviceTable = { ...demo, grid: { ...demo.grid, quantities: q } };
+    expect(availabilityOf(t, 'ft')).toMatchObject({ available: true, form: 'ft', missing: [] });
+  });
+
   it('says what each missing input takes away, once per input', () => {
     const t = without(['cgg', 'sth', 'sfl', 'gamma'], true);
     const notes = missingInputNotes(t);
@@ -101,7 +122,7 @@ describe('what a table can compute, and what it lacks', () => {
       /^No cgg column: ft, .*ft_eff.* cannot be drawn or sized$/,
     );
     expect(notes.find((n) => n.missing === '# W:')?.message).toBe(
-      'No # W: header: id_w cannot be drawn or sized',
+      'No # W: header: no device can be sized, and id_w cannot be drawn',
     );
     // Not a QA finding: a valid export may leave an optional column out.
     expect(validate(t).some((w) => /cannot be drawn or sized/.test(w.message))).toBe(false);
@@ -118,13 +139,15 @@ describe('the sizer, on a table that lacks a column', () => {
     }
   });
 
-  it('refuses a width on a file that declares none, and says what to do instead', () => {
-    expect(() => sizeDevice({ table: sizing([], true), L, ...at })).toThrow(NO_WIDTH_HEADER);
+  it('refuses to size on a file that declares no width, and says what to do instead', () => {
+    expect(() => sizeDevice({ table: sizing([], true), L, ...at })).toThrow(
+      widthHeaderText(undefined),
+    );
   });
 
   it('refuses a bound quantity the table cannot compute, naming the column and the alternative', () => {
     expect(() => sizeDevice({ table: sizing(['cgg']), L, ft: 1e9, id: 1e-5 })).toThrow(
-      'ft cannot be bound on this table: it has no cgg column. Bind gm/ID or gm/gds instead.',
+      'ft cannot be bound on this table: it has no cgg column. Bind gm/ID, gm or ID instead.',
     );
   });
 

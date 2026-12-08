@@ -316,7 +316,7 @@ describe('inverse lookup by γ reads it the way the forward lookup does', () => 
     // arbitrary gate voltage.
     const bare = withoutColumns(dev, ['gamma', 'sth']);
     expect(() => lookupByQuantity(bare, 'gamma', 1, L).values).toThrow(
-      'gamma cannot be bound on this table: it has no sth column. Bind gm/ID or gm/gds instead.',
+      'gamma cannot be bound on this table: it has no sth column. Bind gm/ID, gm or ID instead.',
     );
   });
 

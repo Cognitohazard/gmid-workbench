@@ -16,7 +16,6 @@ import {
   expressionNeeds,
   metaScalars,
 } from '../derive';
-import { formatQuantity } from '../units';
 import { BASE_QUANTITIES } from '../namespace';
 
 /** Why a chart draws no curve where X does not move along the sweep, and what to do instead. */
@@ -33,19 +32,27 @@ export const notDrawnText = (n: number, of: number, yExpr: string, zero?: string
 export const linearScaleText = (axis: 'X' | 'Y', n: number): string =>
   `${axis} is drawn on a linear scale: ${n} value${n === 1 ? ' is' : 's are'} zero or negative`;
 
-/** The stored columns an expression reads, through every derived name it reads to its
- *  definition. */
-function leafColumns(names: readonly string[], seen = new Set<string>()): string[] {
+/** The stored columns an expression reads, through each derived name to the form the table
+ *  computes it by. */
+function leafColumns(
+  names: readonly string[],
+  has: (n: string) => boolean,
+  seen = new Set<string>(),
+): string[] {
   const out: string[] = [];
   for (const n of names) {
     if (seen.has(n)) continue;
     seen.add(n);
-    const forms = DERIVED_FORMS.get(n);
-    if (forms) out.push(...leafColumns(forms[0].compiled.names, seen));
+    const form = has(n) ? undefined : (derivedForm(n, has) ?? DERIVED_FORMS.get(n)?.[0]);
+    if (form) out.push(...leafColumns(form.compiled.names, has, seen));
     else out.push(n);
   }
   return out;
 }
+
+/** A small percentage as a note quotes it: two significant digits, "under 0.001%" for less. */
+const percentOf = (pct: number): string =>
+  pct > 0 && pct < 1e-3 ? 'under 0.001%' : `${Number(pct.toPrecision(2))}%`;
 
 /**
  * Collapse the named axes of a table — fixing each at a coordinate (interpolated
@@ -191,20 +198,25 @@ export function familyCurvesXY(
   // makes a ratio such as gm/gds give none.
   let total = 0;
   let dropped = 0;
+  // The side that gave no number first, and a column it reads that is zero there.
+  let missingSide: string | undefined;
   let zeroAt: string | undefined;
-  // Y's columns first: a zero in X's own axis (vgs = 0) is not why Y gives no number.
-  const read = [...new Set([...leafColumns(cy.names), ...leafColumns(cx.names)])].filter((n) =>
-    grid.quantities.has(n),
-  );
+  const has = (n: string): boolean => grid.quantities.has(n) || n in scalars;
+  const readX = leafColumns(cx.names, has).filter((n) => grid.quantities.has(n));
+  const readY = leafColumns(cy.names, has).filter((n) => grid.quantities.has(n));
   const curveAt = (at: Record<string, number>): Oriented => {
     const g = sliceGrid(grid, at);
     const xs = evalColumn(g, cx, scalars);
     const ys = evalColumn(g, cy, scalars);
     for (let i = 0; i < xs.length; i++) {
       total++;
-      if (Number.isFinite(xs[i]) && Number.isFinite(ys[i])) continue;
+      const yOk = Number.isFinite(ys[i]);
+      if (Number.isFinite(xs[i]) && yOk) continue;
       dropped++;
-      zeroAt ??= read.find((n) => g.quantities.get(n)?.[i] === 0);
+      if (missingSide === undefined) {
+        missingSide = yOk ? xExpr : yExpr;
+        zeroAt = (yOk ? readX : readY).find((n) => g.quantities.get(n)?.[i] === 0);
+      }
     }
     return orient(xs, ys);
   };
@@ -261,9 +273,9 @@ export function familyCurvesXY(
   const relSpan = span / (Math.abs(hi) + Math.abs(lo) + Number.EPSILON);
   const warning = [
     !degenerate && relSpan < NEAR_TOL
-      ? `X (${xExpr}) varies only ${formatQuantity(relSpan * 100, '%', 2).replace(' %', '%')} along the ${sweepName} sweep — nearly constant, so curves pile up. Sweep an axis X varies with (e.g. vgs).`
+      ? `X (${xExpr}) varies only ${percentOf(relSpan * 100)} along the ${sweepName} sweep — nearly constant, so curves pile up. Sweep an axis X varies with (e.g. vgs).`
       : '',
-    dropped ? notDrawnText(dropped, total, yExpr, zeroAt) : '',
+    dropped ? notDrawnText(dropped, total, missingSide ?? yExpr, zeroAt) : '',
   ]
     .filter(Boolean)
     .join(' · ');
@@ -433,7 +445,7 @@ export function overlayCurvesXY(
     } catch (e) {
       // A missing column is said as such, with the quantity that needs it.
       const needs = expressionNeeds(tables[0], yExpr) ?? expressionNeeds(tables[0], xExpr);
-      if (needs) throw new Error(needs);
+      if (needs) throw new Error(needs, { cause: e });
       throw e;
     }
     readElsewhere(tables[0], fixed, family);

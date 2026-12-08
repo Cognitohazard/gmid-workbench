@@ -27,6 +27,7 @@ import {
   DERIVED_FORMS,
   availabilityOf,
   fallbackMessage,
+  widthHeaderText,
   metaScalars,
   pointScope,
   tableFallbacks,
@@ -114,6 +115,10 @@ export interface SizeResult {
    * and temperature were declared.
    */
   fallbacks: FallbackNote[];
+  /** The readout figures (SIZER_READOUT) this table cannot compute, each as the sentence that says
+   *  which column it needs. They are also in `warnings`; a caller that does not show the readout
+   *  (a design sheet) leaves them out, as it does the fallback notes. */
+  unavailable: string[];
   /**
    * The coordinates this sizing was asked for and the table does not hold: `l` (the length), `vgs`
    * (a gate voltage supplied rather than solved), each as one record of what was asked and what
@@ -279,6 +284,9 @@ function atGateVoltage(
   return lookup(table, { l: L, vgs: used }, keys).values;
 }
 
+/** The figures a sizing's readout shows beside the operating point, besides the bound ones. */
+export const SIZER_READOUT = ['ft', 'gm_gds'] as const;
+
 /**
  * Size a device by binding any two of {gm, gm/ID, ID, W, fT, gm/gds, A_v0, V*} at a
  * chosen length L (see SizeQuery for which pairs are legal).
@@ -292,13 +300,6 @@ function atGateVoltage(
  * characterization column at the density target gm·w0/W / id·w0/W. Feasibility is
  * gm/ID <= the slice ceiling in every case.
  */
-/** The figures a sizing's readout shows beside the operating point, besides the bound ones. */
-export const SIZER_READOUT = ['ft', 'gm_gds'] as const;
-
-/** Why a width cannot be sized on a file that declares no width, and what to do instead. */
-export const NO_WIDTH_HEADER =
-  'This file declares no # W: header, so the width cannot be sized. Add the header, or size by ID or gm.';
-
 export function sizeDevice(q: SizeQuery): SizeResult {
   checkBindPair(q);
   const L = q.L;
@@ -312,7 +313,7 @@ export function sizeDevice(q: SizeQuery): SizeResult {
     throw new Error(
       written
         ? `sizeDevice: the table's # ${written[0]}: header reads "${written[1]}", which could not be read as a number in metres (write 1e-6, not 1u), so the characterization width it sizes W against is unknown`
-        : NO_WIDTH_HEADER,
+        : widthHeaderText(Wchar),
     );
   }
   // A polarity header that is present but unreadable leaves open whether the value columns are a
@@ -465,12 +466,14 @@ export function sizeDevice(q: SizeQuery): SizeResult {
   warnings.push(...fallbacks.map(fallbackMessage));
   // A figure the readout shows that the table cannot compute is said, in the words the app shows
   // beside it, never left as an empty value.
+  const unavailable: string[] = [];
   for (const key of SIZER_READOUT) {
     if (quantities[key] !== undefined) continue;
     const a = availabilityOf(q.table, key);
     const why = a && unavailableText(a);
-    if (why) warnings.push(why);
+    if (why) unavailable.push(why);
   }
+  warnings.push(...unavailable);
   // Bound targets and sizing outputs win over anything reconstructed above; id_w is the
   // (width-invariant) current density; `w0` records the characterization width so a consumer
   // can refer an unknown pass-through column (not rescaled) by hand.
@@ -527,6 +530,7 @@ export function sizeDevice(q: SizeQuery): SizeResult {
     quantities,
     passthrough: Object.keys(passthrough),
     warnings,
+    unavailable,
     fallbacks,
     outside,
     ...(perturbed ? { perturbed } : {}),

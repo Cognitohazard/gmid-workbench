@@ -3,14 +3,16 @@
 // never from a second list. Every sentence the viewer, the sizer and the import say about a
 // missing column is built here, so the app and a script say the same thing. Pure, DOM-free.
 
-import type { DeviceTable, Grid } from '../types';
+import type { DeviceTable } from '../types';
 import { BASE_QUANTITIES } from '../namespace';
 import {
   DERIVED_FORMS,
   compileExpr,
   derivedFallbacks,
   derivedForm,
+  tableHolds,
   metaScalars,
+  type DerivedForm,
   type FallbackNote,
 } from './index';
 
@@ -31,14 +33,10 @@ export interface Availability {
   readonly missing: readonly string[];
 }
 
-/** What a table holds for the derived layer: its columns, then its metadata scalars. */
-const holder =
-  (grid: Grid, scalars: Readonly<Record<string, number>>) =>
-  (n: string): boolean =>
-    grid.quantities.has(n) || Object.prototype.hasOwnProperty.call(scalars, n);
-
 /** The names an expression reads that the table lacks, down to the stored columns and headers:
- *  a derived name the table cannot compute is followed into its definition. */
+ *  a derived name the table cannot compute is followed into whichever of its forms that reads
+ *  something lacks the fewest, so the sentence names what would restore it (gamma without sth
+ *  names sth, which its fallback needs alone, not the gmb its definition also reads). */
 function lacks(
   names: readonly string[],
   has: (n: string) => boolean,
@@ -50,10 +48,22 @@ function lacks(
     const forms = DERIVED_FORMS.get(n);
     if (forms && derivedForm(n, has) !== undefined) continue;
     seen.add(n);
-    const deeper = forms ? lacks(forms[0].compiled.names, has, seen) : [SCALAR_HEADER[n] ?? n];
+    const deeper = forms ? fewestLacking(forms, has, seen) : [SCALAR_HEADER[n] ?? n];
     for (const d of deeper) if (!out.includes(d)) out.push(d);
   }
   return out;
+}
+
+/** What a quantity lacks, by whichever of its forms that reads something lacks the fewest. */
+function fewestLacking(
+  forms: readonly DerivedForm[],
+  has: (n: string) => boolean,
+  seen = new Set<string>(),
+): string[] {
+  return forms
+    .filter((f) => f.compiled.names.length > 0)
+    .map((f) => lacks(f.compiled.names, has, new Set(seen)))
+    .reduce((a, b) => (b.length < a.length ? b : a));
 }
 
 /**
@@ -63,9 +73,11 @@ function lacks(
  * `sth`) counts as not computed, as plottableQuantities counts it.
  */
 export function quantityAvailability(table: DeviceTable): Availability[] {
+  const known = AVAILABILITY.get(table);
+  if (known) return known;
   const grid = table.grid;
   const scalars = metaScalars(table.meta);
-  const has = holder(grid, scalars);
+  const has = tableHolds(grid, scalars);
   const notes = derivedFallbacks(grid, scalars);
   const base = BASE_QUANTITIES.filter((q) => !q.axis).map((q): Availability =>
     grid.quantities.has(q.key)
@@ -75,6 +87,8 @@ export function quantityAvailability(table: DeviceTable): Availability[] {
   const derived = [...DERIVED_FORMS.entries()]
     .filter(([key]) => !base.some((b) => b.key === key && b.available))
     .map(([key, forms]): Availability => {
+      // A column the table stores under the quantity's own name is what a chart of it draws.
+      if (grid.quantities.has(key)) return { key, available: true, form: key, missing: [] };
       const form = derivedForm(key, has);
       const fallback = notes.find((n) => n.quantity === key);
       if (form && form.compiled.names.length > 0)
@@ -83,12 +97,17 @@ export function quantityAvailability(table: DeviceTable): Availability[] {
           available: true,
           form: form.compiled.src,
           ...(fallback ? { fallback } : {}),
-          missing: fallback ? lacks(forms[0].compiled.names, has) : [],
+          missing: fallback ? [...fallback.missing] : [],
         };
-      return { key, available: false, missing: lacks(forms[0].compiled.names, has) };
+      return { key, available: false, missing: fewestLacking(forms, has) };
     });
-  return [...base.filter((b) => !DERIVED_FORMS.has(b.key) || b.available), ...derived];
+  const out = [...base.filter((b) => !DERIVED_FORMS.has(b.key) || b.available), ...derived];
+  AVAILABILITY.set(table, out);
+  return out;
 }
+
+/** Each table's availability, worked out once: a table is not changed after import. */
+const AVAILABILITY = new WeakMap<DeviceTable, Availability[]>();
 
 /** What a table lacks, as a sentence names it: "a cgg column", "a # W: header", "cgg and cdd
  *  columns". */
@@ -142,7 +161,7 @@ export function expressionNeeds(table: DeviceTable, expr: string): string | unde
   } catch {
     return undefined;
   }
-  const has = holder(table.grid, metaScalars(table.meta));
+  const has = tableHolds(table.grid, metaScalars(table.meta));
   const missing = lacks(names, has).filter(
     (m) => m.startsWith('#') || BASE_QUANTITIES.some((q) => q.key === m),
   );
@@ -168,6 +187,24 @@ export function missingInputNotes(table: DeviceTable): { missing: string; messag
   }
   return [...lost].map(([missing, keys]) => ({
     missing,
-    message: `${missing.startsWith('#') ? `No ${missing} header` : `No ${missing} column`}: ${keys.join(', ')} cannot be drawn or sized`,
+    message:
+      missing === SCALAR_HEADER.w
+        ? `No ${missing} header: no device can be sized, and ${keys.join(', ')} cannot be drawn`
+        : `${missing.startsWith('#') ? `No ${missing} header` : `No ${missing} column`}: ${keys.join(', ')} cannot be drawn or sized`,
   }));
+}
+
+/** Why a quantity cannot be bound on a table, and what can be instead: gm/ID, gm and ID read only
+ *  the required columns, so every table binds them. */
+export function cannotBindText(key: string, lacking: string | undefined): string {
+  const why = lacking ? `it has no ${lacking} column` : 'it cannot compute it';
+  return `${key} cannot be bound on this table: ${why}. Bind gm/ID, gm or ID instead.`;
+}
+
+/** Why no device can be sized on a file whose width is not known: the width is sized against
+ *  the characterization width the # W: header gives. */
+export function widthHeaderText(written: number | undefined): string {
+  return written === undefined
+    ? 'This file declares no # W: header, so no device can be sized on it. Add the header with the characterization width.'
+    : `The # W: header reads ${written}, which is not a positive width, so no device can be sized on it. Correct the header.`;
 }

@@ -961,7 +961,8 @@ function runSizing(
   // use at evalBlocks. The notes about fallback forms are a fact about the table, like `noise`, so
   // they are carried beside it on the report instead, once per device rather than once per
   // warning list.
-  const fellBack = new Set(res.fallbacks.map(fallbackMessage));
+  // So are the readout figures it could not compute, which a sheet reads only where it names them.
+  const fellBack = new Set([...res.fallbacks.map(fallbackMessage), ...res.unavailable]);
   for (const m of res.warnings) {
     if (fellBack.has(m)) continue;
     warn({ rule: 'sheet-givens', severity: 'warning', message: m, location: 'givens' });

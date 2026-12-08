@@ -428,7 +428,7 @@ describe('a table that declares no temperature, or an unreadable width', () => {
       /# polarity: header reads "pmos4", which could not be read as a channel type/,
     );
     expect(() => sizeDevice({ table: absent, L, gm_id: 12, id: 20e-6 })).toThrow(
-      /This file declares no # W: header, so the width cannot be sized/,
+      /This file declares no # W: header, so no device can be sized on it/,
     );
   });
 });

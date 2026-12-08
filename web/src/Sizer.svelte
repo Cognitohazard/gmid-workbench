@@ -186,7 +186,6 @@
   const typed = $derived(BIND_FIELDS.filter((k) => parseNum(bind[k], BIND_UNIT[k]) !== undefined));
   const locked = $derived(typed.length >= 2);
   type FieldState = 'typed' | 'bad' | 'solved' | 'open';
-  /** The value the sizer reports for a bindable quantity. */
   /** Why the table gives no value for a figure, in the short form a readout shows ("no cgg
    *  column"); undefined where it gives one. */
   const missingOf = (k: string): string | undefined => {
@@ -198,6 +197,7 @@
     const v = sizing.result?.quantities[k];
     return v === undefined ? `— (${missingOf(k) ?? 'not computed'})` : show(v);
   };
+  /** The value the sizer reports for a bindable quantity. */
   const solvedOf = (r: SizeResult, k: BindKey): number =>
     k === 'ft' ? r.quantities.ft : k === 'gm_gds' ? r.quantities.gm_gds : r[k];
   const stateOf = (k: BindKey): FieldState =>

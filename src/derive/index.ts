@@ -69,8 +69,8 @@ export function derivedForm(key: string, has: (name: string) => boolean): Derive
 const gridSize = (grid: Grid): number => grid.shape.reduce((a, b) => a * b, 1);
 
 /** What a grid holds for the derived layer: its stored columns, then the scalars passed in. */
-const holds =
-  (grid: Grid, scalars: Record<string, number>) =>
+export const tableHolds =
+  (grid: Grid, scalars: Readonly<Record<string, number>>) =>
   (name: string): boolean =>
     grid.quantities.has(name) || Object.prototype.hasOwnProperty.call(scalars, name);
 
@@ -97,7 +97,7 @@ const holds =
  * deriveColumn and derivedFallbacks.
  */
 export function tableScope(grid: Grid, scalars: Record<string, number> = {}): Scope {
-  const has = holds(grid, scalars);
+  const has = tableHolds(grid, scalars);
   const scope: Scope = {
     resolve(name: string): Value | undefined {
       const stored = grid.quantities.get(name);
@@ -165,7 +165,7 @@ export interface FallbackNote {
  * is judged as if the table had none (see tableScope).
  */
 export function derivedFallbacks(grid: Grid, scalars: Record<string, number> = {}): FallbackNote[] {
-  const has = holds(grid, scalars);
+  const has = tableHolds(grid, scalars);
   const out: FallbackNote[] = [];
   for (const quantity of DERIVED_FORMS.keys()) {
     if (BASE_KEYS.has(quantity) && grid.quantities.has(quantity)) continue;
@@ -406,7 +406,7 @@ export function derive(table: DeviceTable, key: string): Float64Array {
   const stored = BASE_KEYS.has(key) ? table.grid.quantities.get(key) : undefined;
   if (stored) return stored;
   const scalars = metaScalars(table.meta);
-  const form = derivedForm(key, holds(table.grid, scalars)) ?? forms[0];
+  const form = derivedForm(key, tableHolds(table.grid, scalars)) ?? forms[0];
   return evalColumn(table.grid, form.compiled, scalars);
 }
 
