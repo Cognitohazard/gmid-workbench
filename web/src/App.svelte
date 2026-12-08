@@ -407,8 +407,17 @@
   // reads a sheet in the new keys as an empty one and saves it back that way, so the two must
   // not share a slot. The earlier slot is read once, when this one is empty — the loader brings
   // its sheets up to the current keys — and is then left alone for that earlier build.
-  const DASH_KEY = storedKey('gmid.dash.v3', 'the dashboard layout, with the sheets on it');
-  const DASH_KEY_BEFORE = storedKey('gmid.dash.v2', 'the dashboard layout, in an earlier format');
+  // Bumped to .v4 when the sheets left the tabs for a list of their own: a build from before reads
+  // a layout in the new shape as one with no sheets and saves it back that way.
+  const DASH_KEY = storedKey('gmid.dash.v4', 'the dashboard layout, with the sheets on it');
+  /** The earlier slots, newest first, each read only while every later one is empty. */
+  const DASH_KEYS_BEFORE = [
+    storedKey(
+      'gmid.dash.v3',
+      'the dashboard layout, with its sheets in its tabs (an earlier format)',
+    ),
+    storedKey('gmid.dash.v2', 'the dashboard layout, in an earlier format'),
+  ];
   // A saved layout this build could not restore whole: what it lost, and whether the copy that
   // lost it is this build's own slot. While `held`, nothing on the dashboard is saved, so the
   // stored layout stays exactly as it was until the user chooses to keep what was restored
@@ -443,9 +452,13 @@
     const now = restore(DASH_KEY);
     if (now?.lost.length) layoutLost = { lost: now.lost, held: true };
     if (now?.dash) return now.dash;
-    const before = restore(DASH_KEY_BEFORE);
-    if (before?.lost.length && !now) layoutLost = { lost: before.lost, held: false };
-    return before?.dash ?? presetDashboard(dev);
+    for (const key of DASH_KEYS_BEFORE) {
+      const before = restore(key);
+      if (!before) continue;
+      if (before.lost.length && !now) layoutLost = { lost: before.lost, held: false };
+      return before.dash ?? presetDashboard(dev);
+    }
+    return presetDashboard(dev);
   };
   /** Keep the layout as restored: it is saved from now on, without the pieces it lost. */
   function keepLayout(): void {
@@ -685,7 +698,11 @@
   }
   function removeSheet(id: string): void {
     if (!dashboard) return;
+    const at = dashboard.sheets.findIndex((p) => p.id === id);
+    if (at < 0) return;
     dashboard.sheets = dashboard.sheets.filter((p) => p.id !== id);
+    // The sheet shown stays shown: one removed before it moves it down one place.
+    if (at < dashboard.activeSheet) dashboard.activeSheet -= 1;
     dashboard.activeSheet = Math.min(
       dashboard.activeSheet,
       Math.max(0, dashboard.sheets.length - 1),
@@ -1285,7 +1302,7 @@
     if (i === activeIdx) select(i === 0 ? 1 : 0);
     removeDevice(i);
   }
-  /** Remove a sheet panel, on whichever tab it is. Refused while the restored layout is held
+  /** Remove a sheet from the bench. Refused while the restored layout is held
    *  unsaved: the stored copy would keep the sheet, and it would come back after a reload. */
   function deleteSheetPanel(id: string): void {
     if (!dashboard || layoutLost?.held) return;
@@ -1325,8 +1342,8 @@
     void loadFiles(e.dataTransfer?.files);
   }
 
-  // ── The app's views, one tab each: the viewer (the dashboard of charts and sheets), the sizer
-  // (bind any two, read the rest) and the picker (search the library for a design type). Each
+  // ── The app's views, one tab each: the viewer (the dashboard of charts), the sizer
+  // (bind any two, read the rest), the design sheets, and the picker (search the library for a design type). Each
   // takes the full width; the sizer and the picker need a table, so they are offered once one is
   // loaded.
   type View = 'viewer' | 'sizer' | 'sheets' | 'picker';
@@ -1416,7 +1433,7 @@
         .join(', '),
     })),
   );
-  /** Every sheet open on the dashboard, in every tab. */
+  /** Every sheet on the bench. */
   const sheetPanels = (): { id: string; doc: SheetDoc }[] =>
     (dashboard?.sheets ?? []).flatMap((p) => (p.sheet ? [{ id: p.id, doc: p.sheet }] : []));
   let switchPlan = $state.raw<Plan | null>(null);
@@ -2263,7 +2280,7 @@
 {/if}
 <!-- The sweep and bias every chart is drawn against, and the sizer sizes at: under the tabs of
      the views that read them. -->
-{#if dashboard && view !== 'picker'}
+{#if dashboard && (view === 'viewer' || view === 'sizer')}
   <div class="viewbar" data-viewbar>
     <!-- The sizer reads the bias, not the sweep. -->
     {#if view === 'viewer'}

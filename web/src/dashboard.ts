@@ -732,8 +732,12 @@ export function sanitizeDashboard(
   if (o.sheets !== undefined && !Array.isArray(o.sheets)) lost?.push('sheets');
   for (const [si, p] of (Array.isArray(o.sheets) ? o.sheets : []).entries()) {
     const panel = panelOf(p, `sheets[${si}]`);
+    // A panel that is not a sheet has no place in the list. An unknown render was recorded by
+    // panelOf already; a chart or a table is said here.
+    const render = (p as { render?: unknown } | null)?.render;
+    const known = render === undefined || render === 'chart' || render === 'table';
     if (panel?.render === 'sheet') sheets.push(panel);
-    else if (panel) lost?.push(`sheets[${si}].render`);
+    else if (panel && known) lost?.push(`sheets[${si}].render`);
   }
   sheets.push(...fromTabs);
   const at = o.activeTab;

@@ -428,7 +428,7 @@
     <p class="fail" data-unsearched={u.path}>{u.path} could not be searched: {u.why}</p>
   {/each}
   {#if opened}
-    <p class="hint" data-opened>{opened} — added as a new panel on the dashboard.</p>
+    <p class="hint" data-opened>{opened} — opened in the Sheets view.</p>
   {/if}
 
   {#if results.length}
