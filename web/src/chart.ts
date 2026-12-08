@@ -461,15 +461,17 @@ export class ChartAdapter {
     return Math.min(END_LABEL_MAX_GUTTER, Math.ceil(w) + 26);
   }
 
-  /** The y = 0 line in ink, on a linear y axis whose range crosses zero. */
+  /** The y = 0 line, on a linear y axis whose range crosses zero: a soft ink band of a weight no
+   *  check line has, so it never reads as a limit. */
   private drawZero(self: uPlot): void {
     const s = self.scales.y;
     if (this.yLog || s.min == null || s.max == null || !(s.min < 0 && s.max > 0)) return;
     const { ctx } = self;
-    const lw = Math.max(1, Math.round(devicePixelRatio));
+    const lw = Math.max(3, Math.round(3 * devicePixelRatio));
     // A line of odd device width sits on a half pixel to stay crisp.
     const y = Math.round(self.valToPos(0, 'y', true)) + (lw % 2 ? 0.5 : 0);
     ctx.save();
+    ctx.globalAlpha = 0.3;
     ctx.strokeStyle = this.tok.ink;
     ctx.lineWidth = lw;
     ctx.beginPath();

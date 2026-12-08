@@ -1675,7 +1675,22 @@
   const lineStyles = $derived.by((): LineStyle[] => {
     if (!swept) return [];
     if (plotted) return [{ color: SERIES[0], width: LINE.requirement, dash: null, label: true }];
-    return checkLineStyles(swept.checks.map((r) => r.kind));
+    // Every drawn line is named at its end, so each can be matched to its name.
+    return checkLineStyles(swept.checks.map((r) => r.kind)).map((l) => ({ ...l, label: true }));
+  });
+  /** The physical limits that stay level across the sweep, folded into one drawn line: the
+   *  tightest of them (the smallest margin) is drawn and named; the others are named in the key
+   *  only, since a level line says nothing the tightest does not. By check index. */
+  const folded = $derived.by((): { drawn: number | null; hidden: Set<number> } => {
+    const level = (swept?.checks ?? [])
+      .map((r, i) => ({ r, i }))
+      .filter(({ r }) => r.kind === 'physical' && levelLine(r.marginPct));
+    if (level.length < 2) return { drawn: null, hidden: new Set() };
+    const tight = level.reduce((a, b) => (b.r.marginPct[0]! < a.r.marginPct[0]! ? b : a));
+    return {
+      drawn: tight.i,
+      hidden: new Set(level.filter((l) => l.i !== tight.i).map((l) => l.i)),
+    };
   });
   /** Where along the knob the engine did not calculate the design: each run of samples whose
    *  verdict is undetermined (or absent) and where none of the sheet's requirements has a margin,
@@ -1717,11 +1732,14 @@
   });
   const chartData = $derived.by((): ChartData | null => {
     if (!swept || swept.x.length === 0) return null;
+    // The lines drawn: every one but the level limits folded into the tightest.
+    const keep = (_: unknown, i: number): boolean => plotted !== '' || !folded.hidden.has(i);
+    const shown = lineStyles.filter(keep);
     const styled = {
-      lineColors: lineStyles.map((l) => l.color),
-      lineWidth: lineStyles.map((l) => l.width),
-      lineDash: lineStyles.map((l) => l.dash),
-      endLabels: lineStyles.map((l) => l.label),
+      lineColors: shown.map((l) => l.color),
+      lineWidth: shown.map((l) => l.width),
+      lineDash: shown.map((l) => l.dash),
+      endLabels: shown.map((l) => l.label),
       spans: uncalculated.map((u) => ({ ...u, lo: shownX(u.lo), hi: shownX(u.hi) })),
     };
     // Drawn along the axis in the unit the param's field shows.
@@ -1730,8 +1748,10 @@
     if (plotted) return curve ? { x, lines: [curve.y], lineLabels: [curve.name], ...styled } : null;
     return {
       x,
-      lines: swept.checks.map((r) => r.marginPct.map((m) => (m == null ? null : m * 100))),
-      lineLabels: swept.checks.map(seriesLabel),
+      lines: swept.checks
+        .filter(keep)
+        .map((r) => r.marginPct.map((m) => (m == null ? null : m * 100))),
+      lineLabels: swept.checks.filter(keep).map(seriesLabel),
       ...styled,
       yRange: [-MARGIN_CLIP, MARGIN_CLIP],
     };
@@ -1741,7 +1761,10 @@
   const KEY_GROUPS: readonly { kind: SheetCheck['kind']; label: string }[] = [
     { kind: 'spec', label: 'Requirements:' },
     { kind: 'advisory', label: 'Advisory, dashed grey, never decide the verdict:' },
-    { kind: 'physical', label: 'Physical limits, thin ink:' },
+    {
+      kind: 'physical',
+      label: 'Physical limits, thin ink; the level ones drawn as one line, the tightest:',
+    },
   ];
   /** Whether a line stays level across the sweep: it has a margin at every sample, and every one
    *  is the same, so the check does not depend on the swept param. */
@@ -4188,9 +4211,9 @@
         {#if curve}<span class="kitem" data-line-kind="curve"
             ><i style={swatchStyle(lineStyles[0])}></i>{curve.name}</span
           >{:else}
-          <span class="kgroup kzero" data-key-zero
-            ><i style="border-top: 1px solid var(--ink)"></i>the ink line at 0 %: a check on its
-            limit; above it, the check passes</span
+          <span class="kzero" data-key-zero
+            ><i class="zsw"></i>&nbsp;the band at 0 %: a check on its limit; above it, the check
+            passes</span
           >
           {#each KEY_GROUPS as g (g.kind)}
             {@const members = swept.checks
@@ -4209,9 +4232,9 @@
                     data-line-color={lineStyles[i]?.color}
                     data-level={flat ? '' : undefined}
                     title={flat ? `${seriesLabel(r)} does not move with ${active}` : undefined}
-                    ><i style={swatchStyle(lineStyles[i])}></i>{seriesLabel(
-                      r,
-                    )}{#if flat}&nbsp;·&nbsp;level{/if}</span
+                    data-folded={folded.hidden.has(i) ? '' : undefined}
+                    >{#if !folded.hidden.has(i)}<i style={swatchStyle(lineStyles[i])}
+                      ></i>{/if}{seriesLabel(r)}{#if flat}&nbsp;·&nbsp;level{/if}</span
                   >
                 {/each}
               </span>
@@ -5468,7 +5491,7 @@
     flex-direction: column;
     gap: 0.15rem;
     font-size: calc(0.72rem * var(--text-scale));
-    font-family: var(--mono);
+    font-family: var(--sans);
   }
   .kgroup {
     display: flex;
@@ -5490,12 +5513,20 @@
     color: var(--ink);
   }
   .kzero {
-    font-family: var(--sans);
     color: var(--muted);
-    gap: 0.25rem;
   }
-  .kitem i,
-  .kzero i {
+  /* The zero band's swatch, as the chart draws it: a soft, heavy ink stroke. */
+  .zsw {
+    display: inline-block;
+    vertical-align: middle;
+    width: 0.9rem;
+    border-top: 3px solid var(--ink);
+    opacity: 0.3;
+  }
+  .kitem {
+    white-space: nowrap;
+  }
+  .kitem i {
     flex: none;
     width: 0.9rem;
     height: 0;

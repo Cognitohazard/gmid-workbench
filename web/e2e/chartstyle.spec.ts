@@ -163,6 +163,12 @@ test('margin chart: lines styled by check kind, and the span the engine could no
   await expect(key.locator('[data-key-group="advisory"] .klabel')).toContainText('dashed');
   await expect(key.locator('[data-key-group="physical"] .klabel')).toContainText('thin ink');
   expect(await key.locator('[data-key-group="physical"] .kitem').count()).toBeGreaterThan(0);
+  // The level physical limits are drawn as one line, the tightest: the others are named in the key
+  // without a swatch.
+  const level = key.locator('[data-key-group="physical"] .kitem[data-level]');
+  const folded = key.locator('[data-key-group="physical"] .kitem[data-folded]');
+  expect(await folded.count()).toBe(Math.max(0, (await level.count()) - 1));
+  await expect(folded.locator('i')).toHaveCount(0);
   for (const entry of await key.locator('.kitem[data-check]').all())
     expect(await entry.innerText(), 'a key entry named by its id').not.toContain(
       (await entry.getAttribute('data-check'))!,
@@ -305,4 +311,30 @@ test('viewer: the png export carries a header band, the axis titles and the char
   // Wider than the charts by the y-title margin, taller by the header and x-title bands.
   expect(w / dpr).toBeGreaterThan(charts.width + 15);
   expect(h / dpr).toBeGreaterThan(charts.height + 40);
+});
+
+test('margin chart: the level physical limits are drawn as one line, the others named in the key', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page
+    .locator('.load input[type=file]')
+    .setInputFiles(['e2e/fixtures/demo.mostab.csv', 'e2e/fixtures/pmos-demo.mostab.csv']);
+  await confirmImport(page);
+  await addSheet(page);
+  const sp = page.locator('.grid .panel').last();
+  await pickSheet(sp, '5T OTA');
+  await sp.locator('.swsel select').first().selectOption('I_tail');
+  const key = sp.locator('.skey');
+  await expect(key.locator('[data-key-group="physical"] .kitem').first()).toBeVisible({
+    timeout: 60_000,
+  });
+  // Against the tail current the blocks' checks and the input range do not move: many level
+  // limits, one drawn.
+  const level = key.locator('[data-key-group="physical"] .kitem[data-level]');
+  const folded = key.locator('[data-key-group="physical"] .kitem[data-folded]');
+  expect(await level.count()).toBeGreaterThan(2);
+  expect(await folded.count()).toBe((await level.count()) - 1);
+  await expect(folded.locator('i')).toHaveCount(0);
+  await expect(level.filter({ hasNot: page.locator('[data-folded]') }).locator('i')).toHaveCount(1);
 });
