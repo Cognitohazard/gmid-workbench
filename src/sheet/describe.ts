@@ -1510,6 +1510,10 @@ function notDeterminedText(d: NotDeterminedData, ref?: ItemRef): Line[] {
     case 'wiring':
       return [head, ...(d.structure ?? []).flatMap(structureLines)];
     case 'netlist':
+      // A selector its tables contradict, alone, opens with what is wrong rather than the
+      // sheet's general sentence; its fix follows separately.
+      if (d.netlist?.length === 1 && d.netlist[0].problem === 'selector')
+        return selectorLead(d.netlist[0], ref?.path ?? []);
       // Each finding of the netlist check gives its own lines, in the order raised.
       if (d.netlist?.length)
         return [head, ...distinctLines(d.netlist.flatMap((n) => netlistLines(n, ref?.path ?? [])))];
@@ -1686,6 +1690,26 @@ function selectorClause(c: Cause): Line | undefined {
   return n.tables && new Set(n.tables.map((x) => x.sign)).size > 1
     ? t`the devices that read the axis-sign selector ${s} are sized on tables of opposite sign`
     : t`the axis-sign selector ${s} cannot be read from its table`;
+}
+
+/** A selector its tables contradict, as the one problem of an item: what is wrong, in one line. */
+function selectorLead(n: NetlistAbout, at: readonly string[]): Line[] {
+  const s = nm(n.param ?? '');
+  const part = (device: string): Line =>
+    partName(device === 'givens' ? at.join('.') : [...at, device].join('.'));
+  if (n.tables && new Set(n.tables.map((x) => x.sign)).size > 1)
+    return [
+      t`${s} has no one value; ${andLines(
+        n.tables.map((x) => [
+          ...part(x.device),
+          ...t` is on ${nm(x.table)} at ${x.sign === 1 ? '+1' : '−1'}`,
+        ]),
+      )}.`,
+    ];
+  return [
+    t`The axis-sign selector ${s} cannot be read from the table of ${part(n.devices?.[0] ?? 'givens')}.`,
+    t`Its gate voltages run both ways.`,
+  ];
 }
 
 /** The change that resolves one finding of the netlist check about a selector. */

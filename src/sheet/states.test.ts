@@ -1011,13 +1011,6 @@ group('the texts of a finding with no item of its own', () => {
           'Write the level as a number, or from values marked independent.',
         ],
       ],
-      [
-        { problem: 'selector', devices: ['givens'], param: 's' },
-        [
-          'The axis-sign selector s cannot be read from the table of the device of this sheet.',
-          'Its gate voltages run both ways.',
-        ],
-      ],
     ];
     for (const [about, want] of cases) {
       const i = net(about);
@@ -1025,6 +1018,26 @@ group('the texts of a finding with no item of its own', () => {
       expect(lines(i)).toEqual(want);
       for (const l of describe(i).segments) expect(standardProblems(l)).toEqual([]);
     }
+    // A selector alone opens with what is wrong, not the sheet's general sentence.
+    const selector = net({ problem: 'selector', devices: ['givens'], param: 's' });
+    expect(describe(selector).lines).toEqual([
+      'The axis-sign selector s cannot be read from the table of the device of this sheet.',
+      'Its gate voltages run both ways.',
+    ]);
+    const conflict = net({
+      problem: 'selector',
+      devices: ['a', 'b'],
+      param: 's',
+      tables: [
+        { device: 'a', table: 'nmos_demo', sign: 1 },
+        { device: 'b', table: 'pmos_demo', sign: -1 },
+      ],
+    });
+    expect(describe(conflict).lines).toEqual([
+      's has no one value; part a is on nmos_demo at +1 and part b is on pmos_demo at −1.',
+    ]);
+    for (const i of [selector, conflict])
+      for (const l of describe(i).segments) expect(standardProblems(l)).toEqual([]);
   });
 
   it('says which range end gives no number, and which value it holds that was not recorded', () => {

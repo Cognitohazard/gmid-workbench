@@ -2863,6 +2863,8 @@
         spellcheck="false"
         aria-label="{paramLabel(p)}{unitShown ? ` (${unitShown})` : ''}"
         readonly={locked}
+        aria-readonly={locked ? 'true' : undefined}
+        class:fromtable={fromTable}
         tabindex={locked ? -1 : undefined}
         class:out={!!out}
         title={sel ? selectorText(sel) : solvedHelp(p)}
@@ -5194,6 +5196,12 @@
     flex-basis: 100%;
   }
   .svar .num.solved {
+    cursor: default;
+  }
+  /* A selector a table sets is a reading, not a field: no edge, a sunken fill. */
+  .svar .num.fromtable {
+    border-color: transparent;
+    background: var(--sunk);
     cursor: default;
   }
   /* The slider is not a field: no box around it. */

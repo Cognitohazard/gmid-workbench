@@ -160,13 +160,10 @@ describe('a selector whose devices are sized on tables of opposite sign', () => 
     // Its item names both tables and the change.
     const item = run.items?.find((i) => i.kind === 'value' && i.name === 's');
     const said = item ? describeItem(item) : undefined;
-    expect(said?.lines).toEqual(
-      expect.arrayContaining([
-        'The axis-sign selector s is read by devices on tables of opposite sign.',
-        'Part a is sized on table nmos_demo, whose sign is +1.',
-        'Part b is sized on table pmos_demo, whose sign is −1.',
-      ]),
-    );
+    // The one problem of its item, it opens the item's text: the verdict's lead.
+    expect(said?.lines).toEqual([
+      's has no one value; part a is on nmos_demo at +1 and part b is on pmos_demo at −1.',
+    ]);
     expect(said?.fix && lineText(said.fix)).toBe(
       'Size the devices that read s on tables of one convention, or give each its own selector.',
     );
