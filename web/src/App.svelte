@@ -156,7 +156,7 @@
   // held in memory, never written to browser storage, and gone after a reload. The choice is
   // made per import (Settings > Stored data sets the default) and can be changed per table there.
   // Stored data is the visible registry of what is retained — each table says which of the two it
-  // is, with its size and import date — with each table's keep switch, its Delete and "Remove
+  // is, with its size and import date — with each table's keep box, its Delete and "Remove
   // every table" as the deletion controls; the gear carries a dot while anything is stored.
   // QA warnings live WITH their table so the displayed QA always matches the active device and
   // can never go stale when the active device changes or a device is removed.
@@ -547,7 +547,7 @@
       return ok;
     });
   }
-  /** Switch loaded table `i` between stored and session only, from its keep switch in Stored data. */
+  /** Switch loaded table `i` between stored and session only, from its keep box in Stored data. */
   function setStored(i: number, stored: boolean): void {
     const d = tables[i];
     if (!d || d.stored === stored) return;
@@ -1535,7 +1535,7 @@
     primaryDevice ? processes.find((p) => p.key === processKeyOf(primaryDevice)) : undefined,
   );
   /** Picks remembered per ordered pair of processes. Stored in this browser, listed under ⚙ with
-   *  a delete for each, and removed by "clear all". */
+   *  a delete for each, and removed by "Remove every table". */
   let picks = $state<StoredPicks>(loadJSON(PICKS_KEY, parsePicks, () => ({})));
   function savePicks(next: StoredPicks): void {
     picks = next;
@@ -2115,7 +2115,7 @@
 {/if}
 {#if storeSkipped.length}
   <!-- A stored table that could not be restored is kept, not dropped unseen: it is named here,
-       with why, and deleting it is one click (clear all removes it too). -->
+       with why, and deleting it is one click in Stored data (Remove every table removes it too). -->
   <div class="qa warning" data-store-skipped>
     {storeSkipped.length === 1 ? 'a stored table' : `${storeSkipped.length} stored tables`} could not
     be restored and {storeSkipped.length === 1 ? 'is' : 'are'} not on the bench:
@@ -2125,8 +2125,8 @@
   </div>
 {/if}
 {#if storeFailed.length}
-  <!-- A copy the browser refused, or a delete it refused: the chip already shows the outcome, and
-       this line says why it differs from what was asked. -->
+  <!-- A copy the browser refused, or a delete it refused: the keep box in Stored data already shows
+       the outcome, and this line says why it differs from what was asked. -->
   <div class="qa warning" data-store-failed>
     {storeFailed.join(' · ')}
     <button class="btn" onclick={() => (storeFailed = [])}>dismiss</button>
@@ -2636,9 +2636,6 @@
     .hgrp > :global(.help),
     .wide {
       display: none;
-    }
-    h1 {
-      order: 0;
     }
     .loadgroup {
       order: 1;

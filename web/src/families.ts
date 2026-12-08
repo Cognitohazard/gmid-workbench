@@ -138,8 +138,7 @@ export function deviceOptions(
 /** What one condition records about where it came from, for its condition chip and the QA list:
  *  the fact that makes a grouping by name alone an informed one rather than an invisible guess.
  *  Reads `source` through core's `extraScalar`, so the bench and device QA's provenance check can
- *  never disagree about
- *  what a table declares. */
+ *  never disagree about what a table declares. */
 export function provenanceOf(t: DeviceTable): string {
   const source = extraScalar(t, 'source');
   return [

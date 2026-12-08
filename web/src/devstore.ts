@@ -5,12 +5,12 @@ import { DEFAULT_TEMP_C, conditionOf } from '@gmid/mostab-core';
 // data never leaves the machine. Only a table the user chose to keep across reloads is
 // written here; a session-only table lives in memory and is never passed to putTable.
 // Every stored table is listed in Settings > Stored data (marked stored, with its size and
-// import date, a control that turns it session-only and deletes the stored copy, and a
+// import date, a keep box that turns it session-only and deletes the stored copy, and a
 // Delete), "Remove every table" there wipes the store, and the gear carries a dot while
-// anything is stored — so what is retained is always inspectable and deletable. Storage failures never throw: blocked
-// or unavailable storage (private mode, some file:// contexts) degrades to in-memory
-// only, and the write and delete calls report whether they took effect so the page can
-// say so instead of showing a table as stored when it is not.
+// anything is stored — so what is retained is always inspectable and deletable. Storage
+// failures never throw: blocked or unavailable storage (private mode, some file://
+// contexts) degrades to in-memory only, and the write and delete calls report whether they
+// took effect so the page can say so instead of showing a table as stored when it is not.
 
 import type { DeviceTable } from '@gmid/mostab-core';
 
