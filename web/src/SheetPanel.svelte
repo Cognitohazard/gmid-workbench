@@ -114,7 +114,7 @@
   } from '@gmid/mostab-core';
   import { untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
-  import { describeBinding, deviceLabel, type Bench } from './families';
+  import { describeBinding, deviceLabel, issueText, type Bench } from './families';
   import { tableUid, verdictLoss, type CornersBefore } from './dashboard';
   import {
     SERIES,
@@ -1125,7 +1125,7 @@
    *  not complying. */
   const runDetail = (r: ConditionRun): string => {
     if (r.state === 'not-evaluated' && r.points[0].state !== 'does-not-comply')
-      return r.issues.map((i) => explainRef(namingRangeEnds(i.message, endNames))).join(' · ');
+      return r.issues.map((i) => explainRef(namingRangeEnds(issueText(i), endNames))).join(' · ');
     if (r.points[0].error) return namingRangeEnds(r.points[0].error, endNames);
     const b = r.result && (bindingCheck(r.result) ?? limitingCheck(r.result));
     // The range end the row reports: the one failing worst, else the first without an answer —
@@ -1826,6 +1826,13 @@
   /** A binding the menu does not offer. A document written before children named devices
    *  stores a raw table uid; it still resolves, and is shown as the device it names rather than
    *  as something missing. A binding nothing answers to is the one that reads "not loaded". */
+  /** The label of the device a block's box shows, as its option reads. */
+  const blockDeviceLabel = (binding: string | undefined, depth: number): string =>
+    !binding
+      ? depth === 1
+        ? `↳ ${primary?.device ?? 'active device'}`
+        : '↳ parent block’s device'
+      : (bench.options.find((o) => o.binding === binding)?.label ?? bindingOption(binding));
   const bindingOption = (binding: string): string => {
     const f = bench.deviceOf(binding);
     return f ? `${deviceLabel(f)} · stored by table` : `${describeBinding(binding)} (not loaded)`;
@@ -2760,7 +2767,7 @@
           <select
             class="dsel sel"
             aria-label="device of block {c?.name ?? block?.name}"
-            title={CONTROL_HELP.blockDevice}
+            title={`${blockDeviceLabel(authored.device, path.length)}\n\n${CONTROL_HELP.blockDevice}`}
             value={authored.device ?? ''}
             onchange={(e) => setBlockDevice(path, (e.currentTarget as HTMLSelectElement).value)}
           >
@@ -3207,7 +3214,7 @@
     {#if refRun && refRun.state === 'not-evaluated' && !refRun.result}
       <div class="snotev" data-not-evaluated={condLabel(refRun.key)}>
         {#each refRun.issues as issue}
-          <p class="sissue">{explainRef(issue.message)}</p>
+          <p class="sissue">{explainRef(issueText(issue))}</p>
         {/each}
       </div>
     {/if}
@@ -4797,14 +4804,20 @@
     align-items: center;
     gap: var(--s-1);
     min-width: 0;
+    max-width: 100%;
     flex: 0 1 auto;
   }
   .dsl {
     display: none;
   }
+  /* The device name is read whole: the box takes the width of the device chosen and, when that
+     does not fit beside the block's name, drops to a line of its own. A name longer than the
+     whole row is held to it; the full name is then in the box's tooltip and its open list. (A
+     browser without field-sizing sizes the box to the longest name, held to the row.) */
   .bdev .dsel {
     min-width: 0;
-    max-width: 9rem;
+    max-width: 100%;
+    field-sizing: content;
     font: var(--t-value);
     font-size: var(--head);
     height: var(--h-field);

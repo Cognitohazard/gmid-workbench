@@ -218,6 +218,45 @@ test('a value outside the new tables turns amber; a missing polarity leaves bloc
   );
   // The unbound blocks name the counterpart that is not loaded, and the sheet cannot be decided.
   await expect(block(sp, 'ld').locator('.dsel option:checked')).toContainText('not loaded');
+  // The message names that device the way the app names a device, never by its stored key.
+  await expect(
+    sp.getByText(/names device "pmos_demo · demo_c", which is not loaded/).first(),
+  ).toBeVisible();
+  expect(await sp.innerText()).not.toContain('family:');
+  // A block's device label is read whole: the box is at least as wide as the name it shows, at
+  // the desktop width and at 400 px, where the blocks stand in one column.
+  for (const [name, width] of [
+    ['ldr', 1280],
+    ['ld', 1280],
+    ['ldr', 400],
+    ['ld', 400],
+  ] as const) {
+    await page.setViewportSize({ width, height: 900 });
+    const sel = block(sp, name).locator('.dsel');
+    const fits = await sel.evaluate((el: HTMLSelectElement) => {
+      const probe = document.createElement('span');
+      const cs = getComputedStyle(el);
+      probe.style.font = cs.font;
+      probe.style.letterSpacing = cs.letterSpacing;
+      probe.style.whiteSpace = 'pre';
+      probe.style.position = 'absolute';
+      probe.textContent = el.selectedOptions[0]?.textContent ?? '';
+      document.body.append(probe);
+      const text = probe.getBoundingClientRect().width;
+      probe.remove();
+      // The box holds the text, its padding and borders, and the native arrow, which sits inside
+      // the box and takes about 1.25 em: a box only as wide as the text would hide its end.
+      const chrome =
+        parseFloat(cs.paddingLeft) +
+        parseFloat(cs.paddingRight) +
+        parseFloat(cs.borderLeftWidth) +
+        parseFloat(cs.borderRightWidth) +
+        1.25 * parseFloat(cs.fontSize);
+      return el.getBoundingClientRect().width >= text + chrome;
+    });
+    expect(fits, `the device label of block ${name} is shown whole at ${width} px`).toBe(true);
+  }
+  await page.setViewportSize({ width: 1280, height: 720 });
   await expect(sp.locator('[data-feasibility]').first()).not.toHaveAttribute(
     'data-verdict',
     /^(feasible|non-compliant|infeasible)$/,
