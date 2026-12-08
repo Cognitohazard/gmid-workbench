@@ -805,6 +805,16 @@ describe('runCondition', () => {
     });
     expect(mixed.issues[0].message).toContain('tailblk');
 
+    // Loaded, but with no table here: the verdict says so, and names that condition's fix.
+    expect(verdictText(mixed.result!.verdict!).map(lineText)).toEqual([
+      'The verdict is undetermined, because the device nch_tail has no table at this condition, and block tailblk is sized on it. Load a table of nch_tail at this condition.',
+    ]);
+    // A lookup that names its bindings names the device so, here as in the preflight.
+    const named = Object.assign(deviceOf, { nameOf: () => 'nch_tail · pdkA' });
+    expect(projectingResolver(named, key('tt', 27)).nameOf?.('tail-binding')).toBe(
+      'nch_tail · pdkA',
+    );
+
     // At the condition both are characterized at, the same sheet runs.
     expect(runCondition(doc, primary, key('tt', 85), deviceOf).state).toBe('evaluated');
   });
@@ -853,20 +863,29 @@ describe('runCondition', () => {
       ...doc,
       blocks: [...doc.blocks!, { ...doc.blocks![0], name: 'tailblk2' }],
     };
-    // A missing device beside a refusal of another kind is no design sized around a hole: the run
-    // is refused, with no result, and the app makes no load prompt of it.
+    // A missing device beside a child that two tables claim: both are blocks the engine sizes
+    // around, so the design is still sized, and the verdict names the fix of each.
     const ambiguous = tailDevice(retag(dev, 'tt'), retag(dev, 'tt'));
-    const mixed = runCondition(
-      { ...twice, blocks: [twice.blocks![0], { ...twice.blocks![1], device: 'two-tables' }] },
-      primary,
-      sizedAt,
-      (b) => (b === 'two-tables' ? ambiguous : undefined),
-    );
-    expect(mixed.state === 'not-evaluated' && mixed.issues.map((i) => i.kind)).toEqual([
+    const mixedDoc: SheetDoc = {
+      ...twice,
+      blocks: [twice.blocks![0], { ...twice.blocks![1], device: 'two-tables' }],
+    };
+    const mixedLookup = (b: string) => (b === 'two-tables' ? ambiguous : undefined);
+    const mixed = runCondition(mixedDoc, primary, sizedAt, mixedLookup);
+    expect(mixed.state === 'not-evaluated' && mixed.issues.slice(0, 2).map((i) => i.kind)).toEqual([
       'absent-condition',
       'ambiguous-condition',
     ]);
-    expect(mixed.state === 'not-evaluated' && mixed.result).toBeUndefined();
+    const mixedScript = runSheet(
+      mixedDoc,
+      tableAt(primary, sizedAt),
+      projectingResolver(mixedLookup, sizedAt),
+    );
+    expect(mixed.state === 'not-evaluated' && mixed.result?.verdict).toEqual(mixedScript.verdict);
+    expect(verdictText(mixedScript.verdict!, [], { lead: false }).map(lineText)).toEqual([
+      'No table of tail-binding is loaded, and block tailblk is sized on it. Load a table of tail-binding.',
+      'More than one table of the device nch_tail claims this condition, and block tailblk2 is sized on it. Remove all but one of them.',
+    ]);
 
     const both = runCondition(twice, primary, sizedAt, noDevices);
     expect(
@@ -924,8 +943,93 @@ describe('runCondition', () => {
     const run = runCondition(withTail('tail-binding'), primary, key('tt'), () => child);
     expect(run.state).toBe('not-evaluated');
     if (run.state !== 'not-evaluated') return;
-    expect(run.issues.map((i) => i.kind)).toEqual(['ambiguous-condition']);
+    // The design is sized around the block, as runSheet sizes it on the same resolver; the issue
+    // stays on the run, naming the block.
+    expect(run.issues.map((i) => i.kind)).toEqual(['ambiguous-condition', 'runtime-evaluation']);
     expect(run.issues[0].message).toContain('tailblk');
+    const script = runSheet(
+      withTail('tail-binding'),
+      tableAt(primary, key('tt')),
+      projectingResolver(() => child, key('tt')),
+    );
+    expect(run.result?.verdict).toEqual(script.verdict);
+    expect(run.result?.items).toEqual(script.items);
+    expect(run.points[0].state).toBe(script.point?.state);
+    expect(verdictText(script.verdict!).map(lineText)).toEqual([
+      'The verdict is undetermined, because more than one table of the device nch_tail claims this condition, and block tailblk is sized on it. Remove all but one of them.',
+    ]);
+    // A held condition where the child is ambiguous too is still refused, with no result.
+    const both = tailDevice(
+      retag(dev, 'tt'),
+      retag(dev, 'tt'),
+      retag(dev, 'tt', 85),
+      retag(dev, 'tt', 85),
+    );
+    const [, held] = runConditions(
+      withTail('tail-binding'),
+      primary,
+      [key('tt'), key('tt', 85)],
+      () => both,
+      undefined,
+      key('tt'),
+    );
+    expect(held.state === 'not-evaluated' && held.result).toBeUndefined();
+    expect(held.state === 'not-evaluated' && held.issues.map((i) => i.kind)).toContain(
+      'ambiguous-condition',
+    );
+  });
+
+  it('says more than one table, not a count, where three tables of a child claim the condition', () => {
+    const three = tailDevice(retag(dev, 'tt'), retag(dev, 'tt'), retag(dev, 'tt'));
+    const res = runSheet(
+      withTail('tail-binding'),
+      tableAt(primary, key('tt')),
+      projectingResolver(() => three, key('tt')),
+    );
+    expect(verdictText(res.verdict!).map(lineText)).toEqual([
+      'The verdict is undetermined, because more than one table of the device nch_tail claims this condition, and block tailblk is sized on it. Remove all but one of them.',
+    ]);
+    expect(res.warnings.map((w) => w.message)).toContain(
+      'block "tailblk": device "nch_tail" has more than one table that claims this condition',
+    );
+    const run = runCondition(withTail('tail-binding'), primary, key('tt'), () => three);
+    expect(run.result?.verdict).toEqual(res.verdict);
+  });
+
+  it('sizes around a child device whose tables do not sweep the same axes, as runSheet does', () => {
+    const child = soleDevice(
+      [
+        table({ axes: { vgs: [0, 0.1, 0.2] } }),
+        table({ corner: 'ss', temp: -40, axes: { vgs: [0, 0.1, 0.2], vds: [0, 0.9] } }),
+      ].map((t) => ({ ...t, id: { ...t.id, device: 'nch_tail' } })),
+    );
+    const run = runCondition(withTail('tail-binding'), primary, key('tt'), () => child);
+    expect(run.state === 'not-evaluated' && run.issues.map((i) => i.kind)).toEqual([
+      'incompatible-table',
+      'runtime-evaluation',
+    ]);
+    const script = runSheet(
+      withTail('tail-binding'),
+      tableAt(primary, key('tt')),
+      projectingResolver(() => child, key('tt')),
+    );
+    expect(script.verdict?.verdict).toBe('undetermined');
+    expect(run.result?.verdict).toEqual(script.verdict);
+    expect(run.result?.items).toEqual(script.items);
+    expect(run.points[0].state).toBe(script.point?.state);
+    expect(verdictText(script.verdict!).map(lineText)).toEqual([
+      'The verdict is undetermined, because the tables of the device nch_tail do not sweep the same axes, and block tailblk is sized on it. Load tables of nch_tail that sweep the same axes.',
+    ]);
+    // A held condition is still refused while the child cannot project there.
+    const [, held] = runConditions(
+      withTail('tail-binding'),
+      primary,
+      [key('tt'), key('tt', 85)],
+      () => child,
+      undefined,
+      key('tt'),
+    );
+    expect(held.state === 'not-evaluated' && held.result).toBeUndefined();
   });
 
   it('lists every missing device in one refusal, not only the first', () => {
@@ -992,7 +1096,7 @@ describe('runCondition', () => {
     // The table resolver built from the lookup names a binding the same way, for the evaluator's
     // own message about a block device that has no table; without a namer it has none.
     expect(projectingResolver(namedLookup, key('tt')).nameOf?.('x')).toBe('the x device');
-    expect(projectingResolver(noDevices, key('tt')).nameOf).toBeUndefined();
+    expect(projectingResolver(noDevices, key('tt')).nameOf?.('x')).toBe('x');
 
     // Nothing in the way: the primary's table at the condition comes back, and no evaluation
     // has happened.

@@ -27,6 +27,19 @@ export interface ItemRef {
 // evaluation's own findings it quotes (`reason` fields, the words another part of the evaluation
 // used for why something did not evaluate).
 
+/** Why a device a block names gives no table here: none of it is loaded; it is loaded, with no
+ *  table at this condition; two loaded tables claim the condition; or its tables do not sweep the
+ *  same axes. */
+export type UnresolvedDevice = 'not-loaded' | 'not-at-condition' | 'ambiguous' | 'incompatible';
+
+/** How the engine says, in a block's message, why its device gives no table. */
+export const UNRESOLVED_WORDS: Record<UnresolvedDevice, string> = {
+  'not-loaded': 'has no table loaded',
+  'not-at-condition': 'has no table loaded at this condition',
+  ambiguous: 'has more than one table that claims this condition',
+  incompatible: 'has tables that do not sweep the same axes',
+};
+
 /** A sheet that could not be read: an unknown format, a reference that does not resolve, a field
  *  that is malformed. `message` is the reading code's own sentence (see describe.ts). */
 export interface NotReadData {
@@ -35,9 +48,14 @@ export interface NotReadData {
   readonly message: string;
   /** For a format this app does not read: the version the document declares. */
   readonly declared?: unknown;
-  /** For a block whose device has no table to size on: the binding the block names, and the name
-   *  it is said by (the resolver's `nameOf`, else the binding). Loading that table is the fix. */
-  readonly device?: { readonly binding: string; readonly name: string };
+  /** For a block whose device has no table to size on: the binding the block names, the name it is
+   *  said by (the resolver's `nameOf`, else the binding), and why there is no table (the
+   *  resolver's `whyNot`, else not loaded), which names the fix. */
+  readonly device?: {
+    readonly binding: string;
+    readonly name: string;
+    readonly problem: UnresolvedDevice;
+  };
   /** For a finding whose rule the finding table does not list: that rule. */
   readonly rule?: string;
   /** For a field that is not well formed: the kind of entry it is in, as its rule knows it. */
