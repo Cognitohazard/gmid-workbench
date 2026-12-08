@@ -1211,6 +1211,24 @@ export function configEligibility(doc: SheetDoc, level: string, expr: string): s
   );
 }
 
+/**
+ * Whether validation refuses the netlist of the tree under `doc`: an error of its own wiring or of
+ * any child's, of how a child's wiring is composed, of a held level, or of a device left unwired.
+ * Each is reported in its own words, so nothing that reads the netlist reports it again.
+ */
+export function netlistRefused(doc: SheetDoc): boolean {
+  const refused = (ws: readonly QAWarning[]): boolean => ws.some((w) => w.severity === 'error');
+  return (
+    levelsOf(doc).some(
+      (lv) =>
+        (formatOf(lv.doc) === 2 && refused(nodesProblems(lv.doc))) ||
+        refused(composedWiringProblems(lv.doc)),
+    ) ||
+    refused(treeNodesProblems(doc)) ||
+    refused(wiringRefusal(doc))
+  );
+}
+
 /** The netlist questions validation asks of a whole tree at its top: whether each held level may
  *  be held, and whether each element value and analysis frequency reads only configuration. A
  *  child's are asked here rather than in the child, because a parent's overrides decide what the

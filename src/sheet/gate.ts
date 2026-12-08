@@ -20,17 +20,21 @@ export const STRUCTURE = '';
  *  - `over`: a relation left over: more relations pin a set of solved params than it has;
  *  - `under`: a solved param nothing determines: no relation is left to pin it;
  *  - `cycle`: values that define each other, which no forward evaluation computes;
- *  - `unresolved`: a name that nothing on the sheet, its device's table or the constants define. */
-export type StructureWhy = 'over' | 'under' | 'cycle' | 'unresolved';
+ *  - `unresolved`: a name that nothing on the sheet, its device's table or the constants define;
+ *  - `wiring`: a loop of the wiring whose statements are all fixed before any search, so that two
+ *    of them set one wire (statedTwice in nodes.ts). */
+export type StructureWhy = 'over' | 'under' | 'cycle' | 'unresolved' | 'wiring';
 
 /** One problem the gate found, at the level it is about. Names are as the level reads them. */
 export interface StructureFinding {
   readonly why: StructureWhy;
   /** The unknowns the problem is about: the params pinned twice, the params nothing determines,
-   *  the values on the loop, or the name that does not resolve. */
+   *  the values on the loop, the name that does not resolve, or the wires a loop of the wiring
+   *  sets twice. */
   readonly names: readonly string[];
   /** The statements involved, by the name they are about: a solved param's relation by the
-   *  param, an equation by its name, a device's given by the quantity it gives. */
+   *  param, an equation by its name, a device's given by the quantity it gives; for the wiring,
+   *  each statement around the loop as the wiring check labels it. */
   readonly relations: readonly string[];
   /** For a name that does not resolve at a level that sizes a device: a column of a table other
    *  than the one evaluated could define it. */
@@ -223,4 +227,29 @@ export function structureGate(r: StructureReport, opts: GateOptions = {}): Struc
     else device = true;
   }
   return { problems: found.map((f) => f.finding), params, equations, device };
+}
+
+/**
+ * The unknowns of a report that read a solved or assumed param, directly or through what determines
+ * them: those params themselves, and every equation, device quantity and param a relation
+ * determines from one of them. Every other unknown is fixed before any search, by typed values.
+ */
+export function readingSolved(r: StructureReport): ReadonlySet<string> {
+  // A param classed assumed is a typed guess at a value the circuit determines, refused where a
+  // level reads it in its own words: it is counted with the solved ones, as never fixed.
+  const assumed = new Set(r.assumed.map((n) => `p:${n}`));
+  const out = new Set(r.unknowns.filter((u) => u.solved || assumed.has(u.id)).map((u) => u.id));
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const x of r.relations)
+      if (
+        x.determines &&
+        !out.has(x.determines) &&
+        x.reads.some((v) => v !== x.determines && out.has(v))
+      ) {
+        out.add(x.determines);
+        grew = true;
+      }
+  }
+  return out;
 }

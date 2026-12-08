@@ -82,11 +82,18 @@ import {
   structureOf,
   structureOrigin,
 } from './structure';
-import { STRUCTURE, structureGate, type StructureGate, type StructureFinding } from './gate';
+import {
+  STRUCTURE,
+  readingSolved,
+  structureGate,
+  type StructureGate,
+  type StructureFinding,
+} from './gate';
 import { relationDirection, type ProofDirection, type ProofLevel } from './proof';
 import {
   dcInputs,
   openRanges,
+  netlistRefused,
   notReadByItsRelation,
   notReadMessage,
   paramsOfTree,
@@ -138,6 +145,7 @@ import {
   readsParentSelector,
   solvedWiring,
   STANDALONE,
+  statedTwice,
   structuralDiodes,
   unwalkedReport,
   selectorsBeyondTable,
@@ -2067,6 +2075,7 @@ interface NodeRef {
 function structureGateOf(node: NodeRef, refused: readonly string[]): StructureGate | undefined {
   const { doc, table } = node;
   let report = structureOf(doc);
+  const wiring = wiringFindings(node);
   // The common case, every library sheet: nothing to find.
   if (
     !report.unresolved.length &&
@@ -2074,7 +2083,9 @@ function structureGateOf(node: NodeRef, refused: readonly string[]): StructureGa
     !report.over.length &&
     !report.under.some((u) => u.startsWith('p:'))
   )
-    return undefined;
+    return wiring.length
+      ? { problems: wiring, params: new Set(), equations: new Set(), device: false }
+      : undefined;
   const ownUnplaced = report.unresolved.some((q) => !q.includes(PATH_SEP));
   if (ownUnplaced && table && doc.givens) report = withColumns(doc, table);
   const gate = structureGate(report, {
@@ -2082,7 +2093,49 @@ function structureGateOf(node: NodeRef, refused: readonly string[]): StructureGa
     pinned: Object.keys(node.pinned ?? {}),
     refused,
   });
-  return gate.problems.length ? gate : undefined;
+  const problems = [...gate.problems, ...wiring];
+  return problems.length ? { ...gate, problems } : undefined;
+}
+
+/**
+ * The loops of the wiring that state a wire twice (statedTwice), as findings of the structure gate:
+ * read at the top of the full circuit, where the wiring check runs, with the devices' tables as the
+ * evaluation resolves them. A loop reads only unknowns that read no solved param. Read once per
+ * document and table.
+ */
+function wiringFindings(node: NodeRef): StructureFinding[] {
+  const { doc } = node;
+  // A held design's givens are rewritten by the hold (its width fixed, its gate voltage read from
+  // the table), which can turn a loop the author wrote as an identity into one of two statements:
+  // the count reads the design as written, at the design point.
+  if (node.depth !== 0 || node.circuit || node.heldTree) return [];
+  // Keyed by everything the count reads besides the document: the top table, and the resolver that
+  // gives each block's table, whose axes set the signs of its device's relations.
+  const byTable = cachedMap(WIRING_FINDINGS, structureOrigin(doc));
+  const byResolver = cachedMap(byTable, node.table ?? NO_KEY);
+  const key = node.resolveDevice ?? NO_KEY;
+  let found = byResolver.get(key);
+  if (!found) {
+    // A netlist validation refuses is reported in its own words; it is not counted again here.
+    const solved = netlistRefused(doc) ? undefined : readingSolved(structureOf(doc));
+    found = solved
+      ? statedTwice(doc, tablesBelow(node), (id) => !solved.has(id)).map((s) => ({
+          why: 'wiring' as const,
+          names: s.wires,
+          relations: s.relations,
+        }))
+      : [];
+    byResolver.set(key, found);
+  }
+  return found;
+}
+const WIRING_FINDINGS = new WeakMap<object, WeakMap<object, WeakMap<object, StructureFinding[]>>>();
+const NO_KEY = {};
+/** The map `outer` holds under `key`, made empty where it holds none. */
+function cachedMap<V>(outer: WeakMap<object, WeakMap<object, V>>, key: object): WeakMap<object, V> {
+  let inner = outer.get(key);
+  if (!inner) outer.set(key, (inner = new WeakMap()));
+  return inner;
 }
 
 /**
@@ -5567,6 +5620,10 @@ export function pointOutcome(
         : { state: 'no-answer', error: unfinishedBecause(res)[0] };
   }
   if (assumed.length) answer = { state: 'no-answer', error: assumedLevelRefusal(assumed) };
+  // A wire the wiring states twice leaves the design sized, and walked, but stands by none of it.
+  const twice = (res.structure ?? []).filter((f) => f.why === 'wiring');
+  if (twice.length && answer.state !== 'no-answer')
+    answer = { state: 'no-answer', error: structureMessage(twice) };
   return { sized, ...answer };
 }
 

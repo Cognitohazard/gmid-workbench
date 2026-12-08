@@ -1314,7 +1314,16 @@ describe('one wiring pass, on the tree once it has settled', () => {
       polarity: 'n',
       formatVersion: 2,
       params: [vparam('VD', 0.9)],
-      blocks: [{ name: 'a', doc: child('10'), params: { V_d: 'VD' }, ports: {} }],
+      // The gate wire is left unheld: held at V_g, it would be set twice, by the level and by the
+      // device's typed gm/ID, and the sheet would stand by no design to hold at the range end.
+      blocks: [
+        {
+          name: 'a',
+          doc: { ...child('10'), levels: { out: 'V_d' }, ports: ['in'] },
+          params: { V_d: 'VD' },
+          ports: { in: null },
+        },
+      ],
       equations: [],
       checks: [],
       operatingRange: [{ name: 'hi', set: { VD: '2.5' } }],
@@ -1671,18 +1680,33 @@ describe('a selector on a sheet that is not a circuit', () => {
 
 describe("both seams count the netlist's structural findings in the wiring verdict", () => {
   it('gives runSheet and a condition run the same state for a wire only gates touch', () => {
+    // Each drain's held level is the parent's VO, which its given vds reads too: one decision.
     const leafOf = (): SheetDoc =>
-      leaf('n', { L: '1e-6', id: 'I', gm_id: '10', vds: '0.9' }, [['I', 1e-5]]);
+      leaf('n', { L: '1e-6', id: 'I', gm_id: '10', vds: 'vd' }, [
+        ['I', 1e-5],
+        ['vd', 0.9],
+      ]);
     const doc: SheetDoc = {
       title: 'two gates on one wire',
       polarity: 'n',
       formatVersion: 2,
-      params: [vparam('VDD', 1.8)],
+      params: [vparam('VDD', 1.8), vparam('VO', 0.9)],
       blocks: [
-        block('a', leafOf(), {}, { d: 'o1', g: 'g', s: 'gnd', b: 'gnd' }),
-        block('b', leafOf(), {}, { d: 'o2', g: 'g', s: 'gnd', b: 'gnd' }),
+        block('a', leafOf(), { vd: 'VO' }, { d: 'o1', g: 'g', s: 'gnd', b: 'gnd' }),
+        // A mirror copy of a, given its gate-source voltage and width: two devices sized each at
+        // its own gm/ID would set the shared gate twice.
+        block(
+          'b',
+          leaf('n', { L: '1e-6', vgs: 'vg', W: 'wd', vds: 'vd' }, [
+            ['vg', 0.6],
+            ['wd', 1e-6],
+            ['vd', 0.9],
+          ]),
+          { vg: 'a__vgs', wd: 'a__W', vd: 'VO' },
+          { d: 'o2', g: 'g', s: 'gnd', b: 'gnd' },
+        ),
       ],
-      levels: { o1: '0.9', o2: '0.9' },
+      levels: { o1: 'VO', o2: 'VO' },
       equations: [],
       checks: [],
     };

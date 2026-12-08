@@ -19,7 +19,7 @@ test('a sheet opens in the sheets view; the viewer holds charts only; one sheet 
   await expect(sheetsTab(page)).toHaveAttribute('aria-selected', 'true');
   await expect(shown(page).locator('.shead strong')).toHaveText('Single NMOS gm/ID sizing');
   // The viewer's grid has the charts and no sheet.
-  await expect(page.locator('#pane-viewer .panel')).toHaveCount(5);
+  await expect(page.locator('#pane-viewer .panel')).toHaveCount(4);
   await expect(page.locator('#pane-viewer .sheet')).toHaveCount(0);
 
   // A second sheet is shown in place of the first, and the select brings either back.

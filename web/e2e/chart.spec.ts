@@ -41,8 +41,8 @@ test('panels: canonical grid renders, every picker option computes, hover gives 
   await page.goto('/');
   await loadDemo(page);
 
-  // Five canonical gm/ID design charts are drawn after the demo device loads, no expression typing.
-  await expect(page.locator('.grid canvas')).toHaveCount(5);
+  // Four canonical gm/ID design charts are drawn after the demo device loads, no expression typing.
+  await expect(page.locator('.grid canvas')).toHaveCount(4);
   const p0 = page.locator('.grid .panel').first();
   const cbox = await p0.locator('canvas').boundingBox();
   expect(cbox!.width).toBeGreaterThan(150);
@@ -199,11 +199,11 @@ test('importer: a single-axis table (no L) renders one curve per panel, no error
 test('templates: add a canonical panel from the menu, no expression typing', async ({ page }) => {
   await page.goto('/');
   await loadDemo(page);
-  await expect(page.locator('.grid .panel')).toHaveCount(5);
+  await expect(page.locator('.grid .panel')).toHaveCount(4);
 
-  // Pick "I_D vs V_GS" from the template menu → a 6th panel pre-set to X=vgs, Y=id, drawn.
+  // Pick "I_D vs V_GS" from the template menu → a 5th panel pre-set to X=vgs, Y=id, drawn.
   await (await dashMenu(page)).locator('select.tpl').selectOption({ label: 'I_D vs V_GS' });
-  await expect(page.locator('.grid .panel')).toHaveCount(6);
+  await expect(page.locator('.grid .panel')).toHaveCount(5);
   const last = page.locator('.grid .panel').last();
   await expect(last.locator('.qpick').first()).toHaveAttribute('data-value', 'id'); // Y
   await expect(last.locator('.qpick').nth(1)).toHaveAttribute('data-value', 'vgs'); // X
@@ -608,7 +608,7 @@ test('columns follow the window: charts shrink back and do not overlap (2 → 1 
 }) => {
   await page.goto('/');
   await loadDemo(page);
-  await expect(page.locator('.grid canvas')).toHaveCount(5);
+  await expect(page.locator('.grid canvas')).toHaveCount(4);
   const top = async () => {
     const a = await page.locator('.grid .panel').nth(0).boundingBox();
     const b = await page.locator('.grid .panel').nth(1).boundingBox();
@@ -734,9 +734,9 @@ test('dashboard: editing, tables, tabs, degeneracy, persistence', async ({ page 
   // that has only vds left to pin.
   await loadDemoNoVsb(page);
 
-  // Canonical preset: five gm/ID charts, every one with X = gm_id and family = L.
-  await expect(page.locator('.grid .panel')).toHaveCount(5);
-  await expect(page.locator('.grid canvas')).toHaveCount(5);
+  // Canonical preset: four gm/ID charts, every one with X = gm_id and family = L.
+  await expect(page.locator('.grid .panel')).toHaveCount(4);
+  await expect(page.locator('.grid canvas')).toHaveCount(4);
   const p0 = page.locator('.grid .panel').first();
   await expect(p0.locator('.qpick').first()).toHaveAttribute('data-value', 'id_w'); // first canonical Y
   await expect(p0.locator('.qpick').nth(1)).toHaveAttribute('data-value', 'gm_id'); // the X picker reads gm_id
@@ -746,7 +746,7 @@ test('dashboard: editing, tables, tabs, degeneracy, persistence', async ({ page 
   await expect(page.locator('[data-viewbar] [data-bias]')).toHaveCount(1);
   await expect(page.locator('[data-viewbar] [data-bias]')).toHaveAttribute('data-bias', 'vds');
   await setBias(page, 'vds', '1.0');
-  await expect(page.locator('.grid canvas')).toHaveCount(5);
+  await expect(page.locator('.grid canvas')).toHaveCount(4);
   await expect(page.locator('.grid .perr')).toHaveCount(0);
 
   // Table view of a panel: the resampled curves as a numeric grid (X column + one column
@@ -767,12 +767,12 @@ test('dashboard: editing, tables, tabs, degeneracy, persistence', async ({ page 
   await page.locator('.viewbar .axis select').selectOption('vgs'); // restore
 
   // Tabs: add an empty tab (charts gone, hint shown), switch back (charts return; p0 is a
-  // table now, so four canvases).
+  // table now, so three canvases).
   await (await dashMenu(page)).locator('.tab.add').click();
   await expect(page.locator('.empty')).toBeVisible();
   await expect(page.locator('.grid canvas')).toHaveCount(0);
   await (await dashMenu(page)).locator('.tab').first().click();
-  await expect(page.locator('.grid canvas')).toHaveCount(4);
+  await expect(page.locator('.grid canvas')).toHaveCount(3);
   await page.screenshot({ path: `${SCREENS}/dashboard.png`, fullPage: true });
 
   // Persistence: the customized LAYOUT survives a reload — the device restores from
@@ -785,8 +785,8 @@ test('dashboard: editing, tables, tabs, degeneracy, persistence', async ({ page 
   await page.evaluate(() => localStorage.setItem('gmid.dash.v4', '{not valid json'));
   await page.reload();
   await loadDemoNoVsb(page);
-  await expect(page.locator('.grid .panel')).toHaveCount(5);
-  await expect(page.locator('.grid canvas')).toHaveCount(5);
+  await expect(page.locator('.grid .panel')).toHaveCount(4);
+  await expect(page.locator('.grid canvas')).toHaveCount(4);
 
   expect(errors).toEqual([]);
 });
