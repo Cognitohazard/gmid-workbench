@@ -2122,7 +2122,7 @@
       <details class="swmore" data-switch-details>
         <summary>details</summary>
         <p>
-          Switched to <span class="v">{sw.to.label}</span>. {sw.lines.join('; ')}.
+          {sw.lines.join('; ')}.
           {#if sw.stays.length}{sw.stays.join('; ')}.{/if}
           {#if sw.remembered}Remembered for {sw.from.label} → {sw.to.label}.{/if}
           {#if outsideNow.length}
