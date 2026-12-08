@@ -1185,7 +1185,7 @@ test('corner table at 400 px: every row reads whole inside the panel, its detail
   const [mark, ok, , of] = (await count.innerText()).split(' ');
   expect(await count.innerText()).toBe(`${mark} ${ok} of ${of} ${head} comply`);
   expect(Number(of)).toBeGreaterThan(1);
-  await expect(rows.first().locator('.ccond')).toHaveText(/ · 27\s°C$/);
+  await expect(rows.first().locator('.ccond')).toHaveText(/\s·\s27\s°C$/);
   // Wide, the heading names them and the row does not repeat it.
   await page.setViewportSize({ width: 1280, height: 900 });
   await expect
