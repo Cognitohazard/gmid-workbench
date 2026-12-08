@@ -359,6 +359,7 @@
    *  each names no device…"); any other names the others after it. */
   function foldByBlock(ws: readonly { message: string; rule: string; location?: string }[]) {
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- grouping scratch, discarded on return
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- grouping scratch, discarded on return
     const groups = new Map<string, { first: string; names: string[] }>();
     for (const w of ws) {
       const quoted = w.location !== undefined ? `"${w.location}"` : undefined;
@@ -982,6 +983,54 @@
    *  operating point. */
   const pointName = (key: ConditionKey, rangeEnd: string | undefined): string =>
     `${condLabel(key)}, ${rangeEnd === undefined ? 'with its design values' : endName(rangeEnd)}`;
+  /** Why a point gave no answer, as the corner lists say it: at the condition shown a range end
+   *  gives its own first line; elsewhere the point's own reason. */
+  const pointReason = (r: ConditionRun, pt: CompliancePoint): Line | string | undefined => {
+    const here = refKey !== undefined && sameCondition(r.key, refKey);
+    const e = here ? result?.rangeEnds?.find((x) => x.name === pt.rangeEnd) : undefined;
+    const own = e ? rangeEndLines(e)[0] : undefined;
+    return own ?? (pt.error ? namingRangeEnds(pt.error, endNames) : undefined);
+  };
+  /** The corners that gave no answer, with why. A feasible or compliant headline still says them:
+   *  the verdict is the one where the design was sized, and a corner reads on its own terms, but a
+   *  corner left undetermined is not a corner that holds. Points of one condition that share a
+   *  reason are said once, the whole condition named where every point shares it. Holding the
+   *  design at a condition, the headline is about that condition only. */
+  const openCorners = $derived.by(
+    (): { key: string; where: string; why: Line | string | undefined }[] =>
+      runs
+        .filter((r) => !holding || (refKey !== undefined && sameCondition(r.key, refKey)))
+        .flatMap((r) => {
+          // eslint-disable-next-line svelte/prefer-svelte-reactivity -- grouping scratch, discarded on return
+          const groups = new Map<
+            string,
+            { pts: CompliancePoint[]; why: Line | string | undefined }
+          >();
+          for (const pt of r.points.filter((q) => q.state === 'no-answer')) {
+            const why = pointReason(r, pt);
+            const k = why === undefined ? '' : typeof why === 'string' ? why : lineText(why);
+            const g = groups.get(k) ?? { pts: [], why };
+            g.pts.push(pt);
+            groups.set(k, g);
+          }
+          const single = runs.length === 1 || holding;
+          const place = (pt: CompliancePoint): string =>
+            single && pt.rangeEnd !== undefined
+              ? endName(pt.rangeEnd)
+              : pointName(r.key, pt.rangeEnd);
+          return [...groups.entries()].map(([k, g]) => ({
+            key: `${conditionKeyId(r.key)}|${k}`,
+            where:
+              g.pts.length === r.points.length && r.points.length > 1
+                ? condLabel(r.key)
+                : g.pts.map(place).join('; '),
+            why: g.why,
+          }));
+        }),
+  );
+  /** Whether a reason already ends its sentence. */
+  const endsSentence = (why: Line | string): boolean =>
+    (typeof why === 'string' ? why : lineText(why)).trimEnd().endsWith('.');
   /** The hard checks sitting exactly on their limit, each with every point where it sits there.
    *  The tightest-margin line skips a zero, so these are named beside it. */
   const onLimitText = $derived(
@@ -2682,6 +2731,18 @@
      name that names a row this panel draws, a link to that row. -->
 <!-- A line of the engine's text. A check of this sheet is quoted by its label, as its row names
      it; the button leads to the row, where its scripting name opens on click. -->
+<!-- Each corner that gave no answer, in the headline of a design that holds where it was sized:
+     where, and why. -->
+{#snippet openCornerLines()}
+  {#each openCorners as c (c.key)}<span class="sl" data-open-corner
+      >At {c.where}, the result is {VERDICT_WORDS.undetermined}.</span
+    >{#if c.why}<span class="sl" data-open-reason
+        >{#if typeof c.why === 'string'}{c.why}{:else}{@render line(
+            c.why,
+          )}{/if}{#if !endsSentence(c.why)}.{/if}</span
+      >{/if}{/each}
+{/snippet}
+
 {#snippet line(l: Line)}
   {#each l as seg, k (k)}{#if seg.kind === 'text'}{seg.text}{:else if seg.ref && linkable.has(itemKey(seg.ref))}<button
         type="button"
@@ -3219,6 +3280,7 @@
         <p class="slead">
           <b class="vw {wordClass(v)}">{capital(VERDICT_WORDS[v ?? 'not-calculated'])}</b
           >{multiLead}.
+          {#if v === 'feasible'}{@render openCornerLines()}{/if}
         </p>
         {#if agg.worst || agg.onLimit.length}
           <p class="scap" title={CONTROL_HELP.compliance} data-worst>
@@ -3241,6 +3303,7 @@
             >{verdictStamp}{#if lead.length}:
               {#each lead as l, k (k)}<span class="sl">{@render line(l)}</span
                 >{/each}{:else if v === 'feasible' || v === 'compliant'}: every requirement holds.{:else}.{/if}
+            {#if v === 'feasible' || v === 'compliant'}{@render openCornerLines()}{/if}
           </p>
           <!-- Everything past the lead — the search steps, a run that did not complete — is one
                click away, so the verdict stays a few lines and the controls follow it. -->
@@ -3723,10 +3786,6 @@
         {#each heldLines as l, k (k)}<p>{@render line(l)}</p>{/each}
       </div>
     {/if}
-    <!-- The simplified circuit, solved beside the design and reported apart from it. -->
-    {#if result?.simplified}
-      <SimplifiedReport report={result.simplified} {result} doc={cfg} />
-    {/if}
 
     {#if multi && result && refKey}
       <p class="scap sstamp">
@@ -4085,6 +4144,11 @@
             </tbody>
           </table>
         </details>
+      {/if}
+      <!-- The simplified circuit, solved beside the design and reported apart from it: a step
+           toward the design, not the design, so its own panel follows all of the design's detail. -->
+      {#if res.simplified}
+        <SimplifiedReport report={res.simplified} result={res} doc={cfg} />
       {/if}
     {/if}
 
@@ -4541,6 +4605,8 @@
     color: inherit;
     cursor: pointer;
     text-decoration: underline dotted;
+    /* Below the descenders, so an underscore in a name (V_tail) stays visible. */
+    text-underline-offset: 0.3em;
   }
   /* A label is words, set in the text face; a scripting name stays in the code face. */
   .iref.lab code {
@@ -5382,15 +5448,15 @@
     gap: var(--s-1) var(--s-2);
     margin-top: var(--s-2);
   }
+  /* A corner chip holds its reason in full: it wraps, and is never cut. */
   .sedge {
+    display: inline-block;
     font-size: var(--head);
     padding: 0 var(--s-2);
     border-radius: var(--r-chip);
     border: 1px solid currentColor;
-    white-space: nowrap;
     max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    overflow-wrap: anywhere;
   }
   .sedge i {
     font-style: normal;

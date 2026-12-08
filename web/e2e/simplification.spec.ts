@@ -33,6 +33,10 @@ test('a declaration on the sheet reads each device, and the simplified circuit i
   await sp.locator('[data-sheet-simplification]').selectOption('bare');
   const report = sp.locator('[data-simplified]');
   await expect(report).toBeVisible({ timeout: 60_000 });
+  // The simplified circuit is not the design: its report has a panel of its own, below the
+  // checks, never above the spec.
+  const top = async (sel: string) => (await sp.locator(sel).first().boundingBox())?.y ?? NaN;
+  expect(await top('[data-simplified]')).toBeGreaterThan(await top('.srules'));
   await expect(sp.locator('[data-simplified-mark]')).toHaveText(
     'simplified circuit · drain effects ignored (V_DS held at V_GS) · declared on the sheet',
   );

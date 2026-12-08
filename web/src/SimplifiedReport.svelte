@@ -62,10 +62,12 @@
     hold: 'hold',
   };
 
-  /** A number in the report's own unit; where the engine gives none, the number with its prefix
-   *  set off by a space, as the axes write it ("9.467 µ"). */
+  /** A number in the report's own unit, with a true minus; where the engine gives none, the
+   *  number with its prefix set off by a space, as the axes write it ("9.467 µ"). */
   const q = (v: number, unit: string | undefined): string =>
-    !Number.isFinite(v) ? '—' : unit && unit !== '1' ? formatQuantity(v, unit) : formatTick(v, 4);
+    !Number.isFinite(v)
+      ? '—'
+      : (unit && unit !== '1' ? formatQuantity(v, unit) : formatTick(v, 4)).replace(/^-/, '−');
   /** A found value: with its unit, or a plain number for a ratio. */
   const qv = (v: number, unit: string): string =>
     (unit && unit !== '1') || !Number.isFinite(v) ? q(v, unit) : String(Number(v.toPrecision(4)));
