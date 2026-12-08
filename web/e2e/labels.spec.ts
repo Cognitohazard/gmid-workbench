@@ -116,7 +116,13 @@ test('a feasible headline names each corner that gave no answer, and why', async
   await expect(sp.locator('[data-compliance]')).toContainText('1 undetermined');
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'feasible');
   const lead = sp.locator('[data-verdict-sentence] .slead');
-  await expect(lead).toContainText(/^Feasible at tt: every requirement holds\./);
+  // The clause names the tightest of the Requirements group — the offset, though a physical limit
+  // (the common mode, +10 %) is nearer its own — in the designer's form, the label not opening it.
+  await expect(lead).toContainText(
+    /^Feasible at tt: every requirement holds; the tightest is offset, 16\.17 mV against at most 20 mV, margin \+19 %\./,
+  );
+  const tight = lead.locator('[data-tightest]');
+  await expect(tight.locator('[data-ref="requirement::offset-spec"]')).toHaveText('offset');
   // The badge stays the verdict where the design was sized; the headline says the open corner.
   await expect(lead.locator('[data-open-corner]')).toHaveCount(1);
   await expect(lead.locator('[data-open-corner]')).toHaveText(

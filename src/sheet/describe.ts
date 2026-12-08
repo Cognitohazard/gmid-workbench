@@ -2011,7 +2011,27 @@ function marginLine(d: FailsData): Line[] {
 }
 
 /**
- * A failed check in one line, as a verdict's lead reads it: the check, its value against its
+ * The requirement a design that holds is closest to breaking, as the clause a feasible headline
+ * adds after "every requirement holds": "the tightest is offset, 15.9 mV against at most 20 mV,
+ * margin +20 %". The check's label never opens the clause, so it keeps the case the sheet writes it
+ * in. `side` writes a value of the check's sides in the reader's display unit.
+ */
+export function tightestBrief(
+  c: {
+    readonly op: CheckOp;
+    readonly lhs: number;
+    readonly rhs: number;
+    readonly marginPct: number;
+  },
+  ref: ItemRef,
+  side: (v: number) => string,
+): Line {
+  const margin = Math.abs(c.rhs) > 0 ? t`, margin ${marginText(c.marginPct)}` : t``;
+  return t`the tightest is ${itemName(ref)}, ${side(c.lhs)} against ${requires(c.op)} ${side(c.rhs)}${margin}`;
+}
+
+/**
+ * A check in one line, as a verdict's lead reads it: the check, its value against its
  * limit, and the margin — "offset 16.17 mV against at most 10 mV, margin −62 %". `side` writes a
  * value of the check's sides (a reader passes its display unit); the check is a named segment the
  * reader shows by its label. The full statement (failsText) stays the item's own text.
