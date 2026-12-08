@@ -42,6 +42,7 @@ web/e2e/fixtures/demo-ss.mostab.csv
 web/e2e/fixtures/demo-tt-alt.mostab.csv
 web/e2e/fixtures/legacy-family-name.mostab.csv
 web/e2e/fixtures/proc-*.mostab.csv
+web/e2e/fixtures/demo-clean.mostab.csv
 
 # ngspice init (ngbehavior=hsa so sectioned .lib works)
 .spiceinit

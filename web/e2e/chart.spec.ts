@@ -141,10 +141,10 @@ test('importer: loads a mostab CSV, swaps the device, surfaces QA, seeds the siz
   await confirmImport(page);
 
   // Device swapped to the imported table; QA panel surfaces the 200mV vgs step.
-  await expect(page.locator('header .device')).toContainText('nch_lvt');
-  await expect(page.locator('.qa')).toContainText('vgs-step');
+  await expect(page.locator('[data-device]')).toContainText('nch_lvt');
+  await expect(page.locator('.qa [data-rule="vgs-step"]').first()).toBeAttached();
   // Deepened data-trust: the fixture's gm is not d(id)/d(vgs), and the QA panel says so.
-  await expect(page.locator('.qa')).toContainText('gm-consistency');
+  await expect(page.locator('.qa [data-rule="gm-consistency"]').first()).toBeAttached();
   // Panels re-seed for the new device and render (fixture has 2 L lines).
   await expect(page.locator('.grid canvas').first()).toBeVisible();
   await expect(page.locator('.grid .panel').first().locator('.pfoot')).toContainText('l=');
@@ -166,8 +166,8 @@ test('importer: loads a mostab CSV, swaps the device, surfaces QA, seeds the siz
   // QA follows the ACTIVE device: the import's gm-consistency warning is gone — the demo has its
   // own (different) QA, not the stale import's.
   await page.locator('.devices .dev').first().locator('.dname').click();
-  await expect(page.locator('header .device')).toContainText('nmos_demo');
-  await expect(page.locator('.qa')).not.toContainText('gm-consistency');
+  await expect(page.locator('[data-device]')).toContainText('nmos_demo');
+  await expect(page.locator('.qa [data-rule="gm-consistency"]')).toHaveCount(0);
 
   expect(errors).toEqual([]);
 });
@@ -178,7 +178,7 @@ test('importer: a single-axis table (no L) renders one curve per panel, no error
   await page.goto('/');
   await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/single-l.mostab.csv');
   await confirmImport(page);
-  await expect(page.locator('header .device')).toContainText('nch_singleL');
+  await expect(page.locator('[data-device]')).toContainText('nch_singleL');
   // No L axis → the preset family is (none); panels chart a single curve, no per-panel error.
   await expect(page.locator('.grid canvas').first()).toBeVisible();
   await expect(page.locator('.grid .perr')).toHaveCount(0);
@@ -208,7 +208,7 @@ test('templates: the menu only offers plots the active device can compute', asyn
   // Import a sparse table — VGS/ID/GM + W metadata only, no CGG and no GDS columns.
   await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/single-l.mostab.csv');
   await confirmImport(page);
-  await expect(page.locator('header .device')).toContainText('nch_singleL');
+  await expect(page.locator('[data-device]')).toContainText('nch_singleL');
 
   const offered = () =>
     page
@@ -498,7 +498,7 @@ test('dense family: colorbar by default, switchable to a sampled subset, persist
   // The legend config persists across a reload: the device restores from local storage
   // and the saved layout — sampled legend, N=5 — restores against it.
   await page.reload();
-  await expect(page.locator('header .device')).toContainText('nmos_demo');
+  await expect(page.locator('[data-device]')).toContainText('nmos_demo');
   const pg2 = page.locator('.grid .panel').nth(2);
   await expect(pg2.locator('.plegend')).toContainText('sample');
   await expect(pg2.locator('.pfoot .sw')).toHaveCount(5);
@@ -577,15 +577,15 @@ test('overlay: a second loaded device draws alongside the active one, dashed and
   await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/sample.mostab.csv');
   await confirmImport(page);
   await expect(page.locator('.devices .dev')).toHaveCount(2);
-  await expect(page.locator('header .device')).toContainText('nch_lvt'); // the import is active
+  await expect(page.locator('[data-device]')).toContainText('nch_lvt'); // the import is active
 
   // QA follows the ACTIVE device (derived, not a stale stored array): nch_lvt has warnings;
   // making the clean demo active must clear them — not keep showing the last import's QA.
-  await expect(page.locator('.qa')).toContainText('gm-consistency');
+  await expect(page.locator('.qa [data-rule="gm-consistency"]').first()).toBeAttached();
   await page.locator('.devices .dev').first().locator('.dname').click(); // demo active
-  await expect(page.locator('.qa')).not.toContainText('gm-consistency'); // demo's QA differs
+  await expect(page.locator('.qa [data-rule="gm-consistency"]')).toHaveCount(0); // demo's QA differs
   await page.locator('.devices .dev').nth(1).locator('.dname').click(); // back to nch_lvt
-  await expect(page.locator('.qa')).toContainText('gm-consistency');
+  await expect(page.locator('.qa [data-rule="gm-consistency"]').first()).toBeAttached();
 
   const p0 = page.locator('.grid .panel').first();
   const before = await p0.locator('.pfoot .sw').count(); // active device's curves only
@@ -701,7 +701,7 @@ test('dashboard: editing, tables, tabs, degeneracy, persistence', async ({ page 
   // Persistence: the customized LAYOUT survives a reload — the device restores from
   // local storage and the saved layout restores against it: p0 = table.
   await page.reload();
-  await expect(page.locator('header .device')).toContainText('nmos_demo');
+  await expect(page.locator('[data-device]')).toContainText('nmos_demo');
   await expect(page.locator('.grid .panel').first().locator('table')).toBeVisible();
 
   // A corrupt saved layout falls back to the canonical preset rather than crashing.
@@ -957,7 +957,7 @@ test('persistence: loaded devices survive a reload and can be forgotten', async 
   // Reload: both tables come back from local storage, no re-import needed.
   await page.reload();
   await expect(page.locator('.devices .dev')).toHaveCount(2);
-  await expect(page.locator('header .device')).toContainText('nch_lvt'); // the active device is restored too
+  await expect(page.locator('[data-device]')).toContainText('nch_lvt'); // the active device is restored too
 
   // Re-importing an already-loaded table refreshes it instead of duplicating a chip.
   await loadDemo(page);
@@ -1001,7 +1001,7 @@ test('dashboard: a family or sweep the active device lacks is kept, drawn withou
   // bench sweeps vgs, each saying so, and neither choice is erased.
   await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/single-l.mostab.csv');
   await confirmImport(page);
-  await expect(page.locator('header .device')).toContainText('nch_singleL');
+  await expect(page.locator('[data-device]')).toContainText('nch_singleL');
   await expect(page.locator('[data-family-note]')).toHaveCount(1);
   await expect(page.locator('[data-family-note]')).toContainText(
     'family l: this device does not sweep it, so one curve is drawn',
@@ -1012,7 +1012,7 @@ test('dashboard: a family or sweep the active device lacks is kept, drawn withou
 
   // Back on the demo device both come back as they were.
   await page.locator('.devices .dev').first().locator('.dname').click();
-  await expect(page.locator('header .device')).toContainText('nmos_demo');
+  await expect(page.locator('[data-device]')).toContainText('nmos_demo');
   await expect(page.locator('[data-family-note]')).toHaveCount(0);
   await expect(page.locator('[data-sweep-note]')).toHaveCount(0);
   await expect(sweepSel).toHaveValue('vds');

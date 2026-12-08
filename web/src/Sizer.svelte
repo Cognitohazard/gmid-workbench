@@ -33,15 +33,13 @@
   let {
     device,
     sharedBias,
-    tables = [],
-    onTable,
+    deviceName,
   }: {
     device: DeviceTable;
     sharedBias: Record<string, number>;
-    /** The loaded tables the header offers, by uid, and the one chosen: the sizer sizes on the
-     *  bench's active table, so choosing one here makes it active. */
-    tables?: readonly { uid: string; label: string; active: boolean }[];
-    onTable?: (uid: string) => void;
+    /** The table being sized, as the header names it beside L. It is the bench's active table,
+     *  chosen where every view chooses it. */
+    deviceName?: string;
   } = $props();
 
   // The entered sizing problem survives close/reopen and a reload alongside the bench
@@ -535,19 +533,11 @@
 <aside class="sizer">
   <h2>Sizer <small>bind any two</small> <Help text={CONTROL_HELP.bind} /></h2>
   <div class="head">
-    {#if tables.length && onTable}
-      <!-- The device being sized, named beside L and chosen here. -->
-      <label class="fld"
-        ><span class="k">Device</span>
-        <select
-          class="sel"
-          value={tables.find((t) => t.active)?.uid}
-          onchange={(e) => onTable((e.currentTarget as HTMLSelectElement).value)}
-          data-sizer-device
-        >
-          {#each tables as t (t.uid)}<option value={t.uid}>{t.label}</option>{/each}
-        </select>
-      </label>
+    {#if deviceName}
+      <!-- The device being sized, named beside L. -->
+      <span class="fld"
+        ><span class="k">Device</span><span class="v" data-sizer-device>{deviceName}</span></span
+      >
     {/if}
     <label class="fld"
       ><span class="k">L</span>
