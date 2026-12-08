@@ -307,8 +307,8 @@ export interface CharacterizedDevice {
   readonly nominalSource: 'auto' | 'designated' | 'unresolved' | 'none';
   /** Which way an `unresolved` designation is unusable, because the two are repaired
    *  differently: the member it names is not loaded (`absent` — designate another), or that
-   *  member is loaded but two tables claim its condition (`ambiguous` — remove one). Absent
-   *  unless `nominalSource` is `unresolved`. */
+   *  member is loaded but more than one table claims its condition (`ambiguous` — remove all
+   *  but one of them). Absent unless `nominalSource` is `unresolved`. */
   readonly unresolvedNominal?: 'absent' | 'ambiguous';
   /** On an automatic nominal, the dimensions of its condition that its file did not declare
    *  (TableMeta.filled): by default its corner taken as `tt`, its temperature as 27 °C. Set only
