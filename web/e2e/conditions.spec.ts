@@ -163,7 +163,7 @@ test('import screen: a typed temperature is declared and is the one the engine r
   expect(t.filled).not.toContain('temp');
 
   // The header, the noise source and QA all read 125 °C, none of it assumed.
-  await expect((await deviceDetails(page)).locator('[data-temp]')).toHaveText(/125°C/);
+  await expect((await deviceDetails(page)).locator('[data-temp]')).toHaveText(/125 °C/);
   await expect((await deviceDetails(page)).locator('[data-temp]')).not.toContainText('assumed');
   await expect((await deviceDetails(page)).locator('[data-noise]')).not.toContainText('assumed');
   const qa = page.locator('.qa');
@@ -345,7 +345,7 @@ test('import screen: reopened on a stored table after a reload, a change is stor
   // The change is what is stored: a reload brings the table back under its new condition.
   await page.reload();
   await expect(conditionChip(page, 'tt@125')).toBeVisible();
-  await expect((await deviceDetails(page)).locator('[data-temp]')).toHaveText(/125°C/);
+  await expect((await deviceDetails(page)).locator('[data-temp]')).toHaveText(/125 °C/);
 
   expect(errors).toEqual([]);
 });

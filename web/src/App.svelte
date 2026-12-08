@@ -24,6 +24,7 @@
     validateDevices,
     validateDeviceConditions,
     conditionLabel,
+    conditionText,
     deviceUidOf,
     EXAMPLES,
     DERIVED_QUANTITIES,
@@ -88,7 +89,7 @@
     reseatDashboard,
     canPlot,
     deviceKey,
-    conditionText,
+    tableConditionText,
     tableUid,
     defaultBias,
     TEMPLATES,
@@ -1096,7 +1097,7 @@
       for (const m of lost)
         if (chosen.some((k) => sameCondition(conditionKeyOf(k), conditionKeyOf(m.p.from.id))))
           notes.push(
-            `the corner selection: its chosen condition ${conditionLabel(m.p.from.id)} is no longer in ${m.was.device} — that table now belongs to ${m.now.device}; choose again`,
+            `the corner selection: its chosen condition ${conditionText(m.p.from.id)} is no longer in ${m.was.device} — that table now belongs to ${m.now.device}; choose again`,
           );
     }
     for (const panel of dashboard?.sheets ?? []) {
@@ -1367,7 +1368,7 @@
               ? [
                   {
                     key: tableUid(tables[activeIdx].table),
-                    label: conditionText(tables[activeIdx].table),
+                    label: tableConditionText(tables[activeIdx].table),
                     condition: conditionLabel(tables[activeIdx].table),
                     on: true,
                     toggle: () => {},
@@ -1377,7 +1378,7 @@
               : []),
             ...idx.map((i) => ({
               key: tableUid(tables[i].table),
-              label: conditionText(tables[i].table),
+              label: tableConditionText(tables[i].table),
               condition: conditionLabel(tables[i].table),
               on: overlayIdx.includes(i),
               toggle: () => toggleOverlay(i),
@@ -1466,7 +1467,7 @@
       out.push({
         rule: 'nominal-passed-over',
         severity: 'info',
-        message: `${f.nominalPassedOver.map((t) => conditionLabel(t)).join(', ')} ${n > 1 ? 'are' : 'is'} not chosen as nominal automatically: ${n > 1 ? 'their files do' : 'its file does'} not declare that condition, and another table of ${f.device} declares its own — designate ${n > 1 ? 'one' : 'it'} if it is the nominal`,
+        message: `${f.nominalPassedOver.map((t) => conditionText(t)).join(', ')} ${n > 1 ? 'are' : 'is'} not chosen as nominal automatically: ${n > 1 ? 'their files do' : 'its file does'} not declare that condition, and another table of ${f.device} declares its own — designate ${n > 1 ? 'one' : 'it'} if it is the nominal`,
       });
     }
     return out;
@@ -1537,8 +1538,8 @@
    *  table read now ("ff@85"), else its device and condition. */
   const otherTableLabel = (t: DeviceTable): string =>
     primaryDevice && deviceOf(tableUid(t)) === primaryDevice
-      ? conditionLabel(t)
-      : `${t.id.device} ${conditionLabel(t)}`;
+      ? conditionText(t)
+      : `${t.id.device} ${conditionText(t)}`;
   /** The QA summary is one line until it is clicked open, whatever it says: the count and the
    *  warning mark say there is something to read, and the list never pushes the bench down on
    *  its own. */
@@ -1699,7 +1700,7 @@
   }
   function conditionsText(to: Process, target: CharacterizedDevice | undefined): string {
     if (!target) return `${to.label} has no device for the active device to move to.`;
-    const which = target.keys.map((k) => conditionLabel(k)).join(', ');
+    const which = target.keys.map((k) => conditionText(k)).join(', ');
     return target.keys.length === 1
       ? `${to.label} holds ${target.device} at ${which} only.`
       : `${to.label} holds ${target.device} at ${target.keys.length} conditions (${which}).`;
@@ -1793,9 +1794,7 @@
         };
         corners = {
           before: $state.snapshot(sel) as CornerSelection,
-          dropped: dropped
-            .map((k) => conditionLabel(k))
-            .filter((l, i, all) => all.indexOf(l) === i),
+          dropped: dropped.map((k) => conditionText(k)).filter((l, i, all) => all.indexOf(l) === i),
         };
       }
     }
@@ -1998,7 +1997,7 @@
           }}
           data-condition={label}
           data-nominal={nominal ? primaryDevice.nominalSource : undefined}
-          >{#if nominal}<span class="star" aria-label="nominal">★</span>{/if}{conditionText(
+          >{#if nominal}<span class="star" aria-label="nominal">★</span>{/if}{tableConditionText(
             t,
           )}</button
         >
@@ -2028,8 +2027,8 @@
               title={CONTROL_HELP.nominal}
               data-designate={designated ? 'clear' : 'set'}
               >{designated
-                ? `Clear the designation of ${conditionText(device)}: the automatic rule chooses the nominal`
-                : `Make ${conditionText(device)} the nominal condition`}</button
+                ? `Clear the designation of ${tableConditionText(device)}: the automatic rule chooses the nominal`
+                : `Make ${tableConditionText(device)} the nominal condition`}</button
             >
             <button
               type="button"
@@ -2378,7 +2377,7 @@
           {#if name === 'temp'}
             <dt>temp</dt>
             <dd data-temp>
-              {withMinus(String(value))}°C{assumedMark(
+              {withMinus(String(value))} °C{assumedMark(
                 device,
                 'temp',
                 tempUnread(device) ?? 'no # temp:',

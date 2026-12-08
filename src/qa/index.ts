@@ -15,6 +15,7 @@ import {
   sameCondition,
   conditionKeyOf,
   conditionLabel,
+  conditionText,
 } from '../corners';
 import { DEFAULT_TEMP_C, PHYS, UT, kelvin } from '../constants';
 import { strides } from '../grid';
@@ -1084,7 +1085,7 @@ function byFact(
   const out = new Map<string, string[]>();
   for (const t of conditions) {
     const key = fact(t);
-    const label = conditionLabel(t);
+    const label = conditionText(t);
     const labels = out.get(key);
     if (labels) labels.push(label);
     else out.set(key, [label]);
@@ -1092,7 +1093,7 @@ function byFact(
   return out;
 }
 
-/** A disagreement spelled out as `tt, ff: <value>; ss@-40: <other>`. */
+/** A disagreement spelled out as `tt, ff: <value>; ss · −40 °C: <other>`. */
 function describe(groups: Map<string, string[]>): string {
   return [...groups].map(([v, labels]) => `${labels.join(', ')}: ${v === '' ? '—' : v}`).join('; ');
 }
@@ -1126,7 +1127,7 @@ export function validateDeviceConditions(f: CharacterizedDevice): QAWarning[] {
     out.push({
       rule: 'device-duplicate-condition',
       severity: 'error',
-      message: `${n} loaded tables claim "${f.device}" at ${label} — nothing evaluates at an ambiguous condition; remove one or replace it explicitly`,
+      message: `${n} loaded tables claim "${f.device}" at ${conditionText(key)} — nothing evaluates at an ambiguous condition; remove one or replace it explicitly`,
       location: label,
     });
   }

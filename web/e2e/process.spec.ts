@@ -58,8 +58,8 @@ test('the header names the process and conditions of the active device', async (
   await expect(process(page, 'demo_b')).toHaveAttribute('aria-pressed', 'false');
   // The conditions' chips, the nominal starred; the "…" chip after them is the menu.
   const conds = page.locator('[data-header-conditions] [data-condition]');
-  await expect(conds).toHaveText(['★tt · 27°C', 'ss · -40°C']);
-  await expect(page.locator('[data-header-conditions] .chip.on')).toHaveText('★tt · 27°C');
+  await expect(conds).toHaveText(['★tt · 27 °C', 'ss · −40 °C']);
+  await expect(page.locator('[data-header-conditions] .chip.on')).toHaveText('★tt · 27 °C');
 });
 
 test('one device of each polarity: the switch maps by polarity and switches back', async ({
@@ -82,7 +82,7 @@ test('one device of each polarity: the switch maps by polarity and switches back
   // demo_b holds one condition, so the corner set falls to it, and the banner says so.
   await expect(banner(page)).toContainText('demo_b holds nmos_demo at tt only');
   await expect(page.locator('[data-header-conditions] [data-condition]')).toHaveText([
-    '★tt · 27°C',
+    '★tt · 27 °C',
   ]);
   for (const name of ['ldr', 'ld'])
     await expect(block(sp, name).locator('.dsel option:checked')).toHaveText('pmos_demo · demo_b');
@@ -447,7 +447,9 @@ test('the chosen conditions keep only those the new process holds, and come back
 
   // demo_b holds tt only: ss@-40 leaves the selection, and the banner says so.
   await process(page, 'demo_b').click();
-  await expect(banner(page)).toContainText('Dropped ss@-40 from the conditions the bench checks');
+  await expect(banner(page)).toContainText(
+    'Dropped ss · −40 °C from the conditions the bench checks',
+  );
   await expect(corners.locator('[data-corner-condition="ss@-40"]')).toHaveCount(0);
 
   // Switch back restores the selection as it was.

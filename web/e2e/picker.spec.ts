@@ -292,7 +292,7 @@ test('topology picker: a result that rests on an assumption is marked, and its t
     buffer: Buffer.from(csv),
   });
   await confirmImport(page);
-  await expect(page.locator('[data-device]')).toContainText('27°C (assumed)');
+  await expect(page.locator('[data-device]')).toContainText('27 °C (assumed)');
 
   await page.locator('[data-view="picker"]').click();
   const pk = page.locator('aside.picker');

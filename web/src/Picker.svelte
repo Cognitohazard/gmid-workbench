@@ -11,7 +11,7 @@
     projectingResolver,
     rankCandidates,
     conditionKeyOf,
-    conditionLabel,
+    conditionText,
     SPEC_FIELDS,
     checkLabelOf,
     formatQuantity,
@@ -570,7 +570,7 @@
           ? null
           : 'designate a nominal condition first, from the Conditions chips in the header'}
         onclick={run}
-        >Search {total} sheets{#if nominalTable}{` at ${conditionLabel(nominalTable)}`}{/if}</button
+        >Search {total} sheets{#if nominalTable}{` at ${conditionText(nominalTable)}`}{/if}</button
       >
     {/if}
     <span class="prog" data-progress

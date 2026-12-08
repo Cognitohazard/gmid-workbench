@@ -43,12 +43,14 @@ import type {
   TableId,
 } from '../types';
 import { DEFAULT_TEMP_C } from '../constants';
+import { withMinus } from '../units';
 
 export type { ConditionDimension, ConditionKey, ConditionValue } from '../types';
 export {
   DEFAULT_DIMENSIONS,
   conditionKeyId,
   conditionPart,
+  conditionPartText,
   conditionKeyOf,
   conditionOf,
   dimensionName,
@@ -147,6 +149,21 @@ const isTable = (of: TableId | ConditionKey | DeviceTable): of is DeviceTable =>
  * default as a declaration. Label a table by the table, not by its `id`, wherever one is at hand.
  */
 export function conditionLabel(of: TableId | ConditionKey | DeviceTable): string {
+  return labelOf(of, false);
+}
+
+/**
+ * A condition as a reader reads it, for text shown on screen or in a message: conditionLabel's
+ * content, with the corner and the temperature set apart and the temperature written as a
+ * temperature — `ss · −40 °C`, `tt · 125 °C, vdd 1.62`, `tt`. conditionLabel stays the key that
+ * attributes, stored selections and scripts compare; this one is never compared.
+ */
+export function conditionText(of: TableId | ConditionKey | DeviceTable): string {
+  return labelOf(of, true);
+}
+
+/** conditionLabel, or with `shown` conditionText. */
+function labelOf(of: TableId | ConditionKey | DeviceTable, shown: boolean): string {
   const table = isTable(of) ? of : undefined;
   const cond: ConditionKey = isTable(of)
     ? conditionOf(of.id)
@@ -159,15 +176,18 @@ export function conditionLabel(of: TableId | ConditionKey | DeviceTable): string
   const corner = cornerV === undefined ? undefined : String(cornerV).trim();
   const noCorner = corner !== undefined && filled.includes('corner');
   const noTemp = tempV !== undefined && filled.includes('temp');
+  const temp = shown ? `${withMinus(String(tempV))} °C` : `${tempV}`;
+  const at = shown ? ' · ' : '@';
   let head: string;
   if (corner === undefined)
-    head = tempV === undefined ? '' : `${tempV} °C${noTemp ? ' (assumed)' : ''}`;
+    head =
+      tempV === undefined ? '' : `${shown ? temp : `${tempV} °C`}${noTemp ? ' (assumed)' : ''}`;
   else if (tempV === undefined) head = noCorner ? `${corner} (assumed)` : corner;
   else if (noTemp)
-    head = `${corner}@${tempV} °C (${noCorner ? 'corner and temperature assumed' : 'assumed'})`;
+    head = `${corner}${at}${shown ? temp : `${tempV} °C`} (${noCorner ? 'corner and temperature assumed' : 'assumed'})`;
   else {
-    const shown = noCorner ? `${corner} (assumed)` : corner;
-    head = tempV === DEFAULT_TEMP_C ? shown : `${shown}@${tempV}`;
+    const named = noCorner ? `${corner} (assumed)` : corner;
+    head = tempV === DEFAULT_TEMP_C ? named : `${named}${at}${temp}`;
   }
   const rest = Object.entries(cond)
     .filter(([n]) => dimensionName(n) !== 'corner' && dimensionName(n) !== 'temp')
@@ -188,6 +208,16 @@ export function conditionLabelIn(
   const at = conditionKeyOf(key);
   const member = device?.conditions.find((t) => sameCondition(conditionKeyOf(t.id), at));
   return member ? conditionLabel(member) : conditionLabel(key);
+}
+
+/** conditionLabelIn as a reader reads it (conditionText). */
+export function conditionTextIn(
+  device: CharacterizedDevice | undefined,
+  key: ConditionKey,
+): string {
+  const at = conditionKeyOf(key);
+  const member = device?.conditions.find((t) => sameCondition(conditionKeyOf(t.id), at));
+  return member ? conditionText(member) : conditionText(key);
 }
 
 // --- device identity ---------------------------------------------------------
@@ -972,7 +1002,7 @@ function runSet(
         reason: 'no-design-at-base',
         base: at,
         on: sizedItems ? designOn(sizedItems) : [],
-        message: `the design point has no design at ${conditionLabelIn(primaryDevice, at)}, where it is sized, so there is nothing to hold here`,
+        message: `the design point has no design at ${conditionTextIn(primaryDevice, at)}, where it is sized, so there is nothing to hold here`,
       },
     };
   else if (prepared.assumptions.length)
@@ -1249,7 +1279,7 @@ export function canProjectAt(
     return {
       kind: 'ambiguous-condition',
       device: device.device,
-      message: `several loaded tables claim "${device.device}" at ${conditionLabelIn(device, key)} — remove one or replace it explicitly`,
+      message: `several loaded tables claim "${device.device}" at ${conditionTextIn(device, key)} — remove one or replace it explicitly`,
     };
   }
   if (!tableAt(device, key)) {
@@ -1257,7 +1287,7 @@ export function canProjectAt(
       kind: 'absent-condition',
       device: device.device,
       missing: 'condition',
-      message: `"${device.device}" is not characterized at ${conditionLabelIn(asked, key)}`,
+      message: `"${device.device}" is not characterized at ${conditionTextIn(asked, key)}`,
     };
   }
   return undefined;

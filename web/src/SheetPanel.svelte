@@ -13,6 +13,8 @@
     conditionKeyId,
     conditionKeyOf,
     conditionLabelIn,
+    conditionPartText,
+    conditionTextIn,
     sweepable as isSweepable,
     torn,
     constrained as isConstrained,
@@ -40,7 +42,6 @@
     unreadFormat,
     formatEng,
     formatSI,
-    withMinus,
     isPureNumberUnit,
     plainNumber,
     formatQuantity,
@@ -452,8 +453,10 @@
   // verdict assembled from a tt input pair and an ss tail describes a chip that does not exist.
   const primary = $derived(bench.primary);
   /** A condition as the panel names it: the primary device's table there says which of its
-   *  corner and temperature its file declared, and a filled-in one is marked (conditionLabel). */
+   *  corner and temperature its file declared, and a filled-in one is marked. condLabel is the key
+   *  attributes and stored selections compare (`ss@-40`); condText is what a reader reads. */
   const condLabel = (key: ConditionKey): string => conditionLabelIn(primary, key);
+  const condText = (key: ConditionKey): string => conditionTextIn(primary, key);
   /** Every condition the primary device holds, in load order. */
   const conditions = $derived<readonly ConditionKey[]>(primary?.keys ?? []);
   /** The id of the corner reason line: one per panel, so two panels never share it. */
@@ -463,7 +466,7 @@
    *  one condition only. Undefined when there are more. */
   const oneCondition = $derived(
     conditions.length === 1 && primary
-      ? `${primary.device} has one condition, ${condLabel(conditions[0])}`
+      ? `${primary.device} has one condition, ${condText(conditions[0])}`
       : undefined,
   );
   const nominalKey = $derived(primary?.nominal ? conditionKeyOf(primary.nominal.id) : undefined);
@@ -515,7 +518,7 @@
   const runSet = (ks: readonly ConditionKey[], base: ConditionKey | undefined) =>
     base && !ks.some((k) => sameCondition(k, base)) ? [...ks, base] : ks;
   const runWords = (ks: readonly ConditionKey[], base: ConditionKey | undefined): string =>
-    `${ks.length ? ks.map(condLabel).join(', ') : 'no condition'}${base ? `, sized at ${condLabel(base)}` : ''}`;
+    `${ks.length ? ks.map(condText).join(', ') : 'no condition'}${base ? `, sized at ${condText(base)}` : ''}`;
   const cornersChange = $derived.by((): { before: string; now: string } | undefined => {
     const b = cornersBefore;
     if (!b) return undefined;
@@ -523,7 +526,7 @@
     // Several conditions and nowhere to size the design: nothing is evaluated until one is set.
     const unsized = keys.length > 1 && nowBase === undefined;
     const now = unsized
-      ? `nothing: ${keys.map(condLabel).join(', ')} are asked about, but no condition is set as the base the design is sized at — choose one under "sized at" in the corner selection`
+      ? `nothing: ${keys.map(condText).join(', ')} are asked about, but no condition is set as the base the design is sized at — choose one under "sized at" in the corner selection`
       : runWords(keys, nowBase);
     // Nothing before and nothing now is no change.
     if (b.ran === 'none-chosen')
@@ -642,7 +645,7 @@
       const name =
         i.missing === 'device'
           ? describeBinding(i.device)
-          : `${i.device} at ${condLabel(sized.key)}`;
+          : `${i.device} at ${condText(sized.key)}`;
       by.set(name, [...(by.get(name) ?? []), ...(i.blocks ?? [i.block])]);
     }
     return [...by].map(([name, blocks]) => ({ name, blocks }));
@@ -697,7 +700,7 @@
     const line = noiseLine(sized);
     if (!line || line === noiseText) return [];
     return [
-      `⚠ noise at ${condLabel(r.key)}: ${line}`,
+      `⚠ noise at ${condText(r.key)}: ${line}`,
       ...fallbackSentences(sized.flatMap((d) => d.fallbacks)),
     ];
   };
@@ -975,22 +978,22 @@
    *  never reads as the nominal one; and, while the nominal design is held at one condition,
    *  saying so with the compliance answer there in place of a feasibility it was not asked. */
   const hardware = $derived(
-    baseKey ? `the hardware sized at ${condLabel(baseKey)}` : 'the same hardware',
+    baseKey ? `the hardware sized at ${condText(baseKey)}` : 'the same hardware',
   );
   /** Where the verdict in the sentence was asked: the condition, and the hardware it holds when
    *  the design sized elsewhere is checked there. */
   const verdictStamp = $derived(
     holding && single
-      ? ` at ${condLabel(single)}, with ${hardware}`
+      ? ` at ${condText(single)}, with ${hardware}`
       : refKey
-        ? ` at ${condLabel(refKey)}`
+        ? ` at ${condText(refKey)}`
         : '',
   );
 
   const feasText = $derived.by((): string => {
     if (holding && single)
       return (
-        `${condLabel(single)}, with ${hardware}` + (heldCentre ? `: ${pointWord(heldCentre)}` : '')
+        `${condText(single)}, with ${hardware}` + (heldCentre ? `: ${pointWord(heldCentre)}` : '')
       );
     // The word of the sized design's verdict (ConditionAggregate.verdict), never another — or,
     // where it is undetermined for want of a device's table, what to load.
@@ -999,10 +1002,10 @@
     // With a load request after it, the word leads a sentence: "Undetermined: load …".
     const verdict = (load ? capital : String)(VERDICT_WORDS[v ?? 'not-calculated']);
     if (!agg.base) return verdict + load;
-    if (multi) return `${verdict} at ${condLabel(agg.base)}${load}`;
+    if (multi) return `${verdict} at ${condText(agg.base)}${load}`;
     return nominalKey && sameCondition(agg.base, nominalKey)
       ? verdict + load
-      : `${verdict} · sized at ${condLabel(agg.base)}${load}`;
+      : `${verdict} · sized at ${condText(agg.base)}${load}`;
   });
   const feasClass = $derived(
     holding
@@ -1037,7 +1040,7 @@
   /** The verdict sentence over several conditions, after its word: where the design was sized,
    *  and the count of points it complies at. */
   const multiLead = $derived(
-    (agg.base ? ` at ${condLabel(agg.base)}` : '') +
+    (agg.base ? ` at ${condText(agg.base)}` : '') +
       (hasCompliance
         ? `; it complies at ${agg.compliance.complies} of ${agg.compliance.total} corners`
         : ''),
@@ -1065,7 +1068,7 @@
   /** A point as a reader is told it: its condition, then the range end or the design's own
    *  operating point. */
   const pointName = (key: ConditionKey, rangeEnd: string | undefined): string =>
-    `${condLabel(key)}, ${rangeEnd === undefined ? 'with its design values' : endName(rangeEnd)}`;
+    `${condText(key)}, ${rangeEnd === undefined ? 'with its design values' : endName(rangeEnd)}`;
   /** Why a point gave no answer, as the corner lists say it: at the condition shown a range end
    *  gives its own first line; elsewhere the point's own reason. */
   const pointReason = (r: ConditionRun, pt: CompliancePoint): Line | string | undefined => {
@@ -1105,7 +1108,7 @@
             key: `${conditionKeyId(r.key)}|${k}`,
             where:
               g.pts.length === r.points.length && r.points.length > 1
-                ? condLabel(r.key)
+                ? condText(r.key)
                 : g.pts.map(place).join('; '),
             why: g.why,
           }));
@@ -1141,7 +1144,7 @@
   /** Where a check is tightest, as its column writes it: the condition, and the range end when it
    *  is one. */
   const worstAt = (key: ConditionKey, rangeEnd: string | undefined): string =>
-    rangeEnd === undefined ? condLabel(key) : `${condLabel(key)}, ${endName(rangeEnd)}`;
+    rangeEnd === undefined ? condText(key) : `${condText(key)}, ${endName(rangeEnd)}`;
   /** A check id as shown: one qualified by a range end (`CM_dc=lo@sr-spec`) names the end. */
   const checkIdText = (id: string): string => {
     const at = id.indexOf(RANGE_END_SEP);
@@ -1178,7 +1181,7 @@
   /** Whose hardware the row measured: the run that sized the design, or that design checked at
    *  another condition, named by where it was sized. */
   const sizedWords = (r: ConditionRun): string =>
-    r.design === 'sized' || !baseKey ? 'sized here' : `sized at ${condLabel(baseKey)}`;
+    r.design === 'sized' || !baseKey ? 'sized here' : `sized at ${condText(baseKey)}`;
   const designCell = (r: ConditionRun): string => (r.state !== 'evaluated' ? '' : sizedWords(r));
   /** The centre: the sized run answers feasibility in its own words, a held one compliance. */
   const centreCell = (r: ConditionRun): string => {
@@ -1213,10 +1216,8 @@
   };
   /** A condition as the corner table writes it: its corner, then its temperature. */
   const condCell = (key: ConditionKey): string => {
-    const parts = Object.entries(key).map(([k, v]) =>
-      k === 'corner' ? String(v) : k === 'temp' ? `${withMinus(String(v))}°C` : `${k} ${v}`,
-    );
-    return parts.length ? parts.join(' · ') : condLabel(key);
+    const parts = Object.entries(key).map(([k, v]) => conditionPartText(k, v));
+    return parts.length ? parts.join(' · ') : condText(key);
   };
   /** The row's detail in one line, from the run's own records: the range end that fails worst or
    *  has no answer, with its state, and what binds at the design point. The engine's full text
@@ -2287,7 +2288,7 @@
     });
     const options = {
       model: spiceModel,
-      ...(refKey ? { condition: condLabel(refKey) } : {}),
+      ...(refKey ? { condition: condText(refKey) } : {}),
       ...(holding && verdict ? { verdict: VERDICT_WORDS[verdict] } : {}),
       // One line under the verdict: the requirement that fails, else the verdict's own reason.
       ...(failed.length || reasons.length ? { summary: failed[0] ?? reasons.join(' ') } : {}),
@@ -2332,7 +2333,7 @@
       .map(([k, v]) => `${k}\t${formatEng(v as number)}`);
     const head = [
       `# ${cfg.title}`,
-      `# ${feasText}${refKey && !multi ? ` · at ${condLabel(refKey)}` : ''}`,
+      `# ${feasText}${refKey && !multi ? ` · at ${condText(refKey)}` : ''}`,
       ...runCaveats(result, rr.doc).sentences.map((c) => `# rests on: ${c}`),
       ...(unscaled.length ? [`# at w0, not scaled: ${unscaled.join(', ')}`] : []),
       ...warnLines.map((w) => `# warning: ${w}`),
@@ -3277,7 +3278,7 @@
           {@const v = shownVerdict?.verdict}
           {@const look = lookOf(v)}
           {#if holding && single}
-            <span class="sheldat" data-badge-stamp>{condLabel(single)}, with {hardware}</span>
+            <span class="sheldat" data-badge-stamp>{condText(single)}, with {hardware}</span>
           {/if}
           <span
             class="vbadge {look.cls}"
@@ -3294,7 +3295,7 @@
             )}</span
           >
           {#if !holding && agg.base && nominalKey && !sameCondition(agg.base, nominalKey)}
-            <span class="sheldat" data-badge-stamp>sized at {condLabel(agg.base)}</span>
+            <span class="sheldat" data-badge-stamp>sized at {condText(agg.base)}</span>
           {/if}
         {/if}
         {#if hasCompliance}
@@ -3324,7 +3325,7 @@
             <span
               class="scond"
               data-condition={condLabel(refKey)}
-              title={CONTROL_HELP.cornerSelection}>at {condLabel(refKey)}</span
+              title={CONTROL_HELP.cornerSelection}>at {condText(refKey)}</span
             >
           {/if}
           <!-- What the verdict rests on: a doc-level fact carried on the result, so it costs nothing
@@ -3646,7 +3647,7 @@
         <div class="snomctl">
           {#each primary.conditions as t (tableUid(t))}
             <button onclick={() => bench.designate(primary.deviceUid, tableUid(t))}
-              >designate {condLabel(conditionOf(t.id))}</button
+              >designate {condText(conditionOf(t.id))}</button
             >
           {/each}
         </div>
@@ -3698,7 +3699,7 @@
                   type="checkbox"
                   checked={c.on}
                   onchange={() => toggleCondition(c.key)}
-                />{condLabel(c.key)}{#if c.absent}<i>not loaded</i>{/if}
+                />{condText(c.key)}{#if c.absent}<i>not loaded</i>{/if}
               </label>
             {/each}
           {/if}
@@ -3712,13 +3713,13 @@
                 setSelection({ base: conditions.find((k) => conditionKeyId(k) === id) });
               }}
             >
-              <option value="">nominal{nominalKey ? ` (${condLabel(nominalKey)})` : ''}</option>
+              <option value="">nominal{nominalKey ? ` (${condText(nominalKey)})` : ''}</option>
               {#each conditions as k (conditionKeyId(k))}
-                <option value={conditionKeyId(k)}>{condLabel(k)}</option>
+                <option value={conditionKeyId(k)}>{condText(k)}</option>
               {/each}
               {#if selection.base && !conditions.some((k) => sameCondition(k, selection.base!))}
                 <option value={conditionKeyId(selection.base)}
-                  >{condLabel(selection.base)} (not loaded)</option
+                  >{condText(selection.base)} (not loaded)</option
                 >
               {/if}
             </select>
@@ -3804,7 +3805,7 @@
               onchange={(e) => (sweepPick = (e.currentTarget as HTMLSelectElement).value)}
             >
               {#each runs as r (conditionKeyId(r.key))}
-                <option value={conditionKeyId(r.key)}>{condLabel(r.key)}, {sizedWords(r)}</option>
+                <option value={conditionKeyId(r.key)}>{condText(r.key)}, {sizedWords(r)}</option>
               {/each}
             </select>
           </label>
@@ -3935,7 +3936,7 @@
       <div class="gh" data-corner-head>
         Corners{#if agg.base}
           <span class="x"
-            >· the design sized at {condLabel(agg.base)}, checked at each condition</span
+            >· the design sized at {condText(agg.base)}, checked at each condition</span
           >{/if}
       </div>
       <div class="sscroll">
@@ -3987,12 +3988,12 @@
 
     {#if multi && result && refKey}
       <p class="scap sstamp">
-        detail below is <b>{condLabel(refKey)}</b> — one of {runs.length} conditions
+        detail below is <b>{condText(refKey)}</b> — one of {runs.length} conditions
       </p>
     {:else if holding && result && refKey && agg.base}
       <p class="scap sstamp">
-        detail below is <b>{condLabel(refKey)}</b>, with the hardware sized at
-        <b>{condLabel(agg.base)}</b>
+        detail below is <b>{condText(refKey)}</b>, with the hardware sized at
+        <b>{condText(agg.base)}</b>
       </p>
     {/if}
 
@@ -4009,7 +4010,7 @@
         knobText={(name) => paramLabelOf(cfg, name)}
         checkUnit={(id) => spellUnit(checkUnitOf(rr.doc, id) ?? '1')}
         whyText={(why) => namingRangeEnds(why, endNames)}
-        at={refKey ? condLabel(refKey) : ''}
+        at={refKey ? condText(refKey) : ''}
       />
     {:else if sens}
       <p class="feas">No hard check reports a finite margin to rank the knobs against.</p>
@@ -4139,7 +4140,7 @@
           >· {worstByCheck && measuredCorners
             ? `worst over the ${measuredCorners} ${measuredCorners === 1 ? 'corner' : 'corners'} measured`
             : refKey
-              ? `at ${condLabel(refKey)}`
+              ? `at ${condText(refKey)}`
               : 'at the sizing condition'}</span
         >
       </div>
@@ -4255,9 +4256,19 @@
         {@const dlook = lookOf(dv === 'not-calculated' ? undefined : dv)}
         {@const dline =
           dpt?.state === 'complies' ? undefined : dpt?.error ? undefined : reasonLines[0]}
+        <!-- An advisory never decides a corner's verdict, but one that fails there is said beside
+             it, with the advisory check's mark, so "compliant" never hides it. -->
+        {#snippet advisoryFails(checks: readonly CheckResult[], then = '')}
+          {@const n = checks.filter((c) => c.kind === 'advisory' && c.status === 'fail').length}
+          {#if n}<span class="advf" data-advisory-fails={n}
+              >· <span class="g">{CHIP.fail}</span>
+              {n}
+              {n === 1 ? 'advisory fails' : 'advisories fail'}{then}</span
+            >{/if}
+        {/snippet}
         <div class="sedges">
           <span class="glabel" title={CONTROL_HELP.operatingRange}
-            >corners{#if runs.length > 1 && refKey}&nbsp;at {condLabel(refKey)}{/if}</span
+            >corners{#if runs.length > 1 && refKey}&nbsp;at {condText(refKey)}{/if}</span
           >
           <!-- The design point is a corner too: the compliance count includes it, so the list
                does. -->
@@ -4266,6 +4277,9 @@
               >{dlook.glyph}
               {(loadContext(dv) ? capital : String)(VERDICT_WORDS[dv])}{loadContext(dv)}</span
             >
+            {#if dpt?.state === 'complies' || dpt?.state === 'does-not-comply'}{@render advisoryFails(
+                res.checks,
+              )}{/if}
             · {designPointName(res.values)}
             {#if missingDevices.length}<i data-load-short
                 >· blocks {missingDevices.flatMap((m) => m.blocks).join(', ')}</i
@@ -4289,6 +4303,10 @@
                   ? ` ${VERDICT_WORDS[v ?? 'not-calculated']}`
                   : ''}</span
               >
+              {#if e.state === 'complies' || e.state === 'does-not-comply'}{@render advisoryFails(
+                  e.checks,
+                  ' ·',
+                )}{/if}
               {endName(e.name)}{#if rangeEndWarns(e).length || e.assumedSource?.length}&nbsp;⚠{/if}
               {#if v === 'compliant'}<i>{rangeEndSolved(e)}</i>{:else if lines.length}<i
                   >{@render line(v ? lines[0] : lowerLead(lines[0]))}</i
@@ -4301,7 +4319,7 @@
         {#if runs.length > 1}
           {#each runs.filter((r) => !refKey || !sameCondition(r.key, refKey)) as r (conditionKeyId(r.key))}
             <div class="sedges" data-corners-at={condLabel(r.key)}>
-              <span class="glabel">at {condLabel(r.key)}</span>
+              <span class="glabel">at {condText(r.key)}</span>
               {#each r.points as pt (pt.rangeEnd ?? '')}
                 {@const w = POINT_WORD[pt.state]}
                 {@const lk = lookOf(w === 'not-calculated' ? undefined : w)}
@@ -4397,7 +4415,7 @@
         </p>
       {/if}
     {:else if active && chartData && !twoD && swept}
-      {@const at = condLabel(swept.key)}
+      {@const at = condText(swept.key)}
       <!-- Which of the two curves this is: the design sized at the chart's condition at every
          sample, or the design sized at the base and held there. -->
       {#if curve}
@@ -4514,7 +4532,7 @@
     {:else if active && sweepKey && sweepRun && !sweepReady}
       <!-- The sweep is a statement about a design, and there is no design here yet. -->
       <p class="feas">
-        There is no design to sweep at {condLabel(sweepKey)}, because {sweepBase
+        There is no design to sweep at {condText(sweepKey)}, because {sweepBase
           ? `${hardware} could not be checked there`
           : 'the engine did not run this condition'}.
       </p>
@@ -5676,6 +5694,10 @@
     align-items: center;
     gap: var(--s-1) var(--s-2);
     margin-top: var(--s-2);
+  }
+  /* An advisory that fails at a corner, in the advisory check's muted mark: never a status. */
+  .advf {
+    color: var(--muted);
   }
   /* A corner chip holds its reason in full: it wraps, and is never cut. */
   .sedge {
