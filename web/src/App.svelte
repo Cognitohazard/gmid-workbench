@@ -34,6 +34,7 @@
     type CharacterizedDevice,
     type ConditionDimension,
     type QAWarning,
+    type Severity,
     type DeviceTable,
     type Grid,
     type SheetDoc,
@@ -2231,6 +2232,11 @@
   <div class="qa error">not imported — {importError}</div>
 {/if}
 {#if device}
+  <!-- A finding's mark: a glyph for an error or a warning, a circled letter for a note. Each sits
+       centred in the same box, so the marks share a column whatever their width. -->
+  {#snippet mark(sev: Severity)}{#if sev === 'info'}<span class="ic">i</span>{:else}{severityMark(
+        sev,
+      )}{/if}{/snippet}
   <!-- The QA summary: one line, opened on click to the findings. Where the table came from is
        under "details" beside the viewer's device select. -->
   <div class="qa sum" class:open={qaOpen} data-qa>
@@ -2257,7 +2263,8 @@
                 ? 'note'
                 : 'ok'}"
           aria-hidden="true"
-          data-qa-mark={qaWorst ?? 'clean'}>{qaWorst ? severityMark(qaWorst) : '✓'}</span
+          data-qa-mark={qaWorst ?? 'clean'}
+          >{#if qaWorst}{@render mark(qaWorst)}{:else}✓{/if}</span
         >
         <span class="qasum"
           >{tables.length}
@@ -2288,7 +2295,7 @@
           class="w {l.severity}"
           data-rule={l.rule}
           title={l.title}
-          ><span class="g" aria-hidden="true">{severityMark(l.severity)}</span>{@html l.html}</span
+          ><span class="g" aria-hidden="true">{@render mark(l.severity)}</span>{@html l.html}</span
         >{/each}
     </div>
   </div>
@@ -2976,9 +2983,15 @@
   .qalist .w.error .g {
     color: var(--fail);
   }
-  /* A note's mark: a letter, in its own circle, so a note never reads as a warning by colour. */
-  .qalist .w.info .g,
-  .qahead .g.note {
+  /* Every mark in one box of the same width, centred, so the marks share a column. */
+  .qalist .w .g,
+  .qahead .g {
+    display: inline-block;
+    width: 1.1em;
+    text-align: center;
+  }
+  /* A note's mark: a letter in its own circle, so a note never reads as a warning by colour. */
+  .ic {
     display: inline-grid;
     place-items: center;
     width: 1.05em;
@@ -2988,6 +3001,10 @@
     font-size: 0.75em;
     font-style: italic;
     font-weight: 600;
+    vertical-align: 0.1em;
+  }
+  .qalist .w.info .g,
+  .qahead .g.note {
     color: var(--muted);
   }
   .qa .qalist .w::before {
