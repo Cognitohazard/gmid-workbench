@@ -356,7 +356,8 @@ test('margin chart: the level physical limits are drawn as one line, the others 
     (await sp.locator('.pchart').getAttribute('data-end-labels')) ?? '[]',
   ) as EndLabel[];
   expect(placed.length).toBeGreaterThanOrEqual(8);
-  for (const p of placed) expect(p.clear, `${p.name} clears every line`).not.toBe(false);
+  for (const p of placed.filter((p) => p.clear !== undefined))
+    expect(p.clear, `${p.name} clears every line`).toBe(true);
   for (const p of placed)
     expect(p.leader || Math.abs(p.labelY - p.exitY) <= 8, `${p.name} sits at its exit`).toBe(true);
   // Slew rate is clipped at the top of the plot, and its name says so.
@@ -367,11 +368,12 @@ test('margin chart: the level physical limits are drawn as one line, the others 
   // A gutter label keeps its bare name, and its clip is marked once inside the plot, at the corner.
   const marks = JSON.parse(
     (await sp.locator('.pchart').getAttribute('data-clip-marks')) ?? '[]',
-  ) as string[];
+  ) as { clip: string; clear: boolean }[];
   const gutterClipped = placed.filter((p) => p.clip && !p.name.endsWith(p.clip));
   expect(gutterClipped.length).toBeGreaterThan(0);
-  for (const p of gutterClipped) expect(marks).toContain(p.clip);
-  expect(new Set(marks).size).toBe(marks.length);
+  for (const p of gutterClipped) expect(marks.map((m) => m.clip)).toContain(p.clip);
+  expect(new Set(marks.map((m) => m.clip)).size).toBe(marks.length);
+  for (const m of marks) expect(m.clear, `the ${m.clip} mark clears every line`).toBe(true);
 });
 
 test('margin chart: a narrow plot still carries two or more x ticks', async ({ page }) => {
@@ -393,5 +395,6 @@ test('margin chart: a narrow plot still carries two or more x ticks', async ({ p
   // Narrow, the labels inside the plot still clear every line.
   await expect(chart).toHaveAttribute('data-end-labels', /slew rate/);
   const placed = JSON.parse((await chart.getAttribute('data-end-labels')) ?? '[]') as EndLabel[];
-  for (const p of placed) expect(p.clear, `${p.name} clears every line`).not.toBe(false);
+  for (const p of placed.filter((p) => p.clear !== undefined))
+    expect(p.clear, `${p.name} clears every line`).toBe(true);
 });

@@ -328,8 +328,8 @@
   function axisOf(
     vals: readonly number[],
     unit: string,
-    conv?: DisplayConversion,
-    room?: (a: string, b: string) => number,
+    conv: DisplayConversion | undefined,
+    room: (a: { text: string; edge: string }, b: { text: string; edge: string }) => number,
   ): { unit: string; ticks: { at: number; text: string; edge: '' | 'lo' | 'hi' }[] } {
     const n = vals.length;
     const shown = conv ? vals.map(conv.to) : [...vals];
@@ -373,23 +373,25 @@
       .sort((p, q) => p.at - q.at);
     const kept: typeof ticks = [];
     for (const t of ticks)
-      if (
-        !kept.length ||
-        !room ||
-        t.at - kept[kept.length - 1].at >= room(kept[kept.length - 1].text, t.text)
-      )
+      if (!kept.length || t.at - kept[kept.length - 1].at >= room(kept[kept.length - 1], t))
         kept.push(t);
     return { unit: title, ticks: kept };
   }
   // The unit as the sweep chart's title spells it (Ω, √Hz); a pure number has none.
   const titleUnit = (u: string): string => (!u || u === '1' ? '' : spellUnit(u));
   // The plane's drawn size, so tick labels are spaced by the room they take: side by side across
-  // (about 7 px a character at the ticks' size, and a gap), a line apart up.
+  // (about 7 px a character at the ticks' size, and a gap; a label at an end of the plane is set
+  // to one side, so all of it lies inward), a line apart up.
   let planeW = $state(0);
   let planeH = $state(0);
   const xAxis = $derived(
     axisOf(map.x, titleUnit(map.unitX), convX, (a, b) =>
-      planeW ? ((a.length + b.length) * 3.5 + 10) / planeW : 1 / 10,
+      planeW
+        ? (a.text.length * (a.edge === 'lo' ? 7 : 3.5) +
+            b.text.length * (b.edge === 'hi' ? 7 : 3.5) +
+            10) /
+          planeW
+        : 1 / 10,
     ),
   );
   const yAxis = $derived(
