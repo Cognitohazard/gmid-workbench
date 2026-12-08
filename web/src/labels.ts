@@ -3,6 +3,7 @@ import {
   DERIVED_QUANTITIES,
   PROVIDE_SEP,
   formatQuantity,
+  spellUnit,
   quantityAvailability,
   simplificationLabel,
   type DeviceTable,
@@ -60,7 +61,8 @@ const SUBSCRIPTED: Readonly<Record<string, string>> = {
   gamma: 'γ',
 };
 
-const escapeHtml = (s: string): string =>
+/** Text made safe for {@html}. */
+export const escapeHtml = (s: string): string =>
   s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] ?? c);
 
 // Fold a qualifier into an already-rendered label's subscript — `g<sub>m</sub>` + "in" →
@@ -222,15 +224,8 @@ export const axisUnit = (name: string): string => baseUnit.get(name) ?? '';
 export const signedRatio = (v: number): string =>
   `${v > 0 ? '+' : ''}${String(Number(v.toPrecision(3)))}`;
 
-/** A namespace unit as a reader writes it: `ohm` → Ω, `^2` → ², `sqrt(Hz)` → √Hz; '' for a pure
- *  number (`1`). */
-function readUnit(u: string): string {
-  if (u === '1') return '';
-  return u
-    .replace(/\bohm\b/g, 'Ω')
-    .replace(/sqrt\(([^)]*)\)/g, '√$1')
-    .replace(/\^2/g, '²');
-}
+/** A namespace unit as a reader writes it (the core's spellUnit). */
+const readUnit = spellUnit;
 
 const quantityUnits: ReadonlyMap<string, string> = new Map(
   [...BASE_QUANTITIES, ...DERIVED_QUANTITIES].map((q) => [q.key, readUnit(q.unit)]),

@@ -5,6 +5,7 @@
   "params": [
     {
       "name": "I_bias",
+      "label": "bias current",
       "value": 10e-6,
       "min": 1e-6,
       "max": 100e-6,
@@ -15,6 +16,7 @@
     },
     {
       "name": "K_bm",
+      "label": "resistor-side width ratio",
       "value": 4,
       "min": 2,
       "max": 16,
@@ -24,6 +26,7 @@
     },
     {
       "name": "R_bias",
+      "label": "bias resistor",
       "value": 5000,
       "min": 100,
       "max": 100000,
@@ -34,6 +37,7 @@
     },
     {
       "name": "V_dm2",
+      "label": "resistor-side drain level",
       "value": 0.9,
       "min": 0.05,
       "max": 1.6,
@@ -44,6 +48,7 @@
     },
     {
       "name": "L",
+      "label": "length",
       "value": 1e-6,
       "min": 0.18e-6,
       "max": 2e-6,
@@ -52,6 +57,7 @@
     },
     {
       "name": "gm_id_bm",
+      "label": "gm/ID of bm",
       "value": 8,
       "min": 4,
       "max": 14,
@@ -68,15 +74,17 @@
         "description": "The diode-connected side of the bottom pair, carrying the loop current. Its transconductance is the one the constant-$g_m$ identity predicts, and its gate-source voltage is the level of the gate wire the two bottom devices share; the wide device's gate-source voltage sits below it by the resistor drop.",
         "polarity": "n",
         "params": [
-          { "name": "I1", "value": 10e-6, "unit": "A", "role": "spec" },
-          { "name": "L1", "value": 1e-6, "unit": "m", "role": "choice" },
-          { "name": "gm_id_1", "value": 8, "unit": "1/V", "role": "choice" }
+          { "name": "I1", "label": "current of 1", "value": 10e-6, "unit": "A", "role": "spec" },
+          { "name": "L1", "label": "L of 1", "value": 1e-6, "unit": "m", "role": "choice" },
+          { "name": "gm_id_1", "label": "gm/ID of 1", "value": 8, "unit": "1/V", "role": "choice" }
         ],
         "givens": { "L": "L1", "id": "I1", "gm_id": "gm_id_1", "diode": true },
         "equations": [],
         "checks": [
           {
             "id": "feasible-inversion",
+            "label": "gm/ID within the table",
+            "unit": "1/V",
             "kind": "physical",
             "lhs": "gm_id_1",
             "op": "<=",
@@ -124,6 +132,8 @@
   "checks": [
     {
       "id": "feasible-inversion",
+      "label": "gm/ID within the table",
+      "unit": "1/V",
       "kind": "physical",
       "lhs": "gm_id",
       "op": "<=",
@@ -132,6 +142,7 @@
     },
     {
       "id": "self-bias-fixed-point",
+      "label": "self-bias loop",
       "kind": "spec",
       "lhs": "delta_vgs",
       "op": "==",
@@ -141,6 +152,7 @@
     },
     {
       "id": "gm-identity",
+      "label": "gm identity",
       "kind": "advisory",
       "lhs": "m1__gm",
       "op": "==",

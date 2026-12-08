@@ -79,6 +79,12 @@ export interface SheetVar {
   unit?: string;
   role?: 'spec' | 'choice';
   note?: string;
+  /** The parameter in the designer's words ("load capacitance", "gain"). The `name` stays the
+   *  scripting name, which expressions read. Display only: the engine never reads it. */
+  label?: string;
+  /** The unit the value is shown and typed in when it is not `unit` (displayConversion): `dB`
+   *  for a gain in V/V, `V/µs` for a slew rate in V/s. The engine still reads `unit`. */
+  displayUnit?: string;
   /**
    * Marks this param as SOLVED FOR the value it must agree with, closing a bias loop the
    * composition DAG cannot express. Children evaluate in document order and can only read
@@ -612,6 +618,14 @@ export interface SheetCheck {
   justification?: string;
   /** One-line physical meaning of the check, for the designer inheriting the sheet. */
   note?: string;
+  /** The check in the designer's words ("gain", "headroom ≥ 0.1 V"). The `id` stays the
+   *  scripting name. Display only. */
+  label?: string;
+  /** The unit both sides are in, where neither side is a parameter or equation that states one
+   *  (checkUnit). Display only. */
+  unit?: string;
+  /** The unit both sides are shown in, when not their own (see SheetVar.displayUnit). */
+  displayUnit?: string;
 }
 
 /**
@@ -1201,12 +1215,14 @@ export const WIRING_DOC_KEYS: readonly string[] = [
 export const WIRING_BLOCK_KEYS: readonly string[] = ['nodes', 'ports'];
 export const WIRING_VAR_KEYS: readonly string[] = ['convention'];
 export const VAR_KEYS: ReadonlySet<string> = new Set<string>([
-  'name', 'value', 'min', 'max', 'unit', 'role', 'note', 'solveFor', 'designConstraint', 'hold', 'class',
+  'name', 'value', 'min', 'max', 'unit', 'role', 'note', 'label', 'displayUnit', 'solveFor',
+  'designConstraint', 'hold', 'class',
   ...WIRING_VAR_KEYS,
 ]); // prettier-ignore
 export const EQUATION_KEYS: ReadonlySet<string> = new Set<string>(['name', 'expr', 'unit', 'note']);
 export const CHECK_KEYS: ReadonlySet<string> = new Set<string>([
-  'id', 'kind', 'lhs', 'op', 'rhs', 'tolPct', 'justification', 'note',
+  'id', 'kind', 'lhs', 'op', 'rhs', 'tolPct', 'justification', 'note', 'label', 'unit',
+  'displayUnit',
 ]); // prettier-ignore
 export const BLOCK_KEYS: ReadonlySet<string> = new Set<string>([
   'name', 'doc', 'ref', 'device', 'params', 'simplifications', ...WIRING_BLOCK_KEYS,

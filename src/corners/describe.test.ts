@@ -347,7 +347,7 @@ group('the margins', () => {
 
   it('names the tightest hard requirement, or the one that fails worst, and where', () => {
     expect(lines(tightestText(agg({ worst: w(0.042) }), device))).toEqual([
-      'The tightest hard requirement is offset-spec, with a margin of 4.2 % at ss 125 °C.',
+      'The tightest hard requirement is offset-spec, with a margin of +4 % at ss 125 °C.',
     ]);
     expect(lines(tightestText(agg({ worst: { ...w(-0.59), key: tt } }), device))).toEqual([
       'offset-spec fails worst, with a margin of −59 % at tt 27 °C.',
@@ -365,7 +365,7 @@ group('the margins', () => {
     expect(lines(said)).toEqual([
       'x sits on its limit at tt 27 °C.',
       'Of the other hard requirements, linrange-spec is the tightest.',
-      'Its margin is 5.8 % at ss 125 °C, range end cm-lo.',
+      'Its margin is +6 % at ss 125 °C, range end cm-lo.',
     ]);
   });
 
@@ -391,7 +391,7 @@ group('the margins', () => {
       'sr-spec sits on its limit at tt 27 °C and ss −40 °C.',
       'gain-spec sits on its limit at tt 27 °C.',
       'cm-not-below sits on its limit at range end cm-lo in tt 27 °C and ss 125 °C.',
-      'Of the other hard requirements, offset-spec is the tightest, with a margin of 4.2 % at ss 125 °C.',
+      'Of the other hard requirements, offset-spec is the tightest, with a margin of +4 % at ss 125 °C.',
     ]);
     const shared = tightestText(
       agg({

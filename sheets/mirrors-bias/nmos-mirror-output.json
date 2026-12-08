@@ -5,6 +5,7 @@
   "params": [
     {
       "name": "K",
+      "label": "mirror ratio",
       "value": 1,
       "unit": "1",
       "role": "choice",
@@ -12,6 +13,7 @@
     },
     {
       "name": "W_ref",
+      "label": "W of ref",
       "value": 1e-6,
       "unit": "m",
       "role": "spec",
@@ -19,6 +21,7 @@
     },
     {
       "name": "vgs_ref",
+      "label": "V_GS of ref",
       "value": 0.61,
       "unit": "V",
       "role": "spec",
@@ -27,6 +30,7 @@
     },
     {
       "name": "L_ref",
+      "label": "L of ref",
       "value": 0.5e-6,
       "unit": "m",
       "role": "choice",
@@ -34,6 +38,7 @@
     },
     {
       "name": "vds",
+      "label": "V_DS",
       "value": 0.9,
       "unit": "V",
       "role": "spec",

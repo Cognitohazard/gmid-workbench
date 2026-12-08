@@ -5,14 +5,23 @@
   "params": [
     {
       "name": "VDD",
+      "label": "supply",
       "value": 1.8,
       "unit": "V",
       "role": "spec",
       "note": "gate drive in the on state"
     },
-    { "name": "C_s", "value": 1e-12, "unit": "F", "role": "spec", "note": "sample capacitor" },
+    {
+      "name": "C_s",
+      "label": "sampling capacitor",
+      "value": 1e-12,
+      "unit": "F",
+      "role": "spec",
+      "note": "sample capacitor"
+    },
     {
       "name": "Ron_target",
+      "label": "on-resistance",
       "value": 2e3,
       "unit": "ohm",
       "role": "spec",
@@ -20,6 +29,7 @@
     },
     {
       "name": "BW_target",
+      "label": "bandwidth",
       "value": 100e6,
       "unit": "Hz",
       "role": "spec",
@@ -27,6 +37,7 @@
     },
     {
       "name": "vn_target",
+      "label": "input noise",
       "value": 100e-6,
       "unit": "V",
       "role": "spec",
@@ -34,6 +45,7 @@
     },
     {
       "name": "dv_inj_target",
+      "label": "charge injection",
       "value": 5e-3,
       "unit": "V",
       "role": "spec",
@@ -41,6 +53,7 @@
     },
     {
       "name": "W_sw",
+      "label": "switch width",
       "value": 10e-6,
       "min": 1e-6,
       "max": 200e-6,
@@ -50,6 +63,7 @@
     },
     {
       "name": "gm_id_on",
+      "label": "gm/ID of the switch",
       "value": 3.5,
       "min": 2.5,
       "max": 8,
@@ -59,6 +73,7 @@
     },
     {
       "name": "vds_test",
+      "label": "triode probe V_DS",
       "value": 0.05,
       "unit": "V",
       "role": "spec",
@@ -67,6 +82,7 @@
     },
     {
       "name": "L",
+      "label": "length",
       "value": 0.18e-6,
       "min": 0.18e-6,
       "max": 2e-6,
@@ -117,6 +133,8 @@
   "checks": [
     {
       "id": "feasible-inversion",
+      "label": "gm/ID within the table",
+      "unit": "1/V",
       "kind": "physical",
       "lhs": "gm_id_on",
       "op": "<=",
@@ -125,6 +143,7 @@
     },
     {
       "id": "ron-spec",
+      "label": "on-resistance",
       "kind": "spec",
       "lhs": "Ron",
       "op": "<=",
@@ -133,6 +152,7 @@
     },
     {
       "id": "bw-spec",
+      "label": "bandwidth",
       "kind": "spec",
       "lhs": "BW",
       "op": ">=",
@@ -141,6 +161,7 @@
     },
     {
       "id": "noise-spec",
+      "label": "noise",
       "kind": "spec",
       "lhs": "vn_kTC",
       "op": "<=",
@@ -149,6 +170,8 @@
     },
     {
       "id": "gate-drive-consistent",
+      "label": "gate driven at VDD",
+      "unit": "V",
       "kind": "advisory",
       "lhs": "abs(vgs - VDD)",
       "op": "<=",
@@ -157,6 +180,7 @@
     },
     {
       "id": "charge-injection",
+      "label": "charge injection",
       "kind": "advisory",
       "lhs": "dv_inj",
       "op": "<=",

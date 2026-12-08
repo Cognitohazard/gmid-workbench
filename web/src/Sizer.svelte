@@ -30,7 +30,7 @@
   import { untrack } from 'svelte';
   import { loadJSON, saveJSON, SIZER_KEY } from './storage';
   import { copyText } from './export';
-  import { fieldMark, fieldText, fieldValue, markInvalid } from './eng';
+  import { fieldMark, fieldText, markInvalid, valueText } from './eng';
 
   // The sizer reads only the active device and the dashboard's shared bias; everything
   // below (geometry, noise, matching) is a pure function of those two. App renders this only
@@ -64,7 +64,7 @@
     const text = saved[k] as string;
     if (text.trim() === '') return text;
     try {
-      return fieldValue(savedSpice ? parseEng(text) : parseSI(text, unit), unit);
+      return fieldText(savedSpice ? parseEng(text) : parseSI(text, unit), unit);
     } catch {
       return text;
     }
@@ -86,7 +86,7 @@
   const BIND_FIELDS = ['gm_id', 'ft', 'gm_gds', 'id', 'gm', 'W'] as const;
   type BindKey = (typeof BIND_FIELDS)[number];
   // Each bindable quantity's unit, shown beside its label. A field's value reads in engineering
-  // notation with its prefix only (fieldValue); a ratio (1/V, V/V) as the number alone.
+  // notation with its prefix only (fieldText); a ratio (1/V, V/V) as the number alone.
   const BIND_UNIT: Record<BindKey, string> = {
     gm_id: '1/V',
     ft: 'Hz',
@@ -220,7 +220,7 @@
         // reports in the quantity that was bound, so this reads back what the user typed.
         err:
           e instanceof LookupRangeError
-            ? `${e.key} ${fieldText(e.target, unitOf(e.key))} is out of reach at this L — it reaches ${fieldText(e.min, unitOf(e.key))} … ${fieldText(e.max, unitOf(e.key))} here`
+            ? `${e.key} ${valueText(e.target, unitOf(e.key))} is out of reach at this L — it reaches ${valueText(e.min, unitOf(e.key))} … ${valueText(e.max, unitOf(e.key))} here`
             : e.message,
         fix: ls.length
           ? `works at L = ${ls.map((l) => formatQuantity(l, 'm')).join(', ')}`
@@ -345,7 +345,7 @@
     },
   );
   const inFco = $derived(
-    fcoTyped ?? (fcoAuto.value !== undefined ? fieldValue(fcoAuto.value, 'Hz') : ''),
+    fcoTyped ?? (fcoAuto.value !== undefined ? fieldText(fcoAuto.value, 'Hz') : ''),
   );
   const avthReason = $derived(reasonOf(inAvth, AVTH_UNIT));
   const abetaReason = $derived(reasonOf(inAbeta, ABETA_UNIT));
@@ -354,7 +354,7 @@
   /** A field's text in the form it was understood, or the text as typed when it cannot be read. */
   const understood = (text: string, unit: string): string => {
     const v = parseNum(text, unit);
-    return v === undefined ? text : fieldValue(v, unit);
+    return v === undefined ? text : fieldText(v, unit);
   };
   /** The corner the band integral reads: the typed one, else the table's, header's or generic. */
   const fcInUse = $derived(fcoTyped !== null ? parseNum(fcoTyped, 'Hz') : fcoAuto.value);
@@ -472,7 +472,7 @@
     const reason =
       reasonOf(el.value, unit) ?? (el.value.trim() === '' ? 'empty: type a number' : null);
     if (reason !== null) {
-      markInvalid(el, `${reason}; still ${fieldText(sharedBias[axis] ?? 0, unit)}`);
+      markInvalid(el, `${reason}; still ${valueText(sharedBias[axis] ?? 0, unit)}`);
       return;
     }
     markInvalid(el, null);
@@ -487,8 +487,8 @@
           ? `${axis} = ${formatQuantity(v, axisUnit(axis))} is outside the table — clamped to ${formatQuantity(c, axisUnit(axis))}`
           : null;
       sharedBias[axis] = c;
-      el.value = fieldValue(c, unit);
-    } else el.value = fieldValue(sharedBias[axis] ?? 0, unit);
+      el.value = fieldText(c, unit);
+    } else el.value = fieldText(sharedBias[axis] ?? 0, unit);
   }
 
   // Finger realization of the sized W (the width-scaling caveat: realize table-derived
@@ -585,7 +585,7 @@
       <span class="k">{@html qLabel(k)} <span class="u">{BIND_UNIT[k]}</span></span>
       {#if st === 'solved'}
         <input
-          value={v === undefined ? '' : fieldValue(v, BIND_UNIT[k])}
+          value={v === undefined ? '' : fieldText(v, BIND_UNIT[k])}
           placeholder="—"
           readonly
           title={v === undefined && missingOf(k)
@@ -599,7 +599,7 @@
           spellcheck="false"
           onchange={() => {
             const v = parseNum(bind[k], BIND_UNIT[k]);
-            if (v !== undefined) bind[k] = fieldValue(v, BIND_UNIT[k]); // what was understood
+            if (v !== undefined) bind[k] = fieldText(v, BIND_UNIT[k]); // what was understood
           }}
         />
       {/if}
@@ -623,7 +623,7 @@
   <div class="row" data-out={key}>
     <label class="fld solved">
       <span class="k">{@html label} <span class="u">{unit}</span></span>
-      <input value={v === undefined ? '' : fieldValue(v, unit)} placeholder="—" readonly />
+      <input value={v === undefined ? '' : fieldText(v, unit)} placeholder="—" readonly />
     </label>
   </div>
 {/snippet}
@@ -692,7 +692,7 @@
                 ><span class="k">{@html qLabel(k)} <span class="u">{axisUnit(k)}</span></span>
                 <input
                   use:fieldMark={v}
-                  value={fieldValue(v, axisUnit(k))}
+                  value={fieldText(v, axisUnit(k))}
                   spellcheck="false"
                   onchange={(e) => setBiasField(k, e.currentTarget as HTMLInputElement)}
                 /></label
@@ -739,7 +739,7 @@
                 oninput={(e) => (fcoTyped = e.currentTarget.value)}
                 onchange={() => {
                   const v = fcoTyped === null ? undefined : parseNum(fcoTyped, 'Hz');
-                  if (v !== undefined) fcoTyped = fieldValue(v, 'Hz');
+                  if (v !== undefined) fcoTyped = fieldText(v, 'Hz');
                 }}
                 placeholder="Hz · e.g. 1 MHz"
                 spellcheck="false"

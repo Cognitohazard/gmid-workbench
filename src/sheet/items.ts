@@ -2,6 +2,7 @@
 // the evaluation's own records: the causes its searches wrote, its device's sizing, its equations
 // and the names it withheld, its checks, and its blocks' own lists under their names.
 
+import { checkUnit } from './labels';
 import { CONSTANTS } from '../constants';
 import {
   CHECK_OPS,
@@ -14,7 +15,6 @@ import {
   PROVIDE_SEP,
   REGION_CHECK_ID,
   unfoundIn,
-  unitOfSides,
   type Region,
   type SheetBlockReport,
   type SheetDoc,
@@ -357,7 +357,13 @@ export function itemsOf(doc: SheetDoc, res: SheetResult): Item[] {
           // The check a declared region adds compares two voltages of the device.
           ...(r.id === REGION_CHECK_ID && isRegion(doc.givens?.region)
             ? { unit: 'V', region: doc.givens.region }
-            : { unit: unitOfSides(doc, lhs, rhs) }),
+            : {
+                unit: checkUnit(doc, {
+                  lhs,
+                  rhs,
+                  unit: doc.checks.find((c) => c.id === r.id)?.unit,
+                }),
+              }),
         }),
       });
       continue;
@@ -969,6 +975,7 @@ export const FINDING_CAUSES: Readonly<Record<string, FindingRead>> = {
   'sheet-passthrough': 'never-an-error',
   'sheet-pinned': 'never-an-error',
   'sheet-polarity': 'never-an-error',
+  'sheet-display-unit': 'never-an-error',
   'sheet-provide': 'never-an-error',
   'sheet-provide-coverage': 'never-an-error',
   'sheet-table-temperature': 'never-an-error',

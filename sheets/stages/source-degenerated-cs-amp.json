@@ -3,9 +3,10 @@
   "description": "A common-source stage with a source-degeneration resistor $R_s$. The degeneration lowers the effective transconductance to $G_m = g_m/(1 + (g_m + g_{mb})*R_s)$ and raises the device output resistance by the same factor, so into an ideal load the intrinsic gain is unchanged; the payoff is linearity, since the stage transconductance is set by the (linear) resistor rather than the (nonlinear) device $g_m$. The cost is $R_s$'s own $4kT*R_s$ thermal noise, which reaches the input scaled by $(g_m + g_{mb})/g_m$, because the source drives the channel through the body as well as the gate. The device source sits $I_{bias}*R_s$ above ground, so its givens declare $V_{SB} = I_{bias}*R_s$ (body grounded) — and the resistor degenerates the source-body generator $g_{mb}$ along with $g_m$, since both currents flow through it. A table that carries no $g_{mb}$ column leaves the gain equations unresolved rather than quietly dropping the term. The gate is a port, driven by the stage before it; the drain is held at $V_{out}$, which the circuit outside the sheet sets, and $R_{load}$ is the small-signal load at the output, not a pull-up drawn from the supply. Nothing is solved. Sweep $R_s$ to trade gain and noise against linearity.",
   "polarity": "n",
   "params": [
-    { "name": "VDD", "value": 1.8, "unit": "V", "role": "spec" },
+    { "name": "VDD", "label": "supply", "value": 1.8, "unit": "V", "role": "spec" },
     {
       "name": "V_out",
+      "label": "output level",
       "value": 0.9,
       "min": 0.2,
       "max": 1.6,
@@ -16,6 +17,7 @@
     },
     {
       "name": "R_load",
+      "label": "load resistor",
       "value": 100e3,
       "unit": "ohm",
       "role": "spec",
@@ -23,20 +25,25 @@
     },
     {
       "name": "Av_target",
+      "label": "gain",
       "value": 8,
       "unit": "V/V",
+      "displayUnit": "dB",
       "role": "spec",
       "note": "DC gain target: 8 (18 dB), the modest gain a degenerated stage keeps once the resistor has bought its linearity, the class of a linear front end or a variable-gain cell. An example, to be replaced with the design's own spec"
     },
     {
       "name": "vn_target",
+      "label": "input noise",
       "value": 30e-9,
       "unit": "V/sqrt(Hz)",
+      "displayUnit": "nV/sqrt(Hz)",
       "role": "spec",
       "note": "input-referred thermal density budget"
     },
     {
       "name": "I_bias",
+      "label": "bias current",
       "value": 20e-6,
       "min": 2e-6,
       "max": 200e-6,
@@ -46,6 +53,7 @@
     },
     {
       "name": "gm_id",
+      "label": "gm/ID",
       "value": 12,
       "min": 6,
       "max": 18,
@@ -54,6 +62,7 @@
     },
     {
       "name": "L",
+      "label": "length",
       "value": 0.5e-6,
       "min": 0.18e-6,
       "max": 2e-6,
@@ -62,6 +71,7 @@
     },
     {
       "name": "R_s",
+      "label": "degeneration resistor",
       "value": 2e3,
       "min": 100,
       "max": 50e3,
@@ -132,15 +142,25 @@
   "checks": [
     {
       "id": "feasible-inversion",
+      "label": "gm/ID within the table",
+      "unit": "1/V",
       "kind": "physical",
       "lhs": "gm_id",
       "op": "<=",
       "rhs": "ceiling",
       "note": "gm/ID cannot exceed the weak-inversion ceiling of the data"
     },
-    { "id": "gain-spec", "kind": "spec", "lhs": "Av", "op": ">=", "rhs": "Av_target" },
+    {
+      "id": "gain-spec",
+      "label": "gain",
+      "kind": "spec",
+      "lhs": "Av",
+      "op": ">=",
+      "rhs": "Av_target"
+    },
     {
       "id": "noise-spec",
+      "label": "noise",
       "kind": "advisory",
       "lhs": "vn_in",
       "op": "<=",

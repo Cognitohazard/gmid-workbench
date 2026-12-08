@@ -9,6 +9,7 @@
     lookup,
     subsample,
     formatQuantity,
+    quantityLabel,
     parseSI,
     noiseLabel,
     noiseSource,
@@ -33,7 +34,7 @@
   import { copyText, download } from './export';
   import { viridis, viridisGradient, viridisSpan, LARGE_FAMILY } from './colormap';
   import { axisUnit, qLabel, qPlain, quantityUnit } from './labels';
-  import { fieldMark, fieldText, markInvalid } from './eng';
+  import { fieldMark, valueText, markInvalid } from './eng';
   import { QUANTITY_HELP, CONTROL_HELP } from './help';
   import { disabledWhy } from './disabled';
   import Help from './Help.svelte';
@@ -554,21 +555,8 @@
 
   // The chart's header: what it plots, and the slice of the table it is read at — the device and
   // every bias held fixed — so a screenshot or an exported image carries both.
-  const TITLES: Readonly<Record<string, string>> = {
-    id_w: 'Current density',
-    ft: 'Transit frequency',
-    gm_gds: 'Intrinsic gain',
-    av0: 'Intrinsic gain',
-    vstar: 'Overdrive voltage V*',
-    vnth_m: 'Input-referred thermal noise',
-    vnth: 'Input-referred thermal noise',
-    id: 'Drain current',
-    gm: 'Transconductance',
-    gm_id: 'Transconductance efficiency',
-    vgs: 'Gate–source voltage',
-  };
   const chartTitle = $derived(
-    TITLES[cfg.yExpr] ?? `${qPlain(cfg.yExpr)} against ${qPlain(cfg.xExpr)}`,
+    quantityLabel(cfg.yExpr) ?? `${qPlain(cfg.yExpr)} against ${qPlain(cfg.xExpr)}`,
   );
   /** The slice, as label and value pairs after the device: each bias held fixed. */
   const sliceParts = $derived(
@@ -781,7 +769,7 @@
     }
     markInvalid(el, null);
     const include = values.slice(0, 32);
-    el.value = include.map((v) => fieldText(v, famUnit)).join(', ');
+    el.value = include.map((v) => valueText(v, famUnit)).join(', ');
     onChange({ legend: { ...lg, include } });
   }
 </script>
@@ -892,11 +880,9 @@
 />
 
 <div class="panel" class:many={shownGroups.length > 1}>
-  <div class="ptools">
-    {#if cfg.render === 'sheet'}
-      <span class="grow"></span>
-      <button class="rm" onclick={onRemove} title="remove panel">×</button>
-    {:else}
+  <!-- A sheet's own header carries its close button; the tools row is a chart's. -->
+  <div class="ptools" hidden={cfg.render === 'sheet'}>
+    {#if cfg.render !== 'sheet'}
       {@render axis('y', 'Y')}
       {@render axis('x', 'X')}
       <select
@@ -947,7 +933,7 @@
               placeholder="include e.g. 0.5, 0.7"
               title="family values to always show"
               use:fieldMark={lg.include}
-              value={lg.include.map((v) => fieldText(v, famUnit)).join(', ')}
+              value={lg.include.map((v) => valueText(v, famUnit)).join(', ')}
               onchange={(e) => commitIncludes(e.currentTarget, lg)}
             />
             <span class="of">{built.ov.famValues.length} total</span>
@@ -1108,10 +1094,14 @@
         onSweep={(s) => onChange({ sheetSweep: s })}
         onSweep2={(s) => onChange({ sheetSweep2: s })}
         onDismissCornersBefore={() => onChange({ cornersBefore: undefined })}
+        {onRemove}
         {open}
       />
     {:else}
-      <p class="perr">this panel has no sheet</p>
+      <p class="perr">
+        this panel has no sheet <button class="rm" onclick={onRemove} title="remove panel">×</button
+        >
+      </p>
     {/if}
   {:else if cfg.render === 'chart'}
     <div class="plotwrap">

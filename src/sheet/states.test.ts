@@ -1371,6 +1371,10 @@ group('the texts the audit of the item data asked for', () => {
     expect(verdictText(v).map(lineText)).toEqual([
       'The verdict is undetermined, because a and c are held and not solved.',
     ]);
+    // For a reader that names the verdict itself, the same clause without the lead.
+    expect(verdictText(v, [], { lead: false }).map(lineText)).toEqual([
+      'a and c are held and not solved.',
+    ]);
   });
 
   it('says what kind of entry is not well formed, and what a tolerance must be', () => {

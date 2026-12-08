@@ -17,6 +17,7 @@ import {
   metaScalars,
 } from '../derive';
 import { BASE_QUANTITIES } from '../namespace';
+import { formatQuantity } from '../units';
 
 /** Why a chart draws no curve where X does not move along the sweep, and what to do instead. */
 export const constantXText = (xExpr: string, sweepName: string): string =>
@@ -387,8 +388,11 @@ export function pinnedElsewhere(
   famName: string | null,
 ): string[] {
   const out: string[] = [];
-  const num = (v: number): string => String(+v.toPrecision(6));
   for (const a of table.grid.axes) {
+    // A value as every reader writes one: engineering notation with the axis's unit.
+    const unit = BASE_QUANTITIES.find((q) => q.key === a.name)?.unit;
+    // Six figures, so a pin just past an end reads apart from the end it is read at.
+    const num = (v: number): string => formatQuantity(v, unit, 6);
     if (a.name === sweepName || a.name === famName) continue;
     const lo = a.values[0];
     const hi = a.values[a.values.length - 1];

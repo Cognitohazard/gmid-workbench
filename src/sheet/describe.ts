@@ -6,9 +6,17 @@ import type { LevelRefusal, NetlistAbout, OutsideTable, PlacementFault } from '.
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
 import { amps } from './nodes';
 import { formatQuantity } from '../units';
-import { apartText, quantityText, rangeText, residualText, sideText, withMinus } from './quantity';
+import {
+  apartText,
+  marginText,
+  quantityText,
+  rangeText,
+  residualText,
+  sideText,
+  withMinus,
+} from './quantity';
 
-export { quantityText, rangeText, residualText } from './quantity';
+export { marginText, quantityText, rangeText, residualText } from './quantity';
 import {
   andList,
   AXES_LOCATION,
@@ -563,6 +571,12 @@ const advice = (l: Line): Line => {
   ADVICE.add(l);
   return l;
 };
+
+/** A finding's lines as a reader shows them: where it names its fix, the text without its own
+ *  advice and then the fix, so the change reads once; else its whole text. The app and a script
+ *  read a finding through this one rule. */
+export const findingLines = (f: FindingText): readonly Line[] =>
+  f.fix ? [...f.body, f.fix] : f.segments;
 
 const finding = (name: string, segments: readonly Line[], fix?: Line): FindingText => {
   const body = fix ? segments.filter((l) => !ADVICE.has(l)) : segments;
@@ -1978,10 +1992,18 @@ const REQUIRES: Record<CheckOp, string> = {
 /** The margin as a percentage of the limit; none against a limit of zero, where it would only
  *  repeat the value the line before gives. */
 function marginLine(d: FailsData): Line[] {
-  const sign = d.margin >= 0 ? '+' : '−';
-  return Math.abs(d.rhs) > 0
-    ? [t`The margin is ${sign}${quantityText(Math.abs(d.marginPct) * 100)} %.`]
-    : [];
+  return Math.abs(d.rhs) > 0 ? [t`The margin is ${marginText(d.marginPct)}.`] : [];
+}
+
+/**
+ * A failed check in one line, as a verdict's lead reads it: the check, its value against its
+ * limit, and the margin — "offset 16.17 mV against at most 10 mV, margin −62 %". `side` writes a
+ * value of the check's sides (a reader passes its display unit); the check is a named segment the
+ * reader shows by its label. The full statement (failsText) stays the item's own text.
+ */
+export function failsBrief(d: FailsData, ref: ItemRef, side: (v: number) => string): Line {
+  const margin = Math.abs(d.rhs) > 0 ? t`, margin ${marginText(d.marginPct)}` : t``;
+  return t`${itemName(ref)} ${side(d.lhs)} against ${requires(d.text.op)} ${side(d.rhs)}${margin}`;
 }
 
 function failsText(d: FailsData, ref?: ItemRef): Line[] {
@@ -2020,9 +2042,7 @@ export function failsSummary(item: Item): string | undefined {
     return undefined;
   const d = item.cause.data;
   const left = isName(d.text.lhs) ? nameText(d.text.lhs) : t`the left side`;
-  const sign = d.margin >= 0 ? '+' : '−';
-  const margin =
-    Math.abs(d.rhs) > 0 ? `, margin ${sign}${quantityText(Math.abs(d.marginPct) * 100)} %` : '';
+  const margin = Math.abs(d.rhs) > 0 ? `, margin ${marginText(d.marginPct)}` : '';
   return lineText([
     ...itemName(item),
     ...t`${' fails: '}${left} ${quantityText(d.lhs, d.unit)} against ${requires(d.text.op)} ${quantityText(d.rhs, d.unit)}${margin}`,
@@ -2534,8 +2554,14 @@ function heldText(r: ItemRef, a: Extract<Attributes, { kind: 'held' }>): Finding
 }
 
 /** Why a verdict is what it is, where a line says more than its word: for each value the run held
- *  instead of solving, that the verdict is undetermined because of it. */
-export function verdictText(v: Verdict<string>, within: readonly string[] = []): readonly Line[] {
+ *  instead of solving, that the verdict is undetermined because of it. With `lead: false` the
+ *  lines leave out "The verdict is undetermined, because", for a reader that names the verdict
+ *  itself, and leave each failed item to that item's own text. */
+export function verdictText(
+  v: Verdict<string>,
+  within: readonly string[] = [],
+  { lead = true }: { lead?: boolean } = {},
+): readonly Line[] {
   // A block's verdict names what it rests on by its path from the top, as describe does.
   const rooted = <R extends ItemRef>(r: R): R =>
     within.length ? { ...r, path: [...within, ...r.path] } : r;
@@ -2543,19 +2569,31 @@ export function verdictText(v: Verdict<string>, within: readonly string[] = []):
   const lines: Line[] = [];
   if (held.length) {
     const names = andLines(held.map((r) => inBlock(r.name, r.path, r)));
+    const are = held.length > 1 ? 'are' : 'is';
     lines.push(
-      t`The verdict is ${VERDICT_WORDS.undetermined}, because ${names} ${held.length > 1 ? 'are' : 'is'} held and not solved.`,
+      lead
+        ? t`The verdict is ${VERDICT_WORDS.undetermined}, because ${names} ${are} held and not solved.`
+        : t`${names} ${are} held and not solved.`,
     );
   }
   // An undetermined verdict gives one clause for each failed item it rests on: a range end's own
   // item by the end's name.
+  // Without the lead, a reader that names the verdict itself gives a top-level item's own text, so
+  // only an item inside a block (told in full in that block) and a range end's malformed entry
+  // (which has no text of its own) are said here, as a sentence of their own.
   if (v.verdict === 'undetermined')
-    for (const f of v.failed.map(rooted))
-      lines.push(
+    for (const f of v.failed.map(rooted)) {
+      if (!lead && f.end === undefined && !f.path.length) continue;
+      const clause =
         f.end !== undefined
-          ? t`The verdict is ${VERDICT_WORDS.undetermined}, because the entry of range end ${nm(f.end)} is not well formed.`
-          : t`The verdict is ${VERDICT_WORDS.undetermined}, because ${withheldClause({ kind: f.kind, path: f.path, name: f.name, cause: f.cause.kind })}.`,
+          ? t`the entry of range end ${nm(f.end)} is not well formed`
+          : withheldClause({ kind: f.kind, path: f.path, name: f.name, cause: f.cause.kind });
+      lines.push(
+        lead
+          ? t`The verdict is ${VERDICT_WORDS.undetermined}, because ${clause}.`
+          : upperFirst(t`${clause}.`),
       );
+    }
   return distinctLines(lines);
 }
 

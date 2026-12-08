@@ -3,9 +3,17 @@
   "description": "The classic two-stage Miller operational transconductance amplifier: a differential input stage (input pair + current-mirror load) driving a common-source second stage, with a compensation capacitor $C_c$ bridging the second stage (Miller pole-splitting). $C_c$ is the compensation knob: it sets the dominant pole and hence the unity-gain bandwidth GBW = $g_{m1}/(2*\\pi*C_c)$. The feedforward path through $C_c$ creates a right-half-plane zero $z = g_{m2}/C_c$ that erodes phase; the $R_z = 1/g_{m2}$ nulling resistor removes it. The phase-margin and second-pole equations are ESTIMATE-grade small-signal approximations for sizing intuition — the simulator owns stability sign-off. The first stage is drawn with both of its sides, because they do not sit at the same voltages. On the diode side the mirror device's drain is its own gate, one diode drop below the supply. On the output side the mirror's output device and the pair's output-side device share a drain that is the second stage's gate, so it sits one second-stage $V_{GS}$ below the supply instead. The stage is drawn at rest, as the feedback around the amplifier holds it: the output, and with it the second stage's gate, sits where the loop puts it, and the two inputs sit apart by whatever offset that takes. The currents are stated the way the circuit sets them: the bias reference is programmed with $I_1$, the tail device shares that reference's gate and width, the two input devices are one width and carry what the tail delivers between them, each its own share, and the second stage carries what its load delivers: the load is a second mirror output of the same reference, on its gate at $K_2$ times its width, so the stage-2 current is $K_2 I_1$ less that mirror's drain-voltage error, and the second-stage device is handed it. The mirror's output device is tied to its diode-side partner — the same width at the same gate-source voltage — and its current is read from the table at its own drain voltage. The share is solved, by a design constraint, so that the currents at the stage-1 output balance: the pair's output-side device takes exactly what the mirror's output device returns. Wherever the two levels differ, the two input devices then need different gate-source voltages for their currents, and the systematic-offset equation reports that difference directly. Entered from the COMMON MODE like the 5T: the input pair's tail node is solved by a second design constraint so the produced $CM_{in}$, the tail node plus the mean of the two gate-source voltages, equals $CM_{dc}$, fixing the pair's body bias and both drain-source voltages outright. Every bias gate is drawn — the tail device and the second-stage load on the bias reference's gate, the mirror's output device on its diode side's — so the only ports are the two input gates, which the application drives. On the demo NMOS table every device sizes against the same data, so the sign params stay at +1.",
   "polarity": "n",
   "params": [
-    { "name": "VDD", "value": 1.8, "unit": "V", "role": "spec", "class": "independent" },
+    {
+      "name": "VDD",
+      "label": "supply",
+      "value": 1.8,
+      "unit": "V",
+      "role": "spec",
+      "class": "independent"
+    },
     {
       "name": "CL",
+      "label": "load capacitance",
       "value": 5e-12,
       "unit": "F",
       "role": "spec",
@@ -13,13 +21,16 @@
     },
     {
       "name": "Av_target",
+      "label": "gain",
       "value": 100,
       "unit": "V/V",
+      "displayUnit": "dB",
       "role": "spec",
       "note": "two-stage DC gain target: 100 (40 dB), a 1 % static error in unity feedback, is a loose floor for a general-purpose two-stage amplifier, which commonly reaches 60 to 80 dB. An example, to be replaced with the design's own spec"
     },
     {
       "name": "GBW_target",
+      "label": "GBW",
       "value": 5e6,
       "unit": "Hz",
       "role": "spec",
@@ -27,6 +38,7 @@
     },
     {
       "name": "PM_target",
+      "label": "phase margin",
       "value": 45,
       "unit": "deg",
       "role": "spec",
@@ -34,13 +46,16 @@
     },
     {
       "name": "SR_target",
+      "label": "slew rate",
       "value": 5e6,
       "unit": "V/s",
+      "displayUnit": "V/µs",
       "role": "spec",
       "note": "slew-rate target: 5 V/us moves a 1 V step in 200 ns, in keeping with a few-megahertz general-purpose amplifier driving 5 pF. An example, to be replaced with the design's own spec"
     },
     {
       "name": "C1_est",
+      "label": "stage-1 output capacitance",
       "value": 0.5e-12,
       "unit": "F",
       "role": "spec",
@@ -48,6 +63,7 @@
     },
     {
       "name": "CM_dc",
+      "label": "input CM",
       "value": 1.0,
       "min": 0.7,
       "max": 1.3,
@@ -58,6 +74,7 @@
     },
     {
       "name": "V_tail",
+      "label": "tail node",
       "value": 0.4,
       "min": 0.1,
       "max": 0.5,
@@ -68,6 +85,7 @@
     },
     {
       "name": "Cc",
+      "label": "compensation capacitor",
       "value": 3e-12,
       "min": 0.5e-12,
       "max": 20e-12,
@@ -77,6 +95,7 @@
     },
     {
       "name": "I1",
+      "label": "reference current",
       "value": 20e-6,
       "min": 4e-6,
       "max": 200e-6,
@@ -87,6 +106,7 @@
     },
     {
       "name": "K2",
+      "label": "stage-2 mirror ratio",
       "value": 3,
       "min": 1,
       "max": 16,
@@ -96,6 +116,7 @@
     },
     {
       "name": "out_share",
+      "label": "output-side share",
       "value": 0.5,
       "min": 0.01,
       "max": 0.99,
@@ -106,6 +127,7 @@
     },
     {
       "name": "gm_id_in",
+      "label": "gm/ID of in",
       "value": 12,
       "min": 6,
       "max": 18,
@@ -115,6 +137,7 @@
     },
     {
       "name": "gm_id_ld1",
+      "label": "gm/ID of ld1",
       "value": 8,
       "min": 4,
       "max": 14,
@@ -124,6 +147,7 @@
     },
     {
       "name": "gm_id_tail",
+      "label": "gm/ID of tail",
       "value": 10,
       "min": 4,
       "max": 16,
@@ -133,6 +157,7 @@
     },
     {
       "name": "gm_id_s2",
+      "label": "gm/ID of s2",
       "value": 12,
       "min": 6,
       "max": 18,
@@ -140,9 +165,18 @@
       "role": "choice",
       "note": "stage-2 device inversion"
     },
-    { "name": "L_in", "value": 0.5e-6, "min": 0.18e-6, "max": 2e-6, "unit": "m", "role": "choice" },
+    {
+      "name": "L_in",
+      "label": "L of in",
+      "value": 0.5e-6,
+      "min": 0.18e-6,
+      "max": 2e-6,
+      "unit": "m",
+      "role": "choice"
+    },
     {
       "name": "L_ld1",
+      "label": "L of ld1",
       "value": 0.5e-6,
       "min": 0.18e-6,
       "max": 2e-6,
@@ -151,6 +185,7 @@
     },
     {
       "name": "L_tail",
+      "label": "L of tail",
       "value": 0.5e-6,
       "min": 0.18e-6,
       "max": 2e-6,
@@ -158,9 +193,18 @@
       "role": "choice",
       "note": "length of the bias reference, the tail device and the second-stage load, which mirror at one length: longer shrinks each mirror's drain-voltage error and the load's output conductance"
     },
-    { "name": "L_s2", "value": 0.5e-6, "min": 0.18e-6, "max": 2e-6, "unit": "m", "role": "choice" },
+    {
+      "name": "L_s2",
+      "label": "L of s2",
+      "value": 0.5e-6,
+      "min": 0.18e-6,
+      "max": 2e-6,
+      "unit": "m",
+      "role": "choice"
+    },
     {
       "name": "V_out2",
+      "label": "stage-2 output level",
       "value": 0.9,
       "min": 0.6,
       "max": 1.2,
@@ -171,6 +215,7 @@
     },
     {
       "name": "out_sign",
+      "label": "V_DS sign of out (+1 n-style, −1 signed p)",
       "value": 1,
       "unit": "1",
       "role": "spec",
@@ -179,6 +224,7 @@
     },
     {
       "name": "ld1o_sign",
+      "label": "V_DS sign of ld1o (+1 n-style, −1 signed p)",
       "value": 1,
       "unit": "1",
       "role": "spec",
@@ -187,6 +233,7 @@
     },
     {
       "name": "vos_sys_target",
+      "label": "systematic offset",
       "value": 1e-3,
       "unit": "V",
       "role": "spec",
@@ -209,6 +256,7 @@
         "params": [
           {
             "name": "Wx",
+            "label": "width",
             "value": 1e-6,
             "unit": "m",
             "role": "spec",
@@ -216,13 +264,21 @@
           },
           {
             "name": "vgsx",
+            "label": "V_GS",
             "value": 0.6,
             "unit": "V",
             "role": "spec",
             "note": "the bias reference's gate voltage — the gate wire the two share"
           },
-          { "name": "Lx", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "vx", "value": 0.4, "unit": "V", "role": "spec", "note": "the tail node" }
+          { "name": "Lx", "label": "length", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          {
+            "name": "vx",
+            "label": "V_DS",
+            "value": 0.4,
+            "unit": "V",
+            "role": "spec",
+            "note": "the tail node"
+          }
         ],
         "givens": { "L": "Lx", "W": "Wx", "vgs": "vgsx", "vds": "vx", "region": "saturation" },
         "equations": [],
@@ -245,15 +301,17 @@
         "description": "The diode-connected side of the stage-1 current-mirror load. It carries the current of the input device below it — what the tail delivers less the output-side device's share — and its drain is its gate, so it sits one $V_{GS}$ below the supply whatever the stage-1 output does. That gate is the mirror node: this device's width and gate voltage are what the output side copies.",
         "polarity": "p",
         "params": [
-          { "name": "Ix", "value": 10e-6, "unit": "A", "role": "spec" },
-          { "name": "Lx", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gx", "value": 8, "unit": "1/V", "role": "choice" }
+          { "name": "Ix", "label": "current", "value": 10e-6, "unit": "A", "role": "spec" },
+          { "name": "Lx", "label": "length", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          { "name": "gx", "label": "gm/ID", "value": 8, "unit": "1/V", "role": "choice" }
         ],
         "givens": { "L": "Lx", "id": "Ix", "gm_id": "gx", "diode": true },
         "equations": [],
         "checks": [
           {
             "id": "feasible-inversion",
+            "label": "gm/ID within the table",
+            "unit": "1/V",
             "kind": "physical",
             "lhs": "gx",
             "op": "<=",
@@ -272,11 +330,12 @@
         "description": "The second-stage gain device carrying the full stage-2 current — what its load delivers — at the output DC level. Its gm sets the RHP zero, the second pole, and the nulling resistor; its gate capacitance dominates the stage-1 output node cap.",
         "polarity": "p",
         "params": [
-          { "name": "Ix", "value": 60e-6, "unit": "A", "role": "spec" },
-          { "name": "Lx", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gx", "value": 12, "unit": "1/V", "role": "choice" },
+          { "name": "Ix", "label": "current", "value": 60e-6, "unit": "A", "role": "spec" },
+          { "name": "Lx", "label": "length", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          { "name": "gx", "label": "gm/ID", "value": 12, "unit": "1/V", "role": "choice" },
           {
             "name": "vx",
+            "label": "V_DS",
             "value": 0.9,
             "unit": "V",
             "role": "spec",
@@ -288,6 +347,8 @@
         "checks": [
           {
             "id": "feasible-inversion",
+            "label": "gm/ID within the table",
+            "unit": "1/V",
             "kind": "physical",
             "lhs": "gx",
             "op": "<=",
@@ -313,6 +374,7 @@
         "params": [
           {
             "name": "Wx",
+            "label": "width",
             "value": 0.3e-6,
             "unit": "m",
             "role": "spec",
@@ -320,14 +382,16 @@
           },
           {
             "name": "vgsx",
+            "label": "V_GS",
             "value": 0.7,
             "unit": "V",
             "role": "spec",
             "note": "the diode side's gate voltage — the mirror node the two share, in the sign convention of the diode side's table"
           },
-          { "name": "Lx", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          { "name": "Lx", "label": "length", "value": 0.5e-6, "unit": "m", "role": "choice" },
           {
             "name": "vx",
+            "label": "V_DS",
             "value": 0.57,
             "unit": "V",
             "role": "spec",
@@ -354,17 +418,25 @@
         "description": "The input device whose drain is the stage-1 output — the second stage's gate — sized at its share of what the tail delivers. The pair's two devices share a gate drive and a source but not a drain, so the tail current does not split evenly between them, and this is the one whose output conductance loads the first-stage gain. Its source sits at the tail node — that is its body bias — and its drain-source voltage is what is left between the stage-1 output and that source. Its width is what its partner on the diode side copies; its gate-source voltage differs from its partner's by the input offset that holds the stage-1 output where it is.",
         "polarity": "n",
         "params": [
-          { "name": "Ix", "value": 10e-6, "unit": "A", "role": "spec" },
-          { "name": "Lx", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gx", "value": 12, "unit": "1/V", "role": "choice" },
+          { "name": "Ix", "label": "current", "value": 10e-6, "unit": "A", "role": "spec" },
+          { "name": "Lx", "label": "length", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          { "name": "gx", "label": "gm/ID", "value": 12, "unit": "1/V", "role": "choice" },
           {
             "name": "vx",
+            "label": "V_DS",
             "value": 0.87,
             "unit": "V",
             "role": "spec",
             "note": "from the stage-1 output down to the tail node"
           },
-          { "name": "vsbx", "value": 0.4, "unit": "V", "role": "spec", "note": "the tail node" }
+          {
+            "name": "vsbx",
+            "label": "V_SB",
+            "value": 0.4,
+            "unit": "V",
+            "role": "spec",
+            "note": "the tail node"
+          }
         ],
         "givens": {
           "L": "Lx",
@@ -378,6 +450,8 @@
         "checks": [
           {
             "id": "feasible-inversion",
+            "label": "gm/ID within the table",
+            "unit": "1/V",
             "kind": "physical",
             "lhs": "gx",
             "op": "<=",
@@ -404,6 +478,7 @@
         "params": [
           {
             "name": "Wx",
+            "label": "width",
             "value": 0.8e-6,
             "unit": "m",
             "role": "spec",
@@ -411,6 +486,7 @@
           },
           {
             "name": "Ix",
+            "label": "current",
             "value": 10e-6,
             "unit": "A",
             "role": "spec",
@@ -418,12 +494,14 @@
           },
           {
             "name": "Lx",
+            "label": "length",
             "value": 0.5e-6,
             "unit": "m",
             "role": "choice"
           },
           {
             "name": "vx",
+            "label": "V_DS",
             "value": 0.77,
             "unit": "V",
             "role": "spec",
@@ -431,6 +509,7 @@
           },
           {
             "name": "vsbx",
+            "label": "V_SB",
             "value": 0.4,
             "unit": "V",
             "role": "spec",
@@ -590,6 +669,7 @@
   "checks": [
     {
       "id": "gain-spec",
+      "label": "gain",
       "kind": "spec",
       "lhs": "Av",
       "op": ">=",
@@ -598,6 +678,7 @@
     },
     {
       "id": "sr-spec",
+      "label": "slew rate",
       "kind": "spec",
       "lhs": "SR",
       "op": ">=",
@@ -606,6 +687,7 @@
     },
     {
       "id": "gbw-spec",
+      "label": "GBW",
       "kind": "advisory",
       "lhs": "GBW",
       "op": ">=",
@@ -614,6 +696,7 @@
     },
     {
       "id": "pm-spec",
+      "label": "phase margin",
       "kind": "advisory",
       "lhs": "PM",
       "op": ">=",
@@ -622,6 +705,7 @@
     },
     {
       "id": "zero-above-crossover",
+      "label": "RHP zero above crossover",
       "kind": "advisory",
       "lhs": "z_rhp",
       "op": ">=",
@@ -630,6 +714,8 @@
     },
     {
       "id": "input-sat-margin",
+      "label": "input headroom",
+      "unit": "V",
       "kind": "advisory",
       "lhs": "min(V_mir - V_tail - in__vdsat, V1 - V_tail - ino__vdsat)",
       "op": ">=",
@@ -638,6 +724,7 @@
     },
     {
       "id": "systematic-offset",
+      "label": "systematic offset",
       "kind": "advisory",
       "lhs": "vos_sys",
       "op": "<=",

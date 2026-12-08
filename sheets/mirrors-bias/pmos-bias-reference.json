@@ -3,9 +3,17 @@
   "description": "A PMOS bias line drawn as a circuit: a diode-connected PMOS hanging from the supply port, with its programmed current sunk to ground by an ideal current source. The programmed current is the one current typed here. The device's drain is its gate, so its $V_{DS}$ is its own $V_{GS}$ and the table is read along that diagonal with nothing estimated. A PMOS on the gate wire at K times this width and at this length copies the current density, and so carries K times the programmed current less its drain-voltage error. At a low inversion level the same diode is the simplest cascode gate bias, one strong-inversion $|V_{GS}|$ below the supply. The sheet publishes the gate wire's level above ground, $V_b$, and its width, gate-source voltage and current. A composing sheet maps the supply port to its supply and the gate port to the gate wire, and passes in its supply, its own programmed current, length and inversion level. The ideal source stands for whatever generates the reference current, which this sheet does not draw. Used alone, the sheet sizes the reference at the values typed here.",
   "polarity": "p",
   "params": [
-    { "name": "VDD", "value": 1.8, "unit": "V", "role": "spec", "class": "independent" },
+    {
+      "name": "VDD",
+      "label": "supply",
+      "value": 1.8,
+      "unit": "V",
+      "role": "spec",
+      "class": "independent"
+    },
     {
       "name": "I_ref",
+      "label": "reference current",
       "value": 20e-6,
       "unit": "A",
       "role": "spec",
@@ -14,6 +22,7 @@
     },
     {
       "name": "L_ref",
+      "label": "L of ref",
       "value": 0.5e-6,
       "unit": "m",
       "role": "choice",
@@ -21,6 +30,7 @@
     },
     {
       "name": "gm_id_ref",
+      "label": "gm/ID of ref",
       "value": 10,
       "unit": "1/V",
       "role": "choice",
@@ -39,6 +49,8 @@
   "checks": [
     {
       "id": "feasible-inversion",
+      "label": "gm/ID within the table",
+      "unit": "1/V",
       "kind": "physical",
       "lhs": "gm_id_ref",
       "op": "<=",

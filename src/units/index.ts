@@ -298,3 +298,4 @@ function trimZeros(v: number, sig: number): string {
   const n = Number(p);
   return String(n);
 }
+export * from './display';

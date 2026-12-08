@@ -121,11 +121,17 @@ test('margin chart: lines styled by check kind, and the span the engine could no
   const key = sp.locator('.skey');
   await expect(key).toContainText('worst margin at CM_dc = 1.35 V', { timeout: 60_000 });
 
-  const color = (label: string | RegExp) =>
-    key.locator('.kitem', { hasText: label }).first().getAttribute('data-line-color');
+  // A check's line by its id; a range end's by the words of its curve.
+  const item = (id: string) =>
+    id.startsWith('worst margin')
+      ? key.locator('.kitem', { hasText: id }).first()
+      : key.locator(`.kitem[data-check="${id}"]`);
+  const color = (id: string) => item(id).getAttribute('data-line-color');
   // Requirements take s1–s4 in the order the sheet lists them (the range ends' curves are
   // requirements too, after the authored ones); a fifth is ink.
   expect(await color('gain-spec')).toBe('var(--s1)');
+  // The key names each check in the sheet's words.
+  await expect(item('gain-spec')).toHaveText('gain');
   expect(await color('sr-spec')).toBe('var(--s2)');
   expect(await color('offset-spec')).toBe('var(--s3)');
   expect(await color('worst margin at CM_dc = 1 V')).toBe('var(--s4)');
@@ -136,15 +142,15 @@ test('margin chart: lines styled by check kind, and the span the engine could no
   expect(await color('cm-not-below')).toBe('var(--ink)');
   expect(await color('cm-not-above')).toBe('var(--ink)');
   // The key draws each line's own width and dash.
-  await expect(key.locator('.kitem', { hasText: 'gain-spec' }).locator('i')).toHaveAttribute(
+  await expect(item('gain-spec').locator('i')).toHaveAttribute(
     'style',
     /border-top: 2px solid var\(--s1\)/,
   );
-  await expect(key.locator('.kitem', { hasText: 'gbw-spec' }).locator('i')).toHaveAttribute(
+  await expect(item('gbw-spec').locator('i')).toHaveAttribute(
     'style',
     /border-top: 1\.5px dashed var\(--advisory\)/,
   );
-  await expect(key.locator('.kitem', { hasText: 'cm-not-below' }).locator('i')).toHaveAttribute(
+  await expect(item('cm-not-below').locator('i')).toHaveAttribute(
     'style',
     /border-top: 1px solid var\(--ink\)/,
   );

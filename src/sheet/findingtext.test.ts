@@ -9,12 +9,13 @@ import { REFS, loadLibrary, sheet, table } from './library.fixtures';
 import { runSheet } from './index';
 import {
   describe as describeItem,
+  findingLines,
   fixOf,
   lineText,
   standardProblems,
   verdictText,
 } from './describe';
-import { quantityText, rangeText, residualText } from './quantity';
+import { marginText, quantityText, rangeText, residualText } from './quantity';
 import type { Item } from './states';
 import type { SheetResult } from './types';
 
@@ -58,6 +59,15 @@ describe('numbers in finding text', () => {
     expect(rangeText(0.3, 0.3004, 'V')).toBe('[0.3 V, 0.3004 V]');
     expect(residualText(-0.4422)).toBe('−0.442');
     expect(residualText(1e-9)).toBe('1n');
+  });
+
+  it('writes a margin in one form: whole percents, and the first digit below half a percent', () => {
+    expect(marginText(-0.617)).toBe('−62 %');
+    expect(marginText(0.3)).toBe('+30 %');
+    expect(marginText(-0.0022)).toBe('−0.2 %');
+    expect(marginText(0.00096)).toBe('+0.1 %');
+    expect(marginText(-2e-16)).toBe('−<0.0001 %');
+    expect(marginText(2e4)).toBe('—');
   });
 
   it('carries no raw float over every library sheet on both devices, at the design point and the range ends', () => {
@@ -126,6 +136,10 @@ describe('the fix a finding names', () => {
           for (const l of f.bodyLines)
             expect(l, `${what}, ${where}: ${item.name}`).not.toMatch(ADVISES);
           if (f.bodyLines.length < f.lines.length) advised++;
+          // A reader's lines end on the fix, which they give once.
+          const shown = findingLines(f).map(lineText);
+          expect(shown[shown.length - 1]).toBe(f.fixText);
+          expect(shown.filter((l) => l === f.fixText)).toHaveLength(1);
         }
     // The library does produce a finding whose text carried its own advice.
     expect(advised).toBeGreaterThan(0);

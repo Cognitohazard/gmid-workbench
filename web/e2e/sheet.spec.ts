@@ -37,20 +37,20 @@ test('design sheet: add, evaluate to a mix of pass/fail, recompute on edit, pers
   await expect(sp.locator('.shead')).toContainText('Single NMOS gm/ID sizing');
 
   // The device is sized: a width and operating point are reported, no error.
-  await expect(sp.locator('.bind')).toContainText('W=');
+  await expect(sp.locator('.bind')).toContainText(/^W [\d.]+ [pnµm]?m · /);
   await expect(sp.locator('.perr')).toHaveCount(0);
 
   // Fields render engineering notation with the unit (2e-12 → "2 pF", 0.5e-6 → "500 nm"), and the description
   // carries inline math ($C_L$, $I_D/W$…) typeset with subscripts rather than raw prose.
-  await expect(sp.locator('.svar[data-param="CL"] .num')).toHaveValue('2 pF');
-  await expect(sp.locator('.svar[data-param="L"] .num')).toHaveValue('500 nm');
+  await expect(sp.locator('.svar[data-param="CL"] .num')).toHaveValue('2 p');
+  await expect(sp.locator('.svar[data-param="L"] .num')).toHaveValue('500 n');
   await expect(sp.locator('.sdesc sub').first()).toBeVisible();
 
   // Constraints evaluate to a MIX: feasibility/noise pass; headroom fails at the default
   // gm/ID = 12 (V* ≈ 167 mV < the 200 mV floor) — the gm/ID trade made visible.
   await expect(sp.locator('.srules tr.st-pass').first()).toBeVisible();
   await expect(sp.locator('.srules tr.st-fail').first()).toBeVisible();
-  const headroom = sp.locator('.srules tr', { hasText: 'headroom' });
+  const headroom = sp.locator('.srules tr[data-check="headroom"]');
   await expect(headroom).toHaveClass(/st-fail/);
   await page.screenshot({ path: `${SCREENS}/sheet.png`, fullPage: true });
 
@@ -67,13 +67,13 @@ test('design sheet: add, evaluate to a mix of pass/fail, recompute on edit, pers
   const sp2 = page.locator('.grid .panel').last();
   await expect(sp2.locator('.sheet')).toBeVisible();
   await expect(sp2.locator('.svar[data-param="gm_id"]').locator('.num')).toHaveValue('8');
-  await expect(sp2.locator('.srules tr', { hasText: 'headroom' })).toHaveClass(/st-pass/);
+  await expect(sp2.locator('.srules tr[data-check="headroom"]')).toHaveClass(/st-pass/);
 
   // An engineering-suffixed entry parses back to SI and normalizes on commit ("1u" → 1e-6 → "1u").
   const lNum = sp2.locator('.svar[data-param="L"]').locator('.num');
   await lNum.fill('1u');
   await lNum.blur();
-  await expect(lNum).toHaveValue('1 µm');
+  await expect(lNum).toHaveValue('1 µ');
 
   expect(errors).toEqual([]);
 });
@@ -153,7 +153,7 @@ test('device swap preserves the user’s tabs (an authored sheet is not wiped)',
     'data-verdict',
     /^(feasible|non-compliant)$/,
   );
-  await expect(sp.locator('.bind')).toContainText('W=');
+  await expect(sp.locator('.bind')).toContainText(/^W [\d.]+ [pnµm]?m · /);
 });
 
 test('device swap keeps an EDITED canonical panel (editing clears its auto marker)', async ({
@@ -213,7 +213,7 @@ test('design sheet: switching the example replaces the doc; a removed sheet is g
   await expect(sp.locator('.shead select.rm')).toHaveValue('open:0');
 
   // Removing the sheet panel drops it.
-  await sp.locator('.ptools .rm', { hasText: '×' }).click();
+  await sp.locator('.shead .sclose').click();
   await expect(page.locator('.grid .panel')).toHaveCount(5);
 });
 
@@ -227,8 +227,8 @@ test('design sheet: the noise & matching example evaluates and sweeps to a feasi
 
   await pickSheet(sp, 'NMOS noise & matching');
   // The integrated-noise and Pelgrom-offset constraints are present.
-  await expect(sp.locator('.srules tr', { hasText: 'noise-spec' })).toBeVisible();
-  await expect(sp.locator('.srules tr', { hasText: 'offset-spec' })).toBeVisible();
+  await expect(sp.locator('.srules tr[data-check="noise-spec"]')).toBeVisible();
+  await expect(sp.locator('.srules tr[data-check="offset-spec"]')).toBeVisible();
 
   // Sweep gm/ID → a margin chart and a bounded feasible window.
   await sp.locator('.swsel select').selectOption('gm_id');
@@ -257,7 +257,7 @@ test('design sheet: a composed cascode shows its block and composes feasibility,
   await expect(sp.locator('.suse', { hasText: 'cs' })).toHaveAttribute('data-verdict', 'feasible');
   await expect(sp.locator('.suse .prov')).toContainText('Av0,cs');
   // The parent's composed gain check evaluates over the child's provided scalars.
-  await expect(sp.locator('.srules tr', { hasText: 'gain-spec' })).toBeVisible();
+  await expect(sp.locator('.srules tr[data-check="gain-spec"]')).toBeVisible();
 
   // Sweep the shared knob → a feasibility curve over the WHOLE composition.
   await sp.locator('.swsel select').selectOption('gm_id');
@@ -421,7 +421,7 @@ test('design sheet: a table that lacks a sweep the sheet uses refuses the device
     'data-verdict',
     /^(feasible|non-compliant)$/,
   );
-  await expect(sp.locator('.shead .bind')).toContainText('W=');
+  await expect(sp.locator('.shead .bind')).toContainText(/^W [\d.]+ [pnµm]?m · /);
   await expect(sp.locator('[data-not-evaluated]')).toHaveCount(0);
 
   // The cascode stands its upper device on the node between the two, 0.3 V above its body.
@@ -438,7 +438,7 @@ test('design sheet: a table that lacks a sweep the sheet uses refuses the device
   // A device whose givens leave the body bias out is sized at the default the table was taken
   // at, and the bias is marked as assumed, as it is on a table that sweeps it.
   await pickSheet(sp, 'Gm-C filter pole');
-  await expect(sp.locator('.shead .bind')).toContainText('W=');
+  await expect(sp.locator('.shead .bind')).toContainText(/^W [\d.]+ [pnµm]?m · /);
   await expect(sp.locator('.shead .sbias')).toContainText(/vsb 0\s*V\?/);
 
   expect(errors).toEqual([]);
@@ -456,8 +456,8 @@ test('design sheet: a failing advisory check reads as advisory, distinct from a 
   // check, a hard failure) and gbw-margin (an advisory check). Only the advisory check carries the
   // advisory marker + wording — the two must be visually distinct (the audit finding this
   // addresses).
-  const headroom = sp.locator('.srules tr', { hasText: 'headroom' });
-  const gbw = sp.locator('.srules tr', { hasText: 'gbw-margin' });
+  const headroom = sp.locator('.srules tr[data-check="headroom"]');
+  const gbw = sp.locator('.srules tr[data-check="gbw-margin"]');
   await expect(headroom).toHaveClass(/st-fail/);
   await expect(headroom).not.toHaveClass(/advisory/);
   await expect(gbw).toHaveClass(/st-fail/);
@@ -530,11 +530,37 @@ test('design sheet: a param note surfaces as a title tooltip', async ({ page }) 
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
 
-  // The CL spec param carries a note; it shows as the param row's title attribute.
-  // The note opens from the parameter's name, on click only.
-  await expect(sp.locator('.svar', { hasText: 'CL' })).not.toHaveAttribute('title');
+  // The CL spec param carries a note. It opens from the parameter's name, on click only, with
+  // the scripting name beside it.
+  await expect(sp.locator('.svar[data-param="CL"]')).not.toHaveAttribute('title');
   await sp.locator('[data-note-toggle="CL"]').click();
-  await expect(sp.locator('[data-note="CL"]')).toHaveText('load capacitance');
+  await expect(sp.locator('[data-note="CL"]')).toContainText('load capacitance');
+  await expect(sp.locator('[data-note="CL"]')).toContainText('scripting name CL');
+});
+
+test('design sheet: a check reads by its label, in its display unit, and its scripting name opens on click', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await loadDemo(page);
+  await addSheet(page);
+  const sp = page.locator('.grid .panel').last();
+  await pickSheet(sp, '5T OTA');
+
+  // The library sheet names its checks in the designer's words and states their display units:
+  // gain in dB, offset in mV, on both sides of the value.
+  const gain = sp.locator('.srules tr[data-check="gain-spec"]');
+  await expect(gain.locator('[data-note-toggle="gain-spec"]')).toHaveText('gain');
+  await expect(gain.locator('.rnum')).toHaveText(/^-?[\d.]+ dB \/ [\d.]+ dB$/);
+  const offset = sp.locator('.srules tr[data-check="offset-spec"]');
+  await expect(offset.locator('[data-note-toggle="offset-spec"]')).toHaveText('offset');
+  await expect(offset.locator('.rnum')).toHaveText(/^[\d.]+ mV \/ [\d.]+ mV$/);
+
+  // The scripting name is not under the pointer; a click on the label opens it.
+  await expect(offset.locator('[data-note-toggle="offset-spec"]')).not.toHaveAttribute('title');
+  await expect(sp.locator('[data-note="offset-spec"]')).toHaveCount(0);
+  await offset.locator('[data-note-toggle="offset-spec"]').click();
+  await expect(sp.locator('[data-note="offset-spec"]')).toContainText('scripting name offset-spec');
 });
 
 test('design sheet: library topologies load from the grouped picker and evaluate', async ({
@@ -615,7 +641,7 @@ test('design sheet: library topologies load from the grouped picker and evaluate
   // A non-compliant verdict names the failed requirement under the badge.
   const badge = sp.locator('.shead [data-feasibility]');
   if ((await badge.getAttribute('data-verdict')) === 'non-compliant')
-    await expect(sp.locator('[data-verdict-reason]')).toContainText('fails');
+    await expect(sp.locator('[data-verdict-reason]')).toContainText(' against ');
 
   expect(errors).toEqual([]);
 });
@@ -794,13 +820,13 @@ test('composed sheet: a signed-PMOS child with its sign param still +1 gets a ro
   await pickSheet(sp, '5T OTA');
 
   // Until they are bound, the p-channel load devices are sized on the active NMOS table, which
-  // declares the other polarity: said once per block, for the run — the range-end chips, which
-  // re-evaluate the same binding, do not repeat it.
+  // declares the other polarity: said once, on one line naming both blocks, for the run — the
+  // range-end chips, which re-evaluate the same binding, do not repeat it.
   const inherited = sp.locator('.pwarn', { hasText: 'names no device, so it is sized on' });
-  // The run with its range ends takes a few seconds on a loaded machine; the lines appear with
-  // the result, so give the first one the run's time.
-  await expect(inherited.filter({ hasText: 'block "ld"' })).toHaveCount(1, { timeout: 30_000 });
-  await expect(inherited.filter({ hasText: 'block "ldr"' })).toHaveCount(1);
+  // The run with its range ends takes a few seconds on a loaded machine; the line appears with
+  // the result, so give it the run's time.
+  await expect(inherited).toHaveCount(1, { timeout: 30_000 });
+  await expect(inherited).toContainText('blocks "ldr" and "ld": each names no device');
   await expect(sp.locator('[data-range-end]').first()).toBeVisible();
   await expect(sp.locator('[data-range-end][title*="names no device"]')).toHaveCount(0);
 
@@ -1483,7 +1509,9 @@ test('operating range: chips report each range end; an end the solve cannot reac
   // On the demo device the design misses its offset target where it is sized and at both ends.
   await expect(sp.locator('[data-compliance]')).toHaveText('Complies at 0 of 3 corners · 3 fail');
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
-  await expect(sp.locator('[data-verdict-reason]')).toContainText('offset-spec');
+  await expect(sp.locator('[data-verdict-reason]')).toContainText(
+    /offset [\d.]+ mV against at most 10 mV/,
+  );
   await expect(chips.nth(0)).toHaveAttribute('data-verdict', 'non-compliant');
   await expect(chips.nth(1)).toHaveAttribute('data-verdict', 'non-compliant');
   // The three failing corners the count names are the three the list shows.
@@ -1507,7 +1535,7 @@ test('operating range: chips report each range end; an end the solve cannot reac
   const sat = sp.locator('.srules tr:has([data-worst-at="input-sat-margin"])');
   await expect(sat).toHaveClass(/advisory/);
   await expect(sat.locator('.rmar')).toHaveText(/^\+/);
-  await expect(sat.locator('[data-worst-at="input-sat-margin"]')).toHaveText(/^worst -\d+% at /);
+  await expect(sat.locator('[data-worst-at="input-sat-margin"]')).toHaveText(/^worst −\d+ % at /);
   await expect(sat.locator('[data-worst-at="input-sat-margin"]')).toHaveClass(/neg/);
   await expect(sat.locator('.g')).toHaveAttribute('data-mark', 'fail');
   await expect(sat.locator('.g')).toHaveText('✗');
@@ -1520,7 +1548,9 @@ test('operating range: chips report each range end; an end the solve cannot reac
   await lo.blur();
   await expect(chips.nth(0)).toHaveAttribute('data-verdict', 'undetermined');
   await expect(chips.nth(0)).toContainText('? undetermined');
-  await expect(chips.nth(0)).toContainText('because');
+  // The solver's reason, without a second "the verdict is undetermined" beside the chip's word.
+  await expect(chips.nth(0)).toContainText('No value of V_tail makes CM_in equal to CM_dc');
+  await expect(chips.nth(0)).not.toContainText('The verdict is');
   await expect(sp.locator('[data-compliance]')).toHaveText(
     'Complies at 0 of 3 corners · 2 fail · 1 undetermined',
   );
@@ -1561,7 +1591,7 @@ test('design sheet: evaluation runs off the page — it stays responsive, says s
   await expect(sp.locator('[data-sweeping]')).toHaveText('sweeping gm_id_in…');
   await expect.poll(() => workers).toBeGreaterThan(before);
   await expect(sp.locator('.pchart canvas')).toBeVisible({ timeout: 60_000 });
-  await expect(sp.locator('[data-axis-title="x"]')).toContainText('gm_id_in');
+  await expect(sp.locator('[data-axis-title="x"]')).toContainText('gm/ID of in');
   await expect(sp.locator('[data-busy]')).toHaveCount(0);
 
   expect(errors).toEqual([]);
@@ -1642,7 +1672,7 @@ test('design sheet: where no worker can be started, the sheet is evaluated on th
     'data-verdict',
     /^(feasible|non-compliant)$/,
   );
-  await expect(sp.locator('.bind')).toContainText('W=');
+  await expect(sp.locator('.bind')).toContainText(/^W [\d.]+ [pnµm]?m · /);
   await expect(sp.locator('[data-busy]')).toHaveCount(0);
 
   expect(errors).toEqual([]);
@@ -1954,7 +1984,7 @@ test('design sheet: a stored panel restored without a check gives no verdict unt
   const sp = page.locator('.grid .panel').last();
   await expect(sp.locator('.shead strong')).toHaveText('Single NMOS gm/ID sizing');
   // At its defaults the headroom check fails, so the design reads infeasible.
-  await expect(sp.locator('.srules tr', { hasText: 'headroom' })).toHaveClass(/st-fail/);
+  await expect(sp.locator('.srules tr[data-check="headroom"]')).toHaveClass(/st-fail/);
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
   await expect(sp.locator('[data-refused]')).toHaveCount(0);
 
@@ -1995,7 +2025,7 @@ test('design sheet: a stored panel restored without a check gives no verdict unt
   await expect(sp3.locator('[data-refused]')).toHaveCount(0);
   await expect(sp3.locator('.shead strong')).toHaveText('Single NMOS gm/ID sizing');
   await expect(sp3.locator('[data-feasibility]')).toBeVisible();
-  await expect(sp3.locator('.srules tr', { hasText: 'headroom' })).toHaveCount(0);
+  await expect(sp3.locator('.srules tr[data-check="headroom"]')).toHaveCount(0);
   await expect.poll(storedChecks).not.toContain('headroom:contract');
 
   expect(errors).toEqual([]);
@@ -2157,7 +2187,7 @@ test('copy results: the pasted numbers carry the verdict and what they rest on',
   const sp = page.locator('.grid .panel').last();
   // Its device leaves the body bias to the default, which the result records as assumed.
   await pickSheet(sp, 'Gm-C filter pole');
-  await expect(sp.locator('.shead .bind')).toContainText('W=');
+  await expect(sp.locator('.shead .bind')).toContainText(/^W [\d.]+ [pnµm]?m · /);
   await sp.locator('.sexp button', { hasText: 'copy results' }).click();
   const text = await page.evaluate(() => navigator.clipboard.readText());
   const lines = text.split('\n');
@@ -2368,7 +2398,7 @@ test('design sheet: a drain voltage beyond the table is not sized, and says what
   await loadDemo(page);
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
-  await expect(sp.locator('.bind')).toContainText('W=');
+  await expect(sp.locator('.bind')).toContainText(/^W [\d.]+ [pnµm]?m · /);
 
   // The demo table sweeps the drain to 1.2 V; ask for 1.5 V. The device is not sized there: the
   // panel says what was asked and what the table holds, read from the result's record, and the
@@ -2390,7 +2420,7 @@ test('design sheet: a drain voltage beyond the table is not sized, and says what
   // Back on the table, the device sizes again.
   await vds.fill('0.6');
   await vds.blur();
-  await expect(sp.locator('.shead .bind')).toContainText('W=');
+  await expect(sp.locator('.shead .bind')).toContainText(/^W [\d.]+ [pnµm]?m · /);
   await expect(sp.locator('[data-verdict-reason]')).not.toContainText('1.5 V');
 
   expect(errors).toEqual([]);
@@ -2523,7 +2553,7 @@ test('design sheet: results by decision and by device property, each taken on re
   await loadDemo(page);
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
-  await expect(sp.locator('.bind')).toContainText('W=');
+  await expect(sp.locator('.bind')).toContainText(/^W [\d.]+ [pnµm]?m · /);
 
   // Neither view is computed until it is asked for.
   await expect(sp.locator('[data-decisions-view]')).toHaveCount(0);
@@ -2577,8 +2607,9 @@ test('sheet panel: the verdict sentence leads, checks are grouped, and long text
   // The verdict sentence is the first thing after the head: the word, where it was asked, and
   // the core's reason. Before the inputs, the blocks and the checks.
   const sentence = sp.locator('[data-verdict-sentence]');
+  // The failing requirement leads in one line, in its label and display unit, with its margin.
   await expect(sentence.locator('.slead')).toContainText(
-    /^Non-compliant at tt: offset-spec fails\./,
+    /^Non-compliant at tt: offset [\d.]+ mV against at most 10 mV, margin −\d+ %/,
   );
   const order = await sp.evaluate((el) =>
     ['[data-verdict-sentence]', '.sgroup', '.suses', '.srules'].map(
@@ -2597,8 +2628,8 @@ test('sheet panel: the verdict sentence leads, checks are grouped, and long text
     'Advisory',
     'Physical limits',
   ]);
-  await expect(sp.locator('.srules tr.req', { hasText: 'offset-spec' })).toHaveClass(/hl/);
-  await expect(sp.locator('.srules tr.adv', { hasText: 'gbw-spec' })).toBeVisible();
+  await expect(sp.locator('.srules tr.req[data-check="offset-spec"]')).toHaveClass(/hl/);
+  await expect(sp.locator('.srules tr.adv[data-check="gbw-spec"]')).toBeVisible();
 
   // The description shows one line and opens on click; a parameter's note and a check's note are
   // hidden and open from their names. Each opens on its own, by mouse or keyboard.
@@ -2641,7 +2672,7 @@ test('sheet panel: the verdict sentence leads, checks are grouped, and long text
   const itail = sp.locator('.svar[data-param="I_tail"] .sld');
   await expect(itail).toHaveAttribute('data-scale', 'log');
   await slide('I_tail', (Math.log10(2e-6) + Math.log10(2e-4)) / 2);
-  await expect(sp.locator('.svar[data-param="I_tail"] .num')).toHaveValue('20 µA');
+  await expect(sp.locator('.svar[data-param="I_tail"] .num')).toHaveValue('20 µ');
   const gmid = sp.locator('.svar[data-param="gm_id_in"] .sld');
   await expect(gmid).toHaveAttribute('data-scale', 'lin');
   await slide('gm_id_in', 12);
@@ -2651,7 +2682,7 @@ test('sheet panel: the verdict sentence leads, checks are grouped, and long text
   await gmidNum.fill('20');
   await gmidNum.press('Enter');
   await expect(sp.locator('[data-sweep-outside="gm_id_in"]')).toHaveText(
-    'gm_id_in = 20 lies outside its sweep range 6 to 18',
+    'gm/ID of in = 20 lies outside its sweep range 6 to 18',
   );
   await expect(gmidNum).toHaveValue('20');
   await gmidNum.fill('12');
@@ -2666,15 +2697,21 @@ test('sheet panel: the verdict sentence leads, checks are grouped, and long text
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'feasible');
   await expect(sentence.locator('.slead')).toContainText(/^Feasible at tt/);
 
-  // Where the engine's own sentence names the verdict, the lead names it once.
+  // An undetermined verdict leads with its word and the condition once, then the engine's
+  // reason, without the engine's own "The verdict is undetermined" lead.
   const cm = sp.locator('.svar[data-param="CM_dc"] .num');
   await cm.fill('1.7');
   await cm.press('Enter');
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
+  await expect(sentence.locator('.slead b.vw')).toHaveText('Undetermined');
   await expect(sentence.locator('.slead')).toContainText(
-    /^At tt: The verdict is undetermined, because/,
+    /^Undetermined at tt: No value of V_tail /,
   );
   expect((await sentence.locator('.slead').innerText()).match(/undetermined/gi)).toHaveLength(1);
+  await expect(sentence).not.toContainText('The verdict is');
+  // The fix the engine names reads once, after the reason.
+  await sentence.locator('[data-why] summary').click();
+  expect((await sentence.innerText()).match(/^Declare /gm) ?? []).toHaveLength(1);
 
   expect(errors).toEqual([]);
 });
@@ -2687,7 +2724,7 @@ test('design sheet: a value field that cannot be read is marked invalid and keep
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   const cl = sp.locator('.svar[data-param="CL"] .num');
-  await expect(cl).toHaveValue('2 pF');
+  await expect(cl).toHaveValue('2 p');
 
   await cl.fill('3 pf'); // "f" is femto, and a prefix may not follow a prefix
   await cl.blur();
@@ -2700,7 +2737,7 @@ test('design sheet: a value field that cannot be read is marked invalid and keep
   await page.reload();
   await expect(
     page.locator('.grid .panel').last().locator('.svar[data-param="CL"] .num'),
-  ).toHaveValue('2 pF');
+  ).toHaveValue('2 p');
 });
 
 test('a margin under half a percent keeps its sign and first digit', async ({ page }) => {
@@ -2708,7 +2745,15 @@ test('a margin under half a percent keeps its sign and first digit', async ({ pa
   // The one formatter every margin goes through, read from the page's own module.
   const shown = await page.evaluate(async (path) => {
     const { pct } = (await import(path)) as { pct: (v: number) => string };
-    return [pct(-0.0022), pct(-0.00022), pct(0.004), pct(-0.123), pct(0), pct(-2e-16)];
+    return [
+      pct(-0.0022),
+      pct(-0.00022),
+      pct(0.004),
+      pct(0.00096),
+      pct(-0.123),
+      pct(0),
+      pct(-2e-16),
+    ];
   }, '/src/eng.ts');
-  expect(shown).toEqual(['-0.2%', '-0.02%', '+0.4%', '-12%', '+0%', '-<0.0001%']);
+  expect(shown).toEqual(['−0.2 %', '−0.02 %', '+0.4 %', '+0.1 %', '−12 %', '+0 %', '−<0.0001 %']);
 });

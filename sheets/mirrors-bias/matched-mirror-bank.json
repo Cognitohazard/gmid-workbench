@@ -5,6 +5,7 @@
   "params": [
     {
       "name": "I_unit",
+      "label": "unit current",
       "value": 10e-6,
       "unit": "A",
       "role": "spec",
@@ -13,6 +14,7 @@
     },
     {
       "name": "N_legs",
+      "label": "unit elements",
       "value": 8,
       "min": 1,
       "max": 64,
@@ -22,6 +24,7 @@
     },
     {
       "name": "V_out",
+      "label": "output level",
       "value": 0.9,
       "min": 0.05,
       "max": 1.6,
@@ -32,6 +35,7 @@
     },
     {
       "name": "L",
+      "label": "length",
       "value": 1e-6,
       "min": 0.18e-6,
       "max": 2e-6,
@@ -41,6 +45,7 @@
     },
     {
       "name": "gm_id_m",
+      "label": "gm/ID of m",
       "value": 8,
       "min": 4,
       "max": 14,
@@ -50,6 +55,7 @@
     },
     {
       "name": "avt",
+      "label": "Pelgrom A_VT",
       "value": 5e-9,
       "unit": "V*m",
       "role": "spec",
@@ -57,6 +63,7 @@
     },
     {
       "name": "abeta",
+      "label": "Pelgrom A_β",
       "value": 1e-8,
       "unit": "m",
       "role": "spec",
@@ -64,6 +71,7 @@
     },
     {
       "name": "err_target",
+      "label": "gain-error budget",
       "value": 0.05,
       "unit": "1",
       "role": "spec",
@@ -71,6 +79,7 @@
     },
     {
       "name": "match_target",
+      "label": "mismatch budget",
       "value": 0.02,
       "unit": "1",
       "role": "spec",
@@ -122,6 +131,8 @@
   "checks": [
     {
       "id": "feasible-inversion",
+      "label": "gm/ID within the table",
+      "unit": "1/V",
       "kind": "physical",
       "lhs": "gm_id_m",
       "op": "<=",
@@ -129,6 +140,7 @@
     },
     {
       "id": "accumulated-matching",
+      "label": "accumulated mismatch",
       "kind": "spec",
       "lhs": "sigma_bank",
       "op": "<=",
@@ -137,6 +149,7 @@
     },
     {
       "id": "gain-error",
+      "label": "gain error",
       "kind": "advisory",
       "lhs": "abs(gain_err)",
       "op": "<=",

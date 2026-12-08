@@ -304,11 +304,11 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   await expect(sp.locator('[data-compliance]')).toHaveText('Complies at 1 of 2 corners · 1 fail');
   // Every check row says where that check is tightest over the points measured: the gain target
   // is missed where the design is held, at its own operating point.
-  await expect(sp.locator('[data-worst-at="gain-spec"]')).toContainText(/^worst -\d+% at ss@-40$/);
+  await expect(sp.locator('[data-worst-at="gain-spec"]')).toContainText(/^worst −\d+ % at ss@-40$/);
   // The tightest margin over the set names its check; no hard check sits exactly on its limit
   // here, so the line names none.
   await expect(sp.locator('[data-worst]')).toContainText(
-    /^Worst check: \S+\s+misses its limit by \d+% at /,
+    /^Worst check: \S+\s+misses its limit by \d+ % at /,
   );
   await expect(sp.locator('[data-worst] [data-on-limit]')).toHaveCount(0);
   await sp.locator('.srules').screenshot({ path: `${SCREENS}/corner-worst-per-check.png` });

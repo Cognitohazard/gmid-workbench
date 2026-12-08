@@ -174,10 +174,7 @@ export const AMBER_BAND = DEFAULT_SETTINGS.nearMiss;
 /** Floor for the relative-margin denominator so a zero bound cannot divide by zero. */
 const TINY = 1e-300;
 
-/** Past this magnitude a relative margin carries no information — it came from the TINY
- *  clamp on a ~0 bound, not from the design. The ONE definition consumers (sweep
- *  aggregation, the UI's percentage formatter) share for "show no ratio here". */
-export const MARGIN_PCT_CAP = 1e4;
+export { MARGIN_PCT_CAP } from './quantity';
 
 /** Swallow diagnostics for a probe that is re-evaluated many times — the caller reports
  *  once, with its own message, instead of once per probe. */

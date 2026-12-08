@@ -3,17 +3,27 @@
   "description": "A cascode OTA whose cascode devices are regulated by auxiliary 'booster' amplifiers (gain-boosting / regulated cascode). A booster senses the cascoded device's drain and drives the cascode gate to hold its source fixed, so the local feedback multiplies the cascode's own intrinsic gain by the booster gain: each side's output resistance becomes about $A_{v0,boost} * A_{v0,casc} * r_o$. The equations carry it whole: the booster turns the cascode's gate against its source, so the cascode answers through $(1 + A_{v0,boost}) g_m + g_{mb}$, and its own $r_o$ adds in series. That lifts the single-stage gain by the booster gain — often 20-40 dB — without adding a stack device or a second signal-path pole. The price is the booster's own bandwidth: it forms a pole-zero doublet that slows settling, so the closed-loop settling is estimate-grade and the sim owns sign-off. The stack is parameterized by its NODES: the tail node is solved by a design constraint so the produced $CM_{in}$ equals $CM_{dc}$, and the output side's internal nodes $V_a$ (input drain) and $V_b$ (mirror drain) are held at the references the boosters regulate them to — every device $V_{DS}$ is a subtraction between adjacent nodes, every source-above-bulk device carries its true body bias, and the drops sum to the rail by construction. The tail is drawn: a diode-connected bias reference carries the programmed $I_{tail}$, the tail device sits on that reference's gate at that reference's width with the tail node as its drain, and the pair carries half of what the tail delivers there — so the low end of the common-mode range is where the tail device runs out of drain-source voltage, and a check says so. Here one booster block models the regulation gain and is applied to both the NMOS and PMOS output cascodes. It is a stand-in, not a wired loop: its one gain device has its gate on a port and its drain on a held level, so it supplies the gain the output-resistance equations read, and no booster loop is checked. The output-side cascode gates are therefore ports, where the boosters' outputs would connect, and the two inputs are held at $CM_{dc}$. A simulation of this wiring with only its ports driven therefore sees the unboosted cascode, at a small fraction of the gain the sheet reads; the boosted figure is checked by putting ideal boosters of the sheet's gain on those ports. The output is single-ended, through a current-mirror load whose two devices share a gate on the diode side's output node — where the diode side's two cascodes meet — so that node sits one mirror $V_{GS}$ below the supply while the output sits at $V_{out,dc}$, held there by the feedback the application closes around the amplifier. The diode side's output node is low-impedance, so its cascodes are biased rather than boosted: their gates are bias lines drawn with the branches that set them, each carrying its own programmed current — a stacked NMOS replica bias for the NMOS cascode, a diode on ground whose drop places the node under the cascode with a device at the cascode's inversion level stacked on it, and a diode-connected PMOS at a low inversion level for the PMOS cascode. The diode side's internal nodes, $V_{ar}$ and $V_{br}$, are solved under those gates by design constraints, so wherever the design is held they move with the devices, as silicon's do, while the boosters hold the output side's at their references. The cascodes are drawn as blocks of their own because their drains sit at the diode side's output node rather than at the output. Everything under and over them is drawn the same on both sides: the two pair transistors share a source and a current, and so do the two mirror devices, so each pair is one sizing placed twice, the tail current splits evenly, and there is no systematic offset to report. That holds while the diode side's nodes sit where the boosters hold the output side's: the bias branches' inversion levels are the knobs that put them there, and the wiring check reports a pair placed twice whose two drains sit apart.",
   "polarity": "n",
   "params": [
-    { "name": "VDD", "value": 1.8, "unit": "V", "role": "spec", "class": "independent" },
-    { "name": "CL", "value": 2e-12, "unit": "F", "role": "spec" },
+    {
+      "name": "VDD",
+      "label": "supply",
+      "value": 1.8,
+      "unit": "V",
+      "role": "spec",
+      "class": "independent"
+    },
+    { "name": "CL", "label": "load capacitance", "value": 2e-12, "unit": "F", "role": "spec" },
     {
       "name": "Av_target",
+      "label": "gain",
       "value": 10000,
       "unit": "V/V",
+      "displayUnit": "dB",
       "role": "spec",
       "note": "DC gain target: 10000 (80 dB), about 13-bit static accuracy in unity feedback, is the reason to boost a cascode, the class of a high-resolution switched-capacitor or pipeline stage. An example, to be replaced with the design's own spec"
     },
     {
       "name": "GBW_target",
+      "label": "GBW",
       "value": 8e6,
       "unit": "Hz",
       "role": "spec",
@@ -21,20 +31,25 @@
     },
     {
       "name": "SR_target",
+      "label": "slew rate",
       "value": 5e6,
       "unit": "V/s",
+      "displayUnit": "V/µs",
       "role": "spec",
       "note": "slew-rate target: the tail current into the 2 pF load; 5 V/us moves a 0.5 V step in 100 ns, the range of a low-power single-stage OTA at a 20 uA tail. An example, to be replaced with the design's own spec"
     },
     {
       "name": "vn_target",
+      "label": "input noise",
       "value": 25e-9,
       "unit": "V/sqrt(Hz)",
+      "displayUnit": "nV/sqrt(Hz)",
       "role": "spec",
       "note": "input-referred thermal density budget; with each device's noise read from the tables, the equation lands near 26.9 nV/rtHz on a sky130 tt realization with the PMOS devices on the pfet table, the pair receiving less than the programmed tail current — just over this budget. No simulated floor exists for this topology"
     },
     {
       "name": "CM_lo",
+      "label": "input CM from",
       "value": 0.9,
       "unit": "V",
       "role": "spec",
@@ -43,6 +58,7 @@
     },
     {
       "name": "CM_hi",
+      "label": "input CM to",
       "value": 1.12,
       "unit": "V",
       "role": "spec",
@@ -51,6 +67,7 @@
     },
     {
       "name": "CM_dc",
+      "label": "input CM",
       "value": 0.95,
       "min": 0.6,
       "max": 1.0,
@@ -61,6 +78,7 @@
     },
     {
       "name": "V_out_dc",
+      "label": "output DC level",
       "value": 0.9,
       "unit": "V",
       "role": "spec",
@@ -69,6 +87,7 @@
     },
     {
       "name": "V_tail",
+      "label": "tail node",
       "value": 0.35,
       "min": 0.1,
       "max": 0.45,
@@ -79,6 +98,7 @@
     },
     {
       "name": "V_a",
+      "label": "NMOS internal node",
       "value": 0.55,
       "min": 0.2,
       "max": 1.0,
@@ -89,6 +109,7 @@
     },
     {
       "name": "V_b",
+      "label": "PMOS internal node",
       "value": 1.52,
       "min": 0.8,
       "max": 1.7,
@@ -99,6 +120,7 @@
     },
     {
       "name": "V_ar",
+      "label": "diode-side NMOS internal node",
       "value": 0.55,
       "min": 0.2,
       "max": 0.9,
@@ -109,6 +131,7 @@
     },
     {
       "name": "V_br",
+      "label": "diode-side PMOS internal node",
       "value": 1.52,
       "min": 0.9,
       "max": 1.7,
@@ -117,10 +140,25 @@
       "designConstraint": { "lhs": "V_br - abs(casc_pr__vgs)", "rhs": "cbp__V_b" },
       "note": "the diode side's PMOS internal node: the mirror diode side's drain and the diode-side PMOS cascode's source. Solved, not set: that cascode's gate is the PMOS cascode bias line, so this is the node that sits its own gate-source voltage above it. The diode-side cascode's drain is the mirror's gate, one mirror V_GS below the supply, so the bias line sits low and this node high. Searched between min and max; the stored value is never read"
     },
-    { "name": "avt", "value": 5e-9, "unit": "V*m", "role": "spec", "note": "Pelgrom A_VT" },
-    { "name": "abeta", "value": 1e-8, "unit": "m", "role": "spec", "note": "Pelgrom A_beta" },
+    {
+      "name": "avt",
+      "label": "Pelgrom A_VT",
+      "value": 5e-9,
+      "unit": "V*m",
+      "role": "spec",
+      "note": "Pelgrom A_VT"
+    },
+    {
+      "name": "abeta",
+      "label": "Pelgrom A_β",
+      "value": 1e-8,
+      "unit": "m",
+      "role": "spec",
+      "note": "Pelgrom A_beta"
+    },
     {
       "name": "sign_p",
+      "label": "V_DS sign of p (+1 n-style, −1 signed p)",
       "value": 1,
       "unit": "1",
       "role": "spec",
@@ -129,6 +167,7 @@
     },
     {
       "name": "I_tail",
+      "label": "tail current",
       "value": 20e-6,
       "min": 2e-6,
       "max": 200e-6,
@@ -139,6 +178,7 @@
     },
     {
       "name": "I_boost",
+      "label": "booster current",
       "value": 5e-6,
       "min": 1e-6,
       "max": 50e-6,
@@ -148,6 +188,7 @@
     },
     {
       "name": "gm_id_in",
+      "label": "gm/ID of in",
       "value": 14,
       "min": 6,
       "max": 18,
@@ -157,6 +198,7 @@
     },
     {
       "name": "gm_id_casc",
+      "label": "gm/ID of casc",
       "value": 10,
       "min": 4,
       "max": 16,
@@ -166,6 +208,7 @@
     },
     {
       "name": "gm_id_mir",
+      "label": "gm/ID of mir",
       "value": 13,
       "min": 4,
       "max": 14,
@@ -175,6 +218,7 @@
     },
     {
       "name": "gm_id_bo",
+      "label": "gm/ID of bo",
       "value": 12,
       "min": 6,
       "max": 18,
@@ -184,6 +228,7 @@
     },
     {
       "name": "gm_id_tail",
+      "label": "gm/ID of tail",
       "value": 14,
       "min": 4,
       "max": 16,
@@ -191,9 +236,18 @@
       "role": "choice",
       "note": "inversion level of the bias reference, which the tail device inherits through the shared gate: higher V* costs CM-low headroom. Set as weak as the pair's, because this stack's common mode sits low: at gm/ID 10 the tail device needs more drain-source voltage than the low end of the claimed range leaves it on sky130 tt"
     },
-    { "name": "L_in", "value": 0.5e-6, "min": 0.18e-6, "max": 2e-6, "unit": "m", "role": "choice" },
+    {
+      "name": "L_in",
+      "label": "L of in",
+      "value": 0.5e-6,
+      "min": 0.18e-6,
+      "max": 2e-6,
+      "unit": "m",
+      "role": "choice"
+    },
     {
       "name": "L_casc",
+      "label": "L of casc",
       "value": 0.5e-6,
       "min": 0.18e-6,
       "max": 2e-6,
@@ -202,15 +256,25 @@
     },
     {
       "name": "L_mir",
+      "label": "L of mir",
       "value": 0.5e-6,
       "min": 0.18e-6,
       "max": 2e-6,
       "unit": "m",
       "role": "choice"
     },
-    { "name": "L_bo", "value": 0.5e-6, "min": 0.18e-6, "max": 2e-6, "unit": "m", "role": "choice" },
+    {
+      "name": "L_bo",
+      "label": "L of bo",
+      "value": 0.5e-6,
+      "min": 0.18e-6,
+      "max": 2e-6,
+      "unit": "m",
+      "role": "choice"
+    },
     {
       "name": "L_tail",
+      "label": "L of tail",
       "value": 0.5e-6,
       "min": 0.18e-6,
       "max": 2e-6,
@@ -220,6 +284,7 @@
     },
     {
       "name": "gm_id_cbn",
+      "label": "gm/ID of cbn",
       "value": 16.4,
       "min": 6,
       "max": 24,
@@ -229,6 +294,7 @@
     },
     {
       "name": "L_cbn",
+      "label": "L of cbn",
       "value": 2e-6,
       "min": 0.18e-6,
       "max": 2e-6,
@@ -238,6 +304,7 @@
     },
     {
       "name": "I_cbn",
+      "label": "current of cbn",
       "value": 5e-6,
       "unit": "A",
       "role": "choice",
@@ -246,6 +313,7 @@
     },
     {
       "name": "gm_id_cbp",
+      "label": "gm/ID of cbp",
       "value": 3.8,
       "min": 2.5,
       "max": 10,
@@ -255,6 +323,7 @@
     },
     {
       "name": "I_cbp",
+      "label": "current of cbp",
       "value": 5e-6,
       "unit": "A",
       "role": "choice",
@@ -263,6 +332,7 @@
     },
     {
       "name": "vds_bo",
+      "label": "V_DS of bo",
       "value": 0.6,
       "min": 0.1,
       "max": 1.1,
@@ -307,6 +377,7 @@
         "params": [
           {
             "name": "W_t",
+            "label": "W of t",
             "value": 1e-6,
             "unit": "m",
             "role": "spec",
@@ -314,13 +385,21 @@
           },
           {
             "name": "vgs_t",
+            "label": "V_GS of t",
             "value": 0.6,
             "unit": "V",
             "role": "spec",
             "note": "the bias reference's gate voltage — the gate wire the two share"
           },
-          { "name": "L_t", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "vds_t", "value": 0.35, "unit": "V", "role": "spec", "note": "the tail node" }
+          { "name": "L_t", "label": "L of t", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          {
+            "name": "vds_t",
+            "label": "V_DS of t",
+            "value": 0.35,
+            "unit": "V",
+            "role": "spec",
+            "note": "the tail node"
+          }
         ],
         "givens": {
           "L": "L_t",
@@ -348,11 +427,23 @@
         "description": "The two pair transistors, one sizing placed twice: each carries half of what the tail delivers, and the boosters hold both drains at V_a, so the two sit at one operating point. The output side's ro is boosted by its NMOS cascode and that cascode's booster.",
         "polarity": "n",
         "params": [
-          { "name": "I_half", "value": 10e-6, "unit": "A", "role": "spec" },
-          { "name": "L_i", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gm_id_i", "value": 14, "unit": "1/V", "role": "choice" },
-          { "name": "vds_i", "value": 0.2, "unit": "V", "role": "spec" },
-          { "name": "vsb_i", "value": 0.35, "unit": "V", "role": "spec" }
+          {
+            "name": "I_half",
+            "label": "half the tail current",
+            "value": 10e-6,
+            "unit": "A",
+            "role": "spec"
+          },
+          { "name": "L_i", "label": "L of i", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          {
+            "name": "gm_id_i",
+            "label": "gm/ID of i",
+            "value": 14,
+            "unit": "1/V",
+            "role": "choice"
+          },
+          { "name": "vds_i", "label": "V_DS of i", "value": 0.2, "unit": "V", "role": "spec" },
+          { "name": "vsb_i", "label": "V_SB of i", "value": 0.35, "unit": "V", "role": "spec" }
         ],
         "givens": {
           "L": "L_i",
@@ -366,6 +457,8 @@
         "checks": [
           {
             "id": "feasible-inversion",
+            "label": "gm/ID within the table",
+            "unit": "1/V",
             "kind": "physical",
             "lhs": "gm_id_i",
             "op": "<=",
@@ -393,11 +486,23 @@
         "description": "Regulated cascode over the input device; its gm, times one plus the booster gain, and its gmb, against the input device's ro, set the NMOS-side Rout.",
         "polarity": "n",
         "params": [
-          { "name": "I_half", "value": 10e-6, "unit": "A", "role": "spec" },
-          { "name": "L_c", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gm_id_c", "value": 10, "unit": "1/V", "role": "choice" },
-          { "name": "vds_c", "value": 0.35, "unit": "V", "role": "spec" },
-          { "name": "vsb_c", "value": 0.55, "unit": "V", "role": "spec" }
+          {
+            "name": "I_half",
+            "label": "half the tail current",
+            "value": 10e-6,
+            "unit": "A",
+            "role": "spec"
+          },
+          { "name": "L_c", "label": "L of c", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          {
+            "name": "gm_id_c",
+            "label": "gm/ID of c",
+            "value": 10,
+            "unit": "1/V",
+            "role": "choice"
+          },
+          { "name": "vds_c", "label": "V_DS of c", "value": 0.35, "unit": "V", "role": "spec" },
+          { "name": "vsb_c", "label": "V_SB of c", "value": 0.55, "unit": "V", "role": "spec" }
         ],
         "givens": {
           "L": "L_c",
@@ -411,6 +516,8 @@
         "checks": [
           {
             "id": "feasible-inversion",
+            "label": "gm/ID within the table",
+            "unit": "1/V",
             "kind": "physical",
             "lhs": "gm_id_c",
             "op": "<=",
@@ -435,11 +542,23 @@
         "description": "Regulated cascode over the load mirror; its gm, times one plus the booster gain, and its gmb, against the mirror device's ro, set the PMOS-side Rout.",
         "polarity": "p",
         "params": [
-          { "name": "I_half", "value": 10e-6, "unit": "A", "role": "spec" },
-          { "name": "L_c", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gm_id_c", "value": 10, "unit": "1/V", "role": "choice" },
-          { "name": "vds_c", "value": 0.4, "unit": "V", "role": "spec" },
-          { "name": "vsb_c", "value": 0.5, "unit": "V", "role": "spec" }
+          {
+            "name": "I_half",
+            "label": "half the tail current",
+            "value": 10e-6,
+            "unit": "A",
+            "role": "spec"
+          },
+          { "name": "L_c", "label": "L of c", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          {
+            "name": "gm_id_c",
+            "label": "gm/ID of c",
+            "value": 10,
+            "unit": "1/V",
+            "role": "choice"
+          },
+          { "name": "vds_c", "label": "V_DS of c", "value": 0.4, "unit": "V", "role": "spec" },
+          { "name": "vsb_c", "label": "V_SB of c", "value": 0.5, "unit": "V", "role": "spec" }
         ],
         "givens": {
           "L": "L_c",
@@ -453,6 +572,8 @@
         "checks": [
           {
             "id": "feasible-inversion",
+            "label": "gm/ID within the table",
+            "unit": "1/V",
             "kind": "physical",
             "lhs": "gm_id_c",
             "op": "<=",
@@ -477,10 +598,16 @@
         "description": "The two sides of the PMOS load mirror, one sizing placed twice: each carries the current of the pair transistor in its branch, both drains are held at V_b, and both gates sit on the diode side's output node, one $V_{GS}$ below the supply. The output side's ro, cascoded and boosted, sets the PMOS-side output resistance.",
         "polarity": "p",
         "params": [
-          { "name": "I_half", "value": 10e-6, "unit": "A", "role": "spec" },
-          { "name": "L_m", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gm_id_m", "value": 8, "unit": "1/V", "role": "choice" },
-          { "name": "vds_m", "value": 0.5, "unit": "V", "role": "spec" }
+          {
+            "name": "I_half",
+            "label": "half the tail current",
+            "value": 10e-6,
+            "unit": "A",
+            "role": "spec"
+          },
+          { "name": "L_m", "label": "L of m", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          { "name": "gm_id_m", "label": "gm/ID of m", "value": 8, "unit": "1/V", "role": "choice" },
+          { "name": "vds_m", "label": "V_DS of m", "value": 0.5, "unit": "V", "role": "spec" }
         ],
         "givens": {
           "L": "L_m",
@@ -493,6 +620,8 @@
         "checks": [
           {
             "id": "feasible-inversion",
+            "label": "gm/ID within the table",
+            "unit": "1/V",
             "kind": "physical",
             "lhs": "gm_id_m",
             "op": "<=",
@@ -521,15 +650,22 @@
         "params": [
           {
             "name": "W_c",
+            "label": "W of c",
             "value": 1e-6,
             "unit": "m",
             "role": "spec",
             "note": "the output-side cascode's width"
           },
-          { "name": "I_side", "value": 10e-6, "unit": "A", "role": "spec" },
-          { "name": "L_c", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "vds_c", "value": 0.55, "unit": "V", "role": "spec" },
-          { "name": "vsb_c", "value": 0.55, "unit": "V", "role": "spec" }
+          {
+            "name": "I_side",
+            "label": "branch current",
+            "value": 10e-6,
+            "unit": "A",
+            "role": "spec"
+          },
+          { "name": "L_c", "label": "L of c", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          { "name": "vds_c", "label": "V_DS of c", "value": 0.55, "unit": "V", "role": "spec" },
+          { "name": "vsb_c", "label": "V_SB of c", "value": 0.55, "unit": "V", "role": "spec" }
         ],
         "givens": {
           "L": "L_c",
@@ -561,15 +697,22 @@
         "params": [
           {
             "name": "W_c",
+            "label": "W of c",
             "value": 1e-6,
             "unit": "m",
             "role": "spec",
             "note": "the output-side cascode's width"
           },
-          { "name": "I_side", "value": 10e-6, "unit": "A", "role": "spec" },
-          { "name": "L_c", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "vds_c", "value": 0.2, "unit": "V", "role": "spec" },
-          { "name": "vsb_c", "value": 0.5, "unit": "V", "role": "spec" }
+          {
+            "name": "I_side",
+            "label": "branch current",
+            "value": 10e-6,
+            "unit": "A",
+            "role": "spec"
+          },
+          { "name": "L_c", "label": "L of c", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          { "name": "vds_c", "label": "V_DS of c", "value": 0.2, "unit": "V", "role": "spec" },
+          { "name": "vsb_c", "label": "V_SB of c", "value": 0.5, "unit": "V", "role": "spec" }
         ],
         "givens": {
           "L": "L_c",
@@ -599,10 +742,16 @@
         "description": "The regulating auxiliary amp, modelled as a single gain stage; its DC gain av0 multiplies each cascode's intrinsic gain, and its own ft (gm/2*pi*cgg) sets the settling doublet.",
         "polarity": "n",
         "params": [
-          { "name": "I_b", "value": 5e-6, "unit": "A", "role": "spec" },
-          { "name": "L_b", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gm_id_b", "value": 12, "unit": "1/V", "role": "choice" },
-          { "name": "vds_b", "value": 0.6, "unit": "V", "role": "spec" }
+          { "name": "I_b", "label": "current of b", "value": 5e-6, "unit": "A", "role": "spec" },
+          { "name": "L_b", "label": "L of b", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          {
+            "name": "gm_id_b",
+            "label": "gm/ID of b",
+            "value": 12,
+            "unit": "1/V",
+            "role": "choice"
+          },
+          { "name": "vds_b", "label": "V_DS of b", "value": 0.6, "unit": "V", "role": "spec" }
         ],
         "givens": {
           "L": "L_b",
@@ -615,6 +764,8 @@
         "checks": [
           {
             "id": "feasible-inversion",
+            "label": "gm/ID within the table",
+            "unit": "1/V",
             "kind": "physical",
             "lhs": "gm_id_b",
             "op": "<=",
@@ -708,11 +859,33 @@
     }
   ],
   "checks": [
-    { "id": "gain-spec", "kind": "spec", "lhs": "Av", "op": ">=", "rhs": "Av_target" },
-    { "id": "gbw-spec", "kind": "advisory", "lhs": "GBW", "op": ">=", "rhs": "GBW_target" },
-    { "id": "sr-spec", "kind": "spec", "lhs": "SR", "op": ">=", "rhs": "SR_target" },
+    {
+      "id": "gain-spec",
+      "label": "gain",
+      "kind": "spec",
+      "lhs": "Av",
+      "op": ">=",
+      "rhs": "Av_target"
+    },
+    {
+      "id": "gbw-spec",
+      "label": "GBW",
+      "kind": "advisory",
+      "lhs": "GBW",
+      "op": ">=",
+      "rhs": "GBW_target"
+    },
+    {
+      "id": "sr-spec",
+      "label": "slew rate",
+      "kind": "spec",
+      "lhs": "SR",
+      "op": ">=",
+      "rhs": "SR_target"
+    },
     {
       "id": "noise-spec",
+      "label": "noise",
       "kind": "advisory",
       "lhs": "vn_in",
       "op": "<=",
@@ -721,6 +894,7 @@
     },
     {
       "id": "boost-bandwidth",
+      "label": "booster bandwidth",
       "kind": "advisory",
       "lhs": "f_boost",
       "op": ">=",
@@ -729,6 +903,7 @@
     },
     {
       "id": "cm-not-below",
+      "label": "CM not below",
       "kind": "physical",
       "lhs": "CM_in",
       "op": ">=",
@@ -737,6 +912,7 @@
     },
     {
       "id": "cm-not-above",
+      "label": "CM not above",
       "kind": "physical",
       "lhs": "CM_hi",
       "op": ">=",

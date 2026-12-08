@@ -5,6 +5,7 @@
   "params": [
     {
       "name": "V_dropout",
+      "label": "dropout voltage",
       "value": 0.2,
       "unit": "V",
       "role": "spec",
@@ -13,6 +14,7 @@
     },
     {
       "name": "I_load_max",
+      "label": "maximum load current",
       "value": 5e-3,
       "unit": "A",
       "role": "spec",
@@ -20,6 +22,7 @@
     },
     {
       "name": "gm_id_pass",
+      "label": "gm/ID of pass",
       "value": 10,
       "min": 5,
       "max": 18,
@@ -29,6 +32,7 @@
     },
     {
       "name": "L_pass",
+      "label": "L of pass",
       "value": 5e-7,
       "min": 1.8e-7,
       "max": 2e-6,
@@ -38,13 +42,16 @@
     },
     {
       "name": "A_ea",
+      "label": "error-amp gain",
       "value": 1000,
       "unit": "V/V",
+      "displayUnit": "dB",
       "role": "spec",
       "note": "error-amplifier DC gain; design it with an OTA sheet to the loop-gain requirement"
     },
     {
       "name": "I_q_ea",
+      "label": "error-amp quiescent current",
       "value": 2e-5,
       "min": 1e-6,
       "max": 2e-4,
@@ -54,6 +61,7 @@
     },
     {
       "name": "I_q_budget",
+      "label": "quiescent current",
       "value": 5e-5,
       "unit": "A",
       "role": "spec",
@@ -61,6 +69,7 @@
     },
     {
       "name": "loadreg_target",
+      "label": "load regulation",
       "value": 5e-2,
       "unit": "ohm",
       "role": "spec",
@@ -68,8 +77,10 @@
     },
     {
       "name": "A_loop_min",
+      "label": "loop gain",
       "value": 1000,
       "unit": "V/V",
+      "displayUnit": "dB",
       "role": "spec",
       "note": "minimum DC loop gain for regulation accuracy"
     }
@@ -110,6 +121,8 @@
   "checks": [
     {
       "id": "feasible-inversion",
+      "label": "gm/ID within the table",
+      "unit": "1/V",
       "kind": "physical",
       "lhs": "gm_id_pass",
       "op": "<=",
@@ -118,6 +131,7 @@
     },
     {
       "id": "quiescent-budget",
+      "label": "quiescent current",
       "kind": "spec",
       "lhs": "I_q_ea",
       "op": "<=",
@@ -126,6 +140,7 @@
     },
     {
       "id": "load-regulation",
+      "label": "load regulation",
       "kind": "advisory",
       "lhs": "dVout_dI",
       "op": "<=",
@@ -134,6 +149,7 @@
     },
     {
       "id": "loop-gain",
+      "label": "loop gain",
       "kind": "advisory",
       "lhs": "A_loop",
       "op": ">=",

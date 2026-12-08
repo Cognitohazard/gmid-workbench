@@ -17,6 +17,8 @@ import type { DeviceTable } from '../types';
 import { noiseLabel } from '../derive';
 import { blockWires } from '../sheet/nodes';
 import { isComplete } from '../sheet/states';
+import { checkLabelOf, checkSideText } from '../sheet/labels';
+import { marginText } from '../sheet/quantity';
 import {
   bindingCheck,
   choiceKnobs,
@@ -432,10 +434,20 @@ function beats(f: boolean, s: number, bf: boolean, bs: number): boolean {
  * applies the last resort states the situation rather than inventing a cause. Never returns a
  * blank — an empty cause beside a red verdict reads as a defect in the tool.
  */
-function causeOf(res: SheetResult): string {
+function causeOf(res: SheetResult, doc: SheetDoc): string {
   const parts: string[] = [];
   const b = bindingCheck(res);
-  if (b) parts.push(`${b.id} fails by ${(b.marginPct * 100).toFixed(1)}%`);
+  // The check in the sheet's words, with both sides in the unit the sheet shows them in where
+  // the run reports them (a check at the design point; a range end's is named by its words).
+  if (b) {
+    const r = res.checks.find((c) => c.id === b.id);
+    const side = (v: number) => checkSideText(doc, b.id, v);
+    const bound = r?.op === '>=' ? 'at least ' : r?.op === '<=' ? 'at most ' : '';
+    parts.push(
+      `${checkLabelOf(doc, b.id)} fails by ${marginText(b.marginPct)}` +
+        (r ? `: ${side(r.lhsValue)} against ${bound}${side(r.rhsValue)}` : ''),
+    );
+  }
   const w = res.warnings.find((x) => x.severity === 'error');
   if (w) parts.push(w.message);
   return parts.length > 0 ? parts.join('; ') : 'infeasible with no failing check';
@@ -1051,7 +1063,7 @@ export function pickTopology(
   let cause: string | undefined;
   if (refused.length) cause = stopNote;
   else if (!closes(res)) {
-    const found = causeOf(res);
+    const found = causeOf(res, doc);
     if (stopNote === undefined) cause = found;
     else if (verdict === 'did-not-close')
       cause = `${stopNote}; at the last point searched, ${found}`;

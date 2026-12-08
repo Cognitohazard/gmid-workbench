@@ -18,7 +18,6 @@
     readsGamma,
     unreadHeader,
     formatQuantity,
-    formatSI,
     validate,
     validateFile,
     validateDevices,
@@ -41,7 +40,7 @@
     type CornerSelection,
   } from '@gmid/mostab-core';
   import { axisUnit, baseUnit, qLabel } from './labels';
-  import { commitEng, fieldValue } from './eng';
+  import { commitEng, fieldText } from './eng';
   import Panel from './Panel.svelte';
   import Help from './Help.svelte';
   import Sizer from './Sizer.svelte';
@@ -2267,7 +2266,7 @@
           {/if}
         {/each}
         {#if device.meta.W !== undefined}<dt>char. W</dt>
-          <dd>{formatSI(device.meta.W)}m</dd>{/if}
+          <dd>{formatQuantity(device.meta.W, 'm')}</dd>{/if}
         {#if device.meta.simulator}<dt>simulator</dt>
           <dd>{device.meta.simulator}</dd>{/if}
         {#if device.meta.date}<dt>date</dt>
@@ -2352,7 +2351,7 @@
         ><span class="k">{@html qLabel(a.name)} <span class="u">{axisUnit(a.name)}</span></span
         ><input
           class="num"
-          value={fieldValue(sharedBias[a.name], axisUnit(a.name))}
+          value={fieldText(sharedBias[a.name], axisUnit(a.name))}
           onchange={(e) =>
             commitEng(
               e.currentTarget,
@@ -2378,7 +2377,7 @@
                           },
                         };
                 sharedBias[a.name] = at;
-                e.currentTarget.value = fieldValue(at, axisUnit(a.name));
+                e.currentTarget.value = fieldText(at, axisUnit(a.name));
               },
               false,
               axisUnit(a.name),
