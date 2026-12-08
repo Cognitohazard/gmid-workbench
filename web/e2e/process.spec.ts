@@ -56,9 +56,10 @@ test('the header names the process and conditions of the active device', async (
   expect((await page.locator('header').boundingBox())?.height).toBe(40);
   await expect(process(page, 'demo_a')).toHaveAttribute('aria-pressed', 'true');
   await expect(process(page, 'demo_b')).toHaveAttribute('aria-pressed', 'false');
-  const conds = page.locator('[data-header-conditions] .chip');
-  await expect(conds).toHaveText(['tt', 'ss@-40']);
-  await expect(page.locator('[data-header-conditions] .chip.on')).toHaveText('tt');
+  // The conditions' chips, the nominal starred; the "…" chip after them is the menu.
+  const conds = page.locator('[data-header-conditions] [data-condition]');
+  await expect(conds).toHaveText(['★tt', 'ss@-40']);
+  await expect(page.locator('[data-header-conditions] .chip.on')).toHaveText('★tt');
 });
 
 test('one device of each polarity: the switch maps by polarity and switches back', async ({
@@ -80,7 +81,7 @@ test('one device of each polarity: the switch maps by polarity and switches back
   );
   // demo_b holds one condition, so the corner set falls to it, and the banner says so.
   await expect(banner(page)).toContainText('demo_b holds nmos_demo at tt only');
-  await expect(page.locator('[data-header-conditions] .chip')).toHaveText(['tt']);
+  await expect(page.locator('[data-header-conditions] [data-condition]')).toHaveText(['★tt']);
   for (const name of ['ldr', 'ld'])
     await expect(block(sp, name).locator('.dsel option:checked')).toHaveText('pmos_demo · demo_b');
   // Typed values are never changed by a switch.
