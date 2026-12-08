@@ -183,15 +183,15 @@ describe('the fix, kind by kind, on a table whose drain voltages start at 0.3 V'
     );
   });
 
-  it('a search stepped in because a part left its table: a table that reaches past its end', () => {
+  it('a search stepped in because a transistor left its table: a table that reaches past its end', () => {
     expect(fixOfItem(run('otas/current-mirror-ota.json'), failed('no-crossing', 'V_tail'))).toBe(
-      'Load a table of part tail that holds drain-source voltages below 0.3\u00a0V.',
+      'Load a table of transistor tail that holds drain-source voltages below 0.3\u00a0V.',
     );
   });
 
-  it('a search past the wiring’s range: only the table, since the circuit can put the wire nowhere else', () => {
+  it('a search past the wiring’s range: only the table, since the circuit can put the node nowhere else', () => {
     expect(fixOfItem(run('otas/five-transistor-ota.json'), failed('no-crossing', 'V_tail'))).toBe(
-      'Load a table of part tail that holds drain-source voltages below 0.3\u00a0V.',
+      'Load a table of transistor tail that holds drain-source voltages below 0.3\u00a0V.',
     );
   });
 
@@ -257,7 +257,7 @@ describe('the fix, kind by kind, on a table whose drain voltages start at 0.3 V'
     }
   });
 
-  it('names none where the points a search tried fail on different parts: no one change is shown to clear them', () => {
+  it('names none where the points a search tried fail on different transistors: no one change is shown to clear them', () => {
     const { item, items } = find(
       run('otas/gain-boosted-cascode-ota.json'),
       failed('cannot-evaluate', 'V_tail'),
@@ -266,7 +266,7 @@ describe('the fix, kind by kind, on a table whose drain voltages start at 0.3 V'
     expect(text.fixText).toBeUndefined();
     // Its own lines say why: the points tried fail on more than one part.
     expect(text.lines.join(' ')).toMatch(
-      /At V_tail = .*part \w+ asks .*At V_tail = .*part \w+ asks/,
+      /At V_tail = .*transistor \w+ asks .*At V_tail = .*transistor \w+ asks/,
     );
   });
 
@@ -277,7 +277,7 @@ describe('the fix, kind by kind, on a table whose drain voltages start at 0.3 V'
       (i) => i.status === 'withheld' && i.on.some((r) => r.name === 'V_tail'),
     );
     expect(describeItem(withheld, [], { list: items }).fixText).toBe(
-      'Load a table of part tail that holds drain-source voltages below 0.3\u00a0V.',
+      'Load a table of transistor tail that holds drain-source voltages below 0.3\u00a0V.',
     );
     // Without the list it reads, a withheld item names no fix rather than a guess.
     expect(describeItem(withheld).fix).toBeUndefined();

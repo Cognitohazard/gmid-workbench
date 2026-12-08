@@ -2315,7 +2315,7 @@
     const clashes = spiceNameClashes(net);
     if (clashes.length)
       return refused(
-        `SPICE reads node names without case, so ${clashes.map((g) => `the wires ${g.join(' and ')}`).join(', and ')} would be one node. Rename one of each in the sheet.`,
+        `SPICE reads node names without case, so ${clashes.map((g) => `nodes ${g.join(' and ')}`).join(', and ')} would be one node. Rename one of each in the sheet.`,
       );
     const generic = net.devices.filter((d) => !spiceNamed(d)).map((d) => d.path || 'the sheet');
     // A device bound to a table that is not loaded is written under its name, and said so.
@@ -4081,7 +4081,7 @@
         at={refKey ? condText(refKey) : ''}
       />
     {:else if sens}
-      <p class="feas">No hard check reports a finite margin to rank the knobs against.</p>
+      <p class="feas">No hard check reports a finite margin to rank the choices against.</p>
     {/if}
     {#if sens}
       <DecisionsView rows={sens} doc={cfg} />
@@ -4431,14 +4431,14 @@
 
       {#if delivered.length}
         <p class="sdelivered" title={CONTROL_HELP.deliveredCurrent} data-delivered>
-          current delivered at each fixed wire: {delivered
+          current delivered at each held node: {delivered
             .map((x) => `${x.wire}${UNIT_SPACE}${formatQuantity(x.current, 'A')}`)
             .join(' · ')}
         </p>
       {/if}
       {#if wireRows.length}
         <details class="swires" data-wires>
-          <summary title={CONTROL_HELP.wireLevels}>wire voltages</summary>
+          <summary title={CONTROL_HELP.wireLevels}>node voltages</summary>
           <table>
             <tbody>
               {#each wireRows as [w, l] (w)}
@@ -4457,7 +4457,7 @@
                   <td class="wname">{group.join(', ')}</td>
                   <td class="wlevel">—</td>
                   <td class="wvia"
-                    >not determined: no level the sheet sets reaches {group.length === 1
+                    >not determined: no node voltage the sheet holds reaches {group.length === 1
                       ? 'it'
                       : 'them'}</td
                   >

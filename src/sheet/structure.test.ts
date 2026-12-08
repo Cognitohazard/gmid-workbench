@@ -276,7 +276,7 @@ describe('analyzeStructure', () => {
       expect(r.suggestions.map((s) => s.derive)).not.toContain('ld_sign');
     });
 
-    it('reports the implementation knobs left at their defaults', () => {
+    it('reports the implementation choices left at their defaults', () => {
       const r = analyzeStructure(doc, { refs: REFS });
       expect(r.defaulted).toEqual([
         'I_tail',

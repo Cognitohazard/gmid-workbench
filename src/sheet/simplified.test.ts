@@ -314,7 +314,7 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
     );
     expect(lines[1]).toBe('The engine could not calculate V_tail on the simplified circuit.');
     expect(lines).toContain(
-      `At V_tail = 0\u00a0V, part in asks for a drain-source voltage of ${simple ? '0.825\u00a0V' : '1.42\u00a0V'}.`,
+      `At V_tail = 0\u00a0V, transistor in asks for a drain-source voltage of ${simple ? '0.825\u00a0V' : '1.42\u00a0V'}.`,
     );
     expect(lines).toContain('Type the drain voltage in the simplification.');
     for (const l of simplifiedText(r.simplified!).segments)
@@ -412,7 +412,7 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
     expect(found[0].message).toContain('"no-such-simplification"');
     expect(found[1].message).toContain('"no-body-effect"');
     expect(found[2].message).toContain(`"${eq}"`);
-    expect(found[3].message).toContain('part "tail"');
+    expect(found[3].message).toContain('transistor "tail"');
     const r = runSheet(bad, tableOf(), undefined, REFS);
     const own = r.items!.find((i) => i.kind === 'sheet' && !i.path.length)!;
     expect(own.status === 'failed' && own.cause.kind === 'not-read' && own.cause.data.entry).toBe(
@@ -780,7 +780,7 @@ describe('the full circuit held at the simplified values, where its wiring allow
   const failing = (r: SheetResult): string[] =>
     (r.items ?? []).filter((i) => i.status === 'failed').map((i) => i.name);
 
-  it('holds a param at the middle where its simplified value puts its wire out of order', () => {
+  it('holds a param at the middle where its simplified value puts its node out of order', () => {
     const file = 'otas/telescopic-cascode-ota.json';
     const plain = set(file, { CM_dc: 1.2 }, false);
     const r = set(file, { CM_dc: 1.2 }, true);
@@ -803,13 +803,13 @@ describe('the full circuit held at the simplified values, where its wiring allow
       'On the full circuit, V_tail and V_ar were held at the middle of their ranges until found.',
     );
     expect(lines).toContain(
-      'On the simplified circuit, V_ar is 0.524\u00a0V, below wire tail at 0.557\u00a0V.',
+      'On the simplified circuit, V_ar is 0.524\u00a0V, below node tail at 0.557\u00a0V.',
     );
     expect(lines).toContain(
-      "The full circuit's wiring puts it above that wire, so it was held at the middle of its range.",
+      "The full circuit's wiring puts it above that node, so it was held at the middle of its range.",
     );
     expect(lines).not.toContain(
-      'On the simplified circuit, V_a is 0.524\u00a0V, below wire tail at 0.557\u00a0V.',
+      'On the simplified circuit, V_a is 0.524\u00a0V, below node tail at 0.557\u00a0V.',
     );
     for (const l of lines.filter((l) => l.startsWith('On the full circuit,')))
       expect(l).not.toMatch(/\bV_a\b|\bV_b\b/);
@@ -828,7 +828,7 @@ describe('the full circuit held at the simplified values, where its wiring allow
     expect(failing(r)).toEqual(failing(plain));
     const lines = simplifiedText(r.simplified!).lines;
     expect(lines).toContain(
-      'The simplified values were not used, since the full circuit cannot size part in at them.',
+      'The simplified values were not used, since the full circuit cannot size transistor in at them.',
     );
     expect(lines).toContain(
       'On the full circuit, each member of a group was held at the middle of its range until found.',
@@ -859,9 +859,9 @@ describe('the full circuit held at the simplified values, where its wiring allow
       'At these values the full circuit holds each relation of this sheet to its tolerance.',
     );
     expect(lines).toContain(
-      'At these values the full circuit cannot size part in, and no relation that reads it has a cost.',
+      'At these values the full circuit cannot size transistor in, and no relation that reads it has a cost.',
     );
-    expect(lines).toContain('Part in asks for a drain-source voltage of 1.3\u00a0V.');
+    expect(lines).toContain('Transistor in asks for a drain-source voltage of 1.3\u00a0V.');
   });
 });
 

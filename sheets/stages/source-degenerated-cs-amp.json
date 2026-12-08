@@ -6,13 +6,13 @@
     { "name": "VDD", "label": "supply", "value": 1.8, "unit": "V", "role": "spec" },
     {
       "name": "V_out",
-      "label": "output level",
+      "label": "output voltage",
       "value": 0.9,
       "min": 0.2,
       "max": 1.6,
       "unit": "V",
       "role": "spec",
-      "note": "drain DC level; the device vds is this minus the degenerated source level. Set outside this sheet, by whatever supplies I_bias at the drain and wherever R_load returns: the sheet uses R_load only as the small-signal load at the output, not as a pull-up from VDD",
+      "note": "drain DC voltage; the device vds is this minus the degenerated source voltage. Set outside this sheet, by whatever supplies I_bias at the drain and wherever R_load returns: the sheet uses R_load only as the small-signal load at the output, not as a pull-up from VDD",
       "class": "independent"
     },
     {
@@ -112,7 +112,7 @@
       "name": "Rout",
       "expr": "par(R_load, Rout_dev)",
       "unit": "ohm",
-      "note": "the resistance this stage presents at its output: the load resistor in parallel with the degeneration-boosted device resistance. The load knob is already inside this equation and inside the gain, so the loading contract here is the arithmetic rather than a separate check"
+      "note": "the resistance this stage presents at its output: the load resistor in parallel with the degeneration-boosted device resistance. The load choice is already inside this equation and inside the gain, so the loading contract here is the arithmetic rather than a separate check"
     },
     {
       "name": "Av",

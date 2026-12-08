@@ -609,7 +609,7 @@ describe('hold — the solve order is checked on the document a range end really
     );
   });
 
-  it('warns where a parent wires a value into a node its child holds', () => {
+  it('warns where a parent passes a value into a node its child holds', () => {
     // The wired value is honoured at the design point; a range end re-solves the node inside the
     // child, and the parent goes on reading its own number for it.
     const doc: SheetDoc = {

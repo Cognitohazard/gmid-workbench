@@ -27,7 +27,7 @@ You load transistor characterization tables (DC sweeps of `id`, `gm`, `gds`, …
 - **Topology picker** — type the spec you have (supply, load, gain, gain-bandwidth, slew,
   noise, offset, common-mode range) and every amplifier and buffer sheet in the library is
   searched against it on the loaded device: which design-types close, at what quiescent
-  current, with which knob settings, and what binds each one. Results carry their own
+  current, with which choices, and what binds each one. Results carry their own
   disclosures — how much of your spec each sheet could use, whether the search ran out of
   budget rather than the design failing, and whether a reported current is really the author's
   slider floor. Picking a result opens it as a new design sheet with the values found.
@@ -194,7 +194,7 @@ const sheet = {
     { name: 'L', value: 0.5e-6, unit: 'm', role: 'choice' },
   ],
   givens: { L: 'L', gm: '2*pi*GBW_target*CL', gm_id: 'gm_id', vds: '0.9' },
-  // The wires the device sits on, the wire whose voltage is stated, and the wire left open
+  // The nodes the device sits on, the node whose voltage is stated, and the node left open
   // for whatever drives the gate. A sheet that is not a circuit declares `nodes: 'none'`.
   nodes: { d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
   levels: { out: '0.9' },
@@ -208,7 +208,7 @@ const out = runSheet(sheet, table);
 // on. `feasible` is still written beside it.
 console.log(out.verdict.verdict, out.feasible, out.values.W, out.checks);
 
-// Trace the gm_id knob across its [min, max] to map the feasibility region.
+// Trace the gm_id choice across its [min, max] to map the feasibility region.
 const sweep = sweepSheet(sheet, 'gm_id', table);
 ```
 
@@ -272,12 +272,12 @@ dropping it unsaid.
 The sheet format is still changing, and a sheet written for an earlier version is updated by its
 author: the list below says what each change asks for. A sheet saved before the format carried
 wiring (no `formatVersion`) is still read, but a transistor in it is refused until the sheet names
-the wires it sits on, and a solved param with no range is refused until it states one. Running it
+the nodes it sits on, and a solved param with no range is refused until it states one. Running it
 lists exactly what is missing, ahead of anything that follows from it.
 
 The core drafts the wiring from the givens — a draft to correct, since the earlier format never
-said which wire a terminal sits on: only a diode connection is certain, and every other join is
-inferred from two terminals written at the same level. Resolve a sheet that includes others by
+said which node a terminal sits on: only a diode connection is certain, and every other join is
+inferred from two terminals written at the same voltage. Resolve a sheet that includes others by
 reference first, so the draft covers its children:
 
 ```js
@@ -290,7 +290,7 @@ import {
 
 const tree = resolvedSheet(oldSheet, refs).doc;
 const proposal = proposeWiring(tree);
-console.log(formatWiringProposal(proposal)); // each wire marked certain, inferred or unknown
+console.log(formatWiringProposal(proposal)); // each node marked certain, inferred or unknown
 const copy = applyWiringProposal(tree, proposal); // format version 2; the input is untouched
 ```
 
@@ -308,14 +308,15 @@ needs to know:
   table gives it; any other param — a current, a ratio — without a range is refused, and all such
   params on a sheet are named in one message (`solve.unknowns` lists them).
 - **A sheet names its wiring.** Format version 2 (`"formatVersion": 2`) carries `nodes`, `levels`,
-  `elements` and `ports`. A sized device names the wires it sits on, or the sheet declares
+  `elements` and `ports`. A sized device names the nodes it sits on, or the sheet declares
   `"nodes": "none"`; a sheet in the earlier format with a sized device is refused. A block's
   earlier gate `wiring` is read by no format.
-- **A parent of a wired child states wiring too.** A sheet that composes a child stating its own
-  wiring maps every port the child declares through the block's `ports` (an empty map for none).
-- **A solved wire is searched where its wiring allows.** The author's range first, then the range
-  the wiring puts the wire in; a solved wire with no crossing anywhere there makes a range end
-  `no-answer`: finding none is not shown to be no solution.
+- **A parent of a child with its own wiring states wiring too.** A sheet that composes a child
+  stating its own wiring maps every port the child declares through the block's `ports` (an empty
+  map for none).
+- **A solved node voltage is searched where its wiring allows.** The author's range first, then
+  the range the wiring puts the node in; a solved node voltage with no crossing anywhere there
+  makes a range end `no-answer`: finding none is not shown to be no solution.
 - **A held design keeps a device's gate only when the sheet says so.** A device given a gate voltage
   and a current and no width is held at its width and current unless a `hold` balances its current;
   validation warns (`sheet-held-current`) where nothing says which, except for a diode connection.

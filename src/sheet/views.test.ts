@@ -56,7 +56,7 @@ function centralRel(doc: SheetDoc, knob: string, name: string): number {
   return ((up - down) / (2 * h)) * (p.value / base);
 }
 
-describe('the decisions view: how each result moves with each knob', () => {
+describe('the decisions view: how each result moves with each choice', () => {
   const rows = sheetSensitivities(stage(), dev, undefined, { params: ['gm_id', 'L', 'off'] });
   const row = (knob: string) => rows.find((r) => r.param === knob)!;
   const cell = (knob: string, name: string) => row(knob).results.find((r) => r.name === name)!;
@@ -86,7 +86,7 @@ describe('the decisions view: how each result moves with each knob', () => {
     expect(Number.isFinite(c.dMarginPerUnit)).toBe(true);
   });
 
-  it('has no relative change for a result that is zero at the design, or for a knob at zero', () => {
+  it('has no relative change for a result that is zero at the design, or for a choice at zero', () => {
     const zero = cell('gm_id', 'shifted');
     expect(zero.base).toBe(0);
     expect(zero.relPerPct).toBeUndefined();

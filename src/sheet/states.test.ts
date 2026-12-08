@@ -396,7 +396,7 @@ group('the text module builds today’s messages from the data', () => {
       note: '',
     };
     expect(rangeSource(r, [0, 1.8], 'V')).toBe(
-      'the range the wiring puts its wire in, between "gnd" and "vdd", after the author\'s range [−0.5\u00a0V, 0.8\u00a0V]',
+      "the range its node can take, between node gnd and node vdd, after the author's range [−0.5\u00a0V, 0.8\u00a0V]",
     );
   });
 
@@ -473,7 +473,7 @@ group('the texts a reader sees, by the message standard', () => {
       name: 'no solution found (not proved)',
       lines: [
         'No value of V_tail makes CM_in equal to CM_dc.',
-        'The engine searched the full physical range of wire tail, from 0\u00a0V to 0.9\u00a0V.',
+        'The engine searched from 0\u00a0V to 0.9\u00a0V, the whole range node tail can take.',
         'CM_in is 0.562\u00a0V at the low end and 1.64\u00a0V at the high end.',
         'CM_dc is 1.75\u00a0V.',
         'This is not a proof.',
@@ -574,7 +574,7 @@ group('the texts a reader sees, by the message standard', () => {
     ).toMatchObject({
       name: 'outside the table',
       lines: [
-        'Part in asks for a length of 5\u00a0µm.',
+        'Transistor in asks for a length of 5\u00a0µm.',
         'The table holds lengths from 0.18\u00a0µm to 2\u00a0µm.',
       ],
     });
@@ -824,7 +824,7 @@ group('the message standard, as a test reads it', () => {
   it('takes a full sentence with its subject first', () => {
     expect(
       standardProblems(
-        'The engine searched the full physical range of wire tail, from 0\u00a0V to 0.9\u00a0V.',
+        'The engine searched from 0\u00a0V to 0.9\u00a0V, the whole range node tail can take.',
       ),
     ).toEqual([]);
   });
@@ -833,7 +833,7 @@ group('the message standard, as a test reads it', () => {
     for (const line of [
       'Searched: 0\u00a0V to 0.9\u00a0V.',
       'Not proved: the engine did not show it.',
-      'Part in: L = 5\u00a0µm.',
+      'Transistor in: L = 5\u00a0µm.',
     ])
       expect(standardProblems(line)).toContain('opens with a label and a colon');
     expect(standardProblems(Array(21).fill('word').join(' '))).toContain('more than 20 words');
@@ -858,62 +858,62 @@ group('the texts of a finding with no item of its own', () => {
   const lines = (i: Item): string[] => describe(i).lines.slice(1);
   const head = 'The statements of the sheet do not determine one design.';
 
-  it('names the problem of the netlist check and the wires and devices it is about', () => {
+  it('names the problem of the netlist check and the nodes and devices it is about', () => {
     const cases: [NetlistAbout, string[]][] = [
       [
         { problem: 'short', wires: ['vdd'], devices: ['givens'] },
-        ['The device of this sheet has its drain and its source on wire vdd, which shorts it.'],
+        ['The device of this sheet has its drain and its source on node vdd, which shorts it.'],
       ],
       [
         { problem: 'wire-name', wires: ['a.b'], devices: ['givens'] },
         [
-          'The wire name a.b is not valid.',
-          'A wire name is an identifier of letters, digits and underscores.',
+          'The node name a.b is not valid.',
+          'A node name is an identifier of letters, digits and underscores.',
         ],
       ],
       [
         { problem: 'one-terminal', wires: ['lone'] },
         [
-          'Only one terminal names wire lone.',
-          'A wire joins two terminals or more, or the sheet gives it a level, or it is a port.',
+          'Only one terminal names node lone.',
+          'A node joins two terminals or more, or the sheet holds its voltage, or it is a port.',
         ],
       ],
       [
         { problem: 'level-unnamed', wires: ['zz'] },
-        ['The sheet gives wire zz a level, but no terminal, element or port names zz.'],
+        ['The sheet holds the voltage of node zz, but no terminal, component or port names zz.'],
       ],
       [
         { problem: 'unwired', devices: ['givens', 'tail'] },
-        ['The sheet names no wires for the device of this sheet and part tail.'],
+        ['The sheet names no nodes for the device of this sheet and transistor tail.'],
       ],
       [
         { problem: 'diode-flag', devices: ['load'] },
-        ['The wires of part load and its diode flag disagree.'],
+        ['The nodes of transistor load and its diode flag disagree.'],
       ],
       [
         { problem: 'diode-flag', devices: ['ldr'], diodeFlag: false },
-        ['The wires of part ldr put its gate on its drain, but its diode flag is off.'],
+        ['The nodes of transistor ldr put its gate on its drain, but its diode flag is off.'],
       ],
       [
         { problem: 'diode-flag', devices: ['ldr'], diodeFlag: true },
-        ['The diode flag of part ldr is on, but its wires do not put its gate on its drain.'],
+        ['The diode flag of transistor ldr is on, but its nodes do not put its gate on its drain.'],
       ],
       [
         { problem: 'placement', devices: ['load'] },
-        ['The wiring of part load is not well formed.'],
+        ['The wiring of transistor load is not well formed.'],
       ],
       [
         { problem: 'placement', devices: ['load'], placement: { fault: 'shape' } },
         [
-          'The wiring of part load is not well formed.',
-          "A part's wiring is one placement of drain, gate, source and body wires, or a list of placements.",
+          'The wiring of transistor load is not well formed.',
+          "A transistor's wiring is one placement of drain, gate, source and body nodes, or a list of placements.",
         ],
       ],
       [
         { problem: 'placement', devices: ['givens'], placement: { fault: 'shape', none: true } },
         [
           'The wiring of the device of this sheet is not well formed.',
-          "A part's wiring is one placement of drain, gate, source and body wires, a list of placements, or none.",
+          "A transistor's wiring is one placement of drain, gate, source and body nodes, a list of placements, or none.",
         ],
       ],
       [
@@ -923,8 +923,8 @@ group('the texts of a finding with no item of its own', () => {
           placement: { fault: 'unknown-key', key: 'bulk' },
         },
         [
-          'The wiring of part load names bulk, which a placement does not have.',
-          'A placement names only the drain, gate, source and body wires.',
+          'The wiring of transistor load names bulk, which a placement does not have.',
+          'A placement names only the drain, gate, source and body nodes.',
         ],
       ],
       [
@@ -933,19 +933,22 @@ group('the texts of a finding with no item of its own', () => {
           devices: ['load'],
           placement: { fault: 'no-wire', terminal: 'g', index: 1 },
         },
-        ['Placement 2 of part load names no wire for the gate.', 'Each terminal needs a wire.'],
+        [
+          'Placement 2 of transistor load names no node for the gate.',
+          'Each terminal needs a node.',
+        ],
       ],
       [
         { problem: 'placement', devices: ['load'], placement: { fault: 'intent', value: 'on' } },
         [
-          'The wiring of part load sets its intent to on.',
+          'The wiring of transistor load sets its intent to on.',
           'The only intent that a placement can set is off, for a device meant to be off.',
         ],
       ],
       [
         { problem: 'placement', devices: ['load'], placement: { fault: 'mixed-diode' } },
         [
-          'Some placements of part load put the gate on the drain wire and some do not.',
+          'Some placements of transistor load put the gate on the drain node and some do not.',
           'Put the diode-connected placements and the others in separate blocks.',
         ],
       ],
@@ -968,19 +971,19 @@ group('the texts of a finding with no item of its own', () => {
           ],
         },
         [
-          'The level V_out_dc cannot hold wire out.',
-          'V_out_dc is marked assumed, and a level that holds a wire cannot read an assumed value.',
-          'The level reads V_tail, which the engine solves, so the level is derived.',
-          'The level reads V_s, which the engine calculates again where the design is held, so the level is derived.',
-          'Hold the gate wire of part casc at the expression of its hold.',
-          'k has no mark, and a level that holds a wire reads only values marked independent.',
+          'Node out cannot be held at V_out_dc.',
+          'V_out_dc is marked assumed, and a node voltage the sheet holds cannot read an assumed value.',
+          'The node voltage reads V_tail, which the engine solves, so it is derived.',
+          'The node voltage reads V_s, which the engine calculates again where the design is held, so it is derived.',
+          'Hold the gate node of transistor casc at the expression of its hold.',
+          'k has no mark, and a node voltage the sheet holds reads only values marked independent.',
           'nope names nothing on the sheet.',
-          'qa and qb read each other, so the level never gives a number.',
-          'qa, qb and qc read each other in a loop, so the level never gives a number.',
-          'The level reads a quantity of part in, and a level derived from a device is never held.',
-          'The level reads equation gain, and a level cannot read an equation.',
-          'The level reads analysis ac, and a level cannot read an analysis.',
-          'Write the level as a number, or from values marked independent.',
+          'qa and qb read each other, so the node voltage never gives a number.',
+          'qa, qb and qc read each other in a loop, so the node voltage never gives a number.',
+          'The node voltage reads a quantity of transistor in, and a node voltage derived from a device is never held.',
+          'The node voltage reads equation gain, and a node voltage cannot read an equation.',
+          'The node voltage reads analysis ac, and a node voltage cannot read an analysis.',
+          'Write the node voltage as a number, or from values marked independent.',
         ],
       ],
       [
@@ -992,9 +995,9 @@ group('the texts of a finding with no item of its own', () => {
           refused: [{ reason: 'class', name: 'V_s', cls: 'held', device: 'casc' }],
         },
         [
-          'The level V_s cannot hold wire out.',
-          'The level reads V_s, which the engine calculates again where the design is held, so the level is derived.',
-          'Hold the gate wire of part casc at the expression of its hold.',
+          'Node out cannot be held at V_s.',
+          'The node voltage reads V_s, which the engine calculates again where the design is held, so it is derived.',
+          'Hold the gate node of transistor casc at the expression of its hold.',
         ],
       ],
       [
@@ -1006,9 +1009,9 @@ group('the texts of a finding with no item of its own', () => {
           refused: [{ reason: 'class', name: 'I_bias', cls: 'held' }],
         },
         [
-          'The level I_bias cannot hold wire out.',
-          'The level reads I_bias, which the engine calculates again where the design is held, so the level is derived.',
-          'Write the level as a number, or from values marked independent.',
+          'Node out cannot be held at I_bias.',
+          'The node voltage reads I_bias, which the engine calculates again where the design is held, so it is derived.',
+          'Write the node voltage as a number, or from values marked independent.',
         ],
       ],
       [
@@ -1019,7 +1022,7 @@ group('the texts of a finding with no item of its own', () => {
     for (const [about, want] of cases) {
       const i = net(about);
       expect(describe(i).lines[0]).toBe(head);
-      expect(lines(i)).toEqual(want);
+      expect.soft(lines(i)).toEqual(want);
       for (const l of describe(i).segments) expect(standardProblems(l)).toEqual([]);
     }
   });
@@ -1202,7 +1205,7 @@ group('the texts of the data an item now carries', () => {
   });
 });
 
-group('the text of a block’s part read beyond its table, in its parent’s list', () => {
+group('the text of a block’s transistor read beyond its table, in its parent’s list', () => {
   it('names the block’s part, and the block’s param that sets the reading', () => {
     const i: Item = {
       kind: 'device',
@@ -1215,7 +1218,7 @@ group('the text of a block’s part read beyond its table, in its parent’s lis
       },
     };
     expect(describe(i).lines).toEqual([
-      'Part ref_casc asks for a source-body voltage of 0.937\u00a0V.',
+      'Transistor ref_casc asks for a source-body voltage of 0.937\u00a0V.',
       'The table holds source-body voltages from 0\u00a0V to 0.9\u00a0V.',
       'Change vsb_rc in block ref_casc, or load a table that holds this source-body voltage.',
     ]);
@@ -1462,10 +1465,7 @@ group('the texts the audit of the item data asked for', () => {
     const t2 = describe(failed('search', 'x', { kind: 'no-crossing', data: tiny })).lines;
     expect(t2.some((l) => /^(Above|Below)/.test(l))).toBe(false);
     expect(t2).toContain(
-      'The engine searched the full physical range of wire vdd, from 0\u00a0V to 0.9\u00a0V.'.replace(
-        'wire vdd',
-        'x',
-      ),
+      'The engine searched the full physical range of x, from 0\u00a0V to 0.9\u00a0V.',
     );
     for (const l of describe(failed('search', 'x', { kind: 'no-crossing', data: tiny })).segments)
       expect(standardProblems(l)).toEqual([]);
@@ -1548,7 +1548,7 @@ group('the texts that name the value a field holds', () => {
     );
   });
 
-  it('names a level that cannot hold its wire', () => {
+  it('names a node that cannot be held at the voltage the sheet gives it', () => {
     const net = (n: NetlistAbout): readonly string[] =>
       describe(
         failed('sheet', '', {
@@ -1557,10 +1557,10 @@ group('the texts that name the value a field holds', () => {
         }),
       ).lines.slice(1);
     expect(net({ problem: 'level-refused', wires: ['vinp'], level: 'CM_dc + V_tail' })).toEqual([
-      'The sheet gives wire vinp the level CM_dc + V_tail, but a level can read only numbers, specs and knobs.',
+      'The sheet holds node vinp at CM_dc + V_tail, but a node voltage can read only numbers, specs and choices.',
     ]);
     expect(net({ problem: 'level-gate', wires: ['x'], devices: ['ld'], level: 'vg' })).toEqual([
-      'Wire x cannot be held at vg, because that level holds only the gate of part ld.',
+      'Node x cannot be held at vg, because that value holds only the gate of transistor ld.',
     ]);
   });
 });
@@ -1589,7 +1589,7 @@ group('findings of the netlist check that say the same thing', () => {
     });
     expect(describe(i).lines).toEqual([
       'The statements of the sheet do not determine one design.',
-      'The wiring of part tail is not well formed.',
+      'The wiring of transistor tail is not well formed.',
     ]);
   });
 });
@@ -1616,7 +1616,7 @@ group('a range end that is not calculated', () => {
     kind: 'cannot-evaluate',
     data: { why: 'not-finite', name: 'V_tail', reason: '' },
   });
-  it('carries the reason a level cannot hold a wire, or how many there are', () => {
+  it('carries the reason a node cannot be held at its voltage, or how many there are', () => {
     const level = (refused: LevelRefusal[]): Item => ({
       kind: 'sheet',
       path: [],
@@ -1650,7 +1650,7 @@ group('a range end that is not calculated', () => {
       [[{ reason: 'class', name: 'k', cls: 'unclassified' }], 'because k has no mark'],
       [[{ reason: 'unresolved', name: 'nope' }], 'because nope names nothing on the sheet'],
       [[{ reason: 'cycle', via: ['qa', 'qb'] }], 'because qa and qb read each other'],
-      [[{ reason: 'device', device: 'in' }], 'because it reads a quantity of part in'],
+      [[{ reason: 'device', device: 'in' }], 'because it reads a quantity of transistor in'],
       [[{ reason: 'equation', name: 'gain' }], 'because it reads equation gain'],
       [[{ reason: 'analysis', name: 'ac' }], 'because it reads analysis ac'],
       [
@@ -1667,7 +1667,7 @@ group('a range end that is not calculated', () => {
         end(on),
         'cm-lo',
         [level(refused)],
-        [head, `At the design point, the level L cannot hold wire out, ${why}.`],
+        [head, `At the design point, node out cannot be held at L, ${why}.`],
       );
   });
   // A placement fault of part in, on the sheet that wires it.
@@ -1700,7 +1700,7 @@ group('a range end that is not calculated', () => {
       [wiring],
       [
         'Range end cm-lo is not calculated, because the statements of the sheet do not determine one design.',
-        'At the design point, the wiring of part in names x, which a placement does not have.',
+        'At the design point, the wiring of transistor in names x, which a placement does not have.',
       ],
     );
   });
@@ -1719,7 +1719,7 @@ group('a range end that is not calculated', () => {
     ]);
   });
 
-  it('says the design point rests on an assumed level', () => {
+  it('says the design point rests on an assumed voltage', () => {
     const assumed = failed('value', 'V_out_dc', {
       kind: 'not-determined',
       data: { why: 'assumed-level', names: ['V_out_dc'], message: '' },
@@ -1731,8 +1731,8 @@ group('a range end that is not calculated', () => {
       'cm-hi',
       [assumed],
       [
-        'Range end cm-hi is not calculated, because the design point rests on an assumed level.',
-        'At the design point, V_out_dc is an assumed level.',
+        'Range end cm-hi is not calculated, because the design point rests on an assumed voltage.',
+        'At the design point, V_out_dc is an assumed voltage.',
       ],
     );
   });

@@ -1,6 +1,6 @@
 {
   "title": "Differential pair + tail",
-  "description": "The bare differential-pair transconductor sized by half-circuit: one input device, the tail source under it, and the diode-connected reference that biases the tail. Biased from the TAIL NODE and entered from the COMMON MODE, exactly like the 5T OTA: the pair's source sits at $V_{tail}$ (its body bias), its drain-source voltage is $V_{out} - V_{tail}$, and the tail device's drop IS the tail node — nothing iterated, no estimate to retune. The currents are stated the way the circuit sets them: only the bias reference is programmed, with $I_{tail}$; the tail device shares that reference's gate and width, so what it delivers is $I_{tail}$ less the mirror's drain-voltage error; and each side of the pair carries half of what the tail delivers. Held fixed and asked about at another process condition, the design therefore moves as the silicon would — one programmed current, with every other device following it through a shared gate or a shared node. A design constraint places the tail node: the engine searches $V_{tail}$ in its range until the produced $CM_{in} = V_{tail} + V_{GS}$ equals the $CM_{dc}$ the application presents; sweep $CM_{dc}$ to trace the common-mode axis. No gate is a port: the two inputs are held at $CM_{dc}$, and the two drains at $V_{out,dc}$, the level the undrawn load sets. The load is left abstract — a spec conductance gds_load_est (its inverse is the load resistance $R_L$) — so this sheet sizes the input stage independently of whatever mirror, resistor, or cascode terminates the drains. The common-mode gain and CMRR are estimate-grade (the tail output conductance sets them); a real CMRR also depends on drain-load and layout mismatch, so trust the sim for sign-off.",
+  "description": "The bare differential-pair transconductor sized by half-circuit: one input device, the tail source under it, and the diode-connected reference that biases the tail. Biased from the TAIL NODE and entered from the COMMON MODE, exactly like the 5T OTA: the pair's source sits at $V_{tail}$ (its body bias), its drain-source voltage is $V_{out} - V_{tail}$, and the tail device's drop IS the tail node — nothing iterated, no estimate to retune. The currents are stated the way the circuit sets them: only the bias reference is programmed, with $I_{tail}$; the tail device shares that reference's gate and width, so what it delivers is $I_{tail}$ less the mirror's drain-voltage error; and each side of the pair carries half of what the tail delivers. Held fixed and asked about at another process condition, the design therefore moves as the silicon would — one programmed current, with every other device following it through a shared gate or a shared node. A design constraint places the tail node: the engine searches $V_{tail}$ in its range until the produced $CM_{in} = V_{tail} + V_{GS}$ equals the $CM_{dc}$ the application presents; sweep $CM_{dc}$ to trace the common-mode axis. No gate is a port: the two inputs are held at $CM_{dc}$, and the two drains at $V_{out,dc}$, the voltage the undrawn load sets. The load is left abstract — a spec conductance gds_load_est (its inverse is the load resistance $R_L$) — so this sheet sizes the input stage independently of whatever mirror, resistor, or cascode terminates the drains. The common-mode gain and CMRR are estimate-grade (the tail output conductance sets them); a real CMRR also depends on drain-load and layout mismatch, so trust the sim for sign-off.",
   "polarity": "n",
   "params": [
     {
@@ -94,11 +94,11 @@
     },
     {
       "name": "V_out_dc",
-      "label": "output DC level",
+      "label": "output DC voltage",
       "value": 0.9,
       "unit": "V",
       "role": "spec",
-      "note": "drain DC level; sets the input device vds. Whatever terminates the drains sets it (a mirror diode drop, a resistor drop, a folded-cascode source), and that load is not on this sheet: only its conductance, gds_load_est, is",
+      "note": "drain DC voltage; sets the input device vds. Whatever terminates the drains sets it (a mirror diode drop, a resistor drop, a folded-cascode source), and that load is not on this sheet: only its conductance, gds_load_est, is",
       "class": "independent"
     },
     {
@@ -207,7 +207,7 @@
             "value": 0.6,
             "unit": "V",
             "role": "spec",
-            "note": "the bias reference's gate voltage — the gate wire the two share"
+            "note": "the bias reference's gate voltage — the gate node the two share"
           },
           { "name": "L_t", "label": "L of t", "value": 0.5e-6, "unit": "m", "role": "choice" },
           {
@@ -441,7 +441,7 @@
       "lhs": "V_out_dc - V_tail - in__vdsat",
       "op": ">=",
       "rhs": "0.1",
-      "note": "trips when the tail node is pushed so high the pair runs out of drain-source voltage at the drain DC level"
+      "note": "trips when the tail node is pushed so high the pair runs out of drain-source voltage at the drain DC voltage"
     },
     {
       "id": "cmrr-spec",

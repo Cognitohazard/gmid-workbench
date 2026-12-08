@@ -192,16 +192,16 @@
     >Sensitivity{#if at}&nbsp;at {at}{/if}</span
   >
   <p class="cap">
-    Percent change of each checked quantity for a 1&nbsp;% larger knob. The limiting requirement,
+    Percent change of each checked quantity for a 1&nbsp;% larger choice. The limiting requirement,
     <b>{checkText(focus.id)}</b>, also gives its margin change for that step; rows are ranked by it.
-    Untick a knob to leave it out of the probe.
+    Untick a choice to leave it out of the probe.
   </p>
   <div class="scroll">
     <table>
       <thead>
         <tr>
-          <th class="l probe" title="Which knobs are probed">Probe</th>
-          <th class="l">Knob</th>
+          <th class="l probe" title="Which choices are probed">Probe</th>
+          <th class="l">Choice</th>
           <th>Value</th>
           <th>Step</th>
           {#each columns as id, i (id)}
@@ -277,7 +277,7 @@
     </table>
   </div>
   {#if !ranked.probed.length && !ranked.blocked.length && !ranked.left.length}
-    <p class="cap">This sheet has no free design knob to probe.</p>
+    <p class="cap">This sheet has no free design choice to probe.</p>
   {/if}
 </div>
 

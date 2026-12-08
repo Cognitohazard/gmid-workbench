@@ -1164,7 +1164,7 @@ describe('exemplar goldens: 5T OTA', () => {
   const rest = atRest(0.9);
   const { vTail, iTail, iOut, iDiode, gmPair } = rest;
 
-  it('the tail node carries one current and each mirror is one gate wire', () => {
+  it('the tail node carries one current and each mirror is one gate node', () => {
     // Only the reference is handed the programmed number. The pair's two transistors are handed
     // the two shares of what the tail delivers, which add up to it, and the load's diode side the
     // diode-side transistor's.
@@ -1611,7 +1611,7 @@ describe('sheet library: the netlist', () => {
     expect(none.sort()).toEqual([...NOT_A_CIRCUIT].sort());
   });
 
-  it('no sheet carries the earlier gate wiring: a gate tie is a wire two gates share', () => {
+  it('no sheet carries the earlier gate wiring: a gate tie is a node two gates share', () => {
     const carried: string[] = [];
     for (const { file, doc } of LIBRARY)
       walkDocs(doc, file, (d, path) => {
@@ -1655,7 +1655,7 @@ describe('sheet library: the netlist', () => {
     expect(raised).toEqual([]);
   });
 
-  it('a wrong wire and a placement list at two operating points are each reported', () => {
+  it('a wrong node and a placement list at two operating points are each reported', () => {
     // Two breaks made on copies, never on the files. Not vacuous: the clean verdicts above come
     // from a check that does report a netlist that is not the circuit.
     const rewired = (file: string, block: string, nodes: unknown): SheetDoc => {

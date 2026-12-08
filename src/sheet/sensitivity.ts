@@ -120,7 +120,7 @@ function stepFor(p: SheetVar, absStep?: number): number | string {
   if (absStep !== undefined && Number.isFinite(absStep) && absStep > 0) return absStep;
   return (
     `"${p.name}" is 0 with no finite [min, max] to scale a step from — pass an absolute step ` +
-    `(opts.absStep) to say what a small move means for this knob`
+    `(opts.absStep) to say what a small move means for this choice`
   );
 }
 
@@ -221,7 +221,7 @@ export function sheetSensitivities(
 
   return picked.map((s) => {
     const p = s.param;
-    if (!p) return none(s.name, NaN, s.error ?? 'this knob cannot be probed');
+    if (!p) return none(s.name, NaN, s.error ?? 'this choice cannot be probed');
 
     const h = stepFor(p, opts.absStep);
     if (typeof h === 'string') return none(p.name, p.value, h);

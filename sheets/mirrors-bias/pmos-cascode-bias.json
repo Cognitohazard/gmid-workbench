@@ -1,6 +1,6 @@
 {
   "title": "PMOS cascode bias",
-  "description": "The gate bias for a PMOS cascode, drawn as a circuit: the mirror image of the NMOS cascode bias. Two diode-connected PMOS hang in a stack from the supply port, and an ideal current source sinks one programmed current from the bottom of the stack to ground. The bottom of the stack is the cascode gate wire. The top diode sets the node between the two, one of its own $|V_{GS}|$ below the supply, and the bottom device is a replica of the cascode it biases: it stands on that node, so its body bias is the top diode's drop, and it is sized at the cascode's inversion level and length. A cascode on this gate wire, carrying its own current at that inversion level, therefore sits its source where the replica's source sits, one top-diode drop below the supply, and that node follows the top diode wherever the design is held. The top diode's inversion level is the knob that places the node; the programmed current sets only the two devices' widths. The two devices' drains are their gates, so each is read along the table's diagonal with nothing estimated, and the body bias is passed as a magnitude, the convention of a PMOS table's body-bias axis. The sheet publishes the gate wire's level above ground, $V_c$, and the bottom device's width, gate-source voltage and current. A check says whether the stack fits above ground. A composing sheet maps the supply port to its supply and the gate port to its cascode gate wire, and passes in its supply, its own bias current, the top diode's inversion level and length, and its cascode's inversion level and length. The ideal source stands for whatever generates the bias current, which this sheet does not draw. Used alone, the sheet sizes the stack at the values typed here.",
+  "description": "The gate bias for a PMOS cascode, drawn as a circuit: the mirror image of the NMOS cascode bias. Two diode-connected PMOS hang in a stack from the supply port, and an ideal current source sinks one programmed current from the bottom of the stack to ground. The bottom of the stack is the cascode gate node. The top diode sets the node between the two, one of its own $|V_{GS}|$ below the supply, and the bottom device is a replica of the cascode it biases: it stands on that node, so its body bias is the top diode's drop, and it is sized at the cascode's inversion level and length. A cascode on this gate node, carrying its own current at that inversion level, therefore sits its source where the replica's source sits, one top-diode drop below the supply, and that node follows the top diode wherever the design is held. The top diode's inversion level is the choice that places the node; the programmed current sets only the two devices' widths. The two devices' drains are their gates, so each is read along the table's diagonal with nothing estimated, and the body bias is passed as a magnitude, the convention of a PMOS table's body-bias axis. The sheet publishes the gate node's voltage above ground, $V_c$, and the bottom device's width, gate-source voltage and current. A check says whether the stack fits above ground. A composing sheet maps the supply port to its supply and the gate port to its cascode gate node, and passes in its supply, its own bias current, the top diode's inversion level and length, and its cascode's inversion level and length. The ideal source stands for whatever generates the bias current, which this sheet does not draw. Used alone, the sheet sizes the stack at the values typed here.",
   "polarity": "p",
   "params": [
     {
@@ -59,7 +59,7 @@
       "name": "base",
       "doc": {
         "title": "Top diode",
-        "description": "The top of the stack: a diode-connected PMOS on the supply carrying the bias current. Its drain is its gate, so it sits at its own gate-source voltage, read along the table's diagonal. That voltage below the supply is the node the bottom device stands on, and the level a cascode's source settles at above the gate wire this stack sets.",
+        "description": "The top of the stack: a diode-connected PMOS on the supply carrying the bias current. Its drain is its gate, so it sits at its own gate-source voltage, read along the table's diagonal. That voltage below the supply is the node the bottom device stands on, and the voltage a cascode's source settles at above the gate node this stack sets.",
         "polarity": "p",
         "params": [
           { "name": "I_b", "label": "current of b", "value": 5e-6, "unit": "A", "role": "spec" },
@@ -90,7 +90,7 @@
       "name": "V_c",
       "expr": "VDD - abs(base__vgs) - abs(vgs)",
       "unit": "V",
-      "note": "the level of the cascode gate wire above ground: the supply less the top diode's drop and less the bottom device's gate-source voltage at its body bias"
+      "note": "the voltage of the cascode gate node above ground: the supply less the top diode's drop and less the bottom device's gate-source voltage at its body bias"
     }
   ],
   "checks": [
@@ -110,7 +110,7 @@
       "lhs": "V_c",
       "op": ">=",
       "rhs": "0",
-      "note": "the two diode drops have to fit above ground: the current source sinks the bottom of the stack to ground, and a gate wire below it is no bias that source can hold. A PMOS table with a large threshold, as a sky130 one is, fills a 1.8 V supply with two diodes unless both sit near weak inversion"
+      "note": "the two diode drops have to fit above ground: the current source sinks the bottom of the stack to ground, and a gate node below it is no bias that source can hold. A PMOS table with a large threshold, as a sky130 one is, fills a 1.8 V supply with two diodes unless both sit near weak inversion"
     }
   ],
   "provides": ["V_c", "W", "vgs", "id"],

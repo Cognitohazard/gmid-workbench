@@ -308,7 +308,7 @@ function draftFromGivens(s: Draft): void {
     const g = d.givens;
     const p = d.polarity === 'p';
     if (g.diode === true)
-      join(s, slot('d'), slot('g'), 'certain', 'diode: true — the gate is on the drain wire');
+      join(s, slot('d'), slot('g'), 'certain', 'diode: true — the gate is on the drain node');
 
     // The body first: an n device's vsb, read whole, is its source's level above a grounded body,
     // so a single vds after it is a drop above that source rather than a level over ground.
@@ -321,8 +321,8 @@ function draftFromGivens(s: Draft): void {
         slot('s'),
         'inferred',
         vsb
-          ? `vsb = ${vsb.text.trim()}: the body is on the source wire`
-          : 'vsb is left at its default 0: the body is on the source wire',
+          ? `vsb = ${vsb.text.trim()}: the body is on the source node`
+          : 'vsb is left at its default 0: the body is on the source node',
       );
     else {
       const sp = split(s, vsb.text, vsb.block);
@@ -360,10 +360,10 @@ function draftFromGivens(s: Draft): void {
         );
       } else if (!p && SINGLE.test(sp.whole.trim())) {
         at(s, slot('d'), sp.whole, `${said} puts the drain at ${sp.whole}, over ground`, vds.block);
-        at(s, slot('s'), '0', `${said} is one level, so the source is at ground`, vds.block);
+        at(s, slot('s'), '0', `${said} is one node voltage, so the source is at ground`, vds.block);
       } else
         s.out.notes.push(
-          `${s.where}${deviceName(d.name)}: ${said} is not a difference of two levels, so where its ` +
+          `${s.where}${deviceName(d.name)}: ${said} is not a difference of two node voltages, so where its ` +
             `drain and source sit is left for the author`,
         );
     }
@@ -504,7 +504,7 @@ function nameWires(s: Draft): Wires {
     }
     if (distinct.length > 1)
       s.out.notes.push(
-        `${s.where}wire "${name}" joins terminals drafted at different levels ` +
+        `${s.where}node ${name} joins terminals drafted at different voltages ` +
           `(${[...new Set(ls.map((l) => l.text))].join(', ')}) — check which joins are real`,
       );
     for (const x of members) wire.set(x, name);
@@ -531,13 +531,13 @@ function deviceDrafts(s: Draft, w: Wires): void {
       const reasons = [...new Set(s.why.get(x) ?? [])];
       // A terminal certain of its own join can still sit on a wire the draft joined by inference.
       if (mark === 'inferred' && own.length && own.every((m) => m === 'certain'))
-        reasons.push(`its wire is also ${others.join(', ')}'s, a join that is inferred`);
+        reasons.push(`its node is also ${others.join(', ')}'s, a join that is inferred`);
       nodes[t] = {
         wire: w.wire.get(x) as string,
         mark,
         why:
           mark === 'unknown'
-            ? ['nothing on the sheet names this wire: a new name, to confirm or replace']
+            ? ['nothing on the sheet names this node: a new name, to confirm or replace']
             : reasons,
       };
     }
@@ -562,7 +562,7 @@ function heldLevelDrafts(s: Draft, w: Wires): void {
           wire: name,
           expr: text,
           held: 'held',
-          why: `${text} is classed independent, and a held level is the designer's to state`,
+          why: `${text} is classed independent, and a node voltage the sheet holds is the designer's to state`,
         });
         // An output the application holds: currents arrive and leave there, and the check reports
         // what the source holding it supplies — which is the circuit's own balance at that wire.
@@ -573,8 +573,8 @@ function heldLevelDrafts(s: Draft, w: Wires): void {
         });
         if (flows.includes(1) && flows.includes(-1))
           s.out.notes.push(
-            `${s.where}wire "${name}" is held at ${text}, and currents ` +
-              `arrive and leave there: the check will report the current at that wire, as what an ` +
+            `${s.where}node ${name} is held at ${text}, and currents ` +
+              `arrive and leave there: the check will report the current at that node, as what an ` +
               `ideal source holding it supplies`,
           );
       } else if (verdict.kind === 'held-gate')
@@ -587,7 +587,7 @@ function heldLevelDrafts(s: Draft, w: Wires): void {
         });
       else
         s.out.notes.push(
-          `${s.where}wire "${name}" sits at ${text}, which is derived, not held: ${verdict.problems[0]}`,
+          `${s.where}node ${name} sits at ${text}, which is derived, not held: ${verdict.problems[0]}`,
         );
       break;
     }
@@ -608,7 +608,7 @@ function singleTerminalDrafts(s: Draft, w: Wires): void {
     if (s.out.levels.some((x) => x.at === s.level && x.wire === name)) continue;
     const levels = w.classLevels(members);
     const level = levels.find((l) => !l.foreign) ?? levels[0];
-    const terminal = members[0].replace('givens.', 'own.').replace('.@', ' wire ');
+    const terminal = members[0].replace('givens.', 'own.').replace('.@', ' node ');
     if (level && !level.foreign) {
       const verdict = levelEligibility(s.top, s.level, level.text);
       if (verdict.kind === 'held') {
@@ -620,7 +620,7 @@ function singleTerminalDrafts(s: Draft, w: Wires): void {
           why: `${terminal} is the only terminal on it, and the draft places it at ${level.text}, which may be held`,
         });
         s.out.notes.push(
-          `${s.where}wire "${name}" has one terminal (${terminal}): held at ${level.text}, the level ` +
+          `${s.where}node ${name} has one terminal (${terminal}): held at ${level.text}, the voltage ` +
             `the draft placed it at, so it is not read as a misspelt name`,
         );
         continue;
@@ -628,7 +628,7 @@ function singleTerminalDrafts(s: Draft, w: Wires): void {
     }
     const why = level
       ? `it sits at ${level.text}, which cannot be held`
-      : 'nothing on the sheet places its level';
+      : 'nothing on the sheet places its voltage';
     if (s.level !== '') {
       s.out.ports.push({
         at: s.level,
@@ -636,8 +636,8 @@ function singleTerminalDrafts(s: Draft, w: Wires): void {
         why: `${terminal} is the only terminal on it, and ${why}`,
       });
       s.out.notes.push(
-        `${s.where}wire "${name}" has one terminal (${terminal}) and ${why}: drafted as a port of ` +
-          `this sheet, which the sheet composing it maps to a wire of its own`,
+        `${s.where}node ${name} has one terminal (${terminal}) and ${why}: drafted as a port of ` +
+          `this sheet, which the sheet composing it maps to a node of its own`,
       );
       continue;
     }
@@ -647,8 +647,8 @@ function singleTerminalDrafts(s: Draft, w: Wires): void {
       why: `${terminal} is the only terminal on it, and ${why}`,
     });
     s.out.notes.push(
-      `${s.where}wire "${name}" has one terminal (${terminal}) and ${why}: drafted as a port, the ` +
-        `wire a parent or the application connects`,
+      `${s.where}node ${name} has one terminal (${terminal}) and ${why}: drafted as a port, the ` +
+        `node a parent or the application connects`,
     );
   }
 }
@@ -672,20 +672,20 @@ function portMapDrafts(s: Draft, w: Wires): void {
       mark: joined ? 'inferred' : 'unknown',
       why: joined
         ? [...new Set(s.why.get(ps.slot) ?? [])].join('; ')
-        : 'nothing on this sheet joins it: a new wire, to confirm or replace',
+        : 'nothing on this sheet joins it: a new node, to confirm or replace',
     });
     if (!s.out.ports.some((p) => p.at === ps.child && p.wire === ps.cw.wire))
       s.out.ports.push({
         at: ps.child,
         wire: ps.cw.wire,
-        why: `it is the wire "${wire}" of the sheet that composes it`,
+        why: `it is node ${wire} of the sheet that composes it`,
       });
     const held = s.out.levels.some((l) => l.at === s.level && l.wire === wire);
     if (held && s.out.levels.some((l) => l.at === ps.child && l.wire === ps.cw.wire)) {
       s.out.levels = s.out.levels.filter((l) => !(l.at === ps.child && l.wire === ps.cw.wire));
       s.out.notes.push(
-        `in "${ps.child}": wire "${ps.cw.wire}" is not held there after all — it is the wire ` +
-          `"${wire}" ${s.level ? `of "${s.level}"` : 'of the top sheet'}, which holds it`,
+        `in "${ps.child}": node ${ps.cw.wire} is not held there after all — it is node ` +
+          `${wire} ${s.level ? `of "${s.level}"` : 'of the top sheet'}, which holds it`,
       );
     }
   }
@@ -724,7 +724,7 @@ function proposeLevel(
       composites.push(b);
     } else if (b.doc.givens && placementsOf(b.doc.nodes))
       out.notes.push(
-        `${where}block "${b.name}" wires its own device, so it is connected through its ports, not ` +
+        `${where}block "${b.name}" connects its own device, so it is connected through its ports, not ` +
           `drafted here`,
       );
     else if (b.doc.givens)
@@ -850,12 +850,12 @@ export function proposeWiring(doc: SheetDoc): WiringProposal {
   );
   if (unknown.length)
     out.notes.push(
-      `terminals no declaration places, given new wires to name: ${unknown.join(', ')}`,
+      `terminals no declaration places, given new nodes to name: ${unknown.join(', ')}`,
     );
   const unjoined = out.portMaps.filter((m) => m.mark === 'unknown');
   if (unjoined.length)
     out.notes.push(
-      `sub-sheet ports joined to nothing above them, each given a new wire to name: ` +
+      `sub-sheet ports joined to nothing above them, each given a new node to name: ` +
         unjoined.map((m) => `${childPath(m.at, m.block)}.${m.port}`).join(', '),
     );
   for (const s of out.selectors)
@@ -870,7 +870,7 @@ export function proposeWiring(doc: SheetDoc): WiringProposal {
         `format: the copy drops it, and the nodes drafted here say where each device sits`,
     );
   out.notes.push(
-    'only a diode connection is certain; every inferred wire is a proposal to confirm or correct',
+    'only a diode connection is certain; every inferred node is a proposal to confirm or correct',
   );
   return out;
 }

@@ -1,6 +1,6 @@
 {
   "title": "PMOS bias diode",
-  "description": "A diode-connected PMOS hanging from the supply port, carrying a current its parent hands it rather than one it programs: the PMOS end of a bias line derived from an NMOS reference. In that circuit an NMOS mirror output on the NMOS reference's gate wire sinks its current from this diode's drain, so the PMOS gate wire carries a copy of the NMOS reference's current without a second programmed source. The composing sheet passes in the current that mirror output delivers, and solves the gate wire's level, which is the mirror output's drain voltage, so that the two agree. The device's drain is its gate, so its $V_{DS}$ is its own $V_{GS}$ and the table is read along that diagonal with nothing estimated. A PMOS on the gate wire at K times this width and at this length carries K times this current less its drain-voltage error. The sheet draws no current source: its drain current is drawn by whatever the parent connects to the gate port. It publishes the gate wire's level above ground, $V_b$, and its width, gate-source voltage and current. Used alone, the sheet sizes the diode at the current typed here.",
+  "description": "A diode-connected PMOS hanging from the supply port, carrying a current its parent hands it rather than one it programs: the PMOS end of a bias line derived from an NMOS reference. In that circuit an NMOS mirror output on the NMOS reference's gate node sinks its current from this diode's drain, so the PMOS gate node carries a copy of the NMOS reference's current without a second programmed source. The composing sheet passes in the current that mirror output delivers, and solves the gate node's voltage, which is the mirror output's drain voltage, so that the two agree. The device's drain is its gate, so its $V_{DS}$ is its own $V_{GS}$ and the table is read along that diagonal with nothing estimated. A PMOS on the gate node at K times this width and at this length carries K times this current less its drain-voltage error. The sheet draws no current source: its drain current is drawn by whatever the parent connects to the gate port. It publishes the gate node's voltage above ground, $V_b$, and its width, gate-source voltage and current. Used alone, the sheet sizes the diode at the current typed here.",
   "polarity": "p",
   "params": [
     {
@@ -33,7 +33,7 @@
       "value": 10,
       "unit": "1/V",
       "role": "choice",
-      "note": "inversion level of the diode, which every mirror output on its gate wire inherits"
+      "note": "inversion level of the diode, which every mirror output on its gate node inherits"
     }
   ],
   "givens": { "L": "L_ref", "id": "I_d", "gm_id": "gm_id_ref" },
@@ -42,7 +42,7 @@
       "name": "V_b",
       "expr": "VDD - abs(vgs)",
       "unit": "V",
-      "note": "the level of the gate wire above ground: the supply less the diode's drop"
+      "note": "the voltage of the gate node above ground: the supply less the diode's drop"
     }
   ],
   "checks": [

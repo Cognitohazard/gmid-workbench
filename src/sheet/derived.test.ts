@@ -605,7 +605,7 @@ describe('the table from a finding’s rule to its cause', () => {
 });
 
 describe('a current balance that gives no number', () => {
-  it('is a search that cannot be calculated, naming the part read beyond its table', () => {
+  it('is a search that cannot be calculated, naming the transistor read beyond its table', () => {
     const d = withParams(namedEnds(sheet('otas/inverter-based-ota.json')), { gm_id_n: 18 });
     const res = runSheet(d, table, undefined, REFS);
     const s = res.items?.find(
@@ -688,7 +688,7 @@ describe('a member of a set whose search failed where the others were held', () 
 });
 
 describe('a search whose relation gives no number where it searched', () => {
-  it('cannot be calculated, and names the part read beyond its table', () => {
+  it('cannot be calculated, and names the transistor read beyond its table', () => {
     const d = withParams(namedEnds(sheet('otas/five-transistor-ota.json')), { L_in: 5e-6 });
     const res = runSheet(d, table, undefined, REFS);
     const failed = (res.items ?? []).filter(
@@ -714,8 +714,8 @@ describe('the texts of a search that stopped short, and of a block in its own li
     const res = runSheet(withParams(fd, { CM_dc: 1.3 }), table, undefined, REFS);
     const s = res.items?.find((i) => i.kind === 'search' && i.status === 'failed');
     const lines = s ? describeItem(s).lines : [];
-    expect(lines).toContain('The physical range of wire tail is from 0\u00a0V to 0.95\u00a0V.');
-    expect(lines).toContain('Above 0.523\u00a0V, part in is outside its table.');
+    expect(lines).toContain('The range node tail can take is from 0\u00a0V to 0.95\u00a0V.');
+    expect(lines).toContain('Above 0.523\u00a0V, transistor in is outside its table.');
     expect(lines).toContain('CM_in is 0.567\u00a0V at the low end and 1.2\u00a0V at 0.523\u00a0V.');
     expect(lines.some((l) => /full physical range|the high end|engine searched it/.test(l))).toBe(
       false,
@@ -753,7 +753,7 @@ describe('an item that gives no number while what it reads was withheld', () => 
     return out;
   };
 
-  it('is withheld on what the withheld map traces the name to, for a part beyond its table', () => {
+  it('is withheld on what the withheld map traces the name to, for a transistor beyond its table', () => {
     const cases: [string, Record<string, number>][] = [
       ['applications/sc-settling-to-ota-spec.json', {}],
       ['otas/inverter-based-ota.json', {}],
@@ -907,7 +907,7 @@ describe('a finding with no item of its own', () => {
     expectSame(res);
   });
 
-  it('puts a netlist finding on the device or selector it names, else on the sheet with its wires', () => {
+  it('puts a netlist finding on the device or selector it names, else on the sheet with its nodes', () => {
     const selector = evaluateSheet(own(-1, '0.6', 's*0'), wideDev);
     expect(selector.items?.find((i) => i.name === 's')).toMatchObject({
       kind: 'value',
@@ -1529,7 +1529,7 @@ describe('the list of a range end', () => {
 describe('a range end that is not calculated, in the design point’s terms', () => {
   const ota = namedEnds(sheet('otas/five-transistor-ota.json'));
 
-  it('waits on a level the design point rests on as assumed', () => {
+  it('waits on a node voltage the design point rests on as assumed', () => {
     const { out: _out, ...levels } = (ota as unknown as { levels: Record<string, string> }).levels;
     const doc = {
       ...ota,
@@ -1589,8 +1589,8 @@ describe('the verdict of a sheet whose range end’s own entry failed', () => {
   });
 });
 
-describe('a part whose placement is not well formed', () => {
-  it('is that placement’s finding alone, not a part that names no wires', () => {
+describe('a transistor whose placement is not well formed', () => {
+  it('is that placement’s finding alone, not a transistor that names no nodes', () => {
     const ota = namedEnds(sheet('otas/five-transistor-ota.json'));
     const doc = {
       ...ota,
@@ -1633,7 +1633,7 @@ describe('a range end whose own entry is not well formed, or gives no number', (
     });
 });
 
-describe('a level that cannot hold a wire', () => {
+describe('a node that cannot be held at the voltage the sheet gives it', () => {
   it('says why, as validation found it', () => {
     const ota = namedEnds(sheet('otas/five-transistor-ota.json'));
     const doc = {
@@ -1654,7 +1654,7 @@ describe('a level that cannot hold a wire', () => {
     expectSame(res);
   });
 
-  it('gives one reason for each name the level itself reads, and follows only an alias', () => {
+  it('gives one reason for each name the node voltage itself reads, and follows only an alias', () => {
     const base = namedEnds(sheet('otas/five-transistor-ota.json'));
     const ota = resolvedSheet(
       {
@@ -1704,7 +1704,7 @@ describe('a level that cannot hold a wire', () => {
 });
 
 describe('a wiring fault of a part', () => {
-  it('is a finding of the netlist of the sheet that wires it, on that sheet’s own item', () => {
+  it('is a finding of the netlist of the sheet that connects it, on that sheet’s own item', () => {
     const ota = namedEnds(sheet('otas/five-transistor-ota.json'));
     const doc = {
       ...ota,
@@ -1745,7 +1745,7 @@ describe('a wiring fault of a part', () => {
     expectSame(res);
   });
 
-  it('puts a short and a diode flag its wires contradict on the sheet that wires the part', () => {
+  it('puts a short and a diode flag its nodes contradict on the sheet that connects the transistor', () => {
     const ota = namedEnds(sheet('otas/five-transistor-ota.json'));
     const run = (doc: SheetDoc) => {
       const res = runSheet(doc, table, undefined, REFS);
@@ -1771,7 +1771,7 @@ describe('a wiring fault of a part', () => {
     ]);
     expect(describeItem(short.sheets[0]).lines).toEqual([
       'The statements of the sheet do not determine one design.',
-      'Part in has its drain and its source on wire out, which shorts it.',
+      'Transistor in has its drain and its source on node out, which shorts it.',
     ]);
     expectSame(short.res);
     // The diode side of the load with its diode flag off, its wires a diode connection.
@@ -1797,7 +1797,7 @@ describe('a wiring fault of a part', () => {
   });
 });
 
-describe('a range end behind a level that cannot hold a wire', () => {
+describe('a range end behind a node that cannot be held at its voltage', () => {
   const endLines = (level: string, assumed = false): readonly string[] => {
     const ota = namedEnds(sheet('otas/five-transistor-ota.json'));
     const doc = {
@@ -1817,22 +1817,22 @@ describe('a range end behind a level that cannot hold a wire', () => {
   it('carries the reason, or how many there are', () => {
     expect(endLines('V_tail')).toEqual([
       'Range end cm-lo is not calculated, because the statements of the sheet do not determine one design.',
-      'At the design point, the level V_tail cannot hold wire out, because the engine solves V_tail.',
+      'At the design point, node out cannot be held at V_tail, because the engine solves V_tail.',
     ]);
     expect(endLines('V_out_dc + nope + CM_in')).toEqual([
       'Range end cm-lo is not calculated, because the statements of the sheet do not determine one design.',
-      'At the design point, the level V_out_dc + nope + CM_in cannot hold wire out, for 2 reasons.',
+      'At the design point, node out cannot be held at V_out_dc + nope + CM_in, for 2 reasons.',
     ]);
     expect(endLines('V_out_dc', true)).toEqual([
       'Range end cm-lo is not calculated, because the statements of the sheet do not determine one design.',
-      'At the design point, the level V_out_dc cannot hold wire out, because V_out_dc is marked assumed.',
-      'At the design point, V_out_dc is an assumed level.',
+      'At the design point, node out cannot be held at V_out_dc, because V_out_dc is marked assumed.',
+      'At the design point, V_out_dc is an assumed voltage.',
     ]);
   });
 });
 
-describe('a level that reads a param a range end substitutes', () => {
-  it('a level may read a param that a range end substitutes; the substitute is not a reason', () => {
+describe('a node voltage that reads a param a range end substitutes', () => {
+  it('a node voltage may read a param that a range end substitutes; the substitute is not a reason', () => {
     // The five-transistor OTA holds wire vdd at VDD. A range end that sets VDD to an expression
     // is evaluated on the finished design, where its substitute is a number: the level is still
     // the designer's, whatever the substitute reads (a loop through VDD itself, a solved param,
@@ -1862,8 +1862,8 @@ describe('a level that reads a param a range end substitutes', () => {
   });
 });
 
-describe('a level that reads a value a hold balancing currents solves', () => {
-  it('gives the reason and what to write, and no gate wire to hold', () => {
+describe('a node voltage that reads a value a hold balancing currents solves', () => {
+  it('gives the reason and what to write, and no gate node to hold', () => {
     // The CMOS inverter amplifier's I_bias is held by "I_bias - p__id": a hold that balances two
     // currents and keeps no gate.
     const inv = sheet('stages/cmos-inverter-amp.json');
@@ -1876,9 +1876,9 @@ describe('a level that reads a value a hold balancing currents solves', () => {
     expect(item?.status).toBe('failed');
     expect(describeItem(item as Item).lines).toEqual([
       'The statements of the sheet do not determine one design.',
-      'The level I_bias cannot hold wire out.',
-      'The level reads I_bias, which the engine calculates again where the design is held, so the level is derived.',
-      'Write the level as a number, or from values marked independent.',
+      'Node out cannot be held at I_bias.',
+      'The node voltage reads I_bias, which the engine calculates again where the design is held, so it is derived.',
+      'Write the node voltage as a number, or from values marked independent.',
     ]);
   });
 });
@@ -2011,7 +2011,7 @@ describe('a solved value that is also marked with a class', () => {
   });
 });
 
-describe('a block read in its own list names its part as its parent does', () => {
+describe('a block read in its own list names its transistor as its parent does', () => {
   it('a cascode on a table with no body-bias sweep: the part, the sweep it lacks, the verdict', () => {
     const vdsOnly = generateDemoDevice({ vds: { min: 0, max: 1.2, step: 0.3 } });
     const res = runSheet(
@@ -2027,15 +2027,15 @@ describe('a block read in its own list names its part as its parent does', () =>
       cause: { kind: 'cannot-evaluate', data: { why: 'no-sweep', name: 'vsb' } },
     });
     expect(describeItem(device as Item, ['ref_casc']).lines).toEqual([
-      'Part ref_casc cannot be sized.',
+      'Transistor ref_casc cannot be sized.',
       'The table holds no sweep of vsb.',
     ]);
     expect(lineTexts(verdictText(block!.verdict!, ['ref_casc']))).toEqual([
-      'The verdict is undetermined, because part ref_casc gives no number.',
+      'The verdict is undetermined, because transistor ref_casc gives no number.',
     ]);
   });
 
-  it('a part outside its table: the verdict of its block names the part', () => {
+  it('a transistor outside its table: the verdict of its block names the transistor', () => {
     const res = runSheet(
       withParams(sheet('stages/cmos-inverter-amp.json'), { V_out: 1.5 }),
       table,
@@ -2044,11 +2044,11 @@ describe('a block read in its own list names its part as its parent does', () =>
     );
     const block = res.blocks?.find((b) => b.name === 'n');
     expect(lineTexts(verdictText(block!.verdict!, ['n']))).toEqual([
-      'The verdict is undetermined, because part n is outside its table.',
+      'The verdict is undetermined, because transistor n is outside its table.',
     ]);
     const device = block?.items?.find((i) => i.kind === 'device' && !i.path.length);
     expect(describeItem(device as Item, ['n']).lines[0]).toBe(
-      'Part n asks for a drain-source voltage of 1.5\u00a0V.',
+      'Transistor n asks for a drain-source voltage of 1.5\u00a0V.',
     );
   });
 });
@@ -2108,7 +2108,7 @@ describe('a block’s list is the run’s list under its path, so its verdict sa
     expect(refs(res, ['in'])).toEqual([['value', 'I_side']]);
   });
 
-  it('a short and an unknown key in the placement of a part a block wires', () => {
+  it('a short and an unknown key in the placement of a transistor a block connects', () => {
     const fd = resolvedSheet(sheet('multistage/fd-telescopic-ota.json'), REFS).doc;
     for (const nodes of [
       { d: 'm', g: 'm', s: 'm', b: 'gnd' },

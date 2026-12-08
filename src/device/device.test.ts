@@ -218,7 +218,7 @@ describe('mismatch (Pelgrom budget)', () => {
     expect(r.sigmaIrel).toBeCloseTo(Math.hypot(gmId * sVth, sB), 18);
   });
 
-  it('gm/ID is the matching-vs-bias knob: higher gm/ID lowers offset, raises current spread', () => {
+  it('gm/ID is the matching-vs-bias choice: higher gm/ID lowers offset, raises current spread', () => {
     const lo = mismatch(2e-6, 1.8e-7, 8, c); // low gm/ID
     const hi = mismatch(2e-6, 1.8e-7, 25, c); // high gm/ID
     expect(hi.sigmaVos).toBeLessThan(lo.sigmaVos); // β term referred in by 1/(gm/ID)
