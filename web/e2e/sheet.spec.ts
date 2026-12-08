@@ -2215,10 +2215,12 @@ const FAILED_SEARCH = {
     { name: 'Ib', value: 1e-5, min: 1e-6, max: 1e-4 },
     { name: 'goal', value: 50, min: 1, max: 60 },
     { name: 'x', value: 0.5, min: 0, max: 1, designConstraint: { lhs: 'y', rhs: 'goal' } },
+    // The drain's level, one decision read by the hold and the given alike.
+    { name: 'V_d', value: 0.9, unit: 'V', class: 'independent' },
   ],
-  givens: { L: 'L', id: 'Ib', gm_id: '10', vds: '0.9' },
+  givens: { L: 'L', id: 'Ib', gm_id: '10', vds: 'V_d' },
   nodes: { d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
-  levels: { out: '0.9' },
+  levels: { out: 'V_d' },
   ports: ['in'],
   equations: [
     { name: 'y', expr: '2*x + 1' },
