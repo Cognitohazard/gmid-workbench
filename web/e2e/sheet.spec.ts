@@ -2648,8 +2648,11 @@ test('design sheet: results by decision and by device property, each taken on re
   await expect(decisions).toBeVisible();
   await expect(decisions.locator('thead th', { hasText: 'gm/ID' })).toBeVisible();
   const filled = decisions.locator('td:not(.none)').first();
-  await expect(filled).toHaveText(/^[+-]?\d/);
-  await expect(filled).toHaveAttribute('title', /moves [+-]?[\d.]+\S* % for 1 % of \S+\.$/);
+  await expect(filled).toHaveText(/^(?:[+\u2212]\d+\.\d\d|0\.00)$/);
+  await expect(filled).toHaveAttribute(
+    'title',
+    /moves (?:[+\u2212]\d+\.\d\d|0\.00) % for 1 % of .+\.$/,
+  );
 
   // The device-property view says what it is, beside the table, not only under the pointer.
   await sp.locator('[data-properties-button]').click();
@@ -2659,7 +2662,7 @@ test('design sheet: results by decision and by device property, each taken on re
     'It does not size or solve the circuit again, so it is not what the hardware does when a property changes',
   );
   await expect(props.locator('thead th', { hasText: 'gm' }).first()).toBeVisible();
-  await expect(props.locator('td:not(.none):not(.zero)').first()).toHaveText(/^[+-]?\d/);
+  await expect(props.locator('td:not(.none):not(.zero)').first()).toHaveText(/^[+\u2212]\d+\.\d\d/);
   await page.screenshot({ path: `${SCREENS}/sheet-sensitivity-views.png`, fullPage: true });
 
   // A change to the design retires both readouts.
@@ -2672,7 +2675,7 @@ test('design sheet: results by decision and by device property, each taken on re
   expect(errors).toEqual([]);
 });
 
-test('design sheet: an empty decisions cell opens its reason on a click, and a nothing reads 0.00', async ({
+test('design sheet: decisions read two decimals and readable names, and an empty cell opens its reason on a click', async ({
   page,
 }) => {
   const errors: string[] = [];
@@ -2691,13 +2694,14 @@ test('design sheet: an empty decisions cell opens its reason on a click, and a n
       JSON.stringify({
         title: 'Zero result',
         polarity: 'n',
-        params: [{ name: 'x', value: 2, min: 1, max: 3, role: 'choice' }],
+        params: [{ name: 'x', value: 2, min: 1, max: 3, role: 'choice', label: 'the knob' }],
         equations: [
           { name: 'y', expr: '2*x' },
+          { name: 'gm_in', expr: '3 - x' },
           { name: 'flat', expr: '0.1*x/x + 1' },
           { name: 'z', expr: 'x - x' },
         ],
-        checks: [],
+        checks: [{ id: 'z-max', kind: 'spec', lhs: 'z', op: '<=', rhs: '1' }],
       }),
     ),
   });
@@ -2708,18 +2712,35 @@ test('design sheet: an empty decisions cell opens its reason on a click, and a n
   const decisions = sp.locator('[data-decisions-view]');
   await expect(decisions).toBeVisible();
 
+  const row = (name: string) =>
+    decisions.locator('tr', { has: page.locator(`th[data-result="${name}"]`) });
+
+  // Numbers read to two decimals with their sign, a negative one with the true minus.
+  await expect(row('y').locator('td')).toHaveText('+1.00');
+  await expect(row('gm_in').locator('td')).toHaveText('\u22122.00');
+  // Its title names the result by its symbol, as the row does.
+  await expect(row('gm_in').locator('td')).toHaveAttribute('title', /^gm,in moves \u22122\.00 % /);
   // A result that does not move reads a faint 0.00, never float noise such as -6.5e-8.
-  const flat = decisions
-    .locator('tr', { has: page.locator('th', { hasText: /^flat$/ }) })
-    .locator('td');
-  await expect(flat).toHaveText('0.00');
-  await expect(flat).toHaveClass(/\bzero\b/);
+  await expect(row('flat').locator('td')).toHaveText('0.00');
+  await expect(row('flat').locator('td')).toHaveClass(/\bzero\b/);
+
+  // Rows and columns are named as the sheet panel names them: a result by its symbol, a decision
+  // by its label. A click shows the scripting names.
+  await expect(decisions.locator('th[data-result="gm_in"] sub')).toHaveText('m,in');
+  await expect(decisions.locator('th[data-knob="x"]')).toHaveText('the knob');
+  await decisions.locator('[data-show-names]').click();
+  await expect(decisions.locator('th[data-result="gm_in"]')).toHaveText('gm_in');
+  await expect(decisions.locator('th[data-knob="x"]')).toHaveText('x');
+  await decisions.locator('[data-show-names]').click();
 
   // The empty cell's reason opens on a click, not only under the pointer.
-  const empty = decisions
-    .locator('tr', { has: page.locator('th', { hasText: /^z$/ }) })
-    .locator('[data-empty-cell]');
+  const empty = row('z').locator('[data-empty-cell]');
   const reason = empty.locator('details p');
+  // The marker says what its reason is for, so it is not a bare "why" to a screen reader.
+  await expect(empty.locator('summary')).toHaveAttribute(
+    'aria-label',
+    'why is z empty for the knob',
+  );
   await expect(reason).toBeHidden();
   await empty.getByText('why').click();
   await expect(reason).toBeVisible();
@@ -2727,6 +2748,16 @@ test('design sheet: an empty decisions cell opens its reason on a click, and a n
   // And by keyboard: the summary takes focus and toggles.
   await empty.locator('summary').press('Enter');
   await expect(reason).toBeHidden();
+
+  // So does an empty cell of the sensitivity table: z is zero at the design, so its check has no
+  // relative change.
+  const sens = sp.locator('[data-sensitivity-view]');
+  const sensEmpty = sens.locator('tr[data-knob="x"] [data-empty-cell]').first();
+  await expect(sensEmpty.locator('details p')).toBeHidden();
+  await sensEmpty.locator('summary').focus();
+  await page.keyboard.press('Enter');
+  await expect(sensEmpty.locator('details p')).toBeVisible();
+  await expect(sensEmpty.locator('details p')).not.toBeEmpty();
 
   expect(errors).toEqual([]);
 });

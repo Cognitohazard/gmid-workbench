@@ -3,10 +3,12 @@
   // one column per knob, and in each cell the relative change of
   // the row for a 1 % larger knob (SheetSensitivityResult.relPerPct). Every cell is a difference of
   // full evaluations of the design, sized and solved again. A cell with no number opens its reason
-  // on a click, so the reason is reachable by keyboard and by touch, not only under a pointer.
+  // on a click, so the reason is reachable by keyboard and by touch, not only under a pointer. Rows
+  // and columns are named as the sheet panel names them; a click shows the scripting names.
   import { paramLabelOf, type SheetDoc, type SheetSensitivity } from '@gmid/mostab-core';
   import { CONTROL_HELP } from './help';
-  import { isRatioZero, signedRatio } from './labels';
+  import { isRatioZero, qLabel, rowLabels, signedRatio } from './labels';
+  import Why from './Why.svelte';
 
   let { rows, doc }: { rows: SheetSensitivity[]; doc?: SheetDoc } = $props();
 
@@ -14,12 +16,21 @@
   let showNames = $state(false);
   /** A knob as the sheet names it in the designer's words, or by the name a script reads. */
   const knobName = (name: string): string => (showNames ? name : paramLabelOf(doc, name));
+  /** A result as its row names it, in plain text (a title or an accessible name takes no markup). */
+  const resultName = (name: string): string =>
+    showNames ? name : (rowNames.get(name)?.plain ?? name);
+  /** A knob's own label, where the sheet gives it one: shown in words, as the sheet panel shows it;
+   *  a knob without one is named by its symbol. */
+  const knobLabel = (name: string): string | undefined =>
+    doc?.params.find((p) => p.name === name)?.label;
 
   /** The knobs that were probed, and the row names in the order the sheet writes them. */
   // The requirements' own rows are the sensitivity table's (SensitivityView); this view keeps the
   // named results.
   const knobs = $derived(rows.filter((r) => r.results.length));
   const results = $derived(knobs[0]?.results.map((r) => r.name) ?? []);
+  /** Each row's readable name, no two alike: a block's value reads as the quantity of that block. */
+  const rowNames = $derived(rowLabels(results));
 
   /** A pure number with its sign. */
   const signed = signedRatio;
@@ -32,7 +43,7 @@
     if (r?.relPerPct !== undefined)
       return {
         text: signed(r.relPerPct),
-        why: `${name} moves ${signed(r.relPerPct)} % for 1 % of ${knobName(k.param)}.`,
+        why: `${resultName(name)} moves ${signed(r.relPerPct)} % for 1 % of ${knobName(k.param)}.`,
         zero: isRatioZero(r.relPerPct),
       };
     return {
@@ -64,23 +75,37 @@
         <thead>
           <tr>
             <th></th>
-            {#each knobs as k}<th title={k.error}>{knobName(k.param)}</th>{/each}
+            {#each knobs as k}
+              {@const label = knobLabel(k.param)}
+              <th data-knob={k.param}
+                >{#if showNames}<code>{k.param}</code>{:else if label}<span class="words"
+                    >{label}</span
+                  >{:else}<span class="words">{@html qLabel(k.param)}</span>{/if}{#if k.error}<Why
+                    text={k.error}
+                    about="is {knobName(k.param)} not probed"
+                  />{/if}</th
+              >
+            {/each}
           </tr>
         </thead>
         <tbody>
           {#each results as name}
             <tr>
-              <th>{name}</th>
+              <th data-result={name}
+                >{#if showNames}<code>{name}</code>{:else}<span class="words"
+                    >{@html rowNames.get(name)?.html ?? qLabel(name)}</span
+                  >{/if}</th
+              >
               {#each knobs as k}
                 {@const c = resultCell(k, name)}
                 {#if c.text}
                   <td class:zero={c.zero} title={c.why}>{c.text}</td>
                 {:else}
                   <td class="none" data-empty-cell
-                    ><details class="why">
-                      <summary>why</summary>
-                      <p>{c.why}</p>
-                    </details></td
+                    ><Why
+                      text={c.why}
+                      about="is {resultName(name)} empty for {knobName(k.param)}"
+                    /></td
                   >
                 {/if}
               {/each}
@@ -150,18 +175,8 @@
   td.zero {
     color: var(--faint);
   }
-  /* The reason a cell is empty, opened by a click (keyboard and touch reach it too). */
-  .why > summary {
-    cursor: pointer;
-    color: var(--accent);
-    font: var(--t-head);
-  }
-  .why[open] > p {
-    margin: var(--s-1) 0 0;
-    max-width: 22rem;
-    white-space: normal;
-    text-align: left;
+  /* Names in words read in the text face; a scripting name stays in the code face. */
+  .words {
     font-family: var(--sans);
-    color: var(--muted);
   }
 </style>

@@ -5425,25 +5425,6 @@
     font-size: var(--head);
   }
   /* The rest of the evaluation, one click away. */
-  .swhy > summary {
-    cursor: pointer;
-    color: var(--accent);
-    font-size: var(--head);
-  }
-  .swhy[open] > summary {
-    margin-bottom: var(--s-1);
-  }
-  .cwhy {
-    display: inline;
-  }
-  .cwhy[open] {
-    display: block;
-    white-space: normal;
-  }
-  .cwhy p {
-    margin: 0;
-    overflow-wrap: anywhere;
-  }
   .svalues > summary {
     cursor: pointer;
     list-style-position: inside;
