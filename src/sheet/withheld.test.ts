@@ -261,6 +261,29 @@ describe('a failed top-level search withholds what it did not find', () => {
     expect(res.warnings.filter((w) => w.rule === 'sheet-undeclared')).toEqual([]);
   });
 
+  it('never takes a param named after an inherited member of a plain object as pinned', () => {
+    const doc: SheetDoc = {
+      title: 'a param named constructor',
+      polarity: 'n',
+      params: [
+        {
+          name: 'constructor',
+          value: 0,
+          min: 0,
+          max: 10,
+          designConstraint: { lhs: 'constructor', rhs: '2' },
+        },
+        { name: 'k', value: 1 },
+      ],
+      equations: [{ name: 'y', expr: 'constructor*k' }],
+      checks: [],
+    };
+    const res = evaluateSheet(doc, undefined, undefined, { pinned: { k: 1 } });
+    expect(res.values.constructor).toBeCloseTo(2, 9);
+    expect(res.values.y).toBeCloseTo(2, 9);
+    expect(res.solve).toEqual({ kind: 'settled' });
+  });
+
   it('reads a pinned param with no range at its pinned value: nothing is searched, so nothing waits', () => {
     const doc: SheetDoc = {
       title: 'pinned, no range',

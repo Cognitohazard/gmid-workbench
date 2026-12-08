@@ -1477,6 +1477,17 @@ function providesOf(parent: SheetDoc, block: SheetBlock): string[] {
   return [...found];
 }
 
+/** `rec[key]` where `rec` holds `key` itself, never what a plain object inherits: a param named
+ *  `constructor` or `toString` is no member of a record of values. */
+const ownOf = (
+  rec: Readonly<Record<string, number>> | undefined,
+  key: string,
+): number | undefined => (rec && Object.hasOwn(rec, key) ? rec[key] : undefined);
+
+/** Whether a run pins `name` (EvaluateOptions.pinned). */
+const isPinned = (pinned: Readonly<Record<string, number>> | undefined, name: string): boolean =>
+  pinned !== undefined && Object.hasOwn(pinned, name);
+
 /**
  * Evaluate each block, merge its `provide`d scalars into the parent `values` as
  * flat `name__key` names, roll up its warnings (prefixed + attributed), and return a
@@ -2238,7 +2249,7 @@ function waitingOnBlocks(
   for (let grew = true; grew;) {
     grew = false;
     for (const p of doc.params) {
-      if (!engineSolved(p) || out.has(p.name) || unfound.has(p.name) || p.name in (pinned ?? {}))
+      if (!engineSolved(p) || out.has(p.name) || unfound.has(p.name) || isPinned(pinned, p.name))
         continue;
       for (const n of relationReads(p)) {
         const block = out.get(n) ?? byBlock(n);
@@ -2566,7 +2577,7 @@ function evaluateOnce(
   //    param takes the value the search is probing in place of its stored one.
   for (const p of doc.params) {
     if (unfound?.has(p.name)) continue;
-    const v = solved?.[p.name] ?? node.pinned?.[p.name] ?? p.value;
+    const v = ownOf(solved, p.name) ?? ownOf(node.pinned, p.name) ?? p.value;
     if (Number.isFinite(v)) values[p.name] = v;
   }
   const scope = scalarScope(values); // closes over the mutated `values`
@@ -5068,7 +5079,7 @@ function solveNode(given: NodeRef): SheetResult {
   const foundOf = (p: SheetVar): FoundRange | undefined => node.found?.ranges.get(p.name);
   // A pinned param takes its value and is not searched: no declaration of it is read, so none can
   // be a problem (a missing range touches nothing).
-  const unpinned = doc.params.filter((p) => !(p.name in (node.pinned ?? {})));
+  const unpinned = doc.params.filter((p) => !isPinned(node.pinned, p.name));
   const problem = constraintIssue(unpinned, (p) => {
     const f = foundOf(p);
     return f && 'range' in f ? { ok: true } : f ? { ok: false, why: f.why } : { ok: false };
@@ -5141,7 +5152,7 @@ function solveNode(given: NodeRef): SheetResult {
   // words, so a reader of both meets each refusal once, on the item validation's finding is about.
   for (const n of refused) {
     const p = doc.params.find((q) => q.name === n);
-    if (!p || unfound.has(n) || n in (node.pinned ?? {})) continue;
+    if (!p || unfound.has(n) || isPinned(node.pinned, n)) continue;
     unfound.set(n, n);
     unsearched.set(n, 'not-read');
     failed.push({
@@ -5161,7 +5172,7 @@ function solveNode(given: NodeRef): SheetResult {
     for (const [n, block] of waitingOnBlocks(doc, firstProbe(), unfound, node.pinned))
       unfound.set(n, block);
   const unknowns = doc.params
-    .filter((p) => engineSolved(p) && !unfound.has(p.name) && !(p.name in (node.pinned ?? {})))
+    .filter((p) => engineSolved(p) && !unfound.has(p.name) && !isPinned(node.pinned, p.name))
     .map((p) => unknownOf(p, foundOf(p)));
   if (unknowns.length === 0 && !failed.length)
     return unfound.size ? evaluateOnce(node, undefined, unfound) : evaluateOnce(node);
