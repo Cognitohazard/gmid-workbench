@@ -82,6 +82,14 @@ test('one device of each polarity: the switch maps by polarity and switches back
   // Nothing to choose, so nothing is asked: the bench moves at once and the banner says how.
   await expect(pop(page)).toHaveCount(0);
   await expect(process(page, 'demo_b')).toHaveAttribute('aria-pressed', 'true');
+  // One sentence; the rest of what the switch did is behind "details", closed until asked.
+  await expect(banner(page).locator('[data-switch-summary]')).toHaveText(
+    'Switched to demo_b: 2 devices mapped by polarity.',
+  );
+  const details = banner(page).locator('[data-switch-details]');
+  await expect(details).not.toHaveAttribute('open');
+  await details.locator('summary').click();
+  await expect(details).toHaveAttribute('open');
   await expect(page.locator('[data-device]')).toContainText('nmos_demo');
   await expect(banner(page)).toContainText('NMOS nmos_demo → nmos_demo (the only NMOS');
   await expect(banner(page)).toContainText('PMOS pmos_demo → pmos_demo (the only PMOS; 2 blocks)');

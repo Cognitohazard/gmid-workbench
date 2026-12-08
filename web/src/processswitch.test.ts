@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { deviceUidFrom, type CharacterizedDevice } from '@gmid/mostab-core';
-import { processDeviceChips } from './processswitch';
+import { processDeviceChips, switchSummary } from './processswitch';
 
 /** A device as the bench groups one, with only what the header's chips read. */
 const dev = (pdk: string, device: string, polarity: 'n' | 'p'): CharacterizedDevice =>
@@ -25,5 +25,19 @@ describe('processDeviceChips', () => {
       'lvt · p',
       'hvt',
     ]);
+  });
+});
+
+describe('switchSummary', () => {
+  it('says the switch in one sentence, and only what needs the designer beyond it', () => {
+    expect(switchSummary('demo_b', 2, 0, 0)).toBe(
+      'Switched to demo_b: 2 devices mapped by polarity.',
+    );
+    expect(switchSummary('demo_b', 1, 1, 1)).toBe(
+      'Switched to demo_b: 1 device mapped by polarity; 1 typed value outside its tables; 1 condition no longer checked.',
+    );
+    expect(switchSummary('demo_lv', 2, 3, 0)).toBe(
+      'Switched to demo_lv: 2 devices mapped by polarity; 3 typed values outside its tables.',
+    );
   });
 });

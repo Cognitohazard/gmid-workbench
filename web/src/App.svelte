@@ -138,6 +138,7 @@
     PICKS_KEY,
     processesOf,
     processDeviceChips,
+    switchSummary,
     processKeyOf,
     refusal,
     slotsOf,
@@ -2107,31 +2108,46 @@
        outside the new tables is named here and marked amber on its field. -->
   <div class="banner info switched" data-switch-banner>
     <span class="g">i</span>
-    <p>
-      Switched to <span class="v">{sw.to.label}</span>. {sw.lines.join('; ')}.
-      {#if sw.stays.length}{sw.stays.join('; ')}.{/if}
-      {#if sw.remembered}Remembered for {sw.from.label} → {sw.to.label}.{/if}
-      {#if outsideNow.length}
-        <b
-          >{outsideNow.length === 1
-            ? 'One typed value lies'
-            : `${outsideNow.length} typed values lie`} outside {sw.to.label}'s tables:</b
-        >
-        {outsideNow
-          .map(
-            (o) =>
-              `${o.param} ${formatQuantity(o.value, o.unit)} in ${o.sheet} (${o.device}: ${spanText(o)})`,
-          )
-          .join('; ')}. Everything that reads {outsideNow.length === 1 ? 'it' : 'them'} is withheld.
-      {:else}
-        No length or bias voltage typed as a param lies outside {sw.to.label}'s tables; a value the
-        sheet reads through an expression is checked when it runs.
-      {/if}
-      {conditionsText(sw.to, primaryDevice)}
-      {#if sw.corners}
-        Dropped {sw.corners.dropped.join(', ')} from the conditions the bench checks.
-      {/if}
-    </p>
+    <!-- One sentence, and the details behind a toggle: each mapping, the stays, the remembered
+         picks, the typed values checked against the new tables and the conditions. -->
+    <div class="swbody">
+      <p data-switch-summary>
+        {switchSummary(
+          sw.to.label,
+          sw.lines.length,
+          outsideNow.length,
+          sw.corners?.dropped.length ?? 0,
+        )}
+      </p>
+      <details class="swmore" data-switch-details>
+        <summary>details</summary>
+        <p>
+          Switched to <span class="v">{sw.to.label}</span>. {sw.lines.join('; ')}.
+          {#if sw.stays.length}{sw.stays.join('; ')}.{/if}
+          {#if sw.remembered}Remembered for {sw.from.label} → {sw.to.label}.{/if}
+          {#if outsideNow.length}
+            <b
+              >{outsideNow.length === 1
+                ? 'One typed value lies'
+                : `${outsideNow.length} typed values lie`} outside {sw.to.label}'s tables:</b
+            >
+            {outsideNow
+              .map(
+                (o) =>
+                  `${o.param} ${formatQuantity(o.value, o.unit)} in ${o.sheet} (${o.device}: ${spanText(o)})`,
+              )
+              .join('; ')}. Everything that reads {outsideNow.length === 1 ? 'it' : 'them'} is withheld.
+          {:else}
+            No length or bias voltage typed as a param lies outside {sw.to.label}'s tables; a value
+            the sheet reads through an expression is checked when it runs.
+          {/if}
+          {conditionsText(sw.to, primaryDevice)}
+          {#if sw.corners}
+            Dropped {sw.corners.dropped.join(', ')} from the conditions the bench checks.
+          {/if}
+        </p>
+      </details>
+    </div>
     <span class="act">
       {#if sw.asked}
         <button class="btn quiet" onclick={changeMapping} data-switch-change>Change mapping</button>
@@ -2862,8 +2878,17 @@
     flex-wrap: wrap;
   }
   /* The sentence takes the width; on a narrow window the actions wrap under it. */
-  .banner.switched p {
+  .swbody {
     flex: 1 1 18rem;
+    min-width: 0;
+  }
+  .swmore > summary {
+    cursor: pointer;
+    color: var(--accent);
+    width: fit-content;
+  }
+  .swmore > p {
+    margin-top: var(--s-1);
   }
   .banner.switched .act {
     flex-wrap: wrap;
