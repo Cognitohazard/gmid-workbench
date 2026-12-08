@@ -3951,7 +3951,7 @@
             >· the design sized at {condLabel(agg.base)}, checked at each condition</span
           >{/if}
       </div>
-      <div class="sscroll scornbox">
+      <div class="sscroll">
         <table class="scorntab">
           <thead>
             <tr>
@@ -5677,14 +5677,13 @@
     overflow-x: auto;
     min-width: 0;
   }
-  /* The corner table reads its own width. Where its columns do not fit side by side (a narrow
-     window, or a narrow panel in the grid), each row lays out as a line of condition, design,
+  /* The corner table reads the sheet's width (.sheet is the container, as for the checks table).
+     Where its columns do not fit side by side (a narrow window, or a narrow panel in the grid),
+     each row lays out as a line of condition, design,
      verdict and corners, with its detail on a line of its own underneath, whole and wrapped:
      nothing is cut at the edge and nothing scrolls. Wide, it is the table as it is. */
-  .scornbox {
-    container-type: inline-size;
-  }
   @container (max-width: 40rem) {
+    /* hidden as .vh hides, which a class cannot apply from inside a container query */
     .scorntab thead {
       position: absolute;
       width: 1px;

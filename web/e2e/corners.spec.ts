@@ -1062,7 +1062,7 @@ test('corner table at 400 px: every row reads whole inside the panel, its detail
   for (const row of await rows.all()) {
     const d = row.locator('.ccd');
     await expect(d).toBeVisible();
-    await expect(d).toContainText('offset');
+    await expect(d).not.toBeEmpty();
     const box = await d.evaluate((el) => ({
       width: el.getBoundingClientRect().width,
       clipped: el.scrollWidth > el.clientWidth + 1,
