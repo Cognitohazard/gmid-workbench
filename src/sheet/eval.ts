@@ -4006,7 +4006,18 @@ const fieldOf = (u: Unknown): RelationField =>
 
 /** The unit both sides of a relation are in, where its right side is a param with one. */
 const sidesUnit = (doc: SheetDoc, lhs: string, rhs: string): string | undefined =>
-  unitOfSides(doc, lhs, rhs);
+  unitOfSides(doc, lhs, rhs) ?? providedUnit(lhs) ?? providedUnit(rhs);
+
+/** The unit of a side that is a quantity a block provides (`in__id` → the namespace unit of `id`,
+ *  A), where the sheet itself names no unit for it. */
+function providedUnit(side: string): string | undefined {
+  const n = side.trim();
+  const at = n.lastIndexOf(PROVIDE_SEP);
+  if (at <= 0) return undefined;
+  const key = n.slice(at + PROVIDE_SEP.length);
+  const q = [...BASE_QUANTITIES, ...DERIVED_QUANTITIES].find((x) => x.key === key);
+  return q && q.unit !== '1' ? q.unit : undefined;
+}
 
 /** Which range a search's stretch is (SearchData.stage). */
 function stageOf(u: Unknown): SearchData['stage'] {

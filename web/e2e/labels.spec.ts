@@ -115,8 +115,16 @@ test('a feasible headline names each corner that gave no answer, and why', async
   // The badge stays the verdict where the design was sized; the headline says the open corner.
   await expect(lead.locator('[data-open-corner]')).toHaveCount(1);
   await expect(lead.locator('[data-open-corner]')).toHaveText(
-    /^At CM_dc = 1\.7 V, the result is undetermined: no value of V_tail .+\.$/,
+    'At CM_dc = 1.7 V, the result is undetermined.',
   );
+  // The reason follows as a sentence of its own, in the engine's words.
+  await expect(lead.locator('[data-open-reason]')).toHaveText(/^No value of V_tail .+\.$/);
+  // On a narrow window the undetermined chip wraps its reason; nothing is cut.
+  await page.setViewportSize({ width: 400, height: 900 });
+  const chip = sp.locator('.sedge[data-range-end][data-verdict="undetermined"]');
+  await expect(chip).toContainText('No value of V_tail makes CM_in equal to CM_dc');
+  const cut = await chip.evaluate((el) => el.scrollWidth > el.clientWidth + 1);
+  expect(cut).toBe(false);
 });
 
 test('over several conditions the feasible headline says each open corner once per condition', async ({

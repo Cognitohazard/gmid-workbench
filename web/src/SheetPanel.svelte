@@ -1017,22 +1017,10 @@
               g.pts.length === r.points.length && r.points.length > 1
                 ? condLabel(r.key)
                 : g.pts.map(place).join('; '),
-            why: afterColon(g.why),
+            why: g.why,
           }));
         }),
   );
-  /** A sentence continued after a colon: its first word in lower case where it is one of the
-   *  plain words the engine opens a sentence with ("No value of V_tail" → "no value of V_tail");
-   *  any other first word, a name among them ("Vdd", "CM_in"), stays as written. */
-  const lowerFirst = (t: string): string =>
-    /^(No|The|A|An|Its|This|These|Every|Neither|None|Some|Part|Block)\b/.test(t)
-      ? t.charAt(0).toLowerCase() + t.slice(1)
-      : t;
-  function afterColon(why: Line | string | undefined): Line | string | undefined {
-    if (why === undefined || typeof why === 'string') return why && lowerFirst(why);
-    const [first, ...rest] = why;
-    return first?.kind === 'text' ? [{ ...first, text: lowerFirst(first.text) }, ...rest] : why;
-  }
   /** Whether a reason already ends its sentence. */
   const endsSentence = (why: Line | string): boolean =>
     (typeof why === 'string' ? why : lineText(why)).trimEnd().endsWith('.');
@@ -2701,10 +2689,12 @@
      where, and why. -->
 {#snippet openCornerLines()}
   {#each openCorners as c (c.key)}<span class="sl" data-open-corner
-      >At {c.where}, the result is {VERDICT_WORDS.undetermined}{#if c.why}: {#if typeof c.why === 'string'}{c.why}{:else}{@render line(
+      >At {c.where}, the result is {VERDICT_WORDS.undetermined}.</span
+    >{#if c.why}<span class="sl" data-open-reason
+        >{#if typeof c.why === 'string'}{c.why}{:else}{@render line(
             c.why,
-          )}{/if}{/if}{#if !c.why || !endsSentence(c.why)}.{/if}</span
-    >{/each}
+          )}{/if}{#if !endsSentence(c.why)}.{/if}</span
+      >{/if}{/each}
 {/snippet}
 
 {#snippet line(l: Line)}
@@ -5406,15 +5396,15 @@
     gap: var(--s-1) var(--s-2);
     margin-top: var(--s-2);
   }
+  /* A corner chip holds its reason in full: it wraps, and is never cut. */
   .sedge {
+    display: inline-block;
     font-size: var(--head);
     padding: 0 var(--s-2);
     border-radius: var(--r-chip);
     border: 1px solid currentColor;
-    white-space: nowrap;
     max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    overflow-wrap: anywhere;
   }
   .sedge i {
     font-style: normal;
