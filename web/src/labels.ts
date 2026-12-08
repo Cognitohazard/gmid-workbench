@@ -219,10 +219,17 @@ export const baseUnit: ReadonlyMap<string, string> = new Map(
 /** Unit string for a base-quantity key, '' if unknown. */
 export const axisUnit = (name: string): string => baseUnit.get(name) ?? '';
 
+/** Below this magnitude a ratio reads as zero: it would show as 0.00 at the two decimals its
+ *  column is read to. A difference of two full evaluations leaves float noise (−6.5e-8, 9.16e-15)
+ *  where the true change is nothing, and that noise is not a number the designer should see. */
+export const RATIO_ZERO = 0.005;
+
 /** A pure number — a relative change per relative change — to three significant figures with its
- *  sign, in plain decimals: an SI prefix on a ratio would read as a unit (`7.12m` as milli). */
+ *  sign, in plain decimals: an SI prefix on a ratio would read as a unit (`7.12m` as milli). A value
+ *  that is zero at the column's two decimals reads 0.00, with no sign; any other is not rounded
+ *  further. */
 export const signedRatio = (v: number): string =>
-  `${v > 0 ? '+' : ''}${String(Number(v.toPrecision(3)))}`;
+  Math.abs(v) < RATIO_ZERO ? '0.00' : `${v > 0 ? '+' : ''}${String(Number(v.toPrecision(3)))}`;
 
 /** A namespace unit as a reader writes it (the core's spellUnit). */
 const readUnit = spellUnit;
