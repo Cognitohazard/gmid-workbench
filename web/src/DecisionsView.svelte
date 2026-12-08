@@ -2,11 +2,11 @@
   // How each result of a sheet moves with each decision of the designer: one row per named result,
   // one column per knob, and in each cell the relative change of
   // the row for a 1 % larger knob (SheetSensitivityResult.relPerPct). Every cell is a difference of
-  // full evaluations of the design, sized and solved again. A cell with no number is empty and says
-  // why under the pointer.
+  // full evaluations of the design, sized and solved again. A cell with no number opens its reason
+  // on a click, so the reason is reachable by keyboard and by touch, not only under a pointer.
   import { paramLabelOf, type SheetDoc, type SheetSensitivity } from '@gmid/mostab-core';
   import { CONTROL_HELP } from './help';
-  import { signedRatio } from './labels';
+  import { isRatioZero, signedRatio } from './labels';
 
   let { rows, doc }: { rows: SheetSensitivity[]; doc?: SheetDoc } = $props();
 
@@ -24,12 +24,16 @@
   /** A pure number with its sign. */
   const signed = signedRatio;
 
-  function resultCell(k: SheetSensitivity, name: string): { text: string; why: string } {
+  function resultCell(
+    k: SheetSensitivity,
+    name: string,
+  ): { text: string; why: string; zero?: boolean } {
     const r = k.results.find((x) => x.name === name);
     if (r?.relPerPct !== undefined)
       return {
         text: signed(r.relPerPct),
         why: `${name} moves ${signed(r.relPerPct)} % for 1 % of ${knobName(k.param)}.`,
+        zero: isRatioZero(r.relPerPct),
       };
     return {
       text: '',
@@ -69,7 +73,16 @@
               <th>{name}</th>
               {#each knobs as k}
                 {@const c = resultCell(k, name)}
-                <td class:none={!c.text} title={c.why}>{c.text}</td>
+                {#if c.text}
+                  <td class:zero={c.zero} title={c.why}>{c.text}</td>
+                {:else}
+                  <td class="none" data-empty-cell
+                    ><details class="why">
+                      <summary>why</summary>
+                      <p>{c.why}</p>
+                    </details></td
+                  >
+                {/if}
               {/each}
             </tr>
           {/each}
@@ -131,5 +144,24 @@
   }
   td.none {
     background: var(--sunk);
+  }
+  /* A change that is nothing at the column's precision reads faint, so a knob that does nothing is
+     visibly one that does nothing. */
+  td.zero {
+    color: var(--faint);
+  }
+  /* The reason a cell is empty, opened by a click (keyboard and touch reach it too). */
+  .why > summary {
+    cursor: pointer;
+    color: var(--accent);
+    font: var(--t-head);
+  }
+  .why[open] > p {
+    margin: var(--s-1) 0 0;
+    max-width: 22rem;
+    white-space: normal;
+    text-align: left;
+    font-family: var(--sans);
+    color: var(--muted);
   }
 </style>

@@ -2590,6 +2590,65 @@ test('design sheet: results by decision and by device property, each taken on re
   expect(errors).toEqual([]);
 });
 
+test('design sheet: an empty decisions cell opens its reason on a click, and a nothing reads 0.00', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  page.on('pageerror', (e) => errors.push(String(e)));
+
+  await page.goto('/');
+  await loadDemo(page);
+  // A sheet with one decision and three results: one that moves with it, one that does not move at
+  // all (its slope is float noise), and one that is zero at the design, which has no relative
+  // change and so no number.
+  await page.locator('.load input[type=file]').setInputFiles({
+    name: 'zero-result.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(
+      JSON.stringify({
+        title: 'Zero result',
+        polarity: 'n',
+        params: [{ name: 'x', value: 2, min: 1, max: 3, role: 'choice' }],
+        equations: [
+          { name: 'y', expr: '2*x' },
+          { name: 'flat', expr: '0.1*x/x + 1' },
+          { name: 'z', expr: 'x - x' },
+        ],
+        checks: [],
+      }),
+    ),
+  });
+  await addSheet(page);
+  const sp = page.locator('.grid .panel').last();
+  await pickSheet(sp, 'Zero result');
+  await sp.getByRole('button', { name: 'sensitivities' }).click();
+  const decisions = sp.locator('[data-decisions-view]');
+  await expect(decisions).toBeVisible();
+
+  // A result that does not move reads a faint 0.00, never float noise such as -6.5e-8.
+  const flat = decisions
+    .locator('tr', { has: page.locator('th', { hasText: /^flat$/ }) })
+    .locator('td');
+  await expect(flat).toHaveText('0.00');
+  await expect(flat).toHaveClass(/\bzero\b/);
+
+  // The empty cell's reason opens on a click, not only under the pointer.
+  const empty = decisions
+    .locator('tr', { has: page.locator('th', { hasText: /^z$/ }) })
+    .locator('[data-empty-cell]');
+  const reason = empty.locator('details p');
+  await expect(reason).toBeHidden();
+  await empty.getByText('why').click();
+  await expect(reason).toBeVisible();
+  await expect(reason).toContainText(/^z is zero at the design/);
+  // And by keyboard: the summary takes focus and toggles.
+  await empty.locator('summary').press('Enter');
+  await expect(reason).toBeHidden();
+
+  expect(errors).toEqual([]);
+});
+
 test('sheet panel: the verdict sentence leads, checks are grouped, and long texts open one at a time', async ({
   page,
 }) => {
