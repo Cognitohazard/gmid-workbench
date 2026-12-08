@@ -688,6 +688,44 @@ describe('the structure gate: a wire the wiring states twice', () => {
     for (const V_in of [0.6, Math.PI * 0.2])
       expect(twice('V_in', 'pi*x', V_in), `pi*x at ${V_in}`).toEqual([['levels.in', 'givens.gs']]);
     expect(twice('n*UT', 'UT*n')).toEqual([]);
+    // The thermal voltage as it is usually written: a quotient of constants times a param.
+    for (const V_in of [0.6, (25 * CONSTANTS.k * 300.15) / CONSTANTS.q])
+      expect(twice('V_in', 'n*k*T/q', V_in), `n*k*T/q at ${V_in}`).toEqual([
+        ['levels.in', 'givens.gs'],
+      ]);
+  });
+
+  it('reads a table scalar as the value of the table each level is evaluated on', () => {
+    // The parent holds a at 10*UT on its own table; the block's device is given vgs = 10*UT on a
+    // table of its own. At one temperature the two are one value; at another they are two.
+    const hot = { ...t, meta: { ...t.meta, temp: 85 } };
+    const doc: SheetDoc = {
+      title: 'two tables',
+      polarity: 'n',
+      formatVersion: 2,
+      params: [vparam('VDD', 1.8)],
+      blocks: [
+        block(
+          'm',
+          leaf('n', { L: '0.5e-6', id: 'I', vgs: '10*UT', vds: 'vd' }, [
+            ['I', 10e-6],
+            ['vd', 1.8],
+          ]),
+          { vd: 'VDD' },
+          { d: 'vdd', g: 'a', s: 'gnd', b: 'gnd' },
+        ),
+      ],
+      levels: { a: '10*UT', vdd: 'VDD' },
+      equations: [],
+      checks: [],
+    };
+    const on = (table: typeof t) => {
+      const placed: SheetDoc = { ...doc, blocks: [{ ...doc.blocks![0], device: 'dev' }] };
+      expect(validateSheet(placed).filter((w) => w.severity === 'error')).toEqual([]);
+      return wiring(runSheet(placed, t, (id) => (id === 'dev' ? table : undefined)));
+    };
+    expect(on(t)).toEqual([]);
+    expect(on(hot).map((f) => f.relations)).toEqual([expect.arrayContaining(['levels.a', 'm.gs'])]);
   });
 
   it('reads a number a parent writes once as one decision, wherever the child reads it', () => {
