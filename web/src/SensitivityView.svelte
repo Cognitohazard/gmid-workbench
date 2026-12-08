@@ -152,7 +152,7 @@
    *  the prefix of its largest value (formatAxisTicks), so the column reads one way. */
   const marginTexts = $derived.by((): Map<string, string> => {
     const vals = ranked.probed.map((k) => k.plus);
-    const texts = formatAxisTicks(vals.map(Math.abs), 3);
+    const texts = formatAxisTicks(vals.map(Math.abs), 3, true);
     return new Map(
       ranked.probed.map((k, i) => [
         k.row.param,

@@ -4154,7 +4154,7 @@
               margin at that corner{/if}.
           {/if}
           Above 0 the check passes; requirements are in colour, advisory checks grey and dashed, physical
-          limits thin ink; the view is cut at ±{MARGIN_CLIP}%.
+          limits thin ink; the view is cut at ±{MARGIN_CLIP} %.
         </div>
       {/if}
       {#if rangeCount && swept.range !== 'checked'}

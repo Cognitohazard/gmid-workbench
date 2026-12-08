@@ -67,8 +67,9 @@ test('sensitivity: the margin column names its unit and reads one way; values ca
   const steps = await sens.locator('td[data-margin-step]').allInnerTexts();
   expect(steps.length).toBeGreaterThan(0);
   for (const s of steps.filter(Boolean)) expect(s).toMatch(/^[+−][\d.]+( [fpnµmkMG])?$/);
+  // Three figures in every cell, trailing zeros kept (+66.0 µ, not +66 µ).
   for (const s of steps.filter(Boolean))
-    expect(s.replace(/[^\d]/g, '').replace(/^0+/, '').length).toBeLessThanOrEqual(3);
+    expect(s.replace(/[^\d]/g, '').replace(/^0+/, '').length).toBe(3);
   // One prefix for the whole column: the prefix of its largest value.
   const prefixes = new Set(steps.filter(Boolean).map((s) => s.split(' ')[1] ?? ''));
   expect(prefixes.size).toBe(1);
