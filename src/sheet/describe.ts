@@ -1996,7 +1996,7 @@ function marginLine(d: FailsData): Line[] {
 }
 
 /**
- * A failed check in one line, as a verdict's lead reads it: the check, its value against its
+ * A check in one line, as a verdict's lead reads it: the check, its value against its
  * limit, and the margin — "offset 16.17 mV against at most 10 mV, margin −62 %". `side` writes a
  * value of the check's sides (a reader passes its display unit); the check is a named segment the
  * reader shows by its label. The full statement (failsText) stays the item's own text.

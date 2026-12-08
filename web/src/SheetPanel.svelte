@@ -19,6 +19,8 @@
     engineSolved,
     bindingCheck,
     limitingCheck,
+    treeCheckResults,
+    REGION_CHECK_ID,
     rangeEndCheck,
     rangeEndNames,
     rangePoints,
@@ -357,7 +359,6 @@
    *  on the block ("block "ld" names no device…") opens on all of them ("blocks "ldr" and "ld":
    *  each names no device…"); any other names the others after it. */
   function foldByBlock(ws: readonly { message: string; rule: string; location?: string }[]) {
-    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- grouping scratch, discarded on return
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- grouping scratch, discarded on return
     const groups = new Map<string, { first: string; names: string[] }>();
     for (const w of ws) {
@@ -1343,6 +1344,28 @@
   // table below at all. Core owns the definition, so the badge and the 2-D map's per-cell cause
   // can never disagree about which check binds.
   const binding = $derived(result ? bindingCheck(result) : undefined);
+  /** The requirement that decides a design that holds, in one line: the check the badge reads
+   *  (the binding one, else the one closest to its limit), its value against its limit and its
+   *  margin, quoted from that check's own record so the headline and the badge never disagree. */
+  const tightest = $derived.by((): Line | undefined => {
+    const b = result && (binding ?? limitingCheck(result));
+    const c = b && treeCheckResults({ checks: result!.checks, blocks: result!.blocks }).get(b.id);
+    // The sheet's own checks only: a block's check is named by its card, as the verdict line
+    // names one (reasonOf), and here would read in another form than the badge's.
+    if (!c || c.id !== b.id) return undefined;
+    // The check a declared region adds compares voltages the sheet writes no unit for.
+    const side = (x: number) =>
+      c.id === REGION_CHECK_ID ? valueText(x, 'V') : checkSideText(rr.doc, c.id, x);
+    const data = {
+      text: { lhs: '', op: c.op, rhs: '' },
+      lhs: c.lhsValue,
+      rhs: c.rhsValue,
+      margin: c.margin,
+      marginPct: c.marginPct,
+      hard: true,
+    };
+    return failsBrief(data, { kind: 'requirement', path: [], name: c.id }, side);
+  });
 
   // ── Sensitivity readout: the missing half of a margin. A margin says how much room is left;
   // this says which knob moves it and how far, so an infeasible design comes with somewhere to
@@ -3257,7 +3280,9 @@
             >{verdictStamp}{#if lead.length}:
               {#each lead as l, k (k)}<span class="sl">{@render line(l)}</span
                 >{/each}{:else if v === 'feasible' || v === 'compliant'}: every requirement holds.{:else}.{/if}
-            {#if v === 'feasible' || v === 'compliant'}{@render openCornerLines()}{/if}
+            {#if v === 'feasible' && !lead.length && tightest}<span class="sl" data-tightest
+                >{@render line(tightest)}.</span
+              >{/if}{#if v === 'feasible' || v === 'compliant'}{@render openCornerLines()}{/if}
           </p>
           <!-- Everything past the lead — the search steps, a run that did not complete — is one
                click away, so the verdict stays a few lines and the controls follow it. -->

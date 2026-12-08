@@ -112,6 +112,11 @@ test('a feasible headline names each corner that gave no answer, and why', async
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'feasible');
   const lead = sp.locator('[data-verdict-sentence] .slead');
   await expect(lead).toContainText(/^Feasible at tt: every requirement holds\./);
+  // The requirement that decides follows: the one closest to its limit — here the common mode,
+  // tighter than the offset's +20 % — its value against the limit and the margin, linked to its row.
+  const tight = lead.locator('[data-tightest]');
+  await expect(tight).toHaveText('CM not below 1.1 V against at least 1 V, margin +10 %.');
+  await expect(tight.locator('[data-ref="requirement::cm-not-below"]')).toHaveText('CM not below');
   // The badge stays the verdict where the design was sized; the headline says the open corner.
   await expect(lead.locator('[data-open-corner]')).toHaveCount(1);
   await expect(lead.locator('[data-open-corner]')).toHaveText(
