@@ -250,14 +250,10 @@ const quantityUnits: ReadonlyMap<string, string> = new Map(
  *  name the namespace does not define): what an axis title shows after the name. */
 export const quantityUnit = (name: string): string => quantityUnits.get(name) ?? '';
 
-const pureQuantities: ReadonlySet<string> = new Set(
-  [...BASE_QUANTITIES, ...DERIVED_QUANTITIES]
-    .filter((q) => isPureNumberUnit(q.unit))
-    .map((q) => q.key),
-);
-/** Whether a named quantity is a pure number in the namespace (unit 1, or a ratio of like units):
- *  false for a custom expression or a name it does not define, whose unit is not known. */
-export const isPureQuantity = (name: string): boolean => pureQuantities.has(name);
+/** Whether a quantity's value reads as a plain number, as its readout writes it (formatQuantity
+ *  with quantityUnit): a pure number in the namespace, or a name whose unit is not declared (a
+ *  custom expression, a passed-through column). */
+export const isPlainQuantity = (name: string): boolean => isPureNumberUnit(quantityUnit(name));
 
 /** A quantity label as plain text, for a sink that cannot take markup (a canvas label). */
 export const qPlain = (expr: string): string =>
