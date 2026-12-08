@@ -1517,6 +1517,18 @@
   const qaOthers = $derived(
     tables.flatMap((t, i) => (i !== activeIdx && t.warnings.length ? [{ i, t }] : [])),
   );
+  /** What the summary says of the other tables, after the table the bench reads. */
+  const qaOthersText = $derived(
+    tables.length > 1
+      ? ` · ${qaOthers.length ? `${qaOthers.length} other ${qaOthers.length === 1 ? 'table has' : 'tables have'} warnings` : 'the other tables are clean'}`
+      : '',
+  );
+  /** The whole summary line, for the tooltip of a line the window cuts short. */
+  const qaSummary = $derived(
+    device
+      ? `${tables.length} ${tables.length === 1 ? 'table' : 'tables'} checked · ${deviceKey(device)}: ${qaCountText(qaItems)}${qaOthersText}`
+      : '',
+  );
   /** The QA summary is one line until it is clicked open, whatever it says: the count and the
    *  warning mark say there is something to read, and the list never pushes the bench down on
    *  its own. */
@@ -2215,7 +2227,7 @@
       aria-expanded={qaOpen}
       aria-controls="qa-list"
       onclick={() => (qaOpen = !qaOpen)}
-      title="the active table's QA findings and where it came from"
+      title={`${qaSummary} — the active table's QA findings and where it came from`}
       data-qa-toggle
     >
       <span class="tw" aria-hidden="true">{qaOpen ? '▾' : '▸'}</span>
@@ -2226,9 +2238,7 @@
         {tables.length === 1 ? 'table' : 'tables'} checked ·
         <span class="device" data-device>{deviceKey(device)}</span>: {qaCountText(
           qaItems,
-        )}{tables.length > 1
-          ? ` · ${qaOthers.length ? `${qaOthers.length} other ${qaOthers.length === 1 ? 'table has' : 'tables have'} warnings` : 'the other tables are clean'}`
-          : ''}</span
+        )}{qaOthersText}</span
       >
       <span class="qahint">{qaOpen ? 'click to close' : 'click to open'}</span>
     </button>
@@ -2937,9 +2947,19 @@
     color: var(--muted);
     width: 1em;
   }
+  /* One line at every width: a summary longer than the window ends in an ellipsis, and the whole
+     of it is the button's name and tooltip; the list it opens says the rest. */
   .qahead .qat {
+    flex: 0 1 auto;
     min-width: 0;
-    overflow-wrap: anywhere;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  @media (max-width: 600px) {
+    .qahint {
+      display: none;
+    }
   }
   .qalist {
     display: flex;

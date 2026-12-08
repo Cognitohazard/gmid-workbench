@@ -89,6 +89,13 @@ test('the QA summary stays one line when several tables warn; opened, its lines 
   expect((await tabs.boundingBox())!.y).toBeGreaterThan(below);
   await toggle.click();
   await expect.poll(async () => (await tabs.boundingBox())!.y).toBe(below);
+
+  // On a phone the closed summary is still one line: cut short with an ellipsis, the whole of it
+  // in the button's name and tooltip.
+  await page.setViewportSize({ width: 400, height: 800 });
+  await expect.poll(async () => (await qa.boundingBox())!.height).toBeLessThanOrEqual(30);
+  await expect(toggle).toHaveAttribute('title', /2 tables checked .* 1 other table has warnings/);
+  await expect(toggle).toHaveAccessibleName(/1 other table has warnings/);
 });
 
 test('the views are 32 px tabs; the sizer and the picker each take the full width', async ({
