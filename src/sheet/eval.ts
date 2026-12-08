@@ -95,6 +95,7 @@ import {
   openRanges,
   netlistRefused,
   notReadByItsRelation,
+  notReadMessage,
   paramsOfTree,
   solvedRelation,
   spelled,
@@ -2043,7 +2044,7 @@ interface NodeRef {
  * for again among the columns of the table the node's device is sized on, since a pass-through
  * column is a quantity of that device.
  */
-function structureGateOf(node: NodeRef): StructureGate | undefined {
+function structureGateOf(node: NodeRef, refused: readonly string[]): StructureGate | undefined {
   const { doc, table } = node;
   let report = structureOf(doc);
   const wiring = wiringFindings(node);
@@ -2059,16 +2060,10 @@ function structureGateOf(node: NodeRef): StructureGate | undefined {
       : undefined;
   const ownUnplaced = report.unresolved.some((q) => !q.includes(PATH_SEP));
   if (ownUnplaced && table && doc.givens) report = withColumns(doc, table);
-  // A param validation refuses as one its relation does not read is that refusal's to report; read
-  // only where the analysis finds a part that is not well determined, which is rare. Validation
-  // reads the sheet as written: a held design's document it never reads, so there the gate reports
-  // every such param itself.
-  const loose =
-    !node.heldTree && (report.over.length > 0 || report.under.some((u) => u.startsWith('p:')));
   const gate = structureGate(report, {
     // A param a run pins is no unknown of that run: it takes its value as a typed one does.
     pinned: Object.keys(node.pinned ?? {}),
-    refused: loose ? doc.params.filter((p) => notReadByItsRelation(doc, p)).map((p) => p.name) : [],
+    refused,
   });
   const problems = [...gate.problems, ...wiring];
   return problems.length ? { ...gate, problems } : undefined;
@@ -2113,6 +2108,34 @@ function cachedMap<V>(outer: WeakMap<object, WeakMap<object, V>>, key: object): 
   let inner = outer.get(key);
   if (!inner) outer.set(key, (inner = new WeakMap()));
   return inner;
+}
+
+/**
+ * The node's solved params whose relations validation refuses as ones that do not read them
+ * (notReadByItsRelation): refused by the solve in validation's words, before any search, and left
+ * out of the structure gate's count. Validation reads the sheet as written: a held design's
+ * document it never reads, so there none is refused this way and the gate reports each itself. The
+ * walk validation makes runs only for a relation the analysis already finds not reaching its own
+ * param, since the analysis reads each quantity and validation the device whole.
+ */
+function refusedParams(node: NodeRef): string[] {
+  if (node.heldTree) return [];
+  const { doc } = node;
+  const report = structureOf(doc);
+  const candidates = new Set(
+    report.relations
+      .filter(
+        (x) =>
+          x.determines === null &&
+          x.level === '' &&
+          !(report.depends[x.id] ?? []).includes(`p:${x.about}`),
+      )
+      .map((x) => x.about),
+  );
+  if (!candidates.size) return [];
+  return doc.params
+    .filter((p) => candidates.has(p.name) && engineSolved(p) && notReadByItsRelation(doc, p))
+    .map((p) => p.name);
 }
 
 /** The structural analysis of a sized document whose names include columns of `table`: each
@@ -2587,6 +2610,9 @@ function solveFailed(res: SheetResult, failure: SolveFailure, doc?: SheetDoc): S
 
 /** One failure of a node's solve, with the evaluation it stopped on (see withUnfound). */
 interface Failed {
+  /** The param whose own statement failed, where the failure is about that one param's statement:
+   *  its item carries it (searchItems). */
+  param?: string;
   failure: SolveFailure;
   /** The cause today's failure record was derived from. */
   cause: Cause;
@@ -4851,7 +4877,8 @@ function solveNode(given: NodeRef): SheetResult {
   const { doc } = given;
   // The structure gate: what a structural problem touches, and what reads it, is withheld from
   // every evaluation of the node; the problems are the first failure the solve reports.
-  const gate = structureGateOf(given);
+  const refused = refusedParams(given);
+  const gate = structureGateOf(given, refused);
   const node: NodeRef = gate
     ? {
         ...given,
@@ -4918,6 +4945,22 @@ function solveNode(given: NodeRef): SheetResult {
     issue = constraintIssue(rest, (p) => {
       const f = foundOf(p);
       return f && 'range' in f ? { ok: true } : f ? { ok: false, why: f.why } : { ok: false };
+    });
+  }
+  // A param whose relation does not read it is not searched either: a search would read the same
+  // value everywhere and single nothing out. Each is refused on its own item in validation's own
+  // words, so a reader of both meets each refusal once, on the item validation's finding is about.
+  for (const n of refused) {
+    const p = doc.params.find((q) => q.name === n);
+    if (!p || unfound.has(n) || n in (node.pinned ?? {})) continue;
+    unfound.set(n, n);
+    failed.push({
+      param: n,
+      probe: firstProbe(),
+      ...failOn({
+        kind: 'not-determined',
+        data: { why: 'decision-missing', names: [n], message: notReadMessage(p) },
+      }),
     });
   }
   const unknowns = doc.params
@@ -5158,8 +5201,18 @@ function simplifiedReport(node: NodeRef): { report: SimplifiedReport; raw?: Shee
   };
   const covered = noted(top.declared, declarationIn(doc.simplifications, doc, []), 'sheet:');
   // The sheet's own solved params in the order the structural analysis gives under the
-  // simplification covering the sheet. A group they leave together is not searched here.
-  const sets = searchOrder(doc, covered ? [covered.name] : []);
+  // simplification covering the sheet. A group they leave together is not searched here. A param
+  // whose relation does not read it is refused by the full circuit's solve, once; here it is held
+  // at its value and left out, as no search of it would single anything out.
+  const refused = refusedParams(top);
+  const held = Object.fromEntries(
+    doc.params.flatMap((p) =>
+      refused.includes(p.name) && Number.isFinite(p.value) ? [[p.name, p.value]] : [],
+    ),
+  );
+  const sets = searchOrder(doc, covered ? [covered.name] : [])
+    .map((s) => s.filter((n) => !refused.includes(n)))
+    .filter((s) => s.length);
   const order = sets.flat();
   const together = sets.filter((s) => s.length > 1);
   if (together.length) {
@@ -5178,10 +5231,20 @@ function simplifiedReport(node: NodeRef): { report: SimplifiedReport; raw?: Shee
       },
     };
   }
-  const raw = solveNode({ ...(covered ? { ...top, covered } : top), order: sets });
+  const raw = solveNode({
+    ...(covered ? { ...top, covered } : top),
+    order: sets,
+    ...(Object.keys(held).length ? { pinned: held } : {}),
+  });
   const res = withItems(doc, withHeld(doc, raw));
-  const items = (res.items ?? []).filter((i) => i.kind === 'search' || i.kind === 'device');
-  const values = solvedValuesIn(doc, res);
+  const items = (res.items ?? []).filter(
+    (i) =>
+      (i.kind === 'search' && !(i.path.length === 0 && refused.includes(i.name))) ||
+      i.kind === 'device',
+  );
+  const values = Object.fromEntries(
+    Object.entries(solvedValuesIn(doc, res)).filter(([n]) => !refused.includes(n)),
+  );
   const found = !solveFailedIn(res) && items.every((i) => i.status === 'ok');
   // Read again from the last evaluation, a relation of the sheet's own that no longer holds was
   // moved by a search after its own: the order missed a dependency.
