@@ -534,7 +534,7 @@ test('design sheet: a param note surfaces as a title tooltip', async ({ page }) 
   // the scripting name beside it.
   await expect(sp.locator('.svar[data-param="CL"]')).not.toHaveAttribute('title');
   await sp.locator('[data-note-toggle="CL"]').click();
-  await expect(sp.locator('[data-note="CL"]')).toContainText('load capacitance');
+  await expect(sp.locator('[data-note="CL"]')).toContainText('it sets the gm');
   await expect(sp.locator('[data-note="CL"]')).toContainText('scripting name CL');
 });
 
@@ -1578,7 +1578,7 @@ test('design sheet: evaluation runs off the page — it stays responsive, says s
 
   await sp.locator('.swsel select').selectOption('CM_dc');
   await expect(sp.locator('[data-busy]')).toHaveText('sweeping…');
-  await expect(sp.locator('[data-sweeping]')).toHaveText('sweeping CM_dc…');
+  await expect(sp.locator('[data-sweeping]')).toHaveText('sweeping input CM…');
   // The page answers while the sweep runs: nothing is evaluating on its thread.
   const t0 = Date.now();
   await page.evaluate(() => 0);
@@ -1588,7 +1588,7 @@ test('design sheet: evaluation runs off the page — it stays responsive, says s
   // stopped, and a fresh one takes the sweep now asked for.
   const before = workers;
   await sp.locator('.swsel select').selectOption('gm_id_in');
-  await expect(sp.locator('[data-sweeping]')).toHaveText('sweeping gm_id_in…');
+  await expect(sp.locator('[data-sweeping]')).toHaveText('sweeping gm/ID of in…');
   await expect.poll(() => workers).toBeGreaterThan(before);
   await expect(sp.locator('.pchart canvas')).toBeVisible({ timeout: 60_000 });
   await expect(sp.locator('[data-axis-title="x"]')).toContainText('gm/ID of in');
@@ -2500,7 +2500,7 @@ test('design sheet: a sweep plots a named result of the sheet, as a curve and ac
   await expect(sp.locator('[data-plot]')).toHaveValue('');
   await sp.locator('[data-plot]').selectOption('GBW');
   const caption = sp.locator('[data-plot-curve="GBW"]');
-  await expect(caption).toContainText(/^The curve is GBW\sin Hz against gm_id\sin 1\/V at tt, /);
+  await expect(caption).toContainText(/^The curve is GBW\sin Hz against gm\/ID\sin 1\/V at tt, /);
   await expect(sp.locator('.skey .kitem')).toHaveCount(1);
   await expect(sp.locator('.pchart canvas')).toBeVisible();
   // The chart is rebuilt for the result's own scale, and still fills its box.
@@ -2564,7 +2564,7 @@ test('design sheet: results by decision and by device property, each taken on re
   await sp.getByRole('button', { name: 'sensitivities' }).click();
   const decisions = sp.locator('[data-decisions-view]');
   await expect(decisions).toBeVisible();
-  await expect(decisions.locator('thead th', { hasText: 'gm_id' })).toBeVisible();
+  await expect(decisions.locator('thead th', { hasText: 'gm/ID' })).toBeVisible();
   const filled = decisions.locator('td:not(.none)').first();
   await expect(filled).toHaveText(/^[+-]?\d/);
   await expect(filled).toHaveAttribute('title', /moves [+-]?[\d.]+\S* % for 1 % of \S+\.$/);

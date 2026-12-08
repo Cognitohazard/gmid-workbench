@@ -114,7 +114,7 @@
   } from '@gmid/mostab-core';
   import { untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
-  import { describeBinding, deviceLabel, type Bench } from './families';
+  import { describeBinding, deviceLabel, issueText, type Bench } from './families';
   import { tableUid, verdictLoss, type CornersBefore } from './dashboard';
   import {
     SERIES,
@@ -135,7 +135,6 @@
     mathPlain,
     simplificationLabel,
     simplificationPhrase,
-    valueWithUnit,
   } from './labels';
   import SimplifiedReport from './SimplifiedReport.svelte';
   import { CONTROL_HELP, SOLVER_HELP, VERDICT_TITLE, NOT_YET, PARTIAL_VALUES } from './help';
@@ -715,15 +714,15 @@
     const limit = IDENT.test(rhs)
       ? qFormula(rhs)
       : Number.isFinite(Number(rhs)) && rhs !== ''
-        ? escapeHtml(checkSideText(cfg, r.id, Number(rhs)))
+        ? escapeHtml(checkSideText(rr.doc, r.id, Number(rhs)))
         : qFormula(rhs);
-    return `${escapeHtml(checkLabelOf(cfg, r.id))} ${OP_SYM[c.op] ?? escapeHtml(c.op)} ${limit}`;
+    return `${escapeHtml(checkLabelOf(rr.doc, r.id))} ${OP_SYM[c.op] ?? escapeHtml(c.op)} ${limit}`;
   };
   const checkRelationHtml = (r: CheckResult): string => shortRelation(r) ?? qFormula(r.text);
   /** A named segment as the panel reads it: a check of this sheet by its label. */
   const segLabel = (seg: Line[number]): string =>
     seg.ref?.kind === 'requirement' && !seg.ref.path.length && seg.text === seg.ref.name
-      ? checkLabelOf(cfg, seg.ref.name)
+      ? checkLabelOf(rr.doc, seg.ref.name)
       : seg.text;
   /** Why a verdict is what it is: the core's lines for it, then, for a verdict a failed
    *  requirement decides, that requirement's own text — read at the range end it failed at, where
@@ -758,7 +757,7 @@
         item.cause.kind === 'fails' &&
         item.kind === 'requirement'
       ) {
-        lines.push(failsBrief(item.cause.data, item, (x) => checkSideText(cfg, item.name, x)));
+        lines.push(failsBrief(item.cause.data, item, (x) => checkSideText(rr.doc, item.name, x)));
         continue;
       }
       const text = findingLines(describeItem(item, [], { end: f.end }));
@@ -980,7 +979,10 @@
    *  The tightest-margin line skips a zero, so these are named beside it. */
   const onLimitText = $derived(
     agg.onLimit
-      .map((c) => `${c.id} at ${c.points.map((p) => pointName(p.key, p.rangeEnd)).join('; ')}`)
+      .map(
+        (c) =>
+          `${checkIdText(c.id)} at ${c.points.map((p) => pointName(p.key, p.rangeEnd)).join('; ')}`,
+      )
       .join(' · '),
   );
   /** Over which checks the tightest margin was taken: with a check on its limit and every other
@@ -1005,8 +1007,8 @@
   const checkIdText = (id: string): string => {
     const at = id.indexOf(RANGE_END_SEP);
     return at < 0
-      ? checkLabelOf(cfg, id)
-      : `${checkLabelOf(cfg, id.slice(at + RANGE_END_SEP.length))} at ${endName(id.slice(0, at))}`;
+      ? checkLabelOf(rr.doc, id)
+      : `${checkLabelOf(rr.doc, id.slice(at + RANGE_END_SEP.length))} at ${endName(id.slice(0, at))}`;
   };
   /** One point's state in words, with why where it has no check outcomes to read. */
   const pointText = (pt: CompliancePoint): string =>
@@ -1088,9 +1090,11 @@
       .sort((x, y) => x.at!.marginPct - y.at!.marginPct);
     const end = failing[0] ?? ends[0];
     const endText = end
-      ? `${endName(end.pt.rangeEnd ?? '')}: ${end.at && end.pt.state === 'does-not-comply' ? `${end.at.id} ${pct(end.at.marginPct)}` : POINT_TEXT[end.pt.state]}`
+      ? `${endName(end.pt.rangeEnd ?? '')}: ${end.at && end.pt.state === 'does-not-comply' ? `${checkIdText(end.at.id)} ${pct(end.at.marginPct)}` : POINT_TEXT[end.pt.state]}`
       : '';
-    const centre = b ? `${end ? 'with its design values: ' : ''}${b.id} ${pct(b.marginPct)}` : '';
+    const centre = b
+      ? `${end ? 'with its design values: ' : ''}${checkIdText(b.id)} ${pct(b.marginPct)}`
+      : '';
     return [endText, centre].filter(Boolean).join(' · ');
   };
   /** The note a run that held the design carries for each device whose current it held as an
@@ -1125,7 +1129,7 @@
    *  not complying. */
   const runDetail = (r: ConditionRun): string => {
     if (r.state === 'not-evaluated' && r.points[0].state !== 'does-not-comply')
-      return r.issues.map((i) => explainRef(namingRangeEnds(i.message, endNames))).join(' · ');
+      return r.issues.map((i) => explainRef(namingRangeEnds(issueText(i), endNames))).join(' · ');
     if (r.points[0].error) return namingRangeEnds(r.points[0].error, endNames);
     const b = r.result && (bindingCheck(r.result) ?? limitingCheck(r.result));
     // The range end the row reports: the one failing worst, else the first without an answer —
@@ -1138,10 +1142,12 @@
       .sort((x, y) => x.at!.marginPct - y.at!.marginPct);
     const end = failing[0] ?? ends[0];
     const endText = end
-      ? `${end.at ? `${end.at.id} ${pct(end.at.marginPct)} at ` : ''}` +
+      ? `${end.at ? `${checkIdText(end.at.id)} ${pct(end.at.marginPct)} at ` : ''}` +
         `${endName(end.pt.rangeEnd ?? '')}: ${pointText(end.pt)}`
       : '';
-    const centre = b ? `${end ? 'with its design values: ' : ''}${b.id} ${pct(b.marginPct)}` : '';
+    const centre = b
+      ? `${end ? 'with its design values: ' : ''}${checkIdText(b.id)} ${pct(b.marginPct)}`
+      : '';
     return [endText, centre].filter(Boolean).join(' · ');
   };
 
@@ -1544,6 +1550,8 @@
 
   /** The swept parameter's unit — the caption's only use of it. */
   const sweptUnit = $derived(swept?.unit ?? '');
+  /** The swept param as the sheet names it. */
+  const activeLabel = $derived(paramLabelOf(cfg, active));
   /** A value of the swept param, as every reader writes one: with its prefix and unit. */
   const sweptText = (v: number): string =>
     Number.isFinite(v) ? formatQuantity(v, sweptUnit ? spellUnit(sweptUnit) : undefined) : '—';
@@ -1756,13 +1764,13 @@
     if (win.none)
       return [
         held
-          ? `No value of ${active} ${range} keeps ${hardware} ${VERDICT_WORDS.compliant}.`
-          : `No value of ${active} ${range} gives a ${VERDICT_WORDS.feasible} design.`,
+          ? `No value of ${activeLabel} ${range} keeps ${hardware} ${VERDICT_WORDS.compliant}.`
+          : `No value of ${activeLabel} ${range} gives a ${VERDICT_WORDS.feasible} design.`,
       ];
     return [
       held
-        ? `With ${hardware}, the design is ${VERDICT_WORDS.compliant} for ${active} ${spansText(win.windows)}.`
-        : `The sheet is ${VERDICT_WORDS.feasible} for ${active} ${spansText(win.windows)}.`,
+        ? `With ${hardware}, the design is ${VERDICT_WORDS.compliant} for ${activeLabel} ${spansText(win.windows)}.`
+        : `The sheet is ${VERDICT_WORDS.feasible} for ${activeLabel} ${spansText(win.windows)}.`,
       ...win.windows.flatMap(edgeSentences),
     ];
   };
@@ -1826,6 +1834,13 @@
   /** A binding the menu does not offer. A document written before children named devices
    *  stores a raw table uid; it still resolves, and is shown as the device it names rather than
    *  as something missing. A binding nothing answers to is the one that reads "not loaded". */
+  /** The label of the device a block's box shows, as its option reads. */
+  const blockDeviceLabel = (binding: string | undefined, depth: number): string =>
+    !binding
+      ? depth === 1
+        ? `↳ ${primary?.device ?? 'active device'}`
+        : '↳ parent block’s device'
+      : (bench.options.find((o) => o.binding === binding)?.label ?? bindingOption(binding));
   const bindingOption = (binding: string): string => {
     const f = bench.deviceOf(binding);
     return f ? `${deviceLabel(f)} · stored by table` : `${describeBinding(binding)} (not loaded)`;
@@ -2213,7 +2228,7 @@
    *  series — consumers read the field, never parse the id's trailing separator. The words are
    *  the reading: the held design's tightest margin at that range end. */
   const seriesLabel = (r: { id: string; rangeEnd?: string }): string =>
-    r.rangeEnd ? `worst margin at ${endName(r.rangeEnd)}` : checkLabelOf(cfg, r.id);
+    r.rangeEnd ? `worst margin at ${endName(r.rangeEnd)}` : checkLabelOf(rr.doc, r.id);
   const CHIP: Record<CheckStatus, string> = { pass: '✓', amber: '≈', fail: '✗', na: '—' };
   /** The glyph class of a check's status (the shared .g looks). */
   const STATUS_GLYPH: Record<CheckStatus, string> = {
@@ -2343,12 +2358,11 @@
       const p = cfg.params.find((q) => q.name === n);
       if (p) from[n] = p.value;
     }
-    const unit = (n: string) => cfg.params.find((q) => q.name === n)?.unit ?? '';
     const set = { [active]: x, [active2]: y };
     mapSet = {
       from,
       set,
-      to: `${active} = ${valueWithUnit(x, unit(active))}, ${active2} = ${valueWithUnit(y, unit(active2))}`,
+      to: `${paramLabelOf(cfg, active)} = ${paramValueText(active, x)}, ${paramLabelOf(cfg, active2)} = ${paramValueText(active2, y)}`,
     };
     setValues(set);
   }
@@ -2760,7 +2774,7 @@
           <select
             class="dsel sel"
             aria-label="device of block {c?.name ?? block?.name}"
-            title={CONTROL_HELP.blockDevice}
+            title={`${blockDeviceLabel(authored.device, path.length)}\n\n${CONTROL_HELP.blockDevice}`}
             value={authored.device ?? ''}
             onchange={(e) => setBlockDevice(path, (e.currentTarget as HTMLSelectElement).value)}
           >
@@ -2965,7 +2979,9 @@
             data-feasibility
             data-verdict={agg.verdict?.verdict ?? 'not-calculated'}
           >
-            {feasText}{#if binding && namesBinding}<i>{binding.id} {pct(binding.marginPct)}</i>{/if}
+            {feasText}{#if binding && namesBinding}<i
+                >{checkIdText(binding.id)} {pct(binding.marginPct)}</i
+              >{/if}
           </span>
         {:else}
           {@const v = shownVerdict?.verdict}
@@ -3161,7 +3177,7 @@
         {#if agg.worst || agg.onLimit.length}
           <p class="scap" title={CONTROL_HELP.compliance} data-worst>
             {#if agg.worst}
-              {worstScope}: {agg.worst.id}
+              {worstScope}: {checkIdText(agg.worst.id)}
               {marginWords(agg.worst.marginPct)} at {pointName(agg.worst.key, agg.worst.rangeEnd)}.
             {/if}
             {#if agg.onLimit.length}
@@ -3207,7 +3223,7 @@
     {#if refRun && refRun.state === 'not-evaluated' && !refRun.result}
       <div class="snotev" data-not-evaluated={condLabel(refRun.key)}>
         {#each refRun.issues as issue}
-          <p class="sissue">{explainRef(issue.message)}</p>
+          <p class="sissue">{explainRef(issueText(issue))}</p>
         {/each}
       </div>
     {/if}
@@ -3684,7 +3700,7 @@
         params={cfg.params}
         checkText={checkIdText}
         knobText={(name) => paramLabelOf(cfg, name)}
-        checkUnit={(id) => spellUnit(checkUnitOf(cfg, id) ?? '1')}
+        checkUnit={(id) => spellUnit(checkUnitOf(rr.doc, id) ?? '1')}
         whyText={(why) => namingRangeEnds(why, endNames)}
         at={refKey ? condLabel(refKey) : ''}
       />
@@ -3854,7 +3870,7 @@
                         class="rid rnote"
                         aria-expanded={opened.has(key)}
                         data-note-toggle={r.id}
-                        onclick={() => toggleOpen(key)}>{checkLabelOf(cfg, r.id)}</button
+                        onclick={() => toggleOpen(key)}>{checkLabelOf(rr.doc, r.id)}</button
                       ><span class="m relsub req">{@html checkRelationHtml(r)}</span></td
                     >
                     <td class="m rel"><span class="req">{@html checkRelationHtml(r)}</span></td>
@@ -3862,8 +3878,8 @@
                       <td class="m rnum na" colspan="3">— {VERDICT_WORDS['not-calculated']}</td>
                     {:else}
                       <td class="m rnum"
-                        >{checkSideText(cfg, r.id, r.lhsValue)} / {checkSideText(
-                          cfg,
+                        >{checkSideText(rr.doc, r.id, r.lhsValue)} / {checkSideText(
+                          rr.doc,
                           r.id,
                           r.rhsValue,
                         )}</td
@@ -4060,7 +4076,7 @@
           data-plot-curve={curve.name}
         >
           The curve is <b>{curve.name}</b>{#if curve.unit}&nbsp;in {curve.unit}{/if} against
-          <b>{active}</b>{#if sweptUnit}&nbsp;in {sweptUnit}{/if} at <b>{at}</b>, {swept.design ===
+          <b>{activeLabel}</b>{#if sweptUnit}&nbsp;in {sweptUnit}{/if} at <b>{at}</b>, {swept.design ===
           'held'
             ? `with ${hardware} checked there unchanged`
             : 'with the design re-sized for each value'}. The curve has a gap where it reads a
@@ -4070,14 +4086,14 @@
         <div class="scap" data-sweep-caption data-sweep-design={swept.design}>
           {#if swept.design === 'held'}
             Each line is one check’s margin at <b>{at}</b> for {hardware}, built once and kept as
-            <b>{active}</b>
+            <b>{activeLabel}</b>
             changes{#if swept.range === 'checked'}; a corner line is that design’s worst margin at
               that corner{/if}.
           {:else}
             Each line is one check’s margin with the design re-sized at <b>{at}</b> for each value
             of
-            <b>{active}</b>{#if swept.range === 'checked'}; a corner line is each design’s worst
-              margin at that corner{/if}.
+            <b>{activeLabel}</b>{#if swept.range === 'checked'}; a corner line is each design’s
+              worst margin at that corner{/if}.
           {/if}
           Above 0 the check passes; requirements are in colour, advisory checks grey and dashed, physical
           limits thin ink; the view is cut at ±{MARGIN_CLIP}%.
@@ -4140,7 +4156,7 @@
       {/if}
     {:else if active && sweeping}
       <!-- The sweep is running in the background; the chart appears here when it is done. -->
-      <p class="feas sbusy" data-sweeping>sweeping {active}…</p>
+      <p class="feas sbusy" data-sweeping>sweeping {activeLabel}…</p>
     {:else if active && sweepKey && sweepRun && !sweepReady}
       <!-- The sweep is a statement about a design, and there is no design here yet. -->
       <p class="feas">
@@ -4797,14 +4813,20 @@
     align-items: center;
     gap: var(--s-1);
     min-width: 0;
+    max-width: 100%;
     flex: 0 1 auto;
   }
   .dsl {
     display: none;
   }
+  /* The device name is read whole: the box takes the width of the device chosen and, when that
+     does not fit beside the block's name, drops to a line of its own. A name longer than the
+     whole row is held to it; the full name is then in the box's tooltip and its open list. (A
+     browser without field-sizing sizes the box to the longest name, held to the row.) */
   .bdev .dsel {
     min-width: 0;
-    max-width: 9rem;
+    max-width: 100%;
+    field-sizing: content;
     font: var(--t-value);
     font-size: var(--head);
     height: var(--h-field);

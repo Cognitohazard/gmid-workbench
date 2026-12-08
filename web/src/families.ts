@@ -163,6 +163,18 @@ export function describeBinding(binding: string): string {
   return id.pdk ? `${id.device} · ${id.pdk}` : id.device;
 }
 
+/**
+ * A preflight issue's text with the device it names written the way the app names a device. The
+ * core quotes the binding a sheet stores, and a `family:` binding is an identity key no reader
+ * should meet ("family:[\"demo_c\",\"pmos_demo\",\"p\"]"); it reads as "pmos_demo · demo_c".
+ */
+export function issueText(issue: { readonly message: string; readonly device?: string }): string {
+  const b = issue.device;
+  if (!b?.startsWith(FAMILY_PREFIX)) return issue.message;
+  // The core quotes the binding; the name keeps the quotes, as the block name beside it does.
+  return issue.message.split(`"${b}"`).join(`"${describeBinding(b)}"`);
+}
+
 /** Everything about one device that a projection or a designation display reads: its identity,
  *  its members, and what it calls nominal — the condition AND how it came by it, because pinning
  *  the condition the automatic rule had already chosen changes nothing but the answer to "who
