@@ -13,7 +13,7 @@ import jsep from 'jsep';
 import type { CompiledExpr, ExprEngine, Scope, Value } from '../types';
 import { ExprError } from '../types';
 import { CONSTANTS } from '../constants';
-import { parseEng } from '../units';
+import { asciiMinus, parseEng } from '../units';
 
 // Register '^' as a right-handed power operator. jsep is a module singleton;
 // adding the same op twice is idempotent, so this is safe at module load.
@@ -110,9 +110,11 @@ export function registerExprFunction(
 const ENG_LITERAL =
   /(^|[^A-Za-z0-9_.])((?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)(meg|[fpnumkgt])(?![A-Za-z0-9_])/g;
 
-/** Rewrite eng-notation numeric literals in `src` to plain decimal numbers. */
+/** Rewrite eng-notation numeric literals in `src` to plain decimal numbers. The minus sign
+ *  (U+2212), which the app writes for a negative value, reads as the hyphen first, so a value
+ *  copied from the display parses; the swap keeps every character where it was. */
 function preprocess(src: string): string {
-  return src.replace(ENG_LITERAL, (_m, pre: string, num: string, suf: string) => {
+  return asciiMinus(src).replace(ENG_LITERAL, (_m, pre: string, num: string, suf: string) => {
     const v = parseEng(num + suf);
     // Emit with a leading space-safe boundary char preserved; use a parenthesis
     // wrapper so a leading '-' in `pre` keeps binding as subtraction, never as a
@@ -150,7 +152,9 @@ export function syntaxAt(src: string): { at?: number; problem: string } | undefi
     const err = e as { index?: unknown; description?: unknown; message?: unknown };
     const problem =
       typeof err.description === 'string' ? err.description : String(err.message ?? e);
-    return pre === src && typeof err.index === 'number' ? { at: err.index, problem } : { problem };
+    return pre === asciiMinus(src) && typeof err.index === 'number'
+      ? { at: err.index, problem }
+      : { problem };
   }
 }
 

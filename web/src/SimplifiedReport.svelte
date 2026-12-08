@@ -61,10 +61,10 @@
     hold: 'hold',
   };
 
-  /** A number in the report's own unit, with a true minus; a pure number plainly, never with a
+  /** A number in the report's own unit; a pure number plainly, never with a
    *  prefix ("0.5179", "2.5e-6"). */
   const q = (v: number, unit: string | undefined): string =>
-    !Number.isFinite(v) ? '—' : formatQuantity(v, unit).replace(/^-/, '−');
+    !Number.isFinite(v) ? '—' : formatQuantity(v, unit);
 
   /** How far a relation misses, as a multiple of its tolerance, to two significant figures. */
   const ratio = (miss: number, tol: number): string => {

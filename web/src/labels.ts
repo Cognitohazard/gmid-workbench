@@ -3,6 +3,8 @@ import {
   DERIVED_QUANTITIES,
   PROVIDE_SEP,
   formatQuantity,
+  isPureNumberUnit,
+  plainNumber,
   spellUnit,
   quantityAvailability,
   simplificationLabel,
@@ -248,6 +250,15 @@ const quantityUnits: ReadonlyMap<string, string> = new Map(
  *  name the namespace does not define): what an axis title shows after the name. */
 export const quantityUnit = (name: string): string => quantityUnits.get(name) ?? '';
 
+const pureQuantities: ReadonlySet<string> = new Set(
+  [...BASE_QUANTITIES, ...DERIVED_QUANTITIES]
+    .filter((q) => isPureNumberUnit(q.unit))
+    .map((q) => q.key),
+);
+/** Whether a named quantity is a pure number in the namespace (unit 1, or a ratio of like units):
+ *  false for a custom expression or a name it does not define, whose unit is not known. */
+export const isPureQuantity = (name: string): boolean => pureQuantities.has(name);
+
 /** A quantity label as plain text, for a sink that cannot take markup (a canvas label). */
 export const qPlain = (expr: string): string =>
   qLabel(expr)
@@ -323,7 +334,7 @@ export function rowLabels(
  *  `1/V` (an SI prefix on a reciprocal reads wrongly, so its number is written plainly), else as
  *  formatQuantity writes it — `500 nm`, `20 µA`. */
 export function valueWithUnit(v: number, unit: string): string {
-  if (unit.startsWith('1/')) return `${String(Number(v.toPrecision(4)))} /${unit.slice(2)}`;
+  if (unit.startsWith('1/')) return `${plainNumber(v, 4)} /${unit.slice(2)}`;
   return formatQuantity(v, unit);
 }
 

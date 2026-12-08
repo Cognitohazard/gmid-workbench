@@ -5,9 +5,10 @@ import { displayConversion, formatDisplay, marginText, parseDisplay } from '@gmi
 
 /** A value as prose reads it: in its display unit where it has one ("23.52 dB", "5 V/µs"), else
  *  engineering notation with SI prefixes, a space and the unit ("750 mV", "3.168 MHz"); a ratio
- *  reads as the number alone. */
-export const valueText = (v: number, unit?: string, display?: string): string =>
-  formatDisplay(v, unit, display, true);
+ *  reads as the number alone. With `trailing`, every significant figure is kept ("0.5170"), for
+ *  values read side by side. */
+export const valueText = (v: number, unit?: string, display?: string, trailing = false): string =>
+  formatDisplay(v, unit, display, true, false, trailing);
 
 /** How a field shows its value when its label carries the unit: the number with its SI prefix
  *  and no unit ("1.8", "30 n", "23.52" in a dB field), so a value never repeats its unit. Where

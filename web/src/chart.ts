@@ -4,12 +4,17 @@
 import uPlot from 'uplot';
 import { drawnPath, pathHitsBox, type DrawnPath, type LabelBox } from './labelgeom';
 import type { AlignedData, Options, Series } from 'uplot';
-import { formatAxisTicks, formatTick } from '@gmid/mostab-core';
+import { formatAxisTicks, formatPlainTicks, formatTick, plainNumber } from '@gmid/mostab-core';
 import 'uplot/dist/uPlot.min.css';
 
 export interface ChartData {
   /** Shared X lattice. */
   x: number[];
+  /** Whether an axis's unit is known to be a pure number (no unit, 1, or a ratio of like units):
+   *  its ticks are then plain numbers, as such a value reads everywhere else, never with a prefix.
+   *  Absent ⇒ the ticks take the SI prefix of the largest. */
+  xPlain?: boolean;
+  yPlain?: boolean;
   /** One Y array per line; same length as x; null renders as a gap. */
   lines: (number | null)[][];
   /** One label per line (legend + cursor readout). */
@@ -158,6 +163,7 @@ export class ChartAdapter {
   private marks: readonly { x: number; label?: string }[] = [];
   private xLog = false;
   private yLog = false;
+  private plain = { x: false, y: false };
   private yRange: readonly [number, number] | undefined;
   private lastData: ChartData;
   private onCtx: (e: MouseEvent) => void;
@@ -192,6 +198,7 @@ export class ChartAdapter {
     this.endLabels = data.endLabels ?? [];
     this.spans = data.spans ?? [];
     this.clipNotes = data.clipNotes;
+    this.plain = { x: !!data.xPlain, y: !!data.yPlain };
     this.marks = data.marks ?? [];
     const eff = effLog(data);
     this.xLog = eff.x;
@@ -259,6 +266,9 @@ export class ChartAdapter {
     this.endLabels = nextLabels;
     this.spans = data.spans ?? [];
     this.clipNotes = data.clipNotes;
+    // Tick words are made only when a scale moves, so a change of form alone rebuilds.
+    const samePlain = this.plain.x === !!data.xPlain && this.plain.y === !!data.yPlain;
+    this.plain = { x: !!data.xPlain, y: !!data.yPlain };
     this.marks = data.marks ?? [];
     this.xLog = eff.x;
     this.yLog = eff.y;
@@ -271,6 +281,7 @@ export class ChartAdapter {
       sameLabels &&
       sameScale &&
       sameRange &&
+      samePlain &&
       this.u.series.length - 1 === data.lines.length
     ) {
       this.u.setData(aligned(data)); // resetScales: true — refit to the new quantity's range
@@ -343,13 +354,18 @@ export class ChartAdapter {
     // uPlot's log axis nulls out minor-tick labels (the 2×/5× between decades) to leave them as
     // unlabelled gridlines; those null splits must map back to null, not the string "null".
     // A linear axis is written in one form, every tick with the prefix of the largest
-    // (formatAxisTicks); a log axis spans decades, so each tick takes its own.
-    // A negative tick reads with the true minus sign, as the rest of the app writes one.
-    const fmtTicks = (log: boolean) => (_u: uPlot, splits: number[]) =>
-      (log
-        ? splits.map((v) => (Number.isFinite(v) ? formatTick(v, 3) : null))
-        : formatAxisTicks(splits)
-      ).map((t) => (t === null ? null : t.replace(/-/g, '−')));
+    // (formatAxisTicks); a log axis spans decades, so each tick takes its own. An axis whose unit
+    // is a pure number is written in plain numbers (formatPlainTicks, plainNumber), read live so
+    // new data keeps its axis's form. The formatters write a negative tick with the true minus sign.
+    const fmtTicks = (log: boolean, axis: 'x' | 'y') => (_u: uPlot, splits: number[]) => {
+      const plain = this.plain[axis];
+      const one = (v: number): string => (plain ? plainNumber(v, 3) : formatTick(v, 3));
+      return log
+        ? splits.map((v) => (Number.isFinite(v) ? one(v) : null))
+        : plain
+          ? formatPlainTicks(splits)
+          : formatAxisTicks(splits);
+    };
     const opts: Options = {
       width: this.el.clientWidth || 800,
       height: this.el.clientHeight || 360,
@@ -375,7 +391,7 @@ export class ChartAdapter {
         {
           // The count of labelled x ticks is published, so a narrow axis can be held to two or more.
           values: (u: uPlot, splits: number[]) => {
-            const t = fmtTicks(this.xLog)(u, splits);
+            const t = fmtTicks(this.xLog, 'x')(u, splits);
             this.el.dataset.xTicks = String(t.filter((v) => v !== null).length);
             return t;
           },
@@ -392,7 +408,12 @@ export class ChartAdapter {
           ...axis,
         },
         {
-          values: fmtTicks(this.yLog),
+          // The y tick words are published, so a test can read the form an axis is written in.
+          values: (u: uPlot, splits: number[]) => {
+            const t = fmtTicks(this.yLog, 'y')(u, splits);
+            this.el.dataset.yTicks = JSON.stringify(t.filter((v) => v !== null));
+            return t;
+          },
           ...(this.yLog ? { splits: logSplits(labelPx), space: 4 } : {}),
           font: tickFont,
           // Hug the widest tick label rather than uPlot's fixed 50 px.
@@ -632,17 +653,18 @@ export class ChartAdapter {
   /**
    * Each labelled line's name where the line leaves the plot: in the right gutter, level with its
    * last drawn value, for a line that reaches the right edge; inside the plot, beside the point on
-   * the top or bottom edge where it crosses out for good, for one that leaves earlier. A short
-   * stroke in the line's own colour, width and dash, then the words in ink. Gutter labels that
-   * would overlap are set apart by the least total movement; edge labels that would overlap step
-   * inward a row at a time; a label moved off its line's exit is joined to it by a thin leader. A clip is named with
-   * the label, or for a gutter label by one mark inside the plot at the corner. The placements (in
-   * CSS pixels, each with the words drawn and its clip) and the corner marks are published on the
-   * chart's element (data-end-labels, data-clip-marks) so a test can hold each label to its line. Says whether they were drawn.
+   * the top or bottom edge where it crosses, for one that leaves or comes into view through it. A
+   * short stroke in the line's own colour, width and dash, then the words in ink. Inside the plot a
+   * label takes the nearest spot no drawn line crosses; one that finds none goes to the gutter.
+   * Gutter labels are set apart by the least total movement; a label moved off its line's exit is
+   * joined to it by a thin leader. A clip is named with the label inside the plot, and on the row
+   * under the name in the gutter. The placements (in CSS pixels, each with the words drawn, its
+   * clip, whether it clears every line, and where its gutter note sits) are published on the
+   * chart's element (data-end-labels) so a test can hold each label to its line. Says whether
+   * they were drawn.
    */
   private drawEndLabels(self: uPlot): boolean {
     this.el.dataset.endLabels = '';
-    this.el.dataset.clipMarks = '';
     if (!this.labelGutter(self)) return false;
     const { ctx, bbox } = self;
     const dpr = devicePixelRatio;
@@ -665,7 +687,6 @@ export class ChartAdapter {
       const exit = this.exitOf(self, i);
       if (!exit) continue;
       const clip = exit.clip && this.clipNotes ? this.clipNotes[exit.clip] : undefined;
-      // In the gutter the name stands alone, and the clip is marked inside the plot, at its corner.
       if (exit.x >= right - 1) side.push({ i, exitX: exit.x, exitY: exit.y, y: exit.y, clip });
       else edge.push({ i, exitX: exit.x, exitY: exit.y, up: exit.y <= topY + 1, clip });
       // A line that comes into view through the top or bottom is named there too, with its clip.
@@ -740,18 +761,8 @@ export class ChartAdapter {
       return best;
     };
 
-    // A gutter line's clip is said once per corner, by a mark just inside the plot; where no clear
-    // spot is left for the mark, the clip goes under each such line's name in the gutter instead.
-    const corners: { up: boolean; clip: string; at: Spot | null }[] = [];
-    for (const { exitY, clip } of side) {
-      const up = exitY <= topY + 1;
-      if (!clip || corners.some((c) => c.up === up)) continue;
-      const w = widthIn(clip, smallFont) + 6 * dpr;
-      corners.push({ up, clip, at: spot(right - 2 * dpr - w, w, up) });
-    }
-
     // Edge labels: on one row, else the clip under the name on a second; one that finds no clear
-    // spot goes to the gutter, its clip on the row under its name, joined to its exit by a leader.
+    // spot goes to the gutter. In the gutter a clip is said on the row under its line's name.
     const inside: { e: (typeof edge)[number]; at: Spot; two: boolean }[] = [];
     type Row = {
       i: number;
@@ -762,16 +773,13 @@ export class ChartAdapter {
       note?: boolean;
     };
     const gutter: Row[] = [];
-    const toGutter = (r: Omit<Row, 'y' | 'note'>, withNote: boolean): void => {
+    const toGutter = (r: Omit<Row, 'y' | 'note'>): void => {
       // A tiny step per row keeps each name and its note together, in order, through the sort.
       const y = r.exitY + gutter.length * 0.02;
       gutter.push({ ...r, y });
-      if (withNote && r.clip) gutter.push({ ...r, y: y + 0.01, note: true });
+      if (r.clip) gutter.push({ ...r, y: y + 0.01, note: true });
     };
-    for (const r of side) {
-      const up = r.exitY <= topY + 1;
-      toGutter(r, !corners.find((c) => c.up === up)?.at);
-    }
+    for (const r of side) toGutter(r);
     for (const e of edge.sort((a, b) => a.exitX - b.exitX)) {
       const ax = e.exitX + 4 * dpr;
       let at = spot(ax, 20 * dpr + ctx.measureText(named(e.i, e.clip)).width, e.up);
@@ -783,7 +791,7 @@ export class ChartAdapter {
         two = !!at;
       }
       if (at) inside.push({ e, at, two });
-      else toGutter(e, true);
+      else toGutter(e);
     }
     // Labels that cannot be set apart inside the plot's height are left to the legend.
     if (gutter.length * gap > bbox.height) {
@@ -791,14 +799,15 @@ export class ChartAdapter {
       return false;
     }
 
-    const leaderTo = (i: number, fx: number, fy: number, tx: number, ty: number): void => {
+    /** A leader in the line's colour through the points given (x, y pairs). */
+    const leaderTo = (i: number, ...pts: number[]): void => {
       ctx.strokeStyle = this.colorAt(i);
       ctx.globalAlpha = 0.7;
       ctx.lineWidth = dpr;
       ctx.setLineDash([2 * dpr, 2 * dpr]);
       ctx.beginPath();
-      ctx.moveTo(fx, fy);
-      ctx.lineTo(tx, ty);
+      ctx.moveTo(pts[0], pts[1]);
+      for (let k = 2; k + 1 < pts.length; k += 2) ctx.lineTo(pts[k], pts[k + 1]);
       ctx.stroke();
       ctx.globalAlpha = 1;
     };
@@ -833,10 +842,14 @@ export class ChartAdapter {
       exitY: number;
       leader: boolean;
       clear?: boolean;
+      noteY?: number;
+      route?: number[];
+      box?: number[];
     }[] = [];
 
     // The gutter: set apart by the least movement, each joined to its exit by a leader where it
-    // moved or comes from an edge.
+    // moved. A label sent from an edge is joined along that edge to the plot's corner and out to
+    // its name, so its leader crosses no label inside the plot.
     placeApart(gutter, gap, topY + gap / 2, bottomY - gap / 2);
     const x0 = right + 6 * dpr;
     const maxText = (END_LABEL_MAX_GUTTER - 26) * dpr;
@@ -844,17 +857,28 @@ export class ChartAdapter {
     for (const { i, exitX, exitY, y, clip, note } of gutter) {
       if (note) {
         words(fitText(ctx, clip ?? '', maxText), x0 + 16 * dpr, y, true);
+        const named = placed[placed.length - 1];
+        if (named) named.noteY = y / dpr;
         continue;
       }
       const fromEdge = exitX < right - 1;
       const leader = fromEdge || Math.abs(y - exitY) > 2 * dpr;
-      if (leader) leaderTo(i, fromEdge ? exitX : right, exitY, x0 - 2 * dpr, y);
+      const route = fromEdge
+        ? [exitX, exitY, right, exitY, x0 - 2 * dpr, y]
+        : [right, exitY, x0 - 2 * dpr, y];
+      if (leader) leaderTo(i, ...route);
       swatch(i, x0, y);
       ctx.fillStyle = this.tok.ink;
       ctx.fillText(fitText(ctx, this.endText(i), maxText), x0 + 16 * dpr, y);
-      placed.push({ name: this.endText(i), clip, labelY: y / dpr, exitY: exitY / dpr, leader });
+      placed.push({
+        name: this.endText(i),
+        clip,
+        labelY: y / dpr,
+        exitY: exitY / dpr,
+        leader,
+        ...(fromEdge ? { route: route.map((v) => Math.round(v / dpr)) } : {}),
+      });
     }
-    for (const { clip, at } of corners) if (at) words(clip, at.from + 3 * dpr, at.y, true);
     for (const { e, at, two } of inside) {
       const { from, y, box } = at;
       const ax = e.exitX + 4 * dpr;
@@ -871,14 +895,17 @@ export class ChartAdapter {
         exitY: e.exitY / dpr,
         leader,
         clear: !onLine(box),
+        box: [box.x0, box.y0, box.x1, box.y1].map((v) => Math.round(v / dpr)),
       });
     }
     ctx.restore();
-    this.el.dataset.clipMarks = JSON.stringify(
-      corners.filter((c) => c.at).map((c) => ({ clip: c.clip, clear: !onLine(c.at!.box) })),
-    );
     this.el.dataset.endLabels = JSON.stringify(
-      placed.map((p) => ({ ...p, labelY: Math.round(p.labelY), exitY: Math.round(p.exitY) })),
+      placed.map((p) => ({
+        ...p,
+        labelY: Math.round(p.labelY),
+        exitY: Math.round(p.exitY),
+        ...(p.noteY != null ? { noteY: Math.round(p.noteY) } : {}),
+      })),
     );
     return true;
   }

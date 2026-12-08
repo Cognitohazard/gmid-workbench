@@ -32,9 +32,14 @@ describe('display units', () => {
     expect(formatDisplay(5e6, 'V/s', 'V/h')).toBe('5 MV/s');
   });
 
+  it('keeps the hyphen of a positive exponent in a display unit', () => {
+    expect(formatDisplay(1.234e-13, 'V/s', 'V/µs')).toBe('1.234e-19 V/µs');
+    expect(formatDisplay(17.5, '1/V', undefined, true, false, true)).toBe('17.50');
+  });
+
   it('writes a gain that has no dB in its own unit', () => {
     expect(formatDisplay(0, 'V/V', 'dB')).toBe('0 V/V');
-    expect(formatDisplay(-2, 'V/V', 'dB', true)).toBe('-2 V/V');
+    expect(formatDisplay(-2, 'V/V', 'dB', true)).toBe('−2 V/V');
   });
 
   it('reads an ASCII u for µ, and a value typed in its own unit', () => {
