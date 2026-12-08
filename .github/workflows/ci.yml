@@ -182,7 +182,7 @@ jobs:
         working-directory: web
 
   result:
-    name: CI result · ${{ needs.plan.outputs.tier_name || 'not planned' }}
+    name: CI result · ${{ (github.event_name == 'push' || startsWith(github.head_ref, 'claude/batch-') || contains(github.event.pull_request.labels.*.name, 'full-ci')) && 'Full tier' || 'Quick tier' }}
     needs: [plan, checks, core-tests, e2e]
     # A run cancelled because a newer one replaced it (a new commit, or the full-ci label) reports
     # nothing: the newer run's result is the one that counts, and a cancelled part is not a failure.
