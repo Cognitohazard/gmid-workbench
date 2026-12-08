@@ -529,10 +529,10 @@ test('legacy binding: a device literally named "family:demo" still resolves', as
     if (!uid) return null;
     const dash = JSON.parse(localStorage.getItem('gmid.dash.v3') ?? '{}') as {
       tabs: { panels: { render: string; sheet?: { blocks?: { device?: string }[] } }[] }[];
+      sheets?: { render: string; sheet?: { blocks?: { device?: string }[] } }[];
     };
-    for (const tab of dash.tabs)
-      for (const p of tab.panels)
-        if (p.render === 'sheet' && p.sheet?.blocks?.[0]) p.sheet.blocks[0].device = uid;
+    for (const p of [...dash.tabs.flatMap((t) => t.panels), ...(dash.sheets ?? [])])
+      if (p.render === 'sheet' && p.sheet?.blocks?.[0]) p.sheet.blocks[0].device = uid;
     localStorage.setItem('gmid.dash.v3', JSON.stringify(dash));
     return uid;
   });

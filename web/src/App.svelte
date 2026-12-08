@@ -92,6 +92,7 @@
     SWEEP_AXIS,
     GM_ID,
     type Dashboard,
+    type Panel as DashPanel,
     type PanelTemplate,
   } from './dashboard';
   import {
@@ -668,8 +669,8 @@
   // The clone comes FIRST because withParams copies only the params array — the checks, equations
   // and blocks would stay aliased to the library literal that every other panel reads.
   function addSheetPanel(doc: SheetDoc = EXAMPLES[0], params: Record<string, number> = {}): void {
-    if (!activeTab) return;
-    activeTab.panels.push({
+    if (!dashboard) return;
+    dashboard.sheets.push({
       id: crypto.randomUUID(),
       xExpr: '',
       yExpr: '',
@@ -677,6 +678,32 @@
       render: 'sheet',
       sheet: withParams(cloneDoc(doc), params),
     });
+    // A new sheet is shown at once, in its own view.
+    dashboard.activeSheet = dashboard.sheets.length - 1;
+    setView('sheets');
+  }
+  function removeSheet(id: string): void {
+    if (!dashboard) return;
+    dashboard.sheets = dashboard.sheets.filter((p) => p.id !== id);
+    dashboard.activeSheet = Math.min(
+      dashboard.activeSheet,
+      Math.max(0, dashboard.sheets.length - 1),
+    );
+  }
+  /** Apply a panel's edit, in the viewer or the sheets view. */
+  function changePanel(cfg: DashPanel, patch: Partial<DashPanel>): void {
+    // Editing a canonical (auto) panel makes it the user's own, so it survives a device
+    // swap instead of being regenerated away (reseatDashboard preserves non-auto panels).
+    Object.assign(cfg, patch);
+    if (cfg.auto) cfg.auto = false;
+    // A dismissed note of what a stored bench ran before is gone, not kept as undefined.
+    if ('cornersBefore' in patch && !patch.cornersBefore) delete cfg.cornersBefore;
+    // An edited sheet is the user's document from now on: the stored copy a lossy restore
+    // kept in its place (and the record of the loss) give way to it.
+    if (patch.sheet !== undefined && cfg.sheetLost) {
+      delete cfg.sheetStored;
+      delete cfg.sheetLost;
+    }
   }
   function removePanel(id: string): void {
     if (!activeTab) return;
@@ -1038,13 +1065,11 @@
             `the corner selection: its chosen condition ${conditionLabel(m.p.from.id)} is no longer in ${m.was.device} — that table now belongs to ${m.now.device}; choose again`,
           );
     }
-    for (const tab of dashboard?.tabs ?? [])
-      for (const panel of tab.panels) {
-        if (panel.render !== 'sheet') continue;
-        const name = `${panel.sheet?.title || 'untitled sheet'}" on tab "${tab.name}`;
-        for (const p of plan) notes.push(...boundBlocks(`sheet "${name}"`, panel.sheet, p));
-        for (const m of moved) notes.push(...boundDevice(`sheet "${name}"`, panel.sheet, m));
-      }
+    for (const panel of dashboard?.sheets ?? []) {
+      const name = panel.sheet?.title || 'untitled sheet';
+      for (const p of plan) notes.push(...boundBlocks(`sheet "${name}"`, panel.sheet, p));
+      for (const m of moved) notes.push(...boundDevice(`sheet "${name}"`, panel.sheet, m));
+    }
     for (const lib of userSheets()) {
       for (const p of plan) notes.push(...boundBlocks(`library sheet "${lib.name}"`, lib.doc, p));
       for (const m of moved) notes.push(...boundDevice(`library sheet "${lib.name}"`, lib.doc, m));
@@ -1220,16 +1245,12 @@
   }
   /** The sheets on the dashboard, kept in the browser with its layout. */
   const settingsSheets = $derived<SheetRow[]>(
-    (dashboard?.tabs ?? []).flatMap((t) =>
-      t.panels
-        .filter((p) => p.render === 'sheet')
-        .map((p) => ({
-          id: p.id,
-          tab: t.name,
-          title: (p.sheet as { title?: string } | undefined)?.title || 'untitled sheet',
-          bytes: 2 * JSON.stringify(p.sheetStored ?? p.sheet ?? null).length,
-        })),
-    ),
+    (dashboard?.sheets ?? []).map((p) => ({
+      id: p.id,
+      tab: 'Sheets',
+      title: (p.sheet as { title?: string } | undefined)?.title || 'untitled sheet',
+      bytes: 2 * JSON.stringify(p.sheetStored ?? p.sheet ?? null).length,
+    })),
   );
   function setStoredByKey(key: string, stored: boolean): void {
     const i = tables.findIndex((d) => tableUid(d.table) === key);
@@ -1269,7 +1290,7 @@
    *  unsaved: the stored copy would keep the sheet, and it would come back after a reload. */
   function deleteSheetPanel(id: string): void {
     if (!dashboard || layoutLost?.held) return;
-    for (const t of dashboard.tabs) t.panels = t.panels.filter((p) => p.id !== id);
+    removeSheet(id);
   }
   /**
    * Delete everything this app keeps in the browser: the bench as clear all leaves it, and the
@@ -1309,13 +1330,21 @@
   // (bind any two, read the rest) and the picker (search the library for a design type). Each
   // takes the full width; the sizer and the picker need a table, so they are offered once one is
   // loaded.
-  type View = 'viewer' | 'sizer' | 'picker';
+  type View = 'viewer' | 'sizer' | 'sheets' | 'picker';
   const VIEWS: readonly { id: View; label: string; title: string }[] = [
-    { id: 'viewer', label: 'Viewer', title: 'charts and design sheets on the loaded tables' },
+    { id: 'viewer', label: 'Viewer', title: 'charts of the loaded tables' },
     { id: 'sizer', label: 'Sizer', title: CONTROL_HELP.size },
+    { id: 'sheets', label: 'Sheets', title: CONTROL_HELP.sheet },
     { id: 'picker', label: 'Picker', title: CONTROL_HELP.picker },
   ];
-  let view = $state<View>('viewer');
+  // A layout restored or reseated opens on the view it was left on.
+  let view = $derived<View>(dashboard?.view ?? 'viewer');
+  /** Show a view, and keep it with the layout so a reload opens on it. */
+  function setView(v: View): void {
+    view = v;
+    if (dashboard) dashboard.view = v;
+  }
+
   let viewTabs = $state<HTMLElement>();
   /** The tab strip's keyboard model: the arrows move the selection, and focus follows it. */
   function onViewKey(e: KeyboardEvent): void {
@@ -1323,7 +1352,7 @@
     e.preventDefault();
     const i = VIEWS.findIndex((v) => v.id === view);
     const n = VIEWS.length;
-    view = VIEWS[(i + (e.key === 'ArrowRight' ? 1 : -1) + n) % n].id;
+    setView(VIEWS[(i + (e.key === 'ArrowRight' ? 1 : -1) + n) % n].id);
     void tick().then(() =>
       viewTabs?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus(),
     );
@@ -1388,11 +1417,7 @@
   );
   /** Every sheet open on the dashboard, in every tab. */
   const sheetPanels = (): { id: string; doc: SheetDoc }[] =>
-    (dashboard?.tabs ?? []).flatMap((t) =>
-      t.panels
-        .filter((p) => p.render === 'sheet' && p.sheet)
-        .map((p) => ({ id: p.id, doc: p.sheet! })),
-    );
+    (dashboard?.sheets ?? []).flatMap((p) => (p.sheet ? [{ id: p.id, doc: p.sheet }] : []));
   let switchPlan = $state.raw<Plan | null>(null);
   /** The open plan re-asks the last switch ("change mapping"): confirming it undoes that switch
    *  first, cancelling it leaves the switch as it is. */
@@ -1543,23 +1568,22 @@
           before: s.binding,
           after: bindingFor(r, chosen.get(r.source.deviceUid), plan.to),
         });
-    for (const t of dashboard.tabs)
-      for (const p of t.panels) {
-        if (p.render !== 'sheet' || !p.sheet) continue;
-        const mine = writes.filter((w) => w.panelId === p.id);
-        if (mine.length) {
-          let doc = p.sheet;
-          for (const w of mine)
-            doc = updateBlockAt(doc, w.path, (u) =>
-              u.device === w.before ? { ...u, device: w.after } : u,
-            );
-          p.sheet = doc;
-          // The switched sheet is the designer's document from now on, as after any edit: a
-          // stored copy a lossy restore kept in its place would otherwise be put back over it.
-          delete p.sheetStored;
-          delete p.sheetLost;
-        }
+    for (const p of dashboard.sheets) {
+      if (!p.sheet) continue;
+      const mine = writes.filter((w) => w.panelId === p.id);
+      if (mine.length) {
+        let doc = p.sheet;
+        for (const w of mine)
+          doc = updateBlockAt(doc, w.path, (u) =>
+            u.device === w.before ? { ...u, device: w.after } : u,
+          );
+        p.sheet = doc;
+        // The switched sheet is the designer's document from now on, as after any edit: a
+        // stored copy a lossy restore kept in its place would otherwise be put back over it.
+        delete p.sheetStored;
+        delete p.sheetLost;
       }
+    }
     // The bench's chosen conditions keep only those the device it moves to holds, and a base it
     // does not hold gives way to that device's nominal; the banner names what was dropped, and
     // switch back restores the selection as it was.
@@ -1649,18 +1673,17 @@
   function switchBack(): void {
     const rec = lastSwitch;
     if (!rec || !dashboard) return;
-    for (const t of dashboard.tabs)
-      for (const p of t.panels) {
-        const mine = rec.writes.filter((w) => w.panelId === p.id);
-        if (mine.length && p.sheet) {
-          let doc = p.sheet;
-          for (const w of mine)
-            doc = updateBlockAt(doc, w.path, (u) =>
-              u.device === w.after ? { ...u, device: w.before } : u,
-            );
-          p.sheet = doc;
-        }
+    for (const p of dashboard.sheets) {
+      const mine = rec.writes.filter((w) => w.panelId === p.id);
+      if (mine.length && p.sheet) {
+        let doc = p.sheet;
+        for (const w of mine)
+          doc = updateBlockAt(doc, w.path, (u) =>
+            u.device === w.after ? { ...u, device: w.before } : u,
+          );
+        p.sheet = doc;
       }
+    }
     if (rec.corners) dashboard.corners = rec.corners.before;
     const i = indexOfUid.get(rec.activeBefore);
     if (i !== undefined) select(i);
@@ -2207,29 +2230,35 @@
 
 {#if device}
   <!-- The app's views. Each takes the full width under the bench. -->
-  <div
-    class="apptabs"
-    role="tablist"
-    aria-label="views"
-    tabindex={-1}
-    bind:this={viewTabs}
-    onkeydown={onViewKey}
-  >
-    {#each VIEWS as v (v.id)}
-      <button
-        type="button"
-        role="tab"
-        id={`view-${v.id}`}
-        class="vtab"
-        class:on={view === v.id}
-        aria-selected={view === v.id}
-        aria-controls={`pane-${v.id}`}
-        tabindex={view === v.id ? 0 : -1}
-        title={v.title}
-        onclick={() => (view = v.id)}
-        data-view={v.id}>{v.label}</button
-      >
-    {/each}
+  <div class="approw">
+    <div
+      class="apptabs"
+      role="tablist"
+      aria-label="views"
+      tabindex={-1}
+      bind:this={viewTabs}
+      onkeydown={onViewKey}
+    >
+      {#each VIEWS as v (v.id)}
+        <button
+          type="button"
+          role="tab"
+          id={`view-${v.id}`}
+          class="vtab"
+          class:on={view === v.id}
+          aria-selected={view === v.id}
+          aria-controls={`pane-${v.id}`}
+          tabindex={view === v.id ? 0 : -1}
+          title={v.title}
+          onclick={() => setView(v.id)}
+          data-view={v.id}>{v.label}</button
+        >
+      {/each}
+    </div>
+    <!-- Opens a sheet in the sheets view, from whichever view is shown. -->
+    <button class="btn addsheet" onclick={() => addSheetPanel()} title={CONTROL_HELP.sheet}
+      >+ sheet</button
+    >
   </div>
 {/if}
 <!-- The sweep and bias every chart is drawn against, and the sizer sizes at: under the tabs of
@@ -2311,7 +2340,6 @@
       {#each templateOptions as { t, i }}<option value={i}>{t.name}</option>{/each}
     </select>
     <button class="btn" onclick={() => addPanel()} title="add a blank panel">+ panel</button>
-    <button class="btn" onclick={() => addSheetPanel()} title={CONTROL_HELP.sheet}>+ sheet</button>
     {#if d.tabs.length > 1}
       <button class="btn" onclick={() => removeTab(d.activeTab)}>remove tab</button>
     {/if}
@@ -2370,9 +2398,8 @@
         {bench}
         onOpen={(doc, params) => {
           addSheetPanel(doc, params);
-          view = 'viewer';
-          // The Open button is now hidden: keep the keyboard on the views, at the viewer.
-          void tick().then(() => document.getElementById('view-viewer')?.focus());
+          // The Open button is now hidden: keep the keyboard on the views, at the sheets.
+          void tick().then(() => document.getElementById('view-sheets')?.focus());
         }}
       />
     </div>
@@ -2397,25 +2424,66 @@
           families={multiAxes}
           options={exprOptions}
           {styleVersion}
-          onChange={(patch) => {
-            // Editing a canonical (auto) panel makes it the user's own, so it survives a device
-            // swap instead of being regenerated away (reseatDashboard preserves non-auto panels).
-            Object.assign(cfg, patch);
-            if (cfg.auto) cfg.auto = false;
-            // A dismissed note of what a stored bench ran before is gone, not kept as undefined.
-            if ('cornersBefore' in patch && !patch.cornersBefore) delete cfg.cornersBefore;
-            // An edited sheet is the user's document from now on: the stored copy a lossy restore
-            // kept in its place (and the record of the loss) give way to it.
-            if (patch.sheet !== undefined && cfg.sheetLost) {
-              delete cfg.sheetStored;
-              delete cfg.sheetLost;
-            }
-          }}
+          onChange={(patch) => changePanel(cfg, patch)}
           onRemove={() => removePanel(cfg.id)}
         />
       {/each}
       {#if activeTab.panels.length === 0}
         <p class="empty">no panels — use <strong>+ panel</strong> above</p>
+      {/if}
+    </div>
+    <!-- The design sheets: one shown at a time, chosen by title; every one stays mounted, so each
+         keeps its evaluation while another is shown. -->
+    {@const dd = dashboard}
+    <div
+      class="sheetspane"
+      id="pane-sheets"
+      role="tabpanel"
+      aria-labelledby="view-sheets"
+      hidden={view !== 'sheets'}
+    >
+      {#if dd.sheets.length}
+        <div class="sheetbar">
+          <label class="hlab sheetpick"
+            >Sheet
+            <select
+              class="sel"
+              value={dd.activeSheet}
+              onchange={(e) => (dd.activeSheet = +e.currentTarget.value)}
+              data-sheet-select
+            >
+              {#each dd.sheets as p, i (p.id)}<option value={i}
+                  >{p.sheet?.title || 'untitled sheet'}</option
+                >{/each}
+            </select>
+          </label>
+          <span class="snote">{dd.sheets.length} open</span>
+        </div>
+      {/if}
+      {#if dd.sheets.length}
+        <div class="grid" style:--cols={1}>
+          {#each dd.sheets as cfg, i (cfg.id)}
+            <div class="sheetslot" hidden={i !== dd.activeSheet}>
+              <Panel
+                {device}
+                {overlays}
+                {bench}
+                {sweep}
+                {sharedBias}
+                {cfg}
+                families={multiAxes}
+                options={exprOptions}
+                {styleVersion}
+                onChange={(patch) => changePanel(cfg, patch)}
+                onRemove={() => removeSheet(cfg.id)}
+              />
+            </div>
+          {/each}
+        </div>
+      {:else}
+        <p class="sheetsempty">
+          No sheets yet — <strong>+ sheet</strong> opens one, and the picker opens the one it finds.
+        </p>
       {/if}
     </div>
   {:else}
@@ -2666,6 +2734,21 @@
     padding: 0 var(--s-3) var(--s-2) 2.25rem;
   }
   /* The app's views: 32 px tabs under the bench. */
+  .approw {
+    display: flex;
+    align-items: flex-end;
+    gap: var(--s-2);
+    padding-right: var(--s-3);
+    border-bottom: 1px solid var(--rule);
+    flex-shrink: 0;
+  }
+  .approw .apptabs {
+    flex: 1 1 auto;
+    border-bottom: 0;
+  }
+  .addsheet {
+    margin-bottom: 0.1875rem;
+  }
   .apptabs {
     display: flex;
     align-items: flex-end;
@@ -2698,6 +2781,34 @@
     outline: 2px solid var(--focus);
     outline-offset: -2px;
   }
+  .sheetspane {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .sheetbar {
+    display: flex;
+    gap: var(--s-2);
+    align-items: center;
+    flex-wrap: wrap;
+    padding: var(--s-1) var(--s-3);
+    border-bottom: 1px solid var(--rule);
+  }
+  .sheetpick {
+    display: inline-flex;
+    gap: var(--s-1);
+    align-items: center;
+  }
+  .sheetsempty {
+    padding: var(--s-4) var(--s-3);
+    color: var(--muted);
+  }
+  .snote {
+    font-size: 0.8125rem;
+    color: var(--muted);
+  }
   /* A full-width view: the sizer or the picker takes the whole width under the tabs. */
   .pane {
     flex: 1 1 auto;
@@ -2708,6 +2819,8 @@
   }
   .pane[hidden],
   .grid[hidden],
+  .sheetspane[hidden],
+  .sheetslot[hidden],
   .qalist[hidden] {
     display: none;
   }

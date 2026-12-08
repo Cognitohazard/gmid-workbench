@@ -34,7 +34,7 @@ test('the views are 32 px tabs; the sizer and the picker each take the full widt
   await page.goto('/');
   await loadDemo(page);
   const tabs = page.locator('[role="tablist"][aria-label="views"]');
-  await expect(tabs.getByRole('tab')).toHaveText(['Viewer', 'Sizer', 'Picker']);
+  await expect(tabs.getByRole('tab')).toHaveText(['Viewer', 'Sizer', 'Sheets', 'Picker']);
   expect((await tabs.boundingBox())!.height).toBe(32);
   await expect(page.locator('[data-view="viewer"]')).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('#pane-viewer')).toBeVisible();
@@ -50,6 +50,8 @@ test('the views are 32 px tabs; the sizer and the picker each take the full widt
 
   // Arrow keys move between views, and focus follows.
   await page.locator('[data-view="sizer"]').focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('[data-view="sheets"]')).toBeFocused();
   await page.keyboard.press('ArrowRight');
   await expect(page.locator('[data-view="picker"]')).toBeFocused();
   await expect(page.locator('[data-view="picker"]')).toHaveAttribute('aria-selected', 'true');

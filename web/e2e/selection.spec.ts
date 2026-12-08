@@ -251,8 +251,11 @@ test('a bench stored with the old per-panel corner fields loads into the one sel
     page.evaluate((f) => {
       const dash = JSON.parse(localStorage.getItem('gmid.dash.v3')!);
       delete dash.corners;
-      for (const tab of dash.tabs as { panels: Record<string, unknown>[] }[])
-        for (const p of tab.panels) if (p.render === 'sheet') Object.assign(p, f);
+      for (const p of [
+        ...(dash.tabs as { panels: Record<string, unknown>[] }[]).flatMap((t) => t.panels),
+        ...((dash.sheets ?? []) as Record<string, unknown>[]),
+      ])
+        if (p.render === 'sheet') Object.assign(p, f);
       localStorage.setItem('gmid.dash.v3', JSON.stringify(dash));
     }, fields);
   const ss = { corner: 'ss', temp: -40 };
@@ -299,8 +302,11 @@ const storeOldFields = (page: Page, perPanel: Record<string, unknown>[]) =>
     const dash = JSON.parse(localStorage.getItem('gmid.dash.v3')!);
     delete dash.corners;
     let i = 0;
-    for (const tab of dash.tabs as { panels: Record<string, unknown>[] }[])
-      for (const p of tab.panels) if (p.render === 'sheet') Object.assign(p, per[i++] ?? {});
+    for (const p of [
+      ...(dash.tabs as { panels: Record<string, unknown>[] }[]).flatMap((t) => t.panels),
+      ...((dash.sheets ?? []) as Record<string, unknown>[]),
+    ])
+      if (p.render === 'sheet') Object.assign(p, per[i++] ?? {});
     localStorage.setItem('gmid.dash.v3', JSON.stringify(dash));
   }, perPanel);
 
