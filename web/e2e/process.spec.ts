@@ -256,13 +256,13 @@ test('a block bound to one table stays where it is', async ({ page }) => {
     const reg = JSON.parse(localStorage.getItem('gmid.devreg') ?? '{}') as { order?: string[] };
     const uid = (reg.order ?? []).find((u) => u.startsWith('pmos_demo'));
     if (!uid) return null;
-    const dash = JSON.parse(localStorage.getItem('gmid.dash.v3') ?? '{}') as {
+    const dash = JSON.parse(localStorage.getItem('gmid.dash.v4') ?? '{}') as {
       tabs: { panels: { render: string; sheet?: { blocks?: { device?: string }[] } }[] }[];
+      sheets?: { render: string; sheet?: { blocks?: { device?: string }[] } }[];
     };
-    for (const tab of dash.tabs)
-      for (const p of tab.panels)
-        if (p.render === 'sheet' && p.sheet?.blocks?.[5]) p.sheet.blocks[5].device = uid;
-    localStorage.setItem('gmid.dash.v3', JSON.stringify(dash));
+    for (const p of [...dash.tabs.flatMap((t) => t.panels), ...(dash.sheets ?? [])])
+      if (p.render === 'sheet' && p.sheet?.blocks?.[5]) p.sheet.blocks[5].device = uid;
+    localStorage.setItem('gmid.dash.v4', JSON.stringify(dash));
     return uid;
   });
   expect(pinned).toBeTruthy();

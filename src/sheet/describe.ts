@@ -857,11 +857,11 @@ function searchLines(
 }
 
 /** For a member of a set that failed where the others were held: that they read each other. */
-const setLines = (d: SearchData): Line[] =>
+const setLines = (d: SearchData, ref?: ItemRef): Line[] =>
   d.set && d.set.length > 1
     ? [
         t`${andLines(d.set.map(unknownName))} depend on each other.`,
-        ...separatingLines(d.separatedBy ?? []),
+        ...separatingLines(undeclared(d.separatedBy ?? [], d.declared, ref)),
       ]
     : [];
 
@@ -1006,6 +1006,7 @@ function proofReasonLines(d: SearchData, r: ProofReason): Line[] {
 
 function noSolutionText(
   c: Extract<Cause, { kind: 'no-solution' | 'no-crossing' | 'none-in-range' }>,
+  ref?: ItemRef,
 ): Line[] {
   const d = c.data;
   const { lhs, rhs } = sidesOf(d.relation);
@@ -1051,7 +1052,7 @@ function noSolutionText(
   } else if (d.range.from === 'table')
     lines.push(t`Load a table that holds a wider range of lengths.`);
   else if (d.stage === 'sheet') lines.push(t`Widen the search range of ${U}.`);
-  return [...lines, ...setLines(d), ...givenLines(d)];
+  return [...lines, ...setLines(d, ref), ...givenLines(d)];
 }
 
 /** The simplifications that would separate a set, and where to declare one. None is applied. */
@@ -1063,7 +1064,8 @@ const separatingLines = (names: readonly string[]): Line[] =>
       ]
     : [];
 
-const simplificationLines = (d: DidNotSettleData): Line[] => separatingLines(d.simplifications);
+const simplificationLines = (d: DidNotSettleData, ref?: ItemRef): Line[] =>
+  separatingLines(undeclared(d.simplifications, d.declared, ref));
 
 /** A simplification as the opening of a sentence names it: "without channel-length modulation". */
 const simplificationWords = (name: string): string =>
@@ -1072,7 +1074,7 @@ const simplificationWords = (name: string): string =>
 /** A sentence's opening words, with the first letter upper case. */
 const upperText = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
-function didNotSettleText(d: DidNotSettleData): Line[] {
+function didNotSettleText(d: DidNotSettleData, ref?: ItemRef): Line[] {
   const names = andLines(d.members.map(unknownName));
   const why = d.why;
   const pair = d.members.length > 1 ? [t`${names} depend on each other.`] : [];
@@ -1087,7 +1089,7 @@ function didNotSettleText(d: DidNotSettleData): Line[] {
       ...pair,
       t`The engine searched them in turn ${String(why.sweeps)} times, and they still moved.`,
       t`In the last pass, ${member(why.moved.name)} moved by ${quantityText(why.moved.by, m?.unit)}.`,
-      ...simplificationLines(d),
+      ...simplificationLines(d, ref),
     ];
   }
   if (why.kind === 'member') {
@@ -1096,7 +1098,7 @@ function didNotSettleText(d: DidNotSettleData): Line[] {
       ...pair,
       t`One search found no solution while the engine held the others.`,
       ...inner.slice(0, 1),
-      ...simplificationLines(d),
+      ...simplificationLines(d, ref),
     ];
   }
   if (why.kind === 'verification') {
@@ -1165,7 +1167,7 @@ function unevaluableLines(m: SearchData, at: UnevaluableAt): Line[] {
   ];
 }
 
-function limitText(d: LimitData): Line[] {
+function limitText(d: LimitData, ref?: ItemRef): Line[] {
   const m = d.members[0];
   if (!m)
     return [
@@ -1182,7 +1184,7 @@ function limitText(d: LimitData): Line[] {
     : [
         t`The search for ${unknownName(m)} stopped after ${String(d.count)} trial values, because it reached its limit.`,
         t`Narrow the search range of ${unknownName(m)}.`,
-        ...setLines({ ...m, set: d.set }),
+        ...setLines({ ...m, set: d.set }, ref),
       ];
 }
 
@@ -1730,7 +1732,7 @@ function cannotEvaluateText(d: CannotEvaluateData, ref?: ItemRef): Line[] {
     const m = d.unevaluable.member;
     return [
       ...unevaluableLines(m, d.unevaluable.at),
-      ...setLines({ ...m, set: d.unevaluable.set }),
+      ...setLines({ ...m, set: d.unevaluable.set }, ref),
       ...givenLines(m),
     ];
   }
@@ -1946,11 +1948,11 @@ function linesOf(c: Cause, ref?: ItemRef): Line[] {
     case 'no-solution':
     case 'no-crossing':
     case 'none-in-range':
-      return noSolutionText(c);
+      return noSolutionText(c, ref);
     case 'did-not-settle':
-      return didNotSettleText(c.data);
+      return didNotSettleText(c.data, ref);
     case 'limit':
-      return limitText(c.data);
+      return limitText(c.data, ref);
     case 'statement-false':
       return statementFalseText(c.data);
     case 'fails':
@@ -1972,12 +1974,13 @@ export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
     case 'no-solution':
     case 'no-crossing':
     case 'none-in-range':
-      return searchFix(c);
+      return searchFix(c, ref);
     case 'did-not-settle': {
       const d = c.data;
-      if (d.simplifications.length)
-        return t`Declare ${d.simplifications.join(' or ')} on the sheet, so that the engine solves that circuit first.`;
-      if (d.why.kind === 'member') return fixOf(d.why.failure);
+      const left = undeclared(d.simplifications, d.declared, ref);
+      if (left.length)
+        return t`Declare ${left.join(' or ')} on the sheet, so that the engine solves that circuit first.`;
+      if (d.why.kind === 'member') return fixOf(d.why.failure, ref);
       if (d.why.kind === 'unevaluable') return unevaluableFix(d.why.at);
       return undefined;
     }
@@ -2008,6 +2011,7 @@ export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
  *  a search proved to have no solution. */
 function searchFix(
   c: Extract<Cause, { kind: 'no-solution' | 'no-crossing' | 'none-in-range' }>,
+  ref?: ItemRef,
 ): Line | undefined {
   const d = c.data;
   const U = unknownName(d);
@@ -2028,8 +2032,18 @@ function searchFix(
   if (d.range.from === 'table') return t`Load a table that holds a wider range of lengths.`;
   if (c.kind === 'none-in-range' && authors) return t`Widen the search range of ${U}.`;
   if (authors) return t`Move or widen the search range of ${U}.`;
-  return separateFix(d.set, d.separatedBy);
+  return separateFix(d.set, undeclared(d.separatedBy ?? [], d.declared, ref));
 }
+
+/** The simplifications a fix may ask the designer to declare: those that separate the set, less
+ *  any the sheet already declares. None for a set inside a block: the engine starts only the top
+ *  sheet's own searches from the simplified circuit, so no declaration changes how a block's set is
+ *  solved, and one on a parent may already cover it. */
+const undeclared = (
+  by: readonly string[],
+  declared: readonly string[] | undefined,
+  ref: ItemRef | undefined,
+): string[] => (ref?.path.length ? [] : by.filter((s) => !declared?.includes(s)));
 
 /** For a search in a set whose members read each other: the simplification that would find them
  *  apart, where the analysis names one. */
@@ -2149,7 +2163,10 @@ function cannotEvaluateFix(d: CannotEvaluateData, ref?: ItemRef): Line | undefin
   if (d.unevaluable)
     return (
       unevaluableFix(d.unevaluable.at) ??
-      separateFix(d.unevaluable.set, d.unevaluable.member.separatedBy)
+      separateFix(
+        d.unevaluable.set,
+        undeclared(d.unevaluable.member.separatedBy ?? [], d.unevaluable.member.declared, ref),
+      )
     );
   if (d.hold) return d.outside ? outsideFix(d.outside) : undefined;
   if (d.inputs?.length)

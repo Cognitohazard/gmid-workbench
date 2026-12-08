@@ -49,7 +49,7 @@ test('the views are 32 px tabs; the sizer and the picker each take the full widt
   await page.goto('/');
   await loadDemo(page);
   const tabs = page.locator('[role="tablist"][aria-label="views"]');
-  await expect(tabs.getByRole('tab')).toHaveText(['Viewer', 'Sizer', 'Picker']);
+  await expect(tabs.getByRole('tab')).toHaveText(['Viewer', 'Sizer', 'Sheets', 'Picker']);
   expect((await tabs.boundingBox())!.height).toBe(32);
   await expect(page.locator('[data-view="viewer"]')).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('#pane-viewer')).toBeVisible();
@@ -67,6 +67,8 @@ test('the views are 32 px tabs; the sizer and the picker each take the full widt
 
   // Arrow keys move between views, and focus follows.
   await page.locator('[data-view="sizer"]').focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('[data-view="sheets"]')).toBeFocused();
   await page.keyboard.press('ArrowRight');
   await expect(page.locator('[data-view="picker"]')).toBeFocused();
   await expect(page.locator('[data-view="picker"]')).toHaveAttribute('aria-selected', 'true');
@@ -87,6 +89,11 @@ test('the views are 32 px tabs; the sizer and the picker each take the full widt
 });
 
 test('Load is a button in the tab order that opens the file chooser', async ({ page }) => {
+  // Start waiting for the chooser before the page loads. Playwright turns on file-chooser
+  // interception only when the first listener is added, and does not wait for the browser to
+  // confirm it; a listener added just before the key press can lose that race on a busy page,
+  // and the chooser the press opens is then never reported.
+  const chooser = page.waitForEvent('filechooser');
   await page.goto('/');
   const load = page.locator('[data-load]');
   await expect(load).toHaveText('Load tables');
@@ -95,7 +102,6 @@ test('Load is a button in the tab order that opens the file chooser', async ({ p
   for (let i = 0; i < 10 && !(await load.evaluate((el) => el === document.activeElement)); i++)
     await page.keyboard.press('Tab');
   await expect(load).toBeFocused();
-  const chooser = page.waitForEvent('filechooser');
   await page.keyboard.press('Enter');
   await (await chooser).setFiles('e2e/fixtures/demo-coarse.mostab.csv');
   await confirmImport(page);

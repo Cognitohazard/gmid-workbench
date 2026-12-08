@@ -27,6 +27,14 @@ test('empty states: the bench with no tables, and a tab with no panels, each off
   await tab.locator('[data-empty-panel]').click();
   await expect(page.locator('.grid .panel')).toHaveCount(1);
   await expect(tab).toHaveCount(0);
+
+  // The Sheets view with no sheet open offers one.
+  await page.locator('#view-sheets').click();
+  const sheets = page.locator('[data-empty="no-sheets"]');
+  await expect(sheets).toContainText('No sheets yet');
+  await sheets.locator('[data-empty-open-sheet]').click();
+  await expect(sheets).toHaveCount(0);
+  await expect(page.locator('#pane-sheets .shead strong')).toBeVisible();
 });
 
 test('disabled controls: one condition keeps the corner choices in place, focusable, with the reason', async ({

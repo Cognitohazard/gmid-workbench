@@ -309,6 +309,13 @@ export interface Tab {
 export interface Dashboard {
   tabs: Tab[];
   activeTab: number;
+  // The design sheets on this bench, in the order they were opened, and the one the Sheets view
+  // shows. A sheet lives here only, never in a tab: a layout stored when sheets were panels in the
+  // tabs has them moved here on load (sanitizeDashboard), in tab order, with nothing lost.
+  sheets: Panel[];
+  activeSheet: number;
+  // The view the bench was left on, so a reload opens where the designer was. Absent: the viewer.
+  view?: 'viewer' | 'sizer' | 'sheets' | 'picker';
   sweep: string; // bias axis parameterizing every panel's curves (default 'vgs')
   // Which conditions and which range points every sheet on this bench asks about, and where the
   // design is sized. Bench state, never written into a sheet: the document describes the design,
@@ -534,7 +541,14 @@ export function presetTab(dev: DeviceTable): Tab {
 
 /** A fresh dashboard around a device: the canonical tab, swept over VGS. */
 export function presetDashboard(dev: DeviceTable): Dashboard {
-  return { tabs: [presetTab(dev)], activeTab: 0, sweep: SWEEP_AXIS, corners: DEFAULT_CORNERS };
+  return {
+    tabs: [presetTab(dev)],
+    activeTab: 0,
+    sheets: [],
+    activeSheet: 0,
+    sweep: SWEEP_AXIS,
+    corners: DEFAULT_CORNERS,
+  };
 }
 
 /**
@@ -616,16 +630,15 @@ export const UNRESTORED_SHEET: SheetDoc = {
 /** The dashboard as it is written to storage: a sheet panel restored with a loss writes back the
  *  document as it was stored (Panel.sheetStored), not the restored copy, until the user edits it. */
 export function persistedDashboard(d: Dashboard): Dashboard {
+  const asStored = (p: Panel): Panel => {
+    if (!p.sheetLost) return p;
+    const { sheetStored, sheetLost: _lost, ...rest } = p;
+    return { ...rest, sheet: sheetStored as SheetDoc };
+  };
   return {
     ...d,
-    tabs: d.tabs.map((t) => ({
-      ...t,
-      panels: t.panels.map((p) => {
-        if (!p.sheetLost) return p;
-        const { sheetStored, sheetLost: _lost, ...rest } = p;
-        return { ...rest, sheet: sheetStored as SheetDoc };
-      }),
-    })),
+    tabs: d.tabs.map((t) => ({ ...t, panels: t.panels.map(asStored) })),
+    sheets: d.sheets.map(asStored),
   };
 }
 
@@ -657,6 +670,61 @@ export function sanitizeDashboard(
   const tabs: Tab[] = [];
   const migrating = o.corners === undefined;
   const befores: CornersBefore[] = [];
+  /** One stored panel, re-validated, or `undefined` (recorded in `lost`) when it cannot be read. */
+  const panelOf = (p: unknown, at: string): Panel | undefined => {
+    if (!p || typeof p !== 'object') {
+      lost?.push(at);
+      return undefined;
+    }
+    const pp = p as Record<string, unknown>;
+    if (typeof pp.xExpr !== 'string' || typeof pp.yExpr !== 'string') {
+      lost?.push(at);
+      return undefined;
+    }
+    // A render this build does not know becomes a chart, and a chart carries no sheet: that is
+    // a loss, said like one.
+    if (pp.render !== undefined && !['chart', 'table', 'sheet'].includes(pp.render as string))
+      lost?.push(`${at}.render`);
+    const legend = sanitizeLegend(pp.legend);
+    const slots = sanitizeSlots(pp.slots);
+    const render = pp.render === 'table' ? 'table' : pp.render === 'sheet' ? 'sheet' : 'chart';
+    const restored: ReturnType<typeof restoredSheet> = render === 'sheet' ? restoredSheet(pp) : {};
+    const { sheet, sheetStored, sheetLost } = restored;
+    const sheetSweep =
+      render === 'sheet' && typeof pp.sheetSweep === 'string' ? pp.sheetSweep : undefined;
+    const sheetSweep2 =
+      render === 'sheet' && typeof pp.sheetSweep2 === 'string' ? pp.sheetSweep2 : undefined;
+    // The old per-panel corner fields are read once into the bench's selection
+    // (migratedCorners) and into what the panel ran then, which it reports beside the selection.
+    let cornersBefore: CornersBefore | undefined;
+    if (render === 'sheet' && migrating) {
+      cornersBefore = cornersBeforeOf(pp, context.active);
+      befores.push(cornersBefore);
+    } else if (render === 'sheet' && pp.cornersBefore !== undefined) {
+      cornersBefore = sanitizeCornersBefore(pp.cornersBefore);
+      if (!cornersBefore) lost?.push(`${at}.cornersBefore`);
+    }
+    return {
+      id: str(pp.id, uid()),
+      xExpr: pp.xExpr,
+      yExpr: pp.yExpr,
+      // Kept as stored even where this device does not sweep it: the panel draws one curve
+      // there and says so, and a swap back to a device that does finds the choice intact.
+      family: typeof pp.family === 'string' ? pp.family : '',
+      render,
+      ...(pp.xScale === 'log' || pp.xScale === 'lin' ? { xScale: pp.xScale } : {}),
+      ...(pp.yScale === 'log' || pp.yScale === 'lin' ? { yScale: pp.yScale } : {}),
+      ...(legend ? { legend } : {}),
+      ...(slots ? { slots } : {}),
+      ...(sheet ? { sheet } : {}),
+      ...(sheetLost ? { sheetStored, sheetLost } : {}),
+      ...(sheetSweep ? { sheetSweep } : {}),
+      ...(sheetSweep2 ? { sheetSweep2 } : {}),
+      ...(cornersBefore ? { cornersBefore } : {}),
+      ...(pp.auto === true ? { auto: true } : {}),
+    };
+  };
+  const fromTabs: Panel[] = [];
   for (const [ti, t] of o.tabs.entries()) {
     if (!t || typeof t !== 'object' || !Array.isArray((t as Record<string, unknown>).panels)) {
       lost?.push(`tabs[${ti}]`);
@@ -665,59 +733,10 @@ export function sanitizeDashboard(
     const tt = t as Record<string, unknown>;
     const panels: Panel[] = [];
     for (const [pi, p] of (tt.panels as unknown[]).entries()) {
-      const at = `tabs[${ti}].panels[${pi}]`;
-      if (!p || typeof p !== 'object') {
-        lost?.push(at);
-        continue;
-      }
-      const pp = p as Record<string, unknown>;
-      if (typeof pp.xExpr !== 'string' || typeof pp.yExpr !== 'string') {
-        lost?.push(at);
-        continue;
-      }
-      // A render this build does not know becomes a chart, and a chart carries no sheet: that is
-      // a loss, said like one.
-      if (pp.render !== undefined && !['chart', 'table', 'sheet'].includes(pp.render as string))
-        lost?.push(`${at}.render`);
-      const legend = sanitizeLegend(pp.legend);
-      const slots = sanitizeSlots(pp.slots);
-      const render = pp.render === 'table' ? 'table' : pp.render === 'sheet' ? 'sheet' : 'chart';
-      const restored: ReturnType<typeof restoredSheet> =
-        render === 'sheet' ? restoredSheet(pp) : {};
-      const { sheet, sheetStored, sheetLost } = restored;
-      const sheetSweep =
-        render === 'sheet' && typeof pp.sheetSweep === 'string' ? pp.sheetSweep : undefined;
-      const sheetSweep2 =
-        render === 'sheet' && typeof pp.sheetSweep2 === 'string' ? pp.sheetSweep2 : undefined;
-      // The old per-panel corner fields are read once into the bench's selection
-      // (migratedCorners) and into what the panel ran then, which it reports beside the selection.
-      let cornersBefore: CornersBefore | undefined;
-      if (render === 'sheet' && migrating) {
-        cornersBefore = cornersBeforeOf(pp, context.active);
-        befores.push(cornersBefore);
-      } else if (render === 'sheet' && pp.cornersBefore !== undefined) {
-        cornersBefore = sanitizeCornersBefore(pp.cornersBefore);
-        if (!cornersBefore) lost?.push(`${at}.cornersBefore`);
-      }
-      panels.push({
-        id: str(pp.id, uid()),
-        xExpr: pp.xExpr,
-        yExpr: pp.yExpr,
-        // Kept as stored even where this device does not sweep it: the panel draws one curve
-        // there and says so, and a swap back to a device that does finds the choice intact.
-        family: typeof pp.family === 'string' ? pp.family : '',
-        render,
-        ...(pp.xScale === 'log' || pp.xScale === 'lin' ? { xScale: pp.xScale } : {}),
-        ...(pp.yScale === 'log' || pp.yScale === 'lin' ? { yScale: pp.yScale } : {}),
-        ...(legend ? { legend } : {}),
-        ...(slots ? { slots } : {}),
-        ...(sheet ? { sheet } : {}),
-        ...(sheetLost ? { sheetStored, sheetLost } : {}),
-        ...(sheetSweep ? { sheetSweep } : {}),
-        ...(sheetSweep2 ? { sheetSweep2 } : {}),
-        ...(cornersBefore ? { cornersBefore } : {}),
-        ...(pp.auto === true ? { auto: true } : {}),
-      });
+      const panel = panelOf(p, `tabs[${ti}].panels[${pi}]`);
+      // A sheet panel stored in a tab moves to the bench's sheets, in tab order.
+      if (panel?.render === 'sheet') fromTabs.push(panel);
+      else if (panel) panels.push(panel);
     }
     const cols = tt.cols;
     tabs.push({
@@ -729,10 +748,33 @@ export function sanitizeDashboard(
     });
   }
   if (tabs.length === 0) return null;
+  // The bench's own sheets, then any a layout stored in its tabs. Anything in the list that is not
+  // a sheet panel cannot be one here, and is said like a loss.
+  const sheets: Panel[] = [];
+  if (o.sheets !== undefined && !Array.isArray(o.sheets)) lost?.push('sheets');
+  for (const [si, p] of (Array.isArray(o.sheets) ? o.sheets : []).entries()) {
+    const panel = panelOf(p, `sheets[${si}]`);
+    // A panel that is not a sheet has no place in the list. An unknown render was recorded by
+    // panelOf already; a chart or a table is said here.
+    const render = (p as { render?: unknown } | null)?.render;
+    const known = render === undefined || render === 'chart' || render === 'table';
+    if (panel?.render === 'sheet') sheets.push(panel);
+    else if (panel && known) lost?.push(`sheets[${si}].render`);
+  }
+  sheets.push(...fromTabs);
   const at = o.activeTab;
+  const as = o.activeSheet;
   return {
     tabs,
     activeTab: typeof at === 'number' && at >= 0 && at < tabs.length ? Math.floor(at) : 0,
+    sheets,
+    activeSheet: typeof as === 'number' && as >= 0 && as < sheets.length ? Math.floor(as) : 0,
+    // A layout stored before sheets had their own view opens on them where it moved some there.
+    ...(typeof o.view === 'string' && ['viewer', 'sizer', 'sheets', 'picker'].includes(o.view)
+      ? { view: o.view as Dashboard['view'] }
+      : fromTabs.length
+        ? { view: 'sheets' as const }
+        : {}),
     // Kept like a family: the bench sweeps vgs where the device lacks it, and says so.
     sweep: typeof o.sweep === 'string' && o.sweep ? o.sweep : SWEEP_AXIS,
     // A bench stored before the selection existed takes it from its sheet panels; that is a

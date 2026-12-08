@@ -133,7 +133,7 @@ test('settings: stored data deletes one table, a sheet, then everything, and non
     await expect(r.locator('[data-stored-size]')).toHaveText(/^[\d.]+ [kMG]?B$/);
   await expect(dlg.locator('[data-stored-sheet]')).toHaveCount(1);
   await expect(dlg.locator('[data-stored-key="gmid.devreg"]')).toBeVisible();
-  await expect(dlg.locator('[data-stored-key="gmid.dash.v3"]')).toBeVisible();
+  await expect(dlg.locator('[data-stored-key="gmid.dash.v4"]')).toBeVisible();
   await page.screenshot({ path: `${SCREENS}/settings-stored.png` });
 
   // Delete one table: it leaves the list, the bench and the browser's storage.
