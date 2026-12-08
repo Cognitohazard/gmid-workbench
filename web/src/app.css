@@ -36,6 +36,9 @@
   --near-tint: #fbf1dc;
   --und: #565c66;
   --und-tint: #e2e7ef;
+  /* The simplified circuit: a step toward the design, never the design */
+  --sim: #4a4f86;
+  --sim-tint: #f1f1f8;
   /* Series: four requirement hues in sheet order, and the advisory line */
   --s1: #2a5fc0;
   --s2: #e0662a;
@@ -124,6 +127,8 @@
     --near-tint: #2b2414;
     --und: #a9b0ba;
     --und-tint: #24282d;
+    --sim: #adb1e3;
+    --sim-tint: #1f2030;
     --s1: #5b8ff0;
     --s2: #e8743a;
     --s3: #13a886;
@@ -156,6 +161,8 @@
   --near-tint: #2b2414;
   --und: #a9b0ba;
   --und-tint: #24282d;
+  --sim: #adb1e3;
+  --sim-tint: #1f2030;
   --s1: #5b8ff0;
   --s2: #e8743a;
   --s3: #13a886;

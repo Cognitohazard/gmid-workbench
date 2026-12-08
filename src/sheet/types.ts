@@ -1304,6 +1304,11 @@ export interface SheetBlockReport {
    *  holds the design), formed as a range end's is (heldVerdictOf). Exactly one of `verdict` and
    *  `heldVerdict` is present on a block that was calculated. */
   heldVerdict?: Verdict<HeldVerdict>;
+  /** How the simplified circuit reads the block's device, on a sheet whose tree declares a
+   *  simplification: the declaration covering it (`read`; null where none does) and whether the
+   *  device is diode-connected as stated, so the declaration leaves it as it is. Absent on a block
+   *  with no device of its own, and on a tree that declares none. */
+  simplification?: { read: SimplificationRead | null; diode: boolean };
 }
 
 /** What a sheet whose wiring joins its parent's walk evaluated its own held levels and element

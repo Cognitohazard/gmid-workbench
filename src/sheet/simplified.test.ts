@@ -44,8 +44,12 @@ const withValues = (d: SheetDoc, o: Record<string, number>): SheetDoc => ({
   params: d.params.map((p) => (p.name in o ? { ...p, value: o[p.name] } : p)),
 });
 
-/** A result as a string, without the simplified circuit's report: the full circuit's result. */
-const fullOf = (r: SheetResult): string => JSON.stringify({ ...r, simplified: undefined });
+/** A result as a string, without the simplified circuit's report and how it reads each block's
+ *  device: the full circuit's result. */
+const fullOf = (r: SheetResult): string =>
+  JSON.stringify({ ...r, simplified: undefined }, (k, v: unknown) =>
+    k === 'simplification' ? undefined : v,
+  );
 
 /** The library document by reference resolved, so a test can rewrite its blocks' devices. */
 const resolved = (d: SheetDoc): SheetDoc => resolvedSheet(d, REFS).doc;
@@ -205,6 +209,42 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
     expect(r.simplified!.outcome).toBe('found');
   });
 
+  it('leaves the values and the misses to a view that shows them as tables', () => {
+    const r = runSheet({ ...fiveT(), simplifications: BARE }, tableOf(), undefined, REFS);
+    const all = simplifiedText(r.simplified!).lines;
+    const prose = simplifiedText(r.simplified!, { tables: true }).lines;
+    expect(all.some((l) => l.includes('the simplified circuit has'))).toBe(true);
+    expect(prose.some((l) => l.includes('the simplified circuit has'))).toBe(false);
+    expect(prose.some((l) => l.includes('is off by'))).toBe(false);
+    expect(prose.every((l) => all.includes(l))).toBe(true);
+  });
+
+  it('says on each block how the simplified circuit reads its device', () => {
+    const doc = fiveT();
+    const plain = runSheet(doc, tableOf(), undefined, REFS);
+    expect(plain.blocks!.some((b) => b.simplification !== undefined)).toBe(false);
+    const r = runSheet({ ...doc, simplifications: BARE }, tableOf(), undefined, REFS);
+    const top = { name: 'no-channel-length-modulation', vds: 'own-gate', at: [] };
+    const read = Object.fromEntries(r.blocks!.map((b) => [b.name, b.simplification]));
+    expect(read.tail).toEqual({ read: top, diode: false });
+    expect(read.ldr).toEqual({ read: top, diode: true });
+    // Declared on one block's entry, it covers only that block.
+    const pair = sheet('otas/differential-pair-tail.json');
+    const one = runSheet(
+      {
+        ...pair,
+        blocks: pair.blocks!.map((b) => (b.name === 'tail' ? { ...b, simplifications: BARE } : b)),
+      },
+      tableOf(),
+      undefined,
+      REFS,
+    );
+    for (const b of one.blocks!)
+      expect(b.simplification?.read?.at ?? null, b.name).toEqual(
+        b.name === 'tail' ? ['tail'] : null,
+      );
+  });
+
   it('reads the typed drain voltage of a block with the values its parent gives the block', () => {
     const doc = resolved(sheet('otas/differential-pair-tail.json'));
     const withVx = (set: string): SheetDoc => ({
@@ -227,6 +267,7 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
     expect(r.simplified!.declared).toEqual([
       { name: 'no-channel-length-modulation', vds: 0.7, at: ['tail'] },
     ]);
+    expect(r.blocks!.find((b) => b.name === 'tail')!.simplification?.read?.vds).toBe(0.7);
     expect(simplifiedText(r.simplified!).lines).toContain(
       'On the simplified circuit, each transistor in block tail and below has its drain at 0.7 V.',
     );

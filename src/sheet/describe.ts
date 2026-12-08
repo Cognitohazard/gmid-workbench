@@ -2307,9 +2307,10 @@ const pinnedName = (key: string): Line => {
  * is about. Where every solved param was found there: their values, how each declaration reads its
  * devices, that the values are not the design, and each relation of the top sheet that the full
  * circuit holds outside its tolerance at those values. Otherwise: each search or device that failed
- * there, with its own text and its fix. The verdict never reads any of this.
+ * there, with its own text and its fix. The verdict never reads any of this. With `tables`, the
+ * values found and each relation's miss are left to a view that shows them as tables.
  */
-export function simplifiedText(r: SimplifiedReport): FindingText {
+export function simplifiedText(r: SimplifiedReport, opts: { tables?: boolean } = {}): FindingText {
   const under = underText(r.declared);
   const lines: Line[] = [];
   const close = t`The full circuit is solved apart from this.`;
@@ -2380,7 +2381,8 @@ export function simplifiedText(r: SimplifiedReport): FindingText {
     return finding(SIMPLIFIED_NAME, unlinked(lines.map(upperFirst)));
   }
   if (r.outcome === 'found') {
-    const values = Object.entries(r.values).map(
+    // A view that shows the values and the cost as tables (`tables`) leaves their sentences out.
+    const values = Object.entries(opts.tables ? {} : r.values).map(
       ([k, v]) => t`${pinnedName(k)} = ${quantityText(v, r.units?.[k])}`,
     );
     // Three values to a line, so a sheet that solves many reads one sentence at a time.
@@ -2416,7 +2418,7 @@ export function simplifiedText(r: SimplifiedReport): FindingText {
       lines.push(
         t`At these values the full circuit holds each relation of this sheet to its tolerance.`,
       );
-    for (const c of cost) {
+    for (const c of opts.tables ? [] : cost) {
       const off = c.lhs - c.rhs;
       if (!(Math.abs(off) > c.tolerance)) continue;
       const unit = c.unit ?? quantityUnitOf(c.relation.lhs) ?? quantityUnitOf(c.relation.rhs);

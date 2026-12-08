@@ -2660,7 +2660,11 @@ function evaluateNode(
   // Each block's own list is the run's list under its path, and its verdict is read from it: a
   // design verdict where the run sizes it, the held design's where the run holds the hardware.
   const top = (r: SheetResult): SheetResult => {
-    const blocks = blockLists(doc, r.items, r.blocks, opts.held === true);
+    const blocks = withSimplificationReads(
+      doc,
+      blockLists(doc, r.items, r.blocks, opts.held === true),
+      simplified?.declared,
+    );
     const listed = blocks ? { ...r, blocks } : r;
     const withBlocks = simplified
       ? {
@@ -3460,6 +3464,15 @@ interface SearchedEnds {
  * document's nearer still — the order evaluation reads them in (see childCircuit, evaluateNode).
  */
 function coverageOf(node: NodeRef): Map<string, SimplificationRead | undefined> {
+  return coverageOfTree(node.doc, node.path ?? [], node.circuit ? node.covered : undefined);
+}
+
+/** coverageOf for a document at `at`, covered from above by `top`. */
+function coverageOfTree(
+  root: SheetDoc,
+  at: readonly string[],
+  top: SimplificationRead | undefined,
+): Map<string, SimplificationRead | undefined> {
   const out = new Map<string, SimplificationRead | undefined>();
   const visit = (
     doc: SheetDoc,
@@ -3476,8 +3489,52 @@ function coverageOf(node: NodeRef): Map<string, SimplificationRead | undefined> 
       visit(block.doc, `${path}${block.name}${PATH_SEP}`, here, own);
     }
   };
-  visit(node.doc, '', node.path ?? [], node.circuit ? node.covered : undefined);
+  visit(root, '', at, top);
   return out;
+}
+
+/**
+ * The top result's blocks, each with how the simplified circuit reads its device
+ * (SheetBlockReport.simplification), on a sheet whose tree declares a simplification: the
+ * declaration covering it by the rule evaluation reads them in (coverageOf), and whether it is
+ * diode-connected as stated (simplifiedGivens leaves such a device as it is).
+ */
+function withSimplificationReads(
+  doc: SheetDoc,
+  blocks: SheetBlockReport[] | undefined,
+  declared: readonly SimplificationRead[] | undefined,
+): SheetBlockReport[] | undefined {
+  if (!blocks || !declaresSimplification(doc)) return blocks;
+  const coverage = coverageOfTree(doc, [], declarationIn(doc.simplifications, doc, []));
+  // A typed drain voltage as the simplified circuit read it, with the values each sheet was given
+  // there: the last declaration noted at that place, where a sheet's own is noted after its entry's.
+  const asRead = (c: SimplificationRead | undefined): SimplificationRead | null => {
+    if (!c) return null;
+    const same = (declared ?? []).filter(
+      (d) => d.name === c.name && d.at.join(PATH_SEP) === c.at.join(PATH_SEP),
+    );
+    return same.length ? same[same.length - 1] : c;
+  };
+  const stamp = (d: SheetDoc, list: SheetBlockReport[], path: string): SheetBlockReport[] =>
+    list.map((r) => {
+      const child = (d.blocks ?? []).find((b) => b.name === r.name)?.doc;
+      if (!child) return r;
+      const here = `${path}${r.name}${PATH_SEP}`;
+      const blocks = r.blocks ? stamp(child, r.blocks, here) : undefined;
+      return {
+        ...r,
+        ...(blocks ? { blocks } : {}),
+        ...(child.givens
+          ? {
+              simplification: {
+                read: asRead(coverage.get(here)),
+                diode: child.givens.diode === true,
+              },
+            }
+          : {}),
+      };
+    });
+  return stamp(doc, blocks, '');
 }
 
 /** The structure graph a proof walks for a node, on the circuit the node is evaluated on: each
