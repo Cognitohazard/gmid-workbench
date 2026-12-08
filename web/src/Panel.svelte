@@ -33,7 +33,7 @@
   import ChartBox from './ChartBox.svelte';
   import { copyText, download } from './export';
   import { viridis, viridisGradient, viridisSpan, LARGE_FAMILY } from './colormap';
-  import { axisUnit, qLabel, qPlain, quantityUnit } from './labels';
+  import { axisUnit, isPureQuantity, qLabel, qPlain, quantityUnit } from './labels';
   import { fieldMark, valueText, markInvalid } from './eng';
   import { QUANTITY_HELP, CONTROL_HELP } from './help';
   import { disabledWhy } from './disabled';
@@ -438,6 +438,8 @@
       xLog,
       yLog,
       marks,
+      xPlain: isPureQuantity(cfg.xExpr),
+      yPlain: isPureQuantity(cfg.yExpr),
     };
     // One chart per four slots; a chart whose slots are all off is not drawn. Several charts
     // share one y range, so the same value sits at the same height in each.
@@ -471,6 +473,8 @@
         yLog: panelYLog,
         ...(yRange ? { yRange } : {}),
         marks,
+        xPlain: data.xPlain,
+        yPlain: data.yPlain,
       };
       return { idx, data: gd };
     });

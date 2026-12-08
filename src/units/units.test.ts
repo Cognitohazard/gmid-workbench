@@ -6,6 +6,7 @@ import {
   formatSI,
   formatQuantity,
   plainNumber,
+  formatPlainTicks,
   formatTick,
   formatAxisTicks,
 } from './index';
@@ -284,5 +285,20 @@ describe('parseSI', () => {
   it('leaves parseEng with its SPICE meaning', () => {
     close(parseEng('8M'), 8e-3); // parseEng: M is milli
     close(parseSI('8M'), 8e6); // parseSI: M is mega
+  });
+});
+
+describe('formatPlainTicks', () => {
+  it('writes a pure-number axis as plain numbers, never with a prefix', () => {
+    expect(formatPlainTicks([0.05, 0.1, 0.15])).toEqual(['0.05', '0.1', '0.15']);
+    expect(formatPlainTicks([0, 250, 500, 750])).toEqual(['0', '250', '500', '750']);
+    expect(formatPlainTicks([-0.5, 0, 0.5])).toEqual(['-0.5', '0', '0.5']);
+  });
+  it('writes every tick with an exponent where the largest needs one', () => {
+    expect(formatPlainTicks([5e5, 1e6, 1.5e6])).toEqual(['5e5', '1e6', '1.5e6']);
+    expect(formatPlainTicks([2e-4, 4e-4, 6e-4])).toEqual(['2e-4', '4e-4', '6e-4']);
+  });
+  it('reads a tick that is zero but for rounding as 0, and leaves a gap for a non-finite one', () => {
+    expect(formatPlainTicks([-1e-17, 0.1, NaN])).toEqual(['0', '0.1', null]);
   });
 });

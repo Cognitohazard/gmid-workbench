@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { confirmImport, curves, pickSheet, addSheet } from './helpers';
+import { confirmImport, curves, loadDemo, pickQuantity, pickSheet, addSheet } from './helpers';
 
 /** A label as the chart publishes it (data-end-labels); clear is set for one inside the plot. */
 type EndLabel = {
@@ -9,6 +9,7 @@ type EndLabel = {
   exitY: number;
   leader: boolean;
   clear?: boolean;
+  noteY?: number;
 };
 
 // The chart style: series take the colour tokens --s1 to --s4 in a fixed order, and the margin
@@ -365,15 +366,14 @@ test('margin chart: the level physical limits are drawn as one line, the others 
   expect(slew.name).toBe('slew rate, above 100 %');
   // Offset comes into view from below −100 %, and is named there too.
   expect(placed.map((p) => p.name)).toContain('offset, below −100 %');
-  // A gutter label keeps its bare name, and its clip is marked once inside the plot, at the corner.
-  const marks = JSON.parse(
-    (await sp.locator('.pchart').getAttribute('data-clip-marks')) ?? '[]',
-  ) as { clip: string; clear: boolean }[];
+  // A gutter label keeps its bare name, and its clip is said on the row under it.
   const gutterClipped = placed.filter((p) => p.clip && !p.name.endsWith(p.clip));
   expect(gutterClipped.length).toBeGreaterThan(0);
-  for (const p of gutterClipped) expect(marks.map((m) => m.clip)).toContain(p.clip);
-  expect(new Set(marks.map((m) => m.clip)).size).toBe(marks.length);
-  for (const m of marks) expect(m.clear, `the ${m.clip} mark clears every line`).toBe(true);
+  for (const p of gutterClipped)
+    expect(
+      Math.abs(p.noteY! - p.labelY - 13),
+      `${p.name}'s clip sits under its name`,
+    ).toBeLessThanOrEqual(1);
 });
 
 test('margin chart: a narrow plot still carries two or more x ticks', async ({ page }) => {
@@ -397,4 +397,20 @@ test('margin chart: a narrow plot still carries two or more x ticks', async ({ p
   const placed = JSON.parse((await chart.getAttribute('data-end-labels')) ?? '[]') as EndLabel[];
   for (const p of placed.filter((p) => p.clear !== undefined))
     expect(p.clear, `${p.name} clears every line`).toBe(true);
+});
+
+test('chart: an axis whose unit is a pure number reads plain numbers, never a prefix', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await loadDemo(page);
+  const p0 = page.locator('.grid .panel').first();
+  // gmb/gm is a ratio of like quantities: its ticks read 0.1, 0.2, as its value reads everywhere.
+  await pickQuantity(p0.locator('.qpick').first(), 'gmb_gm');
+  const chart = p0.locator('.pchart').first();
+  await expect(chart).toHaveAttribute('data-y-ticks', /\d/, { timeout: 30_000 });
+  const ticks = JSON.parse((await chart.getAttribute('data-y-ticks')) ?? '[]') as string[];
+  expect(ticks.length).toBeGreaterThan(1);
+  for (const t of ticks) expect(t).toMatch(/^−?(\d+(\.\d+)?|\d(\.\d+)?e−?\d+)$/);
+  expect(ticks.some((t) => t.startsWith('0.'))).toBe(true);
 });
