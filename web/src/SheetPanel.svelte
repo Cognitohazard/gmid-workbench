@@ -31,7 +31,6 @@
     worstPointByCheck,
     RANGE_END_SEP,
     DEFAULT_SETTINGS,
-    SENSITIVITY_REL_STEP,
     resolveSheetRefs,
     flattenSheetDoc,
     sheetFormat,
@@ -86,6 +85,7 @@
     type Item,
     type ItemRef,
     type Line,
+    type FindingText,
     type Verdict,
     VERDICT_WORDS,
     verdictText,
@@ -113,10 +113,12 @@
     type LineStyle,
   } from './chart';
   import { chartHost } from './chartHost.svelte';
-  import { axisUnit, qFormula, qLabel, mathText, mathPlain } from './labels';
+  import { axisUnit, qFormula, qLabel, mathText, mathPlain, valueWithUnit } from './labels';
   import { CONTROL_HELP, SOLVER_HELP, VERDICT_TITLE, NOT_YET, PARTIAL_VALUES } from './help';
-  import { LOOK, lookOf, drawPattern, type AnyVerdict } from './verdict';
+  import { LOOK, lookOf, type AnyVerdict } from './verdict';
   import DecisionsView from './DecisionsView.svelte';
+  import SweepMap from './SweepMap.svelte';
+  import SensitivityView from './SensitivityView.svelte';
   import SpiceExport from './SpiceExport.svelte';
   import PropertiesView from './PropertiesView.svelte';
   import { changedSolverSettings, settingText, solverSettings } from './solver.svelte';
@@ -125,7 +127,6 @@
   import { copyText, download } from './export';
   import { SheetEvaluator, type Answered, type JobOf } from './sheetEvaluator.svelte';
   import type { JobKind, JobResults } from './sheetjobs';
-  import { viridis } from './colormap';
   import { outsideValues, spanText as outsideSpan, updateBlockAt } from './processswitch';
 
   let {
@@ -140,6 +141,7 @@
     styleVersion = 0,
     onChange,
     onSweep,
+    open,
     onSweep2,
     onDismissCornersBefore = () => {},
   }: {
@@ -163,6 +165,9 @@
     styleVersion?: number;
     onChange: (s: SheetDoc) => void;
     onSweep: (s: string) => void;
+    /** The bench's open sheets, by title, the one this is, and how to show another: the header's
+     *  one picker lists them after the library. */
+    open?: { titles: readonly string[]; active: number; onOpen: (i: number) => void };
     onSweep2: (s: string) => void;
     onDismissCornersBefore?: () => void;
   } = $props();
@@ -632,6 +637,10 @@
   /** Only the first of lines that read the same. */
   const distinct = (lines: readonly Line[]): Line[] =>
     lines.filter((l, k, all) => all.findIndex((m) => lineText(m) === lineText(l)) === k);
+  /** A finding's lines as the panel shows them: where the core names the fix, the text without
+   *  its own advice and then the fix, so the change reads once. */
+  const findingLines = (f: FindingText): readonly Line[] =>
+    f.fix ? [...f.body, f.fix] : f.segments;
   /** Why a verdict is what it is: the core's lines for it, then, for a verdict a failed
    *  requirement decides, that requirement's own text — read at the range end it failed at, where
    *  it failed at one. */
@@ -651,7 +660,7 @@
       const list = f.end === undefined ? items : ends.find((e) => e.name === f.end)?.items;
       const item = itemAt(list, f);
       if (!item) continue;
-      const text = describeItem(item, [], { end: f.end }).segments;
+      const text = findingLines(describeItem(item, [], { end: f.end }));
       // An item inside a block is told in full in that block's card. Here it is named once: by
       // the verdict line where that line names it, else by the first line of its own text, whose
       // name links to the card.
@@ -700,7 +709,7 @@
     distinct(
       (shownVerdict?.held ?? []).flatMap((ref) => {
         const item = itemAt(result?.items, ref);
-        return item ? describeItem(item).segments : [];
+        return item ? findingLines(describeItem(item)) : [];
       }),
     ),
   );
@@ -711,7 +720,9 @@
   );
   /** An item's own text, as one string: a title for the place that shows the item. */
   const itemTitle = (item: Item | undefined): string | undefined =>
-    item && item.status !== 'ok' ? describeItem(item).lines.join(' ') : undefined;
+    item && item.status !== 'ok'
+      ? findingLines(describeItem(item)).map(lineText).join(' ')
+      : undefined;
   /** A top-level value of the result by its name: an equation's value, or a solved param's. */
   const valueItem = (name: string): Item | undefined =>
     result?.items?.find(
@@ -845,13 +856,6 @@
   /** Compliance is a question only once there is more than one point to ask it at: several
    *  conditions, or a declared operating range. A lone centre is feasibility under another name. */
   const hasCompliance = $derived(agg.compliance.total > 1);
-  const complianceClass = $derived(
-    agg.compliance.doesNotComply > 0
-      ? 'no'
-      : agg.compliance.complies === agg.compliance.total
-        ? 'ok'
-        : 'skip',
-  );
   /** The verdict sentence over several conditions, after its word: where the design was sized,
    *  and the count of points it complies at. */
   const multiLead = $derived(
@@ -867,7 +871,7 @@
       noAnswer ? `${noAnswer} ${VERDICT_WORDS.undetermined}` : '',
       notRun ? `${notRun} ${VERDICT_WORDS['not-calculated']}` : '',
     ].filter(Boolean);
-    return [`complies at ${complies} of ${total} corners`, ...rest].join(' · ');
+    return [`Complies at ${complies} of ${total} corners`, ...rest].join(' · ');
   });
 
   // ── Range ends, in words. Every place a range end is shown names it the one way the core puts
@@ -1102,6 +1106,24 @@
       .map((a) => `${a} stays at its design value`),
     ...sheetEnds.filter((n) => selection.excludeEnds.includes(n)).map((n) => `${n} is not checked`),
   ]);
+  /** The design point as the corners list names it: with the value each operating axis took in
+   *  the run on screen. */
+  const designPointName = (values: Record<string, number>): string =>
+    [
+      'design point',
+      ...sheetAxes.flatMap((a) =>
+        Number.isFinite(values[a])
+          ? [`${a} = ${formatQuantity(values[a], cfg.params.find((q) => q.name === a)?.unit)}`]
+          : [],
+      ),
+    ].join(', ');
+  /** A point's compliance in the held design's words, as the range ends read. */
+  const POINT_WORD: Record<PointState, AnyVerdict | 'not-calculated'> = {
+    complies: 'compliant',
+    'does-not-comply': 'non-compliant',
+    'no-answer': 'undetermined',
+    'not-run': 'not-calculated',
+  };
   /** An operating axis's two ends as values (`VDD at 1.62 V and 1.98 V`): an end typed as a number
    *  or as a param the engine does not solve reads that value; any other end is quoted as typed. */
   const axisEndsText = (param: string): string => {
@@ -1304,44 +1326,6 @@
     );
   }
 
-  // Knobs ranked for that check. The ranking quantity is the margin change over ONE STEP of each
-  // knob — a common fractional move — not the per-unit slope: the params are in different SI
-  // units (a length against a gm/ID against a current), and a per-unit derivative would rank them
-  // by how small their units are. Both directions are shown rather than one slope, because an
-  // equality check's margin has a cusp at agreement where the two sides genuinely differ.
-  const KNOBS_SHOWN = 3;
-  const sensLines = $derived.by(() => {
-    const rows = sens;
-    const id = focusCheck?.id;
-    if (!rows || id === undefined) return null;
-    const knobs: { param: string; plus: number; minus: number; mag: number; step: number }[] = [];
-    // A knob that could not be probed reports WHY (an unbounded zero, a range too narrow, an
-    // evaluation that did not stand). Never a fabricated number in place of a missing one.
-    const blocked: { param: string; why: string }[] = [];
-    const reach = (v: number): number => (Number.isFinite(v) ? Math.abs(v) : 0);
-    for (const s of rows) {
-      const r = s.checks.find((x) => x.id === id);
-      if (r && (Number.isFinite(r.deltaPlus) || Number.isFinite(r.deltaMinus)))
-        knobs.push({
-          param: s.param,
-          plus: r.deltaPlus,
-          minus: r.deltaMinus,
-          mag: Math.max(reach(r.deltaPlus), reach(r.deltaMinus)),
-          step: s.step,
-        });
-      else
-        blocked.push({
-          param: s.param,
-          why: namingRangeEnds(
-            s.error ?? `no response to "${checkIdText(id)}" was recorded`,
-            endNames,
-          ),
-        });
-    }
-    knobs.sort((a, b) => b.mag - a.mag);
-    return { knobs: knobs.slice(0, KNOBS_SHOWN), blocked: blocked.slice(0, KNOBS_SHOWN) };
-  });
-
   // ── Feasibility sweep: vary one slider parameter across its range and chart every check's
   // relative margin. Only finitely-bounded params can be swept (the sweep walks [min,max]).
   const sweepable = $derived(cfg.params.filter((p) => isSweepable(p)));
@@ -1506,16 +1490,6 @@
       ? swept2Answer.map
       : null,
   );
-  // The distinct hard-check ids (tree-path) that bound the infeasible region — the caption's "what
-  // limits it", so the plane is never a wall of red with no named cause.
-  const bindingIds = $derived.by(() => {
-    const s = swept2;
-    if (!s) return [];
-    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-reactive dedup scratch, rebuilt per recompute
-    const ids = new Set<string>();
-    for (const row of s.binding) for (const id of row) if (id) ids.add(id);
-    return [...ids];
-  });
 
   // One line per check, margin as a percentage, styled by the check's kind and then its order:
   // requirements in the four series hues, advisory checks grey and dashed (never gate), physical
@@ -1723,8 +1697,13 @@
     sheetFormat(s).format === 'unknown' ? unreadFormat(s.formatVersion) : s.title;
   function pickSheet(e: Event): void {
     const sel = e.currentTarget as HTMLSelectElement;
-    const [gi, si] = sel.value.split(':').map(Number);
-    sel.value = '';
+    const value = sel.value;
+    sel.value = open ? `open:${open.active}` : '';
+    if (value.startsWith('open:')) {
+      open?.onOpen(Number(value.slice(5)));
+      return;
+    }
+    const [gi, si] = value.split(':').map(Number);
     const src = menu[gi]?.sheets[si];
     if (!src) return;
     sheetSlot += 1;
@@ -2053,10 +2032,6 @@
   };
   const searchOf = (name: string): SolveRange | undefined =>
     result?.ranges?.find((r) => r.param === name);
-  /** A signed change, for the sensitivity readout: an explicit '+' so the direction reads at a
-   *  glance, and '—' wherever a probe produced no number — never a stand-in zero. */
-  const signedFmt = (v: number): string =>
-    Number.isFinite(v) ? `${v >= 0 ? '+' : ''}${formatSI(v)}` : '—';
 
   const rangeEndSolved = (e: RangeEndReport): string =>
     Object.entries(e.solved)
@@ -2068,7 +2043,7 @@
   const rangeEndLines = (e: RangeEndReport): readonly Line[] => {
     if (!e.verdict)
       return incompleteText(e.items ?? [], { end: e.name, design: result?.items }).flatMap(
-        (f) => f.segments,
+        findingLines,
       );
     if (e.verdict.verdict === 'compliant') return [];
     return reasonOf(e.verdict, e.items);
@@ -2184,13 +2159,13 @@
     const v = c.verdict ?? c.heldVerdict;
     if (!v) {
       const own = c.items?.find((i) => i.kind === 'sheet' && !i.path.length);
-      return own && own.status !== 'ok' ? describeItem(own, within).segments : [];
+      return own && own.status !== 'ok' ? findingLines(describeItem(own, within)) : [];
     }
     if (v.verdict === 'feasible' || v.verdict === 'compliant') return [];
     const lines: Line[] = [...verdictText(v, within)];
     for (const f of v.failed) {
       const item = itemAt(c.items, f);
-      if (item) lines.push(...describeItem(item, within).segments);
+      if (item) lines.push(...findingLines(describeItem(item, within)));
     }
     return distinct(lines);
   };
@@ -2217,190 +2192,49 @@
   const choiceParams = $derived(cfg.params.filter((p) => p.role === 'choice'));
   const otherParams = $derived(cfg.params.filter((p) => !p.role));
 
-  // ── The 2-D map is imperative (uPlot draws XY lines only): paint it by hand on a canvas,
-  // reading the colour tokens from CSS at draw time so it tracks the light/dark theme.
-  let mapEl: HTMLCanvasElement | undefined = $state();
-  /** The map cell under the pointer, in words where it has no answer: its reads beyond a table. */
-  let mapTip = $state('');
-  function cellTip(e: MouseEvent): string {
-    const s = swept2;
-    const c = e.currentTarget as HTMLCanvasElement;
-    if (!s || !s.x.length || !s.y.length || !c.clientWidth || !c.clientHeight) return '';
-    const xi = Math.min(s.x.length - 1, Math.floor((e.offsetX / c.clientWidth) * s.x.length));
-    const yi =
-      s.y.length -
-      1 -
-      Math.min(s.y.length - 1, Math.floor((e.offsetY / c.clientHeight) * s.y.length));
-    const beyond = s.outside[yi]?.[xi] ?? [];
-    const v = s.value?.z[yi]?.[xi];
-    if (s.value && v != null && !beyond.length)
-      return `${s.value.name} is ${formatQuantity(v, s.value.unit)} here.`;
-    // The cell's verdict, then the point as data, then any read beyond a table there.
-    const verdict = s.verdicts[yi]?.[xi];
-    return [
-      verdict ? VERDICT_WORDS[verdict] : '',
-      `${active} = ${fmt(s.x[xi])}${s.unitX}, ${active2} = ${fmt(s.y[yi])}${s.unitY}`,
-      ...beyond.map((r) => `${r.device === OWN_DEVICE ? '' : `"${r.device}": `}${beyondText(r)}`),
-    ]
-      .filter(Boolean)
-      .join('\n');
-  }
-  /** The lowest and highest determined value of a map's named result; null where it has none. */
-  function valueSpan(z: readonly (readonly (number | null)[])[]): [number, number] | null {
-    let lo = Infinity;
-    let hi = -Infinity;
-    for (const row of z)
-      for (const v of row)
-        if (v != null) {
-          lo = Math.min(lo, v);
-          hi = Math.max(hi, v);
-        }
-    return lo <= hi ? [lo, hi] : null;
-  }
-  const mapSpan = $derived(swept2?.value ? valueSpan(swept2.value.z) : null);
-  /** How many cells of a map read each verdict, as "verdict:count" pairs in a fixed order, for
-   *  a test to read what the canvas paints. */
-  const mapCounts = (s: SheetSweep2): string => {
-    const n: Record<string, number> = {};
-    for (const row of s.verdicts) for (const v of row) n[v] = (n[v] ?? 0) + 1;
-    return (['feasible', 'non-compliant', 'infeasible', 'undetermined'] as const)
-      .filter((v) => n[v])
-      .map((v) => `${v}:${n[v]}`)
-      .join(' ');
-  };
-  /** The order the map's legend lists the verdicts in. */
-  const MAP_ORDER: readonly DesignVerdict[] = [
-    'feasible',
-    'non-compliant',
-    'undetermined',
-    'infeasible',
-  ];
-  /** Paints a legend swatch as the map paints a cell of that verdict. */
-  function swatch(canvas: HTMLCanvasElement, v: DesignVerdict) {
-    const paint = () => {
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-      const cs = getComputedStyle(canvas);
-      const fill = MAP_FILL[v];
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.fillStyle = token(cs, fill.colour);
-      ctx.globalAlpha = fill.alpha;
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.globalAlpha = 0.45;
-      drawPattern(ctx, LOOK[v].pattern, 0, 0, canvas.width, canvas.height, token(cs, '--ink'));
-      ctx.globalAlpha = 1;
-    };
-    paint();
-    return { update: paint };
-  }
-  /** The fill under each verdict's pattern on the map: a colour token, and how strongly it is
-   *  laid down. Infeasible takes no failure colour, as its chip takes none: ink cross-hatching on
-   *  the ground, a proof that no design exists rather than a margin below zero. */
-  const MAP_FILL: Readonly<Record<DesignVerdict, { colour: string; alpha: number }>> = {
-    feasible: { colour: '--ok', alpha: 0.55 },
-    'non-compliant': { colour: '--fail', alpha: 0.4 },
-    infeasible: { colour: '--bg', alpha: 1 },
-    undetermined: { colour: '--ink', alpha: 0.12 },
-  };
-  /** A colour token resolved for a canvas, which cannot read a CSS variable itself. The text
-   *  colour stands in should a token be missing. */
-  const token = (cs: CSSStyleDeclaration, name: string): string =>
-    cs.getPropertyValue(name).trim() || cs.color;
-  function drawMap(canvas: HTMLCanvasElement, s: SheetSweep2): void {
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    const cs = getComputedStyle(canvas);
-    const grid = token(cs, '--ink');
-    const dpr = window.devicePixelRatio || 1;
-    const w = canvas.clientWidth;
-    const h = canvas.clientHeight;
-    if (w === 0 || h === 0) return;
-    canvas.width = Math.round(w * dpr);
-    canvas.height = Math.round(h * dpr);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, w, h);
-    const nx = s.x.length;
-    const ny = s.y.length;
-    if (nx === 0 || ny === 0) return;
-    const cw = w / nx;
-    const ch = h / ny;
-    // A named result asked for: each cell coloured by its value, lowest dark, highest bright, and a
-    // cell that does not determine it in the grid's own colour.
-    const span = s.value ? valueSpan(s.value.z) : null;
-    if (s.value && span)
-      for (let yi = 0; yi < ny; yi++) {
-        const py = (ny - 1 - yi) * ch;
-        for (let xi = 0; xi < nx; xi++) {
-          const v = s.value.z[yi]?.[xi];
-          const t = span[1] > span[0] && v != null ? (v - span[0]) / (span[1] - span[0]) : 0.5;
-          ctx.fillStyle = v == null ? grid : viridis(t);
-          ctx.globalAlpha = v == null ? 0.12 : 0.85;
-          ctx.fillRect(xi * cw, py, cw + 1, ch + 1);
-        }
-      }
-    // Each cell takes its verdict's look: a fill (the status tokens, softened) and a pattern, so
-    // the four verdicts read apart without colour too. A cell read beyond a device's table is
-    // undetermined, like any cell with no answer. paramY min sits at the BOTTOM (yi = 0 → last
-    // drawn row), the usual design-plane orientation.
-    else
-      for (let yi = 0; yi < ny; yi++) {
-        const py = (ny - 1 - yi) * ch;
-        for (let xi = 0; xi < nx; xi++) {
-          const v = s.verdicts[yi]?.[xi] ?? 'undetermined';
-          const fill = MAP_FILL[v];
-          ctx.fillStyle = token(cs, fill.colour);
-          ctx.globalAlpha = fill.alpha;
-          // +1 hides the seam between adjacent same-colour cells under sub-pixel rounding.
-          ctx.fillRect(xi * cw, py, cw + 1, ch + 1);
-          ctx.globalAlpha = 0.45;
-          drawPattern(
-            ctx,
-            LOOK[v].pattern,
-            xi * cw,
-            py,
-            cw + 1,
-            ch + 1,
-            v === 'infeasible' ? token(cs, '--ink') : grid,
-          );
-        }
-      }
-    // A faint reference grid (quintiles) + border, light enough that the cells stay dominant.
-    ctx.globalAlpha = 0.14;
-    ctx.strokeStyle = grid;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    for (let i = 0; i <= 5; i++) {
-      const gx = Math.round((w * i) / 5) + 0.5;
-      const gy = Math.round((h * i) / 5) + 0.5;
-      ctx.moveTo(gx, 0);
-      ctx.lineTo(gx, h);
-      ctx.moveTo(0, gy);
-      ctx.lineTo(w, gy);
-    }
-    ctx.stroke();
-    ctx.globalAlpha = 1;
-  }
-  // Two effects, deliberately split: the observer lives as long as the CANVAS (its
-  // callback reads the current sweep at fire time), while repaints key on the data and
-  // the theme/font epoch. One combined effect would tear down and rebuild the observer
-  // on every slider tick — and double-paint, since observe() fires synchronously.
-  $effect(() => {
-    const canvas = mapEl;
-    if (!canvas) return;
-    const ro = new ResizeObserver(() => {
-      const s = swept2;
-      if (s && s.x.length > 0) drawMap(canvas, s);
+  // ── The 2-D map (SweepMap) sets the design to a cell on click: both values are written into the
+  // sheet as typed values, and the two they replaced are kept so one click takes them back.
+  let mapSet = $state<{
+    from: Record<string, number>;
+    set: Record<string, number>;
+    to: string;
+  } | null>(null);
+  /** The undo is offered only while both values are still the ones the map set: an edit since, or
+   *  another pair of params swept, retires it rather than letting it overwrite newer work. */
+  const mapUndo = $derived(
+    mapSet &&
+      Object.entries(mapSet.set).every(
+        ([n, v]) =>
+          (n === active || n === active2) && cfg.params.find((p) => p.name === n)?.value === v,
+      )
+      ? mapSet
+      : null,
+  );
+  function setValues(values: Record<string, number>): void {
+    onChange({
+      ...cfg,
+      params: cfg.params.map((p) => (p.name in values ? { ...p, value: values[p.name] } : p)),
     });
-    ro.observe(canvas);
-    return () => ro.disconnect();
-  });
-  // styleVersion is read (always ≥ 0) only to register the dependency, so a theme flip
-  // that changes the colour tokens triggers a redraw.
-  $effect(() => {
-    const canvas = mapEl;
-    const s = swept2;
-    if (styleVersion >= 0 && canvas && s && s.x.length > 0) drawMap(canvas, s);
-  });
+  }
+  function setFromMap(x: number, y: number): void {
+    const from: Record<string, number> = {};
+    for (const n of [active, active2]) {
+      const p = cfg.params.find((q) => q.name === n);
+      if (p) from[n] = p.value;
+    }
+    const unit = (n: string) => cfg.params.find((q) => q.name === n)?.unit ?? '';
+    const set = { [active]: x, [active2]: y };
+    mapSet = {
+      from,
+      set,
+      to: `${active} = ${valueWithUnit(x, unit(active))}, ${active2} = ${valueWithUnit(y, unit(active2))}`,
+    };
+    setValues(set);
+  }
+  function undoMapSet(): void {
+    if (mapUndo) setValues(mapUndo.from);
+    mapSet = null;
+  }
 </script>
 
 {#snippet paramRow(p: SheetVar)}
@@ -2772,14 +2606,24 @@
 {/snippet}
 
 {#snippet picker()}
-  <select class="rm" onchange={pickSheet} title={CONTROL_HELP.sheet}>
-    <option value="" selected>sheet…</option>
+  <!-- The sheet's one picker: a library sheet loads into this one; an open sheet is shown. -->
+  <select class="rm" onchange={pickSheet} title={CONTROL_HELP.sheet} data-sheet-select>
+    <option value="" selected={!open?.titles.length}>sheet…</option>
     {#each menu as g, gi}
       <optgroup label={g.label}>
         {#each g.sheets as s, si}<option value={`${gi}:${si}`}>{menuLabel(s)}</option>{/each}
       </optgroup>
     {/each}
+    {#if open?.titles.length}
+      <optgroup label="Open sheets">
+        {#each open.titles as t, i (i)}<option value={`open:${i}`} selected={i === open.active}
+            >{t || 'untitled sheet'}</option
+          >{/each}
+      </optgroup>
+    {/if}
   </select>
+  {#if open?.titles.length}<span class="sopen" data-sheets-open>{open.titles.length} open</span
+    >{/if}
 {/snippet}
 
 <div class="sheet">
@@ -2847,9 +2691,8 @@
           {/if}
         {/if}
         {#if hasCompliance}
-          <span class="compb {complianceClass}" title={complianceTitle} data-compliance
-            >{complianceText}</span
-          >
+          <!-- A count, in a neutral outline: the rows below carry which corners fail. -->
+          <span class="compb" title={complianceTitle} data-compliance>{complianceText}</span>
         {/if}
         <span class="sgap"></span>
         <span class="snotes">
@@ -3417,31 +3260,17 @@
       </p>
     {/if}
 
-    {#if sensLines}
-      <div class="ssens">
-        <span class="glabel" title={CONTROL_HELP.sensitivity}>sensitivities</span>
-        {#if focusCheck}
-          <p class="scap">
-            how <b>{checkIdText(focusCheck.id)}</b>’s margin moves per {SENSITIVITY_REL_STEP * 100}%
-            step of each knob, in that check’s own units — ↑ raises the knob, ↓ lowers it
-          </p>
-          {#each sensLines.knobs as k}
-            <div class="skline" title="step {fmt(k.step)} on {k.param}">
-              <code>{k.param}</code>
-              <span>↑ {signedFmt(k.plus)}</span>
-              <span>↓ {signedFmt(k.minus)}</span>
-            </div>
-          {/each}
-          {#each sensLines.blocked as b}
-            <div class="skline dead"><code>{b.param}</code><span>{b.why}</span></div>
-          {/each}
-          {#if !sensLines.knobs.length && !sensLines.blocked.length}
-            <div class="skline dead">this sheet has no free design knob to probe</div>
-          {/if}
-        {:else}
-          <div class="skline dead">no hard check reports a finite margin to rank knobs against</div>
-        {/if}
-      </div>
+    {#if sens && focusCheck}
+      <SensitivityView
+        rows={sens}
+        focus={focusCheck}
+        params={cfg.params}
+        checkText={checkIdText}
+        whyText={(why) => namingRangeEnds(why, endNames)}
+        at={refKey ? condLabel(refKey) : ''}
+      />
+    {:else if sens}
+      <p class="feas">No hard check reports a finite margin to rank the knobs against.</p>
     {/if}
     {#if sens}
       <DecisionsView rows={sens} />
@@ -3577,22 +3406,26 @@
                   {@const note = checkNote.get(r.id)}
                   {@const w = worstByCheck?.get(r.id)}
                   {@const worstFails = w !== undefined && w.marginPct < 0}
+                  <!-- Over several corners the mark follows the worst case: a check that holds
+                       here and fails at another corner reads as failing. -->
+                  {@const shown = worstFails ? 'fail' : r.status}
                   {@const key = `check:${r.id}`}
                   <tr
-                    class="st-{r.status} {g.cls}"
+                    class="st-{shown} {g.cls}"
                     class:advisory={r.kind === 'advisory'}
-                    class:hl={(r.status === 'fail' || worstFails) && r.kind !== 'advisory'}
+                    class:hl={shown === 'fail' && r.kind !== 'advisory'}
                     title={checkTitle(r)}
                     data-item={itemKey({ kind: 'requirement', path: [], name: r.id })}
                   >
                     <td class="name"
                       ><span
-                        class="g {STATUS_GLYPH[r.status]}"
-                        title={r.status === 'amber'
+                        class="g {STATUS_GLYPH[shown]}"
+                        data-mark={shown}
+                        title={shown === 'amber'
                           ? CONTROL_HELP.amber
-                          : r.status === 'na'
+                          : shown === 'na'
                             ? CONTROL_HELP.checkNa
-                            : undefined}>{CHIP[r.status]}</span
+                            : undefined}>{CHIP[shown]}</span
                       >{#if note || (r.detail && r.status !== 'na')}<button
                           type="button"
                           class="rid rnote"
@@ -3653,8 +3486,21 @@
       </div>
 
       {#if res.rangeEnds?.length}
+        <!-- The design point's entry reads the same point the compliance count reads. -->
+        {@const dpt = refRun?.points[0]}
+        {@const dv = dpt ? POINT_WORD[dpt.state] : 'not-calculated'}
+        {@const dlook = lookOf(dv === 'not-calculated' ? undefined : dv)}
+        {@const dline =
+          dpt?.state === 'complies' ? undefined : dpt?.error ? undefined : reasonLines[0]}
         <div class="sedges">
           <span class="glabel" title={CONTROL_HELP.operatingRange}>corners</span>
+          <!-- The design point is a corner too: the compliance count includes it, so the list
+               does. -->
+          <span class="sedge" data-design-point data-verdict={dv}>
+            <span class="vbadge {dlook.cls}">{dlook.glyph} {VERDICT_WORDS[dv]}</span>
+            {designPointName(res.values)}
+            {#if dline}<i>{@render line(dline)}</i>{:else if dpt?.error}<i>{dpt.error}</i>{/if}
+          </span>
           {#each res.rangeEnds as e (e.name)}
             {@const lines = rangeEndLines(e)}
             {@const v = e.verdict?.verdict}
@@ -3719,71 +3565,29 @@
     {/if}
 
     {#if twoD && swept2 && swept2.x.length}
-      {#if swept2.valueNotNamed}
-        <div class="scap" data-map-not-named={swept2.valueNotNamed.name}>
-          {swept2.valueNotNamed.message}
-        </div>
-      {/if}
-      {#if swept2.value}
-        <div class="scap" data-map-value={swept2.value.name}>
-          {#if mapSpan}
-            The colour of each cell is <b>{swept2.value.name}</b> across <b>{active}</b> ×
-            <b>{active2}</b>, from {formatQuantity(mapSpan[0], swept2.value.unit)} (dark) to
-            {formatQuantity(mapSpan[1], swept2.value.unit)} (bright).
-          {:else}
-            No cell of this plane determines <b>{swept2.value.name}</b>.
-          {/if}
-          A cell is grey where the result reads a device that is read beyond its table there, or a value
-          the solve did not find.
-        </div>
-      {:else}
-        <div class="scap">
-          <b>{active}</b> × <b>{active2}</b>: each cell is one design, sized at its own values ({active}
-          to the right, {active2} up).
-        </div>
-      {/if}
       {#if rangeCount && swept2.range !== 'checked'}
         <div class="scap" data-range-not-checked>
           {cornerParamsText}
           {stayWords} in every cell. To check the corners too, tick “Also check each design at the {cornersWords}”.
         </div>
       {/if}
-      <div class="smap">
-        <div class="smy" data-axis-title="y">
-          {axisTitle(active2, swept2.unitY)}, {fmt(swept2.y[0])} to {fmt(
-            swept2.y[swept2.y.length - 1],
-          )}
-        </div>
-        <canvas
-          class="smapc"
-          bind:this={mapEl}
-          data-map-verdicts={mapCounts(swept2)}
-          title={mapTip}
-          onmousemove={(e) => (mapTip = cellTip(e))}
-          onmouseleave={() => (mapTip = '')}
-        ></canvas>
-        <div class="smx" data-axis-title="x">
-          {axisTitle(active, swept2.unitX)}, {fmt(swept2.x[0])} to {fmt(
-            swept2.x[swept2.x.length - 1],
-          )}
-        </div>
-      </div>
-      {#if !swept2.value}
-        <div class="slegend" data-map-legend>
-          {#each MAP_ORDER as v (v)}
-            <span class="litem" data-legend={v}
-              ><canvas class="lswatch" use:swatch={v} width="28" height="20"></canvas>{LOOK[v]
-                .glyph}
-              {VERDICT_WORDS[v]}</span
-            >
-          {/each}
-        </div>
-        <p class="feas" data-map-caption>
-          {#if bindingIds.length}
-            The requirements that fail on this plane are {bindingIds.join(' and ')}.
-          {:else}
-            No hard requirement fails on this plane.
-          {/if}
+      <SweepMap
+        map={swept2}
+        xName={active}
+        yName={active2}
+        design={{
+          x: cfg.params.find((p) => p.name === active)?.value,
+          y: cfg.params.find((p) => p.name === active2)?.value,
+        }}
+        {styleVersion}
+        beyond={(r) => `${r.device === OWN_DEVICE ? '' : `"${r.device}": `}${beyondText(r)}`}
+        checkText={checkIdText}
+        onSet={setFromMap}
+      />
+      {#if mapUndo}
+        <p class="feas" data-map-set>
+          Set from the map: {mapUndo.to}.
+          <button type="button" class="rm" onclick={undoMapSet}>undo</button>
         </p>
       {/if}
     {:else if active && chartData && !twoD && swept}
@@ -3916,6 +3720,11 @@
 {/if}
 
 <style>
+  .sopen {
+    font-size: 0.8125rem;
+    color: var(--muted);
+    white-space: nowrap;
+  }
   /* The sheet panel in the shared system: 13 px rows on a 21 px rhythm, values in monospace,
      group heads in sentence case, status colours only beside a glyph and a word. Sizes are
      multiplied by the panel text scale. */
@@ -4004,13 +3813,11 @@
     color: var(--muted);
   }
   .feasb.ok,
-  .compb.ok,
   .wireb.ok,
   .sedge.ok {
     color: var(--ok);
   }
   .feasb.no,
-  .compb.no,
   .sedge.no {
     color: var(--fail);
   }
@@ -4020,7 +3827,6 @@
   }
   /* A point that was not run, or that could not be answered: neither status colour. */
   .sedge.skip,
-  .compb.skip,
   .wireb.skip,
   .feasb.skip {
     color: var(--faint);
@@ -4957,84 +4763,6 @@
     color: var(--muted);
   }
 
-  /* ---------- Sensitivities */
-  .ssens {
-    display: flex;
-    flex-direction: column;
-    padding: var(--s-1) var(--s-2);
-    border: 1px solid var(--rule);
-    border-radius: var(--r-panel);
-  }
-  .skline {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 0 var(--s-4);
-    font-family: var(--mono);
-  }
-  .skline code {
-    min-width: 7rem;
-  }
-  .skline.dead {
-    color: var(--faint);
-    font-family: inherit;
-  }
-
-  /* 2-D feasibility heatmap: axis labels frame an imperative canvas painted from the status tokens. */
-  .slegend {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.2rem 0.8rem;
-    font-size: calc(0.72rem * var(--text-scale));
-  }
-  .litem {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.25rem;
-  }
-  .lswatch {
-    width: 14px;
-    height: 10px;
-    border: 1px solid var(--field-edge);
-  }
-  .smap {
-    display: grid;
-    grid-template-columns: auto 1fr;
-    /* minmax(0, …): the canvas's own pixel size must not grow its row past the box, or it
-       covers the axis label and the caption below it. */
-    grid-template-rows: minmax(0, 1fr) auto;
-    gap: 0.2rem;
-    height: 220px;
-    min-width: 0;
-  }
-  .smy {
-    grid-column: 1;
-    grid-row: 1;
-    writing-mode: vertical-rl;
-    transform: rotate(180deg);
-    justify-self: center;
-    align-self: center;
-    font-size: calc(0.72rem * var(--text-scale));
-    color: var(--muted);
-    white-space: nowrap;
-  }
-  .smapc {
-    grid-column: 2;
-    grid-row: 1;
-    width: 100%;
-    height: 100%;
-    min-width: 0;
-    border: 1px solid var(--rule);
-    border-radius: 3px;
-  }
-  .smx {
-    grid-column: 2;
-    grid-row: 2;
-    text-align: center;
-    font-size: calc(0.72rem * var(--text-scale));
-    color: var(--muted);
-    white-space: nowrap;
-  }
   .scap,
   .sdelivered {
     font-size: calc(0.76rem * var(--text-scale));

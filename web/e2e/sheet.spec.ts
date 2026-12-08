@@ -192,7 +192,8 @@ test('design sheet: switching the example replaces the doc; a removed sheet is g
   // The example picker offers the vetted sheets and (re)loads one without typing.
   await pickSheet(sp, 'Single NMOS gm/ID sizing');
   await expect(sp.locator('.srules tr')).not.toHaveCount(0);
-  await expect(sp.locator('.shead select.rm')).toHaveValue(''); // snaps back to the placeholder
+  // The picker snaps back to the sheet shown, the one sheet open.
+  await expect(sp.locator('.shead select.rm')).toHaveValue('open:0');
 
   // Removing the sheet panel drops it.
   await sp.locator('.ptools .rm', { hasText: '×' }).click();
@@ -486,7 +487,7 @@ test('design sheet: a second sweep param renders a 2-D feasibility heatmap, pers
   const canvas = sp.locator('.smapc');
   await expect(canvas).toBeVisible();
   await expect(sp.locator('.pchart')).toHaveCount(0);
-  await expect(sp.locator('.scap')).toContainText('×');
+  await expect(sp.locator('[data-sweep-map]')).toContainText('Each cell is one design');
 
   // The heatmap canvas has a real (nonzero) size.
   const box = await canvas.boundingBox();
@@ -1443,8 +1444,11 @@ test('operating range: chips report each range end; an end the solve cannot reac
   // The 5T claims a CM range; the engine checks both ends on every evaluation and the
   // panel reports one chip per range end. (Whether they read ✓ or ✗ on the demo device is the
   // demo's business — budgets are tuned for real tables — the report SHAPE is the contract.)
-  const chips = sp.locator('.sedge');
+  const chips = sp.locator('.sedge[data-range-end]');
   await expect(chips).toHaveCount(2);
+  // The design point is listed first, as the third corner the compliance count includes.
+  await expect(sp.locator('.sedge')).toHaveCount(3);
+  await expect(sp.locator('.sedge').first()).toHaveAttribute('data-design-point', '');
   // Each end is named as the corner it is, by the value the axis takes there, never the bare name
   // alone; the two ends read apart.
   await expect(chips.nth(0)).toHaveAttribute('data-range-end', 'CM_dc=lo');
@@ -1462,11 +1466,15 @@ test('operating range: chips report each range end; an end the solve cannot reac
   await expect(sp.locator('.sedges .glabel')).toHaveText('corners');
   // The second question has its own badge, a count of points: the centre and the two ends.
   // On the demo device the design misses its offset target where it is sized and at both ends.
-  await expect(sp.locator('[data-compliance]')).toHaveText('complies at 0 of 3 corners · 3 fail');
+  await expect(sp.locator('[data-compliance]')).toHaveText('Complies at 0 of 3 corners · 3 fail');
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
   await expect(sp.locator('[data-verdict-reason]')).toContainText('offset-spec');
   await expect(chips.nth(0)).toHaveAttribute('data-verdict', 'non-compliant');
   await expect(chips.nth(1)).toHaveAttribute('data-verdict', 'non-compliant');
+  // The three failing corners the count names are the three the list shows.
+  const dp = sp.locator('.sedge[data-design-point]');
+  await expect(dp).toHaveAttribute('data-verdict', 'non-compliant');
+  await expect(dp).toContainText(/design point, CM_dc = [\d.]+ m?V \S/);
   await sp.locator('.swsel select').selectOption('CM_dc');
   // The range ends join the sweep only with its range-points switch on.
   await sp.locator('[data-sweep-range]').check();
@@ -1479,6 +1487,15 @@ test('operating range: chips report each range end; an end the solve cannot reac
   // With a range there is more than one point to read, so every check row says where it is
   // tightest — at this one condition, its own operating point or a named range end.
   await expect(sp.locator('[data-worst-at="offset-spec"]')).toContainText(/^worst .+ at tt/);
+  // An advisory check that holds at the design point and fails at a range end reads by its worst
+  // case: the failing mark, still grey as advisory, and its worst margin in red.
+  const sat = sp.locator('.srules tr:has([data-worst-at="input-sat-margin"])');
+  await expect(sat).toHaveClass(/advisory/);
+  await expect(sat.locator('.rmar')).toHaveText(/^\+/);
+  await expect(sat.locator('[data-worst-at="input-sat-margin"]')).toHaveText(/^worst -\d+% at /);
+  await expect(sat.locator('[data-worst-at="input-sat-margin"]')).toHaveClass(/neg/);
+  await expect(sat.locator('.g')).toHaveAttribute('data-mark', 'fail');
+  await expect(sat.locator('.g')).toHaveText('✗');
 
   // Make the low end unreachable: no tail-node position produces CM_in = 0.3 (the demo
   // table's diode drop alone exceeds it). Nothing was measured there, so the chip is neither
@@ -1490,7 +1507,7 @@ test('operating range: chips report each range end; an end the solve cannot reac
   await expect(chips.nth(0)).toContainText('? undetermined');
   await expect(chips.nth(0)).toContainText('because');
   await expect(sp.locator('[data-compliance]')).toHaveText(
-    'complies at 0 of 3 corners · 2 fail · 1 undetermined',
+    'Complies at 0 of 3 corners · 2 fail · 1 undetermined',
   );
 });
 
@@ -1624,7 +1641,7 @@ test('operating range: a range end that was not run reads as a question nobody a
   await page.getByRole('button', { name: '+ sheet' }).click();
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, '5T OTA');
-  const chips = sp.locator('.sedge');
+  const chips = sp.locator('.sedge[data-range-end]');
   await expect(chips).toHaveCount(2);
 
   // Push the CENTRE past what the tail node can produce (still inside the sliders, so this is
@@ -1663,7 +1680,7 @@ test('operating range: a range end that was not run reads as a question nobody a
   // (asked, unanswered) apart from the two ends (never asked).
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
   await expect(sp.locator('[data-compliance]')).toHaveText(
-    'complies at 0 of 3 corners · 1 undetermined · 2 not calculated',
+    'Complies at 0 of 3 corners · 1 undetermined · 2 not calculated',
   );
   await expect(sp.locator('[data-not-evaluated]')).toContainText('The run is not complete.');
 
@@ -1688,22 +1705,34 @@ test('design sheet: the sensitivity readout ranks the knobs that move the bindin
 
   // Nothing is computed until asked: every knob costs two full re-evaluations, so the readout
   // must never ride along with the badge.
-  await expect(sp.locator('.ssens')).toHaveCount(0);
+  await expect(sp.locator('[data-sensitivity-view]')).toHaveCount(0);
 
   await sp.locator('.sensb').click();
-  const sens = sp.locator('.ssens');
+  const sens = sp.locator('[data-sensitivity-view]');
   await expect(sens).toBeVisible();
   // The default example fails `headroom` at gm/ID = 12 (V* ≈ 167 mV under a 200 mV floor), so
   // that is the check the knobs are ranked against — the same one the badge names.
-  await expect(sens.locator('.scap')).toContainText('headroom');
+  await expect(sens.locator('.cap')).toContainText('headroom');
 
-  // One line per design knob, ranked by how far it moves that margin over a common fractional
-  // step. V* = 2/(gm/ID) depends on the efficiency knob and not at all on L, so gm_id leads.
-  const lines = sens.locator('.skline');
-  await expect(lines).toHaveCount(2);
-  await expect(lines.first().locator('code')).toHaveText('gm_id');
-  await expect(lines.first()).toContainText('↑');
-  await expect(lines.first()).toContainText('↓');
+  // One row per design knob, ranked by how far it moves that margin over a common fractional
+  // step. V* = 2/(gm/ID) depends on the efficiency knob and not at all on L, so gm_id leads, and
+  // L's cell for headroom reads a faint zero rather than an empty one.
+  const rows = sens.locator('tbody tr');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first()).toHaveAttribute('data-knob', 'gm_id');
+  await expect(rows.first().locator('[data-helps]')).toHaveText(/^[↑↓] (raise|lower)$/);
+  await expect(rows.first().locator('[data-margin-step]')).toHaveText(/^[+−]/);
+  // The limiting requirement leads the columns.
+  await expect(sens.locator('thead th').nth(4)).toContainText('headroom');
+  // Ranked by the size of the limiting margin's change for the step up, largest first.
+  const steps = await sens
+    .locator('[data-margin-step]')
+    .evaluateAll((els) => els.map((e) => Number(e.getAttribute('data-margin-step'))));
+  expect(steps).toEqual([...steps].sort((a, b) => b - a));
+  // It fails here, so its columns are tinted as failing; L does nothing to headroom, and says so
+  // with a faint zero rather than an empty cell.
+  await expect(sens).toHaveClass(/failing/);
+  await expect(sens.locator('tr[data-knob="L"] td.zero').first()).toHaveText('0.00');
   await page.screenshot({ path: `${SCREENS}/sheet-sensitivity.png`, fullPage: true });
 
   // It is a snapshot of one operating point: moving the design retires it rather than letting a
@@ -1711,7 +1740,7 @@ test('design sheet: the sensitivity readout ranks the knobs that move the bindin
   const gmId = sp.locator('.svar[data-param="gm_id"] .num');
   await gmId.fill('8');
   await gmId.blur();
-  await expect(sp.locator('.ssens')).toHaveCount(0);
+  await expect(sp.locator('[data-sensitivity-view]')).toHaveCount(0);
 
   expect(errors).toEqual([]);
 });
@@ -1887,19 +1916,18 @@ test('design sheet: a stored panel restored without a check gives no verdict unt
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   page.on('pageerror', (e) => errors.push(String(e)));
 
-  type StoredDash = {
-    tabs: {
-      panels: {
-        render: string;
-        sheet?: { checks: { id: string; kind: string; note?: unknown }[] };
-      }[];
-    }[];
+  type StoredPanel = {
+    render: string;
+    sheet?: { checks: { id: string; kind: string; note?: unknown }[] };
   };
+  type StoredDash = { tabs: { panels: StoredPanel[] }[]; sheets?: StoredPanel[] };
   /** The stored sheet panel's checks, as localStorage holds them. */
   const storedChecks = () =>
     page.evaluate(() => {
-      const dash = JSON.parse(localStorage.getItem('gmid.dash.v3') ?? '{"tabs":[]}') as StoredDash;
-      const p = dash.tabs.flatMap((t) => t.panels).find((x) => x.render === 'sheet');
+      const dash = JSON.parse(localStorage.getItem('gmid.dash.v4') ?? '{"tabs":[]}') as StoredDash;
+      const p = [...dash.tabs.flatMap((t) => t.panels), ...(dash.sheets ?? [])].find(
+        (x) => x.render === 'sheet',
+      );
       return (p?.sheet?.checks ?? []).map((c) => `${c.id}:${c.kind}`);
     });
 
@@ -1917,12 +1945,11 @@ test('design sheet: a stored panel restored without a check gives no verdict unt
   // does not read. Restored without that check the design would read feasible, so the panel gives
   // no verdict at all — no badge, no rows — names the check, and saves nothing over the stored copy.
   await page.evaluate(() => {
-    const dash = JSON.parse(localStorage.getItem('gmid.dash.v3') ?? '{}') as StoredDash;
-    for (const tab of dash.tabs)
-      for (const p of tab.panels)
-        if (p.render === 'sheet' && p.sheet)
-          for (const c of p.sheet.checks) if (c.id === 'headroom') c.kind = 'contract';
-    localStorage.setItem('gmid.dash.v3', JSON.stringify(dash));
+    const dash = JSON.parse(localStorage.getItem('gmid.dash.v4') ?? '{}') as StoredDash;
+    for (const p of [...dash.tabs.flatMap((t) => t.panels), ...(dash.sheets ?? [])])
+      if (p.render === 'sheet' && p.sheet)
+        for (const c of p.sheet.checks) if (c.id === 'headroom') c.kind = 'contract';
+    localStorage.setItem('gmid.dash.v4', JSON.stringify(dash));
   });
   await page.reload();
   await loadDemo(page);
@@ -1966,11 +1993,14 @@ test('design sheet: a stored panel restored without prose only is evaluated, say
 
   type StoredDash = {
     tabs: { panels: { render: string; sheet?: { checks: { note?: unknown }[] } }[] }[];
+    sheets?: { render: string; sheet?: { checks: { note?: unknown }[] } }[];
   };
   const storedNote = () =>
     page.evaluate(() => {
-      const dash = JSON.parse(localStorage.getItem('gmid.dash.v3') ?? '{"tabs":[]}') as StoredDash;
-      const p = dash.tabs.flatMap((t) => t.panels).find((x) => x.render === 'sheet');
+      const dash = JSON.parse(localStorage.getItem('gmid.dash.v4') ?? '{"tabs":[]}') as StoredDash;
+      const p = [...dash.tabs.flatMap((t) => t.panels), ...(dash.sheets ?? [])].find(
+        (x) => x.render === 'sheet',
+      );
       return p?.sheet?.checks[0]?.note;
     });
 
@@ -1982,10 +2012,10 @@ test('design sheet: a stored panel restored without prose only is evaluated, say
   );
   // A note this build cannot read (a number where it reads text): prose, which no verdict reads.
   await page.evaluate(() => {
-    const dash = JSON.parse(localStorage.getItem('gmid.dash.v3') ?? '{}') as StoredDash;
-    for (const tab of dash.tabs)
-      for (const p of tab.panels) if (p.render === 'sheet' && p.sheet) p.sheet.checks[0].note = 42;
-    localStorage.setItem('gmid.dash.v3', JSON.stringify(dash));
+    const dash = JSON.parse(localStorage.getItem('gmid.dash.v4') ?? '{}') as StoredDash;
+    for (const p of [...dash.tabs.flatMap((t) => t.panels), ...(dash.sheets ?? [])])
+      if (p.render === 'sheet' && p.sheet) p.sheet.checks[0].note = 42;
+    localStorage.setItem('gmid.dash.v4', JSON.stringify(dash));
   });
   await page.reload();
   await loadDemo(page);
@@ -2011,7 +2041,7 @@ test('dashboard: a saved layout the loader cannot read whole is kept, not saved 
   /** The stored first tab's panel count and its sixth panel's X axis. */
   const stored = () =>
     page.evaluate(() => {
-      const dash = JSON.parse(localStorage.getItem('gmid.dash.v3') ?? '{"tabs":[]}') as StoredDash;
+      const dash = JSON.parse(localStorage.getItem('gmid.dash.v4') ?? '{"tabs":[]}') as StoredDash;
       const panels = dash.tabs[0]?.panels ?? [];
       return { count: panels.length, x5: panels[5]?.xExpr };
     });
@@ -2019,14 +2049,14 @@ test('dashboard: a saved layout the loader cannot read whole is kept, not saved 
   await page.goto('/');
   await loadDemo(page);
   // A panel of the user's own (the canonical ones are regenerated for every device anyway).
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await page.getByRole('button', { name: '+ panel', exact: true }).click();
   await expect(page.locator('.grid .panel')).toHaveCount(6);
   await expect.poll(async () => (await stored()).count).toBe(6);
   // Its axis written in a shape this build does not read.
   await page.evaluate(() => {
-    const dash = JSON.parse(localStorage.getItem('gmid.dash.v3') ?? '{}') as StoredDash;
+    const dash = JSON.parse(localStorage.getItem('gmid.dash.v4') ?? '{}') as StoredDash;
     dash.tabs[0].panels[5].xExpr = { expr: '' };
-    localStorage.setItem('gmid.dash.v3', JSON.stringify(dash));
+    localStorage.setItem('gmid.dash.v4', JSON.stringify(dash));
   });
   await page.reload();
   await loadDemo(page);
@@ -2034,14 +2064,14 @@ test('dashboard: a saved layout the loader cannot read whole is kept, not saved 
   await expect(line).toContainText('tabs[0].panels[5]');
   await expect(page.locator('.grid .panel')).toHaveCount(5);
   // A change on the dashboard is not saved while the stored layout is held.
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await page.getByRole('button', { name: '+ panel', exact: true }).click();
   await expect(page.locator('.grid .panel')).toHaveCount(6);
   await expect.poll(stored).toEqual({ count: 6, x5: { expr: '' } });
 
   // Keeping the layout saves it as it is now.
   await line.locator('[data-layout-keep]').click();
   await expect(line).toHaveCount(0);
-  await expect.poll(stored).toEqual({ count: 6, x5: '' });
+  await expect.poll(stored).toEqual({ count: 6, x5: 'gm_id' });
 
   expect(errors).toEqual([]);
 });
@@ -2053,11 +2083,16 @@ test('design sheet: a stored panel whose sheet cannot be read at all opens refus
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   page.on('pageerror', (e) => errors.push(String(e)));
 
-  type StoredDash = { tabs: { panels: { render: string; sheet?: unknown }[] }[] };
+  type StoredDash = {
+    tabs: { panels: { render: string; sheet?: unknown }[] }[];
+    sheets?: { render: string; sheet?: unknown }[];
+  };
   const storedSheet = () =>
     page.evaluate(() => {
-      const dash = JSON.parse(localStorage.getItem('gmid.dash.v3') ?? '{"tabs":[]}') as StoredDash;
-      return dash.tabs.flatMap((t) => t.panels).find((x) => x.render === 'sheet')?.sheet;
+      const dash = JSON.parse(localStorage.getItem('gmid.dash.v4') ?? '{"tabs":[]}') as StoredDash;
+      return [...dash.tabs.flatMap((t) => t.panels), ...(dash.sheets ?? [])].find(
+        (x) => x.render === 'sheet',
+      )?.sheet;
     });
 
   await page.goto('/');
@@ -2067,10 +2102,10 @@ test('design sheet: a stored panel whose sheet cannot be read at all opens refus
     'Single NMOS gm/ID sizing',
   );
   await page.evaluate(() => {
-    const dash = JSON.parse(localStorage.getItem('gmid.dash.v3') ?? '{}') as StoredDash;
-    for (const tab of dash.tabs)
-      for (const p of tab.panels) if (p.render === 'sheet') p.sheet = 'not a sheet';
-    localStorage.setItem('gmid.dash.v3', JSON.stringify(dash));
+    const dash = JSON.parse(localStorage.getItem('gmid.dash.v4') ?? '{}') as StoredDash;
+    for (const p of [...dash.tabs.flatMap((t) => t.panels), ...(dash.sheets ?? [])])
+      if (p.render === 'sheet') p.sheet = 'not a sheet';
+    localStorage.setItem('gmid.dash.v4', JSON.stringify(dash));
   });
   await page.reload();
   await loadDemo(page);
@@ -2215,11 +2250,19 @@ test('design sheet: a run whose own search failed is still swept and mapped, eac
     'No hard requirement fails on this plane.',
   );
   await expect(sp.locator('[data-map-legend] [data-legend]')).toHaveText([
-    /feasible$/,
+    /margin 0 to \+60 %, faint to strong$/,
     /non-compliant$/,
-    /undetermined$/,
     /infeasible$/,
+    /undetermined$/,
+    /the design as set$/,
   ]);
+  // Under the pointer, an undetermined cell says why, in the words the verdict itself gives.
+  const box = (await map.boundingBox())!;
+  await map.hover({ position: { x: box.width - 3, y: box.height / 2 } });
+  await expect(map).toHaveAttribute(
+    'title',
+    /: undetermined\nThe verdict is undetermined, because /,
+  );
 });
 
 test('design sheet: a sweep across the end of the table says where the table ends, on the line and on the map', async ({
@@ -2283,9 +2326,13 @@ test('design sheet: a sweep across the end of the table says where the table end
   await expect(sp.locator('[data-map-legend]')).toContainText('undetermined');
   const box = (await canvas.boundingBox())!;
   await canvas.hover({ position: { x: box.width - 3, y: box.height / 2 } });
-  await expect(canvas).toHaveAttribute('title', /^undetermined\n[^\n]+\nvds = /);
+  // The cell's place and verdict, then its read beyond the table.
+  await expect(canvas).toHaveAttribute('title', /^VD = [^\n]+: undetermined\n(?:[^\n]+\n)?vds = /);
   await canvas.hover({ position: { x: 3, y: box.height / 2 } });
-  await expect(canvas).toHaveAttribute('title', /^feasible\n/);
+  await expect(canvas).toHaveAttribute(
+    'title',
+    /^VD = [^\n]+: feasible, \S+ limits at [+−-]?\d+ ?%/,
+  );
 
   expect(errors).toEqual([]);
 });
@@ -2421,7 +2468,7 @@ test('design sheet: a sweep plots a named result of the sheet, as a curve and ac
   // With a second param, each cell of the map is coloured by the same result.
   await sp.locator('.swsel2 select').selectOption('L');
   const mapCaption = sp.locator('[data-map-value="GBW"]');
-  await expect(mapCaption).toContainText(/^The colour of each cell is GBW across gm_id × L, from /);
+  await expect(mapCaption).toContainText(/^Each cell is coloured by GBW, from\s/);
   await expect(sp.locator('.smapc')).toBeVisible();
   await sp.locator('.smap').screenshot({ path: `${SCREENS}/map-named-result.png` });
 
@@ -2632,4 +2679,14 @@ test('design sheet: a value field that cannot be read is marked invalid and keep
   await expect(
     page.locator('.grid .panel').last().locator('.svar[data-param="CL"] .num'),
   ).toHaveValue('2 pF');
+});
+
+test('a margin under half a percent keeps its sign and first digit', async ({ page }) => {
+  await page.goto('/');
+  // The one formatter every margin goes through, read from the page's own module.
+  const shown = await page.evaluate(async (path) => {
+    const { pct } = (await import(path)) as { pct: (v: number) => string };
+    return [pct(-0.0022), pct(-0.00022), pct(0.004), pct(-0.123), pct(0), pct(-2e-16)];
+  }, '/src/eng.ts');
+  expect(shown).toEqual(['-0.2%', '-0.02%', '+0.4%', '-12%', '+0%', '-<0.0001%']);
 });

@@ -1,4 +1,9 @@
-import { BASE_QUANTITIES, DERIVED_QUANTITIES, PROVIDE_SEP } from '@gmid/mostab-core';
+import {
+  BASE_QUANTITIES,
+  DERIVED_QUANTITIES,
+  PROVIDE_SEP,
+  formatQuantity,
+} from '@gmid/mostab-core';
 
 // Pretty quantity labels with subscripts, for DISPLAY only (axis labels, table headers)
 // — rendered via Svelte's {@html}. Editor inputs keep the raw keys (you can't type a
@@ -207,3 +212,11 @@ export const qPlain = (expr: string): string =>
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"');
+
+/** A value with its unit, for a quantity whose unit may be a reciprocal: `12 /V` where the unit is
+ *  `1/V` (an SI prefix on a reciprocal reads wrongly, so its number is written plainly), else as
+ *  formatQuantity writes it — `500 nm`, `20 µA`. */
+export function valueWithUnit(v: number, unit: string): string {
+  if (unit.startsWith('1/')) return `${String(Number(v.toPrecision(4)))} /${unit.slice(2)}`;
+  return formatQuantity(v, unit);
+}
