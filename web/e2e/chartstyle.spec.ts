@@ -404,6 +404,12 @@ test('margin chart: a narrow plot still carries two or more x ticks', async ({ p
   // label inside the plot.
   const routed = placed.filter((p) => p.route);
   expect(routed.length).toBeGreaterThan(0);
+  // Its run lies inside the plot, off the edge where a clipped line runs, so the two read apart.
+  for (const r of routed)
+    expect(
+      Math.abs(r.route![3] - r.route![1]),
+      `${r.name}'s leader leaves the edge`,
+    ).toBeGreaterThanOrEqual(3);
   for (const r of routed)
     for (const p of placed.filter((p) => p.box)) {
       const [x0, y0, x1, y1] = p.box!;
@@ -430,4 +436,21 @@ test('chart: an axis whose unit is a pure number reads plain numbers, never a pr
   expect(ticks.length).toBeGreaterThan(1);
   for (const t of ticks) expect(t).toMatch(/^−?(\d+(\.\d+)?|\d(\.\d+)?e−?\d+)$/);
   expect(ticks.some((t) => t.startsWith('0.'))).toBe(true);
+});
+
+test('chart: a custom expression, its unit undeclared, reads plain ticks as its readout does', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await loadDemo(page);
+  const p0 = page.locator('.grid .panel').first();
+  await pickQuantity(p0.locator('.qpick').first(), '__custom__');
+  const y = p0.locator('.ex').first();
+  await y.fill('gmb/gm');
+  await y.blur();
+  const chart = p0.locator('.pchart').first();
+  await expect(chart).toHaveAttribute('data-y-ticks', /\d/, { timeout: 30_000 });
+  const ticks = JSON.parse((await chart.getAttribute('data-y-ticks')) ?? '[]') as string[];
+  expect(ticks.length).toBeGreaterThan(1);
+  for (const t of ticks) expect(t).toMatch(/^−?(\d+(\.\d+)?|\d(\.\d+)?e−?\d+)$/);
 });

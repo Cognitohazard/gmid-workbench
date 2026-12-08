@@ -854,6 +854,32 @@ export class ChartAdapter {
     const x0 = right + 6 * dpr;
     const maxText = (END_LABEL_MAX_GUTTER - 26) * dpr;
     ctx.textAlign = 'left';
+    /** A gutter leader from an edge exit: in from the edge to the nearest lane, at least 3 px
+     *  inside, where it runs to the plot's right side clear of every label and earlier leader,
+     *  then out to its name. Off the edge itself, it is not taken for a line clipped there. */
+    const edgeRoute = (exitX: number, exitY: number, y: number): number[] => {
+      const up = exitY <= topY + 1;
+      const pad = 2 * dpr;
+      const clear = (x0s: number, y0s: number, x1s: number, y1s: number): boolean =>
+        !boxes.some(
+          (b) =>
+            Math.min(x0s, x1s) < b.x1 + pad &&
+            b.x0 - pad < Math.max(x0s, x1s) &&
+            Math.min(y0s, y1s) < b.y1 + pad &&
+            b.y0 - pad < Math.max(y0s, y1s),
+        );
+      let ly = up ? topY + 3 * dpr : bottomY - 3 * dpr;
+      for (let off = 3 * dpr; off < bbox.height / 2; off += dpr) {
+        const cand = up ? topY + off : bottomY - off;
+        if (clear(exitX, exitY, exitX, cand) && clear(exitX, cand, right, cand)) {
+          ly = cand;
+          break;
+        }
+      }
+      // Later leaders keep off this one's run.
+      boxes.push({ x0: exitX, x1: right, y0: ly - dpr, y1: ly + dpr });
+      return [exitX, exitY, exitX, ly, right, ly, x0 - 2 * dpr, y];
+    };
     for (const { i, exitX, exitY, y, clip, note } of gutter) {
       if (note) {
         words(fitText(ctx, clip ?? '', maxText), x0 + 16 * dpr, y, true);
@@ -863,9 +889,7 @@ export class ChartAdapter {
       }
       const fromEdge = exitX < right - 1;
       const leader = fromEdge || Math.abs(y - exitY) > 2 * dpr;
-      const route = fromEdge
-        ? [exitX, exitY, right, exitY, x0 - 2 * dpr, y]
-        : [right, exitY, x0 - 2 * dpr, y];
+      const route = fromEdge ? edgeRoute(exitX, exitY, y) : [right, exitY, x0 - 2 * dpr, y];
       if (leader) leaderTo(i, ...route);
       swatch(i, x0, y);
       ctx.fillStyle = this.tok.ink;
