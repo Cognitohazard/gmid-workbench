@@ -83,12 +83,19 @@ const onOf = (items: readonly Item[], ref: ItemRef): WithheldOn => {
  *  for a declaration that cannot be solved as written, withheld on the sheet, whose item carries
  *  the cause — and each other param not found, withheld on the one it traces back to. */
 export function searchItems(
-  failures: readonly { failure: SolveFailure; cause: Cause }[],
+  failures: readonly { failure: SolveFailure; cause: Cause; param?: string }[],
   unfound: ReadonlyMap<string, string>,
 ): Item[] {
   const out: Item[] = [];
   const named = new Set<string>();
-  for (const { failure, cause } of failures) {
+  for (const { failure, cause, param } of failures) {
+    // A failure of one param's own statement: that param's item carries it, as validation's
+    // finding about the same statement does.
+    if (param !== undefined) {
+      named.add(param);
+      out.push({ kind: 'search', path: [], name: param, status: 'failed', cause });
+      continue;
+    }
     if (cause.kind === 'not-determined') {
       out.push({ kind: 'sheet', path: [], name: '', status: 'failed', cause });
       continue;
