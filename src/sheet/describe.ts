@@ -48,6 +48,7 @@ import type {
   WithheldOn,
 } from './states';
 import { incompleteOn } from './states';
+import type { StructureFinding, StructureProblem } from './gate';
 import type { ProofReason } from './proof';
 import type { TableCheckRecord } from './tablecheck';
 
@@ -1472,6 +1473,11 @@ function notDeterminedText(d: NotDeterminedData, ref?: ItemRef): Line[] {
           ? t`Range end ${nm(d.names[0])} holds a value that is not valid.`
           : t`The operating range holds an entry that is not valid.`,
       ];
+    case 'over':
+    case 'under':
+    case 'cycle':
+    case 'unresolved':
+      return [head, ...(d.structure ?? []).flatMap(structureLines)];
     case 'netlist':
       // Each finding of the netlist check gives its own lines, in the order raised.
       if (d.netlist?.length)
@@ -1483,6 +1489,73 @@ function notDeterminedText(d: NotDeterminedData, ref?: ItemRef): Line[] {
           : t`The netlist check reports a problem in the wiring of the sheet.`,
       ];
   }
+}
+
+/** The problems the structure gate found, as one message: each one's sentence, then its fix. */
+export const structureMessage = (fs: readonly StructureFinding[]): string =>
+  fs
+    .flatMap(structureLines)
+    .map((l) => lineText(upperFirst(l)))
+    .join(' ');
+
+/** The gate's findings with their fixes, in the words the text module gives them: what a cause's
+ *  data carries, so a reader without the text module has the fix too. */
+export const structureProblems = (fs: readonly StructureFinding[]): StructureProblem[] =>
+  fs.map((f) => ({ ...f, fix: lineText(upperFirst(structureFix(f))) }));
+
+/** What the designer does to remove one problem of the structure gate. */
+function structureFix(f: StructureFinding): Line {
+  const names = (ns: readonly string[], join: 'and' | 'or'): Line =>
+    ns.reduce<Line>(
+      (acc, n, k) =>
+        k === 0 ? [nm(n)] : t`${acc}${k === ns.length - 1 ? ` ${join} ` : ', '}${nm(n)}`,
+      [],
+    );
+  switch (f.why) {
+    case 'unresolved':
+      return f.column
+        ? t`Define ${names(f.names, 'and')}, change ${names(f.relations, 'or')}, or evaluate on a table with a column of that name.`
+        : t`Define ${names(f.names, 'and')}, or change ${names(f.relations, 'or')}.`;
+    case 'over':
+      return f.relations.length > 1
+        ? t`Remove one of the relations of ${names(f.relations, 'and')}, or write it in terms of a value only it reads.`
+        : t`Remove the relation of ${names(f.relations, 'and')}, or write it in terms of a value only it reads.`;
+    case 'under':
+      return f.names.length > 1
+        ? t`Give each of ${names(f.names, 'and')} a relation that moves with it, or type their values.`
+        : t`Give ${names(f.names, 'and')} a relation that moves with it, or type its value.`;
+    case 'cycle':
+      return f.names.length > 1
+        ? t`Give ${names(f.names, 'or')} a value, or let a constraint solve one of them.`
+        : t`Give ${names(f.names, 'or')} an expression that does not read itself, or let a constraint solve it.`;
+  }
+}
+
+/** One problem the structure gate found: what it is, then its fix. */
+function structureLines(p: StructureFinding): Line[] {
+  const names = andLines(p.names.map((n) => [nm(n)]));
+  const read = andLines(p.relations.map((n) => [nm(n)]));
+  const what = ((): Line => {
+    switch (p.why) {
+      case 'unresolved':
+        return p.relations.length
+          ? t`Nothing defines ${names}, which ${read} ${p.relations.length > 1 ? 'read' : 'reads'}.`
+          : t`Nothing defines ${names}.`;
+      case 'over':
+        return p.relations.length > 1
+          ? t`The relations of ${read} pin ${p.names.length ? names : 'the same values'}, and only one may.`
+          : t`The relation of ${read} pins ${p.names.length ? names : 'a value'} that another relation already sets.`;
+      case 'under':
+        return p.names.length > 1
+          ? t`Nothing determines ${names}, since no relation moves with them.`
+          : t`Nothing determines ${names}, since no relation moves with it.`;
+      case 'cycle':
+        return p.names.length > 1
+          ? t`${names} are defined in terms of each other.`
+          : t`${names} is defined in terms of itself.`;
+    }
+  })();
+  return [what, structureFix(p)];
 }
 
 /** Each line once, in the order given: findings whose data say the same give one sentence. */
@@ -2148,6 +2221,12 @@ function notDeterminedFix(d: NotDeterminedData): Line | undefined {
     case 'operating-range':
     case 'netlist':
       return undefined;
+    // The structure gate: one problem names its own change; several name no single one.
+    case 'over':
+    case 'under':
+    case 'cycle':
+    case 'unresolved':
+      return d.structure?.length === 1 ? structureFix(d.structure[0]) : undefined;
   }
 }
 

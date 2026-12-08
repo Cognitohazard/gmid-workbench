@@ -336,7 +336,10 @@ describe('a check that reads a value the run did not find', () => {
       },
       table,
     );
-    expect(typo.warnings.map((w) => w.message)).toContain('equation "Av": "bogus" is not defined');
+    // A name nothing declares is the structure gate's finding, before the evaluation.
+    expect(typo.warnings.map((w) => w.message)).toContain(
+      'Nothing defines bogus, which Av reads. Define bogus, or change Av.',
+    );
     expect(typo.checks[0].detail).toBe('the left side: "Av" has no value');
   });
 });

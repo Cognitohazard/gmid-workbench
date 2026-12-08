@@ -7,6 +7,7 @@
 
 import type { OutsideTable, QAWarning } from '../types';
 import type { DesignVerdict, HeldVerdict, Item, RelationField, Verdict } from './states';
+import type { StructureFinding } from './gate';
 import { compileExpr, metaScalars, type FallbackNote, type NoiseSource } from '../derive';
 import { BASE_KEYS, BASE_QUANTITIES, DERIVED_QUANTITIES, SIZING_SCALARS } from '../namespace';
 import { BINDABLE } from '../device';
@@ -891,13 +892,29 @@ export const cloneDoc = (doc: SheetDoc): SheetDoc => JSON.parse(JSON.stringify(d
  *  sweeps and the range ends share, so a change to what an override must touch
  *  (e.g. clearing a solver field) has exactly one home. */
 export function withParams(doc: SheetDoc, o: Record<string, number>): SheetDoc {
-  return {
+  const out = {
     ...doc,
     params: doc.params.map((p) =>
       Object.prototype.hasOwnProperty.call(o, p.name) ? { ...p, value: o[p.name] } : p,
     ),
   };
+  // Only typed values differ: the structural analysis of `doc` is the new document's too.
+  sameStructure(out, doc);
+  return out;
 }
+
+/** Documents that differ from another only in their params' typed values, by that other: the
+ *  structural analysis reads no value, so the two share one report (structureOf in structure.ts). */
+const SAME_STRUCTURE = new WeakMap<SheetDoc, SheetDoc>();
+
+/** Record that `derived` differs from `origin` only in its params' typed values: a block's document
+ *  with the values its parent sets, a sweep's sample, a range end's held design at that end. */
+export function sameStructure(derived: SheetDoc, origin: SheetDoc): void {
+  SAME_STRUCTURE.set(derived, SAME_STRUCTURE.get(origin) ?? origin);
+}
+
+/** The document whose structural analysis `doc` shares (sameStructure): itself, where none. */
+export const structureOrigin = (doc: SheetDoc): SheetDoc => SAME_STRUCTURE.get(doc) ?? doc;
 
 /** The cause (QAWarning.cause, SheetResult.withheld) a finding carries when it follows from the
  *  sheet's own device, which was not sized because the givens read it beyond its table: the name
@@ -1780,6 +1797,10 @@ export interface SheetResult {
    *  not sized, a block whose override reads one is not evaluated, and a check that reads one is
    *  `na`. Absent where nothing was. */
   withheld?: Record<string, string>;
+  /** The problems the structure gate found at this sheet's own level, where it found any (see
+   *  StructureProblem in gate.ts): what each withholds is in `withheld` under the gate's cause, the
+   *  empty string. Absent where the sheet's statements determine one design. */
+  structure?: readonly StructureFinding[];
   /** This sheet's own solved params that the evaluation held at given values instead of solving
    *  (see EvaluateOptions.pinned), by name; a block's are on its report. Their relations were not
    *  checked, so the verdict of such a run does not show that they hold. Absent where none was. */
@@ -2252,8 +2273,14 @@ export function followOnSummary(
   const byBlock = new Map<string, number>();
   const byParam = new Map<string, number>();
   let own = 0;
+  let structure = 0;
   for (const w of warnings) {
     if (w.cause === undefined) continue;
+    // The structure gate's cause: the sheet's own statements (see gate.ts).
+    if (w.cause === '') {
+      structure++;
+      continue;
+    }
     if (w.cause === OWN_DEVICE && !unfound.has(w.cause)) {
       own++;
       continue;
@@ -2261,7 +2288,7 @@ export function followOnSummary(
     const by = unfound.has(w.cause) ? byParam : byBlock;
     by.set(w.cause, (by.get(w.cause) ?? 0) + 1);
   }
-  if (!byBlock.size && !byParam.size && !own) return undefined;
+  if (!byBlock.size && !byParam.size && !own && !structure) return undefined;
   const count = (by: ReadonlyMap<string, number>): number => {
     let n = 0;
     for (const k of by.values()) n += k;
@@ -2283,6 +2310,12 @@ export function followOnSummary(
       `${own} ${own > 1 ? 'findings follow' : 'finding follows'} from the sheet's own device, ` +
         `which is not sized because its givens read it beyond its table: what reads it is ` +
         `withheld until it is asked for a point the table holds`,
+    );
+  if (structure)
+    parts.push(
+      `${structure} ${structure > 1 ? 'findings follow' : 'finding follows'} from what the ` +
+        `sheet's statements leave undetermined: fix what the structure check reports and ` +
+        `${structure > 1 ? 'these go' : 'this goes'} with it`,
     );
   if (byParam.size) {
     const n = count(byParam);

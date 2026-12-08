@@ -1299,6 +1299,19 @@ export function solvedRelation(p: SheetVar): { lhs: string; rhs: string } | unde
   return torn(p) ? { lhs: p.name, rhs: p.solveFor } : undefined;
 }
 
+/** Whether validation refuses the relation of the solved param `p` of `doc`'s top level as one that
+ *  does not read `p` (`sheet-param`): only where the walk could place every name the relation
+ *  reads, since a table column it cannot place might be the param's own device, and where every
+ *  equation parses, since one that does not reads nothing the walk can see. A param that solves
+ *  for itself by name is refused by its own rule. */
+export function notReadByItsRelation(doc: SheetDoc, p: SheetVar): boolean {
+  const rel = solvedRelation(p);
+  if (!rel || p.solveFor === p.name) return false;
+  if (doc.equations.some((e) => typeof e.expr !== 'string' || !parses(e.expr))) return false;
+  const reads = exprRoots(doc, '', `(${rel.lhs}) - (${rel.rhs})`, { residual: p.name });
+  return !reads.selfRead && reads.unresolved.length === 0;
+}
+
 /**
  * The `sheet-dc-inputs` rule over a whole tree: every voltage the design's sizing rests on must
  * say whether the designer states it or the sheet assumes it, and no device may depend on its own
@@ -1928,22 +1941,16 @@ function paramProblems(doc: SheetDoc, open: OpenRanges | undefined): QAWarning[]
     // asserted where the walk could place every name the relation reads — a table column it
     // cannot place might be the param's own device, so an unplaced name is not taken as proof.
     const rel = solvedRelation(p);
-    // An equation that does not parse reads nothing the walk can see, so it is no proof that the
-    // relation does not read its param; its syntax error is reported on its own.
-    const unparsed = doc.equations.some((e) => typeof e.expr !== 'string' || !parses(e.expr));
-    if (rel && p.solveFor !== p.name && !unparsed) {
-      const reads = exprRoots(doc, '', `(${rel.lhs}) - (${rel.rhs})`, { residual: p.name });
-      if (!reads.selfRead && reads.unresolved.length === 0)
-        out.push({
-          rule: 'sheet-param',
-          severity: 'error',
-          message:
-            `param "${p.name}": its relation ${rel.lhs} - (${rel.rhs}) does not read ${p.name}, so ` +
-            `it cannot single ${p.name} out — write the relation in terms of the param it solves`,
-          location: p.name,
-          about: { kind: 'decision', decision: 'missing', names: [p.name] },
-        });
-    }
+    if (rel && notReadByItsRelation(doc, p))
+      out.push({
+        rule: 'sheet-param',
+        severity: 'error',
+        message:
+          `param "${p.name}": its relation ${rel.lhs} - (${rel.rhs}) does not read ${p.name}, so ` +
+          `it cannot single ${p.name} out — write the relation in terms of the param it solves`,
+        location: p.name,
+        about: { kind: 'decision', decision: 'missing', names: [p.name] },
+      });
   }
 
   // Constrained params: one home for the structural checks (constraintProblem), so evaluation fails
