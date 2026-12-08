@@ -3951,7 +3951,7 @@
             >· the design sized at {condLabel(agg.base)}, checked at each condition</span
           >{/if}
       </div>
-      <div class="sscroll">
+      <div class="sscroll scornbox">
         <table class="scorntab">
           <thead>
             <tr>
@@ -5676,6 +5676,47 @@
   .sscroll {
     overflow-x: auto;
     min-width: 0;
+  }
+  /* The corner table reads its own width. Where its columns do not fit side by side (a narrow
+     window, or a narrow panel in the grid), each row lays out as a line of condition, design,
+     verdict and corners, with its detail on a line of its own underneath, whole and wrapped:
+     nothing is cut at the edge and nothing scrolls. Wide, it is the table as it is. */
+  .scornbox {
+    container-type: inline-size;
+  }
+  @container (max-width: 40rem) {
+    .scorntab thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+    .scorntab,
+    .scorntab tbody {
+      display: block;
+    }
+    .scorntab tr {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      column-gap: var(--s-3);
+      padding: var(--s-1) 0;
+      border-bottom: 1px solid var(--rule);
+    }
+    .scorntab td {
+      border-bottom: 0;
+      padding: 0;
+    }
+    .scorntab .ccd {
+      flex-basis: 100%;
+      width: auto;
+      max-width: none;
+      overflow: visible;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
   }
   .scorntab {
     border-collapse: collapse;

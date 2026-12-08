@@ -1029,3 +1029,51 @@ test('bench: a stored table that cannot be restored is named, kept, and deletabl
   await page.reload();
   await expect(page.locator('[data-store-skipped]')).toHaveCount(0);
 });
+
+test('corner table at 400 px: every row reads whole inside the panel, its detail on a line of its own', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 400, height: 1000 });
+  await page.goto('/');
+  await page
+    .locator('.load input[type=file]')
+    .setInputFiles(['e2e/fixtures/demo.mostab.csv', 'e2e/fixtures/demo-ss.mostab.csv']);
+  await confirmImport(page);
+  await selectCondition(page, 'tt');
+  await addSheet(page);
+  const sp = page.locator('.grid .panel').last();
+  await pickSheet(sp, '5T OTA');
+  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
+  await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
+  const rows = sp.locator('.scorntab tbody tr');
+  await expect(rows).toHaveCount(2);
+
+  // No cell reaches past the panel's right edge, and the page does not scroll sideways.
+  const overflow = await sp.evaluate((panel) => {
+    const edge = panel.getBoundingClientRect().right;
+    return [...panel.querySelectorAll('.scorntab td')]
+      .map((td) => td.getBoundingClientRect().right - edge)
+      .filter((d) => d > 1);
+  });
+  expect(overflow).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(400);
+
+  // The detail is readable: on a line of its own, not squeezed to a word per line or clipped.
+  for (const row of await rows.all()) {
+    const d = row.locator('.ccd');
+    await expect(d).toBeVisible();
+    await expect(d).toContainText('offset');
+    const box = await d.evaluate((el) => ({
+      width: el.getBoundingClientRect().width,
+      clipped: el.scrollWidth > el.clientWidth + 1,
+      below:
+        el.getBoundingClientRect().top >=
+        el.parentElement!.firstElementChild!.getBoundingClientRect().bottom - 1,
+    }));
+    expect(box.width).toBeGreaterThan(250);
+    expect(box.clipped).toBe(false);
+    expect(box.below).toBe(true);
+    // A row is a few lines, not a column of single words.
+    expect((await row.boundingBox())!.height).toBeLessThan(200);
+  }
+});
