@@ -378,6 +378,13 @@ test('margin chart: the physical limits are one line, the tightest of them, with
     lines: { name: string }[];
   };
   expect(strips.lines.filter((l) => l.name === 'physical limits')).toHaveLength(1);
+  // Slew rate runs well past 100 % against the tail current: its values in the strip are drawn at
+  // heights as different as the values, never clamped to one.
+  const slewLine = (strips.lines as { name: string; beyond: number; ties: number }[]).find(
+    (l) => l.name === 'slew rate',
+  )!;
+  expect(slewLine.beyond).toBeGreaterThan(1);
+  expect(slewLine.ties).toBe(0);
   // The envelope is drawn first, under the advisory checks, and the requirements last.
   const kinds = strips.lines.map((l) =>
     l.name === 'physical limits' ? 0 : ['gain', 'slew rate', 'offset'].includes(l.name) ? 2 : 1,
@@ -585,7 +592,7 @@ function gmSheet(
 type Strips = {
   cuts: number[];
   px: number;
-  lines: { name: string; beyond: number; flat: number; crossings: number }[];
+  lines: { name: string; beyond: number; flat: number; ties: number; crossings: number }[];
 };
 
 test('margin chart: a line past 100 % runs on in its strip, never along the cut, and is named once with its clip', async ({
@@ -625,6 +632,8 @@ test('margin chart: a line past 100 % runs on in its strip, never along the cut,
   for (const l of strips.lines) {
     expect(l.beyond, `${l.name} runs past the cut`).toBeGreaterThan(0);
     expect(l.flat, `${l.name} runs flat along the cut`).toBe(0);
+    // Values past the cut that differ are drawn at different heights in the strip: not clamped.
+    expect(l.ties, `${l.name} is clamped in its strip`).toBe(0);
   }
   // The strip lies inside the plot, 20 px beyond the cut, set apart from the linear range.
   const [, top, , bottom] = JSON.parse((await chart.getAttribute('data-plot-box'))!) as number[];

@@ -817,7 +817,8 @@ export class ChartAdapter {
   /**
    * The plot's box (CSS px), and with strips, for each line, how many of its values lie past a cut
    * (`beyond`), and how many steps between two such values are drawn flat on the cut itself
-   * (`flat`, within half a pixel of it), and how often it crosses a cut: published on the chart's element, so a test can hold the
+   * (`flat`, within half a pixel of it), how many pairs of its values past a cut, 5 points or more
+   * apart, are drawn at one height (`ties`), and how often it crosses a cut: published on the chart's element, so a test can hold the
    * chart to drawing a line in its strip, never clamped along the cut.
    */
   private publishShape(self: uPlot): void {
@@ -847,10 +848,21 @@ export class ChartAdapter {
         beyond++;
         if (k > 0 && past(k - 1) && onCut(k) && onCut(k - 1)) flat++;
       }
+      // Two values past the cut at least 5 points apart that are drawn at one height: none where
+      // the strip keeps every value apart.
+      let ties = 0;
+      const ys: { v: number; y: number }[] = [];
+      for (let k = 0; k < raw.length; k++)
+        if (past(k))
+          ys.push({ v: raw[k] as number, y: self.valToPos(col[k] as number, 'y', true) / dpr });
+      for (let a = 0; a < ys.length; a++)
+        for (let b = a + 1; b < ys.length; b++)
+          if (Math.abs(ys[a].v - ys[b].v) >= 5 && Math.abs(ys[a].y - ys[b].y) < 0.01) ties++;
       return {
         name: this.lastData.lineLabels[i],
         beyond,
         flat,
+        ties,
         crossings: this.cutCrossings(self, i).length,
       };
     });
@@ -1025,9 +1037,10 @@ export class ChartAdapter {
   }
 
   /**
-   * Each labelled line that lies wholly in a strip, printed with its bound in its own colour where
+   * Each labelled line that lies wholly in a strip, printed with its bound where
    * it is nearest the cut: "≥ +238 %", just inside the range by that point, joined to it by a short
-   * leader. The line itself is named once, at its end or in the key, with its clip. It
+   * leader, its words in ink. The line itself is named once, at its end or in the key, with its
+   * clip. It
    * takes the nearest spot no line crosses, or that point's own spot where none is clear. The
    * boxes are kept clear by the labels after them, and published on the chart's element.
    */
@@ -1094,7 +1107,7 @@ export class ChartAdapter {
       ctx.lineWidth = 3 * dpr;
       ctx.strokeStyle = this.tok.bg;
       ctx.strokeText(text, box.x0 + 2 * dpr, y);
-      ctx.fillStyle = this.colorAt(i);
+      ctx.fillStyle = this.tok.ink;
       ctx.fillText(text, box.x0 + 2 * dpr, y);
       this.reserved.push(box);
       out.push({
