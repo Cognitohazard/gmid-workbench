@@ -298,7 +298,9 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   // named by the check that fails — not an open question.
   await expect(sp.locator('[data-corner-row="ss@-40"] .ccl')).toHaveText('✗ does not comply');
   await expect(sp.locator('[data-corner-row="ss@-40"]')).not.toHaveClass(/st-skip/);
-  await expect(sp.locator('[data-corner-row="ss@-40"] .ccd')).toContainText('gain-spec');
+  // The failing check is named by its label, never its scripting id.
+  await expect(sp.locator('[data-corner-row="ss@-40"] .ccd')).toContainText('gain');
+  await expect(sp.locator('[data-corner-row="ss@-40"] .ccd')).not.toContainText('gain-spec');
   // Two badges: feasibility stamped with where it was asked, compliance as a count of points.
   await expect(sp.locator('.feasb')).toHaveText('feasible at tt');
   await expect(sp.locator('[data-compliance]')).toHaveText('Complies at 1 of 2 corners · 1 fail');

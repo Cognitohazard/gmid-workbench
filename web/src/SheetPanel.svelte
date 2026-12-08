@@ -979,7 +979,10 @@
    *  The tightest-margin line skips a zero, so these are named beside it. */
   const onLimitText = $derived(
     agg.onLimit
-      .map((c) => `${c.id} at ${c.points.map((p) => pointName(p.key, p.rangeEnd)).join('; ')}`)
+      .map(
+        (c) =>
+          `${checkIdText(c.id)} at ${c.points.map((p) => pointName(p.key, p.rangeEnd)).join('; ')}`,
+      )
       .join(' · '),
   );
   /** Over which checks the tightest margin was taken: with a check on its limit and every other
@@ -1087,9 +1090,11 @@
       .sort((x, y) => x.at!.marginPct - y.at!.marginPct);
     const end = failing[0] ?? ends[0];
     const endText = end
-      ? `${endName(end.pt.rangeEnd ?? '')}: ${end.at && end.pt.state === 'does-not-comply' ? `${end.at.id} ${pct(end.at.marginPct)}` : POINT_TEXT[end.pt.state]}`
+      ? `${endName(end.pt.rangeEnd ?? '')}: ${end.at && end.pt.state === 'does-not-comply' ? `${checkIdText(end.at.id)} ${pct(end.at.marginPct)}` : POINT_TEXT[end.pt.state]}`
       : '';
-    const centre = b ? `${end ? 'with its design values: ' : ''}${b.id} ${pct(b.marginPct)}` : '';
+    const centre = b
+      ? `${end ? 'with its design values: ' : ''}${checkIdText(b.id)} ${pct(b.marginPct)}`
+      : '';
     return [endText, centre].filter(Boolean).join(' · ');
   };
   /** The note a run that held the design carries for each device whose current it held as an
@@ -1137,10 +1142,12 @@
       .sort((x, y) => x.at!.marginPct - y.at!.marginPct);
     const end = failing[0] ?? ends[0];
     const endText = end
-      ? `${end.at ? `${end.at.id} ${pct(end.at.marginPct)} at ` : ''}` +
+      ? `${end.at ? `${checkIdText(end.at.id)} ${pct(end.at.marginPct)} at ` : ''}` +
         `${endName(end.pt.rangeEnd ?? '')}: ${pointText(end.pt)}`
       : '';
-    const centre = b ? `${end ? 'with its design values: ' : ''}${b.id} ${pct(b.marginPct)}` : '';
+    const centre = b
+      ? `${end ? 'with its design values: ' : ''}${checkIdText(b.id)} ${pct(b.marginPct)}`
+      : '';
     return [endText, centre].filter(Boolean).join(' · ');
   };
 
@@ -3161,7 +3168,7 @@
         {#if agg.worst || agg.onLimit.length}
           <p class="scap" title={CONTROL_HELP.compliance} data-worst>
             {#if agg.worst}
-              {worstScope}: {agg.worst.id}
+              {worstScope}: {checkIdText(agg.worst.id)}
               {marginWords(agg.worst.marginPct)} at {pointName(agg.worst.key, agg.worst.rangeEnd)}.
             {/if}
             {#if agg.onLimit.length}
