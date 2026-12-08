@@ -218,6 +218,30 @@ test('a value outside the new tables turns amber; a missing polarity leaves bloc
   );
   // The unbound blocks name the counterpart that is not loaded, and the sheet cannot be decided.
   await expect(block(sp, 'ld').locator('.dsel option:checked')).toContainText('not loaded');
+  // The message names that device the way the app names a device, never by its stored key.
+  await expect(
+    sp.getByText(/names device pmos_demo · demo_c, which is not loaded/).first(),
+  ).toBeVisible();
+  expect(await sp.innerText()).not.toContain('family:');
+  // A block's device label is read whole: the box is at least as wide as the name it shows.
+  for (const name of ['ld', 'ldr']) {
+    const sel = block(sp, name).locator('.dsel');
+    const fits = await sel.evaluate((el: HTMLSelectElement) => {
+      const probe = document.createElement('span');
+      const cs = getComputedStyle(el);
+      probe.style.font = cs.font;
+      probe.style.whiteSpace = 'pre';
+      probe.style.position = 'absolute';
+      probe.textContent = el.selectedOptions[0]?.textContent ?? '';
+      document.body.append(probe);
+      const text = probe.getBoundingClientRect().width;
+      probe.remove();
+      const pad =
+        parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) + parseFloat(cs.borderLeftWidth);
+      return el.getBoundingClientRect().width - pad >= text;
+    });
+    expect(fits, `the device label of block ${name} is shown whole`).toBe(true);
+  }
   await expect(sp.locator('[data-feasibility]').first()).not.toHaveAttribute(
     'data-verdict',
     /^(feasible|non-compliant|infeasible)$/,

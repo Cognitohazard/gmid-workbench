@@ -114,7 +114,7 @@
   } from '@gmid/mostab-core';
   import { untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
-  import { describeBinding, deviceLabel, type Bench } from './families';
+  import { describeBinding, deviceLabel, issueText, type Bench } from './families';
   import { tableUid, verdictLoss, type CornersBefore } from './dashboard';
   import {
     SERIES,
@@ -1125,7 +1125,7 @@
    *  not complying. */
   const runDetail = (r: ConditionRun): string => {
     if (r.state === 'not-evaluated' && r.points[0].state !== 'does-not-comply')
-      return r.issues.map((i) => explainRef(namingRangeEnds(i.message, endNames))).join(' · ');
+      return r.issues.map((i) => explainRef(namingRangeEnds(issueText(i), endNames))).join(' · ');
     if (r.points[0].error) return namingRangeEnds(r.points[0].error, endNames);
     const b = r.result && (bindingCheck(r.result) ?? limitingCheck(r.result));
     // The range end the row reports: the one failing worst, else the first without an answer —
@@ -3207,7 +3207,7 @@
     {#if refRun && refRun.state === 'not-evaluated' && !refRun.result}
       <div class="snotev" data-not-evaluated={condLabel(refRun.key)}>
         {#each refRun.issues as issue}
-          <p class="sissue">{explainRef(issue.message)}</p>
+          <p class="sissue">{explainRef(issueText(issue))}</p>
         {/each}
       </div>
     {/if}
@@ -4797,14 +4797,19 @@
     align-items: center;
     gap: var(--s-1);
     min-width: 0;
+    max-width: 100%;
     flex: 0 1 auto;
   }
   .dsl {
     display: none;
   }
+  /* The device name is read whole: the box takes the width of the device chosen, and where the
+     row is narrower it drops to a line of its own rather than cutting the name. (A browser
+     without field-sizing sizes it to the longest name, held to the row.) */
   .bdev .dsel {
     min-width: 0;
-    max-width: 9rem;
+    max-width: 100%;
+    field-sizing: content;
     font: var(--t-value);
     font-size: var(--head);
     height: var(--h-field);
