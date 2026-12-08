@@ -1306,8 +1306,9 @@ export interface SheetBlockReport {
   heldVerdict?: Verdict<HeldVerdict>;
   /** How the simplified circuit reads the block's device, on a sheet whose tree declares a
    *  simplification: the declaration covering it (`read`; null where none does) and whether the
-   *  device is diode-connected as stated, so the declaration leaves it as it is. Absent on a block
-   *  with no device of its own, and on a tree that declares none. */
+   *  device is diode-connected as stated, so the declaration leaves it as it is. Present only on a
+   *  run that solved the simplified circuit (SheetResult.simplified), which read each declaration;
+   *  absent on a block with no device of its own. */
   simplification?: { read: SimplificationRead | null; diode: boolean };
 }
 

@@ -65,7 +65,7 @@ test('a declaration on the sheet reads each device, and the simplified circuit i
     { timeout: 60_000 },
   );
   await expect(sp.locator('[data-block="ld"] [data-read-as]')).toContainText(
-    'own declaration, drain voltage held at a typed value',
+    'declared on this block, drain voltage held at a typed value',
   );
   await expect(sp.locator('[data-block="in"] [data-read-as]')).toHaveText(
     'simplified · from the sheet',
@@ -89,7 +89,7 @@ test('a group that did not settle offers the simplification that separates it, w
     localStorage.setItem('gmid.solver', JSON.stringify({ solveSweeps: 1 })),
   );
   const sp = await fiveT(page, /undetermined/);
-  const offer = sp.locator('[data-separate="sheet"]');
+  const offer = sp.locator('[data-separate]');
   await expect(offer).toContainText('V_tail · out_share did not settle');
   await expect(sp.locator('[data-sheet-simplification]')).toHaveValue('none');
 
@@ -110,6 +110,14 @@ test('a group that did not settle offers the simplification that separates it, w
   await expect(sp.locator('[data-declared]')).toBeVisible();
   await sp.locator('[data-sheet-simplification]').selectOption('none');
   await expect(sp.locator('[data-declared]')).toHaveCount(0);
+  // Any edit of the sheet does, not only of the declaration.
+  await offer.getByRole('button').click();
+  await expect(sp.locator('[data-declared]')).toBeVisible();
+  const cl = sp.locator('.svar[data-param="CL"] .num');
+  await cl.fill('3p');
+  await cl.blur();
+  await expect(sp.locator('[data-declared]')).toHaveCount(0);
+  await expect(sp.locator('[data-sheet-simplification]')).toHaveValue('bare');
 });
 
 test('an undetermined map cell set as the design says why in the verdict line', async ({

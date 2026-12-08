@@ -2241,9 +2241,6 @@
     const name = SIMPLIFICATION_NAMES[0];
     return form === 'bare' ? [name] : form === 'typed' ? [{ name, vds }] : undefined;
   }
-  /** The declaration list at a place: the sheet (`null`) or a block entry by its index path. */
-  const listAt = (path: number[] | null): unknown =>
-    path === null ? cfg.simplifications : cfgBlockAt(path)?.simplifications;
   /** The document with the declaration list at a place set; an absent list where none. */
   function withList(path: number[] | null, list: SheetSimplification[] | undefined): SheetDoc {
     const put = <T extends { simplifications?: SheetSimplification[] }>(o: T): T => {
@@ -2269,11 +2266,15 @@
     const r = s.read;
     if (!r) return { cls: 'full', text: 'not simplified: no declaration covers it' };
     const typed = r.vds !== 'own-gate';
-    const at = typed ? ` (${formatQuantity(r.vds as number, 'V')})` : '';
+    const at = !typed
+      ? ''
+      : Number.isFinite(r.vds)
+        ? ` (${formatQuantity(r.vds as number, 'V')})`
+        : ' (its drain voltage did not evaluate)';
     if (r.at.join('.') === within.join('.'))
       return {
         cls: 'own',
-        text: `simplified · own declaration, ${simplificationWords(typed)}${at}`,
+        text: `simplified · declared on this block, ${simplificationWords(typed)}${at}`,
       };
     const from = r.at.length ? `from block ${r.at.join('.')}` : 'from the sheet';
     return {
@@ -2282,76 +2283,44 @@
     };
   }
 
-  /** The index path of a block named by its names from the top, where every entry on the way is
-   *  written in this sheet (a live reference's internals are not). */
-  function indexPath(names: readonly string[]): number[] | undefined {
-    const out: number[] = [];
-    let d: SheetDoc | undefined = cfg;
-    for (const n of names) {
-      const i = d?.blocks?.findIndex((b) => b.name === n) ?? -1;
-      if (i < 0) return undefined;
-      const b: SheetBlock = d!.blocks![i];
-      if (b.ref !== undefined && b.doc === undefined) return undefined;
-      out.push(i);
-      d = b.doc;
-    }
-    return out;
-  }
-  /** Each group of a sheet's solved params that did not settle and that a simplification the
-   *  engine names would separate, where nothing is declared yet: the members, the sheet they
-   *  belong to, and where to declare it. The engine never applies it; the button is the
-   *  designer's declaration. */
+  /** Each group of the sheet's own solved params that did not settle and that a simplification
+   *  the engine names would separate, while the sheet declares none: the members. The engine never
+   *  applies it; the button is the designer's declaration. Only the sheet's own: a declaration
+   *  moves where the top sheet's searches start, and a block's searches start where they always
+   *  do. */
   const separable = $derived.by(() => {
-    const out: { key: string; members: string[]; names: string[]; path: number[] | null }[] = [];
+    if (formOf(cfg.simplifications).form !== 'none') return [];
+    const out: { key: string; members: string[] }[] = [];
     for (const i of result?.items ?? []) {
       if (i.kind !== 'search' || i.status !== 'failed' || i.cause.kind !== 'did-not-settle')
         continue;
-      const by = i.cause.data.simplifications.filter((n) =>
-        SIMPLIFICATION_NAMES.includes(n as SimplificationName),
-      );
-      if (!by.length) continue;
-      const key = i.path.join('.');
-      if (out.some((g) => g.key === key)) continue;
-      const at = i.path.length ? indexPath(i.path) : null;
-      if (at === undefined || formOf(listAt(at)).form !== 'none') continue;
-      out.push({
-        key,
-        members: i.cause.data.members.map((m) => m.unknown),
-        names: [...i.path],
-        path: at,
-      });
+      if (i.path.length) continue;
+      if (
+        !i.cause.data.simplifications.some((n) =>
+          SIMPLIFICATION_NAMES.includes(n as SimplificationName),
+        )
+      )
+        continue;
+      const members = i.cause.data.members.map((m) => m.unknown);
+      const key = [...members].sort().join(' ');
+      if (!out.some((g) => g.key === key)) out.push({ key, members });
     }
     return out;
   });
-  /** A declaration made from the result's offer, with what it replaced. Undo is offered only while
-   *  the declaration is still the one made: an edit since retires it. */
-  let declaredHere = $state<{
-    path: number[] | null;
-    names: string[];
-    before: unknown;
-    set: string;
-  } | null>(null);
+  /** A declaration made from the result's offer: the sheet before it and the sheet it made. Undo
+   *  is offered only while the sheet is still the one it made: any edit since, or another sheet
+   *  opened, retires it. */
+  let declaredHere = $state<{ before: SheetDoc; after: string } | null>(null);
   const declaredUndo = $derived(
-    declaredHere && JSON.stringify(listAt(declaredHere.path) ?? null) === declaredHere.set
-      ? declaredHere
-      : null,
+    declaredHere && JSON.stringify(cfg) === declaredHere.after ? declaredHere : null,
   );
-  function declareFromOffer(g: { path: number[] | null; names: string[] }): void {
-    const before = listAt(g.path);
-    const list = listOf('bare', '');
-    declaredHere = { path: g.path, names: g.names, before, set: JSON.stringify(list) };
-    onChange(withList(g.path, list));
+  function declareFromOffer(): void {
+    const after = withList(null, listOf('bare', ''));
+    declaredHere = { before: cfg, after: JSON.stringify(after) };
+    onChange(after);
   }
   function undoDeclared(): void {
-    if (declaredUndo)
-      onChange(
-        withList(
-          declaredUndo.path,
-          Array.isArray(declaredUndo.before)
-            ? (declaredUndo.before as SheetSimplification[])
-            : undefined,
-        ),
-      );
+    if (declaredUndo) onChange(declaredUndo.before);
     declaredHere = null;
   }
   const sheetForm = $derived(formOf(cfg.simplifications));
@@ -2708,7 +2677,12 @@
                 value={bf.vds}
                 size={Math.max(3, bf.vds.length)}
                 aria-label="drain voltage for block {c?.name ?? block?.name}"
-                onchange={(e) => setSimplification(path, 'typed', e.currentTarget.value.trim())}
+                onchange={(e) => {
+                  // An empty drain voltage is not a declaration: the field keeps the last one.
+                  const v = e.currentTarget.value.trim();
+                  if (v) setSimplification(path, 'typed', v);
+                  else e.currentTarget.value = bf.vds;
+                }}
               /><span class="u">V</span></label
             >
           {/if}
@@ -3083,26 +3057,20 @@
       <!-- A group that did not settle, with the simplification the engine names to separate it:
          the button is the designer's declaration, and Undo takes it back. -->
       {#each separable as g (g.key)}
-        <div class="sgroup" data-separate={g.key || 'sheet'}>
+        <div class="sgroup" data-separate={g.key}>
           <span
             >{g.members.join(' · ')} did not settle. With the {simplificationWords(false)}, they no
             longer read each other.</span
           >
-          <button type="button" class="btn primary" onclick={() => declareFromOffer(g)}
-            >Declare “{simplificationWords(false)}” on {g.names.length
-              ? `block ${g.names.join('.')}`
-              : 'the sheet'}</button
+          <button type="button" class="btn primary" onclick={declareFromOffer}
+            >Declare “{simplificationWords(false)}” on the sheet</button
           >
         </div>
       {/each}
       {#if declaredUndo}
         <div class="banner info sdeclared" data-declared>
           <p>
-            <b
-              >Declared on {declaredUndo.names.length
-                ? `block ${declaredUndo.names.join('.')}`
-                : 'the sheet'}:</b
-            >
+            <b>Declared on the sheet:</b>
             {simplificationWords(false)}. The full circuit’s searches now start from the simplified
             circuit’s values, and the simplified circuit is reported apart. The design is still
             solved on the full circuit.
@@ -3459,7 +3427,7 @@
     {/if}
     <!-- The simplified circuit, solved beside the design and reported apart from it. -->
     {#if result?.simplified}
-      <SimplifiedReport report={result.simplified} {result} />
+      <SimplifiedReport report={result.simplified} {result} doc={cfg} />
     {/if}
 
     {#if multi && result && refKey}

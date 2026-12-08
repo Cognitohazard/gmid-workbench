@@ -33,7 +33,12 @@ describe.each([
       undefined,
       REFS,
     );
-    expect(JSON.stringify({ ...r, simplified: undefined })).toBe(JSON.stringify(plain));
+    // The full circuit's result: without the simplified circuit's report, and how it read each
+    // block's device.
+    const full = JSON.stringify({ ...r, simplified: undefined }, (k, v: unknown) =>
+      k === 'simplification' ? undefined : v,
+    );
+    expect(full).toBe(JSON.stringify(plain));
     const s = r.simplified!;
     expect(s.outcome).toBe('order-failed');
     expect(s.order).toEqual(['V_br', 'V_ar', 'V_b', 'V_a', 'V_tail', 'out_share']);

@@ -3504,33 +3504,32 @@ function withSimplificationReads(
   blocks: SheetBlockReport[] | undefined,
   declared: readonly SimplificationRead[] | undefined,
 ): SheetBlockReport[] | undefined {
-  if (!blocks || !declaresSimplification(doc)) return blocks;
+  // Only a run that solved the simplified circuit read the declarations, with the values each
+  // sheet was given there; any other run says nothing of it.
+  if (!blocks || !declared || !declaresSimplification(doc)) return blocks;
   const coverage = coverageOfTree(doc, [], declarationIn(doc.simplifications, doc, []));
-  // A typed drain voltage as the simplified circuit read it, with the values each sheet was given
-  // there: the last declaration noted at that place, where a sheet's own is noted after its entry's.
-  const asRead = (c: SimplificationRead | undefined): SimplificationRead | null => {
+  // The declaration as the simplified circuit read it, with the values each sheet was given there:
+  // the last one noted at that place, where a sheet's own is noted after its entry's. One that run
+  // never read is left out rather than read from a document's defaults.
+  const asRead = (c: SimplificationRead | undefined): SimplificationRead | null | undefined => {
     if (!c) return null;
-    const same = (declared ?? []).filter(
+    const same = declared.filter(
       (d) => d.name === c.name && d.at.join(PATH_SEP) === c.at.join(PATH_SEP),
     );
-    return same.length ? same[same.length - 1] : c;
+    return same.length ? same[same.length - 1] : undefined;
   };
   const stamp = (d: SheetDoc, list: SheetBlockReport[], path: string): SheetBlockReport[] =>
     list.map((r) => {
       const child = (d.blocks ?? []).find((b) => b.name === r.name)?.doc;
       if (!child) return r;
       const here = `${path}${r.name}${PATH_SEP}`;
+      const read = asRead(coverage.get(here));
       const blocks = r.blocks ? stamp(child, r.blocks, here) : undefined;
       return {
         ...r,
         ...(blocks ? { blocks } : {}),
-        ...(child.givens
-          ? {
-              simplification: {
-                read: asRead(coverage.get(here)),
-                diode: child.givens.diode === true,
-              },
-            }
+        ...(child.givens && read !== undefined
+          ? { simplification: { read, diode: child.givens.diode === true } }
           : {}),
       };
     });

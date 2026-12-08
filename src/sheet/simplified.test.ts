@@ -268,6 +268,10 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
       { name: 'no-channel-length-modulation', vds: 0.7, at: ['tail'] },
     ]);
     expect(r.blocks!.find((b) => b.name === 'tail')!.simplification?.read?.vds).toBe(0.7);
+    // A run that solves no simplified circuit says nothing of how it would read a device.
+    const held = evaluateSheet(withVx('0.7'), tableOf(), undefined, { held: true });
+    expect(held.simplified).toBeUndefined();
+    expect(held.blocks!.some((b) => b.simplification !== undefined)).toBe(false);
     expect(simplifiedText(r.simplified!).lines).toContain(
       'On the simplified circuit, each transistor in block tail and below has its drain at 0.7 V.',
     );

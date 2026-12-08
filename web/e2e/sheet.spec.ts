@@ -2540,8 +2540,10 @@ test('sheet panel: the verdict sentence leads, checks are grouped, and long text
     ),
   );
   expect(order).toEqual([...order].sort((a, b) => a - b));
-  // The slot the edit controls will take is there, and takes no room while empty.
-  await expect(sp.locator('[data-slot="after-verdict"]')).toBeHidden();
+  // The slot after the verdict line holds the sheet's edit controls: the simplification first.
+  await expect(sp.locator('[data-slot="after-verdict"] [data-sheet-simplification]')).toHaveValue(
+    'none',
+  );
 
   // Checks are grouped: requirements, advisory, physical limits, in that order.
   await expect(sp.locator('.srules tr.grp')).toHaveText([

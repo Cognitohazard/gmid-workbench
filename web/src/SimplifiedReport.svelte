@@ -7,15 +7,17 @@
   import {
     formatQuantity,
     simplifiedText,
-    type Line,
     type RelationField,
     type SheetBlockReport,
+    type SheetDoc,
+    solvedValuesIn,
     type SheetResult,
     type SimplifiedReport,
   } from '@gmid/mostab-core';
   import { declaredWords } from './labels';
 
-  let { report, result }: { report: SimplifiedReport; result: SheetResult } = $props();
+  let { report, result, doc }: { report: SimplifiedReport; result: SheetResult; doc: SheetDoc } =
+    $props();
 
   const text = $derived(simplifiedText(report, { tables: true }));
 
@@ -41,25 +43,14 @@
       : declaredText,
   );
 
-  /** A solved param's value on the full circuit, by the name the report keys it with. */
-  function designValue(key: string): number | undefined {
-    const parts = key.split('.');
-    const name = parts.pop() as string;
-    if (!parts.length) return result.values[name];
-    let list = result.blocks;
-    let at: SheetBlockReport | undefined;
-    for (const p of parts) {
-      at = list?.find((b) => b.name === p);
-      list = at?.blocks;
-    }
-    return at?.solved?.[name];
-  }
+  /** Each solved param's value on the full circuit, keyed as the report keys its own. */
+  const design = $derived(solvedValuesIn(doc, result));
 
   const values = $derived(
     Object.entries(report.values).map(([k, v]) => ({
       name: k,
       simplified: v,
-      design: designValue(k),
+      design: design[k],
       unit: report.units?.[k] ?? '',
     })),
   );
@@ -77,15 +68,12 @@
   const qv = (v: number, unit: string): string =>
     (unit && unit !== '1') || !Number.isFinite(v) ? q(v, unit) : String(Number(v.toPrecision(4)));
 
-  /** How far a relation misses, as a multiple of its tolerance: three significant figures. */
+  /** How far a relation misses, as a multiple of its tolerance, to two significant figures. */
   const ratio = (miss: number, tol: number): string => {
     const r = Math.abs(miss) / tol;
     if (!Number.isFinite(r)) return '—';
-    if (r < 1) return '< 1';
     return Number(r.toPrecision(2)).toLocaleString('en-US').replace(/,/g, ' ');
   };
-
-  const plain = (l: Line): string => l.map((s) => s.text).join('');
 </script>
 
 <section class="simrep" data-simplified data-outcome={report.outcome}>
@@ -95,7 +83,10 @@
   </div>
   <div class="sbd">
     <div class="lbl">How it was found</div>
-    {#each text.segments as l, k (k)}<p class="how">{plain(l)}</p>{/each}
+    {#each text.segments as l, k (k)}<p class="how">
+        {#each l as seg, j (j)}{#if seg.kind === 'text'}{seg.text}{:else}<code>{seg.text}</code
+            >{/if}{/each}
+      </p>{/each}
     {#if values.length}
       <div class="lbl">Found values, beside the design’s</div>
       <div class="scroll">
@@ -150,7 +141,11 @@
                 <td><span class="sv">{q(c.rhs, c.unit)}</span></td>
                 <td><span class="sv">{q(miss, c.unit)}</span></td>
                 <td>{q(c.tolerance, c.unit)}</td>
-                <td><span class="sv">{ratio(miss, c.tolerance)}</span></td>
+                <td>
+                  {#if Math.abs(miss) < c.tolerance}within{:else}<span class="sv"
+                      >{ratio(miss, c.tolerance)}</span
+                    >{/if}
+                </td>
               </tr>
             {/each}
           </tbody>
