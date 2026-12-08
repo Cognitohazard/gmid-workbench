@@ -1577,12 +1577,18 @@
     primaryDevice ? processes.find((p) => p.key === processKeyOf(primaryDevice)) : undefined,
   );
   /** The devices loaded for the active process, by name, for the header's chips: the process is
-   *  named beside them, so the name alone tells them apart. */
-  const processDeviceChips = $derived(
-    devices
-      .filter((d) => activeProcess !== undefined && processKeyOf(d) === activeProcess.key)
-      .map((d) => ({ uid: d.deviceUid, label: d.device })),
-  );
+   *  named beside them. Two devices of one process can share a name and differ in polarity; those
+   *  two add it (`lvt · n`, `lvt · p`). */
+  const processDeviceChips = $derived.by(() => {
+    const here = primaryDevice ? processKeyOf(primaryDevice) : undefined;
+    const inProcess = devices.filter((d) => processKeyOf(d) === here);
+    const shared = (d: CharacterizedDevice): boolean =>
+      inProcess.some((o) => o !== d && o.device === d.device);
+    return inProcess.map((d) => ({
+      uid: d.deviceUid,
+      label: shared(d) ? `${d.device} · ${polarityOf(d)}` : d.device,
+    }));
+  });
   /** Picks remembered per ordered pair of processes. Stored in this browser, listed under ⚙ with
    *  a delete for each, and removed by "Remove every table". */
   let picks = $state<StoredPicks>(loadJSON(PICKS_KEY, parsePicks, () => ({})));
@@ -1978,84 +1984,88 @@
         switchChanging = false;
       }}
     />
-    <!-- The devices loaded for the process the bench reads, one chip each. They name what is
+    <!-- The chips of the devices and of the conditions: one line with the rest at a laptop width,
+         the second line of the header at phone width. -->
+    <span class="hchips">
+      <!-- The devices loaded for the process the bench reads, one chip each. They name what is
          loaded and do nothing on a click: the Device select below picks the one the bench reads. -->
-    <span class="hgrp" role="group" aria-labelledby="devices-label" data-header-devices>
-      <span class="hlab" id="devices-label">Devices</span>
-      {#each processDeviceChips as d (d.uid)}<span class="chip dev" data-device-chip={d.label}
-          >{d.label}</span
-        >{/each}
-    </span>
-    <!-- The conditions the active device is characterized at: the one the bench reads is ringed,
+      <span class="hgrp" role="group" aria-labelledby="devices-label" data-header-devices>
+        <span class="hlab" id="devices-label">Devices</span>
+        {#each processDeviceChips as d (d.uid)}<span class="chip dev" data-device-chip={d.label}
+            >{d.label}</span
+          >{/each}
+      </span>
+      <!-- The conditions the active device is characterized at: the one the bench reads is ringed,
          the nominal is starred, and a click reads another. The last chip's menu designates the
          nominal and opens the conditions of every loaded table. -->
-    <span class="hgrp" role="group" aria-labelledby="conditions-label" data-header-conditions>
-      <span class="hlab" id="conditions-label">Conditions</span>
-      <Help text={CONTROL_HELP.deviceConditions} />
-      {#each primaryDevice.conditions as t (tableUid(t))}
-        {@const label = conditionLabel(t)}
-        {@const nominal = primaryDevice.nominal === t}
-        {@const reading = tableUid(t) === tableUid(device)}
-        <button
-          type="button"
-          class="chip cond"
-          class:on={reading}
-          aria-pressed={reading}
-          title={`${
-            nominal
-              ? `the nominal condition${primaryDevice.nominalSource === 'designated' ? '' : ', by the automatic rule'}`
-              : 'read the bench at this condition'
-          }${provenanceOf(t) ? ` — from ${provenanceOf(t)}` : ''}`}
-          onclick={() => {
-            const i = indexOfUid.get(tableUid(t));
-            if (i !== undefined && !reading) select(i);
-          }}
-          data-condition={label}
-          data-nominal={nominal ? primaryDevice.nominalSource : undefined}
-          >{#if nominal}<span class="star" aria-label="nominal">★</span>{/if}{tableConditionText(
-            t,
-          )}</button
-        >
-      {/each}
-      <span class="condmenu">
-        <button
-          type="button"
-          class="chip cond more"
-          aria-expanded={condMenu}
-          aria-label="condition actions"
-          onclick={() => (condMenu = !condMenu)}
-          bind:this={condToggle}
-          data-condition-menu>…</button
-        >
-        {#if condMenu}
-          {@const designated =
-            primaryDevice.nominal !== undefined &&
-            tableUid(primaryDevice.nominal) === tableUid(device) &&
-            primaryDevice.nominalSource === 'designated'}
-          <span class="cmenu" role="group" aria-label="condition actions" use:focusFirst>
-            <button
-              type="button"
-              onclick={() => {
-                condMenu = false;
-                designate(primaryDevice.deviceUid, tableUid(device));
-              }}
-              title={CONTROL_HELP.nominal}
-              data-designate={designated ? 'clear' : 'set'}
-              >{designated
-                ? `Clear the designation of ${tableConditionText(device)}: the automatic rule chooses the nominal`
-                : `Make ${tableConditionText(device)} the nominal condition`}</button
-            >
-            <button
-              type="button"
-              onclick={() => {
-                condMenu = false;
-                openConditions();
-              }}
-              title="see and change the device and condition of every loaded table"
-              data-open-conditions>Conditions of every table…</button
-            >
-          </span>
-        {/if}
+      <span class="hgrp" role="group" aria-labelledby="conditions-label" data-header-conditions>
+        <span class="hlab" id="conditions-label">Conditions</span>
+        <Help text={CONTROL_HELP.deviceConditions} />
+        {#each primaryDevice.conditions as t (tableUid(t))}
+          {@const label = conditionLabel(t)}
+          {@const nominal = primaryDevice.nominal === t}
+          {@const reading = tableUid(t) === tableUid(device)}
+          <button
+            type="button"
+            class="chip cond"
+            class:on={reading}
+            aria-pressed={reading}
+            title={`${
+              nominal
+                ? `the nominal condition${primaryDevice.nominalSource === 'designated' ? '' : ', by the automatic rule'}`
+                : 'read the bench at this condition'
+            }${provenanceOf(t) ? ` — from ${provenanceOf(t)}` : ''}`}
+            onclick={() => {
+              const i = indexOfUid.get(tableUid(t));
+              if (i !== undefined && !reading) select(i);
+            }}
+            data-condition={label}
+            data-nominal={nominal ? primaryDevice.nominalSource : undefined}
+            >{#if nominal}<span class="star" aria-label="nominal">★</span>{/if}{tableConditionText(
+              t,
+            )}</button
+          >
+        {/each}
+        <span class="condmenu">
+          <button
+            type="button"
+            class="chip cond more"
+            aria-expanded={condMenu}
+            aria-label="condition actions"
+            onclick={() => (condMenu = !condMenu)}
+            bind:this={condToggle}
+            data-condition-menu>…</button
+          >
+          {#if condMenu}
+            {@const designated =
+              primaryDevice.nominal !== undefined &&
+              tableUid(primaryDevice.nominal) === tableUid(device) &&
+              primaryDevice.nominalSource === 'designated'}
+            <span class="cmenu" role="group" aria-label="condition actions" use:focusFirst>
+              <button
+                type="button"
+                onclick={() => {
+                  condMenu = false;
+                  designate(primaryDevice.deviceUid, tableUid(device));
+                }}
+                title={CONTROL_HELP.nominal}
+                data-designate={designated ? 'clear' : 'set'}
+                >{designated
+                  ? `Clear the designation of ${tableConditionText(device)}: the automatic rule chooses the nominal`
+                  : `Make ${tableConditionText(device)} the nominal condition`}</button
+              >
+              <button
+                type="button"
+                onclick={() => {
+                  condMenu = false;
+                  openConditions();
+                }}
+                title="see and change the device and condition of every loaded table"
+                data-open-conditions>Conditions of every table…</button
+              >
+            </span>
+          {/if}
+        </span>
       </span>
     </span>
   {/if}
@@ -2713,7 +2723,8 @@
     border-bottom: 1px solid var(--rule);
   }
   /* At phone width the header is two lines, as the design draws it: the title, Load and the
-     process on the first (the gear keeps its corner), the condition chips on the second. The
+     process on the first (the gear keeps its corner), the device and condition chips on the
+     second, wrapping only where they do not fit. The
      labels and their help step aside; each control keeps its name for assistive technology. */
   @media (max-width: 600px) {
     header {
@@ -2733,10 +2744,17 @@
     header > :global([data-process-switch]) {
       order: 2;
     }
-    .hgrp {
+    header .hchips {
       order: 3;
       flex-basis: 100%;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.375rem 0.5rem;
     }
+  }
+  /* Wide, the chip groups sit in the header's own row as if unwrapped. */
+  .hchips {
+    display: contents;
   }
   h1 {
     font-size: 0.875rem;

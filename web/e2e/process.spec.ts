@@ -136,6 +136,12 @@ test('several candidates: asked once, remembered, listed in Settings and deletab
   await expect(banner(page)).toContainText('NMOS nmos_demo → nmos_demo_hv (your pick of 2');
   await expect(banner(page)).toContainText('Remembered for demo_a → demo_b');
   await expect(page.locator('[data-device]')).toContainText('nmos_demo_hv');
+  // The header's device chips follow the process: demo_b's three devices, not demo_a's two.
+  await expect(page.locator('[data-header-devices] [data-device-chip]')).toHaveText([
+    'nmos_demo',
+    'nmos_demo_hv',
+    'pmos_demo',
+  ]);
 
   // The remembered pick is stored data: it is listed in Settings, and survives a reload.
   const listed = page.locator('[data-remembered-pair="demo_a → demo_b"]');
