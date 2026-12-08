@@ -283,9 +283,14 @@ export function formatTick(x: number, sig = 3): string {
  * largest of them, set off by a space as formatTick sets it, so an axis that crosses a prefix
  * reads `0.85, 0.9, 1, 1.05` rather than `850 m … 1.05`. A tick that is not finite is null (a
  * label the axis leaves out). `sig` significant figures, enough for the round values an axis
- * places its ticks at.
+ * places its ticks at; with `trailing`, every value keeps all `sig` of them (66.0, not 66), as a
+ * column of measured values reads.
  */
-export function formatAxisTicks(values: readonly number[], sig = 6): (string | null)[] {
+export function formatAxisTicks(
+  values: readonly number[],
+  sig = 6,
+  trailing = false,
+): (string | null)[] {
   const big = Math.max(0, ...values.filter(Number.isFinite).map(Math.abs));
   // The prefix of the largest tick, held to the table; none for an axis of zeros.
   const k =
@@ -297,7 +302,8 @@ export function formatAxisTicks(values: readonly number[], sig = 6): (string | n
   return values.map((v) => {
     if (!Number.isFinite(v)) return null;
     // A tick that is zero but for rounding in the splits reads 0, not an exponent.
-    const n = Math.abs(v) < big * 1e-9 ? '0' : String(Number((v / f).toPrecision(sig)));
+    const r = (v / f).toPrecision(sig);
+    const n = Math.abs(v) < big * 1e-9 ? '0' : trailing ? r : String(Number(r));
     return prefix && n !== '0' ? `${n} ${prefix}` : n;
   });
 }

@@ -21,7 +21,12 @@ test('map: names each cell under the pointer, outlines the design, and a click s
   await expect(cells).toBeVisible({ timeout: 30_000 });
 
   // The axes carry units; the legend names the margin ramp, each textured verdict and the design.
-  await expect(map.locator('[data-axis-title="y"]')).toContainText('length (µm)');
+  // The title carries the base unit and every tick the prefix of the largest, as every chart's
+  // axes do.
+  await expect(map.locator('[data-axis-title="y"]')).toContainText('length (m)');
+  const ticks = await map.locator('.yticks span').allInnerTexts();
+  expect(ticks.length).toBeGreaterThan(1);
+  for (const t of ticks) expect(t).toMatch(/^[\d.]+ µ$/);
   await expect(map.locator('[data-legend]')).toHaveCount(5);
   // Every feasible cell is shaded by a measured margin; the rest take their verdict's look.
   await expect(cells).toHaveAttribute('data-map-looks', /margin:\d+/);

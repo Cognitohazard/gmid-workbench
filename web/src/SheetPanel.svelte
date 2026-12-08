@@ -39,6 +39,7 @@
     formatEng,
     formatSI,
     formatQuantity,
+    displayConversion,
     operatingPointOf,
     BASE_QUANTITIES,
     DERIVED_QUANTITIES,
@@ -1642,13 +1643,29 @@
     return sweptAnswer?.sweep ?? null;
   });
 
-  /** The swept parameter's unit — the caption's only use of it. */
-  const sweptUnit = $derived(swept?.unit ?? '');
+  /** The swept param as its field shows it: in its display unit where it has one (a gain ratio
+   *  in dB, a slew rate in V/µs). The sweep's values stay in SI; only what is shown converts. */
+  const sweptParam = $derived(cfg.params.find((p) => p.name === active));
+  // A sweep that reaches a value the display unit cannot write (a gain of zero or below has no
+  // dB) is drawn and written in its own unit, as such a field reads.
+  const sweptConv = $derived.by(() => {
+    const c = displayConversion(sweptParam?.unit, sweptParam?.displayUnit);
+    return c && (swept?.x ?? []).every((v) => Number.isFinite(c.to(v))) ? c : undefined;
+  });
+  /** The swept parameter's unit as its field shows it: the caption's and the axis title's. */
+  const sweptUnit = $derived(sweptConv?.unit ?? swept?.unit ?? '');
+  /** A swept value at the place it is drawn along the chart's x axis. */
+  const shownX = (v: number): number => (sweptConv ? sweptConv.to(v) : v);
+  /** A value of the swept param, as every reader writes one: with its prefix and unit, in the
+   *  unit its field shows. */
   /** The swept param as the sheet names it. */
   const activeLabel = $derived(paramLabelOf(cfg, active));
-  /** A value of the swept param, as every reader writes one: with its prefix and unit. */
   const sweptText = (v: number): string =>
-    Number.isFinite(v) ? formatQuantity(v, sweptUnit ? spellUnit(sweptUnit) : undefined) : '—';
+    !Number.isFinite(v)
+      ? '—'
+      : sweptConv
+        ? formatDisplay(v, sweptParam?.unit, sweptParam?.displayUnit, true, true)
+        : formatQuantity(v, sweptUnit ? spellUnit(sweptUnit) : undefined);
   /** An axis title: the quantity and, where it has one, its unit in brackets. */
   const axisTitle = (name: string, unit: string): string => (unit ? `${name} (${unit})` : name);
 
@@ -1720,7 +1737,22 @@
   const lineStyles = $derived.by((): LineStyle[] => {
     if (!swept) return [];
     if (plotted) return [{ color: SERIES[0], width: LINE.requirement, dash: null, label: true }];
-    return checkLineStyles(swept.checks.map((r) => r.kind));
+    // Every drawn line is named at its end, so each can be matched to its name.
+    return checkLineStyles(swept.checks.map((r) => r.kind)).map((l) => ({ ...l, label: true }));
+  });
+  /** The physical limits that stay level across the sweep, folded into one drawn line: the
+   *  tightest of them (the smallest margin) is drawn and named; the others are named in the key
+   *  only, since a level line says nothing the tightest does not. By check index. */
+  const folded = $derived.by((): { drawn: number | null; hidden: Set<number> } => {
+    const level = (swept?.checks ?? [])
+      .map((r, i) => ({ r, i }))
+      .filter(({ r }) => r.kind === 'physical' && levelLine(r.marginPct));
+    if (level.length < 2) return { drawn: null, hidden: new Set() };
+    const tight = level.reduce((a, b) => (b.r.marginPct[0]! < a.r.marginPct[0]! ? b : a));
+    return {
+      drawn: tight.i,
+      hidden: new Set(level.filter((l) => l.i !== tight.i).map((l) => l.i)),
+    };
   });
   /** Where along the knob the engine did not calculate the design: each run of samples whose
    *  verdict is undetermined (or absent) and where none of the sheet's requirements has a margin,
@@ -1762,24 +1794,45 @@
   });
   const chartData = $derived.by((): ChartData | null => {
     if (!swept || swept.x.length === 0) return null;
+    // The lines drawn: every one but the level limits folded into the tightest.
+    const keep = (_: unknown, i: number): boolean => plotted !== '' || !folded.hidden.has(i);
+    const shown = lineStyles.filter(keep);
     const styled = {
-      lineColors: lineStyles.map((l) => l.color),
-      lineWidth: lineStyles.map((l) => l.width),
-      lineDash: lineStyles.map((l) => l.dash),
-      endLabels: lineStyles.map((l) => l.label),
-      spans: uncalculated,
+      lineColors: shown.map((l) => l.color),
+      lineWidth: shown.map((l) => l.width),
+      lineDash: shown.map((l) => l.dash),
+      endLabels: shown.map((l) => l.label),
+      spans: uncalculated.map((u) => ({ ...u, lo: shownX(u.lo), hi: shownX(u.hi) })),
     };
+    // Drawn along the axis in the unit the param's field shows.
+    const x = swept.x.map(shownX);
     // One named result: its own scale, a gap wherever a sample does not determine it.
-    if (plotted)
-      return curve ? { x: swept.x, lines: [curve.y], lineLabels: [curve.name], ...styled } : null;
+    if (plotted) return curve ? { x, lines: [curve.y], lineLabels: [curve.name], ...styled } : null;
     return {
-      x: swept.x,
-      lines: swept.checks.map((r) => r.marginPct.map((m) => (m == null ? null : m * 100))),
-      lineLabels: swept.checks.map(seriesLabel),
+      x,
+      lines: swept.checks
+        .filter(keep)
+        .map((r) => r.marginPct.map((m) => (m == null ? null : m * 100))),
+      lineLabels: swept.checks.filter(keep).map(seriesLabel),
       ...styled,
       yRange: [-MARGIN_CLIP, MARGIN_CLIP],
     };
   });
+  /** The key's groups, by kind (the chart draws its lines in the sheet's order of checks), each
+   *  saying how its lines are drawn and what they do. */
+  const KEY_GROUPS: readonly { kind: SheetCheck['kind']; label: string }[] = [
+    { kind: 'spec', label: 'Requirements:' },
+    { kind: 'advisory', label: 'Advisory, dashed grey, never decide the verdict:' },
+    {
+      kind: 'physical',
+      label: 'Physical limits, thin ink; the level ones drawn as one line, the tightest:',
+    },
+  ];
+  /** Whether a line stays level across the sweep: it has a margin at every sample, and every one
+   *  is the same, so the check does not depend on the swept param. */
+  const levelLine = (m: readonly (number | null)[]): boolean =>
+    m.length > 1 &&
+    m.every((x) => x != null && Math.abs(x - m[0]!) <= 1e-9 * Math.max(1, Math.abs(m[0]!)));
   /** The key's swatch for a line: its colour, width and dash, drawn as a short stroke. */
   const swatchStyle = (l: LineStyle | undefined): string =>
     l
@@ -4189,7 +4242,7 @@
           data-plot-curve={curve.name}
         >
           The curve is <b>{curve.name}</b>{#if curve.unit}&nbsp;in {curve.unit}{/if} against
-          <b>{activeLabel}</b>{#if sweptUnit}&nbsp;in {sweptUnit}{/if} at <b>{at}</b>, {swept.design ===
+          <b>{activeLabel}</b>{#if sweptUnit}&nbsp;in {spellUnit(sweptUnit)}{/if} at <b>{at}</b>, {swept.design ===
           'held'
             ? `with ${hardware} checked there unchanged`
             : 'with the design re-sized for each value'}. The curve has a gap where it reads a
@@ -4209,7 +4262,7 @@
               worst margin at that corner{/if}.
           {/if}
           Above 0 the check passes; requirements are in colour, advisory checks grey and dashed, physical
-          limits thin ink; the view is cut at ±{MARGIN_CLIP}%.
+          limits thin ink; the view is cut at ±{MARGIN_CLIP} %.
         </div>
       {/if}
       {#if rangeCount && swept.range !== 'checked'}
@@ -4227,30 +4280,52 @@
           class="pchart"
           bind:this={el}
           data-uncalculated={uncalculated.map((u) => `${fmt(u.lo)}–${fmt(u.hi)}`).join(' ')}
+          data-x-range={chartData?.x.length
+            ? `${fmt(chartData.x[0])}–${fmt(chartData.x[chartData.x.length - 1])}`
+            : ''}
         ></div>
         <div class="scx" data-axis-title="x">
           {axisTitle(paramLabelOf(cfg, active), spellUnit(sweptUnit || '1'))}
         </div>
       </div>
-      <!-- Colour key: every line, in the order the chart strokes them, with its own colour, width
-         and dash. The chart labels the requirement lines at their right ends where it is wide
-         enough; this key is the complete one. -->
+      <!-- Colour key: every line, with its own colour, width and dash, grouped by what it is, so
+         a line the chart does not label at its end is still named. The chart labels the
+         requirement lines at their right ends where it is wide enough; this key is the complete
+         one. A line that stays level across the sweep is marked so. -->
       <div class="skey">
         {#if curve}<span class="kitem" data-line-kind="curve"
             ><i style={swatchStyle(lineStyles[0])}></i>{curve.name}</span
-          >{/if}
-        {#each curve ? [] : swept.checks as r, i}
-          <span
-            class="kitem"
-            class:req={r.kind === 'spec'}
-            data-line-kind={r.kind}
-            data-check={r.rangeEnd ? undefined : r.id}
-            data-line-color={lineStyles[i]?.color}
-            ><i style={swatchStyle(lineStyles[i])}></i>{seriesLabel(
-              r,
-            )}{#if r.kind === 'advisory'}&nbsp;·&nbsp;adv{/if}</span
+          >{:else}
+          <span class="kzero" data-key-zero
+            ><i class="zsw"></i>&nbsp;the band at 0 %: a check on its limit; above it, the check
+            passes</span
           >
-        {/each}
+          {#each KEY_GROUPS as g (g.kind)}
+            {@const members = swept.checks
+              .map((r, i) => ({ r, i }))
+              .filter(({ r }) => r.kind === g.kind)}
+            {#if members.length}
+              <span class="kgroup" data-key-group={g.kind}>
+                <span class="klabel">{g.label}</span>
+                {#each members as { r, i } (i)}
+                  {@const flat = levelLine(r.marginPct)}
+                  <span
+                    class="kitem"
+                    class:req={r.kind === 'spec'}
+                    data-line-kind={r.kind}
+                    data-check={r.rangeEnd ? undefined : r.id}
+                    data-line-color={lineStyles[i]?.color}
+                    data-level={flat ? '' : undefined}
+                    title={flat ? `${seriesLabel(r)} does not move with ${active}` : undefined}
+                    data-folded={folded.hidden.has(i) ? '' : undefined}
+                    >{#if !folded.hidden.has(i)}<i style={swatchStyle(lineStyles[i])}
+                      ></i>{/if}{seriesLabel(r)}{#if flat}&nbsp;·&nbsp;level{/if}</span
+                  >
+                {/each}
+              </span>
+            {/if}
+          {/each}
+        {/if}
       </div>
       {#if uncalculated.length}
         <p class="feas" data-uncalculated-note>
@@ -5506,10 +5581,20 @@
   /* Colour key for the margin chart — the chart canvas carries no legend of its own. */
   .skey {
     display: flex;
-    flex-wrap: wrap;
-    gap: 0.15rem 0.7rem;
+    flex-direction: column;
+    gap: 0.15rem;
     font-size: calc(0.72rem * var(--text-scale));
-    font-family: var(--mono);
+    font-family: var(--sans);
+  }
+  .kgroup {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.15rem 0.7rem;
+  }
+  .klabel {
+    font-family: var(--sans);
+    color: var(--muted);
   }
   .kitem {
     display: inline-flex;
@@ -5519,6 +5604,20 @@
   }
   .kitem.req {
     color: var(--ink);
+  }
+  .kzero {
+    color: var(--muted);
+  }
+  /* The zero band's swatch, as the chart draws it: a soft, heavy ink stroke. */
+  .zsw {
+    display: inline-block;
+    vertical-align: middle;
+    width: 0.9rem;
+    border-top: 3px solid var(--ink);
+    opacity: 0.3;
+  }
+  .kitem {
+    white-space: nowrap;
   }
   .kitem i {
     flex: none;

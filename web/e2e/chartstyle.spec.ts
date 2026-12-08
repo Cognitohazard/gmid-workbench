@@ -52,15 +52,24 @@ test('viewer: a family of curves takes the four series slots in order, each with
   expect(errors).toEqual([]);
 });
 
-test('viewer: the overview draws the gm/ID design charts, the fourth V_GS', async ({ page }) => {
+test('viewer: the overview draws the four gm/ID design charts, the fourth V_GS', async ({
+  page,
+}) => {
   await page.goto('/');
   await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo.mostab.csv');
   await confirmImport(page);
   const titles = page.locator('.grid .panel .ptitle');
-  await expect(titles.nth(3)).toHaveText('Gate–source voltage');
-  await expect(titles.first()).toHaveText('Current density');
-  // V* is 2/(gm/ID), the overview's own x axis: offered in the menu, not drawn by default.
-  await expect(titles.filter({ hasText: /V\*|overdrive/i })).toHaveCount(0);
+  await expect(titles).toHaveText([
+    'Current density',
+    'Transit frequency',
+    'Intrinsic gain',
+    'Gate–source voltage',
+  ]);
+  // Thermal noise and V* (2/(gm/ID), the overview's own x axis) are offered in the add-panel
+  // menu, not drawn by default.
+  const menu = page.locator('select.tpl option');
+  await expect(menu.filter({ hasText: 'noise (v_n,th) vs gm/ID' })).toHaveCount(1);
+  await expect(menu.filter({ hasText: 'V* vs gm/ID' })).toHaveCount(1);
 });
 
 test('viewer: a fifth length opens a second chart, and a length keeps its hue while it stays on', async ({
@@ -144,7 +153,22 @@ test('margin chart: lines styled by check kind, and the span the engine could no
   // The key names each check in the sheet's words, a block's by its own sheet's label, even where
   // the block is a reference to a library sheet; no line is named by its internal id.
   await expect(item('gain-spec')).toHaveText('gain');
-  await expect(item('bias.feasible-inversion')).toHaveText('gm/ID within the table of bias');
+  // The bias block's check does not move with the input common mode, and the key says it is level.
+  await expect(item('bias.feasible-inversion')).toHaveText(
+    /^gm\/ID within the table of bias\s·\slevel$/,
+  );
+  // The key groups its lines by kind and says how each kind is drawn, so the lines the chart does
+  // not label at their ends are named too.
+  await expect(key.locator('[data-key-zero]')).toContainText('on its limit');
+  await expect(key.locator('[data-key-group="advisory"] .klabel')).toContainText('dashed');
+  await expect(key.locator('[data-key-group="physical"] .klabel')).toContainText('thin ink');
+  expect(await key.locator('[data-key-group="physical"] .kitem').count()).toBeGreaterThan(0);
+  // The level physical limits are drawn as one line, the tightest: the others are named in the key
+  // without a swatch.
+  const level = key.locator('[data-key-group="physical"] .kitem[data-level]');
+  const folded = key.locator('[data-key-group="physical"] .kitem[data-folded]');
+  expect(await folded.count()).toBe(Math.max(0, (await level.count()) - 1));
+  await expect(folded.locator('i')).toHaveCount(0);
   for (const entry of await key.locator('.kitem[data-check]').all())
     expect(await entry.innerText(), 'a key entry named by its id').not.toContain(
       (await entry.getAttribute('data-check'))!,
@@ -287,4 +311,42 @@ test('viewer: the png export carries a header band, the axis titles and the char
   // Wider than the charts by the y-title margin, taller by the header and x-title bands.
   expect(w / dpr).toBeGreaterThan(charts.width + 15);
   expect(h / dpr).toBeGreaterThan(charts.height + 40);
+});
+
+test('margin chart: the level physical limits are drawn as one line, the others named in the key', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page
+    .locator('.load input[type=file]')
+    .setInputFiles(['e2e/fixtures/demo.mostab.csv', 'e2e/fixtures/pmos-demo.mostab.csv']);
+  await confirmImport(page);
+  await addSheet(page);
+  const sp = page.locator('.grid .panel').last();
+  await pickSheet(sp, '5T OTA');
+  await sp.locator('.swsel select').first().selectOption('I_tail');
+  const key = sp.locator('.skey');
+  await expect(key.locator('[data-key-group="physical"] .kitem').first()).toBeVisible({
+    timeout: 60_000,
+  });
+  // Against the tail current the blocks' checks and the input range do not move: many level
+  // limits, one drawn.
+  const level = key.locator('[data-key-group="physical"] .kitem[data-level]');
+  const folded = key.locator('[data-key-group="physical"] .kitem[data-folded]');
+  expect(await level.count()).toBeGreaterThan(2);
+  expect(await folded.count()).toBe((await level.count()) - 1);
+  await expect(folded.locator('i')).toHaveCount(0);
+  await expect(level.filter({ hasNot: page.locator('[data-folded]') }).locator('i')).toHaveCount(1);
+
+  // Every drawn line is named where it leaves the plot: each label within a few pixels of its
+  // line's exit, or joined to it by a leader. Slew rate leaves through the top, and is named there.
+  await expect(sp.locator('.pchart')).toHaveAttribute('data-end-labels', /slew rate/);
+  const placed = JSON.parse(
+    (await sp.locator('.pchart').getAttribute('data-end-labels')) ?? '[]',
+  ) as { name: string; labelY: number; exitY: number; leader: boolean }[];
+  expect(placed.length).toBeGreaterThanOrEqual(8);
+  for (const p of placed)
+    expect(p.leader || Math.abs(p.labelY - p.exitY) <= 8, `${p.name} sits at its exit`).toBe(true);
+  const slew = placed.find((p) => p.name === 'slew rate')!;
+  expect(Math.abs(slew.labelY - slew.exitY)).toBeLessThanOrEqual(8);
 });
