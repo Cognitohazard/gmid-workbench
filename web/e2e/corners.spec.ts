@@ -1098,4 +1098,21 @@ test('corner table at 400 px: every row reads whole inside the panel, its detail
       .map((td) => getComputedStyle(td).display),
   );
   for (const d of gaps) expect(d).toBe('none');
+  // With the column heads hidden, a row's corner count names the axes its heading names; the
+  // condition reads with its temperature set off from the unit.
+  const head = (await sp.locator('.scorntab [data-range-head]').textContent())!.trim();
+  expect(head).toMatch(/ corners$/);
+  const count = rows.first().locator('.ccv');
+  const [mark, ok, , of] = (await count.innerText()).split(' ');
+  expect(await count.innerText()).toBe(`${mark} ${ok} of ${of} ${head} comply`);
+  expect(Number(of)).toBeGreaterThan(1);
+  await expect(rows.first().locator('.ccond')).toHaveText(/ · 27\s°C$/);
+  // Wide, the heading names them and the row does not repeat it.
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect
+    .poll(() =>
+      sp.locator('.scorntab [data-range-head]').evaluate((th) => th.getBoundingClientRect().width),
+    )
+    .toBeGreaterThan(20);
+  expect(await count.innerText()).toMatch(/^\S+ \d+ of \d+ corners comply$/);
 });
