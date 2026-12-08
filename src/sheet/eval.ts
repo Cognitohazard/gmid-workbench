@@ -1573,6 +1573,12 @@ function selectorWarnings(selectors: readonly SelectorSource[]): QAWarning[] {
       return [
         { rule: 'sheet-selector', severity: 'info', message: selectorText(s), location: s.name },
       ];
+    // The typed value stands because a table its devices read records no direction: said, so a
+    // device the typed sign puts past its table points back to it.
+    if (s.from === 'declared' && s.devices.some((d) => d.sign === undefined))
+      return [
+        { rule: 'sheet-selector', severity: 'warning', message: selectorText(s), location: s.name },
+      ];
     if (s.from === 'conflict')
       return [
         {

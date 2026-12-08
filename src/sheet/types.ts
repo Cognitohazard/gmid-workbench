@@ -245,11 +245,14 @@ export function selectorText(s: SelectorSource): string {
         `${s.name} is ${signText(s.value)}, the vgs axis sign of the table its devices are sized ` +
         `on: ${on}${s.declared !== s.value ? `; the sheet types ${signText(s.declared)}` : ''}`
       );
-    case 'declared':
-      return s.devices.length
-        ? `${s.name} is ${signText(s.value)} as typed: no table its devices are sized on records a ` +
-            `vgs axis direction (${on})`
+    case 'declared': {
+      const both = s.devices.filter((d) => d.sign === undefined);
+      return both.length
+        ? `${s.name} keeps its typed value ${signText(s.value)}: the vgs axis of ${both
+            .map((d) => `table ${d.table}, which ${deviceName(d.device)} is sized on,`)
+            .join(' and ')} runs both ways, so its sign cannot be read`
         : `${s.name} is ${signText(s.value)} as typed: no device of the sheet reads it`;
+    }
     case 'conflict':
       return `${s.name} has no one value: its devices are sized on tables of opposite sign (${on})`;
   }

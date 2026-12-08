@@ -63,7 +63,17 @@ describe('an axis-sign selector read from its table', () => {
     const res = otaOn(twoWay, -1);
     expect(res.selectors?.[0]).toMatchObject({ name: 'ld_sign', from: 'declared', value: -1 });
     expect(res.values.ld_sign).toBe(-1);
-    expect(res.warnings.some((w) => w.rule === 'sheet-selector')).toBe(false);
+    // Said, at the selector: the typed value stands because the table runs both ways.
+    expect(res.warnings.filter((w) => w.rule === 'sheet-selector')).toEqual([
+      {
+        rule: 'sheet-selector',
+        severity: 'warning',
+        message:
+          'ld_sign keeps its typed value −1: the vgs axis of table pmos_demo, which "ld" is sized ' +
+          'on, runs both ways, so its sign cannot be read',
+        location: 'ld_sign',
+      },
+    ]);
     expect(
       res.warnings.some(
         (w) =>
@@ -83,6 +93,20 @@ describe('an axis-sign selector read from its table', () => {
     expect(said?.fix && lineText(said.fix)).toBe(
       'Load a table of part ld whose gate voltages run one way.',
     );
+  });
+});
+
+describe('a typed selector its device cannot be sized at', () => {
+  it('says why, at the selector, though the device is never sized and the walk never runs', () => {
+    // Typed +1 puts ld past its table, so no check of the walk reaches it: the warning that the
+    // typed value stands is what names the cause.
+    const res = otaOn(twoWayVgs(pmos), 1);
+    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(res.warnings.find((w) => w.rule === 'sheet-selector')).toMatchObject({
+      severity: 'warning',
+      location: 'ld_sign',
+      message: expect.stringMatching(/^ld_sign keeps its typed value \+1: .* runs both ways/),
+    });
   });
 });
 

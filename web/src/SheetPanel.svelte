@@ -2864,6 +2864,7 @@
         aria-label="{paramLabel(p)}{unitShown ? ` (${unitShown})` : ''}"
         readonly={locked}
         aria-readonly={locked ? 'true' : undefined}
+        aria-describedby={sel ? `${panelUid}-sel-${p.name}` : undefined}
         class:fromtable={fromTable}
         tabindex={locked ? -1 : undefined}
         class:out={!!out}
@@ -2920,8 +2921,11 @@
     {#if sel}
       <!-- Where the selector's value comes from: the table its devices read, the typed value where
            no table records a direction, or tables that disagree. -->
-      <span class="rng ssel" data-selector={p.name} data-selector-from={sel.from}
-        >{selectorText(sel)}</span
+      <span
+        class="rng ssel"
+        id="{panelUid}-sel-{p.name}"
+        data-selector={p.name}
+        data-selector-from={sel.from}>{selectorText(sel)}</span
       >
     {/if}
     {#if isSweepable(p)}

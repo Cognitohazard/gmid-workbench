@@ -809,12 +809,12 @@ const failedItems = (items: readonly Item[]): (ItemRef & { cause: Cause })[] =>
     ),
   );
 
-/** How far ahead a failed item comes in a verdict: a sheet or block the engine cannot read, then
+/** How far ahead a failed item comes in a verdict: anything the engine cannot read, then
  *  an axis-sign selector its table contradicts, then the rest. What else failed may only follow
  *  from those two (a search a contradicted selector put past its table), so a reader starts from
  *  the cause and its fix. */
 const rootRank = (f: { kind: string; cause: Cause }): number =>
-  f.kind === 'sheet' && f.cause.kind === 'not-read'
+  f.cause.kind === 'not-read'
     ? 0
     : f.cause.kind === 'not-determined' &&
         f.cause.data.why === 'netlist' &&

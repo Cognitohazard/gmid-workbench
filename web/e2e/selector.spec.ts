@@ -38,6 +38,8 @@ test('the 5T OTA on the signed demo PMOS reads its load selector from the table'
   await expect(field).toHaveValue('−1');
   await expect(field).toHaveAttribute('readonly', '');
   await expect(field).toHaveAttribute('aria-readonly', 'true');
+  // Its accessible description is the line that says where the value comes from.
+  await expect(field).toHaveAccessibleDescription(/^ld_sign is −1, the vgs axis sign/);
   const source = sp.locator('[data-selector="ld_sign"]');
   await expect(source).toHaveAttribute('data-selector-from', 'table');
   await expect(source).toHaveText(
