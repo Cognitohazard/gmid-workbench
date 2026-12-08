@@ -66,12 +66,12 @@ test('sensitivity: the margin column names its unit and reads one way; values ca
   await expect(sens.locator('[data-margin-head]')).toHaveText('margin (V), +1 %');
   const steps = await sens.locator('td[data-margin-step]').allInnerTexts();
   expect(steps.length).toBeGreaterThan(0);
-  for (const s of steps.filter(Boolean)) expect(s).toMatch(/^[+−][\d.]+( [fpnµmkMG])?$/);
-  // Three figures in every cell, trailing zeros kept (+66.0 µ, not +66 µ).
-  for (const s of steps.filter(Boolean))
-    expect(s.replace(/[^\d]/g, '').replace(/^0+/, '').length).toBe(3);
+  for (const s of steps.filter(Boolean)) expect(s).toMatch(/^(?:[+−][\d.]+( [fpnµmkMG])?|0\.00)$/);
+  // Three figures in every cell, trailing zeros kept (+66.0 µ, not +66 µ); a zero reads 0.00.
+  const moved = steps.filter((s) => s && s !== '0.00');
+  for (const s of moved) expect(s.replace(/[^\d]/g, '').replace(/^0+/, '').length).toBe(3);
   // One prefix for the whole column: the prefix of its largest value.
-  const prefixes = new Set(steps.filter(Boolean).map((s) => s.split(' ')[1] ?? ''));
+  const prefixes = new Set(moved.map((s) => s.split(' ')[1] ?? ''));
   expect(prefixes.size).toBe(1);
   // The knob's value and step read as its field does: the prefix only, the unit by the knob.
   const tail = sens.locator('tr[data-knob="I_tail"]');
@@ -79,6 +79,15 @@ test('sensitivity: the margin column names its unit and reads one way; values ca
   // The knob's name is the cell after its Probe tick.
   await expect(tail.locator('td').nth(1)).toContainText('tail current');
   await expect(tail.locator('td').nth(1)).toContainText('A');
+
+  // The decisions table names its rows in words, and no two alike: the sheet's own C_gg,in and the
+  // input block's C_gg read apart.
+  const decisions = sp.locator('[data-decisions-view]');
+  const names = await decisions.locator('tbody th').allInnerTexts();
+  expect(names.length).toBeGreaterThan(10);
+  expect(new Set(names).size).toBe(names.length);
+  await expect(decisions.locator('th[data-result="cgg_in"]')).toHaveText('Cgg,in');
+  await expect(decisions.locator('th[data-result="in__cgg"]')).toHaveText('Cgg of in');
 });
 
 test('corners: over several conditions the list names every corner the count counts', async ({
@@ -116,7 +125,13 @@ test('a feasible headline names each corner that gave no answer, and why', async
   await expect(sp.locator('[data-compliance]')).toContainText('1 undetermined');
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'feasible');
   const lead = sp.locator('[data-verdict-sentence] .slead');
-  await expect(lead).toContainText(/^Feasible at tt: every requirement holds\./);
+  // The clause names the tightest of the Requirements group — the offset, though a physical limit
+  // (the common mode, +10 %) is nearer its own — in the designer's form, the label not opening it.
+  await expect(lead).toContainText(
+    /^Feasible at tt: every requirement holds; the tightest is offset, 16\.17 mV against at most 20 mV, margin \+19 %\./,
+  );
+  const tight = lead.locator('[data-tightest]');
+  await expect(tight.locator('[data-ref="requirement::offset-spec"]')).toHaveText('offset');
   // The badge stays the verdict where the design was sized; the headline says the open corner.
   await expect(lead.locator('[data-open-corner]')).toHaveCount(1);
   await expect(lead.locator('[data-open-corner]')).toHaveText(

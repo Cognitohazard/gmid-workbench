@@ -12,6 +12,7 @@ import {
   findingLines,
   fixOf,
   lineText,
+  tightestBrief,
   standardProblems,
   verdictText,
 } from './describe';
@@ -355,5 +356,20 @@ describe('a check that reads a value the run did not find', () => {
       'Nothing defines bogus, which Av reads. Define bogus, or change Av.',
     );
     expect(typo.checks[0].detail).toBe('the left side: "Av" has no value');
+  });
+});
+
+describe('the tightest requirement of a design that holds', () => {
+  it("reads as a clause the label never opens, with the sides in the reader's unit", () => {
+    const line = tightestBrief(
+      { op: '<=', lhs: 0.0159, rhs: 0.02, marginPct: 0.2 },
+      { kind: 'requirement', path: [], name: 'offset-spec' },
+      (v) => `${(v * 1e3).toFixed(1)} mV`,
+    );
+    expect(lineText(line)).toBe(
+      'the tightest is offset-spec, 15.9 mV against at most 20.0 mV, margin +20 %',
+    );
+    // The name is a segment the reader shows by the check's label.
+    expect(line.some((seg) => seg.ref?.name === 'offset-spec')).toBe(true);
   });
 });
