@@ -72,10 +72,13 @@
   };
   /** A knob's step in the same unit: a difference, so in a display unit that is not a scale (dB)
    *  it is the difference the step makes there, not the step converted as a value. */
+  /** A number with its prefix set off by a space, as every value reads ("20 m", not "20m"). */
+  const spaced = (t: string): string =>
+    t.replace(/^([-−]?[\d.]+(?:e[+-]?\d+)?)([fpnµmkMGT])$/, '$1 $2');
   const knobStep = (name: string, v: number, step: number): string => {
     const p = paramOf(name);
     const c = displayConversion(p?.unit, p?.displayUnit);
-    if (!c) return fieldText(step, p?.unit);
+    if (!c) return spaced(fieldText(step, p?.unit));
     const d = c.to(v + step) - c.to(v);
     return Number.isFinite(d) ? formatTick(d, 3) : '';
   };
@@ -143,7 +146,11 @@
   /** The margin change for one step up, with its sign, in the check's own unit (named in the
    *  column's head): three significant figures and the prefix, so the column reads one way. */
   const signedSI = (v: number): string =>
-    !Number.isFinite(v) ? '' : `${v > 0 ? '+' : v < 0 ? '−' : ''}${formatTick(Math.abs(v), 3)}`;
+    !Number.isFinite(v)
+      ? ''
+      : v === 0
+        ? '0.00'
+        : `${v > 0 ? '+' : '−'}${spaced(formatTick(Math.abs(v), 3))}`;
   const marginUnit = $derived(checkUnit(focus.id));
 
   /** Which way to turn the knob to give the limit more room. */

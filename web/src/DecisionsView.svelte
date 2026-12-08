@@ -7,7 +7,7 @@
   // and columns are named as the sheet panel names them; a click shows the scripting names.
   import { paramLabelOf, type SheetDoc, type SheetSensitivity } from '@gmid/mostab-core';
   import { CONTROL_HELP } from './help';
-  import { isRatioZero, qLabel, qPlain, signedRatio } from './labels';
+  import { isRatioZero, qLabel, rowLabels, signedRatio } from './labels';
   import Why from './Why.svelte';
 
   let { rows, doc }: { rows: SheetSensitivity[]; doc?: SheetDoc } = $props();
@@ -17,7 +17,8 @@
   /** A knob as the sheet names it in the designer's words, or by the name a script reads. */
   const knobName = (name: string): string => (showNames ? name : paramLabelOf(doc, name));
   /** A result as its row names it, in plain text (a title or an accessible name takes no markup). */
-  const resultName = (name: string): string => (showNames ? name : qPlain(name));
+  const resultName = (name: string): string =>
+    showNames ? name : (rowNames.get(name)?.plain ?? name);
   /** A knob's own label, where the sheet gives it one: shown in words, as the sheet panel shows it;
    *  a knob without one is named by its symbol. */
   const knobLabel = (name: string): string | undefined =>
@@ -28,6 +29,8 @@
   // named results.
   const knobs = $derived(rows.filter((r) => r.results.length));
   const results = $derived(knobs[0]?.results.map((r) => r.name) ?? []);
+  /** Each row's readable name, no two alike: a block's value reads as the quantity of that block. */
+  const rowNames = $derived(rowLabels(results));
 
   /** A pure number with its sign. */
   const signed = signedRatio;
@@ -90,7 +93,7 @@
             <tr>
               <th data-result={name}
                 >{#if showNames}<code>{name}</code>{:else}<span class="words"
-                    >{@html qLabel(name)}</span
+                    >{@html rowNames.get(name)?.html ?? qLabel(name)}</span
                   >{/if}</th
               >
               {#each knobs as k}

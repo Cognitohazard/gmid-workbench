@@ -66,7 +66,7 @@ test('sensitivity: the margin column names its unit and reads one way; values ca
   await expect(sens.locator('[data-margin-head]')).toHaveText('margin (V), +1 %');
   const steps = await sens.locator('td[data-margin-step]').allInnerTexts();
   expect(steps.length).toBeGreaterThan(0);
-  for (const s of steps.filter(Boolean)) expect(s).toMatch(/^[+−][\d.]+( [fpnµmkMG])?$/);
+  for (const s of steps.filter(Boolean)) expect(s).toMatch(/^(?:[+−][\d.]+( [fpnµmkMG])?|0\.00)$/);
   for (const s of steps.filter(Boolean))
     expect(s.replace(/[^\d]/g, '').replace(/^0+/, '').length).toBeLessThanOrEqual(3);
   // The knob's value and step read as its field does: the prefix only, the unit by the knob.
@@ -75,6 +75,15 @@ test('sensitivity: the margin column names its unit and reads one way; values ca
   // The knob's name is the cell after its Probe tick.
   await expect(tail.locator('td').nth(1)).toContainText('tail current');
   await expect(tail.locator('td').nth(1)).toContainText('A');
+
+  // The decisions table names its rows in words, and no two alike: the sheet's own C_gg,in and the
+  // input block's C_gg read apart.
+  const decisions = sp.locator('[data-decisions-view]');
+  const names = await decisions.locator('tbody th').allInnerTexts();
+  expect(names.length).toBeGreaterThan(10);
+  expect(new Set(names).size).toBe(names.length);
+  await expect(decisions.locator('th[data-result="cgg_in"]')).toHaveText('Cgg,in');
+  await expect(decisions.locator('th[data-result="in__cgg"]')).toHaveText('Cgg of in');
 });
 
 test('corners: over several conditions the list names every corner the count counts', async ({
