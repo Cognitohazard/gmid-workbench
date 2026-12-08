@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { test, expect } from '@playwright/test';
-import { loadDemo, pickSheet } from './helpers';
+import { loadDemo, pickSheet, addSheet } from './helpers';
 
 // The verdict words live in one place, the core's VERDICT_WORDS. A file of the app that spells one
 // as text it shows would be a second place, free to drift from the first. A literal that IS the
@@ -81,7 +81,7 @@ test('verdict reason: a name that names a row on the panel brings that row into 
 }) => {
   await page.goto('/');
   await loadDemo(page);
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, 'Single NMOS gm/ID sizing');
   // At its defaults the sheet is non-compliant: headroom fails, and the reason names it.
@@ -99,7 +99,7 @@ test('verdict reason: a failed item of a block is told in its card, and the badg
 }) => {
   await page.goto('/');
   await loadDemo(page);
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, 'SC settling to OTA spec');
   // A drain voltage the demo table does not hold (it ends at 1.2 V): block in's device is
@@ -125,7 +125,7 @@ test('verdict reason: a requirement that fails inside a block is named under the
 }) => {
   await page.goto('/');
   await loadDemo(page);
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, 'Gain-boosted cascode OTA');
   const vdd = sp.locator('.svar[data-param="VDD"] .num');

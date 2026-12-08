@@ -50,6 +50,7 @@
   } from './dashboard';
   import { sizeMark } from './sizemark.svelte';
 
+  let ovMenu = $state<HTMLDetailsElement>();
   interface OverlayChoice {
     label: string;
     on: boolean;
@@ -850,6 +851,17 @@
   {#if QUANTITY_HELP[expr]}<Help text={QUANTITY_HELP[expr]} />{/if}
 {/snippet}
 
+<!-- The overlay menu closes on Escape and on a press outside it, as a menu does. -->
+<svelte:window
+  onkeydown={(e) => {
+    if (e.key === 'Escape' && ovMenu) ovMenu.open = false;
+  }}
+  onpointerdown={(e) => {
+    if (ovMenu?.open && !(e.target instanceof Node && ovMenu.contains(e.target)))
+      ovMenu.open = false;
+  }}
+/>
+
 <div class="panel" class:many={shownGroups.length > 1}>
   <div class="ptools">
     {#if cfg.render === 'sheet'}
@@ -915,7 +927,7 @@
       {/if}
       <span class="grow"></span>
       {#if overlayMenu.length > 0}
-        <details class="ovmenu" data-overlay-menu>
+        <details class="ovmenu" data-overlay-menu bind:this={ovMenu}>
           <summary class="rm" title="draw other loaded tables against this one"
             >overlay another table…</summary
           >

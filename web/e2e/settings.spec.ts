@@ -5,7 +5,8 @@ import {
   openSettings,
   closeSettings,
   storedTables,
-  strip,
+  addSheet,
+  deviceOption,
 } from './helpers';
 
 // Settings: one panel from the ⚙ in the header. Its Solver section resets each setting alone or
@@ -35,7 +36,7 @@ const appKeys = (page: Page): Promise<string[]> =>
 async function loadHalf(page: Page) {
   await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-half.mostab.csv');
   await confirmImport(page);
-  await expect(strip(page).locator('.dev', { hasText: 'nmos_half' })).toBeVisible();
+  await expect(deviceOption(page, 'nmos_half')).toHaveCount(1);
 }
 
 test('settings: every solver setting resets alone, and all reset together', async ({ page }) => {
@@ -121,7 +122,7 @@ test('settings: stored data deletes one table, a sheet, then everything, and non
   await page.goto('/');
   await loadDemo(page);
   await loadHalf(page);
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   await storedTables(page, 2);
 
   // Every stored table is listed with a size and a delete button; so is the sheet on the
@@ -141,7 +142,7 @@ test('settings: stored data deletes one table, a sheet, then everything, and non
   await expect(rows).toHaveCount(1);
   await expect(rows.first()).toContainText('nmos_demo');
   await storedTables(page, 1);
-  await expect(strip(page).locator('.dev', { hasText: 'nmos_half' })).toHaveCount(0);
+  await expect(deviceOption(page, 'nmos_half')).toHaveCount(0);
 
   // Delete the sheet: its panel goes, and the layout no longer holds it.
   await dlg.locator('[data-stored-sheet] [data-delete-sheet]').click();
@@ -152,7 +153,7 @@ test('settings: stored data deletes one table, a sheet, then everything, and non
   // Gone after a reload.
   await page.reload();
   await expect(page.locator('[data-device]')).toContainText('nmos_demo');
-  await expect(strip(page).locator('.dev', { hasText: 'nmos_half' })).toHaveCount(0);
+  await expect(deviceOption(page, 'nmos_half')).toHaveCount(0);
   await expect(page.locator('.grid .panel [data-feasibility]')).toHaveCount(0);
   await openSettings(page, 'stored');
   await expect(rows).toHaveCount(1);

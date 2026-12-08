@@ -3,11 +3,23 @@ import { test, expect, type Page } from '@playwright/test';
 import {
   loadDemo,
   pickSheet,
-  strip,
   confirmImport,
   openSettings,
   closeSettings,
   setPickerBound,
+  addSheet,
+  conditionChips,
+  conditionChip,
+  designateNominal,
+  clearNominal,
+  selectCondition,
+  selectTable,
+  removeTable,
+  deviceOptions,
+  overlayMenu,
+  overlayTable,
+  qaList,
+  storedRows,
 } from './helpers';
 
 const SCREENS = 'e2e/__screens__';
@@ -46,13 +58,6 @@ async function dropTwice(page: Page, first: string[], second: string[]): Promise
   await confirmImport(page);
 }
 
-/** One condition's chip in the strip. Scoped by device where the bench holds two devices whose
- *  conditions share a name (every `tt` is a `tt`). */
-const condition = (page: Page, label: string, device = '') =>
-  page.locator(
-    `.devices .fam${device ? `[data-family="${device}"]` : ''} .dev[data-variant="${label}"]`,
-  );
-
 test('device conditions: two conditions of one device group as one entry, with a nominal and QA', async ({
   page,
 }) => {
@@ -63,52 +68,58 @@ test('device conditions: two conditions of one device group as one entry, with a
   await page.goto('/');
   // One selection, two files: a multi-corner export is several files, and they arrive together.
   await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
-  await expect(page.locator('.devices .dev')).toHaveCount(2);
 
-  // One logical device: a single device group holding both conditions.
-  await expect(page.locator('.devices .fam')).toHaveCount(1);
-  await expect(page.locator('.devices .fname')).toContainText('nmos_demo');
-  await expect(page.locator('.devices .fname')).toContainText('2 conditions');
-  await expect(condition(page, 'tt')).toBeVisible();
-  await expect(condition(page, 'ss@-40')).toBeVisible();
+  // One logical device: a single entry in the device select holding both conditions, each a chip
+  // in the header.
+  await expect(deviceOptions(page)).toHaveCount(1);
+  await expect(deviceOptions(page)).toContainText('nmos_demo');
+  await expect(deviceOptions(page)).toContainText('2 conditions');
+  await expect(conditionChips(page)).toHaveCount(2);
+  await expect(conditionChip(page, 'tt')).toBeVisible();
+  await expect(conditionChip(page, 'ss@-40')).toBeVisible();
 
   // tt at 27 °C designates itself without anyone choosing, and says the rule chose it.
-  await expect(condition(page, 'tt').locator('.dnom')).toHaveText('★ nominal · auto');
-  await expect(condition(page, 'ss@-40').locator('.dnom')).toHaveText('nominal');
+  await expect(conditionChip(page, 'tt')).toHaveAttribute('data-nominal', 'auto');
+  await expect(conditionChip(page, 'tt')).toHaveAttribute('title', /by the automatic rule/);
+  await expect(conditionChip(page, 'ss@-40')).not.toHaveAttribute('data-nominal');
 
   // Each condition shows where it came from, so a grouping made on the device name alone is a
-  // fact the designer can check rather than one the bench made out of sight.
-  await expect(condition(page, 'tt').locator('.dprov')).toContainText('demo-ekv');
-  await expect(condition(page, 'ss@-40').locator('.dprov')).toContainText('demo-ekv');
+  // fact the designer can check rather than one the bench made out of sight: on its chip, and in
+  // the QA list's provenance of the table the bench reads.
+  await expect(conditionChip(page, 'tt')).toHaveAttribute('title', /demo-ekv/);
+  await expect(conditionChip(page, 'ss@-40')).toHaveAttribute('title', /demo-ekv/);
+  await selectCondition(page, 'ss@-40');
+  await expect(page.locator('[data-provenance]')).toContainText('demo-ekv');
 
-  // Pinning the condition the rule had already chosen is still a bench statement, and the strip
+  // Pinning the condition the rule had already chosen is still a bench statement, and the chip
   // must stop crediting the rule for it — the two differ only in who chose, which is the whole
-  // point of saying which. Clicking it again hands the choice back to the rule.
-  await condition(page, 'tt').locator('.dnom').click();
-  await expect(condition(page, 'tt').locator('.dnom')).toHaveText('★ nominal');
-  await condition(page, 'tt').locator('.dnom').click();
-  await expect(condition(page, 'tt').locator('.dnom')).toHaveText('★ nominal · auto');
+  // point of saying which. Clearing it hands the choice back to the rule.
+  await designateNominal(page, 'tt');
+  await expect(conditionChip(page, 'tt')).toHaveAttribute('data-nominal', 'designated');
+  await clearNominal(page, 'tt');
+  await expect(conditionChip(page, 'tt')).toHaveAttribute('data-nominal', 'auto');
 
   // Redesignating is a bench statement and it sticks across a reload (the registry sidecar
   // carries it alongside the load order).
-  await condition(page, 'ss@-40').locator('.dnom').click();
-  await expect(condition(page, 'ss@-40').locator('.dnom')).toHaveText('★ nominal');
+  await designateNominal(page, 'ss@-40');
   await page.reload();
-  await expect(condition(page, 'ss@-40').locator('.dnom')).toHaveText('★ nominal');
-  await expect(condition(page, 'tt').locator('.dnom')).toHaveText('nominal');
+  await expect(conditionChip(page, 'ss@-40')).toHaveAttribute('data-nominal', 'designated');
+  await expect(conditionChip(page, 'tt')).not.toHaveAttribute('data-nominal');
 
   // Deleting the designated table does NOT quietly hand the title to the survivor: the bench
   // said which condition is nominal, and it now says that choice is unresolved.
-  await condition(page, 'tt').locator('.dname').click(); // ss must not be active to be removable
-  await condition(page, 'ss@-40').locator('.drm').click();
-  await expect(page.locator('.devices .dev')).toHaveCount(1);
-  await expect(strip(page)).toContainText('designated nominal condition is not loaded');
+  await selectCondition(page, 'tt');
+  await removeTable(page, 'nmos_demo', 'ss@-40');
+  await expect(conditionChips(page)).toHaveCount(1);
+  await expect(await qaList(page)).toContainText(
+    'designated nominal condition of nmos_demo is not loaded',
+  );
 
-  await page.screenshot({ path: `${SCREENS}/corner-family-strip.png`, fullPage: true });
+  await page.screenshot({ path: `${SCREENS}/corner-family-header.png`, fullPage: true });
   expect(errors).toEqual([]);
 });
 
-test('device conditions: overlaying the corners is a device control, absent on a sole condition', async ({
+test('device conditions: overlaying the corners is a chart menu control, absent on a sole condition', async ({
   page,
 }) => {
   const errors: string[] = [];
@@ -117,23 +128,22 @@ test('device conditions: overlaying the corners is a device control, absent on a
 
   await page.goto('/');
   await loadDemo(page);
-  // A device loaded at one condition looks exactly as it did before grouping existed: no
-  // corners toggle, no nominal control — there is nothing to choose between.
-  await expect(page.locator('.devices .fov')).toHaveCount(0);
-  await expect(page.locator('.devices .dnom')).toHaveCount(0);
-  await expect(page.locator('.devices .dev').first().locator('input[type=checkbox]')).toBeVisible();
+  // A device loaded at one condition has nothing to overlay and nothing to choose between: no
+  // overlay menu, one condition chip.
+  await expect(overlayMenu(page)).toHaveCount(0);
+  await expect(conditionChips(page)).toHaveCount(1);
 
   await load(page, 'demo-ss.mostab.csv');
-  await expect(page.locator('.devices .dev')).toHaveCount(2);
-  await condition(page, 'tt').locator('.dname').click(); // nominal active, ss free to overlay
+  await expect(conditionChips(page)).toHaveCount(2);
+  await selectCondition(page, 'tt'); // nominal active, ss free to overlay
 
   // Overlaid curves are named in each chart's own key, under that chart.
   const p0 = page.locator('.grid .panel').first();
   const ssKey = p0.locator('[data-chart-key] span', { hasText: 'ss' });
   await expect(ssKey).toHaveCount(0);
-  await page.locator('.devices .fov input').check();
+  await overlayTable(page, 'nmos_demo', 'ss@-40');
   await expect(ssKey.first()).toBeVisible(); // the corner spread is on every panel
-  await page.locator('.devices .fov input').uncheck();
+  await overlayTable(page, 'nmos_demo', 'ss@-40', false);
   await expect(ssKey).toHaveCount(0);
 
   expect(errors).toEqual([]);
@@ -149,27 +159,30 @@ test('device conditions: two tables claiming one condition are an ambiguity noth
   await page.goto('/');
   // Two characterizations of the SAME device at the SAME condition, with different numbers.
   await load(page, 'demo-coarse.mostab.csv', 'demo-tt-alt.mostab.csv');
-  await expect(page.locator('.devices .dev')).toHaveCount(2);
+  await expect(conditionChips(page)).toHaveCount(2);
 
-  // The device says so, at error severity, in the strip — no silent last-one-wins.
-  await expect(strip(page)).toContainText('device-duplicate-condition');
-  await expect(strip(page)).toContainText('remove one or replace it explicitly');
-  await expect(strip(page)).toContainText('no nominal condition');
+  // The device says so, at error severity, in the QA list — no silent last-one-wins.
+  const qa = await qaList(page);
+  await expect(qa.locator('[data-rule="device-duplicate-condition"]')).toHaveClass(/error/);
+  await expect(qa).toContainText('remove one or replace it explicitly');
+  await expect(qa).toContainText('no nominal condition');
 
   // And nothing evaluates there: a sheet asks for the nominal condition and is told the bench
   // has not got one, rather than being handed whichever table loaded last.
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await expect(sp.locator('[data-blocked="nominal"]')).toBeVisible();
 
   // Designating one of the two does not resolve it either — the CONDITION is ambiguous, not the
   // choice between two conditions.
   await sp.locator('.snomctl button').first().click();
-  await expect(strip(page)).toContainText('claimed by two tables');
+  await expect(page.locator('#qa-list')).toContainText('claimed by two tables');
   await expect(sp.locator('[data-blocked="nominal"]')).toBeVisible();
 
   // Removing one settles it, and the design evaluates again.
-  await page.locator('.devices .dev').nth(1).locator('.drm').click();
+  await openSettings(page, 'stored');
+  await storedRows(page).nth(1).locator('[data-delete-table]').click();
+  await closeSettings(page);
   await expect(sp.locator('[data-blocked="nominal"]')).toHaveCount(0);
   await expect(sp.locator('[data-feasibility]')).toHaveText(/feasible|non-compliant/);
 
@@ -187,25 +200,26 @@ test('staged import: one selection is one transaction — superseded, duplicated
   // A selection superseded before it committed leaves NOTHING behind — not the first file of
   // it, not a reordered bench.
   await dropTwice(page, ['sample.mostab.csv'], ['single-l.mostab.csv']);
-  await expect(page.locator('.devices .dev')).toHaveCount(1);
-  await expect(strip(page)).toContainText('nch_singleL');
-  await expect(strip(page)).not.toContainText('nch_lvt');
+  await expect(deviceOptions(page)).toHaveCount(1);
+  await expect(deviceOptions(page)).toContainText('nch_singleL');
+  await expect(deviceOptions(page)).not.toContainText('nch_lvt');
 
   // The same file twice in one selection is one table, and the import still selects it (the
   // first surviving import, found by identity of content and not by object).
   await load(page, 'sample.mostab.csv', 'sample.mostab.csv');
-  await expect(page.locator('.devices .dev')).toHaveCount(2);
+  await expect(deviceOptions(page)).toHaveCount(2);
   await expect(page.locator('[data-device]')).toContainText('nch_lvt');
 
   // A bad file in the middle does not cost the good ones, and it is named — the report survives
   // the selection change that follows it.
-  await page.locator('.devices .dclear').click();
+  await (await openSettings(page, 'stored')).locator('[data-clear-tables]').click();
+  await closeSettings(page);
   await load(page, 'not-mostab.csv', 'sample.mostab.csv', 'single-l.mostab.csv');
-  await expect(page.locator('.devices .dev')).toHaveCount(2);
+  await expect(deviceOptions(page)).toHaveCount(2);
   await expect(page.locator('.qa.error')).toContainText('not-mostab.csv');
   await expect(page.locator('.qa.error')).toContainText('missing required column');
   // Order is the selection's, not whichever read finished first.
-  const names = await page.locator('.devices .dev .dname').allInnerTexts();
+  const names = await deviceOptions(page).allInnerTexts();
   expect(names[0]).toContain('nch_lvt');
   expect(names[1]).toContain('nch_singleL');
   // The first file that actually imported is the active one.
@@ -234,9 +248,10 @@ test('staged import: one selection is one transaction — superseded, duplicated
       buffer: readFileSync(`${FIX}/sample.mostab.csv`),
     },
   ]);
-  await expect(page.locator('.usheets .dev', { hasText: 'mixed-block' })).toBeVisible();
-  // Scoped to the devices nav: the imported-sheets strip reuses the same chip markup.
-  await expect(page.locator('nav[aria-label="loaded devices"] .dev')).toHaveCount(2);
+  await expect(deviceOptions(page)).toHaveCount(2);
+  await openSettings(page, 'stored');
+  await expect(page.locator('[data-stored-import="mixed-block"]')).toBeVisible();
+  await closeSettings(page);
 
   expect(errors).toEqual([]);
 });
@@ -252,11 +267,11 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   // The demo at two conditions, plus a device characterized at tt only — the child bound to it
   // has nothing to evaluate at ss.
   await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv', 'sample.mostab.csv');
-  await expect(page.locator('.devices .dev')).toHaveCount(3);
-  await condition(page, 'tt', 'nmos_demo').locator('.dname').click();
+  await expect(deviceOptions(page)).toHaveCount(2);
+  await selectTable(page, 'nmos_demo', 'tt');
   await expect(page.locator('[data-device]')).toContainText('nmos_demo');
 
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, 'NMOS cascode (gain-boosted output)');
 
@@ -365,8 +380,8 @@ test('sheet panel: the badge over several conditions holds the verdict word of t
   test.slow();
   await page.goto('/');
   await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
-  await condition(page, 'tt', 'nmos_demo').locator('.dname').click();
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await selectTable(page, 'nmos_demo', 'tt');
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, '5T OTA');
   await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
@@ -418,9 +433,9 @@ test('sheet panel: the worker is sent the tables a job evaluates, and the outlin
 
   await page.goto('/');
   await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
-  await expect(page.locator('.devices .dev')).toHaveCount(2);
-  await condition(page, 'tt').locator('.dname').click();
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await expect(conditionChips(page)).toHaveCount(2);
+  await selectCondition(page, 'tt');
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, 'NMOS cascode (gain-boosted output)');
   await expect(sp.locator('.scond')).toHaveText('at tt');
@@ -454,8 +469,8 @@ test('sheet panel: a chosen condition that leaves is answered, not forgotten', a
 
   await page.goto('/');
   await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
-  await condition(page, 'tt').locator('.dname').click();
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await selectCondition(page, 'tt');
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
 
   // Chosen starts from the base, and the other condition joins it.
@@ -466,7 +481,7 @@ test('sheet panel: a chosen condition that leaves is answered, not forgotten', a
 
   // Removing the table behind a chosen condition leaves the choice standing: it is reported as
   // a condition that was not run, and it survives a reload that way.
-  await condition(page, 'ss@-40').locator('.drm').click();
+  await removeTable(page, 'nmos_demo', 'ss@-40');
   await expect(sp.locator('[data-corner-row="ss@-40"]')).toContainText('not calculated');
   await page.reload();
   const sp2 = page.locator('.grid .panel').last();
@@ -485,14 +500,14 @@ test('sheet panel: nominal mode refuses to substitute a condition nobody designa
 
   await page.goto('/');
   await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await expect(sp.locator('.scond')).toHaveText('at tt'); // the auto designation
 
   // Designate ss, then delete it: the designation is unresolved, so "nominal" names nothing.
-  await condition(page, 'ss@-40').locator('.dnom').click();
-  await condition(page, 'tt').locator('.dname').click();
-  await condition(page, 'ss@-40').locator('.drm').click();
+  await designateNominal(page, 'ss@-40');
+  await selectCondition(page, 'tt');
+  await removeTable(page, 'nmos_demo', 'ss@-40');
 
   // The panel blocks and offers the designation, rather than evaluating at the active table and
   // calling the answer nominal.
@@ -513,10 +528,10 @@ test('legacy binding: a device literally named "family:demo" still resolves', as
   await page.goto('/');
   await loadDemo(page);
   await load(page, 'legacy-family-name.mostab.csv');
-  await expect(page.locator('.devices .dev')).toHaveCount(2);
-  await page.locator('.devices .dev').first().locator('.dname').click(); // demo sizes the parent
+  await expect(deviceOptions(page)).toHaveCount(2);
+  await selectTable(page, 'nmos_demo'); // demo sizes the parent
 
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, 'NMOS cascode (gain-boosted output)');
 
@@ -610,11 +625,11 @@ test('registry: a version-1 bench with a legacy pdk key restores, re-keys, and k
 
   // Both conditions came back, in the stored order, as one device — the namespace is read from
   // the legacy metadata, so the restored bench is not split from a fresh import of the same file.
-  await expect(page.locator('.devices .dev')).toHaveCount(2);
-  await expect(page.locator('.devices .fname')).toContainText('legacyPdk');
+  await expect(conditionChips(page)).toHaveCount(2);
+  await expect(deviceOptions(page)).toContainText('legacyPdk');
   // The designation was rewritten to the record's new key, so it still designates ss.
-  await expect(condition(page, 'ss@-40').locator('.dnom')).toHaveText('★ nominal');
-  await expect(strip(page)).not.toContainText('designated nominal condition is not loaded');
+  await expect(conditionChip(page, 'ss@-40')).toHaveAttribute('data-nominal', 'designated');
+  await expect(page.locator('.qa [data-rule="nominal-unresolved"]')).toHaveCount(0);
 
   // The registry is now the versioned shape, naming the re-keyed tables.
   const saved = await page.evaluate(() =>
@@ -639,7 +654,7 @@ test('picker: the search names its condition and goes stale when the bench moves
 
   await page.goto('/');
   await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
-  await condition(page, 'tt').locator('.dname').click();
+  await selectCondition(page, 'tt');
   await page.locator('[data-view="picker"]').click();
   const pk = page.locator('aside.picker');
   // It says which condition it will answer about, rather than leaving it to be assumed.
@@ -656,7 +671,8 @@ test('picker: the search names its condition and goes stale when the bench moves
 
   // Redesignating the nominal changes what a search would find — while the active table has not
   // moved at all. The rows on screen are answers about the old bench, and they say so.
-  await condition(page, 'ss@-40').locator('.dnom').click();
+  await designateNominal(page, 'ss@-40');
+  await selectCondition(page, 'tt');
   await expect(pk.locator('[data-stale]')).toContainText('the devices have changed');
 
   expect(errors).toEqual([]);
@@ -671,8 +687,8 @@ test('sheet panel: the sweep chart is drawn at one condition — sized there, or
 
   await page.goto('/');
   await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
-  await condition(page, 'tt').locator('.dname').click();
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await selectCondition(page, 'tt');
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   const caption = sp.locator('[data-sweep-caption]');
 
@@ -717,7 +733,7 @@ test('sheet panel: the sweep chart is drawn at one condition — sized there, or
   // The selection is bench state: it survives a reload.
   await page.reload();
   await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
-  await condition(page, 'ss@-40').locator('.dname').click();
+  await selectCondition(page, 'ss@-40');
   const sp2 = page.locator('.grid .panel').last();
   await expect(sp2.locator('[data-corner-condition="ss@-40"] input')).toBeChecked();
   await expect(sp2.locator('[data-corner-base]')).toHaveValue('');
@@ -742,7 +758,7 @@ test('solver settings: a changed setting is shown, marked on the panel, kept acr
 
   await page.goto('/');
   await loadDemo(page);
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await expect(sp.locator('[data-feasibility]')).toHaveText(/feasible|non-compliant/);
   await expect(sp.locator('[data-solver-nondefault]')).toHaveCount(0);
@@ -796,8 +812,8 @@ test('solver settings: a changed setting is shown, marked on the panel, kept acr
   await field.fill('0.2');
   await field.press('Enter');
   await expect(sp2.locator('[data-solver-nondefault]')).toBeVisible();
+  await (await openSettings(page, 'stored')).locator('[data-clear-tables]').click();
   await closeSettings(page);
-  await page.locator('.dclear').click();
   expect(await page.evaluate(() => localStorage.getItem('gmid.solver'))).toBeNull();
   await open();
   await expect(pop.locator('[data-changed]')).toHaveCount(0);
@@ -843,13 +859,13 @@ test('a table with no # temp: header reads as an assumed 27 °C wherever it is s
   // Beside a declared condition of the same device, its condition label carries the mark, and it
   // does not become the nominal condition by default: the device asks for one to be designated.
   await load(page, 'demo-ss-coarse.mostab.csv');
-  // The variant attribute stays the bare condition key; the shown name carries the mark.
-  await expect(condition(page, 'tt')).toBeVisible();
-  await expect(condition(page, 'tt').locator('.dname')).toHaveText('tt@27 °C (assumed)');
-  await expect(condition(page, 'ss@-40')).toBeVisible();
-  await expect(strip(page).locator('[data-nominal-state="none"]')).toBeVisible();
+  // The shown name carries the mark.
+  await expect(conditionChip(page, 'tt@27 °C (assumed)')).toHaveText('tt@27 °C (assumed)');
+  await expect(conditionChip(page, 'ss@-40')).toBeVisible();
+  const qa = await qaList(page);
+  await expect(qa.locator('[data-rule="nominal-none"]')).toBeAttached();
   // ...and says which table it set aside, and why.
-  await expect(strip(page).locator('[data-nominal-passed-over]')).toContainText(
+  await expect(qa.locator('[data-rule="nominal-passed-over"]')).toContainText(
     'tt@27 °C (assumed) is not chosen as nominal automatically',
   );
 

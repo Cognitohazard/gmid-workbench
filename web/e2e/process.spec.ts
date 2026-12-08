@@ -1,5 +1,12 @@
 import { test, expect, type Page, type Locator } from '@playwright/test';
-import { closeSettings, confirmImport, openSettings, pickSheet } from './helpers';
+import {
+  closeSettings,
+  confirmImport,
+  openSettings,
+  pickSheet,
+  addSheet,
+  selectTable,
+} from './helpers';
 
 // The process switch in the header. Every table here is the synthetic demo device, declared under
 // three process namespaces by global-setup: demo_a (nmos_demo at tt and ss, a signed pmos_demo),
@@ -23,7 +30,7 @@ const block = (sp: Locator, name: string) => sp.locator(`.suse[data-block="${nam
 
 /** Open the 5T OTA with its two load devices bound to demo_a's PMOS by their own entries. */
 async function otaOnPmos(page: Page): Promise<Locator> {
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, '5T OTA');
   for (const name of ['ldr', 'ld']) {
@@ -226,7 +233,7 @@ test('before the switch: listed in the popover; no device to move to: refused wi
 }) => {
   await page.goto('/');
   await load(page, ...A, 'proc-b-nmos', 'proc-b-nmos-hv', 'proc-c-nmos');
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   await pickSheet(page.locator('.grid .panel').last(), '5T OTA');
   await process(page, 'demo_b').click();
   // nmos_demo_hv is picked: it holds the lengths typed, so nothing is listed.
@@ -237,7 +244,7 @@ test('before the switch: listed in the popover; no device to move to: refused wi
   await page.keyboard.press('Escape');
 
   // The active device is the PMOS, and demo_c holds none: the switch says why and cannot go.
-  await page.locator('.fam[data-family="pmos_demo"] .dname').first().click();
+  await selectTable(page, 'pmos_demo');
   await process(page, 'demo_c').click();
   await expect(pop(page).locator('[data-switch-blocked]')).toContainText(
     'demo_c holds no PMOS, so the active device pmos_demo has nothing to move to',
@@ -248,7 +255,7 @@ test('before the switch: listed in the popover; no device to move to: refused wi
 test('a block bound to one table stays where it is', async ({ page }) => {
   await page.goto('/');
   await load(page, ...A, 'proc-b-nmos', 'proc-b-pmos');
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   await pickSheet(page.locator('.grid .panel').last(), '5T OTA');
   // A document written before bindings named devices stores the raw table uid: patch the saved
   // layout to that shape for the ld block (index 5).

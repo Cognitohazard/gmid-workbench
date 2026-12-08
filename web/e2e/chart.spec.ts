@@ -7,6 +7,13 @@ import {
   confirmImport,
   curves,
   openSettings,
+  selectTable,
+  deviceOptions,
+  biasField,
+  setBias,
+  overlayTable,
+  removeTable,
+  dashMenu,
 } from './helpers';
 
 const SCREENS = 'e2e/__screens__';
@@ -165,10 +172,10 @@ test('importer: loads a mostab CSV, swaps the device, surfaces QA, seeds the siz
   );
   await page.locator('[data-view="viewer"]').click(); // back to the viewer
 
-  // Switch back to the demo via the device strip (the import accumulated, so both are loaded).
+  // Switch back to the demo with the device select (the import accumulated, so both are loaded).
   // QA follows the ACTIVE device: the import's gm-consistency warning is gone — the demo has its
   // own (different) QA, not the stale import's.
-  await page.locator('.devices .dev').first().locator('.dname').click();
+  await selectTable(page, 'nmos_demo');
   await expect(page.locator('[data-device]')).toContainText('nmos_demo');
   await expect(page.locator('.qa [data-rule="gm-consistency"]')).toHaveCount(0);
 
@@ -194,7 +201,7 @@ test('templates: add a canonical panel from the menu, no expression typing', asy
   await expect(page.locator('.grid .panel')).toHaveCount(5);
 
   // Pick "I_D vs V_GS" from the template menu → a 6th panel pre-set to X=vgs, Y=id, drawn.
-  await page.locator('select.tpl').selectOption({ label: 'I_D vs V_GS' });
+  await (await dashMenu(page)).locator('select.tpl').selectOption({ label: 'I_D vs V_GS' });
   await expect(page.locator('.grid .panel')).toHaveCount(6);
   const last = page.locator('.grid .panel').last();
   await expect(last.locator('.qpick').first()).toHaveAttribute('data-value', 'id'); // Y
@@ -232,7 +239,7 @@ test('templates: the menu only offers plots the active device can compute', asyn
 
   // An offered template still adds a real, non-erroring panel.
   const before = await page.locator('.grid .panel').count();
-  await page.locator('select.tpl').selectOption({ label: 'I_D vs V_GS' });
+  await (await dashMenu(page)).locator('select.tpl').selectOption({ label: 'I_D vs V_GS' });
   await expect(page.locator('.grid .panel')).toHaveCount(before + 1);
   await expect(page.locator('.grid .panel').last().locator('.perr')).toHaveCount(0);
 });
@@ -254,20 +261,20 @@ test('size: bind any two of {gm, gm/ID, ID} → width, vgs, feasibility', async 
   await expect(sizer.locator('.feas.ok')).toBeVisible(); // 15 < ceiling → feasible
 
   // The sizing bias is surfaced as an editable field that tracks the dashboard's shared
-  // vds slider (not a hidden midpoint): move vds to 1.2 V and the field reflects it.
+  // vds field (not a hidden midpoint): set vds to 1.2 V and the field reflects it.
   await expect(sizer.locator('.bias')).toContainText('VDS');
-  await setSlider(page.locator('.viewbar .slider input').first(), '1.2');
+  await setBias(page, 'vds', '1.2');
   await expect(sizer.locator('.bax input').first()).toHaveValue('1.2');
-  // And a typed value commits BACK to the shared bias — the slider label follows.
+  // And a typed value commits BACK to the shared bias — the viewer row's field follows.
   await sizer.locator('.bax input').first().fill('900m');
   await sizer.locator('.bax input').first().dispatchEvent('change');
-  await expect(page.locator('.viewbar .slider .val').first()).toHaveText('900mV');
+  await expect(biasField(page, 'vds')).toHaveValue('900m');
   // An out-of-range value is CLAMPED to the table's swept range at commit — the
   // readout must never claim an operating point the table cannot represent.
   await sizer.locator('.bax input').first().fill('5');
   await sizer.locator('.bax input').first().dispatchEvent('change');
   await expect(sizer.locator('.bax input').first()).toHaveValue('1.2');
-  await expect(page.locator('.viewbar .slider .val').first()).toHaveText('1.2V');
+  await expect(biasField(page, 'vds')).toHaveValue('1.2');
   // ...and the clamp is SAID, not just snapped; an in-range commit clears the note.
   await expect(sizer.locator('.bnote')).toContainText('clamped to 1.2');
   await sizer.locator('.bax input').first().fill('800m');
@@ -555,34 +562,38 @@ test('a panel that does not fan L exposes an L bias slider (no silent first-L bi
   page,
 }) => {
   await page.goto('/');
-  // The device with one bias axis: what is counted below is the slider row, and a table with a
-  // body-bias sweep would put a second pinned axis in it from the start.
+  // The device with one bias axis: what is counted below is the viewer row's bias fields, and a
+  // table with a body-bias sweep would put a second pinned axis in it from the start.
   await loadDemoNoVsb(page);
-  // Overview: every panel fans L → only the vds slider is shown (L would be inert).
-  await expect(page.locator('.viewbar .slider')).toHaveCount(1);
-  await expect(page.locator('.viewbar .slider')).toContainText('vds');
-  // Make the first panel single-curve (family = none): it now pins L, so the L slider must
+  const fields = page.locator('[data-viewbar] [data-bias]');
+  // Overview: every panel fans L → only the vds field is shown (L would be inert).
+  await expect(fields).toHaveCount(1);
+  await expect(fields).toHaveAttribute('data-bias', 'vds');
+  // Make the first panel single-curve (family = none): it now pins L, so the L field must
   // appear — otherwise L would be silently fixed to its first node with no control.
   await page.locator('.grid .panel').first().locator('select.fam').selectOption('');
-  await expect(page.locator('.viewbar .slider')).toHaveCount(2);
-  await expect(page.locator('.viewbar .slider').first()).toContainText('l'); // l axis, first
-  await expect(page.locator('.viewbar .slider').last()).toContainText('vds');
+  await expect(fields).toHaveCount(2);
+  await expect(fields.first()).toHaveAttribute('data-bias', 'l'); // l axis, first
+  await expect(fields.last()).toHaveAttribute('data-bias', 'vds');
 });
 
-test('column toggle: charts shrink back and do not overlap (2 → 1 → 2 columns)', async ({
+test('columns follow the window: charts shrink back and do not overlap (2 → 1 → 2 columns)', async ({
   page,
 }) => {
   await page.goto('/');
   await loadDemo(page);
   await expect(page.locator('.grid canvas')).toHaveCount(5);
-  const fewer = page.locator('.cols button').first(); // −
-  const more = page.locator('.cols button').last(); // +
-
-  // Widen to a single column (charts grow to full width), then back to two.
-  await fewer.click();
-  await expect(page.locator('.tabs .cols')).toContainText('1 col');
-  await more.click();
-  await expect(page.locator('.tabs .cols')).toContainText('2 col');
+  const top = async () => {
+    const a = await page.locator('.grid .panel').nth(0).boundingBox();
+    const b = await page.locator('.grid .panel').nth(1).boundingBox();
+    return a && b ? Math.round(b.y - a.y) : NaN;
+  };
+  // Wide: two to a row. Narrow: one to a row (the second panel sits below the first). Wide again.
+  await expect.poll(top).toBe(0);
+  await page.setViewportSize({ width: 700, height: 800 });
+  await expect.poll(top).toBeGreaterThan(0);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expect.poll(top).toBe(0);
 
   // The two top-row panels sit side by side: their canvases must not overlap — i.e. the chart
   // shrank back instead of keeping its 1-column width and spilling into its neighbor.
@@ -604,22 +615,23 @@ test('overlay: a second loaded device draws alongside the active one, dashed and
 
   await page.goto('/');
   await loadDemo(page);
-  // The device strip shows from the first load, with a running count.
-  await expect(page.locator('.devices .dev')).toHaveCount(1);
-  await expect(page.locator('.devices .dlabel')).toHaveText('devices (1)');
+  // The device select lists the loaded devices from the first load; with one table there is
+  // nothing to overlay.
+  await expect(deviceOptions(page)).toHaveCount(1);
+  await expect(page.locator('[data-overlay-menu]')).toHaveCount(0);
 
-  // Import a real device; it ACCUMULATES (the demo stays) and the strip appears with both.
+  // Import a real device; it ACCUMULATES (the demo stays) and the select lists both.
   await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/sample.mostab.csv');
   await confirmImport(page);
-  await expect(page.locator('.devices .dev')).toHaveCount(2);
+  await expect(deviceOptions(page)).toHaveCount(2);
   await expect(page.locator('[data-device]')).toContainText('nch_lvt'); // the import is active
 
   // QA follows the ACTIVE device (derived, not a stale stored array): nch_lvt has warnings;
   // making the clean demo active must clear them — not keep showing the last import's QA.
   await expect(page.locator('.qa [data-rule="gm-consistency"]').first()).toBeAttached();
-  await page.locator('.devices .dev').first().locator('.dname').click(); // demo active
+  await selectTable(page, 'nmos_demo'); // demo active
   await expect(page.locator('.qa [data-rule="gm-consistency"]')).toHaveCount(0); // demo's QA differs
-  await page.locator('.devices .dev').nth(1).locator('.dname').click(); // back to nch_lvt
+  await selectTable(page, 'nch_lvt'); // back to nch_lvt
   await expect(page.locator('.qa [data-rule="gm-consistency"]').first()).toBeAttached();
 
   const p0 = page.locator('.grid .panel').first();
@@ -627,17 +639,18 @@ test('overlay: a second loaded device draws alongside the active one, dashed and
   expect(before).toBeGreaterThan(0);
   await expect.poll(() => curves(p0)).not.toContain('nmos_demo'); // demo not overlaid yet
 
-  // Overlay the demo (device 0, not the active one): its curves join every panel, device-prefixed.
-  await page.locator('.devices .dev').first().locator('input[type=checkbox]').check();
+  // Overlay the demo (not the active one) from the chart's menu: its curves join every panel,
+  // device-prefixed.
+  await overlayTable(page, 'nmos_demo');
   await expect.poll(() => curves(p0)).toContain('nmos_demo'); // overlay curves present
   expect((await curves(p0)).split(', ').length).toBeGreaterThan(before); // more curves than before
   await expect(p0.locator('.perr')).toHaveCount(0); // both devices resolve the panel's expressions
   await expect(p0.locator('canvas').first()).toBeVisible();
   await page.screenshot({ path: `${SCREENS}/overlay.png`, fullPage: true });
 
-  // Removing the overlaid device drops its curves; the strip stays with the one left.
-  await page.locator('.devices .dev').first().locator('.drm').click();
-  await expect(page.locator('.devices .dev')).toHaveCount(1);
+  // Removing the overlaid device drops its curves; the select keeps the one left.
+  await removeTable(page, 'nmos_demo');
+  await expect(deviceOptions(page)).toHaveCount(1);
   await expect.poll(() => curves(p0)).not.toContain('nmos_demo');
 
   expect(errors).toEqual([]);
@@ -654,13 +667,13 @@ test('overlay: NMOS vs signed-PMOS compares on shared gm/ID axes (bias mirrored,
   await loadDemo(page);
   await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/pmos-demo.mostab.csv');
   await confirmImport(page);
-  await expect(page.locator('.devices .dev')).toHaveCount(2);
+  await expect(deviceOptions(page)).toHaveCount(2);
 
   // Make the NMOS demo active (positive bias axes), then overlay the signed PMOS.
   // Its vds axis is [-1.2, 0]; the bench bias (+vds) used to make every PMOS
   // curve NaN and silently drop the device from the chart.
-  await page.locator('.devices .dev').first().locator('.dname').click();
-  await page.locator('.devices .dev').nth(1).locator('input[type=checkbox]').check();
+  await selectTable(page, 'nmos_demo');
+  await overlayTable(page, 'pmos_demo');
   const p0 = page.locator('.grid .panel').first();
   await expect.poll(() => curves(p0)).toContain('pmos_demo'); // curves actually drew
   await expect(p0.locator('.pwarn', { hasText: 'mirrored' }).first()).toBeVisible(); // adaptation surfaced
@@ -675,9 +688,9 @@ test('overlay: a table read away from the pinned bias says where', async ({ page
   await loadDemoNoVsb(page);
   await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-half.mostab.csv');
   await confirmImport(page);
-  await expect(page.locator('.devices .dev')).toHaveCount(2);
-  await page.locator('.devices .dev').first().locator('.dname').click();
-  await page.locator('.devices .dev').nth(1).locator('input[type=checkbox]').check();
+  await expect(deviceOptions(page)).toHaveCount(2);
+  await selectTable(page, 'nmos_demo');
+  await overlayTable(page, 'nmos_half');
   const p0 = page.locator('.grid .panel').first();
   await expect.poll(() => curves(p0)).toContain('nmos_half');
   await expect(
@@ -702,11 +715,11 @@ test('dashboard: editing, tables, tabs, degeneracy, persistence', async ({ page 
   await expect(p0.locator('.qpick').first()).toHaveAttribute('data-value', 'id_w'); // first canonical Y
   await expect(p0.locator('.qpick').nth(1)).toHaveAttribute('data-value', 'gm_id'); // the X picker reads gm_id
 
-  // One shared bias slider (vds): vgs is the sweep, l is every panel's family. Driving it
+  // One shared bias field (vds): vgs is the sweep, l is every panel's family. Setting it
   // re-slices every panel with no error (fT / ID-W are vds-sensitive, gm/ID is not).
-  await expect(page.locator('.viewbar .slider')).toHaveCount(1);
-  await expect(page.locator('.viewbar .slider')).toContainText('vds');
-  await setSlider(page.locator('.viewbar .slider input'), '1.0');
+  await expect(page.locator('[data-viewbar] [data-bias]')).toHaveCount(1);
+  await expect(page.locator('[data-viewbar] [data-bias]')).toHaveAttribute('data-bias', 'vds');
+  await setBias(page, 'vds', '1.0');
   await expect(page.locator('.grid canvas')).toHaveCount(5);
   await expect(page.locator('.grid .perr')).toHaveCount(0);
 
@@ -726,10 +739,10 @@ test('dashboard: editing, tables, tabs, degeneracy, persistence', async ({ page 
 
   // Tabs: add an empty tab (charts gone, hint shown), switch back (charts return; p0 is a
   // table now, so four canvases).
-  await page.locator('.tab.add').click();
+  await (await dashMenu(page)).locator('.tab.add').click();
   await expect(page.locator('.empty')).toBeVisible();
   await expect(page.locator('.grid canvas')).toHaveCount(0);
-  await page.locator('.tab').first().click();
+  await (await dashMenu(page)).locator('.tab').first().click();
   await expect(page.locator('.grid canvas')).toHaveCount(4);
   await page.screenshot({ path: `${SCREENS}/dashboard.png`, fullPage: true });
 
@@ -985,37 +998,39 @@ test('persistence: loaded devices survive a reload and can be forgotten', async 
   await loadDemo(page);
   await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/sample.mostab.csv');
   await confirmImport(page);
-  await expect(page.locator('.devices .dev')).toHaveCount(2);
+  await expect(deviceOptions(page)).toHaveCount(2);
   // Both tables are written to the browser's store before the reload asks for them back.
   await storedTables(page, 2);
 
   // Reload: both tables come back from local storage, no re-import needed.
   await page.reload();
-  await expect(page.locator('.devices .dev')).toHaveCount(2);
+  await expect(deviceOptions(page)).toHaveCount(2);
   await expect(page.locator('[data-device]')).toContainText('nch_lvt'); // the active device is restored too
 
   // Re-importing an already-loaded table refreshes it instead of duplicating a chip.
   await loadDemo(page);
-  await expect(page.locator('.devices .dev')).toHaveCount(2);
+  await expect(deviceOptions(page)).toHaveCount(2);
 
   // Losing the registry sidecar (blocked/cleared localStorage) must NOT read as an
   // intentionally empty bench: the stored tables still restore, nothing is deleted.
   await page.evaluate(() => localStorage.removeItem('gmid.devreg'));
   await page.reload();
-  await expect(page.locator('.devices .dev')).toHaveCount(2);
+  await expect(deviceOptions(page)).toHaveCount(2);
 
   // A structurally corrupt registry (a list of non-uids) is equally non-authoritative:
   // it must not be trusted to delete stored tables.
   await page.evaluate(() => localStorage.setItem('gmid.devreg', '{"order":[null]}'));
   await page.reload();
-  await expect(page.locator('.devices .dev')).toHaveCount(2);
+  await expect(deviceOptions(page)).toHaveCount(2);
 
   // clear all → back to the empty boot state, and a reload stays empty.
-  await page.locator('.devices .dclear').click();
+  const dlg = await openSettings(page, 'stored');
+  await dlg.locator('[data-clear-tables]').click();
+  await page.locator('[data-settings-close]').click();
   await expect(page.locator('.welcome')).toBeVisible();
   await page.reload();
   await expect(page.locator('.welcome')).toBeVisible();
-  await expect(page.locator('.devices')).toHaveCount(0);
+  await expect(deviceOptions(page)).toHaveCount(0);
 });
 
 test('dashboard: a family or sweep the active device lacks is kept, drawn without it, and said', async ({
@@ -1046,7 +1061,7 @@ test('dashboard: a family or sweep the active device lacks is kept, drawn withou
   );
 
   // Back on the demo device both come back as they were.
-  await page.locator('.devices .dev').first().locator('.dname').click();
+  await selectTable(page, 'nmos_demo');
   await expect(page.locator('[data-device]')).toContainText('nmos_demo');
   await expect(page.locator('[data-family-note]')).toHaveCount(0);
   await expect(page.locator('[data-sweep-note]')).toHaveCount(0);

@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { loadDemo, pickSheet } from './helpers';
+import { loadDemo, pickSheet, addSheet } from './helpers';
 
 // The SPICE export: the run on screen written as a netlist with its verdict in the header, offered
 // for copying and download; refused, with the engine's reason quoted, for a design not found.
@@ -21,7 +21,7 @@ test('SPICE export: the 5T OTA is written as a netlist with its verdict, copied 
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/');
   await loadDemo(page);
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, '5T OTA');
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute(
@@ -92,7 +92,7 @@ test('SPICE export: an undetermined design is refused, with the engine’s reaso
   const errors = watchErrors(page);
   await page.goto('/');
   await loadDemo(page);
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, 'SC settling to OTA spec');
   // A drain voltage the demo table does not hold: the design is undetermined.

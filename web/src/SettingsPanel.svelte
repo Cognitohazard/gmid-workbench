@@ -5,6 +5,8 @@
   export type TableRow = {
     key: string;
     name: string;
+    /** The table's condition as the header's chips name it; unset on a record not restored. */
+    condition?: string;
     bytes?: number;
     importedAt?: number;
     stored: boolean;
@@ -47,6 +49,7 @@
     onDeleteTable,
     onDeleteSheet,
     onDeleteEverything,
+    onClearTables,
     picks = [],
     onForgetPicks,
   }: {
@@ -62,6 +65,8 @@
     onDeleteSheet: (id: string) => void;
     /** Resolves once the stored tables are deleted (or the delete has failed and said so). */
     onDeleteEverything: () => Promise<void>;
+    /** Take every table off the bench and delete the stored copies, keeping the layout. */
+    onClearTables?: () => void;
     picks?: readonly PicksRow[];
     onForgetPicks?: (key: string) => void;
   } = $props();
@@ -237,7 +242,12 @@
 
           <h4 class="sh">Device tables</h4>
           {#each tables as t (`${t.note ?? ''}|${t.key}`)}
-            <div class="row" data-stored-row={t.key} data-stored={t.stored ? 'stored' : 'session'}>
+            <div
+              class="row"
+              data-stored-row={t.key}
+              data-stored={t.stored ? 'stored' : 'session'}
+              data-condition={t.condition}
+            >
               <span class="k v" title={t.key}
                 >{t.name}{#if t.note}<i class="note"> ({t.note})</i>{/if}</span
               >
@@ -262,21 +272,36 @@
                   /> keep after reload</label
                 >
               {/if}
-              {#if t.stored}
-                <button
-                  class="btn"
-                  onclick={() => {
-                    onDeleteTable(t.key);
-                    afterDelete();
-                  }}
-                  title="Delete the stored copy and take the table off the bench"
-                  data-delete-table>Delete</button
-                >
-              {/if}
+              <button
+                class="btn"
+                onclick={() => {
+                  onDeleteTable(t.key);
+                  afterDelete();
+                }}
+                title={t.stored
+                  ? 'Delete the stored copy and take the table off the bench'
+                  : 'Take the table off the bench'}
+                data-delete-table>{t.stored ? 'Delete' : 'Remove'}</button
+              >
             </div>
           {:else}
             <p class="none">No device tables are loaded or stored.</p>
           {/each}
+          {#if tables.length > 0 && onClearTables}
+            <div class="row">
+              <span class="sp"></span>
+              <button
+                class="btn"
+                onclick={() => {
+                  onClearTables();
+                  refresh();
+                  afterDelete();
+                }}
+                title="Take every table off the bench and delete the stored copies; the layout and the imported sheets are kept"
+                data-clear-tables>Remove every table</button
+              >
+            </div>
+          {/if}
 
           <h4 class="sh">
             Sheets on the dashboard <span class="x">· kept with the layout, edits included</span>
@@ -306,8 +331,13 @@
           <h4 class="sh">Sheets you imported</h4>
           {#each imported as s (s.name)}
             <div class="row" data-stored-import={s.name}>
-              <span class="k v">{s.name}</span>
+              <span class="k v" title={s.doc.title}>{s.name}</span>
               <span class="note">{size(userSheetBytes(s))}</span>
+              <!-- Restored with pieces this build could not read: not offered or resolved by
+                   reference, and kept as stored, so the loss never replaces the saved document. -->
+              {#if s.lost}<span class="note dropped" data-sheet-lost
+                  >not offered — the stored copy could not be read whole: {s.lost.join(', ')}</span
+                >{/if}
               <span class="sp"></span>
               <button
                 class="btn"

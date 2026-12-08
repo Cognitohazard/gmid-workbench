@@ -103,6 +103,7 @@
     benchDevices,
     bindingOfDevice,
     deviceLabel,
+    provenanceOf,
     deviceOptions,
     deviceLookup,
     deviceRevision,
@@ -552,6 +553,7 @@
     ...tables.map((d) => ({
       key: tableUid(d.table),
       name: deviceKey(d.table),
+      condition: conditionLabel(d.table),
       bytes: d.stored ? tableBytes(d.table) : undefined,
       importedAt: d.importedAt,
       stored: d.stored,
@@ -564,7 +566,7 @@
       note: 'not restored',
     })),
   ]);
-  /** What the browser holds, for the summary in the strip. */
+  /** What the browser holds, for the dot on the gear and its tooltip. */
   const storedRows = $derived(settingsTables.filter((t) => t.stored));
   const storedBytes = $derived(storedRows.reduce((n, r) => n + (r.bytes ?? 0), 0));
 
@@ -656,6 +658,7 @@
     const i = Number(sel.value);
     if (Number.isInteger(i) && i >= 0 && i < TEMPLATES.length) addPanel(TEMPLATES[i]);
     sel.value = '';
+    if (dashMenu) dashMenu.open = false;
   }
   // A sheet panel carries '' axes (so the chart axis guard in sanitizeDashboard keeps
   // it) and, by default, a copy of the first vetted example as its starting doc. The picker
@@ -1800,6 +1803,21 @@
   });
 </script>
 
+<!-- The header's condition menu and the viewer row's chart menu close on Escape and on a press
+     outside them, as a menu does. -->
+<svelte:window
+  onkeydown={(e) => {
+    if (e.key !== 'Escape') return;
+    condMenu = false;
+    if (dashMenu) dashMenu.open = false;
+  }}
+  onpointerdown={(e) => {
+    const t = e.target instanceof Element ? e.target : null;
+    if (condMenu && !t?.closest('.condmenu')) condMenu = false;
+    if (dashMenu?.open && !(t && dashMenu.contains(t))) dashMenu.open = false;
+  }}
+/>
+
 <SettingsPanel
   bind:open={settingsOpen}
   bind:section={settingsSection}
@@ -1811,6 +1829,7 @@
   onDeleteTable={deleteStoredTable}
   onDeleteSheet={deleteSheetPanel}
   onDeleteEverything={deleteEverything}
+  onClearTables={clearAll}
   picks={rememberedPicks}
   onForgetPicks={forgetPair}
 />
@@ -1840,17 +1859,20 @@
       {#each primaryDevice.conditions as t (tableUid(t))}
         {@const label = conditionLabel(t)}
         {@const nominal = primaryDevice.nominal === t}
+        {@const reading = tableUid(t) === tableUid(device)}
         <button
           type="button"
           class="chip cond"
-          class:on={t === device}
-          aria-pressed={t === device}
-          title={nominal
-            ? `the nominal condition${primaryDevice.nominalSource === 'designated' ? '' : ', by the automatic rule'}`
-            : 'read the bench at this condition'}
+          class:on={reading}
+          aria-pressed={reading}
+          title={`${
+            nominal
+              ? `the nominal condition${primaryDevice.nominalSource === 'designated' ? '' : ', by the automatic rule'}`
+              : 'read the bench at this condition'
+          }${provenanceOf(t) ? ` — from ${provenanceOf(t)}` : ''}`}
           onclick={() => {
             const i = indexOfUid.get(tableUid(t));
-            if (i !== undefined && t !== device) select(i);
+            if (i !== undefined && !reading) select(i);
           }}
           data-condition={label}
           data-nominal={nominal ? primaryDevice.nominalSource : undefined}
@@ -1868,18 +1890,23 @@
           data-condition-menu>…</button
         >
         {#if condMenu}
+          {@const designated =
+            primaryDevice.nominal !== undefined &&
+            tableUid(primaryDevice.nominal) === tableUid(device) &&
+            primaryDevice.nominalSource === 'designated'}
           <span class="cmenu" role="menu">
             <button
               type="button"
               role="menuitem"
-              disabled={primaryDevice.nominal === device &&
-                primaryDevice.nominalSource === 'designated'}
               onclick={() => {
                 condMenu = false;
                 designate(primaryDevice.deviceUid, tableUid(device));
               }}
               title={CONTROL_HELP.nominal}
-              data-designate>Make {conditionLabel(device)} the nominal condition</button
+              data-designate={designated ? 'clear' : 'set'}
+              >{designated
+                ? `Clear the designation of ${conditionLabel(device)}: the automatic rule chooses the nominal`
+                : `Make ${conditionLabel(device)} the nominal condition`}</button
             >
             <button
               type="button"
@@ -2299,7 +2326,14 @@
             <option value="" selected>+ panel from…</option>
             {#each templateOptions as { t, i }}<option value={i}>{t.name}</option>{/each}
           </select>
-          <button class="btn" onclick={() => addPanel()} title="add a blank panel">+ panel</button>
+          <button
+            class="btn"
+            onclick={() => {
+              addPanel();
+              if (dashMenu) dashMenu.open = false;
+            }}
+            title="add a blank panel">+ panel</button
+          >
           {#if d.tabs.length > 1}
             <button class="btn" onclick={() => removeTab(d.activeTab)}>remove tab</button>
           {/if}

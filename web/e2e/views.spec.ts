@@ -59,7 +59,7 @@ test('the views are 32 px tabs; the sizer and the picker each take the full widt
   // Its header names the device beside L, and the bias row above it leaves out the sweep.
   await expect(sizer.locator('[data-sizer-device]')).toHaveText('nmos_demo · tt · 27°C');
   await expect(page.locator('[data-viewbar] .axis')).toHaveCount(0);
-  await expect(page.locator('[data-viewbar] .slider').first()).toBeVisible();
+  await expect(page.locator('[data-viewbar] [data-bias]').first()).toBeVisible();
 
   // Arrow keys move between views, and focus follows.
   await page.locator('[data-view="sizer"]').focus();
