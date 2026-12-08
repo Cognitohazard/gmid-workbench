@@ -51,9 +51,12 @@ a test or a commit.
 ### The light lane
 
 A change to the user interface alone takes the light lane. It touches only `web/src/` and the
-browser tests that cover it, and it changes what the app shows, not what it calculates: layout,
-styles, wording, chart drawing. A change under `src/`, `sheets/` or `data/`, to a stored format or
-to CI takes the full lane, which is the rest of this document. When in doubt, take the full lane.
+browser tests that cover it, and it changes only how a result is laid out or styled. A change under
+`web/src/` also takes the full lane when it changes what the engine is given (a table, resolver,
+condition, binding, pinned or swept value), which verdict, value, reason or fix is shown, or how a
+value is read or written in storage. A change under `src/`, `sheets/` or `data/`, to a stored
+format or to CI takes the full lane, which is the rest of this document. When in doubt, take the
+full lane.
 
 A light-lane change differs from the full lane in three points:
 
