@@ -209,8 +209,9 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
   // The designer's own sheet panel is untouched — the handoff appends, it never adopts.
   await expect(own.locator('.shead strong')).toHaveText('Single NMOS gm/ID sizing');
 
-  // The hand-off shows the new sheet in the viewer; the picker keeps its results in its own tab.
-  await expect(page.locator('[data-view="viewer"]')).toHaveAttribute('aria-selected', 'true');
+  // The hand-off shows the new sheet in the sheets view; the picker keeps its results in its tab.
+  await expect(page.locator('[data-view="sheets"]')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('[data-view="sheets"]')).toBeFocused();
   await page.locator('[data-view="picker"]').click();
   await expect(rows.first()).toBeVisible();
 

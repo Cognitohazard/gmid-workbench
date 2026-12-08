@@ -140,6 +140,7 @@
     styleVersion = 0,
     onChange,
     onSweep,
+    open,
     onSweep2,
     onDismissCornersBefore = () => {},
   }: {
@@ -163,6 +164,9 @@
     styleVersion?: number;
     onChange: (s: SheetDoc) => void;
     onSweep: (s: string) => void;
+    /** The bench's open sheets, by title, the one this is, and how to show another: the header's
+     *  one picker lists them after the library. */
+    open?: { titles: readonly string[]; active: number; onOpen: (i: number) => void };
     onSweep2: (s: string) => void;
     onDismissCornersBefore?: () => void;
   } = $props();
@@ -1723,8 +1727,13 @@
     sheetFormat(s).format === 'unknown' ? unreadFormat(s.formatVersion) : s.title;
   function pickSheet(e: Event): void {
     const sel = e.currentTarget as HTMLSelectElement;
-    const [gi, si] = sel.value.split(':').map(Number);
-    sel.value = '';
+    const value = sel.value;
+    sel.value = open ? `open:${open.active}` : '';
+    if (value.startsWith('open:')) {
+      open?.onOpen(Number(value.slice(5)));
+      return;
+    }
+    const [gi, si] = value.split(':').map(Number);
     const src = menu[gi]?.sheets[si];
     if (!src) return;
     sheetSlot += 1;
@@ -2772,14 +2781,24 @@
 {/snippet}
 
 {#snippet picker()}
-  <select class="rm" onchange={pickSheet} title={CONTROL_HELP.sheet}>
-    <option value="" selected>sheet…</option>
+  <!-- The sheet's one picker: a library sheet loads into this one; an open sheet is shown. -->
+  <select class="rm" onchange={pickSheet} title={CONTROL_HELP.sheet} data-sheet-select>
+    <option value="" selected={!open?.titles.length}>sheet…</option>
     {#each menu as g, gi}
       <optgroup label={g.label}>
         {#each g.sheets as s, si}<option value={`${gi}:${si}`}>{menuLabel(s)}</option>{/each}
       </optgroup>
     {/each}
+    {#if open?.titles.length}
+      <optgroup label="Open sheets">
+        {#each open.titles as t, i (i)}<option value={`open:${i}`} selected={i === open.active}
+            >{t || 'untitled sheet'}</option
+          >{/each}
+      </optgroup>
+    {/if}
   </select>
+  {#if open?.titles.length}<span class="sopen" data-sheets-open>{open.titles.length} open</span
+    >{/if}
 {/snippet}
 
 <div class="sheet">
@@ -3916,6 +3935,11 @@
 {/if}
 
 <style>
+  .sopen {
+    font-size: 0.8125rem;
+    color: var(--muted);
+    white-space: nowrap;
+  }
   /* The sheet panel in the shared system: 13 px rows on a 21 px rhythm, values in monospace,
      group heads in sentence case, status colours only beside a glyph and a word. Sizes are
      multiplied by the panel text scale. */
