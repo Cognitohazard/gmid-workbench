@@ -462,7 +462,7 @@ group('the texts a reader sees, by the message standard', () => {
       }).lines.slice(0, 2);
     expect(settle(1)).toEqual([
       'V_tail and out_share read each other, and the engine could not settle them.',
-      'The engine searched them in turn once, and they still moved.',
+      'The engine searched each of them once, and they still moved.',
     ]);
     expect(settle(2)[1]).toBe('The engine searched them in turn 2 times, and they still moved.');
   });

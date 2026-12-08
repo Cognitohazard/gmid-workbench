@@ -2368,7 +2368,7 @@ export function followOnSummary(
     parts.push(
       `${n} ${n > 1 ? 'findings follow' : 'finding follows'} from ${byBlock.size > 1 ? 'blocks' : 'a block'} ` +
         `whose outputs were withheld — ${list(byBlock)}: fix what ${byBlock.size > 1 ? 'those blocks report' : 'that block reports'} ` +
-        `and ${n > 1 ? 'these go' : 'this goes'} with it`,
+        `and ${n > 1 ? 'these clear' : 'this clears'} with it`,
     );
   }
   if (own)
@@ -2381,7 +2381,7 @@ export function followOnSummary(
     parts.push(
       `${structure} ${structure > 1 ? 'findings follow' : 'finding follows'} from what the ` +
         `sheet's statements leave undetermined: fix what the structure check reports and ` +
-        `${structure > 1 ? 'these go' : 'this goes'} with it`,
+        `${structure > 1 ? 'these clear' : 'this clears'} with it`,
     );
   if (byParam.size) {
     const n = count(byParam);
@@ -2400,7 +2400,7 @@ export function followOnSummary(
         `${many ? 'solved params whose relations do not read them' : 'a solved param whose relation does not read it'}` +
         `, so ${many ? 'they were' : 'it was'} not searched — ${list(byRefused)}: write ` +
         `${many ? 'each relation' : 'the relation'} in terms of the param it solves and ` +
-        `${n > 1 ? 'these go' : 'this goes'} with it`,
+        `${n > 1 ? 'these clear' : 'this clears'} with it`,
     );
   }
   return { rule: 'sheet-follow-on', severity: 'info', message: parts.join('; '), location: '' };

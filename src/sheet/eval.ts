@@ -2352,7 +2352,7 @@ function evaluateOnce(
         : from === undefined || from === STRUCTURE
           ? undefined
           : refused
-            ? `"${from}", whose relation does not read ${from}`
+            ? `"${from}", whose relation does not read "${from}"`
             : doc.params.some((p) => p.name === from)
               ? `"${from}", which the engine did not find`
               : `block "${from}"`;
