@@ -1934,6 +1934,25 @@ function failsText(d: FailsData, ref?: ItemRef): Line[] {
   ];
 }
 
+/**
+ * A failed requirement in one line, for a place that has room for one (a netlist's header): the
+ * check, its value against the limit, and the margin — "offset-spec fails: vos 15.9 mV against at
+ * most 10 mV, margin −59.3 %". Undefined for an item that is not a requirement that fails.
+ */
+export function failsSummary(item: Item): string | undefined {
+  if (item.kind !== 'requirement' || item.status !== 'failed' || item.cause.kind !== 'fails')
+    return undefined;
+  const d = item.cause.data;
+  const left = isName(d.text.lhs) ? nameText(d.text.lhs) : t`the left side`;
+  const sign = d.margin >= 0 ? '+' : '−';
+  const margin =
+    Math.abs(d.rhs) > 0 ? `, margin ${sign}${quantityText(Math.abs(d.marginPct) * 100)} %` : '';
+  return lineText([
+    ...itemName(item),
+    ...t`${' fails: '}${left} ${quantityText(d.lhs, d.unit)} against ${requires(d.text.op)} ${quantityText(d.rhs, d.unit)}${margin}`,
+  ]);
+}
+
 /** Every text a reader sees for one finding, from its kind and data alone, and the item it is
  *  about where the caller has it. */
 export function textOf(f: Finding, ref?: ItemRef): FindingText {
@@ -2328,7 +2347,7 @@ export function simplifiedText(r: SimplifiedReport): FindingText {
       t`The simplified values were not used, since the full circuit cannot size ${partName(u.device)} at them.`,
     );
   if (!st?.unsized?.length)
-    for (const f of st?.refused ?? [])
+    for (const f of (st?.refused ?? []).filter((f) => st?.grouped.includes(f.name)))
       fromMiddle.push(
         t`On the simplified circuit, ${nm(f.name)} is ${quantityText(f.value, f.unit)}, ${f.side} wire ${nm(f.wire)} at ${quantityText(f.at, f.unit)}.`,
         t`The full circuit's wiring puts it ${f.side === 'below' ? 'above' : 'below'} that wire, so it was held at the middle of its range.`,

@@ -3,7 +3,7 @@
 // path is framework-free. uPlot's own CSS must be imported or it won't lay out.
 import uPlot from 'uplot';
 import type { AlignedData, Options, Series } from 'uplot';
-import { formatSI } from '@gmid/mostab-core';
+import { formatTick } from '@gmid/mostab-core';
 import 'uplot/dist/uPlot.min.css';
 
 export interface ChartData {
@@ -18,11 +18,16 @@ export interface ChartData {
   lineColors?: string[];
   /** Optional per-line stroke width in CSS px; absent ⇒ 1.5. */
   lineWidth?: number[];
+  /** Optional per-line marker, drawn about every MARKER_SPACING px along x; null/absent ⇒ none. */
+  lineMarker?: (Marker | null)[];
   /** Which lines carry a label at the right end of the plot, beside their last drawn value.
    *  Absent or all false ⇒ no end labels. The labels are drawn only where the chart is wide
    *  enough to spare a gutter for them and tall enough to set them apart; the caller's own
    *  legend stays the complete key. */
   endLabels?: readonly boolean[];
+  /** The words of each end label, where shorter than the line's label (the value alone, where the
+   *  legend names the quantity too); absent ⇒ the line's label. */
+  endLabelText?: readonly string[];
   /** Optional per-line dash pattern (uPlot `[on, off]`); null/absent ⇒ a solid line.
    *  Used to distinguish overlaid devices (solid = primary, dashed = overlays). */
   lineDash?: (number[] | null)[];
@@ -59,6 +64,14 @@ export interface CursorInfo {
 // The four series hues, in their fixed order s1–s4, as colour tokens so they follow light and
 // dark. Families of curves and the margin chart's requirements take them in this order.
 export const SERIES = ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)'] as const;
+
+/** The marker shapes, one per series slot. */
+export type Marker = 'circle' | 'square' | 'triangle' | 'diamond';
+
+/** Each series slot's dash (solid, 6 3, 2 2, 1 3) and marker, in the slot order s1–s4. Together
+ *  with the hue, a series is told apart without reading colour alone. */
+export const SLOT_DASH: readonly (readonly number[] | null)[] = [null, [6, 3], [2, 2], [1, 3]];
+export const SLOT_MARKER: readonly Marker[] = ['circle', 'square', 'triangle', 'diamond'];
 
 /** The kind of a check line on the margin chart (the sheet's `spec` is a requirement). */
 export type CheckLineKind = 'spec' | 'advisory' | 'physical';
@@ -115,8 +128,11 @@ interface Ink {
   bg: string;
 }
 
-/** Below this plot width (CSS px) the end labels are left to the caller's legend. */
-const END_LABEL_MIN_WIDTH = 480;
+/** The narrowest plot (CSS px) the end labels may leave beside their gutter; on a narrower chart
+ *  they are left to the caller's legend. */
+const END_LABEL_MIN_PLOT = 120;
+/** About how far apart (CSS px) a line's markers sit along x. */
+const MARKER_SPACING = 44;
 /** The widest gutter the end labels may take (CSS px); a longer label is cut with an ellipsis. */
 const END_LABEL_MAX_GUTTER = 170;
 const END_LABEL_FONT_PX = 11.5;
@@ -128,6 +144,8 @@ export class ChartAdapter {
   private colors: string[] = [];
   private dashes: (number[] | null)[] = [];
   private widths: number[] = [];
+  private markers: (Marker | null)[] = [];
+  private labelsShown: boolean | null = null;
   private endLabels: readonly boolean[] = [];
   private spans: readonly ChartSpan[] = [];
   private tok: Ink = { ink: '', muted: '', rule: '', bg: '' };
@@ -158,10 +176,14 @@ export class ChartAdapter {
     // ones when effLog downgrades a log axis to linear on non-positive data. The UI reads this
     // (not the request) so the axis label can never claim "log" while the chart renders linear.
     private onScale?: (eff: { x: boolean; y: boolean }) => void,
+    // Reports whether the end labels are drawn, each time that changes: the caller shows its own
+    // key under the chart only where they are not.
+    private onEndLabels?: (shown: boolean) => void,
   ) {
     this.colors = data.lineColors ?? [];
     this.dashes = data.lineDash ?? [];
     this.widths = data.lineWidth ?? [];
+    this.markers = data.lineMarker ?? [];
     this.endLabels = data.endLabels ?? [];
     this.spans = data.spans ?? [];
     this.marks = data.marks ?? [];
@@ -227,6 +249,7 @@ export class ChartAdapter {
     this.colors = next;
     this.dashes = nextDash;
     this.widths = nextWidth;
+    this.markers = data.lineMarker ?? [];
     this.endLabels = nextLabels;
     this.spans = data.spans ?? [];
     this.marks = data.marks ?? [];
@@ -313,7 +336,7 @@ export class ChartAdapter {
     // uPlot's log axis nulls out minor-tick labels (the 2×/5× between decades) to leave them as
     // unlabelled gridlines; those null splits must map back to null, not the string "null".
     const fmtTicks = (_u: uPlot, splits: number[]) =>
-      splits.map((v) => (Number.isFinite(v) ? formatSI(v, 3) : null));
+      splits.map((v) => (Number.isFinite(v) ? formatTick(v, 3) : null));
     const opts: Options = {
       width: this.el.clientWidth || 800,
       height: this.el.clientHeight || 360,
@@ -338,14 +361,14 @@ export class ChartAdapter {
       axes: [
         {
           values: fmtTicks,
-          ...(this.xLog ? { splits: logSplits } : {}),
+          ...(this.xLog ? { splits: logSplits(labelPx), space: 4 } : {}),
           font: tickFont,
           size: Math.round(labelPx + 16),
           ...axis,
         },
         {
           values: fmtTicks,
-          ...(this.yLog ? { splits: logSplits } : {}),
+          ...(this.yLog ? { splits: logSplits(labelPx), space: 4 } : {}),
           font: tickFont,
           // Hug the widest tick label rather than uPlot's fixed 50 px.
           size: (_u: uPlot, values: string[] | null) =>
@@ -359,10 +382,7 @@ export class ChartAdapter {
         ? {
             padding: [
               null,
-              (u: uPlot) =>
-                u.width >= END_LABEL_MIN_WIDTH
-                  ? this.endGutter(data.lineLabels.filter((_, i) => this.endLabels[i]))
-                  : 8,
+              (u: uPlot) => this.labelGutter(u) || 8,
               null,
               null,
             ] as Options['padding'],
@@ -399,13 +419,34 @@ export class ChartAdapter {
         // updating marks or spans needs no rebuild, just a redraw.
         draw: [
           (self: uPlot) => {
+            this.drawMarkers(self);
             this.drawMarks(self);
-            this.drawEndLabels(self);
+            const shown = this.drawEndLabels(self);
+            if (shown !== this.labelsShown) {
+              this.labelsShown = shown;
+              this.onEndLabels?.(shown);
+            }
           },
         ],
       },
     };
     return new uPlot(opts, aligned(data), this.el);
+  }
+
+  /** The end-label gutter this chart takes (CSS px), or 0 where it carries no end labels or is too
+   *  narrow to spare one beside a plot of END_LABEL_MIN_PLOT. */
+  private labelGutter(u: uPlot): number {
+    if (!this.endLabels.some(Boolean)) return 0;
+    const g = this.endGutter(
+      this.lastData.lineLabels.map((_, i) => this.endText(i)).filter((_, i) => this.endLabels[i]),
+    );
+    // The y axis takes about 60 px on the left.
+    return u.width - g - 60 >= END_LABEL_MIN_PLOT ? g : 0;
+  }
+
+  /** The words of line `i`'s end label. */
+  private endText(i: number): string {
+    return this.lastData.endLabelText?.[i] ?? this.lastData.lineLabels[i] ?? '';
   }
 
   /** The width of the end-label gutter: the swatch, the gap and the longest label, capped. */
@@ -482,6 +523,57 @@ export class ChartAdapter {
     ctx.restore();
   }
 
+  /** Each line's marker about every MARKER_SPACING px along x, hollow on the ground, in the line's
+   *  colour; each line starts at its own phase so markers of neighbouring lines do not sit on one
+   *  another. Clipped to the plot. */
+  private drawMarkers(self: uPlot): void {
+    if (!this.markers.some(Boolean)) return;
+    const { ctx, bbox } = self;
+    const dpr = devicePixelRatio;
+    const r = 3.4 * dpr;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(bbox.left, bbox.top, bbox.width, bbox.height);
+    ctx.clip();
+    ctx.lineWidth = 1.6 * dpr;
+    ctx.setLineDash([]);
+    ctx.fillStyle = this.tok.bg;
+    const xs = self.data[0];
+    const dx = bbox.width / dpr / Math.max(1, xs.length - 1);
+    const step = Math.max(1, Math.round(MARKER_SPACING / dx));
+    for (let i = 0; i < self.series.length - 1; i++) {
+      const m = this.markers[i];
+      if (!m || self.series[i + 1].show === false) continue;
+      ctx.strokeStyle = this.colorAt(i);
+      const col = self.data[i + 1];
+      const phase = Math.floor(step / 2) + Math.round((step * (i % 4)) / 4);
+      for (let k = phase % step; k < col.length; k += step) {
+        const v = col[k];
+        if (v == null || !Number.isFinite(v)) continue;
+        const x = self.valToPos(xs[k] as number, 'x', true);
+        const y = self.valToPos(v, 'y', true);
+        ctx.beginPath();
+        if (m === 'circle') ctx.arc(x, y, r, 0, 2 * Math.PI);
+        else if (m === 'square') ctx.rect(x - r * 0.9, y - r * 0.9, r * 1.8, r * 1.8);
+        else if (m === 'triangle') {
+          ctx.moveTo(x, y - r * 1.1);
+          ctx.lineTo(x + r, y + r * 0.8);
+          ctx.lineTo(x - r, y + r * 0.8);
+          ctx.closePath();
+        } else {
+          ctx.moveTo(x, y - r * 1.15);
+          ctx.lineTo(x + r * 1.15, y);
+          ctx.lineTo(x, y + r * 1.15);
+          ctx.lineTo(x - r * 1.15, y);
+          ctx.closePath();
+        }
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
   /** Dashed vertical rules in ink with a small label, e.g. "sized" at the bound gm/ID. */
   private drawMarks(self: uPlot): void {
     if (!this.marks.length) return;
@@ -513,14 +605,14 @@ export class ChartAdapter {
   /**
    * Each labelled line's name in the right gutter, level with the line's last drawn value: a short
    * stroke in the line's own colour, width and dash, then the words in ink. Labels that would
-   * overlap are pushed apart, and kept inside the plot's height.
+   * overlap are pushed apart, and kept inside the plot's height. Says whether they were drawn.
    */
-  private drawEndLabels(self: uPlot): void {
-    if (!this.endLabels.some(Boolean) || self.width < END_LABEL_MIN_WIDTH) return;
+  private drawEndLabels(self: uPlot): boolean {
+    if (!this.labelGutter(self)) return false;
     const { ctx, bbox } = self;
     const dpr = devicePixelRatio;
     const ys = self.scales.y;
-    if (ys.min == null || ys.max == null) return;
+    if (ys.min == null || ys.max == null) return false;
     const items: { i: number; y: number }[] = [];
     for (let i = 0; i < self.series.length - 1; i++) {
       if (!this.endLabels[i]) continue;
@@ -539,7 +631,7 @@ export class ChartAdapter {
     }
     const gap = 13 * dpr;
     // Labels that cannot be set apart inside the plot's height are left to the legend.
-    if (!items.length || items.length * gap > bbox.height) return;
+    if (!items.length || items.length * gap > bbox.height) return false;
     items.sort((a, b) => a.y - b.y);
     const top = bbox.top + gap / 2;
     const bottom = bbox.top + bbox.height - gap / 2;
@@ -567,9 +659,10 @@ export class ChartAdapter {
       ctx.lineTo(x0 + 12 * dpr, y);
       ctx.stroke();
       ctx.fillStyle = this.tok.ink;
-      ctx.fillText(fitText(ctx, String(self.series[i + 1].label ?? ''), maxText), x0 + 16 * dpr, y);
+      ctx.fillText(fitText(ctx, this.endText(i), maxText), x0 + 16 * dpr, y);
     }
     ctx.restore();
+    return true;
   }
 
   private emitCursor(self: uPlot): void {
@@ -640,22 +733,37 @@ function effLog(data: ChartData): { x: boolean; y: boolean } {
   };
 }
 
-/** Decade tick splits for a log axis (1×10^e, plus 2× and 5× when the span is ≤ 3 decades).
- *  Replaces uPlot's built-in generator, which infinite-loops on very small magnitudes; the
- *  count is hard-capped so no range can ever explode. */
-function logSplits(_u: uPlot, _axisIdx: number, scaleMin: number, scaleMax: number): number[] {
-  if (!(scaleMin > 0) || !(scaleMax > 0)) return [scaleMin];
-  const e0 = Math.floor(Math.log10(scaleMin));
-  const e1 = Math.ceil(Math.log10(scaleMax));
-  const mant = e1 - e0 <= 3 ? [1, 2, 5] : [1];
-  const out: number[] = [];
-  for (let e = e0; e <= e1 && out.length < 200; e++) for (const m of mant) out.push(m * 10 ** e);
-  // Keep only the splits inside the range: uPlot draws a grid line for every split it is given,
-  // so one below the minimum would rule a line through the tick labels under the plot.
-  const lo = scaleMin * (1 - 1e-9);
-  const hi = scaleMax * (1 + 1e-9);
-  const inside = out.filter((v) => v >= lo && v <= hi);
-  return inside.length ? inside : [scaleMin, scaleMax];
+/**
+ * Tick splits for a log axis, for labels `labelPx` high: every decade where each can carry its
+ * label, and otherwise every second, third… decade, so every gridline drawn carries a label. A
+ * span under one decade takes 1×, 2× and 5×. Replaces uPlot's built-in generator, which
+ * infinite-loops on very small magnitudes; the count is hard-capped so no range can explode.
+ */
+function logSplits(labelPx: number) {
+  return (u: uPlot, axisIdx: number, scaleMin: number, scaleMax: number): number[] => {
+    if (!(scaleMin > 0) || !(scaleMax > 0)) return [scaleMin];
+    const lo = scaleMin * (1 - 1e-9);
+    const hi = scaleMax * (1 + 1e-9);
+    const e0 = Math.floor(Math.log10(scaleMin));
+    const e1 = Math.ceil(Math.log10(scaleMax));
+    const decades = Math.log10(scaleMax / scaleMin);
+    const out: number[] = [];
+    if (decades < 1) {
+      for (let e = e0; e <= e1; e++) for (const m of [1, 2, 5]) out.push(m * 10 ** e);
+    } else {
+      // The room along the axis (CSS px) and what one label needs there: its height on the y axis,
+      // about three characters' width on the x axis.
+      const room = (axisIdx === 0 ? u.bbox.width : u.bbox.height) / devicePixelRatio;
+      const need = axisIdx === 0 ? labelPx * 3 : labelPx + 6;
+      const step = room > 0 ? Math.max(1, Math.ceil(need / (room / decades))) : 1;
+      for (let e = e0; e <= e1 && out.length < 200; e++)
+        if (((e % step) + step) % step === 0) out.push(10 ** e);
+    }
+    // Keep only the splits inside the range: uPlot draws a grid line for every split it is given,
+    // so one below the minimum would rule a line through the tick labels under the plot.
+    const inside = out.filter((v) => v >= lo && v <= hi);
+    return inside.length ? inside : [scaleMin, scaleMax];
+  };
 }
 
 /** Per-line dash arrays equal? (null === solid; compared structurally.) */

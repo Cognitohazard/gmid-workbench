@@ -39,8 +39,12 @@ web/e2e/fixtures/demo-no-vsb.mostab.csv
 web/e2e/fixtures/demo-half.mostab.csv
 web/e2e/fixtures/pmos-demo.mostab.csv
 web/e2e/fixtures/demo-ss.mostab.csv
+web/e2e/fixtures/demo-coarse.mostab.csv
+web/e2e/fixtures/demo-ss-coarse.mostab.csv
+web/e2e/fixtures/pmos-demo-coarse.mostab.csv
 web/e2e/fixtures/demo-tt-alt.mostab.csv
 web/e2e/fixtures/legacy-family-name.mostab.csv
+web/e2e/fixtures/demo-six-l.mostab.csv
 web/e2e/fixtures/proc-*.mostab.csv
 web/e2e/fixtures/demo-clean.mostab.csv
 

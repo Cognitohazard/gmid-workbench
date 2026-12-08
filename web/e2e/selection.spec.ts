@@ -406,13 +406,13 @@ test('a stored panel that chose several conditions, unchanged in what it ran, sa
   page,
 }) => {
   const errors = watchErrors(page);
-  const ss = readFileSync(`${FIX}/demo-ss.mostab.csv`, 'utf8');
+  const ss = readFileSync(`${FIX}/demo-ss-coarse.mostab.csv`, 'utf8');
   const ff = ss.replace('# corner: ss', '# corner: ff');
   const files = [
     {
       name: 'demo.mostab.csv',
       mimeType: 'text/csv',
-      buffer: readFileSync(`${FIX}/demo.mostab.csv`),
+      buffer: readFileSync(`${FIX}/demo-coarse.mostab.csv`),
     },
     { name: 'demo-ss.mostab.csv', mimeType: 'text/csv', buffer: Buffer.from(ss) },
     { name: 'demo-ff.mostab.csv', mimeType: 'text/csv', buffer: Buffer.from(ff) },
@@ -452,7 +452,7 @@ test('on a device with no nominal, a stored bench is sized where a stored panel 
 }) => {
   const errors = watchErrors(page);
   // Two tables and no typical one: nothing designates a nominal.
-  const ss = readFileSync(`${FIX}/demo-ss.mostab.csv`, 'utf8');
+  const ss = readFileSync(`${FIX}/demo-ss-coarse.mostab.csv`, 'utf8');
   const ff = ss.replace('# corner: ss', '# corner: ff');
   const loadBoth = async () => {
     await page.locator('.load input[type=file]').setInputFiles([
@@ -489,7 +489,7 @@ test('on a device with no nominal, a stored bench is sized where a stored panel 
 /** A bench at ss and ff, with no typical table, so nothing designates a nominal; `n` sheet
  *  panels added. Returns the reload that restores it from storage. */
 async function benchWithoutNominal(page: Page, n: number) {
-  const ss = readFileSync(`${FIX}/demo-ss.mostab.csv`, 'utf8');
+  const ss = readFileSync(`${FIX}/demo-ss-coarse.mostab.csv`, 'utf8');
   const ff = ss.replace('# corner: ss', '# corner: ff');
   const loadBoth = async () => {
     await page.locator('.load input[type=file]').setInputFiles([
@@ -551,7 +551,7 @@ test('choosing conditions on a bench with no nominal starts from a held conditio
   const errors = watchErrors(page);
   await page.goto('/');
   // Two slow-corner tables and no typical one: nothing designates a nominal.
-  const ss = readFileSync(`${FIX}/demo-ss.mostab.csv`, 'utf8');
+  const ss = readFileSync(`${FIX}/demo-ss-coarse.mostab.csv`, 'utf8');
   const hot = ss.replace('# temp: -40', '# temp: 125');
   await page.locator('.load input[type=file]').setInputFiles([
     { name: 'ss-cold.mostab.csv', mimeType: 'text/csv', buffer: Buffer.from(ss) },

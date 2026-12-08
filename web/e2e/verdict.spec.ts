@@ -102,16 +102,17 @@ test('verdict reason: a failed item of a block is told in its card, and the badg
   await page.getByRole('button', { name: '+ sheet' }).click();
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, 'SC settling to OTA spec');
-  // A drain voltage the demo table does not hold: block in's device is outside its table.
+  // A drain voltage the demo table does not hold (it ends at 1.2 V): block in's device is
+  // outside its table.
   const vds = sp.locator('.svar[data-param="vds_in"] .num');
-  await vds.fill('0.18');
+  await vds.fill('1.5');
   await vds.blur();
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
   await expect(sp.locator('[data-verdict-reason] p')).toHaveCount(1);
   const card = sp.locator('.suse[data-block="in"]');
   // The card holds the item's own lines, with what was asked and what the table holds.
-  await expect(card.locator('[data-block-reason]')).toContainText('0.18 V');
-  await expect(sp.locator('[data-verdict-reason]')).not.toContainText('0.18 V');
+  await expect(card.locator('[data-block-reason]')).toContainText('1.5 V');
+  await expect(sp.locator('[data-verdict-reason]')).not.toContainText('1.5 V');
   await sp.locator('[data-verdict-reason] [data-ref="block:in"]').first().click();
   await expect(card).toHaveClass(/sflash/);
 });
