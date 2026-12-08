@@ -4555,6 +4555,8 @@
     color: inherit;
     cursor: pointer;
     text-decoration: underline dotted;
+    /* Below the descenders, so an underscore in a name (V_tail) stays visible. */
+    text-underline-offset: 0.3em;
   }
   /* A label is words, set in the text face; a scripting name stays in the code face. */
   .iref.lab code {
