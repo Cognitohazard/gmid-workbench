@@ -570,7 +570,7 @@ describe('the structure gate: a wire the wiring states twice', () => {
             expect.objectContaining({
               why: 'wiring',
               fix: expect.stringMatching(
-                /^Write one of .* in terms of the others, or let a constraint solve a value they read\.$/,
+                /^Write one of .* in terms of the others?, or let a constraint solve a value they read\.$/,
               ),
             }),
           ],

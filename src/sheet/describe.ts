@@ -1530,7 +1530,9 @@ function structureFix(f: StructureFinding): Line {
         ? t`Give ${names(f.names, 'or')} a value, or let a constraint solve one of them.`
         : t`Give ${names(f.names, 'or')} an expression that does not read itself, or let a constraint solve it.`;
     case 'wiring':
-      return t`Write one of ${names(f.relations, 'or')} in terms of the others, or let a constraint solve a value they read.`;
+      return f.relations.length > 2
+        ? t`Write one of ${names(f.relations, 'or')} in terms of the others, or let a constraint solve a value they read.`
+        : t`Write one of ${names(f.relations, 'or')} in terms of the other, or let a constraint solve a value they read.`;
   }
 }
 

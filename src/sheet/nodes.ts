@@ -2195,7 +2195,6 @@ function levelAnchors(
   sym: ReturnType<typeof symbolsOf>,
   names: OpaqueNames,
   unresolved: string[],
-  numeric: 'value' | 'empty' = 'empty',
 ): Anchors {
   const out: Anchors = {
     anchors: [],
@@ -2227,14 +2226,10 @@ function levelAnchors(
         );
         continue;
       }
-      // A level written as a number is a constant: the count before evaluation reads it as one, so
-      // two statements of one value cancel (`numeric: 'value'`).
       const form =
         typeof e === 'string'
           ? names.named(linearForm(sym.srcIn(e, lv.chain)), e, where(`levels.${w}`))
-          : numeric === 'value' && typeof e === 'number'
-            ? constPoly(e)
-            : new Map();
+          : new Map();
       out.anchors.push(
         relation(wire, REF, v, form, {
           kind: RELATION_KINDS.anchor,
@@ -2744,7 +2739,7 @@ export function statedTwice(
     const formed = deviceRelations({ ...dev, point }, sym, names);
     if (typeof formed !== 'string') rels.push(...formed);
   }
-  const held = levelAnchors(levels, sym, names, [], 'value');
+  const held = levelAnchors(levels, sym, names, []);
   rels.push(...held.elementRels, ...held.anchors);
   const seeds = new Map<string, number>();
   if (rels.some((r) => r.a === GROUND || r.b === GROUND)) {
