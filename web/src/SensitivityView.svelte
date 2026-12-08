@@ -4,7 +4,8 @@
   // knob, taken by central difference. The limiting requirement's column also gives its margin
   // change for the +1 % step, and the rows are ranked by how far a step moves that margin. A cell of
   // 0.00 is shown faint rather than left empty, so a knob that does nothing visibly does nothing; a
-  // cell with no number is empty and says why under the pointer.
+  // cell with no number is empty and says why under the pointer. The Probe column chooses which
+  // knobs are probed: an unticked knob keeps its row, faint, and is left out of the next probe.
   import {
     RANGE_END_SEP,
     displayConversion,
@@ -25,8 +26,20 @@
     checkUnit,
     whyText,
     at,
+    knobs,
+    unprobed,
+    busy,
+    onProbe,
   }: {
     rows: SheetSensitivity[];
+    /** Every knob the sheet leaves to the designer, probed or not, in the sheet's order. */
+    knobs: readonly string[];
+    /** The knobs unticked in the Probe column. */
+    unprobed: ReadonlySet<string>;
+    /** Whether a probe is being taken. */
+    busy: boolean;
+    /** Tick or untick a knob. */
+    onProbe: (name: string, on: boolean) => void;
     /** The check the knobs are ranked against: the one that limits the design. */
     focus: { id: string; marginPct: number };
     /** The sheet's params, for each knob's unit. */
@@ -106,7 +119,9 @@
         });
     }
     probed.sort((a, b) => b.mag - a.mag);
-    return { probed, blocked };
+    // The unticked knobs the readout has no row for: listed last, not probed.
+    const left = knobs.filter((n) => unprobed.has(n) && !rows.some((r) => r.param === n));
+    return { probed, blocked, left };
   });
 
   /** A relative sensitivity to two decimals, with its sign. */
@@ -145,6 +160,19 @@
         : '—';
 </script>
 
+{#snippet probe(name: string)}
+  <td class="l probe"
+    ><input
+      type="checkbox"
+      checked={!unprobed.has(name)}
+      disabled={busy}
+      aria-label="probe {knobText(name)}"
+      data-probe={name}
+      onchange={(e) => onProbe(name, e.currentTarget.checked)}
+    /></td
+  >
+{/snippet}
+
 <div class="sens" class:failing={focus.marginPct < 0} data-sensitivity-view>
   <span class="glabel" title={CONTROL_HELP.sensitivity}
     >Sensitivity{#if at}&nbsp;at {at}{/if}</span
@@ -152,11 +180,13 @@
   <p class="cap">
     Percent change of each checked quantity for a 1 % larger knob. The limiting requirement,
     <b>{checkText(focus.id)}</b>, also gives its margin change for that step; rows are ranked by it.
+    Untick a knob to leave it out of the probe.
   </p>
   <div class="scroll">
     <table>
       <thead>
         <tr>
+          <th class="l probe" title="Which knobs are probed">Probe</th>
           <th class="l">Knob</th>
           <th class="l">Helps the limit</th>
           <th>Value</th>
@@ -174,6 +204,7 @@
       <tbody>
         {#each ranked.probed as k (k.row.param)}
           <tr data-knob={k.row.param}>
+            {@render probe(k.row.param)}
             <td class="l" title={k.row.error ?? ''}
               >{knobText(k.row.param)}{#if unitOf(k.row.param)}&nbsp;<span class="u"
                   >{unitOf(k.row.param)}</span
@@ -202,14 +233,22 @@
         {/each}
         {#each ranked.blocked as b (b.row.param)}
           <tr class="blocked" data-knob={b.row.param}>
+            {@render probe(b.row.param)}
             <td class="l">{knobText(b.row.param)}</td>
             <td colspan={columns.length + 4} class="l why">{b.why}</td>
+          </tr>
+        {/each}
+        {#each ranked.left as name (name)}
+          <tr class="blocked off" data-knob={name} data-unprobed>
+            {@render probe(name)}
+            <td class="l">{knobText(name)}</td>
+            <td colspan={columns.length + 4} class="l why">not probed</td>
           </tr>
         {/each}
       </tbody>
     </table>
   </div>
-  {#if !ranked.probed.length && !ranked.blocked.length}
+  {#if !ranked.probed.length && !ranked.blocked.length && !ranked.left.length}
     <p class="cap">This sheet has no free design knob to probe.</p>
   {/if}
 </div>
@@ -292,6 +331,23 @@
   }
   .dn {
     color: var(--fail);
+  }
+  /* The Probe column: the tick, before the knob's name. */
+  .probe {
+    width: 1.5rem;
+    padding-right: 0.3rem;
+  }
+  .probe input {
+    margin: 0;
+    accent-color: var(--accent);
+  }
+  th.probe + th,
+  td.probe + td {
+    padding-left: 0;
+  }
+  /* A knob left out of the probe: its row stays, faint, so it can be ticked again. */
+  .off td:not(.probe) {
+    color: var(--faint);
   }
   .blocked .why {
     color: var(--muted);

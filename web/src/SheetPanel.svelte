@@ -19,6 +19,7 @@
     engineSolved,
     bindingCheck,
     limitingCheck,
+    choiceKnobs,
     rangeEndCheck,
     rangeEndNames,
     rangePoints,
@@ -1363,16 +1364,47 @@
       stopSens();
       return;
     }
+    takeSens();
+  }
+  /** The knobs the designer has unticked in the Probe column: left out of the probe, and listed
+   *  as not probed. Every choice knob is probed until it is unticked. */
+  const unprobed = new SvelteSet<string>();
+  /** Tick or untick a knob; a readout on screen is taken again with the knobs now ticked. */
+  function setProbe(name: string, on: boolean): void {
+    if (on) unprobed.delete(name);
+    else unprobed.add(name);
+    if (shot || sensBusy) takeSens();
+  }
+  function takeSens(): void {
     if (!sensReady || !result || !refTable || !refKey || !primary) return;
     const focus = binding ?? rangeEndCheck(result) ?? limitingCheck(result);
     // The cut sheet: a range-end check is ranked only at a corner the selection counts.
     const doc = cut;
     const dev = refTable;
+    // The ticked knobs, or every choice knob while none is unticked.
+    const params = unprobed.size
+      ? choiceKnobs(doc)
+          .map((p) => p.name)
+          .filter((n) => !unprobed.has(n))
+      : undefined;
+    if (params && !params.length) {
+      // Nothing to probe: the table lists every knob as not probed.
+      stopSens();
+      snap = { doc, dev, focus, rows: [] };
+      return;
+    }
     sensFor = { doc, dev };
     evaluator.request(
       // Naming the check keeps the probes off the range-end runs unless the check in question
       // lives on one — the difference between 2 and 2*(1 + range ends) evaluations per knob.
-      { kind: 'sens', doc, at: refKey, ...(focus ? { check: focus.id } : {}), settings: solver },
+      {
+        kind: 'sens',
+        doc,
+        at: refKey,
+        ...(focus ? { check: focus.id } : {}),
+        ...(params ? { params } : {}),
+        settings: solver,
+      },
       // The design the readout is about: the snapshot is shown while it is the one on screen.
       { bench, primary, refs, about: { doc, dev, focus } },
       (rows, answered) => {
@@ -3680,6 +3712,10 @@
     {#if sens && focusCheck}
       <SensitivityView
         rows={sens}
+        knobs={shot ? choiceKnobs(shot.doc).map((p) => p.name) : []}
+        {unprobed}
+        busy={sensBusy}
+        onProbe={setProbe}
         focus={focusCheck}
         params={cfg.params}
         checkText={checkIdText}

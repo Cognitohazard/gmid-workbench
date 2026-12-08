@@ -1767,8 +1767,10 @@ test('design sheet: the sensitivity readout ranks the knobs that move the bindin
   await expect(rows.first()).toHaveAttribute('data-knob', 'gm_id');
   await expect(rows.first().locator('[data-helps]')).toHaveText(/^[↑↓] (raise|lower)$/);
   await expect(rows.first().locator('[data-margin-step]')).toHaveText(/^[+−]/);
-  // The limiting requirement leads the columns.
-  await expect(sens.locator('thead th').nth(4)).toContainText('headroom');
+  // The limiting requirement leads the requirement columns, after the Probe column and the knob's
+  // own four.
+  await expect(sens.locator('thead th').first()).toHaveText('Probe');
+  await expect(sens.locator('thead th').nth(5)).toContainText('headroom');
   // Ranked by the size of the limiting margin's change for the step up, largest first.
   const steps = await sens
     .locator('[data-margin-step]')
@@ -1777,6 +1779,18 @@ test('design sheet: the sensitivity readout ranks the knobs that move the bindin
   // It fails here, so its columns are tinted as failing; L does nothing to headroom, and says so
   // with a faint zero rather than an empty cell.
   await expect(sens).toHaveClass(/failing/);
+  await expect(sens.locator('tr[data-knob="L"] td.zero').first()).toHaveText('0.00');
+
+  // The Probe column chooses the knobs: every knob is ticked, an unticked one keeps its row as
+  // not probed and the probe is taken again without it, and ticking it brings its numbers back.
+  await expect(sens.locator('[data-probe]')).toHaveCount(2);
+  await expect(sens.locator('[data-probe="L"]')).toBeChecked();
+  await sens.locator('[data-probe="L"]').uncheck();
+  const off = sens.locator('tr[data-knob="L"][data-unprobed]');
+  await expect(off).toContainText('not probed', { timeout: 30_000 });
+  await expect(sens.locator('tr[data-knob="gm_id"] [data-margin-step]')).toHaveText(/^[+−]/);
+  await sens.locator('[data-probe="L"]').check();
+  await expect(off).toHaveCount(0, { timeout: 30_000 });
   await expect(sens.locator('tr[data-knob="L"] td.zero').first()).toHaveText('0.00');
   await page.screenshot({ path: `${SCREENS}/sheet-sensitivity.png`, fullPage: true });
 

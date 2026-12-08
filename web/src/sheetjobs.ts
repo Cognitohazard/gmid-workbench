@@ -70,7 +70,15 @@ export type SheetJob =
       /** One of the sheet's equations to keep at every cell (Sweep2Options.value). */
       value?: string;
     }
-  | { kind: 'sens'; doc: SheetDoc; at: ConditionKey; check?: string; settings: Settings }
+  | {
+      kind: 'sens';
+      doc: SheetDoc;
+      at: ConditionKey;
+      check?: string;
+      /** The knobs to probe; every choice knob where absent. */
+      params?: readonly string[];
+      settings: Settings;
+    }
   | { kind: 'props'; doc: SheetDoc; at: ConditionKey; settings: Settings };
 
 export type JobKind = SheetJob['kind'];
@@ -159,6 +167,7 @@ export function runJob(job: SheetJob, { primary, deviceOf, refs }: JobBench): Jo
             refs,
             settings,
             ...(job.check !== undefined ? { check: job.check } : {}),
+            ...(job.params ? { params: job.params } : {}),
           })
         : null;
     }
