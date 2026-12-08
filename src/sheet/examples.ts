@@ -25,11 +25,27 @@ const NMOS_GMID_SIZING: SheetDoc = {
     'tune the choice params ($g_m/I_D$, $L$) and watch the headroom/noise trade.',
   polarity: 'n',
   params: [
-    { name: 'GBW_target', value: 10e6, unit: 'Hz', role: 'spec' },
-    { name: 'CL', value: 2e-12, unit: 'F', role: 'spec', note: 'load capacitance' },
-    { name: 'L', value: 0.5e-6, min: 0.18e-6, max: 2e-6, unit: 'm', role: 'choice' },
+    { name: 'GBW_target', label: 'GBW', value: 10e6, unit: 'Hz', role: 'spec' },
+    {
+      name: 'CL',
+      label: 'load capacitance',
+      value: 2e-12,
+      unit: 'F',
+      role: 'spec',
+      note: 'the capacitance the drain drives: with the GBW target it sets the gm',
+    },
+    {
+      name: 'L',
+      label: 'length',
+      value: 0.5e-6,
+      min: 0.18e-6,
+      max: 2e-6,
+      unit: 'm',
+      role: 'choice',
+    },
     {
       name: 'gm_id',
+      label: 'gm/ID',
       value: 12,
       min: 6,
       max: 18,
@@ -39,14 +55,23 @@ const NMOS_GMID_SIZING: SheetDoc = {
     },
     {
       name: 'vstar_floor',
+      label: 'V* floor',
       value: 0.2,
       unit: 'V',
       role: 'spec',
       note: 'saturation-headroom budget; default set so gm/ID = 12 lands just under it',
     },
-    { name: 'vn_target', value: 20e-9, unit: 'V/sqrt(Hz)', role: 'spec' },
+    {
+      name: 'vn_target',
+      label: 'input noise',
+      value: 20e-9,
+      unit: 'V/sqrt(Hz)',
+      displayUnit: 'nV/sqrt(Hz)',
+      role: 'spec',
+    },
     {
       name: 'V_ds',
+      label: 'V_DS',
       value: 0.6,
       unit: 'V',
       role: 'spec',
@@ -71,12 +96,26 @@ const NMOS_GMID_SIZING: SheetDoc = {
   ],
   checks: [
     // Hard floors — checked against the LUT, never solved:
-    { id: 'feasible-inversion', kind: 'physical', lhs: 'gm_id', op: '<=', rhs: 'ceiling' },
-    { id: 'headroom', kind: 'physical', lhs: 'vstar', op: '>=', rhs: 'vstar_floor' },
+    {
+      id: 'feasible-inversion',
+      label: 'gm/ID within the table',
+      kind: 'physical',
+      lhs: 'gm_id',
+      op: '<=',
+      rhs: 'ceiling',
+    },
+    {
+      id: 'headroom',
+      label: 'headroom',
+      kind: 'physical',
+      lhs: 'vstar',
+      op: '>=',
+      rhs: 'vstar_floor',
+    },
     // Soft advisory:
-    { id: 'gbw-margin', kind: 'advisory', lhs: 'GBW', op: '>=', rhs: 'GBW_target' },
+    { id: 'gbw-margin', label: 'GBW', kind: 'advisory', lhs: 'GBW', op: '>=', rhs: 'GBW_target' },
     // Self-adopted application spec (stands in for an absent consumer):
-    { id: 'noise-spec', kind: 'spec', lhs: 'vn_in', op: '<=', rhs: 'vn_target' },
+    { id: 'noise-spec', label: 'noise', kind: 'spec', lhs: 'vn_in', op: '<=', rhs: 'vn_target' },
   ],
 };
 
@@ -99,12 +138,35 @@ const NMOS_NOISE_MATCHING: SheetDoc = {
     'bounded feasible window. Pelgrom offset is set by the sized $W*L$ area.',
   polarity: 'n',
   params: [
-    { name: 'I_bias', value: 10e-6, unit: 'A', role: 'spec', note: 'fixed current budget' },
-    { name: 'L', value: 0.5e-6, min: 0.18e-6, max: 2e-6, unit: 'm', role: 'choice' },
-    { name: 'gm_id', value: 12, min: 6, max: 18, unit: '1/V', role: 'choice' },
-    { name: 'f_lo', value: 1, unit: 'Hz', role: 'spec', note: 'noise integration band, low edge' },
+    {
+      name: 'I_bias',
+      label: 'bias current',
+      value: 10e-6,
+      unit: 'A',
+      role: 'spec',
+      note: 'fixed current budget',
+    },
+    {
+      name: 'L',
+      label: 'length',
+      value: 0.5e-6,
+      min: 0.18e-6,
+      max: 2e-6,
+      unit: 'm',
+      role: 'choice',
+    },
+    { name: 'gm_id', label: 'gm/ID', value: 12, min: 6, max: 18, unit: '1/V', role: 'choice' },
+    {
+      name: 'f_lo',
+      label: 'noise band from',
+      value: 1,
+      unit: 'Hz',
+      role: 'spec',
+      note: 'noise integration band, low edge',
+    },
     {
       name: 'f_hi',
+      label: 'noise band to',
       value: 1e6,
       unit: 'Hz',
       role: 'spec',
@@ -112,6 +174,7 @@ const NMOS_NOISE_MATCHING: SheetDoc = {
     },
     {
       name: 'avt',
+      label: 'Pelgrom A_VT',
       value: 5e-9,
       unit: 'V*m',
       role: 'spec',
@@ -119,22 +182,32 @@ const NMOS_NOISE_MATCHING: SheetDoc = {
     },
     {
       name: 'abeta',
+      label: 'Pelgrom A_β',
       value: 1e-8,
       unit: 'm',
       role: 'spec',
       note: 'Pelgrom A_beta (~1%*um); from the PDK',
     },
-    { name: 'vstar_floor', value: 0.12, unit: 'V', role: 'spec' },
+    { name: 'vstar_floor', label: 'V* floor', value: 0.12, unit: 'V', role: 'spec' },
     {
       name: 'vn_target',
+      label: 'input noise',
       value: 45e-6,
       unit: 'V',
       role: 'spec',
       note: 'integrated input noise, RMS',
     },
-    { name: 'vos_target', value: 15e-3, unit: 'V', role: 'spec', note: 'input offset, 1 sigma' },
+    {
+      name: 'vos_target',
+      label: 'offset',
+      value: 15e-3,
+      unit: 'V',
+      role: 'spec',
+      note: 'input offset, 1 sigma',
+    },
     {
       name: 'V_ds',
+      label: 'V_DS',
       value: 0.6,
       unit: 'V',
       role: 'spec',
@@ -167,10 +240,31 @@ const NMOS_NOISE_MATCHING: SheetDoc = {
     { name: 'sigma_vos', expr: 'sqrt(2)*sqrt(sigma_vth^2 + (sigma_beta/gm_id)^2)', unit: 'V' },
   ],
   checks: [
-    { id: 'feasible-inversion', kind: 'physical', lhs: 'gm_id', op: '<=', rhs: 'ceiling' },
-    { id: 'headroom', kind: 'physical', lhs: 'vstar', op: '>=', rhs: 'vstar_floor' },
-    { id: 'noise-spec', kind: 'spec', lhs: 'vn_int', op: '<=', rhs: 'vn_target' },
-    { id: 'offset-spec', kind: 'spec', lhs: 'sigma_vos', op: '<=', rhs: 'vos_target' },
+    {
+      id: 'feasible-inversion',
+      label: 'gm/ID within the table',
+      kind: 'physical',
+      lhs: 'gm_id',
+      op: '<=',
+      rhs: 'ceiling',
+    },
+    {
+      id: 'headroom',
+      label: 'headroom',
+      kind: 'physical',
+      lhs: 'vstar',
+      op: '>=',
+      rhs: 'vstar_floor',
+    },
+    { id: 'noise-spec', label: 'noise', kind: 'spec', lhs: 'vn_int', op: '<=', rhs: 'vn_target' },
+    {
+      id: 'offset-spec',
+      label: 'offset',
+      kind: 'spec',
+      lhs: 'sigma_vos',
+      op: '<=',
+      rhs: 'vos_target',
+    },
   ],
 };
 
@@ -185,11 +279,12 @@ const COMMON_SOURCE_INPUT: SheetDoc = {
   title: 'Common-source input device',
   polarity: 'n',
   params: [
-    { name: 'L', value: 0.5e-6, unit: 'm' },
-    { name: 'gm_id', value: 12, unit: '1/V' },
-    { name: 'I_bias', value: 20e-6, unit: 'A' },
+    { name: 'L', label: 'length', value: 0.5e-6, unit: 'm' },
+    { name: 'gm_id', label: 'gm/ID', value: 12, unit: '1/V' },
+    { name: 'I_bias', label: 'bias current', value: 20e-6, unit: 'A' },
     {
       name: 'V_ds',
+      label: 'V_DS',
       value: 0.3,
       unit: 'V',
       note:
@@ -201,7 +296,16 @@ const COMMON_SOURCE_INPUT: SheetDoc = {
   // vds is the (low) input-device drain; body-grounded ⇒ vsb = 0.
   givens: { L: 'L', id: 'I_bias', gm_id: 'gm_id', vds: 'V_ds', vsb: '0' },
   equations: [],
-  checks: [{ id: 'feasible-inversion', kind: 'physical', lhs: 'gm_id', op: '<=', rhs: 'ceiling' }],
+  checks: [
+    {
+      id: 'feasible-inversion',
+      label: 'gm/ID within the table',
+      kind: 'physical',
+      lhs: 'gm_id',
+      op: '<=',
+      rhs: 'ceiling',
+    },
+  ],
   provides: ['gm', 'av0', 'vstar', 'id'],
 };
 
@@ -225,9 +329,17 @@ const NMOS_CASCODE: SheetDoc = {
     'circuit solving. Sweep $g_m/I_D$ for the gain vs headroom window.',
   polarity: 'n',
   params: [
-    { name: 'I_bias', value: 20e-6, unit: 'A', role: 'spec', note: 'branch current budget' },
+    {
+      name: 'I_bias',
+      label: 'bias current',
+      value: 20e-6,
+      unit: 'A',
+      role: 'spec',
+      note: 'branch current budget',
+    },
     {
       name: 'L',
+      label: 'length',
       value: 0.5e-6,
       min: 0.18e-6,
       max: 2e-6,
@@ -237,6 +349,7 @@ const NMOS_CASCODE: SheetDoc = {
     },
     {
       name: 'gm_id',
+      label: 'gm/ID',
       value: 12,
       min: 6,
       max: 18,
@@ -244,17 +357,20 @@ const NMOS_CASCODE: SheetDoc = {
       role: 'choice',
       note: 'shared efficiency knob',
     },
-    { name: 'CL', value: 2e-12, unit: 'F', role: 'spec' },
-    { name: 'GBW_target', value: 10e6, unit: 'Hz', role: 'spec' },
+    { name: 'CL', label: 'load capacitance', value: 2e-12, unit: 'F', role: 'spec' },
+    { name: 'GBW_target', label: 'GBW', value: 10e6, unit: 'Hz', role: 'spec' },
     {
       name: 'Av_target',
+      label: 'gain',
       value: 600,
       unit: 'V/V',
+      displayUnit: 'dB',
       role: 'spec',
       note: 'roughly av0^2 must clear this',
     },
     {
       name: 'vstar_floor',
+      label: 'V* floor',
       value: 0.12,
       unit: 'V',
       role: 'spec',
@@ -262,6 +378,7 @@ const NMOS_CASCODE: SheetDoc = {
     },
     {
       name: 'V_out',
+      label: 'output level',
       value: 1.2,
       unit: 'V',
       role: 'spec',
@@ -270,6 +387,7 @@ const NMOS_CASCODE: SheetDoc = {
     },
     {
       name: 'V_x',
+      label: 'cascode source node',
       value: 0.3,
       min: 0.1,
       max: 0.8,
@@ -308,11 +426,32 @@ const NMOS_CASCODE: SheetDoc = {
     { name: 'GBW', expr: 'cs__gm/(2*pi*CL)', unit: 'Hz' }, // input gm over the load cap
   ],
   checks: [
-    { id: 'feasible-inversion', kind: 'physical', lhs: 'gm_id', op: '<=', rhs: 'ceiling' },
-    { id: 'cs-headroom', kind: 'physical', lhs: 'cs__vstar', op: '>=', rhs: 'vstar_floor' },
-    { id: 'cascode-headroom', kind: 'physical', lhs: 'vstar', op: '>=', rhs: 'vstar_floor' },
-    { id: 'gain-spec', kind: 'spec', lhs: 'Av', op: '>=', rhs: 'Av_target' },
-    { id: 'gbw-margin', kind: 'advisory', lhs: 'GBW', op: '>=', rhs: 'GBW_target' },
+    {
+      id: 'feasible-inversion',
+      label: 'gm/ID within the table',
+      kind: 'physical',
+      lhs: 'gm_id',
+      op: '<=',
+      rhs: 'ceiling',
+    },
+    {
+      id: 'cs-headroom',
+      label: 'input headroom',
+      kind: 'physical',
+      lhs: 'cs__vstar',
+      op: '>=',
+      rhs: 'vstar_floor',
+    },
+    {
+      id: 'cascode-headroom',
+      label: 'cascode headroom',
+      kind: 'physical',
+      lhs: 'vstar',
+      op: '>=',
+      rhs: 'vstar_floor',
+    },
+    { id: 'gain-spec', label: 'gain', kind: 'spec', lhs: 'Av', op: '>=', rhs: 'Av_target' },
+    { id: 'gbw-margin', label: 'GBW', kind: 'advisory', lhs: 'GBW', op: '>=', rhs: 'GBW_target' },
   ],
 };
 

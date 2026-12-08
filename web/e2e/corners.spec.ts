@@ -298,7 +298,9 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   // named by the check that fails — not an open question.
   await expect(sp.locator('[data-corner-row="ss@-40"] .ccl')).toHaveText('✗ does not comply');
   await expect(sp.locator('[data-corner-row="ss@-40"]')).not.toHaveClass(/st-skip/);
-  await expect(sp.locator('[data-corner-row="ss@-40"] .ccd')).toContainText('gain-spec');
+  // The failing check is named by its label, never its scripting id.
+  await expect(sp.locator('[data-corner-row="ss@-40"] .ccd')).toContainText('gain');
+  await expect(sp.locator('[data-corner-row="ss@-40"] .ccd')).not.toContainText('gain-spec');
   // Two badges: feasibility stamped with where it was asked, compliance as a count of points.
   await expect(sp.locator('.feasb')).toHaveText('feasible at tt');
   await expect(sp.locator('[data-compliance]')).toHaveText('Complies at 1 of 2 corners · 1 fail');
@@ -701,7 +703,7 @@ test('sheet panel: the sweep chart is drawn at one condition — sized there, or
   await sp.locator('.swsel select').first().selectOption('gm_id');
   await expect(caption).toHaveAttribute('data-sweep-design', 'sized');
   await expect(caption).toContainText('with the design re-sized at tt for each value');
-  await expect(sp.locator('.feas')).toContainText('The sheet is feasible for gm_id');
+  await expect(sp.locator('.feas')).toContainText('The sheet is feasible for gm/ID');
 
   // Several conditions: still one chart, at the condition picked beside the sweep — the one the
   // design is sized at until another is picked. No curve per condition, no condition legend.
@@ -713,7 +715,7 @@ test('sheet panel: the sweep chart is drawn at one condition — sized there, or
   await sp.locator('[data-sweep-at]').selectOption({ label: 'ss@-40, sized at tt' });
   await expect(caption).toHaveAttribute('data-sweep-design', 'held', { timeout: 30_000 });
   await expect(caption).toContainText(
-    'margin at ss@-40 for the hardware sized at tt, built once and kept as gm_id changes',
+    'margin at ss@-40 for the hardware sized at tt, built once and kept as gm/ID changes',
   );
   await expect(sp.locator('.feas')).toContainText(
     'With the hardware sized at tt, the design is compliant for',
