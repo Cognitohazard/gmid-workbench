@@ -4,10 +4,10 @@ import { DEFAULT_TEMP_C, conditionOf } from '@gmid/mostab-core';
 // clone stores Maps and typed arrays natively. Client-only like everything else: the
 // data never leaves the machine. Only a table the user chose to keep across reloads is
 // written here; a session-only table lives in memory and is never passed to putTable.
-// Every stored table has a visible chip in the devices strip (marked stored, with a
-// control that turns it session-only and deletes the stored copy), the strip lists what
-// is stored with its size and import date, and clear-all wipes the store — so what is
-// retained is always inspectable and deletable. Storage failures never throw: blocked
+// Every stored table is listed in Settings > Stored data (marked stored, with its size and
+// import date, a control that turns it session-only and deletes the stored copy, and a
+// Delete), "Remove every table" there wipes the store, and the gear carries a dot while
+// anything is stored — so what is retained is always inspectable and deletable. Storage failures never throw: blocked
 // or unavailable storage (private mode, some file:// contexts) degrades to in-memory
 // only, and the write and delete calls report whether they took effect so the page can
 // say so instead of showing a table as stored when it is not.

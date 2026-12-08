@@ -154,10 +154,10 @@
   // chart-only and in-memory. A loaded table is either STORED — persisted LOCALLY in IndexedDB
   // (client-only — nothing ever leaves the machine) so a reload restores it — or SESSION-ONLY:
   // held in memory, never written to browser storage, and gone after a reload. The choice is
-  // made per import and can be changed per table from its chip. The devices strip is the visible
-  // registry of what is retained — each chip says which of the two it is, and a list gives every
-  // stored table's size and import date — with per-device remove, the chip's switch and
-  // clear-all as the deletion controls.
+  // made per import (Settings > Stored data sets the default) and can be changed per table there.
+  // Stored data is the visible registry of what is retained — each table says which of the two it
+  // is, with its size and import date — with each table's keep switch, its Delete and "Remove
+  // every table" as the deletion controls; the gear carries a dot while anything is stored.
   // QA warnings live WITH their table so the displayed QA always matches the active device and
   // can never go stale when the active device changes or a device is removed.
   type Loaded = {
@@ -289,8 +289,8 @@
       if (dashboard) dashboard.corners = c;
     },
   });
-  // Position of a table in `tables` — the strip renders devices, but select/overlay/remove
-  // still address the flat list.
+  // Position of a table in `tables` — the header and the menus show devices and conditions, but
+  // select/overlay/remove still address the flat list.
   const indexOfUid = $derived(new Map(tables.map((d, i) => [tableUid(d.table), i])));
   void loadTables().then((stored) => {
     const pos = new Map(bootReg?.order.map((u, i) => [u, i]) ?? []);
@@ -318,7 +318,8 @@
     };
     for (const { key, table: raw, importedAt } of stored) {
       try {
-        // Trust nothing: a corrupt/stale record is not rendered — and the strip says so.
+        // Trust nothing: a corrupt/stale record is not rendered — and the bench says so, in the
+        // line under the header and in Stored data.
         if (!saneTable(raw)) {
           skip(key, raw, 'not a readable table', importedAt);
           continue;
@@ -378,7 +379,8 @@
   let importError = $state<string | null>(null);
   /** A stored table that could not be restored: its storage key, the device it names (or the key
    *  when it names none), why, and when it was imported if the record says. Kept as stored, shown
-   *  in the strip with a control that deletes it, so nothing retained is out of sight. */
+   *  under the header and in Settings > Stored data with a control that deletes it, so nothing
+   *  retained is out of sight. */
   type StoreSkip = { key: string; name: string; why: string; importedAt?: number };
   let storeSkipped = $state<StoreSkip[]>([]);
   function deleteSkipped(): void {
@@ -507,7 +509,7 @@
   // The choice for the next import starts at the setting's default and is changed beside the
   // load control; changing the default in settings resets it to the new default.
   let keepNext = $derived(settings.newTables === 'stored');
-  /** A store or delete that did not take effect, said in a line above the strip: a table is never
+  /** A store or delete that did not take effect, said in a line under the header: a table is never
    *  shown as stored when the browser refused the copy, nor as session only while its stored copy
    *  is still there. */
   let storeFailed = $state<string[]>([]);
@@ -545,7 +547,7 @@
       return ok;
     });
   }
-  /** Switch loaded table `i` between stored and session only, from its chip. */
+  /** Switch loaded table `i` between stored and session only, from its keep switch in Stored data. */
   function setStored(i: number, stored: boolean): void {
     const d = tables[i];
     if (!d || d.stored === stored) return;
@@ -764,8 +766,8 @@
     node.select();
   };
   // Tablist keyboard model: the arrows move the active tab (focus follows), F2 renames it. Only
-  // the tab buttons drive this — the add/columns/template controls sharing the strip are reached
-  // with Tab as usual.
+  // the tab buttons drive this — the add-tab and panel controls beside them in the Charts menu are
+  // reached with Tab as usual.
   /** A tab strip's arrow keys: the index the arrow moves to, wrapping, or `undefined` for any other
    *  key. */
   function arrowStep(e: KeyboardEvent, i: number, n: number): number | undefined {
