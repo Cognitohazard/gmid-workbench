@@ -43,6 +43,7 @@
       "label": "input noise",
       "value": 30e-9,
       "unit": "V/sqrt(Hz)",
+      "displayUnit": "nV/sqrt(Hz)",
       "role": "spec",
       "note": "input-referred thermal density budget, set above the 28 nV/rtHz floor a sky130 tt realization of this OTA shows in simulation. The equation reads each device's noise from the tables where they carry it and lands at 28.4 nV/rtHz on that realization; the gamma = 1 estimate a table without stored noise gets, body effect included, would read 25.0 nV/rtHz at the same operating points. Clearing only the estimate is how a spec looks closable and is not; tighten this and the sweep shows what the noise really costs"
     },

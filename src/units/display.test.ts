@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { displayConversion, formatDisplay, parseDisplay } from './display';
+import { displayConversion, formatDisplay, parseDisplay, spellUnit } from './display';
 
 describe('display units', () => {
   it('shows a voltage gain in dB and reads it back', () => {
@@ -42,5 +42,23 @@ describe('display units', () => {
   it('refuses text that is not a number in the display unit', () => {
     expect(() => parseDisplay('loud', 'V/V', 'dB')).toThrow(TypeError);
     expect(() => parseDisplay('', 'V/s', 'V/µs')).toThrow(TypeError);
+  });
+
+  it('spells a unit as a reader writes it', () => {
+    expect(spellUnit('V/sqrt(Hz)')).toBe('V/√Hz');
+    expect(spellUnit('ohm')).toBe('Ω');
+    expect(spellUnit('deg')).toBe('°');
+    expect(spellUnit('1')).toBe('');
+  });
+
+  it('refuses a prefix alone in a field with a display unit, which could be read either way', () => {
+    expect(() => parseDisplay('5n', 'V/sqrt(Hz)', 'nV/sqrt(Hz)')).toThrow(/without a prefix/);
+    expect(() => parseDisplay('5M', 'V/s', 'V/µs')).toThrow(/without a prefix/);
+    expect(parseDisplay('5 MV/s', 'V/s', 'V/µs')).toBeCloseTo(5e6, 6);
+  });
+
+  it('reads a noise density in nV/√Hz, a prefix written into the unit', () => {
+    expect(formatDisplay(30e-9, 'V/sqrt(Hz)', 'nV/sqrt(Hz)')).toBe('30 nV/sqrt(Hz)');
+    expect(parseDisplay('30', 'V/sqrt(Hz)', 'nV/sqrt(Hz)')).toBeCloseTo(30e-9, 20);
   });
 });

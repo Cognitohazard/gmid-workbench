@@ -51,6 +51,7 @@
       "label": "input noise",
       "value": 30e-9,
       "unit": "V/sqrt(Hz)",
+      "displayUnit": "nV/sqrt(Hz)",
       "role": "spec",
       "note": "input-referred thermal density budget. With every mirror device counted and each device's noise read from the tables, the equation lands near 35 nV/rtHz on a sky130 tt realization with the PMOS devices on the pfet table — over this budget. No simulated floor exists for this topology. Meeting this budget on silicon takes a lower K_m, lower gm/ID on the mirrors, or more current in the pair"
     },

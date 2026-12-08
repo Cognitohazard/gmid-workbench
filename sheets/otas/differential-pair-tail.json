@@ -43,6 +43,7 @@
       "label": "input noise",
       "value": 25e-9,
       "unit": "V/sqrt(Hz)",
+      "displayUnit": "nV/sqrt(Hz)",
       "role": "spec",
       "note": "input-referred thermal density budget (one side), set above the 23.1 nV/rtHz floor measured on a sky130 tt realization of this pair rather than above the gamma-model equation — a budget that only clears the model is not a budget"
     },

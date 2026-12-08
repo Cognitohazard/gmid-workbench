@@ -59,14 +59,14 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
   await pk.locator('[data-about-toggle]').click();
   await expect(pk.locator('[data-about]')).toBeHidden();
 
-  // Spec entry commits on change and shows what was understood: SI prefixes and the unit for a
-  // unit that takes prefixes, a plain number in the display unit for one that does not. Gain is
-  // typed in dB, because its unit is V/V, and the engine receives V/V.
+  // Spec entry commits on change and shows what was understood, with its SI prefix and without
+  // its unit, which the label beside it carries. Gain is typed in dB, its display unit, and the
+  // engine receives V/V.
   const spec: [string, string, string][] = [
-    ['VDD', '1.8', '1.8 V'],
-    ['CL', '2p', '2 pF'],
+    ['VDD', '1.8', '1.8'],
+    ['CL', '2p', '2 p'],
     ['Av_target', '32', '32'],
-    ['GBW_target', '1e7', '10 MHz'],
+    ['GBW_target', '1e7', '10 M'],
   ];
   for (const [name, typed, shown] of spec) {
     const box = pk.locator(`input[data-spec="${name}"]`);
@@ -74,11 +74,12 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
     await box.blur();
     await expect(box).toHaveValue(shown);
   }
-  // Each field is labelled in words with its unit, and keeps its scripting name on hover.
+  // Each field is labelled in words with its unit.
   const gain = pk.locator('label:has(input[data-spec="Av_target"])');
   await expect(gain).toContainText('gain ≥');
   await expect(gain).toContainText('dB');
-  await expect(gain).toHaveAttribute('title', /^Av_target · /);
+  // Its scripting name is not under the pointer: a click on "scripting names" shows it instead.
+  await expect(gain).not.toHaveAttribute('title', /Av_target/);
   await expect(pk.locator('[data-conversion="Av_target"]')).toHaveText('gain 32 dB = 39.81 V/V');
   // Text that cannot be read marks the field invalid, says why, and keeps the value in force.
   const box = pk.locator('input[data-spec="Av_target"]');
@@ -202,11 +203,14 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
   await expect(page.locator('.grid .panel')).toHaveCount(7);
   const opened = page.locator('.grid .panel').nth(6);
   await expect(opened.locator('.shead strong')).toHaveText('Two-stage Miller OTA');
-  // The row reads the knob as the field does, through the one formatter: the same text.
+  // The row reads the knob as the field does, through the one formatter: the same number and
+  // prefix, with the unit the field's label carries.
   const knobField = opened.locator(`.svar[data-param="${knobName}"]`);
-  await expect(knobField.locator('.num')).toHaveValue(knobValue);
-  await expect(opened.locator('.svar[data-param="VDD"] .num')).toHaveValue('1.8 V');
-  await expect(opened.locator('.svar[data-param="CL"] .num')).toHaveValue('2 pF');
+  const fieldValue = await knobField.locator('.num').inputValue();
+  expect(fieldValue).toBeTruthy();
+  expect(knobValue.startsWith(fieldValue)).toBe(true);
+  await expect(opened.locator('.svar[data-param="VDD"] .num')).toHaveValue('1.8');
+  await expect(opened.locator('.svar[data-param="CL"] .num')).toHaveValue('2 p');
   // The gain typed in dB reaches the sheet as V/V.
   await expect(opened.locator('.svar[data-param="Av_target"] .num')).toHaveValue('39.81');
 
@@ -320,13 +324,13 @@ test('value fields read SI prefixes: M is mega, m is milli, meg is mega, and an 
 
   // Each commit reformats the field to what was understood.
   await commit('8 M');
-  await expect(gbw).toHaveValue('8 MHz');
+  await expect(gbw).toHaveValue('8 M');
   await commit('8 m');
-  await expect(gbw).toHaveValue('8 mHz');
+  await expect(gbw).toHaveValue('8 m');
   await commit('1meg');
-  await expect(gbw).toHaveValue('1 MHz');
+  await expect(gbw).toHaveValue('1 M');
   await commit('8MHz');
-  await expect(gbw).toHaveValue('8 MHz');
+  await expect(gbw).toHaveValue('8 M');
   await expect(gbw).not.toHaveAttribute('aria-invalid', 'true');
 
   // An unknown suffix is refused: the field turns invalid and says why, and the value in force
@@ -344,7 +348,7 @@ test('value fields read SI prefixes: M is mega, m is milli, meg is mega, and an 
   await expect(gbw).toHaveAttribute('aria-invalid', 'true');
   // A good entry clears the mark.
   await commit('10 MHz');
-  await expect(gbw).toHaveValue('10 MHz');
+  await expect(gbw).toHaveValue('10 M');
   await expect(gbw).not.toHaveAttribute('aria-invalid', 'true');
   await expect(page.locator('.field-reason')).toHaveCount(0);
 });

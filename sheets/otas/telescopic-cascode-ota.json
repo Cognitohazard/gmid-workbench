@@ -43,6 +43,7 @@
       "label": "input noise",
       "value": 25e-9,
       "unit": "V/sqrt(Hz)",
+      "displayUnit": "nV/sqrt(Hz)",
       "role": "spec",
       "note": "input-referred thermal density budget. The equation (pair plus load mirror) reads each device's noise from the tables where they carry it: near 27.1 nV/rtHz on a sky130 tt realization with the PMOS devices on the pfet table, just over this budget. No simulated floor exists for this topology"
     },

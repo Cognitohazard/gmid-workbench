@@ -51,6 +51,7 @@
       "label": "input noise",
       "value": 35e-9,
       "unit": "V/sqrt(Hz)",
+      "displayUnit": "nV/sqrt(Hz)",
       "role": "spec",
       "note": "input-referred thermal density budget, set above the 32.5 nV/rtHz floor measured on a sky130 tt realization of this pair rather than above the gamma-model estimate — a budget that only clears the model is not a budget. The degeneration resistor's own 4kT*R_s is the linearity price: at the default 12 kOhm it is most of the power, and the equation, reading the devices' own noise from a sky130 tt table, lands near 32.5 nV/rtHz"
     },

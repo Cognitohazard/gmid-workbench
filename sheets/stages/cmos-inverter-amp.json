@@ -52,6 +52,7 @@
       "label": "input noise",
       "value": 15e-9,
       "unit": "V/sqrt(Hz)",
+      "displayUnit": "nV/sqrt(Hz)",
       "role": "spec",
       "note": "input-referred thermal density budget"
     },

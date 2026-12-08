@@ -55,7 +55,8 @@ const SUBSCRIPTED: Readonly<Record<string, string>> = {
   gamma: 'γ',
 };
 
-const escapeHtml = (s: string): string =>
+/** Text made safe for {@html}. */
+export const escapeHtml = (s: string): string =>
   s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] ?? c);
 
 // Fold a qualifier into an already-rendered label's subscript — `g<sub>m</sub>` + "in" →

@@ -7,18 +7,21 @@
   // cell with no number is empty and says why under the pointer.
   import {
     RANGE_END_SEP,
-    formatQuantity,
+    formatTick,
+    spellUnit,
     type SheetSensitivity,
     type SheetVar,
   } from '@gmid/mostab-core';
   import { CONTROL_HELP } from './help';
-  import { valueWithUnit } from './labels';
+  import { fieldText } from './eng';
 
   let {
     rows,
     focus,
     params,
     checkText,
+    knobText,
+    checkUnit,
     whyText,
     at,
   }: {
@@ -29,6 +32,10 @@
     params: readonly SheetVar[];
     /** A check id in words. */
     checkText: (id: string) => string;
+    /** A knob in words. */
+    knobText: (name: string) => string;
+    /** The unit a check's sides are in, as a reader writes it ('' for a pure number). */
+    checkUnit: (id: string) => string;
     /** A reason a knob could not be probed, in the sheet's words. */
     whyText: (why: string) => string;
     /** The condition the design was probed at. */
@@ -38,7 +45,18 @@
   /** Below this a relative sensitivity reads as zero. */
   const ZERO = 0.005;
 
-  const unitOf = (name: string): string => params.find((p) => p.name === name)?.unit ?? '';
+  const paramOf = (name: string): SheetVar | undefined => params.find((p) => p.name === name);
+  /** A knob's unit beside its name, as a field's label carries it: the display unit where it has
+   *  one. */
+  const unitOf = (name: string): string => {
+    const p = paramOf(name);
+    return p?.displayUnit ?? spellUnit(p?.unit ?? '1');
+  };
+  /** A knob's value as its field shows it: the prefix only, the unit beside the knob's name. */
+  const knobValue = (name: string, v: number): string => {
+    const p = paramOf(name);
+    return fieldText(v, p?.unit, p?.displayUnit);
+  };
 
   /** The requirement columns: the limiting check first, then every other top-level requirement
    *  and advisory check in the sheet's order. */
@@ -91,7 +109,7 @@
       return {
         text: signed2(c.relPerPct),
         zero: Math.abs(c.relPerPct) < ZERO,
-        why: `${checkText(id)} moves ${signed2(c.relPerPct)} % for 1 % of ${row.param}.`,
+        why: `${checkText(id)} moves ${signed2(c.relPerPct)} % for 1 % of ${knobText(row.param)}.`,
       };
     return { text: '', zero: false, why: c?.why ?? row.error ?? 'no slope was taken' };
   }
@@ -102,9 +120,11 @@
       ? (row.error ?? '')
       : (row.error ?? 'at its upper bound: only a step down was taken');
 
-  /** The margin change for one step up, with its sign, in the check's own SI units. */
+  /** The margin change for one step up, with its sign, in the check's own unit (named in the
+   *  column's head): three significant figures and the prefix, so the column reads one way. */
   const signedSI = (v: number): string =>
-    !Number.isFinite(v) ? '' : `${v > 0 ? '+' : v < 0 ? '−' : ''}${formatQuantity(Math.abs(v))}`;
+    !Number.isFinite(v) ? '' : `${v > 0 ? '+' : v < 0 ? '−' : ''}${formatTick(Math.abs(v), 3)}`;
+  const marginUnit = $derived(checkUnit(focus.id));
 
   /** Which way to turn the knob to give the limit more room. */
   const helps = (plus: number, minus: number): string =>
@@ -135,17 +155,23 @@
             <th class:lim={i === 0} title={checkText(id)}
               >{checkText(id)}{i === 0 ? ', %/%' : ''}</th
             >
-            {#if i === 0}<th class="lim">margin, +1 %</th>{/if}
+            {#if i === 0}<th class="lim" data-margin-head
+                >margin{marginUnit ? ` (${marginUnit})` : ''}, +1 %</th
+              >{/if}
           {/each}
         </tr>
       </thead>
       <tbody>
         {#each ranked.probed as k (k.row.param)}
           <tr data-knob={k.row.param}>
-            <td class="l" title={k.row.error ?? ''}><code>{k.row.param}</code></td>
+            <td class="l" title={k.row.error ?? ''}
+              >{knobText(k.row.param)}{#if unitOf(k.row.param)}&nbsp;<span class="u"
+                  >{unitOf(k.row.param)}</span
+                >{/if}</td
+            >
             <td class="l" data-helps>{helps(k.plus, k.minus)}</td>
-            <td>{valueWithUnit(k.row.value, unitOf(k.row.param))}</td>
-            <td>{valueWithUnit(k.row.step, unitOf(k.row.param))}</td>
+            <td data-value>{knobValue(k.row.param, k.row.value)}</td>
+            <td data-step>{knobValue(k.row.param, k.row.step)}</td>
             {#each columns as id, i (id)}
               {@const c = cell(k.row, id)}
               <td class:lim={i === 0} class:zero={c.zero} class:none={!c.text} title={c.why}
@@ -166,7 +192,7 @@
         {/each}
         {#each ranked.blocked as b (b.row.param)}
           <tr class="blocked" data-knob={b.row.param}>
-            <td class="l"><code>{b.row.param}</code></td>
+            <td class="l">{knobText(b.row.param)}</td>
             <td colspan={columns.length + 4} class="l why">{b.why}</td>
           </tr>
         {/each}
@@ -188,6 +214,9 @@
     border: 1px solid var(--rule);
     border-radius: 4px;
     min-width: 0;
+  }
+  .u {
+    color: var(--faint);
   }
   .glabel {
     font-size: calc(0.75rem * var(--text-scale));
@@ -257,8 +286,5 @@
   .blocked .why {
     color: var(--muted);
     white-space: normal;
-  }
-  code {
-    font-family: var(--mono);
   }
 </style>

@@ -31,6 +31,7 @@ import {
   VERDICT_WORDS,
   type FindingText,
   type Line,
+  findingLines,
 } from '../sheet/describe';
 import type { DesignVerdict, HeldVerdict, Item, ItemRef, Verdict } from '../sheet/states';
 import {
@@ -319,7 +320,7 @@ function verdictLines(
     case 'no-operating-point':
     case 'infeasible': {
       const first = v.failed[0];
-      const line = first ? describe(asItem(first)).segments[0] : undefined;
+      const line = first ? findingLines(describe(asItem(first)))[0] : undefined;
       return line ? [t`${head}.`, line] : [t`${head}.`];
     }
     case 'undetermined':
@@ -408,9 +409,7 @@ export function pointText(place: PointPlace): Said {
   if (own?.length)
     return said([
       t`${head}.`,
-      ...incompleteText(own, { end: name, ...(design ? { design } : {}) }).flatMap(
-        (f) => f.segments,
-      ),
+      ...incompleteText(own, { end: name, ...(design ? { design } : {}) }).flatMap(findingLines),
     ]);
   // A condition declined before anything ran: its range ends were never run.
   const ran = t`The engine did not run range end ${nm(name)} at ${where}`;
@@ -654,6 +653,6 @@ export function issueFindings(run: ConditionRun): FindingText[] {
 function issueLines(run: ConditionRun, device?: CharacterizedDevice): Line[] {
   if (run.state !== 'not-evaluated') return [];
   const own = run.issues.flatMap((i) => conditionIssueText(i, run.key, device, run.items).lines);
-  const items = issueFindings(run).flatMap((f) => f.segments);
+  const items = issueFindings(run).flatMap(findingLines);
   return distinct([...own, ...items]);
 }

@@ -1,13 +1,31 @@
 // Numeric-entry and margin formatting shared by the panels. Presentation only: parsing and
 // formatting live in the core, and these are the idioms every panel wraps them in.
 
-import { formatDisplay, parseDisplay, MARGIN_PCT_CAP } from '@gmid/mostab-core';
+import { displayConversion, formatDisplay, marginText, parseDisplay } from '@gmid/mostab-core';
 
-/** How a field shows its value: in its display unit where it has one ("23.5 dB", "5 V/µs"),
- *  else engineering notation with SI prefixes, a space and the unit ("750 mV", "3.168 MHz"),
- *  editable or read-only alike; a ratio reads as the number alone. commitEng reads it back. */
-export const fieldText = (v: number, unit?: string, display?: string): string =>
+/** A value as prose reads it: in its display unit where it has one ("23.52 dB", "5 V/µs"), else
+ *  engineering notation with SI prefixes, a space and the unit ("750 mV", "3.168 MHz"); a ratio
+ *  reads as the number alone. */
+export const valueText = (v: number, unit?: string, display?: string): string =>
   formatDisplay(v, unit, display, true);
+
+/** How a field shows its value when its label carries the unit: the number with its SI prefix
+ *  and no unit ("1.8", "30 n", "23.52" in a dB field), so a value never repeats its unit. Where
+ *  the prefix alone would not read back as the same value, the unit stays: 1 mm stays "1 mm",
+ *  because "1 m" is a metre. commitEng reads either form back. */
+export function fieldText(v: number, unit?: string, display?: string): string {
+  const full = valueText(v, unit, display);
+  const u = displayConversion(unit, display)?.unit ?? unit;
+  if (!u || !full.endsWith(u)) return full;
+  const short = full.slice(0, -u.length).trimEnd();
+  try {
+    if (short !== '' && parseDisplay(short, unit, display) === parseDisplay(full, unit, display))
+      return short;
+  } catch {
+    // the prefix alone does not read back: keep the unit
+  }
+  return full;
+}
 
 /** The reason shown under each field marked invalid. */
 const reasons = new WeakMap<HTMLInputElement, HTMLElement>();
@@ -93,21 +111,10 @@ export function commitEng(
   } catch (e) {
     markInvalid(
       el,
-      `${(e as Error).message}${current === undefined ? '' : `; still ${fieldText(current, unit, display)}`}`,
+      `${(e as Error).message}${current === undefined ? '' : `; still ${valueText(current, unit, display)}`}`,
     );
   }
 }
 
-/** A check's relative margin as a signed percentage. Past MARGIN_PCT_CAP the ratio carries no
- *  information (a check whose right-hand side is ~0 gets its margin from the clamp), so it reads
- *  as "no percentage" rather than as a very large number. A margin under half a percent takes the
- *  digits its first significant figure needs, so its sign and size read true (-0.2%, never -0%). */
-export const pct = (v: number): string => {
-  if (!Number.isFinite(v) || Math.abs(v) >= MARGIN_PCT_CAP) return '—';
-  const p = v * 100;
-  const sign = v >= 0 ? '+' : '';
-  if (p === 0 || Math.abs(p) >= 0.5) return `${sign}${p.toFixed(0)}%`;
-  // Below a ten-thousandth of a percent the size is past what the margin can claim; the sign is not.
-  if (Math.abs(p) < 1e-4) return `${v < 0 ? '-' : '+'}<0.0001%`;
-  return `${sign}${p.toFixed(-Math.floor(Math.log10(Math.abs(p))))}%`;
-};
+/** A check's relative margin as a signed percentage: the core's one form (marginText). */
+export const pct = marginText;

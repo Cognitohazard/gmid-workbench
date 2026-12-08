@@ -33,7 +33,7 @@
   import { copyText, download } from './export';
   import { viridis, viridisGradient, viridisSpan, LARGE_FAMILY } from './colormap';
   import { axisUnit, qLabel, qPlain, quantityUnit } from './labels';
-  import { fieldMark, fieldText, markInvalid } from './eng';
+  import { fieldMark, valueText, markInvalid } from './eng';
   import { QUANTITY_HELP, CONTROL_HELP } from './help';
   import Help from './Help.svelte';
   import SheetPanel from './SheetPanel.svelte';
@@ -728,7 +728,7 @@
     }
     markInvalid(el, null);
     const include = values.slice(0, 32);
-    el.value = include.map((v) => fieldText(v, famUnit)).join(', ');
+    el.value = include.map((v) => valueText(v, famUnit)).join(', ');
     onChange({ legend: { ...lg, include } });
   }
 </script>
@@ -825,11 +825,9 @@
 {/snippet}
 
 <div class="panel" class:many={shownGroups.length > 1}>
-  <div class="ptools">
-    {#if cfg.render === 'sheet'}
-      <span class="grow"></span>
-      <button class="rm" onclick={onRemove} title="remove panel">×</button>
-    {:else}
+  <!-- A sheet's own header carries its close button; the tools row is a chart's. -->
+  <div class="ptools" hidden={cfg.render === 'sheet'}>
+    {#if cfg.render !== 'sheet'}
       {@render axis('y', 'Y')}
       {@render axis('x', 'X')}
       <select
@@ -880,7 +878,7 @@
               placeholder="include e.g. 0.5, 0.7"
               title="family values to always show"
               use:fieldMark={lg.include}
-              value={lg.include.map((v) => fieldText(v, famUnit)).join(', ')}
+              value={lg.include.map((v) => valueText(v, famUnit)).join(', ')}
               onchange={(e) => commitIncludes(e.currentTarget, lg)}
             />
             <span class="of">{built.ov.famValues.length} total</span>
@@ -995,6 +993,7 @@
         onSweep={(s) => onChange({ sheetSweep: s })}
         onSweep2={(s) => onChange({ sheetSweep2: s })}
         onDismissCornersBefore={() => onChange({ cornersBefore: undefined })}
+        {onRemove}
         {open}
       />
     {:else}

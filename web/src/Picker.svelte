@@ -13,8 +13,9 @@
     conditionKeyOf,
     conditionLabel,
     SPEC_FIELDS,
-    formatEng,
-    formatSI,
+    checkLabelOf,
+    formatQuantity,
+    paramLabelOf,
     type CharacterizedDevice,
     type DeviceLookup,
     type PickerCandidate,
@@ -30,7 +31,7 @@
   import { SvelteSet } from 'svelte/reactivity';
   import Help from './Help.svelte';
   import { CONTROL_HELP } from './help';
-  import { fieldMark, markInvalid, pct } from './eng';
+  import { fieldMark, markInvalid, pct, valueText } from './eng';
   import {
     SPEC_VIEW,
     conversionText,
@@ -175,7 +176,7 @@
       // and the value in force is kept.
       markInvalid(
         el,
-        `${(e as Error).message}${current === undefined ? '' : `; still ${shownValue(f, current)}`}`,
+        `${(e as Error).message}${current === undefined ? '' : `; still ${valueText(current, f.siUnit, f.display)}`}`,
       );
     }
   }
@@ -305,10 +306,24 @@
 
   /** The cause column, which is never blank: an infeasible candidate always carries the core's
    *  composed cause, and a closed one names the check with the least room left. */
+  // ── Names, as the library sheets give them: the one source. The scripting names replace them
+  // on a click, never on a hover.
+  let showNames = $state(false);
+  const docAt = (path: string): SheetDoc | undefined =>
+    SEARCHABLE_SHEETS.find((s) => s.path === path)?.doc;
+  const checkName = (path: string, id: string): string =>
+    showNames ? id : checkLabelOf(docAt(path), id);
+  const knobName = (path: string, name: string): string =>
+    showNames ? name : paramLabelOf(docAt(path), name);
+  const knobValue = (path: string, name: string, v: number): string => {
+    const p = docAt(path)?.params.find((q) => q.name === name);
+    return valueText(v, p?.unit, p?.displayUnit);
+  };
+
   function why(c: PickerCandidate): string {
     if (c.cause) return c.cause;
     return c.worstMargin
-      ? `tightest check: ${c.worstMargin.id}`
+      ? `tightest check: ${checkName(c.path, c.worstMargin.id)}`
       : 'no hard check could be measured at this point';
   }
 
@@ -321,15 +336,16 @@
 
   function marginTitle(c: PickerCandidate): string {
     if (!c.worstMargin) return 'no hard check could be measured at this point';
-    if (marginSpeaksFor(c)) return `worst hard-check margin at this point: ${c.worstMargin.id}`;
-    return `The checks that could be evaluated read ${pct(c.worstMargin.marginPct)} at ${c.worstMargin.id}. The search found no ${VERDICT_WORDS.feasible} design, and no check names the reason.`;
+    const at = checkName(c.path, c.worstMargin.id);
+    if (marginSpeaksFor(c)) return `worst hard-check margin at this point: ${at}`;
+    return `The checks that could be evaluated read ${pct(c.worstMargin.marginPct)} at ${at}. The search found no ${VERDICT_WORDS.feasible} design, and no check names the reason.`;
   }
 
   /** Quiescent current, qualified when the back-off ended on the author's slider floor: that
    *  value is a limit of the SEARCH, not a property of the design, and must not read as one. */
   function iq(c: PickerCandidate): string {
     if (c.I_q === undefined) return 'not published';
-    const v = `${formatSI(c.I_q)}A`;
+    const v = formatQuantity(c.I_q, 'A');
     return c.currentAtRangeFloor ? `≤ ${v} (range floor)` : v;
   }
 
@@ -421,7 +437,8 @@
       {#if Object.keys(c.knobs).length}
         <span class="knobs"
           >{#each Object.entries(c.knobs) as [k, v], i (k)}{i ? ', ' : ''}<code data-knob={k}
-              >{k}={formatEng(v)}</code
+              ><span class="kl">{knobName(c.path, k)}</span>
+              <span class="kv">{knobValue(c.path, k, v)}</span></code
             >{/each}</span
         >
       {/if}
@@ -484,9 +501,18 @@
     </p>
   </div>
 
-  <h3 class="gh">
-    Specification <span class="x">· hover a label for its scripting name</span>
-  </h3>
+  <div class="ghrow">
+    <h3 class="gh">Specification</h3>
+    <!-- The labels are the sheets' words; the names a script reads replace them on a click. -->
+    <span class="seg"
+      ><button
+        type="button"
+        aria-pressed={showNames}
+        data-show-names
+        onclick={() => (showNames = !showNames)}>scripting names</button
+      ></span
+    >
+  </div>
   <div class="spec">
     {#each SPEC_VIEW as f (f.name)}
       {@const v = spec[f.name]}
@@ -494,11 +520,11 @@
         <label
           class="fld"
           class:changed={v !== undefined}
-          title="{f.name} · {f.note}{f.converted
+          title="{f.note}{f.converted
             ? ` · typed in ${f.unit}, passed to the engine in ${f.siUnit}`
             : ''}"
         >
-          <span class="k">{f.label} <span class="u">{f.unit}</span></span>
+          <span class="k">{showNames ? f.name : f.label} <span class="u">{f.unit}</span></span>
           <input
             data-spec={f.name}
             spellcheck="false"
@@ -637,6 +663,20 @@
     margin: 0;
     font-size: 0.85em;
     color: var(--faint);
+  }
+  .ghrow {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: var(--s-2);
+    border-bottom: 1px solid var(--rule);
+  }
+  .ghrow .gh {
+    border-bottom: 0;
+  }
+  .ghrow .seg {
+    flex: none;
+    margin-bottom: 0.125rem;
   }
   .gh {
     margin: 0.25rem 0 0;

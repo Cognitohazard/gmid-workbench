@@ -562,7 +562,7 @@ group('the texts a reader sees, by the message standard', () => {
     expect(textOf(hardFail, { kind: 'requirement', path: [], name: 'gain-spec' }).lines).toEqual([
       'gain-spec fails.',
       'gain is 2, and gain-spec requires at least 1.',
-      'The margin is −100 %.',
+      'The margin is -100%.',
     ]);
   });
 
@@ -1368,6 +1368,10 @@ group('the texts the audit of the item data asked for', () => {
     ]);
     expect(verdictText(v).map(lineText)).toEqual([
       'The verdict is undetermined, because a and c are held and not solved.',
+    ]);
+    // For a reader that names the verdict itself, the same clause without the lead.
+    expect(verdictText(v, [], { lead: false }).map(lineText)).toEqual([
+      'a and c are held and not solved.',
     ]);
   });
 

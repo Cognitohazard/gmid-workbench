@@ -43,6 +43,7 @@
       "label": "input noise",
       "value": 40e-9,
       "unit": "V/sqrt(Hz)",
+      "displayUnit": "nV/sqrt(Hz)",
       "role": "spec",
       "note": "input-referred thermal density budget. The folding current sources are the fold's noise price: with each device's noise read from the tables, the equation lands near 42.5 nV/rtHz on a sky130 tt realization with the PMOS devices on the pfet table, over this budget and well above a telescopic at the same gm. No simulated floor exists for this topology"
     },
