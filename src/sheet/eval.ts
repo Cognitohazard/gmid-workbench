@@ -75,8 +75,6 @@ import {
 import { assumedLevelRefusal, heldGateWarnings, holdHardware, type HeldHardware } from './coverage';
 import { analyzeStructure, searchOrder } from './structure';
 import { relationDirection, type ProofDirection, type ProofLevel } from './proof';
-// A value as a message quotes it: what the author wrote, without the float tail arithmetic leaves
-// on it (`0.1 + 0.2` reads 0.3, not 0.30000000000000004).
 import {
   dcInputs,
   openRanges,
@@ -395,11 +393,13 @@ interface Unswept {
   sweep: string;
 }
 
+/** The unit of each table axis a message quotes a value on, from the namespace. */
+const AXIS_UNIT: Readonly<Record<string, string>> = Object.fromEntries(
+  BASE_QUANTITIES.filter((q) => q.axis).map((q) => [q.key, q.unit]),
+);
+
 /** What each axis the givens can state is called in a refusal: the quantity it asks for, and
  *  the sweep that would answer it. */
-/** The unit of each table axis a message quotes a value on. */
-const AXIS_UNIT: Readonly<Record<string, string>> = { vgs: 'V', vds: 'V', vsb: 'V', l: 'm' };
-
 const AXIS_WORDS: Readonly<Record<string, { asks: string; sweep: string }>> = {
   vds: { asks: 'a drain voltage', sweep: 'vds sweep' },
   vsb: { asks: 'a body bias', sweep: 'vsb sweep' },

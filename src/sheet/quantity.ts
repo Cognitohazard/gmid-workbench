@@ -40,11 +40,21 @@ export const apartText = (x: number, from: number, unit?: string): string => {
 export const rangeText = (lo: number, hi: number, unit: string | undefined): string =>
   `[${quantityText(lo, unit)}, ${apartText(hi, lo, unit)}]`;
 
-/** What a relation reads, `lhs - rhs`, as a message quotes it: a number in its relation's own
- *  units, which the message does not name. */
-export const residualText = (g: number): string => quantityText(g);
+/** What a relation reads, `lhs - rhs`, as a message quotes it: in the relation's unit where the
+ *  data know it. */
+export const residualText = (g: number, unit?: string): string => quantityText(g, unit);
 
-/** A side of a relation as a message quotes it: a side that is a bare number (a value the engine
- *  held, written into the relation) in engineering notation; any expression as written. */
-export const sideText = (side: string): string =>
-  /^\s*[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?\s*$/i.test(side) ? quantityText(Number(side)) : side;
+/** A side of a relation as a message quotes it: a bare number the engine wrote into the relation
+ *  (a value it held) in engineering notation; anything else as written. */
+export const sideText = (side: string): string => {
+  const m = /^\s*[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?\s*$/i.exec(side);
+  // Only a float the engine wrote, more digits than an author types: a number the sheet states is
+  // quoted as the sheet writes it.
+  const digits = m ? m[1].replace('.', '').replace(/^0+/, '').length : 0;
+  return digits > 6 ? quantityText(Number(side)) : side;
+};
+
+/** A percentage as a message quotes it: three significant digits, and "under 0.001%" for less,
+ *  where an SI prefix on a percent would read as a unit. */
+export const percentText = (pct: number): string =>
+  pct !== 0 && Math.abs(pct) < 1e-3 ? 'under 0.001%' : `${quantityText(pct)}%`;

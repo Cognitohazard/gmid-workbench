@@ -7,7 +7,13 @@ import { ekvTable } from '../demo/ekv.fixtures';
 import { generateDemoDevice } from '../demo';
 import { REFS, loadLibrary, sheet, table } from './library.fixtures';
 import { runSheet } from './index';
-import { describe as describeItem, fixOf, lineText, verdictText } from './describe';
+import {
+  describe as describeItem,
+  fixOf,
+  lineText,
+  standardProblems,
+  verdictText,
+} from './describe';
 import { quantityText, rangeText, residualText } from './quantity';
 import type { Item } from './states';
 import type { SheetResult } from './types';
@@ -61,6 +67,10 @@ describe('numbers in finding text', () => {
           const f = describeItem(item, [], { list: items, design: res.items });
           for (const s of [f.name, ...f.lines, f.fixText ?? ''])
             if (RAW.test(s)) hits.push(`${what} ${where} ${item.name}: ${s}`);
+          // A fix is one sentence a reader acts on: it meets the text standard.
+          if (f.fix)
+            for (const p of standardProblems(f.fix))
+              hits.push(`${what} ${where} ${item.name} fix (${p}): ${f.fixText}`);
         }
       for (const v of [res.verdict, ...(res.rangeEnds ?? []).map((e) => e.verdict)])
         for (const l of v ? verdictText(v) : [])
@@ -132,9 +142,9 @@ describe('the fix, kind by kind, on a table whose drain voltages start at 0.3 V'
     );
   });
 
-  it('a search stepped in because a part left its table: a table that reaches past its end, or a narrower search range', () => {
+  it('a search stepped in because a part left its table: a table that reaches past its end', () => {
     expect(fixOfItem(run('otas/current-mirror-ota.json'), failed('no-crossing', 'V_tail'))).toBe(
-      'Load a table of part tail that holds drain-source voltages below 0.3 V, or narrow the search range of V_tail.',
+      'Load a table of part tail that holds drain-source voltages below 0.3 V.',
     );
   });
 
@@ -172,7 +182,7 @@ describe('the fix, kind by kind, on a table whose drain voltages start at 0.3 V'
       (i) => i.status === 'withheld' && i.on.some((r) => r.name === 'V_tail'),
     );
     expect(describeItem(withheld, [], { list: items }).fixText).toBe(
-      'Load a table of part tail that holds drain-source voltages below 0.3 V, or narrow the search range of V_tail.',
+      'Load a table of part tail that holds drain-source voltages below 0.3 V.',
     );
     // Without the list it reads, a withheld item names no fix rather than a guess.
     expect(describeItem(withheld).fix).toBeUndefined();

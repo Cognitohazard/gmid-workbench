@@ -32,7 +32,7 @@ import type {
 import { compileExpr } from '../derive';
 import { scalarScope } from '../expr';
 import { formatQuantity } from '../units';
-import { quantityText } from './quantity';
+import { percentText, quantityText } from './quantity';
 import { CONSTANTS } from '../constants';
 import {
   ANALYSIS_SHAPES,
@@ -2311,7 +2311,7 @@ function closureWarnings(
       const t = one.length === 1 ? one[0].terminal : undefined;
       const estimate =
         t?.sensitivity !== undefined
-          ? ` Read as a current, that is about ${quantityText(100 * t.sensitivity * Math.abs(c.residual))}% ` +
+          ? ` Read as a current, that is about ${percentText(100 * t.sensitivity * Math.abs(c.residual))} ` +
             `of ${deviceName(t.device)}'s current (${t.pair === 'gs' ? 'gm' : t.pair === 'ds' ? 'gds' : 'gmb'}/ID times ` +
             `the residual — a linearization).`
           : '';
@@ -2433,7 +2433,7 @@ function currentBalance(
     const largest = Math.max(...branches.map((b) => Math.abs(b.current)));
     if (!(Math.abs(residual) > tolRel * largest)) continue;
     const listed = branches.map((b) => `${b.terminal} ${amps(b.current)}`).join(', ');
-    const share = `${quantityText((100 * Math.abs(residual)) / largest)}% of the largest; reported past ${quantityText(100 * tolRel)}%`;
+    const share = `${percentText((100 * Math.abs(residual)) / largest)} of the largest; reported past ${percentText(100 * tolRel)}`;
     if (!isHeld)
       messages.push(
         `the currents at wire "${w}" do not balance: ${listed} sum to ${amps(residual)} ` +

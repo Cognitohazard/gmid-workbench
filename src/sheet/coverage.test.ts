@@ -40,6 +40,7 @@ import { gdsOf, relErr } from './library.math';
 import { outsideIn, stands, treeCheckResults } from './types';
 import type { SizingReport, SheetBlockReport, SheetDoc } from './types';
 import { notACircuit } from './library.fixtures';
+import { quantityText } from './quantity';
 
 /** A four-dimensional [l, vds, vsb, vgs] table — the shape a real PDK export has. The 0.05 V
  *  vsb step lands each body-effect threshold shift (BODY_FACTOR × step) exactly on the 0.01 V
@@ -953,7 +954,7 @@ describe('range-end runs re-bias the design instead of re-sizing it', () => {
   /** The held-gate notes of one run, as `location: message`. */
   const heldGates = (warnings: readonly { rule: string; location?: string; message: string }[]) =>
     warnings.filter((w) => w.rule === 'sheet-held-gate').map((w) => `${w.location}: ${w.message}`);
-  const approx = (v: number): string => `${Number(v.toPrecision(4))} V`;
+  const approx = (v: number): string => quantityText(v, 'V', 4);
 
   it('names each gate a hold keeps at its nominal value wherever the design is held, once per gate', () => {
     // Two devices, each on its own held node: two gates the held runs keep where the design point

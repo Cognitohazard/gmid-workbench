@@ -408,7 +408,7 @@ describe('evaluateSheet — closing a bias loop (solveFor)', () => {
     expect(res.feasible).toBe(false);
     expect(solveErrors(res)).toEqual([
       'solved param "run" found no solution in [−10 V, 10 V]: run - (onward) does not change sign ' +
-        'across it (−25 at −10 V, −15 at 10 V) — none, or an even number, of roots ' +
+        'across it (−25 V at −10 V, −15 V at 10 V) — none, or an even number, of roots ' +
         'there. Move or widen min/max to bracket one, or the relation does not reach its target ' +
         'on this table',
     ]);
@@ -458,8 +458,8 @@ describe('evaluateSheet — closing a bias loop (solveFor)', () => {
     // at every x. Neither singles its param out, and the first value tried is not an answer: the
     // same number at both ends and the middle says so.
     for (const [eq, reads] of [
-      ['run + 1', '−1'],
-      ['run', '0'],
+      ['run + 1', '−1 V'],
+      ['run', '0 V'],
     ] as const) {
       const res = evaluateSheet(
         solving(
@@ -2756,7 +2756,7 @@ describe('a device is sized only on a table that carries what its givens use', (
       const solve = end.warnings.filter((w) => w.rule === 'sheet-solve' && w.severity === 'error');
       expect(solve.map((w) => w.message)).toEqual([
         expect.stringMatching(
-          /^held param "X" in \[0 V, 0\.4 V\] did not settle: nothing of the range but X = 0 V could be evaluated, and X \+ vgs - \(\S+\) reads \S+ there — the relation does not evaluate above X = 0 V: given vsb = \S+ \S*V asks for a body bias the table cannot give/,
+          /^held param "X" in \[0 V, 0\.4 V\] did not settle: nothing of the range but X = 0 V could be evaluated, and X \+ vgs - \(\S+\) reads \S+ \S*V there — the relation does not evaluate above X = 0 V: given vsb = \S+ \S*V asks for a body bias the table cannot give/,
         ),
       ]);
       expect(end.error).toBe(solve[0].message);
@@ -3811,7 +3811,7 @@ describe('solved params — what the search guarantees', () => {
     const solve = res.warnings.filter((w) => w.rule === 'sheet-solve').map((w) => w.message);
     expect(solve).toEqual([
       expect.stringMatching(
-        /^solved param "A" in \[0, 1\] did not settle: read from the final evaluation, exp\(20\*A\) - \(exp\(10 \+ 50\*gm\)\) reads 3\d\d against a tolerance of 0\.4\d\d \(its slope there times 0\.000001 of its range\) — the values it was solved with moved after it landed$/,
+        /^solved param "A" in \[0, 1\] did not settle: read from the final evaluation, exp\(20\*A\) - \(exp\(10 \+ 50\*gm\)\) reads 3\d\d against a tolerance of 0\.4\d\d \(its slope there times 1 ppm of its range\) — the values it was solved with moved after it landed$/,
       ),
     ]);
   });
