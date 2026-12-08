@@ -129,3 +129,33 @@ test('disabled controls: the active device’s overlay box cannot be ticked, by 
   await page.keyboard.press('Space');
   await expect(box).not.toBeChecked();
 });
+
+test('disabled controls: a reason given as a description opens when the control is clicked or pressed', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const dlg = await openSettings(page, 'solver');
+  const reset = dlg.locator('[data-setting="nearMiss"]').getByRole('button', { name: 'Reset' });
+  const note = page.locator('.why-disabled-note');
+  await expect(note).toHaveCount(0);
+
+  // By click: the note opens under the control, and a click elsewhere closes it.
+  await reset.click({ force: true });
+  await expect(note).toBeVisible();
+  await expect(note).toHaveText('already at its default');
+  await page.screenshot({ path: `${SCREENS}/disabled-note.png` });
+  await dlg.locator('[data-solver-summary]').click();
+  await expect(note).toHaveCount(0);
+
+  // By key: Enter opens it, Escape closes it; it also closes when focus moves on.
+  await reset.focus();
+  await page.keyboard.press('Enter');
+  await expect(note).toHaveText('already at its default');
+  await page.keyboard.press('Escape');
+  await expect(note).toHaveCount(0);
+  await reset.focus();
+  await page.keyboard.press('Space');
+  await expect(note).toBeVisible();
+  await page.keyboard.press('Tab');
+  await expect(note).toHaveCount(0);
+});

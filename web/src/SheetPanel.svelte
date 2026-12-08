@@ -2856,7 +2856,9 @@
          design is promised to work at it was found to comply at, with the ones that failed, the
          ones that could not be answered and the ones never run each counted apart. -->
         {#if firstRun}
-          <span class="sbusy" data-feasibility data-verdict="none">{NOT_YET}</span>
+          <!-- Before the first run the verdict line below says the sheet is not calculated yet;
+               the badge stays empty rather than say it twice. -->
+          <span class="sbusy" data-feasibility data-verdict="none"></span>
         {:else if multi}
           <span
             class="feasb {feasClass}"

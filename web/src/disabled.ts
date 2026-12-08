@@ -8,7 +8,8 @@
 // null or undefined when the control can be used. `{ reason, inline: true }` gives the reason as
 // the control's description only, for a control in a dense row where a line under each would
 // crowd the row, or whose reason passes in a moment; such a control must say it in its own tooltip
-// as well, so a mouse user reads it too. `{ reason, by: id }` points at a reason line already on the page,
+// as well, so a mouse user reads it on hover, and the reason opens in a small note when the
+// control is clicked or activated by key, so a keyboard or touch user reads it too. `{ reason, by: id }` points at a reason line already on the page,
 // shared by several controls.
 
 export type DisabledReason =
@@ -40,9 +41,62 @@ function block(e: Event): void {
   }
   e.preventDefault();
   e.stopImmediatePropagation();
+  // A reason given only as a description is shown when the control is activated, so a keyboard or
+  // touch user, who sees no tooltip, reads it too.
+  const inlineReason = el.dataset.whyInline;
+  if (inlineReason && (e.type === 'click' || e.type === 'keydown')) showNote(el, inlineReason);
   // A touch browser opens a select's picker without a mousedown, so a choice can still land in the
   // box: put back the value in force, so the box never shows a choice the page did not take.
   if (el instanceof HTMLSelectElement && el.dataset.held !== undefined) el.value = el.dataset.held;
+}
+
+/** The note open for a tooltip-only reason, if any: one at a time. */
+let open: { note: HTMLElement; el: HTMLElement; close: () => void } | null = null;
+
+/**
+ * Show `reason` in a small note under `el`, in the top layer so a dialog or a scrolling panel
+ * does not clip it. It closes on the next click elsewhere, on Escape, or when `el` loses focus.
+ */
+function showNote(el: HTMLElement, reason: string): void {
+  if (open?.el === el) return;
+  open?.close();
+  const note = document.createElement('div');
+  note.className = 'why-disabled-note';
+  note.setAttribute('popover', 'manual');
+  note.setAttribute('role', 'status');
+  note.textContent = reason;
+  document.body.append(note);
+  try {
+    note.showPopover();
+  } catch {
+    // no popover support: the note still shows, placed below
+  }
+  const r = el.getBoundingClientRect();
+  const left = Math.max(4, Math.min(r.left, window.innerWidth - note.offsetWidth - 4));
+  note.style.left = `${Math.round(left)}px`;
+  note.style.top = `${Math.round(r.bottom + 4)}px`;
+  const onDown = (ev: Event): void => {
+    if (ev.target instanceof Node && (el.contains(ev.target) || note.contains(ev.target))) return;
+    close();
+  };
+  const onKey = (ev: KeyboardEvent): void => {
+    if (ev.key !== 'Escape') return;
+    // Escape closes the note alone, not the dialog or menu the control sits in.
+    ev.preventDefault();
+    ev.stopPropagation();
+    close();
+  };
+  const close = (): void => {
+    document.removeEventListener('pointerdown', onDown, true);
+    document.removeEventListener('keydown', onKey, true);
+    el.removeEventListener('blur', close);
+    note.remove();
+    if (open?.note === note) open = null;
+  };
+  document.addEventListener('pointerdown', onDown, true);
+  document.addEventListener('keydown', onKey, true);
+  el.addEventListener('blur', close);
+  open = { note, el, close };
 }
 
 export function disabledWhy(
@@ -71,6 +125,8 @@ export function disabledWhy(
     if (!reason) {
       el.removeAttribute('aria-disabled');
       el.removeAttribute('aria-description');
+      delete el.dataset.whyInline;
+      if (open?.el === el) open.close();
       delete el.dataset.held;
       link(null);
       dropNote();
@@ -82,9 +138,11 @@ export function disabledWhy(
       dropNote();
       link(null);
       el.setAttribute('aria-description', reason);
+      el.dataset.whyInline = reason;
       return;
     }
     el.removeAttribute('aria-description');
+    delete el.dataset.whyInline;
     if (by) {
       dropNote();
       link(by);
@@ -106,6 +164,7 @@ export function disabledWhy(
     update: apply,
     destroy() {
       for (const t of EVENTS) el.removeEventListener(t, block, { capture: true });
+      if (open?.el === el) open.close();
       dropNote();
     },
   };

@@ -281,6 +281,21 @@ input[type='radio'] {
 }
 /* Why a control cannot be used: one line under it, linked by aria-describedby. In a row that
    wraps, it takes a line of its own. */
+/* The reason of a control whose reason is a description only, opened when the control is
+   clicked or activated by key. Placed by disabled.ts under the control, in the top layer. */
+.why-disabled-note {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  max-width: min(22rem, calc(100vw - 8px));
+  padding: 0.375rem 0.625rem;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--ink);
+  box-shadow: 0 4px 16px var(--shadow);
+  font: var(--t-note);
+}
 .why-disabled {
   display: block;
   flex-basis: 100%;
