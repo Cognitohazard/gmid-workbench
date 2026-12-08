@@ -143,13 +143,13 @@ describe('the full circuit searches in the structural analysis order', () => {
     expect(res.values.X).toBeCloseTo(2, 5);
     expect(res.values.Y).toBeUndefined();
     expect(res.verdict?.verdict).toBe('undetermined');
-    // Y is refused before any search, in validation's words: the sheet's item fails, naming it.
+    // Y is refused before any search, in validation's words, on its own item.
     expect(
       res.verdict?.failed.map((f) => [
         f.kind,
         f.cause.kind === 'not-determined' ? f.cause.data.names : [],
       ]),
-    ).toEqual([['sheet', ['Y']]]);
+    ).toEqual([['search', ['Y']]]);
     expect(res.structure).toBeUndefined();
     expect(
       validateSheet(doc).some((w) => w.severity === 'error' && /does not read Y/.test(w.message)),

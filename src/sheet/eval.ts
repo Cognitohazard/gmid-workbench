@@ -2569,6 +2569,9 @@ function solveFailed(res: SheetResult, failure: SolveFailure, doc?: SheetDoc): S
 
 /** One failure of a node's solve, with the evaluation it stopped on (see withUnfound). */
 interface Failed {
+  /** The param whose own statement failed, where the failure is about that one param's statement:
+   *  its item carries it (searchItems). */
+  param?: string;
   failure: SolveFailure;
   /** The cause today's failure record was derived from. */
   cause: Cause;
@@ -4848,20 +4851,20 @@ function solveNode(given: NodeRef): SheetResult {
     });
   }
   // A param whose relation does not read it is not searched either: a search would read the same
-  // value everywhere and single nothing out. It is refused in validation's own words, so a reader of
-  // both meets the refusal once; the first is the failure the solve reports.
+  // value everywhere and single nothing out. Each is refused on its own item in validation's own
+  // words, so a reader of both meets each refusal once, on the item validation's finding is about.
   for (const n of refused) {
     const p = doc.params.find((q) => q.name === n);
     if (!p || unfound.has(n) || n in (node.pinned ?? {})) continue;
     unfound.set(n, n);
-    if (!failed.length)
-      failed.push({
-        probe: firstProbe(),
-        ...failOn({
-          kind: 'not-determined',
-          data: { why: 'decision-missing', names: [n], message: notReadMessage(p) },
-        }),
-      });
+    failed.push({
+      param: n,
+      probe: firstProbe(),
+      ...failOn({
+        kind: 'not-determined',
+        data: { why: 'decision-missing', names: [n], message: notReadMessage(p) },
+      }),
+    });
   }
   const unknowns = doc.params
     .filter((p) => engineSolved(p) && !unfound.has(p.name) && !(p.name in (node.pinned ?? {})))

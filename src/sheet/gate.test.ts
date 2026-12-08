@@ -385,11 +385,36 @@ describe('the structure gate', () => {
       ),
     ).toBe(false);
     expect(res.verdict?.verdict).toBe('undetermined');
-    // The engine refuses it in the same words when it is evaluated without validation.
+    // One failed item, x's own, in the verdict too.
+    expect(res.verdict?.failed.map((f) => [f.kind, f.name, f.cause.kind])).toEqual([
+      ['search', 'x', 'not-determined'],
+    ]);
+    // The engine refuses it in the same words, on the same item, when evaluated without validation.
     const bare = evaluateSheet(doc);
     expect(bare.warnings.filter((w) => w.severity === 'error').map((w) => w.message)).toEqual(
       errors.map((w) => w.message),
     );
+    expect(bare.items?.map((i) => [i.kind, i.name, i.status])).toEqual(
+      res.items?.map((i) => [i.kind, i.name, i.status]),
+    );
+    // Two such params: each refused once, on its own item.
+    const two: SheetDoc = {
+      ...doc,
+      params: [
+        { name: 'x', value: 0, min: 0, max: 1, designConstraint: { lhs: 'q', rhs: '2' } },
+        { name: 'y', value: 0, min: 0, max: 1, designConstraint: { lhs: 'q', rhs: '3' } },
+        { name: 'q', value: 1 },
+      ],
+    };
+    for (const r of [runSheet(two), evaluateSheet(two)]) {
+      expect(
+        r.warnings.filter((w) => w.severity === 'error').map((w) => w.message.slice(0, 9)),
+      ).toEqual(['param "x"', 'param "y"']);
+      expect(r.verdict?.failed.map((f) => [f.kind, f.name])).toEqual([
+        ['search', 'x'],
+        ['search', 'y'],
+      ]);
+    }
   });
 
   it('takes a pinned param as a value: what reads it is evaluated', () => {
