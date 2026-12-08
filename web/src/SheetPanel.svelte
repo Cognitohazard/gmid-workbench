@@ -4243,9 +4243,9 @@
             >
               <!-- An end not calculated says so once, in its sentence; its tag keeps the mark. -->
               <span class="vbadge {look.cls}"
-                >{look.glyph}{#if v || !lines.length}{' '}{VERDICT_WORDS[
-                    v ?? 'not-calculated'
-                  ]}{/if}</span
+                >{look.glyph}{v || !lines.length
+                  ? ` ${VERDICT_WORDS[v ?? 'not-calculated']}`
+                  : ''}</span
               >
               {endName(e.name)}{#if rangeEndWarns(e).length || e.assumedSource?.length}&nbsp;⚠{/if}
               {#if v === 'compliant'}<i>{rangeEndSolved(e)}</i>{:else if lines.length}<i
