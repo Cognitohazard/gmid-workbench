@@ -371,6 +371,11 @@ input[aria-invalid='true'] {
 .cwhy.cell p {
   font-family: var(--sans);
 }
+.cwhy.cell:not([open]) > summary {
+  /* closed, it stays on the line of the text before it, so a row keeps its height */
+  display: inline-block;
+  margin-left: 0.3em;
+}
 .cwhy.cell[open] p {
   max-width: 22rem;
   text-align: left;

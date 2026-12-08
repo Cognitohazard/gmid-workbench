@@ -135,11 +135,10 @@
     return { text: '', zero: false, why: c?.why ?? row.error ?? 'no slope was taken' };
   }
   /** Why the step-up margin is missing: the knob's own reason, or that only a step down was
-   *  taken (a knob at its upper bound). */
+   *  taken (a knob at its upper bound). A step that was taken needs no note; the knob's own
+   *  reason already opens from its name. */
   const stepWhy = (row: SheetSensitivity, plus: number): string =>
-    Number.isFinite(plus)
-      ? (row.error ?? '')
-      : (row.error ?? 'at its upper bound: only a step down was taken');
+    Number.isFinite(plus) ? '' : (row.error ?? 'at its upper bound: only a step down was taken');
 
   /** The margin change for one step up, with its sign, in the check's own unit (named in the
    *  column's head): three significant figures and the prefix, so the column reads one way. */
