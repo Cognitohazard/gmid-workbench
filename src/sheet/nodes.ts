@@ -32,6 +32,7 @@ import type {
 import { compileExpr } from '../derive';
 import { scalarScope } from '../expr';
 import { formatQuantity } from '../units';
+import { quantityText } from './quantity';
 import { CONSTANTS } from '../constants';
 import {
   ANALYSIS_SHAPES,
@@ -1674,8 +1675,9 @@ export const CLOSURE_NOTE =
   'held wires compared along a path through several chords, can differ by more than the ' +
   'tolerance; each derived level is reported with the path it was derived along.';
 
-/** A voltage as the messages quote one: in volts, to four significant figures. */
-export const volts = (v: number): string => `${Number(v.toPrecision(4))} V`;
+/** A voltage as the messages quote one: to four significant figures, with an SI prefix below a
+ *  tenth of a volt. */
+export const volts = (v: number): string => quantityText(v, 'V', 4);
 
 /** A current as a reader reads one: an SI prefix, `10 µA` rather than `0.00001 A`. */
 export function amps(i: number): string {

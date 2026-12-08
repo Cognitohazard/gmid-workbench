@@ -407,8 +407,8 @@ describe('evaluateSheet — closing a bias loop (solveFor)', () => {
     );
     expect(res.feasible).toBe(false);
     expect(solveErrors(res)).toEqual([
-      'solved param "run" found no solution in [-10, 10] V: run - (onward) does not change sign ' +
-        'across it (-2.500e+1 at -10, -1.500e+1 at 10) — none, or an even number, of roots ' +
+      'solved param "run" found no solution in [−10 V, 10 V]: run - (onward) does not change sign ' +
+        'across it (−25 at −10 V, −15 at 10 V) — none, or an even number, of roots ' +
         'there. Move or widen min/max to bracket one, or the relation does not reach its target ' +
         'on this table',
     ]);
@@ -458,8 +458,8 @@ describe('evaluateSheet — closing a bias loop (solveFor)', () => {
     // at every x. Neither singles its param out, and the first value tried is not an answer: the
     // same number at both ends and the middle says so.
     for (const [eq, reads] of [
-      ['run + 1', '-1.000e+0'],
-      ['run', '0.000e+0'],
+      ['run + 1', '−1'],
+      ['run', '0'],
     ] as const) {
       const res = evaluateSheet(
         solving(
@@ -471,7 +471,7 @@ describe('evaluateSheet — closing a bias loop (solveFor)', () => {
       expect(res.feasible).toBe(false);
       expect(solveErrors(res)).toEqual([
         `solved param "run" is not determined by its relation: run - (onward) reads ${reads} at ` +
-          'both ends of [-10, 10] V and at its middle — it does not appear to depend on run, so no value ' +
+          'both ends of [−10 V, 10 V] and at its middle — it does not appear to depend on run, so no value ' +
           'of it is singled out',
       ]);
     }
@@ -2311,7 +2311,7 @@ describe('a device is sized only on a table that carries what its givens use', (
     it('quotes the value the author wrote, not the float it rounded to', () => {
       expect(String(0.1 + 0.2)).toBe('0.30000000000000004');
       const res = evaluateSheet(given({ vds: '0.1 + 0.2' }), vdsOnce);
-      expectRefused(res, /given vds = 0\.3 asks/, /a vds sweep that covers 0\.3,/);
+      expectRefused(res, /given vds = 0\.3 V asks/, /a vds sweep that covers 0\.3 V,/);
     });
 
     it('holds a signed axis to its signed value', () => {
@@ -2322,8 +2322,8 @@ describe('a device is sized only on a table that carries what its givens use', (
       expectSilent(evaluateSheet(given({ vds: '-(0.4 + 0.2)' }), pmos));
       expectRefused(
         evaluateSheet(given({ vds: '0.6' }), pmos),
-        /given vds = 0\.6 asks/,
-        /a single value, vds = -0\.6\)/,
+        /given vds = 0\.6 V asks/,
+        /a single value, vds = −0\.6 V\)/,
       );
     });
 
@@ -2335,8 +2335,8 @@ describe('a device is sized only on a table that carries what its givens use', (
       expectSilent(evaluateSheet(body('3.3 - 1.1*3'), vsbZero));
       expectSilent(evaluateSheet(body('3.3 - 1.1*3'), vdsSwept));
       // A microvolt is not rounding.
-      expectRefused(evaluateSheet(body('1e-6'), vsbZero), /given vsb = 0\.000001/);
-      expectRefused(evaluateSheet(body('1e-6'), vdsSwept), /given vsb = 0\.000001/);
+      expectRefused(evaluateSheet(body('1e-6'), vsbZero), /given vsb = 1 µV/);
+      expectRefused(evaluateSheet(body('1e-6'), vdsSwept), /given vsb = 1 µV/);
     });
 
     it('asks for a body bias the givens leave out when the table was taken away from the default', () => {
@@ -2350,7 +2350,7 @@ describe('a device is sized only on a table that carries what its givens use', (
       expect(res.sizing?.needs).toEqual(['vsb']);
       expect(errorsOf(res)).toEqual([res.sizing?.error]);
       expect(res.sizing?.error).toMatch(/^declare the operating point \(vsb\) in the givens/);
-      expect(res.sizing?.error).toMatch(/taken at vsb = 0\.3, not at the default vsb = 0$/);
+      expect(res.sizing?.error).toMatch(/taken at vsb = 0\.3 V, not at the default vsb = 0 V$/);
       // A declaration answers it, so it is not a refusal: stated where the table was taken, the
       // device sizes; stated at the body, the table cannot give it.
       expect(res.sizing?.unswept).toBeUndefined();
@@ -2365,7 +2365,7 @@ describe('a device is sized only on a table that carries what its givens use', (
       expect(errorsOf(both)).toEqual([both.sizing?.error]);
       expect(both.sizing?.error).toMatch(/^the givens state no drain voltage/);
       expect(both.sizing?.error).toMatch(
-        /; declare the operating point \(vsb\) in the givens — the table was taken at vsb = 0\.3,/,
+        /; declare the operating point \(vsb\) in the givens — the table was taken at vsb = 0\.3 V,/,
       );
     });
   });
@@ -2476,11 +2476,7 @@ describe('a device is sized only on a table that carries what its givens use', (
       expectSilent(same);
       expect(same.sizing?.W).toBe(evaluateSheet(boundDoc(), dev).sizing?.W);
       // One name for the length throughout, the one the givens use.
-      expectRefused(
-        at(1e-6),
-        /given L = 0\.000001/,
-        /no length sweep \(a single value, L = 5e-7\)/,
-      );
+      expectRefused(at(1e-6), /given L = 1 µm/, /no length sweep \(a single value, L = 500 nm\)/);
     });
 
     it('on a table that sweeps length: a length past the range is not sized', () => {
@@ -2703,7 +2699,7 @@ describe('a device is sized only on a table that carries what its givens use', (
       const [said, ...rest] = solve(runSheet(constrainedTail, vdsSwept));
       expect(rest).toEqual([]);
       expect(said).toMatch(
-        /^solved param "V_tail" in \[0\.2, 0\.4\] V did not settle: nothing of the range could be evaluated: pair__vstar - \(0\.15\) does not evaluate at either end of it or at its middle — block "pair": given vsb = 0\.2 asks/,
+        /^solved param "V_tail" in \[0\.2 V, 0\.4 V\] did not settle: nothing of the range could be evaluated: pair__vstar - \(0\.15\) does not evaluate at either end of it or at its middle — block "pair": given vsb = 0\.2 V asks/,
       );
       // With the device sized, an end that does not evaluate is stepped past: sqrt(V_tail - 0.3)
       // first evaluates at 0.3, and reads 0.1 at V_tail = 0.31.
@@ -2755,7 +2751,7 @@ describe('a device is sized only on a table that carries what its givens use', (
       const solve = end.warnings.filter((w) => w.rule === 'sheet-solve' && w.severity === 'error');
       expect(solve.map((w) => w.message)).toEqual([
         expect.stringMatching(
-          /^held param "X" in \[0, 0\.4\] V did not settle: nothing of the range but X = 0 V could be evaluated, and X \+ vgs - \(\S+\) reads \S+ there — the relation does not evaluate above X = 0 V: given vsb = \S+ asks for a body bias the table cannot give/,
+          /^held param "X" in \[0 V, 0\.4 V\] did not settle: nothing of the range but X = 0 V could be evaluated, and X \+ vgs - \(\S+\) reads \S+ there — the relation does not evaluate above X = 0 V: given vsb = \S+ \S*V asks for a body bias the table cannot give/,
         ),
       ]);
       expect(end.error).toBe(solve[0].message);
@@ -2792,7 +2788,7 @@ describe('a device is sized only on a table that carries what its givens use', (
         expect(loadOnly.state).toBe('no-answer');
         expect(loadOnly.error).toMatch(/^block "load": id = \S+ \S+ is above what the table holds/);
         expect(both.state).toBe('no-answer');
-        expect(both.error).toMatch(/^block "pair": given vsb = 0\.3 asks/);
+        expect(both.error).toMatch(/^block "pair": given vsb = 0\.3 V asks/);
         expect(both.error).not.toMatch(/above what the table holds/);
       }
     });
@@ -3470,10 +3466,10 @@ describe('constrained params — a one-unknown search inside the stated range', 
     const res = evaluateSheet(mk('sqrt(x - 1)', { lhs: 'y', rhs: '5' }), dev);
     expect(res.feasible).toBe(false);
     expect(res.warnings.filter((w) => w.rule === 'sheet-solve').map((w) => w.message)).toEqual([
-      'solved param "x" found no solution in the searched range [1.0000038147, 10] (the relation ' +
-        'does not evaluate below x = 1.0000038147: equation "y" evaluated to a non-finite number from ' +
-        'resolved inputs): y - (5) does not change sign across it (-4.998e+0 at 1.0000038147, ' +
-        '-2.000e+0 at 10) — none, or an even number, of roots there. Move or widen min/max to ' +
+      'solved param "x" found no solution in the searched range [1, 10] (the relation ' +
+        'does not evaluate below x = 1: equation "y" evaluated to a non-finite number from ' +
+        'resolved inputs): y - (5) does not change sign across it (−5 at 1, ' +
+        '−2 at 10) — none, or an even number, of roots there. Move or widen min/max to ' +
         'bracket one, or the relation does not reach its target on this table',
     ]);
   });
@@ -3595,7 +3591,7 @@ describe('constrained params — a one-unknown search inside the stated range', 
     expect(solve).toEqual([
       expect.stringMatching(
         new RegExp(
-          `^solved params "x" in \\[-1000, 1000\\] V and "y" in \\[-1000, 1000\\] V did not ` +
+          `^solved params "x" in \\[−1 kV, 1 kV\\] and "y" in \\[−1 kV, 1 kV\\] did not ` +
             `settle in ${SOLVE_SWEEPS} sweeps: in the last one ` +
             `[xy] still moved by \\S+ V — they depend on each other too strongly`,
         ),
@@ -3723,7 +3719,7 @@ describe('constrained params — a one-unknown search inside the stated range', 
     expect(res.feasible).toBe(false);
     expect(res.warnings.filter((w) => w.rule === 'sheet-solve').map((w) => w.message)).toEqual([
       expect.stringMatching(
-        /^solved params "x" in \[0, 10\] and "e" in \[0, 20\] did not settle: solved param "x" is not determined by its relation: y - \(T\) reads 1\.000e\+0 at both ends of \[0, 10\] and at its middle — it does not appear to depend on x, so no value of it is singled out \(searched with e = 10\)$/,
+        /^solved params "x" in \[0, 10\] and "e" in \[0, 20\] did not settle: solved param "x" is not determined by its relation: y - \(T\) reads 1 at both ends of \[0, 10\] and at its middle — it does not appear to depend on x, so no value of it is singled out \(searched with e = 10\)$/,
       ),
     ]);
   });
@@ -3810,7 +3806,7 @@ describe('solved params — what the search guarantees', () => {
     const solve = res.warnings.filter((w) => w.rule === 'sheet-solve').map((w) => w.message);
     expect(solve).toEqual([
       expect.stringMatching(
-        /^solved param "A" in \[0, 1\] did not settle: read from the final evaluation, exp\(20\*A\) - \(exp\(10 \+ 50\*gm\)\) reads 3\.\d{3}e\+2 against a tolerance of 4\.\d{3}e-1 \(its slope there times 0\.000001 of its range\) — the values it was solved with moved after it landed$/,
+        /^solved param "A" in \[0, 1\] did not settle: read from the final evaluation, exp\(20\*A\) - \(exp\(10 \+ 50\*gm\)\) reads 3\d\d against a tolerance of 0\.4\d\d \(its slope there times 0\.000001 of its range\) — the values it was solved with moved after it landed$/,
       ),
     ]);
   });
@@ -3924,7 +3920,7 @@ describe('solved params — what the search guarantees', () => {
     expect(res.feasible).toBe(false);
     expect(res.warnings.filter((w) => w.rule === 'sheet-solve').map((w) => w.message)).toEqual([
       expect.stringMatching(
-        /^solved param "A" in \[0, 1\] did not settle: read from the final evaluation, .* reads 1\.017e-6 against a tolerance of 1\.000e-8/,
+        /^solved param "A" in \[0, 1\] did not settle: read from the final evaluation, .* reads 1\.02µ against a tolerance of 10n/,
       ),
     ]);
   });
@@ -4133,7 +4129,7 @@ describe('solved params — what the search guarantees', () => {
     expect(res.feasible).toBe(false);
     expect(res.warnings.filter((w) => w.rule === 'sheet-solve').map((w) => w.message)).toEqual([
       expect.stringMatching(
-        /^solved param "x" in \[0, 1\] did not settle: y - \(T\) changes sign across \[0, 1\], but the crossing could not be followed: it lies between x = 0\.399\d+ and 0\.500\d+, where the points tried do not evaluate/,
+        /^solved param "x" in \[0, 1\] did not settle: y - \(T\) changes sign across \[0, 1\], but the crossing could not be followed: it lies between x = 0\.4 and 0\.5, where the points tried do not evaluate/,
       ),
     ]);
   });

@@ -1,0 +1,207 @@
+// What a finding's text carries: every number in engineering notation with its unit, never the
+// float the engine computed, and, for a finding that leaves a verdict undetermined or withholds a
+// value, the change the designer makes, built from the finding's data.
+
+import { describe, expect, it } from 'vitest';
+import { ekvTable } from '../demo/ekv.fixtures';
+import { generateDemoDevice } from '../demo';
+import { REFS, loadLibrary, sheet, table } from './library.fixtures';
+import { runSheet } from './index';
+import { describe as describeItem, fixOf, lineText, verdictText } from './describe';
+import { quantityText, rangeText, residualText } from './quantity';
+import type { Item } from './states';
+import type { SheetResult } from './types';
+
+/** A float as the engine computes it: six or more decimals, or an exponent. */
+const RAW = /\d\.\d{6,}|\de[-+]?\d/;
+
+const DEVICES = [
+  ['the library table', table],
+  ['the EKV table', ekvTable()],
+] as const;
+
+/** Every library sheet run on both test devices, with its design point and its range ends. */
+const RUNS: { what: string; res: SheetResult }[] = loadLibrary().flatMap(({ file, doc }) =>
+  DEVICES.map(([dn, t]) => ({ what: `${file} on ${dn}`, res: runSheet(doc, t, undefined, REFS) })),
+);
+
+/** Each list a run gives, with the design point's list beside it for a range end's pointers. */
+const lists = (res: SheetResult): { where: string; items: readonly Item[] }[] => [
+  { where: 'design point', items: res.items ?? [] },
+  ...(res.rangeEnds ?? []).map((e) => ({ where: `range end ${e.name}`, items: e.items ?? [] })),
+];
+
+/** Every string anywhere in a value: the result's messages, notes, warnings and errors. */
+function strings(x: unknown, path: string, out: [string, string][]): [string, string][] {
+  if (typeof x === 'string') out.push([path, x]);
+  else if (Array.isArray(x)) x.forEach((y, i) => strings(y, `${path}[${i}]`, out));
+  else if (x && typeof x === 'object')
+    for (const [k, y] of Object.entries(x)) strings(y, `${path}.${k}`, out);
+  return out;
+}
+
+describe('numbers in finding text', () => {
+  it('quotes a value, a range and a residual in engineering notation with the unit', () => {
+    expect(quantityText(0.300000143051, 'V')).toBe('0.3 V');
+    expect(quantityText(0.517586402322)).toBe('0.518');
+    expect(rangeText(1e-6, 1e-4, 'A')).toBe('[1 µA, 100 µA]');
+    // An upper end that three digits would read as the lower one takes a fourth.
+    expect(rangeText(0.3, 0.3004, 'V')).toBe('[0.3 V, 0.3004 V]');
+    expect(residualText(-0.4422)).toBe('−0.442');
+    expect(residualText(1e-9)).toBe('1n');
+  });
+
+  it('carries no raw float over every library sheet on both devices, at the design point and the range ends', () => {
+    const hits: string[] = [];
+    for (const { what, res } of RUNS) {
+      for (const [path, s] of strings(res, 'result', []))
+        if (RAW.test(s)) hits.push(`${what} ${path}: ${s}`);
+      for (const { where, items } of lists(res))
+        for (const item of items) {
+          const f = describeItem(item, [], { list: items, design: res.items });
+          for (const s of [f.name, ...f.lines, f.fixText ?? ''])
+            if (RAW.test(s)) hits.push(`${what} ${where} ${item.name}: ${s}`);
+        }
+      for (const v of [res.verdict, ...(res.rangeEnds ?? []).map((e) => e.verdict)])
+        for (const l of v ? verdictText(v) : [])
+          if (RAW.test(lineText(l))) hits.push(`${what} verdict: ${lineText(l)}`);
+    }
+    expect(hits).toEqual([]);
+  });
+});
+
+describe('the fix a finding names', () => {
+  /** The undetermined finding kinds whose data name no change, and why. Each is a kind the
+   *  library produces; a new one fails the next test until it has a fix or a reason here. */
+  const NO_FIX: Readonly<Record<string, string>> = {};
+
+  it('is named for each finding the library produces that leaves a value or a verdict undetermined', () => {
+    const missing = new Map<string, string>();
+    const seen = new Set<string>();
+    for (const { what, res } of RUNS)
+      for (const { where, items } of lists(res))
+        for (const item of items) {
+          if (item.status === 'ok' || (item.status === 'failed' && item.cause.kind === 'fails'))
+            continue;
+          const kind = item.status === 'failed' ? item.cause.kind : 'withheld';
+          seen.add(kind);
+          const f = describeItem(item, [], { list: items, design: res.items });
+          if (!f.fixText && !(kind in NO_FIX))
+            missing.set(
+              `${kind} ${item.kind} ${item.name}`,
+              `${what}, ${where}: ${f.lines.join(' ')}`,
+            );
+        }
+    expect([...missing]).toEqual([]);
+    // The library does produce such findings: the test is not passing on an empty set.
+    expect(seen.size).toBeGreaterThan(0);
+  });
+});
+
+describe('the fix, kind by kind, on a table whose drain voltages start at 0.3 V', () => {
+  // The device the browser tests load: a library sheet that asks for a drain voltage below 0.3 V
+  // reads its device beyond the table, which the two devices above never do.
+  const short = generateDemoDevice({
+    vds: { min: 0.3, max: 1.2, step: 0.05 },
+    vsb: { min: 0, max: 0.9, step: 0.3 },
+  });
+  const run = (path: string): SheetResult => runSheet(sheet(path), short, undefined, REFS);
+  /** The first item, in the design point's list or a range end's, that is not ok and matches,
+   *  with the list it is read in. */
+  const find = (
+    res: SheetResult,
+    match: (i: Item) => boolean,
+  ): { item: Item; items: readonly Item[] } => {
+    for (const { items } of lists(res)) {
+      const item = items.find((i) => i.status !== 'ok' && match(i));
+      if (item) return { item, items };
+    }
+    throw new Error('no such item');
+  };
+  /** The fix of that item. */
+  const fixOfItem = (res: SheetResult, match: (i: Item) => boolean): string | undefined => {
+    const { item, items } = find(res, match);
+    return describeItem(item, [], { list: items, design: res.items }).fixText;
+  };
+  const failed = (kind: string, name: string) => (i: Item) =>
+    i.status === 'failed' && i.cause.kind === kind && i.name === name;
+
+  it('a given the table does not reach: change the given, or load a table that reaches it', () => {
+    expect(fixOfItem(run('stages/sampling-switch.json'), failed('outside-table', 'givens'))).toBe(
+      'Change vds_test, or load a table of the device of this sheet that holds a drain-source voltage of 50 mV.',
+    );
+  });
+
+  it('a search stepped in because a part left its table: a table that reaches past its end, or a narrower search range', () => {
+    expect(fixOfItem(run('otas/current-mirror-ota.json'), failed('no-crossing', 'V_tail'))).toBe(
+      'Load a table of part tail that holds drain-source voltages below 0.3 V, or narrow the search range of V_tail.',
+    );
+  });
+
+  it('a search past the wiring’s range: only the table, since the circuit can put the wire nowhere else', () => {
+    expect(fixOfItem(run('otas/five-transistor-ota.json'), failed('no-crossing', 'V_tail'))).toBe(
+      'Load a table of part tail that holds drain-source voltages below 0.3 V.',
+    );
+  });
+
+  it('a set whose members read each other: the simplification that finds them apart', () => {
+    expect(
+      fixOfItem(run('otas/telescopic-cascode-ota.json'), failed('cannot-evaluate', 'V_tail')),
+    ).toBe(
+      'Declare no-channel-length-modulation on the sheet, so that the engine solves that circuit first.',
+    );
+  });
+
+  it('names none where the points a search tried fail on different parts: no one change is shown to clear them', () => {
+    const { item, items } = find(
+      run('otas/gain-boosted-cascode-ota.json'),
+      failed('cannot-evaluate', 'V_tail'),
+    );
+    const text = describeItem(item, [], { list: items });
+    expect(text.fixText).toBeUndefined();
+    // Its own lines say why: the points tried fail on more than one part.
+    expect(text.lines.join(' ')).toMatch(
+      /At V_tail = .*part \w+ asks .*At V_tail = .*part \w+ asks/,
+    );
+  });
+
+  it('a value withheld on a failed search takes that search’s fix', () => {
+    const res = run('otas/current-mirror-ota.json');
+    const { item: withheld, items } = find(
+      res,
+      (i) => i.status === 'withheld' && i.on.some((r) => r.name === 'V_tail'),
+    );
+    expect(describeItem(withheld, [], { list: items }).fixText).toBe(
+      'Load a table of part tail that holds drain-source voltages below 0.3 V, or narrow the search range of V_tail.',
+    );
+    // Without the list it reads, a withheld item names no fix rather than a guess.
+    expect(describeItem(withheld).fix).toBeUndefined();
+  });
+});
+
+describe('the fix, from a sheet’s own statements', () => {
+  it('a name the sheet does not define: define it, or change what reads it', () => {
+    const res = runSheet(
+      {
+        title: 'bogus',
+        polarity: 'n',
+        params: [{ name: 'gm', value: 1e-3 }],
+        equations: [{ name: 'Av', expr: 'gm * bogus' }],
+        checks: [{ id: 'gain', kind: 'spec', lhs: 'Av', op: '>=', rhs: '10' }],
+      },
+      table,
+    );
+    const items = res.items ?? [];
+    const av = items.find((i) => i.name === 'Av' && i.status === 'failed') as Item;
+    expect(av).toBeDefined();
+    expect(describeItem(av, [], { list: items }).fixText).toBe('Define bogus, or change Av.');
+  });
+
+  it('names none for a check that fails: which requirement to relax is the designer’s choice', () => {
+    const fails = RUNS.flatMap(({ res }) => res.items ?? []).find(
+      (i) => i.status === 'failed' && i.cause.kind === 'fails',
+    ) as Extract<Item, { status: 'failed' }>;
+    expect(fails).toBeDefined();
+    expect(fixOf(fails.cause, fails)).toBeUndefined();
+  });
+});

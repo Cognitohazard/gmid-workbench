@@ -76,7 +76,6 @@ import { analyzeStructure } from './structure';
 import { relationDirection, type ProofDirection, type ProofLevel } from './proof';
 // A value as a message quotes it: what the author wrote, without the float tail arithmetic leaves
 // on it (`0.1 + 0.2` reads 0.3, not 0.30000000000000004).
-import { shown } from './linear';
 import {
   dcInputs,
   openRanges,
@@ -104,6 +103,7 @@ import {
   withSet,
 } from './states';
 import { outsideMessage, outsideTableMessage, stepsOf } from './describe';
+import { quantityText, rangeText, sideText } from './quantity';
 import { failOn, solveFailureOf } from './derived';
 import {
   blockLists,
@@ -397,6 +397,9 @@ interface Unswept {
 
 /** What each axis the givens can state is called in a refusal: the quantity it asks for, and
  *  the sweep that would answer it. */
+/** The unit of each table axis a message quotes a value on. */
+const AXIS_UNIT: Readonly<Record<string, string>> = { vgs: 'V', vds: 'V', vsb: 'V', l: 'm' };
+
 const AXIS_WORDS: Readonly<Record<string, { asks: string; sweep: string }>> = {
   vds: { asks: 'a drain voltage', sweep: 'vds sweep' },
   vsb: { asks: 'a body bias', sweep: 'vsb sweep' },
@@ -407,11 +410,11 @@ const AXIS_WORDS: Readonly<Record<string, { asks: string; sweep: string }>> = {
  *  the axis as the givens name it, so one message does not call the length both `L` and `l`. */
 function inPlaceOfSweep(table: DeviceTable, axis: string, given = axis): string {
   const own = table.grid.axes.find((a) => a.name === axis);
-  if (own) return `a single value, ${given} = ${shown(own.values[0])}`;
+  if (own) return `a single value, ${given} = ${quantityText(own.values[0], AXIS_UNIT[axis])}`;
   const def = AXIS_DEFAULT_BIAS.get(axis);
   return def === undefined
     ? `no ${axis} column`
-    : `no ${axis} column, so it is taken as characterized at ${given} = ${def}`;
+    : `no ${axis} column, so it is taken as characterized at ${given} = ${quantityText(def, AXIS_UNIT[axis])}`;
 }
 
 /**
@@ -445,9 +448,9 @@ function unsweptGiven(
   return {
     axis,
     reason:
-      `given ${given} = ${shown(v)} asks for ${asks} the table cannot give: it has no ${sweep} ` +
+      `given ${given} = ${quantityText(v, AXIS_UNIT[axis])} asks for ${asks} the table cannot give: it has no ${sweep} ` +
       `(${inPlaceOfSweep(table, axis, given)})`,
-    sweep: `a ${sweep} that covers ${shown(v)}`,
+    sweep: `a ${sweep} that covers ${quantityText(v, AXIS_UNIT[axis])}`,
   };
 }
 
@@ -629,7 +632,9 @@ function applyGivensBias(
       if (def === undefined) continue;
       if (own && !takenAt(axis, own.values[0], def)) {
         needs.push(axis);
-        taken.push(`${axis} = ${shown(own.values[0])}, not at the default ${axis} = ${def}`);
+        taken.push(
+          `${axis} = ${quantityText(own.values[0], AXIS_UNIT[axis])}, not at the default ${axis} = ${quantityText(def, AXIS_UNIT[axis])}`,
+        );
       } else {
         bias[axis] = own ? own.values[0] : def;
         assumed.push(axis);
@@ -3024,7 +3029,7 @@ function readWiringRanges(
   reach0: ReadonlyMap<string, [number, number]>,
   valueOf: (atom: string) => number | undefined,
   heldGate: ReadonlyMap<string, number>,
-  unitOf: (name: string) => string,
+  unitOf: (name: string) => string | undefined,
   /** Read each param's range once, from the others' ranges as given, with no widening rounds. */
   once = false,
 ): Map<string, WiringRead | undefined> {
@@ -3080,8 +3085,8 @@ function readWiringRanges(
     if (!(lo.v < hi.v))
       return {
         why:
-          `the wire below it, ${wireName(lo.wire)}, is placed at ${shown(lo.v)}${unitOf(name)}, not ` +
-          `below the wire above it, ${wireName(hi.wire)}, at ${shown(hi.v)}${unitOf(name)}`,
+          `the wire below it, ${wireName(lo.wire)}, is placed at ${quantityText(lo.v, unitOf(name))}, not ` +
+          `below the wire above it, ${wireName(hi.wire)}, at ${quantityText(hi.v, unitOf(name))}`,
         wires: sw.wires,
       };
     return { range: [lo.v, hi.v], below: lo.wire, above: hi.wire };
@@ -3185,7 +3190,7 @@ function rangesOfTree(
     reach,
     (a) => (isSolved.has(a) ? undefined : values.get(a)),
     heldGatesOf(doc, wiring),
-    (a) => unitText(units.get(a)),
+    (a) => units.get(a),
   );
   /** The range read for one param, by its name in the walk. */
   const read = (atom: string, lengths: SheetBlock[][] | undefined): FoundRange => {
@@ -3276,7 +3281,7 @@ function startInWiring(
       ),
       (atom) => (solved.has(atom) ? undefined : values.get(atom)),
       heldGatesOf(doc, wiring),
-      (n) => unitOf(byName.get(n) as Unknown),
+      (n) => (byName.get(n) as Unknown).p.unit,
       true,
     );
     const now: StartRefusal[] = [];
@@ -3377,7 +3382,7 @@ function searchRanges(node: NodeRef, unknowns: Unknown[]): { u: Unknown; message
     new Map(unknowns.map((u) => [u.p.name, u.range.author ?? u.range.range])),
     valueOf,
     heldGatesOf(doc, wiring),
-    (n) => unitOf(byName.get(n) as Unknown),
+    (n) => (byName.get(n) as Unknown).p.unit,
   );
 
   const outside: { u: Unknown; message: string }[] = [];
@@ -3671,17 +3676,8 @@ function withRanges(
   };
 }
 
-/** An unknown's unit as a message appends it — none for a dimensionless share. */
-/** A unit as a message follows a number with it: nothing for none or a pure number. */
-const unitText = (unit: string | undefined): string => (unit && unit !== '1' ? ` ${unit}` : '');
-/** A range as a message quotes it. */
-const rangeText = (lo: number, hi: number, unit: string | undefined): string =>
-  `[${shown(lo)}, ${shown(hi)}]${unitText(unit)}`;
-
-const unitOf = (u: Unknown): string => unitText(u.p.unit);
-
 /** A value, and a range, of an unknown as a message quotes them. */
-const valueOf = (u: Unknown, x: number): string => `${shown(x)}${unitOf(u)}`;
+const valueOf = (u: Unknown, x: number): string => quantityText(x, u.p.unit);
 const rangeOf = (u: Unknown, lo: number, hi: number): string => rangeText(lo, hi, u.p.unit);
 
 /** What the search reads at a node: the node, and the current value of every solved param of it,
@@ -3796,7 +3792,7 @@ function whyNot(u: Unknown, res: SheetResult): string {
   // Nothing in the evaluation failed, so the relation itself reads something that is not there.
   const said: string[] = [];
   relationAt(u, res, (w) => void said.push(w.message));
-  return said[0] ?? `${u.lhs} - (${u.rhs}) does not resolve to a finite number`;
+  return said[0] ?? `${sideText(u.lhs)} - (${sideText(u.rhs)}) does not resolve to a finite number`;
 }
 
 /** One probe: the node evaluated with the unknown at `x`, and its relation there or why not. */
@@ -5258,7 +5254,7 @@ function runRangeEnd(
         );
       const [lo, hi] = atLo ? [v, w] : [w, v];
       if (lo > hi) {
-        const message = `the ${param} axis runs from ${lo} down to ${hi} at this corner: its low end lies above its high end`;
+        const message = `the ${param} axis runs from ${quantityText(lo)} down to ${quantityText(hi)} at this corner: its low end lies above its high end`;
         return unanswered(`range end "${rangeEnd.name}": ${message}`, {
           kind: 'not-determined',
           data: { why: 'operating-range', names: [rangeEnd.name], message },
