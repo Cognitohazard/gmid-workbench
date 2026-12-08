@@ -11,6 +11,9 @@
     formatQuantity,
     formatAxisTicks,
     spellUnit,
+    displayConversion,
+    formatDisplay,
+    type DisplayConversion,
     type DesignVerdict,
     type OutsideTable,
     type SheetSweep2,
@@ -29,8 +32,14 @@
     beyond,
     checkText,
     onSet,
+    xParam = {},
+    yParam = {},
   }: {
     map: SheetSweep2;
+    /** Each swept param's unit and the display unit its field shows, if any: the axis, the cell
+     *  readout and the design line read in the field's unit. */
+    xParam?: { unit?: string; displayUnit?: string };
+    yParam?: { unit?: string; displayUnit?: string };
     /** The two swept parameters, as the sheet names them. */
     xName: string;
     yName: string;
@@ -65,8 +74,25 @@
 
   const nx = $derived(map.x.length);
   const ny = $derived(map.y.length);
-  const fmtX = (v: number) => valueWithUnit(v, map.unitX);
-  const fmtY = (v: number) => valueWithUnit(v, map.unitY);
+  /** An axis's display conversion: the one its param's field shows, where every value of the axis
+   *  can be written in it (a gain of zero or below has no dB). */
+  const convOf = (
+    q: { unit?: string; displayUnit?: string },
+    vals: readonly number[],
+  ): DisplayConversion | undefined => {
+    const c = displayConversion(q.unit, q.displayUnit);
+    return c && vals.every((v) => Number.isFinite(c.to(v))) ? c : undefined;
+  };
+  const convX = $derived(convOf(xParam, map.x));
+  const convY = $derived(convOf(yParam, map.y));
+  const fmtX = (v: number) =>
+    convX
+      ? formatDisplay(v, xParam.unit, xParam.displayUnit, true, true)
+      : valueWithUnit(v, map.unitX);
+  const fmtY = (v: number) =>
+    convY
+      ? formatDisplay(v, yParam.unit, yParam.displayUnit, true, true)
+      : valueWithUnit(v, map.unitY);
 
   /** The cell nearest the design as set, or null where the design lies off the plane. */
   const designCell = $derived.by((): { xi: number; yi: number } | null => {
@@ -293,37 +319,47 @@
   }
 
   /**
-   * An axis written as every chart writes one: the title carries the base unit, and every tick
-   * the prefix of the largest (formatAxisTicks), at round values (L in m: 500 n, 1 µ, 1.5 µ, 2 µ).
-   * Each tick sits where its value falls along the cells.
+   * An axis written as every chart writes one: the title carries the unit (the display unit the
+   * param's field shows, where it has one), and every tick the prefix of the largest
+   * (formatAxisTicks), at round values in that unit. Each tick sits where its value falls along the
+   * cells, interpolated between the values of the cells on either side, so a tick lands right
+   * whatever the spacing of the cells or the unit it is written in.
    */
   function axisOf(
     vals: readonly number[],
     unit: string,
+    conv?: DisplayConversion,
   ): { unit: string; ticks: { at: number; text: string; edge: '' | 'lo' | 'hi' }[] } {
     const n = vals.length;
-    if (!n) return { unit, ticks: [] };
-    const lo = vals[0];
-    const hi = vals[n - 1];
+    const shown = conv ? vals.map(conv.to) : [...vals];
+    const title = conv ? spellUnit(conv.unit) : unit;
+    if (!n) return { unit: title, ticks: [] };
+    const lo = Math.min(shown[0], shown[n - 1]);
+    const hi = Math.max(shown[0], shown[n - 1]);
     const span = hi - lo;
+    /** Where a value falls along the cells, as a fraction of the axis. */
+    const posOf = (t: number): number => {
+      for (let k = 0; k + 1 < n; k++) {
+        const a = shown[k];
+        const b = shown[k + 1];
+        if ((t - a) * (t - b) <= 0 && a !== b) return (0.5 + k + (t - a) / (b - a)) / n;
+      }
+      return 0.5 / n;
+    };
     const at: number[] = [];
-    const pos: number[] = [];
-    if (!(span > 0)) {
-      at.push(lo);
-      pos.push(0.5);
-    } else {
+    if (!(span > 0)) at.push(lo);
+    else {
       const raw = span / 4;
       const mag = 10 ** Math.floor(Math.log10(raw));
       const norm = raw / mag;
       const step = (norm < 1.5 ? 1 : norm < 3 ? 2 : norm < 7 ? 5 : 10) * mag;
-      for (let k = Math.ceil(lo / step - 1e-9); k * step <= hi + step * 1e-9; k++) {
+      for (let k = Math.ceil(lo / step - 1e-9); k * step <= hi + step * 1e-9; k++)
         at.push(k * step);
-        pos.push((0.5 + ((k * step - lo) / span) * (n - 1)) / n);
-      }
     }
+    const pos = at.map((t) => (span > 0 ? posOf(t) : 0.5));
     const texts = formatAxisTicks(at);
     return {
-      unit,
+      unit: title,
       ticks: at.map((_, i) => ({
         at: pos[i],
         text: (texts[i] ?? '').replace(/-/g, '−'),
@@ -334,8 +370,8 @@
   }
   // The unit as the sweep chart's title spells it (Ω, √Hz); a pure number has none.
   const titleUnit = (u: string): string => (!u || u === '1' ? '' : spellUnit(u));
-  const xAxis = $derived(axisOf(map.x, titleUnit(map.unitX)));
-  const yAxis = $derived(axisOf(map.y, titleUnit(map.unitY)));
+  const xAxis = $derived(axisOf(map.x, titleUnit(map.unitX), convX));
+  const yAxis = $derived(axisOf(map.y, titleUnit(map.unitY), convY));
 
   /** A legend swatch painted as the map paints that cell. */
   function swatch(

@@ -44,6 +44,9 @@ export interface ChartData {
   /** Spans of X the chart must not be read across (e.g. where the engine could not calculate the
    *  design): hatched behind the lines, with a label where it fits. */
   spans?: readonly ChartSpan[];
+  /** Words for a labelled line that leaves the plot through its top or bottom edge, said at the
+   *  clip beside its name (`above 100 %` on a chart cut at ±100 %); absent ⇒ nothing is said. */
+  clipNotes?: { above: string; below: string };
 }
 
 export interface ChartSpan {
@@ -148,6 +151,7 @@ export class ChartAdapter {
   private labelsShown: boolean | null = null;
   private endLabels: readonly boolean[] = [];
   private spans: readonly ChartSpan[] = [];
+  private clipNotes: ChartData['clipNotes'];
   private tok: Ink = { ink: '', muted: '', rule: '', bg: '' };
   private resolve: (c: string) => string = (c) => c;
   private marks: readonly { x: number; label?: string }[] = [];
@@ -186,6 +190,7 @@ export class ChartAdapter {
     this.markers = data.lineMarker ?? [];
     this.endLabels = data.endLabels ?? [];
     this.spans = data.spans ?? [];
+    this.clipNotes = data.clipNotes;
     this.marks = data.marks ?? [];
     const eff = effLog(data);
     this.xLog = eff.x;
@@ -252,6 +257,7 @@ export class ChartAdapter {
     this.markers = data.lineMarker ?? [];
     this.endLabels = nextLabels;
     this.spans = data.spans ?? [];
+    this.clipNotes = data.clipNotes;
     this.marks = data.marks ?? [];
     this.xLog = eff.x;
     this.yLog = eff.y;
@@ -366,8 +372,20 @@ export class ChartAdapter {
       // length". Ours is bounded and correct across the full magnitude range.
       axes: [
         {
-          values: fmtTicks(this.xLog),
-          ...(this.xLog ? { splits: logSplits(labelPx), space: 4 } : {}),
+          // The count of labelled x ticks is published, so a narrow axis can be held to two or more.
+          values: (u: uPlot, splits: number[]) => {
+            const t = fmtTicks(this.xLog)(u, splits);
+            this.el.dataset.xTicks = String(t.filter((v) => v !== null).length);
+            return t;
+          },
+          // A narrow linear axis still gets at least two ticks: their spacing is held to a fifth of
+          // the plot's width, since round steps can leave a span of up to twice the spacing bare.
+          ...(this.xLog
+            ? { splits: logSplits(labelPx), space: 4 }
+            : {
+                space: (_u: uPlot, _a: number, _lo: number, _hi: number, dim: number) =>
+                  Math.max(20, Math.min(50, dim / 5)),
+              }),
           font: tickFont,
           size: Math.round(labelPx + 16),
           ...axis,
@@ -633,14 +651,19 @@ export class ChartAdapter {
     const font = `${END_LABEL_FONT_PX * dpr}px system-ui, sans-serif`;
     // A line that reaches the right edge is named in the gutter, level with its end; one that leaves
     // through the top or bottom first is named inside the plot, beside the point where it leaves.
-    const side: { i: number; exitX: number; exitY: number; y: number }[] = [];
-    const edge: { i: number; exitX: number; exitY: number; up: boolean }[] = [];
+    const side: { i: number; exitX: number; exitY: number; y: number; clip?: string }[] = [];
+    const edge: { i: number; exitX: number; exitY: number; up: boolean; clip?: string }[] = [];
+    /** A line's name, with what its clip says where it leaves through an edge. */
+    const named = (i: number, clip?: string): string =>
+      clip ? `${this.endText(i)}, ${clip}` : this.endText(i);
     for (let i = 0; i < self.series.length - 1; i++) {
       if (!this.endLabels[i]) continue;
       const exit = this.exitOf(self, i);
       if (!exit) continue;
-      if (exit.x >= right - 1) side.push({ i, exitX: exit.x, exitY: exit.y, y: exit.y });
-      else edge.push({ i, exitX: exit.x, exitY: exit.y, up: exit.y <= topY + 1 });
+      const clip = exit.clip && this.clipNotes ? this.clipNotes[exit.clip] : undefined;
+      // In the gutter the name stands alone, and the clip is marked inside the plot, at its corner.
+      if (exit.x >= right - 1) side.push({ i, exitX: exit.x, exitY: exit.y, y: exit.y, clip });
+      else edge.push({ i, exitX: exit.x, exitY: exit.y, up: exit.y <= topY + 1, clip });
     }
     // Labels that cannot be set apart inside the plot's height are left to the legend.
     if (!side.length && !edge.length) return false;
@@ -675,19 +698,43 @@ export class ChartAdapter {
     const x0 = right + 6 * dpr;
     const maxText = (END_LABEL_MAX_GUTTER - 26) * dpr;
     ctx.textAlign = 'left';
-    for (const { i, exitY, y } of side) {
+    const corners: { up: boolean; clip: string }[] = [];
+    for (const { i, exitY, y, clip } of side) {
       const leader = Math.abs(y - exitY) > 2 * dpr;
       if (leader) leaderTo(i, right, exitY, x0 - 2 * dpr, y);
       swatch(i, x0, y);
       ctx.fillStyle = this.tok.ink;
       ctx.fillText(fitText(ctx, this.endText(i), maxText), x0 + 16 * dpr, y);
-      placed.push({ name: this.endText(i), labelY: y / dpr, exitY: exitY / dpr, leader });
+      if (clip) corners.push({ up: exitY <= topY + 1, clip });
+      placed.push({ name: named(i, clip), labelY: y / dpr, exitY: exitY / dpr, leader });
     }
     // The edges: each label starts just past its line's exit; labels that would overlap along an
     // edge step inward a row at a time, each joined to its exit by a short leader.
     const rows: { row: number; from: number; to: number }[][] = [];
+    // A gutter line's clip is said just inside the plot, in the corner it leaves by, on the first
+    // row of that edge; edge labels step past it as they step past each other.
+    const cornerFont = `${(END_LABEL_FONT_PX - 1.5) * dpr}px system-ui, sans-serif`;
+    for (const { up, clip } of corners) {
+      ctx.save();
+      ctx.font = cornerFont;
+      const w = ctx.measureText(clip).width;
+      const key = up ? 0 : 1;
+      rows[key] ??= [];
+      const taken = rows[key];
+      let row = 0;
+      while (taken.some((t) => t.row === row)) row++;
+      taken.push({ row, from: right - 4 * dpr - w - 6 * dpr, to: right });
+      const cy = up ? topY + gap / 2 + row * gap : bottomY - gap / 2 - row * gap;
+      ctx.textAlign = 'right';
+      ctx.lineWidth = 3 * dpr;
+      ctx.strokeStyle = this.tok.bg;
+      ctx.strokeText(clip, right - 4 * dpr, cy);
+      ctx.fillStyle = this.tok.muted;
+      ctx.fillText(clip, right - 4 * dpr, cy);
+      ctx.restore();
+    }
     for (const e of edge.sort((a, b) => a.exitX - b.exitX)) {
-      const text = this.endText(e.i);
+      const text = named(e.i, e.clip);
       const w = 16 * dpr + ctx.measureText(text).width;
       const from = Math.min(e.exitX + 4 * dpr, right - w);
       let row = 0;
@@ -721,7 +768,10 @@ export class ChartAdapter {
    * plot's height, else the point on the top or bottom edge where it last crossed out of it. None
    * for a line with no drawn value.
    */
-  private exitOf(self: uPlot, i: number): { x: number; y: number } | null {
+  private exitOf(
+    self: uPlot,
+    i: number,
+  ): { x: number; y: number; clip?: 'above' | 'below' } | null {
     const xs = self.data[0];
     const col = self.data[i + 1];
     const ys = self.scales.y;
@@ -736,16 +786,17 @@ export class ChartAdapter {
       y: self.valToPos(Math.min(hi, Math.max(lo, v)), 'y', true),
     });
     if (last >= lo && last <= hi) return at(xs[k] as number, last);
+    const clip = last > hi ? ('above' as const) : ('below' as const);
     // Past an edge at its end: walk back to the last point inside, and cross the edge between.
     let j = k;
     while (j >= 0 && col[j] != null && ((col[j] as number) > hi || (col[j] as number) < lo)) j--;
-    if (j < 0 || col[j] == null) return at(xs[k] as number, last);
+    if (j < 0 || col[j] == null) return { ...at(xs[k] as number, last), clip };
     const a = col[j] as number;
     const b = col[j + 1] as number;
     const edge = b > hi ? hi : lo;
     const t = (edge - a) / (b - a);
     const x = (xs[j] as number) + t * ((xs[j + 1] as number) - (xs[j] as number));
-    return at(x, edge);
+    return { ...at(x, edge), clip };
   }
 
   private emitCursor(self: uPlot): void {

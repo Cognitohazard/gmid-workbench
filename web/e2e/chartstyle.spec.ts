@@ -347,6 +347,24 @@ test('margin chart: the level physical limits are drawn as one line, the others 
   expect(placed.length).toBeGreaterThanOrEqual(8);
   for (const p of placed)
     expect(p.leader || Math.abs(p.labelY - p.exitY) <= 8, `${p.name} sits at its exit`).toBe(true);
-  const slew = placed.find((p) => p.name === 'slew rate')!;
+  // Slew rate is clipped at the top of the plot, and its name says so.
+  const slew = placed.find((p) => p.name.startsWith('slew rate'))!;
+  expect(slew.name).toBe('slew rate, above 100 %');
   expect(Math.abs(slew.labelY - slew.exitY)).toBeLessThanOrEqual(8);
+});
+
+test('margin chart: a narrow plot still carries two or more x ticks', async ({ page }) => {
+  await page.setViewportSize({ width: 400, height: 900 });
+  await page.goto('/');
+  await page
+    .locator('.load input[type=file]')
+    .setInputFiles(['e2e/fixtures/demo.mostab.csv', 'e2e/fixtures/pmos-demo.mostab.csv']);
+  await confirmImport(page);
+  await addSheet(page);
+  const sp = page.locator('.grid .panel').last();
+  await pickSheet(sp, '5T OTA');
+  await sp.locator('.swsel select').first().selectOption('I_tail');
+  const chart = sp.locator('.pchart');
+  await expect(chart).toHaveAttribute('data-x-ticks', /^\d+$/, { timeout: 60_000 });
+  expect(Number(await chart.getAttribute('data-x-ticks'))).toBeGreaterThanOrEqual(2);
 });
