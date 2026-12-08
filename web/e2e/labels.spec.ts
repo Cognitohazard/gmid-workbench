@@ -72,8 +72,9 @@ test('sensitivity: the margin column names its unit and reads one way; values ca
   // The knob's value and step read as its field does: the prefix only, the unit by the knob.
   const tail = sens.locator('tr[data-knob="I_tail"]');
   await expect(tail.locator('td[data-value]')).toHaveText('20 µ');
-  await expect(tail.locator('td').first()).toContainText('tail current');
-  await expect(tail.locator('td').first()).toContainText('A');
+  // The knob's name is the cell after its Probe tick.
+  await expect(tail.locator('td').nth(1)).toContainText('tail current');
+  await expect(tail.locator('td').nth(1)).toContainText('A');
 });
 
 test('corners: over several conditions the list names every corner the count counts', async ({
