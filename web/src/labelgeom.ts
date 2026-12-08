@@ -200,3 +200,23 @@ export function marginPadding(
 export function xTickSpace(dim: number, label: number): number {
   return Math.min(dim / 4, Math.max(20, Math.min(50, dim / 5), label));
 }
+
+/** Where a line's exit label went: to the gutter level with its end (`side`), inside the plot by
+ *  its edge exit, or to the gutter from that exit. */
+export type ExitFate = 'side' | 'inside' | 'gutter';
+
+/**
+ * What becomes of the label where a line comes into view through an edge, given where its exit
+ * label went (none where the line has no exit label) and whether the entry has a clear spot
+ * inside the plot. A line is named once in the gutter and takes at most one margin lane, so an
+ * entry never goes to the gutter: it is named inside the plot where it has room (`inside`), and a
+ * line that crosses an edge at both ends is named at one of them, its exit unless only its entry
+ * has room (`replace`: the entry is named, the exit's gutter label goes). Else `drop`.
+ */
+export function entryFate(
+  exit: ExitFate | undefined,
+  entryHasRoom: boolean,
+): 'inside' | 'replace' | 'drop' {
+  if (!entryHasRoom || exit === 'inside') return 'drop';
+  return exit === 'gutter' ? 'replace' : 'inside';
+}
