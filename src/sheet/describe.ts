@@ -1128,9 +1128,13 @@ function didNotSettleText(d: DidNotSettleData, ref?: ItemRef): Line[] {
   };
   if (why.kind === 'sweeps') {
     const m = d.members.find((x) => x.unknown === why.moved.name);
+    // The opening says what happened; how many passes and the last move are the detail under it.
+    const passes = why.sweeps === 1 ? 'once' : `${why.sweeps} times`;
     return [
-      ...pair,
-      t`The engine searched them in turn ${String(why.sweeps)} times, and they still moved.`,
+      d.members.length > 1
+        ? t`${names} read each other, and the engine could not settle them.`
+        : t`The engine could not settle ${names}.`,
+      t`The engine searched them in turn ${passes}, and they still moved.`,
       t`In the last pass, ${member(why.moved.name)} moved by ${quantityText(why.moved.by, m?.unit)}.`,
       ...simplificationLines(d, ref),
     ];
