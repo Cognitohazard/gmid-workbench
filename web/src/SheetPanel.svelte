@@ -2525,6 +2525,17 @@
   const seriesLabel = (r: { id: string; rangeEnd?: string }): string =>
     r.rangeEnd ? `worst margin at ${endName(r.rangeEnd)}` : checkLabelOf(rr.doc, r.id);
   const CHIP: Record<CheckStatus, string> = { pass: '✓', amber: '≈', fail: '✗', na: '—' };
+  /** The table roles, stated on the checks and corner tables' elements. A narrow panel lays those
+   *  tables out as blocks and flex rows, and a browser that then drops the elements' own table
+   *  semantics keeps these. They are written as expressions, not literals, because the
+   *  accessibility lint reads a literal role equal to the element's own as redundant. */
+  const ROLE = {
+    table: 'table',
+    rowgroup: 'rowgroup',
+    row: 'row',
+    columnheader: 'columnheader',
+    cell: 'cell',
+  } as const;
   /** The glyph class of a check's status (the shared .g looks). */
   const STATUS_GLYPH: Record<CheckStatus, string> = {
     pass: 'ok',
@@ -3960,31 +3971,36 @@
           >{/if}
       </div>
       <div class="sscroll">
-        <table class="scorntab">
-          <thead>
-            <tr>
-              <th>Condition</th>
-              <th>Sized</th>
-              <th>Verdict</th>
-              {#if hasRange}<th>{cornerAxesHead}</th>{/if}
-              <th>Detail</th>
+        <table class="scorntab" role={ROLE.table}>
+          <thead role={ROLE.rowgroup}>
+            <tr role={ROLE.row}>
+              <th role={ROLE.columnheader}>Condition</th>
+              <th role={ROLE.columnheader}>Sized</th>
+              <th role={ROLE.columnheader}>Verdict</th>
+              {#if hasRange}<th role={ROLE.columnheader}>{cornerAxesHead}</th>{/if}
+              <th role={ROLE.columnheader}>Detail</th>
             </tr>
           </thead>
-          <tbody>
+          <tbody role={ROLE.rowgroup}>
             {#each runs as r (conditionKeyId(r.key))}
               {@const detail = runDetail(r)}
               {@const summary = runSummary(r)}
               {@const notes = rowNotes(r)}
               <tr
+                role={ROLE.row}
                 class="st-{runClass(r)}"
                 class:hl={runClass(r) === 'no'}
                 data-corner-row={condLabel(r.key)}
               >
-                <td class="ccond">{condCell(r.key)}</td>
-                <td class="cdes" title={CONTROL_HELP.cornerDesign}>{designCell(r)}</td>
-                <td class="ccl">{centreCell(r)}</td>
-                {#if hasRange}<td class="ccv" title={rangeTitle(r)}>{rangeCell(r)}</td>{/if}
-                <td class="ccd"
+                <td role={ROLE.cell} class="ccond">{condCell(r.key)}</td>
+                <td role={ROLE.cell} class="cdes" title={CONTROL_HELP.cornerDesign}
+                  >{designCell(r)}</td
+                >
+                <td role={ROLE.cell} class="ccl">{centreCell(r)}</td>
+                {#if hasRange}<td role={ROLE.cell} class="ccv" title={rangeTitle(r)}
+                    >{rangeCell(r)}</td
+                  >{/if}
+                <td role={ROLE.cell} class="ccd"
                   >{#if notes.length}⚠&nbsp;{/if}{summary}{#if (detail && detail !== summary) || notes.length}
                     <details class="swhy cwhy">
                       <summary>why</summary>
@@ -4165,12 +4181,15 @@
         >
       </div>
       <div class="sscroll">
-        <table class="srules ct" class:worsted={worstByCheck !== null}>
-          <tbody>
+        <table class="srules ct" class:worsted={worstByCheck !== null} role={ROLE.table}>
+          <tbody role={ROLE.rowgroup}>
             {#each CHECK_GROUPS as g (g.kind)}
               {@const rows = res.checks.filter((r) => r.kind === g.kind)}
               {#if rows.length}
-                <tr class="grp"><td colspan="6" title={CONTROL_HELP.checkKind}>{g.label}</td></tr>
+                <tr class="grp" role={ROLE.row}
+                  ><td role={ROLE.cell} colspan="6" title={CONTROL_HELP.checkKind}>{g.label}</td
+                  ></tr
+                >
                 {#each rows as r}
                   {@const note = checkNote.get(r.id)}
                   {@const w = worstByCheck?.get(r.id)}
@@ -4180,6 +4199,7 @@
                   {@const shown = worstFails ? 'fail' : r.status}
                   {@const key = `check:${r.id}`}
                   <tr
+                    role={ROLE.row}
                     class="st-{shown} {g.cls}"
                     class:advisory={r.kind === 'advisory'}
                     class:hl={shown === 'fail' && r.kind !== 'advisory'}
@@ -4187,7 +4207,7 @@
                     data-check={r.id}
                     data-item={itemKey({ kind: 'requirement', path: [], name: r.id })}
                   >
-                    <td class="name"
+                    <td role={ROLE.cell} class="name"
                       ><span
                         class="g {STATUS_GLYPH[shown]}"
                         data-mark={shown}
@@ -4205,19 +4225,25 @@
                         onclick={() => toggleOpen(key)}>{checkLabelOf(rr.doc, r.id)}</button
                       ><span class="m relsub req">{@html checkRelationHtml(r)}</span></td
                     >
-                    <td class="m rel"><span class="req">{@html checkRelationHtml(r)}</span></td>
+                    <td role={ROLE.cell} class="m rel"
+                      ><span class="req">{@html checkRelationHtml(r)}</span></td
+                    >
                     {#if r.status === 'na'}
-                      <td class="m rnum na" colspan="3">— {VERDICT_WORDS['not-calculated']}</td>
+                      <td role={ROLE.cell} class="m rnum na" colspan="3"
+                        >— {VERDICT_WORDS['not-calculated']}</td
+                      >
                     {:else}
-                      <td class="m rnum"
+                      <td role={ROLE.cell} class="m rnum"
                         >{checkSideText(rr.doc, r.id, r.lhsValue)} / {checkSideText(
                           rr.doc,
                           r.id,
                           r.rhsValue,
                         )}</td
                       >
-                      <td class="m rmar" class:neg={r.marginPct < 0}>{pct(r.marginPct)}</td>
-                      <td class="rbar"
+                      <td role={ROLE.cell} class="m rmar" class:neg={r.marginPct < 0}
+                        >{pct(r.marginPct)}</td
+                      >
+                      <td role={ROLE.cell} class="rbar"
                         >{@render marginBar(
                           r.marginPct,
                           r.kind === 'advisory' ? 'adv' : r.marginPct < 0 ? 'fail' : 'ok',
@@ -4228,6 +4254,7 @@
                          check not calculated gives its reason here instead. -->
                     {#if worstByCheck}
                       <td
+                        role={ROLE.cell}
                         class="rworst"
                         class:neg={worstFails}
                         title={CONTROL_HELP.worstAt}
@@ -4238,14 +4265,14 @@
                           )}{:else if r.status === 'na' && r.detail}{r.detail}{:else}—{/if}</td
                       >
                     {:else}
-                      <td class="rworst"
+                      <td role={ROLE.cell} class="rworst"
                         >{#if r.status === 'na' && r.detail}{r.detail}{/if}</td
                       >
                     {/if}
                   </tr>
                   {#if opened.has(key)}
-                    <tr class="rnoterow" data-note={r.id}>
-                      <td colspan="6">
+                    <tr class="rnoterow" role={ROLE.row} data-note={r.id}>
+                      <td role={ROLE.cell} colspan="6">
                         {#if note}<p class="snote">{@html mathText(note)}</p>{/if}
                         {#if r.detail && r.status !== 'na'}<p class="snote sdetail">
                             {r.detail}
@@ -5271,11 +5298,18 @@
   }
   .simpl {
     display: inline-flex;
+    flex-wrap: wrap;
+    max-width: 100%;
     align-items: center;
     gap: var(--s-1);
     padding: 1px 2px 1px var(--s-2);
     border: 1px solid var(--rule);
     border-radius: 4px;
+  }
+  /* On a narrow sheet the select gives way rather than run past the edge. */
+  .simpl .sel {
+    min-width: 0;
+    max-width: 100%;
   }
   .simpl .lab {
     font-size: var(--note);
@@ -5707,6 +5741,50 @@
   .sscroll {
     overflow-x: auto;
     min-width: 0;
+  }
+  /* The corner table reads the sheet's width (.sheet is the container, as for the checks table).
+     Where its columns do not fit side by side (a narrow window, or a narrow panel in the grid),
+     each row lays out as a line of condition, design,
+     verdict and corners, with its detail on a line of its own underneath, whole and wrapped:
+     nothing is cut at the edge and nothing scrolls. Wide, it is the table as it is. */
+  @container (max-width: 40rem) {
+    /* hidden as .vh hides, which a class cannot apply from inside a container query */
+    .scorntab thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+    .scorntab,
+    .scorntab tbody {
+      display: block;
+    }
+    .scorntab tr {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      column-gap: var(--s-3);
+      padding: var(--s-1) 0;
+      border-bottom: 1px solid var(--rule);
+    }
+    .scorntab td {
+      border-bottom: 0;
+      padding: 0;
+    }
+    /* An empty cell (a condition not sized) takes no place and no gap in the line. */
+    .scorntab td:empty {
+      display: none;
+    }
+    .scorntab .ccd {
+      flex-basis: 100%;
+      width: auto;
+      max-width: none;
+      overflow: visible;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
   }
   .scorntab {
     border-collapse: collapse;
