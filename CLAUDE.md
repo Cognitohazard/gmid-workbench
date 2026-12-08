@@ -25,7 +25,7 @@ Tools (`tools/`, no system numpy):
 - `uv run --with numpy python3 tools/medwatt2mostab.py --trust-pickle <file.npz> -o out/` — convert medwatt/mosplot `.npz` to mostab CSV
 - `uv run --with numpy python3 tools/test_medwatt2mostab.py` — converter self-test
 
-Before declaring web work done, the bar is: core tests pass, typecheck, `npm run lint` and `npm run format:check` are clean, `svelte-check` is clean, e2e passes, and the offline build succeeds (this is what CI enforces).
+Before declaring web work done, the bar is: core tests pass, typecheck, `npm run lint` and `npm run format:check` are clean, `svelte-check` is clean, the whole e2e suite passes, and the offline build succeeds. How a change reaches `main` (the local checks, review, the CI tiers and integration batches) is set by `CONTRIBUTING.md`; follow it.
 
 ## Layout
 

@@ -3,6 +3,7 @@
   // the bench there; where a device has several candidates of its polarity in that process and no
   // remembered pick, this popover asks once (see processswitch.ts for the rule).
   import { tick } from 'svelte';
+  import { disabledWhy } from './disabled';
   import { axisSpan, formatQuantity, type CharacterizedDevice } from '@gmid/mostab-core';
   import {
     POLARITY_WORD,
@@ -12,6 +13,7 @@
     type OutsideValue,
     type Plan,
     type Process,
+    UNDECLARED,
   } from './processswitch';
 
   interface Props {
@@ -76,6 +78,9 @@
   );
   const asked = $derived(plan ? plan.rows.some((r) => r.candidates.length > 1) : false);
   const blocked = $derived(plan ? refusal(plan) : undefined);
+  /** The id of the line that says why Switch cannot be used, which is the button's reason. */
+  const switchUid = $props.id();
+  const blockedId = `switch-blocked-${switchUid}`;
   const outside = $derived(plan ? outsideUnder(plan, chosen) : []);
 
   const focusActive = (): void =>
@@ -115,19 +120,24 @@
 
 <span class="grp" data-process-switch bind:this={grp}>
   <span class="lab" id="process-label">Process</span>
-  <span class="seg" role="group" aria-labelledby="process-label" bind:this={segEl}>
-    {#each processes as p (p.key)}
-      <button
-        type="button"
-        aria-pressed={p.key === active?.key}
-        data-process={p.label}
-        title={p.key === active?.key
-          ? `the bench reads ${p.label}'s tables`
-          : `move the bench and its sheets to ${p.label}: each device goes to one of the same polarity there`}
-        onclick={() => p.key !== active?.key && onpick(p)}>{p.label}</button
-      >
-    {/each}
-  </span>
+  {#if processes.length === 1 && processes[0].label === UNDECLARED}
+    <!-- One bench of tables that declare no process: a status, with nothing to switch to. -->
+    <span class="status" data-process={UNDECLARED}>{UNDECLARED}</span>
+  {:else}
+    <span class="seg" role="group" aria-labelledby="process-label" bind:this={segEl}>
+      {#each processes as p (p.key)}
+        <button
+          type="button"
+          aria-pressed={p.key === active?.key}
+          data-process={p.label}
+          title={p.key === active?.key
+            ? `the bench reads ${p.label}'s tables`
+            : `move the bench and its sheets to ${p.label}: each device goes to one of the same polarity there`}
+          onclick={() => p.key !== active?.key && onpick(p)}>{p.label}</button
+        >
+      {/each}
+    </span>
+  {/if}
   {#if plan}
     <div
       class="pop"
@@ -225,7 +235,7 @@
         </tbody>
       </table>
       {#if blocked}
-        <p class="rng bad" data-switch-blocked>{blocked}</p>
+        <p class="rng bad" id={blockedId} data-switch-blocked>{blocked}</p>
       {/if}
       <div class="foot">
         {#if asked}
@@ -239,7 +249,7 @@
         <button
           type="button"
           class="btn primary"
-          disabled={!!blocked}
+          use:disabledWhy={{ reason: blocked, by: blockedId }}
           data-switch-confirm
           onclick={confirm}>Switch</button
         >
@@ -261,6 +271,10 @@
     font-weight: 600;
     margin-right: var(--s-0);
   }
+  .status {
+    font: var(--t-row);
+    color: var(--muted);
+  }
   .pop {
     position: absolute;
     top: calc(100% + 0.5rem);
@@ -278,7 +292,20 @@
     font: var(--t-row);
     line-height: 1.1875rem;
     color: var(--ink);
+  } /* On a phone the switch sits after Load in the header, so its panel opens across the window
+     rather than from the switch, and never past the right edge. */
+  @media (max-width: 600px) {
+    .pop {
+      position: fixed;
+      left: 0.75rem;
+      right: 0.75rem;
+      top: 4.5rem; /* under the two-line header */
+      width: auto;
+      max-height: calc(100dvh - 5.5rem);
+      overflow: auto;
+    }
   }
+
   .pop h4 {
     margin: 0 0 var(--s-0);
     font-size: 0.875rem;

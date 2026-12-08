@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { loadDemo } from './helpers';
+import { loadDemo, addSheet } from './helpers';
 
 // The sheet panel's 2-D map: one hue for the margin, a texture for each verdict that is not a
 // margin, the design as set outlined, and a click that sets the design to a cell, undone in one
@@ -12,7 +12,7 @@ test('map: names each cell under the pointer, outlines the design, and a click s
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.goto('/');
   await loadDemo(page);
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await sp.locator('.swsel select').selectOption('gm_id');
   await sp.locator('.swsel2 select').selectOption('L');

@@ -34,6 +34,7 @@ data/pdk/**/*.mostab.csv
 release/
 
 # e2e demo fixtures (regenerated from the EKV oracle by web/e2e/global-setup.ts)
+web/e2e/fixtures/*.tmp
 web/e2e/fixtures/demo.mostab.csv
 web/e2e/fixtures/demo-no-vsb.mostab.csv
 web/e2e/fixtures/demo-half.mostab.csv

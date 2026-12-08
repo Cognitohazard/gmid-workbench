@@ -1,11 +1,25 @@
 import { test, expect, type Page } from '@playwright/test';
-import { loadDemo, strip, confirmImport, openSettings, closeSettings } from './helpers';
+import {
+  loadDemo,
+  confirmImport,
+  openSettings,
+  closeSettings,
+  storedRows,
+  deviceOptions,
+} from './helpers';
 
 // Where a loaded table lives: stored in this browser (IndexedDB) so a reload restores it, or held
 // for this session only and never written to browser storage. These tests read IndexedDB itself,
 // not only what the page says about it.
 
-const chip = (page: Page, device: string) => strip(page).locator('.dev', { hasText: device });
+/** One table's row in Settings > Stored data; `data-stored` says where it lives. */
+const row = (page: Page, device: string) => storedRows(page).filter({ hasText: device });
+
+/** What new tables do: kept after a reload ('stored') or held for this session only. */
+async function newTables(page: Page, value: 'stored' | 'session') {
+  await (await openSettings(page, 'stored')).locator('[data-new-tables]').selectOption(value);
+  await closeSettings(page);
+}
 
 /** Every key the table store holds, read straight from the browser. Opens the database the way
  *  the app does, so a probe on a fresh profile creates the same store the app would. */
@@ -42,28 +56,40 @@ test('retention: a session-only import is never stored and is gone after a reloa
   page.on('pageerror', (e) => errors.push(String(e)));
 
   await page.goto('/');
-  const keep = page.locator('[data-keep-next]');
-  await expect(keep).toBeChecked(); // the default: kept after a reload, as before
+  // The default: kept after a reload, as before.
+  await expect((await openSettings(page, 'stored')).locator('[data-new-tables]')).toHaveValue(
+    'stored',
+  );
+  await closeSettings(page);
 
-  // Session only: untick the box, then import.
-  await keep.uncheck();
+  // Session only: set new tables so, then import. Nothing is kept, so the gear has no dot.
+  await newTables(page, 'session');
   await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/sample.mostab.csv');
   await confirmImport(page);
-  const session = chip(page, 'nch_lvt');
-  await expect(session.locator('[data-retention]')).toHaveText('session only');
-  await expect(session.locator('[data-retention]')).toHaveAttribute('title', /gone after a reload/);
-  await expect(session).toHaveClass(/session/);
+  await expect(page.locator('[data-stored-dot]')).toHaveCount(0);
+  await openSettings(page, 'stored');
+  await expect(row(page, 'nch_lvt')).toHaveAttribute('data-stored', 'session');
+  await expect(row(page, 'nch_lvt').locator('[data-stored-date]')).toHaveText('this session only');
+  await closeSettings(page);
 
-  // Stored: tick it again and import another device.
-  await keep.check();
+  // Stored: set it back and import another device.
+  await newTables(page, 'stored');
   await loadDemo(page);
-  const stored = chip(page, 'nmos_demo');
-  await expect(stored.locator('[data-retention]')).toHaveAttribute('data-retention', 'stored');
-  await expect(stored).not.toHaveClass(/session/);
 
-  // The list of what the browser holds names the stored table only, with a size and a date.
-  await expect(page.locator('[data-stored-list]')).toContainText('stored: 1 table');
-  await page.locator('[data-stored-list]').click();
+  // The gear says something is kept; the list of what the browser holds names the stored table
+  // only, with a size and a date.
+  await expect(page.locator('[data-stored-dot]')).toBeVisible();
+  const gear = page.locator('[data-open-settings]');
+  await expect(gear).toHaveAccessibleName('Settings · 1 table stored in this browser');
+  await expect(gear).toHaveAttribute(
+    'title',
+    /^Settings · 1 table stored in this browser \(.+\): opens at Stored data$/,
+  );
+  // One click from the gear shows the stored list.
+  await gear.click();
+  await expect(page.locator('dialog[data-settings] [data-section="stored"]')).toBeVisible();
+  await openSettings(page, 'stored');
+  await expect(row(page, 'nmos_demo')).toHaveAttribute('data-stored', 'stored');
   const list = page.locator('dialog[data-settings] [data-section="stored"]');
   const rows = list.locator('[data-stored-row][data-stored="stored"]');
   await expect(rows).toHaveCount(1);
@@ -81,18 +107,17 @@ test('retention: a session-only import is never stored and is gone after a reloa
   expect(await page.evaluate(() => localStorage.getItem('gmid.devreg'))).not.toContain('nch_lvt');
 
   await page.reload();
-  await expect(page.locator('.devices .dev')).toHaveCount(1);
-  await expect(chip(page, 'nmos_demo')).toBeVisible();
-  await expect(chip(page, 'nch_lvt')).toHaveCount(0);
+  await expect(deviceOptions(page)).toHaveCount(1);
+  await expect(deviceOptions(page)).toContainText('nmos_demo');
   await expect(page.locator('[data-device]')).toContainText('nmos_demo');
   // The import date is the one recorded with the table, not the time of the reload.
-  await page.locator('[data-stored-list]').click();
+  await openSettings(page, 'stored');
   await expect(page.locator('[data-stored-row] [data-stored-date]')).toHaveText(date ?? '');
 
   expect(errors).toEqual([]);
 });
 
-test('retention: the default is a setting, and a chip switches a table either way', async ({
+test('retention: the default is a setting, and Stored data switches a table either way', async ({
   page,
 }) => {
   const errors: string[] = [];
@@ -100,44 +125,48 @@ test('retention: the default is a setting, and a chip switches a table either wa
   page.on('pageerror', (e) => errors.push(String(e)));
 
   await page.goto('/');
-  await openSettings(page, 'stored');
-  await page.locator('[data-new-tables]').selectOption('session');
-  await closeSettings(page);
-  // The box beside the load button follows the default at once, and on every later visit.
-  await expect(page.locator('[data-keep-next]')).not.toBeChecked();
+  await newTables(page, 'session');
+  // The setting is kept on every later visit.
   await page.reload();
-  await expect(page.locator('[data-keep-next]')).not.toBeChecked();
+  await expect((await openSettings(page, 'stored')).locator('[data-new-tables]')).toHaveValue(
+    'session',
+  );
+  await closeSettings(page);
 
   await loadDemo(page);
-  const ret = chip(page, 'nmos_demo').locator('[data-retention]');
-  await expect(ret).toHaveAttribute('data-retention', 'session');
-  await expect(page.locator('[data-stored-list]')).toHaveText('stored: nothing');
+  await expect(page.locator('[data-stored-dot]')).toHaveCount(0);
+  await openSettings(page, 'stored');
+  const keep = row(page, 'nmos_demo').locator('[data-keep-table]');
+  await expect(row(page, 'nmos_demo')).toHaveAttribute('data-stored', 'session');
+  await expect(keep).not.toBeChecked();
 
   // Session only → stored: the table is written, and the list shows it.
-  await ret.click();
-  await expect(ret).toHaveAttribute('data-retention', 'stored');
-  await expect(page.locator('[data-stored-list]')).toContainText('stored: 1 table');
+  await keep.check();
+  await expect(row(page, 'nmos_demo')).toHaveAttribute('data-stored', 'stored');
   await expect.poll(() => storedKeys(page), { timeout: 15_000 }).toHaveLength(1);
 
   // Stored → session only: the stored copy is deleted.
-  await ret.click();
-  await expect(ret).toHaveAttribute('data-retention', 'session');
+  await keep.uncheck();
+  await expect(row(page, 'nmos_demo')).toHaveAttribute('data-stored', 'session');
   await expect.poll(() => storedKeys(page), { timeout: 15_000 }).toHaveLength(0);
   await page.reload();
   await expect(page.locator('.welcome')).toBeVisible();
 
   // Re-importing a stored table as session only takes the stored copy away too.
-  await page.locator('[data-keep-next]').check();
+  await newTables(page, 'stored');
   await loadDemo(page);
-  await expect(ret).toHaveAttribute('data-retention', 'stored');
+  await openSettings(page, 'stored');
+  await expect(row(page, 'nmos_demo')).toHaveAttribute('data-stored', 'stored');
+  await closeSettings(page);
   await expect.poll(() => storedKeys(page), { timeout: 15_000 }).toHaveLength(1);
-  await page.locator('[data-keep-next]').uncheck();
+  await newTables(page, 'session');
   // The browser only reports a change when the selection changes, so the same file is
   // re-selected from an empty one.
   await page.locator('.load input[type=file]').setInputFiles([]);
   await loadDemo(page);
-  await expect(page.locator('.devices .dev')).toHaveCount(1);
-  await expect(ret).toHaveAttribute('data-retention', 'session');
+  await expect(deviceOptions(page)).toHaveCount(1);
+  await openSettings(page, 'stored');
+  await expect(row(page, 'nmos_demo')).toHaveAttribute('data-stored', 'session');
   await expect.poll(() => storedKeys(page), { timeout: 15_000 }).toHaveLength(0);
 
   expect(errors).toEqual([]);
@@ -181,11 +210,11 @@ test('retention: a table stored before import dates were recorded restores and s
     });
   });
   await page.reload();
-  await expect(chip(page, 'bare_dev').locator('[data-retention]')).toHaveText('stored');
-  await page.locator('[data-stored-list]').click();
-  const row = page.locator('[data-stored-row]');
-  await expect(row).toContainText('bare_dev');
+  await expect(page.locator('[data-device]')).toContainText('bare_dev');
+  await openSettings(page, 'stored');
+  const bare = row(page, 'bare_dev');
+  await expect(bare).toHaveAttribute('data-stored', 'stored');
   // Three axis values and three columns of three, eight bytes each.
-  await expect(row.locator('[data-stored-size]')).toHaveText('96 B');
-  await expect(row.locator('[data-stored-date]')).toHaveText('import date not recorded');
+  await expect(bare.locator('[data-stored-size]')).toHaveText('96 B');
+  await expect(bare.locator('[data-stored-date]')).toHaveText('import date not recorded');
 });

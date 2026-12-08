@@ -4,7 +4,13 @@ import {
   PROVIDE_SEP,
   formatQuantity,
   spellUnit,
+  quantityAvailability,
+  simplificationLabel,
+  type DeviceTable,
 } from '@gmid/mostab-core';
+
+// The label of a declared simplification has one source, beside the report's sentences that use it.
+export { SIMPLIFICATION_LABEL, simplificationLabel, simplificationPhrase } from '@gmid/mostab-core';
 
 // Pretty quantity labels with subscripts, for DISPLAY only (axis labels, table headers)
 // — rendered via Svelte's {@html}. Editor inputs keep the raw keys (you can't type a
@@ -89,6 +95,36 @@ export function qLabel(expr: string): string {
     return withQualifier(qLabel(expr.slice(0, us)), expr.slice(us + 1));
   }
   return escapeHtml(expr);
+}
+
+/**
+ * A sentence from the core as safe HTML, with the names it carries typeset: each of `quantities`
+ * as its display symbol, each of `columns` and every `# KEY:` header in mono. A name that is both
+ * (a base quantity whose own column is missing) is a column. Everything else is escaped text.
+ */
+export function markNames(
+  text: string,
+  quantities: Iterable<string>,
+  columns: Iterable<string>,
+): string {
+  const cols = new Set(columns);
+  const qs = new Set(quantities);
+  return text.replace(/#\s?[A-Za-z_]\w*:|[A-Za-z_]\w*|[^#A-Za-z_]+|#/g, (tok) => {
+    if ((tok.length > 1 && tok.startsWith('#')) || cols.has(tok))
+      return `<code>${escapeHtml(tok)}</code>`;
+    if (qs.has(tok)) return qLabel(tok);
+    return escapeHtml(tok);
+  });
+}
+
+/** The names a table's missing-input sentences carry: the quantities it cannot give, and the
+ *  columns they need. */
+export function unavailableNames(table: DeviceTable): { quantities: string[]; columns: string[] } {
+  const out = quantityAvailability(table).filter((a) => !a.available);
+  return {
+    quantities: out.map((a) => a.key),
+    columns: [...new Set(out.flatMap((a) => a.missing))],
+  };
 }
 
 /**
@@ -215,3 +251,19 @@ export function valueWithUnit(v: number, unit: string): string {
   if (unit.startsWith('1/')) return `${String(Number(v.toPrecision(4)))} /${unit.slice(2)}`;
   return formatQuantity(v, unit);
 }
+
+/** Each declaration a simplified circuit was read under, by its label and where it is declared:
+ *  "drain effects ignored (V_DS held at V_GS) · declared on the sheet". */
+export const declaredWords = (
+  declared: readonly { vds: 'own-gate' | number; at: readonly string[] }[],
+): string =>
+  [
+    ...new Set(
+      declared.map(
+        (d) =>
+          `${simplificationLabel(d.vds, true)} · ${
+            d.at.length ? `declared on block ${d.at.join('.')}` : 'declared on the sheet'
+          }`,
+      ),
+    ),
+  ].join('; ');

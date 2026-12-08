@@ -8,7 +8,14 @@ import { type Axis, type DeviceTable, type Grid, LookupError, LookupRangeError }
 import { BASE_KEYS, engineNameReason, passthroughKeys, passthroughName } from '../namespace';
 import { interpolate, sliceGrid, orient, interp1, offHull, type Oriented } from '../grid';
 import { formatQuantity } from '../units';
-import { DERIVED_FORMS, derivedForm, metaScalars, evalColumn, pointScope } from '../derive';
+import {
+  DERIVED_FORMS,
+  cannotBindText,
+  derivedForm,
+  metaScalars,
+  evalColumn,
+  pointScope,
+} from '../derive';
 
 // The Map is authoritative (shared with derive); a module-level key array keeps the per-lookup
 // default-keys walk allocation-free.
@@ -332,12 +339,15 @@ function sliceColumn(table: DeviceTable, slice: Grid, key: string): Float64Array
   // A form that reads no column (γ's stand-in) is not a curve of this table: there is nothing to
   // invert, as the forward lookup and the chart picker leave it out too.
   if (!form || form.compiled.names.length === 0) {
-    throw new Error(
-      `inverse lookup: cannot invert "${key}" on this table — it carries no "${missingInput(forms[0].compiled.names, has)}" column`,
-    );
+    throw new Error(cannotBindText(key, missingInput(forms[0].compiled.names, has)));
   }
   return evalColumn(slice, form.compiled, scalars);
 }
+
+/** Why no device can be sized on a table that does not sweep length, and what to do instead: the
+ *  words the sizer and a script both give. */
+export const NO_LENGTH_SWEEP =
+  'This table has no length sweep, so no device can be sized on it. Load a table with a length sweep.';
 
 /**
  * The shape a table must have before an operating point can be placed on it: an `l` axis
@@ -360,7 +370,7 @@ function sliceColumn(table: DeviceTable, slice: Grid, key: string): Float64Array
  */
 export function operatingPointAxis(grid: Grid, prefix: string, context: string): Axis {
   if (!grid.axes.some((a) => a.name === 'l')) {
-    throw new Error(`${prefix}: table has no "l" axis to slice`);
+    throw new Error(NO_LENGTH_SWEEP);
   }
   const vgsAxis = grid.axes.find((a) => a.name === 'vgs');
   if (!vgsAxis || vgsAxis.values.length === 0) {

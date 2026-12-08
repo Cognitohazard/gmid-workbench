@@ -196,7 +196,7 @@ describe('the fix, kind by kind, on a table whose drain voltages start at 0.3 V'
     expect(
       fixOfItem(run('otas/telescopic-cascode-ota.json'), failed('cannot-evaluate', 'V_tail')),
     ).toBe(
-      'Declare no-channel-length-modulation on the sheet, so that the engine solves that circuit first.',
+      'Declare drain effects ignored and V_DS held at V_GS on the sheet, so that the engine solves that circuit first.',
     );
   });
 
@@ -214,7 +214,7 @@ describe('the fix, kind by kind, on a table whose drain voltages start at 0.3 V'
         .map((i) => describeItem(i, [], { list: items, design: declared.items }).fixText ?? ''),
     );
     expect(fixes.length).toBeGreaterThan(0);
-    expect(fixes.filter((f) => f.startsWith('Declare no-channel-length-modulation'))).toEqual([]);
+    expect(fixes.filter((f) => f.startsWith('Declare drain effects ignored'))).toEqual([]);
   });
 
   it('names no declaration for a set inside a block, where none changes how the set is solved', () => {
@@ -350,7 +350,10 @@ describe('a check that reads a value the run did not find', () => {
       },
       table,
     );
-    expect(typo.warnings.map((w) => w.message)).toContain('equation "Av": "bogus" is not defined');
+    // A name nothing declares is the structure gate's finding, before the evaluation.
+    expect(typo.warnings.map((w) => w.message)).toContain(
+      'Nothing defines bogus, which Av reads. Define bogus, or change Av.',
+    );
     expect(typo.checks[0].detail).toBe('the left side: "Av" has no value');
   });
 });

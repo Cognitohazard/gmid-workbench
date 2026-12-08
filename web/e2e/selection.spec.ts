@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { confirmImport } from './helpers';
+import { confirmImport, addSheet, selectCondition, conditionChips } from './helpers';
 
 // The bench's corner selection and the operating-range editor: what the designer types is what is
 // stored, the chips name each corner from the report, the sweep and the map ask the range only
@@ -15,9 +15,6 @@ async function load(page: Page, ...names: string[]): Promise<void> {
   await confirmImport(page);
 }
 
-const condition = (page: Page, label: string) =>
-  page.locator(`.devices .fam .dev[data-variant="${label}"]`);
-
 function watchErrors(page: Page): string[] {
   const errors: string[] = [];
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
@@ -28,8 +25,8 @@ function watchErrors(page: Page): string[] {
 /** A sheet panel at tt with two operating axes typed into the editor, each from 0.8× to 1.2× its
  *  design value, written as the designer would type them. Returns the panel and the two names. */
 async function sheetWithAxes(page: Page) {
-  await condition(page, 'tt').locator('.dname').click();
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await selectCondition(page, 'tt');
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   const editor = sp.locator('[data-range-editor]');
   await expect(editor.locator('[data-range-count]')).toHaveAttribute('data-range-count', '0');
@@ -240,8 +237,8 @@ test('a bench stored with the old per-panel corner fields loads into the one sel
   const errors = watchErrors(page);
   await page.goto('/');
   await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
-  await condition(page, 'tt').locator('.dname').click();
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await selectCondition(page, 'tt');
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await expect(sp.locator('[data-corners]')).toBeVisible();
 
@@ -335,8 +332,8 @@ const sheetPanels = (page: Page) =>
 async function benchWithSheets(page: Page, n: number) {
   await page.goto('/');
   await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
-  await condition(page, 'tt').locator('.dname').click();
-  for (let i = 0; i < n; i++) await page.getByRole('button', { name: '+ sheet' }).click();
+  await selectCondition(page, 'tt');
+  for (let i = 0; i < n; i++) await addSheet(page);
   await expect(sheetPanels(page)).toHaveCount(n);
   await expect(sheetPanels(page).last().locator('[data-corners]')).toBeVisible();
 }
@@ -381,7 +378,7 @@ test('a stored panel that followed the active table runs at the condition the be
   const errors = watchErrors(page);
   await benchWithSheets(page, 1);
   // The stored bench records ss as the active table.
-  await condition(page, 'ss@-40').locator('.dname').click();
+  await selectCondition(page, 'ss@-40');
   await storeOldFields(page, [{ sheetCornerMode: 'active' }]);
   await reloadBench(page);
   let sp = sheetPanels(page).last();
@@ -453,8 +450,8 @@ test('a stored panel that chose several conditions, unchanged in what it ran, sa
   };
   await page.goto('/');
   await loadAll();
-  await condition(page, 'tt').locator('.dname').click();
-  for (let i = 0; i < 2; i++) await page.getByRole('button', { name: '+ sheet' }).click();
+  await selectCondition(page, 'tt');
+  for (let i = 0; i < 2; i++) await addSheet(page);
   await expect(sheetPanels(page)).toHaveCount(2);
   await expect(sheetPanels(page).last().locator('[data-corners]')).toBeVisible();
   // Before, the second panel held ss and ff from the design sized at the nominal, which ran
@@ -493,8 +490,8 @@ test('on a device with no nominal, a stored bench is sized where a stored panel 
   };
   await page.goto('/');
   await loadBoth();
-  await page.locator('.devices .fam .dev .dname').first().click();
-  for (let i = 0; i < 2; i++) await page.getByRole('button', { name: '+ sheet' }).click();
+  await conditionChips(page).first().click();
+  for (let i = 0; i < 2; i++) await addSheet(page);
   await expect(sheetPanels(page)).toHaveCount(2);
   await expect(sheetPanels(page).last().locator('[data-corners]')).toBeVisible();
   await storeOldFields(page, [
@@ -533,8 +530,8 @@ async function benchWithoutNominal(page: Page, n: number) {
   };
   await page.goto('/');
   await loadBoth();
-  await page.locator('.devices .fam .dev .dname').first().click();
-  for (let i = 0; i < n; i++) await page.getByRole('button', { name: '+ sheet' }).click();
+  await conditionChips(page).first().click();
+  for (let i = 0; i < n; i++) await addSheet(page);
   await expect(sheetPanels(page)).toHaveCount(n);
   await expect(sheetPanels(page).last().locator('[data-corners]')).toBeVisible();
   return async () => {
@@ -594,8 +591,8 @@ test('choosing conditions on a bench with no nominal starts from a held conditio
     { name: 'ss-hot.mostab.csv', mimeType: 'text/csv', buffer: Buffer.from(hot) },
   ]);
   await confirmImport(page);
-  await page.locator('.devices .fam .dev .dname').first().click();
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await conditionChips(page).first().click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   const editor = sp.locator('[data-range-editor]');
   await editor.locator('summary').click();

@@ -33,7 +33,12 @@ describe.each([
       undefined,
       REFS,
     );
-    expect(JSON.stringify({ ...r, simplified: undefined })).toBe(JSON.stringify(plain));
+    // The full circuit's result: without the simplified circuit's report, and how it read each
+    // block's device.
+    const full = JSON.stringify({ ...r, simplified: undefined }, (k, v: unknown) =>
+      k === 'simplification' ? undefined : v,
+    );
+    expect(full).toBe(JSON.stringify(plain));
     const s = r.simplified!;
     expect(s.outcome).toBe('order-failed');
     expect(s.order).toEqual(['V_br', 'V_ar', 'V_b', 'V_a', 'V_tail', 'out_share']);
@@ -41,9 +46,10 @@ describe.each([
     expect(s.changed?.map((c) => c.name)).toEqual(['V_ar', 'V_br']);
     const text = simplifiedText(s);
     expect(text.lines).toEqual([
-      'Without channel-length modulation, the engine searched V_br, V_ar, V_b, V_a, V_tail and out_share in turn.',
-      'Without channel-length modulation, the constraint of V_ar no longer held when read again after the last search.',
-      'Without channel-length modulation, the constraint of V_br no longer held when read again after the last search.',
+      'The simplified circuit has drain effects ignored and V_DS held at V_GS.',
+      'On the simplified circuit, the engine searched V_br, V_ar, V_b, V_a, V_tail and out_share in turn.',
+      'On the simplified circuit, the constraint of V_ar no longer held when read again after the last search.',
+      'On the simplified circuit, the constraint of V_br no longer held when read again after the last search.',
       'The simplified solution is not used.',
       'On the full circuit, each member of a group was held at the middle of its range until found.',
       'The full circuit is solved apart from this.',

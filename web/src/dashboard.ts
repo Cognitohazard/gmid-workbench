@@ -113,14 +113,19 @@ export function reduceForSizing(
  *  declare marked `(assumed)` (TableMeta.filled). Human-readable but NOT unique (two
  *  metadata-less or same-corner imports can collide), so it is for DISPLAY only. */
 export function deviceKey(t: DeviceTable): string {
-  const filled = t.meta.filled ?? [];
-  const mark = (field: string, text: string): string =>
-    filled.includes(field) ? `${text} (assumed)` : text;
-  return [
-    mark('device', t.id.device),
-    ...Object.entries(conditionOf(t.id)).map(([name, v]) => mark(name, conditionPart(name, v))),
-  ].join(' · ');
+  return [assumed(t, 'device', t.id.device), conditionText(t)].filter(Boolean).join(' · ');
 }
+
+/** A table's condition as the bench writes it beside the device name ("ss · -40°C"), each part
+ *  the file did not declare marked as assumed. */
+export function conditionText(t: DeviceTable): string {
+  return Object.entries(conditionOf(t.id))
+    .map(([name, v]) => assumed(t, name, conditionPart(name, v)))
+    .join(' · ');
+}
+
+const assumed = (t: DeviceTable, field: string, text: string): string =>
+  (t.meta.filled ?? []).includes(field) ? `${text} (assumed)` : text;
 
 /** A table's identity as its uid spells it. A condition with a text corner and a numeric
  *  temperature spells them exactly as uids did before conditions were records, so a stored table
@@ -300,7 +305,6 @@ export function canPlot(t: PanelTemplate, resolvable: Set<string>): boolean {
 export interface Tab {
   id: string;
   name: string;
-  cols: number; // CSS-grid column count
   panels: Panel[];
   auto?: boolean; // the canonical Overview tab — located by this marker (not by index) so a device
   // swap re-seeds its auto panels wherever it sits, and never if the user has deleted it.
@@ -536,7 +540,7 @@ export function presetTab(dev: DeviceTable): Tab {
     render: 'chart',
     auto: true, // device-derived; regenerated on a swap (see reseatDashboard)
   }));
-  return { id: uid(), name: 'Overview', cols: 2, panels, auto: true };
+  return { id: uid(), name: 'Overview', panels, auto: true };
 }
 
 /** A fresh dashboard around a device: the canonical tab, swept over VGS. */
@@ -740,11 +744,10 @@ export function sanitizeDashboard(
       if (panel?.render === 'sheet') fromTabs.push(panel);
       else if (panel) panels.push(panel);
     }
-    const cols = tt.cols;
+    // A column count an earlier build stored is not read: the columns follow the window width.
     tabs.push({
       id: str(tt.id, uid()),
       name: str(tt.name, 'Tab'),
-      cols: typeof cols === 'number' && cols >= 1 && cols <= 4 ? Math.floor(cols) : 2,
       panels,
       ...(tt.auto === true ? { auto: true } : {}),
     });

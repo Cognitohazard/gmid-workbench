@@ -277,10 +277,12 @@ group('the text module builds today’s messages from the data', () => {
     expect(causeMessage(c)).toBe(res.solve?.kind === 'no-solution' ? res.solve.message : '');
   });
 
-  it('a relation that does not read its param', () => {
+  it('a relation that does not move with its param', () => {
+    // It reads x, so the sheet determines x structurally, but x moves nothing: the search reads
+    // the same value everywhere. (One that does not read x at all is the structure gate's.)
     const res = evaluateSheet(
       doc([
-        { name: 'x', value: 0, min: 0, max: 1, designConstraint: { lhs: 'q', rhs: '2' } },
+        { name: 'x', value: 0, min: 0, max: 1, designConstraint: { lhs: 'q + 0*x', rhs: '2' } },
         { name: 'q', value: 1 },
       ]),
       dev,
@@ -289,10 +291,10 @@ group('the text module builds today’s messages from the data', () => {
       {
         ...search({
           relation: {
-            lhs: 'q',
+            lhs: 'q + 0*x',
             rhs: '2',
             field: 'designConstraint',
-            reads: { lhs: ['q'], rhs: [] },
+            reads: { lhs: ['q', 'x'], rhs: [] },
           },
           range: authorRange('x', 0, 1),
           searched: [0, 1],

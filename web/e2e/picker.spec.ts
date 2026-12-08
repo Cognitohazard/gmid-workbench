@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { test, expect, type Locator } from '@playwright/test';
-import { loadDemo, confirmImport, setPickerBound, closeSettings } from './helpers';
+import { loadDemo, confirmImport, setPickerBound, closeSettings, addSheet } from './helpers';
 
 const SCREENS = 'e2e/__screens__';
 
@@ -44,7 +44,7 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
   // the panel the picker adds later — and the assertion meant to protect this one would be
   // aimed at that one. Asserted on `.shead strong` (the title), never on `.shead`, whose sheet
   // <select> lists every library title and so satisfies a text match on any sheet panel.
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const own = page.locator('.grid .panel').nth(5);
   await expect(own.locator('.shead strong')).toHaveText('Single NMOS gm/ID sizing');
 
