@@ -75,9 +75,6 @@ import {
 import { assumedLevelRefusal, heldGateWarnings, holdHardware, type HeldHardware } from './coverage';
 import { analyzeStructure, searchOrder } from './structure';
 import { relationDirection, type ProofDirection, type ProofLevel } from './proof';
-// A value as a message quotes it: what the author wrote, without the float tail arithmetic leaves
-// on it (`0.1 + 0.2` reads 0.3, not 0.30000000000000004).
-import { shown } from './linear';
 import {
   dcInputs,
   openRanges,
@@ -104,6 +101,7 @@ import {
   withSet,
 } from './states';
 import { outsideMessage, outsideTableMessage, stepsOf } from './describe';
+import { quantityText, rangeText, sideText } from './quantity';
 import { failOn, solveFailureOf } from './derived';
 import {
   blockLists,
@@ -395,6 +393,11 @@ interface Unswept {
   sweep: string;
 }
 
+/** The unit of each table axis a message quotes a value on, from the namespace. */
+const AXIS_UNIT: Readonly<Record<string, string>> = Object.fromEntries(
+  BASE_QUANTITIES.filter((q) => q.axis).map((q) => [q.key, q.unit]),
+);
+
 /** What each axis the givens can state is called in a refusal: the quantity it asks for, and
  *  the sweep that would answer it. */
 const AXIS_WORDS: Readonly<Record<string, { asks: string; sweep: string }>> = {
@@ -407,11 +410,11 @@ const AXIS_WORDS: Readonly<Record<string, { asks: string; sweep: string }>> = {
  *  the axis as the givens name it, so one message does not call the length both `L` and `l`. */
 function inPlaceOfSweep(table: DeviceTable, axis: string, given = axis): string {
   const own = table.grid.axes.find((a) => a.name === axis);
-  if (own) return `a single value, ${given} = ${shown(own.values[0])}`;
+  if (own) return `a single value, ${given} = ${quantityText(own.values[0], AXIS_UNIT[axis])}`;
   const def = AXIS_DEFAULT_BIAS.get(axis);
   return def === undefined
     ? `no ${axis} column`
-    : `no ${axis} column, so it is taken as characterized at ${given} = ${def}`;
+    : `no ${axis} column, so it is taken as characterized at ${given} = ${quantityText(def, AXIS_UNIT[axis])}`;
 }
 
 /**
@@ -445,9 +448,9 @@ function unsweptGiven(
   return {
     axis,
     reason:
-      `given ${given} = ${shown(v)} asks for ${asks} the table cannot give: it has no ${sweep} ` +
+      `given ${given} = ${quantityText(v, AXIS_UNIT[axis])} asks for ${asks} the table cannot give: it has no ${sweep} ` +
       `(${inPlaceOfSweep(table, axis, given)})`,
-    sweep: `a ${sweep} that covers ${shown(v)}`,
+    sweep: `a ${sweep} that covers ${quantityText(v, AXIS_UNIT[axis])}`,
   };
 }
 
@@ -629,7 +632,9 @@ function applyGivensBias(
       if (def === undefined) continue;
       if (own && !takenAt(axis, own.values[0], def)) {
         needs.push(axis);
-        taken.push(`${axis} = ${shown(own.values[0])}, not at the default ${axis} = ${def}`);
+        taken.push(
+          `${axis} = ${quantityText(own.values[0], AXIS_UNIT[axis])}, not at the default ${axis} = ${quantityText(def, AXIS_UNIT[axis])}`,
+        );
       } else {
         bias[axis] = own ? own.values[0] : def;
         assumed.push(axis);
@@ -992,17 +997,45 @@ function evalCheck(
   scope: Scope,
   warn: (w: QAWarning) => void,
   nearMiss: number,
+  why?: (src: string) => string | undefined,
 ): CheckResult {
   const text = `${check.lhs} ${check.op} ${check.rhs}`;
   const lhs = evalScalar(check.lhs, values, scope, warn, `check "${check.id}" lhs`);
   const rhs = evalScalar(check.rhs, values, scope, warn, `check "${check.id}" rhs`);
-  return classify(
+  const res = classify(
     { id: check.id, kind: check.kind, op: check.op, text },
     lhs,
     rhs,
     nearMiss,
     check.tolPct,
   );
+  if (res.status !== 'na' || !why) return res;
+  // A side that gives no number, by the first name it reads that has none, and what that follows
+  // from: one reason for each side that gave none.
+  const sides = [
+    ...(lhs === undefined || !Number.isFinite(lhs)
+      ? [`the left side: ${why(check.lhs) ?? 'it gives no number'}`]
+      : []),
+    ...(rhs === undefined || !Number.isFinite(rhs)
+      ? [`the right side: ${why(check.rhs) ?? 'it gives no number'}`]
+      : []),
+  ];
+  return sides.length ? { ...res, detail: sides.join('; ') } : res;
+}
+
+/** Why an expression gives no number, by the first name it reads that has none: a declared name
+ *  as `noValue` says it, any other as not defined. Undefined where every name it reads has a
+ *  number. */
+function sideWhy(
+  src: string,
+  values: Readonly<Record<string, number>>,
+  noValue: (n: string) => string | undefined,
+): string | undefined {
+  for (const n of namesOf(src)) {
+    if (Object.prototype.hasOwnProperty.call(values, n) || isConstantName(n)) continue;
+    return noValue(n) ?? `"${n}" is not defined`;
+  }
+  return undefined;
 }
 
 /** A check's two sides, already evaluated, as a signed-margin CheckResult — the one reading of a
@@ -2152,6 +2185,9 @@ function evaluateOnce(
   // A name this node could not compute because a block withheld it makes the warning about it a
   // consequence: it carries that block as its cause. Only this node's own names are read so — a
   // child's warnings arrive already attributed (rollUp), in the child's own namespace.
+  //
+  // A name the sheet declares but has no number for says so, and where that follows from; only a
+  // name nothing declares is "not defined".
   const warn = (w: QAWarning): void => {
     const cause =
       w.cause === undefined && w.rule === 'sheet-undeclared' && w.symbol !== undefined
@@ -2160,7 +2196,34 @@ function evaluateOnce(
     // A param of this sheet is defined, whether or not a search found it: one withheld has no value
     // because its search did not land, which the search says, and is never "not defined".
     if (cause !== undefined && doc.params.some((p) => p.name === w.symbol)) return;
-    warnings.push(cause === undefined ? w : { ...w, cause });
+    const missing =
+      w.rule === 'sheet-undeclared' && w.symbol !== undefined ? noValue(w.symbol) : undefined;
+    const said = missing ? { ...w, message: `${w.location}: ${missing}` } : w;
+    warnings.push(cause === undefined ? said : { ...said, cause });
+  };
+  /** Whether the sheet declares `n`: a param, an equation, a quantity of its own device, or an
+   *  output of one of its blocks. */
+  const declared = (n: string): boolean =>
+    doc.params.some((p) => p.name === n) ||
+    doc.equations.some((e) => e.name === n) ||
+    (doc.givens !== undefined && DEVICE_NAMES.has(n)) ||
+    (doc.blocks ?? []).some((b) => n.startsWith(joinProvide(b.name, '')));
+  /** What a declared name with no number says: that it has none, and what it follows from where
+   *  that is known. Undefined for a name the sheet does not declare. */
+  const noValue = (n: string): string | undefined => {
+    if (!declared(n)) return undefined;
+    const from = withheld.get(n);
+    if (from === n && doc.params.some((p) => p.name === n))
+      return `"${n}" has no value: the engine did not find it`;
+    const origin =
+      from === OWN_DEVICE || (from === undefined && doc.givens && DEVICE_NAMES.has(n))
+        ? 'the device of this sheet, which did not size'
+        : from === undefined
+          ? undefined
+          : doc.params.some((p) => p.name === from)
+            ? `"${from}", which the engine did not find`
+            : `block "${from}"`;
+    return origin ? `"${n}" has no value: it follows from ${origin}` : `"${n}" has no value`;
   };
   const rollUp = (w: QAWarning): void => void warnings.push(w);
   const causeOf = (src: unknown): string | undefined => causeIn(withheld, src, values);
@@ -2252,7 +2315,9 @@ function evaluateOnce(
   // 5. Checks → signed margins, then the checks the engine adds (engineChecks): the region the
   //    givens declare, which is this device's own.
   const { nearMiss } = node.settings;
-  const checks = doc.checks.map((check) => evalCheck(check, values, scope, warn, nearMiss));
+  const checks = doc.checks.map((check) =>
+    evalCheck(check, values, scope, warn, nearMiss, (src) => sideWhy(src, values, noValue)),
+  );
   if (doc.givens && engineChecks(doc.givens).length)
     checks.push(regionCheck(doc.givens, sizing, sized?.point ?? {}, nearMiss));
 
@@ -3022,7 +3087,7 @@ function readWiringRanges(
   reach0: ReadonlyMap<string, [number, number]>,
   valueOf: (atom: string) => number | undefined,
   heldGate: ReadonlyMap<string, number>,
-  unitOf: (name: string) => string,
+  unitOf: (name: string) => string | undefined,
   /** Read each param's range once, from the others' ranges as given, with no widening rounds. */
   once = false,
 ): Map<string, WiringRead | undefined> {
@@ -3078,8 +3143,8 @@ function readWiringRanges(
     if (!(lo.v < hi.v))
       return {
         why:
-          `the wire below it, ${wireName(lo.wire)}, is placed at ${shown(lo.v)}${unitOf(name)}, not ` +
-          `below the wire above it, ${wireName(hi.wire)}, at ${shown(hi.v)}${unitOf(name)}`,
+          `the wire below it, ${wireName(lo.wire)}, is placed at ${quantityText(lo.v, unitOf(name))}, not ` +
+          `below the wire above it, ${wireName(hi.wire)}, at ${quantityText(hi.v, unitOf(name))}`,
         wires: sw.wires,
       };
     return { range: [lo.v, hi.v], below: lo.wire, above: hi.wire };
@@ -3183,7 +3248,7 @@ function rangesOfTree(
     reach,
     (a) => (isSolved.has(a) ? undefined : values.get(a)),
     heldGatesOf(doc, wiring),
-    (a) => unitText(units.get(a)),
+    (a) => units.get(a),
   );
   /** The range read for one param, by its name in the walk. */
   const read = (atom: string, lengths: SheetBlock[][] | undefined): FoundRange => {
@@ -3274,7 +3339,7 @@ function startInWiring(
       ),
       (atom) => (solved.has(atom) ? undefined : values.get(atom)),
       heldGatesOf(doc, wiring),
-      (n) => unitOf(byName.get(n) as Unknown),
+      (n) => (byName.get(n) as Unknown).p.unit,
       true,
     );
     const now: StartRefusal[] = [];
@@ -3375,7 +3440,7 @@ function searchRanges(node: NodeRef, unknowns: Unknown[]): { u: Unknown; message
     new Map(unknowns.map((u) => [u.p.name, u.range.author ?? u.range.range])),
     valueOf,
     heldGatesOf(doc, wiring),
-    (n) => unitOf(byName.get(n) as Unknown),
+    (n) => (byName.get(n) as Unknown).p.unit,
   );
 
   const outside: { u: Unknown; message: string }[] = [];
@@ -3669,17 +3734,8 @@ function withRanges(
   };
 }
 
-/** An unknown's unit as a message appends it — none for a dimensionless share. */
-/** A unit as a message follows a number with it: nothing for none or a pure number. */
-const unitText = (unit: string | undefined): string => (unit && unit !== '1' ? ` ${unit}` : '');
-/** A range as a message quotes it. */
-const rangeText = (lo: number, hi: number, unit: string | undefined): string =>
-  `[${shown(lo)}, ${shown(hi)}]${unitText(unit)}`;
-
-const unitOf = (u: Unknown): string => unitText(u.p.unit);
-
 /** A value, and a range, of an unknown as a message quotes them. */
-const valueOf = (u: Unknown, x: number): string => `${shown(x)}${unitOf(u)}`;
+const valueOf = (u: Unknown, x: number): string => quantityText(x, u.p.unit);
 const rangeOf = (u: Unknown, lo: number, hi: number): string => rangeText(lo, hi, u.p.unit);
 
 /** What the search reads at a node: the node, and the current value of every solved param of it,
@@ -3794,7 +3850,7 @@ function whyNot(u: Unknown, res: SheetResult): string {
   // Nothing in the evaluation failed, so the relation itself reads something that is not there.
   const said: string[] = [];
   relationAt(u, res, (w) => void said.push(w.message));
-  return said[0] ?? `${u.lhs} - (${u.rhs}) does not resolve to a finite number`;
+  return said[0] ?? `${sideText(u.lhs)} - (${sideText(u.rhs)}) does not resolve to a finite number`;
 }
 
 /** One probe: the node evaluated with the unknown at `x`, and its relation there or why not. */
@@ -5292,7 +5348,7 @@ function runRangeEnd(
         );
       const [lo, hi] = atLo ? [v, w] : [w, v];
       if (lo > hi) {
-        const message = `the ${param} axis runs from ${lo} down to ${hi} at this corner: its low end lies above its high end`;
+        const message = `the ${param} axis runs from ${quantityText(lo)} down to ${quantityText(hi)} at this corner: its low end lies above its high end`;
         return unanswered(`range end "${rangeEnd.name}": ${message}`, {
           kind: 'not-determined',
           data: { why: 'operating-range', names: [rangeEnd.name], message },

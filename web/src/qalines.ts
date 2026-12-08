@@ -12,6 +12,8 @@ export interface QALine {
   readonly html: string;
   /** The rule's code and where each folded finding was found. */
   readonly title: string;
+  /** How many lengths the line folds together (0 when it names none). */
+  readonly lengths: number;
 }
 
 /** A length as the checks write it into a message (`L=1.800e-7`), with the word before it. */
@@ -68,6 +70,20 @@ export function qaLines(warnings: readonly QAWarning[]): QALine[] {
       severity: w.severity,
       html,
       title: [w.rule, ...where].join(' · '),
+      lengths: lengths.length,
     };
   });
+}
+
+/** The count the summary gives, matching the lines the list shows: one per folded line, with the
+ *  lengths a single line folds, or the findings several lines fold ("1 warning (4 lengths)"). */
+export function qaCountText(warnings: readonly QAWarning[]): string {
+  if (!warnings.length) return 'no warnings';
+  const lines = qaLines(warnings);
+  const n = lines.length;
+  const head = `${n} ${n === 1 ? 'warning' : 'warnings'}`;
+  if (n === warnings.length) return head;
+  return n === 1 && lines[0].lengths > 1
+    ? `${head} (${lines[0].lengths} lengths)`
+    : `${head} (${warnings.length} findings across lengths)`;
 }
