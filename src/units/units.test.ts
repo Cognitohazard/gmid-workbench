@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseEng, parseSI, formatEng, formatSI, formatQuantity } from './index';
+import { parseEng, parseSI, formatEng, formatSI, formatQuantity, formatTick } from './index';
 
 describe('parseEng', () => {
   it('parses the spec examples', () => {
@@ -123,6 +123,17 @@ describe('formatSI', () => {
     expect(formatSI(1e-3)).toBe('1m');
     expect(formatSI(0)).toBe('0');
     expect(formatSI(-2.5e9)).toBe('-2.5G');
+  });
+});
+
+describe('formatTick', () => {
+  it('sets the SI prefix off from the number by a space, and writes a bare number alone', () => {
+    expect(formatTick(0.01)).toBe('10 m');
+    expect(formatTick(1e8)).toBe('100 M');
+    expect(formatTick(1)).toBe('1');
+    expect(formatTick(0)).toBe('0');
+    expect(formatTick(-2.5e-6)).toBe('-2.5 µ');
+    expect(formatTick(1.23456e9)).toBe('1.23 G');
   });
 });
 

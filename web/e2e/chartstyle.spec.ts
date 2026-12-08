@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { confirmImport, pickSheet } from './helpers';
+import { confirmImport, curves, pickSheet } from './helpers';
 
 // The chart style: series take the colour tokens --s1 to --s4 in a fixed order, and the margin
 // chart styles each check line by its kind and hatches the span the engine could not calculate.
@@ -17,19 +17,90 @@ async function loadPair(page: Page) {
   await confirmImport(page);
 }
 
-test('viewer: a family of curves takes the four series tokens in order', async ({ page }) => {
+test('viewer: a family of curves takes the four series slots in order, each with its own hue, dash and marker', async ({
+  page,
+}) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.goto('/');
   await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo.mostab.csv');
   await confirmImport(page);
-  const foot = page.locator('.grid .panel').first().locator('.pfoot');
-  await expect(foot).toContainText('l=2µm');
-  // The demo device holds four lengths: one per series slot, shortest first.
-  const swatches = foot.locator('.sw');
-  await expect(swatches).toHaveCount(4);
-  for (let i = 0; i < 4; i++)
-    await expect(swatches.nth(i)).toHaveAttribute('style', `background: var(--s${i + 1});`);
+  const p0 = page.locator('.grid .panel').first();
+  // Every value is written by the one engineering formatter, with a space before its unit.
+  await expect.poll(() => curves(p0)).toContain('L = 180 nm');
+  await expect.poll(() => curves(p0)).toContain('L = 2 µm');
+  // The demo device holds four lengths: one per series slot, shortest first, in one chart, each
+  // named at its end where the chart has room (so no key repeats them under it).
+  await expect(p0.locator('canvas')).toHaveCount(1);
+  await expect(p0.locator('.cell')).toHaveAttribute('data-end-labels', 'shown');
+  await expect(p0.locator('[data-chart-key]')).toHaveCount(0);
+  const chips = p0.locator('[data-slots] .schip');
+  const dashes = ['', '6 3', '2 2', '1 3'];
+  const marks = ['circle', 'rect', 'path', 'path'];
+  for (let i = 0; i < 4; i++) {
+    const line = chips.nth(i).locator('.sw line');
+    await expect(line).toHaveAttribute('stroke', `var(--s${i + 1})`);
+    await expect(line).toHaveAttribute('stroke-dasharray', dashes[i]);
+    await expect(chips.nth(i).locator('.sw').locator(marks[i])).toHaveCount(1);
+  }
+  // The chart's header names what it plots and the slice it is read at.
+  await expect(p0.locator('[data-chart-head]')).toContainText('Current density');
+  await expect(p0.locator('[data-chart-head]')).toContainText('nmos_demo');
+  // Axis titles carry their units.
+  await expect(p0.locator('.ylabel')).toContainText('(A/m)');
+  await expect(p0.locator('.xlabel')).toContainText('(1/V)');
+  expect(errors).toEqual([]);
+});
+
+test('viewer: a fifth length opens a second chart, and a length keeps its hue while it stays on', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.goto('/');
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-six-l.mostab.csv');
+  await confirmImport(page);
+  const p0 = page.locator('.grid .panel').first();
+  const slots = p0.locator('[data-slots]');
+  const chip = (label: string) => slots.locator('.schip', { hasText: label });
+  // Six lengths: the first four are drawn, one to each slot of one chart.
+  await expect(p0.locator('canvas')).toHaveCount(1);
+  await expect(chip('180 nm')).toHaveAttribute('data-slot', '0');
+  await expect(chip('500 nm')).toHaveAttribute('data-slot', '3');
+  await expect(chip('1 µm')).toHaveAttribute('aria-pressed', 'false');
+  await expect(slots).toContainText('4 of 4 slots used: a fifth L opens a second chart');
+  // A fifth length opens a second chart; a sixth joins it.
+  await chip('1 µm').click();
+  await expect(chip('1 µm')).toHaveAttribute('data-slot', '4');
+  await expect(p0.locator('canvas')).toHaveCount(2);
+  await chip('2 µm').click();
+  await expect(chip('2 µm')).toHaveAttribute('data-slot', '5');
+
+  // Switching the second length off empties its slot and repaints no other.
+  await chip('250 nm').click();
+  await expect(chip('250 nm')).toHaveAttribute('aria-pressed', 'false');
+  await expect(chip('350 nm')).toHaveAttribute('data-slot', '2');
+  await expect(chip('2 µm')).toHaveAttribute('data-slot', '5');
+  await expect.poll(() => curves(p0)).not.toContain('L = 250 nm');
+  // Switching the fifth and sixth off closes the second chart.
+  await chip('1 µm').click();
+  await chip('2 µm').click();
+  await expect(p0.locator('canvas')).toHaveCount(1);
+  // A length switched back on takes the first empty slot, in the first chart.
+  await chip('2 µm').click();
+  await expect(chip('2 µm')).toHaveAttribute('data-slot', '1');
+  await expect(p0.locator('canvas')).toHaveCount(1);
+  await expect(chip('2 µm').locator('.sw line')).toHaveAttribute('stroke', 'var(--s2)');
+
+  // The choice is kept with the panel across a reload.
+  await page.reload();
+  await expect(chip('2 µm')).toHaveAttribute('data-slot', '1', { timeout: 15_000 });
+  await expect(chip('250 nm')).toHaveAttribute('aria-pressed', 'false');
+  // The last length on cannot be switched off.
+  await chip('2 µm').click();
+  await chip('350 nm').click();
+  await chip('500 nm').click();
+  await expect(chip('180 nm')).toBeDisabled();
   expect(errors).toEqual([]);
 });
 
@@ -111,4 +182,86 @@ test('margin chart: a sweep the engine calculates throughout has no hatched span
   await expect(sp.locator('.feas[data-sweep-window]')).toContainText('feasible for gm_id');
   await expect(sp.locator('.pchart')).toHaveAttribute('data-uncalculated', '');
   await expect(sp.locator('[data-uncalculated-note]')).toHaveCount(0);
+});
+
+for (const scheme of ['light', 'dark'] as const) {
+  test(`viewer colormap (${scheme}): both ends of a many-valued family hold 3:1 against the ground`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.goto('/');
+    await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo.mostab.csv');
+    await confirmImport(page);
+    const p0 = page.locator('.grid .panel').first();
+    // vds holds 19 values: too many for series, so the panel colours them by the colormap.
+    await p0.locator('select.fam').selectOption('vds');
+    const strip = p0.locator('.cstrip');
+    await expect(strip).toBeVisible();
+    const { ends, bg } = await strip.evaluate((el) => {
+      const g = getComputedStyle(el).backgroundImage;
+      const cols = [...g.matchAll(/rgb\(\d+, \d+, \d+\)/g)].map((m) => m[0]);
+      return {
+        ends: [cols[0], cols[cols.length - 1]],
+        bg: getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(),
+      };
+    });
+    const rgb = (c: string): number[] =>
+      c.startsWith('#')
+        ? [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16))
+        : (c.match(/\d+/g) ?? []).slice(0, 3).map(Number);
+    const lum = (c: number[]) => {
+      const [r, g, b] = c.map((v) => {
+        const s = v / 255;
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const ratio = (a: number[], b: number[]) =>
+      (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+    expect(ends).toHaveLength(2);
+    for (const end of ends) expect(ratio(rgb(end), rgb(bg))).toBeGreaterThanOrEqual(3);
+  });
+}
+
+test('viewer: a length switch names the chart it is drawn in, or would open', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-six-l.mostab.csv');
+  await confirmImport(page);
+  const slots = page.locator('.grid .panel').first().locator('[data-slots]');
+  const chip = (label: string) => slots.locator('.schip', { hasText: label });
+  await expect(chip('180 nm')).toHaveAttribute('title', /drawn in chart 1/);
+  // With four on, a fifth would open the second chart.
+  await expect(chip('1 µm')).toHaveAttribute('title', /click to draw it in chart 2/);
+  await chip('1 µm').click();
+  await expect(chip('1 µm')).toHaveAttribute('title', /drawn in chart 2/);
+  // With the first chart's lengths all off, the one chart shown is chart 1.
+  for (const l of ['180 nm', '250 nm', '350 nm', '500 nm']) await chip(l).click();
+  await expect(page.locator('.grid .panel').first().locator('canvas')).toHaveCount(1);
+  await expect(chip('1 µm')).toHaveAttribute('title', /drawn in chart 1/);
+});
+
+test('viewer: the png export carries a header band, the axis titles and the charts together', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-six-l.mostab.csv');
+  await confirmImport(page);
+  const p0 = page.locator('.grid .panel').first();
+  await p0.locator('[data-slots] .schip', { hasText: '1 µm' }).click();
+  await expect(p0.locator('canvas')).toHaveCount(2);
+  const charts = (await p0.locator('.charts').boundingBox())!;
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    p0.locator('button.png').click(),
+  ]);
+  const path = await download.path();
+  const { readFileSync } = await import('node:fs');
+  const png = readFileSync(path!);
+  // PNG header: width and height, big-endian, at bytes 16 and 20.
+  const w = png.readUInt32BE(16);
+  const h = png.readUInt32BE(20);
+  const dpr = await page.evaluate(() => devicePixelRatio);
+  // Wider than the charts by the y-title margin, taller by the header and x-title bands.
+  expect(w / dpr).toBeGreaterThan(charts.width + 15);
+  expect(h / dpr).toBeGreaterThan(charts.height + 40);
 });

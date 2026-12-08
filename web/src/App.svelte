@@ -2535,6 +2535,12 @@
     padding: 0.5rem;
     overflow: auto;
   }
+  /* A phone-width window has room for one panel across; the column count returns above it. */
+  @media (max-width: 600px) {
+    .grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
   .empty {
     grid-column: 1 / -1;
     color: var(--faint);

@@ -473,6 +473,8 @@ export type Attributes =
       readonly value: number;
       readonly range: SolveRange;
       readonly inFirstRange: boolean;
+      /** Found in a set of several solved params that read each other, settled by repetition;
+       *  false where it was found by one search of its own. */
       readonly settledInSet: boolean;
     }
   | {

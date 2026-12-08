@@ -18,6 +18,7 @@ export interface ChartHostOpts {
   onCursor?: (info: CursorInfo | null) => void;
   onAxisToggle?: (axis: 'x' | 'y') => void;
   onScale?: (eff: { x: boolean; y: boolean }) => void;
+  onEndLabels?: (shown: boolean) => void;
 }
 
 export function chartHost(o: ChartHostOpts): void {
@@ -50,7 +51,7 @@ export function chartHost(o: ChartHostOpts): void {
     }
     if (chart) chart.setData(data);
     else {
-      chart = new ChartAdapter(el, data, o.onCursor, o.onAxisToggle, o.onScale);
+      chart = new ChartAdapter(el, data, o.onCursor, o.onAxisToggle, o.onScale, o.onEndLabels);
       builtEl = el;
       builtStyle = untrack(o.styleVersion); // a fresh build already reflects the current style
     }
