@@ -1321,6 +1321,12 @@ export interface SheetBlockReport {
    *  holds the design), formed as a range end's is (heldVerdictOf). Exactly one of `verdict` and
    *  `heldVerdict` is present on a block that was calculated. */
   heldVerdict?: Verdict<HeldVerdict>;
+  /** How the simplified circuit reads the block's device, on a sheet whose tree declares a
+   *  simplification: the declaration covering it (`read`; null where none does) and whether the
+   *  device is diode-connected as stated, so the declaration leaves it as it is. Present only on a
+   *  run that solved the simplified circuit (SheetResult.simplified), which read each declaration;
+   *  absent on a block with no device of its own. */
+  simplification?: { read: SimplificationRead | null; diode: boolean };
 }
 
 /** What a sheet whose wiring joins its parent's walk evaluated its own held levels and element
@@ -1846,6 +1852,28 @@ export type SimplificationName = 'no-channel-length-modulation';
 /** The simplifications the engine evaluates. A name outside this list is refused by validation,
  *  so a declared simplification is never silently ignored. */
 export const SIMPLIFICATION_NAMES: readonly SimplificationName[] = ['no-channel-length-modulation'];
+
+/** A declaration as the engine reads it: its name, bare or typed, with the typed drain voltage as
+ *  written. */
+export type SimplificationDeclared =
+  | { name: SimplificationName; form: 'bare' }
+  | { name: SimplificationName; form: 'typed'; vds: unknown };
+
+/** The first simplification in a declaration list that the engine evaluates: the one that list
+ *  declares. A name the engine does not evaluate is skipped (validation refuses it); a list that
+ *  is not a list, or names none the engine evaluates, declares nothing. */
+export function firstSimplification(list: unknown): SimplificationDeclared | undefined {
+  if (!Array.isArray(list)) return undefined;
+  for (const s of list) {
+    const obj = typeof s === 'object' && s !== null && !Array.isArray(s);
+    const name = typeof s === 'string' ? s : obj ? (s as { name?: unknown }).name : undefined;
+    if (!SIMPLIFICATION_NAMES.includes(name as SimplificationName)) continue;
+    return typeof s === 'string'
+      ? { name: name as SimplificationName, form: 'bare' }
+      : { name: name as SimplificationName, form: 'typed', vds: (s as { vds?: unknown }).vds };
+  }
+  return undefined;
+}
 
 /** One declared simplification: its name alone, or its name with the drain voltage it reads each
  *  covered device at, an expression of numbers, constants and typed params. */

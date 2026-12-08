@@ -11,6 +11,7 @@ import { ekvTable } from '../demo/ekv.fixtures';
 import type { DeviceTable } from '../types';
 import {
   evaluateSheet,
+  firstSimplification,
   runSheet,
   describe as describeItem,
   lineText,
@@ -44,12 +45,14 @@ const withValues = (d: SheetDoc, o: Record<string, number>): SheetDoc => ({
   params: d.params.map((p) => (p.name in o ? { ...p, value: o[p.name] } : p)),
 });
 
-/** A result as a string, without the simplified circuit's report: the full circuit's result. */
-/** A result as the full circuit gives it, with the simplified circuit's report left out, and the
- *  record on each finding of the simplifications its sheet declares, which is the one thing a
- *  declaration adds to the full circuit's result: what a fix must not ask to declare again. */
+/** A result as the full circuit gives it, with the simplified circuit's report left out, and what
+ *  a declaration adds to the full circuit's result: the record on each finding of the
+ *  simplifications its sheet declares (what a fix must not ask to declare again), and how the
+ *  simplified circuit reads each block's device. */
 const bare = (x: unknown): string =>
-  JSON.stringify(x, (k, v: unknown) => (k === 'declared' && Array.isArray(v) ? undefined : v));
+  JSON.stringify(x, (k, v: unknown) =>
+    (k === 'declared' && Array.isArray(v)) || k === 'simplification' ? undefined : v,
+  );
 const fullOf = (r: SheetResult): string => bare({ ...r, simplified: undefined });
 
 /** The library document by reference resolved, so a test can rewrite its blocks' devices. */
@@ -118,10 +121,13 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
     expect(r.items).toEqual(plain.items);
     const lines = simplifiedText(s).lines;
     expect(lines[0]).toBe(
-      'Without channel-length modulation, the engine searched out_share and V_tail in turn.',
+      'The simplified circuit has drain effects ignored and V_DS held at V_GS.',
     );
-    expect(lines[1]).toMatch(
-      /^Without channel-length modulation, the simplified circuit has V_tail = 0\.4\d\d V and out_share = 0\.5\.$/,
+    expect(lines[1]).toBe(
+      'On the simplified circuit, the engine searched out_share and V_tail in turn.',
+    );
+    expect(lines[2]).toMatch(
+      /^The simplified circuit has V_tail = 0\.4\d\d V and out_share = 0\.5\.$/,
     );
     expect(lines).toContain(
       'These values are not the design, which is solved on the full circuit.',
@@ -210,6 +216,42 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
     expect(r.simplified!.outcome).toBe('found');
   });
 
+  it('leaves the values and the misses to a view that shows them as tables', () => {
+    const r = runSheet({ ...fiveT(), simplifications: BARE }, tableOf(), undefined, REFS);
+    const all = simplifiedText(r.simplified!).lines;
+    const prose = simplifiedText(r.simplified!, { tables: true }).lines;
+    expect(all.some((l) => l.startsWith('The simplified circuit has V_tail'))).toBe(true);
+    expect(prose.some((l) => l.startsWith('The simplified circuit has V_tail'))).toBe(false);
+    expect(prose.some((l) => l.includes('is off by'))).toBe(false);
+    expect(prose.every((l) => all.includes(l))).toBe(true);
+  });
+
+  it('says on each block how the simplified circuit reads its device', () => {
+    const doc = fiveT();
+    const plain = runSheet(doc, tableOf(), undefined, REFS);
+    expect(plain.blocks!.some((b) => b.simplification !== undefined)).toBe(false);
+    const r = runSheet({ ...doc, simplifications: BARE }, tableOf(), undefined, REFS);
+    const top = { name: 'no-channel-length-modulation', vds: 'own-gate', at: [] };
+    const read = Object.fromEntries(r.blocks!.map((b) => [b.name, b.simplification]));
+    expect(read.tail).toEqual({ read: top, diode: false });
+    expect(read.ldr).toEqual({ read: top, diode: true });
+    // Declared on one block's entry, it covers only that block.
+    const pair = sheet('otas/differential-pair-tail.json');
+    const one = runSheet(
+      {
+        ...pair,
+        blocks: pair.blocks!.map((b) => (b.name === 'tail' ? { ...b, simplifications: BARE } : b)),
+      },
+      tableOf(),
+      undefined,
+      REFS,
+    );
+    for (const b of one.blocks!)
+      expect(b.simplification?.read?.at ?? null, b.name).toEqual(
+        b.name === 'tail' ? ['tail'] : null,
+      );
+  });
+
   it('reads the typed drain voltage of a block with the values its parent gives the block', () => {
     const doc = resolved(sheet('otas/differential-pair-tail.json'));
     const withVx = (set: string): SheetDoc => ({
@@ -232,6 +274,11 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
     expect(r.simplified!.declared).toEqual([
       { name: 'no-channel-length-modulation', vds: 0.7, at: ['tail'] },
     ]);
+    expect(r.blocks!.find((b) => b.name === 'tail')!.simplification?.read?.vds).toBe(0.7);
+    // A run that solves no simplified circuit says nothing of how it would read a device.
+    const held = evaluateSheet(withVx('0.7'), tableOf(), undefined, { held: true });
+    expect(held.simplified).toBeUndefined();
+    expect(held.blocks!.some((b) => b.simplification !== undefined)).toBe(false);
     expect(simplifiedText(r.simplified!).lines).toContain(
       'On the simplified circuit, each transistor in block tail and below has its drain at 0.7 V.',
     );
@@ -260,8 +307,9 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
     expect(r.simplified!.outcome).toBe('not-found');
     const lines = simplifiedText(r.simplified!).lines;
     expect(lines[0]).toBe(
-      'Without channel-length modulation, the engine could not calculate V_tail on the simplified circuit.',
+      'The simplified circuit has drain effects ignored and V_DS held at V_GS.',
     );
+    expect(lines[1]).toBe('The engine could not calculate V_tail on the simplified circuit.');
     expect(lines).toContain(
       `At V_tail = 0 V, part in asks for a drain-source voltage of ${simple ? '0.825 V' : '1.42 V'}.`,
     );
@@ -415,8 +463,9 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
     else expect(ends.every((e) => e.stepped !== undefined)).toBe(true);
     const lines = simplifiedText(s).lines;
     expect(lines[0]).toBe(
-      'Without channel-length modulation, V_tail has no solution on the simplified circuit.',
+      'The simplified circuit has drain effects ignored and V_DS held at V_GS.',
     );
+    expect(lines[1]).toBe('V_tail has no solution on the simplified circuit.');
     expect(lines).toContain('CM_in minus CM_dc only rises with V_tail, so its size only shrinks.');
     expect(lines).toContain('It is below zero at both ends, so no solution exists.');
     expect(lines).toContain(
@@ -581,7 +630,9 @@ describe.each(DEVICES)(
       expect(tail.cause.data.set?.map((m) => m.unknown)).toEqual(['V_tail', 'out_share']);
       expect(tail.cause.data.separatedBy).toEqual(['no-channel-length-modulation']);
       const lines = describeItem(tail).lines;
-      expect(lines).toContain('Without channel-length modulation, the analysis finds them apart.');
+      expect(lines).toContain(
+        'With drain effects ignored and V_DS held at V_GS, the analysis finds them apart.',
+      );
       expect(lines).toContain(
         'A simplification declared on the sheet solves that circuit beside this one.',
       );
@@ -616,8 +667,9 @@ describe.each(DEVICES)(
       });
       const lines = simplifiedText(r.simplified!).lines;
       expect(lines).toEqual([
+        'The simplified circuit has drain effects ignored and V_DS held at V_GS.',
         'With the declared simplifications, V_tail and out_share still read each other.',
-        'Declaring no-channel-length-modulation on the sheet separates them.',
+        'Declaring drain effects ignored and V_DS held at V_GS on the sheet separates them.',
         'The engine did not search the simplified circuit.',
         'On the full circuit, each member of a group was held at the middle of its range until found.',
         'The full circuit is solved apart from this.',
@@ -807,5 +859,20 @@ describe('the full circuit held at the simplified values, where its wiring allow
       'At these values the full circuit cannot size part in, and no relation that reads it has a cost.',
     );
     expect(lines).toContain('Part in asks for a drain-source voltage of 1.3 V.');
+  });
+});
+
+describe('the simplification a declaration list declares', () => {
+  it('is its first one the engine evaluates, bare or typed', () => {
+    expect(firstSimplification(undefined)).toBeUndefined();
+    expect(firstSimplification([])).toBeUndefined();
+    expect(firstSimplification(['not-evaluated'])).toBeUndefined();
+    expect(firstSimplification(['not-evaluated', 'no-channel-length-modulation'])).toEqual({
+      name: 'no-channel-length-modulation',
+      form: 'bare',
+    });
+    expect(
+      firstSimplification([{ name: 'no-channel-length-modulation', vds: '0.9' }, ...BARE]),
+    ).toEqual({ name: 'no-channel-length-modulation', form: 'typed', vds: '0.9' });
   });
 });
