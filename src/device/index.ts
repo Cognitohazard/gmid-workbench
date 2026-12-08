@@ -25,10 +25,12 @@ import { registerExprFunction } from '../expr';
 import { CONSTANTS, thermalScalars } from '../constants';
 import {
   DERIVED_FORMS,
+  availabilityOf,
   fallbackMessage,
   metaScalars,
   pointScope,
   tableFallbacks,
+  unavailableText,
   type FallbackNote,
 } from '../derive';
 import { AXIS_KEYS, BASE_KEYS, PER_WIDTH_KEYS, isPassthroughKey } from '../namespace';
@@ -290,6 +292,13 @@ function atGateVoltage(
  * characterization column at the density target gm·w0/W / id·w0/W. Feasibility is
  * gm/ID <= the slice ceiling in every case.
  */
+/** The figures a sizing's readout shows beside the operating point, besides the bound ones. */
+export const SIZER_READOUT = ['ft', 'gm_gds'] as const;
+
+/** Why a width cannot be sized on a file that declares no width, and what to do instead. */
+export const NO_WIDTH_HEADER =
+  'This file declares no # W: header, so the width cannot be sized. Add the header, or size by ID or gm.';
+
 export function sizeDevice(q: SizeQuery): SizeResult {
   checkBindPair(q);
   const L = q.L;
@@ -303,7 +312,7 @@ export function sizeDevice(q: SizeQuery): SizeResult {
     throw new Error(
       written
         ? `sizeDevice: the table's # ${written[0]}: header reads "${written[1]}", which could not be read as a number in metres (write 1e-6, not 1u), so the characterization width it sizes W against is unknown`
-        : 'sizeDevice: table.meta.W (characterization width) is required to size W',
+        : NO_WIDTH_HEADER,
     );
   }
   // A polarity header that is present but unreadable leaves open whether the value columns are a
@@ -454,6 +463,14 @@ export function sizeDevice(q: SizeQuery): SizeResult {
   // — and so is a temperature the table did not declare, which kT was taken at.
   const fallbacks = tableFallbacks(q.table);
   warnings.push(...fallbacks.map(fallbackMessage));
+  // A figure the readout shows that the table cannot compute is said, in the words the app shows
+  // beside it, never left as an empty value.
+  for (const key of SIZER_READOUT) {
+    if (quantities[key] !== undefined) continue;
+    const a = availabilityOf(q.table, key);
+    const why = a && unavailableText(a);
+    if (why) warnings.push(why);
+  }
   // Bound targets and sizing outputs win over anything reconstructed above; id_w is the
   // (width-invariant) current density; `w0` records the characterization width so a consumer
   // can refer an unknown pass-through column (not rescaled) by hand.

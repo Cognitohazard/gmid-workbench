@@ -425,3 +425,5 @@ export function deriveColumn(
 ): Float64Array {
   return evalColumn(grid, compileExpr(exprSrc), scalars);
 }
+
+export * from './availability';

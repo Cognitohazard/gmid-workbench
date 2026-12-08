@@ -332,8 +332,9 @@ function sliceColumn(table: DeviceTable, slice: Grid, key: string): Float64Array
   // A form that reads no column (γ's stand-in) is not a curve of this table: there is nothing to
   // invert, as the forward lookup and the chart picker leave it out too.
   if (!form || form.compiled.names.length === 0) {
+    const lacking = missingInput(forms[0].compiled.names, has);
     throw new Error(
-      `inverse lookup: cannot invert "${key}" on this table — it carries no "${missingInput(forms[0].compiled.names, has)}" column`,
+      `${key} cannot be bound on this table: it has no ${lacking ?? 'column it reads'}${lacking ? ' column' : ''}. Bind gm/ID or gm/gds instead.`,
     );
   }
   return evalColumn(slice, form.compiled, scalars);
@@ -358,9 +359,14 @@ function sliceColumn(table: DeviceTable, slice: Grid, key: string): Float64Array
  * `non-degenerate axis` is load-bearing: sheet evaluation keys an author-facing hint on
  * it, so reword the rest freely and leave those two words alone.
  */
+/** Why no device can be sized on a table that does not sweep length, and what to do instead: the
+ *  words the sizer and a script both give. */
+export const NO_LENGTH_SWEEP =
+  'This table has no length sweep, so no device can be sized on it. Load a table with a length sweep.';
+
 export function operatingPointAxis(grid: Grid, prefix: string, context: string): Axis {
   if (!grid.axes.some((a) => a.name === 'l')) {
-    throw new Error(`${prefix}: table has no "l" axis to slice`);
+    throw new Error(NO_LENGTH_SWEEP);
   }
   const vgsAxis = grid.axes.find((a) => a.name === 'vgs');
   if (!vgsAxis || vgsAxis.values.length === 0) {

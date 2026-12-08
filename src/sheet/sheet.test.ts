@@ -176,7 +176,7 @@ describe('evaluateSheet — spec-first givens', () => {
     const res = evaluateSheet(doc, noCgg);
 
     expect(res.sizing?.ok).toBe(false);
-    expect(res.sizing?.error).toMatch(/carries no "cgg" column/);
+    expect(res.sizing?.error).toMatch(/ft cannot be bound on this table: it has no cgg column/);
     expect(res.feasible).toBe(false);
   });
 });
@@ -2542,7 +2542,7 @@ describe('a device is sized only on a table that carries what its givens use', (
       const res = evaluateSheet(boundDoc(), noLength);
       expect(res.sizing?.ok).toBe(false);
       expect(res.feasible).toBe(false);
-      expect(res.sizing?.error).toMatch(/table has no "l" axis/);
+      expect(res.sizing?.error).toMatch(/This table has no length sweep/);
     });
   });
 

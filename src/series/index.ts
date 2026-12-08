@@ -8,8 +8,44 @@ import type { DeviceTable, Grid } from '../types';
 import { conditionOf } from '../condition';
 import { sliceGrid, orient, interp1, offHull } from '../grid';
 import type { Oriented } from '../grid';
-import { DERIVED_FORMS, compileExpr, derivedForm, evalColumn, metaScalars } from '../derive';
+import {
+  DERIVED_FORMS,
+  compileExpr,
+  derivedForm,
+  evalColumn,
+  expressionNeeds,
+  metaScalars,
+} from '../derive';
+import { formatQuantity } from '../units';
 import { BASE_QUANTITIES } from '../namespace';
+
+/** Why a chart draws no curve where X does not move along the sweep, and what to do instead. */
+export const constantXText = (xExpr: string, sweepName: string): string =>
+  `X (${xExpr}) is constant along the ${sweepName} sweep, so no curve can be drawn. Choose an X that varies with ${sweepName}.`;
+
+/** How many points of a chart are not drawn because they give no number, and the column read
+ *  there that is zero, where one is. */
+export const notDrawnText = (n: number, of: number, yExpr: string, zero?: string): string =>
+  `${n} of ${of} points are not drawn: ${yExpr} has no value there${zero ? ` (${zero} is 0)` : ''}`;
+
+/** Why a chart is drawn on a linear scale where a logarithmic one was asked: how many values are
+ *  zero or negative. */
+export const linearScaleText = (axis: 'X' | 'Y', n: number): string =>
+  `${axis} is drawn on a linear scale: ${n} value${n === 1 ? ' is' : 's are'} zero or negative`;
+
+/** The stored columns an expression reads, through every derived name it reads to its
+ *  definition. */
+function leafColumns(names: readonly string[], seen = new Set<string>()): string[] {
+  const out: string[] = [];
+  for (const n of names) {
+    if (seen.has(n)) continue;
+    seen.add(n);
+    const forms = DERIVED_FORMS.get(n);
+    if (forms) out.push(...leafColumns(forms[0].compiled.names, seen));
+    else out.push(n);
+  }
+  return out;
+}
 
 /**
  * Collapse the named axes of a table — fixing each at a coordinate (interpolated
@@ -150,12 +186,28 @@ export function familyCurvesXY(
       if (a.name !== sweepName && a.name !== keep) at[a.name] = fixed[a.name] ?? a.values[0];
     }
   };
-  // Evaluate (xExpr, yExpr) along the sweep for one fixed bias point.
-  const curveAt = (at: Record<string, number>): Oriented =>
-    orient(
-      evalColumn(sliceGrid(grid, at), cx, scalars),
-      evalColumn(sliceGrid(grid, at), cy, scalars),
-    );
+  // Evaluate (xExpr, yExpr) along the sweep for one fixed bias point. A point either side gives no
+  // number at is not drawn, and is counted, with a column read there that is zero, which is what
+  // makes a ratio such as gm/gds give none.
+  let total = 0;
+  let dropped = 0;
+  let zeroAt: string | undefined;
+  // Y's columns first: a zero in X's own axis (vgs = 0) is not why Y gives no number.
+  const read = [...new Set([...leafColumns(cy.names), ...leafColumns(cx.names)])].filter((n) =>
+    grid.quantities.has(n),
+  );
+  const curveAt = (at: Record<string, number>): Oriented => {
+    const g = sliceGrid(grid, at);
+    const xs = evalColumn(g, cx, scalars);
+    const ys = evalColumn(g, cy, scalars);
+    for (let i = 0; i < xs.length; i++) {
+      total++;
+      if (Number.isFinite(xs[i]) && Number.isFinite(ys[i])) continue;
+      dropped++;
+      zeroAt ??= read.find((n) => g.quantities.get(n)?.[i] === 0);
+    }
+    return orient(xs, ys);
+  };
 
   let famValues: Float64Array;
   const curves: Oriented[] = [];
@@ -182,7 +234,7 @@ export function familyCurvesXY(
     const span = c.xmax - c.xmin;
     if (!(span > DEGEN_TOL * (Math.abs(c.xmax) + Math.abs(c.xmin) + Number.EPSILON))) {
       degenerate = true;
-      reason = `X (${xExpr}) is ~constant along the ${sweepName} sweep (range ${span.toExponential(2)})`;
+      reason = constantXText(xExpr, sweepName);
       break;
     }
     if (!c.mono) {
@@ -207,10 +259,14 @@ export function familyCurvesXY(
   // Non-fatal hint: X varies, but so little that the curves squash into a sliver (e.g.
   // gm/ID against an L sweep — gm/ID barely depends on length at a fixed bias).
   const relSpan = span / (Math.abs(hi) + Math.abs(lo) + Number.EPSILON);
-  const warning =
+  const warning = [
     !degenerate && relSpan < NEAR_TOL
-      ? `X (${xExpr}) varies only ${(relSpan * 100).toPrecision(2)}% along the ${sweepName} sweep — nearly constant, so curves pile up. Sweep an axis X varies with (e.g. vgs).`
-      : '';
+      ? `X (${xExpr}) varies only ${formatQuantity(relSpan * 100, '%', 2).replace(' %', '%')} along the ${sweepName} sweep — nearly constant, so curves pile up. Sweep an axis X varies with (e.g. vgs).`
+      : '',
+    dropped ? notDrawnText(dropped, total, yExpr, zeroAt) : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
   const lines = curves.map((c) => {
     const line = new Float64Array(M);
@@ -371,7 +427,15 @@ export function overlayCurvesXY(
 
   // Fast path: one table ⇒ familyCurvesXY verbatim (its x/lines by reference, no re-resample).
   if (tables.length === 1) {
-    const fc = familyCurvesXY(tables[0], xExpr, yExpr, sweepName, family, fixed, lattice);
+    let fc: FamilyCurvesXY;
+    try {
+      fc = familyCurvesXY(tables[0], xExpr, yExpr, sweepName, family, fixed, lattice);
+    } catch (e) {
+      // A missing column is said as such, with the quantity that needs it.
+      const needs = expressionNeeds(tables[0], yExpr) ?? expressionNeeds(tables[0], xExpr);
+      if (needs) throw new Error(needs);
+      throw e;
+    }
     readElsewhere(tables[0], fixed, family);
     if (fc.degenerate) {
       return empty(xExpr, fc.xLabel, sweepName, fc.famName, [fc.reason], elsewhereNote());
@@ -428,7 +492,11 @@ export function overlayCurvesXY(
         survivors.push({ idx: t, fc });
       }
     } catch (e) {
-      notes.push((e as Error).message);
+      // A missing column is said as such, with the quantity that needs it; any other failure as
+      // the engine gave it.
+      notes.push(
+        expressionNeeds(tbl, yExpr) ?? expressionNeeds(tbl, xExpr) ?? (e as Error).message,
+      );
     }
   }
 

@@ -428,7 +428,7 @@ describe('a table that declares no temperature, or an unreadable width', () => {
       /# polarity: header reads "pmos4", which could not be read as a channel type/,
     );
     expect(() => sizeDevice({ table: absent, L, gm_id: 12, id: 20e-6 })).toThrow(
-      /characterization width\) is required/,
+      /This file declares no # W: header, so the width cannot be sized/,
     );
   });
 });
@@ -723,10 +723,10 @@ describe('sizeDevice — spec-first binds (fT, intrinsic gain, V*)', () => {
   it('names the column the table lacks rather than failing as an out-of-range bind', () => {
     expect(() =>
       sizeDevice({ table: withoutColumns(table, ['cgg']), L, ft: 1e9, id: 2e-5 }),
-    ).toThrow(/carries no "cgg"/);
+    ).toThrow(/ft cannot be bound on this table: it has no cgg column/);
     expect(() =>
       sizeDevice({ table: withoutColumns(table, ['gds']), L, gm_gds: 40, id: 2e-5 }),
-    ).toThrow(/carries no "gds"/);
+    ).toThrow(/gm_gds cannot be bound on this table: it has no gds column/);
   });
 
   it('reports an unreachable spec as out of range, with the lengths that do reach it', () => {
@@ -912,7 +912,13 @@ describe('sizeDevice — a bound gate-source voltage', () => {
     // The two-column oracle carries no sth and no gmb, so the only notes are the noise
     // figures' fallback forms, which every sizing on it says.
     expect(res.fallbacks.map((f) => f.quantity)).toEqual(['gamma', 'svth_m', 'vnth_m']);
-    expect(res.warnings).toEqual(res.fallbacks.map(fallbackMessage));
+    // Then each figure the readout shows that this small table cannot compute, in the words the
+    // app shows beside it.
+    expect(res.warnings).toEqual([
+      ...res.fallbacks.map(fallbackMessage),
+      'ft needs the cgg column, which this table lacks',
+      'gm_gds needs the gds column, which this table lacks',
+    ]);
   });
 
   it('carries no size information: the same gate voltage at 7x the current is 7x the width', () => {
@@ -992,7 +998,9 @@ describe('sizeDevice — a bound gate-source voltage', () => {
     expect(res.id).toBeCloseTo(1e-5 * 1.0, 15); // read AT the hull, not at 1.3 V
     // Beside the table's fallback notes (see above), the one clamp.
     const clampNotes = (r: typeof res): string[] =>
-      r.warnings.filter((w) => !r.fallbacks.map(fallbackMessage).includes(w));
+      r.warnings.filter(
+        (w) => !/ needs the /.test(w) && !r.fallbacks.map(fallbackMessage).includes(w),
+      );
     expect(clampNotes(res)).toHaveLength(1);
     expect(clampNotes(res)[0]).toMatch(/vgs 1\.3 .*outside .*\[0\.05, 1\].*clamped/);
 
