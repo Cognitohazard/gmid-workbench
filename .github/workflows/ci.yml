@@ -11,8 +11,8 @@ name: CI
 # and the offline build.
 #
 # Each job's name starts with its tier, and a part a tier leaves out still reports, under a name
-# that says it was not run. The last job, "CI result", names the tier that passed, so a quick
-# pass never reads as a pass of the full suite.
+# that says it was not run. The last job, "CI result", says in its notice and summary which tier
+# passed, so a quick pass never reads as a pass of the full suite.
 
 on:
   push:
@@ -182,7 +182,10 @@ jobs:
         working-directory: web
 
   result:
-    name: CI result · ${{ (github.event_name == 'push' || startsWith(github.head_ref, 'claude/batch-') || contains(github.event.pull_request.labels.*.name, 'full-ci')) && 'Full tier' || 'Quick tier' }}
+    # A plain name: GitHub evaluates a job's name only when the job starts, so a job cancelled
+    # while it waits shows any expression in its name as raw text. This job waits on every other
+    # job, so it is the one most often cancelled before it starts.
+    name: CI result
     needs: [plan, checks, core-tests, e2e]
     # A run cancelled because a newer one replaced it (a new commit, or the full-ci label) reports
     # nothing: the newer run's result is the one that counts, and a cancelled part is not a failure.
@@ -190,7 +193,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - env:
-          TIER_NAME: ${{ needs.plan.outputs.tier_name }}
+          TIER_NAME: ${{ needs.plan.outputs.tier_name || 'CI' }}
           PLAN: ${{ needs.plan.result }}
           CHECKS: ${{ needs.checks.result }}
           CORE: ${{ needs['core-tests'].result }}
