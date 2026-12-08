@@ -29,15 +29,18 @@ describe('processDeviceChips', () => {
 });
 
 describe('switchSummary', () => {
-  it('says the switch in one sentence, and only what needs the designer beyond it', () => {
-    expect(switchSummary('demo_b', 2, 0, 0)).toBe(
-      'Switched to demo_b: 2 devices mapped by polarity.',
+  const base = { to: 'demo_b', mapped: 2, unbound: [], stays: 0, outside: 0, dropped: 0 };
+  it('says the switch in one sentence', () => {
+    expect(switchSummary(base)).toBe('Switched to demo_b: 2 devices mapped.');
+  });
+  it('says, beside it, everything that needs the designer', () => {
+    expect(
+      switchSummary({ ...base, to: 'demo_c', mapped: 1, unbound: ['ldr', 'ld'], outside: 2 }),
+    ).toBe(
+      'Switched to demo_c: 1 device mapped; ldr, ld left unbound, with no counterpart in demo_c; 2 typed values outside its tables, and what reads them is withheld.',
     );
-    expect(switchSummary('demo_b', 1, 1, 1)).toBe(
-      'Switched to demo_b: 1 device mapped by polarity; 1 typed value outside its tables; 1 condition no longer checked.',
-    );
-    expect(switchSummary('demo_lv', 2, 3, 0)).toBe(
-      'Switched to demo_lv: 2 devices mapped by polarity; 3 typed values outside its tables.',
+    expect(switchSummary({ ...base, stays: 1, outside: 1, dropped: 1 })).toBe(
+      'Switched to demo_b: 2 devices mapped; 1 block stays where it was bound; 1 typed value outside its tables, and what reads it is withheld; 1 condition no longer checked.',
     );
   });
 });

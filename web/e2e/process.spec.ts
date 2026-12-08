@@ -84,7 +84,7 @@ test('one device of each polarity: the switch maps by polarity and switches back
   await expect(process(page, 'demo_b')).toHaveAttribute('aria-pressed', 'true');
   // One sentence; the rest of what the switch did is behind "details", closed until asked.
   await expect(banner(page).locator('[data-switch-summary]')).toHaveText(
-    'Switched to demo_b: 2 devices mapped by polarity.',
+    'Switched to demo_b: 2 devices mapped.',
   );
   const details = banner(page).locator('[data-switch-details]');
   await expect(details).not.toHaveAttribute('open');
@@ -218,6 +218,10 @@ test('a value outside the new tables turns amber; a missing polarity leaves bloc
   );
   // The lengths typed for demo_a's 500 nm devices lie below demo_c's 1 µm: kept, named, amber.
   await expect(banner(page)).toContainText('2 typed values lie outside demo_c');
+  // The sentence says it without the details: one device moved, two blocks left unbound.
+  await expect(banner(page).locator('[data-switch-summary]')).toHaveText(
+    'Switched to demo_c: 1 device mapped; ldr, ld left unbound, with no counterpart in demo_c; 2 typed values outside its tables, and what reads them is withheld.',
+  );
   await expect(banner(page)).toContainText('L_in 500\u00a0nm');
   for (const p of ['L_in', 'L_tail']) {
     const row = sp.locator(`[data-param="${p}"]`);
@@ -453,6 +457,9 @@ test('a block bound to one table stays where it is', async ({ page }) => {
 
   await process(page, 'demo_b').click();
   await expect(banner(page)).toContainText('ld stays (pinned to a table of demo_a)');
+  await expect(banner(page).locator('[data-switch-summary]')).toContainText(
+    '1 block stays where it was bound',
+  );
   expect(await block(sp, 'ld').locator('.dsel').inputValue()).toBe(before);
 });
 

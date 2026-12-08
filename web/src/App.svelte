@@ -1621,6 +1621,10 @@
     from: Process;
     to: Process;
     lines: string[];
+    /** How many devices moved to a device of the new process. */
+    mapped: number;
+    /** The blocks left unbound, their device having no counterpart in the new process. */
+    unbound: string[];
     remembered: string | undefined;
     /** Some device had several candidates, so there is a mapping to change. */
     asked: boolean;
@@ -1844,6 +1848,10 @@
       from: plan.from,
       to: plan.to,
       lines,
+      mapped: plan.rows.filter((r) => chosen.get(r.source.deviceUid)).length,
+      unbound: plan.rows
+        .filter((r) => !chosen.get(r.source.deviceUid))
+        .flatMap((r) => r.slots.map((s) => s.block)),
       remembered:
         askedRows.length && picks[pair] && (asked ? remember : askedRows.every((r) => r.remembered))
           ? pair
@@ -2112,12 +2120,14 @@
          picks, the typed values checked against the new tables and the conditions. -->
     <div class="swbody">
       <p data-switch-summary>
-        {switchSummary(
-          sw.to.label,
-          sw.lines.length,
-          outsideNow.length,
-          sw.corners?.dropped.length ?? 0,
-        )}
+        {switchSummary({
+          to: sw.to.label,
+          mapped: sw.mapped,
+          unbound: sw.unbound,
+          stays: sw.stays.length,
+          outside: outsideNow.length,
+          dropped: sw.corners?.dropped.length ?? 0,
+        })}
       </p>
       <details class="swmore" data-switch-details>
         <summary>details</summary>

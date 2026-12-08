@@ -357,17 +357,29 @@ export function parsePicks(raw: unknown): StoredPicks {
 export const deviceName = (uid: string): string => deviceIdentityOf(uid)?.device ?? uid;
 
 /** The process switch's banner in one sentence: where the bench went, how many devices moved,
- *  and anything that now needs the designer — typed values outside the new tables and conditions
+ *  and everything that now needs the designer — blocks left unbound, blocks that stay where they
+ *  were bound, typed values outside the new tables (what reads them is withheld) and conditions
  *  the bench no longer checks. The banner's details say each of them in full. */
-export function switchSummary(
-  to: string,
-  mapped: number,
-  outside: number,
-  dropped: number,
-): string {
+export function switchSummary(s: {
+  to: string;
+  mapped: number;
+  unbound: readonly string[];
+  stays: number;
+  outside: number;
+  dropped: number;
+}): string {
   const n = (k: number, one: string, many: string): string => `${k} ${k === 1 ? one : many}`;
-  const parts = [`${n(mapped, 'device', 'devices')} mapped by polarity`];
-  if (outside) parts.push(`${n(outside, 'typed value', 'typed values')} outside its tables`);
-  if (dropped) parts.push(`${n(dropped, 'condition', 'conditions')} no longer checked`);
-  return `Switched to ${to}: ${parts.join('; ')}.`;
+  const parts = [`${n(s.mapped, 'device', 'devices')} mapped`];
+  if (s.unbound.length)
+    parts.push(`${s.unbound.join(', ')} left unbound, with no counterpart in ${s.to}`);
+  if (s.stays)
+    parts.push(
+      `${n(s.stays, 'block stays', 'blocks stay')} where ${s.stays === 1 ? 'it was' : 'they were'} bound`,
+    );
+  if (s.outside)
+    parts.push(
+      `${n(s.outside, 'typed value', 'typed values')} outside its tables, and what reads ${s.outside === 1 ? 'it' : 'them'} is withheld`,
+    );
+  if (s.dropped) parts.push(`${n(s.dropped, 'condition', 'conditions')} no longer checked`);
+  return `Switched to ${s.to}: ${parts.join('; ')}.`;
 }
