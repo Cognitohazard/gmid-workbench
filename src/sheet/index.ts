@@ -35,6 +35,7 @@ import type {
   SweepWindow,
 } from './types';
 import { dcInputs, validateSheet } from './validate';
+import { lineText, verdictText } from './describe';
 import { formatOf } from './nodes';
 import { evaluateSheet, inheritedPolarityWarnings, withVerdict, type DeviceResolver } from './eval';
 import {
@@ -52,6 +53,7 @@ import {
   type DesignVerdict,
   type HeldVerdict,
   type Item,
+  type Verdict,
 } from './states';
 import { resolvedSheet, type SheetRefIndex } from './resolve';
 import { namedResults } from './sensitivity';
@@ -156,12 +158,8 @@ function sampleValue(res: SheetResult | undefined, name: string): number | null 
 
 /** The verdict of one evaluated sample, with validation's findings on its items as runSheet puts
  *  them: the verdict a script that runs the same values reads. */
-const sampleVerdict = (
-  res: SheetResult,
-  findings: readonly QAWarning[],
-  doc: SheetDoc,
-): DesignVerdict =>
-  designVerdict(doc, sampleItems(res, findings, doc), res.rangeEnds, res.simplified?.items).verdict;
+const sampleVerdict = (res: SheetResult, findings: readonly QAWarning[], doc: SheetDoc): Verdict =>
+  designVerdict(doc, sampleItems(res, findings, doc), res.rangeEnds, res.simplified?.items);
 
 /** One sample's items with validation's findings on them, as runSheet puts them. */
 const sampleItems = (res: SheetResult, findings: readonly QAWarning[], doc: SheetDoc): Item[] =>
@@ -777,6 +775,7 @@ export function sweepSheet2(
     verdicts: [],
     binding: [],
     limiting: [],
+    reasons: [],
     outside: [],
   };
   if (paramX === paramY || !sweepable(px) || !sweepable(py)) return empty;
@@ -802,6 +801,7 @@ export function sweepSheet2(
   const verdicts: DesignVerdict[][] = [];
   const binding: (string | null)[][] = [];
   const limiting: ({ id: string; marginPct: number } | null)[][] = [];
+  const reasons: (string | null)[][] = [];
   const beyond: OutsideTable[][][] = [];
   const asked = opts.value;
   const z: (number | null)[][] = [];
@@ -814,6 +814,7 @@ export function sweepSheet2(
     const vrow: DesignVerdict[] = [];
     const brow: (string | null)[] = [];
     const lrow: ({ id: string; marginPct: number } | null)[] = [];
+    const rrow: (string | null)[] = [];
     const orow: OutsideTable[][] = [];
     const zrow: (number | null)[] = [];
     const erow: RangeEndReport[][] = [];
@@ -822,7 +823,11 @@ export function sweepSheet2(
         settings: opts.settings,
       });
       const cell = overrideTwo(x[xi], y[yi]);
-      const verdict = sampleVerdict(res, findings, cell);
+      const full = sampleVerdict(res, findings, cell);
+      const verdict = full.verdict;
+      rrow.push(
+        verdict === 'undetermined' ? verdictText(full).map(lineText).join(' ') || null : null,
+      );
       frow.push(!blocked && res.feasible);
       vrow.push(verdict);
       // Name the binding check — null when the cell is feasible, and also when
@@ -841,6 +846,7 @@ export function sweepSheet2(
     verdicts.push(vrow);
     binding.push(brow);
     limiting.push(lrow);
+    reasons.push(rrow);
     beyond.push(orow);
     if (asked !== undefined) z.push(zrow);
     if (checked) ends.push(erow);
@@ -853,6 +859,7 @@ export function sweepSheet2(
     verdicts,
     binding,
     limiting,
+    reasons,
     outside: beyond,
     ...(checked ? { rangeEnds: ends } : {}),
     ...(asked === undefined

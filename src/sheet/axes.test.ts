@@ -399,6 +399,12 @@ describe('operating axes — the corners of a claimed box, checked on the held d
     const doc = mk();
     const map = sweepSheet2(doc, 'x_floor', 'slack', dev, 3);
     expect(map.limiting).toHaveLength(3);
+    // A reason is given only for a cell that is undetermined.
+    map.verdicts.forEach((row, yi) =>
+      row.forEach((v, xi) => {
+        if (v !== 'undetermined') expect(map.reasons[yi][xi]).toBeNull();
+      }),
+    );
     for (let yi = 0; yi < 3; yi++)
       for (let xi = 0; xi < 3; xi++) {
         const cell = evaluateSheet(

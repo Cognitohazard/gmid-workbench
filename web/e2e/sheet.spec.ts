@@ -2225,6 +2225,13 @@ test('design sheet: a run whose own search failed is still swept and mapped, eac
     /undetermined$/,
     /the design as set$/,
   ]);
+  // Under the pointer, an undetermined cell says why, in the words the verdict itself gives.
+  const box = (await map.boundingBox())!;
+  await map.hover({ position: { x: box.width - 3, y: box.height / 2 } });
+  await expect(map).toHaveAttribute(
+    'title',
+    /: undetermined\nThe verdict is undetermined, because /,
+  );
 });
 
 test('design sheet: a sweep across the end of the table says where the table ends, on the line and on the map', async ({

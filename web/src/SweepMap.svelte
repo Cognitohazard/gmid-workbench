@@ -276,10 +276,15 @@
           ? `, ${checkText(bind)} ${pct(lim.marginPct)}`
           : bind
             ? `, ${checkText(bind)} fails`
-            : verdict === 'undetermined' && !reads.length
-              ? ', the run did not determine it'
-              : '';
-    return [`${where}: ${VERDICT_WORDS[verdict]}${why}`, ...reads].join('\n');
+            : '';
+    // An undetermined cell says why in the verdict's own words, where they name a cause.
+    const reason = verdict === 'undetermined' ? map.reasons[yi]?.[xi] : null;
+    const told =
+      reason ??
+      (verdict === 'undetermined' && !reads.length ? 'The run did not determine it.' : '');
+    return [`${where}: ${VERDICT_WORDS[verdict]}${why}`, ...(told ? [told] : []), ...reads].join(
+      '\n',
+    );
   }
 
   /** The tick positions along an axis: about five, at cell centres. */
