@@ -119,7 +119,7 @@
     REGISTRY_VERSION,
   } from './families';
   import ProcessSwitch from './ProcessSwitch.svelte';
-  import { qaCountText, qaLines } from './qalines';
+  import { qaCountText, qaLines, worstSeverity } from './qalines';
   import {
     asks,
     bindingFor,
@@ -1517,6 +1517,15 @@
   const qaOthers = $derived(
     tables.flatMap((t, i) => (i !== activeIdx && t.warnings.length ? [{ i, t }] : [])),
   );
+  /** The most severe finding the summary counts, for its mark: an error never reads as a warning. */
+  const qaWorst = $derived(worstSeverity(qaItems));
+  /** The summary's count, split where a narrow window may cut it: the counts by severity are
+   *  always shown whole, what the lines fold may be cut short. */
+  const qaCount = $derived.by(() => {
+    const t = qaCountText(qaItems);
+    const i = t.indexOf(' (');
+    return i < 0 ? { head: t, fold: '' } : { head: t.slice(0, i), fold: t.slice(i) };
+  });
   /** What the summary says of the other tables, after the table the bench reads. */
   const qaOthersText = $derived(
     tables.length > 1
@@ -2232,13 +2241,21 @@
     >
       <span class="tw" aria-hidden="true">{qaOpen ? '▾' : '▸'}</span>
       <strong>QA</strong>
-      <span class="g {n ? 'near' : 'ok'}" aria-hidden="true">{n ? '≈' : '✓'}</span>
-      <span class="qat"
-        >{tables.length}
-        {tables.length === 1 ? 'table' : 'tables'} checked ·
-        <span class="device" data-device>{deviceKey(device)}</span>: {qaCountText(
-          qaItems,
-        )}{qaOthersText}</span
+      <span
+        class="g {qaWorst === 'error' ? 'fail' : n ? 'near' : 'ok'}"
+        aria-hidden="true"
+        data-qa-mark={qaWorst ?? 'clean'}>{qaWorst === 'error' ? '✗' : n ? '≈' : '✓'}</span
+      >
+      <!-- Three parts, so a window too narrow for the line cuts the device's name and the other
+           tables short, never the count. -->
+      <span class="qasum"
+        ><span class="qat"
+          >{tables.length}
+          {tables.length === 1 ? 'table' : 'tables'} checked ·
+          <span class="device" data-device>{deviceKey(device)}</span></span
+        ><span class="qac" data-qa-count>: {qaCount.head}</span><span class="qao"
+          >{qaCount.fold}{qaOthersText}</span
+        ></span
       >
       <span class="qahint">{qaOpen ? 'click to close' : 'click to open'}</span>
     </button>
@@ -2949,12 +2966,25 @@
   }
   /* One line at every width: a summary longer than the window ends in an ellipsis, and the whole
      of it is the button's name and tooltip; the list it opens says the rest. */
-  .qahead .qat {
+  .qahead .qat,
+  .qahead .qao {
     flex: 0 1 auto;
     min-width: 0;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .qahead .qac {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+  .qahead .qasum {
+    display: flex;
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+  .qahead .g.fail {
+    color: var(--fail);
   }
   @media (max-width: 600px) {
     .qahint {

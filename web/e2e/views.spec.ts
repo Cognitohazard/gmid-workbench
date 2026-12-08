@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { test, expect } from '@playwright/test';
 import { confirmImport, loadDemo } from './helpers';
 
@@ -203,4 +204,41 @@ test('a table QA finds nothing in reads clean, closed, and opens to its provenan
   await toggle.click();
   await expect(qa.locator('.qalist .w')).toHaveCount(0);
   await expect(qa.locator('[data-provenance]')).toContainText('nmos_clean');
+});
+
+test('closed, the QA summary marks an error as an error, and a phone still shows the count', async ({
+  page,
+}) => {
+  // The gate-voltage column written in millivolts: the data check reports an error, not a
+  // warning.
+  const lines = readFileSync('e2e/fixtures/demo-coarse.mostab.csv', 'utf8')
+    .split('\n')
+    .map((l) => {
+      if (!/^[\d.]/.test(l)) return l;
+      const cells = l.split(',');
+      cells[3] = String(Number(cells[3]) * 1000);
+      return cells.join(',');
+    });
+  await page.goto('/');
+  await page.locator('.load input[type=file]').setInputFiles({
+    name: 'demo-mv.mostab.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(lines.join('\n')),
+  });
+  await confirmImport(page);
+  const qa = page.locator('[data-qa]');
+  const toggle = qa.locator('[data-qa-toggle]');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(qa.locator('[data-qa-mark]')).toHaveAttribute('data-qa-mark', 'error');
+  await expect(qa.locator('[data-qa-mark]')).toHaveText('✗');
+  await expect(qa.locator('[data-qa-count]')).toContainText('1 error');
+  await expect(toggle).toHaveAccessibleName(/1 error/);
+
+  // On a phone the line is cut short before the count is: the count is shown whole.
+  await page.setViewportSize({ width: 400, height: 800 });
+  await expect.poll(async () => (await qa.boundingBox())!.height).toBeLessThanOrEqual(30);
+  const count = qa.locator('[data-qa-count]');
+  const [c, t] = [(await count.boundingBox())!, (await toggle.boundingBox())!];
+  expect(c.x + c.width).toBeLessThanOrEqual(t.x + t.width);
+  expect(await count.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
 });
