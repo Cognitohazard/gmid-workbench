@@ -2414,6 +2414,10 @@
 {#snippet paramRow(p: SheetVar)}
   {@const key = `param:${p.name}`}
   {@const out = engineSolved(p) ? undefined : outsideMarks.get(p.name)}
+  <!-- The field grows to its text, so a long unit (30 nV/sqrt(Hz)) is never cut. -->
+  {@const shown = notFound(p)
+    ? '—'
+    : fieldText(engineSolved(p) ? (result?.values[p.name] ?? p.value) : p.value, p.unit)}
   <div class="sfield">
     <div
       class="svar fld"
@@ -2450,11 +2454,11 @@
         aria-label="{p.name}{p.unit ? ` (${p.unit})` : ''}"
         readonly={engineSolved(p)}
         tabindex={engineSolved(p) ? -1 : undefined}
+        class:out={!!out}
         title={solvedHelp(p)}
         use:fieldMark={p.value}
-        value={notFound(p)
-          ? '—'
-          : fieldText(engineSolved(p) ? (result?.values[p.name] ?? p.value) : p.value, p.unit)}
+        value={shown}
+        style:min-width="{shown.length + 2}ch"
         onchange={(e) =>
           commitEng(
             e.currentTarget,
@@ -2483,6 +2487,11 @@
           }}
         />
       {/if}
+      {#if out}
+        <span class="rng out vout" data-outside={p.name}
+          >! outside {out.device}'s tables: {outsideSpan(out)}</span
+        >
+      {/if}
     </div>
     {#if engineSolved(p)}
       {@const r = searchOf(p.name)}
@@ -2503,11 +2512,6 @@
       {:else}
         <span class="rng ssweep" data-sweep-note={p.name}>sweep {sweepSpan(p)}</span>
       {/if}
-    {/if}
-    {#if out}
-      <span class="rng out vout" data-outside={p.name}
-        >! outside {out.device}'s tables: {outsideSpan(out)}</span
-      >
     {/if}
     {#if p.note && opened.has(key)}<p class="snote pnote" data-note={p.name}>
         {@html mathText(p.note)}
@@ -3603,7 +3607,9 @@
                           aria-expanded={opened.has(key)}
                           data-note-toggle={r.id}
                           onclick={() => toggleOpen(key)}>{r.id}</button
-                        >{:else}<b class="rid">{r.id}</b>{/if}</td
+                        >{:else}<b class="rid">{r.id}</b>{/if}<span class="m relsub req"
+                        >{@html qFormula(r.text)}</span
+                      ></td
                     >
                     <td class="m rel"><span class="req">{@html qFormula(r.text)}</span></td>
                     {#if r.status === 'na'}
@@ -4414,20 +4420,23 @@
   }
   .svar {
     display: flex;
+    flex-wrap: wrap;
     width: 100%;
     align-items: center;
     gap: var(--s-1);
   }
+  /* The name and its unit wrap rather than being cut: a long unit (V/sqrt(Hz)) takes a second
+     line. */
   .vn {
     flex: 1 1 auto;
     min-width: 0;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    overflow-wrap: anywhere;
+    line-height: 1.3;
   }
   .vn i {
     font-style: normal;
     margin-left: var(--s-1);
+    white-space: nowrap;
   }
   /* The field look is the shared .fld; here only the panel's text scale. */
   .svar .num {
@@ -4437,7 +4446,7 @@
   }
   /* A typed value outside the table that reads it names the range the table holds, under it. */
   .vout {
-    display: block;
+    flex-basis: 100%;
   }
   .svar .num.solved {
     cursor: default;
@@ -4487,7 +4496,11 @@
       grid-template-columns: minmax(0, 1fr);
     }
   }
-  /* A row never spills into its neighbour: what does not fit wraps inside it. */
+  /* A row never spills into its neighbour: what does not fit wraps inside it. Its controls draw
+     their focus ring inside their own edge, so the clip never cuts it. */
+  .suse :focus-visible {
+    outline-offset: -2px;
+  }
   .suse {
     display: flex;
     flex-direction: column;
@@ -4751,6 +4764,45 @@
   }
   .srules td.rworst.neg {
     color: var(--fail);
+  }
+  /* On a narrow panel the relation moves under the check's name, so the value, margin and
+     worst stay in view; the worst wraps rather than running off the edge. */
+  .relsub {
+    display: none;
+  }
+  @container (max-width: 40rem) {
+    .srules td.rel {
+      display: none;
+    }
+    .srules td.name {
+      white-space: normal;
+      min-width: 7rem;
+      padding-block: var(--s-0);
+    }
+    .srules .rid {
+      white-space: nowrap;
+    }
+    .relsub {
+      display: block;
+      font-size: var(--head);
+      line-height: 1.3;
+      color: var(--muted);
+      overflow-wrap: anywhere;
+    }
+    .srules td.rbar .bar {
+      width: 2.5rem;
+    }
+  }
+  @container (max-width: 28rem) {
+    .srules td.rbar {
+      display: none;
+    }
+    .srules td.rworst {
+      max-width: none;
+      min-width: 5rem;
+      white-space: normal;
+      line-height: 1.3;
+    }
   }
   /* A check's name opens its note, in a row of its own under it. */
   .rnote,
