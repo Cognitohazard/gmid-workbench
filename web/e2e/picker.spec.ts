@@ -37,7 +37,7 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
 
   await page.goto('/');
   await loadDemo(page);
-  await expect(page.locator('.grid .panel')).toHaveCount(5); // canonical preset
+  await expect(page.locator('.grid .panel')).toHaveCount(4); // canonical preset
 
   // A sheet panel of the designer's own, to prove the picker never writes into one. Pinned by
   // INDEX, not `.last()`: locators re-resolve on every use, so `.last()` would silently become
@@ -45,7 +45,7 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
   // aimed at that one. Asserted on `.shead strong` (the title), never on `.shead`, whose sheet
   // <select> lists every library title and so satisfies a text match on any sheet panel.
   await addSheet(page);
-  const own = page.locator('.grid .panel').nth(5);
+  const own = page.locator('.grid .panel').nth(4);
   await expect(own.locator('.shead strong')).toHaveText('Single NMOS gm/ID sizing');
 
   await page.locator('[data-view="picker"]').click();
@@ -200,8 +200,8 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
   expect(knobValue).toBeTruthy();
 
   await row.locator('button.open').click();
-  await expect(page.locator('.grid .panel')).toHaveCount(7);
-  const opened = page.locator('.grid .panel').nth(6);
+  await expect(page.locator('.grid .panel')).toHaveCount(6);
+  const opened = page.locator('.grid .panel').nth(5);
   await expect(opened.locator('.shead strong')).toHaveText('Two-stage Miller OTA');
   // The row reads the knob as the field does, through the one formatter: the same number and
   // prefix, with the unit the field's label carries.

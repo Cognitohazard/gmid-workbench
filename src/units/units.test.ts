@@ -159,6 +159,12 @@ describe('formatAxisTicks', () => {
     expect(formatAxisTicks([-20e-3, 0, 20e-3])).toEqual(['-20 m', '0', '20 m']);
     expect(formatAxisTicks([1, NaN])).toEqual(['1', null]);
     expect(formatAxisTicks([2.7e-17, 0.2, 0.4])).toEqual(['0', '200 m', '400 m']);
+    // A column of measured values keeps its figures: 66.0, not 66.
+    expect(formatAxisTicks([194e-6, 66e-6, 0.661e-6], 3, true)).toEqual([
+      '194 µ',
+      '66.0 µ',
+      '0.661 µ',
+    ]);
   });
 });
 

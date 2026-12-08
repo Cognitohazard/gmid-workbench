@@ -9,6 +9,8 @@
   import {
     VERDICT_WORDS,
     formatQuantity,
+    formatAxisTicks,
+    spellUnit,
     type DesignVerdict,
     type OutsideTable,
     type SheetSweep2,
@@ -290,56 +292,50 @@
     );
   }
 
-  const PREFIX: Record<number, string> = {
-    [-15]: 'f',
-    [-12]: 'p',
-    [-9]: 'n',
-    [-6]: 'µ',
-    [-3]: 'm',
-    0: '',
-    3: 'k',
-    6: 'M',
-    9: 'G',
-  };
   /**
-   * An axis written as a reader writes one: round tick values, plain numbers, and the unit with its
-   * SI prefix in the title (L in µm: 0.5, 1, 1.5, 2). A reciprocal or compound unit is written as
-   * it is, with plain values. Each tick sits where its value falls along the cells.
+   * An axis written as every chart writes one: the title carries the base unit, and every tick
+   * the prefix of the largest (formatAxisTicks), at round values (L in m: 500 n, 1 µ, 1.5 µ, 2 µ).
+   * Each tick sits where its value falls along the cells.
    */
   function axisOf(
     vals: readonly number[],
     unit: string,
-  ): { unit: string; ticks: { at: number; text: string }[] } {
+  ): { unit: string; ticks: { at: number; text: string; edge: '' | 'lo' | 'hi' }[] } {
     const n = vals.length;
     if (!n) return { unit, ticks: [] };
     const lo = vals[0];
     const hi = vals[n - 1];
-    const plain = !unit || unit.includes('/') || unit === '1';
-    const big = Math.max(Math.abs(lo), Math.abs(hi));
-    const e3 =
-      plain || !(big > 0) ? 0 : Math.max(-15, Math.min(9, Math.floor(Math.log10(big) / 3) * 3));
-    const f = 10 ** e3;
-    const a = lo / f;
-    const b = hi / f;
-    const span = b - a;
-    const out: { at: number; text: string }[] = [];
-    if (!(span > 0))
-      return {
-        unit: PREFIX[e3] + unit,
-        ticks: [{ at: 0.5, text: String(Number(a.toPrecision(3))) }],
-      };
-    const raw = span / 4;
-    const mag = 10 ** Math.floor(Math.log10(raw));
-    const norm = raw / mag;
-    const step = (norm < 1.5 ? 1 : norm < 3 ? 2 : norm < 7 ? 5 : 10) * mag;
-    for (let t = Math.ceil(a / step - 1e-9) * step; t <= b + step * 1e-9; t += step) {
-      const frac = (t - a) / span;
-      out.push({ at: (0.5 + frac * (n - 1)) / n, text: String(Number(t.toPrecision(6))) });
+    const span = hi - lo;
+    const at: number[] = [];
+    const pos: number[] = [];
+    if (!(span > 0)) {
+      at.push(lo);
+      pos.push(0.5);
+    } else {
+      const raw = span / 4;
+      const mag = 10 ** Math.floor(Math.log10(raw));
+      const norm = raw / mag;
+      const step = (norm < 1.5 ? 1 : norm < 3 ? 2 : norm < 7 ? 5 : 10) * mag;
+      for (let k = Math.ceil(lo / step - 1e-9); k * step <= hi + step * 1e-9; k++) {
+        at.push(k * step);
+        pos.push((0.5 + ((k * step - lo) / span) * (n - 1)) / n);
+      }
     }
-    return { unit: (plain ? '' : PREFIX[e3]) + unit, ticks: out };
+    const texts = formatAxisTicks(at);
+    return {
+      unit,
+      ticks: at.map((_, i) => ({
+        at: pos[i],
+        text: (texts[i] ?? '').replace(/-/g, '−'),
+        // A tick near an end of the plane is set inside it, so its label is not cut.
+        edge: pos[i] < 0.06 ? 'lo' : pos[i] > 0.94 ? 'hi' : '',
+      })),
+    };
   }
-  const xAxis = $derived(axisOf(map.x, map.unitX));
-  const yAxis = $derived(axisOf(map.y, map.unitY));
+  // The unit as the sweep chart's title spells it (Ω, √Hz); a pure number has none.
+  const titleUnit = (u: string): string => (!u || u === '1' ? '' : spellUnit(u));
+  const xAxis = $derived(axisOf(map.x, titleUnit(map.unitX)));
+  const yAxis = $derived(axisOf(map.y, titleUnit(map.unitY)));
 
   /** A legend swatch painted as the map paints that cell. */
   function swatch(
@@ -402,7 +398,7 @@
       {yName}{#if yAxis.unit}&nbsp;({yAxis.unit}){/if}
     </div>
     <div class="yticks" aria-hidden="true">
-      {#each yAxis.ticks as t (t.text)}
+      {#each yAxis.ticks as t (t.at)}
         <span style:bottom="{t.at * 100}%">{t.text}</span>
       {/each}
     </div>
@@ -427,8 +423,10 @@
       }}
     ></canvas>
     <div class="xticks" aria-hidden="true">
-      {#each xAxis.ticks as t (t.text)}
-        <span style:left="{t.at * 100}%">{t.text}</span>
+      {#each xAxis.ticks as t (t.at)}
+        <span style:left="{t.at * 100}%" class:lo={t.edge === 'lo'} class:hi={t.edge === 'hi'}
+          >{t.text}</span
+        >
       {/each}
     </div>
     <div class="xtitle" data-axis-title="x">
@@ -504,7 +502,7 @@
   }
   .yticks span,
   .xticks span {
-    font-family: var(--mono);
+    font-family: var(--sans);
     font-size: calc(0.68rem * var(--text-scale));
     color: var(--muted);
     white-space: nowrap;
@@ -527,6 +525,12 @@
     position: absolute;
     top: 0.1rem;
     transform: translateX(-50%);
+  }
+  .xticks span.lo {
+    transform: none;
+  }
+  .xticks span.hi {
+    transform: translateX(-100%);
   }
   .xtitle {
     grid-row: 3;
