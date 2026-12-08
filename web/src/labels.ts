@@ -226,12 +226,16 @@ const RATIO_ZERO = 0.005;
 /** Whether a ratio reads as zero at the two decimals its column is read to. */
 export const isRatioZero = (v: number): boolean => Math.abs(v) < RATIO_ZERO;
 
-/** A pure number — a relative change per relative change — to three significant figures with its
- *  sign, in plain decimals: an SI prefix on a ratio would read as a unit (`7.12m` as milli). A value
- *  that is zero at the column's two decimals reads 0.00, with no sign; any other is not rounded
- *  further. */
+/** A pure number — a relative change per relative change — to two decimals with its sign, the
+ *  true minus for a negative one, in plain decimals: an SI prefix on a ratio would read as a unit
+ *  (`7.12m` as milli). A value that is zero at two decimals reads 0.00, with no sign. Display
+ *  only: a netlist or an export writes the ASCII minus. */
 export const signedRatio = (v: number): string =>
-  isRatioZero(v) ? '0.00' : `${v > 0 ? '+' : ''}${String(Number(v.toPrecision(3)))}`;
+  !Number.isFinite(v)
+    ? String(v)
+    : isRatioZero(v)
+      ? '0.00'
+      : `${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(2)}`;
 
 /** A namespace unit as a reader writes it (the core's spellUnit). */
 const readUnit = spellUnit;

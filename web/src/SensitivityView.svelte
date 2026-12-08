@@ -4,7 +4,7 @@
   // knob, taken by central difference. The limiting requirement's column also gives its margin
   // change for the +1 % step, and the rows are ranked by how far a step moves that margin. A cell of
   // 0.00 is shown faint rather than left empty, so a knob that does nothing visibly does nothing; a
-  // cell with no number is empty and says why under the pointer. The Probe column chooses which
+  // cell with no number opens its reason on a click. The Probe column chooses which
   // knobs are probed: an unticked knob keeps its row, faint, and is left out of the next probe.
   import {
     RANGE_END_SEP,
@@ -16,7 +16,8 @@
   } from '@gmid/mostab-core';
   import { CONTROL_HELP } from './help';
   import { fieldText } from './eng';
-  import { isRatioZero } from './labels';
+  import { isRatioZero, signedRatio } from './labels';
+  import Why from './Why.svelte';
 
   let {
     rows,
@@ -123,17 +124,13 @@
     return { probed, blocked, left };
   });
 
-  /** A relative sensitivity to two decimals, with its sign. */
-  const signed2 = (v: number): string =>
-    isRatioZero(v) ? '0.00' : `${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(2)}`;
-
   function cell(row: SheetSensitivity, id: string): { text: string; zero: boolean; why: string } {
     const c = row.checks.find((x) => x.id === id);
     if (c?.relPerPct !== undefined)
       return {
-        text: signed2(c.relPerPct),
+        text: signedRatio(c.relPerPct),
         zero: isRatioZero(c.relPerPct),
-        why: `${checkText(id)} moves ${signed2(c.relPerPct)} % for 1 % of ${knobText(row.param)}.`,
+        why: `${checkText(id)} moves ${signedRatio(c.relPerPct)} % for 1 % of ${knobText(row.param)}.`,
       };
     return { text: '', zero: false, why: c?.why ?? row.error ?? 'no slope was taken' };
   }
@@ -204,27 +201,29 @@
         {#each ranked.probed as k (k.row.param)}
           <tr data-knob={k.row.param}>
             {@render probe(k.row.param)}
-            <td class="l" title={k.row.error ?? ''}
+            <td class="l"
               >{knobText(k.row.param)}{#if unitOf(k.row.param)}&nbsp;<span class="u"
                   >{unitOf(k.row.param)}</span
-                >{/if}</td
+                >{/if}{#if k.row.error}<Why text={k.row.error} />{/if}</td
             >
             <td class="l" data-helps>{helps(k.plus, k.minus)}</td>
             <td data-value>{knobValue(k.row.param, k.row.value)}</td>
             <td data-step>{knobStep(k.row.param, k.row.value, k.row.step)}</td>
             {#each columns as id, i (id)}
               {@const c = cell(k.row, id)}
-              <td class:lim={i === 0} class:zero={c.zero} class:none={!c.text} title={c.why}
-                >{c.text}</td
-              >
+              {#if c.text}
+                <td class:lim={i === 0} class:zero={c.zero} title={c.why}>{c.text}</td>
+              {:else}
+                <td class:lim={i === 0} class="none" data-empty-cell><Why text={c.why} /></td>
+              {/if}
               {#if i === 0}
+                {@const stepNote = stepWhy(k.row, k.plus)}
                 <td
                   class="lim"
                   class:up={k.plus > 0}
                   class:dn={k.plus < 0}
-                  title={stepWhy(k.row, k.plus)}
                   data-margin-step={Number.isFinite(k.plus) ? Math.abs(k.plus) : ''}
-                  >{signedSI(k.plus)}</td
+                  >{signedSI(k.plus)}{#if stepNote}<Why text={stepNote} />{/if}</td
                 >
               {/if}
             {/each}

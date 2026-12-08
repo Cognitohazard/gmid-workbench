@@ -344,6 +344,39 @@ input[aria-invalid='true'] {
   border-color: var(--fail);
   background: var(--fail-tint);
 }
+/* ---------- A note that opens on a click: the reason a value is missing, or the detail behind a
+   cell. A disclosure (details/summary), so it is reached by keyboard and touch, never only under
+   the pointer. .cwhy sits inline in a row or cell until it is opened. */
+.swhy > summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-size: calc(0.75rem * var(--text-scale));
+}
+.swhy[open] > summary {
+  margin-bottom: var(--s-1);
+}
+.cwhy {
+  display: inline;
+}
+.cwhy[open] {
+  display: block;
+  white-space: normal;
+}
+.cwhy p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+/* In a table of numbers (.cell) the reason reads as words, to a readable width. */
+.cwhy.cell > summary,
+.cwhy.cell p {
+  font-family: var(--sans);
+}
+.cwhy.cell[open] p {
+  max-width: 22rem;
+  text-align: left;
+  color: var(--muted);
+}
+
 /* The reason a committed field refused its entry, laid just under the field (eng.ts). */
 .field-reason {
   position: absolute;
