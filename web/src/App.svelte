@@ -143,7 +143,6 @@
     UNDECLARED,
   } from './processswitch';
   import { sheetRefIndex } from './sheetlib.svelte';
-  import { disabledWhy } from './disabled';
 
   // The device-level core is the single source of truth. Devices are loaded at runtime by
   // importing a mostab file; the app boots EMPTY (no built-in data) and shows a load prompt
