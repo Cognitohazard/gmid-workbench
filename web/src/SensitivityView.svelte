@@ -20,6 +20,7 @@
     params,
     checkText,
     whyText,
+    at,
   }: {
     rows: SheetSensitivity[];
     /** The check the knobs are ranked against: the one that limits the design. */
@@ -30,6 +31,8 @@
     checkText: (id: string) => string;
     /** A reason a knob could not be probed, in the sheet's words. */
     whyText: (why: string) => string;
+    /** The condition the design was probed at. */
+    at: string;
   } = $props();
 
   /** Below this a relative sensitivity reads as zero. */
@@ -52,8 +55,9 @@
     return [focus.id, ...own.filter((id) => id !== focus.id)];
   });
 
-  /** The probed knobs, ranked by how far one step moves the limiting check's margin; the knobs
-   *  that could not be probed follow, with the reason. */
+  /** The probed knobs, ranked by how far one step up moves the limiting check's margin (the
+   *  column the table shows; a step down where no step up could be taken); the knobs that could not
+   *  be probed follow, with the reason. */
   const ranked = $derived.by(() => {
     const reach = (v: number): number => (Number.isFinite(v) ? Math.abs(v) : 0);
     const probed: { row: SheetSensitivity; plus: number; minus: number; mag: number }[] = [];
@@ -65,7 +69,7 @@
           row,
           plus: c.deltaPlus,
           minus: c.deltaMinus,
-          mag: Math.max(reach(c.deltaPlus), reach(c.deltaMinus)),
+          mag: Number.isFinite(c.deltaPlus) ? Math.abs(c.deltaPlus) : reach(c.deltaMinus),
         });
       else
         blocked.push({
@@ -112,7 +116,9 @@
 </script>
 
 <div class="sens" class:failing={focus.marginPct < 0} data-sensitivity-view>
-  <span class="glabel" title={CONTROL_HELP.sensitivity}>Sensitivity</span>
+  <span class="glabel" title={CONTROL_HELP.sensitivity}
+    >Sensitivity{#if at}&nbsp;at {at}{/if}</span
+  >
   <p class="cap">
     Percent change of each checked quantity for a 1 % larger knob. The limiting requirement,
     <b>{checkText(focus.id)}</b>, also gives its margin change for that step; rows are ranked by it.
@@ -122,6 +128,7 @@
       <thead>
         <tr>
           <th class="l">Knob</th>
+          <th class="l">Helps the limit</th>
           <th>Value</th>
           <th>Step</th>
           {#each columns as id, i (id)}
@@ -130,13 +137,13 @@
             >
             {#if i === 0}<th class="lim">margin, +1 %</th>{/if}
           {/each}
-          <th class="l">Helps the limit</th>
         </tr>
       </thead>
       <tbody>
         {#each ranked.probed as k (k.row.param)}
           <tr data-knob={k.row.param}>
             <td class="l" title={k.row.error ?? ''}><code>{k.row.param}</code></td>
+            <td class="l" data-helps>{helps(k.plus, k.minus)}</td>
             <td>{valueWithUnit(k.row.value, unitOf(k.row.param))}</td>
             <td>{valueWithUnit(k.row.step, unitOf(k.row.param))}</td>
             {#each columns as id, i (id)}
@@ -150,11 +157,11 @@
                   class:up={k.plus > 0}
                   class:dn={k.plus < 0}
                   title={stepWhy(k.row, k.plus)}
-                  data-margin-step>{signedSI(k.plus)}</td
+                  data-margin-step={Number.isFinite(k.plus) ? Math.abs(k.plus) : ''}
+                  >{signedSI(k.plus)}</td
                 >
               {/if}
             {/each}
-            <td class="l" data-helps>{helps(k.plus, k.minus)}</td>
           </tr>
         {/each}
         {#each ranked.blocked as b (b.row.param)}
@@ -173,6 +180,7 @@
 
 <style>
   .sens {
+    flex: none;
     display: flex;
     flex-direction: column;
     gap: 0.2rem;
@@ -191,9 +199,12 @@
     font-size: calc(0.76rem * var(--text-scale));
     color: var(--muted);
   }
+  /* The table scrolls sideways inside the card where it is wider, with its scrollbar shown. */
   .scroll {
     overflow-x: auto;
     max-width: 100%;
+    scrollbar-gutter: stable;
+    padding-bottom: 0.2rem;
   }
   table {
     border-collapse: collapse;

@@ -1703,7 +1703,12 @@ test('design sheet: the sensitivity readout ranks the knobs that move the bindin
   await expect(rows.first().locator('[data-helps]')).toHaveText(/^[↑↓] (raise|lower)$/);
   await expect(rows.first().locator('[data-margin-step]')).toHaveText(/^[+−]/);
   // The limiting requirement leads the columns.
-  await expect(sens.locator('thead th').nth(3)).toContainText('headroom');
+  await expect(sens.locator('thead th').nth(4)).toContainText('headroom');
+  // Ranked by the size of the limiting margin's change for the step up, largest first.
+  const steps = await sens
+    .locator('[data-margin-step]')
+    .evaluateAll((els) => els.map((e) => Number(e.getAttribute('data-margin-step'))));
+  expect(steps).toEqual([...steps].sort((a, b) => b - a));
   // It fails here, so its columns are tinted as failing; L does nothing to headroom, and says so
   // with a faint zero rather than an empty cell.
   await expect(sens).toHaveClass(/failing/);
@@ -2296,7 +2301,7 @@ test('design sheet: a sweep across the end of the table says where the table end
   const box = (await canvas.boundingBox())!;
   await canvas.hover({ position: { x: box.width - 3, y: box.height / 2 } });
   // The cell's place and verdict, then its read beyond the table.
-  await expect(canvas).toHaveAttribute('title', /^VD = [^\n]+: undetermined\nvds = /);
+  await expect(canvas).toHaveAttribute('title', /^VD = [^\n]+: undetermined\n(?:[^\n]+\n)?vds = /);
   await canvas.hover({ position: { x: 3, y: box.height / 2 } });
   await expect(canvas).toHaveAttribute(
     'title',

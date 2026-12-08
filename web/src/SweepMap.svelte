@@ -52,8 +52,8 @@
     Record<Exclude<DesignVerdict, 'feasible'> | 'unmeasured', { fill: string; ink: string }>
   > = {
     'non-compliant': { fill: '--fail-tint', ink: '--fail' },
-    infeasible: { fill: '--fail-tint', ink: '--fail' },
-    undetermined: { fill: '--und-tint', ink: '--und' },
+    infeasible: { fill: '--bg', ink: '--ink' },
+    undetermined: { fill: '--muted', ink: '--muted' },
     unmeasured: { fill: '--ok-tint', ink: '--ok' },
   };
   type CellVerdict = keyof typeof CELL;
@@ -163,7 +163,10 @@
     }
     const v = look.verdict ?? 'undetermined';
     const c = CELL[v];
-    ctx.fillStyle = token(cs, c.fill);
+    // Undetermined is a true grey, a quarter of the muted ink on the ground, so it cannot be read as
+    // the faint end of the margin's hue.
+    ctx.fillStyle =
+      v === 'undetermined' ? mix(token(cs, '--bg'), token(cs, '--muted'), 0.25) : token(cs, c.fill);
     ctx.fillRect(x, y, w, h);
     if (v !== 'unmeasured') drawPattern(ctx, LOOK[v].pattern, x, y, w, h, token(cs, c.ink), 6);
   }
@@ -287,12 +290,56 @@
     );
   }
 
-  /** The tick positions along an axis: about five, at cell centres. */
-  const ticks = (n: number): number[] => {
-    if (n <= 1) return [0];
-    const k = Math.min(n, 5);
-    return [...new Set(Array.from({ length: k }, (_, i) => Math.round((i * (n - 1)) / (k - 1))))];
+  const PREFIX: Record<number, string> = {
+    [-15]: 'f',
+    [-12]: 'p',
+    [-9]: 'n',
+    [-6]: 'µ',
+    [-3]: 'm',
+    0: '',
+    3: 'k',
+    6: 'M',
+    9: 'G',
   };
+  /**
+   * An axis written as a reader writes one: round tick values, plain numbers, and the unit with its
+   * SI prefix in the title (L in µm: 0.5, 1, 1.5, 2). A reciprocal or compound unit is written as
+   * it is, with plain values. Each tick sits where its value falls along the cells.
+   */
+  function axisOf(
+    vals: readonly number[],
+    unit: string,
+  ): { unit: string; ticks: { at: number; text: string }[] } {
+    const n = vals.length;
+    if (!n) return { unit, ticks: [] };
+    const lo = vals[0];
+    const hi = vals[n - 1];
+    const plain = !unit || unit.includes('/') || unit === '1';
+    const big = Math.max(Math.abs(lo), Math.abs(hi));
+    const e3 =
+      plain || !(big > 0) ? 0 : Math.max(-15, Math.min(9, Math.floor(Math.log10(big) / 3) * 3));
+    const f = 10 ** e3;
+    const a = lo / f;
+    const b = hi / f;
+    const span = b - a;
+    const out: { at: number; text: string }[] = [];
+    if (!(span > 0))
+      return {
+        unit: PREFIX[e3] + unit,
+        ticks: [{ at: 0.5, text: String(Number(a.toPrecision(3))) }],
+      };
+    const raw = span / 4;
+    const mag = 10 ** Math.floor(Math.log10(raw));
+    const norm = raw / mag;
+    const step = (norm < 1.5 ? 1 : norm < 3 ? 2 : norm < 7 ? 5 : 10) * mag;
+    for (let t = Math.ceil(a / step - 1e-9) * step; t <= b + step * 1e-9; t += step) {
+      const frac = (t - a) / span;
+      out.push({ at: (0.5 + frac * (n - 1)) / n, text: String(Number(t.toPrecision(6))) });
+    }
+    return { unit: (plain ? '' : PREFIX[e3]) + unit, ticks: out };
+  }
+  const xAxis = $derived(axisOf(map.x, map.unitX));
+  const yAxis = $derived(axisOf(map.y, map.unitY));
 
   /** A legend swatch painted as the map paints that cell. */
   function swatch(
@@ -352,11 +399,11 @@
   {/if}
   <div class="plane smap">
     <div class="ytitle" data-axis-title="y">
-      {yName}{#if map.unitY}&nbsp;({map.unitY}){/if}
+      {yName}{#if yAxis.unit}&nbsp;({yAxis.unit}){/if}
     </div>
     <div class="yticks" aria-hidden="true">
-      {#each ticks(ny) as i (i)}
-        <span style:bottom="{((i + 0.5) / ny) * 100}%">{fmtY(map.y[i])}</span>
+      {#each yAxis.ticks as t (t.text)}
+        <span style:bottom="{t.at * 100}%">{t.text}</span>
       {/each}
     </div>
     <canvas
@@ -380,17 +427,12 @@
       }}
     ></canvas>
     <div class="xticks" aria-hidden="true">
-      {#each ticks(nx) as i (i)}
-        <!-- The last tick ends at the plane's edge rather than past it. -->
-        <span
-          style:left={i === nx - 1 && nx > 1 ? undefined : `${((i + 0.5) / nx) * 100}%`}
-          style:right={i === nx - 1 && nx > 1 ? '0' : undefined}
-          style:transform={i === nx - 1 && nx > 1 ? 'none' : undefined}>{fmtX(map.x[i])}</span
-        >
+      {#each xAxis.ticks as t (t.text)}
+        <span style:left="{t.at * 100}%">{t.text}</span>
       {/each}
     </div>
     <div class="xtitle" data-axis-title="x">
-      {xName}{#if map.unitX}&nbsp;({map.unitX}){/if}
+      {xName}{#if xAxis.unit}&nbsp;({xAxis.unit}){/if}
     </div>
   </div>
   {#if !map.value}
@@ -409,7 +451,9 @@
       <span data-legend="design"><i class="outline"></i>the design as set</span>
     </div>
     <p class="cap" data-map-caption>
-      {#if failing.length}
+      {#if failing.length === 1}
+        The requirement that fails on this plane is {failing[0]}.
+      {:else if failing.length}
         The requirements that fail on this plane are {failing.join(' and ')}.
       {:else}
         No hard requirement fails on this plane.

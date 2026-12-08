@@ -3231,6 +3231,7 @@
         params={cfg.params}
         checkText={checkIdText}
         whyText={(why) => namingRangeEnds(why, endNames)}
+        at={refKey ? condLabel(refKey) : ''}
       />
     {:else if sens}
       <p class="feas">No hard check reports a finite margin to rank the knobs against.</p>
