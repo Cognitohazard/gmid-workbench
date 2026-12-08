@@ -125,7 +125,7 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
   blockSimplification:
     'Declare a simplification on this block: it covers the block and the blocks below it, and is nearer than the sheet’s. The typed form holds each covered drain at the voltage typed, in the sign its table keeps, so it belongs on a block of one channel type. Left to inherit, the block is covered by the declaration above it, if any.',
   blockDevice:
-    'Size this block against a specific loaded device — load the other table first (devices accumulate in the bar below the toolbar), then pick it here (e.g. the PMOS table for a mirror load). Left unset, a block inherits its parent’s device: the active device for a block on the sheet itself, the enclosing block’s for one nested inside another. A block inside a referenced sheet belongs to that sheet and cannot be rebound here — detach the reference to make it local.',
+    'Size this block against a specific loaded device — load the other table first (Load tables in the header; loaded tables accumulate, and the Viewer row’s Device select lists every device), then pick it here (e.g. the PMOS table for a mirror load). Left unset, a block inherits its parent’s device: the active device for a block on the sheet itself, the enclosing block’s for one nested inside another. A block inside a referenced sheet belongs to that sheet and cannot be rebound here — detach the reference to make it local.',
   // design-sheet vocabulary (check kinds, statuses, composition, bias, param roles)
   checkKind: `A physical or spec requirement is hard, and a ${VERDICT_WORDS.feasible} design meets every hard requirement. An advisory requirement is shown and never decides the verdict.`,
   amber:
