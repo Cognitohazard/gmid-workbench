@@ -10,6 +10,7 @@ import {
   dimensionName,
   extraScalar,
   deviceIdentityOf,
+  spiceModelName,
   deviceUidOf,
   groupDevices,
   pdkOf,
@@ -79,14 +80,14 @@ export function benchDevices(
     : merged;
 }
 
-/** The device name a stored binding carries, as a SPICE model name reads it: letters, digits and
- *  underscores only. Used where the device is not loaded, so there is no device to read it off. */
+/** The device name a stored binding carries, as a SPICE model name (spiceModelName): the name a
+ *  loaded device of it would be written under. Used where the device is not loaded, so there is no
+ *  device to read it off. */
 export function bindingModelName(binding: string): string {
   const id = binding.startsWith(FAMILY_PREFIX)
     ? deviceIdentityOf(binding.slice(FAMILY_PREFIX.length))
     : undefined;
-  const name = (id?.device || binding).replace(/[^A-Za-z0-9_]+/g, '_').replace(/^_+|_+$/g, '');
-  return name || 'unloaded';
+  return spiceModelName(id?.device || binding);
 }
 
 /**
