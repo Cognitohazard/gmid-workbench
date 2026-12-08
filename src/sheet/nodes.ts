@@ -2022,6 +2022,7 @@ export function selectorSources(
   doc: SheetDoc,
   table: DeviceTable | undefined,
   resolve: ((id: string) => DeviceTable | undefined) | undefined,
+  depth = 0,
 ): SelectorSource[] {
   const declared = doc.params.filter((p) => isSelector(doc, p));
   if (!declared.length) return [];
@@ -2035,9 +2036,16 @@ export function selectorSources(
           list.push({ device, table: t.id.device, sign: axisDirection(t, 'vgs') });
       }
     }
-    if (chain.length >= MAX_BLOCK_DEPTH) return;
-    for (const b of Array.isArray(d.blocks) ? d.blocks : [])
-      if (b?.doc) visit(b.doc, [...chain, b], b.device !== undefined ? resolve?.(b.device) : t);
+    // Only the blocks the evaluation sizes (evalBlocks): one named once, whose sheet it reads,
+    // within the nesting limit, and whose binding resolves.
+    if (depth + chain.length >= MAX_BLOCK_DEPTH) return;
+    const seen = new Set<string>();
+    for (const b of Array.isArray(d.blocks) ? d.blocks : []) {
+      if (!b?.doc || !b.name?.trim() || seen.has(b.name) || formatOf(b.doc) === 'unknown') continue;
+      seen.add(b.name);
+      const bt = b.device !== undefined ? resolve?.(b.device) : t;
+      if (bt) visit(b.doc, [...chain, b], bt);
+    }
   };
   visit(doc, [], table);
   return declared.map((p): SelectorSource => {

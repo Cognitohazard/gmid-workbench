@@ -1495,7 +1495,10 @@ function selectorSourcesOf(node: NodeRef): SelectorSource[] {
   if (!byResolver) byTable.set(table ?? NO_KEY, (byResolver = new WeakMap()));
   let out = byResolver.get(resolveDevice ?? NO_KEY);
   if (!out)
-    byResolver.set(resolveDevice ?? NO_KEY, (out = selectorSources(doc, table, resolveDevice)));
+    byResolver.set(
+      resolveDevice ?? NO_KEY,
+      (out = selectorSources(doc, table, resolveDevice, node.depth)),
+    );
   return out;
 }
 
@@ -1522,7 +1525,7 @@ function withTableSelectors(
   if (!byResolver) byTable.set(table ?? NO_KEY, (byResolver = new WeakMap()));
   const known = byResolver.get(resolve ?? NO_KEY);
   if (known) return known;
-  const sources = selectorSources(doc, table, resolve);
+  const sources = selectorSources(doc, table, resolve, depth);
   const set = new Map(
     sources.flatMap((x) =>
       x.from === 'table' && x.value !== x.declared ? [[x.name, x.value]] : [],
@@ -1531,7 +1534,7 @@ function withTableSelectors(
   const blocks =
     depth < MAX_BLOCK_DEPTH && Array.isArray(doc.blocks)
       ? doc.blocks.map((b) =>
-          b?.doc
+          b?.doc && (b.device === undefined || resolve?.(b.device))
             ? withBlockDoc(
                 b,
                 withTableSelectors(
@@ -2681,9 +2684,11 @@ function evaluateOnce(
           ? undefined
           : why !== undefined
             ? `"${from}", ${UNSEARCHED_CLAUSE[why](from)}`
-            : doc.params.some((p) => p.name === from)
-              ? `"${from}", which the engine did not find`
-              : `block "${from}"`;
+            : selectors.some((x) => x.name === from && x.from === 'conflict')
+              ? `"${from}", an axis-sign selector whose tables run opposite ways`
+              : doc.params.some((p) => p.name === from)
+                ? `"${from}", which the engine did not find`
+                : `block "${from}"`;
     return origin ? `"${n}" has no value: it follows from ${origin}` : `"${n}" has no value`;
   };
   const rollUp = (w: QAWarning): void => void warnings.push(w);
@@ -2707,7 +2712,15 @@ function evaluateOnce(
   //     direction of the tables its devices read, as T, UT and w are read from the table, and the
   //     result says so (selectorWarnings). Where none records a direction the typed value stands.
   const selectors = selectorSourcesOf(node);
-  for (const s of selectors) if (s.from === 'table') values[s.name] = s.value;
+  for (const s of selectors) {
+    if (s.from === 'table') values[s.name] = s.value;
+    // Tables that disagree leave it no value: what reads it is withheld on its own item, never
+    // evaluated at the typed value the engine just said is wrong for one of them.
+    if (s.from === 'conflict') {
+      delete values[s.name];
+      withheld.set(s.name, s.name);
+    }
+  }
   for (const w of selectorWarnings(selectors)) warn(w);
   const scope = scalarScope(values); // closes over the mutated `values`
 

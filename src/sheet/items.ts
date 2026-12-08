@@ -66,6 +66,9 @@ export const structureCause = (
  *  block's sheet. */
 function refOfCause(res: SheetResult, cause: string): ItemRef {
   if (cause === STRUCTURE) return { kind: 'sheet', path: [], name: '' };
+  // An axis-sign selector whose tables disagree: its own item carries the conflict.
+  if (res.selectors?.some((x) => x.name === cause && x.from === 'conflict'))
+    return { kind: 'value', path: [], name: cause };
   return unfoundIn(res).has(cause)
     ? { kind: 'search', path: [], name: cause }
     : { kind: 'sheet', path: cause.split('.'), name: '' };

@@ -157,8 +157,7 @@ describe('a selector whose devices are sized on tables of opposite sign', () => 
       'The verdict is undetermined, because the devices that read the axis-sign selector s are ' +
         'sized on tables of opposite sign.',
     );
-    // Its item names both tables and the change, ahead of the part the typed value put past its
-    // table.
+    // Its item names both tables and the change.
     const item = run.items?.find((i) => i.kind === 'value' && i.name === 's');
     const said = item ? describeItem(item) : undefined;
     expect(said?.lines).toEqual(
@@ -171,7 +170,60 @@ describe('a selector whose devices are sized on tables of opposite sign', () => 
     expect(said?.fix && lineText(said.fix)).toBe(
       'Size the devices that read s on tables of one convention, or give each its own selector.',
     );
-    expect(run.verdict?.failed.map((f) => f.kind)).toContain('device');
+    // What reads it waits on it: part b is never asked for a drain voltage the typed sign gives.
+    expect(run.verdict?.failed.map((f) => f.kind)).not.toContain('device');
+  });
+
+  it('gives the selector no value, so what reads it waits on it', () => {
+    const { run } = pair(table, pmos);
+    expect(run.values.s).toBeUndefined();
+    // Block a reads s and sits on a table it fits: still not evaluated at a value that is wrong
+    // for b.
+    expect(run.values.a__gm).toBeUndefined();
+    expect(run.withheld?.a__gm).toBe('s');
+  });
+
+  it('counts only devices the evaluation sizes, not one below a block whose table is missing', () => {
+    // The top's own device reads s on an N-style table; block m names a device with no table, so
+    // nothing in it is sized, and its child's signed table is no conflict.
+    const leaf: SheetDoc = {
+      title: 'g',
+      polarity: 'p',
+      params: [{ name: 'vd', value: 0.5 }],
+      givens: { L: '0.5e-6', id: '10e-6', gm_id: '10', vds: 'vd' },
+      equations: [],
+      checks: [],
+      provides: ['gm'],
+    };
+    const doc: SheetDoc = {
+      title: 'missing in between',
+      polarity: 'n',
+      formatVersion: 2,
+      params: [
+        { name: 's', value: 1, convention: 'axis-sign' },
+        { name: 'vd', value: 0.5 },
+      ],
+      givens: { L: '0.5e-6', id: '10e-6', gm_id: '10', vds: 's*vd' },
+      blocks: [
+        {
+          name: 'm',
+          device: 'missing',
+          doc: {
+            title: 'm',
+            polarity: 'n',
+            params: [{ name: 'x', value: 1 }],
+            blocks: [{ name: 'g', device: 'b', doc: leaf, params: { vd: 'x*0.5' } }],
+            equations: [],
+            checks: [],
+          },
+          params: { x: 's' },
+        },
+      ],
+      equations: [],
+      checks: [],
+    };
+    const res = evaluateSheet(doc, table, (id) => (id === 'b' ? pmos : undefined));
+    expect(res.selectors?.[0]).toMatchObject({ name: 's', from: 'table', value: 1 });
   });
 
   it('reads one value where both tables run one way', () => {
