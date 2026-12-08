@@ -2463,6 +2463,7 @@
     >
       <Picker
         {bench}
+        onSettings={() => openSettings('solver')}
         onOpen={(doc, params) => {
           addSheetPanel(doc, params);
           // The Open button is now hidden: keep the keyboard on the views, at the sheets.
