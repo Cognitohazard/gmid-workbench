@@ -45,10 +45,10 @@ You load transistor characterization tables (DC sweeps of `id`, `gm`, `gds`, …
 
 Two packages in one repository:
 
-| Package | Where | What |
-|-|-|-|
+| Package             | Where             | What                                                                                                                                                                   |
+| ------------------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `@gmid/mostab-core` | repo root, `src/` | Pure TypeScript numerics: mostab parsing/import, N-D grid interpolation, expression engine, derived quantities, lookup, sizing, noise, mismatch, QA. Zero DOM imports. |
-| `gmid-web` | `web/` | Svelte 5 + uPlot UI that consumes the core via `file:..`. |
+| `gmid-web`          | `web/`            | Svelte 5 + uPlot UI that consumes the core via `file:..`.                                                                                                              |
 
 ## Quickstart
 
@@ -79,7 +79,7 @@ copy it anywhere and open it in a browser; no server or network access is needed
 ## Loading data
 
 The app boots empty. Data comes in as **mostab CSV** files — drag-and-drop them onto
-the app or use **Load .csv**. The format is a plain UTF-8 CSV with a `# key: value`
+the app or use **Load tables**. The format is a plain UTF-8 CSV with a `# key: value`
 metadata block; it is specified in [docs/mostab-format.md](docs/mostab-format.md),
 which includes everything needed to write an exporter for your own simulator.
 
@@ -279,7 +279,12 @@ inferred from two terminals written at the same level. Resolve a sheet that incl
 reference first, so the draft covers its children:
 
 ```js
-import { applyWiringProposal, formatWiringProposal, proposeWiring, resolvedSheet } from './dist/index.js';
+import {
+  applyWiringProposal,
+  formatWiringProposal,
+  proposeWiring,
+  resolvedSheet,
+} from './dist/index.js';
 
 const tree = resolvedSheet(oldSheet, refs).doc;
 const proposal = proposeWiring(tree);
