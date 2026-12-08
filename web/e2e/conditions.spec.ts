@@ -119,7 +119,7 @@ test('import screen: a header offered as a dimension is prefilled and declared; 
   expect(plain?.condition).toEqual({ corner: 'tt', temp: 27 });
   expect(plain?.unset).toEqual(['vdd']);
   const qa = page.locator('.qa');
-  await expect(qa).toContainText('condition-left-out');
+  await expect(qa.locator('[data-rule="condition-left-out"]').first()).toBeAttached();
   await expect(qa).toContainText('demo-novdd.csv');
   await expect(qa).toContainText('declares no vdd');
   // It matches no condition that has vdd: the two are two conditions of one device, not one.
@@ -149,13 +149,13 @@ test('import screen: a typed temperature is declared and is the one the engine r
   expect(t.filled).not.toContain('temp');
 
   // The header, the noise source and QA all read 125 °C, none of it assumed.
-  await expect(page.locator('header [data-temp]')).toHaveText(/125°C/);
-  await expect(page.locator('header [data-temp]')).not.toContainText('assumed');
-  await expect(page.locator('header [data-noise]')).not.toContainText('assumed');
+  await expect(page.locator('[data-qa] [data-temp]')).toHaveText(/125°C/);
+  await expect(page.locator('[data-qa] [data-temp]')).not.toContainText('assumed');
+  await expect(page.locator('[data-qa] [data-noise]')).not.toContainText('assumed');
   const qa = page.locator('.qa');
-  await expect(qa).not.toContainText('no-temp');
+  await expect(qa.locator('[data-rule="no-temp"]')).toHaveCount(0);
   // The demo's weak-inversion gm/ID sits under the 27 °C ceiling and above the 125 °C one.
-  await expect(qa).toContainText('gm-id-ceiling');
+  await expect(qa.locator('[data-rule="gm-id-ceiling"]').first()).toBeAttached();
   await expect(qa).toContainText('1/U_T at 125 °C)');
 
   expect(errors).toEqual([]);
@@ -243,8 +243,8 @@ test('import screen: without a temperature dimension or header, 27 °C is assume
   expect(t.condition).toEqual({ corner: 'tt' });
   expect(t.temp).toBeUndefined();
   expect(t.filled).toContain('temp');
-  await expect(page.locator('.qa')).toContainText('no-temp');
-  await expect(page.locator('header [data-noise]')).toContainText('at 27 °C (assumed)');
+  await expect(page.locator('.qa [data-rule="no-temp"]').first()).toBeAttached();
+  await expect(page.locator('[data-qa] [data-noise]')).toContainText('at 27 °C (assumed)');
 
   expect(errors).toEqual([]);
 });
@@ -270,7 +270,7 @@ test('import screen: changing a nominal, chosen condition moves the designation 
   await expect(chip('tt').locator('.dnom')).toHaveText('★ nominal');
   await page.getByRole('button', { name: '+ sheet' }).click();
   const sp = page.locator('.grid .panel').last();
-  await sp.locator('[data-corner-conditions]').selectOption('chosen');
+  await sp.locator('[data-corner-conditions] [data-mode="chosen"]').click();
   await expect(sp.locator('[data-corner-condition="tt"] input')).toBeChecked();
   const before = await storedN(page, 2);
   const oldKey = before.find((t) => t.condition.corner === 'tt')!.key;
@@ -329,7 +329,7 @@ test('import screen: reopened on a stored table after a reload, a change is stor
   // The change is what is stored: a reload brings the table back under its new condition.
   await page.reload();
   await expect(page.locator('.devices .dev[data-variant="tt@125"]')).toBeVisible();
-  await expect(page.locator('header [data-temp]')).toHaveText(/125°C/);
+  await expect(page.locator('[data-qa] [data-temp]')).toHaveText(/125°C/);
 
   expect(errors).toEqual([]);
 });

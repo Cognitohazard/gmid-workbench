@@ -151,7 +151,7 @@ test('settings: stored data deletes one table, a sheet, then everything, and non
 
   // Gone after a reload.
   await page.reload();
-  await expect(page.locator('header .device')).toContainText('nmos_demo');
+  await expect(page.locator('[data-device]')).toContainText('nmos_demo');
   await expect(strip(page).locator('.dev', { hasText: 'nmos_half' })).toHaveCount(0);
   await expect(page.locator('.grid .panel [data-feasibility]')).toHaveCount(0);
   await openSettings(page, 'stored');

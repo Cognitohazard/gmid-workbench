@@ -141,6 +141,7 @@ describe('spec application', () => {
     expect(c.specApplied).toEqual([]);
     expect(c.specIgnored[0].reason).toContain('is in V, not V/sqrt(Hz)');
     expect(c.verdict).toBe('closed');
+    expect(c.sheetVerdict).toBe('feasible');
   });
 
   // The remaining refusals have no example in the library today, which is the argument FOR
@@ -277,6 +278,8 @@ describe('the search', () => {
   it('reports a starved search as did-not-close, with the budget it was given', () => {
     const c = pick('stages/cascode-cs-amp.json', {}, 20);
     expect(c.verdict).toBe('did-not-close');
+    // The design the search stopped on is the engine's to name: a requirement fails there.
+    expect(c.sheetVerdict).toBe('non-compliant');
     expect(c.budgetExhausted).toBe(true);
     expect(c.budget.evalBudget).toBe(20);
     expect(c.budget.msBudget).toBeGreaterThan(0);
@@ -632,7 +635,9 @@ describe('the search', () => {
     const noBody = generateDemoDevice({ vds: { min: 0, max: 1.2, step: 0.3 } });
     const c = pickTopology({}, { path: 'synthetic/refused', doc }, noBody, undefined, {});
     expect(c.verdict).toBe('could-not-be-searched');
-    expect(c.cause).toMatch(/^given vsb = 0\.3 asks for a body bias the table cannot give/);
+    // Refused before any point was reported: the engine has no verdict to give on one.
+    expect(c.sheetVerdict).toBeUndefined();
+    expect(c.cause).toMatch(/^given vsb = 0\.3 V asks for a body bias the table cannot give/);
     expect(c.cause).not.toContain('budget fails by');
     expect(c.bindingCheck).toBeUndefined();
     expect(c.worstMargin).toBeUndefined();
@@ -743,6 +748,9 @@ describe('over the whole searchable set', () => {
     const silent = all.filter((c) => c.verdict !== 'closed' && !c.cause?.trim());
     expect(silent.map((c) => c.path)).toEqual([]);
     expect([...new Set(all.map((c) => c.verdict))].sort()).toEqual(['closed', 'did-not-close']);
+    // The engine's verdict never contradicts how the search went: a search closes exactly when
+    // the point it stopped on is feasible.
+    for (const c of all) expect(c.sheetVerdict === 'feasible').toBe(c.verdict === 'closed');
   });
 
   // The partition against the REAL library rather than synthetic rows: the sheets held out of
@@ -799,6 +807,45 @@ describe('reading the results', () => {
         'failed',
       ]);
     }
+  });
+
+  // The margin order reads the verdicts in their order: feasible, non-compliant, infeasible,
+  // undetermined. Only the first two are ordered by margin; a proved-infeasible or undetermined
+  // row has no margin that speaks for it and never mixes into one, so its group reads by title.
+  it('groups by the engine verdict under the margin key, and orders by margin only where one speaks', () => {
+    const m = (marginPct: number) => ({ worstMargin: { id: 'r', marginPct } });
+    const cs = [
+      candidate('und b', { verdict: 'did-not-close', sheetVerdict: 'undetermined', ...m(0.9) }),
+      candidate('inf z', { verdict: 'did-not-close', sheetVerdict: 'infeasible', ...m(0.8) }),
+      candidate('nc tight', {
+        verdict: 'did-not-close',
+        sheetVerdict: 'non-compliant',
+        ...m(-0.5),
+      }),
+      candidate('ok tight', { sheetVerdict: 'feasible', ...m(0.01) }),
+      candidate('not searched', { verdict: 'could-not-be-searched' }),
+      candidate('inf a', { verdict: 'did-not-close', sheetVerdict: 'infeasible', ...m(-0.9) }),
+      candidate('nc near', {
+        verdict: 'did-not-close',
+        sheetVerdict: 'non-compliant',
+        bindingCheck: { id: 'r', marginPct: -0.02 },
+        ...m(-0.02),
+      }),
+      candidate('ok roomy', { sheetVerdict: 'feasible', ...m(0.4) }),
+      candidate('und a', { verdict: 'did-not-close', sheetVerdict: 'undetermined', ...m(0.1) }),
+    ];
+    for (const order of [cs, [...cs].reverse()])
+      expect(titles(rankCandidates(order, 'margin').ranked)).toEqual([
+        'ok roomy',
+        'ok tight',
+        'nc near',
+        'nc tight',
+        'inf a',
+        'inf z',
+        'not searched',
+        'und a',
+        'und b',
+      ]);
   });
 
   it('sorts by the key, and a candidate with no value for it sorts last', () => {

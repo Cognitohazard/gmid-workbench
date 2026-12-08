@@ -396,7 +396,7 @@ group('the text module builds today’s messages from the data', () => {
       note: '',
     };
     expect(rangeSource(r, [0, 1.8], 'V')).toBe(
-      'the range the wiring puts its wire in, between "gnd" and "vdd", after the author\'s range [-0.5, 0.8] V',
+      'the range the wiring puts its wire in, between "gnd" and "vdd", after the author\'s range [−0.5 V, 0.8 V]',
     );
   });
 

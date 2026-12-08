@@ -65,7 +65,7 @@ test('one device of each polarity: the switch maps by polarity and switches back
   // Nothing to choose, so nothing is asked: the bench moves at once and the banner says how.
   await expect(pop(page)).toHaveCount(0);
   await expect(process(page, 'demo_b')).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.locator('header details.device')).toContainText('nmos_demo');
+  await expect(page.locator('[data-device]')).toContainText('nmos_demo');
   await expect(banner(page)).toContainText('NMOS nmos_demo → nmos_demo (the only NMOS');
   await expect(banner(page)).toContainText('PMOS pmos_demo → pmos_demo (the only PMOS; 2 blocks)');
   await expect(banner(page)).toContainText(
@@ -116,7 +116,7 @@ test('several candidates: asked once, remembered, listed in Settings and deletab
   await pop(page).locator('[data-switch-confirm]').click();
   await expect(banner(page)).toContainText('NMOS nmos_demo → nmos_demo_hv (your pick of 2');
   await expect(banner(page)).toContainText('Remembered for demo_a → demo_b');
-  await expect(page.locator('header details.device')).toContainText('nmos_demo_hv');
+  await expect(page.locator('[data-device]')).toContainText('nmos_demo_hv');
 
   // The remembered pick is stored data: it is listed in Settings, and survives a reload.
   const listed = page.locator('[data-remembered-pair="demo_a → demo_b"]');
@@ -137,7 +137,7 @@ test('several candidates: asked once, remembered, listed in Settings and deletab
   await expect(pop(page)).toHaveCount(0);
   await expect(process(page, 'demo_b')).toHaveAttribute('aria-pressed', 'true');
   await expect(banner(page)).toContainText('nmos_demo → nmos_demo_hv');
-  await expect(page.locator('header details.device')).toContainText('nmos_demo_hv');
+  await expect(page.locator('[data-device]')).toContainText('nmos_demo_hv');
 
   // Change mapping asks again, with the pick in force selected.
   await page.locator('[data-switch-change]').click();
@@ -282,7 +282,7 @@ test('the chosen conditions keep only those the new process holds, and come back
   await load(page, ...A, 'proc-b-nmos', 'proc-b-pmos');
   await otaOnPmos(page);
   const corners = page.locator('.grid .panel').last().locator('[data-corners]');
-  await corners.locator('[data-corner-conditions]').selectOption('chosen');
+  await corners.locator('[data-corner-conditions] [data-mode="chosen"]').click();
   const ss = corners.locator('[data-corner-condition="ss@-40"] input');
   await ss.check();
   await expect(ss).toBeChecked();

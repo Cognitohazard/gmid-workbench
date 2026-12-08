@@ -195,7 +195,7 @@ test('staged import: one selection is one transaction — superseded, duplicated
   // first surviving import, found by identity of content and not by object).
   await load(page, 'sample.mostab.csv', 'sample.mostab.csv');
   await expect(page.locator('.devices .dev')).toHaveCount(2);
-  await expect(page.locator('header .device')).toContainText('nch_lvt');
+  await expect(page.locator('[data-device]')).toContainText('nch_lvt');
 
   // A bad file in the middle does not cost the good ones, and it is named — the report survives
   // the selection change that follows it.
@@ -209,7 +209,7 @@ test('staged import: one selection is one transaction — superseded, duplicated
   expect(names[0]).toContain('nch_lvt');
   expect(names[1]).toContain('nch_singleL');
   // The first file that actually imported is the active one.
-  await expect(page.locator('header .device')).toContainText('nch_lvt');
+  await expect(page.locator('[data-device]')).toContainText('nch_lvt');
 
   // Kinds mix inside one selection: the sheet joins the library and the table joins the bench,
   // out of the same transaction (and a table already loaded is refreshed in place, not doubled).
@@ -254,7 +254,7 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv', 'sample.mostab.csv');
   await expect(page.locator('.devices .dev')).toHaveCount(3);
   await condition(page, 'tt', 'nmos_demo').locator('.dname').click();
-  await expect(page.locator('header .device')).toContainText('nmos_demo');
+  await expect(page.locator('[data-device]')).toContainText('nmos_demo');
 
   await page.getByRole('button', { name: '+ sheet' }).click();
   const sp = page.locator('.grid .panel').last();
@@ -266,8 +266,8 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
 
   // Every condition: no bare verdict — the header states the aggregate over the set, and each
   // condition keeps its own answer beside its own label.
-  await sp.locator('[data-corner-conditions]').selectOption('all');
-  await expect(sp.locator('.scorntab tr')).toHaveCount(2);
+  await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
+  await expect(sp.locator('.scorntab tbody tr')).toHaveCount(2);
   // One design across both: sized at the nominal condition, held at the other. The sized row
   // answers feasibility; the held row answers whether that same design complies there.
   await expect(sp.locator('[data-corner-row="tt"] .cdes')).toHaveText('sized here');
@@ -284,9 +284,7 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   await expect(sp.locator('[data-compliance]')).toHaveText('complies at 1 of 2 corners · 1 fail');
   // Every check row says where that check is tightest over the points measured: the gain target
   // is missed where the design is held, at its own operating point.
-  await expect(sp.locator('[data-worst-at="gain-spec"]')).toContainText(
-    /^worst -\d+% at ss@-40, with its design values$/,
-  );
+  await expect(sp.locator('[data-worst-at="gain-spec"]')).toContainText(/^worst -\d+% at ss@-40$/);
   // The tightest margin over the set names its check; no hard check sits exactly on its limit
   // here, so the line names none.
   await expect(sp.locator('[data-worst]')).toContainText(
@@ -299,7 +297,7 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   // NOT EVALUATED and says which device is missing — never counted as a design that fails.
   const child = sp.locator('.suse', { hasText: 'cs' });
   await child.locator('.dsel').selectOption({ label: 'nch_lvt' });
-  await expect(sp.locator('[data-corner-row="ss@-40"]')).toContainText('not run');
+  await expect(sp.locator('[data-corner-row="ss@-40"]')).toContainText('not calculated');
   await expect(sp.locator('[data-corner-row="ss@-40"]')).toContainText('nch_lvt');
   await expect(sp.locator('[data-corner-row="ss@-40"]')).not.toContainText('does not comply');
   // Feasibility is still asked at tt, where the design is sized, and nowhere else. With the
@@ -313,7 +311,7 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   // The badge carries the sized design's own verdict, from its items: the run did not complete.
   await expect(sp.locator('.feasb')).toHaveText('undetermined at tt');
   await expect(sp.locator('[data-compliance]')).toHaveText(
-    'complies at 0 of 2 corners · 1 no answer · 1 not run',
+    'complies at 0 of 2 corners · 1 undetermined · 1 not calculated',
   );
 
   // The design plane and the knob ranking are statements about one point, so they wait for one.
@@ -323,7 +321,7 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   // design THERE — no table of conditions, the verdict stamped with ss, and the one-point tools
   // back. Holding the nominal design is what asking about several conditions means.
   await child.locator('.dsel').selectOption({ index: 0 });
-  await sp.locator('[data-corner-conditions]').selectOption('chosen');
+  await sp.locator('[data-corner-conditions] [data-mode="chosen"]').click();
   await sp.locator('[data-corner-condition="ss@-40"] input').check();
   await sp.locator('[data-corner-condition="tt"] input').uncheck();
   await sp.locator('[data-corner-base]').selectOption({ label: 'ss@-40' });
@@ -343,7 +341,7 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   await expect(sp.locator('[data-badge-stamp]')).toHaveText(
     'ss@-40, with the hardware sized at tt',
   );
-  await expect(sp.locator('.scorntab tr')).toHaveCount(2);
+  await expect(sp.locator('.scorntab tbody tr')).toHaveCount(2);
   await expect(sp.locator('[data-corner-row="tt"] .cdes')).toHaveText('sized here');
   await expect(sp.locator('[data-corner-row="ss@-40"] .cdes')).toHaveText('sized at tt');
   await expect(sp.locator('[data-compliance]')).toHaveText('complies at 1 of 2 corners · 1 fail');
@@ -371,7 +369,7 @@ test('sheet panel: the badge over several conditions holds the verdict word of t
   await page.getByRole('button', { name: '+ sheet' }).click();
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, '5T OTA');
-  await sp.locator('[data-corner-conditions]').selectOption('all');
+  await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
   await expect(sp.locator('[data-corner-row="tt"] .ccl')).toHaveText('✗ non-compliant', {
     timeout: 60_000,
   });
@@ -438,8 +436,8 @@ test('sheet panel: the worker is sent the tables a job evaluates, and the outlin
 
   // Every condition asked: the job carries the one table the worker does not hold yet, and no
   // outline — and the verdicts at both conditions are the ones the corner-mode test reads.
-  await sp.locator('[data-corner-conditions]').selectOption('all');
-  await expect(sp.locator('.scorntab tr')).toHaveCount(2);
+  await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
+  await expect(sp.locator('.scorntab tbody tr')).toHaveCount(2);
   await expect(sp.locator('[data-corner-row="tt"] .ccl')).toHaveText('✓ feasible');
   await expect(sp.locator('[data-corner-row="ss@-40"] .ccl')).toHaveText('✗ does not comply');
   const all = (await runs()).find((j) => j.keys === 2);
@@ -461,18 +459,18 @@ test('sheet panel: a chosen condition that leaves is answered, not forgotten', a
   const sp = page.locator('.grid .panel').last();
 
   // Chosen starts from the base, and the other condition joins it.
-  await sp.locator('[data-corner-conditions]').selectOption('chosen');
+  await sp.locator('[data-corner-conditions] [data-mode="chosen"]').click();
   await expect(sp.locator('[data-corner-condition="tt"] input')).toBeChecked();
   await sp.locator('[data-corner-condition="ss@-40"] input').check();
-  await expect(sp.locator('.scorntab tr')).toHaveCount(2);
+  await expect(sp.locator('.scorntab tbody tr')).toHaveCount(2);
 
   // Removing the table behind a chosen condition leaves the choice standing: it is reported as
   // a condition that was not run, and it survives a reload that way.
   await condition(page, 'ss@-40').locator('.drm').click();
-  await expect(sp.locator('[data-corner-row="ss@-40"]')).toContainText('not run');
+  await expect(sp.locator('[data-corner-row="ss@-40"]')).toContainText('not calculated');
   await page.reload();
   const sp2 = page.locator('.grid .panel').last();
-  await expect(sp2.locator('[data-corner-row="ss@-40"]')).toContainText('not run');
+  await expect(sp2.locator('[data-corner-row="ss@-40"]')).toContainText('not calculated');
   await expect(sp2.locator('[data-corner-condition="ss@-40"].absent')).toBeVisible();
 
   expect(errors).toEqual([]);
@@ -642,7 +640,7 @@ test('picker: the search names its condition and goes stale when the bench moves
   await page.goto('/');
   await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
   await condition(page, 'tt').locator('.dname').click();
-  await page.locator('header .btn.pick').click();
+  await page.locator('[data-view="picker"]').click();
   const pk = page.locator('aside.picker');
   // It says which condition it will answer about, rather than leaving it to be assumed.
   await expect(pk.locator('.pbtn')).toContainText('at tt');
@@ -686,7 +684,7 @@ test('sheet panel: the sweep chart is drawn at one condition — sized there, or
 
   // Several conditions: still one chart, at the condition picked beside the sweep — the one the
   // design is sized at until another is picked. No curve per condition, no condition legend.
-  await sp.locator('[data-corner-conditions]').selectOption('all');
+  await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
   await expect(sp.locator('[data-sweep-at]')).toHaveValue(/tt/);
   await expect(caption).toHaveAttribute('data-sweep-design', 'sized');
   await expect(sp.locator('.skey')).not.toContainText('ss@-40');
@@ -702,7 +700,7 @@ test('sheet panel: the sweep chart is drawn at one condition — sized there, or
 
   // One corner asked about alone and sized there: the chart re-sizes there too. Sized at the
   // nominal and held there, it is the held chart.
-  await sp.locator('[data-corner-conditions]').selectOption('chosen');
+  await sp.locator('[data-corner-conditions] [data-mode="chosen"]').click();
   await sp.locator('[data-corner-condition="ss@-40"] input').check();
   await sp.locator('[data-corner-condition="tt"] input').uncheck();
   await sp.locator('[data-corner-base]').selectOption({ label: 'ss@-40' });
@@ -827,20 +825,20 @@ test('a table with no # temp: header reads as an assumed 27 °C wherever it is s
 
   // The header's identity, its provenance and its noise line say the temperature was assumed,
   // and QA says so at import.
-  const header = page.locator('header details.device');
-  await expect(header.locator('summary')).toHaveText('nmos_demo · tt · 27°C (assumed)');
+  const header = page.locator('[data-qa]');
+  await expect(header.locator('[data-device]')).toHaveText('nmos_demo · tt · 27°C (assumed)');
   await expect(header.locator('[data-temp]')).toContainText('27°C (assumed: no # temp:)');
   await expect(header.locator('[data-noise]')).toContainText('at 27 °C (assumed)');
-  await expect(page.locator('.qa')).toContainText('no-temp');
+  await expect(page.locator('.qa [data-rule="no-temp"]').first()).toBeAttached();
 
   // So does a sizing on it.
-  await page.locator('header button.size').click();
+  await page.locator('[data-view="sizer"]').click();
   const sizer = page.locator('aside.sizer');
   await sizer.getByPlaceholder('1/V').fill('15');
   await sizer.getByPlaceholder('A · e.g. 100u').fill('100u');
   await expect(sizer.locator('.noise small').first()).toContainText('at 27 °C (assumed)');
   await expect(sizer.locator('.warns li', { hasText: 'no # temp: header' })).toBeVisible();
-  await page.locator('header button.size').click();
+  await page.locator('[data-view="viewer"]').click();
 
   // Beside a declared condition of the same device, its condition label carries the mark, and it
   // does not become the nominal condition by default: the device asks for one to be designated.

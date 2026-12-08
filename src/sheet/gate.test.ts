@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import type { DeviceTable } from '../types';
 import { evaluateSheet, runSheet } from './index';
+import { describe as describeItem } from './describe';
 import { loadLibrary, REFS, table } from './library.fixtures';
 import { analyzeStructure } from './structure';
 import type { Item } from './states';
@@ -65,7 +66,7 @@ describe('the structure gate', () => {
               why: 'unresolved',
               names: ['nope'],
               relations: ['x'],
-              fix: 'Define nope on the sheet, or correct the name.',
+              fix: 'Define nope, or change x.',
             },
           ],
         },
@@ -79,10 +80,12 @@ describe('the structure gate', () => {
     expect(sheetItem(res)?.status).toBe('ok');
     expect(res.withheld).toEqual({ x: '', y: '' });
     expect(res.warnings.filter((w) => w.rule === 'sheet-structure').map((w) => w.message)).toEqual([
-      'Nothing defines nope, which x reads. Define nope on the sheet, or correct the name.',
+      'Nothing defines nope, which x reads. Define nope, or change x.',
     ]);
     // Nothing else says the name is not defined: the gate's finding is the one.
     expect(res.warnings.filter((w) => w.rule === 'sheet-undeclared')).toEqual([]);
+    // The finding's fix, as the text module gives it beside its lines.
+    expect(describeItem(item(res, 'x') as Item).fixText).toBe('Define nope, or change x.');
   });
 
   it('reads a pass-through column as a quantity of the device, where the table carries it', () => {

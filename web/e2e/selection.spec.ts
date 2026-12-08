@@ -83,7 +83,7 @@ test('range editor: two typed axes give four corners, named on their chips, kept
     `${b} stays at its design value`,
   );
   await expect(chips).toHaveCount(2, { timeout: 30_000 });
-  await corners.locator('[data-corner-conditions]').selectOption('all');
+  await corners.locator('[data-corner-conditions] [data-mode="all"]').click();
   await expect(corners.locator('[data-corner-count]')).toHaveText('6 corners checked');
   await sp.screenshot({ path: `${SCREENS}/range-editor.png` });
 
@@ -225,7 +225,7 @@ test('the run the app sends is the selection: its conditions, its base, and the 
   expect(run.base?.corner).toBe('tt');
 
   // Every condition, one axis: the run asks both, sized at the nominal, with that axis only.
-  await corners.locator('[data-corner-conditions]').selectOption('all');
+  await corners.locator('[data-corner-conditions] [data-mode="all"]').click();
   await corners.locator(`[data-corner-axis="${a}"] input`).uncheck();
   await expect.poll(async () => (await last()).doc.operatingAxes?.map((x) => x.param)).toEqual([b]);
   run = await last();
@@ -279,15 +279,21 @@ test('a bench stored with the old per-panel corner fields loads into the one sel
   await page.reload();
   await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
   sp2 = page.locator('.grid .panel').last();
-  await expect(sp2.locator('[data-corner-conditions]')).toHaveValue('all');
-  await expect(sp2.locator('.scorntab tr')).toHaveCount(2);
+  await expect(sp2.locator('[data-corner-conditions]')).toHaveAttribute(
+    'data-corner-conditions',
+    'all',
+  );
+  await expect(sp2.locator('.scorntab tbody tr')).toHaveCount(2);
 
   // Following the clicked table, which nothing stored: the nominal alone.
   await rewrite({ sheetCornerMode: 'active' });
   await page.reload();
   await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
   sp2 = page.locator('.grid .panel').last();
-  await expect(sp2.locator('[data-corner-conditions]')).toHaveValue('base');
+  await expect(sp2.locator('[data-corner-conditions]')).toHaveAttribute(
+    'data-corner-conditions',
+    'base',
+  );
   await expect(sp2.locator('.scond')).toHaveText('at tt');
   expect(errors).toEqual([]);
 });
@@ -335,9 +341,12 @@ test('a stored bench whose panels chose differently runs every condition any of 
   await reloadBench(page);
   const [first, second] = [sheetPanels(page).first(), sheetPanels(page).last()];
   // The union: every condition, so the panel that ran them all checks no less than it did.
-  await expect(first.locator('[data-corner-conditions]')).toHaveValue('all');
-  await expect(first.locator('.scorntab tr')).toHaveCount(2);
-  await expect(second.locator('.scorntab tr')).toHaveCount(2);
+  await expect(first.locator('[data-corner-conditions]')).toHaveAttribute(
+    'data-corner-conditions',
+    'all',
+  );
+  await expect(first.locator('.scorntab tbody tr')).toHaveCount(2);
+  await expect(second.locator('.scorntab tbody tr')).toHaveCount(2);
   // The panel whose run is unchanged says nothing; the one that sized at ss says what changed.
   await expect(first.locator('[data-corner-migrated]')).toHaveCount(0);
   const note = second.locator('[data-corner-migrated]');
@@ -368,7 +377,10 @@ test('a stored panel that followed the active table runs at the condition the be
   await page.evaluate(() => localStorage.removeItem('gmid.devreg'));
   await reloadBench(page);
   sp = sheetPanels(page).last();
-  await expect(sp.locator('[data-corner-conditions]')).toHaveValue('base');
+  await expect(sp.locator('[data-corner-conditions]')).toHaveAttribute(
+    'data-corner-conditions',
+    'base',
+  );
   await expect(sp.locator('.scond')).toHaveText('at tt');
   const note = sp.locator('[data-corner-migrated]');
   await expect(note.locator('[data-corner-before]')).toHaveText(
@@ -442,7 +454,7 @@ test('a stored panel that chose several conditions, unchanged in what it ran, sa
   await page.reload();
   await loadAll();
   const sp = sheetPanels(page).last();
-  await expect(sp.locator('.scorntab tr')).toHaveCount(3);
+  await expect(sp.locator('.scorntab tbody tr')).toHaveCount(3);
   await expect(sp.locator('[data-corner-migrated]')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
@@ -475,10 +487,13 @@ test('on a device with no nominal, a stored bench is sized where a stored panel 
   await loadBoth();
   const [first, second] = [sheetPanels(page).first(), sheetPanels(page).last()];
   // Every condition, sized at ff where the second panel sized it, and every one evaluated.
-  await expect(first.locator('[data-corner-conditions]')).toHaveValue('all');
+  await expect(first.locator('[data-corner-conditions]')).toHaveAttribute(
+    'data-corner-conditions',
+    'all',
+  );
   for (const sp of [first, second]) {
-    await expect(sp.locator('.scorntab tr')).toHaveCount(2);
-    await expect(sp.locator('.scorntab tr.st-skip')).toHaveCount(0);
+    await expect(sp.locator('.scorntab tbody tr')).toHaveCount(2);
+    await expect(sp.locator('.scorntab tbody tr.st-skip')).toHaveCount(0);
     await expect(sp.locator('[data-corner-migrated] [data-corner-now]')).toContainText(
       'sized at ff@-40',
     );
@@ -521,7 +536,10 @@ test('on a device with no nominal, a stored bench with nowhere to size the desig
   await reload();
   const [first, second] = [sheetPanels(page).first(), sheetPanels(page).last()];
   for (const sp of [first, second]) {
-    await expect(sp.locator('[data-corner-conditions]')).toHaveValue('all');
+    await expect(sp.locator('[data-corner-conditions]')).toHaveAttribute(
+      'data-corner-conditions',
+      'all',
+    );
     await expect(sp.locator('[data-corner-base]')).toHaveValue('');
   }
   // The panel that ran every condition ran nothing then either: no nominal to size at.
@@ -565,8 +583,11 @@ test('choosing conditions on a bench with no nominal starts from a held conditio
   await editor.locator('summary').click();
   await editor.locator('[data-axis-add]').click();
   const corners = sp.locator('[data-corners]');
-  await corners.locator('[data-corner-conditions]').selectOption('chosen');
-  await expect(corners.locator('[data-corner-conditions]')).toHaveValue('chosen');
+  await corners.locator('[data-corner-conditions] [data-mode="chosen"]').click();
+  await expect(corners.locator('[data-corner-conditions]')).toHaveAttribute(
+    'data-corner-conditions',
+    'chosen',
+  );
   await expect(corners.locator('[data-corner-condition] input').first()).toBeChecked();
   expect(errors).toEqual([]);
 });

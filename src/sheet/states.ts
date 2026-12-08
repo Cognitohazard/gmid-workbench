@@ -231,6 +231,9 @@ export interface SearchData {
   /** For a member of a set that failed: the simplifications the engine evaluates under which the
    *  structural analysis finds every member of the set alone. Named only, never applied. */
   readonly separatedBy?: readonly string[];
+  /** The simplifications the sheet the search belongs to already declares, where it declares any:
+   *  what a fix must not ask the designer to declare again. */
+  readonly declared?: readonly string[];
   /** For a search that found no crossing: which way its relation moves in the unknown across the
    *  stretch, shown with the table checks it rests on, or not shown with the first reason (see
    *  noSolutionCause). Absent where the engine did not look. */
@@ -319,6 +322,9 @@ export type UnevaluableAt =
 export interface DidNotSettleData {
   readonly members: readonly SearchData[];
   readonly simplifications: readonly string[];
+  /** The simplifications the sheet already declares, where it declares any (see
+   *  SearchData.declared). */
+  readonly declared?: readonly string[];
   readonly why:
     | { readonly kind: 'unevaluable'; readonly at: UnevaluableAt }
     | { readonly kind: 'member'; readonly failure: Cause }
@@ -639,8 +645,12 @@ export function withSet(
   c: Cause,
   set: readonly SearchData[],
   separatedBy: readonly string[] = [],
+  declared: readonly string[] = [],
 ): Cause | undefined {
-  const by = separatedBy.length ? { separatedBy } : {};
+  const by = {
+    ...(separatedBy.length ? { separatedBy } : {}),
+    ...(declared.length ? { declared } : {}),
+  };
   switch (c.kind) {
     case 'no-solution':
       return { kind: c.kind, data: { ...c.data, set, ...by } };
