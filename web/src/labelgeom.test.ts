@@ -3,6 +3,7 @@ import {
   drawnPath,
   edgeLanes,
   entryFate,
+  joinClips,
   marginPadding,
   insideLeader,
   nearestClearSpot,
@@ -268,18 +269,25 @@ describe('xTickSpace', () => {
 });
 
 describe('entryFate', () => {
-  it('never sends an entry to the gutter, so a line is named there once', () => {
+  it('never names a line twice: an entry gives way to the name at its end or inside', () => {
+    expect(entryFate('side', true)).toBe('drop');
     expect(entryFate('side', false)).toBe('drop');
+    expect(entryFate('inside', true)).toBe('drop');
     expect(entryFate('gutter', false)).toBe('drop');
+  });
+  it('names a line at its entry only where it has room and the line has no other name', () => {
+    expect(entryFate('gutter', true)).toBe('replace');
+    expect(entryFate(undefined, true)).toBe('inside');
     expect(entryFate(undefined, false)).toBe('drop');
   });
-  it('names an entry inside the plot where it has room, beside a line named at its end', () => {
-    expect(entryFate('side', true)).toBe('inside');
-    expect(entryFate(undefined, true)).toBe('inside');
-  });
-  it('names a line that crosses an edge at both ends once: at its exit, unless only its entry has room', () => {
-    expect(entryFate('inside', true)).toBe('drop');
-    expect(entryFate('inside', false)).toBe('drop');
-    expect(entryFate('gutter', true)).toBe('replace');
+});
+
+describe('joinClips', () => {
+  it('says each clip a line makes once, in the order it makes them', () => {
+    expect(joinClips('below −100 %', undefined)).toBe('below −100 %');
+    expect(joinClips(undefined, 'above 100 %')).toBe('above 100 %');
+    expect(joinClips('below −100 %', 'above 100 %')).toBe('below −100 %, above 100 %');
+    expect(joinClips('above 100 %', 'above 100 %')).toBe('above 100 %');
+    expect(joinClips()).toBeUndefined();
   });
 });

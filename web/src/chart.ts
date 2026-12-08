@@ -6,6 +6,7 @@ import {
   drawnPath,
   edgeLanes,
   entryFate,
+  joinClips,
   type ExitFate,
   marginPadding,
   insideLeader,
@@ -515,6 +516,8 @@ export class ChartAdapter {
             this.drawMarkers(self);
             this.drawMarks(self);
             const shown = this.drawEndLabels(self);
+            // Where the names fall back to the key, each clip is still marked where it happens.
+            if (!shown) this.drawClipTicks(self);
             if (shown !== this.labelsShown) {
               this.labelsShown = shown;
               this.onEndLabels?.(shown);
@@ -760,18 +763,24 @@ export class ChartAdapter {
       if (!this.endLabels[i]) continue;
       const exit = this.exitOf(self, i);
       if (!exit) continue;
-      const clip = exit.clip && this.clipNotes ? this.clipNotes[exit.clip] : undefined;
+      // A line is named once in the chart: every clip it makes, where it comes into view through
+      // an edge and where it leaves, is said with that one name.
+      const entry = this.clipNotes ? this.entryOf(self, i) : null;
+      const clip = joinClips(
+        entry && this.clipNotes ? this.clipNotes[entry.clip] : undefined,
+        exit.clip && this.clipNotes ? this.clipNotes[exit.clip] : undefined,
+      );
       if (exit.x >= right - 1) side.push({ i, exitX: exit.x, exitY: exit.y, y: exit.y, clip });
       else edge.push({ i, exitX: exit.x, exitY: exit.y, up: exit.y <= topY + 1, clip });
-      // A line that comes into view through the top or bottom is named there too, with its clip.
-      const entry = this.clipNotes ? this.entryOf(self, i) : null;
+      // Where the line comes into view through the top or bottom, it may be named there instead
+      // (entryFate), with the same words.
       if (entry && entry.x > bbox.left + 1)
         edge.push({
           i,
           exitX: entry.x,
           exitY: entry.y,
           up: entry.clip === 'above',
-          clip: this.clipNotes![entry.clip],
+          clip,
           entry: true,
         });
     }
@@ -842,8 +851,8 @@ export class ChartAdapter {
       const two = spot(exit, w2, e.up, 2);
       return two ? { at: two, two: true } : null;
     };
-    // Each line is named once in the gutter and takes at most one margin lane. Its exit is
-    // placed first; its entry only as entryFate says, inside the plot or not at all.
+    // Each line is named once in the chart, inside the plot or in the gutter, and takes at most
+    // one margin lane. Its exit is placed first; its entry only as entryFate says.
     const fate = new Map<number, ExitFate>(side.map((r) => [r.i, 'side']));
     const exits = edge.filter((e) => !e.entry).sort((a, b) => a.exitX - b.exitX);
     for (const e of exits) {
@@ -854,7 +863,7 @@ export class ChartAdapter {
     }
     for (const e of edge.filter((e) => e.entry).sort((a, b) => a.exitX - b.exitX)) {
       const exit = fate.get(e.i);
-      if (exit === 'inside') continue;
+      if (exit === 'inside' || exit === 'side') continue;
       const p = place(e);
       const f = entryFate(exit, !!p);
       if (f === 'drop' || !p) continue;
@@ -1048,6 +1057,38 @@ export class ChartAdapter {
       })),
     );
     return true;
+  }
+
+  /**
+   * A short tick in a line's own colour, out through the top or bottom edge, wherever a line the
+   * end labels would name leaves or comes into view there: what marks a clip on the chart where
+   * the names fall back to the key. The count is published on the chart's element.
+   */
+  private drawClipTicks(self: uPlot): void {
+    this.el.dataset.clipTicks = '0';
+    if (!this.clipNotes) return;
+    const { ctx, bbox } = self;
+    const dpr = devicePixelRatio;
+    const right = bbox.left + bbox.width;
+    let n = 0;
+    ctx.save();
+    ctx.setLineDash([]);
+    for (let i = 0; i < self.series.length - 1; i++) {
+      if (!this.endLabels[i] || self.series[i + 1].show === false) continue;
+      for (const at of [this.exitOf(self, i), this.entryOf(self, i)]) {
+        if (!at?.clip || at.x >= right - 1 || at.x <= bbox.left + 1) continue;
+        const out = at.clip === 'above' ? -1 : 1;
+        ctx.strokeStyle = this.colorAt(i);
+        ctx.lineWidth = (this.widths[i] ?? 1.5) * dpr;
+        ctx.beginPath();
+        ctx.moveTo(at.x, at.y);
+        ctx.lineTo(at.x, at.y + out * 5 * dpr);
+        ctx.stroke();
+        n++;
+      }
+    }
+    ctx.restore();
+    this.el.dataset.clipTicks = String(n);
   }
 
   /**
