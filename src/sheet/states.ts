@@ -6,6 +6,7 @@
 import type { EntryProblem, NetlistAbout, OutsideTable } from '../types';
 import type { CheckKind, CheckOp, Region, SolveRange } from './types';
 import type { ProofDirection } from './proof';
+import type { StructureProblem, StructureWhy } from './gate';
 
 /** What an item is: the sheet itself (always the first item of a result), a value (a param or an
  *  equation), a device, a search (one solved param), or a requirement (a check). */
@@ -78,9 +79,14 @@ export interface NotDeterminedData {
     | 'range-outside'
     | 'netlist'
     | 'loop'
-    | 'operating-range';
+    | 'operating-range'
+    | StructureWhy;
   readonly names: readonly string[];
   readonly message: string;
+  /** For the structure gate (a loop of definitions, a name that does not resolve): each problem it
+   *  found, with its fix. `why` is the first's. `names` are the first's on an equation's item, and
+   *  on the sheet's own item the solved params the problems withhold. */
+  readonly structure?: readonly StructureProblem[];
   /** For a search range outside the range its wires permit: each range, and the wires'. */
   readonly ranges?: readonly {
     readonly name: string;

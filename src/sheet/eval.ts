@@ -73,7 +73,14 @@ import {
   type SolveRange,
 } from './types';
 import { assumedLevelRefusal, heldGateWarnings, holdHardware, type HeldHardware } from './coverage';
-import { analyzeStructure, searchOrder } from './structure';
+import {
+  analyzeStructure,
+  sameStructure,
+  searchOrder,
+  structureOf,
+  structureOrigin,
+} from './structure';
+import { STRUCTURE, structureGate, type StructureGate, type StructureFinding } from './gate';
 import { relationDirection, type ProofDirection, type ProofLevel } from './proof';
 // A value as a message quotes it: what the author wrote, without the float tail arithmetic leaves
 // on it (`0.1 + 0.2` reads 0.3, not 0.30000000000000004).
@@ -103,7 +110,7 @@ import {
   type WithheldOn,
   withSet,
 } from './states';
-import { outsideMessage, outsideTableMessage, stepsOf } from './describe';
+import { outsideMessage, outsideTableMessage, stepsOf, structureMessage } from './describe';
 import { failOn, solveFailureOf } from './derived';
 import {
   blockLists,
@@ -113,6 +120,7 @@ import {
   notCalculated,
   resolveWithheld,
   searchItems,
+  structureCause,
   under,
   withFindings,
   withStatements,
@@ -1244,15 +1252,18 @@ function applyBlockParams(
     }
     overrides[k] = v;
   }
+  const doc: SheetDoc = {
+    ...childDoc,
+    params: childDoc.params.map((p) =>
+      Object.prototype.hasOwnProperty.call(overrides, p.name)
+        ? { ...p, value: overrides[p.name] }
+        : p,
+    ),
+  };
+  // Only typed values differ: the structural analysis of the block is read once for all of them.
+  sameStructure(doc, childDoc);
   return {
-    doc: {
-      ...childDoc,
-      params: childDoc.params.map((p) =>
-        Object.prototype.hasOwnProperty.call(overrides, p.name)
-          ? { ...p, value: overrides[p.name] }
-          : p,
-      ),
-    },
+    doc,
     ok,
     ...(cause ? { cause } : {}),
     ...read,
@@ -1370,14 +1381,18 @@ function readOverride(
  *  the child that the child's own record names for it (SheetResult.withheld), or the child itself. */
 function childCause(name: string, res: SheetResult, key: string): string {
   const inner = res.withheld?.[key];
-  return inner === undefined || unfoundIn(res).has(inner) ? name : causeInParent(name, inner);
+  // Withheld by the child's own search or its own structure gate: the block itself is the cause.
+  return inner === undefined || inner === STRUCTURE || unfoundIn(res).has(inner)
+    ? name
+    : causeInParent(name, inner);
 }
 
 /** A child's warning as its parent lists it (prefixBlockWarning). One that follows from the child's
  *  own failed search — its cause is a param of the child that search did not find (see
  *  SheetResult.withheld) — follows, in the parent's terms, from the block itself. */
 function childWarning(name: string, res: SheetResult, w: QAWarning): QAWarning {
-  if (w.cause === undefined || !unfoundIn(res).has(w.cause)) return prefixBlockWarning(name, w);
+  if (w.cause === undefined || (w.cause !== STRUCTURE && !unfoundIn(res).has(w.cause)))
+    return prefixBlockWarning(name, w);
   return { ...prefixBlockWarning(name, { ...w, cause: undefined }), cause: name };
 }
 
@@ -1586,6 +1601,10 @@ function evalBlocks(
     if (!published || !stands(res))
       for (const key of srcDoc.provides ?? [])
         if (!(key in provides)) withhold(key, childCause(block.name, res, key));
+    // An output the child's structure gate withheld, where the child's design stands: it follows
+    // from the block too.
+    for (const key of srcDoc.provides ?? [])
+      if (!(key in provides) && res.withheld?.[key] === STRUCTURE) withhold(key, block.name);
     const report: SheetBlockReport = {
       name: block.name,
       title: srcDoc.title,
@@ -1960,7 +1979,64 @@ interface NodeRef {
    *  other members of a group are held at while one is searched; each search still brackets its
    *  own range and takes no starting value. A node's children never inherit it. */
   start?: Readonly<Record<string, number>>;
+  /** What the structure gate withholds from every evaluation of this node (see structureGateOf):
+   *  equations not evaluated, and whether the device is not sized. Its params are withheld as
+   *  not found. A node's children never inherit it: each reads its own. */
+  gated?: {
+    readonly problems: readonly StructureFinding[];
+    /** Whether a problem reaches a param the node solves: the sheet then has no design. */
+    readonly design: boolean;
+    readonly equations: ReadonlySet<string>;
+    readonly device: boolean;
+  };
 }
+
+/**
+ * The structure gate of one node (gate.ts), or none where its statements determine one design. Read
+ * from the structural analysis the search order reads; a name that analysis cannot place is looked
+ * for again among the columns of the table the node's device is sized on, since a pass-through
+ * column is a quantity of that device.
+ */
+function structureGateOf(node: NodeRef): StructureGate | undefined {
+  const { doc, table } = node;
+  let report = structureOf(doc);
+  const ownUnplaced = report.unresolved.some((q) => !q.includes(PATH_SEP));
+  if (ownUnplaced && table && doc.givens) report = withColumns(doc, table);
+  const gate = structureGate(report);
+  if (!gate.problems.length) return undefined;
+  // A param a run pins is no unknown of that run: it takes its value as a typed one does.
+  const pinned = node.pinned;
+  return pinned
+    ? { ...gate, params: new Set([...gate.params].filter((n) => !(n in pinned))) }
+    : gate;
+}
+
+/** The structural analysis of a sized document whose names include columns of `table`: each
+ *  pass-through column under the name the sizing puts it in scope by (mergeSized), its own or,
+ *  where the engine or the sheet already means something by that, `table__<column>`. Read once per
+ *  document and table. */
+function withColumns(doc: SheetDoc, table: DeviceTable): ReturnType<typeof analyzeStructure> {
+  const origin = structureOrigin(doc);
+  let byTable = WITH_COLUMNS.get(origin);
+  if (!byTable) WITH_COLUMNS.set(origin, (byTable = new WeakMap()));
+  let report = byTable.get(table);
+  if (!report) {
+    const own = new Set([...doc.params.map((p) => p.name), ...doc.equations.map((e) => e.name)]);
+    const columns = new Set(
+      passthroughKeys(table.grid).map((c) => {
+        const name = passthroughName(c);
+        return name === c && own.has(c) ? affixedColumn(c) : name;
+      }),
+    );
+    report = analyzeStructure(doc, { columns: (path) => (path === '' ? columns : undefined) });
+    byTable.set(table, report);
+  }
+  return report;
+}
+const WITH_COLUMNS = new WeakMap<
+  SheetDoc,
+  WeakMap<DeviceTable, ReturnType<typeof analyzeStructure>>
+>();
 
 /** The simplifications the engine evaluates under which the structural analysis finds each of
  *  `names` alone: the ones that would separate a group of solved params that read each other.
@@ -2160,6 +2236,8 @@ function evaluateOnce(
     // A param of this sheet is defined, whether or not a search found it: one withheld has no value
     // because its search did not land, which the search says, and is never "not defined".
     if (cause !== undefined && doc.params.some((p) => p.name === w.symbol)) return;
+    // A name the structure gate withheld: the gate's own finding says why it has no value.
+    if (cause === STRUCTURE) return;
     warnings.push(cause === undefined ? w : { ...w, cause });
   };
   const rollUp = (w: QAWarning): void => void warnings.push(w);
@@ -2191,21 +2269,25 @@ function evaluateOnce(
   // 3. Size the device — the ONLY place physics enters — when givens are declared.
   const beforeSizing = warnings.length;
   //    On the simplified circuit, the device is read as the declaration covering it says.
-  const sized = doc.givens
-    ? runSizing(
-        simplifiedGivens(doc.givens, node.covered),
-        table,
-        values,
-        scope,
-        new Set(doc.equations.map((e) => e.name)),
-        warn,
-        causeOf,
-        node.perturb?.device === OWN_DEVICE
-          ? { key: node.perturb.key, factor: node.perturb.factor }
-          : undefined,
-        node.covered?.vds === 'own-gate' && doc.givens.diode !== true,
-      )
-    : undefined;
+  // A device the structure gate withholds is not sized, and what reads it follows from the gate.
+  if (doc.givens && node.gated?.device)
+    for (const n of DEVICE_NAMES) if (!(n in values)) withheld.set(n, STRUCTURE);
+  const sized =
+    doc.givens && !node.gated?.device
+      ? runSizing(
+          simplifiedGivens(doc.givens, node.covered),
+          table,
+          values,
+          scope,
+          new Set(doc.equations.map((e) => e.name)),
+          warn,
+          causeOf,
+          node.perturb?.device === OWN_DEVICE
+            ? { key: node.perturb.key, factor: node.perturb.factor }
+            : undefined,
+          node.covered?.vds === 'own-gate' && doc.givens.diode !== true,
+        )
+      : undefined;
   const sizing = sized?.report;
   // A device that did not size because a given read a withheld name publishes nothing, and what
   // reads its quantities follows from the same block. Only the sizing's own failure is read: the
@@ -2221,6 +2303,17 @@ function evaluateOnce(
       for (const n of DEVICE_NAMES) if (!(n in values)) withheld.set(n, cause);
   }
 
+  // 3b. A structural problem confined to equations leaves the design standing: it is said here, and
+  //     each equation it is about fails with it (itemsOf). One that reaches the design is the
+  //     solve's failure instead.
+  if (node.gated && !node.gated.device && !node.gated.design)
+    warn({
+      rule: 'sheet-structure',
+      severity: 'warning',
+      message: structureMessage(node.gated.problems),
+      location: node.gated.problems[0]?.relations[0] ?? '',
+    });
+
   // 4. Author equations, in document order. An equation that cannot RESOLVE (missing quantity,
   //    parse error) is skipped with a plain warning — graceful degradation for optional
   //    data. An equation that resolves but computes NON-FINITE from finite inputs (sqrt of a
@@ -2229,6 +2322,11 @@ function evaluateOnce(
   //    happens to reference the equation (an advisory-only figure of merit would otherwise
   //    render a green verdict over a NaN).
   for (const equation of doc.equations) {
+    // An equation the structure gate withholds is not evaluated.
+    if (node.gated?.equations.has(equation.name)) {
+      withheld.set(equation.name, STRUCTURE);
+      continue;
+    }
     const r = evalScalar(equation.expr, values, scope, warn, `equation "${equation.name}"`);
     if (r === undefined) {
       // Undefined because it read a withheld name: whatever reads it next follows from the same
@@ -2295,6 +2393,7 @@ function evaluateOnce(
     warnings,
     ...(blocks ? { blocks } : {}),
     ...(withheld.size ? { withheld: Object.fromEntries(withheld) } : {}),
+    ...(node.gated ? { structure: node.gated.problems } : {}),
   };
   return out;
 }
@@ -2465,7 +2564,8 @@ function solveCause(doc: SheetDoc, res: SheetResult, f: SolveFailure): string | 
     const rel = p && solvedRelation(p);
     const c =
       rel && (causeIn(withheld, rel.lhs, res.values) ?? causeIn(withheld, rel.rhs, res.values));
-    if (c !== undefined) return c;
+    // What the structure gate withheld is this failure's own: the gate's failure is the root.
+    if (c !== undefined && c !== STRUCTURE) return c;
   }
   return undefined;
 }
@@ -4546,8 +4646,22 @@ function settle(
  * value, so no extra evaluation is needed to read it; a relation a missed dependency left behind
  * would show here.
  */
-function solveNode(node: NodeRef): SheetResult {
-  const { doc } = node;
+function solveNode(given: NodeRef): SheetResult {
+  const { doc } = given;
+  // The structure gate: what a structural problem touches, and what reads it, is withheld from
+  // every evaluation of the node; the problems are the first failure the solve reports.
+  const gate = structureGateOf(given);
+  const node: NodeRef = gate
+    ? {
+        ...given,
+        gated: {
+          problems: gate.problems,
+          design: gate.params.size > 0,
+          equations: new Set(gate.equations),
+          device: gate.device,
+        },
+      }
+    : given;
   // One home for the structural checks (validateSheet raises the same words as errors); checked
   // BEFORE filtering by the engineSolved() shape guard, because the guard rejects a half-written
   // constraint — which would otherwise sail past as "nothing to solve" and freeze the param.
@@ -4564,6 +4678,21 @@ function solveNode(node: NodeRef): SheetResult {
   const unfound = new Map<string, string>();
   let unknownProbe: SheetResult | undefined;
   const firstProbe = (): SheetResult => (unknownProbe ??= evaluateOnce(node));
+  // A problem that reaches the design itself (a searched param, the device) leaves the sheet with
+  // no design: the sheet's item fails with it. One confined to equations leaves the design standing;
+  // each equation it is about fails with it instead (itemsOf), and the run goes on.
+  if (gate && (gate.params.size || gate.device)) {
+    for (const n of gate.params) unfound.set(n, STRUCTURE);
+    failed.push({
+      probe: evaluateOnce(node, undefined, unfound),
+      ...failOn(
+        structureCause(
+          gate.problems,
+          doc.params.filter((p) => gate.params.has(p.name)).map((p) => p.name),
+        ),
+      ),
+    });
+  }
   for (let rest = doc.params, issue = problem; issue;) {
     for (const n of issue.params) unfound.set(n, n);
     if (!failed.length)

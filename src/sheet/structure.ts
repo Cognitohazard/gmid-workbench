@@ -188,6 +188,10 @@ export interface StructureOptions {
    *  a declared simplification covers reads its device as that declaration says, so the graph of a
    *  simplified circuit follows each level's own coverage. `path` is the level path (`''`, `in.`). */
   givensAt?: (path: string, givens: SheetGivens) => SheetGivens;
+  /** The columns each level's table carries, by level path, where the caller has the tables: a
+   *  name a sized level does not otherwise place but its table carries is a quantity of that
+   *  level's device. Without it, such a name is unresolved. */
+  columns?: (path: string) => ReadonlySet<string> | undefined;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -334,6 +338,7 @@ class Builder {
     readonly mode: StructureMode,
     assume: readonly StructureAssumption[] = [],
     readonly givensAt?: StructureOptions['givensAt'],
+    readonly columns?: StructureOptions['columns'],
   ) {
     this.assume = new Set(assume);
   }
@@ -393,6 +398,11 @@ class Builder {
   resolve(lv: Level, name: string, post: boolean, deviceOk: boolean): string | undefined {
     if (lv.doc.params.some((p) => p.name === name)) return this.param(lv, name);
     if (lv.doc.equations.some((e) => e.name === name)) return this.equation(lv, name);
+    // A column the level's table carries beyond the namespace, under its own name or its affixed
+    // one (`table__<column>`): a quantity of the device, read at its operating point like any
+    // other.
+    if (!!lv.doc.givens && deviceOk && this.columns?.(lv.path)?.has(name))
+      return this.device(lv, name);
     const split = splitProvide(name);
     if (split) {
       const kid = lv.kids.get(split[0]);
@@ -657,8 +667,9 @@ function build(
   mode: StructureMode,
   assume: readonly StructureAssumption[],
   givensAt?: StructureOptions['givensAt'],
+  columns?: StructureOptions['columns'],
 ): { b: Builder; levels: Level[] } {
-  const b = new Builder(mode, assume, givensAt);
+  const b = new Builder(mode, assume, givensAt, columns);
   const levels = levelsOf(doc);
   for (const lv of levels) algebra(b, lv);
   // Second pass: the table relations need every quantity anything reads, and a parent reads a
@@ -983,7 +994,7 @@ export function analyzeStructure(doc: SheetDoc, opts: StructureOptions = {}): St
   // Read as the evaluator reads it: a device whose wires put its gate on its drain is
   // diode-connected (see structuralDiodes), whether or not its givens say so.
   const resolved = structuralDiodes(resolvedSheet(doc, opts.refs).doc);
-  const { b, levels } = build(resolved, mode, opts.assume ?? [], opts.givensAt);
+  const { b, levels } = build(resolved, mode, opts.assume ?? [], opts.givensAt, opts.columns);
   const { reads, residuals } = forward(b.relations);
 
   // Circular definitions: determined unknowns reading themselves through others.
@@ -1070,12 +1081,13 @@ export function searchOrder(
   assume: readonly StructureAssumption[] = [],
 ): string[][] {
   const key = assume.join('|');
-  let byAssume = SEARCH_ORDER.get(doc);
-  if (!byAssume) SEARCH_ORDER.set(doc, (byAssume = new Map()));
+  const origin = SAME_STRUCTURE.get(doc) ?? doc;
+  let byAssume = SEARCH_ORDER.get(origin);
+  if (!byAssume) SEARCH_ORDER.set(origin, (byAssume = new Map()));
   let order = byAssume.get(key);
   if (!order) {
     const own = new Set(doc.params.filter(engineSolved).map((p) => p.name));
-    order = stepsOf(analyzeStructure(doc, { assume: [...assume] }))
+    order = stepsOf(structureOf(doc, assume))
       .map((s) => s.map((p) => p.replace(/^p:/, '')).filter((p) => own.has(p)))
       .filter((s) => s.length > 0);
     byAssume.set(key, order);
@@ -1169,6 +1181,36 @@ function readsUnplaced(r: StructureReport): Set<string> {
 }
 
 const SEARCH_ORDER = new WeakMap<SheetDoc, Map<string, string[][]>>();
+
+/** The structural analysis of a document under some simplifications, without tables, read once
+ *  per document object and list of simplifications: what the engine's search order and its
+ *  structure gate both read. The report is shared; nothing may change it. */
+export function structureOf(
+  doc: SheetDoc,
+  assume: readonly StructureAssumption[] = [],
+): StructureReport {
+  const key = assume.join('|');
+  const origin = SAME_STRUCTURE.get(doc) ?? doc;
+  let byAssume = STRUCTURE_OF.get(origin);
+  if (!byAssume) STRUCTURE_OF.set(origin, (byAssume = new Map()));
+  let report = byAssume.get(key);
+  if (!report) byAssume.set(key, (report = analyzeStructure(doc, { assume: [...assume] })));
+  return report;
+}
+const STRUCTURE_OF = new WeakMap<SheetDoc, Map<string, StructureReport>>();
+
+/** Documents that differ from another only in their params' typed values, by that other: the
+ *  analysis reads no value, so the two share one report (structureOf). */
+const SAME_STRUCTURE = new WeakMap<SheetDoc, SheetDoc>();
+
+/** Record that `derived` differs from `origin` only in its params' typed values (a block's
+ *  document with the values its parent sets), so structureOf reads `origin`'s report for it. */
+export function sameStructure(derived: SheetDoc, origin: SheetDoc): void {
+  SAME_STRUCTURE.set(derived, SAME_STRUCTURE.get(origin) ?? origin);
+}
+
+/** The document whose analysis `doc` shares (sameStructure): itself, where it shares none. */
+export const structureOrigin = (doc: SheetDoc): SheetDoc => SAME_STRUCTURE.get(doc) ?? doc;
 
 /** One line per report, the shape the library census pins: counts, the loops by size, and the
  *  sets in order with each loop's params joined by `+`. */

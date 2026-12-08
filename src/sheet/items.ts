@@ -24,6 +24,8 @@ import {
 } from './types';
 import type { EntryAbout, FindingAbout, NetlistAbout, QAWarning } from '../types';
 import { syntaxAt } from '../expr';
+import { STRUCTURE, type StructureFinding } from './gate';
+import { structureMessage, structureProblems } from './describe';
 import {
   failsCause,
   endEntryNotWellFormed,
@@ -43,9 +45,27 @@ import {
   type WithheldOn,
 } from './states';
 
-/** The item a withheld name traces back to (SheetResult.withheld): a solved param of this sheet
- *  whose search did not find it, or a block's sheet. */
+/** The cause of an item the structure gate's problems are about: not determined, with each
+ *  problem and its fix. `names` are what it leaves undetermined: the solved params it withholds,
+ *  for the sheet's own item; else the first problem's names. */
+export const structureCause = (
+  findings: readonly StructureFinding[],
+  names: readonly string[] = findings[0]?.names ?? [],
+): Cause => ({
+  kind: 'not-determined',
+  data: {
+    why: findings[0]?.why ?? 'unresolved',
+    names,
+    message: structureMessage(findings),
+    structure: structureProblems(findings),
+  },
+});
+
+/** The item a withheld name traces back to (SheetResult.withheld): the sheet's own, where the
+ *  structure gate withheld it; a solved param of this sheet whose search did not find it; or a
+ *  block's sheet. */
 function refOfCause(res: SheetResult, cause: string): ItemRef {
+  if (cause === STRUCTURE) return { kind: 'sheet', path: [], name: '' };
   return unfoundIn(res).has(cause)
     ? { kind: 'search', path: [], name: cause }
     : { kind: 'sheet', path: cause.split('.'), name: '' };
@@ -199,8 +219,11 @@ export function itemsOf(doc: SheetDoc, res: SheetResult): Item[] {
     // Withheld on what its givens read; a device withheld on itself (OWN_DEVICE) is its own
     // failure, read beyond its table.
     const from = res.withheld?.W;
+    // Not sized because the structure gate withheld it, or sized on a value withheld upstream.
     const on =
-      s && !s.ok && from !== undefined && from !== OWN_DEVICE ? withheldOn('W') : undefined;
+      from === STRUCTURE || (s && !s.ok && from !== undefined && from !== OWN_DEVICE)
+        ? withheldOn('W')
+        : undefined;
     const item: Item =
       s?.ok && res.values.feasible !== 0
         ? {
@@ -242,6 +265,23 @@ export function itemsOf(doc: SheetDoc, res: SheetResult): Item[] {
   for (const e of doc.equations) {
     if (Number.isFinite(res.values[e.name])) {
       out.push({ kind: 'value', path: [], name: e.name, status: 'ok' });
+      continue;
+    }
+    // Withheld by the structure gate, and not evaluated: on the sheet's item where the problem
+    // left the sheet with no design; else failed with the problem where the equation is one it is
+    // about, and withheld on what it reads otherwise.
+    if (res.withheld?.[e.name] === STRUCTURE) {
+      const ref: ItemRef = { kind: 'value', path: [], name: e.name };
+      const about = res.structure?.find((q) => q.relations.includes(e.name));
+      out.push(
+        sheetWritten?.status === 'failed' &&
+          sheetWritten.cause.kind === 'not-determined' &&
+          sheetWritten.cause.data.structure
+          ? { ...ref, status: 'withheld', on: withheldOn(e.name) as WithheldOn[] }
+          : about
+            ? { ...ref, status: 'failed', cause: structureCause([about]) }
+            : reading.noNumber(ref, [e.expr], () => structureCause(res.structure ?? [])),
+      );
       continue;
     }
     out.push(
@@ -374,6 +414,7 @@ function readerOf(
   const tracedBy = (n: string): Item | undefined => {
     const c = res.withheld?.[n];
     if (c === undefined) return undefined;
+    if (c === STRUCTURE) return find({ kind: 'sheet', path: [], name: '' });
     if (c === OWN_DEVICE) return find({ kind: 'device', path: [], name: OWN_DEVICE });
     const p = params.get(c);
     if (p) return find({ kind: engineSolved(p) || p.hold ? 'search' : 'value', path: [], name: c });
@@ -914,6 +955,7 @@ export const FINDING_CAUSES: Readonly<Record<string, FindingRead>> = {
   // Errors that already have their item, written where they were raised: a failed search, an
   // equation that gives no number, a block whose values from its parent did not resolve.
   'sheet-solve': 'covered',
+  'sheet-structure': 'never-an-error',
   'sheet-nonfinite': 'covered',
   'sheet-block-param': 'covered',
   'sheet-array': 'never-an-error',

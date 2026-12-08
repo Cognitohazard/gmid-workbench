@@ -612,6 +612,50 @@ whenever its hard checks hold. Nothing that happens at an end of the sheet's ope
 enters it: that is compliance, a separate answer (see [The operating
 range](#the-operating-range-operatingrange)).
 
+## The structure gate
+
+Before a sheet is evaluated, the engine reads its structure, without numbers: every unknown (a
+parameter, an equation, a quantity of the device) must be determined by exactly one relation or
+found by one search, no relation may be left over, nothing may be defined in terms of itself, and
+every name an expression reads must resolve. The analysis is the one that orders the searches
+(`analyzeStructure`, `searchOrder`), and the gate reads it at every evaluation: at the design
+point, at each range end and other condition (on the design as it is held there), and in each block,
+where the block is evaluated.
+
+Validation already refuses a solved relation that does not read its own parameter. Where every
+solved relation reads its own, each one pins its own parameter, so no relation is left over and no
+solved parameter is left undetermined. The gate therefore reports the two problems that remain,
+each with its fix:
+
+- **a name nothing defines**: a name an equation or a solved relation reads that is no parameter,
+  equation or block output of the sheet, no quantity of its device, no column of the table the
+  device is sized on, and no constant;
+- **a loop of definitions**: equations that are defined in terms of each other, which no forward
+  evaluation computes.
+
+What a problem touches, and everything that reads it, directly or through other values, is
+withheld: not evaluated, and shown as not calculated. Everything else is evaluated and shown as
+usual. The verdict is undetermined, and the result names the problem and its fix. A problem that
+reaches a parameter the engine searches for leaves the sheet with no design: the searches it
+reaches are not run, the sheet's own item carries the problem, and no range end is run. One
+confined to equations leaves the design standing: each equation it is about carries the problem,
+what reads it is withheld on it, the range ends are run, and a warning (`sheet-structure`) says what
+was found. A block's output that its own gate withholds is withheld in the parent as following from
+the block. A script (`runSheet`, `evaluateSheet`) gets the same result as the app. The result
+carries the problems the gate found at the sheet's own level as `structure`.
+
+A pass-through column is a quantity of the device: a name the sheet does not define, read where a
+device is sized on a table that carries a column of that name, is read from the device's operating
+point like any other quantity. It is read under the name the sizing puts the column in scope by:
+its own, or `table__<name>` where that name is a constant's, a scalar the sizing writes, or one the
+sheet already uses. On a table without the column, the same name is one nothing defines.
+
+Three problems of the same kind are refused where they are evaluated, in their own words, and the
+gate leaves them there: a drain voltage the givens do not state (the device is not sized, and the
+report asks for it), a name a given or a block's override reads that does not resolve (the device
+is not sized, or the block is not evaluated), and a device that depends on its own operating point
+(validation's `sheet-dc-inputs`).
+
 ## The width contract
 
 Every quantity the sheet reports describes the **sized** device, not the characterization-width
@@ -1675,8 +1719,8 @@ column of a device's table that the analysis does not know, say), is taken to re
 parameter of the sheet, so it is never searched alone ahead of one it may wait on.
 
 A solved parameter whose relation the analysis places in no set (one whose relation does not read
-it, or two relations that pin the same parameter) is searched alone, and still ordered by what it
-reads: it comes after the parameters it reads and before the ones that read it.
+it, which validation refuses) is searched alone, and still ordered by what it reads: it comes after
+the parameters it reads and before the ones that read it.
 
 The analysis can miss a dependency only the evaluation sees: a param named like a quantity of the
 sheet's own device, which the evaluation reads as the device's, say. The searches then run in an
