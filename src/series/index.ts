@@ -10,6 +10,7 @@ import { sliceGrid, orient, interp1, offHull } from '../grid';
 import type { Oriented } from '../grid';
 import { DERIVED_FORMS, compileExpr, derivedForm, evalColumn, metaScalars } from '../derive';
 import { BASE_QUANTITIES } from '../namespace';
+import { formatQuantity } from '../units';
 
 /**
  * Collapse the named axes of a table — fixing each at a coordinate (interpolated
@@ -314,8 +315,10 @@ export function pinnedElsewhere(
   famName: string | null,
 ): string[] {
   const out: string[] = [];
-  const num = (v: number): string => String(+v.toPrecision(6));
   for (const a of table.grid.axes) {
+    // A value as every reader writes one: engineering notation with the axis's unit.
+    const unit = BASE_QUANTITIES.find((q) => q.key === a.name)?.unit;
+    const num = (v: number): string => formatQuantity(v, unit);
     if (a.name === sweepName || a.name === famName) continue;
     const lo = a.values[0];
     const hi = a.values[a.values.length - 1];

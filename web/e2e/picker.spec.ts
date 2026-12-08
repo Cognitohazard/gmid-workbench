@@ -211,8 +211,9 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
   expect(knobValue.startsWith(fieldValue)).toBe(true);
   await expect(opened.locator('.svar[data-param="VDD"] .num')).toHaveValue('1.8');
   await expect(opened.locator('.svar[data-param="CL"] .num')).toHaveValue('2 p');
-  // The gain typed in dB reaches the sheet as V/V.
-  await expect(opened.locator('.svar[data-param="Av_target"] .num')).toHaveValue('39.81');
+  // The gain typed in dB reaches the sheet, which shows it in the same display unit: 32 dB.
+  await expect(opened.locator('.svar[data-param="Av_target"] .num')).toHaveValue('32');
+  await expect(opened.locator('.svar[data-param="Av_target"]')).toContainText('dB');
 
   // The designer's own sheet panel is untouched — the handoff appends, it never adopts.
   await expect(own.locator('.shead strong')).toHaveText('Single NMOS gm/ID sizing');
