@@ -997,17 +997,45 @@ function evalCheck(
   scope: Scope,
   warn: (w: QAWarning) => void,
   nearMiss: number,
+  why?: (src: string) => string | undefined,
 ): CheckResult {
   const text = `${check.lhs} ${check.op} ${check.rhs}`;
   const lhs = evalScalar(check.lhs, values, scope, warn, `check "${check.id}" lhs`);
   const rhs = evalScalar(check.rhs, values, scope, warn, `check "${check.id}" rhs`);
-  return classify(
+  const res = classify(
     { id: check.id, kind: check.kind, op: check.op, text },
     lhs,
     rhs,
     nearMiss,
     check.tolPct,
   );
+  if (res.status !== 'na' || !why) return res;
+  // A side that gives no number, by the first name it reads that has none, and what that follows
+  // from: one reason for each side that gave none.
+  const sides = [
+    ...(lhs === undefined || !Number.isFinite(lhs)
+      ? [`the left side: ${why(check.lhs) ?? 'it gives no number'}`]
+      : []),
+    ...(rhs === undefined || !Number.isFinite(rhs)
+      ? [`the right side: ${why(check.rhs) ?? 'it gives no number'}`]
+      : []),
+  ];
+  return sides.length ? { ...res, detail: sides.join('; ') } : res;
+}
+
+/** Why an expression gives no number, by the first name it reads that has none: a declared name
+ *  as `noValue` says it, any other as not defined. Undefined where every name it reads has a
+ *  number. */
+function sideWhy(
+  src: string,
+  values: Readonly<Record<string, number>>,
+  noValue: (n: string) => string | undefined,
+): string | undefined {
+  for (const n of namesOf(src)) {
+    if (Object.prototype.hasOwnProperty.call(values, n) || isConstantName(n)) continue;
+    return noValue(n) ?? `"${n}" is not defined`;
+  }
+  return undefined;
 }
 
 /** A check's two sides, already evaluated, as a signed-margin CheckResult — the one reading of a
@@ -2157,12 +2185,42 @@ function evaluateOnce(
   // A name this node could not compute because a block withheld it makes the warning about it a
   // consequence: it carries that block as its cause. Only this node's own names are read so — a
   // child's warnings arrive already attributed (rollUp), in the child's own namespace.
+  //
+  // A name the sheet declares but has no number for says so, and where that follows from; only a
+  // name nothing declares is "not defined".
   const warn = (w: QAWarning): void => {
     const cause =
       w.cause === undefined && w.rule === 'sheet-undeclared' && w.symbol !== undefined
         ? withheld.get(w.symbol)
         : undefined;
-    warnings.push(cause === undefined ? w : { ...w, cause });
+    const missing =
+      w.rule === 'sheet-undeclared' && w.symbol !== undefined ? noValue(w.symbol) : undefined;
+    const said = missing ? { ...w, message: `${w.location}: ${missing}` } : w;
+    warnings.push(cause === undefined ? said : { ...said, cause });
+  };
+  /** Whether the sheet declares `n`: a param, an equation, a quantity of its own device, or an
+   *  output of one of its blocks. */
+  const declared = (n: string): boolean =>
+    doc.params.some((p) => p.name === n) ||
+    doc.equations.some((e) => e.name === n) ||
+    (doc.givens !== undefined && DEVICE_NAMES.has(n)) ||
+    (doc.blocks ?? []).some((b) => n.startsWith(joinProvide(b.name, '')));
+  /** What a declared name with no number says: that it has none, and what it follows from where
+   *  that is known. Undefined for a name the sheet does not declare. */
+  const noValue = (n: string): string | undefined => {
+    if (!declared(n)) return undefined;
+    const from = withheld.get(n);
+    if (from === n && doc.params.some((p) => p.name === n))
+      return `"${n}" has no value: the engine did not find it`;
+    const origin =
+      from === OWN_DEVICE || (from === undefined && doc.givens && DEVICE_NAMES.has(n))
+        ? 'the device of this sheet, which did not size'
+        : from === undefined
+          ? undefined
+          : doc.params.some((p) => p.name === from)
+            ? `"${from}", which the engine did not find`
+            : `block "${from}"`;
+    return origin ? `"${n}" has no value: it follows from ${origin}` : `"${n}" has no value`;
   };
   const rollUp = (w: QAWarning): void => void warnings.push(w);
   const causeOf = (src: unknown): string | undefined => causeIn(withheld, src, values);
@@ -2254,7 +2312,9 @@ function evaluateOnce(
   // 5. Checks → signed margins, then the checks the engine adds (engineChecks): the region the
   //    givens declare, which is this device's own.
   const { nearMiss } = node.settings;
-  const checks = doc.checks.map((check) => evalCheck(check, values, scope, warn, nearMiss));
+  const checks = doc.checks.map((check) =>
+    evalCheck(check, values, scope, warn, nearMiss, (src) => sideWhy(src, values, noValue)),
+  );
   if (doc.givens && engineChecks(doc.givens).length)
     checks.push(regionCheck(doc.givens, sizing, sized?.point ?? {}, nearMiss));
 

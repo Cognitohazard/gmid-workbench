@@ -5541,8 +5541,18 @@ describe('a block whose inputs failed', () => {
     const res = runSheet(doc, dev);
     const followOn = res.warnings.filter((w) => w.cause !== undefined);
     expect(followOn.find((w) => w.rule === 'sheet-givens')?.cause).toBe('m');
-    expect(followOn.some((w) => /equation "Wx": "W" is not defined/.test(w.message))).toBe(true);
-    expect(followOn.some((w) => /check "w" lhs: "Wx" is not defined/.test(w.message))).toBe(true);
+    // The width is declared (a quantity of the device) and has no value: the message says so, and
+    // names where that follows from, rather than calling a declared name undefined.
+    expect(followOn.map((w) => w.message)).toEqual(
+      expect.arrayContaining([
+        'equation "Wx": "W" has no value: it follows from block "m"',
+        'check "w" lhs: "Wx" has no value: it follows from block "m"',
+      ]),
+    );
+    expect(res.warnings.some((w) => /is not defined/.test(w.message))).toBe(false);
+    expect(res.checks.find((c) => c.id === 'w')?.detail).toBe(
+      'the left side: "Wx" has no value: it follows from block "m"',
+    );
   });
 
   it("does not blame a device's own failure on a child's, rolled up before it", () => {
@@ -5569,7 +5579,11 @@ describe('a block whose inputs failed', () => {
     });
     const res = runSheet(doc, dev);
     expect(res.warnings.some((w) => w.cause === 'w.m')).toBe(true);
-    const wp = res.warnings.find((w) => /equation "Wp": "W" is not defined/.test(w.message));
+    const wp = res.warnings.find(
+      (w) =>
+        w.message ===
+        'equation "Wp": "W" has no value: it follows from the device of this sheet, which did not size',
+    );
     expect(wp).toBeDefined();
     expect(wp?.cause).toBeUndefined();
   });

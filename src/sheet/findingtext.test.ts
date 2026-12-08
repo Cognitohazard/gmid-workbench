@@ -205,3 +205,51 @@ describe('the fix, from a sheet’s own statements', () => {
     expect(fixOf(fails.cause, fails)).toBeUndefined();
   });
 });
+
+describe('a check that reads a value the run did not find', () => {
+  // The 5T OTA at the top of its common-mode range, on a table whose drain voltages start at
+  // 0.3 V: the tail node's search leaves its table, the end is undetermined, and every check reads
+  // a value that follows from it.
+  const short = generateDemoDevice({
+    vds: { min: 0.3, max: 1.2, step: 0.05 },
+    vsb: { min: 0, max: 0.9, step: 0.3 },
+  });
+  const res = runSheet(sheet('otas/five-transistor-ota.json'), short, undefined, REFS);
+  const end = res.rangeEnds?.find((e) => e.name === 'CM_dc=hi');
+
+  it('names the side, the value and the search it follows from, not a generic reason', () => {
+    expect(end?.verdict?.verdict).toBe('undetermined');
+    const na = (end?.checks ?? []).filter((c) => c.status === 'na');
+    expect(na.length).toBeGreaterThan(0);
+    for (const c of na) {
+      expect(c.detail).toMatch(/^the (left|right) side: "\w+" has no value: /);
+      expect(c.detail).toContain('"V_tail", which the engine did not find');
+    }
+    expect(na.find((c) => c.id === 'gain-spec')?.detail).toBe(
+      'the left side: "Av" has no value: it follows from "V_tail", which the engine did not find',
+    );
+  });
+
+  it('says a declared name has no value, and keeps "is not defined" for a name nothing declares', () => {
+    const messages = (end?.warnings ?? []).map((w) => w.message);
+    expect(messages).toContain(
+      'equation "Av": "gm_pair" has no value: it follows from "V_tail", which the engine did not find',
+    );
+    expect(messages).toContain(
+      'block "tail" param vds_t: "V_tail" has no value: the engine did not find it',
+    );
+    expect(messages.some((m) => /is not defined/.test(m))).toBe(false);
+    const typo = runSheet(
+      {
+        title: 'typo',
+        polarity: 'n',
+        params: [{ name: 'gm', value: 1e-3 }],
+        equations: [{ name: 'Av', expr: 'gm * bogus' }],
+        checks: [{ id: 'gain', kind: 'spec', lhs: 'Av', op: '>=', rhs: '10' }],
+      },
+      table,
+    );
+    expect(typo.warnings.map((w) => w.message)).toContain('equation "Av": "bogus" is not defined');
+    expect(typo.checks[0].detail).toBe('the left side: "Av" has no value');
+  });
+});
