@@ -375,6 +375,8 @@ describe('nominal designation', () => {
     });
     expect(f.nominal).toBeUndefined();
     expect(f.nominalSource).toBe('unresolved');
+    // The condition it lands on is still where a nominal design is sized.
+    expect(f.ambiguousAt).toEqual(conditionKeyOf(chosen.id));
   });
 });
 

@@ -170,7 +170,8 @@ test('device conditions: two tables claiming one condition are an ambiguity a sh
   const qa = await qaList(page);
   await expect(qa.locator('[data-rule="device-duplicate-condition"]')).toHaveClass(/error/);
   await expect(qa).toContainText('remove all but one of them, or replace it explicitly');
-  await expect(qa).toContainText('no nominal condition');
+  // Not "designate one": designating does not settle a condition its tables are ambiguous at.
+  await expect(qa).not.toContainText('no nominal condition');
 
   // A sheet is still sized at that condition, never on whichever table loaded last: the engine
   // reads its own device as having no table there, and the verdict says which device and the fix.
