@@ -1862,8 +1862,8 @@
     const above = pct.findIndex((m) => m != null && m * 100 > MARGIN_CLIP);
     const below = pct.findIndex((m) => m != null && m * 100 < -MARGIN_CLIP);
     const said = [
-      { at: above, text: `above ${MARGIN_CLIP} %` },
-      { at: below, text: `below −${MARGIN_CLIP} %` },
+      { at: above, text: `above ${MARGIN_CLIP}\u00a0%` },
+      { at: below, text: `below −${MARGIN_CLIP}\u00a0%` },
     ].filter((c) => c.at >= 0);
     return said
       .sort((a, b) => a.at - b.at)
@@ -4580,11 +4580,13 @@
                     data-level={flat ? '' : undefined}
                     title={flat ? `${seriesLabel(r)} does not move with ${active}` : undefined}
                     data-folded={folded.hidden.has(i) ? '' : undefined}
-                    >{#if !folded.hidden.has(i)}<i style={swatchStyle(lineStyles[i])}
-                      ></i>{/if}{seriesLabel(r)}{#if flat}&nbsp;·&nbsp;level{/if}{#if clips}<span
-                        class="kclip"
-                        data-clip={clips}>&nbsp;·&nbsp;{clips}</span
-                      >{/if}</span
+                    >{#if !folded.hidden.has(i)}<i style={swatchStyle(lineStyles[i])}></i>{/if}<span
+                      class="ktext"
+                      >{seriesLabel(r)}{#if flat}&nbsp;·&nbsp;level{/if}{#if clips}&nbsp;<span
+                          class="kclip"
+                          data-clip={clips}>·&nbsp;{clips}</span
+                        >{/if}</span
+                    ></span
                   >
                 {/each}
               </span>
