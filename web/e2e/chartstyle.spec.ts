@@ -426,7 +426,8 @@ test('margin chart: a narrow plot still carries two or more x ticks', async ({ p
   const runs = fromEdge.filter((p) => p.route);
   for (const r of runs) {
     const ly = r.route![3];
-    expect(ly < pt || ly > pb, `${r.name}'s run lies outside the plot`).toBe(true);
+    // Above the plot, with clear ground over the top edge where a clipped line runs.
+    expect(pt - ly, `${r.name}'s run keeps 8 px clear of the plot`).toBeGreaterThanOrEqual(8);
   }
   for (const a of runs)
     for (const b of runs)

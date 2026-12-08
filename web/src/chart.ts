@@ -164,6 +164,12 @@ export class ChartAdapter {
   private xLog = false;
   private yLog = false;
   private plain = { x: false, y: false };
+  /** Room the end labels ask for above the plot, in CSS px: clear ground over the top edge and a
+   *  lane for each leader that runs in the margin there; 0 when none does. */
+  private marginTop = 0;
+  /** The boxes the span and mark labels take on this paint, in canvas pixels, which the end labels
+   *  keep clear of. */
+  private reserved: LabelBox[] = [];
   private yRange: readonly [number, number] | undefined;
   private lastData: ChartData;
   private onCtx: (e: MouseEvent) => void;
@@ -397,11 +403,19 @@ export class ChartAdapter {
           },
           // A narrow linear axis still gets at least two ticks: their spacing is held to a fifth of
           // the plot's width, since round steps can leave a span of up to twice the spacing bare.
+          // It widens to the widest label at the axis's ends, so labels do not touch, but never
+          // past 2.5 a plot width, which keeps the two.
           ...(this.xLog
             ? { splits: logSplits(labelPx), space: 4 }
             : {
-                space: (_u: uPlot, _a: number, _lo: number, _hi: number, dim: number) =>
-                  Math.max(20, Math.min(50, dim / 5)),
+                space: (u: uPlot, _a: number, lo: number, hi: number, dim: number) => {
+                  const ends = fmtTicks(false, 'x')(
+                    u,
+                    [lo, hi].map((v) => Number(v.toPrecision(3))),
+                  );
+                  const label = maxTextWidth(ends, tickFont) + 8;
+                  return Math.max(Math.max(20, Math.min(50, dim / 5)), Math.min(label, dim / 2.5));
+                },
               }),
           font: tickFont,
           size: Math.round(labelPx + 16),
@@ -427,7 +441,9 @@ export class ChartAdapter {
       ...(this.endLabels.some(Boolean)
         ? {
             padding: [
-              null,
+              // uPlot's own top padding (17 px: a third of its default axis size), or more where
+              // the leaders that run in the margin above the plot need it.
+              () => Math.max(17, this.marginTop),
               (u: uPlot) => this.labelGutter(u) || 8,
               null,
               null,
@@ -456,6 +472,7 @@ export class ChartAdapter {
         // a line lying exactly on its limit stays visible.
         drawAxes: [
           (self: uPlot) => {
+            this.reserved = [];
             this.drawSpans(self);
             this.drawZero(self);
           },
@@ -561,6 +578,12 @@ export class ChartAdapter {
           const th = END_LABEL_FONT_PX * dpr * 1.3;
           ctx.fillStyle = this.tok.bg;
           ctx.fillRect(cx - tw / 2 - 3 * dpr, ty, tw + 6 * dpr, th);
+          this.reserved.push({
+            x0: cx - tw / 2 - 3 * dpr,
+            x1: cx + tw / 2 + 3 * dpr,
+            y0: ty,
+            y1: ty + th,
+          });
           ctx.fillStyle = this.tok.muted;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'top';
@@ -645,7 +668,17 @@ export class ChartAdapter {
       ctx.lineTo(x, top + self.bbox.height);
       ctx.stroke();
       ctx.globalAlpha = 1;
-      if (m.label) ctx.fillText(m.label, x + 4 * devicePixelRatio, top + 12 * devicePixelRatio);
+      if (m.label) {
+        const lx = x + 4 * devicePixelRatio;
+        ctx.fillText(m.label, lx, top + 12 * devicePixelRatio);
+        const w = ctx.measureText(m.label).width;
+        this.reserved.push({
+          x0: lx,
+          x1: lx + w,
+          y0: top + devicePixelRatio,
+          y1: top + 15 * devicePixelRatio,
+        });
+      }
     }
     ctx.restore();
   }
@@ -719,7 +752,7 @@ export class ChartAdapter {
     // its anchor by a leader where it moved.
     const left = bbox.left;
     const paths = this.drawnPaths(self);
-    const boxes: LabelBox[] = [];
+    const boxes: LabelBox[] = [...this.reserved];
     const onLine = (b: LabelBox): boolean => paths.some((p) => pathHitsBox(p, b));
     const blocked = (b: LabelBox): boolean =>
       boxes.some((o) => o.x0 < b.x1 && b.x0 < o.x1 && o.y0 < b.y1 && b.y0 < o.y1) || onLine(b);
@@ -859,11 +892,21 @@ export class ChartAdapter {
     // or below the bottom one (edgeLanes); where the margin has no lane left, the line ends in a
     // short tick where it leaves, and its gutter name says the clip in the line's own colour.
     const fromEdges = gutter.filter((r) => !r.note && r.exitX < right - 1);
+    // Leaders run above the plot with 8 px of clear ground over the top edge, where a clipped
+    // line runs, and 3 px between lanes; the plot's top padding grows to hold them, once, on the
+    // next layout. Below the plot the x axis's ticks leave no such ground, so a line that leaves
+    // through the bottom ends in a tick there.
+    const ups = fromEdges.filter((r) => r.exitY <= topY + 1).length;
+    const want = ups ? 8 + 3 * (ups - 1) + 3 : 0;
+    if (want !== this.marginTop) {
+      this.marginTop = want;
+      queueMicrotask(() => this.u?.setSize({ width: this.u.width, height: this.u.height }));
+    }
     const lanes = edgeLanes(
       fromEdges.map((r) => ({ x: r.exitX, up: r.exitY <= topY + 1 })),
-      // The margin above the plot, and below it down to the tick labels.
-      { above: topY - dpr, below: (4 + 4 - 1) * dpr },
-      2 * dpr,
+      { above: topY - 2 * dpr, below: 0 },
+      3 * dpr,
+      8 * dpr,
     );
     const routes = new Map<Row, number[] | null>(
       fromEdges.map((r, k) => {

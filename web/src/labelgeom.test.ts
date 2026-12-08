@@ -60,6 +60,20 @@ describe('edgeLanes', () => {
       ),
     ).toEqual([2, 2]);
   });
+  it('leaves clear ground between the edge and the nearest lane', () => {
+    expect(
+      edgeLanes(
+        [
+          { x: 100, up: true },
+          { x: 200, up: true },
+        ],
+        { above: 14, below: 0 },
+        3,
+        8,
+      ),
+    ).toEqual([11, 8]);
+    expect(edgeLanes([{ x: 100, up: false }], { above: 14, below: 7 }, 3, 8)).toEqual([null]);
+  });
   it('gives no lane where the margin is full', () => {
     expect(
       edgeLanes(
