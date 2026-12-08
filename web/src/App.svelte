@@ -2016,7 +2016,7 @@
         onclick={() => fileInput?.click()}
         title="load mostab .csv characterization tables (several at once — one per corner), or a design-sheet .json"
         aria-label="Load tables"
-        data-load>Load<span class="wide"> tables</span></button
+        data-load>Load <span class="wide">tables</span></button
       >
       <input
         bind:this={fileInput}
