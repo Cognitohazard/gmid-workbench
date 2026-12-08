@@ -224,7 +224,7 @@
                   >{unitOf(k.row.param)}</span
                 >{/if}{#if k.row.error}<Why
                   text={k.row.error}
-                  about="the note on {knobText(k.row.param)}"
+                  about="{knobText(k.row.param)} has a note"
                 />{/if}</td
             >
             <td data-value>{knobValue(k.row.param, k.row.value)}</td>

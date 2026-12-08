@@ -270,30 +270,52 @@ const htmlPlain = (html: string): string =>
  * Readable names for the rows of a table of a sheet's results, one per name, no two alike. A
  * sheet's own result reads as its symbol (`cgg_in` → C_gg,in); a value a block provides reads as
  * the block's quantity of that block, as the sheet's own labels say it (`in__cgg` → C_gg of in), so
- * it is never taken for a result of the sheet. Where two names would still read alike, each of
- * them carries its scripting name after it. `html` is markup for {@html}; `plain` the same words
+ * it is never taken for a result of the sheet. A name `words` gives words for (a requirement, by
+ * the label the panel shows) reads as those words. Where two names would still read alike, each
+ * says what it is in words (`roleOf`, else result or value of a block), and any still alike are
+ * numbered; a readable name never carries a scripting name. `html` is markup for {@html}; `plain` the same words
  * for a title or an accessible name.
  */
-export function rowLabels(names: readonly string[]): Map<string, { html: string; plain: string }> {
+export function rowLabels(
+  names: readonly string[],
+  words?: (name: string) => string | undefined,
+  roleOf?: (name: string) => string,
+): Map<string, { html: string; plain: string }> {
   const out = new Map<string, { html: string; plain: string }>();
   for (const name of names) {
     const sep = name.lastIndexOf(PROVIDE_SEP);
+    const said = words?.(name);
     const html =
-      sep > 0
-        ? `${qLabel(name.slice(sep + PROVIDE_SEP.length))} of ${escapeHtml(
-            name.slice(0, sep).split(PROVIDE_SEP).join('.'),
-          )}`
-        : qLabel(name);
+      said !== undefined
+        ? escapeHtml(said)
+        : sep > 0
+          ? `${qLabel(name.slice(sep + PROVIDE_SEP.length))} of ${escapeHtml(
+              name.slice(0, sep).split(PROVIDE_SEP).join('.'),
+            )}`
+          : qLabel(name);
     out.set(name, { html, plain: htmlPlain(html) });
   }
-  const seen = new Map<string, number>();
-  for (const { plain } of out.values()) seen.set(plain, (seen.get(plain) ?? 0) + 1);
+  // Names that still read alike say what each row is, in words: a result, a value of a block, or
+  // the role `roleOf` gives; never a scripting name. Rows of one role that still clash are numbered.
+  const clashes = (): Set<string> => {
+    const n = new Map<string, number>();
+    for (const { plain } of out.values()) n.set(plain, (n.get(plain) ?? 0) + 1);
+    return new Set([...n].filter(([, c]) => c > 1).map(([p]) => p));
+  };
+  const role = (name: string): string =>
+    roleOf?.(name) ?? (name.includes(PROVIDE_SEP) ? 'value of a block' : 'result');
+  let alike = clashes();
   for (const [name, l] of out)
-    if ((seen.get(l.plain) ?? 0) > 1)
-      out.set(name, {
-        html: `${l.html} <code>${escapeHtml(name)}</code>`,
-        plain: `${l.plain} (${name})`,
-      });
+    if (alike.has(l.plain))
+      out.set(name, { html: `${l.html} (${role(name)})`, plain: `${l.plain} (${role(name)})` });
+  alike = clashes();
+  const count = new Map<string, number>();
+  for (const [name, l] of out)
+    if (alike.has(l.plain)) {
+      const k = (count.get(l.plain) ?? 0) + 1;
+      count.set(l.plain, k);
+      out.set(name, { html: `${l.html} ${k}`, plain: `${l.plain} ${k}` });
+    }
   return out;
 }
 
