@@ -728,6 +728,9 @@
   /** Why a verdict is what it is: the core's lines for it, then, for a verdict a failed
    *  requirement decides, that requirement's own text — read at the range end it failed at, where
    *  it failed at one. */
+  /** The lines of a reason that are a finding's detail rather than its opening sentence: the
+   *  verdict's lead never reaches into them, so they sit behind its "why" (splitLead). */
+  const DETAIL = new WeakSet<Line>();
   const reasonOf = (
     v: Verdict<AnyVerdict> | undefined,
     items: readonly Item[] | undefined,
@@ -770,6 +773,8 @@
         continue;
       }
       lines.push(...text);
+      // A finding's first line says what happened; the lines after it are its detail.
+      for (const l of text.slice(1)) DETAIL.add(l);
     }
     return distinct(lines);
   };
@@ -779,14 +784,15 @@
     refRun && refRun.state === 'not-evaluated' && refRun.result ? refRun : undefined,
   );
   /** The verdict sentence's opening: as many of the reason's first lines as read as one
-   *  sentence (about two lines of text); the rest follow under it in the row size. */
+   *  sentence (about two lines of text), stopping before a finding's detail; the rest follow
+   *  under it in the row size. */
   const LEAD_CHARS = 200;
   const splitLead = (lines: readonly Line[]): [readonly Line[], readonly Line[]] => {
     let n = 0;
     let i = 0;
     for (; i < lines.length; i++) {
       const len = lineText(lines[i]).length;
-      if (i > 0 && n + len > LEAD_CHARS) break;
+      if (i > 0 && (n + len > LEAD_CHARS || DETAIL.has(lines[i]))) break;
       n += len;
     }
     return [lines.slice(0, i), lines.slice(i)];
