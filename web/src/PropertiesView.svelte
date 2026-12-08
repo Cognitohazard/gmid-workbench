@@ -126,7 +126,12 @@
                   {#if x.text}
                     <td class:zero={x.zero} title={x.why}>{x.text}</td>
                   {:else}
-                    <td class="none" data-empty-cell><Why text={x.why} /></td>
+                    <td class="none" data-empty-cell
+                      ><Why
+                        text={x.why}
+                        about="is {name} empty for {c.key} of {deviceWords(c.device)}"
+                      /></td
+                    >
                   {/if}
                 {/each}
               </tr>
@@ -143,7 +148,12 @@
                       >{x.text}{#if right}<sup>R</sup>{/if}</td
                     >
                   {:else}
-                    <td class="none" data-empty-cell><Why text={x.why} /></td>
+                    <td class="none" data-empty-cell
+                      ><Why
+                        text={x.why}
+                        about="is {id} empty for {c.key} of {deviceWords(c.device)}"
+                      /></td
+                    >
                   {/if}
                 {/each}
               </tr>
@@ -153,7 +163,7 @@
                 <th>{r.name}</th>
                 <!-- One reason for the row, opened by a click; the rest of the row stays empty. -->
                 <td class="none" data-refused={r.name} colspan={read.length}
-                  ><Why text={r.why} /></td
+                  ><Why text={r.why} about="is {r.name} not read" /></td
                 >
               </tr>
             {/each}

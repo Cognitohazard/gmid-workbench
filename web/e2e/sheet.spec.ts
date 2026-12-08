@@ -2659,6 +2659,8 @@ test('design sheet: decisions read two decimals and readable names, and an empty
   // Numbers read to two decimals with their sign, a negative one with the true minus.
   await expect(row('y').locator('td')).toHaveText('+1.00');
   await expect(row('gm_in').locator('td')).toHaveText('\u22122.00');
+  // Its title names the result by its symbol, as the row does.
+  await expect(row('gm_in').locator('td')).toHaveAttribute('title', /^gm,in moves \u22122\.00 % /);
   // A result that does not move reads a faint 0.00, never float noise such as -6.5e-8.
   await expect(row('flat').locator('td')).toHaveText('0.00');
   await expect(row('flat').locator('td')).toHaveClass(/\bzero\b/);
@@ -2675,6 +2677,11 @@ test('design sheet: decisions read two decimals and readable names, and an empty
   // The empty cell's reason opens on a click, not only under the pointer.
   const empty = row('z').locator('[data-empty-cell]');
   const reason = empty.locator('details p');
+  // The marker says what its reason is for, so it is not a bare "why" to a screen reader.
+  await expect(empty.locator('summary')).toHaveAttribute(
+    'aria-label',
+    'why is z empty for the knob',
+  );
   await expect(reason).toBeHidden();
   await empty.getByText('why').click();
   await expect(reason).toBeVisible();

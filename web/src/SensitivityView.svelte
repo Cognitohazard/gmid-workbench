@@ -203,7 +203,10 @@
             <td class="l"
               >{knobText(k.row.param)}{#if unitOf(k.row.param)}&nbsp;<span class="u"
                   >{unitOf(k.row.param)}</span
-                >{/if}{#if k.row.error}<Why text={k.row.error} />{/if}</td
+                >{/if}{#if k.row.error}<Why
+                  text={k.row.error}
+                  about="the note on {knobText(k.row.param)}"
+                />{/if}</td
             >
             <td class="l" data-helps>{helps(k.plus, k.minus)}</td>
             <td data-value>{knobValue(k.row.param, k.row.value)}</td>
@@ -213,7 +216,12 @@
               {#if c.text}
                 <td class:lim={i === 0} class:zero={c.zero} title={c.why}>{c.text}</td>
               {:else}
-                <td class:lim={i === 0} class="none" data-empty-cell><Why text={c.why} /></td>
+                <td class:lim={i === 0} class="none" data-empty-cell
+                  ><Why
+                    text={c.why}
+                    about="is {checkText(id)} empty for {knobText(k.row.param)}"
+                  /></td
+                >
               {/if}
               {#if i === 0}
                 {@const stepNote = stepWhy(k.row, k.plus)}
@@ -222,7 +230,10 @@
                   class:up={k.plus > 0}
                   class:dn={k.plus < 0}
                   data-margin-step={Number.isFinite(k.plus) ? Math.abs(k.plus) : ''}
-                  >{signedSI(k.plus)}{#if stepNote}<Why text={stepNote} />{/if}</td
+                  >{signedSI(k.plus)}{#if stepNote}<Why
+                      text={stepNote}
+                      about="is margin missing for {knobText(k.row.param)}"
+                    />{/if}</td
                 >
               {/if}
             {/each}
