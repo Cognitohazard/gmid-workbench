@@ -45,7 +45,7 @@
   import { tableUid } from './dashboard';
   import { sheetRefIndex } from './sheetlib.svelte';
   import { pickerBudget, solverSettings } from './solver.svelte';
-  import { issueText, type Bench } from './families';
+  import type { Bench } from './families';
 
   // The picker reads the bench's devices and the curated library; `onOpen` hands a chosen
   // candidate to the dashboard. The open/close toggle stays in App, which renders this only
@@ -154,8 +154,7 @@
     index: ReturnType<typeof sheetRefIndex>,
     deviceOf: DeviceLookup,
   ): string | undefined {
-    const issue = preflightCondition(sheet.doc, primaryDevice, key, deviceOf, index).issues[0];
-    return issue && issueText(issue);
+    return preflightCondition(sheet.doc, primaryDevice, key, deviceOf, index).issues[0]?.message;
   }
 
   /** Commit a field: what was typed is read in the field's display unit and stored as the SI

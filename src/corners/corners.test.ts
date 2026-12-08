@@ -858,6 +858,27 @@ describe('runCondition', () => {
     expect(missing.issues[0].message).toBe(
       'block "tailblk" names device "tail-binding", which is not loaded',
     );
+    // A lookup that says how it names a binding has the message in its words; the issue still
+    // carries the binding as stored, for a caller that matches on it.
+    const namedLookup = Object.assign((): undefined => undefined, {
+      nameOf: (b: string) => `the ${b} device`,
+    });
+    const named = preflightCondition(withTail('tail-binding'), primary, key('tt'), namedLookup);
+    expect(named.issues[0].message).toBe(
+      'block "tailblk" names device "the tail-binding device", which is not loaded',
+    );
+    expect(named.issues[0].kind === 'absent-condition' && named.issues[0].device).toBe(
+      'tail-binding',
+    );
+    // A whole run reads the same, so the words do not depend on which path refused it.
+    const run = runCondition(withTail('tail-binding'), primary, key('tt'), namedLookup);
+    expect(run.state === 'not-evaluated' && run.issues[0].message).toBe(
+      'block "tailblk" names device "the tail-binding device", which is not loaded',
+    );
+    // The table resolver built from the lookup names a binding the same way, for the evaluator's
+    // own message about a block device that did not resolve; without a namer it has none.
+    expect(projectingResolver(namedLookup, key('tt')).nameOf?.('x')).toBe('the x device');
+    expect(projectingResolver(noDevices, key('tt')).nameOf).toBeUndefined();
 
     // Nothing in the way: the primary's table at the condition comes back, and no evaluation
     // has happened.
