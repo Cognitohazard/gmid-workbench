@@ -30,6 +30,7 @@ import {
   sweepable,
   bindingCheck,
   limitingCheck,
+  tightestRequirement,
   rangeEndCheck,
   sheetSensitivities,
   withParams,
@@ -3942,7 +3943,7 @@ describe('solved params — what the search guarantees', () => {
     expect(res.feasible).toBe(false);
     expect(res.warnings.filter((w) => w.rule === 'sheet-solve').map((w) => w.message)).toEqual([
       expect.stringMatching(
-        /^solved param "A" in \[0, 1\] did not settle: read from the final evaluation, .* reads 1\.02µ against a tolerance of 10n/,
+        /^solved param "A" in \[0, 1\] did not settle: read from the final evaluation, .* reads 1\.02e-6 against a tolerance of 1e-8/,
       ),
     ]);
   });
@@ -4936,6 +4937,50 @@ describe('rawMargin — the honest distance beside the snapped one', () => {
     const r = evaluateSheet(doc).checks[0];
     expect(r.status).toBe('na');
     expect(Number.isNaN(r.rawMargin)).toBe(true);
+  });
+});
+
+describe('tightestRequirement — what a design that holds says of its specification', () => {
+  const doc = (childRhs: string): SheetDoc => ({
+    title: 'p',
+    polarity: 'n',
+    params: [],
+    equations: [],
+    checks: [
+      { id: 'spec-a', kind: 'spec', lhs: '1', op: '>=', rhs: '0.5' },
+      { id: 'spec-b', kind: 'spec', lhs: '1', op: '>=', rhs: '0.8' },
+      // Tighter than either requirement, but a physical limit and an advisory check: never named.
+      { id: 'limit', kind: 'physical', lhs: '1', op: '>=', rhs: '0.95' },
+      { id: 'advice', kind: 'advisory', lhs: '1', op: '>=', rhs: '0.99' },
+    ],
+    blocks: [
+      {
+        name: 'c',
+        doc: {
+          title: 'c',
+          polarity: 'n',
+          params: [],
+          equations: [],
+          checks: [{ id: 'child-spec', kind: 'spec', lhs: '1', op: '>=', rhs: childRhs }],
+          provides: [],
+        },
+      },
+    ],
+  });
+
+  it('names the tightest requirement of the sheet, past tighter limits and advice', () => {
+    const res = evaluateSheet(doc('0.1'));
+    expect(res.feasible).toBe(true);
+    expect(limitingCheck(res)?.id).toBe('limit');
+    expect(tightestRequirement(res)?.id).toBe('spec-b');
+  });
+
+  it("names a block's requirement by its path where it is tighter than every one of the sheet's", () => {
+    // A reader that names only the sheet's own requirements can then tell that it must name none:
+    // calling spec-b the tightest here would be a wrong claim.
+    const res = evaluateSheet(doc('0.9'));
+    expect(res.feasible).toBe(true);
+    expect(tightestRequirement(res)?.id).toBe('c.child-spec');
   });
 });
 

@@ -12,6 +12,7 @@
   } from '@gmid/mostab-core';
   import { CONTROL_HELP } from './help';
   import { isRatioZero, signedRatio } from './labels';
+  import Why from './Why.svelte';
 
   let { view }: { view: PropertySensitivities } = $props();
 
@@ -122,7 +123,16 @@
                     c.results.find((r) => r.name === name),
                     name,
                   )}
-                  <td class:none={!x.text} class:zero={x.zero} title={x.why}>{x.text}</td>
+                  {#if x.text}
+                    <td class:zero={x.zero} title={x.why}>{x.text}</td>
+                  {:else}
+                    <td class="none" data-empty-cell
+                      ><Why
+                        text={x.why}
+                        about="is {name} empty for {c.key} of {deviceWords(c.device)}"
+                      /></td
+                    >
+                  {/if}
                 {/each}
               </tr>
             {/each}
@@ -133,16 +143,28 @@
                   {@const k = c.checks.find((r) => r.id === id)}
                   {@const right = k?.side === 'right'}
                   {@const x = cell(c, k, `The ${right ? 'right' : 'left'} side of ${id}`)}
-                  <td class:none={!x.text} class:zero={x.zero} title={x.why}
-                    >{x.text}{#if right && x.text}<sup>R</sup>{/if}</td
-                  >
+                  {#if x.text}
+                    <td class:zero={x.zero} title={x.why}
+                      >{x.text}{#if right}<sup>R</sup>{/if}</td
+                    >
+                  {:else}
+                    <td class="none" data-empty-cell
+                      ><Why
+                        text={x.why}
+                        about="is {id} empty for {c.key} of {deviceWords(c.device)}"
+                      /></td
+                    >
+                  {/if}
                 {/each}
               </tr>
             {/each}
             {#each view.refused as r}
               <tr class="refused">
                 <th>{r.name}</th>
-                {#each read as _c}<td class="none" title={r.why}></td>{/each}
+                <!-- One reason for the row, opened by a click; the rest of the row stays empty. -->
+                <td class="none" data-refused={r.name} colspan={read.length}
+                  ><Why text={r.why} about="is {r.name} not read" /></td
+                >
               </tr>
             {/each}
           </tbody>
@@ -216,5 +238,9 @@
   }
   tr.refused th {
     color: var(--faint);
+  }
+  /* A refused row's one reason reads from the left, under the row's name. */
+  td[data-refused] {
+    text-align: left;
   }
 </style>

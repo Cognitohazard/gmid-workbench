@@ -20,6 +20,8 @@
     bindingCheck,
     limitingCheck,
     choiceKnobs,
+    tightestRequirement,
+    treeCheckResults,
     rangeEndCheck,
     rangeEndNames,
     rangePoints,
@@ -38,6 +40,8 @@
     unreadFormat,
     formatEng,
     formatSI,
+    isPureNumberUnit,
+    plainNumber,
     formatQuantity,
     displayConversion,
     operatingPointOf,
@@ -93,6 +97,7 @@
     unloadedDevice,
     describe as describeItem,
     failsBrief,
+    tightestBrief,
     findingLines,
     checkLabelOf,
     checkUnitOf,
@@ -1447,6 +1452,20 @@
   // table below at all. Core owns the definition, so the badge and the 2-D map's per-cell cause
   // can never disagree about which check binds.
   const binding = $derived(result ? bindingCheck(result) : undefined);
+  /** The requirement a design that holds is closest to breaking: the tightest of the Requirements
+   *  group (a physical limit or advisory check is not a requirement), its value against its limit
+   *  and its margin, quoted from that check's own result. Only the sheet's own: where a block's
+   *  requirement is the tightest, naming a requirement of this sheet would be a wrong claim, and the
+   *  block's is told in its card. */
+  const tightest = $derived.by((): Line | undefined => {
+    const b = result && tightestRequirement(result);
+    const c = b && treeCheckResults({ checks: result!.checks, blocks: result!.blocks }).get(b.id);
+    if (!c || c.id !== b.id) return undefined;
+    const sides = { op: c.op, lhs: c.lhsValue, rhs: c.rhsValue, marginPct: c.marginPct };
+    return tightestBrief(sides, { kind: 'requirement', path: [], name: c.id }, (x) =>
+      checkSideText(rr.doc, c.id, x),
+    );
+  });
 
   // ── Sensitivity readout: the missing half of a margin. A margin says how much room is left;
   // this says which knob moves it and how far, so an infeasible design comes with somewhere to
@@ -1913,6 +1932,8 @@
       lineLabels: swept.checks.filter(keep).map(seriesLabel),
       ...styled,
       yRange: [-MARGIN_CLIP, MARGIN_CLIP],
+      // A margin cut at the edge of the view says so beside its name.
+      clipNotes: { above: `above ${MARGIN_CLIP} %`, below: `below −${MARGIN_CLIP} %` },
     };
   });
   /** The key's groups, by kind (the chart draws its lines in the sheet's order of checks), each
@@ -2342,6 +2363,10 @@
 
   const fmt = (v: number | undefined): string =>
     v == null || !Number.isFinite(v) ? '—' : formatSI(v);
+  /** A provided device quantity, compact as fmt writes it, but a pure number plainly (a prefix
+   *  with no unit after it would read as a unit). */
+  const provideText = (k: string, v: number): string =>
+    QUANTITY_UNIT.get(k) === '' && Number.isFinite(v) ? plainNumber(v, 4) : fmt(v);
   /** A param's value as prose reads it: in its display unit where it has one, with its unit. */
   const paramValueText = (name: string, v: number): string => {
     const p = cfg.params.find((q) => q.name === name);
@@ -2360,7 +2385,7 @@
   // delivered at each held wire, the voltage of each wire, and where each solved value was searched.
   /** A namespace unit as a reader writes it: Ω, √Hz, squares, and a ratio of like units as none. */
   const unitText = (u: string): string =>
-    u === 'V/V' || u === '1'
+    isPureNumberUnit(u)
       ? ''
       : u.replace('ohm', 'Ω').replace('sqrt(Hz)', '√Hz').replace('^2', '²').replace('1/V', 'V⁻¹');
   /** Each quantity's unit, base and derived; a pass-through column has none. */
@@ -3155,7 +3180,7 @@
       {#if c && Object.keys(c.provides).length}
         <div class="prov" title={CONTROL_HELP.provide}>
           {#each Object.entries(c.provides) as [k, v]}<code
-              >{@html qFormula(joinProvide(c.name, k))}={fmt(v)}</code
+              >{@html qFormula(joinProvide(c.name, k))}={provideText(k, v)}</code
             >{/each}
         </div>
       {/if}
@@ -3474,7 +3499,8 @@
             <b class="vw {wordClass(v)}">{capital(VERDICT_WORDS[v ?? 'not-calculated'])}</b
             >{verdictStamp}{#if lead.length}:
               {#each lead as l, k (k)}<span class="sl">{@render line(l)}</span
-                >{/each}{:else if v === 'feasible' || v === 'compliant'}: every requirement holds.{:else}.{/if}
+                >{/each}{:else if v === 'feasible' || v === 'compliant'}: every requirement holds{#if v === 'feasible' && tightest};
+                <span data-tightest>{@render line(tightest)}</span>{/if}.{:else}.{/if}
             {#if v === 'feasible' || v === 'compliant'}{@render openCornerLines()}{/if}
           </p>
           <!-- Everything past the lead — the search steps, a run that did not complete — is one
@@ -4357,6 +4383,8 @@
         beyond={(r) => `${r.device === OWN_DEVICE ? '' : `"${r.device}": `}${beyondText(r)}`}
         checkText={checkIdText}
         onSet={setFromMap}
+        xParam={cfg.params.find((p) => p.name === active) ?? {}}
+        yParam={cfg.params.find((p) => p.name === active2) ?? {}}
       />
       {#if mapUndo}
         <p class="feas" data-map-set>
@@ -5549,25 +5577,6 @@
     font-size: var(--head);
   }
   /* The rest of the evaluation, one click away. */
-  .swhy > summary {
-    cursor: pointer;
-    color: var(--accent);
-    font-size: var(--head);
-  }
-  .swhy[open] > summary {
-    margin-bottom: var(--s-1);
-  }
-  .cwhy {
-    display: inline;
-  }
-  .cwhy[open] {
-    display: block;
-    white-space: normal;
-  }
-  .cwhy p {
-    margin: 0;
-    overflow-wrap: anywhere;
-  }
   .svalues > summary {
     cursor: pointer;
     list-style-position: inside;

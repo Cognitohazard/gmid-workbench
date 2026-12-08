@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { signedRatio } from './labels';
+import { rowLabels, signedRatio } from './labels';
 
 describe('signedRatio', () => {
   it('reads float noise around zero as 0.00, with no sign', () => {
@@ -12,11 +12,35 @@ describe('signedRatio', () => {
     expect(signedRatio(-0.0049)).toBe('0.00');
   });
 
-  it('does not round a value that is not zero at two decimals', () => {
-    expect(signedRatio(0.005)).toBe('+0.005');
-    expect(signedRatio(-0.0412)).toBe('-0.0412');
-    expect(signedRatio(1.2)).toBe('+1.2');
-    expect(signedRatio(-1.234567)).toBe('-1.23');
-    expect(signedRatio(0.94)).toBe('+0.94');
+  it('reads two decimals with the sign, and the true minus for a negative value', () => {
+    expect(signedRatio(1)).toBe('+1.00');
+    expect(signedRatio(-1.2)).toBe('\u22121.20');
+    expect(signedRatio(0.0412)).toBe('+0.04');
+    expect(signedRatio(-0.006)).toBe('\u22120.01');
+    expect(signedRatio(12.345)).toBe('+12.35');
+    expect(signedRatio(-1.234567)).not.toContain('-'); // never the ASCII hyphen-minus
+  });
+
+  it('leaves a value that is not a number as it is', () => {
+    expect(signedRatio(NaN)).toBe('NaN');
+  });
+});
+
+describe('rowLabels', () => {
+  it('reads a block value apart from a sheet result of the same symbol', () => {
+    const l = rowLabels(['cgg_in', 'in__cgg', 'I_q', 'tail__id', 'gm_pair']);
+    expect(l.get('cgg_in')?.plain).toBe('Cgg,in');
+    expect(l.get('in__cgg')?.plain).toBe('Cgg of in');
+    expect(l.get('tail__id')?.plain).toBe('ID of tail');
+    expect(l.get('I_q')?.plain).toBe('Iq');
+  });
+
+  it('gives no two rows the same name, falling back to the scripting name', () => {
+    // Two names that would read alike: each then carries its scripting name.
+    const names = ['gm_in', 'gm__in', 'in__gm', 'a__b__vgs', 'vgs_b', 'x', 'X'];
+    const l = rowLabels(names);
+    const plain = names.map((n) => l.get(n)?.plain);
+    expect(new Set(plain).size).toBe(names.length);
+    expect(l.get('a__b__vgs')?.plain).toBe('VGS of a.b');
   });
 });

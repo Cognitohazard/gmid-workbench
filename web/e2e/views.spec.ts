@@ -14,6 +14,9 @@ test('the QA summary is one line that opens and closes on click', async ({ page 
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await expect(toggle).toContainText('1 table checked · nmos_demo · tt · 27°C: 1 note (4 lengths)');
   await expect(toggle).toContainText('click to open');
+  // Its one finding is a note: the closed line carries the note's own mark, not a warning's.
+  await expect(qa.locator('[data-qa-mark]')).toHaveAttribute('data-qa-mark', 'info');
+  await expect(qa.locator('[data-qa-mark] .ic')).toHaveText('i');
   await expect(qa.locator('.qalist')).toBeHidden();
   // Closed, it is one line: the mock's QA row is about 30 px, and two lines would be far taller.
   expect((await qa.boundingBox())!.height).toBeLessThanOrEqual(30);
@@ -253,6 +256,16 @@ test('closed, the QA summary marks an error as an error, counts each severity, a
     ['warning', '≈'],
     ['info', 'i'],
   ]);
+  // The marks share one column: each centred at the same place, whatever its glyph.
+  const centres = await qa.locator('.qalist > .w[data-rule] > .g').evaluateAll((gs) =>
+    gs.map((g) => {
+      const r = document.createRange();
+      r.selectNodeContents(g.querySelector('.ic') ?? g);
+      const b = r.getBoundingClientRect();
+      return b.x + b.width / 2;
+    }),
+  );
+  for (const c of centres) expect(Math.abs(c - centres[0])).toBeLessThan(1);
   await toggle.click();
 
   // On a phone the line wraps rather than cutting: the count is shown whole.
@@ -262,4 +275,22 @@ test('closed, the QA summary marks an error as an error, counts each severity, a
   const c = (await count.boundingBox())!;
   expect(c.x + c.width).toBeLessThanOrEqual(401);
   expect(await count.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+
+  // Opened on a phone, a finding that wraps continues under its text, never under the marks.
+  await toggle.click();
+  const hang = await qa.locator('.qalist > .w[data-rule]').evaluateAll((ws) =>
+    ws.map((w) => {
+      const g = w.querySelector('.g')!;
+      const r = document.createRange();
+      r.setStartAfter(g);
+      r.setEndAfter(w.lastChild!);
+      const rects = [...r.getClientRects()].filter((x) => x.width > 0);
+      return {
+        lines: new Set(rects.map((x) => Math.round(x.y))).size,
+        clear: Math.min(...rects.map((x) => x.x)) >= g.getBoundingClientRect().right - 0.5,
+      };
+    }),
+  );
+  expect(hang.some((h) => h.lines > 1)).toBe(true);
+  for (const h of hang) expect(h.clear).toBe(true);
 });
