@@ -2354,6 +2354,7 @@
     >
       <Picker
         {bench}
+        onSettings={() => openSettings('solver')}
         onOpen={(doc, params) => {
           addSheetPanel(doc, params);
           view = 'viewer';
