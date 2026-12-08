@@ -1736,6 +1736,19 @@
       yRange: [-MARGIN_CLIP, MARGIN_CLIP],
     };
   });
+  /** The key's groups, in the order the chart draws its lines' kinds, each saying how its lines
+   *  are drawn and what they do. */
+  const KEY_GROUPS: readonly { kind: SheetCheck['kind']; label: string }[] = [
+    { kind: 'spec', label: 'Requirements:' },
+    { kind: 'advisory', label: 'Advisory, dashed grey, never decide the verdict:' },
+    { kind: 'physical', label: 'Physical limits, thin ink:' },
+  ];
+  /** Whether a line stays level across the sweep: every margin it has is the same, so the check
+   *  does not depend on the swept param. */
+  const levelLine = (m: readonly (number | null)[]): boolean => {
+    const v = m.filter((x): x is number => x != null);
+    return v.length > 1 && v.every((x) => Math.abs(x - v[0]) <= 1e-9 * Math.max(1, Math.abs(v[0])));
+  };
   /** The key's swatch for a line: its colour, width and dash, drawn as a short stroke. */
   const swatchStyle = (l: LineStyle | undefined): string =>
     l
@@ -4168,25 +4181,40 @@
           {axisTitle(paramLabelOf(cfg, active), spellUnit(sweptUnit || '1'))}
         </div>
       </div>
-      <!-- Colour key: every line, in the order the chart strokes them, with its own colour, width
-         and dash. The chart labels the requirement lines at their right ends where it is wide
-         enough; this key is the complete one. -->
+      <!-- Colour key: every line, with its own colour, width and dash, grouped by what it is, so
+         a line the chart does not label at its end is still named. The chart labels the
+         requirement lines at their right ends where it is wide enough; this key is the complete
+         one. A line that stays level across the sweep is marked so. -->
       <div class="skey">
         {#if curve}<span class="kitem" data-line-kind="curve"
             ><i style={swatchStyle(lineStyles[0])}></i>{curve.name}</span
-          >{/if}
-        {#each curve ? [] : swept.checks as r, i}
-          <span
-            class="kitem"
-            class:req={r.kind === 'spec'}
-            data-line-kind={r.kind}
-            data-check={r.rangeEnd ? undefined : r.id}
-            data-line-color={lineStyles[i]?.color}
-            ><i style={swatchStyle(lineStyles[i])}></i>{seriesLabel(
-              r,
-            )}{#if r.kind === 'advisory'}&nbsp;·&nbsp;adv{/if}</span
-          >
-        {/each}
+          >{:else}
+          {#each KEY_GROUPS as g (g.kind)}
+            {@const members = swept.checks
+              .map((r, i) => ({ r, i }))
+              .filter(({ r }) => r.kind === g.kind)}
+            {#if members.length}
+              <span class="kgroup" data-key-group={g.kind}>
+                <span class="klabel">{g.label}</span>
+                {#each members as { r, i } (i)}
+                  {@const flat = levelLine(r.marginPct)}
+                  <span
+                    class="kitem"
+                    class:req={r.kind === 'spec'}
+                    data-line-kind={r.kind}
+                    data-check={r.rangeEnd ? undefined : r.id}
+                    data-line-color={lineStyles[i]?.color}
+                    data-level={flat ? '' : undefined}
+                    title={flat ? `${seriesLabel(r)} does not move with ${active}` : undefined}
+                    ><i style={swatchStyle(lineStyles[i])}></i>{seriesLabel(
+                      r,
+                    )}{#if flat}&nbsp;·&nbsp;level{/if}</span
+                  >
+                {/each}
+              </span>
+            {/if}
+          {/each}
+        {/if}
       </div>
       {#if uncalculated.length}
         <p class="feas" data-uncalculated-note>
@@ -5434,10 +5462,20 @@
   /* Colour key for the margin chart — the chart canvas carries no legend of its own. */
   .skey {
     display: flex;
-    flex-wrap: wrap;
-    gap: 0.15rem 0.7rem;
+    flex-direction: column;
+    gap: 0.15rem;
     font-size: calc(0.72rem * var(--text-scale));
     font-family: var(--mono);
+  }
+  .kgroup {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.15rem 0.7rem;
+  }
+  .klabel {
+    font-family: var(--sans);
+    color: var(--muted);
   }
   .kitem {
     display: inline-flex;

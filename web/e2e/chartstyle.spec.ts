@@ -153,7 +153,15 @@ test('margin chart: lines styled by check kind, and the span the engine could no
   // The key names each check in the sheet's words, a block's by its own sheet's label, even where
   // the block is a reference to a library sheet; no line is named by its internal id.
   await expect(item('gain-spec')).toHaveText('gain');
-  await expect(item('bias.feasible-inversion')).toHaveText('gm/ID within the table of bias');
+  // The bias block's check does not move with the input common mode, and the key says it is level.
+  await expect(item('bias.feasible-inversion')).toHaveText(
+    /^gm\/ID within the table of bias\s·\slevel$/,
+  );
+  // The key groups its lines by kind and says how each kind is drawn, so the lines the chart does
+  // not label at their ends are named too.
+  await expect(key.locator('[data-key-group="advisory"] .klabel')).toContainText('dashed');
+  await expect(key.locator('[data-key-group="physical"] .klabel')).toContainText('thin ink');
+  expect(await key.locator('[data-key-group="physical"] .kitem').count()).toBeGreaterThan(0);
   for (const entry of await key.locator('.kitem[data-check]').all())
     expect(await entry.innerText(), 'a key entry named by its id').not.toContain(
       (await entry.getAttribute('data-check'))!,
