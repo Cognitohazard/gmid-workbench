@@ -598,7 +598,7 @@
       {#if st === 'solved'}
         <input
           value={v === undefined ? '' : fieldValue(v, BIND_UNIT[k])}
-          placeholder={v === undefined && missingOf(k) ? `— (${missingOf(k)})` : '—'}
+          placeholder="—"
           readonly
           title={v === undefined && missingOf(k)
             ? `${missingOf(k)}: this table gives no value for it`

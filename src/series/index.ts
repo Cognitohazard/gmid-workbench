@@ -20,7 +20,7 @@ import { BASE_QUANTITIES } from '../namespace';
 
 /** Why a chart draws no curve where X does not move along the sweep, and what to do instead. */
 export const constantXText = (xExpr: string, sweepName: string): string =>
-  `X (${xExpr}) is constant along the ${sweepName} sweep, so no curve can be drawn. Choose an X that varies with ${sweepName}.`;
+  `X (${xExpr}) does not vary with ${sweepName}, so nothing is drawn. Choose an X that does.`;
 
 /** How many points of a chart are not drawn because they give no number, and the column read
  *  there that is zero, where one is. */
@@ -215,7 +215,12 @@ export function familyCurvesXY(
       dropped++;
       if (missingSide === undefined) {
         missingSide = yOk ? xExpr : yExpr;
-        zeroAt = (yOk ? readX : readY).find((n) => g.quantities.get(n)?.[i] === 0);
+        // A zero column is named only where the side is infinite, a division by it; a side that
+        // is not a number (a square root of a negative) is not explained by a zero it reads.
+        const v = yOk ? xs[i] : ys[i];
+        zeroAt = Number.isNaN(v)
+          ? undefined
+          : (yOk ? readX : readY).find((n) => g.quantities.get(n)?.[i] === 0);
       }
     }
     return orient(xs, ys);

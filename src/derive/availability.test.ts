@@ -178,7 +178,14 @@ describe('the viewer, on a table that lacks a column or gives no number', () => 
   it('says an X that does not move draws nothing, and what to choose instead', () => {
     const ov = overlayCurvesXY([demo], 'gm*0 + 1', 'gm');
     expect(ov.notes[0]).toBe(
-      'X (gm*0 + 1) is constant along the vgs sweep, so no curve can be drawn. Choose an X that varies with vgs.',
+      'X (gm*0 + 1) does not vary with vgs, so nothing is drawn. Choose an X that does.',
+    );
+  });
+
+  it('names no column for a side that is not a number for another reason', () => {
+    const ov = overlayCurvesXY([demo], 'vgs', 'sqrt(vgs - 0.6)', 'vgs', null);
+    expect(ov.warning).toMatch(
+      /^\d+ of \d+ points are not drawn: sqrt\(vgs - 0\.6\) has no value there( · |$)/,
     );
   });
 

@@ -65,8 +65,8 @@ test('a table without cgg says what it costs, at import, in the picker, the char
   await sizer.getByPlaceholder('1/V').fill('15');
   await sizer.getByPlaceholder('A · e.g. 100u').fill('100u');
   await expect(sizer.locator('[data-bind="ft"] input')).toHaveAttribute(
-    'placeholder',
-    '— (no cgg column)',
+    'title',
+    'no cgg column: this table gives no value for it',
   );
   await expect(sizer).toContainText('ft needs the cgg column, which this table lacks');
   await expect(sizer).not.toContainText('undefined');

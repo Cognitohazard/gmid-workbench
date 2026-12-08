@@ -721,7 +721,7 @@ test('dashboard: editing, tables, tabs, degeneracy, persistence', async ({ page 
   // Degeneracy guard: gm/ID is ~constant along a vds sweep, so switching the sweep to vds
   // flags every panel instead of drawing a collapsed smear.
   await page.locator('.viewbar .axis select').selectOption('vds');
-  await expect(page.locator('.grid .perr').first()).toContainText(/constant|monoton/i);
+  await expect(page.locator('.grid .perr').first()).toContainText(/does not vary|monoton/i);
   await page.locator('.viewbar .axis select').selectOption('vgs'); // restore
 
   // Tabs: add an empty tab (charts gone, hint shown), switch back (charts return; p0 is a
