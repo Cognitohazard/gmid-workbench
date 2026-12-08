@@ -1312,9 +1312,20 @@ describe('composition — blocks and the scalars they provide', () => {
     expect(missing.feasible).toBe(false);
     expect(
       missing.warnings.some(
-        (w) => w.severity === 'error' && /device "missing" did not resolve/.test(w.message),
+        (w) =>
+          w.severity === 'error' && /block "k": device "missing" did not resolve/.test(w.message),
       ),
     ).toBe(true);
+
+    // A resolver that says how it names a binding has the message in its words.
+    const named = Object.assign((id: string) => resolve(id), {
+      nameOf: (id: string) => `the ${id} device`,
+    });
+    const said = runSheet(parent('missing'), dev, named).warnings.map((w) => w.message);
+    expect(said.some((m) => /block "k": device "the missing device" did not resolve/.test(m))).toBe(
+      true,
+    );
+    expect(said.some((m) => m.includes('"missing"'))).toBe(false);
   });
 
   it('a named-but-unresolved device fails even a BINDLESS child closed (not vacuously feasible)', () => {

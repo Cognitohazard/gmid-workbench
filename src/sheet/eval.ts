@@ -164,9 +164,19 @@ import type {
   SheetBlock,
 } from './types';
 
+/** How a caller names a device binding in a sentence: the binding as a sheet stores it, in, and
+ *  the name the caller shows a reader for it, out. A binding is whatever the caller writes into a
+ *  sheet (an app may store an identity key no reader should meet); without a namer, a sentence
+ *  quotes the binding as stored. */
+export type BindingNamer = (binding: string) => string;
+
 /** Resolve a device id to its lookup table (for a block that names its own device).
- *  Absent ⇒ children inherit the parent's table. */
-export type DeviceResolver = (id: string) => DeviceTable | undefined;
+ *  Absent ⇒ children inherit the parent's table. The resolver may also say how to name a binding
+ *  in a sentence (`nameOf`), for the one sentence the engine writes about a binding it could not
+ *  resolve; a plain function is a resolver without one. */
+export type DeviceResolver = ((id: string) => DeviceTable | undefined) & {
+  readonly nameOf?: BindingNamer;
+};
 
 /** A check passing by a smaller relative margin than this reads as a near-miss (amber): the
  *  default of Settings.nearMiss, 5% of the bound. */
@@ -1544,7 +1554,8 @@ function evalBlocks(
     if (block.device !== undefined) {
       childTable = resolveDevice?.(block.device);
       if (childTable === undefined) {
-        notEvaluated(`block "${block.name}": device "${block.device}" did not resolve`);
+        const named = resolveDevice?.nameOf?.(block.device) ?? block.device;
+        notEvaluated(`block "${block.name}": device "${named}" did not resolve`);
         continue;
       }
     }

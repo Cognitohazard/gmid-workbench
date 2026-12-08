@@ -74,6 +74,7 @@ import type {
   CheckKind,
   CheckResult,
   CheckStatus,
+  BindingNamer,
   DeviceResolver,
   NamedBinding,
   NodesReport,
@@ -691,18 +692,23 @@ export type ConditionRun =
 /** A device binding as written in a sheet → the device it names, or `undefined` when nothing
  *  loaded answers to it. Injected, exactly like `DeviceResolver`: how a binding string is
  *  matched (exact table identity first, the `family:` form second) is the bench's business, and
- *  core never parses one. */
-export type DeviceLookup = (binding: string) => CharacterizedDevice | undefined;
+ *  core never parses one. For the same reason the lookup may say how a binding is named in a
+ *  sentence (`nameOf`): every message the engine writes about a binding it could not match names
+ *  it that way, and quotes the binding as stored when the lookup does not say. */
+export type DeviceLookup = ((binding: string) => CharacterizedDevice | undefined) & {
+  readonly nameOf?: BindingNamer;
+};
 
 /** Project every device binding to ONE condition: each binding answers with its device's table
  *  at `key`, and with nothing when no device answers to it or the condition does not project.
  *  The one place a binding becomes a table, so a verdict, a chart and a probe taken under it can
  *  never be reading different conditions of the same design. */
 export function projectingResolver(deviceOf: DeviceLookup, key: ConditionKey): DeviceResolver {
-  return (binding) => {
+  const resolve = (binding: string): DeviceTable | undefined => {
     const device = deviceOf(binding);
     return device && tableAt(device, key);
   };
+  return deviceOf.nameOf ? Object.assign(resolve, { nameOf: deviceOf.nameOf }) : resolve;
 }
 
 /** What a condition's preflight found: the primary device's table at it, and everything that
@@ -753,7 +759,7 @@ function preflightBindings(
         device: b.binding,
         missing: 'device',
         block: b.path,
-        message: `block "${b.path}" names device "${b.binding}", which is not loaded`,
+        message: `block "${b.path}" names device "${deviceOf.nameOf?.(b.binding) ?? b.binding}", which is not loaded`,
       });
       continue;
     }

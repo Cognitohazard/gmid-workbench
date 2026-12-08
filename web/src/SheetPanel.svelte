@@ -115,7 +115,7 @@
   } from '@gmid/mostab-core';
   import { untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
-  import { describeBinding, deviceLabel, issueText, type Bench } from './families';
+  import { describeBinding, deviceLabel, type Bench } from './families';
   import { tableUid, verdictLoss, type CornersBefore } from './dashboard';
   import {
     SERIES,
@@ -1130,7 +1130,7 @@
    *  not complying. */
   const runDetail = (r: ConditionRun): string => {
     if (r.state === 'not-evaluated' && r.points[0].state !== 'does-not-comply')
-      return r.issues.map((i) => explainRef(namingRangeEnds(issueText(i), endNames))).join(' · ');
+      return r.issues.map((i) => explainRef(namingRangeEnds(i.message, endNames))).join(' · ');
     if (r.points[0].error) return namingRangeEnds(r.points[0].error, endNames);
     const b = r.result && (bindingCheck(r.result) ?? limitingCheck(r.result));
     // The range end the row reports: the one failing worst, else the first without an answer —
@@ -3263,7 +3263,7 @@
     {#if refRun && refRun.state === 'not-evaluated' && !refRun.result}
       <div class="snotev" data-not-evaluated={condLabel(refRun.key)}>
         {#each refRun.issues as issue}
-          <p class="sissue">{explainRef(issueText(issue))}</p>
+          <p class="sissue">{explainRef(issue.message)}</p>
         {/each}
       </div>
     {/if}
