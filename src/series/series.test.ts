@@ -153,7 +153,7 @@ describe('familyCurvesXY (X as an expression, parametric in a sweep)', () => {
     const dev3 = generateDemoDevice({ vds: { min: 0.3, max: 1.2, step: 0.1 } });
     const fc = familyCurvesXY(dev3, 'gm/id', 'id', 'vds', 'l');
     expect(fc.degenerate).toBe(true);
-    expect(fc.reason).toMatch(/constant|monoton/i);
+    expect(fc.reason).toMatch(/does not vary|monoton/i);
   });
 
   it('warns (non-fatally) when X is nearly constant along the sweep', () => {

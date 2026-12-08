@@ -98,7 +98,10 @@
     type NetlistDevice,
     type SizedNetlist,
     incompleteText,
-    simplifiedText,
+    SIMPLIFICATION_NAMES,
+    firstSimplification,
+    type SimplificationName,
+    type SheetSimplification,
   } from '@gmid/mostab-core';
   import { untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
@@ -113,7 +116,18 @@
     type LineStyle,
   } from './chart';
   import { chartHost } from './chartHost.svelte';
-  import { axisUnit, qFormula, qLabel, mathText, mathPlain, valueWithUnit } from './labels';
+  import {
+    axisUnit,
+    declaredWords,
+    qFormula,
+    qLabel,
+    mathText,
+    mathPlain,
+    simplificationLabel,
+    simplificationPhrase,
+    valueWithUnit,
+  } from './labels';
+  import SimplifiedReport from './SimplifiedReport.svelte';
   import { CONTROL_HELP, SOLVER_HELP, VERDICT_TITLE, NOT_YET, PARTIAL_VALUES } from './help';
   import { LOOK, lookOf, type AnyVerdict } from './verdict';
   import DecisionsView from './DecisionsView.svelte';
@@ -723,11 +737,6 @@
         return item ? findingLines(describeItem(item)) : [];
       }),
     ),
-  );
-  /** The sheet solved on its simplified circuit, beside the result and never part of it: the
-   *  core's own statements, each saying which circuit it is about. */
-  const simplifiedShown = $derived(
-    result?.simplified ? simplifiedText(result.simplified) : undefined,
   );
   /** An item's own text, as one string: a title for the place that shows the item. */
   const itemTitle = (item: Item | undefined): string | undefined =>
@@ -2257,6 +2266,118 @@
     if (mapUndo) setValues(mapUndo.from);
     mapSet = null;
   }
+
+  // ── Simplification. A declaration changes only where the full circuit's searches start, and adds
+  // the simplified circuit's report; the design is still solved on the full circuit. The sheet's
+  // control offers the bare form; a block entry's offers the typed form too, since one typed drain
+  // voltage is right for one channel type only. How each device is then read is the engine's
+  // (SheetBlockReport.simplification), never worked out here.
+  type Form = 'none' | 'bare' | 'typed';
+  /** The form a declaration list as written takes, as the engine reads it (firstSimplification):
+   *  none, bare, or typed with its drain voltage as written. */
+  function formOf(list: unknown): { form: Form; vds: string } {
+    const s = firstSimplification(list);
+    if (!s) return { form: 'none', vds: '' };
+    return s.form === 'bare'
+      ? { form: 'bare', vds: '' }
+      : { form: 'typed', vds: typeof s.vds === 'string' ? s.vds : '' };
+  }
+  /** A declaration list of one simplification in a form; none for `none`. */
+  function listOf(form: Form, vds: string): SheetSimplification[] | undefined {
+    const name = SIMPLIFICATION_NAMES[0];
+    return form === 'bare' ? [name] : form === 'typed' ? [{ name, vds }] : undefined;
+  }
+  /** The document with the declaration list at a place set; an absent list where none. */
+  function withList(path: number[] | null, list: SheetSimplification[] | undefined): SheetDoc {
+    const put = <T extends { simplifications?: SheetSimplification[] }>(o: T): T => {
+      const { simplifications: _drop, ...rest } = o;
+      return (list ? { ...rest, simplifications: list } : rest) as T;
+    };
+    return path === null ? put(cfg) : updateBlockAt(cfg, path, put);
+  }
+  function setSimplification(path: number[] | null, form: Form, vds = ''): void {
+    onChange(withList(path, listOf(form, vds)));
+  }
+  /** The drain voltage a block's typed form starts at: the one its device was last sized at. */
+  const typedStart = (c: SheetBlockReport | undefined): string => {
+    const v = c?.sizing?.ok ? c.sizing.bias?.vds : undefined;
+    return v !== undefined && Number.isFinite(v) ? String(+v.toPrecision(3)) : '0';
+  };
+  /** How a block's device is read on the simplified circuit, from the engine's field. */
+  function readAs(
+    s: NonNullable<SheetBlockReport['simplification']>,
+    within: string[],
+  ): { cls: string; text: string } {
+    if (s.diode) return { cls: 'dio', text: 'diode-connected: the same on both circuits' };
+    const r = s.read;
+    if (!r) return { cls: 'full', text: 'not simplified: no declaration covers it' };
+    const typed = r.vds !== 'own-gate';
+    // A typed drain voltage that did not evaluate is said so, not shown as a number.
+    const label =
+      typed && !Number.isFinite(r.vds)
+        ? `${simplificationLabel('typed', true)}, whose drain voltage did not evaluate`
+        : simplificationLabel(r.vds, true);
+    if (r.at.join('.') === within.join('.'))
+      return { cls: 'own', text: `simplified · declared on this block, ${label}` };
+    const from = r.at.length ? `from block ${r.at.join('.')}` : 'from the sheet';
+    return { cls: 'sim', text: `simplified · ${from}${typed ? `, ${label}` : ''}` };
+  }
+
+  /** Each group of the sheet's own solved params that did not settle and that a simplification
+   *  the engine names would separate, while the sheet declares none: the members. The engine never
+   *  applies it; the button is the designer's declaration. Only the sheet's own: a declaration
+   *  moves where the top sheet's searches start, and a block's searches start where they always
+   *  do. */
+  const separable = $derived.by(() => {
+    if (formOf(cfg.simplifications).form !== 'none') return [];
+    const out: { key: string; members: string[] }[] = [];
+    for (const i of result?.items ?? []) {
+      if (i.kind !== 'search' || i.status !== 'failed' || i.cause.kind !== 'did-not-settle')
+        continue;
+      if (i.path.length) continue;
+      if (
+        !i.cause.data.simplifications.some((n) =>
+          SIMPLIFICATION_NAMES.includes(n as SimplificationName),
+        )
+      )
+        continue;
+      const members = i.cause.data.members.map((m) => m.unknown);
+      const key = [...members].sort().join(' ');
+      if (!out.some((g) => g.key === key)) out.push({ key, members });
+    }
+    return out;
+  });
+  /** A declaration made from the result's offer: the sheet before it and the sheet it made. Undo
+   *  is offered only while the sheet is still the one it made: any edit since, or another sheet
+   *  opened, retires it. */
+  let declaredHere = $state<{ before: SheetDoc; after: string } | null>(null);
+  const declaredUndo = $derived(
+    declaredHere && JSON.stringify(cfg) === declaredHere.after ? declaredHere : null,
+  );
+  /** Whether the sheet's own solved params still did not settle on the full circuit: after a
+   *  declaration, the outcome the offer did not promise. */
+  const stillUnsettled = $derived(
+    (result?.items ?? []).some(
+      (i) =>
+        i.kind === 'search' &&
+        !i.path.length &&
+        i.status === 'failed' &&
+        i.cause.kind === 'did-not-settle',
+    ),
+  );
+  function declareFromOffer(): void {
+    const after = withList(null, listOf('bare', ''));
+    declaredHere = { before: cfg, after: JSON.stringify(after) };
+    onChange(after);
+  }
+  function undoDeclared(): void {
+    if (declaredUndo) onChange(declaredUndo.before);
+    declaredHere = null;
+  }
+  const sheetForm = $derived(formOf(cfg.simplifications));
+  /** The typed form chosen on the sheet's control, its drain voltage not typed yet. */
+  let sheetTypedPending = $state(false);
+  const sheetTyped = $derived(sheetForm.form === 'typed' || sheetTypedPending);
 </script>
 
 {#snippet paramRow(p: SheetVar)}
@@ -2579,7 +2700,48 @@
           {/if}
         {/if}
       </span>
-      <span class="bfree" data-slot="block"></span>
+      <span class="bfree" data-slot="block">
+        {#if c?.simplification}
+          {@const ra = readAs(c.simplification, within)}
+          <span class="mk {ra.cls}" data-read-as={ra.cls}>{ra.text}</span>
+        {/if}
+        <!-- The declaration on this block's entry: it covers the block and the blocks below it. -->
+        {#if authored}
+          {@const bf = formOf(authored.simplifications)}
+          <select
+            class="sel bsimpl"
+            aria-label="simplification declared on block {c?.name ?? block?.name}"
+            title={CONTROL_HELP.blockSimplification}
+            data-block-simplification={within.join('.')}
+            value={bf.form}
+            onchange={(e) => {
+              const f = (e.currentTarget as HTMLSelectElement).value as Form;
+              setSimplification(path, f, f === 'typed' ? bf.vds || typedStart(c) : '');
+            }}
+          >
+            <option value="none"
+              >{path.length === 1 ? 'inherit from the sheet' : 'inherit from the parent'}</option
+            >
+            <option value="bare">{simplificationLabel('own-gate', true)}</option>
+            <option value="typed">{simplificationLabel('typed', true)}</option>
+          </select>
+          {#if bf.form === 'typed'}
+            <label class="fld bvds"
+              ><input
+                value={bf.vds}
+                size={Math.max(3, bf.vds.length)}
+                aria-label="drain voltage for block {c?.name ?? block?.name}"
+                onchange={(e) => {
+                  // An empty drain voltage is not a declaration: the field keeps the last one.
+                  const v = e.currentTarget.value.trim();
+                  if (v) setSimplification(path, 'typed', v);
+                  else e.currentTarget.value = bf.vds;
+                }}
+              /><span class="u">V</span></label
+            >
+          {/if}
+        {/if}
+      </span>
     </div>
     <!-- The rest of the block opens from its row: what the device is, why its verdict is what it
          is, the bias it was sized at, its operating point and the values it hands up. -->
@@ -2936,8 +3098,94 @@
         {/each}
       </div>
     {/if}
-    <!-- Kept free for the sheet's edit controls, which sit after the verdict line. -->
-    <div class="sslot" data-slot="after-verdict"></div>
+    <!-- Kept for the sheet's edit controls, which sit after the verdict line. The simplification
+       control is here because it changes how the verdict was reached; the mark under it shows
+       only while a declaration is in force, and names where it comes from. -->
+    <div class="sslot" data-slot="after-verdict">
+      <div class="ssimpl">
+        <label class="simpl" title={CONTROL_HELP.simplification}>
+          <span class="lab">Simplification</span>
+          <select
+            class="sel"
+            aria-label="Simplification for the whole sheet"
+            data-sheet-simplification
+            value={sheetTyped ? 'typed' : sheetForm.form}
+            onchange={(e) => {
+              const f = (e.currentTarget as HTMLSelectElement).value as Form;
+              // The typed form is declared once its drain voltage is typed: until then the field
+              // waits, and nothing is written.
+              sheetTypedPending = f === 'typed' && sheetForm.form !== 'typed';
+              if (!sheetTypedPending) setSimplification(null, f, sheetForm.vds);
+            }}
+          >
+            <option value="none">none declared</option>
+            <option value="bare">{simplificationLabel('own-gate')}</option>
+            <option value="typed">{simplificationLabel('typed')}</option>
+          </select>
+          {#if sheetTyped}
+            <label class="fld bvds"
+              ><input
+                value={sheetForm.vds}
+                size={Math.max(3, sheetForm.vds.length)}
+                placeholder="V_DS"
+                aria-label="drain voltage for the whole sheet"
+                data-sheet-vds
+                onchange={(e) => {
+                  // An empty drain voltage is not a declaration: the field keeps the last one.
+                  const v = e.currentTarget.value.trim();
+                  if (v) {
+                    sheetTypedPending = false;
+                    setSimplification(null, 'typed', v);
+                  } else e.currentTarget.value = sheetForm.vds;
+                }}
+              /><span class="u">V</span></label
+            >
+          {/if}
+        </label>
+        {#if result?.simplified?.declared.length}
+          <span class="mk sim" data-simplified-mark
+            >simplified circuit · {declaredWords(result.simplified.declared)}</span
+          >
+          <span class="snote"
+            >the design’s values still come from the full circuit; the simplified circuit is
+            reported apart, below the checks</span
+          >
+        {/if}
+      </div>
+      <!-- A group that did not settle, with the simplification the engine names to separate it:
+         the button is the designer's declaration, and Undo takes it back. -->
+      {#each separable as g (g.key)}
+        <div class="sgroup" data-separate={g.key}>
+          <span
+            >{g.members.join(' · ')} did not settle. With {simplificationPhrase('own-gate')}, they
+            no longer read each other.</span
+          >
+          <button type="button" class="btn primary" onclick={declareFromOffer}
+            >Declare “{simplificationLabel('own-gate', true)}” on the sheet</button
+          >
+        </div>
+      {/each}
+      {#if declaredUndo}
+        <div class="banner info sdeclared" data-declared>
+          <p>
+            <b>Declared on the sheet:</b>
+            {simplificationLabel('own-gate', true)}. The full circuit’s searches now start from the
+            simplified circuit’s values, and the simplified circuit is reported apart. The design is
+            still solved on the full circuit.
+            {#if stillUnsettled}
+              <b data-still-unsettled
+                >The full circuit still did not settle after the declaration.</b
+              >
+            {/if}
+          </p>
+          <span class="act"
+            ><button type="button" class="btn" data-declared-undo onclick={undoDeclared}
+              >Undo</button
+            ></span
+          >
+        </div>
+      {/if}
+    </div>
 
     <!-- What went wrong around the sheet: unresolved references, a block bound to a device of the
        other polarity, a wiring finding. Each line says what the verdict is read against. -->
@@ -3301,11 +3549,8 @@
       </div>
     {/if}
     <!-- The simplified circuit, solved beside the design and reported apart from it. -->
-    {#if simplifiedShown}
-      <div class="sheld" data-simplified>
-        <span class="glabel">{simplifiedShown.name}</span>
-        {#each simplifiedShown.segments as l, k (k)}<p>{@render line(l)}</p>{/each}
-      </div>
+    {#if result?.simplified}
+      <SimplifiedReport report={result.simplified} {result} doc={cfg} />
     {/if}
 
     {#if multi && result && refKey}
@@ -4426,6 +4671,77 @@
     align-items: center;
     min-width: 0;
     max-width: 100%;
+  }
+  /* The simplification: the sheet's control after the verdict line, a block's in its row. A mark
+     of the simplified circuit is dotted in its own hue, never a status colour. */
+  .ssimpl {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s-1) var(--s-2);
+  }
+  .simpl {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--s-1);
+    padding: 1px 2px 1px var(--s-2);
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+  }
+  .simpl .lab {
+    font-size: var(--note);
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .mk {
+    display: inline-block;
+    padding: 0 var(--s-1);
+    border: 1px solid var(--rule);
+    border-radius: 3px;
+    font-size: var(--note);
+    line-height: 1.5;
+    color: var(--muted);
+  }
+  .ssimpl .mk {
+    margin: 2px 0;
+  }
+  .mk.sim,
+  .mk.own {
+    border: 1.5px dotted var(--sim);
+    color: var(--sim);
+  }
+  .mk.own {
+    background: var(--sim-tint);
+  }
+  .sgroup {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s-1) var(--s-2);
+    margin-top: var(--s-1);
+    padding: var(--s-1) var(--s-2);
+    border-left: 3px solid var(--und);
+    background: var(--und-tint);
+    font-size: var(--row);
+  }
+  .sdeclared {
+    margin-top: var(--s-1);
+  }
+  .bfree {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s-1);
+  }
+  /* Wide enough for its longest option, so no form of the label is cut; narrower than that only
+     where the panel itself is. */
+  .bsimpl {
+    width: auto;
+    max-width: 100%;
+    font-size: var(--note);
+  }
+  .bvds input {
+    width: auto;
   }
   .bmarks:empty,
   .bfree:empty {

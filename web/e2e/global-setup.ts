@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 // The synthetic EKV oracle is an internal test fixture (not in the public barrel), so import it
 // by deep path. importMostab comes from the public surface.
@@ -170,6 +170,22 @@ function writeFixture(t: DeviceTable, filename: string, pdk?: string): void {
     throw new Error(`${filename} fixture failed to import: ` + JSON.stringify(res.errors));
 
   // test:e2e runs from web/, so process.cwd() is the web package root.
-  writeFileSync(path.join(process.cwd(), `e2e/fixtures/${filename}`), csv);
+  const file = path.join(process.cwd(), `e2e/fixtures/${filename}`);
+  // Another run in the same checkout may be loading this file into a page right now, and the
+  // browser refuses to read a chosen file that changed on disk after it was chosen ("the
+  // requested file could not be read"). The tables are generated deterministically, so a file
+  // that already holds this content is left untouched; one that differs is replaced in one step,
+  // by a rename, so a reader never sees it half written.
+  if (existsSync(file) && readFileSync(file, 'utf8') === csv) {
+    console.log(`[global-setup] e2e/fixtures/${filename} is current (${size} rows)`);
+    return;
+  }
+  const tmp = `${file}.${process.pid}.tmp`;
+  try {
+    writeFileSync(tmp, csv);
+    renameSync(tmp, file);
+  } finally {
+    rmSync(tmp, { force: true });
+  }
   console.log(`[global-setup] wrote e2e/fixtures/${filename} (${size} rows)`);
 }

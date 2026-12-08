@@ -360,7 +360,7 @@ export class SheetEvaluator {
     // The worker keeps only the tables of the devices this sheet reads, so a panel holds a copy
     // of what it evaluates rather than of the whole bench.
     const outlines = [...devices.values()].map((d): DeviceOutline => ({
-      // The members the nominal rule set aside are for the bench's own strip, not for a run.
+      // The members the nominal rule set aside are for the bench's own display (the QA list), not for a run.
       ...$state.snapshot({
         ...d,
         conditions: [],

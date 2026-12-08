@@ -182,7 +182,7 @@ describe('the fix, kind by kind, on a table whose drain voltages start at 0.3 V'
     expect(
       fixOfItem(run('otas/telescopic-cascode-ota.json'), failed('cannot-evaluate', 'V_tail')),
     ).toBe(
-      'Declare no-channel-length-modulation on the sheet, so that the engine solves that circuit first.',
+      'Declare drain effects ignored and V_DS held at V_GS on the sheet, so that the engine solves that circuit first.',
     );
   });
 
@@ -200,7 +200,7 @@ describe('the fix, kind by kind, on a table whose drain voltages start at 0.3 V'
         .map((i) => describeItem(i, [], { list: items, design: declared.items }).fixText ?? ''),
     );
     expect(fixes.length).toBeGreaterThan(0);
-    expect(fixes.filter((f) => f.startsWith('Declare no-channel-length-modulation'))).toEqual([]);
+    expect(fixes.filter((f) => f.startsWith('Declare drain effects ignored'))).toEqual([]);
   });
 
   it('names no declaration for a set inside a block, where none changes how the set is solved', () => {

@@ -82,7 +82,7 @@ test('panels: canonical grid renders, every picker option computes, hover gives 
   const ySel = p0.locator('.qpick').first();
   await ySel.locator('.qtrigger').click();
   const opts = await ySel
-    .locator('.qopt[data-value]')
+    .locator('.qopt[data-value]:not([aria-disabled="true"])')
     .evaluateAll((els) => els.map((e) => e.getAttribute('data-value')!).filter(Boolean));
   await page.keyboard.press('Escape');
   expect(opts.length).toBeGreaterThan(3);
@@ -104,13 +104,13 @@ test('panels: canonical grid renders, every picker option computes, hover gives 
   await page.screenshot({ path: `${SCREENS}/panels.png`, fullPage: true });
 
   // The custom-expression escape hatch still works: switch Y to custom, type a bad expression
-  // → the panel error shows and the last good chart stays.
+  // → the panel error shows and no chart is left under it.
   await pickQuantity(ySel, '__custom__');
   const yCustom = p0.locator('.ex').first();
   await yCustom.fill('gm/(');
   await yCustom.blur();
   await expect(p0.locator('.perr')).toBeVisible();
-  await expect(p0.locator('canvas')).toBeVisible();
+  await expect(p0.locator('canvas')).toHaveCount(0);
 
   expect(errors).toEqual([]);
 });
@@ -760,7 +760,10 @@ test('dashboard: editing, tables, tabs, degeneracy, persistence', async ({ page 
   // Degeneracy guard: gm/ID is ~constant along a vds sweep, so switching the sweep to vds
   // flags every panel instead of drawing a collapsed smear.
   await page.locator('.viewbar .axis select').selectOption('vds');
-  await expect(page.locator('.grid .perr').first()).toContainText(/constant|monoton/i);
+  await expect(page.locator('.grid .perr').first()).toContainText(/does not vary|monoton/i);
+  // A panel that says nothing is drawn shows no chart from before.
+  const flagged = page.locator('.grid .panel').filter({ has: page.locator('.perr') });
+  await expect(flagged.first().locator('canvas')).toHaveCount(0);
   await page.locator('.viewbar .axis select').selectOption('vgs'); // restore
 
   // Tabs: add an empty tab (charts gone, hint shown), switch back (charts return; p0 is a
@@ -1015,6 +1018,10 @@ test('axis scale: a log request on non-positive data renders linear and drops th
   await p0.locator('.ylabel .axlabel').click();
   await expect(p0.locator('.ylabel .logtag')).toHaveCount(0);
   await expect(p0.locator('canvas')).toBeVisible();
+  // And the note line says why, rather than only the axis title's hover.
+  await expect(p0.locator('[data-scale-note]')).toHaveText(
+    /^⚠ Y is drawn on a linear scale: \d+ values are zero or negative$/,
+  );
 
   expect(errors).toEqual([]);
 });

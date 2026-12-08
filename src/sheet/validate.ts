@@ -74,6 +74,7 @@ import {
   namesOf,
   parses,
   SIMPLIFICATION_NAMES,
+  firstSimplification,
   STRUCTURE_ASSUMPTIONS,
   type ParamClass,
   type SimplificationName,
@@ -2292,13 +2293,7 @@ function simplificationProblems(doc: SheetDoc): QAWarning[] {
 }
 
 /** Whether a list declares a simplification the engine evaluates: one that covers anything. */
-const declaresOwn = (list: unknown): boolean =>
-  Array.isArray(list) &&
-  list.some((s) =>
-    SIMPLIFICATION_NAMES.includes(
-      (typeof s === 'string' ? s : isObject(s) ? s.name : undefined) as SimplificationName,
-    ),
-  );
+const declaresOwn = (list: unknown): boolean => firstSimplification(list) !== undefined;
 
 /** Where a finding about the sheet's own simplifications is located. */
 const SIMPLIFICATIONS_LOCATION = 'simplifications';

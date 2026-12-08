@@ -7,6 +7,9 @@
     sameCondition,
     DEFAULT_DIMENSIONS,
     plottableQuantities,
+    quantityAvailability,
+    unavailableText,
+    DERIVED_FORMS,
     importMostab,
     metaScalars,
     tableFallbacks,
@@ -154,10 +157,10 @@
   // chart-only and in-memory. A loaded table is either STORED — persisted LOCALLY in IndexedDB
   // (client-only — nothing ever leaves the machine) so a reload restores it — or SESSION-ONLY:
   // held in memory, never written to browser storage, and gone after a reload. The choice is
-  // made per import and can be changed per table from its chip. The devices strip is the visible
-  // registry of what is retained — each chip says which of the two it is, and a list gives every
-  // stored table's size and import date — with per-device remove, the chip's switch and
-  // clear-all as the deletion controls.
+  // made per import (Settings > Stored data sets the default) and can be changed per table there.
+  // Stored data is the visible registry of what is retained — each table says which of the two it
+  // is, with its size and import date — with each table's keep box, its Delete and "Remove
+  // every table" as the deletion controls; the gear carries a dot while anything is stored.
   // QA warnings live WITH their table so the displayed QA always matches the active device and
   // can never go stale when the active device changes or a device is removed.
   type Loaded = {
@@ -289,8 +292,8 @@
       if (dashboard) dashboard.corners = c;
     },
   });
-  // Position of a table in `tables` — the strip renders devices, but select/overlay/remove
-  // still address the flat list.
+  // Position of a table in `tables` — the header and the menus show devices and conditions, but
+  // select/overlay/remove still address the flat list.
   const indexOfUid = $derived(new Map(tables.map((d, i) => [tableUid(d.table), i])));
   void loadTables().then((stored) => {
     const pos = new Map(bootReg?.order.map((u, i) => [u, i]) ?? []);
@@ -318,7 +321,8 @@
     };
     for (const { key, table: raw, importedAt } of stored) {
       try {
-        // Trust nothing: a corrupt/stale record is not rendered — and the strip says so.
+        // Trust nothing: a corrupt/stale record is not rendered — and the bench says so, in the
+        // line under the header and in Stored data.
         if (!saneTable(raw)) {
           skip(key, raw, 'not a readable table', importedAt);
           continue;
@@ -378,7 +382,8 @@
   let importError = $state<string | null>(null);
   /** A stored table that could not be restored: its storage key, the device it names (or the key
    *  when it names none), why, and when it was imported if the record says. Kept as stored, shown
-   *  in the strip with a control that deletes it, so nothing retained is out of sight. */
+   *  under the header and in Settings > Stored data with a control that deletes it, so nothing
+   *  retained is out of sight. */
   type StoreSkip = { key: string; name: string; why: string; importedAt?: number };
   let storeSkipped = $state<StoreSkip[]>([]);
   function deleteSkipped(): void {
@@ -507,7 +512,7 @@
   // The choice for the next import starts at the setting's default and is changed beside the
   // load control; changing the default in settings resets it to the new default.
   let keepNext = $derived(settings.newTables === 'stored');
-  /** A store or delete that did not take effect, said in a line above the strip: a table is never
+  /** A store or delete that did not take effect, said in a line under the header: a table is never
    *  shown as stored when the browser refused the copy, nor as session only while its stored copy
    *  is still there. */
   let storeFailed = $state<string[]>([]);
@@ -545,7 +550,7 @@
       return ok;
     });
   }
-  /** Switch loaded table `i` between stored and session only, from its chip. */
+  /** Switch loaded table `i` between stored and session only, from its keep box in Stored data. */
   function setStored(i: number, stored: boolean): void {
     const d = tables[i];
     if (!d || d.stored === stored) return;
@@ -574,6 +579,12 @@
   /** What the browser holds, for the dot on the gear and its tooltip. */
   const storedRows = $derived(settingsTables.filter((t) => t.stored));
   const storedBytes = $derived(storedRows.reduce((n, r) => n + (r.bytes ?? 0), 0));
+  /** The gear's name: what its dot means, read by a screen reader and shown on hover. */
+  const gearName = $derived(
+    storedRows.length
+      ? `Settings · ${storedRows.length} ${storedRows.length === 1 ? 'table' : 'tables'} stored in this browser`
+      : 'Settings',
+  );
 
   // Operating point: sharedBias carries a value for EVERY non-sweep multi-value axis, so
   // any panel can pin the axes it doesn't fan. Seeded on a device/sweep change only (never
@@ -629,6 +640,11 @@
           const noise = k !== 'gamma' && readsGamma(k) ? ` (noise: ${deviceNoise})` : '';
           return { value: k, label: `${k} = ${formula}${lacks}${noise}`, formula };
         }),
+      // What the namespace defines that this table cannot compute: listed, not offered, with the
+      // column or header it lacks, so a missing quantity is never simply absent.
+      ...quantityAvailability(device)
+        .filter((a) => !a.available && DERIVED_FORMS.has(a.key))
+        .map((a) => ({ value: a.key, label: a.key, unavailable: unavailableText(a) })),
     ];
   });
   const defaultFamily = $derived(multiAxes.includes(LENGTH_AXIS) ? LENGTH_AXIS : '');
@@ -639,7 +655,9 @@
   // (e.g. fT / gm·gds on an import with no CGG / GDS column). Keeps each template's original
   // index so `addFromTemplate` still resolves it in TEMPLATES.
   const templateOptions = $derived.by(() => {
-    const ok = new Set(exprOptions.map((o) => o.value));
+    const ok = new Set(
+      exprOptions.filter((o) => !('unavailable' in o && o.unavailable)).map((o) => o.value),
+    );
     return TEMPLATES.map((t, i) => ({ t, i })).filter(({ t }) => canPlot(t, ok));
   });
 
@@ -764,8 +782,8 @@
     node.select();
   };
   // Tablist keyboard model: the arrows move the active tab (focus follows), F2 renames it. Only
-  // the tab buttons drive this — the add/columns/template controls sharing the strip are reached
-  // with Tab as usual.
+  // the tab buttons drive this — the add-tab and panel controls beside them in the Charts menu are
+  // reached with Tab as usual.
   /** A tab strip's arrow keys: the index the arrow moves to, wrapping, or `undefined` for any other
    *  key. */
   function arrowStep(e: KeyboardEvent, i: number, n: number): number | undefined {
@@ -1533,7 +1551,7 @@
     primaryDevice ? processes.find((p) => p.key === processKeyOf(primaryDevice)) : undefined,
   );
   /** Picks remembered per ordered pair of processes. Stored in this browser, listed under ⚙ with
-   *  a delete for each, and removed by "clear all". */
+   *  a delete for each, and removed by "Remove every table". */
   let picks = $state<StoredPicks>(loadJSON(PICKS_KEY, parsePicks, () => ({})));
   function savePicks(next: StoredPicks): void {
     picks = next;
@@ -1927,7 +1945,7 @@
     <!-- The conditions the active device is characterized at: the one the bench reads is ringed,
          the nominal is starred, and a click reads another. The last chip's menu designates the
          nominal and opens the conditions of every loaded table. -->
-    <span class="hgrp" data-header-conditions>
+    <span class="hgrp" role="group" aria-labelledby="conditions-label" data-header-conditions>
       <span class="hlab" id="conditions-label">Conditions</span>
       <Help text={CONTROL_HELP.deviceConditions} />
       {#each primaryDevice.conditions as t (tableUid(t))}
@@ -1998,7 +2016,7 @@
     </span>
   {/if}
   <datalist id="exprs">
-    {#each exprOptions as o}
+    {#each exprOptions.filter((o) => !('unavailable' in o && o.unavailable)) as o}
       <option value={o.value} label={o.label}></option>
     {/each}
   </datalist>
@@ -2013,7 +2031,8 @@
         class="btn"
         onclick={() => fileInput?.click()}
         title="load mostab .csv characterization tables (several at once — one per corner), or a design-sheet .json"
-        data-load>Load tables</button
+        aria-label="Load tables"
+        data-load>Load <span class="wide">tables</span></button
       >
       <input
         bind:this={fileInput}
@@ -2028,13 +2047,11 @@
   </span>
   <button
     class="btn gear"
-    aria-label="Settings"
-    title={`Settings: stored data, solver, appearance and export${
-      storedRows.length
-        ? ` — this browser keeps ${storedRows.length} ${storedRows.length === 1 ? 'table' : 'tables'} (${formatQuantity(storedBytes, 'B')})`
-        : ''
-    }`}
-    onclick={() => openSettings()}
+    aria-label={gearName}
+    title={storedRows.length
+      ? `${gearName} (${formatQuantity(storedBytes, 'B')}): opens at Stored data`
+      : 'Settings: stored data, solver, appearance and export'}
+    onclick={() => openSettings(storedRows.length ? 'stored' : undefined)}
     data-open-settings
     >⚙{#if storedRows.length}<span class="storedot" data-stored-dot aria-hidden="true"
       ></span>{/if}</button
@@ -2112,7 +2129,7 @@
 {/if}
 {#if storeSkipped.length}
   <!-- A stored table that could not be restored is kept, not dropped unseen: it is named here,
-       with why, and deleting it is one click (clear all removes it too). -->
+       with why, and deleting it is one click in Stored data (Remove every table removes it too). -->
   <div class="qa warning" data-store-skipped>
     {storeSkipped.length === 1 ? 'a stored table' : `${storeSkipped.length} stored tables`} could not
     be restored and {storeSkipped.length === 1 ? 'is' : 'are'} not on the bench:
@@ -2122,8 +2139,8 @@
   </div>
 {/if}
 {#if storeFailed.length}
-  <!-- A copy the browser refused, or a delete it refused: the chip already shows the outcome, and
-       this line says why it differs from what was asked. -->
+  <!-- A copy the browser refused, or a delete it refused: the keep box in Stored data already shows
+       the outcome, and this line says why it differs from what was asked. -->
   <div class="qa warning" data-store-failed>
     {storeFailed.join(' · ')}
     <button class="btn" onclick={() => (storeFailed = [])}>dismiss</button>
@@ -2618,6 +2635,32 @@
        toolbar items never slide under it. */
     padding: 0.25rem 3rem 0.25rem 0.75rem;
     border-bottom: 1px solid var(--rule);
+  }
+  /* At phone width the header is two lines, as the design draws it: the title, Load and the
+     process on the first (the gear keeps its corner), the condition chips on the second. The
+     labels and their help step aside; each control keeps its name for assistive technology. */
+  @media (max-width: 600px) {
+    header {
+      gap: 0.375rem 0.5rem;
+    }
+    header > .vr,
+    header > .grow,
+    header :global(.lab),
+    .hgrp > .hlab,
+    .hgrp > :global(.help),
+    .wide {
+      display: none;
+    }
+    .loadgroup {
+      order: 1;
+    }
+    header > :global([data-process-switch]) {
+      order: 2;
+    }
+    .hgrp {
+      order: 3;
+      flex-basis: 100%;
+    }
   }
   h1 {
     font-size: 0.875rem;
