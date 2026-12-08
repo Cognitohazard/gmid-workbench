@@ -2627,18 +2627,17 @@ export function verdictText(
   // so in its own list; it names no fix of its own.
   const unresolved = new Map<
     string,
-    { device: string; problem: UnresolvedDevice; blocks: string[]; refs: ItemRef[] }
+    { device: string; problem: UnresolvedDevice; blocks: string[] }
   >();
   for (const f of v.verdict === 'undetermined' ? v.failed.map(rooted) : []) {
     const d = unresolvedDevice(f);
     if (!d) continue;
     const k = `${d.problem}\u0000${d.name}`;
-    const at = unresolved.get(k) ?? { device: d.name, problem: d.problem, blocks: [], refs: [] };
+    const at = unresolved.get(k) ?? { device: d.name, problem: d.problem, blocks: [] };
     at.blocks.push(f.path.join('.'));
-    at.refs.push({ kind: f.kind, path: f.path, name: f.name });
     unresolved.set(k, at);
   }
-  for (const { device, problem, blocks, refs } of unresolved.values()) {
+  for (const { device, problem, blocks } of unresolved.values()) {
     // The sheet's own device has no block path: it is "this sheet", said first.
     const own = blocks.includes('');
     const named = blocks.filter((b) => b !== '');
@@ -2655,11 +2654,7 @@ export function verdictText(
       : named.length > 1
         ? t`${blockWords} are`
         : t`${blockWords} is`;
-    // One item: the device's name points at it, so a reader that also lists the item's own text
-    // knows this line says it.
-    const [why, fix] = UNRESOLVED_TEXT[problem](
-      nm(device, refs.length === 1 ? refs[0] : undefined),
-    );
+    const [why, fix] = UNRESOLVED_TEXT[problem](nm(device));
     lines.push(
       lead
         ? t`The verdict is ${VERDICT_WORDS.undetermined}, because ${why}, and ${which} sized on it. ${fix}`

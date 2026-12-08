@@ -798,6 +798,39 @@ describe('runCondition', () => {
     );
     // The aggregate reads the engine's verdict, not a refusal.
     expect(aggregateConditionRuns([run]).verdict?.verdict).toBe('undetermined');
+
+    // A block on the sheet's own table, and one bound to the sheet's device by a binding the
+    // lookup names: one device, one clause, naming both with the sheet.
+    const tail = withTail('tail-binding').blocks![0];
+    const shared: SheetDoc = {
+      ...gainDoc(20),
+      blocks: [
+        { ...tail, name: 'inherits', device: undefined },
+        { ...tail, name: 'bound', device: 'own-binding' },
+      ],
+    };
+    const lookup = Object.assign((b: string) => (b === 'own-binding' ? ambiguous : undefined), {
+      nameOf: (b: string) => (b === 'own-binding' ? 'nmos_demo · pdkA' : b),
+    });
+    const sharedRun = runCondition(shared, ambiguous, key('tt'), lookup);
+    expect(verdictText(sharedRun.result!.verdict!).map(lineText)).toEqual([
+      'The verdict is undetermined, because more than one table of the device nmos_demo · pdkA claims this condition, and this sheet and blocks inherits and bound are sized on it. Remove all but one of them.',
+    ]);
+
+    // A sheet with no device of its own, sized through a block on a device that is loaded, does
+    // not read its own device: the run is complete, and reads the design's own verdict.
+    const child = tailDevice(retag(dev, 'tt'));
+    const noOwn: SheetDoc = {
+      ...withTail('tail-binding'),
+      givens: undefined,
+      equations: [],
+      checks: [],
+    };
+    const through = runCondition(noOwn, ambiguous, key('tt'), (b) =>
+      b === 'tail-binding' ? child : undefined,
+    );
+    expect(through.state).toBe('evaluated');
+    expect(through.state === 'evaluated' && through.feasible).toBe(true);
     // A held condition is still refused while the sheet's device cannot project there.
     const both = soleDevice([retag(dev, 'tt'), retag(dev, 'tt', 85), retag(dev, 'tt', 85)]);
     const [, held] = runConditions(

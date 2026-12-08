@@ -1174,12 +1174,20 @@ function runPrepared(
       ? issues.find((i) => unresolvable(i) && 'device' in i && i.block === undefined)
       : undefined;
   const projected = projectingResolver(deviceOf, key);
+  // The sheet's device named as a block bound to it would name it (the lookup's namer, through
+  // that block's binding), so one device is one clause; else by its own name.
+  const ownName = (): string => {
+    const bound = prepared.bindings.find((b) => deviceOf(b.binding) === primaryDevice);
+    return bound
+      ? (projected.nameOf?.(bound.binding) ?? primaryDevice.device)
+      : primaryDevice.device;
+  };
   const resolve: DeviceResolver =
     own && 'device' in own
       ? Object.assign((b: string) => projected(b), {
           ...(projected.nameOf ? { nameOf: projected.nameOf } : {}),
           ...(projected.whyNot ? { whyNot: projected.whyNot } : {}),
-          ownDevice: { name: own.device, problem: unresolvedOf(own.kind) },
+          ownDevice: { name: ownName(), problem: unresolvedOf(own.kind) },
         })
       : projected;
   const evaluated = evaluateSheet(doc, primary, resolve, {
@@ -1233,7 +1241,9 @@ function runPrepared(
 
   const endsVerdict = heldVerdictOver(points.slice(1).map((point) => ({ key, point })));
   const ends = endsVerdict ? { endsVerdict } : {};
-  if (!completed || unbound.length)
+  // A run that is complete is evaluated even where a device gave no table: the sheet did not read
+  // it (a sheet with no device of its own, sized through its blocks).
+  if (!completed)
     return {
       state: 'not-evaluated',
       key,
