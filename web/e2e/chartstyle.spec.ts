@@ -17,6 +17,15 @@ type EndLabel = {
   noteColor?: string;
 };
 
+/** Every leader to a label inside the plot is a short diagonal from where its line leaves: no
+ *  longer than 36 px (37 for rounding), never a line across the data. */
+function shortInside(placed: EndLabel[]): void {
+  for (const p of placed.filter((p) => p.route && p.route.length === 4 && p.box)) {
+    const [x0, y0, x1, y1] = p.route!;
+    expect(Math.hypot(x1 - x0, y1 - y0), `${p.name}'s leader`).toBeLessThanOrEqual(37);
+  }
+}
+
 // The chart style: series take the colour tokens --s1 to --s4 in a fixed order, and the margin
 // chart styles each check line by its kind and hatches the span the engine could not calculate.
 
@@ -361,11 +370,15 @@ test('margin chart: the level physical limits are drawn as one line, the others 
   const placed = JSON.parse(
     (await sp.locator('.pchart').getAttribute('data-end-labels')) ?? '[]',
   ) as EndLabel[];
+  shortInside(placed);
   expect(placed.length).toBeGreaterThanOrEqual(8);
   for (const p of placed.filter((p) => p.clear !== undefined))
     expect(p.clear, `${p.name} clears every line`).toBe(true);
   for (const p of placed)
-    expect(p.leader || Math.abs(p.labelY - p.exitY) <= 8, `${p.name} sits at its exit`).toBe(true);
+    expect(
+      p.leader || p.ticked || Math.abs(p.labelY - p.exitY) <= 8,
+      `${p.name} sits at its exit`,
+    ).toBe(true);
   // Slew rate is clipped at the top of the plot, and its name says so.
   const slew = placed.find((p) => p.name.startsWith('slew rate'))!;
   expect(slew.name).toBe('slew rate, above 100 %');
@@ -400,6 +413,7 @@ test('margin chart: a narrow plot still carries two or more x ticks', async ({ p
   // Narrow, the labels inside the plot still clear every line.
   await expect(chart).toHaveAttribute('data-end-labels', /slew rate/);
   const placed = JSON.parse((await chart.getAttribute('data-end-labels')) ?? '[]') as EndLabel[];
+  shortInside(placed);
   for (const p of placed.filter((p) => p.clear !== undefined))
     expect(p.clear, `${p.name} clears every line`).toBe(true);
   // No leader runs along a value inside the plot, where it would read as a line: a leader may
@@ -489,27 +503,25 @@ test('margin chart: a full margin keeps the leaders of the higher kinds; the res
   await page.setViewportSize({ width: 400, height: 900 });
   await page.goto('/');
   await loadDemo(page);
-  // Eleven checks on gm against the tail current, each crossing 100 % in turn near the left:
-  // more lines leaving through the top than the plot and the margin above it hold.
+  // Nine checks on gm against the tail current, each crossing 100 % in turn near the left: more
+  // lines leaving through the top than short leaders inside the plot and the margin above hold.
   const kinds = [
     'spec',
-    'advisory',
-    'physical',
-    'spec',
     'physical',
     'advisory',
     'spec',
     'physical',
     'advisory',
-    'physical',
     'spec',
+    'physical',
+    'advisory',
   ] as const;
   const word = { spec: 'req', advisory: 'adv', physical: 'phys' } as const;
   const rank = { req: 2, adv: 1, phys: 0 } as Record<string, number>;
   const checks = kinds.map((kind, k) => ({
     n: String.fromCharCode(97 + k),
     kind,
-    g: (30 + 8 * k) * 1e-6,
+    g: (30 + (60 / 9) * k) * 1e-6,
   }));
   await page.locator('.load input[type=file]').setInputFiles({
     name: 'margin-full.json',
@@ -547,6 +559,7 @@ test('margin chart: a full margin keeps the leaders of the higher kinds; the res
   const chart = sp.locator('.pchart');
   await expect(chart).toHaveAttribute('data-end-labels', /"ticked":true/, { timeout: 60_000 });
   const placed = JSON.parse((await chart.getAttribute('data-end-labels')) ?? '[]') as EndLabel[];
+  shortInside(placed);
   const kindOf = (p: EndLabel): number => rank[p.name.split(' ')[0]];
   // Lines sent to the gutter from the top: four keep a leader through the margin, the rest end in
   // a tick, and no line that ticks outranks one that keeps its leader.
