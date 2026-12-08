@@ -45,7 +45,12 @@ const withValues = (d: SheetDoc, o: Record<string, number>): SheetDoc => ({
 });
 
 /** A result as a string, without the simplified circuit's report: the full circuit's result. */
-const fullOf = (r: SheetResult): string => JSON.stringify({ ...r, simplified: undefined });
+/** A result as the full circuit gives it, with the simplified circuit's report left out, and the
+ *  record on each finding of the simplifications its sheet declares, which is the one thing a
+ *  declaration adds to the full circuit's result: what a fix must not ask to declare again. */
+const bare = (x: unknown): string =>
+  JSON.stringify(x, (k, v: unknown) => (k === 'declared' && Array.isArray(v) ? undefined : v));
+const fullOf = (r: SheetResult): string => bare({ ...r, simplified: undefined });
 
 /** The library document by reference resolved, so a test can rewrite its blocks' devices. */
 const resolved = (d: SheetDoc): SheetDoc => resolvedSheet(d, REFS).doc;
@@ -98,7 +103,7 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
   it('solves the five-transistor OTA on its simplified circuit and leaves the full one as it was', () => {
     const plain = runSheet(fiveT(), tableOf(), undefined, REFS);
     const r = runSheet({ ...fiveT(), simplifications: BARE }, tableOf(), undefined, REFS);
-    expect(fullOf(r)).toBe(JSON.stringify(plain));
+    expect(fullOf(r)).toBe(bare(plain));
     const s = r.simplified!;
     expect(s.outcome).toBe('found');
     expect(s.declared).toEqual([{ name: 'no-channel-length-modulation', vds: 'own-gate', at: [] }]);
@@ -158,7 +163,7 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
     expect(mixed[0].message).toContain('declared on the sheet');
     expect(mixed[0].message).toContain('both n-channel and p-channel devices');
     expect(fullOf({ ...r, warnings: r.warnings.filter((w) => !mixed.includes(w)) })).toBe(
-      JSON.stringify(plain),
+      bare(plain),
     );
     expect(r.simplified!.declared[0].vds).toBe(0.9);
     for (const name of ['V_tail', 'out_share']) {
@@ -251,7 +256,7 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
     );
     const plain = runSheet(doc, t, undefined, REFS);
     const r = runSheet({ ...doc, simplifications: BARE }, t, undefined, REFS);
-    expect(fullOf(r)).toBe(JSON.stringify(plain));
+    expect(fullOf(r)).toBe(bare(plain));
     expect(r.simplified!.outcome).toBe('not-found');
     const lines = simplifiedText(r.simplified!).lines;
     expect(lines[0]).toBe(
@@ -323,7 +328,7 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
     const doc = sheet('otas/five-transistor-ota.json');
     const plain = runSheet(doc, tableOf(), undefined, REFS);
     const r = runSheet({ ...doc, simplifications: BARE }, tableOf(), undefined, REFS);
-    expect(fullOf(r)).toBe(JSON.stringify(plain));
+    expect(fullOf(r)).toBe(bare(plain));
     expect(r.rangeEnds?.length).toBeGreaterThan(0);
     for (const e of r.rangeEnds ?? []) expect('simplified' in e).toBe(false);
     expect(r.simplified?.outcome).toBe('found');
@@ -538,7 +543,7 @@ describe.each(DEVICES)(
       const doc = withValues({ ...fiveT(), simplifications: BARE }, { CM_dc: 1.75 });
       const plain = runSheet(withValues(fiveT(), { CM_dc: 1.75 }), tableOf(), undefined, REFS);
       const r = runSheet(doc, tableOf(), undefined, REFS);
-      expect(fullOf(r)).toBe(JSON.stringify(plain));
+      expect(fullOf(r)).toBe(bare(plain));
       expect(r.verdict?.verdict).toBe('undetermined');
       const s = r.simplified!;
       expect(s.outcome).toBe('not-found');
@@ -592,7 +597,7 @@ describe.each(DEVICES)(
       };
       const plain = runSheet(doc, tableOf(), undefined, REFS);
       const r = runSheet(onBias, tableOf(), undefined, REFS);
-      expect(fullOf(r)).toBe(JSON.stringify(plain));
+      expect(fullOf(r)).toBe(bare(plain));
       expect({ ...r.simplified, items: undefined }).toEqual({
         declared: [{ name: 'no-channel-length-modulation', vds: 'own-gate', at: ['bias'] }],
         outcome: 'not-separated',
