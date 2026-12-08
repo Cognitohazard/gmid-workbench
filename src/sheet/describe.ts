@@ -44,6 +44,7 @@ import type {
   StatementFalseData,
   UnevaluableAt,
   UnevaluablePoint,
+  UnresolvedDevice,
   Verdict,
   WithheldOn,
 } from './states';
@@ -679,9 +680,9 @@ const itemName = (r: ItemRef): Line => {
 
 /** The first letter of a sentence made capital where the engine's own word opens it ("Part in",
  *  "The device"); a name from the sheet keeps the case the sheet writes it in. */
-const upperFirst = (l: Line): Line => {
+export const upperFirst = (l: Line): Line => {
   const [first, ...rest] = l;
-  if (first?.kind !== 'text' || !/^(the|part|block|neither) /.test(first.text)) return l;
+  if (first?.kind !== 'text' || !/^(the|part|block|neither|no|more) /.test(first.text)) return l;
   return [
     { kind: 'text', text: first.text.charAt(0).toUpperCase() + first.text.slice(1) },
     ...rest,
@@ -2618,28 +2619,36 @@ export function verdictText(
   // Without the lead, a reader that names the verdict itself gives a top-level item's own text, so
   // only an item inside a block (told in full in that block) and a range end's malformed entry
   // (which has no text of its own) are said here, as a sentence of their own.
-  // A block whose device has no table to size on: one clause for each device, naming every block
-  // sized on it and the one fix, loading that table. What follows from those blocks is withheld,
-  // and says so in its own list; it names no fix of its own.
-  const unloaded = new Map<string, string[]>();
+  // A block whose device has no table to size on: one clause for each device and reason, naming
+  // every block sized on it and the one fix. What follows from those blocks is withheld, and says
+  // so in its own list; it names no fix of its own.
+  const unresolved = new Map<
+    string,
+    { device: string; problem: UnresolvedDevice; blocks: string[] }
+  >();
   for (const f of v.verdict === 'undetermined' ? v.failed.map(rooted) : []) {
-    const device = unloadedDevice(f);
-    if (device) unloaded.set(device, [...(unloaded.get(device) ?? []), f.path.join('.')]);
+    const d = unresolvedDevice(f);
+    if (!d) continue;
+    const k = `${d.problem}\u0000${d.name}`;
+    const at = unresolved.get(k) ?? { device: d.name, problem: d.problem, blocks: [] };
+    at.blocks.push(f.path.join('.'));
+    unresolved.set(k, at);
   }
-  for (const [device, blocks] of unloaded) {
+  for (const { device, problem, blocks } of unresolved.values()) {
     const which =
       blocks.length > 1
         ? t`blocks ${andLines(blocks.map((b) => [nm(b)]))} are`
         : t`block ${nm(blocks[0])} is`;
+    const [why, fix] = UNRESOLVED_TEXT[problem](nm(device));
     lines.push(
       lead
-        ? t`The verdict is ${VERDICT_WORDS.undetermined}, because no table of ${nm(device)} is loaded, and ${which} sized on it. Load a table of ${nm(device)}.`
-        : t`No table of ${nm(device)} is loaded, and ${which} sized on it. Load a table of ${nm(device)}.`,
+        ? t`The verdict is ${VERDICT_WORDS.undetermined}, because ${why}, and ${which} sized on it. ${fix}`
+        : upperFirst(t`${why}, and ${which} sized on it. ${fix}`),
     );
   }
   if (v.verdict === 'undetermined')
     for (const f of v.failed.map(rooted)) {
-      if (unloadedDevice(f)) continue;
+      if (unresolvedDevice(f)) continue;
       if (!lead && f.end === undefined && !f.path.length) continue;
       const clause =
         f.end !== undefined
@@ -2656,8 +2665,51 @@ export function verdictText(
 
 /** The device a failed block names that has no table to size on, as the resolver names it: the
  *  one cause whose fix is loading a table (see NotReadData.device). */
-export const unloadedDevice = (f: { readonly cause: Cause }): string | undefined =>
-  f.cause.kind === 'not-read' ? f.cause.data.device?.name : undefined;
+export const unloadedDevice = (f: { readonly cause: Cause }): string | undefined => {
+  const d = unresolvedDevice(f);
+  return d?.problem === 'not-loaded' || d?.problem === 'not-at-condition' ? d.name : undefined;
+};
+
+/** The device a failed block names that gives no table here, and why (NotReadData.device). */
+export const unresolvedDevice = (f: {
+  readonly cause: Cause;
+}): { readonly name: string; readonly problem: UnresolvedDevice } | undefined =>
+  f.cause.kind === 'not-read' ? f.cause.data.device : undefined;
+
+/** What a device that gives no table is, and its one fix, as the condition issue says them. */
+const UNRESOLVED_TEXT: Record<UnresolvedDevice, (device: Segment) => [Line, Line]> = {
+  'not-loaded': (d) => [t`no table of ${d} is loaded`, t`Load a table of ${d}.`],
+  'not-at-condition': (d) => deviceProblemText('not-at-condition', d, t`this condition`),
+  ambiguous: (d) => deviceProblemText('ambiguous', d, t`this condition`),
+  incompatible: (d) => deviceProblemText('incompatible', d, t`this condition`),
+};
+
+/** What is wrong with a loaded device at a condition (`at`), and its one fix: the one wording the
+ *  verdict (verdictText) and the condition issue (conditionIssueText) both give. Any number of
+ *  tables above one may claim a condition, so the wording counts none. */
+export function deviceProblemText(
+  problem: Exclude<UnresolvedDevice, 'not-loaded'>,
+  device: Segment,
+  at: Line,
+): [what: Line, fix: Line] {
+  switch (problem) {
+    case 'not-at-condition':
+      return [
+        t`the device ${device} has no table at ${at}`,
+        t`Load a table of ${device} at ${at}.`,
+      ];
+    case 'ambiguous':
+      return [
+        t`more than one table of the device ${device} claims ${at}`,
+        t`Remove all but one of them.`,
+      ];
+    case 'incompatible':
+      return [
+        t`the tables of the device ${device} do not sweep the same axes`,
+        t`Load tables of ${device} that sweep the same axes.`,
+      ];
+  }
+}
 
 /** What a held point or range end that was not run is shown: its own word, and why. */
 export const notAskedText = (

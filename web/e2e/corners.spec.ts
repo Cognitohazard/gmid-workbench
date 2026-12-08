@@ -169,7 +169,7 @@ test('device conditions: two tables claiming one condition are an ambiguity noth
   // The device says so, at error severity, in the QA list — no silent last-one-wins.
   const qa = await qaList(page);
   await expect(qa.locator('[data-rule="device-duplicate-condition"]')).toHaveClass(/error/);
-  await expect(qa).toContainText('remove one or replace it explicitly');
+  await expect(qa).toContainText('remove all but one of them, or replace it explicitly');
   await expect(qa).toContainText('no nominal condition');
 
   // And nothing evaluates there: a sheet asks for the nominal condition and is told the bench
@@ -181,7 +181,7 @@ test('device conditions: two tables claiming one condition are an ambiguity noth
   // Designating one of the two does not resolve it either — the CONDITION is ambiguous, not the
   // choice between two conditions.
   await sp.locator('.snomctl button').first().click();
-  await expect(page.locator('#qa-list')).toContainText('claimed by two tables');
+  await expect(page.locator('#qa-list')).toContainText('claimed by more than one table');
   await expect(sp.locator('[data-blocked="nominal"]')).toBeVisible();
 
   // Removing one settles it, and the design evaluates again.
@@ -191,6 +191,78 @@ test('device conditions: two tables claiming one condition are an ambiguity noth
   await expect(sp.locator('[data-blocked="nominal"]')).toHaveCount(0);
   await expect(sp.locator('[data-feasibility]')).toHaveText(/feasible|non-compliant/);
 
+  expect(errors).toEqual([]);
+});
+
+test('a block whose device more than one table claims at the sizing condition: the engine says so, and its fix', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.goto('/');
+  // The child's device, nmos_twice: two characterizations at the same condition. The sheet's own
+  // device: the demo, at tt and at ss.
+  await load(page, 'twice-a.mostab.csv', 'twice-b.mostab.csv');
+  await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
+  await selectTable(page, 'nmos_demo', 'tt');
+  await page.locator('.load input[type=file]').setInputFiles({
+    name: 'ambiguous-load.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(
+      JSON.stringify({
+        title: 'Gain with an ambiguous load',
+        formatVersion: 2,
+        nodes: 'none',
+        polarity: 'n',
+        params: [{ name: 'L', value: 5e-7 }],
+        givens: { L: 'L', gm_id: '12', id: '2e-5', vds: '0.5' },
+        equations: [{ name: 'A', expr: 'gm_gds' }],
+        checks: [],
+        blocks: [
+          {
+            name: 'ld',
+            doc: {
+              title: 'load',
+              polarity: 'n',
+              params: [],
+              givens: { L: '5e-7', gm_id: '10', id: '2e-5', vds: '0.5' },
+              equations: [],
+              checks: [],
+            },
+          },
+        ],
+      }),
+    ),
+  });
+  await addSheet(page);
+  const sp = page.locator('.grid .panel').last();
+  await pickSheet(sp, 'Gain with an ambiguous load');
+  // Bind the block to the device two tables claim.
+  const dsel = sp.locator('.suse[data-block="ld"] .dsel');
+  const child = await dsel
+    .locator('option')
+    .evaluateAll(
+      (os) =>
+        os.map((o) => o as HTMLOptionElement).find((o) => o.textContent?.includes('nmos_twice'))
+          ?.value,
+    );
+  await dsel.selectOption(child!);
+
+  // The design is sized around the block and is undetermined, in the engine's words, with the fix
+  // for this problem — not a load prompt, which is for a table that is missing.
+  const badge = sp.locator('[data-feasibility]').first();
+  await expect(badge).toHaveAttribute('data-verdict', 'undetermined');
+  await expect(sp.locator('[data-verdict-sentence]')).toContainText(
+    'claims this condition, and block ld is sized on it. Remove all but one of them.',
+  );
+  await expect(sp.locator('[data-load-prompt]')).toHaveCount(0);
+  await expect(sp.locator('[data-load-missing]')).toHaveCount(0);
+
+  // Over both conditions, the sized row reads its centre's own word.
+  await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
+  const sized = sp.locator('[data-corner-row="tt"]');
+  await expect(sized.locator('.ccl')).toHaveText('? undetermined');
+  await expect(sized.locator('.ccd')).not.toContainText('not calculated');
   expect(errors).toEqual([]);
 });
 

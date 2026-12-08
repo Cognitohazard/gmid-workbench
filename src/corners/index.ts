@@ -120,6 +120,7 @@ import {
   marginReadable,
   type Item,
   type ItemRef,
+  type UnresolvedDevice,
 } from '../sheet/states';
 import { notCalculated, withFindings } from '../sheet/items';
 import {
@@ -306,8 +307,8 @@ export interface CharacterizedDevice {
   readonly nominalSource: 'auto' | 'designated' | 'unresolved' | 'none';
   /** Which way an `unresolved` designation is unusable, because the two are repaired
    *  differently: the member it names is not loaded (`absent` — designate another), or that
-   *  member is loaded but two tables claim its condition (`ambiguous` — remove one). Absent
-   *  unless `nominalSource` is `unresolved`. */
+   *  member is loaded but more than one table claims its condition (`ambiguous` — remove all
+   *  but one of them). Absent unless `nominalSource` is `unresolved`. */
   readonly unresolvedNominal?: 'absent' | 'ambiguous';
   /** On an automatic nominal, the dimensions of its condition that its file did not declare
    *  (TableMeta.filled): by default its corner taken as `tt`, its temperature as 27 °C. Set only
@@ -716,11 +717,35 @@ export type DeviceLookup = ((binding: string) => CharacterizedDevice | undefined
  *  The one place a binding becomes a table, so a verdict, a chart and a probe taken under it can
  *  never be reading different conditions of the same design. */
 export function projectingResolver(deviceOf: DeviceLookup, key: ConditionKey): DeviceResolver {
+  // On the preflight's own grounds (canProjectAt): a device whose tables do not sweep the same
+  // axes, or that two tables claim here, gives no table, and says why. Asked once per binding.
+  const asked = new Map<string, ConditionIssue | undefined>();
+  const issue = (binding: string): ConditionIssue | undefined => {
+    if (!asked.has(binding)) {
+      const device = deviceOf(binding);
+      asked.set(binding, device ? canProjectAt(device, key) : undefined);
+    }
+    return asked.get(binding);
+  };
   const resolve = (binding: string): DeviceTable | undefined => {
     const device = deviceOf(binding);
-    return device && tableAt(device, key);
+    return device && !issue(binding) ? tableAt(device, key) : undefined;
   };
-  return deviceOf.nameOf ? Object.assign(resolve, { nameOf: deviceOf.nameOf }) : resolve;
+  const whyNot = (binding: string): UnresolvedDevice => {
+    const kind = issue(binding)?.kind;
+    return kind === 'ambiguous-condition'
+      ? 'ambiguous'
+      : kind === 'incompatible-table'
+        ? 'incompatible'
+        : kind === 'absent-condition'
+          ? 'not-at-condition'
+          : 'not-loaded';
+  };
+  // As the lookup names a binding, which knows the device's process; else a loaded device's own
+  // name; else the binding as stored.
+  const nameOf = (binding: string): string =>
+    deviceOf.nameOf?.(binding) ?? deviceOf(binding)?.device ?? binding;
+  return Object.assign(resolve, { whyNot, nameOf });
 }
 
 /** What a condition's preflight found: the primary device's table at it, and everything that
@@ -1249,7 +1274,7 @@ export function canProjectAt(
     return {
       kind: 'ambiguous-condition',
       device: device.device,
-      message: `several loaded tables claim "${device.device}" at ${conditionLabelIn(device, key)} — remove one or replace it explicitly`,
+      message: `several loaded tables claim "${device.device}" at ${conditionLabelIn(device, key)} — remove all but one of them, or replace it explicitly`,
     };
   }
   if (!tableAt(device, key)) {
@@ -1289,7 +1314,10 @@ function memberFor(
 /** A preflight issue about a device a block names, not loaded or with no table at the condition:
  *  the one the engine can size around (runPrepared). */
 const unboundBlock = (i: ConditionIssue): boolean =>
-  i.kind === 'absent-condition' && i.block !== undefined;
+  (i.kind === 'absent-condition' ||
+    i.kind === 'ambiguous-condition' ||
+    i.kind === 'incompatible-table') &&
+  i.block !== undefined;
 
 /** Why an evaluation did not complete, from the result itself (see unfinishedBecause). Each issue
  *  points at the failed items whose number is not there (incompleteOn), whose own text says why. */

@@ -86,6 +86,11 @@ export default function globalSetup(): void {
   // one device, one condition, two characterizations of it — the ambiguity nothing may project
   // from until the bench removes one.
   writeFixture(cornerCondition(coarse, 'tt', 27, { gds: 1.5 }), 'demo-tt-alt.mostab.csv');
+  // The same pair as a device of its own name, so a sheet can bind a block to it while the sheet's
+  // own device is another.
+  const twice = (t: DeviceTable): DeviceTable => ({ ...t, id: { ...t.id, device: 'nmos_twice' } });
+  writeFixture(twice(coarse), 'twice-a.mostab.csv');
+  writeFixture(twice(cornerCondition(coarse, 'tt', 27, { gds: 1.5 })), 'twice-b.mostab.csv');
   // A device whose NAME begins with the discriminator a `family:` binding uses. Its table uid then
   // begins with that word too, which is exactly the string a binding resolver that tested the
   // prefix first would swallow — so a document naming this table by uid must still resolve.
