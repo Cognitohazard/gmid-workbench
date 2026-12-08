@@ -5,7 +5,11 @@ import uPlot from 'uplot';
 import {
   drawnPath,
   edgeLanes,
+  entryFate,
+  joinClips,
+  type ExitFate,
   marginPadding,
+  insideLeader,
   nearestClearSpot,
   pathHitsBox,
   xTickSpace,
@@ -158,6 +162,9 @@ const MARKER_SPACING = 44;
 /** The widest gutter the end labels may take (CSS px); a longer label is cut with an ellipsis. */
 const END_LABEL_MAX_GUTTER = 170;
 const END_LABEL_FONT_PX = 11.5;
+/** The longest leader a label inside the plot may have, in CSS px: a short diagonal from where its
+ *  line leaves, never a line across the data. A label that needs more goes to the gutter. */
+const MAX_LEAD = 36;
 /** uPlot's own top padding: a third of its default axis size (50 px), whatever the axes set. */
 const TOP_PAD = 17;
 /** The most leaders the margin above a chart is grown to hold; past that a line ends in a tick. */
@@ -509,6 +516,8 @@ export class ChartAdapter {
             this.drawMarkers(self);
             this.drawMarks(self);
             const shown = this.drawEndLabels(self);
+            // Where the names fall back to the key, each clip is still marked where it happens.
+            if (!shown) this.drawClipTicks(self);
             if (shown !== this.labelsShown) {
               this.labelsShown = shown;
               this.onEndLabels?.(shown);
@@ -739,7 +748,14 @@ export class ChartAdapter {
     // A line that reaches the right edge is named in the gutter, level with its end; one that leaves
     // through the top or bottom first is named inside the plot, beside the point where it leaves.
     const side: { i: number; exitX: number; exitY: number; y: number; clip?: string }[] = [];
-    const edge: { i: number; exitX: number; exitY: number; up: boolean; clip?: string }[] = [];
+    const edge: {
+      i: number;
+      exitX: number;
+      exitY: number;
+      up: boolean;
+      clip?: string;
+      entry?: boolean;
+    }[] = [];
     /** A line's name, with what its clip says where it leaves through an edge. */
     const named = (i: number, clip?: string): string =>
       clip ? `${this.endText(i)}, ${clip}` : this.endText(i);
@@ -747,18 +763,25 @@ export class ChartAdapter {
       if (!this.endLabels[i]) continue;
       const exit = this.exitOf(self, i);
       if (!exit) continue;
-      const clip = exit.clip && this.clipNotes ? this.clipNotes[exit.clip] : undefined;
+      // A line is named once in the chart: every clip it makes, where it comes into view through
+      // an edge and where it leaves, is said with that one name.
+      const entry = this.clipNotes ? this.entryOf(self, i) : null;
+      const clip = joinClips(
+        entry && this.clipNotes ? this.clipNotes[entry.clip] : undefined,
+        exit.clip && this.clipNotes ? this.clipNotes[exit.clip] : undefined,
+      );
       if (exit.x >= right - 1) side.push({ i, exitX: exit.x, exitY: exit.y, y: exit.y, clip });
       else edge.push({ i, exitX: exit.x, exitY: exit.y, up: exit.y <= topY + 1, clip });
-      // A line that comes into view through the top or bottom is named there too, with its clip.
-      const entry = this.clipNotes ? this.entryOf(self, i) : null;
+      // Where the line comes into view through the top or bottom, it may be named there instead
+      // (entryFate), with the same words.
       if (entry && entry.x > bbox.left + 1)
         edge.push({
           i,
           exitX: entry.x,
           exitY: entry.y,
           up: entry.clip === 'above',
-          clip: this.clipNotes![entry.clip],
+          clip,
+          entry: true,
         });
     }
     if (!side.length && !edge.length) return false;
@@ -787,8 +810,13 @@ export class ChartAdapter {
     const plot = { left, right, top: topY, bottom: bottomY, gap, dpr };
     /** The nearest clear spot for a label w wide and `lines` rows tall, anchored at ax on an edge
      *  (nearestClearSpot); a spot taken is kept clear of the labels after it. */
-    const spot = (ax: number, w: number, up: boolean, lines = 1): Spot | null => {
-      const at = nearestClearSpot(ax, w, up, lines, plot, blocked);
+    const spot = (
+      exit: { x: number; y: number },
+      w: number,
+      up: boolean,
+      lines = 1,
+    ): Spot | null => {
+      const at = nearestClearSpot(exit, w, up, lines, plot, blocked, MAX_LEAD * dpr);
       if (at) boxes.push(at.box);
       return at;
     };
@@ -812,18 +840,42 @@ export class ChartAdapter {
       if (r.clip) gutter.push({ ...r, y: y + 0.01, note: true });
     };
     for (const r of side) toGutter(r);
-    for (const e of edge.sort((a, b) => a.exitX - b.exitX)) {
-      const ax = e.exitX + 4 * dpr;
-      let at = spot(ax, 20 * dpr + ctx.measureText(named(e.i, e.clip)).width, e.up);
-      let two = false;
-      if (!at && e.clip) {
-        const w2 =
-          20 * dpr + Math.max(ctx.measureText(this.endText(e.i)).width, widthIn(e.clip, smallFont));
-        at = spot(ax, w2, e.up, 2);
-        two = !!at;
+    /** The nearest clear spot inside the plot for an edge label: one row for its name, or, where
+     *  it clips, two, since a clip is said in one form everywhere, on its own row under the name. */
+    const place = (e: (typeof edge)[number]): { at: Spot; two: boolean } | null => {
+      const exit = { x: e.exitX, y: e.exitY };
+      if (!e.clip) {
+        const one = spot(exit, 20 * dpr + ctx.measureText(this.endText(e.i)).width, e.up);
+        return one ? { at: one, two: false } : null;
       }
-      if (at) inside.push({ e, at, two });
+      const w2 =
+        20 * dpr + Math.max(ctx.measureText(this.endText(e.i)).width, widthIn(e.clip, smallFont));
+      const two = spot(exit, w2, e.up, 2);
+      return two ? { at: two, two: true } : null;
+    };
+    // Each line is named once in the chart, inside the plot or in the gutter, and takes at most
+    // one margin lane. Its exit is placed first; its entry only as entryFate says.
+    const fate = new Map<number, ExitFate>(side.map((r) => [r.i, 'side']));
+    const exits = edge.filter((e) => !e.entry).sort((a, b) => a.exitX - b.exitX);
+    for (const e of exits) {
+      const p = place(e);
+      if (p) inside.push({ e, ...p });
       else toGutter(e);
+      fate.set(e.i, p ? 'inside' : 'gutter');
+    }
+    for (const e of edge.filter((e) => e.entry).sort((a, b) => a.exitX - b.exitX)) {
+      const exit = fate.get(e.i);
+      if (exit === 'inside' || exit === 'side') continue;
+      const p = place(e);
+      const f = entryFate(exit, !!p);
+      if (f === 'drop' || !p) continue;
+      inside.push({ e, ...p });
+      // The entry has room inside where the exit had none: the line is named there alone.
+      if (f === 'replace') {
+        const keep = gutter.filter((r) => r.i !== e.i || r.exitX >= right - 1);
+        gutter.length = 0;
+        gutter.push(...keep);
+      }
     }
     // Labels that cannot be set apart inside the plot's height are left to the legend.
     if (gutter.length * gap > bbox.height) {
@@ -976,11 +1028,10 @@ export class ChartAdapter {
     }
     for (const { e, at, two } of inside) {
       const { from, y, box } = at;
-      const ax = e.exitX + 4 * dpr;
-      const leader = Math.abs(from - ax) > 2 * dpr || Math.abs(y - e.exitY) > 8 * dpr;
       // A label set left of its exit is joined at its right end, clear of its own words.
-      const route = [e.exitX, e.exitY, from < ax ? box.x1 : from, y];
-      if (leader) leaderTo(e.i, ...route);
+      const route = insideLeader({ x: e.exitX, y: e.exitY }, from, box.x1, y, dpr);
+      const leader = route !== null;
+      if (route) leaderTo(e.i, ...route);
       swatch(e.i, from, y);
       words(two ? this.endText(e.i) : named(e.i, e.clip), from + 16 * dpr, y);
       if (two && e.clip) words(e.clip, from + 16 * dpr, y + gap, true);
@@ -1008,6 +1059,38 @@ export class ChartAdapter {
       })),
     );
     return true;
+  }
+
+  /**
+   * A short tick in a line's own colour, out through the top or bottom edge, wherever a line the
+   * end labels would name leaves or comes into view there: what marks a clip on the chart where
+   * the names fall back to the key. The count is published on the chart's element.
+   */
+  private drawClipTicks(self: uPlot): void {
+    this.el.dataset.clipTicks = '0';
+    if (!this.clipNotes) return;
+    const { ctx, bbox } = self;
+    const dpr = devicePixelRatio;
+    const right = bbox.left + bbox.width;
+    let n = 0;
+    ctx.save();
+    ctx.setLineDash([]);
+    for (let i = 0; i < self.series.length - 1; i++) {
+      if (!this.endLabels[i] || self.series[i + 1].show === false) continue;
+      for (const at of [this.exitOf(self, i), this.entryOf(self, i)]) {
+        if (!at?.clip || at.x >= right - 1 || at.x <= bbox.left + 1) continue;
+        const out = at.clip === 'above' ? -1 : 1;
+        ctx.strokeStyle = this.colorAt(i);
+        ctx.lineWidth = (this.widths[i] ?? 1.5) * dpr;
+        ctx.beginPath();
+        ctx.moveTo(at.x, at.y);
+        ctx.lineTo(at.x, at.y + out * 5 * dpr);
+        ctx.stroke();
+        n++;
+      }
+    }
+    ctx.restore();
+    this.el.dataset.clipTicks = String(n);
   }
 
   /**
