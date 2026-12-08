@@ -195,7 +195,7 @@ test('staged import: one selection is one transaction — superseded, duplicated
   // first surviving import, found by identity of content and not by object).
   await load(page, 'sample.mostab.csv', 'sample.mostab.csv');
   await expect(page.locator('.devices .dev')).toHaveCount(2);
-  await expect(page.locator('header .device')).toContainText('nch_lvt');
+  await expect(page.locator('[data-device]')).toContainText('nch_lvt');
 
   // A bad file in the middle does not cost the good ones, and it is named — the report survives
   // the selection change that follows it.
@@ -209,7 +209,7 @@ test('staged import: one selection is one transaction — superseded, duplicated
   expect(names[0]).toContain('nch_lvt');
   expect(names[1]).toContain('nch_singleL');
   // The first file that actually imported is the active one.
-  await expect(page.locator('header .device')).toContainText('nch_lvt');
+  await expect(page.locator('[data-device]')).toContainText('nch_lvt');
 
   // Kinds mix inside one selection: the sheet joins the library and the table joins the bench,
   // out of the same transaction (and a table already loaded is refreshed in place, not doubled).
@@ -254,7 +254,7 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv', 'sample.mostab.csv');
   await expect(page.locator('.devices .dev')).toHaveCount(3);
   await condition(page, 'tt', 'nmos_demo').locator('.dname').click();
-  await expect(page.locator('header .device')).toContainText('nmos_demo');
+  await expect(page.locator('[data-device]')).toContainText('nmos_demo');
 
   await page.getByRole('button', { name: '+ sheet' }).click();
   const sp = page.locator('.grid .panel').last();
@@ -640,7 +640,7 @@ test('picker: the search names its condition and goes stale when the bench moves
   await page.goto('/');
   await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
   await condition(page, 'tt').locator('.dname').click();
-  await page.locator('header .btn.pick').click();
+  await page.locator('[data-view="picker"]').click();
   const pk = page.locator('aside.picker');
   // It says which condition it will answer about, rather than leaving it to be assumed.
   await expect(pk.locator('.pbtn')).toContainText('at tt');
@@ -825,20 +825,20 @@ test('a table with no # temp: header reads as an assumed 27 °C wherever it is s
 
   // The header's identity, its provenance and its noise line say the temperature was assumed,
   // and QA says so at import.
-  const header = page.locator('header details.device');
-  await expect(header.locator('summary')).toHaveText('nmos_demo · tt · 27°C (assumed)');
+  const header = page.locator('[data-qa]');
+  await expect(header.locator('[data-device]')).toHaveText('nmos_demo · tt · 27°C (assumed)');
   await expect(header.locator('[data-temp]')).toContainText('27°C (assumed: no # temp:)');
   await expect(header.locator('[data-noise]')).toContainText('at 27 °C (assumed)');
-  await expect(page.locator('.qa')).toContainText('no-temp');
+  await expect(page.locator('.qa [data-rule="no-temp"]').first()).toBeAttached();
 
   // So does a sizing on it.
-  await page.locator('header button.size').click();
+  await page.locator('[data-view="sizer"]').click();
   const sizer = page.locator('aside.sizer');
   await sizer.getByPlaceholder('1/V').fill('15');
   await sizer.getByPlaceholder('A · e.g. 100u').fill('100u');
   await expect(sizer.locator('.noise small').first()).toContainText('at 27 °C (assumed)');
   await expect(sizer.locator('.warns li', { hasText: 'no # temp: header' })).toBeVisible();
-  await page.locator('header button.size').click();
+  await page.locator('[data-view="viewer"]').click();
 
   // Beside a declared condition of the same device, its condition label carries the mark, and it
   // does not become the nominal condition by default: the device asks for one to be designated.

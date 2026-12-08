@@ -593,8 +593,9 @@ table.ct tr.hl {
    colour too:
    - v-ok (feasible, compliant): tinted fill, solid edge.
    - v-fail (non-compliant): solid 2px border, no fill.
-   - v-proved (infeasible, no operating point; only ever a proved verdict): 3px double border on a
-     solid fill.
+   - v-proved (infeasible, no operating point; only ever a proved verdict): ink on the ground,
+     ruled by a 1.5px inset ink ring and no border. It is a proof that no design exists, not a
+     margin below zero, so it takes no failure colour.
    - v-open (undetermined): grey, dashed border, no fill. It is an open question, not a warning.
    - v-none (not calculated): no border, faint italic, no verdict word. */
 .v-ok,
@@ -617,10 +618,16 @@ table.ct tr.hl {
   color: var(--fail);
 }
 .v-proved {
-  border: 3px double var(--bg);
-  outline: 1px solid var(--fail);
-  background: var(--fail);
-  color: var(--bg);
+  border: 0;
+  background: var(--bg);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1.5px var(--ink);
+}
+/* The system font draws ⊘ larger than the text beside it, which would touch the ring; the glyph
+   that opens the chip is set a size smaller so it sits inside. */
+.v-proved::first-letter {
+  font-size: 0.8em;
+  margin-right: 0.15em;
 }
 .v-open {
   border: 1px dashed currentColor;

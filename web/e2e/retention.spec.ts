@@ -84,7 +84,7 @@ test('retention: a session-only import is never stored and is gone after a reloa
   await expect(page.locator('.devices .dev')).toHaveCount(1);
   await expect(chip(page, 'nmos_demo')).toBeVisible();
   await expect(chip(page, 'nch_lvt')).toHaveCount(0);
-  await expect(page.locator('header .device')).toContainText('nmos_demo');
+  await expect(page.locator('[data-device]')).toContainText('nmos_demo');
   // The import date is the one recorded with the table, not the time of the reload.
   await page.locator('[data-stored-list]').click();
   await expect(page.locator('[data-stored-row] [data-stored-date]')).toHaveText(date ?? '');

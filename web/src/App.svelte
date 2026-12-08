@@ -117,6 +117,7 @@
     REGISTRY_VERSION,
   } from './families';
   import ProcessSwitch from './ProcessSwitch.svelte';
+  import { qaCountText, qaLines } from './qalines';
   import {
     asks,
     bindingFor,
@@ -729,15 +730,21 @@
   // Tablist keyboard model: the arrows move the active tab (focus follows), F2 renames it. Only
   // the tab buttons drive this — the add/columns/template controls sharing the strip are reached
   // with Tab as usual.
+  /** A tab strip's arrow keys: the index the arrow moves to, wrapping, or `undefined` for any other
+   *  key. */
+  function arrowStep(e: KeyboardEvent, i: number, n: number): number | undefined {
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return undefined;
+    e.preventDefault();
+    return (i + (e.key === 'ArrowRight' ? 1 : -1) + n) % n;
+  }
   function focusTab(i: number): void {
     tabsNav?.querySelectorAll<HTMLElement>('[role="tab"]')[i]?.focus();
   }
   function onTabsKey(e: KeyboardEvent): void {
     if (!dashboard || (e.target as HTMLElement).getAttribute('role') !== 'tab') return;
-    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-      e.preventDefault();
-      const n = dashboard.tabs.length;
-      dashboard.activeTab = (dashboard.activeTab + (e.key === 'ArrowRight' ? 1 : -1) + n) % n;
+    const next = arrowStep(e, dashboard.activeTab, dashboard.tabs.length);
+    if (next !== undefined) {
+      dashboard.activeTab = next;
       focusTab(dashboard.activeTab);
     } else if (e.key === 'F2') {
       e.preventDefault();
@@ -1123,14 +1130,6 @@
   }
 
   // Drop a loaded device from the registry; never remove the last or the active one.
-  // Native <details> popovers (provenance, appearance) ignore Escape; close and hand
-  // focus back to the summary so the key behaves like every other dismissable panel.
-  function closeOnEscape(e: KeyboardEvent): void {
-    if (e.key !== 'Escape') return;
-    const d = e.currentTarget as HTMLDetailsElement;
-    d.open = false;
-    (d.querySelector('summary') as HTMLElement | null)?.focus();
-  }
 
   /** The mark a provenance field carries when its file did not declare it (TableMeta.filled). */
   /** A temperature header the table carried and the importer could not read, in the words the
@@ -1205,8 +1204,7 @@
     screen = null;
     dashboard = null;
     layoutLost = null;
-    sizerOpen = false;
-    pickerOpen = false;
+    view = 'viewer';
     importError = null;
     storeSkipped = [];
     storeFailed = [];
@@ -1258,8 +1256,7 @@
       screen = null;
       conditionNotes = [];
       importError = null;
-      sizerOpen = false;
-      pickerOpen = false;
+      view = 'viewer';
       // The registry is saved only while the bench holds a table: say here that it holds none.
       saveJSON(REG_KEY, { v: REGISTRY_VERSION, order: [], active: 0, nominalByFamily, dimensions });
       return;
@@ -1307,13 +1304,49 @@
     void loadFiles(e.dataTransfer?.files);
   }
 
-  // ── Sizing panel (the "design" workflow). The whole feature lives in <Sizer>; App
-  // owns only the open/close toggle and renders it (against the active device + bias)
-  // while open.
-  let sizerOpen = $state(false);
-  // ── Topology picker (the "which design-type" workflow). Same shape as the sizer: App owns
-  // the toggle and renders it while open, inside the device guard — the search needs a table.
-  let pickerOpen = $state(false);
+  // ── The app's views, one tab each: the viewer (the dashboard of charts and sheets), the sizer
+  // (bind any two, read the rest) and the picker (search the library for a design type). Each
+  // takes the full width; the sizer and the picker need a table, so they are offered once one is
+  // loaded.
+  type View = 'viewer' | 'sizer' | 'picker';
+  const VIEWS: readonly { id: View; label: string; title: string }[] = [
+    { id: 'viewer', label: 'Viewer', title: 'charts and design sheets on the loaded tables' },
+    { id: 'sizer', label: 'Sizer', title: CONTROL_HELP.size },
+    { id: 'picker', label: 'Picker', title: CONTROL_HELP.picker },
+  ];
+  let view = $state<View>('viewer');
+  let viewTabs = $state<HTMLElement>();
+  /** The tab strip's keyboard model: the arrows move the selection, and focus follows it. */
+  function onViewKey(e: KeyboardEvent): void {
+    const next = arrowStep(
+      e,
+      VIEWS.findIndex((v) => v.id === view),
+      VIEWS.length,
+    );
+    if (next === undefined) return;
+    view = VIEWS[next].id;
+    void tick().then(() =>
+      viewTabs?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus(),
+    );
+  }
+
+  // ── The QA summary: one line for the active table, open to its findings while it has any and
+  // closed when it is clean. A click opens or closes it; choosing another table starts it again
+  // from that table's state.
+  /** Everything QA says about what the bench reads now: the active table's own findings, its
+   *  device's findings across conditions, and the bench's findings across devices. The summary
+   *  never reads clean while any of them stands. */
+  const qaItems = $derived([
+    ...warnings,
+    ...((primaryDevice && deviceQA.get(primaryDevice.deviceUid)) || []),
+    ...benchQA,
+  ]);
+  /** The other loaded tables that carry findings of their own, to open from the list. */
+  const qaOthers = $derived(
+    tables.flatMap((t, i) => (i !== activeIdx && t.warnings.length ? [{ i, t }] : [])),
+  );
+  let qaOpen = $derived(qaItems.length > 0);
+  let fileInput = $state<HTMLInputElement>();
 
   // ── The process switch. The header names the process of the active device; another process is
   // one click away, and the click moves the active device and every block bound by name to a
@@ -1718,62 +1751,28 @@
     {/each}
   </datalist>
   <span class="grow"></span>
-  {#if device}
-    <!-- Escape-to-dismiss is a keyboard ENHANCEMENT on a natively interactive disclosure -->
-    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-    <details class="device" onkeydown={closeOnEscape}>
-      <summary title="active device — open for the table's provenance">{deviceKey(device)}</summary>
-      <dl class="prov">
-        <!-- A field the file did not declare is the importer's default, and says so. -->
-        <dt>device</dt>
-        <dd>
-          {device.id.device}{assumedMark(device, 'device', 'no # device:, named after the file')}
-        </dd>
-        {#each Object.entries(conditionOf(device.id)) as [name, value] (name)}
-          {#if name === 'temp'}
-            <dt>temp</dt>
-            <dd data-temp>
-              {value}°C{assumedMark(device, 'temp', tempUnread(device) ?? 'no # temp:')}
-            </dd>
-          {:else}
-            <dt>{name}</dt>
-            <dd>{value}{assumedMark(device, name, `no # ${name}:`)}</dd>
-          {/if}
-        {/each}
-        {#if device.meta.W !== undefined}<dt>char. W</dt>
-          <dd>{formatSI(device.meta.W)}m</dd>{/if}
-        {#if device.meta.simulator}<dt>simulator</dt>
-          <dd>{device.meta.simulator}</dd>{/if}
-        {#if device.meta.date}<dt>date</dt>
-          <dd>{device.meta.date}</dd>{/if}
-        {#if device.meta.polarity}<dt>polarity</dt>
-          <dd>{device.meta.polarity.device === 'p' ? 'p-channel' : 'n-channel'}</dd>{/if}
-        <dt>noise</dt>
-        <dd data-noise title={CONTROL_HELP.noiseSource}>
-          {deviceNoise}
-        </dd>
-        {#each Object.entries(device.meta.extra ?? {}) as [k, v]}
-          <dt>{k}</dt>
-          <dd>{v}</dd>
-        {/each}
-      </dl>
-    </details>
-  {/if}
   <span class="loadgroup">
     <!-- `multiple`: one file carries one table, so a device's corners arrive as a selection of
          files — which is imported as ONE transaction (see loadFiles). -->
-    <label
-      class="load"
-      title="load mostab .csv characterization tables (several at once — one per corner), or a design-sheet .json"
-    >
-      Load .csv / .json
+    <!-- A real button in the tab order; the file input it opens is labelled and hidden. -->
+    <span class="load">
+      <button
+        type="button"
+        class="btn"
+        onclick={() => fileInput?.click()}
+        title="load mostab .csv characterization tables (several at once — one per corner), or a design-sheet .json"
+        data-load>Load tables</button
+      >
       <input
+        bind:this={fileInput}
         type="file"
         multiple
         accept=".csv,.txt,text/csv,.json,application/json"
+        aria-label="mostab .csv tables or a design-sheet .json"
+        tabindex="-1"
         onchange={(e) => loadFiles((e.currentTarget as HTMLInputElement).files)}
       />
-    </label>
+    </span>
     <!-- Applies to the next import (picker or drop); starts at the default set in ⚙. -->
     <label class="keepnext" title={CONTROL_HELP.keepNext}>
       <input
@@ -1784,17 +1783,6 @@
       />keep after reload
     </label>
   </span>
-  {#if device}<button
-      class="btn size"
-      class:on={sizerOpen}
-      onclick={() => (sizerOpen = !sizerOpen)}
-      title={CONTROL_HELP.size}>size</button
-    ><button
-      class="btn pick"
-      class:on={pickerOpen}
-      onclick={() => (pickerOpen = !pickerOpen)}
-      title={CONTROL_HELP.picker}>pick</button
-    >{/if}
   <button
     class="btn gear"
     aria-label="Settings"
@@ -1803,38 +1791,6 @@
     data-open-settings>⚙</button
   >
 </header>
-<!-- The viewer's sweep and bias controls: what every chart on the dashboard is drawn against. -->
-{#if dashboard}
-  <div class="viewbar" data-viewbar>
-    <label class="axis"
-      >sweep
-      <select
-        value={sweep}
-        onchange={(e) => dashboard && (dashboard.sweep = e.currentTarget.value)}
-      >
-        {#each multiAxes as ax}<option value={ax}>{ax}</option>{/each}
-      </select>
-    </label>
-    <Help text={CONTROL_HELP.sweep} />
-    {#if dashboard.sweep !== sweep}<span class="sweepnote" data-sweep-note
-        >{dashboard.sweep} is not swept by this device — {sweep} is used, and the layout keeps {dashboard.sweep}</span
-      >{/if}
-    {#each shownBiasAxes as a}
-      <label class="slider">
-        {a.name}
-        <input
-          type="range"
-          min={a.values[0]}
-          max={a.values[a.values.length - 1]}
-          step={niceStep(a.values[0], a.values[a.values.length - 1])}
-          bind:value={sharedBias[a.name]}
-        />
-        <span class="val">{formatEng(sharedBias[a.name])}{axisUnit(a.name)}</span>
-        <Help text={CONTROL_HELP.bias} />
-      </label>
-    {/each}
-  </div>
-{/if}
 
 {#if lastSwitch}
   {@const sw = lastSwitch}
@@ -1980,12 +1936,86 @@
   <!-- One selection can partly succeed: the files that failed are named here even when the
        rest of the batch loaded, so the line says "not imported", not "the import failed". -->
   <div class="qa error">not imported — {importError}</div>
-{:else if warnings.length}
-  <div class="qa">
-    <strong>QA</strong>
-    {#each warnings as w}<span class="w {w.severity}" title={w.location ?? ''}
-        >{w.rule}: {w.message}</span
-      >{/each}
+{/if}
+{#if device}
+  <!-- The QA summary: one line, opened on click to the findings and the table's provenance. -->
+  {@const n = qaItems.length}
+  <div class="qa sum" class:open={qaOpen} data-qa>
+    <button
+      type="button"
+      class="qahead"
+      aria-expanded={qaOpen}
+      aria-controls="qa-list"
+      onclick={() => (qaOpen = !qaOpen)}
+      title="the active table's QA findings and where it came from"
+      data-qa-toggle
+    >
+      <span class="tw" aria-hidden="true">{qaOpen ? '▾' : '▸'}</span>
+      <strong>QA</strong>
+      <span class="g {n ? 'near' : 'ok'}" aria-hidden="true">{n ? '≈' : '✓'}</span>
+      <span class="qat"
+        >{tables.length}
+        {tables.length === 1 ? 'table' : 'tables'} checked ·
+        <span class="device" data-device>{deviceKey(device)}</span>: {qaCountText(
+          qaItems,
+        )}{tables.length > 1
+          ? ` · ${qaOthers.length ? `${qaOthers.length} other ${qaOthers.length === 1 ? 'table has' : 'tables have'} warnings` : 'the other tables are clean'}`
+          : ''}</span
+      >
+      <span class="qahint">{qaOpen ? 'click to close' : 'click to open'}</span>
+    </button>
+    <div id="qa-list" class="qalist" hidden={!qaOpen}>
+      {#each qaLines(qaItems) as l (l.rule + l.html)}<span
+          class="w {l.severity}"
+          data-rule={l.rule}
+          title={l.title}
+          ><span class="g" aria-hidden="true">{l.severity === 'error' ? '✗' : '≈'}</span
+          >{@html l.html}</span
+        >{/each}
+      {#each qaOthers as o (o.i)}<button
+          type="button"
+          class="w warning qaother"
+          onclick={() => select(o.i)}
+          title="make this the active table"
+          data-qa-other>{deviceKey(o.t.table)}: {qaCountText(o.t.warnings)}</button
+        >{/each}
+      <!-- Where the active table came from: a field its file did not declare is the importer's
+           default, and says so. -->
+      <dl class="prov" data-provenance>
+        <!-- A field the file did not declare is the importer's default, and says so. -->
+        <dt>device</dt>
+        <dd>
+          {device.id.device}{assumedMark(device, 'device', 'no # device:, named after the file')}
+        </dd>
+        {#each Object.entries(conditionOf(device.id)) as [name, value] (name)}
+          {#if name === 'temp'}
+            <dt>temp</dt>
+            <dd data-temp>
+              {value}°C{assumedMark(device, 'temp', tempUnread(device) ?? 'no # temp:')}
+            </dd>
+          {:else}
+            <dt>{name}</dt>
+            <dd>{value}{assumedMark(device, name, `no # ${name}:`)}</dd>
+          {/if}
+        {/each}
+        {#if device.meta.W !== undefined}<dt>char. W</dt>
+          <dd>{formatSI(device.meta.W)}m</dd>{/if}
+        {#if device.meta.simulator}<dt>simulator</dt>
+          <dd>{device.meta.simulator}</dd>{/if}
+        {#if device.meta.date}<dt>date</dt>
+          <dd>{device.meta.date}</dd>{/if}
+        {#if device.meta.polarity}<dt>polarity</dt>
+          <dd>{device.meta.polarity.device === 'p' ? 'p-channel' : 'n-channel'}</dd>{/if}
+        <dt>noise</dt>
+        <dd data-noise title={CONTROL_HELP.noiseSource}>
+          {deviceNoise}
+        </dd>
+        {#each Object.entries(device.meta.extra ?? {}) as [k, v]}
+          <dt>{k}</dt>
+          <dd>{v}</dd>
+        {/each}
+      </dl>
+    </div>
   </div>
 {/if}
 
@@ -2173,7 +2203,70 @@
   </nav>
 {/if}
 
-{#if dashboard && activeTab}
+{#if device}
+  <!-- The app's views. Each takes the full width under the bench. -->
+  <div
+    class="apptabs"
+    role="tablist"
+    aria-label="views"
+    tabindex={-1}
+    bind:this={viewTabs}
+    onkeydown={onViewKey}
+  >
+    {#each VIEWS as v (v.id)}
+      <button
+        type="button"
+        role="tab"
+        id={`view-${v.id}`}
+        class="vtab"
+        class:on={view === v.id}
+        aria-selected={view === v.id}
+        aria-controls={`pane-${v.id}`}
+        tabindex={view === v.id ? 0 : -1}
+        title={v.title}
+        onclick={() => (view = v.id)}
+        data-view={v.id}>{v.label}</button
+      >
+    {/each}
+  </div>
+{/if}
+<!-- The sweep and bias every chart is drawn against, and the sizer sizes at: under the tabs of
+     the views that read them. -->
+{#if dashboard && view !== 'picker'}
+  <div class="viewbar" data-viewbar>
+    <!-- The sizer reads the bias, not the sweep. -->
+    {#if view === 'viewer'}
+      <label class="axis"
+        >sweep
+        <select
+          value={sweep}
+          onchange={(e) => dashboard && (dashboard.sweep = e.currentTarget.value)}
+        >
+          {#each multiAxes as ax}<option value={ax}>{ax}</option>{/each}
+        </select>
+      </label>
+      <Help text={CONTROL_HELP.sweep} />
+      {#if dashboard.sweep !== sweep}<span class="sweepnote" data-sweep-note
+          >{dashboard.sweep} is not swept by this device — {sweep} is used, and the layout keeps {dashboard.sweep}</span
+        >{/if}
+    {/if}
+    {#each shownBiasAxes as a}
+      <label class="slider">
+        {a.name}
+        <input
+          type="range"
+          min={a.values[0]}
+          max={a.values[a.values.length - 1]}
+          step={niceStep(a.values[0], a.values[a.values.length - 1])}
+          bind:value={sharedBias[a.name]}
+        />
+        <span class="val">{formatEng(sharedBias[a.name])}{axisUnit(a.name)}</span>
+        <Help text={CONTROL_HELP.bias} />
+      </label>
+    {/each}
+  </div>
+{/if}
+{#if dashboard && activeTab && (view === 'viewer' || !device)}
   {@const d = dashboard}
   <div
     class="tabs"
@@ -2238,8 +2331,48 @@
   ondragleave={() => (dragging = false)}
   ondrop={onDrop}
 >
+  <!-- Every view stays mounted while a table is loaded, so a search, a sizing or a chart keeps
+       its state when the designer looks at another tab; only the selected one is shown. -->
+  {#if device}
+    <div
+      class="pane"
+      id="pane-sizer"
+      role="tabpanel"
+      aria-labelledby="view-sizer"
+      hidden={view !== 'sizer'}
+    >
+      <!-- Mounted only while shown: its sizing marks every gm/ID chart while it is in use, and it
+           restores its problem from storage when it comes back. -->
+      {#if view === 'sizer'}<Sizer {device} {sharedBias} deviceName={deviceKey(device)} />{/if}
+    </div>
+    <div
+      class="pane"
+      id="pane-picker"
+      role="tabpanel"
+      aria-labelledby="view-picker"
+      hidden={view !== 'picker'}
+    >
+      <Picker
+        {bench}
+        onSettings={() => openSettings('solver')}
+        onOpen={(doc, params) => {
+          addSheetPanel(doc, params);
+          view = 'viewer';
+          // The Open button is now hidden: keep the keyboard on the views, at the viewer.
+          void tick().then(() => document.getElementById('view-viewer')?.focus());
+        }}
+      />
+    </div>
+  {/if}
   {#if device && dashboard && activeTab}
-    <div class="grid" style:--cols={activeTab.cols}>
+    <div
+      class="grid"
+      id="pane-viewer"
+      role="tabpanel"
+      aria-labelledby="view-viewer"
+      hidden={view !== 'viewer'}
+      style:--cols={activeTab.cols}
+    >
       {#each activeTab.panels as cfg (cfg.id)}
         <Panel
           {device}
@@ -2272,18 +2405,12 @@
         <p class="empty">no panels — use <strong>+ panel</strong> above</p>
       {/if}
     </div>
-    {#if sizerOpen}
-      <Sizer {device} {sharedBias} />
-    {/if}
-    {#if pickerOpen}
-      <Picker {bench} onOpen={(doc, params) => addSheetPanel(doc, params)} />
-    {/if}
   {:else}
     <div class="welcome">
       <h2>No device loaded</h2>
       <p>
-        Import a mostab <code>.csv</code> to begin — use <strong>Load .csv</strong> above, or drop a file
-        here.
+        Import a mostab <code>.csv</code> to begin — use <strong>Load tables</strong> above, or drop a
+        file here.
       </p>
       <p class="hint">
         The app ships with no built-in data. Load your team's characterization tables, or generate
@@ -2387,44 +2514,21 @@
   .grow {
     flex: 1 1 auto;
   }
-  .device {
-    position: relative;
-    font-family: var(--mono);
-  }
-  .device summary {
-    cursor: pointer;
-    list-style: none;
-    color: var(--muted);
-  }
-  .device[open] summary {
-    color: var(--ink);
-  }
-  .device .prov {
-    position: absolute;
-    right: 0;
-    top: 100%;
-    z-index: 30;
+  /* The active table's provenance, at the end of the open QA list. */
+  .prov {
     display: grid;
-    grid-template-columns: auto auto;
+    grid-template-columns: max-content minmax(0, 1fr);
     gap: 0.15rem 0.7rem;
-    margin: 0.3rem 0 0;
-    padding: 0.5rem 0.7rem;
-    background: var(--bg);
-    border: 1px solid var(--rule);
-    border-radius: 4px;
-    box-shadow: 0 2px 10px var(--shadow);
-    white-space: nowrap;
+    margin: var(--s-2) 0 0;
+    font-size: 0.8125rem;
   }
-  .device .prov dt {
+  .prov dt {
     color: var(--faint);
   }
-  .device .prov dd {
+  .prov dd {
     margin: 0;
-    max-width: 24rem;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    overflow-wrap: anywhere;
   }
-  .load,
   .btn {
     cursor: pointer;
     font: inherit;
@@ -2474,6 +2578,138 @@
   .qa.warning {
     display: block;
     color: var(--near);
+  }
+  /* The summary line: one row the height of a QA line, opening to the findings below it. */
+  .qa.sum {
+    display: block;
+    padding: 0;
+    background: var(--sunk);
+    font-family: var(--sans);
+  }
+  .qahint {
+    margin-left: auto;
+    font-size: 0.75rem;
+    color: var(--muted);
+  }
+  .qalist .w {
+    display: block;
+    flex-basis: 100%;
+  }
+  .qalist .w .g {
+    color: var(--near);
+    margin-right: var(--s-1);
+  }
+  .qalist .w.error .g {
+    color: var(--fail);
+  }
+  .qa .qalist .w::before {
+    content: none;
+  }
+
+  .qahead {
+    display: flex;
+    gap: var(--s-2);
+    align-items: baseline;
+    width: 100%;
+    min-height: 1.625rem;
+    box-sizing: border-box;
+    padding: var(--s-1) var(--s-3);
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    /* after the font shorthand, which would reset it: one 26 px line */
+    line-height: 1.125rem;
+    text-align: left;
+    cursor: pointer;
+  }
+  .qahead:disabled {
+    cursor: default;
+    color: inherit;
+  }
+  .qahead:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
+  }
+  .qahead strong {
+    font-family: var(--sans);
+    font-size: 0.6875rem;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+  }
+  .qahead .tw {
+    color: var(--muted);
+    width: 1em;
+  }
+  .qahead .qat {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .qalist {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s-1) 0.9rem;
+    padding: 0 var(--s-3) var(--s-2) 2.25rem;
+  }
+  /* The app's views: 32 px tabs under the bench. */
+  .apptabs {
+    display: flex;
+    align-items: flex-end;
+    gap: var(--s-0);
+    height: 2rem;
+    box-sizing: border-box;
+    flex-shrink: 0;
+    padding: 0 var(--s-3);
+    border-bottom: 1px solid var(--rule);
+  }
+  .vtab {
+    font: var(--t-row);
+    padding: 0.375rem var(--s-3);
+    border: 1px solid transparent;
+    border-bottom: 0;
+    border-radius: 4px 4px 0 0;
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .vtab.on {
+    border-color: var(--rule);
+    background: var(--bg);
+    color: var(--ink);
+    font-weight: 600;
+    margin-bottom: -1px;
+    padding-bottom: calc(0.375rem + 1px);
+  }
+  .vtab:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
+  }
+  /* A full-width view: the sizer or the picker takes the whole width under the tabs. */
+  .pane {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    overflow: auto;
+  }
+  .pane[hidden],
+  .grid[hidden],
+  .qalist[hidden] {
+    display: none;
+  }
+  .pane > :global(.sizer),
+  .pane > :global(.picker) {
+    width: auto;
+    flex: 1 1 auto;
+    border-left: 0;
+  }
+  .qaother {
+    font: inherit;
+    background: none;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+    text-decoration: underline;
   }
   .qa .w::before {
     content: '';
