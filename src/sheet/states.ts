@@ -27,6 +27,10 @@ export interface ItemRef {
 // evaluation's own findings it quotes (`reason` fields, the words another part of the evaluation
 // used for why something did not evaluate).
 
+/** Why a device a block names gives no table here: none of it is loaded at this condition; two
+ *  loaded tables claim the condition; or its tables do not sweep the same axes. */
+export type UnresolvedDevice = 'not-loaded' | 'ambiguous' | 'incompatible';
+
 /** A sheet that could not be read: an unknown format, a reference that does not resolve, a field
  *  that is malformed. `message` is the reading code's own sentence (see describe.ts). */
 export interface NotReadData {
@@ -35,9 +39,14 @@ export interface NotReadData {
   readonly message: string;
   /** For a format this app does not read: the version the document declares. */
   readonly declared?: unknown;
-  /** For a block whose device has no table to size on: the binding the block names, and the name
-   *  it is said by (the resolver's `nameOf`, else the binding). Loading that table is the fix. */
-  readonly device?: { readonly binding: string; readonly name: string };
+  /** For a block whose device has no table to size on: the binding the block names, the name it is
+   *  said by (the resolver's `nameOf`, else the binding), and why there is no table (the
+   *  resolver's `whyNot`, else not loaded), which names the fix. */
+  readonly device?: {
+    readonly binding: string;
+    readonly name: string;
+    readonly problem: UnresolvedDevice;
+  };
   /** For a finding whose rule the finding table does not list: that rule. */
   readonly rule?: string;
   /** For a field that is not well formed: the kind of entry it is in, as its rule knows it. */

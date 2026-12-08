@@ -120,6 +120,7 @@ import {
   marginReadable,
   type Item,
   type ItemRef,
+  type UnresolvedDevice,
 } from '../sheet/states';
 import { notCalculated, withFindings } from '../sheet/items';
 import {
@@ -716,11 +717,28 @@ export type DeviceLookup = ((binding: string) => CharacterizedDevice | undefined
  *  The one place a binding becomes a table, so a verdict, a chart and a probe taken under it can
  *  never be reading different conditions of the same design. */
 export function projectingResolver(deviceOf: DeviceLookup, key: ConditionKey): DeviceResolver {
+  // On the preflight's own grounds (canProjectAt): a device whose tables do not sweep the same
+  // axes, or that two tables claim here, gives no table, and says why.
+  const issue = (binding: string): ConditionIssue | undefined => {
+    const device = deviceOf(binding);
+    return device ? canProjectAt(device, key) : undefined;
+  };
   const resolve = (binding: string): DeviceTable | undefined => {
     const device = deviceOf(binding);
-    return device && tableAt(device, key);
+    return device && !issue(binding) ? tableAt(device, key) : undefined;
   };
-  return deviceOf.nameOf ? Object.assign(resolve, { nameOf: deviceOf.nameOf }) : resolve;
+  const whyNot = (binding: string): UnresolvedDevice => {
+    const kind = issue(binding)?.kind;
+    return kind === 'ambiguous-condition'
+      ? 'ambiguous'
+      : kind === 'incompatible-table'
+        ? 'incompatible'
+        : 'not-loaded';
+  };
+  // A loaded device is said by its own name; one that is not, as the lookup names its binding.
+  const nameOf = (binding: string): string =>
+    deviceOf(binding)?.device ?? deviceOf.nameOf?.(binding) ?? binding;
+  return Object.assign(resolve, { whyNot, nameOf });
 }
 
 /** What a condition's preflight found: the primary device's table at it, and everything that
@@ -1289,7 +1307,10 @@ function memberFor(
 /** A preflight issue about a device a block names, not loaded or with no table at the condition:
  *  the one the engine can size around (runPrepared). */
 const unboundBlock = (i: ConditionIssue): boolean =>
-  i.kind === 'absent-condition' && i.block !== undefined;
+  (i.kind === 'absent-condition' ||
+    i.kind === 'ambiguous-condition' ||
+    i.kind === 'incompatible-table') &&
+  i.block !== undefined;
 
 /** Why an evaluation did not complete, from the result itself (see unfinishedBecause). Each issue
  *  points at the failed items whose number is not there (incompleteOn), whose own text says why. */

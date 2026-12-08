@@ -104,6 +104,7 @@ import {
   type Verdict,
   type ItemRef,
   type NotReadData,
+  type UnresolvedDevice,
   type RelationField,
   type SearchData,
   type SearchEnd,
@@ -177,6 +178,9 @@ export type BindingNamer = (binding: string) => string;
  *  resolve; a plain function is a resolver without one. */
 export type DeviceResolver = ((id: string) => DeviceTable | undefined) & {
   readonly nameOf?: BindingNamer;
+  /** Why a binding gives no table (see UnresolvedDevice); without it, the device is taken as not
+   *  loaded. */
+  readonly whyNot?: (binding: string) => UnresolvedDevice;
 };
 
 /** A check passing by a smaller relative margin than this reads as a near-miss (amber): the
@@ -1565,6 +1569,7 @@ function evalBlocks(
         notEvaluated(`block "${block.name}": device "${named}" did not resolve`, {
           binding: block.device,
           name: named,
+          problem: resolveDevice?.whyNot?.(block.device) ?? 'not-loaded',
         });
         // What the block would publish follows from it: withheld, so what reads it says so rather
         // than reading as a name the sheet does not define.
