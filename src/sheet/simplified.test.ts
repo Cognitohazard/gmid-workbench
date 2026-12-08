@@ -117,6 +117,9 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
     const tail = s.cost!.find((c) => c.name === 'V_tail')!;
     expect(tail.lhs - tail.rhs).toBeCloseTo(simple ? -3.07e-3 : -0.86e-3, 5);
     expect(Math.abs(tail.lhs - tail.rhs)).toBeGreaterThan(tail.tolerance);
+    // A relation between two currents the blocks provide is in amperes, though the sheet names no
+    // unit for either side.
+    expect(s.cost!.find((c) => c.name === 'out_share')!.unit).toBe('A');
     // The simplified items stay in the report: the result's own list is the full circuit's.
     expect(r.items).toEqual(plain.items);
     const lines = simplifiedText(s).lines;

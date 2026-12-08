@@ -72,8 +72,9 @@ test('sensitivity: the margin column names its unit and reads one way; values ca
   // The knob's value and step read as its field does: the prefix only, the unit by the knob.
   const tail = sens.locator('tr[data-knob="I_tail"]');
   await expect(tail.locator('td[data-value]')).toHaveText('20 µ');
-  await expect(tail.locator('td').first()).toContainText('tail current');
-  await expect(tail.locator('td').first()).toContainText('A');
+  // The knob's name is the cell after its Probe tick.
+  await expect(tail.locator('td').nth(1)).toContainText('tail current');
+  await expect(tail.locator('td').nth(1)).toContainText('A');
 });
 
 test('corners: over several conditions the list names every corner the count counts', async ({
@@ -94,4 +95,63 @@ test('corners: over several conditions the list names every corner the count cou
   await expect(sp.locator('[data-corners-at]')).toHaveCount(1);
   await expect(sp.locator('[data-corners-at] .sedge[data-design-point]')).toHaveCount(1);
   await expect(sp.locator('[data-corners-at] .sedge[data-range-end]')).toHaveCount(2);
+});
+
+test('a feasible headline names each corner that gave no answer, and why', async ({ page }) => {
+  await page.goto('/');
+  await loadDemo(page);
+  const sp = await fiveT(page);
+  // Relax the offset target so the design holds where it was sized, and claim a common-mode
+  // range whose upper end no tail-node position reaches.
+  const vos = sp.locator('.svar[data-param="vos_target"] .num');
+  await vos.fill('20m');
+  await vos.press('Enter');
+  const hi = sp.locator('.svar[data-param="CM_hi"] .num');
+  await hi.fill('1.7');
+  await hi.press('Enter');
+  await expect(sp.locator('[data-compliance]')).toContainText('1 undetermined');
+  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'feasible');
+  const lead = sp.locator('[data-verdict-sentence] .slead');
+  await expect(lead).toContainText(/^Feasible at tt: every requirement holds\./);
+  // The badge stays the verdict where the design was sized; the headline says the open corner.
+  await expect(lead.locator('[data-open-corner]')).toHaveCount(1);
+  await expect(lead.locator('[data-open-corner]')).toHaveText(
+    'At CM_dc = 1.7 V, the result is undetermined.',
+  );
+  // The reason follows as a sentence of its own, in the engine's words.
+  await expect(lead.locator('[data-open-reason]')).toHaveText(/^No value of V_tail .+\.$/);
+  // On a narrow window the undetermined chip wraps its reason; nothing is cut.
+  await page.setViewportSize({ width: 400, height: 900 });
+  const chip = sp.locator('.sedge[data-range-end][data-verdict="undetermined"]');
+  await expect(chip).toContainText('No value of V_tail makes CM_in equal to CM_dc');
+  const cut = await chip.evaluate((el) => el.scrollWidth > el.clientWidth + 1);
+  expect(cut).toBe(false);
+});
+
+test('over several conditions the feasible headline says each open corner once per condition', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page
+    .locator('.load input[type=file]')
+    .setInputFiles(['e2e/fixtures/demo.mostab.csv', 'e2e/fixtures/demo-ss.mostab.csv']);
+  await confirmImport(page);
+  await selectCondition(page, 'tt');
+  const sp = await fiveT(page);
+  for (const [name, v] of [
+    ['vos_target', '20m'],
+    ['CM_hi', '1.7'],
+  ]) {
+    const f = sp.locator(`.svar[data-param="${name}"] .num`);
+    await f.fill(v);
+    await f.press('Enter');
+  }
+  await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
+  await expect(sp.locator('[data-compliance]')).toContainText('undetermined');
+  const open = sp.locator('[data-verdict-sentence] [data-open-corner]');
+  await expect(open.first()).toBeVisible();
+  // Each sentence names where; no two sentences say the same thing.
+  const texts = await open.allInnerTexts();
+  expect(new Set(texts).size).toBe(texts.length);
+  for (const t of texts) expect(t).toMatch(/^At .+, the result is undetermined/);
 });
