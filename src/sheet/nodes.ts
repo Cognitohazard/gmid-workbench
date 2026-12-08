@@ -1795,9 +1795,14 @@ function symbolsOf(
       return atom(`${pre}${name}`, 'd:');
     }
     // Not a name of this sheet: an expression constant, or an unresolved term (see Resolver).
-    return Object.prototype.hasOwnProperty.call(CONSTANTS, name)
-      ? undefined
-      : atomPoly(`unresolved(${pre}${name})`);
+    if (!Object.prototype.hasOwnProperty.call(CONSTANTS, name))
+      return atomPoly(`unresolved(${pre}${name})`);
+    // Where numbers are decisions (`literals`), a named constant is no decision of the designer's:
+    // one symbol, the same wherever it is written, so it cancels as a param's name does.
+    if (!literals) return undefined;
+    const symbol = `const__${name}`;
+    literals.set(`constant ${name}`, symbol);
+    return new Map([[symbol, CONSTANTS[name]]]);
   };
   /** A param's value where `chain` ends: through each override up to the walk's sheet, whose
    *  evaluated values are known; a param nothing overrides below it is its own value. */

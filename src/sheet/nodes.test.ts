@@ -669,6 +669,10 @@ describe('the structure gate: a wire the wiring states twice', () => {
     // One decision written twice: the level and the given read the same param. The drain's level
     // and its given vds read V_out the same way.
     expect(twice('V_in', 'V_in')).toEqual([]);
+    // A named constant is no decision: written at two places it is one symbol, and cancels. A
+    // number written against it is a decision of its own.
+    expect(twice('10*UT', 'UT*10')).toEqual([]);
+    expect(twice('10*UT', '0.2585')).toEqual([['levels.in', 'givens.gs']]);
   });
 
   it('reads a number a parent writes once as one decision, wherever the child reads it', () => {
