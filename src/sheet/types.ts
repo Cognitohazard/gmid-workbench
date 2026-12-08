@@ -2115,6 +2115,25 @@ export function unfoundIn(res: {
   return new Set(Object.values(res.withheld).filter((c) => named.has(c)));
 }
 
+/** The solved params of this sheet that its solve refused before searching them, because each
+ *  one's relation does not read it (the `not-determined` cause on the param's own search item):
+ *  never searched, so what follows from them is said in the refusal's words, not a search's.
+ *  Read from the items, never from a message. */
+export function unsearchedIn(res: { items?: readonly Item[] }): Set<string> {
+  return new Set(
+    (res.items ?? [])
+      .filter(
+        (i) =>
+          i.kind === 'search' &&
+          i.path.length === 0 &&
+          i.status === 'failed' &&
+          i.cause.kind === 'not-determined' &&
+          i.cause.data.why === 'decision-missing',
+      )
+      .map((i) => i.name),
+  );
+}
+
 /** Whether `name` holds no number in this evaluation because it was withheld (see
  *  SheetResult.withheld): a solved param whose search did not land, or a value that reads one or a
  *  composed block's withheld output. Read from the structured result, never from a message — a
@@ -2307,15 +2326,18 @@ export function withoutRestated(
  * One line over the findings that follow from others (QAWarning.cause): how many, and the blocks
  * they trace back to, so a reader starts from those blocks and a display can fold the rest under
  * the line. A cause in `unfound` is not a block but a solved param of the sheet whose search did
- * not land (see SheetResult.withheld), and is counted apart under its own words. Undefined where
- * nothing follows from anything.
+ * not land (see SheetResult.withheld), and is counted apart under its own words; one in `refused`
+ * was never searched, because its relation does not read it (unsearchedIn), and is counted apart
+ * again under the refusal's words. Undefined where nothing follows from anything.
  */
 export function followOnSummary(
   warnings: readonly QAWarning[],
   unfound: ReadonlySet<string> = new Set(),
+  refused: ReadonlySet<string> = new Set(),
 ): QAWarning | undefined {
   const byBlock = new Map<string, number>();
   const byParam = new Map<string, number>();
+  const byRefused = new Map<string, number>();
   let own = 0;
   let structure = 0;
   for (const w of warnings) {
@@ -2329,10 +2351,10 @@ export function followOnSummary(
       own++;
       continue;
     }
-    const by = unfound.has(w.cause) ? byParam : byBlock;
+    const by = refused.has(w.cause) ? byRefused : unfound.has(w.cause) ? byParam : byBlock;
     by.set(w.cause, (by.get(w.cause) ?? 0) + 1);
   }
-  if (!byBlock.size && !byParam.size && !own && !structure) return undefined;
+  if (!byBlock.size && !byParam.size && !byRefused.size && !own && !structure) return undefined;
   const count = (by: ReadonlyMap<string, number>): number => {
     let n = 0;
     for (const k of by.values()) n += k;
@@ -2370,6 +2392,17 @@ export function followOnSummary(
         `until the search lands`,
     );
   }
+  if (byRefused.size) {
+    const n = count(byRefused);
+    const many = byRefused.size > 1;
+    parts.push(
+      `${n} ${n > 1 ? 'findings follow' : 'finding follows'} from ` +
+        `${many ? 'solved params whose relations do not read them' : 'a solved param whose relation does not read it'}` +
+        `, so ${many ? 'they were' : 'it was'} not searched — ${list(byRefused)}: write ` +
+        `${many ? 'each relation' : 'the relation'} in terms of the param it solves and ` +
+        `${n > 1 ? 'these go' : 'this goes'} with it`,
+    );
+  }
   return { rule: 'sheet-follow-on', severity: 'info', message: parts.join('; '), location: '' };
 }
 
@@ -2399,7 +2432,7 @@ export function withValidation(pre: readonly QAWarning[], res: SheetResult): She
   const warnings = [...withoutRestated(pre, res.warnings), ...res.warnings];
   // Ahead of everything: where most of a long list follows from a few blocks, that is the first
   // thing to read.
-  const summary = followOnSummary(warnings, unfoundIn(res));
+  const summary = followOnSummary(warnings, unfoundIn(res), unsearchedIn(res));
   return {
     ...res,
     warnings: summary ? [summary, ...warnings] : warnings,
