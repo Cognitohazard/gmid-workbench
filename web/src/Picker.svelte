@@ -77,6 +77,8 @@
   const msBudget = $derived(bounds.msBudget);
   const evalBudget = $derived(bounds.evalBudget);
   let sortKey = $state<PickerSortKey>('margin');
+  /** Whether the explanation of how the search works is open. Closed by default. */
+  let about = $state(false);
 
   // `$state.raw`: results are replaced wholesale as each sheet lands, and a candidate is
   // read-only plain data — nothing here mutates one, so the deep proxy would be pure cost.
@@ -368,7 +370,6 @@
       <th>What limits it</th>
       <th>I<sub>q</sub></th>
       <th>Spec used <Help text={CONTROL_HELP.pickerCoverage} /></th>
-      <th><span class="vh">open</span></th>
     </tr>
   </thead>
 {/snippet}
@@ -400,7 +401,15 @@
       {/if}
     </td>
     <td class="name">
-      <b>{c.title}</b>
+      <span class="ttl"
+        ><b>{c.title}</b>
+        <button
+          class="btn quiet open"
+          aria-label="Open {c.title}"
+          onclick={() => open(c)}
+          title="open {c.title} as a new sheet panel, with the values the search found">Open</button
+        ></span
+      >
       <span class="grp">{c.group}</span>
       {#if Object.keys(c.knobs).length}
         <span class="knobs"
@@ -414,23 +423,48 @@
     <td class="why" title={w}><span class="clamp">{w}</span></td>
     <td class="iq">{iq(c)}</td>
     <td class="cov" title={ignoredText(c)}>{coverage(c)}</td>
-    <td class="act">
-      <button
-        class="btn quiet open"
-        aria-label="Open {c.title}"
-        onclick={() => open(c)}
-        title="open {c.title} as a new sheet panel, with the values the search found">Open</button
-      >
-    </td>
   </tr>
 {/snippet}
 
 <aside class="picker">
-  <h2>Pick a topology <Help text={CONTROL_HELP.picker} /></h2>
+  <h2>
+    Pick a topology
+    <!-- How the search works, closed until asked for: a click opens the explanation in place. -->
+    <button
+      type="button"
+      class="about"
+      aria-expanded={about}
+      aria-controls="picker-about"
+      aria-label="How the search works"
+      title={about ? 'Hide how the search works' : 'How the search works'}
+      onclick={() => (about = !about)}
+      data-about-toggle>?</button
+    >
+  </h2>
   <p class="lede">
     Type the spec you have. Every amplifier and buffer sheet in the library is searched against it,
     and each says whether it closes, at what current, and what binds it.
   </p>
+  <div class="honesty" id="picker-about" hidden={!about} data-about>
+    <p>{CONTROL_HELP.picker}</p>
+    <p>
+      Each sheet gets a bounded search — {msBudget} ms of wall clock or {evalBudget} evaluations, whichever
+      runs out first (on a small table it is the evaluations; on a full PDK table, the clock). A design
+      type that did not close was not shown to be impossible: it means no closing point was found inside
+      that budget, and a longer budget (Settings, under Solver) or a different starting point may find
+      one.
+    </p>
+    <p>
+      Searched: the {total} amplifier and buffer sheets. Application sheets translate a spec into amplifier
+      requirements rather than answering one, and mirror and bias sheets answer a different question in
+      a different vocabulary — neither is searched here.
+    </p>
+    <p>
+      The search moves the author's design choices only. The input common mode (CM_dc) is a spec the
+      engine solves around, not a knob: when a common-mode check binds, the first thing a designer
+      would move is out of the search's reach, and yours to change in the sheet.
+    </p>
+  </div>
 
   <h3 class="gh">
     Specification <span class="x">· hover a label for its scripting name</span>
@@ -478,7 +512,7 @@
       <button class="btn pbtn" onclick={cancel}>stop</button>
     {:else}
       <button class="btn primary pbtn" disabled={!nominalTable} onclick={run}
-        >search {total} sheets{#if nominalTable}{` at ${conditionLabel(nominalTable)}`}{/if}</button
+        >Search {total} sheets{#if nominalTable}{` at ${conditionLabel(nominalTable)}`}{/if}</button
       >
     {/if}
     <span class="prog" data-progress
@@ -518,7 +552,9 @@
             ? 'the devices have changed — these rows answer the previous bench; search again'
             : staleCause === 'settings'
               ? 'the solver settings have changed — these rows answer the previous ones; search again'
-              : `designs found first, then the rest by margin · ${view.supplied} field${view.supplied === 1 ? '' : 's'} supplied`}</span
+              : sortKey === 'margin'
+                ? `best margin first; ${VERDICT_WORDS['non-compliant']}, ${VERDICT_WORDS.infeasible} and ${VERDICT_WORDS.undetermined} below · ${view.supplied} field${view.supplied === 1 ? '' : 's'} supplied`
+                : `designs found first, then by current · ${view.supplied} field${view.supplied === 1 ? '' : 's'} supplied`}</span
       >
     </div>
 
@@ -549,26 +585,6 @@
       </div>
     {/if}
   {/if}
-
-  <div class="honesty">
-    <p>
-      Each sheet gets a bounded search — {msBudget} ms of wall clock or {evalBudget} evaluations, whichever
-      runs out first (on a small table it is the evaluations; on a full PDK table, the clock). A design
-      type that did not close was not shown to be impossible: it means no closing point was found inside
-      that budget, and a longer budget (Settings, under Solver) or a different starting point may find
-      one.
-    </p>
-    <p>
-      Searched: the {total} amplifier and buffer sheets. Application sheets translate a spec into amplifier
-      requirements rather than answering one, and mirror and bias sheets answer a different question in
-      a different vocabulary — neither is searched here.
-    </p>
-    <p>
-      The search moves the author's design choices only. The input common mode (CM_dc) is a spec the
-      engine solves around, not a knob: when a common-mode check binds, the first thing a designer
-      would move is out of the search's reach, and yours to change in the sheet.
-    </p>
-  </div>
 </aside>
 
 <style>
@@ -664,14 +680,6 @@
     font: var(--t-note);
     color: var(--muted);
   }
-  .vh {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
   .fail {
     margin: 0;
     font-size: 0.85em;
@@ -712,8 +720,38 @@
   .res .name b {
     font-weight: 600;
   }
-  .res .act {
-    text-align: right;
+  .res .ttl {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+  .res .open {
+    flex: none;
+  }
+  .about {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.05em;
+    height: 1.05em;
+    padding: 0;
+    margin-left: 0.25rem;
+    border-radius: 50%;
+    border: 1px solid var(--field-edge);
+    font: inherit;
+    font-size: 0.72em;
+    font-weight: 600;
+    line-height: 1;
+    color: var(--faint);
+    background: none;
+    cursor: pointer;
+    vertical-align: 0.1em;
+  }
+  .about:hover,
+  .about[aria-expanded='true'] {
+    color: var(--ink);
+    border-color: var(--ink);
   }
   .res .vbadge {
     white-space: nowrap;
@@ -750,9 +788,9 @@
     text-underline-offset: 2px;
   }
   .honesty {
-    margin-top: 0.6rem;
-    padding-top: 0.5rem;
-    border-top: 1px solid var(--rule);
+    padding: 0.5rem 0.75rem;
+    border-left: 2px solid var(--accent);
+    background: var(--sunk);
     font-size: 0.8em;
     color: var(--muted);
     display: flex;
@@ -761,5 +799,8 @@
   }
   .honesty p {
     margin: 0;
+  }
+  .honesty[hidden] {
+    display: none;
   }
 </style>

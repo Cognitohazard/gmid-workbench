@@ -1134,8 +1134,10 @@ export interface PickerRanking {
  * bandwidth as well. The threshold degrades with the spec — with one field supplied, consuming
  * that one IS full coverage, and with none supplied there is nothing to be short of.
  *
- * Infeasible candidates sit below feasible ones whatever the key: what failed and why is worth
- * reading, but it is not a ranking against designs that closed. Ties — and two candidates that
+ * Candidates that did not close sit below feasible ones whatever the key: what failed and why is
+ * worth reading, but it is not a ranking against designs that closed. Under the margin key the
+ * rest are grouped by the engine's verdict — non-compliant, then infeasible, then undetermined —
+ * and only the non-compliant group is ordered by margin (see verdictGroup). Ties — and two candidates that
  * both LACK the key — break by title, so the table never reshuffles rows the sort has no opinion
  * about, and the comparator stays transitive when only one side lacks the key (the subtraction is
  * then ±Infinity, which is a real answer: the sheet with no published value sorts last).
@@ -1147,6 +1149,20 @@ export interface PickerRanking {
  * presentation of the key, so a margin no surface may print is a margin the order may not use
  * either; such a candidate has no value for this key and sorts last, like a sheet with no I_q.
  */
+/**
+ * The group a candidate's verdict puts it in, in reading order: 0 feasible (the search closed),
+ * 1 non-compliant, 2 infeasible (proved), 3 undetermined or never evaluated. A search that did
+ * not close and carries no engine verdict reads as non-compliant only when the engine gave none
+ * because none was asked of it (a synthetic candidate); a sheet that could not be searched has
+ * no point to judge, and groups with the undetermined.
+ */
+function verdictGroup(c: PickerCandidate): number {
+  if (c.verdict === 'closed') return 0;
+  if (c.sheetVerdict === 'infeasible') return 2;
+  if (c.sheetVerdict === 'undetermined' || c.verdict === 'could-not-be-searched') return 3;
+  return 1;
+}
+
 export function rankCandidates(
   results: readonly PickerCandidate[],
   sortKey: PickerSortKey,
@@ -1160,9 +1176,20 @@ export function rankCandidates(
   const mv = (c: PickerCandidate): number =>
     marginSpeaksFor(c) && c.worstMargin ? c.worstMargin.marginPct : -Infinity;
   const cmp = (a: PickerCandidate, b: PickerCandidate): number => {
-    const af = a.verdict === 'closed';
-    const bf = b.verdict === 'closed';
-    if (af !== bf) return af ? -1 : 1;
+    if (sortKey === 'margin') {
+      // Grouped by the engine's verdict first, in the order the verdicts are read: feasible,
+      // non-compliant, infeasible, undetermined. Only the first two have a margin to sort by;
+      // an infeasible or undetermined row has none that speaks for it, so it never mixes into a
+      // margin order and its group reads by title.
+      const ga = verdictGroup(a);
+      const gb = verdictGroup(b);
+      if (ga !== gb) return ga - gb;
+      if (ga >= 2) return byTitle(a, b);
+    } else {
+      const af = a.verdict === 'closed';
+      const bf = b.verdict === 'closed';
+      if (af !== bf) return af ? -1 : 1;
+    }
     const d = sortKey === 'current' ? (a.I_q ?? Infinity) - (b.I_q ?? Infinity) : mv(b) - mv(a);
     // `Math.sign`, not `d`: an infinite difference is an ordering, and returning it raw is fine
     // — but NaN (both sides missing the key) is not, and must fall through to the title.

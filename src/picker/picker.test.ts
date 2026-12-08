@@ -809,6 +809,45 @@ describe('reading the results', () => {
     }
   });
 
+  // The margin order reads the verdicts in their order: feasible, non-compliant, infeasible,
+  // undetermined. Only the first two are ordered by margin; a proved-infeasible or undetermined
+  // row has no margin that speaks for it and never mixes into one, so its group reads by title.
+  it('groups by the engine verdict under the margin key, and orders by margin only where one speaks', () => {
+    const m = (marginPct: number) => ({ worstMargin: { id: 'r', marginPct } });
+    const cs = [
+      candidate('und b', { verdict: 'did-not-close', sheetVerdict: 'undetermined', ...m(0.9) }),
+      candidate('inf z', { verdict: 'did-not-close', sheetVerdict: 'infeasible', ...m(0.8) }),
+      candidate('nc tight', {
+        verdict: 'did-not-close',
+        sheetVerdict: 'non-compliant',
+        ...m(-0.5),
+      }),
+      candidate('ok tight', { sheetVerdict: 'feasible', ...m(0.01) }),
+      candidate('not searched', { verdict: 'could-not-be-searched' }),
+      candidate('inf a', { verdict: 'did-not-close', sheetVerdict: 'infeasible', ...m(-0.9) }),
+      candidate('nc near', {
+        verdict: 'did-not-close',
+        sheetVerdict: 'non-compliant',
+        bindingCheck: { id: 'r', marginPct: -0.02 },
+        ...m(-0.02),
+      }),
+      candidate('ok roomy', { sheetVerdict: 'feasible', ...m(0.4) }),
+      candidate('und a', { verdict: 'did-not-close', sheetVerdict: 'undetermined', ...m(0.1) }),
+    ];
+    for (const order of [cs, [...cs].reverse()])
+      expect(titles(rankCandidates(order, 'margin').ranked)).toEqual([
+        'ok roomy',
+        'ok tight',
+        'nc near',
+        'nc tight',
+        'inf a',
+        'inf z',
+        'not searched',
+        'und a',
+        'und b',
+      ]);
+  });
+
   it('sorts by the key, and a candidate with no value for it sorts last', () => {
     const cs = [
       candidate('none'),

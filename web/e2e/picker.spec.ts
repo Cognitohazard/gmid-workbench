@@ -52,6 +52,13 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
   await page.locator('header .btn.pick').click();
   const pk = page.locator('aside.picker');
   await expect(pk).toBeVisible();
+  // How the search works is behind the help icon: closed until it is clicked.
+  await expect(pk.locator('[data-about]')).toBeHidden();
+  await pk.locator('[data-about-toggle]').click();
+  await expect(pk.locator('[data-about]')).toBeVisible();
+  await expect(pk.locator('[data-about]')).toContainText('bounded search');
+  await pk.locator('[data-about-toggle]').click();
+  await expect(pk.locator('[data-about]')).toBeHidden();
 
   // Spec entry commits on change and shows what was understood: SI prefixes and the unit for a
   // unit that takes prefixes, a plain number in the display unit for one that does not. Gain is
@@ -94,7 +101,7 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
   await noise.blur();
   await expect(noise).not.toHaveAttribute('aria-invalid');
 
-  await pk.getByRole('button', { name: /^search \d+ sheets/ }).click();
+  await pk.getByRole('button', { name: /^Search \d+ sheets/ }).click();
 
   // Progressive: rows land while the run is still going (the stop button is still up).
   const rows = pk.locator('tr.row');
@@ -102,11 +109,11 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
   await expect(pk.getByRole('button', { name: 'stop' })).toBeVisible();
 
   // ...and the run finishes on its own, one candidate per searchable sheet.
-  await expect(pk.getByRole('button', { name: /^search \d+ sheets/ })).toBeVisible({
+  await expect(pk.getByRole('button', { name: /^Search \d+ sheets/ })).toBeVisible({
     timeout: 150_000,
   });
   // Idle again, and still naming the condition the next search would answer about.
-  await expect(pk.locator('.go .pbtn')).toHaveText(`search ${SEARCHABLE} sheets at tt`);
+  await expect(pk.locator('.go .pbtn')).toHaveText(`Search ${SEARCHABLE} sheets at tt`);
   await expect(rows).toHaveCount(SEARCHABLE);
   await expect(pk.locator('[data-progress]')).toContainText(`${SEARCHABLE} of ${SEARCHABLE}`);
   // A sheet the queue could not evaluate at all is named, not silently missing from the count.
@@ -127,6 +134,19 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
     .locator('tr.v-did-not-close')
     .evaluateAll((rs) => rs.map((r) => r.getAttribute('data-verdict'))))
     expect(v).not.toBe('feasible');
+  // By margin, the ranked rows read in verdict order: feasible, non-compliant, infeasible,
+  // undetermined, and the heading says so.
+  const order = ['feasible', 'non-compliant', 'infeasible', 'undetermined', 'none'];
+  const groups = (
+    await pk
+      .locator('table[data-section="ranked"] tr.row')
+      .evaluateAll((rs) => rs.map((r) => r.getAttribute('data-verdict') ?? 'none'))
+  ).map((v) => order.indexOf(v));
+  expect(groups).toEqual([...groups].sort((a, b) => a - b));
+  await expect(pk.locator('[data-stale]')).toHaveCount(0);
+  await expect(pk.locator('.sortbar .hint')).toContainText(
+    'best margin first; non-compliant, infeasible and undetermined below',
+  );
   const whys = await pk.locator('tr.row td.why').allInnerTexts();
   expect(whys).toHaveLength(SEARCHABLE);
   expect(whys.filter((t) => t.trim() === '')).toEqual([]);
@@ -180,7 +200,7 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
   await expect(own.locator('.shead strong')).toHaveText('Single NMOS gm/ID sizing');
 
   // Stopping a run keeps what it found and says it stopped.
-  await pk.getByRole('button', { name: /^search \d+ sheets/ }).click();
+  await pk.getByRole('button', { name: /^Search \d+ sheets/ }).click();
   await expect(rows.first()).toBeVisible();
   await pk.getByRole('button', { name: 'stop' }).click();
   await expect(pk.locator('[data-progress]')).toContainText('stopped');
@@ -208,8 +228,8 @@ test('topology picker: with no spec typed, every sheet is screened at its own va
   await expect(page.locator('dialog[data-settings] [data-section="solver"]')).toBeVisible();
   await closeSettings(page);
 
-  await pk.getByRole('button', { name: /^search \d+ sheets/ }).click();
-  await expect(pk.getByRole('button', { name: /^search \d+ sheets/ })).toBeVisible({
+  await pk.getByRole('button', { name: /^Search \d+ sheets/ }).click();
+  await expect(pk.getByRole('button', { name: /^Search \d+ sheets/ })).toBeVisible({
     timeout: 120_000,
   });
   await expect(pk.locator('tr.row')).toHaveCount(SEARCHABLE);
@@ -252,8 +272,8 @@ test('topology picker: a result that rests on an assumption is marked, and its t
   await page.locator('header .btn.pick').click();
   const pk = page.locator('aside.picker');
   await setPickerBound(page, 'msBudget', '30');
-  await pk.getByRole('button', { name: /^search \d+ sheets/ }).click();
-  await expect(pk.getByRole('button', { name: /^search \d+ sheets/ })).toBeVisible({
+  await pk.getByRole('button', { name: /^Search \d+ sheets/ }).click();
+  await expect(pk.getByRole('button', { name: /^Search \d+ sheets/ })).toBeVisible({
     timeout: 120_000,
   });
   await expect(pk.locator('tr.row')).toHaveCount(SEARCHABLE);

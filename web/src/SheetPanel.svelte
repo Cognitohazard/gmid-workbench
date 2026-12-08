@@ -2137,27 +2137,19 @@
       ctx.globalAlpha = fill.alpha;
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       ctx.globalAlpha = 0.45;
-      drawPattern(
-        ctx,
-        LOOK[v].pattern,
-        0,
-        0,
-        canvas.width,
-        canvas.height,
-        token(cs, v === 'infeasible' ? '--bg' : '--ink'),
-      );
+      drawPattern(ctx, LOOK[v].pattern, 0, 0, canvas.width, canvas.height, token(cs, '--ink'));
       ctx.globalAlpha = 1;
     };
     paint();
     return { update: paint };
   }
   /** The fill under each verdict's pattern on the map: a colour token, and how strongly it is
-   *  laid down. Infeasible and non-compliant share the fail hue and differ by strength and
-   *  pattern. */
+   *  laid down. Infeasible takes no failure colour, as its chip takes none: ink cross-hatching on
+   *  the ground, a proof that no design exists rather than a margin below zero. */
   const MAP_FILL: Readonly<Record<DesignVerdict, { colour: string; alpha: number }>> = {
     feasible: { colour: '--ok', alpha: 0.55 },
     'non-compliant': { colour: '--fail', alpha: 0.4 },
-    infeasible: { colour: '--fail', alpha: 0.75 },
+    infeasible: { colour: '--bg', alpha: 1 },
     undetermined: { colour: '--ink', alpha: 0.12 },
   };
   /** A colour token resolved for a canvas, which cannot read a CSS variable itself. The text
@@ -2218,7 +2210,7 @@
             py,
             cw + 1,
             ch + 1,
-            v === 'infeasible' ? token(cs, '--bg') : grid,
+            v === 'infeasible' ? token(cs, '--ink') : grid,
           );
         }
       }
