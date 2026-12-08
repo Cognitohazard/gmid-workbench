@@ -151,9 +151,12 @@ test('sweep and map: the range is asked only when switched on, and the map says 
   await sw.check();
   await expect(sp.locator('[data-range-not-checked]')).toHaveCount(0, { timeout: 30_000 });
   // The legend carries the range ends once the sweep lands.
-  await expect(sp.locator('.skey')).toContainText(/worst margin at GBW_target = [^,]+, CL = /, {
-    timeout: 60_000,
-  });
+  await expect(sp.locator('.skey')).toContainText(
+    /worst margin at GBW_target\u00a0=\u00a0[^,]+, CL\u00a0=\u00a0/,
+    {
+      timeout: 60_000,
+    },
+  );
   // The chart is drawn again for the new answer, not left on the node the old one replaced.
   await expect(sp.locator('.pchart canvas')).toBeVisible();
   await page.setViewportSize({ width: 1280, height: 1400 });
@@ -269,7 +272,7 @@ test('a bench stored with the old per-panel corner fields loads into the one sel
   await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
   let sp2 = page.locator('.grid .panel').last();
   await expect(sp2.locator('[data-corner-condition="ss@-40"] input')).toBeChecked();
-  await expect(sp2.locator('[data-badge-stamp]')).toHaveText('sized at ss@-40');
+  await expect(sp2.locator('[data-badge-stamp]')).toHaveText('sized at ss · −40 °C');
 
   // The same, held: the nominal design held at ss.
   await rewrite({ sheetCornerMode: 'chosen', sheetCornerKeys: [ss], sheetCornerHold: true });
@@ -277,7 +280,7 @@ test('a bench stored with the old per-panel corner fields loads into the one sel
   await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
   sp2 = page.locator('.grid .panel').last();
   await expect(sp2.locator('[data-badge-stamp]')).toHaveText(
-    'ss@-40, with the hardware sized at tt',
+    'ss · −40 °C, with the hardware sized at tt',
   );
 
   // Every condition.
@@ -365,8 +368,10 @@ test('a stored bench whose panels chose differently runs every condition any of 
   // The panel whose run is unchanged says nothing; the one that sized at ss says what changed.
   await expect(first.locator('[data-corner-migrated]')).toHaveCount(0);
   const note = second.locator('[data-corner-migrated]');
-  await expect(note.locator('[data-corner-before]')).toHaveText('ss@-40, sized at ss@-40');
-  await expect(note.locator('[data-corner-now]')).toHaveText('tt, ss@-40, sized at tt');
+  await expect(note.locator('[data-corner-before]')).toHaveText(
+    'ss · −40 °C, sized at ss · −40 °C',
+  );
+  await expect(note.locator('[data-corner-now]')).toHaveText('tt, ss · −40 °C, sized at tt');
   // Not the generic restore banner: the layout was read whole.
   await expect(page.locator('[data-layout-lost]')).toHaveCount(0);
   expect(errors).toEqual([]);
@@ -383,7 +388,7 @@ test('a stored panel that followed the active table runs at the condition the be
   await reloadBench(page);
   let sp = sheetPanels(page).last();
   await expect(sp.locator('[data-corner-condition="ss@-40"] input')).toBeChecked();
-  await expect(sp.locator('[data-badge-stamp]')).toHaveText('sized at ss@-40');
+  await expect(sp.locator('[data-badge-stamp]')).toHaveText('sized at ss · −40 °C');
   // It ran there before too, so there is nothing to say.
   await expect(sp.locator('[data-corner-migrated]')).toHaveCount(0);
 
@@ -510,7 +515,7 @@ test('on a device with no nominal, a stored bench is sized where a stored panel 
     await expect(sp.locator('.scorntab tbody tr')).toHaveCount(2);
     await expect(sp.locator('.scorntab tbody tr.st-skip')).toHaveCount(0);
     await expect(sp.locator('[data-corner-migrated] [data-corner-now]')).toContainText(
-      'sized at ff@-40',
+      'sized at ff · −40 °C',
     );
   }
   expect(errors).toEqual([]);

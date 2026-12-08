@@ -1,7 +1,7 @@
 // Numbers as a message quotes them: every value a finding's text carries goes through here, so a
 // reader sees engineering notation with the unit and never the float the engine computed.
 
-import { formatQuantity, withMinus } from '../units';
+import { UNIT_SPACE, formatQuantity, withMinus } from '../units';
 
 /** A number with its unit, as a reader reads one: three significant digits, and an SI prefix
  *  joined to the unit. A value from a tenth up to one reads without a prefix (0.45 V, not
@@ -18,7 +18,7 @@ const quantityDigits = (x: number, unit: string | undefined, digits: number): st
     return formatQuantity(x, unit, digits);
   }
   // A ratio of like units (V/V, A/A) is a pure number with its unit after it: 8090 V/V.
-  if ((a >= 0.1 && a < 1) || /^(\w+)\/\1$/.test(unit)) return `${plain} ${unit}`;
+  if ((a >= 0.1 && a < 1) || /^(\w+)\/\1$/.test(unit)) return `${plain}${UNIT_SPACE}${unit}`;
   return formatQuantity(x, unit, digits);
 };
 
@@ -69,9 +69,9 @@ export function marginText(v: number): string {
   const p = v * 100;
   const sign = v >= 0 ? '+' : '−';
   const a = Math.abs(p);
-  if (p === 0 || a >= 0.5) return `${sign}${a.toFixed(0)} %`;
-  if (a < 1e-4) return `${sign}<0.0001 %`;
-  return `${sign}${Number(a.toFixed(-Math.floor(Math.log10(a))))} %`;
+  if (p === 0 || a >= 0.5) return `${sign}${a.toFixed(0)}${UNIT_SPACE}%`;
+  if (a < 1e-4) return `${sign}<0.0001${UNIT_SPACE}%`;
+  return `${sign}${Number(a.toFixed(-Math.floor(Math.log10(a))))}${UNIT_SPACE}%`;
 }
 
 /** A percentage as a message quotes it: three significant digits, and "under 0.001%" for less,

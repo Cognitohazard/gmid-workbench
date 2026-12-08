@@ -29,7 +29,7 @@ describe('runCaveats', () => {
   it('names the devices whose noise falls back or rests on an assumed temperature', () => {
     expect(runCaveats(runSheet(EXAMPLES[0], lessDeclared), EXAMPLES[0])).toEqual({
       sentences: [
-        "noise: measured · no gmb column: gamma, svth_m, vnth_m · at 27 °C (assumed) — this sheet's own device",
+        "noise: measured · no gmb column: gamma, svth_m, vnth_m · at 27\u00a0°C (assumed) — this sheet's own device",
       ],
       items: 1,
     });

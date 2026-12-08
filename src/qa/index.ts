@@ -15,10 +15,11 @@ import {
   sameCondition,
   conditionKeyOf,
   conditionLabel,
+  conditionText,
 } from '../corners';
 import { DEFAULT_TEMP_C, PHYS, UT, kelvin } from '../constants';
 import { strides } from '../grid';
-import { formatQuantity, withMinus } from '../units';
+import { UNIT_SPACE, formatQuantity, withMinus } from '../units';
 import { HEADER_NAMES, unreadHeader, type ReadField } from '../parse';
 import {
   DERIVED_FORMS,
@@ -308,7 +309,7 @@ export function validate(table: DeviceTable): QAWarning[] {
       out.push({
         rule: 'vgs-step',
         severity: 'warning',
-        message: `vgs step up to ${formatQuantity(maxStep, 'V', sig)} exceeds 10 mV`,
+        message: `vgs step up to ${formatQuantity(maxStep, 'V', sig)} exceeds 10${UNIT_SPACE}mV`,
         location: 'vgs',
       });
     }
@@ -325,7 +326,9 @@ export function validate(table: DeviceTable): QAWarning[] {
     // characterization read at 27 °C can sit past these limits and be valid data.
     const assumed = table.meta.filled?.includes('temp') ?? false;
     const t = withMinus(String(tempC));
-    const at = assumed ? `${t} °C (assumed: no readable # temp:)` : `${t} °C`;
+    const at = assumed
+      ? `${t}${UNIT_SPACE}°C (assumed: no readable # temp:)`
+      : `${t}${UNIT_SPACE}°C`;
     const scale = PHYS.T / kelvin(tempC); // 1 @27 °C, >1 colder, <1 hotter
     const ceiling = GM_ID_CEILING * scale; // ~38.7@27, ~49.8@−40, ~29.2@125
     const unitError = GM_ID_UNIT_ERROR * scale; // ~45@27, temp-scaled
@@ -343,21 +346,21 @@ export function validate(table: DeviceTable): QAWarning[] {
     const coldest = (GM_ID_CEILING * PHYS.T) / maxGmId - 273.15;
     const plausible = assumed && coldest >= COLDEST_PLAUSIBLE_C;
     const otherwise = plausible
-      ? ` — or a characterization at or below about ${Math.floor(coldest)} °C, where it is ` +
+      ? ` — or a characterization at or below about ${Math.floor(coldest)}${UNIT_SPACE}°C, where it is ` +
         `physical; declare # temp: to say which`
       : '';
     if (maxGmId > unitError) {
       out.push({
         rule: 'gm-id-ceiling',
         severity: plausible ? 'warning' : 'error',
-        message: `max gm/ID ${maxGmId.toFixed(1)} S/A exceeds ${unitError.toFixed(1)} at ${at} — likely a unit error${otherwise}`,
+        message: `max gm/ID ${maxGmId.toFixed(1)}${UNIT_SPACE}S/A exceeds ${unitError.toFixed(1)} at ${at} — likely a unit error${otherwise}`,
         location: 'gm/id',
       });
     } else if (maxGmId > ceiling) {
       out.push({
         rule: 'gm-id-ceiling',
         severity: 'warning',
-        message: `max gm/ID ${maxGmId.toFixed(1)} S/A exceeds the physical ceiling ~${ceiling.toFixed(1)} (1/U_T at ${at})${otherwise}`,
+        message: `max gm/ID ${maxGmId.toFixed(1)}${UNIT_SPACE}S/A exceeds the physical ceiling ~${ceiling.toFixed(1)} (1/U_T at ${at})${otherwise}`,
         location: 'gm/id',
       });
     }
@@ -401,7 +404,7 @@ export function validate(table: DeviceTable): QAWarning[] {
         notChecked(
           SATURATION,
           'vds',
-          `vds runs from ${first} V to ${last} V, through zero, and the table declares no ` +
+          `vds runs from ${first}${UNIT_SPACE}V to ${last}${UNIT_SPACE}V, through zero, and the table declares no ` +
             `polarity, so the direction in which the device saturates is not known`,
         ),
       );
@@ -668,7 +671,7 @@ export function validate(table: DeviceTable): QAWarning[] {
         out.push({
           rule: 'gm-consistency',
           severity: 'warning',
-          message: `stored gm differs from d(id)/d(vgs) on ${(worstBadFrac * 100).toFixed(0)} % of a vgs sweep in ${fmtL(lValue)} — gm may be mislabeled, in wrong units, or the vgs grid too coarse`,
+          message: `stored gm differs from d(id)/d(vgs) on ${(worstBadFrac * 100).toFixed(0)}${UNIT_SPACE}% of a vgs sweep in ${fmtL(lValue)} — gm may be mislabeled, in wrong units, or the vgs grid too coarse`,
           location: `gm @ ${fmtL(lValue)}`,
         });
       }
@@ -903,7 +906,7 @@ function filledFindings(table: DeviceTable): QAWarning[] {
               severity: 'info',
               message:
                 `the table declares no temperature (# temp:), so it is read at ` +
-                `${tableTempC(table)} °C: ${ASSUMED_TEMP_CONSEQUENCE}`,
+                `${tableTempC(table)}${UNIT_SPACE}°C: ${ASSUMED_TEMP_CONSEQUENCE}`,
               location: 'temp',
             },
           ];
@@ -962,7 +965,7 @@ const HEADER_READING: Readonly<
 > = {
   temp: {
     expected: 'a number in °C (27, not 27C or 300K)',
-    unread: `the table is read at ${DEFAULT_TEMP_C} °C: ${ASSUMED_TEMP_CONSEQUENCE}`,
+    unread: `the table is read at ${DEFAULT_TEMP_C}${UNIT_SPACE}°C: ${ASSUMED_TEMP_CONSEQUENCE}`,
     severity: 'warning',
   },
   W: {
@@ -979,12 +982,12 @@ const HEADER_READING: Readonly<
     severity: 'warning',
   },
   AVT: {
-    expected: 'a number in V·m (3.5e-9 for 3.5 mV·µm)',
+    expected: 'a number in V·m (3.5e-9 for 3.5\u00a0mV·µm)',
     unread: 'the sizer’s matching budget uses its generic A_Vth instead',
     severity: 'info',
   },
   ABETA: {
-    expected: 'a number in metres (2e-8 for 2 %·µm)',
+    expected: 'a number in metres (2e-8 for 2\u00a0%·µm)',
     unread: 'the sizer’s matching budget uses its generic A_β instead',
     severity: 'info',
   },
@@ -1084,7 +1087,7 @@ function byFact(
   const out = new Map<string, string[]>();
   for (const t of conditions) {
     const key = fact(t);
-    const label = conditionLabel(t);
+    const label = conditionText(t);
     const labels = out.get(key);
     if (labels) labels.push(label);
     else out.set(key, [label]);
@@ -1092,7 +1095,7 @@ function byFact(
   return out;
 }
 
-/** A disagreement spelled out as `tt, ff: <value>; ss@-40: <other>`. */
+/** A disagreement spelled out as `tt, ff: <value>; ss · −40 °C: <other>`. */
 function describe(groups: Map<string, string[]>): string {
   return [...groups].map(([v, labels]) => `${labels.join(', ')}: ${v === '' ? '—' : v}`).join('; ');
 }
@@ -1126,7 +1129,7 @@ export function validateDeviceConditions(f: CharacterizedDevice): QAWarning[] {
     out.push({
       rule: 'device-duplicate-condition',
       severity: 'error',
-      message: `${n} loaded tables claim "${f.device}" at ${label} — nothing evaluates at an ambiguous condition; remove all but one of them, or replace it explicitly`,
+      message: `${n} loaded tables claim "${f.device}" at ${conditionText(key)} — nothing evaluates at an ambiguous condition; remove all but one of them, or replace it explicitly`,
       location: label,
     });
   }

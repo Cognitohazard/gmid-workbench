@@ -384,15 +384,25 @@
   // The unit as the sweep chart's title spells it (Ω, √Hz); a pure number has none.
   const titleUnit = (u: string): string => (!u || u === '1' ? '' : spellUnit(u));
   // The plane's drawn size, so tick labels are spaced by the room they take: side by side across
-  // (about 7 px a character at the ticks' size, and a gap; a label at an end of the plane is set
-  // to one side, so all of it lies inward), a line apart up.
+  // (a character about 0.62 of the ticks' type size, and a gap; a label at an end of the plane is
+  // set to one side, so all of it lies inward), a line and a half apart up. The type size is the
+  // ticks' own (0.68 rem at the text scale), read where the plane is drawn.
   let planeW = $state(0);
   let planeH = $state(0);
+  const tickPx = $derived.by(() => {
+    void planeW;
+    if (!canvas) return 11;
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+    const scale = parseFloat(getComputedStyle(canvas).getPropertyValue('--text-scale')) || 1;
+    return rem * 0.68 * scale;
+  });
   const xAxis = $derived(
     axisOf(map.x, titleUnit(map.unitX), convX, !convX && isPureNumberUnit(map.unitX), (a, b) =>
       planeW
-        ? (a.text.length * (a.edge === 'lo' ? 7 : 3.5) +
-            b.text.length * (b.edge === 'hi' ? 7 : 3.5) +
+        ? (tickPx *
+            0.62 *
+            (a.text.length * (a.edge === 'lo' ? 1 : 0.5) +
+              b.text.length * (b.edge === 'hi' ? 1 : 0.5)) +
             10) /
           planeW
         : 1 / 10,
@@ -400,7 +410,7 @@
   );
   const yAxis = $derived(
     axisOf(map.y, titleUnit(map.unitY), convY, !convY && isPureNumberUnit(map.unitY), () =>
-      planeH ? 16 / planeH : 1 / 10,
+      planeH ? (tickPx * 1.5) / planeH : 1 / 10,
     ),
   );
 
@@ -506,7 +516,7 @@
     <div class="legend" data-map-legend>
       <span data-legend="margin"
         ><canvas use:swatch={{ look: { ramp: true }, style: styleVersion }} width="36" height="14"
-        ></canvas>margin 0 to +{FULL_MARGIN * 100} %, faint to strong</span
+        ></canvas>margin 0 to +{FULL_MARGIN * 100}&nbsp;%, faint to strong</span
       >
       {#each ['non-compliant', 'infeasible', 'undetermined'] as const as v (v)}
         <span data-legend={v}

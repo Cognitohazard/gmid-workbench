@@ -20,6 +20,7 @@ import {
 } from '../namespace';
 import { DEFAULT_CORNER, DEFAULT_TEMP_C, GAMMA_DEFAULT_LABEL, thermalScalars } from '../constants';
 import { unreadHeader } from '../parse';
+import { UNIT_SPACE } from '../units';
 import { createEngine } from '../expr';
 
 // Compile each standard derived definition once, shared across all calls.
@@ -203,7 +204,7 @@ export function identityNotes(meta: TableMeta): FallbackNote[] {
       missing: ['temp'],
       header: unread ? `# ${unread[0]}:` : '# temp:',
       ...(unread ? { unread: unread[1] } : {}),
-      form: `${DEFAULT_TEMP_C} °C`,
+      form: `${DEFAULT_TEMP_C}${UNIT_SPACE}°C`,
       says:
         'kT is taken at that temperature, so the thermal noise, the γ read back from sth, ' +
         'kT/C and the gm/ID ceiling assume it',

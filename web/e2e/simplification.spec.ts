@@ -87,7 +87,7 @@ test('a declaration on the sheet reads each device, and the simplified circuit i
   await vds.fill('0.9');
   await vds.press('Enter');
   await expect(sp.locator('[data-simplified-mark]')).toHaveText(
-    'simplified circuit · drain effects ignored (V_DS held at 0.9 V) · declared on the sheet',
+    'simplified circuit · drain effects ignored (V_DS held at 0.9\u00a0V) · declared on the sheet',
     { timeout: 60_000 },
   );
 
@@ -161,7 +161,9 @@ test('an undetermined map cell set as the design says why in the verdict line', 
     timeout: 180_000,
   });
   await cells.click({ position: { x: 4, y: 4 } });
-  await expect(sp.locator('[data-map-set]')).toContainText('Set from the map: gm/ID of in = ');
+  await expect(sp.locator('[data-map-set]')).toContainText(
+    'Set from the map: gm/ID of in\u00a0=\u00a0',
+  );
   // The reason is in the verdict line itself, not only under the pointer.
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
   // In one sentence naming the pair, without the engine's own "the verdict is" lead.

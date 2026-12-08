@@ -93,10 +93,10 @@ group('the condition in words, and its note', () => {
   ]);
 
   it('reads the corner and the temperature, the same whatever the file declared', () => {
-    expect(read([conditionWords(marked, ss)])).toEqual(['ss 125 °C']);
-    expect(read([conditionWords(marked, key('ff', -40))])).toEqual(['ff −40 °C']);
-    expect(read([conditionWords(marked, tt)])).toEqual(['tt 27 °C']);
-    expect(read([conditionWords(undefined, key('', 125))])).toEqual(['125 °C']);
+    expect(read([conditionWords(marked, ss)])).toEqual(['ss · 125\u00a0°C']);
+    expect(read([conditionWords(marked, key('ff', -40))])).toEqual(['ff · −40\u00a0°C']);
+    expect(read([conditionWords(marked, tt)])).toEqual(['tt · 27\u00a0°C']);
+    expect(read([conditionWords(undefined, key('', 125))])).toEqual(['125\u00a0°C']);
     expect(read([conditionWords(undefined, key('ss', NaN))])).toEqual(['ss']);
     expect(conditionWords(marked, ss)[0]).toMatchObject({ kind: 'name', text: 'ss' });
   });
@@ -104,13 +104,13 @@ group('the condition in words, and its note', () => {
   it('says what the engine assumes, in a note', () => {
     const name = marked.conditions[0].id.device;
     expect(read(conditionNote(marked, tt))).toEqual([
-      `The engine assumes 27 °C, because the table of ${name} states no temperature.`,
+      `The engine assumes 27\u00a0°C, because the table of ${name} states no temperature.`,
     ]);
     expect(read(conditionNote(marked, key('tt', 85)))).toEqual([
       `The engine assumes the corner tt, because the table of ${name} states no corner.`,
     ]);
     expect(read(conditionNote(marked, key('tt', 0)))).toEqual([
-      `The engine assumes 0 °C, because the table of ${name} states no temperature.`,
+      `The engine assumes 0\u00a0°C, because the table of ${name} states no temperature.`,
       `The engine assumes the corner tt, because the table of ${name} states no corner.`,
     ]);
     expect(conditionNote(marked, ss)).toEqual([]);
@@ -195,10 +195,10 @@ group('one point', () => {
 
   it('reads the sized design where the engine sized it, and the held design at its centre', () => {
     expect(text(sized, 0)).toEqual([
-      'The engine sized the design at tt 27 °C.',
+      'The engine sized the design at tt · 27\u00a0°C.',
       'The design is feasible there.',
     ]);
-    expect(text(held, 0)).toEqual(['The held design is compliant at ss 125 °C.']);
+    expect(text(held, 0)).toEqual(['The held design is compliant at ss · 125\u00a0°C.']);
   });
 
   it('gives the sized design its reason after the place', () => {
@@ -222,22 +222,22 @@ group('one point', () => {
       ],
     };
     expect(text(failing, 0)).toEqual([
-      'The engine sized the design at tt 27 °C.',
+      'The engine sized the design at tt · 27\u00a0°C.',
       'The design is non-compliant there, because offset-spec fails.',
     ]);
     const base = runCondition(unreachable(), device, tt, noDevices);
     const [first, ...rest] = text(base, 0);
-    expect(first).toBe('The engine sized the design at tt 27 °C.');
+    expect(first).toBe('The engine sized the design at tt · 27\u00a0°C.');
     expect(rest[0]).toMatch(/^The design is undetermined there, because .+\.$/);
   });
 
   it('reads a range end in two sentences: what it sets, then the held design there', () => {
     expect(text(held, 1)).toEqual([
-      'At ss 125 °C, range end lo sets T to 3 V.',
+      'At ss · 125\u00a0°C, range end lo sets T to 3\u00a0V.',
       'The held design is non-compliant there, because floor fails.',
     ]);
     expect(text(held, 2)).toEqual([
-      'At ss 125 °C, range end hi sets T to 7 V.',
+      'At ss · 125\u00a0°C, range end hi sets T to 7\u00a0V.',
       'The held design is compliant there.',
     ]);
   });
@@ -245,17 +245,17 @@ group('one point', () => {
   it('reads a range end the engine did not calculate in one sentence, with its own reason', () => {
     const base = runCondition(unreachable(), device, tt, noDevices);
     expect(text(base, 1)).toEqual([
-      'The engine did not calculate range end lo at tt 27 °C, because the design point is undetermined.',
+      'The engine did not calculate range end lo at tt · 27\u00a0°C, because the design point is undetermined.',
     ]);
   });
 
   it('reads a held condition with no design to hold', () => {
     const [, declined] = runConditions(unreachable(), device, [tt, ss], noDevices, undefined, tt);
     expect(text(declined, 0)).toEqual([
-      'The engine did not calculate the held design at ss 125 °C, because the design point has no design.',
+      'The engine did not calculate the held design at ss · 125\u00a0°C, because the design point has no design.',
     ]);
     expect(text(declined, 1)).toEqual([
-      'The engine did not run range end lo at ss 125 °C, because the design point has no design.',
+      'The engine did not run range end lo at ss · 125\u00a0°C, because the design point has no design.',
     ]);
   });
 
@@ -278,13 +278,13 @@ group('one point', () => {
       ],
     });
     expect(text(fails(1), 0)).toEqual([
-      'The held design is non-compliant at ss 125 °C, because offset-spec fails.',
+      'The held design is non-compliant at ss · 125\u00a0°C, because offset-spec fails.',
     ]);
     expect(text(fails(2), 0)).toEqual([
-      'The held design is non-compliant at ss 125 °C, because offset-spec and gain-spec fail.',
+      'The held design is non-compliant at ss · 125\u00a0°C, because offset-spec and gain-spec fail.',
     ]);
     expect(text(fails(3), 0)).toEqual([
-      'The held design is non-compliant at ss 125 °C, because 3 hard requirements fail.',
+      'The held design is non-compliant at ss · 125\u00a0°C, because 3 hard requirements fail.',
     ]);
   });
 
@@ -302,10 +302,10 @@ group('one point', () => {
       points: [{ state: 'no-answer', verdict: { verdict, failed } }],
     });
     const noOp = text(madeUp('no-operating-point'), 0);
-    expect(noOp[0]).toBe('The held design has no operating point at ss 125 °C.');
+    expect(noOp[0]).toBe('The held design has no operating point at ss · 125\u00a0°C.');
     expect(noOp).toHaveLength(2);
     expect(text(madeUp('undetermined'), 0)).toEqual([
-      expect.stringMatching(/^The held design is undetermined at ss 125 °C, because .+\.$/),
+      expect.stringMatching(/^The held design is undetermined at ss · 125\u00a0°C, because .+\.$/),
     ]);
   });
 
@@ -313,9 +313,9 @@ group('one point', () => {
     const marked = sole([retag(dev, 'tt', 27), retag(dev, 'ss', 27, { filled: ['temp'] })]);
     const [, h] = runConditions(ranged(), marked, [tt, key('ss')], noDevices, undefined, tt);
     const said = pointText({ run: h, index: 0, device: marked });
-    expect(lines(said)).toEqual(['The held design is compliant at ss 27 °C.']);
+    expect(lines(said)).toEqual(['The held design is compliant at ss · 27\u00a0°C.']);
     expect(notes(said)).toEqual([
-      `The engine assumes 27 °C, because the table of ${marked.conditions[0].id.device} states no temperature.`,
+      `The engine assumes 27\u00a0°C, because the table of ${marked.conditions[0].id.device} states no temperature.`,
     ]);
   });
 
@@ -347,10 +347,10 @@ group('the margins', () => {
 
   it('names the tightest hard requirement, or the one that fails worst, and where', () => {
     expect(lines(tightestText(agg({ worst: w(0.042) }), device))).toEqual([
-      'The tightest hard requirement is offset-spec, with a margin of +4 % at ss 125 °C.',
+      'The tightest hard requirement is offset-spec, with a margin of +4\u00a0% at ss · 125\u00a0°C.',
     ]);
     expect(lines(tightestText(agg({ worst: { ...w(-0.59), key: tt } }), device))).toEqual([
-      'offset-spec fails worst, with a margin of −59 % at tt 27 °C.',
+      'offset-spec fails worst, with a margin of −59\u00a0% at tt · 27\u00a0°C.',
     ]);
   });
 
@@ -363,9 +363,9 @@ group('the margins', () => {
       device,
     );
     expect(lines(said)).toEqual([
-      'x sits on its limit at tt 27 °C.',
+      'x sits on its limit at tt · 27\u00a0°C.',
       'Of the other hard requirements, linrange-spec is the tightest.',
-      'Its margin is +6 % at ss 125 °C, range end cm-lo.',
+      'Its margin is +6\u00a0% at ss · 125\u00a0°C, range end cm-lo.',
     ]);
   });
 
@@ -388,10 +388,10 @@ group('the margins', () => {
       device,
     );
     expect(lines(said)).toEqual([
-      'sr-spec sits on its limit at tt 27 °C and ss −40 °C.',
-      'gain-spec sits on its limit at tt 27 °C.',
-      'cm-not-below sits on its limit at range end cm-lo in tt 27 °C and ss 125 °C.',
-      'Of the other hard requirements, offset-spec is the tightest, with a margin of +4 % at ss 125 °C.',
+      'sr-spec sits on its limit at tt · 27\u00a0°C and ss · −40\u00a0°C.',
+      'gain-spec sits on its limit at tt · 27\u00a0°C.',
+      'cm-not-below sits on its limit at range end cm-lo in tt · 27\u00a0°C and ss · 125\u00a0°C.',
+      'Of the other hard requirements, offset-spec is the tightest, with a margin of +4\u00a0% at ss · 125\u00a0°C.',
     ]);
     const shared = tightestText(
       agg({
@@ -402,7 +402,9 @@ group('the margins', () => {
       }),
       device,
     );
-    expect(lines(shared)).toEqual(['sr-spec and gain-spec sit on their limits at tt 27 °C.']);
+    expect(lines(shared)).toEqual([
+      'sr-spec and gain-spec sit on their limits at tt · 27\u00a0°C.',
+    ]);
   });
 
   it('says at how many points the engine read margins, and what the others are', () => {
@@ -484,9 +486,9 @@ group('the margins', () => {
       status: 'fail' as const,
       key: tt,
     };
-    expect(read([worstAtText(at, device).line])).toEqual(['−59 % at tt 27 °C']);
+    expect(read([worstAtText(at, device).line])).toEqual(['−59\u00a0% at tt · 27\u00a0°C']);
     expect(read([worstAtText({ ...at, key: ss, rangeEnd: 'cm-lo' }, device).line])).toEqual([
-      '−59 % at ss 125 °C, cm-lo',
+      '−59\u00a0% at ss · 125\u00a0°C, cm-lo',
     ]);
     expect(worstAtText(at, device).notes).toEqual([]);
   });
@@ -499,8 +501,8 @@ group('why a condition was not run', () => {
     expect(
       issue({ kind: 'absent-condition', device: 'nmos_demo', missing: 'condition', message: '' }),
     ).toEqual([
-      'The device nmos_demo has no table at ss 125 °C, so the engine did not run this condition.',
-      'Load a table of nmos_demo at ss 125 °C.',
+      'The device nmos_demo has no table at ss · 125\u00a0°C, so the engine did not run this condition.',
+      'Load a table of nmos_demo at ss · 125\u00a0°C.',
     ]);
     expect(
       issue({
@@ -513,7 +515,7 @@ group('why a condition was not run', () => {
     ).toEqual([
       'Block tailblk names the device nch_tail, and no table of nch_tail is loaded.',
       'So the engine did not run this condition.',
-      'Load a table of nch_tail at ss 125 °C.',
+      'Load a table of nch_tail at ss · 125\u00a0°C.',
     ]);
     // The caller says how a binding is written; the binding as stored is the default above.
     const unbound: ConditionIssue = {
@@ -527,13 +529,13 @@ group('why a condition was not run', () => {
     expect(lines(conditionIssueText(unbound, ss, device, undefined, named))).toEqual([
       'Block tailblk names the device nch_tail · pdk, and no table of nch_tail · pdk is loaded.',
       'So the engine did not run this condition.',
-      'Load a table of nch_tail · pdk at ss 125 °C.',
+      'Load a table of nch_tail · pdk at ss · 125\u00a0°C.',
     ]);
     expect(issue(unbound)[0]).toBe(
       'Block tailblk names the device family:tail, and no table of family:tail is loaded.',
     );
     expect(issue({ kind: 'ambiguous-condition', device: 'nmos_demo', message: '' })).toEqual([
-      'More than one table of the device nmos_demo claims ss 125 °C, so the engine did not run this condition.',
+      'More than one table of the device nmos_demo claims ss · 125\u00a0°C, so the engine did not run this condition.',
       'Remove all but one of them.',
     ]);
     expect(issue({ kind: 'incompatible-table', device: 'nmos_demo', message: '' })).toEqual([
@@ -542,9 +544,9 @@ group('why a condition was not run', () => {
     ]);
     expect(
       issue({ kind: 'no-design', reason: 'no-design-at-base', base: tt, on: [], message: '' }),
-    ).toEqual(['The engine did not run ss 125 °C, because the design point has no design.']);
+    ).toEqual(['The engine did not run ss · 125\u00a0°C, because the design point has no design.']);
     expect(issue({ kind: 'no-design', reason: 'no-base', message: '' })).toEqual([
-      'The sheet names no condition to size the design at, so the engine did not run ss 125 °C.',
+      'The sheet names no condition to size the design at, so the engine did not run ss · 125\u00a0°C.',
       'Choose the condition at which the engine sizes the design.',
     ]);
     expect(
@@ -553,7 +555,9 @@ group('why a condition was not run', () => {
         names: [{ kind: 'value', path: [], name: 'V_d' }],
         message: '',
       }),
-    ).toEqual(['The engine does not hold the design at ss 125 °C, because V_d is marked assumed.']);
+    ).toEqual([
+      'The engine does not hold the design at ss · 125\u00a0°C, because V_d is marked assumed.',
+    ]);
     expect(issue({ kind: 'runtime-evaluation', on: [], message: '' })).toEqual([]);
     expect(issue({ kind: 'invalid-sheet-or-ref', on: [], message: '' })).toEqual([]);
   });
@@ -613,7 +617,7 @@ group('the aggregate from real runs', () => {
     const [, held] = runConditions(doc, skewed, [tt, key('ff', -40)], noDevices, REFS, tt);
     expect(held.points[0].verdict?.verdict).toBe('undetermined');
     expect(lines(pointText({ run: held, index: 1, device: skewed, doc }))).toEqual([
-      'At ff −40 °C, range end CM_dc=lo sets CM_dc to 1 V.',
+      'At ff · −40\u00a0°C, range end CM_dc=lo sets CM_dc to 1\u00a0V.',
       'The held design is undetermined there, because part cbn is outside its table and part cbp is outside its table.',
     ]);
   });
@@ -643,7 +647,8 @@ group('the aggregate from real runs', () => {
       };
     };
     // None of these is proved to have no design: an undetermined design point says so.
-    const clause = 'The engine did not run ff −40 °C, because the design point is undetermined.';
+    const clause =
+      'The engine did not run ff · −40\u00a0°C, because the design point is undetermined.';
 
     it('points each range end and the held condition at the search that did not close', () => {
       // An input pair biased so weakly that the tail search reads it beyond its table everywhere.
@@ -671,12 +676,12 @@ group('the aggregate from real runs', () => {
       const said = search.status === 'failed' ? textOf(search.cause, search).lines : [];
       expect(said.slice(1, 8)).toEqual([
         'The constraint of V_tail gives no number at any value that the engine tried.',
-        'At V_tail = 0 V, part in asks for a gm/ID of 60 S/A.',
-        'The table holds values of gm/ID from 2.6 S/A to 29.7 S/A.',
-        'At V_tail = 0.45 V, part in asks for a gm/ID of 60 S/A.',
-        'The table holds values of gm/ID from 2.9 S/A to 29.7 S/A.',
-        'At V_tail = 0.9 V, part in asks for a gm/ID of 60 S/A.',
-        'The table holds values of gm/ID from 3.4 S/A to 29.7 S/A.',
+        'At V_tail = 0\u00a0V, part in asks for a gm/ID of 60\u00a0S/A.',
+        'The table holds values of gm/ID from 2.6\u00a0S/A to 29.7\u00a0S/A.',
+        'At V_tail = 0.45\u00a0V, part in asks for a gm/ID of 60\u00a0S/A.',
+        'The table holds values of gm/ID from 2.9\u00a0S/A to 29.7\u00a0S/A.',
+        'At V_tail = 0.9\u00a0V, part in asks for a gm/ID of 60\u00a0S/A.',
+        'The table holds values of gm/ID from 3.4\u00a0S/A to 29.7\u00a0S/A.',
       ]);
     });
 
@@ -701,7 +706,7 @@ group('the aggregate from real runs', () => {
       // A requirement that fails decides this design point (non-compliant) although its device is
       // outside its table: the clause names no verdict.
       expect(text[0]).toBe(
-        'The engine did not run ff −40 °C, because the design point has values the engine could not calculate.',
+        'The engine did not run ff · −40\u00a0°C, because the design point has values the engine could not calculate.',
       );
       expect(ends[0]).toMatchObject({ state: 'not-run', set: {}, checks: [] });
       expect(ends[0].items).toEqual([

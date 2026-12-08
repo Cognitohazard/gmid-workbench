@@ -401,7 +401,7 @@ describe('a table that declares no temperature, or an unreadable width', () => {
     const r = sizeDevice({ table: noTemp, L, gm_id: 12, id: 20e-6 });
     expect(declared.fallbacks).toEqual([]);
     expect(r.fallbacks.map((f) => [f.quantity, f.missing, f.header, f.form])).toEqual([
-      ['T', ['temp'], '# temp:', '27 °C'],
+      ['T', ['temp'], '# temp:', '27\u00a0°C'],
     ]);
     expect(r.warnings).toEqual(r.fallbacks.map(fallbackMessage));
     // The demo is characterized at 27 °C, so the default is its own temperature: only the note
@@ -1002,7 +1002,7 @@ describe('sizeDevice — a bound gate-source voltage', () => {
         (w) => !/ needs the /.test(w) && !r.fallbacks.map(fallbackMessage).includes(w),
       );
     expect(clampNotes(res)).toHaveLength(1);
-    expect(clampNotes(res)[0]).toMatch(/vgs 1\.3 .*outside .*\[0\.05, 1\].*clamped/);
+    expect(clampNotes(res)[0]).toMatch(/vgs 1\.3\u00a0V is outside .*\[0\.05, 1\].*clamped/);
 
     // Below the hull too, and the sizing runs — a clamp is not an infeasibility.
     const low = sizeDevice({ table, L: GT_L, vgs: -0.2, W: GT_W0 });

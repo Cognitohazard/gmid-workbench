@@ -16,6 +16,7 @@ import {
   closeSettings,
   qaList,
   deviceDetails,
+  splitAcrossLines,
 } from './helpers';
 
 const SCREENS = 'e2e/__screens__';
@@ -39,7 +40,7 @@ test('design sheet: add, evaluate to a mix of pass/fail, recompute on edit, pers
   await expect(sp.locator('.shead')).toContainText('Single NMOS gm/ID sizing');
 
   // The device is sized: a width and operating point are reported, no error.
-  await expect(sp.locator('.bind')).toContainText(/^W [\d.]+ [pnµm]?m · /);
+  await expect(sp.locator('.bind')).toContainText(/^W [\d.]+\u00a0[pnµm]?m · /);
   await expect(sp.locator('.perr')).toHaveCount(0);
 
   // Fields render engineering notation with the unit (2e-12 → "2 pF", 0.5e-6 → "500 nm"), and the description
@@ -155,7 +156,7 @@ test('device swap preserves the user’s tabs (an authored sheet is not wiped)',
     'data-verdict',
     /^(feasible|non-compliant)$/,
   );
-  await expect(sp.locator('.bind')).toContainText(/^W [\d.]+ [pnµm]?m · /);
+  await expect(sp.locator('.bind')).toContainText(/^W [\d.]+\u00a0[pnµm]?m · /);
 });
 
 test('device swap keeps an EDITED canonical panel (editing clears its auto marker)', async ({
@@ -425,7 +426,7 @@ test('design sheet: a table that lacks a sweep the sheet uses refuses the device
     'data-verdict',
     /^(feasible|non-compliant)$/,
   );
-  await expect(sp.locator('.shead .bind')).toContainText(/^W [\d.]+ [pnµm]?m · /);
+  await expect(sp.locator('.shead .bind')).toContainText(/^W [\d.]+\u00a0[pnµm]?m · /);
   await expect(sp.locator('[data-not-evaluated]')).toHaveCount(0);
 
   // The cascode stands its upper device on the node between the two, 0.3 V above its body.
@@ -442,7 +443,7 @@ test('design sheet: a table that lacks a sweep the sheet uses refuses the device
   // A device whose givens leave the body bias out is sized at the default the table was taken
   // at, and the bias is marked as assumed, as it is on a table that sweeps it.
   await pickSheet(sp, 'Gm-C filter pole');
-  await expect(sp.locator('.shead .bind')).toContainText(/^W [\d.]+ [pnµm]?m · /);
+  await expect(sp.locator('.shead .bind')).toContainText(/^W [\d.]+\u00a0[pnµm]?m · /);
   await expect(sp.locator('.shead .sbias')).toContainText(/vsb 0\s*V\?/);
 
   expect(errors).toEqual([]);
@@ -555,10 +556,10 @@ test('design sheet: a check reads by its label, in its display unit, and its scr
   // gain in dB, offset in mV, on both sides of the value.
   const gain = sp.locator('.srules tr[data-check="gain-spec"]');
   await expect(gain.locator('[data-note-toggle="gain-spec"]')).toHaveText('gain');
-  await expect(gain.locator('.rnum')).toHaveText(/^[-−]?[\d.]+ dB \/ [\d.]+ dB$/);
+  await expect(gain.locator('.rnum')).toHaveText(/^[-−]?[\d.]+\u00a0dB \/ [\d.]+\u00a0dB$/);
   const offset = sp.locator('.srules tr[data-check="offset-spec"]');
   await expect(offset.locator('[data-note-toggle="offset-spec"]')).toHaveText('offset');
-  await expect(offset.locator('.rnum')).toHaveText(/^[\d.]+ mV \/ [\d.]+ mV$/);
+  await expect(offset.locator('.rnum')).toHaveText(/^[\d.]+\u00a0mV \/ [\d.]+\u00a0mV$/);
 
   // The scripting name is not under the pointer; a click on the label opens it.
   await expect(offset.locator('[data-note-toggle="offset-spec"]')).not.toHaveAttribute('title');
@@ -1031,7 +1032,7 @@ test('design sheet: a sweep reads its param in the unit its field shows', async 
   expect(at[i30]).toBeLessThan(40);
   // A click sets the field to the cell's value, read back in dB.
   await map.locator('.smapc').click({ position: { x: 4, y: 4 } });
-  await expect(sp.locator('[data-map-set]')).toContainText('Av_target = 20');
+  await expect(sp.locator('[data-map-set]')).toContainText('Av_target\u00a0=\u00a020');
 });
 
 test('design sheet: an imported diode connection survives import and reload (not silently stripped)', async ({
@@ -1570,10 +1571,16 @@ test('operating range: chips report each range end; an end the solve cannot reac
   // Each end is named as the corner it is, by the value the axis takes there, never the bare name
   // alone; the two ends read apart.
   await expect(chips.nth(0)).toHaveAttribute('data-range-end', 'CM_dc=lo');
-  await expect(chips.nth(0)).toContainText(/CM_dc = [\d.]+ m?V/);
-  await expect(chips.nth(1)).toContainText(/CM_dc = [\d.]+ m?V/);
-  await expect(chips.nth(0)).toHaveAttribute('title', /^corner at CM_dc = [\d.]+ m?V/);
-  await expect(chips.nth(1)).toHaveAttribute('title', /^corner at CM_dc = [\d.]+ m?V/);
+  await expect(chips.nth(0)).toContainText(/CM_dc\u00a0=\u00a0[\d.]+\u00a0m?V/);
+  await expect(chips.nth(1)).toContainText(/CM_dc\u00a0=\u00a0[\d.]+\u00a0m?V/);
+  await expect(chips.nth(0)).toHaveAttribute(
+    'title',
+    /^corner at CM_dc\u00a0=\u00a0[\d.]+\u00a0m?V/,
+  );
+  await expect(chips.nth(1)).toHaveAttribute(
+    'title',
+    /^corner at CM_dc\u00a0=\u00a0[\d.]+\u00a0m?V/,
+  );
   const [t0, t1] = await Promise.all([0, 1].map((i) => chips.nth(i).getAttribute('title')));
   expect(t0!.split('\n')[0]).not.toBe(t1!.split('\n')[0]);
 
@@ -1589,14 +1596,14 @@ test('operating range: chips report each range end; an end the solve cannot reac
   );
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
   await expect(sp.locator('[data-verdict-reason]')).toContainText(
-    /offset [\d.]+ mV against at most 10 mV/,
+    /offset [\d.]+\u00a0mV against at most 10\u00a0mV/,
   );
   await expect(chips.nth(0)).toHaveAttribute('data-verdict', 'non-compliant');
   await expect(chips.nth(1)).toHaveAttribute('data-verdict', 'non-compliant');
   // The three failing corners the count names are the three the list shows.
   const dp = sp.locator('.sedge[data-design-point]');
   await expect(dp).toHaveAttribute('data-verdict', 'non-compliant');
-  await expect(dp).toContainText(/design point, CM_dc = [\d.]+ m?V \S/);
+  await expect(dp).toContainText(/design point, CM_dc\u00a0=\u00a0[\d.]+\u00a0m?V \S/);
   await sp.locator('.swsel select').selectOption('CM_dc');
   // The range ends join the sweep only with its range-points switch on.
   await sp.locator('[data-sweep-range]').check();
@@ -1614,7 +1621,9 @@ test('operating range: chips report each range end; an end the solve cannot reac
   const sat = sp.locator('.srules tr:has([data-worst-at="input-sat-margin"])');
   await expect(sat).toHaveClass(/advisory/);
   await expect(sat.locator('.rmar')).toHaveText(/^\+/);
-  await expect(sat.locator('[data-worst-at="input-sat-margin"]')).toHaveText(/^worst −\d+ % at /);
+  await expect(sat.locator('[data-worst-at="input-sat-margin"]')).toHaveText(
+    /^worst −\d+\u00a0% at /,
+  );
   await expect(sat.locator('[data-worst-at="input-sat-margin"]')).toHaveClass(/neg/);
   await expect(sat.locator('.g')).toHaveAttribute('data-mark', 'fail');
   await expect(sat.locator('.g')).toHaveText('✗');
@@ -1751,7 +1760,7 @@ test('design sheet: where no worker can be started, the sheet is evaluated on th
     'data-verdict',
     /^(feasible|non-compliant)$/,
   );
-  await expect(sp.locator('.bind')).toContainText(/^W [\d.]+ [pnµm]?m · /);
+  await expect(sp.locator('.bind')).toContainText(/^W [\d.]+\u00a0[pnµm]?m · /);
   await expect(sp.locator('[data-busy]')).toHaveCount(0);
 
   expect(errors).toEqual([]);
@@ -2295,7 +2304,7 @@ test('copy results: the pasted numbers carry the verdict and what they rest on',
   const sp = page.locator('.grid .panel').last();
   // Its device leaves the body bias to the default, which the result records as assumed.
   await pickSheet(sp, 'Gm-C filter pole');
-  await expect(sp.locator('.shead .bind')).toContainText(/^W [\d.]+ [pnµm]?m · /);
+  await expect(sp.locator('.shead .bind')).toContainText(/^W [\d.]+\u00a0[pnµm]?m · /);
   await sp.locator('.sexp button', { hasText: 'copy results' }).click();
   const text = await page.evaluate(() => navigator.clipboard.readText());
   const lines = text.split('\n');
@@ -2410,7 +2419,7 @@ test('design sheet: a run whose own search failed is still swept and mapped, eac
     'No hard requirement fails on this plane.',
   );
   await expect(sp.locator('[data-map-legend] [data-legend]')).toHaveText([
-    /margin 0 to \+60 %, faint to strong$/,
+    /margin 0 to \+60\u00a0%, faint to strong$/,
     /non-compliant$/,
     /infeasible$/,
     /undetermined$/,
@@ -2491,7 +2500,7 @@ test('design sheet: a sweep across the end of the table says where the table end
   await canvas.hover({ position: { x: 3, y: box.height / 2 } });
   await expect(canvas).toHaveAttribute(
     'title',
-    /^VD = [^\n]+: feasible, \S+ limits at [+−-]?\d+ ?%/,
+    /^VD = [^\n]+: feasible, \S+ limits at [+−-]?\d+\u00a0%/,
   );
 
   expect(errors).toEqual([]);
@@ -2508,7 +2517,7 @@ test('design sheet: a drain voltage beyond the table is not sized, and says what
   await loadDemo(page);
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
-  await expect(sp.locator('.bind')).toContainText(/^W [\d.]+ [pnµm]?m · /);
+  await expect(sp.locator('.bind')).toContainText(/^W [\d.]+\u00a0[pnµm]?m · /);
 
   // The demo table sweeps the drain to 1.2 V; ask for 1.5 V. The device is not sized there: the
   // panel says what was asked and what the table holds, read from the result's record, and the
@@ -2520,8 +2529,8 @@ test('design sheet: a drain voltage beyond the table is not sized, and says what
   await expect(sp.locator('.shead .bind')).toHaveCount(0);
   // The reason is the device's own text: what was asked and what the table holds.
   const reason = sp.locator('[data-verdict-reason]');
-  await expect(reason).toContainText('1.5 V');
-  await expect(reason).toContainText('1.2 V');
+  await expect(reason).toContainText('1.5\u00a0V');
+  await expect(reason).toContainText('1.2\u00a0V');
   // What reads the device is shown as withheld, not as a number from another bias.
   // The values sit behind their own disclosure.
   await sp.locator('[data-values] > summary').click();
@@ -2530,8 +2539,8 @@ test('design sheet: a drain voltage beyond the table is not sized, and says what
   // Back on the table, the device sizes again.
   await vds.fill('0.6');
   await vds.blur();
-  await expect(sp.locator('.shead .bind')).toContainText(/^W [\d.]+ [pnµm]?m · /);
-  await expect(sp.locator('[data-verdict-reason]')).not.toContainText('1.5 V');
+  await expect(sp.locator('.shead .bind')).toContainText(/^W [\d.]+\u00a0[pnµm]?m · /);
+  await expect(sp.locator('[data-verdict-reason]')).not.toContainText('1.5\u00a0V');
 
   expect(errors).toEqual([]);
 });
@@ -2570,15 +2579,20 @@ test('design sheet: each device’s operating point, the current at each held wi
   // enters at vdd leaves at ground. Listed per wire, not added up.
   const delivered = sp.locator('[data-delivered]');
   await expect(delivered).toContainText(
-    /^current delivered at each fixed wire: .*gnd −[\d.]+ µA.*vdd [\d.]+ µA/,
+    /^current delivered at each fixed wire: .*gnd\u00a0−[\d.]+\u00a0µA.*vdd\u00a0[\d.]+\u00a0µA/,
   );
+  // On a narrow window each wire stays on one line with its current, and each current with its
+  // unit: the readout wraps only between the pairs.
+  await page.setViewportSize({ width: 400, height: 900 });
+  expect(await splitAcrossLines(delivered, /\w+\s[-\u2212]?[\d.]+\s[pnµm]?A/g)).toEqual([]);
+  await page.setViewportSize({ width: 1280, height: 720 });
 
   // Every wire's voltage and how it was found: a held wire, or the devices it was reached through.
   const wires = sp.locator('[data-wires]');
   await wires.locator('summary').click();
   await expect(wires.locator('[data-wire="gnd"]')).toContainText('ground');
   await expect(wires.locator('[data-wire="tail"] .wvia')).toContainText(/^from /);
-  await expect(wires.locator('[data-wire="tail"] .wlevel')).toContainText(/ m?V$/);
+  await expect(wires.locator('[data-wire="tail"] .wlevel')).toContainText(/\u00a0m?V$/);
   await wires.screenshot({ path: `${SCREENS}/wire-voltages.png` });
 
   // A solved value says where it was searched: the tail voltage between the wires around it.
@@ -2663,7 +2677,7 @@ test('design sheet: results by decision and by device property, each taken on re
   await loadDemo(page);
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
-  await expect(sp.locator('.bind')).toContainText(/^W [\d.]+ [pnµm]?m · /);
+  await expect(sp.locator('.bind')).toContainText(/^W [\d.]+\u00a0[pnµm]?m · /);
 
   // Neither view is computed until it is asked for.
   await expect(sp.locator('[data-decisions-view]')).toHaveCount(0);
@@ -2679,7 +2693,7 @@ test('design sheet: results by decision and by device property, each taken on re
   await expect(filled).toHaveText(/^(?:[+\u2212]\d+\.\d\d|0\.00)$/);
   await expect(filled).toHaveAttribute(
     'title',
-    /moves (?:[+\u2212]\d+\.\d\d|0\.00) % for 1 % of .+\.$/,
+    /moves (?:[+\u2212]\d+\.\d\d|0\.00)\u00a0% for 1\u00a0% of .+\.$/,
   );
 
   // The device-property view says what it is, beside the table, not only under the pointer.
@@ -2747,7 +2761,10 @@ test('design sheet: decisions read two decimals and readable names, and an empty
   await expect(row('y').locator('td')).toHaveText('+1.00');
   await expect(row('gm_in').locator('td')).toHaveText('\u22122.00');
   // Its title names the result by its symbol, as the row does.
-  await expect(row('gm_in').locator('td')).toHaveAttribute('title', /^gm,in moves \u22122\.00 % /);
+  await expect(row('gm_in').locator('td')).toHaveAttribute(
+    'title',
+    /^gm,in moves \u22122\.00\u00a0% /,
+  );
   // A result that does not move reads a faint 0.00, never float noise such as -6.5e-8.
   await expect(row('flat').locator('td')).toHaveText('0.00');
   await expect(row('flat').locator('td')).toHaveClass(/\bzero\b/);
@@ -2809,7 +2826,7 @@ test('sheet panel: the verdict sentence leads, checks are grouped, and long text
   const sentence = sp.locator('[data-verdict-sentence]');
   // The failing requirement leads in one line, in its label and display unit, with its margin.
   await expect(sentence.locator('.slead')).toContainText(
-    /^Non-compliant at tt: offset [\d.]+ mV against at most 10 mV, margin −\d+ %/,
+    /^Non-compliant at tt: offset [\d.]+\u00a0mV against at most 10\u00a0mV, margin −\d+\u00a0%/,
   );
   const order = await sp.evaluate((el) =>
     ['[data-verdict-sentence]', '.sgroup', '.suses', '.srules'].map(
@@ -2862,7 +2879,9 @@ test('sheet panel: the verdict sentence leads, checks are grouped, and long text
   // above zero, moves in equal ratios: the middle of the tail current's slider is the geometric
   // mean of its ends. A narrower range moves in equal steps.
   await expect(sp.locator('[data-sweep-note="gm_id_in"]')).toHaveText('sweep 6 to 18');
-  await expect(sp.locator('[data-sweep-note="I_tail"]')).toHaveText('sweep 2 µA to 200 µA');
+  await expect(sp.locator('[data-sweep-note="I_tail"]')).toHaveText(
+    'sweep 2\u00a0µA to 200\u00a0µA',
+  );
   const slide = async (name: string, v: number) =>
     sp.locator(`.svar[data-param="${name}"] .sld`).evaluate((el, v) => {
       const i = el as HTMLInputElement;
@@ -2930,7 +2949,7 @@ test('design sheet: a value field that cannot be read is marked invalid and keep
   await cl.blur();
   await expect(cl).toHaveAttribute('aria-invalid', 'true');
   expect(await cl.evaluate((el) => (el as HTMLInputElement).validationMessage)).toContain(
-    'still 2 pF',
+    'still 2\u00a0pF',
   );
 
   // Nothing was set: the sheet still holds 2 pF after a reload.
@@ -2955,5 +2974,13 @@ test('a margin under half a percent keeps its sign and first digit', async ({ pa
       pct(-2e-16),
     ];
   }, '/src/eng.ts');
-  expect(shown).toEqual(['−0.2 %', '−0.02 %', '+0.4 %', '+0.1 %', '−12 %', '+0 %', '−<0.0001 %']);
+  expect(shown).toEqual([
+    '−0.2\u00a0%',
+    '−0.02\u00a0%',
+    '+0.4\u00a0%',
+    '+0.1\u00a0%',
+    '−12\u00a0%',
+    '+0\u00a0%',
+    '−<0.0001\u00a0%',
+  ]);
 });

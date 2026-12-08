@@ -1996,10 +1996,15 @@ function paramProblems(doc: SheetDoc, open: OpenRanges | undefined): QAWarning[]
       rule: 'sheet-param',
       severity: 'error',
       message: issue.message,
-      location: 'params',
+      // A missing range is about the param itself, whose item the evaluation fails with it too.
+      location: issue.range && issue.params.length === 1 ? issue.params[0] : 'params',
       about: {
         kind: 'decision',
-        decision: declarationWhy(doc, issue.params) === 'decision-twice' ? 'twice' : 'missing',
+        decision: issue.range
+          ? 'range'
+          : declarationWhy(doc, issue.params) === 'decision-twice'
+            ? 'twice'
+            : 'missing',
         names: issue.params,
       },
     });

@@ -45,4 +45,15 @@ export default tseslint.config(
       'svelte/require-each-key': 'off',
     },
   },
+  {
+    // A value joins its unit with a no-break space (UNIT_SPACE), which a reviewer cannot see in
+    // source: write it as UNIT_SPACE, the escape \u00a0 or &nbsp;, never as the character.
+    files: ['src/**/*.ts', 'web/src/**/*.ts', 'web/src/**/*.svelte', 'web/e2e/**/*.ts'],
+    rules: {
+      'no-irregular-whitespace': [
+        'error',
+        { skipStrings: false, skipTemplates: false, skipComments: false, skipRegExps: false },
+      ],
+    },
+  },
 );

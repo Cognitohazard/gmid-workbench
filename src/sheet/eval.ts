@@ -54,6 +54,9 @@ import {
   ranged,
   refusedIn,
   failedParams,
+  UNSEARCHED_CLAUSE,
+  UNSEARCHED_OWN,
+  type Unsearched,
   solveFailedIn,
   unfoundIn,
   declarationWhy,
@@ -1455,6 +1458,36 @@ function childWarning(name: string, res: SheetResult, w: QAWarning): QAWarning {
   return { ...prefixBlockWarning(name, { ...w, cause: undefined }), cause: name };
 }
 
+/** What `block` provides to `parent`: the keys its sheet declares, or, where its sheet is not
+ *  known or not read (a reference no library answers, a format this app does not read), every
+ *  `block__key` name the parent reads. */
+function providesOf(parent: SheetDoc, block: SheetBlock): string[] {
+  if (block.doc && formatOf(block.doc) !== 'unknown' && Array.isArray(block.doc.provides))
+    return [...block.doc.provides];
+  const prefix = joinProvide(block.name, '');
+  const found = new Set<string>();
+  const visit = (v: unknown): void => {
+    if (typeof v === 'string') {
+      for (const n of namesOf(v)) if (n.startsWith(prefix)) found.add(n.slice(prefix.length));
+    } else if (Array.isArray(v)) v.forEach(visit);
+    else if (v && typeof v === 'object')
+      for (const [k, x] of Object.entries(v)) if (k !== 'doc') visit(x);
+  };
+  visit(parent);
+  return [...found];
+}
+
+/** `rec[key]` where `rec` holds `key` itself, never what a plain object inherits: a param named
+ *  `constructor` or `toString` is no member of a record of values. */
+const ownOf = (
+  rec: Readonly<Record<string, number>> | undefined,
+  key: string,
+): number | undefined => (rec && Object.hasOwn(rec, key) ? rec[key] : undefined);
+
+/** Whether a run pins `name` (EvaluateOptions.pinned). */
+const isPinned = (pinned: Readonly<Record<string, number>> | undefined, name: string): boolean =>
+  pinned !== undefined && Object.hasOwn(pinned, name);
+
 /**
  * Evaluate each block, merge its `provide`d scalars into the parent `values` as
  * flat `name__key` names, roll up its warnings (prefixed + attributed), and return a
@@ -1500,8 +1533,15 @@ function evalBlocks(
     // format this app does not read, composition nested too deep, or a device table that does not
     // resolve. Its report holds one item, its own sheet item, failed as not read; a reference
     // carries the sheet it names, so the block's own list and its parent's give one sentence.
-    const notEvaluated = (message: string, device?: NotReadData['device']): void => {
+    // `own`: the block is this name's only one and its sheet is known, so what it would provide is
+    // withheld on it, as a block's withheld outputs are: what reads them follows from this block,
+    // rather than failing on a name that is not defined. A duplicate name provides nothing of its
+    // own (its first sibling does), and an unnamed block declares nothing.
+    const notEvaluated = (message: string, device?: NotReadData['device'], own = false): void => {
       warn({ rule: 'sheet-block', severity: 'error', message, location: block.name });
+      if (own)
+        for (const key of providesOf(parent, block))
+          withheld.set(joinProvide(block.name, key), block.name);
       reports.push({
         name: block.name,
         title: block.doc?.title ?? block.ref ?? '',
@@ -1548,7 +1588,10 @@ function evalBlocks(
         block.ref !== undefined
           ? `block "${block.name}": unresolved reference "${block.ref}" — resolve against a sheet library before evaluation`
           : `block "${block.name}" has neither an embedded doc nor a ref`,
+        undefined,
+        !seenNames.has(block.name),
       );
+      seenNames.add(block.name);
       continue;
     }
     if (seenNames.has(block.name)) {
@@ -1560,11 +1603,15 @@ function evalBlocks(
     seenNames.add(block.name);
     // A child document in a format this app does not read is kept as stored, never evaluated.
     if (formatOf(srcDoc) === 'unknown') {
-      notEvaluated(`block "${block.name}": ${formatProblems(srcDoc)[0].message}`);
+      notEvaluated(`block "${block.name}": ${formatProblems(srcDoc)[0].message}`, undefined, true);
       continue;
     }
     if (depth >= MAX_BLOCK_DEPTH) {
-      notEvaluated(`block "${block.name}": composition nested deeper than ${MAX_BLOCK_DEPTH}`);
+      notEvaluated(
+        `block "${block.name}": composition nested deeper than ${MAX_BLOCK_DEPTH}`,
+        undefined,
+        true,
+      );
       continue;
     }
     // A child names its own device id (else it inherits the parent table). A named device that the
@@ -1576,15 +1623,11 @@ function evalBlocks(
       if (childTable === undefined) {
         const named = resolveDevice?.nameOf?.(block.device) ?? block.device;
         const problem = resolveDevice?.whyNot?.(block.device) ?? 'not-loaded';
-        notEvaluated(`block "${block.name}": device "${named}" ${UNRESOLVED_WORDS[problem]}`, {
-          binding: block.device,
-          name: named,
-          problem,
-        });
-        // What the block would publish follows from it: withheld, so what reads it says so rather
-        // than reading as a name the sheet does not define.
-        for (const key of srcDoc.provides ?? [])
-          withheld.set(joinProvide(block.name, key), block.name);
+        notEvaluated(
+          `block "${block.name}": device "${named}" ${UNRESOLVED_WORDS[problem]}`,
+          { binding: block.device, name: named, problem },
+          true,
+        );
         continue;
       }
     }
@@ -2030,9 +2073,9 @@ interface NodeRef {
   found?: FoundNode;
   /** This node's share of EvaluateOptions.pinned and .perturb, its own names unqualified. */
   pinned?: Readonly<Record<string, number>>;
-  /** The node's solved params refused before any search, because each one's relation does not
-   *  read it (refusedParams): what follows from one says so in the refusal's words. */
-  refused?: ReadonlySet<string>;
+  /** The node's solved params that are not searched, and why (Unsearched): what follows from one
+   *  says so in those words, never that a search did not find it. */
+  unsearched?: ReadonlyMap<string, Unsearched>;
   perturb?: Readonly<{ device: string; key: string; factor: number }>;
   /** The circuit this node is evaluated on: absent, the full circuit, as the sheet states it;
    *  `simplified`, the same circuit read under the simplifications declared on it and above it
@@ -2082,6 +2125,14 @@ interface NodeRef {
 function structureGateOf(node: NodeRef, refused: readonly string[]): StructureGate | undefined {
   const { doc, table } = node;
   let report = structureOf(doc);
+  // An output of a block whose sheet is not known declares nothing the analysis can see: the
+  // block's own item says why it is not evaluated, and what reads it waits on that block.
+  const docless = (doc.blocks ?? []).filter((b) => !b.doc).map((b) => joinProvide(b.name, ''));
+  if (docless.length)
+    report = {
+      ...report,
+      unresolved: report.unresolved.filter((q) => !docless.some((pre) => q.startsWith(pre))),
+    };
   const wiring = wiringFindings(node);
   // The common case, every library sheet: nothing to find.
   if (
@@ -2143,6 +2194,73 @@ function cachedMap<V>(outer: WeakMap<object, WeakMap<object, V>>, key: object): 
   let inner = outer.get(key);
   if (!inner) outer.set(key, (inner = new WeakMap()));
   return inner;
+}
+
+/** The names a solved param's own relation reads, other than the param. */
+function relationReads(p: SheetVar): string[] {
+  const sides = [p.designConstraint?.lhs, p.designConstraint?.rhs, p.solveFor, p.hold];
+  return [...new Set(sides.flatMap((e) => namesOf(e)))].filter((n) => n !== p.name);
+}
+
+/** Whether a block of the node is not evaluated at all, read from the document alone as evalBlocks
+ *  reads it (no sheet, a format this app does not read, nesting too deep, a device that does not
+ *  resolve), so the common run spends no evaluation looking for what such a block withholds. */
+function someBlockUnread(node: NodeRef): boolean {
+  return (node.doc.blocks ?? []).some(
+    (b) =>
+      !b.doc ||
+      formatOf(b.doc) === 'unknown' ||
+      node.depth >= MAX_BLOCK_DEPTH ||
+      (b.device !== undefined && node.resolveDevice?.(b.device) === undefined),
+  );
+}
+
+/** The blocks of a result that were not evaluated at all (their own item failed as not read):
+ *  what they withhold does not depend on any value the parent tries. */
+const unreadBlocks = (res: SheetResult): Set<string> =>
+  new Set(
+    (res.blocks ?? [])
+      .filter((b) =>
+        b.items?.some(
+          (i) => i.kind === 'sheet' && i.status === 'failed' && i.cause.kind === 'not-read',
+        ),
+      )
+      .map((b) => b.name),
+  );
+
+/**
+ * The solved params of `doc` whose relations read what a block withholds in `probe` (an evaluation
+ * at the stored values), each with the block it waits on: directly, through this sheet's device or
+ * an equation the probe withholds on that block, or through another solved param that waits on
+ * one. A param already not found, or pinned, is left as it is.
+ */
+function waitingOnBlocks(
+  doc: SheetDoc,
+  probe: SheetResult,
+  unfound: ReadonlyMap<string, string>,
+  pinned: Readonly<Record<string, number>> | undefined,
+): Map<string, string> {
+  const unread = unreadBlocks(probe);
+  const byBlock = (n: string): string | undefined => {
+    const c = probe.withheld?.[n];
+    return c !== undefined && unread.has(c) && !(n in probe.values) ? c : undefined;
+  };
+  const out = new Map<string, string>();
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const p of doc.params) {
+      if (!engineSolved(p) || out.has(p.name) || unfound.has(p.name) || isPinned(pinned, p.name))
+        continue;
+      for (const n of relationReads(p)) {
+        const block = out.get(n) ?? byBlock(n);
+        if (block === undefined) continue;
+        out.set(p.name, block);
+        grew = true;
+        break;
+      }
+    }
+  }
+  return out;
 }
 
 /**
@@ -2427,17 +2545,19 @@ function evaluateOnce(
   const noValue = (n: string): string | undefined => {
     if (!declared(n)) return undefined;
     const from = withheld.get(n);
-    // A refused param was never searched: say the refusal, not that a search did not find it.
-    const refused = from !== undefined && node.refused?.has(from);
+    // A param that was never searched says why, not that a search did not find it.
+    const why = from === undefined ? undefined : node.unsearched?.get(from);
     if (from === n && doc.params.some((p) => p.name === n))
-      return `"${n}" has no value: the engine did not find it`;
+      return why !== undefined
+        ? `"${n}" has no value: ${UNSEARCHED_OWN[why](n)}`
+        : `"${n}" has no value: the engine did not find it`;
     const origin =
       from === OWN_DEVICE || (from === undefined && doc.givens && DEVICE_NAMES.has(n))
         ? 'the device of this sheet, which did not size'
         : from === undefined || from === STRUCTURE
           ? undefined
-          : refused
-            ? `"${from}", whose relation does not read "${from}"`
+          : why !== undefined
+            ? `"${from}", ${UNSEARCHED_CLAUSE[why](from)}`
             : doc.params.some((p) => p.name === from)
               ? `"${from}", which the engine did not find`
               : `block "${from}"`;
@@ -2457,7 +2577,7 @@ function evaluateOnce(
   //    param takes the value the search is probing in place of its stored one.
   for (const p of doc.params) {
     if (unfound?.has(p.name)) continue;
-    const v = solved?.[p.name] ?? node.pinned?.[p.name] ?? p.value;
+    const v = ownOf(solved, p.name) ?? ownOf(node.pinned, p.name) ?? p.value;
     if (Number.isFinite(v)) values[p.name] = v;
   }
   const scope = scalarScope(values); // closes over the mutated `values`
@@ -2598,6 +2718,7 @@ function evaluateOnce(
     warnings,
     ...(blocks ? { blocks } : {}),
     ...(withheld.size ? { withheld: Object.fromEntries(withheld) } : {}),
+    ...(node.unsearched?.size ? { unsearched: Object.fromEntries(node.unsearched) } : {}),
     ...(node.gated ? { structure: node.gated.problems } : {}),
   };
   return out;
@@ -2652,6 +2773,9 @@ interface Failed {
   /** The param whose own statement failed, where the failure is about that one param's statement:
    *  its item carries it (searchItems). */
   param?: string;
+  /** The params a failure of their own statements is about, where it is about several (a missing
+   *  range): each one's item carries it (searchItems). */
+  params?: readonly string[];
   failure: SolveFailure;
   /** The cause today's failure record was derived from. */
   cause: Cause;
@@ -3121,14 +3245,18 @@ function withHeld(doc: SheetDoc, res: SheetResult): SheetResult {
   if (params.length === 0) return res;
   const scope = scalarScope(res.values);
   const held: Record<string, number> = {};
-  // A hold that reads a param this sheet's own failed solve did not find (see withUnfound) has no
-  // value to record, and is no false declaration either: the failure is the finding.
+  // A hold that reads a value this run withholds because of a param this sheet's own failed solve
+  // did not find, or of a block that is not evaluated at all (directly, or through this sheet's
+  // device or an equation), has no value to record, and is no false or unreadable declaration
+  // either: it waits on what it reads, and that item is the finding.
   const unfound =
-    res.solve && res.solve.kind !== 'settled' ? new Set(failedParams(res.solve)) : undefined;
-  const withheld = unfound && new Map(Object.entries(res.withheld ?? {}));
+    res.solve && res.solve.kind !== 'settled' ? new Set(failedParams(res.solve)) : new Set();
+  const unread = unreadBlocks(res);
+  const withheld = new Map(Object.entries(res.withheld ?? {}));
   let out = res;
   for (const p of params) {
-    if (withheld && unfound?.has(causeIn(withheld, p.hold, res.values) ?? '')) continue;
+    const from = causeIn(withheld, p.hold, res.values);
+    if (from !== undefined && (unfound.has(from) || unread.has(from))) continue;
     const v = evalFinite(p.hold, res.values, scope, NO_WARN, `hold ${p.name}`);
     const falseHere = (balance?: { reads: number; tolerance: number }): SheetResult => {
       const cause: Cause = {
@@ -4929,10 +5057,11 @@ function solveNode(given: NodeRef): SheetResult {
   // every evaluation of the node; the problems are the first failure the solve reports.
   const refused = refusedParams(given);
   const gate = structureGateOf(given, refused);
-  // Filled below with the params the solve does refuse, which leaves out one pinned or one a
-  // declaration problem already names: what reads a param says it was refused only where it was.
-  const refusedHere = new Set<string>();
-  const base: NodeRef = refused.length ? { ...given, refused: refusedHere } : given;
+  // Filled below with the params the solve does not search, and why: one whose declaration cannot
+  // be solved as written, and one refused because its relation does not read it (which leaves out
+  // one pinned, or one a declaration problem already names).
+  const unsearched = new Map<string, Unsearched>();
+  const base: NodeRef = { ...given, unsearched };
   const node: NodeRef = gate
     ? {
         ...base,
@@ -4948,7 +5077,10 @@ function solveNode(given: NodeRef): SheetResult {
   // BEFORE filtering by the engineSolved() shape guard, because the guard rejects a half-written
   // constraint — which would otherwise sail past as "nothing to solve" and freeze the param.
   const foundOf = (p: SheetVar): FoundRange | undefined => node.found?.ranges.get(p.name);
-  const problem = constraintIssue(doc.params, (p) => {
+  // A pinned param takes its value and is not searched: no declaration of it is read, so none can
+  // be a problem (a missing range touches nothing).
+  const unpinned = doc.params.filter((p) => !isPinned(node.pinned, p.name));
+  const problem = constraintIssue(unpinned, (p) => {
     const f = foundOf(p);
     return f && 'range' in f ? { ok: true } : f ? { ok: false, why: f.why } : { ok: false };
   });
@@ -4975,9 +5107,23 @@ function solveNode(given: NodeRef): SheetResult {
       ),
     });
   }
-  for (let rest = doc.params, issue = problem; issue;) {
-    for (const n of issue.params) unfound.set(n, n);
-    if (!failed.length)
+  for (let rest = unpinned, issue = problem; issue;) {
+    for (const n of issue.params) {
+      unfound.set(n, n);
+      unsearched.set(n, issue.range ? 'no-range' : 'declaration');
+    }
+    // A param with no range fails on its own item, as validation's finding about it does: each one
+    // says it has nowhere to be searched. Any other declaration problem is the sheet's.
+    if (!failed.length && issue.range)
+      failed.push({
+        params: issue.params,
+        probe: firstProbe(),
+        ...failOn({
+          kind: 'not-determined',
+          data: { why: 'range-missing', names: issue.params, message: issue.message },
+        }),
+      });
+    else if (!failed.length)
       failed.push({
         probe: firstProbe(),
         ...failOn(
@@ -5006,9 +5152,9 @@ function solveNode(given: NodeRef): SheetResult {
   // words, so a reader of both meets each refusal once, on the item validation's finding is about.
   for (const n of refused) {
     const p = doc.params.find((q) => q.name === n);
-    if (!p || unfound.has(n) || n in (node.pinned ?? {})) continue;
+    if (!p || unfound.has(n) || isPinned(node.pinned, n)) continue;
     unfound.set(n, n);
-    refusedHere.add(n);
+    unsearched.set(n, 'not-read');
     failed.push({
       param: n,
       probe: firstProbe(),
@@ -5018,10 +5164,18 @@ function solveNode(given: NodeRef): SheetResult {
       }),
     });
   }
+  // A solved param whose relation reads what a block that is not evaluated at all withholds
+  // (directly, or through this sheet's device or an equation) is not searched: no value of it
+  // gives that block a value. It waits on the block, as every other reader does, and the block's
+  // own item says why. A block whose own solve fails at one trial value is not such a block.
+  if (someBlockUnread(node))
+    for (const [n, block] of waitingOnBlocks(doc, firstProbe(), unfound, node.pinned))
+      unfound.set(n, block);
   const unknowns = doc.params
-    .filter((p) => engineSolved(p) && !unfound.has(p.name) && !(p.name in (node.pinned ?? {})))
+    .filter((p) => engineSolved(p) && !unfound.has(p.name) && !isPinned(node.pinned, p.name))
     .map((p) => unknownOf(p, foundOf(p)));
-  if (unknowns.length === 0 && !failed.length) return evaluateOnce(node);
+  if (unknowns.length === 0 && !failed.length)
+    return unfound.size ? evaluateOnce(node, undefined, unfound) : evaluateOnce(node);
   // The range each may be searched in: its author's, and the wiring's where that can be read.
   const outside = searchRanges(node, unknowns);
   const ranged = (res: SheetResult): SheetResult =>
@@ -5084,7 +5238,7 @@ function solveNode(given: NodeRef): SheetResult {
   ]
     .map((names) => names.filter((n) => byName.has(n) || unfound.has(n)))
     .filter((names) => names.length);
-  SEARCHED_TOGETHER.set(node, new Set(plan.filter((names) => names.length > 1).flat()));
+  SEARCHED_TOGETHER.set(given, new Set(plan.filter((names) => names.length > 1).flat()));
   const slope: Record<string, number> = {};
   let sweeps = 0;
   let last: SheetResult | undefined;
@@ -5179,8 +5333,12 @@ function solveNode(given: NodeRef): SheetResult {
   }
   if (failed.length) return ranged(withUnfound(node, failed, unfound, at));
 
-  const final = last as SheetResult;
-  const off = unknowns.filter((u) => !holdsAt(u, final, slope, solveTolRel));
+  // Where params wait on a block that is not evaluated (waitingOnBlocks), what reads them was
+  // deferred above, not searched: the final read withholds them all, and verifies only the rest.
+  const final = unfound.size ? evaluateOnce(ctx, at, unfound) : (last as SheetResult);
+  const off = unknowns.filter(
+    (u) => !unfound.has(u.p.name) && !holdsAt(u, final, slope, solveTolRel),
+  );
   if (off.length) {
     // Only the params read off their tolerance are not found: every other one verified where it
     // landed, unless it landed by reading one of them (withUnfound).

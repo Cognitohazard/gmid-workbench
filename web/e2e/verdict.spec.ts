@@ -112,8 +112,8 @@ test('verdict reason: a failed item of a block is told in its card, and the badg
   await expect(sp.locator('[data-verdict-reason] .slead .sl')).toHaveCount(1);
   const card = sp.locator('.suse[data-block="in"]');
   // The card holds the item's own lines, with what was asked and what the table holds.
-  await expect(card.locator('[data-block-reason]')).toContainText('1.5 V');
-  await expect(sp.locator('[data-verdict-reason]')).not.toContainText('1.5 V');
+  await expect(card.locator('[data-block-reason]')).toContainText('1.5\u00a0V');
+  await expect(sp.locator('[data-verdict-reason]')).not.toContainText('1.5\u00a0V');
   await sp.locator('[data-verdict-reason] [data-ref="block:in"]').first().click();
   await expect(card).toHaveClass(/sflash/);
 });

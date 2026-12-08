@@ -14,6 +14,7 @@ import {
   withParams,
 } from './index';
 import { loadLibrary, table, REFS } from './library.fixtures';
+import { lineText, textOf, verdictText } from './describe';
 import type { SheetDoc, SheetResult, SheetVar } from './types';
 
 const dev = generateDemoDevice({ vds: { min: 0, max: 1.2, step: 0.3 } });
@@ -260,6 +261,94 @@ describe('a failed top-level search withholds what it did not find', () => {
     expect(res.warnings.filter((w) => w.rule === 'sheet-undeclared')).toEqual([]);
   });
 
+  it('never takes a param named after an inherited member of a plain object as pinned', () => {
+    const doc: SheetDoc = {
+      title: 'a param named constructor',
+      polarity: 'n',
+      params: [
+        {
+          name: 'constructor',
+          value: 0,
+          min: 0,
+          max: 10,
+          designConstraint: { lhs: 'constructor', rhs: '2' },
+        },
+        { name: 'k', value: 1 },
+      ],
+      equations: [{ name: 'y', expr: 'constructor*k' }],
+      checks: [],
+    };
+    const res = evaluateSheet(doc, undefined, undefined, { pinned: { k: 1 } });
+    expect(res.values.constructor).toBeCloseTo(2, 9);
+    expect(res.values.y).toBeCloseTo(2, 9);
+    expect(res.solve).toEqual({ kind: 'settled' });
+  });
+
+  it('reads a pinned param with no range at its pinned value: nothing is searched, so nothing waits', () => {
+    const doc: SheetDoc = {
+      title: 'pinned, no range',
+      polarity: 'n',
+      params: [{ name: 'X', value: 0, designConstraint: { lhs: 'X', rhs: '2' } }],
+      equations: [{ name: 'y', expr: 'X*2' }],
+      checks: [],
+    };
+    const res = evaluateSheet(doc, undefined, undefined, { pinned: { X: 3 } });
+    expect(res.values.X).toBe(3);
+    expect(res.values.y).toBe(6);
+    expect(res.withheld).toBeUndefined();
+    const x = res.items?.find((i) => i.path.length === 0 && i.name === 'X');
+    expect(x?.status === 'failed' ? textOf(x.cause).lines : []).not.toContain(
+      'X has no range to search.',
+    );
+    expect(x?.status).not.toBe('failed');
+  });
+
+  it('says an unsearched param read directly was not searched, and why', () => {
+    const doc: SheetDoc = {
+      title: 'read directly',
+      polarity: 'n',
+      params: [
+        { name: 'x', value: 0, designConstraint: { lhs: '2*x + 1', rhs: '5' } },
+        { name: 'y', value: 0, min: 0, max: 1, designConstraint: { lhs: 'k', rhs: '2' } },
+        { name: 'k', value: 1 },
+      ],
+      equations: [],
+      checks: [
+        { id: 'cx', kind: 'physical', lhs: 'x', op: '<=', rhs: '1000' },
+        { id: 'cy', kind: 'physical', lhs: 'y', op: '<=', rhs: '1000' },
+      ],
+    };
+    for (const res of [runSheet(doc), evaluateSheet(doc)])
+      expect(res.checks.map((c) => c.detail)).toEqual([
+        'the left side: "x" has no value: it has no range to search — give it a finite min < max',
+        'the left side: "y" has no value: its relation does not read "y", so it was not searched',
+      ]);
+  });
+
+  it('keeps a set found together as one beside a param that was not searched', () => {
+    const doc: SheetDoc = {
+      title: 'set beside a refused param',
+      polarity: 'n',
+      params: [
+        { name: 'A', value: 1, min: 0, max: 10, designConstraint: { lhs: 'A*A + B', rhs: '18' } },
+        { name: 'B', value: 1, min: 0, max: 10, designConstraint: { lhs: 'B*B + A', rhs: '8' } },
+        { name: 'z', value: 0, min: 0, max: 1, designConstraint: { lhs: 'k', rhs: '2' } },
+        { name: 'k', value: 1 },
+      ],
+      equations: [],
+      checks: [],
+    };
+    const inSet = (res: SheetResult) =>
+      Object.fromEntries(
+        (res.items ?? []).flatMap((i) =>
+          i.kind === 'search' && i.status === 'ok' && i.attributes?.kind === 'search'
+            ? [[i.name, i.attributes.settledInSet]]
+            : [],
+        ),
+      );
+    expect(inSet(evaluateSheet(doc))).toEqual({ A: true, B: true });
+  });
+
   it("says what follows from a refused param in the refusal's words, not a search's", () => {
     // x's relation does not read x, so the solve refuses x before any search: what reads x has no
     // value because x was refused, never because a search for it did not land.
@@ -296,17 +385,43 @@ describe('a failed top-level search withholds what it did not find', () => {
       ...doc,
       params: [{ name: 'x', value: 0, designConstraint: { lhs: 'k', rhs: '2' } }, doc.params[1]],
     };
-    for (const res of [runSheet(rangeless), evaluateSheet(rangeless)])
+    for (const res of [runSheet(rangeless), evaluateSheet(rangeless)]) {
       expect(res.warnings.filter((w) => /whose relation does not read/.test(w.message))).toEqual(
         [],
       );
+      // Never searched, so never "did not find" or "did not land": it has no range to search.
+      expect(res.warnings.some((w) => /did not find|did not land/.test(w.message))).toBe(false);
+      expect(
+        res.warnings.filter((w) => w.rule === 'sheet-undeclared').map((w) => w.message),
+      ).toEqual([
+        'equation "G": "Av" has no value: it follows from "x", which has no range to search — give it a finite min < max',
+        'check "c" lhs: "G" has no value: it follows from "x", which has no range to search — give it a finite min < max',
+      ]);
+    }
+    // Its own item says the same: no range to search, and how to give it one.
+    const own = runSheet(rangeless).items?.find(
+      (i) => i.kind === 'search' && i.name === 'x' && i.status === 'failed',
+    );
+    const said = own?.status === 'failed' ? textOf(own.cause) : undefined;
+    expect(said?.lines).toEqual(['x has no range to search.']);
+    expect(verdictText(runSheet(rangeless).verdict!).map(lineText)).toEqual([
+      'The verdict is undetermined, because x has no range to search.',
+    ]);
+    expect(said?.fix && lineText(said.fix)).toBe('Give x a finite min < max.');
+    expect(runSheet(rangeless).warnings.find((w) => w.rule === 'sheet-follow-on')?.message).toBe(
+      '2 findings follow from a solved param that has no range to search, so it was not ' +
+        'searched — "x" (2): give it a finite min < max and these clear with it',
+    );
     // Two refused, beside a search that ran and failed: each kept in its own words.
     const warnings = [
       { rule: 'r', severity: 'error' as const, message: 'm', cause: 'x' },
       { rule: 'r', severity: 'error' as const, message: 'm', cause: 'y' },
       { rule: 'r', severity: 'error' as const, message: 'm', cause: 'z' },
     ];
-    expect(followOnSummary(warnings, new Set(['x', 'y', 'z']), new Set(['x', 'y']))?.message).toBe(
+    expect(
+      followOnSummary(warnings, new Set(['x', 'y', 'z']), { x: 'not-read', y: 'not-read' })
+        ?.message,
+    ).toBe(
       '1 finding follows from a solved param whose search did not land — "z" (1): what reads it ' +
         'is withheld until the search lands; 2 findings follow from solved params whose relations ' +
         'do not read them, so they were not searched — "x" (1), "y" (1): write each relation in ' +

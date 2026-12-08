@@ -94,7 +94,7 @@ test('retention: a session-only import is never stored and is gone after a reloa
   const rows = list.locator('[data-stored-row][data-stored="stored"]');
   await expect(rows).toHaveCount(1);
   await expect(rows.first()).toContainText('nmos_demo');
-  await expect(rows.first().locator('[data-stored-size]')).toHaveText(/^[\d.]+ [kMG]?B$/);
+  await expect(rows.first().locator('[data-stored-size]')).toHaveText(/^[\d.]+\u00a0[kMG]?B$/);
   await expect(rows.first().locator('[data-stored-date]')).toHaveText(
     /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/,
   );
@@ -215,6 +215,6 @@ test('retention: a table stored before import dates were recorded restores and s
   const bare = row(page, 'bare_dev');
   await expect(bare).toHaveAttribute('data-stored', 'stored');
   // Three axis values and three columns of three, eight bytes each.
-  await expect(bare.locator('[data-stored-size]')).toHaveText('96 B');
+  await expect(bare.locator('[data-stored-size]')).toHaveText('96\u00a0B');
   await expect(bare.locator('[data-stored-date]')).toHaveText('import date not recorded');
 });

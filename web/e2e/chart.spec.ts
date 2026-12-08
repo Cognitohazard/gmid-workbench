@@ -49,8 +49,8 @@ test('panels: canonical grid renders, every picker option computes, hover gives 
   expect(cbox!.height).toBeGreaterThan(120);
 
   // Each panel owns its L color key (uPlot's own legend is off): demo nMOS has 4 lengths.
-  await expect.poll(() => curves(p0)).toContain('L = 180 nm');
-  await expect.poll(() => curves(p0)).toContain('L = 2 µm');
+  await expect.poll(() => curves(p0)).toContain('L = 180\u00a0nm');
+  await expect.poll(() => curves(p0)).toContain('L = 2\u00a0µm');
 
   // Help icons explain the selected quantities in place via a native title tooltip, and pin
   // that text open on click so it can be read (and copied) while working the control.
@@ -290,7 +290,7 @@ test('size: bind any two of {gm, gm/ID, ID} → width, vgs, feasibility', async 
   await expect(sizer).toContainText('Noise and matching');
   await expect(sizer.locator('.budget')).toContainText('σ(Vos) pair');
   // A percentage carries no SI prefix: σ(I)/I reads in plain percent, never milli-percent.
-  await expect(sizer.locator('.budget dd').last()).toHaveText(/^\d+(\.\d+)? %$/);
+  await expect(sizer.locator('.budget dd').last()).toHaveText(/^\d+(\.\d+)?\u00a0%$/);
   // The demo declares neither Pelgrom coefficient: each is labelled a placeholder on its own, and
   // the budget says what rests on them.
   await expect(sizer.locator('[data-from="avth"]')).toContainText(
@@ -324,7 +324,7 @@ test('size: bind any two of {gm, gm/ID, ID} → width, vgs, feasibility', async 
   await expect(sizer.locator('[data-from="avth"]')).toHaveText('entered');
   await expect(sizer.locator('[data-from="abeta"]')).toContainText('placeholder');
   await expect(sizer.locator('[data-match-note]')).toContainText(
-    'Aβ is a generic placeholder (1 %·µm)',
+    'Aβ is a generic placeholder (1\u00a0%·µm)',
   );
   await expect(sizer.locator('[data-match-note]')).toContainText('σ(Vos) and σ(I)/I above rest');
   // Noise is independent of the matching coeffs: a garbage A_Vth hides the matching
@@ -369,7 +369,7 @@ test('size: a spec-first bind — fT sets the operating point, and an unreachabl
   await expect(sizer.locator('.err')).toContainText('it reaches');
   await expect(sizer.locator('.err')).not.toContainText('e+');
   // Exactly the lengths that work — a filter that dropped nothing would list all four.
-  await expect(sizer.locator('.hint')).toHaveText('works at L = 180 nm');
+  await expect(sizer.locator('.hint')).toHaveText('works at L = 180\u00a0nm');
 
   // Take that advice and the same spec sizes: fT is bound, so gm/ID and the width follow —
   // and the device that comes back actually meets the 30 GHz it was sized to.
@@ -500,6 +500,10 @@ test('export: csv copies the plotted curves, png downloads the chart image', asy
   const tsv = await page.evaluate(() => navigator.clipboard.readText());
   const lines = tsv.split('\n');
   expect(lines[0]).toContain('gm_id');
+  // Data for other tools: a header joins number and unit with an ordinary space and writes no
+  // typographic minus.
+  expect(lines[0]).toContain('L = 180 nm');
+  expect(lines[0]).not.toMatch(/[\u00a0\u2212]/);
   expect(lines[0].split('\t').length).toBeGreaterThan(2); // x + several curves
   expect(lines.length).toBeGreaterThan(10);
   expect(Number.isFinite(parseFloat(lines[1].split('\t')[0]))).toBe(true);
@@ -538,8 +542,8 @@ test('dense family: colorbar by default, switchable to a sampled subset, persist
   await pg.locator('.num').blur();
   await expect(pg.locator('.cbar')).toHaveCount(0);
   await expect(pg.locator('.pfoot .sw')).toHaveCount(5);
-  await expect(pg.locator('.pfoot')).toContainText('VDS = 0 V');
-  await expect(pg.locator('.pfoot')).toContainText('VDS = 1.2 V');
+  await expect(pg.locator('.pfoot')).toContainText('VDS = 0\u00a0V');
+  await expect(pg.locator('.pfoot')).toContainText('VDS = 1.2\u00a0V');
 
   // The legend config persists across a reload: the device restores from local storage
   // and the saved layout — sampled legend, N=5 — restores against it.
@@ -593,7 +597,7 @@ test('a bias typed past the sweep reads the end of the table, and the viewer row
   await setBias(page, 'vds', '5');
   await expect(biasField(page, 'vds')).toHaveValue('1.2');
   await expect(note).toHaveText(
-    "vds = 5 V is outside the table — clamped to 1.2 V, the table's top",
+    "vds = 5\u00a0V is outside the table — clamped to 1.2\u00a0V, the table's top",
   );
   // Below the bottom: the same, at the other end.
   await setBias(page, 'vds', '-1');

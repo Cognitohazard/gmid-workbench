@@ -458,8 +458,8 @@ const ASCII: Record<string, string> = {
   '×': 'x',
   '√': 'sqrt',
   γ: 'gamma',
-  ' ': ' ',
-  ' ': ' ',
+  '\u00a0': ' ',
+  '\u202f': ' ',
 };
 const ascii = (s: string): string => s.replace(/[^\x20-\x7e]/g, (c) => ASCII[c] ?? '?');
 

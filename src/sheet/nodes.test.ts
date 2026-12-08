@@ -363,10 +363,10 @@ describe('the inverter with a held input: both gate claims, and the rank count',
     expect(r.nodes!.state).toBe('checked-with-findings');
     // Both claims, each with what it reads along: no value is chosen for the shared gate's partner.
     const [raised] = nodesWarnings(r);
-    expect(raised.message).toContain('levels.in holds in at 0.7 V, while gnd, n.gs put it at');
+    expect(raised.message).toContain('levels.in holds in at 0.7\u00a0V, while gnd, n.gs put it at');
     expect(raised.message).toContain('p.gs states V(in) - V(vdd) =');
     expect(raised.message).toContain(
-      'Held gnd at 0 V, in at 0.7 V, vdd at 1.8 V, disputed by levels.in, p.gs',
+      'Held gnd at 0\u00a0V, in at 0.7\u00a0V, vdd at 1.8\u00a0V, disputed by levels.in, p.gs',
     );
     expect(r.nodes!.tainted).toEqual(['out']);
   });
@@ -501,7 +501,7 @@ describe('the source follower: a held gate, a held drain, a derived source', () 
     expect(chords.find((c) => c.relation === 'm.ds')!.residual).toBeCloseTo(0, 12);
     const [raised] = nodesWarnings(r);
     expect(raised.message).toContain(
-      `m.gs states V(in) - V(out) = ${Number(vgs.toPrecision(4))} V, while gnd, levels.in, m.bs put it at 0.5 V`,
+      `m.gs states V(in) - V(out) = ${Number(vgs.toPrecision(4))}\u00a0V, while gnd, levels.in, m.bs put it at 0.5\u00a0V`,
     );
     expect(r.nodes!.levels.out).toBeUndefined();
     expect(r.nodes!.tainted).toEqual(['out']);
@@ -1033,7 +1033,7 @@ describe('placements of one sizing', () => {
     expect(r.nodes!.disputes).toEqual([]);
     const reason = r.nodes!.placements[0].reason!;
     expect(reason).toMatch(
-      /^placement 1 sits at vgs .* V, vds .* V, vsb .* V and placement 0 at vgs/,
+      /^placement 1 sits at vgs .*\u00a0V, vds .*\u00a0V, vsb .*\u00a0V and placement 0 at vgs/,
     );
     expect(r.nodes!.placements[0].shared).toBe(false);
   });

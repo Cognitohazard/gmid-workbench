@@ -13,6 +13,7 @@ import {
   sanitizeConditionKey,
   conditionOf,
   conditionPart,
+  conditionPartText,
   type ConditionKey,
   type CornerSelection,
   sanitizeSheet as loadSheet,
@@ -109,18 +110,18 @@ export function reduceForSizing(
   return Object.keys(fixed).length ? fixTable(device, fixed) : device;
 }
 
-/** A loaded device's display identity — `device · corner · temp°C`, each field its file did not
+/** A loaded device's display identity — `device · corner · temp °C`, each field its file did not
  *  declare marked `(assumed)` (TableMeta.filled). Human-readable but NOT unique (two
  *  metadata-less or same-corner imports can collide), so it is for DISPLAY only. */
 export function deviceKey(t: DeviceTable): string {
-  return [assumed(t, 'device', t.id.device), conditionText(t)].filter(Boolean).join(' · ');
+  return [assumed(t, 'device', t.id.device), tableConditionText(t)].filter(Boolean).join(' · ');
 }
 
-/** A table's condition as the bench writes it beside the device name ("ss · -40°C"), each part
+/** A table's condition as the bench writes it beside the device name ("ss · −40 °C"), each part
  *  the file did not declare marked as assumed. */
-export function conditionText(t: DeviceTable): string {
+export function tableConditionText(t: DeviceTable): string {
   return Object.entries(conditionOf(t.id))
-    .map(([name, v]) => assumed(t, name, conditionPart(name, v)))
+    .map(([name, v]) => assumed(t, name, conditionPartText(name, v)))
     .join(' · ');
 }
 

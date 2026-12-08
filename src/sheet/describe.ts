@@ -5,7 +5,7 @@
 import type { LevelRefusal, NetlistAbout, OutsideTable, PlacementFault } from '../types';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
 import { amps } from './nodes';
-import { formatQuantity, withMinus } from '../units';
+import { UNIT_SPACE, formatQuantity, withMinus } from '../units';
 import { apartText, marginText, quantityText, rangeText, residualText, sideText } from './quantity';
 
 export { marginText, quantityText, rangeText, residualText } from './quantity';
@@ -466,7 +466,12 @@ export function standardProblems(line: string | Line): string[] {
   const has = (re: RegExp, what: string): void => {
     if (re.test(text)) out.push(what);
   };
-  if (text.trim().split(/\s+/).length > 20) out.push('more than 20 words');
+  // A word holds a letter or a digit; a separator such as "·" or a dash is not one.
+  const words = text
+    .trim()
+    .split(/\s+/)
+    .filter((w) => /[\p{L}\p{N}]/u.test(w));
+  if (words.length > 20) out.push('more than 20 words');
   const label = /^[^\s:]+(?: [^\s:]+){0,3}:\s/;
   has(label, 'opens with a label and a colon');
   if (!label.test(text)) has(/:\s/, 'a colon inside the line');
@@ -613,7 +618,7 @@ const spanText = (lo: number, hi: number, unit?: string): string => {
     return withMinus(String(n === 0 ? 0 : n));
   };
   const prefix = exp3 === 0 ? '' : (SI_PREFIX[exp3] ?? '');
-  return `from ${num(lo)} ${prefix}${unit} to ${num(hi)} ${prefix}${unit}`;
+  return `from ${num(lo)}${UNIT_SPACE}${prefix}${unit} to ${num(hi)}${UNIT_SPACE}${prefix}${unit}`;
 };
 
 /** A block by its path, naming its sheet item. */
@@ -1329,7 +1334,7 @@ function fieldLine(
         if (!has) return undefined;
         // A number below zero: what it is, and what a tolerance must be. Anything else: not a number.
         return typeof f.value === 'number' && Number.isFinite(f.value)
-          ? t`The tolerance of check ${n} is ${quantityText(f.value)} %, and a tolerance must be zero or more.`
+          ? t`The tolerance of check ${n} is ${quantityText(f.value)}${UNIT_SPACE}%, and a tolerance must be zero or more.`
           : t`The engine cannot read the tolerance of check ${n}, because its value ${v} is not a number.`;
       }
       if (entry === 'param')
@@ -1447,6 +1452,9 @@ function notDeterminedText(d: NotDeterminedData, ref?: ItemRef): Line[] {
   switch (d.why) {
     case 'decision-missing':
       return [head, ...each((n) => t`No statement sets ${n}.`)];
+    // A solved or held param with no range: in the words of the warnings about what reads it.
+    case 'range-missing':
+      return each((n) => t`${n} has no range to search.`);
     case 'decision-twice':
       return [
         head,
@@ -2265,6 +2273,8 @@ function notDeterminedFix(d: NotDeterminedData): Line | undefined {
       return d.names.length
         ? t`Set ${names} by a typed value, a tie to another device, an equation or a range.`
         : undefined;
+    case 'range-missing':
+      return d.names.length ? t`Give ${names} a finite min < max.` : undefined;
     case 'decision-twice':
       return d.names.length ? t`Keep one statement that sets ${names}.` : undefined;
     case 'assumed-level':
@@ -2591,6 +2601,13 @@ function heldText(r: ItemRef, a: Extract<Attributes, { kind: 'held' }>): Finding
   ]);
 }
 
+/** Failed items with every sheet or block the engine cannot read first, the order kept within
+ *  each part. */
+const rootsFirst = <F extends { kind: string; cause: { kind: string } }>(fs: readonly F[]): F[] => {
+  const unread = (f: F): boolean => f.kind === 'sheet' && f.cause.kind === 'not-read';
+  return [...fs.filter(unread), ...fs.filter((f) => !unread(f))];
+};
+
 /** Why a verdict is what it is, where a line says more than its word: for each value the run held
  *  instead of solving, that the verdict is undetermined because of it. With `lead: false` the
  *  lines leave out "The verdict is undetermined, because", for a reader that names the verdict
@@ -2647,13 +2664,15 @@ export function verdictText(
     );
   }
   if (v.verdict === 'undetermined')
-    for (const f of v.failed.map(rooted)) {
+    for (const f of rootsFirst(v.failed).map(rooted)) {
       if (unresolvedDevice(f)) continue;
       if (!lead && f.end === undefined && !f.path.length) continue;
       const clause =
         f.end !== undefined
           ? t`the entry of range end ${nm(f.end)} is not well formed`
-          : withheldClause({ kind: f.kind, path: f.path, name: f.name, cause: f.cause.kind });
+          : f.cause.kind === 'not-determined' && f.cause.data.why === 'range-missing'
+            ? t`${andLines(f.cause.data.names.map((n) => [nm(n)]))} ${f.cause.data.names.length > 1 ? 'have' : 'has'} no range to search`
+            : withheldClause({ kind: f.kind, path: f.path, name: f.name, cause: f.cause.kind });
       lines.push(
         lead
           ? t`The verdict is ${VERDICT_WORDS.undetermined}, because ${clause}.`
@@ -2787,7 +2806,7 @@ const heldAt = (vds: 'own-gate' | number | 'typed'): string =>
   vds === 'own-gate'
     ? SIMPLIFICATION_LABEL.gate
     : typeof vds === 'number' && Number.isFinite(vds)
-      ? `${withMinus(String(Number(vds.toPrecision(4))))} V`
+      ? `${withMinus(String(Number(vds.toPrecision(4))))}${UNIT_SPACE}V`
       : SIMPLIFICATION_LABEL.typed;
 
 /** A declaration by its label inside an engine sentence, which takes no bracketed aside: "drain

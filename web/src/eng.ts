@@ -13,9 +13,11 @@ export const valueText = (v: number, unit?: string, display?: string, trailing =
 /** How a field shows its value when its label carries the unit: the number with its SI prefix
  *  and no unit ("1.8", "30 n", "23.52" in a dB field), so a value never repeats its unit. Where
  *  the prefix alone would not read back as the same value, the unit stays: 1 mm stays "1 mm",
- *  because "1 m" is a metre. commitEng reads either form back. */
+ *  because "1 m" is a metre. commitEng reads either form back. A field never wraps, so its text
+ *  keeps an ordinary space where prose joins a number to its unit with a no-break one, and what is
+ *  copied out of a field or typed over it is plain text. */
 export function fieldText(v: number, unit?: string, display?: string): string {
-  const full = valueText(v, unit, display);
+  const full = valueText(v, unit, display).replace(/\u00a0/g, ' ');
   const u = displayConversion(unit, display)?.unit ?? unit;
   if (!u || !full.endsWith(u)) return full;
   const short = full.slice(0, -u.length).trimEnd();

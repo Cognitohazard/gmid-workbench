@@ -2,7 +2,17 @@
 // Svelte only calls create / setData / destroy — so the 60 Hz render + cursor
 // path is framework-free. uPlot's own CSS must be imported or it won't lay out.
 import uPlot from 'uplot';
-import { drawnPath, edgeLanes, pathHitsBox, type DrawnPath, type LabelBox } from './labelgeom';
+import {
+  drawnPath,
+  edgeLanes,
+  marginPadding,
+  nearestClearSpot,
+  pathHitsBox,
+  xTickSpace,
+  type DrawnPath,
+  type LabelBox,
+  type Spot,
+} from './labelgeom';
 import type { AlignedData, Options, Series } from 'uplot';
 import { formatAxisTicks, formatPlainTicks, formatTick, plainNumber } from '@gmid/mostab-core';
 import 'uplot/dist/uPlot.min.css';
@@ -22,6 +32,9 @@ export interface ChartData {
   /** Optional per-line stroke colours: a CSS colour (e.g. a colormap gradient) or a colour token
    *  written `var(--name)`, which the chart resolves on its container. Absent ⇒ SERIES cycles. */
   lineColors?: string[];
+  /** Optional per-line priority for a leader where room runs short: a line of higher priority
+   *  keeps its leader, one of lower ends in a tick first. Absent ⇒ all alike. */
+  linePriority?: number[];
   /** Optional per-line stroke width in CSS px; absent ⇒ 1.5. */
   lineWidth?: number[];
   /** Optional per-line marker, drawn about every MARKER_SPACING px along x; null/absent ⇒ none. */
@@ -145,6 +158,10 @@ const MARKER_SPACING = 44;
 /** The widest gutter the end labels may take (CSS px); a longer label is cut with an ellipsis. */
 const END_LABEL_MAX_GUTTER = 170;
 const END_LABEL_FONT_PX = 11.5;
+/** uPlot's own top padding: a third of its default axis size (50 px), whatever the axes set. */
+const TOP_PAD = 17;
+/** The most leaders the margin above a chart is grown to hold; past that a line ends in a tick. */
+const MARGIN_LANES = 4;
 
 export class ChartAdapter {
   private u: uPlot;
@@ -153,6 +170,7 @@ export class ChartAdapter {
   private colors: string[] = [];
   private dashes: (number[] | null)[] = [];
   private widths: number[] = [];
+  private priority: number[] = [];
   private markers: (Marker | null)[] = [];
   private labelsShown: boolean | null = null;
   private endLabels: readonly boolean[] = [];
@@ -164,6 +182,13 @@ export class ChartAdapter {
   private xLog = false;
   private yLog = false;
   private plain = { x: false, y: false };
+  /** Room the end labels ask for above the plot, in CSS px: clear ground over the top edge and a
+   *  lane for each leader that runs in the margin there; 0 when none does. */
+  private marginTop = 0;
+  private destroyed = false;
+  /** The boxes the span and mark labels take on this paint, in canvas pixels, which the end labels
+   *  keep clear of. */
+  private reserved: LabelBox[] = [];
   private yRange: readonly [number, number] | undefined;
   private lastData: ChartData;
   private onCtx: (e: MouseEvent) => void;
@@ -194,6 +219,7 @@ export class ChartAdapter {
     this.colors = data.lineColors ?? [];
     this.dashes = data.lineDash ?? [];
     this.widths = data.lineWidth ?? [];
+    this.priority = data.linePriority ?? [];
     this.markers = data.lineMarker ?? [];
     this.endLabels = data.endLabels ?? [];
     this.spans = data.spans ?? [];
@@ -262,6 +288,7 @@ export class ChartAdapter {
     this.colors = next;
     this.dashes = nextDash;
     this.widths = nextWidth;
+    this.priority = data.linePriority ?? [];
     this.markers = data.lineMarker ?? [];
     this.endLabels = nextLabels;
     this.spans = data.spans ?? [];
@@ -317,12 +344,15 @@ export class ChartAdapter {
   }
 
   destroy(): void {
+    this.destroyed = true;
     this.el.removeEventListener('contextmenu', this.onCtx);
     this.ro.disconnect();
     this.u.destroy();
   }
 
   private build(data: ChartData): uPlot {
+    // A new chart starts at uPlot's own top padding; the margin grows within it as leaders need.
+    this.marginTop = 0;
     // uPlot paints axis labels/ticks/grid on the canvas with its own (light-theme)
     // defaults, ignoring `color-scheme`. Resolve the colour tokens on the container so the
     // chart tracks light/dark like the rest of the UI: tick labels in the muted ink, grid and
@@ -397,11 +427,20 @@ export class ChartAdapter {
           },
           // A narrow linear axis still gets at least two ticks: their spacing is held to a fifth of
           // the plot's width, since round steps can leave a span of up to twice the spacing bare.
+          // It widens to the widest label at the axis's ends, so labels do not touch, but never past
+          // a quarter of the plot's width: uPlot's round step can be up to twice the spacing asked,
+          // so that still leaves two ticks.
           ...(this.xLog
             ? { splits: logSplits(labelPx), space: 4 }
             : {
-                space: (_u: uPlot, _a: number, _lo: number, _hi: number, dim: number) =>
-                  Math.max(20, Math.min(50, dim / 5)),
+                space: (u: uPlot, _a: number, lo: number, hi: number, dim: number) => {
+                  const ends = fmtTicks(false, 'x')(
+                    u,
+                    [lo, hi].map((v) => Number(v.toPrecision(3))),
+                  );
+                  const label = maxTextWidth(ends, tickFont) + 8;
+                  return xTickSpace(dim, label);
+                },
               }),
           font: tickFont,
           size: Math.round(labelPx + 16),
@@ -427,7 +466,8 @@ export class ChartAdapter {
       ...(this.endLabels.some(Boolean)
         ? {
             padding: [
-              null,
+              // uPlot's own top padding, or more where the leaders in the margin above need it.
+              () => Math.max(TOP_PAD, this.marginTop),
               (u: uPlot) => this.labelGutter(u) || 8,
               null,
               null,
@@ -456,6 +496,7 @@ export class ChartAdapter {
         // a line lying exactly on its limit stays visible.
         drawAxes: [
           (self: uPlot) => {
+            this.reserved = [];
             this.drawSpans(self);
             this.drawZero(self);
           },
@@ -483,9 +524,13 @@ export class ChartAdapter {
    *  narrow to spare one beside a plot of END_LABEL_MIN_PLOT. */
   private labelGutter(u: uPlot): number {
     if (!this.endLabels.some(Boolean)) return 0;
-    const g = this.endGutter(
-      this.lastData.lineLabels.map((_, i) => this.endText(i)).filter((_, i) => this.endLabels[i]),
-    );
+    // The gutter holds the names, and a clip's words on the row under a name.
+    const g = this.endGutter([
+      ...this.lastData.lineLabels
+        .map((_, i) => this.endText(i))
+        .filter((_, i) => this.endLabels[i]),
+      ...(this.clipNotes ? [this.clipNotes.above, this.clipNotes.below] : []),
+    ]);
     // The y axis takes about 60 px on the left.
     return u.width - g - 60 >= END_LABEL_MIN_PLOT ? g : 0;
   }
@@ -561,6 +606,12 @@ export class ChartAdapter {
           const th = END_LABEL_FONT_PX * dpr * 1.3;
           ctx.fillStyle = this.tok.bg;
           ctx.fillRect(cx - tw / 2 - 3 * dpr, ty, tw + 6 * dpr, th);
+          this.reserved.push({
+            x0: cx - tw / 2 - 3 * dpr,
+            x1: cx + tw / 2 + 3 * dpr,
+            y0: ty,
+            y1: ty + th,
+          });
           ctx.fillStyle = this.tok.muted;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'top';
@@ -645,7 +696,17 @@ export class ChartAdapter {
       ctx.lineTo(x, top + self.bbox.height);
       ctx.stroke();
       ctx.globalAlpha = 1;
-      if (m.label) ctx.fillText(m.label, x + 4 * devicePixelRatio, top + 12 * devicePixelRatio);
+      if (m.label) {
+        const lx = x + 4 * devicePixelRatio;
+        ctx.fillText(m.label, lx, top + 12 * devicePixelRatio);
+        const w = ctx.measureText(m.label).width;
+        this.reserved.push({
+          x0: lx,
+          x1: lx + w,
+          y0: top + devicePixelRatio,
+          y1: top + 15 * devicePixelRatio,
+        });
+      }
     }
     ctx.restore();
   }
@@ -719,46 +780,17 @@ export class ChartAdapter {
     // its anchor by a leader where it moved.
     const left = bbox.left;
     const paths = this.drawnPaths(self);
-    const boxes: LabelBox[] = [];
+    const boxes: LabelBox[] = [...this.reserved];
     const onLine = (b: LabelBox): boolean => paths.some((p) => pathHitsBox(p, b));
     const blocked = (b: LabelBox): boolean =>
       boxes.some((o) => o.x0 < b.x1 && b.x0 < o.x1 && o.y0 < b.y1 && b.y0 < o.y1) || onLine(b);
-    const maxRow = Math.max(0, Math.floor(bbox.height / 2 / gap) - 1);
-    const step = 6 * dpr;
-    type Spot = { from: number; row: number; y: number; box: LabelBox };
+    const plot = { left, right, top: topY, bottom: bottomY, gap, dpr };
     /** The nearest clear spot for a label w wide and `lines` rows tall, anchored at ax on an edge
-     *  (y is its first row's middle), or none. */
+     *  (nearestClearSpot); a spot taken is kept clear of the labels after it. */
     const spot = (ax: number, w: number, up: boolean, lines = 1): Spot | null => {
-      const lo = left + 2 * dpr;
-      const hi = right - 2 * dpr - w;
-      if (hi < lo) return null;
-      let best: Spot | null = null;
-      let bestCost = Infinity;
-      for (let row = 0; row <= maxRow && row * 40 < bestCost; row++) {
-        const y = up ? topY + gap / 2 + row * gap : bottomY - gap / 2 - (row + lines - 1) * gap;
-        const tried = new Set<number>();
-        for (let d = 0; ; d++) {
-          const froms = [ax + d * step, ax - d * step].map((f) => Math.min(hi, Math.max(lo, f)));
-          const costs = froms.map((f) => Math.abs(f - ax) / dpr + row * 40);
-          // Done once each side is tried or costs more than the best found.
-          if (froms.every((f, k) => tried.has(f) || costs[k] >= bestCost)) break;
-          for (let k = 0; k < 2; k++) {
-            if (tried.has(froms[k]) || costs[k] >= bestCost) continue;
-            tried.add(froms[k]);
-            const box = {
-              x0: froms[k],
-              x1: froms[k] + w,
-              y0: y - gap / 2 + dpr,
-              y1: y + (lines - 0.5) * gap - dpr,
-            };
-            if (blocked(box)) continue;
-            best = { from: froms[k], row, y, box };
-            bestCost = costs[k];
-          }
-        }
-      }
-      if (best) boxes.push(best.box);
-      return best;
+      const at = nearestClearSpot(ax, w, up, lines, plot, blocked);
+      if (at) boxes.push(at.box);
+      return at;
     };
 
     // Edge labels: on one row, else the clip under the name on a second; one that finds no clear
@@ -846,6 +878,7 @@ export class ChartAdapter {
       route?: number[];
       box?: number[];
       ticked?: boolean;
+      noteColor?: string;
     }[] = [];
 
     // The gutter: set apart by the least movement, each joined to its exit by a leader where it
@@ -859,11 +892,34 @@ export class ChartAdapter {
     // or below the bottom one (edgeLanes); where the margin has no lane left, the line ends in a
     // short tick where it leaves, and its gutter name says the clip in the line's own colour.
     const fromEdges = gutter.filter((r) => !r.note && r.exitX < right - 1);
+    // Leaders run above the plot with 8 px of clear ground over the top edge, where a clipped
+    // line runs, and 3 px between lanes. uPlot's own top padding holds three; for a fourth (at
+    // most MARGIN_LANES), the padding grows on the next layout, and only grows while this chart
+    // lives, so a layout cannot undo the room it made. Past that, and below the plot, where the x
+    // axis's ticks leave no such ground, a line ends in a tick where it leaves: the lowest
+    // priority first.
+    const grown = marginPadding(
+      fromEdges.filter((r) => r.exitY <= topY + 1).length,
+      this.marginTop,
+      TOP_PAD,
+      MARGIN_LANES,
+    );
+    if (grown !== this.marginTop) {
+      this.marginTop = grown;
+      const u = this.u;
+      queueMicrotask(() => {
+        if (!this.destroyed && this.u === u) u.setSize({ width: u.width, height: u.height });
+      });
+    }
     const lanes = edgeLanes(
-      fromEdges.map((r) => ({ x: r.exitX, up: r.exitY <= topY + 1 })),
-      // The margin above the plot, and below it down to the tick labels.
-      { above: topY - dpr, below: (4 + 4 - 1) * dpr },
-      2 * dpr,
+      fromEdges.map((r) => ({
+        x: r.exitX,
+        up: r.exitY <= topY + 1,
+        priority: this.priority[r.i] ?? 0,
+      })),
+      { above: Math.min(topY - 2 * dpr, (8 + 3 * (MARGIN_LANES - 1)) * dpr), below: 0 },
+      3 * dpr,
+      8 * dpr,
     );
     const routes = new Map<Row, number[] | null>(
       fromEdges.map((r, k) => {
@@ -915,7 +971,7 @@ export class ChartAdapter {
         exitY: exitY / dpr,
         leader,
         ...(leader ? { route: route.map((v) => Math.round(v / dpr)) } : {}),
-        ...(ticked ? { ticked: true } : {}),
+        ...(ticked ? { ticked: true, noteColor: this.colorAt(i) } : {}),
       });
     }
     for (const { e, at, two } of inside) {

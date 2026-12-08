@@ -381,11 +381,13 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   );
   // Every check row says where that check is tightest over the points measured: the gain target
   // is missed where the design is held, at its own operating point.
-  await expect(sp.locator('[data-worst-at="gain-spec"]')).toContainText(/^worst −\d+ % at ss@-40$/);
+  await expect(sp.locator('[data-worst-at="gain-spec"]')).toContainText(
+    /^worst −\d+\u00a0% at ss · −40\u00a0°C$/,
+  );
   // The tightest margin over the set names its check; no hard check sits exactly on its limit
   // here, so the line names none.
   await expect(sp.locator('[data-worst]')).toContainText(
-    /^Worst check: \S+\s+misses its limit by \d+ % at /,
+    /^Worst check: \S+\s+misses its limit by \d+\u00a0% at /,
   );
   await expect(sp.locator('[data-worst] [data-on-limit]')).toHaveCount(0);
   await sp.locator('.srules').screenshot({ path: `${SCREENS}/corner-worst-per-check.png` });
@@ -421,12 +423,12 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   await sp.locator('[data-corner-conditions] [data-mode="chosen"]').click();
   await sp.locator('[data-corner-condition="ss@-40"] input').check();
   await sp.locator('[data-corner-condition="tt"] input').uncheck();
-  await sp.locator('[data-corner-base]').selectOption({ label: 'ss@-40' });
+  await sp.locator('[data-corner-base]').selectOption({ label: 'ss · −40 °C' });
   await expect(sp.locator('.scorntab')).toHaveCount(0);
-  await expect(sp.locator('.scond')).toHaveText('at ss@-40');
+  await expect(sp.locator('.scond')).toHaveText('at ss · −40 °C');
   // Sized at a corner, the badge says so: this is not the nominal design.
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
-  await expect(sp.locator('[data-badge-stamp]')).toHaveText('sized at ss@-40');
+  await expect(sp.locator('[data-badge-stamp]')).toHaveText('sized at ss · −40 °C');
   await expect(sp.locator('[data-compliance]')).toHaveCount(0);
   await expect(sp.locator('.sensb')).not.toHaveAttribute('aria-disabled', 'true');
 
@@ -436,7 +438,7 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   await sp.locator('[data-corner-base]').selectOption({ index: 0 });
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
   await expect(sp.locator('[data-badge-stamp]')).toHaveText(
-    'ss@-40, with the hardware sized at tt',
+    'ss · −40 °C, with the hardware sized at tt',
   );
   await expect(sp.locator('.scorntab tbody tr')).toHaveCount(2);
   await expect(sp.locator('[data-corner-row="tt"] .cdes')).toHaveText('sized here');
@@ -444,12 +446,12 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   await expect(sp.locator('[data-compliance]')).toHaveText(
     'Complies at 1 of 2 corners · 1 non-compliant',
   );
-  await expect(sp.locator('.sstamp')).toContainText('ss@-40, with the hardware sized at tt');
+  await expect(sp.locator('.sstamp')).toContainText('ss · −40 °C, with the hardware sized at tt');
   // A knob ranking is about a design free to choose its widths, which a held one is not.
   await expect(sp.locator('.sensb')).toHaveAttribute('aria-disabled', 'true');
-  await sp.locator('[data-corner-base]').selectOption({ label: 'ss@-40' });
+  await sp.locator('[data-corner-base]').selectOption({ label: 'ss · −40 °C' });
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
-  await expect(sp.locator('[data-badge-stamp]')).toHaveText('sized at ss@-40');
+  await expect(sp.locator('[data-badge-stamp]')).toHaveText('sized at ss · −40 °C');
 
   await page.screenshot({ path: `${SCREENS}/corner-breakdown.png`, fullPage: true });
   expect(errors).toEqual([]);
@@ -790,12 +792,12 @@ test('sheet panel: the sweep chart is drawn at one condition — sized there, or
   await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
   await expect(sp.locator('[data-sweep-at]')).toHaveValue(/tt/);
   await expect(caption).toHaveAttribute('data-sweep-design', 'sized');
-  await expect(sp.locator('.skey')).not.toContainText('ss@-40');
+  await expect(sp.locator('.skey')).not.toContainText('ss · −40 °C');
   // Picked at the other condition, the nominal design is checked unchanged at ss.
-  await sp.locator('[data-sweep-at]').selectOption({ label: 'ss@-40, sized at tt' });
+  await sp.locator('[data-sweep-at]').selectOption({ label: 'ss · −40 °C, sized at tt' });
   await expect(caption).toHaveAttribute('data-sweep-design', 'held', { timeout: 30_000 });
   await expect(caption).toContainText(
-    'margin at ss@-40 for the hardware sized at tt, built once and kept as gm/ID changes',
+    'margin at ss · −40 °C for the hardware sized at tt, built once and kept as gm/ID changes',
   );
   await expect(sp.locator('.feas')).toContainText(
     'With the hardware sized at tt, the design is compliant for',
@@ -806,16 +808,16 @@ test('sheet panel: the sweep chart is drawn at one condition — sized there, or
   await sp.locator('[data-corner-conditions] [data-mode="chosen"]').click();
   await sp.locator('[data-corner-condition="ss@-40"] input').check();
   await sp.locator('[data-corner-condition="tt"] input').uncheck();
-  await sp.locator('[data-corner-base]').selectOption({ label: 'ss@-40' });
-  await expect(sp.locator('[data-badge-stamp]')).toHaveText('sized at ss@-40');
+  await sp.locator('[data-corner-base]').selectOption({ label: 'ss · −40 °C' });
+  await expect(sp.locator('[data-badge-stamp]')).toHaveText('sized at ss · −40 °C');
   await expect(caption).toHaveAttribute('data-sweep-design', 'sized', { timeout: 30_000 });
-  await expect(caption).toContainText('with the design re-sized at ss@-40 for each value');
+  await expect(caption).toContainText('with the design re-sized at ss · −40 °C for each value');
   await sp.locator('[data-corner-base]').selectOption({ index: 0 });
   await expect(sp.locator('[data-badge-stamp]')).toHaveText(
-    'ss@-40, with the hardware sized at tt',
+    'ss · −40 °C, with the hardware sized at tt',
   );
   await expect(caption).toHaveAttribute('data-sweep-design', 'held', { timeout: 30_000 });
-  await expect(caption).toContainText('margin at ss@-40 for the hardware sized at tt');
+  await expect(caption).toContainText('margin at ss · −40 °C for the hardware sized at tt');
 
   // The selection is bench state: it survives a reload.
   await page.reload();
@@ -825,7 +827,7 @@ test('sheet panel: the sweep chart is drawn at one condition — sized there, or
   await expect(sp2.locator('[data-corner-condition="ss@-40"] input')).toBeChecked();
   await expect(sp2.locator('[data-corner-base]')).toHaveValue('');
   await expect(sp2.locator('[data-badge-stamp]')).toHaveText(
-    'ss@-40, with the hardware sized at tt',
+    'ss · −40 °C, with the hardware sized at tt',
   );
 
   await expect(sp2.locator('[data-sweep-caption]')).toHaveAttribute('data-sweep-design', 'held', {
@@ -929,10 +931,10 @@ test('a table with no # temp: header reads as an assumed 27 °C wherever it is s
   // The QA line's identity, the device details and their noise line say the temperature was assumed,
   // and QA says so at import.
   const header = page.locator('[data-qa]');
-  await expect(header.locator('[data-device]')).toHaveText('nmos_demo · tt · 27°C (assumed)');
+  await expect(header.locator('[data-device]')).toHaveText('nmos_demo · tt · 27 °C (assumed)');
   const details = await deviceDetails(page);
-  await expect(details.locator('[data-temp]')).toContainText('27°C (assumed: no # temp:)');
-  await expect(details.locator('[data-noise]')).toContainText('at 27 °C (assumed)');
+  await expect(details.locator('[data-temp]')).toContainText('27\u00a0°C (assumed: no # temp:)');
+  await expect(details.locator('[data-noise]')).toContainText('at 27\u00a0°C (assumed)');
   await expect(page.locator('.qa [data-rule="no-temp"]').first()).toBeAttached();
 
   // So does a sizing on it.
@@ -940,7 +942,7 @@ test('a table with no # temp: header reads as an assumed 27 °C wherever it is s
   const sizer = page.locator('aside.sizer');
   await sizer.getByPlaceholder('1/V').fill('15');
   await sizer.getByPlaceholder('A · e.g. 100u').fill('100u');
-  await expect(sizer.locator('.noise small').first()).toContainText('at 27 °C (assumed)');
+  await expect(sizer.locator('.noise small').first()).toContainText('at 27\u00a0°C (assumed)');
   await expect(sizer.locator('.warns li', { hasText: 'no # temp: header' })).toBeVisible();
   await page.locator('[data-view="viewer"]').click();
 
@@ -948,13 +950,13 @@ test('a table with no # temp: header reads as an assumed 27 °C wherever it is s
   // does not become the nominal condition by default: the device asks for one to be designated.
   await load(page, 'demo-ss-coarse.mostab.csv');
   // The shown name carries the mark.
-  await expect(conditionChip(page, 'tt@27 °C (assumed)')).toHaveText('tt · 27°C (assumed)');
+  await expect(conditionChip(page, 'tt@27 °C (assumed)')).toHaveText('tt · 27\u00a0°C (assumed)');
   await expect(conditionChip(page, 'ss@-40')).toBeVisible();
   const qa = await qaList(page);
   await expect(qa.locator('[data-rule="nominal-none"]')).toBeVisible();
   // ...and says which table it set aside, and why.
   await expect(qa.locator('[data-rule="nominal-passed-over"]')).toContainText(
-    'tt@27 °C (assumed) is not chosen as nominal automatically',
+    'tt · 27\u00a0°C (assumed) is not chosen as nominal automatically',
   );
 
   expect(errors).toEqual([]);
@@ -1028,4 +1030,72 @@ test('bench: a stored table that cannot be restored is named, kept, and deletabl
     .toBe(true);
   await page.reload();
   await expect(page.locator('[data-store-skipped]')).toHaveCount(0);
+});
+
+test('corner table at 400 px: every row reads whole inside the panel, its detail on a line of its own', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 400, height: 1000 });
+  await page.goto('/');
+  await page
+    .locator('.load input[type=file]')
+    .setInputFiles(['e2e/fixtures/demo.mostab.csv', 'e2e/fixtures/demo-ss.mostab.csv']);
+  await confirmImport(page);
+  await selectCondition(page, 'tt');
+  await addSheet(page);
+  const sp = page.locator('.grid .panel').last();
+  await pickSheet(sp, '5T OTA');
+  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
+  await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
+  const rows = sp.locator('.scorntab tbody tr');
+  await expect(rows).toHaveCount(2);
+
+  // No control or cell reaches past the sheet's right edge, the sheet does not scroll sideways,
+  // and neither does the page.
+  const overflow = await sp.evaluate((panel) => {
+    const sheet = panel.querySelector('.sheet') as HTMLElement;
+    const edge = sheet.getBoundingClientRect().right;
+    const past = [...sheet.querySelectorAll('td, th, input, select, button, label, summary')]
+      .filter((el) => (el as HTMLElement).offsetParent !== null)
+      .map((el) => ({
+        what: `${el.tagName.toLowerCase()}.${(el as HTMLElement).className}`,
+        by: Math.round(el.getBoundingClientRect().right - edge),
+      }))
+      .filter((x) => x.by > 1);
+    return { past, scrolls: sheet.scrollWidth > sheet.clientWidth + 1 };
+  });
+  expect(overflow.past).toEqual([]);
+  expect(overflow.scrolls).toBe(false);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(400);
+
+  // The detail is readable: on a line of its own, not squeezed to a word per line or clipped.
+  for (const row of await rows.all()) {
+    const d = row.locator('.ccd');
+    await expect(d).toBeVisible();
+    await expect(d).not.toBeEmpty();
+    const box = await d.evaluate((el) => ({
+      width: el.getBoundingClientRect().width,
+      clipped: el.scrollWidth > el.clientWidth + 1,
+      below:
+        el.getBoundingClientRect().top >=
+        el.parentElement!.firstElementChild!.getBoundingClientRect().bottom - 1,
+    }));
+    expect(box.width).toBeGreaterThan(250);
+    expect(box.clipped).toBe(false);
+    expect(box.below).toBe(true);
+    // A row is a few lines, not a column of single words.
+    expect((await row.boundingBox())!.height).toBeLessThan(200);
+  }
+  // The narrow rows keep their table roles, for a browser that drops a restyled table's own.
+  await expect(sp.locator('.scorntab')).toHaveAttribute('role', 'table');
+  await expect(rows.first()).toHaveAttribute('role', 'row');
+  await expect(rows.first().locator('td').first()).toHaveAttribute('role', 'cell');
+  await expect(sp.locator('.srules')).toHaveAttribute('role', 'table');
+  // An empty cell takes no place in the line.
+  const gaps = await sp.evaluate((panel) =>
+    [...panel.querySelectorAll('.scorntab td')]
+      .filter((td) => td.textContent === '')
+      .map((td) => getComputedStyle(td).display),
+  );
+  for (const d of gaps) expect(d).toBe('none');
 });

@@ -131,7 +131,7 @@
     if (row?.relPerPct !== undefined)
       return {
         text: signed(row.relPerPct),
-        why: `${what} moves ${signed(row.relPerPct)} % for 1 % of ${of}.`,
+        why: `${what} moves ${signed(row.relPerPct)}\u00a0% for 1\u00a0% of ${of}.`,
         zero: isRatioZero(row.relPerPct),
       };
     return { text: '', why: row?.why ?? `${what} has no value with ${of} moved.`, zero: false };
@@ -174,7 +174,7 @@
     This view reads the sheet’s formulas. It does not size or solve the circuit again, so it is not
     what the hardware does when a property changes: a real change of gds moves the operating point,
     and that is not in these numbers. Each cell gives how many percent a result moves when that one
-    property of that one device is 1 % larger; a dot marks a formula that does not read it. A
+    property of that one device is 1&nbsp;% larger; a dot marks a formula that does not read it. A
     requirement’s cell is for its left side, and a cell marked R is for its right side, where only
     that side moves.
   </p>

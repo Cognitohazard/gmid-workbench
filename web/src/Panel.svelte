@@ -11,12 +11,13 @@
     formatQuantity,
     quantityLabel,
     parseSI,
+    asciiMinus,
     noiseLabel,
     noiseSource,
     readsGamma,
     linearScaleText,
     tableFallbacks,
-    conditionPart,
+    conditionPartText,
     type DeviceTable,
     type OverlayCurvesXY,
     type OverlayLine,
@@ -398,7 +399,7 @@
       for (const n of vary.dims) {
         const v = i.cond[n];
         if (v === undefined || v === '') continue;
-        parts.push(conditionPart(n, v));
+        parts.push(conditionPartText(n, v));
       }
       return parts.length ? parts.join(' ') : i.device;
     };
@@ -629,7 +630,9 @@
   function copyCSV(): void {
     const d = display?.data;
     if (!d) return;
-    const esc = (s: string) => s.replace(/\t/g, ' ');
+    // Data for other tools: a header joins number and unit with an ordinary space, and writes a
+    // negative number with the ASCII hyphen.
+    const esc = (s: string) => asciiMinus(s.replace(/[\t\u00a0]/g, ' '));
     const rows = [[esc(cfg.xExpr || 'x'), ...d.lineLabels.map(esc)].join('\t')];
     for (let i = 0; i < d.x.length; i++)
       rows.push([d.x[i], ...d.lines.map((ln) => ln[i] ?? '')].join('\t'));
@@ -773,7 +776,7 @@
     }
     markInvalid(el, null);
     const include = values.slice(0, 32);
-    el.value = include.map((v) => valueText(v, famUnit)).join(', ');
+    el.value = include.map((v) => valueText(v, famUnit).replace(/\u00a0/g, ' ')).join(', ');
     onChange({ legend: { ...lg, include } });
   }
 </script>
@@ -937,7 +940,9 @@
               placeholder="include e.g. 0.5, 0.7"
               title="family values to always show"
               use:fieldMark={lg.include}
-              value={lg.include.map((v) => valueText(v, famUnit)).join(', ')}
+              value={lg.include
+                .map((v) => valueText(v, famUnit).replace(/\u00a0/g, ' '))
+                .join(', ')}
               onchange={(e) => commitIncludes(e.currentTarget, lg)}
             />
             <span class="of">{built.ov.famValues.length} total</span>

@@ -13,7 +13,7 @@ import { BASE_KEYS, BASE_QUANTITIES, DERIVED_QUANTITIES, SIZING_SCALARS } from '
 import { BINDABLE } from '../device';
 import { additiveCoefficient, createEngine } from '../expr';
 import { CONSTANTS } from '../constants';
-import { formatQuantity } from '../units';
+import { UNIT_SPACE, formatQuantity } from '../units';
 
 /** How a name is spelt: a param, an equation, a wire, an element. */
 export const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -341,7 +341,7 @@ export function declarationWhy(
 export function constraintIssue(
   params: readonly SheetVar[],
   open: OpenRange = () => ({ ok: false }),
-): { params: string[]; message: string } | null {
+): { params: string[]; message: string; range?: true } | null {
   /** Each of `ps` that states no range and may not go without one, with why no range could be
    *  read for it where that is known. */
   const rangeless = (ps: readonly SheetVar[]): { p: SheetVar; why?: string }[] =>
@@ -359,7 +359,7 @@ export function constraintIssue(
   ) => {
     const many = need.length > 1;
     const ps = need.map((n) => n.p);
-    return issue(
+    return rangeIssue(
       ps,
       `${kind} ${many ? 'params' : 'param'} ${quotedNames(ps)} ${many ? 'need' : 'needs'} finite ` +
         `min < max — ${many ? purpose[1] : purpose[0]}` +
@@ -371,6 +371,11 @@ export function constraintIssue(
   const issue = (p: SheetVar | readonly SheetVar[], message: string) => ({
     params: (Array.isArray(p) ? p : [p]).map((q: SheetVar) => q.name),
     message,
+  });
+  /** An issue that is a missing range: the params have no range to be searched in. */
+  const rangeIssue = (p: readonly SheetVar[], message: string) => ({
+    ...issue(p, message),
+    range: true as const,
   });
   const half = params.find((p) => p.designConstraint !== undefined && !constrained(p));
   if (half)
@@ -1575,8 +1580,8 @@ export function rangeEndNames(
   const quantity = (param: string, expr: string, resolved: number | undefined): string => {
     const value = valueOf(expr, resolved);
     return value === undefined
-      ? `${param} = ${expr}`
-      : `${param} = ${formatQuantity(value, params.get(param)?.unit)}`;
+      ? `${param}${UNIT_SPACE}=${UNIT_SPACE}${expr}`
+      : `${param}${UNIT_SPACE}=${UNIT_SPACE}${formatQuantity(value, params.get(param)?.unit)}`;
   };
   // A corner is placed by its axes: the end of each axis it takes, in axis order. Its values name
   // it; where a value is not known, or two corners would read the same (an axis whose two ends
@@ -1819,6 +1824,10 @@ export interface SheetResult {
    *  not sized, a block whose override reads one is not evaluated, and a check that reads one is
    *  `na`. Absent where nothing was. */
   withheld?: Record<string, string>;
+  /** The solved params of this sheet that its solve did not search, each with why (Unsearched).
+   *  What follows from one says why it was not searched, never that a search did not find it.
+   *  Absent where every solved param was searched. */
+  unsearched?: Record<string, Unsearched>;
   /** The problems the structure gate found at this sheet's own level, where it found any (see
    *  StructureProblem in gate.ts): what each withholds is in `withheld` under the gate's cause, the
    *  empty string. Absent where the sheet's statements determine one design. */
@@ -2115,24 +2124,28 @@ export function unfoundIn(res: {
   return new Set(Object.values(res.withheld).filter((c) => named.has(c)));
 }
 
-/** The solved params of this sheet that its solve refused before searching them, because each
- *  one's relation does not read it (the `not-determined` cause on the param's own search item):
- *  never searched, so what follows from them is said in the refusal's words, not a search's.
- *  Read from the items, never from a message. */
-export function unsearchedIn(res: { items?: readonly Item[] }): Set<string> {
-  return new Set(
-    (res.items ?? [])
-      .filter(
-        (i) =>
-          i.kind === 'search' &&
-          i.path.length === 0 &&
-          i.status === 'failed' &&
-          i.cause.kind === 'not-determined' &&
-          i.cause.data.why === 'decision-missing',
-      )
-      .map((i) => i.name),
-  );
-}
+/**
+ * Why a solved param was not searched:
+ *  - `not-read`: its relation does not read it, so a search would single nothing out;
+ *  - `no-range`: it states no range, and none can be read for it, so there is nowhere to search;
+ *  - `declaration`: its declaration cannot be solved as written (half a design constraint, or two
+ *    relations for one param).
+ */
+export type Unsearched = 'not-read' | 'no-range' | 'declaration';
+
+/** What an unsearched param `p` that is read directly says for itself, after `"p" has no value: `. */
+export const UNSEARCHED_OWN: { readonly [W in Unsearched]: (p: string) => string } = {
+  'not-read': (p) => `its relation does not read "${p}", so it was not searched`,
+  'no-range': () => 'it has no range to search — give it a finite min < max',
+  declaration: () => 'its declaration cannot be solved as written, so it was not searched',
+};
+
+/** The clause a name that follows from an unsearched param `p` gives for it, after `"p", `. */
+export const UNSEARCHED_CLAUSE: { readonly [W in Unsearched]: (p: string) => string } = {
+  'not-read': (p) => `whose relation does not read "${p}"`,
+  'no-range': () => 'which has no range to search — give it a finite min < max',
+  declaration: () => 'whose declaration cannot be solved as written',
+};
 
 /** Whether `name` holds no number in this evaluation because it was withheld (see
  *  SheetResult.withheld): a solved param whose search did not land, or a value that reads one or a
@@ -2322,22 +2335,47 @@ export function withoutRestated(
   return pre.filter((w) => !evaluated.some((e) => e.message === w.message));
 }
 
+/** How the follow-on summary names unsearched params of one kind, and what fixes them: [what,
+ *  fix], for one param or several. */
+const UNSEARCHED_SUMMARY: {
+  readonly [W in Unsearched]: (many: boolean) => readonly [string, string];
+} = {
+  'not-read': (many) => [
+    many
+      ? 'solved params whose relations do not read them'
+      : 'a solved param whose relation does not read it',
+    `write ${many ? 'each relation' : 'the relation'} in terms of the param it solves`,
+  ],
+  'no-range': (many) => [
+    many
+      ? 'solved params that have no range to search'
+      : 'a solved param that has no range to search',
+    `give ${many ? 'each' : 'it'} a finite min < max`,
+  ],
+  declaration: (many) => [
+    many
+      ? 'solved params whose declarations cannot be solved as written'
+      : 'a solved param whose declaration cannot be solved as written',
+    `correct ${many ? 'each declaration' : 'the declaration'}`,
+  ],
+};
+
 /**
  * One line over the findings that follow from others (QAWarning.cause): how many, and the blocks
  * they trace back to, so a reader starts from those blocks and a display can fold the rest under
  * the line. A cause in `unfound` is not a block but a solved param of the sheet whose search did
- * not land (see SheetResult.withheld), and is counted apart under its own words; one in `refused`
- * was never searched, because its relation does not read it (unsearchedIn), and is counted apart
- * again under the refusal's words. Undefined where nothing follows from anything.
+ * not land (see SheetResult.withheld), and is counted apart under its own words; one in
+ * `unsearched` was never searched (SheetResult.unsearched), and is counted apart again under the
+ * words for why. Undefined where nothing follows from anything.
  */
 export function followOnSummary(
   warnings: readonly QAWarning[],
   unfound: ReadonlySet<string> = new Set(),
-  refused: ReadonlySet<string> = new Set(),
+  unsearched: Readonly<Record<string, Unsearched>> = {},
 ): QAWarning | undefined {
   const byBlock = new Map<string, number>();
   const byParam = new Map<string, number>();
-  const byRefused = new Map<string, number>();
+  const byUnsearched = new Map<Unsearched, Map<string, number>>();
   let own = 0;
   let structure = 0;
   for (const w of warnings) {
@@ -2351,10 +2389,16 @@ export function followOnSummary(
       own++;
       continue;
     }
-    const by = refused.has(w.cause) ? byRefused : unfound.has(w.cause) ? byParam : byBlock;
+    const why = Object.hasOwn(unsearched, w.cause) ? unsearched[w.cause] : undefined;
+    const by =
+      why !== undefined
+        ? (byUnsearched.get(why) ?? byUnsearched.set(why, new Map()).get(why)!)
+        : unfound.has(w.cause)
+          ? byParam
+          : byBlock;
     by.set(w.cause, (by.get(w.cause) ?? 0) + 1);
   }
-  if (!byBlock.size && !byParam.size && !byRefused.size && !own && !structure) return undefined;
+  if (!byBlock.size && !byParam.size && !byUnsearched.size && !own && !structure) return undefined;
   const count = (by: ReadonlyMap<string, number>): number => {
     let n = 0;
     for (const k of by.values()) n += k;
@@ -2392,14 +2436,13 @@ export function followOnSummary(
         `until the search lands`,
     );
   }
-  if (byRefused.size) {
-    const n = count(byRefused);
-    const many = byRefused.size > 1;
+  for (const [why, by] of byUnsearched) {
+    const n = count(by);
+    const many = by.size > 1;
+    const [what, fix] = UNSEARCHED_SUMMARY[why](many);
     parts.push(
-      `${n} ${n > 1 ? 'findings follow' : 'finding follows'} from ` +
-        `${many ? 'solved params whose relations do not read them' : 'a solved param whose relation does not read it'}` +
-        `, so ${many ? 'they were' : 'it was'} not searched — ${list(byRefused)}: write ` +
-        `${many ? 'each relation' : 'the relation'} in terms of the param it solves and ` +
+      `${n} ${n > 1 ? 'findings follow' : 'finding follows'} from ${what}, so ` +
+        `${many ? 'they were' : 'it was'} not searched — ${list(by)}: ${fix} and ` +
         `${n > 1 ? 'these clear' : 'this clears'} with it`,
     );
   }
@@ -2432,7 +2475,7 @@ export function withValidation(pre: readonly QAWarning[], res: SheetResult): She
   const warnings = [...withoutRestated(pre, res.warnings), ...res.warnings];
   // Ahead of everything: where most of a long list follows from a few blocks, that is the first
   // thing to read.
-  const summary = followOnSummary(warnings, unfoundIn(res), unsearchedIn(res));
+  const summary = followOnSummary(warnings, unfoundIn(res), res.unsearched);
   return {
     ...res,
     warnings: summary ? [summary, ...warnings] : warnings,

@@ -80,13 +80,17 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
   await expect(gain).toContainText('dB');
   // Its scripting name is not under the pointer: a click on "scripting names" shows it instead.
   await expect(gain).not.toHaveAttribute('title', /Av_target/);
-  await expect(pk.locator('[data-conversion="Av_target"]')).toHaveText('gain 32 dB = 39.81 V/V');
+  await expect(pk.locator('[data-conversion="Av_target"]')).toHaveText(
+    'gain 32\u00a0dB = 39.81\u00a0V/V',
+  );
   // Text that cannot be read marks the field invalid, says why, and keeps the value in force.
   const box = pk.locator('input[data-spec="Av_target"]');
   await box.fill('much');
   await box.blur();
   await expect(box).toHaveAttribute('aria-invalid', 'true');
-  await expect(pk.locator('[data-conversion="Av_target"]')).toHaveText('gain 32 dB = 39.81 V/V');
+  await expect(pk.locator('[data-conversion="Av_target"]')).toHaveText(
+    'gain 32\u00a0dB = 39.81\u00a0V/V',
+  );
   await box.fill('32');
   await box.blur();
   await expect(box).not.toHaveAttribute('aria-invalid');
@@ -204,11 +208,12 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
   const opened = page.locator('.grid .panel').nth(5);
   await expect(opened.locator('.shead strong')).toHaveText('Two-stage Miller OTA');
   // The row reads the knob as the field does, through the one formatter: the same number and
-  // prefix, with the unit the field's label carries.
+  // prefix, with the unit the field's label carries. The row joins number and prefix with a
+  // no-break space; a field, which never wraps, with an ordinary one.
   const knobField = opened.locator(`.svar[data-param="${knobName}"]`);
   const fieldValue = await knobField.locator('.num').inputValue();
   expect(fieldValue).toBeTruthy();
-  expect(knobValue.startsWith(fieldValue)).toBe(true);
+  expect(knobValue.replace(/\u00a0/g, ' ').startsWith(fieldValue)).toBe(true);
   await expect(opened.locator('.svar[data-param="VDD"] .num')).toHaveValue('1.8');
   await expect(opened.locator('.svar[data-param="CL"] .num')).toHaveValue('2 p');
   // The gain typed in dB reaches the sheet, which shows it in the same display unit: 32 dB.
@@ -248,7 +253,9 @@ test('topology picker: with no spec typed, every sheet is screened at its own va
   // about how deep the search gets, and it exercises the budget control at the same time.
   await setPickerBound(page, 'msBudget', '30');
   // The picker reads its bounds from Settings, says so, and opens Settings to change them.
-  await expect(pk.locator('[data-budget]')).toContainText('each sheet: 30 ms or 200 evaluations');
+  await expect(pk.locator('[data-budget]')).toContainText(
+    'each sheet: 30\u00a0ms or 200 evaluations',
+  );
   await pk.locator('[data-budget-change]').click();
   await expect(page.locator('dialog[data-settings] [data-section="solver"]')).toBeVisible();
   await closeSettings(page);
@@ -292,7 +299,7 @@ test('topology picker: a result that rests on an assumption is marked, and its t
     buffer: Buffer.from(csv),
   });
   await confirmImport(page);
-  await expect(page.locator('[data-device]')).toContainText('27°C (assumed)');
+  await expect(page.locator('[data-device]')).toContainText('27 °C (assumed)');
 
   await page.locator('[data-view="picker"]').click();
   const pk = page.locator('aside.picker');
@@ -306,7 +313,7 @@ test('topology picker: a result that rests on an assumption is marked, and its t
   const marked = pk.locator('tr.row [data-caveats]');
   await expect(marked.first()).toBeVisible();
   await expect(marked.first()).toContainText(/⚠ \d+ caveats?/);
-  await expect(marked.first()).toHaveAttribute('title', /at 27 °C \(assumed\)/);
+  await expect(marked.first()).toHaveAttribute('title', /at 27\u00a0°C \(assumed\)/);
 
   expect(errors).toEqual([]);
 });
@@ -340,7 +347,7 @@ test('value fields read SI prefixes: M is mega, m is milli, meg is mega, and an 
   await expect(gbw).toHaveAttribute('aria-invalid', 'true');
   const reason = await gbw.evaluate((el) => (el as HTMLInputElement).validationMessage);
   expect(reason).toContain('"x" in "8 x" is not an SI prefix or the unit Hz');
-  expect(reason).toContain('still 8 MHz');
+  expect(reason).toContain('still 8\u00a0MHz');
   // The reason stays shown under the field, not only in a passing tooltip.
   await expect(page.locator('.field-reason')).toHaveText(reason);
   await expect(gbw).toHaveAttribute('aria-describedby', /field-reason-/);
