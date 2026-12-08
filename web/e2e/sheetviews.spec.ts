@@ -21,7 +21,7 @@ test('map: names each cell under the pointer, outlines the design, and a click s
   await expect(cells).toBeVisible({ timeout: 30_000 });
 
   // The axes carry units; the legend names the margin ramp, each textured verdict and the design.
-  await expect(map.locator('[data-axis-title="y"]')).toContainText('L (µm)');
+  await expect(map.locator('[data-axis-title="y"]')).toContainText('length (µm)');
   await expect(map.locator('[data-legend]')).toHaveCount(5);
   // Every feasible cell is shaded by a measured margin; the rest take their verdict's look.
   await expect(cells).toHaveAttribute('data-map-looks', /margin:\d+/);
@@ -33,7 +33,7 @@ test('map: names each cell under the pointer, outlines the design, and a click s
   // Under the pointer: where the cell is, its verdict, and what limits it.
   const box = (await cells.boundingBox())!;
   await cells.hover({ position: { x: box.width - 4, y: 4 } });
-  await expect(cells).toHaveAttribute('title', /^gm_id = [^,]+, L = [^:]+: \S/);
+  await expect(cells).toHaveAttribute('title', /^gm\/ID = [^,]+, length = [^:]+: \S/);
 
   // A click writes the cell's two values into the sheet; the outline follows, and undo takes the
   // two values back.
@@ -42,7 +42,7 @@ test('map: names each cell under the pointer, outlines the design, and a click s
   const gmBefore = await gm.inputValue();
   const lBefore = await len.inputValue();
   await cells.click({ position: { x: box.width - 4, y: 4 } });
-  await expect(sp.locator('[data-map-set]')).toContainText('Set from the map: gm_id = ');
+  await expect(sp.locator('[data-map-set]')).toContainText('Set from the map: gm/ID = ');
   await expect(gm).not.toHaveValue(gmBefore);
   await expect(cells).not.toHaveAttribute('data-design-cell', before!, { timeout: 30_000 });
   await sp.locator('[data-map-set] button', { hasText: 'undo' }).click();

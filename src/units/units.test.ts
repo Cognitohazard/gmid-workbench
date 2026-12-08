@@ -1,5 +1,13 @@
 import { describe, it, expect } from 'vitest';
-import { parseEng, parseSI, formatEng, formatSI, formatQuantity, formatTick } from './index';
+import {
+  parseEng,
+  parseSI,
+  formatEng,
+  formatSI,
+  formatQuantity,
+  formatTick,
+  formatAxisTicks,
+} from './index';
 
 describe('parseEng', () => {
   it('parses the spec examples', () => {
@@ -134,6 +142,23 @@ describe('formatTick', () => {
     expect(formatTick(0)).toBe('0');
     expect(formatTick(-2.5e-6)).toBe('-2.5 µ');
     expect(formatTick(1.23456e9)).toBe('1.23 G');
+  });
+});
+
+describe('formatAxisTicks', () => {
+  it('writes every tick of one axis with the prefix of the largest', () => {
+    expect(formatAxisTicks([0.85, 0.9, 0.95, 1, 1.05])).toEqual([
+      '0.85',
+      '0.9',
+      '0.95',
+      '1',
+      '1.05',
+    ]);
+    expect(formatAxisTicks([0, 2e-6, 4e-6, 6e-6])).toEqual(['0', '2 µ', '4 µ', '6 µ']);
+    expect(formatAxisTicks([500e-6, 750e-6, 1e-3])).toEqual(['0.5 m', '0.75 m', '1 m']);
+    expect(formatAxisTicks([-20e-3, 0, 20e-3])).toEqual(['-20 m', '0', '20 m']);
+    expect(formatAxisTicks([1, NaN])).toEqual(['1', null]);
+    expect(formatAxisTicks([2.7e-17, 0.2, 0.4])).toEqual(['0', '200 m', '400 m']);
   });
 });
 
