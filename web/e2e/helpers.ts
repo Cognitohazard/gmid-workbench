@@ -24,7 +24,7 @@ export const strip = (page: Page) => page.locator('nav[aria-label="loaded device
 export async function loadDemo(page: Page) {
   await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo.mostab.csv');
   await confirmImport(page);
-  await expect(page.locator('header .device')).toContainText('nmos_demo');
+  await expect(page.locator('[data-device]')).toContainText('nmos_demo');
 }
 
 // The same device without the body-bias sweep, [l × vds × vgs]: the bench then has exactly one
@@ -34,7 +34,7 @@ export async function loadDemo(page: Page) {
 export async function loadDemoNoVsb(page: Page) {
   await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-no-vsb.mostab.csv');
   await confirmImport(page);
-  await expect(page.locator('header .device')).toContainText('nmos_demo');
+  await expect(page.locator('[data-device]')).toContainText('nmos_demo');
 }
 
 /** Confirm the import screen a selection of tables opens, with the values it was opened with,

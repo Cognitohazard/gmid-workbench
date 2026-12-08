@@ -118,6 +118,7 @@
     REGISTRY_VERSION,
   } from './families';
   import ProcessSwitch from './ProcessSwitch.svelte';
+  import { qaLines } from './qalines';
   import {
     asks,
     bindingFor,
@@ -756,15 +757,21 @@
   // Tablist keyboard model: the arrows move the active tab (focus follows), F2 renames it. Only
   // the tab buttons drive this — the add/columns/template controls sharing the strip are reached
   // with Tab as usual.
+  /** A tab strip's arrow keys: the index the arrow moves to, wrapping, or `undefined` for any other
+   *  key. */
+  function arrowStep(e: KeyboardEvent, i: number, n: number): number | undefined {
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return undefined;
+    e.preventDefault();
+    return (i + (e.key === 'ArrowRight' ? 1 : -1) + n) % n;
+  }
   function focusTab(i: number): void {
     tabsNav?.querySelectorAll<HTMLElement>('[role="tab"]')[i]?.focus();
   }
   function onTabsKey(e: KeyboardEvent): void {
     if (!dashboard || (e.target as HTMLElement).getAttribute('role') !== 'tab') return;
-    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-      e.preventDefault();
-      const n = dashboard.tabs.length;
-      dashboard.activeTab = (dashboard.activeTab + (e.key === 'ArrowRight' ? 1 : -1) + n) % n;
+    const next = arrowStep(e, dashboard.activeTab, dashboard.tabs.length);
+    if (next !== undefined) {
+      dashboard.activeTab = next;
       focusTab(dashboard.activeTab);
     } else if (e.key === 'F2') {
       e.preventDefault();
@@ -1148,14 +1155,6 @@
   }
 
   // Drop a loaded device from the registry; never remove the last or the active one.
-  // Native <details> popovers (provenance, appearance) ignore Escape; close and hand
-  // focus back to the summary so the key behaves like every other dismissable panel.
-  function closeOnEscape(e: KeyboardEvent): void {
-    if (e.key !== 'Escape') return;
-    const d = e.currentTarget as HTMLDetailsElement;
-    d.open = false;
-    (d.querySelector('summary') as HTMLElement | null)?.focus();
-  }
 
   /** The mark a provenance field carries when its file did not declare it (TableMeta.filled). */
   /** A temperature header the table carried and the importer could not read, in the words the
@@ -1348,11 +1347,13 @@
   let viewTabs = $state<HTMLElement>();
   /** The tab strip's keyboard model: the arrows move the selection, and focus follows it. */
   function onViewKey(e: KeyboardEvent): void {
-    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
-    e.preventDefault();
-    const i = VIEWS.findIndex((v) => v.id === view);
-    const n = VIEWS.length;
-    setView(VIEWS[(i + (e.key === 'ArrowRight' ? 1 : -1) + n) % n].id);
+    const next = arrowStep(
+      e,
+      VIEWS.findIndex((v) => v.id === view),
+      VIEWS.length,
+    );
+    if (next === undefined) return;
+    setView(VIEWS[next].id);
     void tick().then(() =>
       viewTabs?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus(),
     );
@@ -1773,47 +1774,6 @@
     {/each}
   </datalist>
   <span class="grow"></span>
-  {#if device}
-    <!-- Escape-to-dismiss is a keyboard ENHANCEMENT on a natively interactive disclosure -->
-    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-    <details class="device" onkeydown={closeOnEscape}>
-      <summary title="active device — open for the table's provenance">{deviceKey(device)}</summary>
-      <dl class="prov">
-        <!-- A field the file did not declare is the importer's default, and says so. -->
-        <dt>device</dt>
-        <dd>
-          {device.id.device}{assumedMark(device, 'device', 'no # device:, named after the file')}
-        </dd>
-        {#each Object.entries(conditionOf(device.id)) as [name, value] (name)}
-          {#if name === 'temp'}
-            <dt>temp</dt>
-            <dd data-temp>
-              {value}°C{assumedMark(device, 'temp', tempUnread(device) ?? 'no # temp:')}
-            </dd>
-          {:else}
-            <dt>{name}</dt>
-            <dd>{value}{assumedMark(device, name, `no # ${name}:`)}</dd>
-          {/if}
-        {/each}
-        {#if device.meta.W !== undefined}<dt>char. W</dt>
-          <dd>{formatSI(device.meta.W)}m</dd>{/if}
-        {#if device.meta.simulator}<dt>simulator</dt>
-          <dd>{device.meta.simulator}</dd>{/if}
-        {#if device.meta.date}<dt>date</dt>
-          <dd>{device.meta.date}</dd>{/if}
-        {#if device.meta.polarity}<dt>polarity</dt>
-          <dd>{device.meta.polarity.device === 'p' ? 'p-channel' : 'n-channel'}</dd>{/if}
-        <dt>noise</dt>
-        <dd data-noise title={CONTROL_HELP.noiseSource}>
-          {deviceNoise}
-        </dd>
-        {#each Object.entries(device.meta.extra ?? {}) as [k, v]}
-          <dt>{k}</dt>
-          <dd>{v}</dd>
-        {/each}
-      </dl>
-    </details>
-  {/if}
   <span class="loadgroup">
     <!-- `multiple`: one file carries one table, so a device's corners arrive as a selection of
          files — which is imported as ONE transaction (see loadFiles). -->
@@ -1999,48 +1959,88 @@
   <!-- One selection can partly succeed: the files that failed are named here even when the
        rest of the batch loaded, so the line says "not imported", not "the import failed". -->
   <div class="qa error">not imported — {importError}</div>
-{:else if device}
-  <!-- The QA summary: one line, opened on click to the findings. -->
+{/if}
+{#if device}
+  <!-- The QA summary: one line, opened on click to the findings and the table's provenance. -->
   {@const n = qaItems.length}
-  {@const openable = n > 0 || qaOthers.length > 0}
   <div class="qa sum" class:open={qaOpen} data-qa>
     <button
       type="button"
       class="qahead"
-      aria-expanded={openable ? qaOpen : undefined}
-      aria-controls={openable ? 'qa-list' : undefined}
-      disabled={!openable}
+      aria-expanded={qaOpen}
+      aria-controls="qa-list"
       onclick={() => (qaOpen = !qaOpen)}
+      title="the active table's QA findings and where it came from"
       data-qa-toggle
     >
-      {#if openable}<span class="tw" aria-hidden="true">{qaOpen ? '▾' : '▸'}</span>{/if}
+      <span class="tw" aria-hidden="true">{qaOpen ? '▾' : '▸'}</span>
       <strong>QA</strong>
       <span class="g {n ? 'near' : 'ok'}" aria-hidden="true">{n ? '≈' : '✓'}</span>
       <span class="qat"
         >{tables.length}
-        {tables.length === 1 ? 'table' : 'tables'} checked · {deviceKey(device)}: {n
-          ? `${n} ${n === 1 ? 'finding' : 'findings'}`
+        {tables.length === 1 ? 'table' : 'tables'} checked ·
+        <span class="device" data-device>{deviceKey(device)}</span>: {n
+          ? `${n} ${n === 1 ? 'warning' : 'warnings'}`
           : 'no warnings'}{tables.length > 1
-          ? ` · ${qaOthers.length ? `${qaOthers.length} other ${qaOthers.length === 1 ? 'table has' : 'tables have'} findings` : 'the other tables are clean'}`
+          ? ` · ${qaOthers.length ? `${qaOthers.length} other ${qaOthers.length === 1 ? 'table has' : 'tables have'} warnings` : 'the other tables are clean'}`
           : ''}</span
       >
+      <span class="qahint">{qaOpen ? 'click to close' : 'click to open'}</span>
     </button>
-    {#if openable}
-      <div id="qa-list" class="qalist" hidden={!qaOpen}>
-        {#each qaItems as w}<span class="w {w.severity}" title={w.location ?? ''}
-            >{w.rule}: {w.message}</span
-          >{/each}
-        {#each qaOthers as o (o.i)}<button
-            type="button"
-            class="w warning qaother"
-            onclick={() => select(o.i)}
-            title="make this the active table"
-            data-qa-other
-            >{deviceKey(o.t.table)}: {o.t.warnings.length}
-            {o.t.warnings.length === 1 ? 'finding' : 'findings'}</button
-          >{/each}
-      </div>
-    {/if}
+    <div id="qa-list" class="qalist" hidden={!qaOpen}>
+      {#each qaLines(qaItems) as l (l.rule + l.html)}<span
+          class="w {l.severity}"
+          data-rule={l.rule}
+          title={l.title}
+          ><span class="g" aria-hidden="true">{l.severity === 'error' ? '✗' : '≈'}</span
+          >{@html l.html}</span
+        >{/each}
+      {#each qaOthers as o (o.i)}<button
+          type="button"
+          class="w warning qaother"
+          onclick={() => select(o.i)}
+          title="make this the active table"
+          data-qa-other
+          >{deviceKey(o.t.table)}: {o.t.warnings.length}
+          {o.t.warnings.length === 1 ? 'warning' : 'warnings'}</button
+        >{/each}
+      <!-- Where the active table came from: a field its file did not declare is the importer's
+           default, and says so. -->
+      <dl class="prov" data-provenance>
+        <!-- A field the file did not declare is the importer's default, and says so. -->
+        <dt>device</dt>
+        <dd>
+          {device.id.device}{assumedMark(device, 'device', 'no # device:, named after the file')}
+        </dd>
+        {#each Object.entries(conditionOf(device.id)) as [name, value] (name)}
+          {#if name === 'temp'}
+            <dt>temp</dt>
+            <dd data-temp>
+              {value}°C{assumedMark(device, 'temp', tempUnread(device) ?? 'no # temp:')}
+            </dd>
+          {:else}
+            <dt>{name}</dt>
+            <dd>{value}{assumedMark(device, name, `no # ${name}:`)}</dd>
+          {/if}
+        {/each}
+        {#if device.meta.W !== undefined}<dt>char. W</dt>
+          <dd>{formatSI(device.meta.W)}m</dd>{/if}
+        {#if device.meta.simulator}<dt>simulator</dt>
+          <dd>{device.meta.simulator}</dd>{/if}
+        {#if device.meta.date}<dt>date</dt>
+          <dd>{device.meta.date}</dd>{/if}
+        {#if device.meta.polarity}<dt>polarity</dt>
+          <dd>{device.meta.polarity.device === 'p' ? 'p-channel' : 'n-channel'}</dd>{/if}
+        <dt>noise</dt>
+        <dd data-noise title={CONTROL_HELP.noiseSource}>
+          {deviceNoise}
+        </dd>
+        {#each Object.entries(device.meta.extra ?? {}) as [k, v]}
+          <dt>{k}</dt>
+          <dd>{v}</dd>
+        {/each}
+      </dl>
+    </div>
   </div>
 {/if}
 
@@ -2265,19 +2265,22 @@
      the views that read them. -->
 {#if dashboard && view !== 'picker'}
   <div class="viewbar" data-viewbar>
-    <label class="axis"
-      >sweep
-      <select
-        value={sweep}
-        onchange={(e) => dashboard && (dashboard.sweep = e.currentTarget.value)}
-      >
-        {#each multiAxes as ax}<option value={ax}>{ax}</option>{/each}
-      </select>
-    </label>
-    <Help text={CONTROL_HELP.sweep} />
-    {#if dashboard.sweep !== sweep}<span class="sweepnote" data-sweep-note
-        >{dashboard.sweep} is not swept by this device — {sweep} is used, and the layout keeps {dashboard.sweep}</span
-      >{/if}
+    <!-- The sizer reads the bias, not the sweep. -->
+    {#if view === 'viewer'}
+      <label class="axis"
+        >sweep
+        <select
+          value={sweep}
+          onchange={(e) => dashboard && (dashboard.sweep = e.currentTarget.value)}
+        >
+          {#each multiAxes as ax}<option value={ax}>{ax}</option>{/each}
+        </select>
+      </label>
+      <Help text={CONTROL_HELP.sweep} />
+      {#if dashboard.sweep !== sweep}<span class="sweepnote" data-sweep-note
+          >{dashboard.sweep} is not swept by this device — {sweep} is used, and the layout keeps {dashboard.sweep}</span
+        >{/if}
+    {/if}
     {#each shownBiasAxes as a}
       <label class="slider">
         {a.name}
@@ -2370,22 +2373,7 @@
     >
       <!-- Mounted only while shown: its sizing marks every gm/ID chart while it is in use, and it
            restores its problem from storage when it comes back. -->
-      {#if view === 'sizer'}<Sizer
-          {device}
-          {sharedBias}
-          tables={tables.map((d, i) => ({
-            uid: tableUid(d.table),
-            // Two tables can read alike (deviceKey is not unique): a position tells them apart.
-            label: tables.some((o, k) => k !== i && deviceKey(o.table) === deviceKey(d.table))
-              ? `${deviceKey(d.table)} (#${i + 1})`
-              : deviceKey(d.table),
-            active: i === activeIdx,
-          }))}
-          onTable={(uid) => {
-            const i = indexOfUid.get(uid);
-            if (i !== undefined) select(i);
-          }}
-        />{/if}
+      {#if view === 'sizer'}<Sizer {device} {sharedBias} deviceName={deviceKey(device)} />{/if}
     </div>
     <div
       class="pane"
@@ -2595,42 +2583,20 @@
   .grow {
     flex: 1 1 auto;
   }
-  .device {
-    position: relative;
-    font-family: var(--mono);
-  }
-  .device summary {
-    cursor: pointer;
-    list-style: none;
-    color: var(--muted);
-  }
-  .device[open] summary {
-    color: var(--ink);
-  }
-  .device .prov {
-    position: absolute;
-    right: 0;
-    top: 100%;
-    z-index: 30;
+  /* The active table's provenance, at the end of the open QA list. */
+  .prov {
     display: grid;
-    grid-template-columns: auto auto;
+    grid-template-columns: max-content minmax(0, 1fr);
     gap: 0.15rem 0.7rem;
-    margin: 0.3rem 0 0;
-    padding: 0.5rem 0.7rem;
-    background: var(--bg);
-    border: 1px solid var(--rule);
-    border-radius: 4px;
-    box-shadow: 0 2px 10px var(--shadow);
-    white-space: nowrap;
+    margin: var(--s-2) 0 0;
+    font-size: 0.8125rem;
   }
-  .device .prov dt {
+  .prov dt {
     color: var(--faint);
   }
-  .device .prov dd {
+  .prov dd {
     margin: 0;
-    max-width: 24rem;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    overflow-wrap: anywhere;
   }
   .btn {
     cursor: pointer;
@@ -2687,7 +2653,28 @@
     display: block;
     padding: 0;
     background: var(--sunk);
+    font-family: var(--sans);
   }
+  .qahint {
+    margin-left: auto;
+    font-size: 0.75rem;
+    color: var(--muted);
+  }
+  .qalist .w {
+    display: block;
+    flex-basis: 100%;
+  }
+  .qalist .w .g {
+    color: var(--near);
+    margin-right: var(--s-1);
+  }
+  .qalist .w.error .g {
+    color: var(--fail);
+  }
+  .qalist .w::before {
+    content: none;
+  }
+
   .qahead {
     display: flex;
     gap: var(--s-2);
