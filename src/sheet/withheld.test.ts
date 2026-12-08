@@ -260,6 +260,52 @@ describe('a failed top-level search withholds what it did not find', () => {
     expect(res.warnings.filter((w) => w.rule === 'sheet-undeclared')).toEqual([]);
   });
 
+  it('says an unsearched param read directly was not searched, and why', () => {
+    const doc: SheetDoc = {
+      title: 'read directly',
+      polarity: 'n',
+      params: [
+        { name: 'x', value: 0, designConstraint: { lhs: '2*x + 1', rhs: '5' } },
+        { name: 'y', value: 0, min: 0, max: 1, designConstraint: { lhs: 'k', rhs: '2' } },
+        { name: 'k', value: 1 },
+      ],
+      equations: [],
+      checks: [
+        { id: 'cx', kind: 'physical', lhs: 'x', op: '<=', rhs: '1000' },
+        { id: 'cy', kind: 'physical', lhs: 'y', op: '<=', rhs: '1000' },
+      ],
+    };
+    for (const res of [runSheet(doc), evaluateSheet(doc)])
+      expect(res.checks.map((c) => c.detail)).toEqual([
+        'the left side: "x" has no value: it has no range to search — give it a finite min < max',
+        'the left side: "y" has no value: its relation does not read "y", so it was not searched',
+      ]);
+  });
+
+  it('keeps a set found together as one beside a param that was not searched', () => {
+    const doc: SheetDoc = {
+      title: 'set beside a refused param',
+      polarity: 'n',
+      params: [
+        { name: 'A', value: 1, min: 0, max: 10, designConstraint: { lhs: 'A*A + B', rhs: '18' } },
+        { name: 'B', value: 1, min: 0, max: 10, designConstraint: { lhs: 'B*B + A', rhs: '8' } },
+        { name: 'z', value: 0, min: 0, max: 1, designConstraint: { lhs: 'k', rhs: '2' } },
+        { name: 'k', value: 1 },
+      ],
+      equations: [],
+      checks: [],
+    };
+    const inSet = (res: SheetResult) =>
+      Object.fromEntries(
+        (res.items ?? []).flatMap((i) =>
+          i.kind === 'search' && i.status === 'ok' && i.attributes?.kind === 'search'
+            ? [[i.name, i.attributes.settledInSet]]
+            : [],
+        ),
+      );
+    expect(inSet(evaluateSheet(doc))).toEqual({ A: true, B: true });
+  });
+
   it("says what follows from a refused param in the refusal's words, not a search's", () => {
     // x's relation does not read x, so the solve refuses x before any search: what reads x has no
     // value because x was refused, never because a search for it did not land.

@@ -55,6 +55,7 @@ import {
   refusedIn,
   failedParams,
   UNSEARCHED_CLAUSE,
+  UNSEARCHED_OWN,
   type Unsearched,
   solveFailedIn,
   unfoundIn,
@@ -2458,7 +2459,9 @@ function evaluateOnce(
     // A param that was never searched says why, not that a search did not find it.
     const why = from === undefined ? undefined : node.unsearched?.get(from);
     if (from === n && doc.params.some((p) => p.name === n))
-      return `"${n}" has no value: the engine did not find it`;
+      return why !== undefined
+        ? `"${n}" has no value: ${UNSEARCHED_OWN[why](n)}`
+        : `"${n}" has no value: the engine did not find it`;
     const origin =
       from === OWN_DEVICE || (from === undefined && doc.givens && DEVICE_NAMES.has(n))
         ? 'the device of this sheet, which did not size'
@@ -5008,7 +5011,7 @@ function solveNode(given: NodeRef): SheetResult {
   for (let rest = doc.params, issue = problem; issue;) {
     for (const n of issue.params) {
       unfound.set(n, n);
-      if (!unsearched.has(n)) unsearched.set(n, issue.range ? 'no-range' : 'declaration');
+      unsearched.set(n, issue.range ? 'no-range' : 'declaration');
     }
     if (!failed.length)
       failed.push({

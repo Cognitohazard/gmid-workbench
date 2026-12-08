@@ -2133,6 +2133,13 @@ export function unfoundIn(res: {
  */
 export type Unsearched = 'not-read' | 'no-range' | 'declaration';
 
+/** What an unsearched param `p` that is read directly says for itself, after `"p" has no value: `. */
+export const UNSEARCHED_OWN: { readonly [W in Unsearched]: (p: string) => string } = {
+  'not-read': (p) => `its relation does not read "${p}", so it was not searched`,
+  'no-range': () => 'it has no range to search — give it a finite min < max',
+  declaration: () => 'its declaration cannot be solved as written, so it was not searched',
+};
+
 /** The clause a name that follows from an unsearched param `p` gives for it, after `"p", `. */
 export const UNSEARCHED_CLAUSE: { readonly [W in Unsearched]: (p: string) => string } = {
   'not-read': (p) => `whose relation does not read "${p}"`,
