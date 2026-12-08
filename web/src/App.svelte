@@ -576,6 +576,12 @@
   /** What the browser holds, for the dot on the gear and its tooltip. */
   const storedRows = $derived(settingsTables.filter((t) => t.stored));
   const storedBytes = $derived(storedRows.reduce((n, r) => n + (r.bytes ?? 0), 0));
+  /** The gear's name: what its dot means, read by a screen reader and shown on hover. */
+  const gearName = $derived(
+    storedRows.length
+      ? `Settings · ${storedRows.length} ${storedRows.length === 1 ? 'table' : 'tables'} stored in this browser`
+      : 'Settings',
+  );
 
   // Operating point: sharedBias carries a value for EVERY non-sweep multi-value axis, so
   // any panel can pin the axes it doesn't fan. Seeded on a device/sweep change only (never
@@ -2031,13 +2037,11 @@
   </span>
   <button
     class="btn gear"
-    aria-label="Settings"
-    title={`Settings: stored data, solver, appearance and export${
-      storedRows.length
-        ? ` — this browser keeps ${storedRows.length} ${storedRows.length === 1 ? 'table' : 'tables'} (${formatQuantity(storedBytes, 'B')})`
-        : ''
-    }`}
-    onclick={() => openSettings()}
+    aria-label={gearName}
+    title={storedRows.length
+      ? `${gearName} (${formatQuantity(storedBytes, 'B')}): opens at Stored data`
+      : 'Settings: stored data, solver, appearance and export'}
+    onclick={() => openSettings(storedRows.length ? 'stored' : undefined)}
     data-open-settings
     >⚙{#if storedRows.length}<span class="storedot" data-stored-dot aria-hidden="true"
       ></span>{/if}</button
