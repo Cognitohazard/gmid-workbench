@@ -642,7 +642,7 @@ group('the aggregate from real runs', () => {
         ends: base.result?.rangeEnds ?? [],
       };
     };
-    // None of these is proved to have no design: each design point is undetermined, and says so.
+    // None of these is proved to have no design: an undetermined design point says so.
     const clause = 'The engine did not run ff −40 °C, because the design point is undetermined.';
 
     it('points each range end and the held condition at the search that did not close', () => {
@@ -698,7 +698,11 @@ group('the aggregate from real runs', () => {
       const { issue, text, ends } = heldOver(doc);
       const device = { kind: 'device', path: [], name: 'givens' };
       expect(issue).toMatchObject({ kind: 'no-design', reason: 'no-design-at-base', on: [device] });
-      expect(text[0]).toBe(clause);
+      // A requirement that fails decides this design point (non-compliant) although its device is
+      // outside its table: the clause names no verdict.
+      expect(text[0]).toBe(
+        'The engine did not run ff −40 °C, because the design point has values the engine could not calculate.',
+      );
       expect(ends[0]).toMatchObject({ state: 'not-run', set: {}, checks: [] });
       expect(ends[0].items).toEqual([
         expect.objectContaining({ status: 'withheld', on: [expect.objectContaining(device)] }),

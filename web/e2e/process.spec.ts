@@ -221,7 +221,7 @@ test('a value outside the new tables turns amber; a missing polarity leaves bloc
   // The engine's message names that device the way the app names a device, never by its stored
   // key.
   await expect(
-    sp.getByText(/block "ldr": device "pmos_demo · demo_c" did not resolve/).first(),
+    sp.getByText(/block "ldr": device "pmos_demo · demo_c" has no table loaded/).first(),
   ).toBeVisible();
   expect(await sp.innerText()).not.toContain('family:');
   // A block's device label is read whole: the box is at least as wide as the name it shows, at
@@ -285,7 +285,7 @@ test('a block whose device is not loaded: the sheet asks for it, and runs again 
   // reason follows the action.
   const badge = sp.locator('[data-feasibility]').first();
   await expect(badge).toHaveAttribute('data-verdict', 'undetermined');
-  await expect(badge).toContainText('undetermined: load pmos_demo · demo_c');
+  await expect(badge).toContainText('Undetermined: load pmos_demo · demo_c');
   const prompt = sp.locator('[data-load-prompt]');
   await expect(prompt).toContainText('Load pmos_demo · demo_c: blocks ldr and ld are sized on it.');
   await expect(sp.locator('[data-verdict-sentence]')).toContainText('Undetermined at tt');
@@ -296,7 +296,7 @@ test('a block whose device is not loaded: the sheet asks for it, and runs again 
   await expect(sp.locator('[data-verdict-sentence]')).toContainText('outside its table');
   const centre = sp.locator('[data-design-point]').first();
   await expect(centre).toHaveAttribute('data-verdict', 'undetermined');
-  await expect(centre).toContainText('undetermined: load pmos_demo · demo_c');
+  await expect(centre).toContainText('Undetermined: load pmos_demo · demo_c');
   await expect(centre.locator('[data-load-short]')).toHaveText('· blocks ldr, ld');
   // A range end waiting on it says the design point is undetermined, not that it has no design.
   await expect(sp.locator('[data-range-end]').first()).toContainText(
@@ -318,7 +318,7 @@ test('a block whose device is not loaded, beside a requirement that fails: non-c
   page,
 }) => {
   await page.goto('/');
-  await load(page, 'proc-a-nmos');
+  await load(page, 'proc-a-nmos', 'proc-a-nmos-ss');
   // A sheet whose own requirement fails whatever its load block would give, and whose load block
   // names a device that is not loaded.
   const doc = {
@@ -366,6 +366,17 @@ test('a block whose device is not loaded, beside a requirement that fails: non-c
     'Load pmos_demo · demo_c: block ld is sized on it.',
   );
   await expect(sp.locator('[data-load-prompt] [data-load-missing]')).toBeVisible();
+  await expect(badge).toHaveClass(/\bv-fail\b/);
+
+  // Over several conditions the badge and the sized row take the verdict's look too, never the
+  // look of a point the engine left without an answer.
+  await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
+  const multi = sp.locator('[data-feasibility]').first();
+  await expect(multi).toHaveAttribute('data-verdict', 'non-compliant');
+  await expect(multi).toHaveClass(/\bno\b/);
+  const sized = sp.locator('[data-corner-row="tt"]');
+  await expect(sized).toHaveClass(/\bst-no\b/);
+  await expect(sized.locator('.ccl')).toHaveText('✗ non-compliant');
 });
 
 test('before the switch: listed in the popover; no device to move to: refused with why', async ({

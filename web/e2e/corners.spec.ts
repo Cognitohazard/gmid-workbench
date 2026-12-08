@@ -336,7 +336,7 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   // The badge carries the sized design's own verdict, from its items: the run did not complete.
   await expect(sp.locator('.feasb')).toHaveText('undetermined at tt');
   await expect(sp.locator('[data-compliance]')).toHaveText(
-    'Complies at 0 of 2 corners · 1 undetermined · 1 not calculated',
+    '0 of 2 corners decided · 1 undetermined · 1 not calculated',
   );
 
   // The design plane and the knob ranking are statements about one point, so they wait for one.

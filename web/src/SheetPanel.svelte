@@ -39,6 +39,7 @@
     formatEng,
     formatSI,
     formatQuantity,
+    displayConversion,
     operatingPointOf,
     BASE_QUANTITIES,
     DERIVED_QUANTITIES,
@@ -140,7 +141,7 @@
   } from './labels';
   import SimplifiedReport from './SimplifiedReport.svelte';
   import { CONTROL_HELP, SOLVER_HELP, VERDICT_TITLE, NOT_YET, PARTIAL_VALUES } from './help';
-  import { LOOK, lookOf, type AnyVerdict } from './verdict';
+  import { lookOf, type AnyVerdict } from './verdict';
   import DecisionsView from './DecisionsView.svelte';
   import SweepMap from './SweepMap.svelte';
   import SensitivityView from './SensitivityView.svelte';
@@ -841,6 +842,13 @@
   };
   /** A verdict word as the first word of a sentence. */
   const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+  /** A line set inside a chip after a name: its opening word in lower case where it opens with
+   *  plain text ("range end … is not calculated"); a name keeps its case. */
+  const lowerLead = (l: Line): Line => {
+    const [first, ...rest] = l;
+    if (first?.kind !== 'text' || !first.text) return l;
+    return [{ ...first, text: first.text.charAt(0).toLowerCase() + first.text.slice(1) }, ...rest];
+  };
   /** The status colour of a verdict word: the shared glyph classes. */
   const WORD_CLASS: Record<string, string> = {
     'v-ok': 'ok',
@@ -937,6 +945,16 @@
     'no-answer': 'skip',
     'not-run': 'skip',
   };
+  /** A verdict's look, as the single-condition badge reads it (lookOf): the badge over several
+   *  conditions and a corner row take the word's look, never another. */
+  const VERDICT_CLASS: Record<AnyVerdict, string> = {
+    feasible: 'ok',
+    compliant: 'ok',
+    'non-compliant': 'no',
+    infeasible: 'no',
+    'no-operating-point': 'no',
+    undetermined: 'skip',
+  };
   const FEAS_CLASS: Record<ConditionAggregate['feasibility'], string> = {
     feasible: 'ok',
     infeasible: 'no',
@@ -971,8 +989,9 @@
     // The word of the sized design's verdict (ConditionAggregate.verdict), never another — or,
     // where it is undetermined for want of a device's table, what to load.
     const v = agg.verdict?.verdict;
-    const verdict = VERDICT_WORDS[v ?? 'not-calculated'];
     const load = loadContext(v);
+    // With a load request after it, the word leads a sentence: "Undetermined: load …".
+    const verdict = (load ? capital : String)(VERDICT_WORDS[v ?? 'not-calculated']);
     if (!agg.base) return verdict + load;
     if (multi) return `${verdict} at ${condLabel(agg.base)}${load}`;
     return nominalKey && sameCondition(agg.base, nominalKey)
@@ -980,7 +999,11 @@
       : `${verdict} · sized at ${condLabel(agg.base)}${load}`;
   });
   const feasClass = $derived(
-    holding ? POINT_CLASS[heldCentre?.state ?? 'not-run'] : FEAS_CLASS[agg.feasibility],
+    holding
+      ? POINT_CLASS[heldCentre?.state ?? 'not-run']
+      : agg.verdict
+        ? VERDICT_CLASS[agg.verdict.verdict]
+        : FEAS_CLASS[agg.feasibility],
   );
   /** Whether the badge names the check that binds: on a verdict that fails — the design
    *  infeasible where it is sized, or the held design not complying where it is held. */
@@ -1020,7 +1043,12 @@
       noAnswer ? `${noAnswer} ${VERDICT_WORDS.undetermined}` : '',
       notRun ? `${notRun} ${VERDICT_WORDS['not-calculated']}` : '',
     ].filter(Boolean);
-    return [`Complies at ${complies} of ${total} corners`, ...rest].join(' · ');
+    // Where no corner was decided, the count says so rather than read as none complying.
+    const head =
+      complies + doesNotComply
+        ? `Complies at ${complies} of ${total} corners`
+        : `0 of ${total} corners decided`;
+    return [head, ...rest].join(' · ');
   });
 
   // ── Range ends, in words. Every place a range end is shown names it the one way the core puts
@@ -1150,9 +1178,8 @@
   const centreCell = (r: ConditionRun): string => {
     const at = r.points[0].state;
     // The run's own verdict, in the core's words: the design's where it was sized there.
-    const v = r.design === 'sized' ? r.result?.verdict?.verdict : undefined;
-    if (r.state === 'evaluated' && v && at !== 'no-answer')
-      return `${LOOK[v].glyph} ${VERDICT_WORDS[v]}`;
+    const v = runVerdict(r);
+    if (v) return `${lookOf(v).glyph} ${VERDICT_WORDS[v]}`;
     return `${POINT_MARK[at]} ${pointWord(r.points[0])}`;
   };
   /** How many of the row's corners comply — the design point and each range end, the same
@@ -1171,7 +1198,13 @@
       .slice(1)
       .map((pt) => `${endName(pt.rangeEnd ?? '')}: ${pointText(pt)}`)
       .join('\n');
-  const runClass = (r: ConditionRun): string => POINT_CLASS[r.points[0].state];
+  /** A row's verdict: the design's where it was sized there, else its centre's own. */
+  const runVerdict = (r: ConditionRun): AnyVerdict | undefined =>
+    r.design === 'sized' ? r.result?.verdict?.verdict : r.points[0].verdict?.verdict;
+  const runClass = (r: ConditionRun): string => {
+    const v = runVerdict(r);
+    return v ? VERDICT_CLASS[v] : POINT_CLASS[r.points[0].state];
+  };
   /** A condition as the corner table writes it: its corner, then its temperature. */
   const condCell = (key: ConditionKey): string => {
     const parts = Object.entries(key).map(([k, v]) =>
@@ -1694,13 +1727,29 @@
     return sweptAnswer?.sweep ?? null;
   });
 
-  /** The swept parameter's unit — the caption's only use of it. */
-  const sweptUnit = $derived(swept?.unit ?? '');
+  /** The swept param as its field shows it: in its display unit where it has one (a gain ratio
+   *  in dB, a slew rate in V/µs). The sweep's values stay in SI; only what is shown converts. */
+  const sweptParam = $derived(cfg.params.find((p) => p.name === active));
+  // A sweep that reaches a value the display unit cannot write (a gain of zero or below has no
+  // dB) is drawn and written in its own unit, as such a field reads.
+  const sweptConv = $derived.by(() => {
+    const c = displayConversion(sweptParam?.unit, sweptParam?.displayUnit);
+    return c && (swept?.x ?? []).every((v) => Number.isFinite(c.to(v))) ? c : undefined;
+  });
+  /** The swept parameter's unit as its field shows it: the caption's and the axis title's. */
+  const sweptUnit = $derived(sweptConv?.unit ?? swept?.unit ?? '');
+  /** A swept value at the place it is drawn along the chart's x axis. */
+  const shownX = (v: number): number => (sweptConv ? sweptConv.to(v) : v);
+  /** A value of the swept param, as every reader writes one: with its prefix and unit, in the
+   *  unit its field shows. */
   /** The swept param as the sheet names it. */
   const activeLabel = $derived(paramLabelOf(cfg, active));
-  /** A value of the swept param, as every reader writes one: with its prefix and unit. */
   const sweptText = (v: number): string =>
-    Number.isFinite(v) ? formatQuantity(v, sweptUnit ? spellUnit(sweptUnit) : undefined) : '—';
+    !Number.isFinite(v)
+      ? '—'
+      : sweptConv
+        ? formatDisplay(v, sweptParam?.unit, sweptParam?.displayUnit, true, true)
+        : formatQuantity(v, sweptUnit ? spellUnit(sweptUnit) : undefined);
   /** An axis title: the quantity and, where it has one, its unit in brackets. */
   const axisTitle = (name: string, unit: string): string => (unit ? `${name} (${unit})` : name);
 
@@ -1772,7 +1821,22 @@
   const lineStyles = $derived.by((): LineStyle[] => {
     if (!swept) return [];
     if (plotted) return [{ color: SERIES[0], width: LINE.requirement, dash: null, label: true }];
-    return checkLineStyles(swept.checks.map((r) => r.kind));
+    // Every drawn line is named at its end, so each can be matched to its name.
+    return checkLineStyles(swept.checks.map((r) => r.kind)).map((l) => ({ ...l, label: true }));
+  });
+  /** The physical limits that stay level across the sweep, folded into one drawn line: the
+   *  tightest of them (the smallest margin) is drawn and named; the others are named in the key
+   *  only, since a level line says nothing the tightest does not. By check index. */
+  const folded = $derived.by((): { drawn: number | null; hidden: Set<number> } => {
+    const level = (swept?.checks ?? [])
+      .map((r, i) => ({ r, i }))
+      .filter(({ r }) => r.kind === 'physical' && levelLine(r.marginPct));
+    if (level.length < 2) return { drawn: null, hidden: new Set() };
+    const tight = level.reduce((a, b) => (b.r.marginPct[0]! < a.r.marginPct[0]! ? b : a));
+    return {
+      drawn: tight.i,
+      hidden: new Set(level.filter((l) => l.i !== tight.i).map((l) => l.i)),
+    };
   });
   /** Where along the knob the engine did not calculate the design: each run of samples whose
    *  verdict is undetermined (or absent) and where none of the sheet's requirements has a margin,
@@ -1814,24 +1878,45 @@
   });
   const chartData = $derived.by((): ChartData | null => {
     if (!swept || swept.x.length === 0) return null;
+    // The lines drawn: every one but the level limits folded into the tightest.
+    const keep = (_: unknown, i: number): boolean => plotted !== '' || !folded.hidden.has(i);
+    const shown = lineStyles.filter(keep);
     const styled = {
-      lineColors: lineStyles.map((l) => l.color),
-      lineWidth: lineStyles.map((l) => l.width),
-      lineDash: lineStyles.map((l) => l.dash),
-      endLabels: lineStyles.map((l) => l.label),
-      spans: uncalculated,
+      lineColors: shown.map((l) => l.color),
+      lineWidth: shown.map((l) => l.width),
+      lineDash: shown.map((l) => l.dash),
+      endLabels: shown.map((l) => l.label),
+      spans: uncalculated.map((u) => ({ ...u, lo: shownX(u.lo), hi: shownX(u.hi) })),
     };
+    // Drawn along the axis in the unit the param's field shows.
+    const x = swept.x.map(shownX);
     // One named result: its own scale, a gap wherever a sample does not determine it.
-    if (plotted)
-      return curve ? { x: swept.x, lines: [curve.y], lineLabels: [curve.name], ...styled } : null;
+    if (plotted) return curve ? { x, lines: [curve.y], lineLabels: [curve.name], ...styled } : null;
     return {
-      x: swept.x,
-      lines: swept.checks.map((r) => r.marginPct.map((m) => (m == null ? null : m * 100))),
-      lineLabels: swept.checks.map(seriesLabel),
+      x,
+      lines: swept.checks
+        .filter(keep)
+        .map((r) => r.marginPct.map((m) => (m == null ? null : m * 100))),
+      lineLabels: swept.checks.filter(keep).map(seriesLabel),
       ...styled,
       yRange: [-MARGIN_CLIP, MARGIN_CLIP],
     };
   });
+  /** The key's groups, by kind (the chart draws its lines in the sheet's order of checks), each
+   *  saying how its lines are drawn and what they do. */
+  const KEY_GROUPS: readonly { kind: SheetCheck['kind']; label: string }[] = [
+    { kind: 'spec', label: 'Requirements:' },
+    { kind: 'advisory', label: 'Advisory, dashed grey, never decide the verdict:' },
+    {
+      kind: 'physical',
+      label: 'Physical limits, thin ink; the level ones drawn as one line, the tightest:',
+    },
+  ];
+  /** Whether a line stays level across the sweep: it has a margin at every sample, and every one
+   *  is the same, so the check does not depend on the swept param. */
+  const levelLine = (m: readonly (number | null)[]): boolean =>
+    m.length > 1 &&
+    m.every((x) => x != null && Math.abs(x - m[0]!) <= 1e-9 * Math.max(1, Math.abs(m[0]!)));
   /** The key's swatch for a line: its colour, width and dash, drawn as a short stroke. */
   const swatchStyle = (l: LineStyle | undefined): string =>
     l
@@ -3165,7 +3250,10 @@
                 : CONTROL_HELP.feasBadge}
             data-feasibility
             data-verdict={v ?? 'not-calculated'}
-            >{look.glyph} {VERDICT_WORDS[v ?? 'not-calculated']}{loadContext(v)}</span
+            >{look.glyph}
+            {(loadContext(v) ? capital : String)(VERDICT_WORDS[v ?? 'not-calculated'])}{loadContext(
+              v,
+            )}</span
           >
           {#if !holding && agg.base && nominalKey && !sameCondition(agg.base, nominalKey)}
             <span class="sheldat" data-badge-stamp>sized at {condLabel(agg.base)}</span>
@@ -4132,9 +4220,10 @@
                does. -->
           <span class="sedge" data-design-point data-verdict={dv}>
             <span class="vbadge {dlook.cls}"
-              >{dlook.glyph} {VERDICT_WORDS[dv]}{loadContext(dv)}</span
+              >{dlook.glyph}
+              {(loadContext(dv) ? capital : String)(VERDICT_WORDS[dv])}{loadContext(dv)}</span
             >
-            {designPointName(res.values)}
+            · {designPointName(res.values)}
             {#if missingDevices.length}<i data-load-short
                 >· blocks {missingDevices.flatMap((m) => m.blocks).join(', ')}</i
               >{:else if dline}<i>{@render line(dline)}</i>{:else if dpt?.error}<i>{dpt.error}</i
@@ -4151,12 +4240,15 @@
               data-corner={e.corner?.map((k) => `${k.param}=${k.end}`).join(',')}
               data-verdict={v ?? 'not-calculated'}
             >
+              <!-- An end not calculated says so once, in its sentence; its tag keeps the mark. -->
               <span class="vbadge {look.cls}"
-                >{look.glyph} {VERDICT_WORDS[v ?? 'not-calculated']}</span
+                >{look.glyph}{#if v || !lines.length}{' '}{VERDICT_WORDS[
+                    v ?? 'not-calculated'
+                  ]}{/if}</span
               >
               {endName(e.name)}{#if rangeEndWarns(e).length || e.assumedSource?.length}&nbsp;⚠{/if}
               {#if v === 'compliant'}<i>{rangeEndSolved(e)}</i>{:else if lines.length}<i
-                  >{@render line(lines[0])}</i
+                  >{@render line(v ? lines[0] : lowerLead(lines[0]))}</i
                 >{/if}
             </span>
           {/each}
@@ -4271,7 +4363,7 @@
           data-plot-curve={curve.name}
         >
           The curve is <b>{curve.name}</b>{#if curve.unit}&nbsp;in {curve.unit}{/if} against
-          <b>{activeLabel}</b>{#if sweptUnit}&nbsp;in {sweptUnit}{/if} at <b>{at}</b>, {swept.design ===
+          <b>{activeLabel}</b>{#if sweptUnit}&nbsp;in {spellUnit(sweptUnit)}{/if} at <b>{at}</b>, {swept.design ===
           'held'
             ? `with ${hardware} checked there unchanged`
             : 'with the design re-sized for each value'}. The curve has a gap where it reads a
@@ -4291,7 +4383,7 @@
               worst margin at that corner{/if}.
           {/if}
           Above 0 the check passes; requirements are in colour, advisory checks grey and dashed, physical
-          limits thin ink; the view is cut at ±{MARGIN_CLIP}%.
+          limits thin ink; the view is cut at ±{MARGIN_CLIP} %.
         </div>
       {/if}
       {#if rangeCount && swept.range !== 'checked'}
@@ -4309,30 +4401,52 @@
           class="pchart"
           bind:this={el}
           data-uncalculated={uncalculated.map((u) => `${fmt(u.lo)}–${fmt(u.hi)}`).join(' ')}
+          data-x-range={chartData?.x.length
+            ? `${fmt(chartData.x[0])}–${fmt(chartData.x[chartData.x.length - 1])}`
+            : ''}
         ></div>
         <div class="scx" data-axis-title="x">
           {axisTitle(paramLabelOf(cfg, active), spellUnit(sweptUnit || '1'))}
         </div>
       </div>
-      <!-- Colour key: every line, in the order the chart strokes them, with its own colour, width
-         and dash. The chart labels the requirement lines at their right ends where it is wide
-         enough; this key is the complete one. -->
+      <!-- Colour key: every line, with its own colour, width and dash, grouped by what it is, so
+         a line the chart does not label at its end is still named. The chart labels the
+         requirement lines at their right ends where it is wide enough; this key is the complete
+         one. A line that stays level across the sweep is marked so. -->
       <div class="skey">
         {#if curve}<span class="kitem" data-line-kind="curve"
             ><i style={swatchStyle(lineStyles[0])}></i>{curve.name}</span
-          >{/if}
-        {#each curve ? [] : swept.checks as r, i}
-          <span
-            class="kitem"
-            class:req={r.kind === 'spec'}
-            data-line-kind={r.kind}
-            data-check={r.rangeEnd ? undefined : r.id}
-            data-line-color={lineStyles[i]?.color}
-            ><i style={swatchStyle(lineStyles[i])}></i>{seriesLabel(
-              r,
-            )}{#if r.kind === 'advisory'}&nbsp;·&nbsp;adv{/if}</span
+          >{:else}
+          <span class="kzero" data-key-zero
+            ><i class="zsw"></i>&nbsp;the band at 0 %: a check on its limit; above it, the check
+            passes</span
           >
-        {/each}
+          {#each KEY_GROUPS as g (g.kind)}
+            {@const members = swept.checks
+              .map((r, i) => ({ r, i }))
+              .filter(({ r }) => r.kind === g.kind)}
+            {#if members.length}
+              <span class="kgroup" data-key-group={g.kind}>
+                <span class="klabel">{g.label}</span>
+                {#each members as { r, i } (i)}
+                  {@const flat = levelLine(r.marginPct)}
+                  <span
+                    class="kitem"
+                    class:req={r.kind === 'spec'}
+                    data-line-kind={r.kind}
+                    data-check={r.rangeEnd ? undefined : r.id}
+                    data-line-color={lineStyles[i]?.color}
+                    data-level={flat ? '' : undefined}
+                    title={flat ? `${seriesLabel(r)} does not move with ${active}` : undefined}
+                    data-folded={folded.hidden.has(i) ? '' : undefined}
+                    >{#if !folded.hidden.has(i)}<i style={swatchStyle(lineStyles[i])}
+                      ></i>{/if}{seriesLabel(r)}{#if flat}&nbsp;·&nbsp;level{/if}</span
+                  >
+                {/each}
+              </span>
+            {/if}
+          {/each}
+        {/if}
       </div>
       {#if uncalculated.length}
         <p class="feas" data-uncalculated-note>
@@ -5596,10 +5710,20 @@
   /* Colour key for the margin chart — the chart canvas carries no legend of its own. */
   .skey {
     display: flex;
-    flex-wrap: wrap;
-    gap: 0.15rem 0.7rem;
+    flex-direction: column;
+    gap: 0.15rem;
     font-size: calc(0.72rem * var(--text-scale));
-    font-family: var(--mono);
+    font-family: var(--sans);
+  }
+  .kgroup {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.15rem 0.7rem;
+  }
+  .klabel {
+    font-family: var(--sans);
+    color: var(--muted);
   }
   .kitem {
     display: inline-flex;
@@ -5609,6 +5733,20 @@
   }
   .kitem.req {
     color: var(--ink);
+  }
+  .kzero {
+    color: var(--muted);
+  }
+  /* The zero band's swatch, as the chart draws it: a soft, heavy ink stroke. */
+  .zsw {
+    display: inline-block;
+    vertical-align: middle;
+    width: 0.9rem;
+    border-top: 3px solid var(--ink);
+    opacity: 0.3;
+  }
+  .kitem {
+    white-space: nowrap;
   }
   .kitem i {
     flex: none;

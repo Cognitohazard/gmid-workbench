@@ -1507,6 +1507,7 @@ function notDeterminedText(d: NotDeterminedData, ref?: ItemRef): Line[] {
     case 'under':
     case 'cycle':
     case 'unresolved':
+    case 'wiring':
       return [head, ...(d.structure ?? []).flatMap(structureLines)];
     case 'netlist':
       // Each finding of the netlist check gives its own lines, in the order raised.
@@ -1558,6 +1559,10 @@ function structureFix(f: StructureFinding): Line {
       return f.names.length > 1
         ? t`Give ${names(f.names, 'or')} a value, or let a constraint solve one of them.`
         : t`Give ${names(f.names, 'or')} an expression that does not read itself, or let a constraint solve it.`;
+    case 'wiring':
+      return f.relations.length > 2
+        ? t`Remove one of ${names(f.relations, 'and')}, or write one of them in terms of the others.`
+        : t`Remove ${names(f.relations, 'or')}, or write one of them in terms of the other.`;
   }
 }
 
@@ -1583,9 +1588,16 @@ function structureLines(p: StructureFinding): Line[] {
         return p.names.length > 1
           ? t`${names} are defined in terms of each other.`
           : t`${names} is defined in terms of itself.`;
+      case 'wiring':
+        return t`The wiring sets a wire on the loop through ${names} twice.`;
     }
   })();
-  return [what, structureFix(p)];
+  // The loop's statements, on a line of their own: what closes it, and why no search can help.
+  const how =
+    p.why === 'wiring'
+      ? [t`${read} close the loop, and none of them reads a value the engine solves.`]
+      : [];
+  return [what, ...how, structureFix(p)];
 }
 
 /** Each line once, in the order given: findings whose data say the same give one sentence. */
@@ -2262,6 +2274,7 @@ function notDeterminedFix(d: NotDeterminedData): Line | undefined {
     case 'under':
     case 'cycle':
     case 'unresolved':
+    case 'wiring':
       return d.structure?.length === 1 ? structureFix(d.structure[0]) : undefined;
   }
 }
@@ -2386,10 +2399,13 @@ export const pointedAt = (r: ItemRef, design: readonly Item[]): Item | undefined
  *  a range end not calculated or not run, a held condition not run, and the condition issue. Given
  *  the design point's items, it says what they show: that it has no design only where that is
  *  proved (its verdict is infeasible), else that it is undetermined. */
-export const noDesignClause = (design?: readonly Item[]): Line =>
-  design && verdictOf(design).verdict !== 'infeasible'
-    ? t`the design point is ${VERDICT_WORDS.undetermined}`
-    : t`the design point has no design`;
+export const noDesignClause = (design?: readonly Item[]): Line => {
+  const v = design && verdictOf(design).verdict;
+  if (v === undefined || v === 'infeasible') return t`the design point has no design`;
+  if (v === 'undetermined') return t`the design point is ${VERDICT_WORDS.undetermined}`;
+  // A verdict decided without every value (a requirement that fails decides it): name none.
+  return t`the design point has values the engine could not calculate`;
+};
 
 /** Why a range end is not calculated, from the design point's items its pointers name: the design
  *  point has no design (noDesignClause) where one of them failed for a cause other than
@@ -2662,11 +2678,15 @@ const UNRESOLVED_TEXT: Record<UnresolvedDevice, (device: Segment) => [Line, Line
 };
 
 /** What a held point or range end that was not run is shown: its own word, and why. */
-export const notAskedText = (what: 'range end' | 'held point', name: string): FindingText =>
+export const notAskedText = (
+  what: 'range end' | 'held point',
+  name: string,
+  design?: readonly Item[],
+): FindingText =>
   finding(NOT_ASKED_NAME, [
     what === 'range end'
-      ? t`The engine did not run range end ${nm(name)}, because ${noDesignClause()}.`
-      : t`The engine did not run the condition ${nm(name)}, because ${noDesignClause()}.`,
+      ? t`The engine did not run range end ${nm(name)}, because ${noDesignClause(design)}.`
+      : t`The engine did not run the condition ${nm(name)}, because ${noDesignClause(design)}.`,
   ]);
 
 /** Why a run is not complete (incompleteOn): the finding of each failed item whose number it does

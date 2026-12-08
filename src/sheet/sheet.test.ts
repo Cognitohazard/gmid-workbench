@@ -1313,7 +1313,8 @@ describe('composition — blocks and the scalars they provide', () => {
     expect(
       missing.warnings.some(
         (w) =>
-          w.severity === 'error' && /block "k": device "missing" did not resolve/.test(w.message),
+          w.severity === 'error' &&
+          /block "k": device "missing" has no table loaded/.test(w.message),
       ),
     ).toBe(true);
 
@@ -1322,9 +1323,9 @@ describe('composition — blocks and the scalars they provide', () => {
       nameOf: (id: string) => `the ${id} device`,
     });
     const said = runSheet(parent('missing'), dev, named).warnings.map((w) => w.message);
-    expect(said.some((m) => /block "k": device "the missing device" did not resolve/.test(m))).toBe(
-      true,
-    );
+    expect(
+      said.some((m) => /block "k": device "the missing device" has no table loaded/.test(m)),
+    ).toBe(true);
     expect(said.some((m) => m.includes('"missing"'))).toBe(false);
   });
 
@@ -1352,7 +1353,9 @@ describe('composition — blocks and the scalars they provide', () => {
     const res = runSheet(parent, dev, () => undefined);
     expect(res.blocks![0].feasible).toBe(false);
     expect(res.feasible).toBe(false);
-    expect(res.warnings.some((w) => /device "missing" did not resolve/.test(w.message))).toBe(true);
+    expect(res.warnings.some((w) => /device "missing" has no table loaded/.test(w.message))).toBe(
+      true,
+    );
   });
 
   it('fails closed on a broken param override (no silent fallback to the child default)', () => {

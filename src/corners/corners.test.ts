@@ -1048,7 +1048,7 @@ describe('runCondition', () => {
       'block "tailblk" names device "the tail-binding device", which is not loaded',
     );
     // The table resolver built from the lookup names a binding the same way, for the evaluator's
-    // own message about a block device that did not resolve; without a namer it has none.
+    // own message about a block device that has no table; without a namer it has none.
     expect(projectingResolver(namedLookup, key('tt')).nameOf?.('x')).toBe('the x device');
     expect(projectingResolver(noDevices, key('tt')).nameOf?.('x')).toBe('x');
 
