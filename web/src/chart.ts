@@ -342,7 +342,7 @@ export class ChartAdapter {
       (log
         ? splits.map((v) => (Number.isFinite(v) ? formatTick(v, 3) : null))
         : formatAxisTicks(splits)
-      ).map((t) => (t === null ? null : t.replace('-', '−')));
+      ).map((t) => (t === null ? null : t.replace(/-/g, '−')));
     const opts: Options = {
       width: this.el.clientWidth || 800,
       height: this.el.clientHeight || 360,

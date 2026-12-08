@@ -10,6 +10,7 @@
     VERDICT_WORDS,
     formatQuantity,
     formatAxisTicks,
+    spellUnit,
     type DesignVerdict,
     type OutsideTable,
     type SheetSweep2,
@@ -325,14 +326,16 @@
       unit,
       ticks: at.map((_, i) => ({
         at: pos[i],
-        text: (texts[i] ?? '').replace('-', '−'),
+        text: (texts[i] ?? '').replace(/-/g, '−'),
         // A tick near an end of the plane is set inside it, so its label is not cut.
         edge: pos[i] < 0.06 ? 'lo' : pos[i] > 0.94 ? 'hi' : '',
       })),
     };
   }
-  const xAxis = $derived(axisOf(map.x, map.unitX));
-  const yAxis = $derived(axisOf(map.y, map.unitY));
+  // The unit as the sweep chart's title spells it (Ω, √Hz); a pure number has none.
+  const titleUnit = (u: string): string => (!u || u === '1' ? '' : spellUnit(u));
+  const xAxis = $derived(axisOf(map.x, titleUnit(map.unitX)));
+  const yAxis = $derived(axisOf(map.y, titleUnit(map.unitY)));
 
   /** A legend swatch painted as the map paints that cell. */
   function swatch(
@@ -395,7 +398,7 @@
       {yName}{#if yAxis.unit}&nbsp;({yAxis.unit}){/if}
     </div>
     <div class="yticks" aria-hidden="true">
-      {#each yAxis.ticks as t (t.text)}
+      {#each yAxis.ticks as t (t.at)}
         <span style:bottom="{t.at * 100}%">{t.text}</span>
       {/each}
     </div>
@@ -420,7 +423,7 @@
       }}
     ></canvas>
     <div class="xticks" aria-hidden="true">
-      {#each xAxis.ticks as t (t.text)}
+      {#each xAxis.ticks as t (t.at)}
         <span style:left="{t.at * 100}%" class:lo={t.edge === 'lo'} class:hi={t.edge === 'hi'}
           >{t.text}</span
         >

@@ -159,6 +159,7 @@ test('margin chart: lines styled by check kind, and the span the engine could no
   );
   // The key groups its lines by kind and says how each kind is drawn, so the lines the chart does
   // not label at their ends are named too.
+  await expect(key.locator('[data-key-zero]')).toContainText('on its limit');
   await expect(key.locator('[data-key-group="advisory"] .klabel')).toContainText('dashed');
   await expect(key.locator('[data-key-group="physical"] .klabel')).toContainText('thin ink');
   expect(await key.locator('[data-key-group="physical"] .kitem').count()).toBeGreaterThan(0);

@@ -1736,19 +1736,18 @@
       yRange: [-MARGIN_CLIP, MARGIN_CLIP],
     };
   });
-  /** The key's groups, in the order the chart draws its lines' kinds, each saying how its lines
-   *  are drawn and what they do. */
+  /** The key's groups, by kind (the chart draws its lines in the sheet's order of checks), each
+   *  saying how its lines are drawn and what they do. */
   const KEY_GROUPS: readonly { kind: SheetCheck['kind']; label: string }[] = [
     { kind: 'spec', label: 'Requirements:' },
     { kind: 'advisory', label: 'Advisory, dashed grey, never decide the verdict:' },
     { kind: 'physical', label: 'Physical limits, thin ink:' },
   ];
-  /** Whether a line stays level across the sweep: every margin it has is the same, so the check
-   *  does not depend on the swept param. */
-  const levelLine = (m: readonly (number | null)[]): boolean => {
-    const v = m.filter((x): x is number => x != null);
-    return v.length > 1 && v.every((x) => Math.abs(x - v[0]) <= 1e-9 * Math.max(1, Math.abs(v[0])));
-  };
+  /** Whether a line stays level across the sweep: it has a margin at every sample, and every one
+   *  is the same, so the check does not depend on the swept param. */
+  const levelLine = (m: readonly (number | null)[]): boolean =>
+    m.length > 1 &&
+    m.every((x) => x != null && Math.abs(x - m[0]!) <= 1e-9 * Math.max(1, Math.abs(m[0]!)));
   /** The key's swatch for a line: its colour, width and dash, drawn as a short stroke. */
   const swatchStyle = (l: LineStyle | undefined): string =>
     l
@@ -4189,6 +4188,10 @@
         {#if curve}<span class="kitem" data-line-kind="curve"
             ><i style={swatchStyle(lineStyles[0])}></i>{curve.name}</span
           >{:else}
+          <span class="kgroup kzero" data-key-zero
+            ><i style="border-top: 1px solid var(--ink)"></i>the ink line at 0 %: a check on its
+            limit; above it, the check passes</span
+          >
           {#each KEY_GROUPS as g (g.kind)}
             {@const members = swept.checks
               .map((r, i) => ({ r, i }))
@@ -5486,7 +5489,13 @@
   .kitem.req {
     color: var(--ink);
   }
-  .kitem i {
+  .kzero {
+    font-family: var(--sans);
+    color: var(--muted);
+    gap: 0.25rem;
+  }
+  .kitem i,
+  .kzero i {
     flex: none;
     width: 0.9rem;
     height: 0;
