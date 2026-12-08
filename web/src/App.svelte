@@ -117,7 +117,7 @@
     REGISTRY_VERSION,
   } from './families';
   import ProcessSwitch from './ProcessSwitch.svelte';
-  import { qaLines } from './qalines';
+  import { qaCountText, qaLines } from './qalines';
   import {
     asks,
     bindingFor,
@@ -1956,9 +1956,9 @@
       <span class="qat"
         >{tables.length}
         {tables.length === 1 ? 'table' : 'tables'} checked ·
-        <span class="device" data-device>{deviceKey(device)}</span>: {n
-          ? `${n} ${n === 1 ? 'warning' : 'warnings'}`
-          : 'no warnings'}{tables.length > 1
+        <span class="device" data-device>{deviceKey(device)}</span>: {qaCountText(
+          qaItems,
+        )}{tables.length > 1
           ? ` · ${qaOthers.length ? `${qaOthers.length} other ${qaOthers.length === 1 ? 'table has' : 'tables have'} warnings` : 'the other tables are clean'}`
           : ''}</span
       >
@@ -1977,9 +1977,7 @@
           class="w warning qaother"
           onclick={() => select(o.i)}
           title="make this the active table"
-          data-qa-other
-          >{deviceKey(o.t.table)}: {o.t.warnings.length}
-          {o.t.warnings.length === 1 ? 'warning' : 'warnings'}</button
+          data-qa-other>{deviceKey(o.t.table)}: {qaCountText(o.t.warnings)}</button
         >{/each}
       <!-- Where the active table came from: a field its file did not declare is the importer's
            default, and says so. -->
