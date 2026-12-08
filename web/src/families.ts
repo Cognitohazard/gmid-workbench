@@ -135,10 +135,10 @@ export function deviceOptions(
   });
 }
 
-/** What one condition records about where it came from, for the strip: the fact that makes a
- *  grouping by name alone an informed one rather than an invisible guess. Reads `source` through
- *  core's `extraScalar`, so the strip and device QA's provenance check can never disagree about
- *  what a table declares. */
+/** What one condition records about where it came from, for its condition chip and the QA list:
+ *  the fact that makes a grouping by name alone an informed one rather than an invisible guess.
+ *  Reads `source` through core's `extraScalar`, so the bench and device QA's provenance check can
+ *  never disagree about what a table declares. */
 export function provenanceOf(t: DeviceTable): string {
   const source = extraScalar(t, 'source');
   return [
@@ -166,7 +166,7 @@ export function describeBinding(binding: string): string {
 /** Everything about one device that a projection or a designation display reads: its identity,
  *  its members, and what it calls nominal — the condition AND how it came by it, because pinning
  *  the condition the automatic rule had already chosen changes nothing but the answer to "who
- *  chose this", which is exactly what the strip is reporting. Every other field is a function of
+ *  chose this", which is exactly what the condition chips report. Every other field is a function of
  *  the members. */
 function deviceSignature(f: CharacterizedDevice): string {
   const nominal = f.nominal ? tableUid(f.nominal) : '';

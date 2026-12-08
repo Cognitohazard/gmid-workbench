@@ -79,7 +79,15 @@ test('retention: a session-only import is never stored and is gone after a reloa
   // The gear says something is kept; the list of what the browser holds names the stored table
   // only, with a size and a date.
   await expect(page.locator('[data-stored-dot]')).toBeVisible();
-  await expect(page.locator('[data-open-settings]')).toHaveAttribute('title', /keeps 1 table/);
+  const gear = page.locator('[data-open-settings]');
+  await expect(gear).toHaveAccessibleName('Settings · 1 table stored in this browser');
+  await expect(gear).toHaveAttribute(
+    'title',
+    /^Settings · 1 table stored in this browser \(.+\): opens at Stored data$/,
+  );
+  // One click from the gear shows the stored list.
+  await gear.click();
+  await expect(page.locator('dialog[data-settings] [data-section="stored"]')).toBeVisible();
   await openSettings(page, 'stored');
   await expect(row(page, 'nmos_demo')).toHaveAttribute('data-stored', 'stored');
   const list = page.locator('dialog[data-settings] [data-section="stored"]');
