@@ -11,8 +11,9 @@ name: CI
 # and the offline build.
 #
 # Each job's name starts with its tier, and a part a tier leaves out still reports, under a name
-# that says it was not run. The last job, "CI result", says in its notice and summary which tier
-# passed, so a quick pass never reads as a pass of the full suite.
+# that says it was not run. The result is reported by "CI result · Quick tier" or "CI result · Full
+# tier", whichever applies; the other reports as skipped, so a quick pass never reads as a pass of
+# the full suite.
 
 on:
   push:
@@ -181,17 +182,20 @@ jobs:
         run: npm run test:e2e
         working-directory: web
 
-  result:
-    # A plain name: GitHub evaluates a job's name only when the job starts, so a job cancelled
-    # while it waits shows any expression in its name as raw text. This job waits on every other
-    # job, so it is the one most often cancelled before it starts.
-    name: CI result
+  # The result is reported by one of two jobs, one per tier, each with a plain name. GitHub
+  # evaluates a job's name only when the job starts, so a job cancelled while it waits would show
+  # an expression in its name as raw text; and these jobs wait on every other job, so they are the
+  # ones most often cancelled before they start. The job for the tier that did not run reports as
+  # skipped, so the tier that passed shows in the check's name.
+  result-quick:
+    name: CI result · Quick tier
     needs: [plan, checks, core-tests, e2e]
     # A run cancelled because a newer one replaced it (a new commit, or the full-ci label) reports
-    # nothing: the newer run's result is the one that counts, and a cancelled part is not a failure.
-    if: ${{ !cancelled() && needs.plan.result != 'skipped' }}
+    # no failure: the newer run's result is the one that counts, and a cancelled part is not a
+    # failure. A plan that failed has no tier, and is reported here.
+    if: ${{ !cancelled() && needs.plan.result != 'skipped' && needs.plan.outputs.tier != 'full' }}
     runs-on: ubuntu-latest
-    steps:
+    steps: &result-steps
       - env:
           TIER_NAME: ${{ needs.plan.outputs.tier_name || 'CI' }}
           PLAN: ${{ needs.plan.result }}
@@ -217,3 +221,10 @@ jobs:
           fi
           echo "::notice title=$TIER_NAME::$msg"
           echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+
+  result-full:
+    name: CI result · Full tier
+    needs: [plan, checks, core-tests, e2e]
+    if: ${{ !cancelled() && needs.plan.result != 'skipped' && needs.plan.outputs.tier == 'full' }}
+    runs-on: ubuntu-latest
+    steps: *result-steps
