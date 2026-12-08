@@ -83,17 +83,25 @@ const onOf = (items: readonly Item[], ref: ItemRef): WithheldOn => {
  *  for a declaration that cannot be solved as written, withheld on the sheet, whose item carries
  *  the cause — and each other param not found, withheld on the one it traces back to. */
 export function searchItems(
-  failures: readonly { failure: SolveFailure; cause: Cause; param?: string }[],
+  failures: readonly {
+    failure: SolveFailure;
+    cause: Cause;
+    param?: string;
+    params?: readonly string[];
+  }[],
   unfound: ReadonlyMap<string, string>,
 ): Item[] {
   const out: Item[] = [];
   const named = new Set<string>();
-  for (const { failure, cause, param } of failures) {
-    // A failure of one param's own statement: that param's item carries it, as validation's
-    // finding about the same statement does.
-    if (param !== undefined) {
-      named.add(param);
-      out.push({ kind: 'search', path: [], name: param, status: 'failed', cause });
+  for (const { failure, cause, param, params } of failures) {
+    // A failure of a param's own statement: that param's item carries it, as validation's finding
+    // about the same statement does; one about several params is carried by each of theirs.
+    const own = param !== undefined ? [param] : params;
+    if (own) {
+      for (const n of own) {
+        named.add(n);
+        out.push({ kind: 'search', path: [], name: n, status: 'failed', cause });
+      }
       continue;
     }
     if (cause.kind === 'not-determined') {
@@ -205,7 +213,12 @@ export function itemsOf(doc: SheetDoc, res: SheetResult): Item[] {
       continue;
     }
     const w = written.find((i) => i.kind === 'search' && i.path.length === 0 && i.name === p.name);
+    const waits = withheldOn(p.name);
     if (w) out.push(w);
+    // A solved param that waits on what it reads (a block that is not evaluated) and was not
+    // searched: withheld on it, never read as found.
+    else if (engineSolved(p) && waits)
+      out.push({ kind: 'search', path: [], name: p.name, status: 'withheld', on: waits });
     else if (engineSolved(p)) {
       const range = res.ranges?.find((r) => r.param === p.name);
       out.push({
@@ -892,9 +905,11 @@ const decisionCause = (
     why:
       d.decision === 'twice'
         ? 'decision-twice'
-        : d.decision === 'loop'
-          ? 'loop'
-          : 'decision-missing',
+        : d.decision === 'range'
+          ? 'range-missing'
+          : d.decision === 'loop'
+            ? 'loop'
+            : 'decision-missing',
     names: d.names,
     message: w.message,
     ...stage,

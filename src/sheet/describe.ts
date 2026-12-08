@@ -1452,6 +1452,9 @@ function notDeterminedText(d: NotDeterminedData, ref?: ItemRef): Line[] {
   switch (d.why) {
     case 'decision-missing':
       return [head, ...each((n) => t`No statement sets ${n}.`)];
+    // A solved or held param with no range: in the words of the warnings about what reads it.
+    case 'range-missing':
+      return each((n) => t`${n} has no range to search.`);
     case 'decision-twice':
       return [
         head,
@@ -2270,6 +2273,8 @@ function notDeterminedFix(d: NotDeterminedData): Line | undefined {
       return d.names.length
         ? t`Set ${names} by a typed value, a tie to another device, an equation or a range.`
         : undefined;
+    case 'range-missing':
+      return d.names.length ? t`Give ${names} a finite min < max.` : undefined;
     case 'decision-twice':
       return d.names.length ? t`Keep one statement that sets ${names}.` : undefined;
     case 'assumed-level':
@@ -2596,6 +2601,13 @@ function heldText(r: ItemRef, a: Extract<Attributes, { kind: 'held' }>): Finding
   ]);
 }
 
+/** Failed items with every sheet or block the engine cannot read first, the order kept within
+ *  each part. */
+const rootsFirst = <F extends { kind: string; cause: { kind: string } }>(fs: readonly F[]): F[] => {
+  const unread = (f: F): boolean => f.kind === 'sheet' && f.cause.kind === 'not-read';
+  return [...fs.filter(unread), ...fs.filter((f) => !unread(f))];
+};
+
 /** Why a verdict is what it is, where a line says more than its word: for each value the run held
  *  instead of solving, that the verdict is undetermined because of it. With `lead: false` the
  *  lines leave out "The verdict is undetermined, because", for a reader that names the verdict
@@ -2652,13 +2664,15 @@ export function verdictText(
     );
   }
   if (v.verdict === 'undetermined')
-    for (const f of v.failed.map(rooted)) {
+    for (const f of rootsFirst(v.failed).map(rooted)) {
       if (unresolvedDevice(f)) continue;
       if (!lead && f.end === undefined && !f.path.length) continue;
       const clause =
         f.end !== undefined
           ? t`the entry of range end ${nm(f.end)} is not well formed`
-          : withheldClause({ kind: f.kind, path: f.path, name: f.name, cause: f.cause.kind });
+          : f.cause.kind === 'not-determined' && f.cause.data.why === 'range-missing'
+            ? t`${andLines(f.cause.data.names.map((n) => [nm(n)]))} ${f.cause.data.names.length > 1 ? 'have' : 'has'} no range to search`
+            : withheldClause({ kind: f.kind, path: f.path, name: f.name, cause: f.cause.kind });
       lines.push(
         lead
           ? t`The verdict is ${VERDICT_WORDS.undetermined}, because ${clause}.`

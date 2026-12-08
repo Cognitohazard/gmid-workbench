@@ -151,7 +151,8 @@ export interface QAWarning {
 
 /**
  * What one error finding is about, by its kind:
- *  - `decision`: the sheet's statements leave values without one decision (`missing`), with two
+ *  - `decision`: the sheet's statements leave values without one decision (`missing`), a solved
+ *    or held param without a range to search in (`range`), with two
  *    (`twice`), or in a loop no statement solves (`loop`); the names it is about.
  *  - `netlist`: a problem of the netlist check, and the wires and devices it names.
  *  - `entry`: one field of an entry that is not well formed: the field, the value as the sheet
@@ -161,7 +162,7 @@ export interface QAWarning {
 export type FindingAbout =
   | {
       readonly kind: 'decision';
-      readonly decision: 'missing' | 'twice' | 'loop';
+      readonly decision: 'missing' | 'range' | 'twice' | 'loop';
       readonly names: readonly string[];
     }
   | ({ readonly kind: 'netlist' } & NetlistAbout)

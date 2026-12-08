@@ -6,7 +6,8 @@ import { describe, expect, it } from 'vitest';
 import { ekvTable } from '../demo/ekv.fixtures';
 import { generateDemoDevice } from '../demo';
 import { REFS, loadLibrary, sheet, table } from './library.fixtures';
-import { runSheet } from './index';
+import { evaluateSheet, runSheet } from './index';
+import { EXAMPLES } from './examples';
 import {
   describe as describeItem,
   findingLines,
@@ -18,7 +19,7 @@ import {
 } from './describe';
 import { marginText, quantityText, rangeText, residualText } from './quantity';
 import type { Item } from './states';
-import type { SheetResult } from './types';
+import { MAX_BLOCK_DEPTH, type SheetDoc, type SheetResult } from './types';
 
 /** How an advice line opens: the verbs the finding texts advise a change with. */
 const ADVISES = /^(Change|Load|Widen|Move|Raise|Narrow|Declare|Type|Give|Set|Rewrite) /;
@@ -372,5 +373,203 @@ describe('the tightest requirement of a design that holds', () => {
     );
     // The name is a segment the reader shows by the check's label.
     expect(line.some((seg) => seg.ref?.name === 'offset-spec')).toBe(true);
+  });
+});
+
+describe('the verdict over a block that cannot be read', () => {
+  const ota = sheet('otas/five-transistor-ota.json');
+  const withBlock = (name: string, change: object) => ({
+    ...ota,
+    blocks: ota.blocks?.map((b) => (b.name === name ? { ...b, ...change } : b)),
+  });
+
+  it('names a block with no sheet, and nothing that only follows from it', () => {
+    const res = runSheet(
+      withBlock('ldr', { ref: 'nope/missing', doc: undefined }),
+      table,
+      undefined,
+      REFS,
+    );
+    const lines = verdictText(res.verdict!).map(lineText);
+    expect(lines).toEqual([
+      'The verdict is undetermined, because the engine cannot read block ldr.',
+    ]);
+  });
+
+  it('withholds what a block with no sheet would provide, so what reads it waits on it', () => {
+    const res = runSheet(
+      withBlock('ldr', { ref: 'nope/missing', doc: undefined }),
+      table,
+      undefined,
+      REFS,
+    );
+    expect(res.withheld?.ldr__gm).toBe('ldr');
+    const gm = res.items?.find(
+      (i) => i.kind === 'value' && i.path.length === 0 && i.name === 'gm_pair',
+    );
+    expect(gm?.status).toBe('withheld');
+  });
+
+  it("makes a parent's own givens and holds that read a block with no table wait on it", () => {
+    // The cascode's device carries the input block's current (givens id = cs__id), and its node's
+    // hold reads that device's vgs: with no table for the input block, both wait on it.
+    const d = EXAMPLES.find((x) => x.title === 'NMOS cascode (gain-boosted output)')!;
+    const doc = {
+      ...d,
+      blocks: d.blocks?.map((b) => (b.name === 'cs' ? { ...b, device: 'not-loaded' } : b)),
+    };
+    const res = runSheet(doc, table);
+    expect(res.verdict?.failed.map((f) => [f.kind, f.path.join('.'), f.cause.kind])).toEqual([
+      ['sheet', 'cs', 'not-read'],
+    ]);
+    expect(
+      res.items?.filter((i) => i.status === 'failed' && i.cause.kind === 'cannot-evaluate'),
+    ).toEqual([]);
+  });
+
+  it('withholds a solved param whose relation reads such a block, and what reads that param', () => {
+    const d = EXAMPLES.find((x) => x.title === 'NMOS cascode (gain-boosted output)')!;
+    const doc = {
+      ...d,
+      params: [
+        ...d.params,
+        {
+          name: 'yy',
+          value: 1,
+          min: 0.01,
+          max: 100,
+          designConstraint: { lhs: 'yy*cs__gm', rhs: '1e-3' },
+        },
+        // A second solved param that reads the first through an equation: deferred behind it.
+        { name: 'zz', value: 1, min: 0, max: 10, designConstraint: { lhs: 'zz - Ey', rhs: '1' } },
+      ],
+      equations: [...d.equations, { name: 'Ey', expr: 'yy*2' }],
+      blocks: d.blocks?.map((b) => (b.name === 'cs' ? { ...b, device: 'not-loaded' } : b)),
+    };
+    const res = runSheet(doc, table);
+    const item = (n: string) => res.items?.find((i) => i.path.length === 0 && i.name === n);
+    expect(item('yy')).toMatchObject({
+      kind: 'search',
+      status: 'withheld',
+      on: [{ path: ['cs'] }],
+    });
+    expect(item('Ey')).toMatchObject({ status: 'withheld', on: [{ path: ['cs'] }] });
+    expect(item('zz')).toMatchObject({
+      kind: 'search',
+      status: 'withheld',
+      on: [{ path: ['cs'] }],
+    });
+    expect(res.verdict?.failed.map((f) => f.path.join('.'))).toEqual(['cs']);
+  });
+
+  it('withholds a reader on the block, for every reason a block is not evaluated', () => {
+    // One case for each reason evalBlocks withholds a block's outputs on it: the solve must see the
+    // same blocks as not evaluated (someBlockUnread), or the reader is searched on nothing.
+    const child: SheetDoc = {
+      title: 'child',
+      polarity: 'n',
+      params: [],
+      equations: [{ name: 'g', expr: '2' }],
+      checks: [],
+      provides: ['g'],
+    };
+    const parentWith = (block: SheetDoc['blocks']): SheetDoc => ({
+      title: 'parent',
+      polarity: 'n',
+      params: [
+        { name: 's', value: 1, min: 0, max: 10, designConstraint: { lhs: 's*b__g', rhs: '1' } },
+      ],
+      equations: [],
+      checks: [],
+      blocks: block,
+    });
+    /** `doc` nested `depth` blocks down, so its own blocks sit past the limit. */
+    const nested = (doc: SheetDoc, depth: number): SheetDoc =>
+      depth === 0
+        ? doc
+        : nested(
+            {
+              title: `w${depth}`,
+              polarity: 'n',
+              params: [],
+              equations: [],
+              checks: [],
+              blocks: [{ name: 'w', doc }],
+            },
+            depth - 1,
+          );
+    const cases: [string, SheetDoc][] = [
+      ['no sheet', parentWith([{ name: 'b', ref: 'nowhere/missing' }])],
+      [
+        'a format this app does not read',
+        parentWith([{ name: 'b', doc: { ...child, formatVersion: 99 } }]),
+      ],
+      ['nested too deep', nested(parentWith([{ name: 'b', doc: child }]), MAX_BLOCK_DEPTH)],
+      [
+        'a device that does not resolve',
+        parentWith([{ name: 'b', doc: child, device: 'nowhere' }]),
+      ],
+    ];
+    for (const [why, doc] of cases) {
+      // A nested sheet's items are listed at the top under its path.
+      const res = evaluateSheet(doc, table);
+      const items = res.items ?? [];
+      // Never searched on nothing: no search of s reports that it did not settle.
+      expect(
+        res.warnings.filter((w) => w.rule === 'sheet-solve').map((w) => w.message),
+        why,
+      ).toEqual([]);
+      const s = items.find((i) => i.kind === 'search' && i.name === 's');
+      expect(s?.status, why).toBe('withheld');
+      if (s?.status === 'withheld')
+        expect(
+          s.on.map((o) => o.path.at(-1)),
+          why,
+        ).toEqual(['b']);
+      expect(
+        items.filter((i) => i.status === 'failed' && i.cause.kind === 'cannot-evaluate'),
+        why,
+      ).toEqual([]);
+    }
+  });
+
+  it('leaves what a block of a name used twice provides to the first of that name', () => {
+    const twice = {
+      ...ota,
+      blocks: [...(ota.blocks ?? []), ota.blocks!.find((b) => b.name === 'tail')!],
+    };
+    const res = runSheet(twice, table, undefined, REFS);
+    expect(res.values.tail__id).toBeDefined();
+    expect(res.withheld?.tail__id).toBeUndefined();
+  });
+
+  it('names the block first, and what reads its outputs waits on it rather than failing', () => {
+    const d = sheet('otas/five-transistor-ota.json');
+    const doc = {
+      ...d,
+      blocks: d.blocks?.map((b) =>
+        b.name === 'ldr' || b.name === 'ld' ? { ...b, device: 'not-loaded' } : b,
+      ),
+    };
+    const res = runSheet(doc, table, undefined, REFS);
+    expect(res.verdict?.verdict).toBe('undetermined');
+    // The roots, and nothing that only follows from them.
+    expect(res.verdict?.failed.map((f) => [f.kind, f.path.join('.'), f.cause.kind])).toEqual([
+      ['sheet', 'ldr', 'not-read'],
+      ['sheet', 'ld', 'not-read'],
+    ]);
+    expect(verdictText(res.verdict!).map(lineText)).toEqual([
+      'The verdict is undetermined, because no table of not-loaded is loaded, and blocks ldr and ld are sized on it. Load a table of not-loaded.',
+    ]);
+    // A value that reads the blocks' outputs is withheld on them, never failed on its own.
+    const gm = res.items?.find(
+      (i) => i.kind === 'value' && i.path.length === 0 && i.name === 'gm_pair',
+    );
+    expect(gm).toMatchObject({ status: 'withheld' });
+    if (gm?.status === 'withheld')
+      expect(gm.on.map((o) => [o.kind, o.path.join('.'), o.cause])).toEqual([
+        ['sheet', 'ldr', 'not-read'],
+        ['sheet', 'ld', 'not-read'],
+      ]);
   });
 });
