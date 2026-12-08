@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { loadDemo, openSettings } from './helpers';
+import { loadDemo, openSettings, addSheet } from './helpers';
 
 // An empty screen says what is missing and offers the action that fills it. A control that
 // cannot be used keeps its place and its label, stays in the tab order, and says why: in a line
@@ -42,7 +42,7 @@ test('disabled controls: one condition keeps the corner choices in place, focusa
 }) => {
   await page.goto('/');
   await loadDemo(page);
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   const ctl = sp.locator('[data-corner-conditions]');
   await expect(ctl).toBeVisible();
@@ -94,12 +94,12 @@ test('disabled controls: a second condition frees the corner choices, and their 
 }) => {
   await page.goto('/');
   await loadDemo(page);
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   const all = sp.locator('[data-corner-conditions] [data-mode="all"]');
   await expect(all).toHaveAttribute('aria-disabled', 'true');
   // A second panel on the same bench has a reason line of its own, never the first one's id.
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const ids = await page.locator('[data-corner-why]').evaluateAll((es) => es.map((e) => e.id));
   expect(ids).toHaveLength(2);
   expect(new Set(ids).size).toBe(2);
