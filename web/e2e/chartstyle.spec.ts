@@ -394,6 +394,10 @@ test('margin chart: the level physical limits are drawn as one line, the others 
   // Slew rate is clipped at the top of the plot, and its name says so.
   const slew = placed.find((p) => p.name.startsWith('slew rate'))!;
   expect(slew.name).toBe('slew rate, above 100 %');
+  // Its clip is on its own row under its name, as in the gutter: every label inside the plot that
+  // clips takes two rows.
+  for (const p of placed.filter((p) => p.box && p.clip))
+    expect(p.box![3] - p.box![1], `${p.name} takes two rows`).toBeGreaterThan(20);
   // Noise and offset come up from below −100 % and end at the right edge: each is named once, at
   // its end in the gutter, its clip on the row under its name.
   for (const n of ['noise', 'offset']) {
@@ -523,7 +527,7 @@ test('margin chart: a full margin keeps the leaders of the higher kinds; the res
   await page.setViewportSize({ width: 400, height: 900 });
   await page.goto('/');
   await loadDemo(page);
-  // Nine checks on gm against the tail current, each crossing 100 % in turn near the left: more
+  // Eight checks on gm against the tail current, each crossing 100 % in turn near the left: more
   // lines leaving through the top than short leaders inside the plot and the margin above hold.
   const kinds = [
     'spec',
@@ -534,14 +538,13 @@ test('margin chart: a full margin keeps the leaders of the higher kinds; the res
     'advisory',
     'spec',
     'physical',
-    'advisory',
   ] as const;
   const word = { spec: 'req', advisory: 'adv', physical: 'phys' } as const;
   const rank = { req: 2, adv: 1, phys: 0 } as Record<string, number>;
   const checks = kinds.map((kind, k) => ({
     n: String.fromCharCode(97 + k),
     kind,
-    g: (30 + (60 / 9) * k) * 1e-6,
+    g: (30 + (60 / 8) * k) * 1e-6,
   }));
   await page.locator('.load input[type=file]').setInputFiles({
     name: 'margin-full.json',
@@ -676,6 +679,7 @@ test('margin chart: where the names fall back to the key, the key says each clip
   // Every check's key entry says its clip.
   const items = sp.locator('.skey .kitem[data-check^="chk_"]');
   await expect(items).toHaveCount(checks.length);
+  // One space before the dot, one after: "check A · above 100 %".
   for (const item of await items.all())
-    await expect(item.locator('[data-clip]')).toHaveText(/above 100 %/);
+    expect((await item.innerText()).replace(/\u00a0/g, ' ')).toMatch(/^check [A-K] · above 100 %$/);
 });

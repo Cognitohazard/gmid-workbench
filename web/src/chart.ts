@@ -840,12 +840,14 @@ export class ChartAdapter {
       if (r.clip) gutter.push({ ...r, y: y + 0.01, note: true });
     };
     for (const r of side) toGutter(r);
-    /** The nearest clear spot inside the plot for an edge label, on one row or, with its clip under
-     *  its name, two. */
+    /** The nearest clear spot inside the plot for an edge label: one row for its name, or, where
+     *  it clips, two, since a clip is said in one form everywhere, on its own row under the name. */
     const place = (e: (typeof edge)[number]): { at: Spot; two: boolean } | null => {
       const exit = { x: e.exitX, y: e.exitY };
-      const one = spot(exit, 20 * dpr + ctx.measureText(named(e.i, e.clip)).width, e.up);
-      if (one || !e.clip) return one ? { at: one, two: false } : null;
+      if (!e.clip) {
+        const one = spot(exit, 20 * dpr + ctx.measureText(this.endText(e.i)).width, e.up);
+        return one ? { at: one, two: false } : null;
+      }
       const w2 =
         20 * dpr + Math.max(ctx.measureText(this.endText(e.i)).width, widthIn(e.clip, smallFont));
       const two = spot(exit, w2, e.up, 2);
