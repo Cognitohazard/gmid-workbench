@@ -1,6 +1,6 @@
 <script lang="ts">
-  // How each result of a sheet moves with each decision of the designer: one row per named result
-  // and per requirement's left side, one column per knob, and in each cell the relative change of
+  // How each result of a sheet moves with each decision of the designer: one row per named result,
+  // one column per knob, and in each cell the relative change of
   // the row for a 1 % larger knob (SheetSensitivityResult.relPerPct). Every cell is a difference of
   // full evaluations of the design, sized and solved again. A cell with no number is empty and says
   // why under the pointer.
@@ -11,9 +11,10 @@
   let { rows }: { rows: SheetSensitivity[] } = $props();
 
   /** The knobs that were probed, and the row names in the order the sheet writes them. */
-  const knobs = $derived(rows.filter((r) => r.results.length || r.checks.length));
+  // The requirements' own rows are the sensitivity table's (SensitivityView); this view keeps the
+  // named results.
+  const knobs = $derived(rows.filter((r) => r.results.length));
   const results = $derived(knobs[0]?.results.map((r) => r.name) ?? []);
-  const checks = $derived(knobs[0]?.checks.map((c) => c.id) ?? []);
 
   /** A pure number with its sign. */
   const signed = signedRatio;
@@ -27,21 +28,9 @@
       };
     return { text: '', why: r?.why ?? k.error ?? `${name} has no value against ${k.param}.` };
   }
-  function checkCell(k: SheetSensitivity, id: string): { text: string; why: string } {
-    const c = k.checks.find((x) => x.id === id);
-    if (c?.relPerPct !== undefined)
-      return {
-        text: signed(c.relPerPct),
-        why: `The left side of ${id} moves ${signed(c.relPerPct)} % for 1 % of ${k.param}.`,
-      };
-    return {
-      text: '',
-      why: c?.why ?? k.error ?? `The left side of ${id} has no value against ${k.param}.`,
-    };
-  }
 </script>
 
-{#if knobs.length && (results.length || checks.length)}
+{#if knobs.length && results.length}
   <div class="sview" data-decisions-view>
     <span class="glabel" title={CONTROL_HELP.decisionsView}>results by decision</span>
     <p class="scap">
@@ -62,15 +51,6 @@
               <th>{name}</th>
               {#each knobs as k}
                 {@const c = resultCell(k, name)}
-                <td class:none={!c.text} title={c.why}>{c.text}</td>
-              {/each}
-            </tr>
-          {/each}
-          {#each checks as id}
-            <tr>
-              <th>left side of {id}</th>
-              {#each knobs as k}
-                {@const c = checkCell(k, id)}
                 <td class:none={!c.text} title={c.why}>{c.text}</td>
               {/each}
             </tr>
