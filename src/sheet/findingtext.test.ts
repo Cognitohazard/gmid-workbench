@@ -7,6 +7,7 @@ import { ekvTable } from '../demo/ekv.fixtures';
 import { generateDemoDevice } from '../demo';
 import { REFS, loadLibrary, sheet, table } from './library.fixtures';
 import { runSheet } from './index';
+import { EXAMPLES } from './examples';
 import {
   describe as describeItem,
   findingLines,
@@ -382,7 +383,7 @@ describe('the verdict over a block that cannot be read', () => {
     blocks: ota.blocks?.map((b) => (b.name === name ? { ...b, ...change } : b)),
   });
 
-  it('names a block with no sheet before what follows from it', () => {
+  it('names a block with no sheet, and nothing that only follows from it', () => {
     const res = runSheet(
       withBlock('ldr', { ref: 'nope/missing', doc: undefined }),
       table,
@@ -390,8 +391,40 @@ describe('the verdict over a block that cannot be read', () => {
       REFS,
     );
     const lines = verdictText(res.verdict!).map(lineText);
-    expect(lines[0]).toBe('The verdict is undetermined, because the engine cannot read block ldr.');
-    expect(lines.length).toBeGreaterThan(1);
+    expect(lines).toEqual([
+      'The verdict is undetermined, because the engine cannot read block ldr.',
+    ]);
+  });
+
+  it('withholds what a block with no sheet would provide, so what reads it waits on it', () => {
+    const res = runSheet(
+      withBlock('ldr', { ref: 'nope/missing', doc: undefined }),
+      table,
+      undefined,
+      REFS,
+    );
+    expect(res.withheld?.ldr__gm).toBe('ldr');
+    const gm = res.items?.find(
+      (i) => i.kind === 'value' && i.path.length === 0 && i.name === 'gm_pair',
+    );
+    expect(gm?.status).toBe('withheld');
+  });
+
+  it("makes a parent's own givens and holds that read a block with no table wait on it", () => {
+    // The cascode's device carries the input block's current (givens id = cs__id), and its node's
+    // hold reads that device's vgs: with no table for the input block, both wait on it.
+    const d = EXAMPLES.find((x) => x.title === 'NMOS cascode (gain-boosted output)')!;
+    const doc = {
+      ...d,
+      blocks: d.blocks?.map((b) => (b.name === 'cs' ? { ...b, device: 'not-loaded' } : b)),
+    };
+    const res = runSheet(doc, table);
+    expect(res.verdict?.failed.map((f) => [f.kind, f.path.join('.'), f.cause.kind])).toEqual([
+      ['sheet', 'cs', 'not-read'],
+    ]);
+    expect(
+      res.items?.filter((i) => i.status === 'failed' && i.cause.kind === 'cannot-evaluate'),
+    ).toEqual([]);
   });
 
   it('leaves what a block of a name used twice provides to the first of that name', () => {
@@ -420,8 +453,7 @@ describe('the verdict over a block that cannot be read', () => {
       ['sheet', 'ld', 'not-read'],
     ]);
     expect(verdictText(res.verdict!).map(lineText)).toEqual([
-      'The verdict is undetermined, because the engine cannot read block ldr.',
-      'The verdict is undetermined, because the engine cannot read block ld.',
+      'The verdict is undetermined, because no table of not-loaded is loaded, and blocks ldr and ld are sized on it. Load a table of not-loaded.',
     ]);
     // A value that reads the blocks' outputs is withheld on them, never failed on its own.
     const gm = res.items?.find(

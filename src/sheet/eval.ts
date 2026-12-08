@@ -2111,6 +2111,14 @@ interface NodeRef {
 function structureGateOf(node: NodeRef, refused: readonly string[]): StructureGate | undefined {
   const { doc, table } = node;
   let report = structureOf(doc);
+  // An output of a block whose sheet is not known declares nothing the analysis can see: the
+  // block's own item says why it is not evaluated, and what reads it waits on that block.
+  const docless = (doc.blocks ?? []).filter((b) => !b.doc).map((b) => joinProvide(b.name, ''));
+  if (docless.length)
+    report = {
+      ...report,
+      unresolved: report.unresolved.filter((q) => !docless.some((pre) => q.startsWith(pre))),
+    };
   const wiring = wiringFindings(node);
   // The common case, every library sheet: nothing to find.
   if (
@@ -2172,6 +2180,73 @@ function cachedMap<V>(outer: WeakMap<object, WeakMap<object, V>>, key: object): 
   let inner = outer.get(key);
   if (!inner) outer.set(key, (inner = new WeakMap()));
   return inner;
+}
+
+/** The names a solved param's own relation reads, other than the param. */
+function relationReads(p: SheetVar): string[] {
+  const sides = [p.designConstraint?.lhs, p.designConstraint?.rhs, p.solveFor, p.hold];
+  return [...new Set(sides.flatMap((e) => namesOf(e)))].filter((n) => n !== p.name);
+}
+
+/** Whether a block of the node is not evaluated at all, read from the document alone as evalBlocks
+ *  reads it (no sheet, a format this app does not read, nesting too deep, a device that does not
+ *  resolve), so the common run spends no evaluation looking for what such a block withholds. */
+function someBlockUnread(node: NodeRef): boolean {
+  return (node.doc.blocks ?? []).some(
+    (b) =>
+      !b.doc ||
+      formatOf(b.doc) === 'unknown' ||
+      node.depth >= MAX_BLOCK_DEPTH ||
+      (b.device !== undefined && node.resolveDevice?.(b.device) === undefined),
+  );
+}
+
+/** The blocks of a result that were not evaluated at all (their own item failed as not read):
+ *  what they withhold does not depend on any value the parent tries. */
+const unreadBlocks = (res: SheetResult): Set<string> =>
+  new Set(
+    (res.blocks ?? [])
+      .filter((b) =>
+        b.items?.some(
+          (i) => i.kind === 'sheet' && i.status === 'failed' && i.cause.kind === 'not-read',
+        ),
+      )
+      .map((b) => b.name),
+  );
+
+/**
+ * The solved params of `doc` whose relations read what a block withholds in `probe` (an evaluation
+ * at the stored values), each with the block it waits on: directly, through this sheet's device or
+ * an equation the probe withholds on that block, or through another solved param that waits on
+ * one. A param already not found, or pinned, is left as it is.
+ */
+function waitingOnBlocks(
+  doc: SheetDoc,
+  probe: SheetResult,
+  unfound: ReadonlyMap<string, string>,
+  pinned: Readonly<Record<string, number>> | undefined,
+): Map<string, string> {
+  const unread = unreadBlocks(probe);
+  const byBlock = (n: string): string | undefined => {
+    const c = probe.withheld?.[n];
+    return c !== undefined && unread.has(c) ? c : undefined;
+  };
+  const out = new Map<string, string>();
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const p of doc.params) {
+      if (!engineSolved(p) || out.has(p.name) || unfound.has(p.name) || p.name in (pinned ?? {}))
+        continue;
+      for (const n of relationReads(p)) {
+        const block = out.get(n) ?? byBlock(n);
+        if (block === undefined) continue;
+        out.set(p.name, block);
+        grew = true;
+        break;
+      }
+    }
+  }
+  return out;
 }
 
 /**
@@ -3153,14 +3228,18 @@ function withHeld(doc: SheetDoc, res: SheetResult): SheetResult {
   if (params.length === 0) return res;
   const scope = scalarScope(res.values);
   const held: Record<string, number> = {};
-  // A hold that reads a param this sheet's own failed solve did not find (see withUnfound) has no
-  // value to record, and is no false declaration either: the failure is the finding.
+  // A hold that reads a value this run withholds because of a param this sheet's own failed solve
+  // did not find, or of a block that is not evaluated at all (directly, or through this sheet's
+  // device or an equation), has no value to record, and is no false or unreadable declaration
+  // either: it waits on what it reads, and that item is the finding.
   const unfound =
-    res.solve && res.solve.kind !== 'settled' ? new Set(failedParams(res.solve)) : undefined;
-  const withheld = unfound && new Map(Object.entries(res.withheld ?? {}));
+    res.solve && res.solve.kind !== 'settled' ? new Set(failedParams(res.solve)) : new Set();
+  const unread = unreadBlocks(res);
+  const withheld = new Map(Object.entries(res.withheld ?? {}));
   let out = res;
   for (const p of params) {
-    if (withheld && unfound?.has(causeIn(withheld, p.hold, res.values) ?? '')) continue;
+    const from = causeIn(withheld, p.hold, res.values);
+    if (from !== undefined && (unfound.has(from) || unread.has(from))) continue;
     const v = evalFinite(p.hold, res.values, scope, NO_WARN, `hold ${p.name}`);
     const falseHere = (balance?: { reads: number; tolerance: number }): SheetResult => {
       const cause: Cause = {
@@ -5054,10 +5133,18 @@ function solveNode(given: NodeRef): SheetResult {
       }),
     });
   }
+  // A solved param whose relation reads what a block withholds (an output of a block that is not
+  // evaluated or whose own solve did not land, or this sheet's device where its givens read one) is
+  // not searched: no value of it gives that block a value. It waits on the block, as every other
+  // reader does, and the block's own item says why.
+  if (someBlockUnread(node))
+    for (const [n, block] of waitingOnBlocks(doc, firstProbe(), unfound, node.pinned))
+      unfound.set(n, block);
   const unknowns = doc.params
     .filter((p) => engineSolved(p) && !unfound.has(p.name) && !(p.name in (node.pinned ?? {})))
     .map((p) => unknownOf(p, foundOf(p)));
-  if (unknowns.length === 0 && !failed.length) return evaluateOnce(node);
+  if (unknowns.length === 0 && !failed.length)
+    return unfound.size ? evaluateOnce(node, undefined, unfound) : evaluateOnce(node);
   // The range each may be searched in: its author's, and the wiring's where that can be read.
   const outside = searchRanges(node, unknowns);
   const ranged = (res: SheetResult): SheetResult =>
