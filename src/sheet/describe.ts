@@ -2398,10 +2398,13 @@ export const pointedAt = (r: ItemRef, design: readonly Item[]): Item | undefined
  *  a range end not calculated or not run, a held condition not run, and the condition issue. Given
  *  the design point's items, it says what they show: that it has no design only where that is
  *  proved (its verdict is infeasible), else that it is undetermined. */
-export const noDesignClause = (design?: readonly Item[]): Line =>
-  design && verdictOf(design).verdict !== 'infeasible'
-    ? t`the design point is ${VERDICT_WORDS.undetermined}`
-    : t`the design point has no design`;
+export const noDesignClause = (design?: readonly Item[]): Line => {
+  const v = design && verdictOf(design).verdict;
+  if (v === undefined || v === 'infeasible') return t`the design point has no design`;
+  if (v === 'undetermined') return t`the design point is ${VERDICT_WORDS.undetermined}`;
+  // A verdict decided without every value (a requirement that fails decides it): name none.
+  return t`the design point has values the engine could not calculate`;
+};
 
 /** Why a range end is not calculated, from the design point's items its pointers name: the design
  *  point has no design (noDesignClause) where one of them failed for a cause other than
@@ -2645,11 +2648,15 @@ export const unloadedDevice = (f: { readonly cause: Cause }): string | undefined
   f.cause.kind === 'not-read' ? f.cause.data.device?.name : undefined;
 
 /** What a held point or range end that was not run is shown: its own word, and why. */
-export const notAskedText = (what: 'range end' | 'held point', name: string): FindingText =>
+export const notAskedText = (
+  what: 'range end' | 'held point',
+  name: string,
+  design?: readonly Item[],
+): FindingText =>
   finding(NOT_ASKED_NAME, [
     what === 'range end'
-      ? t`The engine did not run range end ${nm(name)}, because ${noDesignClause()}.`
-      : t`The engine did not run the condition ${nm(name)}, because ${noDesignClause()}.`,
+      ? t`The engine did not run range end ${nm(name)}, because ${noDesignClause(design)}.`
+      : t`The engine did not run the condition ${nm(name)}, because ${noDesignClause(design)}.`,
   ]);
 
 /** Why a run is not complete (incompleteOn): the finding of each failed item whose number it does

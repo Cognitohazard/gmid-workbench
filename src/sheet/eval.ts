@@ -1570,7 +1570,7 @@ function evalBlocks(
       childTable = resolveDevice?.(block.device);
       if (childTable === undefined) {
         const named = resolveDevice?.nameOf?.(block.device) ?? block.device;
-        notEvaluated(`block "${block.name}": device "${named}" did not resolve`, {
+        notEvaluated(`block "${block.name}": device "${named}" has no table loaded`, {
           binding: block.device,
           name: named,
         });

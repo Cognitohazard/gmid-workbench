@@ -343,7 +343,7 @@ test('design sheet: a composed child sizes against a chosen loaded device (multi
   await expect(sp2.locator('.suse', { hasText: 'cs' }).locator('.dsel')).toContainText(
     'not loaded',
   );
-  await expect(sp2.locator('[data-feasibility]')).toContainText('undetermined: load nmos_half');
+  await expect(sp2.locator('[data-feasibility]')).toContainText('Undetermined: load nmos_half');
 
   expect(errors).toEqual([]);
 });
@@ -1773,7 +1773,9 @@ test('operating range: a range end that was not run reads as a question nobody a
 
   for (const i of [0, 1]) {
     await expect(chips.nth(i)).toHaveAttribute('data-verdict', 'not-calculated');
-    await expect(chips.nth(i)).toContainText('— not calculated');
+    // Said once, in the chip's sentence, after the mark.
+    await expect(chips.nth(i)).toContainText('—');
+    await expect(chips.nth(i)).toContainText('is not calculated');
     await expect(chips.nth(i)).not.toContainText('non-compliant');
     await expect(chips.nth(i)).not.toContainText('✗');
   }
@@ -1782,7 +1784,7 @@ test('operating range: a range end that was not run reads as a question nobody a
   // (asked, unanswered) apart from the two ends (never asked).
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
   await expect(sp.locator('[data-compliance]')).toHaveText(
-    'Complies at 0 of 3 corners · 1 undetermined · 2 not calculated',
+    '0 of 3 corners decided · 1 undetermined · 2 not calculated',
   );
   await expect(sp.locator('[data-not-evaluated]')).toContainText('The run is not complete.');
 

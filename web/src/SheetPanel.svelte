@@ -141,7 +141,7 @@
   } from './labels';
   import SimplifiedReport from './SimplifiedReport.svelte';
   import { CONTROL_HELP, SOLVER_HELP, VERDICT_TITLE, NOT_YET, PARTIAL_VALUES } from './help';
-  import { LOOK, lookOf, type AnyVerdict } from './verdict';
+  import { lookOf, type AnyVerdict } from './verdict';
   import DecisionsView from './DecisionsView.svelte';
   import SweepMap from './SweepMap.svelte';
   import SensitivityView from './SensitivityView.svelte';
@@ -842,6 +842,13 @@
   };
   /** A verdict word as the first word of a sentence. */
   const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+  /** A line set inside a chip after a name: its opening word in lower case where it opens with
+   *  plain text ("range end … is not calculated"); a name keeps its case. */
+  const lowerLead = (l: Line): Line => {
+    const [first, ...rest] = l;
+    if (first?.kind !== 'text' || !first.text) return l;
+    return [{ ...first, text: first.text.charAt(0).toLowerCase() + first.text.slice(1) }, ...rest];
+  };
   /** The status colour of a verdict word: the shared glyph classes. */
   const WORD_CLASS: Record<string, string> = {
     'v-ok': 'ok',
@@ -938,6 +945,16 @@
     'no-answer': 'skip',
     'not-run': 'skip',
   };
+  /** A verdict's look, as the single-condition badge reads it (lookOf): the badge over several
+   *  conditions and a corner row take the word's look, never another. */
+  const VERDICT_CLASS: Record<AnyVerdict, string> = {
+    feasible: 'ok',
+    compliant: 'ok',
+    'non-compliant': 'no',
+    infeasible: 'no',
+    'no-operating-point': 'no',
+    undetermined: 'skip',
+  };
   const FEAS_CLASS: Record<ConditionAggregate['feasibility'], string> = {
     feasible: 'ok',
     infeasible: 'no',
@@ -972,8 +989,9 @@
     // The word of the sized design's verdict (ConditionAggregate.verdict), never another — or,
     // where it is undetermined for want of a device's table, what to load.
     const v = agg.verdict?.verdict;
-    const verdict = VERDICT_WORDS[v ?? 'not-calculated'];
     const load = loadContext(v);
+    // With a load request after it, the word leads a sentence: "Undetermined: load …".
+    const verdict = (load ? capital : String)(VERDICT_WORDS[v ?? 'not-calculated']);
     if (!agg.base) return verdict + load;
     if (multi) return `${verdict} at ${condLabel(agg.base)}${load}`;
     return nominalKey && sameCondition(agg.base, nominalKey)
@@ -981,7 +999,11 @@
       : `${verdict} · sized at ${condLabel(agg.base)}${load}`;
   });
   const feasClass = $derived(
-    holding ? POINT_CLASS[heldCentre?.state ?? 'not-run'] : FEAS_CLASS[agg.feasibility],
+    holding
+      ? POINT_CLASS[heldCentre?.state ?? 'not-run']
+      : agg.verdict
+        ? VERDICT_CLASS[agg.verdict.verdict]
+        : FEAS_CLASS[agg.feasibility],
   );
   /** Whether the badge names the check that binds: on a verdict that fails — the design
    *  infeasible where it is sized, or the held design not complying where it is held. */
@@ -1021,7 +1043,12 @@
       noAnswer ? `${noAnswer} ${VERDICT_WORDS.undetermined}` : '',
       notRun ? `${notRun} ${VERDICT_WORDS['not-calculated']}` : '',
     ].filter(Boolean);
-    return [`Complies at ${complies} of ${total} corners`, ...rest].join(' · ');
+    // Where no corner was decided, the count says so rather than read as none complying.
+    const head =
+      complies + doesNotComply
+        ? `Complies at ${complies} of ${total} corners`
+        : `0 of ${total} corners decided`;
+    return [head, ...rest].join(' · ');
   });
 
   // ── Range ends, in words. Every place a range end is shown names it the one way the core puts
@@ -1151,9 +1178,8 @@
   const centreCell = (r: ConditionRun): string => {
     const at = r.points[0].state;
     // The run's own verdict, in the core's words: the design's where it was sized there.
-    const v = r.design === 'sized' ? r.result?.verdict?.verdict : undefined;
-    if (r.state === 'evaluated' && v && at !== 'no-answer')
-      return `${LOOK[v].glyph} ${VERDICT_WORDS[v]}`;
+    const v = runVerdict(r);
+    if (v) return `${lookOf(v).glyph} ${VERDICT_WORDS[v]}`;
     return `${POINT_MARK[at]} ${pointWord(r.points[0])}`;
   };
   /** How many of the row's corners comply — the design point and each range end, the same
@@ -1172,7 +1198,13 @@
       .slice(1)
       .map((pt) => `${endName(pt.rangeEnd ?? '')}: ${pointText(pt)}`)
       .join('\n');
-  const runClass = (r: ConditionRun): string => POINT_CLASS[r.points[0].state];
+  /** A row's verdict: the design's where it was sized there, else its centre's own. */
+  const runVerdict = (r: ConditionRun): AnyVerdict | undefined =>
+    r.design === 'sized' ? r.result?.verdict?.verdict : r.points[0].verdict?.verdict;
+  const runClass = (r: ConditionRun): string => {
+    const v = runVerdict(r);
+    return v ? VERDICT_CLASS[v] : POINT_CLASS[r.points[0].state];
+  };
   /** A condition as the corner table writes it: its corner, then its temperature. */
   const condCell = (key: ConditionKey): string => {
     const parts = Object.entries(key).map(([k, v]) =>
@@ -3218,7 +3250,10 @@
                 : CONTROL_HELP.feasBadge}
             data-feasibility
             data-verdict={v ?? 'not-calculated'}
-            >{look.glyph} {VERDICT_WORDS[v ?? 'not-calculated']}{loadContext(v)}</span
+            >{look.glyph}
+            {(loadContext(v) ? capital : String)(VERDICT_WORDS[v ?? 'not-calculated'])}{loadContext(
+              v,
+            )}</span
           >
           {#if !holding && agg.base && nominalKey && !sameCondition(agg.base, nominalKey)}
             <span class="sheldat" data-badge-stamp>sized at {condLabel(agg.base)}</span>
@@ -4185,9 +4220,10 @@
                does. -->
           <span class="sedge" data-design-point data-verdict={dv}>
             <span class="vbadge {dlook.cls}"
-              >{dlook.glyph} {VERDICT_WORDS[dv]}{loadContext(dv)}</span
+              >{dlook.glyph}
+              {(loadContext(dv) ? capital : String)(VERDICT_WORDS[dv])}{loadContext(dv)}</span
             >
-            {designPointName(res.values)}
+            · {designPointName(res.values)}
             {#if missingDevices.length}<i data-load-short
                 >· blocks {missingDevices.flatMap((m) => m.blocks).join(', ')}</i
               >{:else if dline}<i>{@render line(dline)}</i>{:else if dpt?.error}<i>{dpt.error}</i
@@ -4204,12 +4240,15 @@
               data-corner={e.corner?.map((k) => `${k.param}=${k.end}`).join(',')}
               data-verdict={v ?? 'not-calculated'}
             >
+              <!-- An end not calculated says so once, in its sentence; its tag keeps the mark. -->
               <span class="vbadge {look.cls}"
-                >{look.glyph} {VERDICT_WORDS[v ?? 'not-calculated']}</span
+                >{look.glyph}{#if v || !lines.length}{' '}{VERDICT_WORDS[
+                    v ?? 'not-calculated'
+                  ]}{/if}</span
               >
               {endName(e.name)}{#if rangeEndWarns(e).length || e.assumedSource?.length}&nbsp;⚠{/if}
               {#if v === 'compliant'}<i>{rangeEndSolved(e)}</i>{:else if lines.length}<i
-                  >{@render line(lines[0])}</i
+                  >{@render line(v ? lines[0] : lowerLead(lines[0]))}</i
                 >{/if}
             </span>
           {/each}
