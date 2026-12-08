@@ -50,6 +50,17 @@
   } from './dashboard';
   import { sizeMark } from './sizemark.svelte';
 
+  interface OverlayChoice {
+    label: string;
+    on: boolean;
+    toggle: () => void;
+  }
+  interface OverlayGroup {
+    label: string;
+    all?: Omit<OverlayChoice, 'label'>;
+    items: OverlayChoice[];
+  }
+
   let {
     device,
     overlays = [],
@@ -63,6 +74,7 @@
     onChange,
     onRemove,
     open,
+    overlayMenu = [],
   }: {
     device: DeviceTable;
     overlays?: DeviceTable[];
@@ -77,6 +89,8 @@
     onRemove: () => void;
     /** A sheet panel's open sheets, passed to its header's picker. */
     open?: { titles: readonly string[]; active: number; onOpen: (i: number) => void };
+    /** The other loaded tables a chart can draw against this one, grouped by device. */
+    overlayMenu?: readonly OverlayGroup[];
   } = $props();
 
   // Axis picker: a dropdown of the quantities this device computes, with a custom-expression
@@ -900,6 +914,31 @@
         </span>
       {/if}
       <span class="grow"></span>
+      {#if overlayMenu.length > 0}
+        <details class="ovmenu" data-overlay-menu>
+          <summary class="rm" title="draw other loaded tables against this one"
+            >overlay another table…</summary
+          >
+          <div class="ovlist">
+            {#each overlayMenu as g (g.label)}
+              <div class="ovgroup">
+                <span class="ovdev">{g.label}</span>
+                {#if g.all}
+                  <label class="ovitem" data-overlay-all
+                    ><input type="checkbox" checked={g.all.on} onchange={g.all.toggle} /> every condition</label
+                  >
+                {/if}
+                {#each g.items as it (it.label)}
+                  <label class="ovitem" data-overlay-item
+                    ><input type="checkbox" checked={it.on} onchange={it.toggle} />
+                    {it.label}</label
+                  >
+                {/each}
+              </div>
+            {/each}
+          </div>
+        </details>
+      {/if}
       {#if cfg.render === 'chart' && display}
         <button
           class="rm csv"
@@ -1132,6 +1171,43 @@
   }
   .fam {
     font: inherit;
+  }
+  .ovmenu {
+    position: relative;
+  }
+  .ovmenu > summary {
+    list-style: none;
+  }
+  .ovmenu > summary::-webkit-details-marker {
+    display: none;
+  }
+  .ovlist {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 4px);
+    z-index: 5;
+    min-width: 16rem;
+    max-height: 22rem;
+    overflow: auto;
+    padding: 0.4rem 0.6rem;
+    background: var(--bg);
+    border: 1px solid var(--field-edge);
+    border-radius: 6px;
+    box-shadow: 0 4px 14px var(--shadow);
+  }
+  .ovgroup + .ovgroup {
+    margin-top: 0.4rem;
+  }
+  .ovdev {
+    display: block;
+    font-weight: 600;
+  }
+  .ovitem {
+    display: flex;
+    gap: 0.35rem;
+    align-items: center;
+    padding-left: 0.5rem;
+    white-space: nowrap;
   }
   .rm {
     cursor: pointer;

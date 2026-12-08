@@ -38,11 +38,11 @@
     type SheetDoc,
     type CornerSelection,
   } from '@gmid/mostab-core';
-  import { axisUnit, baseUnit } from './labels';
+  import { axisUnit, baseUnit, qLabel } from './labels';
+  import { commitEng } from './eng';
   import Panel from './Panel.svelte';
   import Sizer from './Sizer.svelte';
   import Picker from './Picker.svelte';
-  import Help from './Help.svelte';
   import ImportScreen from './ImportScreen.svelte';
   import {
     applyRows,
@@ -69,13 +69,7 @@
     type TableRow,
   } from './SettingsPanel.svelte';
   import { resetPickerBudgets, resetSolverSettings } from './solver.svelte';
-  import {
-    droppedUserSheets,
-    importSheetJSON,
-    removeUserSheet,
-    clearUserSheets,
-    userSheets,
-  } from './sheetlib.svelte';
+  import { importSheetJSON, clearUserSheets, userSheets } from './sheetlib.svelte';
   import {
     DEFAULT_CORNERS,
     presetDashboard,
@@ -114,7 +108,6 @@
     deviceRevision,
     migrateNominals,
     parseRegistry,
-    provenanceOf,
     REGISTRY_VERSION,
   } from './families';
   import ProcessSwitch from './ProcessSwitch.svelte';
@@ -589,18 +582,10 @@
   $effect(() => {
     sharedBias = Object.fromEntries(biasAxes.map((a) => [a.name, defaultBias(a)]));
   });
-  // A slider step on a 1/2/5 decade grid: the thumb then lands on values the label
-  // renders exactly (a free range/100 step gives 18 mV positions that read as rounded).
-  const niceStep = (lo: number, hi: number): number => {
-    const raw = (hi - lo) / 150;
-    const p = 10 ** Math.floor(Math.log10(raw));
-    const m = raw / p;
-    return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * p;
-  };
-  // Sliders shown = bias axes that at least one panel in the ACTIVE tab actually pins (does
+  // Bias fields shown = bias axes that at least one panel in the ACTIVE tab actually pins (does
   // not fan into its family). An axis every visible panel fans is inert here, so it's
   // hidden — but its value is still held, and a panel that DOES pin it (single-curve, or a
-  // differently-fanned panel) gets the right bias and brings its slider back.
+  // differently-fanned panel) gets the right bias and brings its field back.
   const shownBiasAxes = $derived(
     activeTab ? biasAxes.filter((a) => activeTab.panels.some((p) => p.family !== a.name)) : [],
   );
@@ -795,8 +780,6 @@
       renaming = dashboard.activeTab;
     }
   }
-  const setCols = (d: number) =>
-    activeTab && (activeTab.cols = Math.min(4, Math.max(1, activeTab.cols + d)));
 
   // Monotonic token so a slow earlier file read can't clobber a newer load
   // (last-selected wins, not last-resolved).
@@ -1336,6 +1319,28 @@
     overlayIdx = overlayIdx.includes(i) ? overlayIdx.filter((k) => k !== i) : [...overlayIdx, i];
   }
 
+  // What each chart panel's "overlay another table…" menu offers: per device, every condition
+  // at once, then each condition on its own; the table the bench reads is never offered.
+  const overlayMenu = $derived(
+    devices
+      .map((f) => {
+        const idx = overlayable(f);
+        return {
+          label: deviceLabel(f),
+          all:
+            idx.length > 1
+              ? { on: deviceOverlaid(f), toggle: () => toggleDeviceOverlay(f) }
+              : undefined,
+          items: idx.map((i) => ({
+            label: conditionLabel(tables[i].table),
+            on: overlayIdx.includes(i),
+            toggle: () => toggleOverlay(i),
+          })),
+        };
+      })
+      .filter((g) => g.items.length > 0),
+  );
+
   function onDrop(e: DragEvent): void {
     e.preventDefault();
     dragging = false;
@@ -1379,11 +1384,52 @@
   // ── The QA summary: one line for the active table, open to its findings while it has any and
   // closed when it is clean. A click opens or closes it; choosing another table starts it again
   // from that table's state.
+  /** What the active device's nominal condition rests on, where it is not a plain choice: a
+   *  designation that no longer resolves, no nominal at all, or an automatic one that rests on a
+   *  condition no file declared or passed a table over. Said in the QA line, where the chips that
+   *  designate it can answer it. */
+  const nominalNotes = $derived.by((): QAWarning[] => {
+    const f = primaryDevice;
+    if (!f) return [];
+    const multi = f.conditions.length > 1;
+    const out: QAWarning[] = [];
+    if (f.nominalSource === 'unresolved')
+      out.push({
+        rule: 'nominal-unresolved',
+        severity: 'error',
+        message:
+          f.unresolvedNominal === 'ambiguous'
+            ? `the designated nominal condition of ${f.device} is claimed by two tables — remove one`
+            : `the designated nominal condition of ${f.device} is not loaded — choose one`,
+      });
+    else if (multi && f.nominalSource === 'none')
+      out.push({
+        rule: 'nominal-none',
+        severity: 'warning',
+        message: `${f.device} has no nominal condition — designate one`,
+      });
+    else if (multi && f.nominalAssumed)
+      out.push({
+        rule: 'nominal-assumed',
+        severity: 'info',
+        message: `the automatic nominal's ${f.nominalAssumed.join(' and ')} ${f.nominalAssumed.length > 1 ? 'are' : 'is'} assumed — no file of ${f.device} declares its condition; declare it, or designate one`,
+      });
+    if (multi && f.nominalPassedOver?.length) {
+      const n = f.nominalPassedOver.length;
+      out.push({
+        rule: 'nominal-passed-over',
+        severity: 'info',
+        message: `${f.nominalPassedOver.map((t) => conditionLabel(t)).join(', ')} ${n > 1 ? 'are' : 'is'} not chosen as nominal automatically: ${n > 1 ? 'their files do' : 'its file does'} not declare that condition, and another table of ${f.device} declares its own — designate ${n > 1 ? 'one' : 'it'} if it is the nominal`,
+      });
+    }
+    return out;
+  });
   /** Everything QA says about what the bench reads now: the active table's own findings, its
    *  device's findings across conditions, and the bench's findings across devices. The summary
    *  never reads clean while any of them stands. */
   const qaItems = $derived([
     ...warnings,
+    ...nominalNotes,
     ...((primaryDevice && deviceQA.get(primaryDevice.deviceUid)) || []),
     ...benchQA,
   ]);
@@ -1393,6 +1439,19 @@
   );
   let qaOpen = $derived(qaItems.length > 0);
   let fileInput = $state<HTMLInputElement>();
+  let dashMenu = $state<HTMLDetailsElement>();
+  /** Read another device, at the condition the bench reads now when it holds one, else at its
+   *  nominal, else its first. */
+  function pickDevice(deviceUid: string): void {
+    const f = devices.find((x) => x.deviceUid === deviceUid);
+    if (!f || f === primaryDevice) return;
+    const key = device ? conditionKeyOf(device.id) : undefined;
+    const t = (key && tableAt(f, key)) || f.nominal || f.conditions[0];
+    const i = t ? indexOfUid.get(tableUid(t)) : undefined;
+    if (i !== undefined) select(i);
+  }
+  /** The Conditions chips' menu is open. */
+  let condMenu = $state(false);
 
   // ── The process switch. The header names the process of the active device; another process is
   // one click away, and the click moves the active device and every block bound by name to a
@@ -1773,16 +1832,68 @@
         switchChanging = false;
       }}
     />
-    <!-- The conditions the active device is characterized at; the one the bench reads is ringed. -->
+    <!-- The conditions the active device is characterized at: the one the bench reads is ringed,
+         the nominal is starred, and a click reads another. The last chip's menu designates the
+         nominal and opens the conditions of every loaded table. -->
     <span class="hgrp" data-header-conditions>
-      <span class="hlab">Conditions</span>
-      {#each primaryDevice.keys as k (conditionLabel(k))}
-        <span
+      <span class="hlab" id="conditions-label">Conditions</span>
+      {#each primaryDevice.conditions as t (tableUid(t))}
+        {@const label = conditionLabel(t)}
+        {@const nominal = primaryDevice.nominal === t}
+        <button
+          type="button"
           class="chip cond"
-          class:on={conditionLabel(k) === conditionLabel(device)}
-          data-condition={conditionLabel(k)}>{conditionLabel(k)}</span
+          class:on={t === device}
+          aria-pressed={t === device}
+          title={nominal
+            ? `the nominal condition${primaryDevice.nominalSource === 'designated' ? '' : ', by the automatic rule'}`
+            : 'read the bench at this condition'}
+          onclick={() => {
+            const i = indexOfUid.get(tableUid(t));
+            if (i !== undefined && t !== device) select(i);
+          }}
+          data-condition={label}
+          data-nominal={nominal ? primaryDevice.nominalSource : undefined}
+          >{#if nominal}<span class="star" aria-label="nominal">★</span>{/if}{label}</button
         >
       {/each}
+      <span class="condmenu">
+        <button
+          type="button"
+          class="chip cond more"
+          aria-haspopup="menu"
+          aria-expanded={condMenu}
+          aria-label="condition actions"
+          onclick={() => (condMenu = !condMenu)}
+          data-condition-menu>…</button
+        >
+        {#if condMenu}
+          <span class="cmenu" role="menu">
+            <button
+              type="button"
+              role="menuitem"
+              disabled={primaryDevice.nominal === device &&
+                primaryDevice.nominalSource === 'designated'}
+              onclick={() => {
+                condMenu = false;
+                designate(primaryDevice.deviceUid, tableUid(device));
+              }}
+              title={CONTROL_HELP.nominal}
+              data-designate>Make {conditionLabel(device)} the nominal condition</button
+            >
+            <button
+              type="button"
+              role="menuitem"
+              onclick={() => {
+                condMenu = false;
+                openConditions();
+              }}
+              title="see and change the device and condition of every loaded table"
+              data-open-conditions>Conditions of every table…</button
+            >
+          </span>
+        {/if}
+      </span>
     </span>
   {/if}
   <datalist id="exprs">
@@ -1813,22 +1924,19 @@
         onchange={(e) => loadFiles((e.currentTarget as HTMLInputElement).files)}
       />
     </span>
-    <!-- Applies to the next import (picker or drop); starts at the default set in ⚙. -->
-    <label class="keepnext" title={CONTROL_HELP.keepNext}>
-      <input
-        type="checkbox"
-        checked={keepNext}
-        onchange={(e) => (keepNext = e.currentTarget.checked)}
-        data-keep-next
-      />keep after reload
-    </label>
   </span>
   <button
     class="btn gear"
     aria-label="Settings"
-    title="Settings: stored data, solver, appearance and export"
+    title={`Settings: stored data, solver, appearance and export${
+      storedRows.length
+        ? ` — this browser keeps ${storedRows.length} ${storedRows.length === 1 ? 'table' : 'tables'} (${formatQuantity(storedBytes, 'B')})`
+        : ''
+    }`}
     onclick={() => openSettings()}
-    data-open-settings>⚙</button
+    data-open-settings
+    >⚙{#if storedRows.length}<span class="storedot" data-stored-dot aria-hidden="true"
+      ></span>{/if}</button
   >
 </header>
 
@@ -2061,190 +2169,6 @@
   </div>
 {/if}
 
-{#if tables.length > 0}
-  <nav class="devices" aria-label="loaded devices">
-    <span class="dlabel">devices ({tables.length})</span>
-    <Help text={CONTROL_HELP.overlay} />
-    <!-- One group per logical device; its characterization conditions sit inside it. A device
-         loaded at a single condition looks exactly as it did before grouping existed — the
-         group chrome only appears once there is more than one condition to tell apart. -->
-    {#each devices as f (f.deviceUid)}
-      {@const multi = f.conditions.length > 1}
-      {@const qa = deviceQA.get(f.deviceUid) ?? []}
-      <!-- A designation whose table has left is shown (and fixable) whatever the device's size:
-           the auto rule is deliberately not re-applied over it, so without this the bench would
-           have no nominal and no word about why. -->
-      {@const stale = f.nominalSource === 'unresolved'}
-      <!-- An unusable designation has two causes, and they are fixed differently: the table it
-           named has left, or the condition it named is claimed by two tables. Core made the
-           distinction when it resolved the designation; re-deriving it here would be a second
-           copy of its matching rule. -->
-      {@const ambiguous = f.unresolvedNominal === 'ambiguous'}
-      <span class="fam" class:multi={multi || stale} data-family={f.device}>
-        {#if multi}
-          <span class="fname" title={CONTROL_HELP.deviceConditions}>{deviceLabel(f)}</span>
-          <label class="fov" title={CONTROL_HELP.cornerOverlay}>
-            <input
-              type="checkbox"
-              checked={deviceOverlaid(f)}
-              onchange={() => toggleDeviceOverlay(f)}
-            />corners
-          </label>
-        {/if}
-        {#each f.conditions as t (tableUid(t))}
-          {@const i = indexOfUid.get(tableUid(t)) ?? -1}
-          {@const nominal = f.nominal === t}
-          {@const stored = tables[i]?.stored ?? false}
-          <span
-            class="dev"
-            class:active={i === activeIdx}
-            class:session={!stored}
-            data-variant={conditionLabel(t.id)}
-            title={provenanceOf(t)}
-          >
-            <button
-              class="dname"
-              class:active={i === activeIdx}
-              onclick={() => select(i)}
-              title={CONTROL_HELP.active}>{multi ? conditionLabel(t) : deviceKey(t)}</button
-            >
-            {#if multi || stale}
-              <!-- Which condition the bench means by "nominal". Marked here and changed here,
-                   because it is a statement about this bench, not about the file. -->
-              <button
-                class="dnom"
-                class:on={nominal}
-                data-nominal={nominal ? '' : undefined}
-                onclick={() => designate(f.deviceUid, tableUid(t))}
-                title={CONTROL_HELP.nominal}
-                >{nominal
-                  ? f.nominalSource === 'designated'
-                    ? '★ nominal'
-                    : '★ nominal · auto'
-                  : 'nominal'}</button
-              >
-            {/if}
-            {#if multi}
-              <!-- Where this condition came from. A device grouped on the device name alone is
-                   only an informed grouping if what it was grouped from is on screen. -->
-              <i class="dprov">{provenanceOf(t) || 'no provenance declared'}</i>
-            {/if}
-            <label class="dov" title={CONTROL_HELP.overlay}>
-              <input
-                type="checkbox"
-                checked={overlayIdx.includes(i)}
-                disabled={i === activeIdx}
-                onchange={() => toggleOverlay(i)}
-              />overlay
-            </label>
-            <!-- Where this table lives, said on its chip and switched here: stored in this browser,
-                 or held for this session only and gone after a reload. -->
-            <button
-              class="dret"
-              class:session={!stored}
-              data-retention={stored ? 'stored' : 'session'}
-              onclick={() => setStored(i, !stored)}
-              title={stored ? CONTROL_HELP.storedTable : CONTROL_HELP.sessionTable}
-              >{stored ? 'stored' : 'session only'}</button
-            >
-            <button
-              class="drm"
-              onclick={() => removeDevice(i)}
-              title="remove from registry"
-              aria-label="remove device">×</button
-            >
-          </span>
-        {/each}
-        {#if stale}
-          <span class="fw error" data-nominal-state="unresolved"
-            >{ambiguous
-              ? 'the designated nominal condition is claimed by two tables — remove one'
-              : 'the designated nominal condition is not loaded — choose one'}</span
-          >
-        {:else if multi && f.nominalSource === 'none'}
-          <span class="fw warning" data-nominal-state="none"
-            >no nominal condition — designate one</span
-          >
-        {:else if multi && f.nominalAssumed}
-          <!-- The automatic nominal rests on a condition no file of this device declared. -->
-          <span class="fw info" data-nominal-state="assumed"
-            >the automatic nominal's {f.nominalAssumed.join(' and ')}
-            {f.nominalAssumed.length > 1 ? 'are' : 'is'} assumed — no file of this device declares its
-            condition; declare it, or designate one</span
-          >
-        {/if}
-        {#if multi && f.nominalPassedOver?.length}
-          <!-- Why the automatic rule did not pick a member that reads as tt at 27 °C: its file did
-               not declare that condition, and another member declares its own. -->
-          <span class="fw info" data-nominal-passed-over
-            >{f.nominalPassedOver.map((t) => conditionLabel(t)).join(', ')}
-            {f.nominalPassedOver.length > 1 ? 'are' : 'is'} not chosen as nominal automatically: {f
-              .nominalPassedOver.length > 1
-              ? 'their files do'
-              : 'its file does'} not declare that condition, and another table of this device declares
-            its own — designate {f.nominalPassedOver.length > 1 ? 'one' : 'it'} if it is the nominal</span
-          >
-        {/if}
-        {#each qa as w}
-          <span class="fw {w.severity}" title={w.location ?? ''}>{w.rule}: {w.message}</span>
-        {/each}
-      </span>
-    {/each}
-    {#each benchQA as w}
-      <span class="fw {w.severity}" title={w.location ?? ''}>{w.rule}: {w.message}</span>
-    {/each}
-    <button
-      class="dcond"
-      onclick={openConditions}
-      data-open-conditions
-      title="see and change the device and condition of every loaded table">conditions…</button
-    >
-    <button
-      class="dclear"
-      onclick={clearAll}
-      title="remove every loaded device and delete the locally stored copies">clear all</button
-    >
-    <!-- What this browser holds: listed, item by item and deletable, in Settings. -->
-    <button
-      class="stored"
-      onclick={() => openSettings('stored')}
-      title={CONTROL_HELP.storedList}
-      data-stored-list
-      >stored: {storedRows.length
-        ? `${storedRows.length} ${storedRows.length === 1 ? 'table' : 'tables'} · ${formatQuantity(storedBytes, 'B')}`
-        : 'nothing'}</button
-    >
-  </nav>
-{/if}
-
-{#if userSheets().length || droppedUserSheets().length}
-  <nav class="devices usheets" aria-label="imported sheets">
-    <span class="dlabel">sheets</span>
-    <Help text={CONTROL_HELP.userSheets} />
-    {#each userSheets() as s (s.name)}
-      <span class="dev">
-        <span class="dname" title={s.doc.title}>{s.name}</span>
-        <!-- Restored from storage with pieces this build could not read: not offered or resolved
-             by reference, and kept as stored, so the loss never replaces the saved document. -->
-        {#if s.lost}<i class="fw error" data-sheet-lost
-            >not offered — the stored copy could not be read whole: {s.lost.join(', ')}</i
-          >{/if}
-        <button
-          class="drm"
-          onclick={() => removeUserSheet(s.name)}
-          title="Remove this sheet from the library. Designs that refer to it can no longer be calculated."
-          aria-label="remove sheet">×</button
-        >
-      </span>
-    {/each}
-    <!-- Stored entries the loader could not take in: kept as stored and written back with the
-         library, so nothing stored is lost; listed so their absence is not silent. -->
-    {#each droppedUserSheets() as d, i (i)}
-      <i class="fw warning" data-sheet-dropped>not in the library: {d.why}</i>
-    {/each}
-  </nav>
-{/if}
-
 {#if device}
   <!-- The app's views. Each takes the full width under the bench. -->
   <div class="approw">
@@ -2272,96 +2196,115 @@
         >
       {/each}
     </div>
-    <!-- Opens a sheet in the sheets view, from whichever view is shown. -->
-    <button class="btn addsheet" onclick={() => addSheetPanel()} title={CONTROL_HELP.sheet}
-      >+ sheet</button
-    >
+    <!-- Opens another sheet; offered where the sheets are. -->
+    {#if view === 'sheets'}
+      <button class="btn addsheet" onclick={() => addSheetPanel()} title={CONTROL_HELP.sheet}
+        >+ sheet</button
+      >
+    {/if}
   </div>
 {/if}
-<!-- The sweep and bias every chart is drawn against, and the sizer sizes at: under the tabs of
-     the views that read them. -->
-{#if dashboard && (view === 'viewer' || view === 'sizer')}
+<!-- One row of the controls every chart reads, under the tabs of the views that read them: the
+     device, the bias fields, the sweep and the dashboard's own actions. The sizer reads only the
+     bias. It wraps on a narrow window. -->
+{#if dashboard && device && (view === 'viewer' || view === 'sizer')}
+  {@const d = dashboard}
   <div class="viewbar" data-viewbar>
-    <!-- The sizer reads the bias, not the sweep. -->
     {#if view === 'viewer'}
-      <label class="axis"
-        >sweep
+      <label class="vfld"
+        ><span class="hlab">Device</span>
         <select
-          value={sweep}
-          onchange={(e) => dashboard && (dashboard.sweep = e.currentTarget.value)}
+          class="sel"
+          value={primaryDevice?.deviceUid}
+          onchange={(e) => pickDevice(e.currentTarget.value)}
+          data-device-select
         >
+          {#each deviceOptions(devices) as o, i (o.binding)}<option value={devices[i].deviceUid}
+              >{o.label}</option
+            >{/each}
+        </select>
+      </label>
+    {/if}
+    {#each shownBiasAxes as a (a.name)}
+      {@const lo = a.values[0]}
+      {@const hi = a.values[a.values.length - 1]}
+      <label class="fld vfld" data-bias={a.name} title={CONTROL_HELP.bias}
+        ><span class="k">{@html qLabel(a.name)} <span class="u">{axisUnit(a.name)}</span></span
+        ><input
+          class="num"
+          value={formatEng(sharedBias[a.name])}
+          onchange={(e) =>
+            commitEng(e.currentTarget, sharedBias[a.name], (v) => {
+              if (v == null) return;
+              // The tables hold the bias they were swept over: a value past an end reads that end.
+              const at = Math.min(Math.max(v, Math.min(lo, hi)), Math.max(lo, hi));
+              sharedBias[a.name] = at;
+              e.currentTarget.value = formatEng(at);
+            })}
+          aria-label={`${a.name} for every chart`}
+        /></label
+      >
+    {/each}
+    {#if view === 'viewer'}
+      <label class="vfld axis"
+        ><span class="hlab">Sweep</span>
+        <select class="sel" value={sweep} onchange={(e) => (d.sweep = e.currentTarget.value)}>
           {#each multiAxes as ax}<option value={ax}>{ax}</option>{/each}
         </select>
       </label>
-      <Help text={CONTROL_HELP.sweep} />
-      {#if dashboard.sweep !== sweep}<span class="sweepnote" data-sweep-note
-          >{dashboard.sweep} is not swept by this device — {sweep} is used, and the layout keeps {dashboard.sweep}</span
+      {#if d.sweep !== sweep}<span class="sweepnote" data-sweep-note
+          >{d.sweep} is not swept by this device — {sweep} is used, and the layout keeps {d.sweep}</span
         >{/if}
-    {/if}
-    {#each shownBiasAxes as a}
-      <label class="slider">
-        {a.name}
-        <input
-          type="range"
-          min={a.values[0]}
-          max={a.values[a.values.length - 1]}
-          step={niceStep(a.values[0], a.values[a.values.length - 1])}
-          bind:value={sharedBias[a.name]}
-        />
-        <span class="val">{formatEng(sharedBias[a.name])}{axisUnit(a.name)}</span>
-        <Help text={CONTROL_HELP.bias} />
-      </label>
-    {/each}
-  </div>
-{/if}
-{#if dashboard && activeTab && (view === 'viewer' || !device)}
-  {@const d = dashboard}
-  <div
-    class="tabs"
-    role="tablist"
-    aria-label="dashboard tabs"
-    tabindex={-1}
-    bind:this={tabsNav}
-    onkeydown={onTabsKey}
-  >
-    {#each d.tabs as tab, i}
-      {#if renaming === i}
-        <input
-          class="tab tabedit"
-          value={tab.name}
-          onkeydown={(e) => onRenameKey(e, i)}
-          onblur={(e) => {
-            if (renaming === i) endRename(i, (e.currentTarget as HTMLInputElement).value);
-          }}
-          use:focusSelect
-        />
-      {:else}
-        <button
-          class="tab"
-          class:on={i === d.activeTab}
-          role="tab"
-          aria-selected={i === d.activeTab}
-          tabindex={i === d.activeTab ? 0 : -1}
-          onclick={() => (d.activeTab = i)}
-          ondblclick={() => (renaming = i)}
-          title="double-click or F2 to rename">{tab.name}</button
+      <span class="grow"></span>
+      <!-- The dashboard's own actions in one menu: its tabs, a panel from a template or blank. -->
+      <details class="dashmenu" data-dash-menu bind:this={dashMenu}>
+        <summary class="btn">{activeTab && d.tabs.length > 1 ? activeTab.name : 'Charts'} ▾</summary
         >
-      {/if}
-    {/each}
-    <button class="tab add" onclick={addTab} title="add tab">+</button>
-    <span class="grow"></span>
-    <span class="cols">
-      <button class="btn" onclick={() => setCols(-1)} title="fewer columns">−</button>
-      {activeTab.cols} col
-      <button class="btn" onclick={() => setCols(1)} title="more columns">+</button>
-    </span>
-    <select class="btn tpl" onchange={addFromTemplate} title={CONTROL_HELP.template}>
-      <option value="" selected>+ panel from…</option>
-      {#each templateOptions as { t, i }}<option value={i}>{t.name}</option>{/each}
-    </select>
-    <button class="btn" onclick={() => addPanel()} title="add a blank panel">+ panel</button>
-    {#if d.tabs.length > 1}
-      <button class="btn" onclick={() => removeTab(d.activeTab)}>remove tab</button>
+        <div class="dmenu">
+          <div
+            class="tabs"
+            role="tablist"
+            aria-label="dashboard tabs"
+            tabindex={-1}
+            bind:this={tabsNav}
+            onkeydown={onTabsKey}
+          >
+            {#each d.tabs as tab, i}
+              {#if renaming === i}
+                <input
+                  class="tab tabedit"
+                  value={tab.name}
+                  onkeydown={(e) => onRenameKey(e, i)}
+                  onblur={(e) => {
+                    if (renaming === i) endRename(i, (e.currentTarget as HTMLInputElement).value);
+                  }}
+                  use:focusSelect
+                />
+              {:else}
+                <button
+                  class="tab"
+                  class:on={i === d.activeTab}
+                  role="tab"
+                  aria-selected={i === d.activeTab}
+                  tabindex={i === d.activeTab ? 0 : -1}
+                  onclick={() => (d.activeTab = i)}
+                  ondblclick={() => (renaming = i)}
+                  title="double-click or F2 to rename">{tab.name}</button
+                >
+              {/if}
+            {/each}
+            <button class="tab add" onclick={addTab} title="add tab">+</button>
+          </div>
+          <select class="btn tpl" onchange={addFromTemplate} title={CONTROL_HELP.template}>
+            <option value="" selected>+ panel from…</option>
+            {#each templateOptions as { t, i }}<option value={i}>{t.name}</option>{/each}
+          </select>
+          <button class="btn" onclick={() => addPanel()} title="add a blank panel">+ panel</button>
+          {#if d.tabs.length > 1}
+            <button class="btn" onclick={() => removeTab(d.activeTab)}>remove tab</button>
+          {/if}
+        </div>
+      </details>
     {/if}
   </div>
 {/if}
@@ -2416,7 +2359,6 @@
       role="tabpanel"
       aria-labelledby="view-viewer"
       hidden={view !== 'viewer'}
-      style:--cols={activeTab.cols}
     >
       {#each activeTab.panels as cfg (cfg.id)}
         <Panel
@@ -2431,6 +2373,7 @@
           {styleVersion}
           onChange={(patch) => changePanel(cfg, patch)}
           onRemove={() => removePanel(cfg.id)}
+          {overlayMenu}
         />
       {/each}
       {#if activeTab.panels.length === 0}
@@ -2448,7 +2391,7 @@
       hidden={view !== 'sheets'}
     >
       {#if dd.sheets.length}
-        <div class="grid" style:--cols={1}>
+        <div class="grid">
           {#each dd.sheets as cfg, i (cfg.id)}
             <div class="sheetslot" hidden={i !== dd.activeSheet}>
               <Panel
@@ -2542,6 +2485,52 @@
     flex-wrap: wrap;
     gap: var(--s-1);
   }
+  .hgrp .chip.cond {
+    cursor: pointer;
+    background: none;
+  }
+  .hgrp .chip.cond:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  .star {
+    color: var(--near);
+    margin-right: var(--s-0);
+  }
+  .condmenu {
+    position: relative;
+  }
+  .cmenu {
+    position: absolute;
+    top: calc(100% + var(--s-1));
+    left: 0;
+    z-index: 25;
+    display: flex;
+    flex-direction: column;
+    min-width: 16rem;
+    padding: var(--s-1);
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+    background: var(--bg);
+    box-shadow: 0 4px 16px var(--shadow);
+  }
+  .cmenu button {
+    font: var(--t-row);
+    text-align: left;
+    padding: var(--s-1) var(--s-2);
+    border: 0;
+    border-radius: 4px;
+    background: none;
+    color: var(--ink);
+    cursor: pointer;
+  }
+  .cmenu button:hover:not(:disabled) {
+    background: var(--accent-tint);
+  }
+  .cmenu button:disabled {
+    color: var(--faint);
+    cursor: default;
+  }
   .hlab {
     font-size: 0.6875rem;
     color: var(--faint);
@@ -2572,17 +2561,40 @@
   .axis select {
     font: inherit;
   }
-  .slider {
+  .vfld {
     display: inline-flex;
     align-items: center;
-    gap: 0.35rem;
+    gap: var(--s-1);
   }
-  .slider input {
-    width: 8rem;
+  .vfld .num {
+    width: 5rem;
   }
-  .slider .val {
-    font-family: var(--mono);
-    min-width: 3.5rem;
+  .dashmenu {
+    position: relative;
+  }
+  .dashmenu > summary {
+    list-style: none;
+    cursor: pointer;
+  }
+  .dmenu {
+    position: absolute;
+    right: 0;
+    top: calc(100% + var(--s-1));
+    z-index: 25;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--s-1);
+    min-width: 14rem;
+    padding: var(--s-2);
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+    background: var(--bg);
+    box-shadow: 0 4px 16px var(--shadow);
+  }
+  .dmenu .tabs {
+    border-bottom: 0;
+    padding: 0;
   }
   .grow {
     flex: 1 1 auto;
@@ -2621,13 +2633,6 @@
     display: inline-flex;
     align-items: baseline;
     gap: 0.45rem;
-  }
-  .keepnext {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.2rem;
-    font-size: 0.85em;
-    color: var(--muted);
   }
   .qa {
     display: flex;
@@ -2841,6 +2846,16 @@
     top: 0.5rem;
     right: 0.75rem;
   }
+  /* Something is kept in this browser: listed under Settings > Stored data. */
+  .storedot {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+  }
   .main {
     flex: 1 1 auto;
     min-height: 0;
@@ -2856,7 +2871,9 @@
     min-width: 0;
     min-height: 0;
     display: grid;
-    grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+    /* The column count follows the width: as many panels across as fit at a readable size. */
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 34rem), 1fr));
+    align-content: start;
     gap: 0.5rem;
     padding: 0.5rem;
     overflow: auto;
@@ -2927,184 +2944,6 @@
     border-radius: 4px 4px 0 0;
     padding: 0.1rem 0.6rem;
     width: 7rem;
-  }
-  .cols {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.3rem;
-    font-family: var(--mono);
-    font-size: 0.85em;
-    color: var(--muted);
-  }
-  .devices {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-    flex-wrap: wrap;
-    padding: 0.3rem 0.75rem;
-    font-family: var(--mono);
-    font-size: 0.8rem;
-    border-bottom: 1px solid var(--rule);
-  }
-  .devices .dlabel {
-    color: var(--faint);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    font-size: 0.72rem;
-  }
-  .dev {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.25rem;
-    border: 1px solid var(--rule);
-    border-radius: 5px;
-    padding: 0.05rem 0.3rem;
-  }
-  /* A device groups its conditions; with only one it adds nothing and draws nothing. */
-  .fam {
-    display: inline-flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 0.25rem 0.4rem;
-  }
-  .fam.multi {
-    border: 1px dashed var(--rule);
-    border-radius: 7px;
-    padding: 0.1rem 0.35rem;
-  }
-  .fname {
-    font-weight: 600;
-  }
-  .fov {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.15rem;
-    color: var(--muted);
-  }
-  .dprov {
-    font-style: normal;
-    color: var(--faint);
-    font-size: 0.92em;
-  }
-  .fw {
-    max-width: 42rem;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .fw.error {
-    color: var(--fail);
-  }
-  .fw.warning {
-    color: var(--near);
-  }
-  .dnom {
-    cursor: pointer;
-    font: inherit;
-    font-size: 0.92em;
-    color: var(--faint);
-    background: none;
-    border: 1px solid var(--rule);
-    border-radius: 999px;
-    padding: 0 0.35rem;
-  }
-  .dnom.on {
-    color: var(--ink);
-    border-color: var(--field-edge);
-  }
-  .dev.active {
-    border-color: var(--field-edge);
-    background: var(--sunk);
-  }
-  .dname {
-    cursor: pointer;
-    font: inherit;
-    color: inherit;
-    background: none;
-    border: none;
-    padding: 0.05rem 0.1rem;
-  }
-  .dname.active {
-    font-weight: 600;
-  }
-  .dov {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.15rem;
-    color: var(--muted);
-  }
-  .dov input:disabled {
-    color: var(--faint);
-    background: var(--sunk);
-    border-color: var(--rule);
-  }
-  .dclear,
-  .dcond {
-    cursor: pointer;
-    font: inherit;
-    font-size: calc(0.72rem * var(--text-scale, 1));
-    color: var(--faint);
-    background: none;
-    border: 1px solid var(--rule);
-    border-radius: 999px;
-    padding: 0 0.5rem;
-    margin-left: 0.4rem;
-  }
-  .dclear:hover,
-  .dcond:hover {
-    color: var(--ink);
-  }
-  /* Where a table lives. Stored is the quiet case; session only is marked on the chip itself
-     (dashed outline) and on this pill, since it is the one that disappears on reload. */
-  .dret {
-    cursor: pointer;
-    font: inherit;
-    font-size: 0.92em;
-    color: var(--faint);
-    background: none;
-    border: 1px solid var(--rule);
-    border-radius: 999px;
-    padding: 0 0.35rem;
-  }
-  .dret:hover {
-    color: var(--ink);
-  }
-  .dret.session {
-    color: var(--near);
-    border-color: currentColor;
-  }
-  .dev.session {
-    border-style: dashed;
-    border-color: var(--near);
-  }
-  .stored {
-    margin-left: 0.4rem;
-    cursor: pointer;
-    font: inherit;
-    font-size: calc(0.72rem * var(--text-scale, 1));
-    color: var(--faint);
-    background: none;
-    border: 0;
-    padding: 0;
-  }
-  .stored:hover {
-    color: var(--ink);
-    text-decoration: underline;
-  }
-  .drm {
-    cursor: pointer;
-    font: inherit;
-    color: var(--faint);
-    background: none;
-    border: none;
-    padding: 0 0.15rem;
-  }
-  .drm:hover {
-    color: var(--ink);
-  }
-  /* imported-sheet chips reuse the device-chip look; the name is a label, not a button */
-  .usheets .dname {
-    cursor: default;
   }
   .drophint {
     position: absolute;

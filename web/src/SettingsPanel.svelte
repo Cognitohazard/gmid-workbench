@@ -29,7 +29,12 @@
   import { CONTROL_HELP } from './help';
   import { FONT_RANGE, TEXT_SCALE_RANGE, type Settings, type Theme } from './settings';
   import { KEY_LABELS, storedKeys } from './storage';
-  import { removeUserSheet, userSheetBytes, userSheets } from './sheetlib.svelte';
+  import {
+    droppedUserSheets,
+    removeUserSheet,
+    userSheetBytes,
+    userSheets,
+  } from './sheetlib.svelte';
 
   let {
     open = $bindable(false),
@@ -316,6 +321,9 @@
             </div>
           {:else}
             <p class="none">No sheet has been imported.</p>
+          {/each}
+          {#each droppedUserSheets() as d, i (i)}
+            <p class="none dropped" data-sheet-dropped>Not in the library: {d.why}</p>
           {/each}
 
           <h4 class="sh">
@@ -672,5 +680,8 @@
     .k {
       width: 100%;
     }
+  }
+  .dropped {
+    color: var(--near);
   }
 </style>
