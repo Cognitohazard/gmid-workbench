@@ -842,6 +842,18 @@
   };
   /** A verdict word as the first word of a sentence. */
   const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+  /** A range end's sentence inside its own chip, which already names the end in its readable form
+   *  ("CM_dc = 1 V"): the end's bare name ("CM_dc=lo") is left out, and the space it held with it. */
+  const unnamedEnd = (l: Line, name: string): Line => {
+    const k = l.findIndex((s) => s.kind !== 'text' && s.text === name);
+    if (k < 0) return l;
+    const before = l[k - 1];
+    return [
+      ...l.slice(0, Math.max(0, k - 1)),
+      ...(before ? [{ ...before, text: before.text.replace(/ $/, '') }] : []),
+      ...l.slice(k + 1),
+    ];
+  };
   /** A line set inside a chip after a name: its opening word in lower case where it opens with
    *  plain text ("range end … is not calculated"); a name keeps its case. */
   const lowerLead = (l: Line): Line => {
@@ -4249,7 +4261,7 @@
               >
               {endName(e.name)}{#if rangeEndWarns(e).length || e.assumedSource?.length}&nbsp;⚠{/if}
               {#if v === 'compliant'}<i>{rangeEndSolved(e)}</i>{:else if lines.length}<i
-                  >{@render line(v ? lines[0] : lowerLead(lines[0]))}</i
+                  >{@render line(v ? lines[0] : unnamedEnd(lowerLead(lines[0]), e.name))}</i
                 >{/if}
             </span>
           {/each}

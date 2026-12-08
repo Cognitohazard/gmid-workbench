@@ -1775,7 +1775,8 @@ test('operating range: a range end that was not run reads as a question nobody a
     await expect(chips.nth(i)).toHaveAttribute('data-verdict', 'not-calculated');
     // Said once, in the chip's sentence, after the mark.
     await expect(chips.nth(i)).toContainText('—');
-    await expect(chips.nth(i)).toContainText('is not calculated');
+    // The chip names its end once, in the readable form it opens with.
+    await expect(chips.nth(i)).toContainText('range end is not calculated');
     await expect(chips.nth(i)).not.toContainText('non-compliant');
     await expect(chips.nth(i)).not.toContainText('✗');
   }
