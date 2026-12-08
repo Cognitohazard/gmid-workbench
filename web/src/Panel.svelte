@@ -1207,6 +1207,16 @@
     border-radius: 6px;
     box-shadow: 0 4px 14px var(--shadow);
   }
+  /* On a phone the list spans the window, so it never opens past the left edge. */
+  @media (max-width: 600px) {
+    .ovlist {
+      position: fixed;
+      left: 16px;
+      right: 16px;
+      top: auto;
+      min-width: 0;
+    }
+  }
   .ovgroup + .ovgroup {
     margin-top: 0.4rem;
   }
