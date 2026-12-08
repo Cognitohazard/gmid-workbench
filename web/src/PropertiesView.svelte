@@ -11,10 +11,38 @@
     type PropertySensitivities,
   } from '@gmid/mostab-core';
   import { CONTROL_HELP } from './help';
-  import { isRatioZero, signedRatio } from './labels';
+  import { isRatioZero, qLabel, rowLabels, signedRatio } from './labels';
   import Why from './Why.svelte';
 
-  let { view }: { view: PropertySensitivities } = $props();
+  let {
+    view,
+    checkText,
+    isCheck,
+  }: {
+    view: PropertySensitivities;
+    /** A requirement or check in the words the panel shows it in. */
+    checkText?: (id: string) => string;
+    /** Whether a refused row is a requirement or check, not a result. */
+    isCheck?: (name: string) => boolean;
+  } = $props();
+
+  /** The scripting names, shown in place of the readable names on a click. */
+  let showNames = $state(false);
+  /** Every row's readable name, no two alike: a result by its symbol, a block's value as the
+   *  quantity of that block, a requirement or check by the panel's words for it. */
+  const rowNames = $derived.by(() => {
+    const checks = new Set([
+      ...view.rows.checks,
+      ...view.refused.map((r) => r.name).filter((n) => isCheck?.(n)),
+    ]);
+    return rowLabels(
+      [...view.rows.results, ...view.rows.checks, ...view.refused.map((r) => r.name)],
+      (n) => (checks.has(n) && checkText ? checkText(n) : undefined),
+    );
+  });
+  /** A row's name as plain text, as the toggle shows it. */
+  const rowText = (name: string): string =>
+    showNames ? name : (rowNames.get(name)?.plain ?? name);
 
   const held = $derived(view.columns.filter((c) => !c.error));
   /** The columns some formula reads; the others are named in one sentence per device. */
@@ -79,8 +107,26 @@
   }
 </script>
 
+{#snippet rowHead(name: string)}
+  <th data-row={name}
+    >{#if showNames}<code>{name}</code>{:else}<span class="words"
+        >{@html rowNames.get(name)?.html ?? name}</span
+      >{/if}</th
+  >
+{/snippet}
+
 <div class="sview" data-properties-view>
-  <span class="glabel" title={CONTROL_HELP.propertiesView}>results by device property</span>
+  <div class="shead">
+    <span class="glabel" title={CONTROL_HELP.propertiesView}>results by device property</span>
+    <span class="seg"
+      ><button
+        type="button"
+        aria-pressed={showNames}
+        data-show-names
+        onclick={() => (showNames = !showNames)}>scripting names</button
+      ></span
+    >
+  </div>
   <p class="scap" data-properties-statement>
     This view reads the sheet’s formulas. It does not size or solve the circuit again, so it is not
     what the hardware does when a property changes: a real change of gds moves the operating point,
@@ -110,18 +156,22 @@
             </tr>
             <tr>
               <th></th>
-              {#each groups as g}{#each g.columns as c}<th>{c.key}</th>{/each}{/each}
+              {#each groups as g}{#each g.columns as c}<th data-column={c.key}
+                    >{#if showNames}<code>{c.key}</code>{:else}<span class="words"
+                        >{@html qLabel(c.key)}</span
+                      >{/if}</th
+                  >{/each}{/each}
             </tr>
           </thead>
           <tbody>
             {#each view.rows.results as name}
               <tr>
-                <th>{name}</th>
+                {@render rowHead(name)}
                 {#each read as c}
                   {@const x = cell(
                     c,
                     c.results.find((r) => r.name === name),
-                    name,
+                    rowText(name),
                   )}
                   {#if x.text}
                     <td class:zero={x.zero} title={x.why}>{x.text}</td>
@@ -129,7 +179,7 @@
                     <td class="none" data-empty-cell
                       ><Why
                         text={x.why}
-                        about="is {name} empty for {c.key} of {deviceWords(c.device)}"
+                        about="is {rowText(name)} empty for {c.key} of {deviceWords(c.device)}"
                       /></td
                     >
                   {/if}
@@ -138,11 +188,11 @@
             {/each}
             {#each view.rows.checks as id}
               <tr>
-                <th>{id}</th>
+                {@render rowHead(id)}
                 {#each read as c}
                   {@const k = c.checks.find((r) => r.id === id)}
                   {@const right = k?.side === 'right'}
-                  {@const x = cell(c, k, `The ${right ? 'right' : 'left'} side of ${id}`)}
+                  {@const x = cell(c, k, `The ${right ? 'right' : 'left'} side of ${rowText(id)}`)}
                   {#if x.text}
                     <td class:zero={x.zero} title={x.why}
                       >{x.text}{#if right}<sup>R</sup>{/if}</td
@@ -151,7 +201,7 @@
                     <td class="none" data-empty-cell
                       ><Why
                         text={x.why}
-                        about="is {id} empty for {c.key} of {deviceWords(c.device)}"
+                        about="is {rowText(id)} empty for {c.key} of {deviceWords(c.device)}"
                       /></td
                     >
                   {/if}
@@ -160,10 +210,10 @@
             {/each}
             {#each view.refused as r}
               <tr class="refused">
-                <th>{r.name}</th>
+                {@render rowHead(r.name)}
                 <!-- One reason for the row, opened by a click; the rest of the row stays empty. -->
                 <td class="none" data-refused={r.name} colspan={read.length}
-                  ><Why text={r.why} about="is {r.name} not read" /></td
+                  ><Why text={r.why} about="is {rowText(r.name)} not read" /></td
                 >
               </tr>
             {/each}
@@ -242,5 +292,15 @@
   /* A refused row's one reason reads from the left, under the row's name. */
   td[data-refused] {
     text-align: left;
+  }
+  .shead {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+  /* Names in words read in the text face; a scripting name stays in the code face. */
+  .words {
+    font-family: var(--sans);
   }
 </style>

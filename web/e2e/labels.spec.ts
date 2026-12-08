@@ -88,6 +88,22 @@ test('sensitivity: the margin column names its unit and reads one way; values ca
   expect(new Set(names).size).toBe(names.length);
   await expect(decisions.locator('th[data-result="cgg_in"]')).toHaveText('Cgg,in');
   await expect(decisions.locator('th[data-result="in__cgg"]')).toHaveText('Cgg of in');
+
+  // The device-property table names its rows and columns the same way, no two rows alike: a
+  // block's value as the quantity of that block, a requirement by the panel's label for it, each
+  // column by its symbol. The toggle shows the scripting names.
+  await sp.locator('[data-properties-button]').click();
+  const props = sp.locator('[data-properties-view]');
+  await expect(props).toBeVisible();
+  const rows = await props.locator('tbody th').allInnerTexts();
+  expect(rows.length).toBeGreaterThan(10);
+  expect(new Set(rows).size).toBe(rows.length);
+  await expect(props.locator('th[data-row="in__gm"]')).toHaveText('gm of in');
+  await expect(props.locator('th[data-row="gain-spec"]')).not.toContainText('gain-spec');
+  await expect(props.locator('th[data-column="cgg"]').first().locator('sub')).toHaveText('gg');
+  await props.locator('[data-show-names]').click();
+  await expect(props.locator('th[data-row="gain-spec"]')).toHaveText('gain-spec');
+  await expect(props.locator('th[data-column="cgg"]').first()).toHaveText('cgg');
 });
 
 test('corners: over several conditions the list names every corner the count counts', async ({

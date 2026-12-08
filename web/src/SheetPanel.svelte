@@ -3890,7 +3890,11 @@
       <DecisionsView rows={sens} doc={cfg} />
     {/if}
     {#if propsShot}
-      <PropertiesView view={propsShot.view} />
+      <PropertiesView
+        view={propsShot.view}
+        checkText={checkIdText}
+        isCheck={(n) => !!result?.checks.some((c) => c.id === n)}
+      />
     {/if}
 
     {#if cfg.description}

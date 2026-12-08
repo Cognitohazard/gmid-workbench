@@ -270,20 +270,27 @@ const htmlPlain = (html: string): string =>
  * Readable names for the rows of a table of a sheet's results, one per name, no two alike. A
  * sheet's own result reads as its symbol (`cgg_in` → C_gg,in); a value a block provides reads as
  * the block's quantity of that block, as the sheet's own labels say it (`in__cgg` → C_gg of in), so
- * it is never taken for a result of the sheet. Where two names would still read alike, each of
+ * it is never taken for a result of the sheet. A name `words` gives words for (a requirement, by
+ * the label the panel shows) reads as those words. Where two names would still read alike, each of
  * them carries its scripting name after it. `html` is markup for {@html}; `plain` the same words
  * for a title or an accessible name.
  */
-export function rowLabels(names: readonly string[]): Map<string, { html: string; plain: string }> {
+export function rowLabels(
+  names: readonly string[],
+  words?: (name: string) => string | undefined,
+): Map<string, { html: string; plain: string }> {
   const out = new Map<string, { html: string; plain: string }>();
   for (const name of names) {
     const sep = name.lastIndexOf(PROVIDE_SEP);
+    const said = words?.(name);
     const html =
-      sep > 0
-        ? `${qLabel(name.slice(sep + PROVIDE_SEP.length))} of ${escapeHtml(
-            name.slice(0, sep).split(PROVIDE_SEP).join('.'),
-          )}`
-        : qLabel(name);
+      said !== undefined
+        ? escapeHtml(said)
+        : sep > 0
+          ? `${qLabel(name.slice(sep + PROVIDE_SEP.length))} of ${escapeHtml(
+              name.slice(0, sep).split(PROVIDE_SEP).join('.'),
+            )}`
+          : qLabel(name);
     out.set(name, { html, plain: htmlPlain(html) });
   }
   const seen = new Map<string, number>();

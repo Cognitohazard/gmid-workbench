@@ -43,4 +43,13 @@ describe('rowLabels', () => {
     expect(new Set(plain).size).toBe(names.length);
     expect(l.get('a__b__vgs')?.plain).toBe('VGS of a.b');
   });
+
+  it('reads a requirement by its words, and keeps names apart from the words', () => {
+    const words = (n: string) => (n === 'gain-spec' ? 'gain' : n === 'g2' ? 'gain' : undefined);
+    const l = rowLabels(['gain-spec', 'g2', 'Av', 'x<y'], words);
+    expect(l.get('Av')?.plain).toBe('Av');
+    expect(l.get('gain-spec')?.plain).toBe('gain (gain-spec)');
+    expect(l.get('g2')?.plain).toBe('gain (g2)');
+    expect(l.get('x<y')?.html).toBe('x&lt;y');
+  });
 });

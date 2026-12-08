@@ -81,7 +81,7 @@
     const c = displayConversion(p?.unit, p?.displayUnit);
     if (!c) return spaced(fieldText(step, p?.unit));
     const d = c.to(v + step) - c.to(v);
-    return Number.isFinite(d) ? formatTick(d, 3) : '';
+    return Number.isFinite(d) ? spaced(formatTick(d, 3)) : '';
   };
 
   /** The requirement columns: the limiting check first, then every other top-level requirement
@@ -221,7 +221,7 @@
                   >{unitOf(k.row.param)}</span
                 >{/if}{#if k.row.error}<Why
                   text={k.row.error}
-                  about="the note on {knobText(k.row.param)}"
+                  about="{knobText(k.row.param)} has a note"
                 />{/if}</td
             >
             <td data-value>{knobValue(k.row.param, k.row.value)}</td>
