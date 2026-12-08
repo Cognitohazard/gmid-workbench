@@ -50,7 +50,7 @@ describe('validate: vgs step', () => {
     const step = w.find((x) => x.rule === 'vgs-step');
     expect(step).toBeDefined();
     expect(step?.severity).toBe('warning');
-    expect(step?.message).toMatch(/50\.0 mV/);
+    expect(step?.message).toMatch(/vgs step up to 50 mV exceeds 10 mV/);
   });
 
   it('does not flag a 10 mV step', () => {
@@ -319,6 +319,8 @@ describe('validate: unit-vgs', () => {
     const u = w.find((x) => x.rule === 'unit-vgs');
     expect(u).toBeDefined();
     expect(u?.severity).toBe('error');
+    // The value in the prefix that fits it, no bars.
+    expect(u?.message).toBe('vgs reaches 300 V in magnitude — axis is likely in mV, not V');
   });
 });
 
@@ -553,6 +555,8 @@ describe('validate: gm consistency with d(id)/d(vgs)', () => {
     const c = validate(t).find((x) => x.rule === 'gm-consistency');
     expect(c).toBeDefined();
     expect(c?.severity).toBe('warning');
+    // A percentage is set off from its number, as every unit is.
+    expect(c?.message).toMatch(/on \d+ % of a vgs sweep/);
   });
 
   it('is silent when stored gm equals the id derivative', () => {
