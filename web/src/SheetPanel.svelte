@@ -92,6 +92,7 @@
     type Verdict,
     VERDICT_WORDS,
     verdictText,
+    unloadedDevice,
     describe as describeItem,
     failsBrief,
     tightestBrief,
@@ -119,7 +120,7 @@
   } from '@gmid/mostab-core';
   import { untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
-  import { describeBinding, deviceLabel, type Bench } from './families';
+  import { bindingModelName, describeBinding, deviceLabel, type Bench } from './families';
   import { tableUid, verdictLoss, type CornersBefore } from './dashboard';
   import {
     SERIES,
@@ -143,7 +144,7 @@
   } from './labels';
   import SimplifiedReport from './SimplifiedReport.svelte';
   import { CONTROL_HELP, SOLVER_HELP, VERDICT_TITLE, NOT_YET, PARTIAL_VALUES } from './help';
-  import { LOOK, lookOf, type AnyVerdict } from './verdict';
+  import { lookOf, type AnyVerdict } from './verdict';
   import DecisionsView from './DecisionsView.svelte';
   import SweepMap from './SweepMap.svelte';
   import SensitivityView from './SensitivityView.svelte';
@@ -357,6 +358,9 @@
     // verdict's "why" (restatedWarnings).
     return [...foldByBlock(rest), ...collapsed];
   });
+  /** "a", "a and b", "a, b and c". */
+  const andWords = (xs: readonly string[]): string =>
+    xs.length < 2 ? (xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
   /** Warnings that say the same thing of several blocks, folded into one line that names every
    *  block: the same rule and the same words once the block's name is taken out. A line that opens
    *  on the block ("block "ld" names no device…") opens on all of them ("blocks "ldr" and "ld":
@@ -374,15 +378,13 @@
       if (quoted && w.message.includes(quoted)) g.names.push(w.location as string);
       groups.set(key, g);
     }
-    const and = (xs: readonly string[]): string =>
-      xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
     return [...groups.values()].map(({ first, names }) => {
       if (names.length < 2) return first;
       const lead = `block "${names[0]}" `;
-      const all = and(names.map((n) => `"${n}"`));
+      const all = andWords(names.map((n) => `"${n}"`));
       return first.startsWith(lead)
         ? `blocks ${all}: each ${first.slice(lead.length)}`
-        : `${first} (the same for ${and(names.slice(1).map((n) => `"${n}"`))})`;
+        : `${first} (the same for ${andWords(names.slice(1).map((n) => `"${n}"`))})`;
     });
   }
 
@@ -619,6 +621,44 @@
   );
   const refKey = $derived(refRun?.key);
   const evaluated = $derived(refRun?.state === 'evaluated');
+  /** Which blocks a missing device sizes, as the load prompt says it. */
+  const blocksWords = (blocks: readonly string[]): string =>
+    `${blocks.length === 1 ? 'block' : 'blocks'} ${andWords(blocks)} ${blocks.length === 1 ? 'is' : 'are'} sized on it`;
+  /** Each device a block of the sized design names that has no table where the design is sized,
+   *  with the blocks sized on it. The engine sized the design around them, so its verdict is
+   *  undetermined for that reason (its own words follow); the panel leads with what to load. */
+  const missingDevices = $derived.by((): { name: string; blocks: readonly string[] }[] => {
+    const sized = runs.find((r) => r.design === 'sized');
+    // Only a run the engine sized around the missing devices: one refused for another reason too
+    // has no design to say this of, and reads as refused.
+    if (holding || sized?.state !== 'not-evaluated' || !sized.result) return [];
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- scratch for one derivation
+    const by = new Map<string, string[]>();
+    for (const i of sized.issues) {
+      if (i.kind !== 'absent-condition' || i.block === undefined) continue;
+      const name =
+        i.missing === 'device'
+          ? describeBinding(i.device)
+          : `${i.device} at ${condLabel(sized.key)}`;
+      by.set(name, [...(by.get(name) ?? []), ...(i.blocks ?? [i.block])]);
+    }
+    return [...by].map(([name, blocks]) => ({ name, blocks }));
+  });
+  /** The missing devices in a few words, for the badge and the design point: "load pmos_demo · demo_c". */
+  const loadWords = $derived(
+    missingDevices.length ? `load ${andWords(missingDevices.map((m) => m.name))}` : '',
+  );
+  /** What the verdict word carries after it while the design is undetermined for want of a table:
+   *  ": load pmos_demo · demo_c". A decided verdict reads as it always does; the load prompt is
+   *  then the line under it. */
+  const loadContext = (v: string | undefined): string =>
+    loadWords && v === 'undetermined' ? `: ${loadWords}` : '';
+  /** The verdict as the panel reads it under the load prompt: the blocks the prompt names are
+   *  said there once, so their own sentences are not repeated here. */
+  const promptedVerdict = <V extends Verdict<AnyVerdict> | undefined>(v: V): V =>
+    v && missingDevices.length
+      ? ({ ...v, failed: v.failed.filter((f) => !unloadedDevice(f)) } as V)
+      : v;
   /** The reference run's numbers. Absent when a condition was refused before the engine ran —
    *  and then NOTHING fabricates one: the panel shows what it could not evaluate instead. */
   const result = $derived<SheetResult | undefined>(refRun?.result);
@@ -782,7 +822,9 @@
     }
     return distinct(lines);
   };
-  const reasonLines = $derived(reasonOf(shownVerdict, result?.items, result?.rangeEnds));
+  const reasonLines = $derived(
+    reasonOf(promptedVerdict(shownVerdict), result?.items, result?.rangeEnds),
+  );
   /** The run on screen when it started and did not complete: its values are partial. */
   const partialRun = $derived(
     refRun && refRun.state === 'not-evaluated' && refRun.result ? refRun : undefined,
@@ -803,6 +845,13 @@
   };
   /** A verdict word as the first word of a sentence. */
   const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+  /** A line set inside a chip after a name: its opening word in lower case where it opens with
+   *  plain text ("range end … is not calculated"); a name keeps its case. */
+  const lowerLead = (l: Line): Line => {
+    const [first, ...rest] = l;
+    if (first?.kind !== 'text' || !first.text) return l;
+    return [{ ...first, text: first.text.charAt(0).toLowerCase() + first.text.slice(1) }, ...rest];
+  };
   /** The status colour of a verdict word: the shared glyph classes. */
   const WORD_CLASS: Record<string, string> = {
     'v-ok': 'ok',
@@ -881,17 +930,33 @@
     'no-answer': '?',
     'not-run': '–',
   };
+  /** A point's state in the verdict words a design at a point reads: compliant, non-compliant,
+   *  undetermined, or not calculated where no verdict was reached. */
   const POINT_TEXT: Record<PointState, string> = {
-    complies: 'complies',
-    'does-not-comply': 'does not comply',
+    complies: VERDICT_WORDS.compliant,
+    'does-not-comply': VERDICT_WORDS['non-compliant'],
     'no-answer': VERDICT_WORDS.undetermined,
     'not-run': VERDICT_WORDS['not-calculated'],
   };
+  /** The word of one point: its own verdict where the engine reached one (a held point with no
+   *  operating point reads so), else its state's. */
+  const pointWord = (pt: CompliancePoint): string =>
+    pt.verdict ? VERDICT_WORDS[pt.verdict.verdict] : POINT_TEXT[pt.state];
   const POINT_CLASS: Record<PointState, string> = {
     complies: 'ok',
     'does-not-comply': 'no',
     'no-answer': 'skip',
     'not-run': 'skip',
+  };
+  /** A verdict's look, as the single-condition badge reads it (lookOf): the badge over several
+   *  conditions and a corner row take the word's look, never another. */
+  const VERDICT_CLASS: Record<AnyVerdict, string> = {
+    feasible: 'ok',
+    compliant: 'ok',
+    'non-compliant': 'no',
+    infeasible: 'no',
+    'no-operating-point': 'no',
+    undetermined: 'skip',
   };
   const FEAS_CLASS: Record<ConditionAggregate['feasibility'], string> = {
     feasible: 'ok',
@@ -922,19 +987,26 @@
   const feasText = $derived.by((): string => {
     if (holding && single)
       return (
-        `${condLabel(single)}, with ${hardware}` +
-        (heldCentre ? `: ${POINT_TEXT[heldCentre.state]}` : '')
+        `${condLabel(single)}, with ${hardware}` + (heldCentre ? `: ${pointWord(heldCentre)}` : '')
       );
-    // The word of the sized design's verdict (ConditionAggregate.verdict), never another.
-    const verdict = VERDICT_WORDS[agg.verdict?.verdict ?? 'not-calculated'];
-    if (!agg.base) return verdict;
-    if (multi) return `${verdict} at ${condLabel(agg.base)}`;
+    // The word of the sized design's verdict (ConditionAggregate.verdict), never another — or,
+    // where it is undetermined for want of a device's table, what to load.
+    const v = agg.verdict?.verdict;
+    const load = loadContext(v);
+    // With a load request after it, the word leads a sentence: "Undetermined: load …".
+    const verdict = (load ? capital : String)(VERDICT_WORDS[v ?? 'not-calculated']);
+    if (!agg.base) return verdict + load;
+    if (multi) return `${verdict} at ${condLabel(agg.base)}${load}`;
     return nominalKey && sameCondition(agg.base, nominalKey)
-      ? verdict
-      : `${verdict} · sized at ${condLabel(agg.base)}`;
+      ? verdict + load
+      : `${verdict} · sized at ${condLabel(agg.base)}${load}`;
   });
   const feasClass = $derived(
-    holding ? POINT_CLASS[heldCentre?.state ?? 'not-run'] : FEAS_CLASS[agg.feasibility],
+    holding
+      ? POINT_CLASS[heldCentre?.state ?? 'not-run']
+      : agg.verdict
+        ? VERDICT_CLASS[agg.verdict.verdict]
+        : FEAS_CLASS[agg.feasibility],
   );
   /** Whether the badge names the check that binds: on a verdict that fails — the design
    *  infeasible where it is sized, or the held design not complying where it is held. */
@@ -970,11 +1042,16 @@
   const complianceText = $derived.by(() => {
     const { complies, doesNotComply, noAnswer, notRun, total } = agg.compliance;
     const rest = [
-      doesNotComply ? `${doesNotComply} fail` : '',
+      doesNotComply ? `${doesNotComply} ${VERDICT_WORDS['non-compliant']}` : '',
       noAnswer ? `${noAnswer} ${VERDICT_WORDS.undetermined}` : '',
       notRun ? `${notRun} ${VERDICT_WORDS['not-calculated']}` : '',
     ].filter(Boolean);
-    return [`Complies at ${complies} of ${total} corners`, ...rest].join(' · ');
+    // Where no corner was decided, the count says so rather than read as none complying.
+    const head =
+      complies + doesNotComply
+        ? `Complies at ${complies} of ${total} corners`
+        : `0 of ${total} corners decided`;
+    return [head, ...rest].join(' · ');
   });
 
   // ── Range ends, in words. Every place a range end is shown names it the one way the core puts
@@ -1071,7 +1148,7 @@
   };
   /** One point's state in words, with why where it has no check outcomes to read. */
   const pointText = (pt: CompliancePoint): string =>
-    POINT_TEXT[pt.state] + (pt.error ? ` — ${namingRangeEnds(pt.error, endNames)}` : '');
+    pointWord(pt) + (pt.error ? ` — ${namingRangeEnds(pt.error, endNames)}` : '');
   /** The compliance badge's tooltip: what compliance is, then every point that does not comply,
    *  has no answer or was not run, each named where it is. */
   const complianceTitle = $derived(
@@ -1104,10 +1181,9 @@
   const centreCell = (r: ConditionRun): string => {
     const at = r.points[0].state;
     // The run's own verdict, in the core's words: the design's where it was sized there.
-    const v = r.design === 'sized' ? r.result?.verdict?.verdict : undefined;
-    if (r.state === 'evaluated' && v && at !== 'no-answer')
-      return `${LOOK[v].glyph} ${VERDICT_WORDS[v]}`;
-    return `${POINT_MARK[at]} ${POINT_TEXT[at]}`;
+    const v = runVerdict(r);
+    if (v) return `${lookOf(v).glyph} ${VERDICT_WORDS[v]}`;
+    return `${POINT_MARK[at]} ${pointWord(r.points[0])}`;
   };
   /** How many of the row's corners comply — the design point and each range end, the same
    *  corners the "corners checked" total counts — with the worst outcome's mark. */
@@ -1125,7 +1201,13 @@
       .slice(1)
       .map((pt) => `${endName(pt.rangeEnd ?? '')}: ${pointText(pt)}`)
       .join('\n');
-  const runClass = (r: ConditionRun): string => POINT_CLASS[r.points[0].state];
+  /** A row's verdict: the design's where it was sized there, else its centre's own. */
+  const runVerdict = (r: ConditionRun): AnyVerdict | undefined =>
+    r.design === 'sized' ? r.result?.verdict?.verdict : r.points[0].verdict?.verdict;
+  const runClass = (r: ConditionRun): string => {
+    const v = runVerdict(r);
+    return v ? VERDICT_CLASS[v] : POINT_CLASS[r.points[0].state];
+  };
   /** A condition as the corner table writes it: its corner, then its temperature. */
   const condCell = (key: ConditionKey): string => {
     const parts = Object.entries(key).map(([k, v]) =>
@@ -1137,9 +1219,11 @@
    *  has no answer, with its state, and what binds at the design point. The engine's full text
    *  for the row (runDetail) is one click away. */
   const runSummary = (r: ConditionRun): string => {
+    if (r.design === 'sized' && loadContext(r.result?.verdict?.verdict))
+      return `${VERDICT_WORDS.undetermined}${loadContext(r.result?.verdict?.verdict)}`;
     if (r.state === 'not-evaluated' && r.points[0].state !== 'does-not-comply')
       return POINT_TEXT['not-run'];
-    if (r.points[0].error) return POINT_TEXT[r.points[0].state];
+    if (r.points[0].error) return pointWord(r.points[0]);
     const b = r.result && (bindingCheck(r.result) ?? limitingCheck(r.result));
     const ends = r.points
       .map((pt, i) => ({ pt, at: pt.rangeEnd === undefined ? undefined : pointCheck(r, i) }))
@@ -1149,7 +1233,7 @@
       .sort((x, y) => x.at!.marginPct - y.at!.marginPct);
     const end = failing[0] ?? ends[0];
     const endText = end
-      ? `${endName(end.pt.rangeEnd ?? '')}: ${end.at && end.pt.state === 'does-not-comply' ? `${checkIdText(end.at.id)} ${pct(end.at.marginPct)}` : POINT_TEXT[end.pt.state]}`
+      ? `${endName(end.pt.rangeEnd ?? '')}: ${end.at && end.pt.state === 'does-not-comply' ? `${checkIdText(end.at.id)} ${pct(end.at.marginPct)}` : pointWord(end.pt)}`
       : '';
     const centre = b
       ? `${end ? 'with its design values: ' : ''}${checkIdText(b.id)} ${pct(b.marginPct)}`
@@ -2125,7 +2209,7 @@
    *  device where the channel types agree, else a generic nmos / pmos, which a note says. */
   const spiceModel = (d: NetlistDevice): string =>
     d.device
-      ? (bench.deviceOf(d.device)?.device ?? d.device)
+      ? (bench.deviceOf(d.device)?.device ?? bindingModelName(d.device))
       : spiceNamed(d) && primary
         ? primary.device
         : d.polarity === 'p'
@@ -2172,6 +2256,14 @@
         `SPICE reads node names without case, so ${clashes.map((g) => `the wires ${g.join(' and ')}`).join(', and ')} would be one node. Rename one of each in the sheet.`,
       );
     const generic = net.devices.filter((d) => !spiceNamed(d)).map((d) => d.path || 'the sheet');
+    // A device bound to a table that is not loaded is written under its name, and said so.
+    const unloaded = net.devices.flatMap((d) =>
+      d.device && !bench.deviceOf(d.device)
+        ? [
+            `model ${bindingModelName(d.device)} names ${describeBinding(d.device)}, which is not loaded`,
+          ]
+        : [],
+    );
     const failed = (shown?.failed ?? []).flatMap((f) => {
       const item = f.path.length || f.end ? undefined : itemAt(result.items, f);
       const line = item && failsSummary(item);
@@ -2185,6 +2277,7 @@
       ...(failed.length || reasons.length ? { summary: failed[0] ?? reasons.join(' ') } : {}),
       notes: [
         ...failed.slice(1),
+        ...[...new Set(unloaded)],
         ...(generic.length
           ? [
               `written with a generic model name, as no device of its channel type is bound: ${generic.join(', ')}`,
@@ -3174,7 +3267,10 @@
                 : CONTROL_HELP.feasBadge}
             data-feasibility
             data-verdict={v ?? 'not-calculated'}
-            >{look.glyph} {VERDICT_WORDS[v ?? 'not-calculated']}</span
+            >{look.glyph}
+            {(loadContext(v) ? capital : String)(VERDICT_WORDS[v ?? 'not-calculated'])}{loadContext(
+              v,
+            )}</span
           >
           {#if !holding && agg.base && nominalKey && !sameCondition(agg.base, nominalKey)}
             <span class="sheldat" data-badge-stamp>sized at {condLabel(agg.base)}</span>
@@ -3342,6 +3438,17 @@
        the core's words (verdictText, describe). Over several conditions it is the sized design's
        verdict and the count of points it complies at, then the tightest check measured. -->
     <div class="sverdict" data-verdict-sentence>
+      {#if !firstRun && missingDevices.length}
+        <!-- A device the design is sized on has no table here: the action leads, then the verdict. -->
+        <p class="slead sload" data-load-prompt>
+          {#each missingDevices as m (m.name)}<span class="sl"
+              ><b class="vw und">Load {m.name}</b>: {blocksWords(m.blocks)}.</span
+            >{/each}
+          <button type="button" class="btn" onclick={bench.openLoad} data-load-missing
+            >Load tables</button
+          >
+        </p>
+      {/if}
       {#if firstRun}
         <p class="slead"><span class="sbusy">{NOT_YET}</span></p>
       {:else if multi}
@@ -4114,7 +4221,12 @@
       {#if res.rangeEnds?.length}
         <!-- The design point's entry reads the same point the compliance count reads. -->
         {@const dpt = refRun?.points[0]}
-        {@const dv = dpt ? POINT_WORD[dpt.state] : 'not-calculated'}
+        <!-- A centre with no answer whose design verdict is decided reads that verdict. -->
+        {@const dv = !dpt
+          ? 'not-calculated'
+          : dpt.state === 'no-answer' && dpt.verdict
+            ? dpt.verdict.verdict
+            : POINT_WORD[dpt.state]}
         {@const dlook = lookOf(dv === 'not-calculated' ? undefined : dv)}
         {@const dline =
           dpt?.state === 'complies' ? undefined : dpt?.error ? undefined : reasonLines[0]}
@@ -4125,9 +4237,15 @@
           <!-- The design point is a corner too: the compliance count includes it, so the list
                does. -->
           <span class="sedge" data-design-point data-verdict={dv}>
-            <span class="vbadge {dlook.cls}">{dlook.glyph} {VERDICT_WORDS[dv]}</span>
-            {designPointName(res.values)}
-            {#if dline}<i>{@render line(dline)}</i>{:else if dpt?.error}<i>{dpt.error}</i>{/if}
+            <span class="vbadge {dlook.cls}"
+              >{dlook.glyph}
+              {(loadContext(dv) ? capital : String)(VERDICT_WORDS[dv])}{loadContext(dv)}</span
+            >
+            · {designPointName(res.values)}
+            {#if missingDevices.length}<i data-load-short
+                >· blocks {missingDevices.flatMap((m) => m.blocks).join(', ')}</i
+              >{:else if dline}<i>{@render line(dline)}</i>{:else if dpt?.error}<i>{dpt.error}</i
+              >{/if}
           </span>
           {#each res.rangeEnds as e (e.name)}
             {@const lines = rangeEndLines(e)}
@@ -4140,12 +4258,15 @@
               data-corner={e.corner?.map((k) => `${k.param}=${k.end}`).join(',')}
               data-verdict={v ?? 'not-calculated'}
             >
+              <!-- An end not calculated says so once, in its sentence; its tag keeps the mark. -->
               <span class="vbadge {look.cls}"
-                >{look.glyph} {VERDICT_WORDS[v ?? 'not-calculated']}</span
+                >{look.glyph}{v || !lines.length
+                  ? ` ${VERDICT_WORDS[v ?? 'not-calculated']}`
+                  : ''}</span
               >
               {endName(e.name)}{#if rangeEndWarns(e).length || e.assumedSource?.length}&nbsp;⚠{/if}
               {#if v === 'compliant'}<i>{rangeEndSolved(e)}</i>{:else if lines.length}<i
-                  >{@render line(lines[0])}</i
+                  >{@render line(v ? lines[0] : lowerLead(lines[0]))}</i
                 >{/if}
             </span>
           {/each}
@@ -4659,6 +4780,14 @@
   }
   .vw {
     font-weight: 650;
+  }
+  .sload {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: var(--s-2);
+    row-gap: var(--s-1);
+    margin-bottom: var(--s-1);
   }
   .sl + .sl::before {
     content: ' ';

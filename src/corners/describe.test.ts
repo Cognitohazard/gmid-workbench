@@ -1,6 +1,6 @@
 import { describe as group, expect, it } from 'vitest';
 import { generateDemoDevice, scaleQuantities } from '../demo';
-import { lineText, noDesignClause, standardProblems, textOf, type Line } from '../sheet/describe';
+import { lineText, standardProblems, textOf, type Line } from '../sheet/describe';
 import { runSheet, type SheetDoc } from '../sheet';
 import { REFS, sheet, table } from '../sheet/library.fixtures';
 import type { DeviceTable, TableMeta } from '../types';
@@ -245,7 +245,7 @@ group('one point', () => {
   it('reads a range end the engine did not calculate in one sentence, with its own reason', () => {
     const base = runCondition(unreachable(), device, tt, noDevices);
     expect(text(base, 1)).toEqual([
-      'The engine did not calculate range end lo at tt 27 °C, because the design point has no design.',
+      'The engine did not calculate range end lo at tt 27 °C, because the design point is undetermined.',
     ]);
   });
 
@@ -642,7 +642,8 @@ group('the aggregate from real runs', () => {
         ends: base.result?.rangeEnds ?? [],
       };
     };
-    const clause = `The engine did not run ff −40 °C, because ${lineText(noDesignClause())}.`;
+    // None of these is proved to have no design: an undetermined design point says so.
+    const clause = 'The engine did not run ff −40 °C, because the design point is undetermined.';
 
     it('points each range end and the held condition at the search that did not close', () => {
       // An input pair biased so weakly that the tail search reads it beyond its table everywhere.
@@ -697,7 +698,11 @@ group('the aggregate from real runs', () => {
       const { issue, text, ends } = heldOver(doc);
       const device = { kind: 'device', path: [], name: 'givens' };
       expect(issue).toMatchObject({ kind: 'no-design', reason: 'no-design-at-base', on: [device] });
-      expect(text[0]).toBe(clause);
+      // A requirement that fails decides this design point (non-compliant) although its device is
+      // outside its table: the clause names no verdict.
+      expect(text[0]).toBe(
+        'The engine did not run ff −40 °C, because the design point has values the engine could not calculate.',
+      );
       expect(ends[0]).toMatchObject({ state: 'not-run', set: {}, checks: [] });
       expect(ends[0].items).toEqual([
         expect.objectContaining({ status: 'withheld', on: [expect.objectContaining(device)] }),

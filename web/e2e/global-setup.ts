@@ -104,6 +104,7 @@ export default function globalSetup(): void {
   // tt at half the current per unit width, and a second NMOS, nmos_demo_hv, so moving an NMOS
   // there is a choice. demo_c holds one NMOS characterized only from 1 µm to 4 µm and no PMOS: a
   // design typed at 500 nm reads outside its tables, and a PMOS block has nothing to move to.
+  // proc-c-pmos is demo_c's PMOS, kept apart: a test loads it to fill the hole the switch left.
   // They are on the coarse grid: these tests check what the switch says, not the numbers.
   const halfB = scaleQuantities(coarse, { id: 0.5, gm: 0.5, gmb: 0.5, sth: 0.5 });
   const named = (t: DeviceTable, device: string): DeviceTable => ({
@@ -131,6 +132,7 @@ export default function globalSetup(): void {
     'proc-c-nmos.mostab.csv',
     'demo_c',
   );
+  writeFixture(named(signedMirrorDemo(coarse), 'pmos_demo'), 'proc-c-pmos.mostab.csv', 'demo_c');
 }
 
 /** One corner of a device: the same table under another condition, with named quantity columns

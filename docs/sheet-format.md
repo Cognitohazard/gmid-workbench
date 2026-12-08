@@ -811,9 +811,14 @@ README's *Scripting the core*).
   contents, so it is not something to write by hand.
 
 Any other string — a free key such as `"pmos"` that runs from a script — names nothing the app
-knows. The sheet is not evaluated: it reports that the block names a device that is not loaded,
-and the block's menu, where it has one (below), shows the binding as *(not loaded)*. Picking a
-device from the menu rewrites the binding in the `family:` form.
+knows. A block whose device is not loaded, or has no table at the condition the design is sized
+at, is not sized: the engine sizes the rest of the design, withholds that block and everything
+that reads it, and the design is undetermined, with the block named as the reason — the same
+verdict `runSheet` gives for the sheet with that device missing. The app leads with the device to
+load and the blocks sized on it, and runs the sheet again once that table is loaded. A condition
+the design is only held at is not run at all while one of its devices is missing. The block's
+menu, where it has one (below), shows the binding as *(not loaded)*. Picking a device from the
+menu rewrites the binding in the `family:` form.
 
 **Which blocks the menu can rebind.** Every block whose entry is part of the open sheet has a
 device menu, at any depth, including a block nested inside another embedded block. Left unset, a

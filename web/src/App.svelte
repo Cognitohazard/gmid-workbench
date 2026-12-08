@@ -291,6 +291,7 @@
     setCorners: (c: CornerSelection) => {
       if (dashboard) dashboard.corners = c;
     },
+    openLoad: () => fileInput?.click(),
   });
   // Position of a table in `tables` — the header and the menus show devices and conditions, but
   // select/overlay/remove still address the flat list.

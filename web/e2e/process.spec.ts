@@ -218,9 +218,10 @@ test('a value outside the new tables turns amber; a missing polarity leaves bloc
   );
   // The unbound blocks name the counterpart that is not loaded, and the sheet cannot be decided.
   await expect(block(sp, 'ld').locator('.dsel option:checked')).toContainText('not loaded');
-  // The message names that device the way the app names a device, never by its stored key.
+  // The engine's message names that device the way the app names a device, never by its stored
+  // key.
   await expect(
-    sp.getByText(/names device "pmos_demo · demo_c", which is not loaded/).first(),
+    sp.getByText(/block "ldr": device "pmos_demo · demo_c" has no table loaded/).first(),
   ).toBeVisible();
   expect(await sp.innerText()).not.toContain('family:');
   // A block's device label is read whole: the box is at least as wide as the name it shows, at
@@ -268,6 +269,114 @@ test('a value outside the new tables turns amber; a missing polarity leaves bloc
   await lin.press('Enter');
   await expect(lin).not.toHaveClass(/\bout\b/);
   await expect(sp.locator('[data-param="L_tail"] input.num')).toHaveClass(/\bout\b/);
+});
+
+test('a block whose device is not loaded: the sheet asks for it, and runs again once it is loaded', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await load(page, ...A, 'proc-c-nmos');
+  const sp = await otaOnPmos(page);
+  await process(page, 'demo_c').click();
+  await expect(banner(page)).toContainText('so ldr, ld are left unbound');
+
+  // The design is sized around the two blocks and is undetermined, as a script reads it; the
+  // badge, the verdict line and the design point say which device to load, and the engine's
+  // reason follows the action.
+  const badge = sp.locator('[data-feasibility]').first();
+  await expect(badge).toHaveAttribute('data-verdict', 'undetermined');
+  await expect(badge).toContainText('Undetermined: load pmos_demo · demo_c');
+  const prompt = sp.locator('[data-load-prompt]');
+  await expect(prompt).toContainText('Load pmos_demo · demo_c: blocks ldr and ld are sized on it.');
+  await expect(sp.locator('[data-verdict-sentence]')).toContainText('Undetermined at tt');
+  // The verdict line names the load once, in the prompt: no block's own "cannot read" sentence,
+  // and no fix of a consequence ("Define …"). A cause of its own, the bias part's length, stays.
+  await expect(sp.locator('[data-verdict-sentence]')).not.toContainText('cannot read block');
+  await expect(sp.locator('[data-verdict-sentence]')).not.toContainText('Define');
+  await expect(sp.locator('[data-verdict-sentence]')).toContainText('outside its table');
+  const centre = sp.locator('[data-design-point]').first();
+  await expect(centre).toHaveAttribute('data-verdict', 'undetermined');
+  await expect(centre).toContainText('Undetermined: load pmos_demo · demo_c');
+  await expect(centre.locator('[data-load-short]')).toHaveText('· blocks ldr, ld');
+  // A range end waiting on it says the design point is undetermined, not that it has no design.
+  await expect(sp.locator('[data-range-end]').first()).toContainText(
+    'because the design point is undetermined',
+  );
+  expect(await sp.innerText()).not.toContain('family:');
+
+  // Its Load tables is the header's: it opens the same picker. Loaded, the sheet runs again.
+  const chooser = page.waitForEvent('filechooser');
+  await prompt.locator('[data-load-missing]').click();
+  await (await chooser).setFiles(`${FIX}/proc-c-pmos.mostab.csv`);
+  await confirmImport(page);
+  await expect(prompt).toHaveCount(0);
+  await expect(badge).not.toContainText('load');
+  await expect(sp.locator('[data-verdict-sentence]')).not.toContainText('cannot read block ldr');
+});
+
+test('a block whose device is not loaded, beside a requirement that fails: non-compliant, and the prompt stays', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await load(page, 'proc-a-nmos', 'proc-a-nmos-ss');
+  // A sheet whose own requirement fails whatever its load block would give, and whose load block
+  // names a device that is not loaded.
+  const doc = {
+    title: 'Gain with a missing load',
+    formatVersion: 2,
+    nodes: 'none',
+    polarity: 'n',
+    params: [
+      { name: 'L', value: 5e-7 },
+      { name: 'A_min', value: 1e9 },
+    ],
+    givens: { L: 'L', gm_id: '12', id: '2e-5', vds: '0.5' },
+    equations: [{ name: 'A', expr: 'gm_gds' }],
+    checks: [{ id: 'gain', kind: 'spec', lhs: 'A', op: '>=', rhs: 'A_min' }],
+    blocks: [
+      {
+        name: 'ld',
+        device: 'family:["demo_c","pmos_demo","p"]',
+        doc: {
+          title: 'load',
+          polarity: 'p',
+          params: [],
+          givens: { L: '5e-7', gm_id: '10', id: '2e-5', vds: '0.5' },
+          equations: [],
+          checks: [],
+        },
+      },
+    ],
+  };
+  await page.locator('.load input[type=file]').setInputFiles({
+    name: 'missing-load.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(doc)),
+  });
+  await addSheet(page);
+  const sp = page.locator('.grid .panel').last();
+  await pickSheet(sp, 'Gain with a missing load');
+
+  // The verdict is the engine's, and comes first: non-compliant, as runSheet gives it. The badge
+  // reads as it always does; the load prompt is the line under it.
+  const badge = sp.locator('[data-feasibility]').first();
+  await expect(badge).toHaveAttribute('data-verdict', 'non-compliant');
+  await expect(badge).not.toContainText('load');
+  await expect(sp.locator('[data-load-prompt]')).toContainText(
+    'Load pmos_demo · demo_c: block ld is sized on it.',
+  );
+  await expect(sp.locator('[data-load-prompt] [data-load-missing]')).toBeVisible();
+  await expect(badge).toHaveClass(/\bv-fail\b/);
+
+  // Over several conditions the badge and the sized row take the verdict's look too, never the
+  // look of a point the engine left without an answer.
+  await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
+  const multi = sp.locator('[data-feasibility]').first();
+  await expect(multi).toHaveAttribute('data-verdict', 'non-compliant');
+  await expect(multi).toHaveClass(/\bno\b/);
+  const sized = sp.locator('[data-corner-row="tt"]');
+  await expect(sized).toHaveClass(/\bst-no\b/);
+  await expect(sized.locator('.ccl')).toHaveText('✗ non-compliant');
 });
 
 test('before the switch: listed in the popover; no device to move to: refused with why', async ({

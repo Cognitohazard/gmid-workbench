@@ -10,6 +10,7 @@ import {
   dimensionName,
   extraScalar,
   deviceIdentityOf,
+  spiceModelName,
   deviceUidOf,
   groupDevices,
   pdkOf,
@@ -38,6 +39,8 @@ export interface Bench {
   /** Which conditions and range points every sheet on the bench asks about (Dashboard.corners). */
   readonly corners: CornerSelection;
   readonly setCorners: (selection: CornerSelection) => void;
+  /** Open the header's Load tables picker: a panel that needs a table offers it where it says so. */
+  readonly openLoad: () => void;
 }
 
 /** The discriminator a composed child's `device` string carries when it names a DEVICE rather
@@ -75,6 +78,16 @@ export function benchDevices(
   return merged.length === previous.length && merged.every((f, i) => f === previous[i])
     ? previous
     : merged;
+}
+
+/** The device name a stored binding carries, as a SPICE model name (spiceModelName): the name a
+ *  loaded device of it would be written under. Used where the device is not loaded, so there is no
+ *  device to read it off. */
+export function bindingModelName(binding: string): string {
+  const id = binding.startsWith(FAMILY_PREFIX)
+    ? deviceIdentityOf(binding.slice(FAMILY_PREFIX.length))
+    : undefined;
+  return spiceModelName(id?.device || binding);
 }
 
 /**
