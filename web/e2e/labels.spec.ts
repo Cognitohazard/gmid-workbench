@@ -95,3 +95,26 @@ test('corners: over several conditions the list names every corner the count cou
   await expect(sp.locator('[data-corners-at] .sedge[data-design-point]')).toHaveCount(1);
   await expect(sp.locator('[data-corners-at] .sedge[data-range-end]')).toHaveCount(2);
 });
+
+test('a feasible headline names each corner that gave no answer, and why', async ({ page }) => {
+  await page.goto('/');
+  await loadDemo(page);
+  const sp = await fiveT(page);
+  // Relax the offset target so the design holds where it was sized, and claim a common-mode
+  // range whose upper end no tail-node position reaches.
+  const vos = sp.locator('.svar[data-param="vos_target"] .num');
+  await vos.fill('20m');
+  await vos.press('Enter');
+  const hi = sp.locator('.svar[data-param="CM_hi"] .num');
+  await hi.fill('1.7');
+  await hi.press('Enter');
+  await expect(sp.locator('[data-compliance]')).toContainText('1 undetermined');
+  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'feasible');
+  const lead = sp.locator('[data-verdict-sentence] .slead');
+  await expect(lead).toContainText(/^Feasible at tt: every requirement holds\./);
+  // The badge stays the verdict where the design was sized; the headline says the open corner.
+  await expect(lead.locator('[data-open-corner]')).toHaveCount(1);
+  await expect(lead.locator('[data-open-corner]')).toHaveText(
+    /^At CM_dc = 1\.7 V the result is undetermined: no value of V_tail .+\.$/,
+  );
+});

@@ -976,6 +976,43 @@
    *  operating point. */
   const pointName = (key: ConditionKey, rangeEnd: string | undefined): string =>
     `${condLabel(key)}, ${rangeEnd === undefined ? 'with its design values' : endName(rangeEnd)}`;
+  /** The corners that gave no answer, each with why. A feasible or compliant headline still says
+   *  them: the verdict is the one where the design was sized, and a corner reads on its own terms,
+   *  but a corner left undetermined is not a corner that holds. At the condition shown a range end
+   *  gives its own first line; elsewhere the point's own reason. */
+  const openCorners = $derived.by(
+    (): { key: string; where: string; why: Line | string | undefined }[] =>
+      runs.flatMap((r) => {
+        const here = refKey !== undefined && sameCondition(r.key, refKey);
+        return r.points
+          .filter((pt) => pt.state === 'no-answer')
+          .map((pt) => {
+            const e = here ? result?.rangeEnds?.find((x) => x.name === pt.rangeEnd) : undefined;
+            const own = e ? rangeEndLines(e)[0] : undefined;
+            return {
+              key: `${conditionKeyId(r.key)}|${pt.rangeEnd ?? ''}`,
+              // One condition on screen: the corner is named by its range end alone, as its chip.
+              where:
+                runs.length === 1 && pt.rangeEnd !== undefined
+                  ? endName(pt.rangeEnd)
+                  : pointName(r.key, pt.rangeEnd),
+              why: afterColon(own ?? (pt.error ? namingRangeEnds(pt.error, endNames) : undefined)),
+            };
+          });
+      }),
+  );
+  /** A sentence continued after a colon: its first word in lower case, unless it is a name or an
+   *  acronym ("No value of V_tail" → "no value of V_tail"; "CM_in is" stays). */
+  const lowerFirst = (t: string): string =>
+    /^[A-Z][a-z]/.test(t) ? t.charAt(0).toLowerCase() + t.slice(1) : t;
+  function afterColon(why: Line | string | undefined): Line | string | undefined {
+    if (why === undefined || typeof why === 'string') return why && lowerFirst(why);
+    const [first, ...rest] = why;
+    return first?.kind === 'text' ? [{ ...first, text: lowerFirst(first.text) }, ...rest] : why;
+  }
+  /** Whether a reason already ends its sentence. */
+  const endsSentence = (why: Line | string): boolean =>
+    (typeof why === 'string' ? why : lineText(why)).trimEnd().endsWith('.');
   /** The hard checks sitting exactly on their limit, each with every point where it sits there.
    *  The tightest-margin line skips a zero, so these are named beside it. */
   const onLimitText = $derived(
@@ -2622,6 +2659,16 @@
      name that names a row this panel draws, a link to that row. -->
 <!-- A line of the engine's text. A check of this sheet is quoted by its label, as its row names
      it; the button leads to the row, where its scripting name opens on click. -->
+<!-- Each corner that gave no answer, in the headline of a design that holds where it was sized:
+     where, and why. -->
+{#snippet openCornerLines()}
+  {#each openCorners as c (c.key)}<span class="sl" data-open-corner
+      >At {c.where} the result is {VERDICT_WORDS.undetermined}{#if c.why}: {#if typeof c.why === 'string'}{c.why}{:else}{@render line(
+            c.why,
+          )}{/if}{/if}{#if !c.why || !endsSentence(c.why)}.{/if}</span
+    >{/each}
+{/snippet}
+
 {#snippet line(l: Line)}
   {#each l as seg, k (k)}{#if seg.kind === 'text'}{seg.text}{:else if seg.ref && linkable.has(itemKey(seg.ref))}<button
         type="button"
@@ -3157,6 +3204,7 @@
         <p class="slead">
           <b class="vw {wordClass(v)}">{capital(VERDICT_WORDS[v ?? 'not-calculated'])}</b
           >{multiLead}.
+          {#if v === 'feasible'}{@render openCornerLines()}{/if}
         </p>
         {#if agg.worst || agg.onLimit.length}
           <p class="scap" title={CONTROL_HELP.compliance} data-worst>
@@ -3179,6 +3227,7 @@
             >{verdictStamp}{#if lead.length}:
               {#each lead as l, k (k)}<span class="sl">{@render line(l)}</span
                 >{/each}{:else if v === 'feasible' || v === 'compliant'}: every requirement holds.{:else}.{/if}
+            {#if v === 'feasible' || v === 'compliant'}{@render openCornerLines()}{/if}
           </p>
           <!-- Everything past the lead — the search steps, a run that did not complete — is one
                click away, so the verdict stays a few lines and the controls follow it. -->
@@ -3661,10 +3710,6 @@
         {#each heldLines as l, k (k)}<p>{@render line(l)}</p>{/each}
       </div>
     {/if}
-    <!-- The simplified circuit, solved beside the design and reported apart from it. -->
-    {#if result?.simplified}
-      <SimplifiedReport report={result.simplified} {result} doc={cfg} />
-    {/if}
 
     {#if multi && result && refKey}
       <p class="scap sstamp">
@@ -3980,6 +4025,12 @@
             </div>
           {/each}
         {/if}
+      {/if}
+
+      <!-- The simplified circuit, solved beside the design and reported apart from it: a step
+           toward the design, not the design, so its own panel sits below the checks. -->
+      {#if result?.simplified}
+        <SimplifiedReport report={result.simplified} {result} doc={cfg} />
       {/if}
 
       {#if delivered.length}
