@@ -35,6 +35,7 @@ import type {
   SweepWindow,
 } from './types';
 import { dcInputs, validateSheet } from './validate';
+import { lineText, verdictText } from './describe';
 import { formatOf } from './nodes';
 import { evaluateSheet, inheritedPolarityWarnings, withVerdict, type DeviceResolver } from './eval';
 import {
@@ -52,6 +53,7 @@ import {
   type DesignVerdict,
   type HeldVerdict,
   type Item,
+  type Verdict,
 } from './states';
 import { resolvedSheet, type SheetRefIndex } from './resolve';
 import { namedResults } from './sensitivity';
@@ -156,12 +158,8 @@ function sampleValue(res: SheetResult | undefined, name: string): number | null 
 
 /** The verdict of one evaluated sample, with validation's findings on its items as runSheet puts
  *  them: the verdict a script that runs the same values reads. */
-const sampleVerdict = (
-  res: SheetResult,
-  findings: readonly QAWarning[],
-  doc: SheetDoc,
-): DesignVerdict =>
-  designVerdict(doc, sampleItems(res, findings, doc), res.rangeEnds, res.simplified?.items).verdict;
+const sampleVerdict = (res: SheetResult, findings: readonly QAWarning[], doc: SheetDoc): Verdict =>
+  designVerdict(doc, sampleItems(res, findings, doc), res.rangeEnds, res.simplified?.items);
 
 /** One sample's items with validation's findings on them, as runSheet puts them. */
 const sampleItems = (res: SheetResult, findings: readonly QAWarning[], doc: SheetDoc): Item[] =>
@@ -374,6 +372,24 @@ function rangeEndMargin(e: RangeEndReport): number | null {
   // failing range end at +margin.
   if (verdict !== 'compliant' && (worst === null || worst >= 0)) return -MARGIN_PCT_CAP;
   return worst ?? 0;
+}
+
+/**
+ * The check that limits one map cell: limitingCheck at the design point, and, where the run asked
+ * each range end, the worst readable margin there too (the same reading rangeEndMargin takes), the
+ * tighter of the two. A range end's check is named `end@check`.
+ */
+function cellLimit(res: SheetResult): { id: string; marginPct: number } | undefined {
+  let worst = limitingCheck(res);
+  for (const e of res.rangeEnds ?? []) {
+    const verdict = e.verdict?.verdict;
+    if ((verdict !== 'compliant' && verdict !== 'non-compliant') || !isComplete(e)) continue;
+    const readable = readableIn(e.items);
+    const found = worstBy(treeCheckResults(e), (rr, id) => isMeasurable(rr) && readable(id));
+    if (found && (!worst || found.marginPct < worst.marginPct))
+      worst = { id: `${e.name}${RANGE_END_SEP}${found.id}`, marginPct: found.marginPct };
+  }
+  return worst;
 }
 
 /** A failing hard check — what "binds". */
@@ -758,6 +774,8 @@ export function sweepSheet2(
     feasible: [],
     verdicts: [],
     binding: [],
+    limiting: [],
+    reasons: [],
     outside: [],
   };
   if (paramX === paramY || !sweepable(px) || !sweepable(py)) return empty;
@@ -782,6 +800,8 @@ export function sweepSheet2(
   const feasible: boolean[][] = [];
   const verdicts: DesignVerdict[][] = [];
   const binding: (string | null)[][] = [];
+  const limiting: ({ id: string; marginPct: number } | null)[][] = [];
+  const reasons: (string | null)[][] = [];
   const beyond: OutsideTable[][][] = [];
   const asked = opts.value;
   const z: (number | null)[][] = [];
@@ -793,6 +813,8 @@ export function sweepSheet2(
     const frow: boolean[] = [];
     const vrow: DesignVerdict[] = [];
     const brow: (string | null)[] = [];
+    const lrow: ({ id: string; marginPct: number } | null)[] = [];
+    const rrow: (string | null)[] = [];
     const orow: OutsideTable[][] = [];
     const zrow: (number | null)[] = [];
     const erow: RangeEndReport[][] = [];
@@ -801,13 +823,18 @@ export function sweepSheet2(
         settings: opts.settings,
       });
       const cell = overrideTwo(x[xi], y[yi]);
-      const verdict = sampleVerdict(res, findings, cell);
+      const full = sampleVerdict(res, findings, cell);
+      const verdict = full.verdict;
+      rrow.push(
+        verdict === 'undetermined' ? verdictText(full).map(lineText).join(' ') || null : null,
+      );
       frow.push(!blocked && res.feasible);
       vrow.push(verdict);
       // Name the binding check — null when the cell is feasible, and also when
       // infeasibility came from something other than a failing check (sizing error, child
       // structural error), which bindingCheck reports as "no check to name".
       brow.push(verdict === 'feasible' ? null : (bindingCheck(res)?.id ?? null));
+      lrow.push(cellLimit(res) ?? null);
       orow.push(outsideIn(res));
       if (checked) erow.push(res.rangeEnds ?? []);
       if (asked !== undefined) {
@@ -818,6 +845,8 @@ export function sweepSheet2(
     feasible.push(frow);
     verdicts.push(vrow);
     binding.push(brow);
+    limiting.push(lrow);
+    reasons.push(rrow);
     beyond.push(orow);
     if (asked !== undefined) z.push(zrow);
     if (checked) ends.push(erow);
@@ -829,6 +858,8 @@ export function sweepSheet2(
     feasible,
     verdicts,
     binding,
+    limiting,
+    reasons,
     outside: beyond,
     ...(checked ? { rangeEnds: ends } : {}),
     ...(asked === undefined

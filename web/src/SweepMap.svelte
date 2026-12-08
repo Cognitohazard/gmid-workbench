@@ -1,0 +1,560 @@
+<script lang="ts">
+  // The 2-D map of a sheet over two of its parameters: one cell per pair of values, each one design
+  // sized at its own values. The fill is one hue, light to dark, for how much margin the limiting
+  // requirement has left; a non-compliant cell is hatched in the failure colour, an infeasible one
+  // cross-hatched, an undetermined one plain grey, so the verdicts read apart without hue alone. A
+  // map of one named result takes its colour from the colormap instead, on the stretch of it that
+  // holds contrast against the ground. Hovering names the cell; clicking writes its two values into
+  // the sheet. Painted by hand on a canvas, reading the colour tokens at draw time.
+  import {
+    VERDICT_WORDS,
+    formatQuantity,
+    type DesignVerdict,
+    type OutsideTable,
+    type SheetSweep2,
+  } from '@gmid/mostab-core';
+  import { drawPattern, LOOK } from './verdict';
+  import { viridis, viridisSpan, rgbOf } from './colormap';
+  import { valueWithUnit } from './labels';
+  import { pct } from './eng';
+
+  let {
+    map,
+    xName,
+    yName,
+    design,
+    styleVersion,
+    beyond,
+    checkText,
+    onSet,
+  }: {
+    map: SheetSweep2;
+    /** The two swept parameters, as the sheet names them. */
+    xName: string;
+    yName: string;
+    /** The design as set: where the cell outlined in ink sits. */
+    design: { x?: number; y?: number };
+    styleVersion: number;
+    /** A read beyond a device's table, in words. */
+    beyond: (r: OutsideTable) => string;
+    /** A check id in words. */
+    checkText: (id: string) => string;
+    /** Writes a cell's two values into the sheet. */
+    onSet: (x: number, y: number) => void;
+  } = $props();
+
+  /** The margin at which the fill reaches its darkest: more room than this reads alike. */
+  const FULL_MARGIN = 0.6;
+
+  /** The fill and pattern ink of each verdict that is not drawn as a margin; the pattern is the
+   *  verdict's own (LOOK). A feasible cell with no measured margin is drawn plain in the ok tint. */
+  const CELL: Readonly<
+    Record<Exclude<DesignVerdict, 'feasible'> | 'unmeasured', { fill: string; ink: string }>
+  > = {
+    'non-compliant': { fill: '--fail-tint', ink: '--fail' },
+    infeasible: { fill: '--bg', ink: '--ink' },
+    undetermined: { fill: '--muted', ink: '--muted' },
+    unmeasured: { fill: '--ok-tint', ink: '--ok' },
+  };
+  type CellVerdict = keyof typeof CELL;
+
+  let canvas: HTMLCanvasElement | undefined = $state();
+  let tip = $state('');
+
+  const nx = $derived(map.x.length);
+  const ny = $derived(map.y.length);
+  const fmtX = (v: number) => valueWithUnit(v, map.unitX);
+  const fmtY = (v: number) => valueWithUnit(v, map.unitY);
+
+  /** The cell nearest the design as set, or null where the design lies off the plane. */
+  const designCell = $derived.by((): { xi: number; yi: number } | null => {
+    const near = (vs: readonly number[], v: number | undefined): number => {
+      if (v == null || !vs.length) return -1;
+      const lo = vs[0];
+      const hi = vs[vs.length - 1];
+      const step = vs.length > 1 ? (hi - lo) / (vs.length - 1) : 1;
+      if (v < lo - step / 2 || v > hi + step / 2) return -1;
+      let best = 0;
+      for (let i = 1; i < vs.length; i++)
+        if (Math.abs(vs[i] - v) < Math.abs(vs[best] - v)) best = i;
+      return best;
+    };
+    const xi = near(map.x, design.x);
+    const yi = near(map.y, design.y);
+    return xi >= 0 && yi >= 0 ? { xi, yi } : null;
+  });
+
+  /** The lowest and highest determined value of the named result; null where it has none. */
+  const valueSpan = $derived.by((): [number, number] | null => {
+    if (!map.value) return null;
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const row of map.value.z)
+      for (const v of row)
+        if (v != null) {
+          lo = Math.min(lo, v);
+          hi = Math.max(hi, v);
+        }
+    return lo <= hi ? [lo, hi] : null;
+  });
+
+  /** The requirements that fail somewhere on the plane: the map's cause in words. */
+  const failing = $derived(
+    [...new Set(map.binding.flat().filter((b): b is string => !!b))].map((b) => checkText(b)),
+  );
+
+  /** How many cells read each verdict, as "verdict:count" pairs, for a test to read what the
+   *  canvas paints. */
+  const counts = $derived.by(() => {
+    const n: Record<string, number> = {};
+    for (const row of map.verdicts) for (const v of row) n[v] = (n[v] ?? 0) + 1;
+    return (['feasible', 'non-compliant', 'infeasible', 'undetermined'] as const)
+      .filter((v) => n[v])
+      .map((v) => `${v}:${n[v]}`)
+      .join(' ');
+  });
+
+  /** How many cells are drawn each way — as a margin, a value, or a verdict's look — for a test to
+   *  read what the canvas paints. */
+  const looks = $derived.by(() => {
+    const n: Record<string, number> = {};
+    for (let yi = 0; yi < ny; yi++)
+      for (let xi = 0; xi < nx; xi++) {
+        const l = lookAt(yi, xi, [0, 1]);
+        const k = l.value ? 'value' : l.margin !== undefined ? 'margin' : (l.verdict ?? '');
+        n[k] = (n[k] ?? 0) + 1;
+      }
+    return Object.entries(n)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([k, c]) => `${k}:${c}`)
+      .join(' ');
+  });
+  const token = (cs: CSSStyleDeclaration, name: string): string =>
+    cs.getPropertyValue(name).trim() || cs.color;
+  /** A colour between two, by t in [0, 1], for the margin fill. */
+  function mix(a: string, b: string, t: number): string {
+    const ca = rgbOf(a);
+    const cb = rgbOf(b);
+    if (!ca || !cb) return t < 0.5 ? a : b;
+    const c = ca.map((v, i) => Math.round(v + (cb[i] - v) * t));
+    return `rgb(${c[0]}, ${c[1]}, ${c[2]})`;
+  }
+
+  /** Paints one cell's look into a rectangle: a margin, a value, or a verdict's fill and pattern. */
+  function paintCell(
+    ctx: CanvasRenderingContext2D,
+    cs: CSSStyleDeclaration,
+    look: { margin?: number; value?: string; verdict?: CellVerdict },
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+  ): void {
+    if (look.value) {
+      ctx.fillStyle = look.value;
+      ctx.fillRect(x, y, w, h);
+      return;
+    }
+    if (look.margin !== undefined) {
+      const t = Math.max(0, Math.min(1, look.margin / FULL_MARGIN));
+      ctx.fillStyle = mix(token(cs, '--accent-tint'), token(cs, '--accent'), 0.12 + 0.88 * t);
+      ctx.fillRect(x, y, w, h);
+      return;
+    }
+    const v = look.verdict ?? 'undetermined';
+    const c = CELL[v];
+    // Undetermined is a true grey, a quarter of the muted ink on the ground, so it cannot be read as
+    // the faint end of the margin's hue.
+    ctx.fillStyle =
+      v === 'undetermined' ? mix(token(cs, '--bg'), token(cs, '--muted'), 0.25) : token(cs, c.fill);
+    ctx.fillRect(x, y, w, h);
+    if (v !== 'unmeasured') drawPattern(ctx, LOOK[v].pattern, x, y, w, h, token(cs, c.ink), 6);
+  }
+
+  /** What a cell shows: its value on a value map, else its margin where it complies, else its
+   *  verdict's look. */
+  function lookAt(
+    yi: number,
+    xi: number,
+    span: readonly [number, number],
+  ): { margin?: number; value?: string; verdict?: CellVerdict } {
+    if (map.value) {
+      const v = map.value.z[yi]?.[xi];
+      const lo = valueSpan?.[0] ?? 0;
+      const hi = valueSpan?.[1] ?? 1;
+      if (v == null) return { verdict: 'undetermined' };
+      return { value: viridis(hi > lo ? (v - lo) / (hi - lo) : 0.5, span) };
+    }
+    const verdict = map.verdicts[yi]?.[xi] ?? 'undetermined';
+    // A feasible cell is shaded by its limiting margin; one with no measured margin is never drawn
+    // as a margin of zero.
+    if (verdict === 'feasible') {
+      const lim = map.limiting[yi]?.[xi];
+      return lim ? { margin: lim.marginPct } : { verdict: 'unmeasured' };
+    }
+    return { verdict };
+  }
+
+  function draw(): void {
+    const c = canvas;
+    const ctx = c?.getContext('2d');
+    if (!c || !ctx || !nx || !ny) return;
+    const cs = getComputedStyle(c);
+    const dpr = window.devicePixelRatio || 1;
+    const w = c.clientWidth;
+    const h = c.clientHeight;
+    if (!w || !h) return;
+    c.width = Math.round(w * dpr);
+    c.height = Math.round(h * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    const span = viridisSpan(token(cs, '--bg'));
+    const cw = w / nx;
+    const ch = h / ny;
+    const gap = Math.min(2, cw / 8, ch / 8);
+    // The lowest y value at the bottom, as a design plane is read.
+    for (let yi = 0; yi < ny; yi++)
+      for (let xi = 0; xi < nx; xi++)
+        paintCell(
+          ctx,
+          cs,
+          lookAt(yi, xi, span),
+          xi * cw + gap / 2,
+          (ny - 1 - yi) * ch + gap / 2,
+          cw - gap,
+          ch - gap,
+        );
+    const d = designCell;
+    if (d) {
+      ctx.strokeStyle = token(cs, '--ink');
+      ctx.lineWidth = 2.4;
+      ctx.strokeRect(d.xi * cw + 1.2, (ny - 1 - d.yi) * ch + 1.2, cw - 2.4, ch - 2.4);
+    }
+  }
+
+  // The observer lives as long as the canvas; repaints key on the data, the design and the theme.
+  $effect(() => {
+    const c = canvas;
+    if (!c) return;
+    const ro = new ResizeObserver(() => draw());
+    ro.observe(c);
+    return () => ro.disconnect();
+  });
+  $effect(() => {
+    void map;
+    void designCell;
+    if (styleVersion >= 0) draw();
+  });
+
+  /** The cell under the pointer, or null. */
+  function cellAt(e: MouseEvent): { xi: number; yi: number } | null {
+    const c = e.currentTarget as HTMLCanvasElement;
+    if (!nx || !ny || !c.clientWidth || !c.clientHeight) return null;
+    const xi = Math.min(nx - 1, Math.max(0, Math.floor((e.offsetX / c.clientWidth) * nx)));
+    const yi =
+      ny - 1 - Math.min(ny - 1, Math.max(0, Math.floor((e.offsetY / c.clientHeight) * ny)));
+    return { xi, yi };
+  }
+  /** A cell in words: where it is, its verdict, and what limits it or why it has no answer. */
+  function describe(xi: number, yi: number): string {
+    const where = `${xName} = ${fmtX(map.x[xi])}, ${yName} = ${fmtY(map.y[yi])}`;
+    const reads = (map.outside[yi]?.[xi] ?? []).map(beyond);
+    if (map.value) {
+      const v = map.value.z[yi]?.[xi];
+      const what =
+        v == null
+          ? `${map.value.name} is not determined`
+          : `${map.value.name} = ${formatQuantity(v, map.value.unit)}`;
+      return [`${where}: ${what}`, ...reads].join('\n');
+    }
+    const verdict = map.verdicts[yi]?.[xi] ?? 'undetermined';
+    const lim = map.limiting[yi]?.[xi];
+    const bind = map.binding[yi]?.[xi];
+    const why =
+      verdict === 'feasible'
+        ? lim
+          ? `, ${checkText(lim.id)} limits at ${pct(lim.marginPct)}`
+          : ', no margin measured'
+        : bind && lim && lim.id === bind
+          ? `, ${checkText(bind)} ${pct(lim.marginPct)}`
+          : bind
+            ? `, ${checkText(bind)} fails`
+            : '';
+    // An undetermined cell says why in the verdict's own words, where they name a cause.
+    const reason = verdict === 'undetermined' ? map.reasons[yi]?.[xi] : null;
+    const told =
+      reason ??
+      (verdict === 'undetermined' && !reads.length ? 'The run did not determine it.' : '');
+    return [`${where}: ${VERDICT_WORDS[verdict]}${why}`, ...(told ? [told] : []), ...reads].join(
+      '\n',
+    );
+  }
+
+  const PREFIX: Record<number, string> = {
+    [-15]: 'f',
+    [-12]: 'p',
+    [-9]: 'n',
+    [-6]: 'µ',
+    [-3]: 'm',
+    0: '',
+    3: 'k',
+    6: 'M',
+    9: 'G',
+  };
+  /**
+   * An axis written as a reader writes one: round tick values, plain numbers, and the unit with its
+   * SI prefix in the title (L in µm: 0.5, 1, 1.5, 2). A reciprocal or compound unit is written as
+   * it is, with plain values. Each tick sits where its value falls along the cells.
+   */
+  function axisOf(
+    vals: readonly number[],
+    unit: string,
+  ): { unit: string; ticks: { at: number; text: string }[] } {
+    const n = vals.length;
+    if (!n) return { unit, ticks: [] };
+    const lo = vals[0];
+    const hi = vals[n - 1];
+    const plain = !unit || unit.includes('/') || unit === '1';
+    const big = Math.max(Math.abs(lo), Math.abs(hi));
+    const e3 =
+      plain || !(big > 0) ? 0 : Math.max(-15, Math.min(9, Math.floor(Math.log10(big) / 3) * 3));
+    const f = 10 ** e3;
+    const a = lo / f;
+    const b = hi / f;
+    const span = b - a;
+    const out: { at: number; text: string }[] = [];
+    if (!(span > 0))
+      return {
+        unit: PREFIX[e3] + unit,
+        ticks: [{ at: 0.5, text: String(Number(a.toPrecision(3))) }],
+      };
+    const raw = span / 4;
+    const mag = 10 ** Math.floor(Math.log10(raw));
+    const norm = raw / mag;
+    const step = (norm < 1.5 ? 1 : norm < 3 ? 2 : norm < 7 ? 5 : 10) * mag;
+    for (let t = Math.ceil(a / step - 1e-9) * step; t <= b + step * 1e-9; t += step) {
+      const frac = (t - a) / span;
+      out.push({ at: (0.5 + frac * (n - 1)) / n, text: String(Number(t.toPrecision(6))) });
+    }
+    return { unit: (plain ? '' : PREFIX[e3]) + unit, ticks: out };
+  }
+  const xAxis = $derived(axisOf(map.x, map.unitX));
+  const yAxis = $derived(axisOf(map.y, map.unitY));
+
+  /** A legend swatch painted as the map paints that cell. */
+  function swatch(
+    node: HTMLCanvasElement,
+    arg: { look: { margin?: number; verdict?: CellVerdict; ramp?: boolean }; style: number },
+  ) {
+    let look = arg.look;
+    const paint = () => {
+      const ctx = node.getContext('2d');
+      if (!ctx) return;
+      const cs = getComputedStyle(node);
+      ctx.clearRect(0, 0, node.width, node.height);
+      if (look.ramp) {
+        for (let i = 0; i < node.width; i++)
+          paintCell(
+            ctx,
+            cs,
+            { margin: (i / (node.width - 1)) * FULL_MARGIN },
+            i,
+            0,
+            1,
+            node.height,
+          );
+      } else paintCell(ctx, cs, look, 0, 0, node.width, node.height);
+    };
+    paint();
+    return {
+      update(next: typeof arg) {
+        look = next.look;
+        paint();
+      },
+    };
+  }
+</script>
+
+<div class="map" data-sweep-map>
+  {#if map.valueNotNamed}
+    <p class="cap" data-map-not-named={map.valueNotNamed.name}>{map.valueNotNamed.message}</p>
+  {/if}
+  {#if map.value}
+    <p class="cap" data-map-value={map.value.name}>
+      {#if valueSpan}
+        Each cell is coloured by <b>{map.value.name}</b>, from
+        {formatQuantity(valueSpan[0], map.value.unit)} (dark) to
+        {formatQuantity(valueSpan[1], map.value.unit)} (bright). A cell is grey where the result reads
+        a device beyond its table there, or a value the solve did not find. Click a cell to set the design
+        to it.
+      {:else}
+        No cell of this plane determines <b>{map.value.name}</b>.
+      {/if}
+    </p>
+  {:else}
+    <p class="cap">
+      Each cell is one design, sized at its own <b>{xName}</b> (across) and <b>{yName}</b> (up), shaded
+      by the margin of the requirement that limits it there. Click a cell to set the design to it.
+    </p>
+  {/if}
+  <div class="plane smap">
+    <div class="ytitle" data-axis-title="y">
+      {yName}{#if yAxis.unit}&nbsp;({yAxis.unit}){/if}
+    </div>
+    <div class="yticks" aria-hidden="true">
+      {#each yAxis.ticks as t (t.text)}
+        <span style:bottom="{t.at * 100}%">{t.text}</span>
+      {/each}
+    </div>
+    <canvas
+      class="cells smapc"
+      bind:this={canvas}
+      data-map-verdicts={counts}
+      data-map-looks={looks}
+      data-design-cell={designCell ? `${designCell.xi},${designCell.yi}` : ''}
+      title={tip}
+      aria-label={map.value
+        ? `Map of ${map.value.name}`
+        : `Map of the limiting margin over ${xName} and ${yName}`}
+      onmousemove={(e) => {
+        const c = cellAt(e);
+        tip = c ? describe(c.xi, c.yi) : '';
+      }}
+      onmouseleave={() => (tip = '')}
+      onclick={(e) => {
+        const c = cellAt(e);
+        if (c) onSet(map.x[c.xi], map.y[c.yi]);
+      }}
+    ></canvas>
+    <div class="xticks" aria-hidden="true">
+      {#each xAxis.ticks as t (t.text)}
+        <span style:left="{t.at * 100}%">{t.text}</span>
+      {/each}
+    </div>
+    <div class="xtitle" data-axis-title="x">
+      {xName}{#if xAxis.unit}&nbsp;({xAxis.unit}){/if}
+    </div>
+  </div>
+  {#if !map.value}
+    <div class="legend" data-map-legend>
+      <span data-legend="margin"
+        ><canvas use:swatch={{ look: { ramp: true }, style: styleVersion }} width="36" height="14"
+        ></canvas>margin 0 to +{FULL_MARGIN * 100} %, faint to strong</span
+      >
+      {#each ['non-compliant', 'infeasible', 'undetermined'] as const as v (v)}
+        <span data-legend={v}
+          ><canvas use:swatch={{ look: { verdict: v }, style: styleVersion }} width="22" height="14"
+          ></canvas>{LOOK[v].glyph}
+          {VERDICT_WORDS[v]}</span
+        >
+      {/each}
+      <span data-legend="design"><i class="outline"></i>the design as set</span>
+    </div>
+    <p class="cap" data-map-caption>
+      {#if failing.length === 1}
+        The requirement that fails on this plane is {failing[0]}.
+      {:else if failing.length}
+        The requirements that fail on this plane are {failing.join(' and ')}.
+      {:else}
+        No hard requirement fails on this plane.
+      {/if}
+    </p>
+  {/if}
+</div>
+
+<style>
+  .map {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    min-width: 0;
+  }
+  .cap {
+    margin: 0;
+    font-size: calc(0.78rem * var(--text-scale));
+    color: var(--muted);
+  }
+  .plane {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto auto;
+    column-gap: 0.25rem;
+    height: 280px;
+    max-width: 640px;
+  }
+  .ytitle {
+    grid-row: 1;
+    grid-column: 1;
+    writing-mode: vertical-rl;
+    transform: rotate(180deg);
+    text-align: center;
+    font-size: calc(0.75rem * var(--text-scale));
+    color: var(--ink);
+  }
+  .yticks {
+    grid-row: 1;
+    grid-column: 2;
+    position: relative;
+    min-width: 3.6rem;
+  }
+  .yticks span {
+    position: absolute;
+    right: 0;
+    transform: translateY(50%);
+  }
+  .yticks span,
+  .xticks span {
+    font-family: var(--mono);
+    font-size: calc(0.68rem * var(--text-scale));
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .cells {
+    grid-row: 1;
+    grid-column: 3;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    cursor: crosshair;
+  }
+  .xticks {
+    grid-row: 2;
+    grid-column: 3;
+    position: relative;
+    height: 1.1rem;
+  }
+  .xticks span {
+    position: absolute;
+    top: 0.1rem;
+    transform: translateX(-50%);
+  }
+  .xtitle {
+    grid-row: 3;
+    grid-column: 3;
+    text-align: center;
+    font-size: calc(0.75rem * var(--text-scale));
+    color: var(--ink);
+  }
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.2rem 0.9rem;
+    font-size: calc(0.75rem * var(--text-scale));
+    color: var(--muted);
+  }
+  .legend span {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+  }
+  .legend canvas {
+    border: 1px solid var(--rule);
+  }
+  .outline {
+    display: inline-block;
+    width: 18px;
+    height: 12px;
+    border: 2px solid var(--ink);
+    border-radius: 2px;
+  }
+</style>

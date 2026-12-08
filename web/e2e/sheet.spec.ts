@@ -504,7 +504,7 @@ test('design sheet: a second sweep param renders a 2-D feasibility heatmap, pers
   const canvas = sp.locator('.smapc');
   await expect(canvas).toBeVisible();
   await expect(sp.locator('.pchart')).toHaveCount(0);
-  await expect(sp.locator('.scap')).toContainText('×');
+  await expect(sp.locator('[data-sweep-map]')).toContainText('Each cell is one design');
 
   // The heatmap canvas has a real (nonzero) size.
   const box = await canvas.boundingBox();
@@ -1704,22 +1704,34 @@ test('design sheet: the sensitivity readout ranks the knobs that move the bindin
 
   // Nothing is computed until asked: every knob costs two full re-evaluations, so the readout
   // must never ride along with the badge.
-  await expect(sp.locator('.ssens')).toHaveCount(0);
+  await expect(sp.locator('[data-sensitivity-view]')).toHaveCount(0);
 
   await sp.locator('.sensb').click();
-  const sens = sp.locator('.ssens');
+  const sens = sp.locator('[data-sensitivity-view]');
   await expect(sens).toBeVisible();
   // The default example fails `headroom` at gm/ID = 12 (V* ≈ 167 mV under a 200 mV floor), so
   // that is the check the knobs are ranked against — the same one the badge names.
-  await expect(sens.locator('.scap')).toContainText('headroom');
+  await expect(sens.locator('.cap')).toContainText('headroom');
 
-  // One line per design knob, ranked by how far it moves that margin over a common fractional
-  // step. V* = 2/(gm/ID) depends on the efficiency knob and not at all on L, so gm_id leads.
-  const lines = sens.locator('.skline');
-  await expect(lines).toHaveCount(2);
-  await expect(lines.first().locator('code')).toHaveText('gm_id');
-  await expect(lines.first()).toContainText('↑');
-  await expect(lines.first()).toContainText('↓');
+  // One row per design knob, ranked by how far it moves that margin over a common fractional
+  // step. V* = 2/(gm/ID) depends on the efficiency knob and not at all on L, so gm_id leads, and
+  // L's cell for headroom reads a faint zero rather than an empty one.
+  const rows = sens.locator('tbody tr');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first()).toHaveAttribute('data-knob', 'gm_id');
+  await expect(rows.first().locator('[data-helps]')).toHaveText(/^[↑↓] (raise|lower)$/);
+  await expect(rows.first().locator('[data-margin-step]')).toHaveText(/^[+−]/);
+  // The limiting requirement leads the columns.
+  await expect(sens.locator('thead th').nth(4)).toContainText('headroom');
+  // Ranked by the size of the limiting margin's change for the step up, largest first.
+  const steps = await sens
+    .locator('[data-margin-step]')
+    .evaluateAll((els) => els.map((e) => Number(e.getAttribute('data-margin-step'))));
+  expect(steps).toEqual([...steps].sort((a, b) => b - a));
+  // It fails here, so its columns are tinted as failing; L does nothing to headroom, and says so
+  // with a faint zero rather than an empty cell.
+  await expect(sens).toHaveClass(/failing/);
+  await expect(sens.locator('tr[data-knob="L"] td.zero').first()).toHaveText('0.00');
   await page.screenshot({ path: `${SCREENS}/sheet-sensitivity.png`, fullPage: true });
 
   // It is a snapshot of one operating point: moving the design retires it rather than letting a
@@ -1727,7 +1739,7 @@ test('design sheet: the sensitivity readout ranks the knobs that move the bindin
   const gmId = sp.locator('.svar[data-param="gm_id"] .num');
   await gmId.fill('8');
   await gmId.blur();
-  await expect(sp.locator('.ssens')).toHaveCount(0);
+  await expect(sp.locator('[data-sensitivity-view]')).toHaveCount(0);
 
   expect(errors).toEqual([]);
 });
@@ -2239,11 +2251,19 @@ test('design sheet: a run whose own search failed is still swept and mapped, eac
     'No hard requirement fails on this plane.',
   );
   await expect(sp.locator('[data-map-legend] [data-legend]')).toHaveText([
-    /feasible$/,
+    /margin 0 to \+60 %, faint to strong$/,
     /non-compliant$/,
-    /undetermined$/,
     /infeasible$/,
+    /undetermined$/,
+    /the design as set$/,
   ]);
+  // Under the pointer, an undetermined cell says why, in the words the verdict itself gives.
+  const box = (await map.boundingBox())!;
+  await map.hover({ position: { x: box.width - 3, y: box.height / 2 } });
+  await expect(map).toHaveAttribute(
+    'title',
+    /: undetermined\nThe verdict is undetermined, because /,
+  );
 });
 
 test('design sheet: a sweep across the end of the table says where the table ends, on the line and on the map', async ({
@@ -2307,9 +2327,13 @@ test('design sheet: a sweep across the end of the table says where the table end
   await expect(sp.locator('[data-map-legend]')).toContainText('undetermined');
   const box = (await canvas.boundingBox())!;
   await canvas.hover({ position: { x: box.width - 3, y: box.height / 2 } });
-  await expect(canvas).toHaveAttribute('title', /^undetermined\n[^\n]+\nvds = /);
+  // The cell's place and verdict, then its read beyond the table.
+  await expect(canvas).toHaveAttribute('title', /^VD = [^\n]+: undetermined\n(?:[^\n]+\n)?vds = /);
   await canvas.hover({ position: { x: 3, y: box.height / 2 } });
-  await expect(canvas).toHaveAttribute('title', /^feasible\n/);
+  await expect(canvas).toHaveAttribute(
+    'title',
+    /^VD = [^\n]+: feasible, \S+ limits at [+−-]?\d+ ?%/,
+  );
 
   expect(errors).toEqual([]);
 });
@@ -2445,7 +2469,7 @@ test('design sheet: a sweep plots a named result of the sheet, as a curve and ac
   // With a second param, each cell of the map is coloured by the same result.
   await sp.locator('.swsel2 select').selectOption('L');
   const mapCaption = sp.locator('[data-map-value="GBW"]');
-  await expect(mapCaption).toContainText(/^The colour of each cell is GBW across gm_id × L, from /);
+  await expect(mapCaption).toContainText(/^Each cell is coloured by GBW, from\s/);
   await expect(sp.locator('.smapc')).toBeVisible();
   await sp.locator('.smap').screenshot({ path: `${SCREENS}/map-named-result.png` });
 

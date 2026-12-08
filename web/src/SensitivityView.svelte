@@ -1,0 +1,264 @@
+<script lang="ts">
+  // Sensitivity, one knob per row: each decision the sheet leaves to the designer against each
+  // requirement. A cell is the percent change of the requirement's checked quantity for a 1 % larger
+  // knob, taken by central difference. The limiting requirement's column also gives its margin
+  // change for the +1 % step, and the rows are ranked by how far a step moves that margin. A cell of
+  // 0.00 is shown faint rather than left empty, so a knob that does nothing visibly does nothing; a
+  // cell with no number is empty and says why under the pointer.
+  import {
+    RANGE_END_SEP,
+    formatQuantity,
+    type SheetSensitivity,
+    type SheetVar,
+  } from '@gmid/mostab-core';
+  import { CONTROL_HELP } from './help';
+  import { valueWithUnit } from './labels';
+
+  let {
+    rows,
+    focus,
+    params,
+    checkText,
+    whyText,
+    at,
+  }: {
+    rows: SheetSensitivity[];
+    /** The check the knobs are ranked against: the one that limits the design. */
+    focus: { id: string; marginPct: number };
+    /** The sheet's params, for each knob's unit. */
+    params: readonly SheetVar[];
+    /** A check id in words. */
+    checkText: (id: string) => string;
+    /** A reason a knob could not be probed, in the sheet's words. */
+    whyText: (why: string) => string;
+    /** The condition the design was probed at. */
+    at: string;
+  } = $props();
+
+  /** Below this a relative sensitivity reads as zero. */
+  const ZERO = 0.005;
+
+  const unitOf = (name: string): string => params.find((p) => p.name === name)?.unit ?? '';
+
+  /** The requirement columns: the limiting check first, then every other top-level requirement
+   *  and advisory check in the sheet's order. */
+  const columns = $derived.by((): string[] => {
+    const all = rows.find((r) => r.checks.length)?.checks ?? [];
+    const own = all
+      .filter(
+        (c) =>
+          !c.id.includes('.') &&
+          !c.id.includes(RANGE_END_SEP) &&
+          (c.kind === 'spec' || c.kind === 'advisory'),
+      )
+      .map((c) => c.id);
+    return [focus.id, ...own.filter((id) => id !== focus.id)];
+  });
+
+  /** The probed knobs, ranked by how far one step up moves the limiting check's margin (the
+   *  column the table shows; a step down where no step up could be taken); the knobs that could not
+   *  be probed follow, with the reason. */
+  const ranked = $derived.by(() => {
+    const reach = (v: number): number => (Number.isFinite(v) ? Math.abs(v) : 0);
+    const probed: { row: SheetSensitivity; plus: number; minus: number; mag: number }[] = [];
+    const blocked: { row: SheetSensitivity; why: string }[] = [];
+    for (const row of rows) {
+      const c = row.checks.find((x) => x.id === focus.id);
+      if (c && (Number.isFinite(c.deltaPlus) || Number.isFinite(c.deltaMinus)))
+        probed.push({
+          row,
+          plus: c.deltaPlus,
+          minus: c.deltaMinus,
+          mag: Number.isFinite(c.deltaPlus) ? Math.abs(c.deltaPlus) : reach(c.deltaMinus),
+        });
+      else
+        blocked.push({
+          row,
+          why: whyText(row.error ?? `no response to ${checkText(focus.id)} was recorded`),
+        });
+    }
+    probed.sort((a, b) => b.mag - a.mag);
+    return { probed, blocked };
+  });
+
+  /** A relative sensitivity to two decimals, with its sign. */
+  const signed2 = (v: number): string =>
+    Math.abs(v) < ZERO ? '0.00' : `${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(2)}`;
+
+  function cell(row: SheetSensitivity, id: string): { text: string; zero: boolean; why: string } {
+    const c = row.checks.find((x) => x.id === id);
+    if (c?.relPerPct !== undefined)
+      return {
+        text: signed2(c.relPerPct),
+        zero: Math.abs(c.relPerPct) < ZERO,
+        why: `${checkText(id)} moves ${signed2(c.relPerPct)} % for 1 % of ${row.param}.`,
+      };
+    return { text: '', zero: false, why: c?.why ?? row.error ?? 'no slope was taken' };
+  }
+  /** Why the step-up margin is missing: the knob's own reason, or that only a step down was
+   *  taken (a knob at its upper bound). */
+  const stepWhy = (row: SheetSensitivity, plus: number): string =>
+    Number.isFinite(plus)
+      ? (row.error ?? '')
+      : (row.error ?? 'at its upper bound: only a step down was taken');
+
+  /** The margin change for one step up, with its sign, in the check's own SI units. */
+  const signedSI = (v: number): string =>
+    !Number.isFinite(v) ? '' : `${v > 0 ? '+' : v < 0 ? '−' : ''}${formatQuantity(Math.abs(v))}`;
+
+  /** Which way to turn the knob to give the limit more room. */
+  const helps = (plus: number, minus: number): string =>
+    Number.isFinite(plus) && plus > 0 && !(Number.isFinite(minus) && minus > plus)
+      ? '↑ raise'
+      : Number.isFinite(minus) && minus > 0
+        ? '↓ lower'
+        : '—';
+</script>
+
+<div class="sens" class:failing={focus.marginPct < 0} data-sensitivity-view>
+  <span class="glabel" title={CONTROL_HELP.sensitivity}
+    >Sensitivity{#if at}&nbsp;at {at}{/if}</span
+  >
+  <p class="cap">
+    Percent change of each checked quantity for a 1 % larger knob. The limiting requirement,
+    <b>{checkText(focus.id)}</b>, also gives its margin change for that step; rows are ranked by it.
+  </p>
+  <div class="scroll">
+    <table>
+      <thead>
+        <tr>
+          <th class="l">Knob</th>
+          <th class="l">Helps the limit</th>
+          <th>Value</th>
+          <th>Step</th>
+          {#each columns as id, i (id)}
+            <th class:lim={i === 0} title={checkText(id)}
+              >{checkText(id)}{i === 0 ? ', %/%' : ''}</th
+            >
+            {#if i === 0}<th class="lim">margin, +1 %</th>{/if}
+          {/each}
+        </tr>
+      </thead>
+      <tbody>
+        {#each ranked.probed as k (k.row.param)}
+          <tr data-knob={k.row.param}>
+            <td class="l" title={k.row.error ?? ''}><code>{k.row.param}</code></td>
+            <td class="l" data-helps>{helps(k.plus, k.minus)}</td>
+            <td>{valueWithUnit(k.row.value, unitOf(k.row.param))}</td>
+            <td>{valueWithUnit(k.row.step, unitOf(k.row.param))}</td>
+            {#each columns as id, i (id)}
+              {@const c = cell(k.row, id)}
+              <td class:lim={i === 0} class:zero={c.zero} class:none={!c.text} title={c.why}
+                >{c.text}</td
+              >
+              {#if i === 0}
+                <td
+                  class="lim"
+                  class:up={k.plus > 0}
+                  class:dn={k.plus < 0}
+                  title={stepWhy(k.row, k.plus)}
+                  data-margin-step={Number.isFinite(k.plus) ? Math.abs(k.plus) : ''}
+                  >{signedSI(k.plus)}</td
+                >
+              {/if}
+            {/each}
+          </tr>
+        {/each}
+        {#each ranked.blocked as b (b.row.param)}
+          <tr class="blocked" data-knob={b.row.param}>
+            <td class="l"><code>{b.row.param}</code></td>
+            <td colspan={columns.length + 4} class="l why">{b.why}</td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  </div>
+  {#if !ranked.probed.length && !ranked.blocked.length}
+    <p class="cap">This sheet has no free design knob to probe.</p>
+  {/if}
+</div>
+
+<style>
+  .sens {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    padding: 0.25rem 0.45rem;
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+    min-width: 0;
+  }
+  .glabel {
+    font-size: calc(0.75rem * var(--text-scale));
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .cap {
+    margin: 0;
+    font-size: calc(0.76rem * var(--text-scale));
+    color: var(--muted);
+  }
+  /* The table scrolls sideways inside the card where it is wider, with its scrollbar shown. */
+  .scroll {
+    overflow-x: auto;
+    max-width: 100%;
+    scrollbar-gutter: stable;
+    padding-bottom: 0.2rem;
+  }
+  table {
+    border-collapse: collapse;
+    font-size: calc(0.78rem * var(--text-scale));
+  }
+  th {
+    font-size: calc(0.72rem * var(--text-scale));
+    font-weight: 600;
+    color: var(--muted);
+    text-align: right;
+    padding: 0.15rem 0 0.15rem 0.7rem;
+    border-bottom: 1px solid var(--ink);
+    white-space: nowrap;
+  }
+  td {
+    font-family: var(--mono);
+    text-align: right;
+    padding: 0.1rem 0 0.1rem 0.7rem;
+    border-bottom: 1px solid var(--rule);
+    white-space: nowrap;
+  }
+  .l {
+    text-align: left;
+    padding-left: 0;
+    font-family: var(--sans);
+  }
+  th.l + th,
+  td.l + td {
+    padding-left: 0.9rem;
+  }
+  /* The limiting requirement's columns: tinted as failing where it fails, else as a plain mark. */
+  .lim {
+    background: var(--tint);
+  }
+  .failing .lim {
+    background: var(--fail-tint);
+  }
+  th.lim {
+    color: var(--ink);
+  }
+  .zero {
+    color: var(--faint);
+  }
+  .up {
+    color: var(--ok);
+  }
+  .dn {
+    color: var(--fail);
+  }
+  .blocked .why {
+    color: var(--muted);
+    white-space: normal;
+  }
+  code {
+    font-family: var(--mono);
+  }
+</style>

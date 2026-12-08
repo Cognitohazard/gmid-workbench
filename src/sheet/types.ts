@@ -2559,6 +2559,15 @@ export interface SheetSweep2 {
   /** Each cell's verdict, `[yi][xi]`: the verdict a run of the sheet at those values reads. */
   verdicts: DesignVerdict[][];
   binding: (string | null)[][];
+  /** Each cell's limiting check, `[yi][xi]`: the hard check with the smallest finite relative
+   *  margin (limitingCheck), whatever its status, with that margin; where the range is checked,
+   *  the tighter of that and the worst readable margin at any range end (named `end@check`). Null
+   *  where no hard check gave one. What a map shades a cell by, and names under the pointer. */
+  limiting: ({ id: string; marginPct: number } | null)[][];
+  /** Why each undetermined cell is undetermined, `[yi][xi]`, in the words the verdict of a single
+   *  run gives (verdictText); null for a cell with another verdict, or one whose verdict rests on
+   *  nothing a sentence names (a read beyond a table is in `outside`). */
+  reasons: (string | null)[][];
   /** Each cell's reads beyond a table (see SheetSweep.outside): empty where every device was read
    *  on its table. A cell with any is infeasible with no check to name (`binding` null). */
   outside: OutsideTable[][][];
