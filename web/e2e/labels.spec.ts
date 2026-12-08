@@ -115,6 +115,34 @@ test('a feasible headline names each corner that gave no answer, and why', async
   // The badge stays the verdict where the design was sized; the headline says the open corner.
   await expect(lead.locator('[data-open-corner]')).toHaveCount(1);
   await expect(lead.locator('[data-open-corner]')).toHaveText(
-    /^At CM_dc = 1\.7 V the result is undetermined: no value of V_tail .+\.$/,
+    /^At CM_dc = 1\.7 V, the result is undetermined: no value of V_tail .+\.$/,
   );
+});
+
+test('over several conditions the feasible headline says each open corner once per condition', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page
+    .locator('.load input[type=file]')
+    .setInputFiles(['e2e/fixtures/demo.mostab.csv', 'e2e/fixtures/demo-ss.mostab.csv']);
+  await confirmImport(page);
+  await selectCondition(page, 'tt');
+  const sp = await fiveT(page);
+  for (const [name, v] of [
+    ['vos_target', '20m'],
+    ['CM_hi', '1.7'],
+  ]) {
+    const f = sp.locator(`.svar[data-param="${name}"] .num`);
+    await f.fill(v);
+    await f.press('Enter');
+  }
+  await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
+  await expect(sp.locator('[data-compliance]')).toContainText('undetermined');
+  const open = sp.locator('[data-verdict-sentence] [data-open-corner]');
+  await expect(open.first()).toBeVisible();
+  // Each sentence names where; no two sentences say the same thing.
+  const texts = await open.allInnerTexts();
+  expect(new Set(texts).size).toBe(texts.length);
+  for (const t of texts) expect(t).toMatch(/^At .+, the result is undetermined/);
 });

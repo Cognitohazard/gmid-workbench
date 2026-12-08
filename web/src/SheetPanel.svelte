@@ -359,6 +359,7 @@
    *  each names no device…"); any other names the others after it. */
   function foldByBlock(ws: readonly { message: string; rule: string; location?: string }[]) {
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- grouping scratch, discarded on return
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- grouping scratch, discarded on return
     const groups = new Map<string, { first: string; names: string[] }>();
     for (const w of ws) {
       const quoted = w.location !== undefined ? `"${w.location}"` : undefined;
@@ -976,35 +977,58 @@
    *  operating point. */
   const pointName = (key: ConditionKey, rangeEnd: string | undefined): string =>
     `${condLabel(key)}, ${rangeEnd === undefined ? 'with its design values' : endName(rangeEnd)}`;
-  /** The corners that gave no answer, each with why. A feasible or compliant headline still says
-   *  them: the verdict is the one where the design was sized, and a corner reads on its own terms,
-   *  but a corner left undetermined is not a corner that holds. At the condition shown a range end
+  /** Why a point gave no answer, as the corner lists say it: at the condition shown a range end
    *  gives its own first line; elsewhere the point's own reason. */
+  const pointReason = (r: ConditionRun, pt: CompliancePoint): Line | string | undefined => {
+    const here = refKey !== undefined && sameCondition(r.key, refKey);
+    const e = here ? result?.rangeEnds?.find((x) => x.name === pt.rangeEnd) : undefined;
+    const own = e ? rangeEndLines(e)[0] : undefined;
+    return own ?? (pt.error ? namingRangeEnds(pt.error, endNames) : undefined);
+  };
+  /** The corners that gave no answer, with why. A feasible or compliant headline still says them:
+   *  the verdict is the one where the design was sized, and a corner reads on its own terms, but a
+   *  corner left undetermined is not a corner that holds. Points of one condition that share a
+   *  reason are said once, the whole condition named where every point shares it. Holding the
+   *  design at a condition, the headline is about that condition only. */
   const openCorners = $derived.by(
     (): { key: string; where: string; why: Line | string | undefined }[] =>
-      runs.flatMap((r) => {
-        const here = refKey !== undefined && sameCondition(r.key, refKey);
-        return r.points
-          .filter((pt) => pt.state === 'no-answer')
-          .map((pt) => {
-            const e = here ? result?.rangeEnds?.find((x) => x.name === pt.rangeEnd) : undefined;
-            const own = e ? rangeEndLines(e)[0] : undefined;
-            return {
-              key: `${conditionKeyId(r.key)}|${pt.rangeEnd ?? ''}`,
-              // One condition on screen: the corner is named by its range end alone, as its chip.
-              where:
-                runs.length === 1 && pt.rangeEnd !== undefined
-                  ? endName(pt.rangeEnd)
-                  : pointName(r.key, pt.rangeEnd),
-              why: afterColon(own ?? (pt.error ? namingRangeEnds(pt.error, endNames) : undefined)),
-            };
-          });
-      }),
+      runs
+        .filter((r) => !holding || (refKey !== undefined && sameCondition(r.key, refKey)))
+        .flatMap((r) => {
+          // eslint-disable-next-line svelte/prefer-svelte-reactivity -- grouping scratch, discarded on return
+          const groups = new Map<
+            string,
+            { pts: CompliancePoint[]; why: Line | string | undefined }
+          >();
+          for (const pt of r.points.filter((q) => q.state === 'no-answer')) {
+            const why = pointReason(r, pt);
+            const k = why === undefined ? '' : typeof why === 'string' ? why : lineText(why);
+            const g = groups.get(k) ?? { pts: [], why };
+            g.pts.push(pt);
+            groups.set(k, g);
+          }
+          const single = runs.length === 1 || holding;
+          const place = (pt: CompliancePoint): string =>
+            single && pt.rangeEnd !== undefined
+              ? endName(pt.rangeEnd)
+              : pointName(r.key, pt.rangeEnd);
+          return [...groups.entries()].map(([k, g]) => ({
+            key: `${conditionKeyId(r.key)}|${k}`,
+            where:
+              g.pts.length === r.points.length && r.points.length > 1
+                ? condLabel(r.key)
+                : g.pts.map(place).join('; '),
+            why: afterColon(g.why),
+          }));
+        }),
   );
-  /** A sentence continued after a colon: its first word in lower case, unless it is a name or an
-   *  acronym ("No value of V_tail" → "no value of V_tail"; "CM_in is" stays). */
+  /** A sentence continued after a colon: its first word in lower case where it is one of the
+   *  plain words the engine opens a sentence with ("No value of V_tail" → "no value of V_tail");
+   *  any other first word, a name among them ("Vdd", "CM_in"), stays as written. */
   const lowerFirst = (t: string): string =>
-    /^[A-Z][a-z]/.test(t) ? t.charAt(0).toLowerCase() + t.slice(1) : t;
+    /^(No|The|A|An|Its|This|These|Every|Neither|None|Some|Part|Block)\b/.test(t)
+      ? t.charAt(0).toLowerCase() + t.slice(1)
+      : t;
   function afterColon(why: Line | string | undefined): Line | string | undefined {
     if (why === undefined || typeof why === 'string') return why && lowerFirst(why);
     const [first, ...rest] = why;
@@ -2663,7 +2687,7 @@
      where, and why. -->
 {#snippet openCornerLines()}
   {#each openCorners as c (c.key)}<span class="sl" data-open-corner
-      >At {c.where} the result is {VERDICT_WORDS.undetermined}{#if c.why}: {#if typeof c.why === 'string'}{c.why}{:else}{@render line(
+      >At {c.where}, the result is {VERDICT_WORDS.undetermined}{#if c.why}: {#if typeof c.why === 'string'}{c.why}{:else}{@render line(
             c.why,
           )}{/if}{/if}{#if !c.why || !endsSentence(c.why)}.{/if}</span
     >{/each}
@@ -4027,12 +4051,6 @@
         {/if}
       {/if}
 
-      <!-- The simplified circuit, solved beside the design and reported apart from it: a step
-           toward the design, not the design, so its own panel sits below the checks. -->
-      {#if result?.simplified}
-        <SimplifiedReport report={result.simplified} {result} doc={cfg} />
-      {/if}
-
       {#if delivered.length}
         <p class="sdelivered" title={CONTROL_HELP.deliveredCurrent} data-delivered>
           current delivered at each fixed wire: {delivered
@@ -4070,6 +4088,11 @@
             </tbody>
           </table>
         </details>
+      {/if}
+      <!-- The simplified circuit, solved beside the design and reported apart from it: a step
+           toward the design, not the design, so its own panel follows all of the design's detail. -->
+      {#if res.simplified}
+        <SimplifiedReport report={res.simplified} result={res} doc={cfg} />
       {/if}
     {/if}
 
