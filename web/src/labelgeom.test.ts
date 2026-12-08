@@ -3,6 +3,7 @@ import {
   drawnPath,
   edgeLanes,
   marginPadding,
+  insideLeader,
   nearestClearSpot,
   pathHitsBox,
   segmentHitsBox,
@@ -160,25 +161,25 @@ describe('nearestClearSpot', () => {
     (b: LabelBox): boolean =>
       taken.some((o) => o.x0 < b.x1 && b.x0 < o.x1 && o.y0 < b.y1 && b.y0 < o.y1);
   it('takes the anchor where nothing is in the way', () => {
-    const at = nearestClearSpot(50, 80, true, 1, plot, clearOf([]))!;
+    const at = nearestClearSpot({ x: 46, y: 0 }, 80, true, 1, plot, clearOf([]))!;
     expect(at.from).toBe(50);
     expect(at.row).toBe(0);
   });
   it("steps past the words of a span or a mark at the plot's top", () => {
     const words = { x0: 40, x1: 140, y0: 6, y1: 21 };
-    const at = nearestClearSpot(50, 80, true, 1, plot, clearOf([words]))!;
+    const at = nearestClearSpot({ x: 46, y: 0 }, 80, true, 1, plot, clearOf([words]))!;
     const b = at.box;
     expect(b.x0 < words.x1 && words.x0 < b.x1 && b.y0 < words.y1 && words.y0 < b.y1).toBe(false);
   });
   it('takes no spot whose leader would be more than a short diagonal', () => {
     // Words fill the first three rows near the exit: the clear spot lies far off.
     const words = [{ x0: 0, x1: 300, y0: 0, y1: 40 }];
-    const far = nearestClearSpot(50, 80, true, 1, plot, clearOf(words))!;
+    const far = nearestClearSpot({ x: 46, y: 0 }, 80, true, 1, plot, clearOf(words))!;
     expect(Math.hypot(far.from - 46, far.y)).toBeGreaterThan(36);
-    expect(nearestClearSpot(50, 80, true, 1, plot, clearOf(words), 36)).toBeNull();
+    expect(nearestClearSpot({ x: 46, y: 0 }, 80, true, 1, plot, clearOf(words), 36)).toBeNull();
     // A spot a row in, beside its exit, is a short diagonal and is taken.
     const near = nearestClearSpot(
-      50,
+      { x: 46, y: 0 },
       80,
       true,
       1,
@@ -188,8 +189,47 @@ describe('nearestClearSpot', () => {
     )!;
     expect(Math.hypot(near.from - 46, near.y)).toBeLessThanOrEqual(36);
   });
+  it('holds the leader to the limit at its edge', () => {
+    // The only clear spot, found with no limit: a limit of exactly its leader takes it, and one a
+    // hair less does not.
+    const words = [{ x0: 0, x1: 300, y0: 0, y1: 27 }];
+    const only = nearestClearSpot({ x: 46, y: 0 }, 80, true, 1, plot, clearOf(words))!;
+    const r = insideLeader({ x: 46, y: 0 }, only.from, only.box.x1, only.y, 1)!;
+    const lead = Math.hypot(r[2] - r[0], r[3] - r[1]);
+    expect(nearestClearSpot({ x: 46, y: 0 }, 80, true, 1, plot, clearOf(words), lead)).toEqual(
+      only,
+    );
+    expect(
+      nearestClearSpot({ x: 46, y: 0 }, 80, true, 1, plot, clearOf(words), lead - 0.01)?.from,
+    ).not.toBe(only.from);
+  });
+  it('measures a leader from the bottom edge, and to the first of two rows', () => {
+    // Bottom edge, one row: a label at its exit needs no leader.
+    const at = nearestClearSpot({ x: 46, y: 200 }, 80, false, 1, plot, clearOf([]), 36)!;
+    expect(at.from).toBe(50);
+    expect(insideLeader({ x: 46, y: 200 }, at.from, at.box.x1, at.y, 1)).toBeNull();
+    // Two rows at the bottom: the name's row is a row and a half above the edge, so a leader joins it.
+    const two = nearestClearSpot({ x: 46, y: 200 }, 80, false, 2, plot, clearOf([]), 36)!;
+    expect(insideLeader({ x: 46, y: 200 }, two.from, two.box.x1, two.y, 1)).toEqual([
+      46, 200, 50, 180.5,
+    ]);
+  });
+  it('joins a label set left of its exit at its right end', () => {
+    expect(insideLeader({ x: 200, y: 0 }, 100, 180, 6.5, 1)).toEqual([200, 0, 180, 6.5]);
+    expect(insideLeader({ x: 200, y: 0 }, 220, 300, 6.5, 1)).toEqual([200, 0, 220, 6.5]);
+  });
+  it('measures from where a line ends inside the plot, not from the edge', () => {
+    // A line that stops mid-plot (its last values not calculated): a spot by the bottom edge is
+    // far from it and not taken; the nearest spot is up near where it ends.
+    const at = nearestClearSpot({ x: 46, y: 120 }, 80, false, 1, plot, clearOf([]), 36);
+    if (at) {
+      const r = insideLeader({ x: 46, y: 120 }, at.from, at.box.x1, at.y, 1);
+      expect(r ? Math.hypot(r[2] - r[0], r[3] - r[1]) : 0).toBeLessThanOrEqual(36);
+    }
+    expect(nearestClearSpot({ x: 46, y: 50 }, 80, false, 1, plot, clearOf([]), 36)).toBeNull();
+  });
   it('gives none where nothing is clear', () => {
-    expect(nearestClearSpot(50, 80, true, 1, plot, () => true)).toBeNull();
+    expect(nearestClearSpot({ x: 46, y: 0 }, 80, true, 1, plot, () => true)).toBeNull();
   });
 });
 
