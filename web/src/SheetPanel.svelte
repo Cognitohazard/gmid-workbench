@@ -1919,6 +1919,8 @@
       lineLabels: swept.checks.filter(keep).map(seriesLabel),
       ...styled,
       yRange: [-MARGIN_CLIP, MARGIN_CLIP],
+      // A margin cut at the edge of the view says so beside its name.
+      clipNotes: { above: `above ${MARGIN_CLIP} %`, below: `below −${MARGIN_CLIP} %` },
     };
   });
   /** The key's groups, by kind (the chart draws its lines in the sheet's order of checks), each
@@ -4368,6 +4370,8 @@
         beyond={(r) => `${r.device === OWN_DEVICE ? '' : `"${r.device}": `}${beyondText(r)}`}
         checkText={checkIdText}
         onSet={setFromMap}
+        xParam={cfg.params.find((p) => p.name === active) ?? {}}
+        yParam={cfg.params.find((p) => p.name === active2) ?? {}}
       />
       {#if mapUndo}
         <p class="feas" data-map-set>

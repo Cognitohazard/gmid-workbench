@@ -1,6 +1,16 @@
 import { test, expect, type Page } from '@playwright/test';
 import { confirmImport, curves, pickSheet, addSheet } from './helpers';
 
+/** A label as the chart publishes it (data-end-labels); clear is set for one inside the plot. */
+type EndLabel = {
+  name: string;
+  clip?: string;
+  labelY: number;
+  exitY: number;
+  leader: boolean;
+  clear?: boolean;
+};
+
 // The chart style: series take the colour tokens --s1 to --s4 in a fixed order, and the margin
 // chart styles each check line by its kind and hatches the span the engine could not calculate.
 
@@ -339,14 +349,52 @@ test('margin chart: the level physical limits are drawn as one line, the others 
   await expect(level.filter({ hasNot: page.locator('[data-folded]') }).locator('i')).toHaveCount(1);
 
   // Every drawn line is named where it leaves the plot: each label within a few pixels of its
-  // line's exit, or joined to it by a leader. Slew rate leaves through the top, and is named there.
+  // line's exit, or joined to it by a leader, and no label inside the plot crossed by a line.
+  // Slew rate leaves through the top, and is named there.
   await expect(sp.locator('.pchart')).toHaveAttribute('data-end-labels', /slew rate/);
   const placed = JSON.parse(
     (await sp.locator('.pchart').getAttribute('data-end-labels')) ?? '[]',
-  ) as { name: string; labelY: number; exitY: number; leader: boolean }[];
+  ) as EndLabel[];
   expect(placed.length).toBeGreaterThanOrEqual(8);
+  for (const p of placed.filter((p) => p.clear !== undefined))
+    expect(p.clear, `${p.name} clears every line`).toBe(true);
   for (const p of placed)
     expect(p.leader || Math.abs(p.labelY - p.exitY) <= 8, `${p.name} sits at its exit`).toBe(true);
-  const slew = placed.find((p) => p.name === 'slew rate')!;
-  expect(Math.abs(slew.labelY - slew.exitY)).toBeLessThanOrEqual(8);
+  // Slew rate is clipped at the top of the plot, and its name says so.
+  const slew = placed.find((p) => p.name.startsWith('slew rate'))!;
+  expect(slew.name).toBe('slew rate, above 100 %');
+  // Offset comes into view from below −100 %, and is named there too.
+  expect(placed.map((p) => p.name)).toContain('offset, below −100 %');
+  // A gutter label keeps its bare name, and its clip is marked once inside the plot, at the corner.
+  const marks = JSON.parse(
+    (await sp.locator('.pchart').getAttribute('data-clip-marks')) ?? '[]',
+  ) as { clip: string; clear: boolean }[];
+  const gutterClipped = placed.filter((p) => p.clip && !p.name.endsWith(p.clip));
+  expect(gutterClipped.length).toBeGreaterThan(0);
+  for (const p of gutterClipped) expect(marks.map((m) => m.clip)).toContain(p.clip);
+  expect(new Set(marks.map((m) => m.clip)).size).toBe(marks.length);
+  for (const m of marks) expect(m.clear, `the ${m.clip} mark clears every line`).toBe(true);
+});
+
+test('margin chart: a narrow plot still carries two or more x ticks', async ({ page }) => {
+  await page.setViewportSize({ width: 400, height: 900 });
+  await page.goto('/');
+  await page
+    .locator('.load input[type=file]')
+    .setInputFiles(['e2e/fixtures/demo.mostab.csv', 'e2e/fixtures/pmos-demo.mostab.csv']);
+  await confirmImport(page);
+  await addSheet(page);
+  const sp = page.locator('.grid .panel').last();
+  await pickSheet(sp, '5T OTA');
+  await sp.locator('.swsel select').first().selectOption('I_tail');
+  // The tail-current sweep is drawn: its key is up.
+  await expect(sp.locator('.skey .kitem').first()).toBeVisible({ timeout: 60_000 });
+  const chart = sp.locator('.pchart');
+  await expect(chart).toHaveAttribute('data-x-ticks', /^\d+$/, { timeout: 60_000 });
+  expect(Number(await chart.getAttribute('data-x-ticks'))).toBeGreaterThanOrEqual(2);
+  // Narrow, the labels inside the plot still clear every line.
+  await expect(chart).toHaveAttribute('data-end-labels', /slew rate/);
+  const placed = JSON.parse((await chart.getAttribute('data-end-labels')) ?? '[]') as EndLabel[];
+  for (const p of placed.filter((p) => p.clear !== undefined))
+    expect(p.clear, `${p.name} clears every line`).toBe(true);
 });

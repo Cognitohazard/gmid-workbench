@@ -973,7 +973,7 @@ test('design sheet: a sweep reads its param in the unit its field shows', async 
         formatVersion: 2,
         params: [
           { name: 'L', value: 5e-7 },
-          { name: 'Ib', value: 1e-5 },
+          { name: 'Ib', value: 1e-5, min: 2e-6, max: 5e-5, unit: 'A' },
           {
             name: 'Av_target',
             value: 30,
@@ -1010,6 +1010,28 @@ test('design sheet: a sweep reads its param in the unit its field shows', async 
   await sp.locator('[data-plot]').selectOption('Av');
   const caption = sp.locator('[data-sweep-caption][data-plot-curve="Av"]');
   await expect(caption).toContainText('against Av_target in dB', { timeout: 60_000 });
+
+  // On the map the gain target reads dB too: its title says so, and its ticks are round in dB,
+  // placed where those dB values fall among cells spaced evenly in the ratio.
+  await sp.locator('.swsel2 select').selectOption('Ib');
+  const map = sp.locator('[data-sweep-map]');
+  await expect(map.locator('.smapc[data-map-verdicts]')).toBeVisible({ timeout: 120_000 });
+  await expect(map.locator('[data-axis-title="x"]')).toContainText('Av_target (dB)');
+  const xt = map.locator('.xticks span');
+  const texts = await xt.allInnerTexts();
+  expect(texts.length).toBeGreaterThan(1);
+  for (const t of texts) expect(Number(t) % 5, `${t} is a round dB value`).toBe(0);
+  const at = await xt.evaluateAll((els) =>
+    els.map((e) => parseFloat((e as HTMLElement).style.left)),
+  );
+  // 20 dB is the first cell's centre and 40 dB the last's; 30 dB (31.6 V/V) lies a quarter of the
+  // way across in the ratio, not halfway.
+  const i30 = texts.indexOf('30');
+  expect(i30).toBeGreaterThanOrEqual(0);
+  expect(at[i30]).toBeLessThan(40);
+  // A click sets the field to the cell's value, read back in dB.
+  await map.locator('.smapc').click({ position: { x: 4, y: 4 } });
+  await expect(sp.locator('[data-map-set]')).toContainText('Av_target = 20');
 });
 
 test('design sheet: an imported diode connection survives import and reload (not silently stripped)', async ({
