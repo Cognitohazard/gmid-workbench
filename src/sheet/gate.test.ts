@@ -369,7 +369,27 @@ describe('the structure gate', () => {
     };
     const res = runSheet(doc);
     expect(res.structure).toBeUndefined();
-    expect(res.warnings.filter((w) => /does not read x/.test(w.message))).toHaveLength(1);
+    // Every error is about x, and there is exactly one: validation's refusal, which the solve
+    // repeats word for word and the result keeps once.
+    const errors = res.warnings.filter((w) => w.severity === 'error');
+    expect(errors.map((w) => w.message)).toEqual([
+      'param "x": its relation q - (2) does not read x, so it cannot single x out — write the ' +
+        'relation in terms of the param it solves',
+    ]);
+    // x was not searched: no search reads the same value everywhere and reports that.
+    expect(
+      res.items?.some(
+        (i) =>
+          i.status === 'failed' &&
+          ['no-solution', 'no-crossing', 'none-in-range'].includes(i.cause.kind),
+      ),
+    ).toBe(false);
+    expect(res.verdict?.verdict).toBe('undetermined');
+    // The engine refuses it in the same words when it is evaluated without validation.
+    const bare = evaluateSheet(doc);
+    expect(bare.warnings.filter((w) => w.severity === 'error').map((w) => w.message)).toEqual(
+      errors.map((w) => w.message),
+    );
   });
 
   it('takes a pinned param as a value: what reads it is evaluated', () => {

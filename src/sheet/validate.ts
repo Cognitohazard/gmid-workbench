@@ -1299,6 +1299,16 @@ export function solvedRelation(p: SheetVar): { lhs: string; rhs: string } | unde
   return torn(p) ? { lhs: p.name, rhs: p.solveFor } : undefined;
 }
 
+/** Validation's words for a solved param whose relation does not read it (notReadByItsRelation):
+ *  the evaluation refuses the param in the same words, so a reader of both meets them once. */
+export function notReadMessage(p: SheetVar): string {
+  const rel = solvedRelation(p) as { lhs: string; rhs: string };
+  return (
+    `param "${p.name}": its relation ${rel.lhs} - (${rel.rhs}) does not read ${p.name}, so ` +
+    `it cannot single ${p.name} out — write the relation in terms of the param it solves`
+  );
+}
+
 /** Whether validation refuses the relation of the solved param `p` of `doc`'s top level as one that
  *  does not read `p` (`sheet-param`): only where the walk could place every name the relation
  *  reads, since a table column it cannot place might be the param's own device, and where every
@@ -1945,9 +1955,7 @@ function paramProblems(doc: SheetDoc, open: OpenRanges | undefined): QAWarning[]
       out.push({
         rule: 'sheet-param',
         severity: 'error',
-        message:
-          `param "${p.name}": its relation ${rel.lhs} - (${rel.rhs}) does not read ${p.name}, so ` +
-          `it cannot single ${p.name} out — write the relation in terms of the param it solves`,
+        message: notReadMessage(p),
         location: p.name,
         about: { kind: 'decision', decision: 'missing', names: [p.name] },
       });

@@ -87,6 +87,7 @@ import {
   dcInputs,
   openRanges,
   notReadByItsRelation,
+  notReadMessage,
   paramsOfTree,
   solvedRelation,
   spelled,
@@ -2036,7 +2037,7 @@ interface NodeRef {
  * for again among the columns of the table the node's device is sized on, since a pass-through
  * column is a quantity of that device.
  */
-function structureGateOf(node: NodeRef): StructureGate | undefined {
+function structureGateOf(node: NodeRef, refused: readonly string[]): StructureGate | undefined {
   const { doc, table } = node;
   let report = structureOf(doc);
   // The common case, every library sheet: nothing to find.
@@ -2049,18 +2050,40 @@ function structureGateOf(node: NodeRef): StructureGate | undefined {
     return undefined;
   const ownUnplaced = report.unresolved.some((q) => !q.includes(PATH_SEP));
   if (ownUnplaced && table && doc.givens) report = withColumns(doc, table);
-  // A param validation refuses as one its relation does not read is that refusal's to report; read
-  // only where the analysis finds a part that is not well determined, which is rare. Validation
-  // reads the sheet as written: a held design's document it never reads, so there the gate reports
-  // every such param itself.
-  const loose =
-    !node.heldTree && (report.over.length > 0 || report.under.some((u) => u.startsWith('p:')));
   const gate = structureGate(report, {
     // A param a run pins is no unknown of that run: it takes its value as a typed one does.
     pinned: Object.keys(node.pinned ?? {}),
-    refused: loose ? doc.params.filter((p) => notReadByItsRelation(doc, p)).map((p) => p.name) : [],
+    refused,
   });
   return gate.problems.length ? gate : undefined;
+}
+
+/**
+ * The node's solved params whose relations validation refuses as ones that do not read them
+ * (notReadByItsRelation): refused by the solve in validation's words, before any search, and left
+ * out of the structure gate's count. Validation reads the sheet as written: a held design's
+ * document it never reads, so there none is refused this way and the gate reports each itself. The
+ * walk validation makes runs only for a relation the analysis already finds not reaching its own
+ * param, since the analysis reads each quantity and validation the device whole.
+ */
+function refusedParams(node: NodeRef): string[] {
+  if (node.heldTree) return [];
+  const { doc } = node;
+  const report = structureOf(doc);
+  const candidates = new Set(
+    report.relations
+      .filter(
+        (x) =>
+          x.determines === null &&
+          x.level === '' &&
+          !(report.depends[x.id] ?? []).includes(`p:${x.about}`),
+      )
+      .map((x) => x.about),
+  );
+  if (!candidates.size) return [];
+  return doc.params
+    .filter((p) => candidates.has(p.name) && engineSolved(p) && notReadByItsRelation(doc, p))
+    .map((p) => p.name);
 }
 
 /** The structural analysis of a sized document whose names include columns of `table`: each
@@ -4754,7 +4777,8 @@ function solveNode(given: NodeRef): SheetResult {
   const { doc } = given;
   // The structure gate: what a structural problem touches, and what reads it, is withheld from
   // every evaluation of the node; the problems are the first failure the solve reports.
-  const gate = structureGateOf(given);
+  const refused = refusedParams(given);
+  const gate = structureGateOf(given, refused);
   const node: NodeRef = gate
     ? {
         ...given,
@@ -4822,6 +4846,22 @@ function solveNode(given: NodeRef): SheetResult {
       const f = foundOf(p);
       return f && 'range' in f ? { ok: true } : f ? { ok: false, why: f.why } : { ok: false };
     });
+  }
+  // A param whose relation does not read it is not searched either: a search would read the same
+  // value everywhere and single nothing out. It is refused in validation's own words, so a reader of
+  // both meets the refusal once; the first is the failure the solve reports.
+  for (const n of refused) {
+    const p = doc.params.find((q) => q.name === n);
+    if (!p || unfound.has(n) || n in (node.pinned ?? {})) continue;
+    unfound.set(n, n);
+    if (!failed.length)
+      failed.push({
+        probe: firstProbe(),
+        ...failOn({
+          kind: 'not-determined',
+          data: { why: 'decision-missing', names: [n], message: notReadMessage(p) },
+        }),
+      });
   }
   const unknowns = doc.params
     .filter((p) => engineSolved(p) && !unfound.has(p.name) && !(p.name in (node.pinned ?? {})))
