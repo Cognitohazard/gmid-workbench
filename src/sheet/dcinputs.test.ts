@@ -7,7 +7,8 @@ import { describe, it, expect } from 'vitest';
 import { compileExpr } from '../derive';
 import { additiveCoefficient } from '../expr';
 import { dcInputs, EXAMPLES, exprRoots, runSheet, validateSheet } from './index';
-import { reachedGivens, solvePlan } from './validate';
+import { reachedGivens } from './validate';
+import { searchOrder } from './structure';
 import { heldShape } from './coverage';
 import { holdAsConstraint, holds, rangePoints } from './types';
 import { GIVENS_FLAGS, type SheetGivens, type SheetDoc, type SheetVar } from './types';
@@ -487,7 +488,7 @@ describe('hold — a node under a gate is stated at the nominal run and re-solve
       ...doc,
       params: doc.params.map((p) => (holds(p) ? holdAsConstraint(p, '0.5') : p)),
     };
-    expect(solvePlan(held)).toEqual([['X', 'Y']]);
+    expect(searchOrder(held)).toEqual([['X', 'Y']]);
   });
 });
 
@@ -555,8 +556,11 @@ describe('hold — the solve order is checked on the document a range end really
     // waits on the cascode node. A range end holds the pair's width and current as numbers, so
     // there the cascode reads no tail at all: two sets of one, the node, then the tail.
     expect(errors(stack({ hold: 'V_a + casc__vgs' }))).toEqual([]);
-    expect(solvePlan(stack({ hold: 'V_a + casc__vgs' }))).toEqual([['V_tail']]);
-    expect(solvePlan(heldShape(stack({ hold: 'V_a + casc__vgs' })))).toEqual([['V_a'], ['V_tail']]);
+    expect(searchOrder(stack({ hold: 'V_a + casc__vgs' }))).toEqual([['V_tail']]);
+    expect(searchOrder(heldShape(stack({ hold: 'V_a + casc__vgs' })))).toEqual([
+      ['V_a'],
+      ['V_tail'],
+    ]);
   });
 
   it('refuses nothing across levels: a child solves its own inside every probe of its parent', () => {
@@ -591,8 +595,8 @@ describe('hold — the solve order is checked on the document a range end really
       ],
     };
     expect(errors(doc)).toEqual([]);
-    expect(solvePlan(doc)).toEqual([['P']]);
-    expect(solvePlan(heldShape(doc))).toEqual([['P']]);
+    expect(searchOrder(doc)).toEqual([['P']]);
+    expect(searchOrder(heldShape(doc))).toEqual([['P']]);
   });
 
   it('counts a held expression among the expressions a sheet reads', () => {
@@ -1096,7 +1100,7 @@ describe('exprRoots — the residual reading', () => {
     const r = exprRoots(doc, '', 'P + V_x', residual('P'));
     expect(r.constraints).toEqual(['V_x']);
     expect(r.crossings.solved).toEqual([]);
-    expect(solvePlan(doc)).toEqual([['V_up'], ['V_x'], ['P']]);
+    expect(searchOrder(doc)).toEqual([['V_up'], ['V_x'], ['P']]);
   });
 
   it('follows a quantity the givens name through that expression alone: a branch current is not its tail node', () => {

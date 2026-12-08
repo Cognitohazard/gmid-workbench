@@ -1008,8 +1008,13 @@ describe('a param or equation named like a quantity the sizing publishes', () =>
     // boundDoc gives gm_id as the param `gm_id`: the sizing writes back the number it was handed.
     expect(boundDoc().givens?.gm_id).toBe('gm_id');
     expect(said(boundDoc())).toEqual([]);
-    // A level that sizes no device publishes nothing over its params.
-    expect(said({ ...named([{ name: 'gamma', value: 3 }]), givens: undefined })).toEqual([]);
+    // A level that sizes no device publishes nothing over its params; gamma is still a constant's
+    // name, which the param shadows.
+    const bare = { ...named([{ name: 'gamma', value: 3 }]), givens: undefined };
+    expect(said(bare)).toEqual(['warning gamma']);
+    expect(validateSheet(bare).find((w) => w.location === 'gamma')?.message).toMatch(
+      /^param "gamma" has the name of the constant gamma/,
+    );
   });
 });
 
