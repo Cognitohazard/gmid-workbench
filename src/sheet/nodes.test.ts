@@ -4,6 +4,7 @@
 // (a residual is V_in less the device's own vgs, say), never values pasted from a run.
 
 import { describe, it, expect } from 'vitest';
+import { CONSTANTS } from '../constants';
 import { generateDemoDevice, signedMirrorDemo } from '../demo';
 import {
   NO_ANSWER_NOTE,
@@ -516,6 +517,280 @@ describe('the source follower: a held gate, a held drain, a derived source', () 
     // is kept, proven, and reported as satisfied.
     expect(r.nodes!.dof).toMatchObject({ proven: 1, bound: 1 });
     expect(r.nodes!.dof.constraints[0]).toMatchObject({ satisfied: true, proven: true });
+  });
+});
+
+describe('the structure gate: a wire the wiring states twice', () => {
+  /** The gate's findings on the wiring, as the result carries them. */
+  const wiring = (r: SheetResult) => (r.structure ?? []).filter((f) => f.why === 'wiring');
+  /** The sheet's own item. */
+  const sheetItem = (r: SheetResult) => r.items?.find((i) => i.kind === 'sheet' && !i.path.length);
+
+  it('refuses the inverter before evaluation: the held input and each sized gate set one wire', () => {
+    // Every value the two loops read is set before anything is solved: V_in and VDD are typed and
+    // each device is sized at its own typed current and gm/ID, so nothing can make them agree.
+    const r = runSheet(inverter(), t);
+    expect(wiring(r)).toEqual([
+      expect.objectContaining({
+        names: ['gnd', 'in'],
+        relations: expect.arrayContaining(['levels.in', 'n.gs']),
+      }),
+      expect.objectContaining({
+        names: ['gnd', 'in', 'vdd'],
+        relations: expect.arrayContaining(['p.gs']),
+      }),
+    ]);
+    expect(r.verdict?.verdict).toBe('undetermined');
+    expect(sheetItem(r)).toMatchObject({
+      status: 'failed',
+      cause: { kind: 'not-determined', data: { why: 'wiring' } },
+    });
+    // Nothing the evaluation computes reads a wire: the design is evaluated and shown, and the
+    // wiring check still reports what it reads at it.
+    expect(r.blocks!.every((b) => b.sizing?.ok)).toBe(true);
+    expect(r.nodes!.dof).toMatchObject({ proven: 2 });
+    // The sheet stands by no design: the point has no answer.
+    expect(r.point?.state).toBe('no-answer');
+    // The app and a script get the same result.
+    const e = evaluateSheet(inverter(), t);
+    expect(e.structure).toEqual(r.structure);
+    expect(e.items?.map((i) => [i.kind, i.name, i.status])).toEqual(
+      r.items?.map((i) => [i.kind, i.name, i.status]),
+    );
+  });
+
+  it('names both statements and the fix', () => {
+    const r = runSheet(follower(false), t);
+    const [f] = wiring(r);
+    expect(f.names).toEqual(['gnd', 'in', 'out']);
+    expect(f.relations).toEqual(expect.arrayContaining(['levels.in', 'm.gs', 'm.bs']));
+    expect(sheetItem(r)).toMatchObject({
+      cause: {
+        data: {
+          structure: [
+            expect.objectContaining({
+              why: 'wiring',
+              fix: expect.stringMatching(
+                /^Remove .*, or write one of them in terms of the others?\.$/,
+              ),
+            }),
+          ],
+        },
+      },
+    });
+  });
+
+  it('names no ground among the statements', () => {
+    for (const f of wiring(runSheet(inverter(), t))) expect(f.relations).not.toContain('gnd');
+  });
+
+  it('reads the design as written, not as a hold rewrites it', () => {
+    // The gate is held at V_in and the device is given vgs = V_in: an identity at the design
+    // point. Where the design is held, its gate voltage comes from the table at the fixed width, so
+    // the same loop reads two statements; the count reads the design as the author wrote it.
+    const doc: SheetDoc = {
+      title: 'cs',
+      polarity: 'n',
+      formatVersion: 2,
+      params: [vparam('VDD', 1.8), vparam('V_in', 0.6), vparam('V_out', 0.9), param('I', 10e-6)],
+      givens: { L: '0.5e-6', vgs: 'V_in', id: 'I', vds: 'V_out' },
+      nodes: { d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
+      levels: { in: 'V_in', out: 'V_out' },
+      equations: [],
+      checks: [],
+      operatingRange: [{ name: 'hi', set: { V_out: '1.0' } }],
+    };
+    const r = runSheet(doc, t);
+    expect(r.structure).toBeUndefined();
+    expect(r.rangeEnds?.map((e) => [e.name, e.state, e.error])).toEqual([
+      ['hi', 'complies', undefined],
+    ]);
+  });
+
+  it('leaves a level that reads an assumed value to the refusal of assumed levels', () => {
+    // The follower's source written from V_out: typed, it states the source wire beside the
+    // device's sized gate-source voltage; classed assumed, it is a guess the refusal of assumed
+    // levels already reports, once.
+    const doc = (cls: Partial<SheetVar>): SheetDoc => ({
+      title: 'follower',
+      polarity: 'n',
+      formatVersion: 2,
+      params: [vparam('VDD', 1.8), vparam('V_in', 1.2), param('V_out', 0.6, cls)],
+      blocks: [
+        block(
+          'm',
+          leaf('n', { L: '1e-6', id: 'I', gm_id: '10', vds: 'vd', vsb: 'vs' }, [
+            ['I', 10e-6],
+            ['vd', 1],
+            ['vs', 0.6],
+          ]),
+          { vd: 'VDD - V_out', vs: 'V_out' },
+          { d: 'vdd', g: 'in', s: 'out', b: 'gnd' },
+        ),
+      ],
+      levels: { vdd: 'VDD', in: 'V_in' },
+      ports: ['out'],
+      equations: [],
+      checks: [],
+    });
+    expect(wiring(runSheet(doc({}), t))).toHaveLength(1);
+    const assumed = runSheet(doc({ unit: 'V', class: 'assumed' }), t);
+    expect(assumed.structure).toBeUndefined();
+    expect(sheetItem(assumed)?.status).toBe('ok');
+  });
+
+  it('counts each number written at one place as a decision of its own, whatever its value', () => {
+    // One device with its gate held and its gate-source voltage given: two decisions about the
+    // gate wire unless one is written in terms of the other.
+    const cs = (level: string, vgs: string, V_in = 0.6): SheetDoc => ({
+      title: 'cs',
+      polarity: 'n',
+      formatVersion: 2,
+      params: [
+        vparam('V_in', V_in),
+        vparam('V_g', 0.6),
+        vparam('V_out', 0.9),
+        param('I', 10e-6),
+        param('n', 25, { class: 'independent' }),
+        param('x', 0.2, { class: 'independent' }),
+      ],
+      givens: { L: '0.5e-6', vgs, id: 'I', vds: 'V_out' },
+      nodes: { d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
+      levels: { in: level, out: 'V_out' },
+      equations: [],
+      checks: [],
+    });
+    const twice = (level: string, vgs: string, V_in?: number) => {
+      const doc = cs(level, vgs, V_in);
+      expect(validateSheet(doc).filter((w) => w.severity === 'error')).toEqual([]);
+      return wiring(runSheet(doc, t)).map((f) => f.relations);
+    };
+    // Two typed params of one value, a number against a param, two numbers that agree, two that
+    // do not: each is two decisions about the gate wire.
+    for (const [level, vgs] of [
+      ['V_in', 'V_g'],
+      ['0.6', 'V_in'],
+      ['0.6', '0.6'],
+      ['0.6', '0.7'],
+    ])
+      expect(twice(level, vgs), `${level} / ${vgs}`).toEqual([['levels.in', 'givens.gs']]);
+    // One decision written twice: the level and the given read the same param. The drain's level
+    // and its given vds read V_out the same way.
+    expect(twice('V_in', 'V_in')).toEqual([]);
+    // A named constant is no decision: written at two places it is one symbol, and cancels. A
+    // number written against it is a decision of its own.
+    expect(twice('10*UT', 'UT*10')).toEqual([]);
+    expect(twice('10*UT', '0.2585')).toEqual([['levels.in', 'givens.gs']]);
+    // A constant times a param is that param scaled: a typed decision, refused against the held
+    // level whether or not the values agree, and one decision where both read it the same way.
+    for (const V_in of [0.6, 25 * CONSTANTS.UT])
+      expect(twice('V_in', 'n*UT', V_in), `n*UT at ${V_in}`).toEqual([['levels.in', 'givens.gs']]);
+    for (const V_in of [0.6, Math.PI * 0.2])
+      expect(twice('V_in', 'pi*x', V_in), `pi*x at ${V_in}`).toEqual([['levels.in', 'givens.gs']]);
+    expect(twice('n*UT', 'UT*n')).toEqual([]);
+    // A term of constants and numbers alone is a constant, however it is spelled.
+    expect(twice('23*UT', 'k*T/q*23')).toEqual([]);
+    expect(twice('23*UT', '-UT*(-23)')).toEqual([]);
+    // Two spellings whose values differ in the last bit are one value.
+    expect(twice('k*T*2.476/q', '2.476*UT')).toEqual([]);
+    // The thermal voltage as it is usually written: a quotient of constants times a param.
+    for (const V_in of [0.6, (25 * CONSTANTS.k * 300.15) / CONSTANTS.q])
+      expect(twice('V_in', 'n*k*T/q', V_in), `n*k*T/q at ${V_in}`).toEqual([
+        ['levels.in', 'givens.gs'],
+      ]);
+  });
+
+  it('reads a table scalar as the value of the table each level is evaluated on', () => {
+    // The parent holds a at 10*UT on its own table; the block's device is given vgs = 10*UT on a
+    // table of its own. At one temperature the two are one value; at another they are two.
+    const hot = { ...t, meta: { ...t.meta, temp: 85 } };
+    const doc: SheetDoc = {
+      title: 'two tables',
+      polarity: 'n',
+      formatVersion: 2,
+      params: [vparam('VDD', 1.8)],
+      blocks: [
+        block(
+          'm',
+          leaf('n', { L: '0.5e-6', id: 'I', vgs: '10*UT', vds: 'vd' }, [
+            ['I', 10e-6],
+            ['vd', 1.8],
+          ]),
+          { vd: 'VDD' },
+          { d: 'vdd', g: 'a', s: 'gnd', b: 'gnd' },
+        ),
+      ],
+      levels: { a: '10*UT', vdd: 'VDD' },
+      equations: [],
+      checks: [],
+    };
+    const on = (table: typeof t) => {
+      const placed: SheetDoc = { ...doc, blocks: [{ ...doc.blocks![0], device: 'dev' }] };
+      expect(validateSheet(placed).filter((w) => w.severity === 'error')).toEqual([]);
+      return wiring(runSheet(placed, t, (id) => (id === 'dev' ? table : undefined)));
+    };
+    expect(on(t)).toEqual([]);
+    expect(on(hot).map((f) => f.relations)).toEqual([expect.arrayContaining(['levels.a', 'm.gs'])]);
+    // A device whose table is not resolved: its table's UT is not known, so no loop through it is
+    // counted, and the block's own refusal stands alone.
+    const missing: SheetDoc = { ...doc, blocks: [{ ...doc.blocks![0], device: 'missing' }] };
+    expect(wiring(runSheet(missing, t, () => undefined))).toEqual([]);
+  });
+
+  it('reads a number a parent writes once as one decision, wherever the child reads it', () => {
+    // The parent sets vg to 0.6 once; the child holds its gate at vg and gives its device vg.
+    const child: SheetDoc = {
+      title: 'cs',
+      polarity: 'n',
+      formatVersion: 2,
+      params: [vparam('vg', 0.5), vparam('V_out', 0.9), param('I', 10e-6)],
+      givens: { L: '0.5e-6', vgs: 'vg', id: 'I', vds: 'V_out' },
+      nodes: { d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
+      levels: { in: 'vg', out: 'V_out' },
+      equations: [],
+      checks: [],
+    };
+    const doc: SheetDoc = {
+      title: 'parent',
+      polarity: 'n',
+      formatVersion: 2,
+      params: [],
+      blocks: [{ name: 'a', doc: child, params: { vg: '0.6' }, ports: {} }],
+      equations: [],
+      checks: [],
+    };
+    expect(validateSheet(doc).filter((w) => w.severity === 'error')).toEqual([]);
+    expect(runSheet(doc, t).structure).toBeUndefined();
+  });
+
+  it('leaves a loop a solve may close to the wiring check, which reads it at the design', () => {
+    // vgs_est is solved: the loop reads it, so it is the solve's to make hold.
+    const r = runSheet(follower(true), t);
+    expect(wiring(r)).toEqual([]);
+    expect(r.structure).toBeUndefined();
+    expect(r.nodes!.dof).toMatchObject({ proven: 1 });
+  });
+
+  it('counts no identity, and no loop it cannot read as linear', () => {
+    // A diode's gate and drain relations say the same thing.
+    expect(
+      runSheet(
+        {
+          title: 'diode',
+          polarity: 'n',
+          formatVersion: 2,
+          params: [param('I', 10e-6)],
+          givens: { L: '0.5e-6', id: 'I', gm_id: '10' },
+          nodes: { d: 'x', g: 'x', s: 'gnd', b: 'gnd' },
+          equations: [],
+          checks: [],
+        },
+        t,
+      ).structure,
+    ).toBeUndefined();
+    // Undeclared, p_sign*(VDD - V_out) is a product: the drain loop is not counted, the two gate
+    // loops still are.
+    expect(wiring(runSheet(inverter({ selector: false }), t))).toHaveLength(2);
   });
 });
 

@@ -1864,7 +1864,10 @@ test('design sheet: an imported netlist survives import and reload (still checke
 
   await addSheet(page);
   await pickSheet(page, 'Wired gate');
-  const warn = page.locator('.sheet .pwarn', { hasText: 'wiring' });
+  // The held gate and the device's typed gm/ID set the gate wire twice: the structure gate says so
+  // before evaluation, and the wiring check reports the loop it reads at the design.
+  await expect(page.locator('.sheet .pwarn', { hasText: 'The wiring sets a wire' })).toHaveCount(1);
+  const warn = page.locator('.sheet .pwarn', { hasText: 'the wiring does not close' });
   await expect(warn).toContainText('does not close');
   // The wiring check's verdict sits beside the feasibility badge: one finding, the loop.
   await expect(page.locator('.sheet [data-wiring]')).toHaveText('1 wiring finding');
@@ -1892,8 +1895,8 @@ test('design sheet: an imported netlist survives import and reload (still checke
 
   // And again after a reload, which restores the sheet through the same sanitizer.
   await page.reload();
-  await expect(page.locator('.sheet .pwarn', { hasText: 'wiring' })).toContainText(
-    'does not close',
+  await expect(page.locator('.sheet .pwarn', { hasText: 'the wiring does not close' })).toHaveCount(
+    1,
   );
 
   expect(errors).toEqual([]);
@@ -2235,10 +2238,12 @@ const FAILED_SEARCH = {
     { name: 'Ib', value: 1e-5, min: 1e-6, max: 1e-4 },
     { name: 'goal', value: 50, min: 1, max: 60 },
     { name: 'x', value: 0.5, min: 0, max: 1, designConstraint: { lhs: 'y', rhs: 'goal' } },
+    // The drain's level, one decision read by the hold and the given alike.
+    { name: 'V_d', value: 0.9, unit: 'V', class: 'independent' },
   ],
-  givens: { L: 'L', id: 'Ib', gm_id: '10', vds: '0.9' },
+  givens: { L: 'L', id: 'Ib', gm_id: '10', vds: 'V_d' },
   nodes: { d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
-  levels: { out: '0.9' },
+  levels: { out: 'V_d' },
   ports: ['in'],
   equations: [
     { name: 'y', expr: '2*x + 1' },
