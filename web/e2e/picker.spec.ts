@@ -148,6 +148,16 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
     'best margin first; non-compliant, infeasible and undetermined below',
   );
   const whys = await pk.locator('tr.row td.why').allInnerTexts();
+  // A long reason opens in full on click, and closes again.
+  const why = pk.locator('tr.row td.why [data-why]').first();
+  await expect(why).toHaveAttribute('aria-expanded', 'false');
+  await why.click();
+  await expect(why).toHaveAttribute('aria-expanded', 'true');
+  await why.click();
+  await expect(why).toHaveAttribute('aria-expanded', 'false');
+  // A count of one is singular.
+  for (const t of await pk.locator('tr.row .vchip').allInnerTexts())
+    expect(t).not.toMatch(/\b1 evals\b/);
   expect(whys).toHaveLength(SEARCHABLE);
   expect(whys.filter((t) => t.trim() === '')).toEqual([]);
   await page.screenshot({ path: `${SCREENS}/picker.png`, fullPage: true });

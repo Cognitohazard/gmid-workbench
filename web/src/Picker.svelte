@@ -27,6 +27,7 @@
     type ConditionKey,
     VERDICT_WORDS,
   } from '@gmid/mostab-core';
+  import { SvelteSet } from 'svelte/reactivity';
   import Help from './Help.svelte';
   import { CONTROL_HELP } from './help';
   import { fieldMark, markInvalid, pct } from './eng';
@@ -77,6 +78,12 @@
   const msBudget = $derived(bounds.msBudget);
   const evalBudget = $derived(bounds.evalBudget);
   let sortKey = $state<PickerSortKey>('margin');
+  /** The rows whose "what limits it" text is open in full. */
+  const whyOpen = new SvelteSet<string>();
+  function toggleWhy(path: string): void {
+    if (whyOpen.has(path)) whyOpen.delete(path);
+    else whyOpen.add(path);
+  }
   /** Whether the explanation of how the search works is open. Closed by default. */
   let about = $state(false);
 
@@ -293,7 +300,7 @@
     'could-not-be-searched': 'not searched',
   };
   function searchText(c: PickerCandidate): string {
-    return `${SEARCH[c.verdict]} · ${c.evals} evals`;
+    return `${SEARCH[c.verdict]} · ${c.evals} ${c.evals === 1 ? 'eval' : 'evals'}`;
   }
 
   /** The cause column, which is never blank: an infeasible candidate always carries the core's
@@ -420,7 +427,18 @@
       {/if}
     </td>
     <td class="mar" title={marginTitle(c)}>{margin(c)}</td>
-    <td class="why" title={w}><span class="clamp">{w}</span></td>
+    <td class="why">
+      <!-- Two lines until clicked; a click opens the whole of it in place, and closes it again. -->
+      <button
+        type="button"
+        class="clamp"
+        class:full={whyOpen.has(c.path)}
+        aria-expanded={whyOpen.has(c.path)}
+        title={whyOpen.has(c.path) ? 'show less' : 'show all of it'}
+        onclick={() => toggleWhy(c.path)}
+        data-why>{w}</button
+      >
+    </td>
     <td class="iq">{iq(c)}</td>
     <td class="cov" title={ignoredText(c)}>{coverage(c)}</td>
   </tr>
@@ -773,8 +791,8 @@
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
   }
-  /* The cause runs long (it names every fact that applies); two lines here, the whole of it
-     in the cell's tooltip. */
+  /* The cause runs long (it names every fact that applies): two lines, and the whole of it when
+     the text is clicked. A button with its chrome reset, so it reads as the text it is. */
   .res .why .clamp {
     display: -webkit-box;
     -webkit-box-orient: vertical;
@@ -782,6 +800,18 @@
     line-clamp: 2;
     overflow: hidden;
     max-width: 20rem;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .res .why .clamp.full {
+    display: block;
+    -webkit-line-clamp: unset;
+    line-clamp: none;
   }
   .res .cov {
     text-decoration: underline dotted;
