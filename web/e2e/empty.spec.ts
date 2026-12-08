@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { loadDemo, openSettings, addSheet } from './helpers';
+import { loadDemo, openSettings, addSheet, dashMenu } from './helpers';
 
 // An empty screen says what is missing and offers the action that fills it. A control that
 // cannot be used keeps its place and its label, stays in the tab order, and says why: in a line
@@ -21,7 +21,8 @@ test('empty states: the bench with no tables, and a tab with no panels, each off
   await page.screenshot({ path: `${SCREENS}/empty-bench.png` });
 
   await loadDemo(page);
-  await page.locator('.tab.add').click();
+  // The dashboard's tabs are in the viewer row's Charts menu.
+  await (await dashMenu(page)).locator('.tab.add').click();
   const tab = page.locator('[data-empty="no-panels"]');
   await expect(tab).toContainText('This tab is empty');
   await tab.locator('[data-empty-panel]').click();
