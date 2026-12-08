@@ -5455,8 +5455,18 @@ function simplifiedReport(node: NodeRef): { report: SimplifiedReport; raw?: Shee
       (i.kind === 'search' && !(i.path.length === 0 && refused.includes(i.name))) ||
       i.kind === 'device',
   );
+  // A root its search placed within its tolerance of zero is zero to the search's resolution. A
+  // simplification often makes a relation odd about zero (an ideal mirror's current error), and
+  // the rounding error the root finder lands on is not a value the circuit has.
+  const resolution = (n: string): number => {
+    const i = items.find((i) => i.kind === 'search' && !i.path.length && i.name === n);
+    const a = i?.status === 'ok' ? i.attributes : undefined;
+    return a?.kind === 'search' ? settings.solveTolRel * (a.range.range[1] - a.range.range[0]) : 0;
+  };
   const values = Object.fromEntries(
-    Object.entries(solvedValuesIn(doc, res)).filter(([n]) => !refused.includes(n)),
+    Object.entries(solvedValuesIn(doc, res))
+      .filter(([n]) => !refused.includes(n))
+      .map(([n, v]) => [n, Math.abs(v) < resolution(n) ? 0 : v]),
   );
   const found = !solveFailedIn(res) && items.every((i) => i.status === 'ok');
   // Read again from the last evaluation, a relation of the sheet's own that no longer holds was
