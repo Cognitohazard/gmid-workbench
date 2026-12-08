@@ -4,8 +4,9 @@
   // to change it. A changed value is kept in this browser (solver.svelte.ts) and shown here as
   // changed, with a reset for it and one for all of them; the sheet panels mark their headers while
   // any solver setting differs.
-  import { DEFAULT_SETTINGS, SETTING_KEYS, parseEng, type Settings } from '@gmid/mostab-core';
+  import { DEFAULT_SETTINGS, SETTING_KEYS, parseSI, type Settings } from '@gmid/mostab-core';
   import { CONTROL_HELP, PICKER_BUDGET_HELP, SOLVER_HELP } from './help';
+  import { fieldMark, markInvalid } from './eng';
   import {
     DEFAULT_PICKER_BUDGET,
     PICKER_BUDGET_KEYS,
@@ -33,24 +34,43 @@
   const budgetText = (k: keyof PickerBudget, v: number): string =>
     `${plain(v)}${PICKER_BUDGET_HELP[k].unit ? ` ${PICKER_BUDGET_HELP[k].unit}` : ''}`;
 
-  /** Commit a field: a number (plain, exponent or SI-prefixed) is set, held to its limits, and the
-   *  field then shows the value it became; anything else restores the value in force. */
-  function commit(k: keyof Settings, el: HTMLInputElement): void {
+  /** Commit a field: a number (plain, exponent or SI-prefixed, optionally in the field's unit) is
+   *  set, held to its limits, and the field then shows the value it became; anything else marks
+   *  the field invalid with the reason and sets nothing. */
+  function commitField(
+    el: HTMLInputElement,
+    unit: string | undefined,
+    current: number,
+    set: (v: number) => void,
+    shown: () => number,
+  ): void {
+    let v: number;
     try {
-      setSolverSetting(k, parseEng(el.value.trim()));
-    } catch {
-      // not a number: nothing is set
+      v = parseSI(el.value.trim(), unit || undefined);
+    } catch (e) {
+      markInvalid(el, `${(e as Error).message}; still ${plain(current)}`);
+      return;
     }
-    el.value = plain(solverSettings()[k]);
+    markInvalid(el, null);
+    set(v);
+    el.value = plain(shown());
   }
-  function commitBudget(k: keyof PickerBudget, el: HTMLInputElement): void {
-    try {
-      setPickerBudget(k, parseEng(el.value.trim()));
-    } catch {
-      // not a number: nothing is set
-    }
-    el.value = plain(pickerBudget()[k]);
-  }
+  const commit = (k: keyof Settings, el: HTMLInputElement): void =>
+    commitField(
+      el,
+      SOLVER_HELP[k].unit,
+      solverSettings()[k],
+      (v) => setSolverSetting(k, v),
+      () => solverSettings()[k],
+    );
+  const commitBudget = (k: keyof PickerBudget, el: HTMLInputElement): void =>
+    commitField(
+      el,
+      PICKER_BUDGET_HELP[k].unit,
+      pickerBudget()[k],
+      (v) => setPickerBudget(k, v),
+      () => pickerBudget()[k],
+    );
   function resetAll(): void {
     resetSolverSettings();
     resetPickerBudgets();
@@ -68,6 +88,7 @@
           id="solver-{k}"
           type="text"
           spellcheck="false"
+          use:fieldMark={settings[k]}
           value={plain(settings[k])}
           onchange={(e) => commit(k, e.currentTarget)}
         />{#if SOLVER_HELP[k].unit}<span class="u">{SOLVER_HELP[k].unit}</span>{/if}
@@ -95,6 +116,7 @@
           id="picker-{k}"
           type="text"
           spellcheck="false"
+          use:fieldMark={budget[k]}
           value={plain(budget[k])}
           onchange={(e) => commitBudget(k, e.currentTarget)}
         />{#if PICKER_BUDGET_HELP[k].unit}<span class="u">{PICKER_BUDGET_HELP[k].unit}</span>{/if}

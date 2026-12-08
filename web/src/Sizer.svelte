@@ -15,6 +15,7 @@
     formatEng,
     formatQuantity,
     parseEng,
+    parseSI,
     type DeviceTable,
     type SizeResult,
   } from '@gmid/mostab-core';
@@ -26,6 +27,7 @@
   import { untrack } from 'svelte';
   import { loadJSON, saveJSON, SIZER_KEY } from './storage';
   import { copyText } from './export';
+  import { fieldMark, fieldText, markInvalid } from './eng';
 
   // The sizer reads only the active device and the dashboard's shared bias; everything
   // below (geometry, noise, matching) is a pure function of those two. The open/close
@@ -41,8 +43,34 @@
     (r) => (r && typeof r === 'object' ? (r as Record<string, unknown>) : null),
     () => null,
   );
-  const sv = (k: string, fallback: string): string =>
-    typeof saved?.[k] === 'string' ? (saved[k] as string) : fallback;
+  /** A value as a sizer field shows it: engineering notation with its prefix only, as "1.42 G",
+   *  since the label beside the field carries the unit. The unit stays where the prefix alone
+   *  would read back as another value: 1 mm stays "1 mm", because "1 m" is a metre. */
+  const fieldValue = (v: number, unit?: string): string => {
+    const full = fieldText(v, unit);
+    if (!unit || !full.endsWith(unit)) return full;
+    const short = full.slice(0, -unit.length).trimEnd();
+    try {
+      if (parseSI(short, unit) === parseSI(full, unit)) return short;
+    } catch {
+      // not read back: keep the unit
+    }
+    return full;
+  };
+  // Saved text is restored in the form the field shows. Text saved before the fields read SI
+  // prefixes (no `si` mark) was read the SPICE way, where `M` is milli, and is restored in the
+  // meaning it had then, so a reload never changes a value.
+  const savedSpice = saved !== null && saved.si !== true;
+  const sv = (k: string, fallback: string, unit?: string): string => {
+    if (typeof saved?.[k] !== 'string') return fallback;
+    const text = saved[k] as string;
+    if (text.trim() === '') return text;
+    try {
+      return fieldValue(savedSpice ? parseEng(text) : parseSI(text, unit), unit);
+    } catch {
+      return text;
+    }
+  };
 
   // ── Sizing panel (the "design" workflow): bind any two of {gm/ID, fT, gm/gds} ×
   // {ID, gm, W} at a chosen L → width, vgs, fT, and feasibility against the gm/ID
@@ -58,11 +86,27 @@
   // one device with no other in view, so there is nothing here to tie it to. Sheets, which
   // compose blocks, can bind all three.
   const BIND_FIELDS = ['gm_id', 'ft', 'gm_gds', 'id', 'gm', 'W'] as const;
+  type BindKey = (typeof BIND_FIELDS)[number];
+  // Each bindable quantity's unit, shown beside its label. A field's value reads in engineering
+  // notation with its prefix only (fieldValue); a ratio (1/V, V/V) as the number alone.
+  const BIND_UNIT: Record<BindKey, string> = {
+    gm_id: '1/V',
+    ft: 'Hz',
+    gm_gds: 'V/V',
+    id: 'A',
+    gm: 'S',
+    W: 'm',
+  };
   const bind: Record<string, string> = $state(
     // 'gmId' is the pre-rename name of this field; read it once so upgrading does not
     // silently blank a problem the user had entered (the persisting effect below fires
     // on mount and would overwrite it before they could notice).
-    Object.fromEntries(BIND_FIELDS.map((k) => [k, sv(k, k === 'gm_id' ? sv('gmId', '') : '')])),
+    Object.fromEntries(
+      BIND_FIELDS.map((k) => [
+        k,
+        sv(k, k === 'gm_id' ? sv('gmId', '', BIND_UNIT[k]) : '', BIND_UNIT[k]),
+      ]),
+    ),
   );
 
   const lAxis = $derived(device.grid.axes.find((a) => a.name === LENGTH_AXIS));
@@ -82,30 +126,31 @@
   // sizeDevice/lookupByGmId need an [l × vgs] table; collapse the extra axes at the bias.
   const sizingTable = $derived(reduceForSizing(device, sharedBias));
 
-  const parseNum = (s: string): number | undefined => {
+  // Field text is read with SI prefixes and may end in the field's unit: "10 µA", "10u", "8 M"
+  // (mega), "8 m" (milli). Empty is no value; text that cannot be read is no value either, and
+  // reasonOf says why.
+  const parseNum = (s: string, unit?: string): number | undefined => {
     if (s.trim() === '') return undefined;
     try {
-      return parseEng(s); // accepts engineering notation: 100u, 1m, 2.5n …
+      return parseSI(s, unit);
     } catch {
       return undefined;
     }
   };
-
-  // Each bindable quantity's unit, its label and the hint an empty field carries. The unit is shown
-  // beside the label; a value the sizer works out is shown in engineering notation with a space
-  // before the unit.
-  type BindKey = (typeof BIND_FIELDS)[number];
-  const BIND_UNIT: Record<BindKey, string> = {
-    gm_id: '1/V',
-    ft: 'Hz',
-    gm_gds: 'V/V',
-    id: 'A',
-    gm: 'S',
-    W: 'm',
+  const reasonOf = (s: string, unit?: string): string | undefined => {
+    if (s.trim() === '') return undefined;
+    try {
+      parseSI(s, unit);
+      return undefined;
+    } catch (e) {
+      return (e as Error).message;
+    }
   };
+
+  // The hint an empty field carries.
   const BIND_HINT: Record<BindKey, string> = {
     gm_id: '1/V',
-    ft: 'Hz · e.g. 5g',
+    ft: 'Hz · e.g. 5G',
     gm_gds: 'V/V',
     id: 'A · e.g. 100u',
     gm: 'S',
@@ -123,13 +168,10 @@
   const POINT_FIELDS: readonly BindKey[] = ['gm_id', 'ft', 'gm_gds'];
   const SIZE_FIELDS: readonly BindKey[] = ['id', 'gm', 'W'];
   const unitOf = (k: string): string => BIND_UNIT[k as BindKey] ?? '';
-  /** A value with its unit; a ratio (1/V, V/V) reads as the number alone, its unit in the label. */
-  const show = (v: number, unit: string): string =>
-    unit === '1/V' || unit === 'V/V' ? formatQuantity(v) : formatQuantity(v, unit);
 
   // The pair in force: the bindable fields that hold a number. Once two do, the other four are
   // what the sizer works out, and they take no typing until one of the two is released.
-  const typed = $derived(BIND_FIELDS.filter((k) => parseNum(bind[k]) !== undefined));
+  const typed = $derived(BIND_FIELDS.filter((k) => parseNum(bind[k], BIND_UNIT[k]) !== undefined));
   const locked = $derived(typed.length >= 2);
   type FieldState = 'typed' | 'bad' | 'solved' | 'open';
   /** The value the sizer reports for a bindable quantity. */
@@ -142,7 +184,7 @@
     if (!lAxis) return { hint: 'this table has no L axis to size against' };
     const supplied: Record<string, number> = {};
     for (const k of BIND_FIELDS) {
-      const v = parseNum(bind[k]);
+      const v = parseNum(bind[k], BIND_UNIT[k]);
       if (v !== undefined) supplied[k] = v;
     }
     if (Object.keys(supplied).length !== 2) {
@@ -167,7 +209,7 @@
         // reports in the quantity that was bound, so this reads back what the user typed.
         err:
           e instanceof LookupRangeError
-            ? `${e.key} ${show(e.target, unitOf(e.key))} is out of reach at this L — it reaches ${show(e.min, unitOf(e.key))} … ${show(e.max, unitOf(e.key))} here`
+            ? `${e.key} ${fieldText(e.target, unitOf(e.key))} is out of reach at this L — it reaches ${fieldText(e.min, unitOf(e.key))} … ${fieldText(e.max, unitOf(e.key))} here`
             : e.message,
         fix: ls.length
           ? `works at L = ${ls.map((l) => formatQuantity(l, 'm')).join(', ')}`
@@ -183,6 +225,8 @@
   const ABETA_UI_PER_SI = 1e8; // ·m → %·µm (1% = 0.01)
   // Generic placeholders, used where the device declares no coefficient; the library sheets
   // default to the same values.
+  const AVTH_UNIT = 'mV·µm';
+  const ABETA_UNIT = '%·µm';
   const AVTH_GENERIC = '5'; // mV·µm
   const ABETA_GENERIC = '1'; // %·µm
   let inAvth = $state(AVTH_GENERIC);
@@ -190,14 +234,14 @@
   // Noise band (Hz, engineering notation). The 1/f corner is the table's own where it has one
   // (see fco below); a value typed into its field replaces that until the device changes.
   let fcoTyped = $state<string | null>(null);
-  let inFlo = $state(sv('flo', '1')); // integration band low
-  let inFhi = $state(sv('fhi', '1g')); // integration band high
+  let inFlo = $state(sv('flo', '1', 'Hz')); // integration band low
+  let inFhi = $state(sv('fhi', '1 G', 'Hz')); // integration band high
 
   // Persist the entered problem whenever a field changes. Only the USER-owned fields:
   // A_Vth/A_beta/f_co re-seed from the device metadata on every swap (the effect
   // below), so persisting them would just be overwritten.
   $effect(() => {
-    saveJSON(SIZER_KEY, { ...bind, flo: inFlo, fhi: inFhi, L: sizeL });
+    saveJSON(SIZER_KEY, { ...bind, flo: inFlo, fhi: inFhi, L: sizeL, si: true });
   });
 
   // Seed the coefficients from the imported device's metadata when it carries them
@@ -220,7 +264,7 @@
   // Where each coefficient in its field comes from, said per coefficient: a device may declare one
   // and not the other, and a figure resting on a generic placeholder is not this device's.
   type CoefFrom = 'device' | 'entered' | 'generic';
-  const PLACEHOLDER_NOTE = '! placeholder, not from the process: type your foundry’s value';
+  const PLACEHOLDER_NOTE = 'placeholder: type your foundry’s value';
   const coefFrom = (field: string, seed: string, declared: boolean): CoefFrom =>
     field.trim() !== seed ? 'entered' : declared ? 'device' : 'generic';
   const avthFrom = $derived(coefFrom(inAvth, avthSeed, device.meta.AVT !== undefined));
@@ -234,21 +278,25 @@
    *  σ(Vos) and σ(I)/I read both. */
   const genericIn = (reads: ('avth' | 'abeta')[]): ('avth' | 'abeta')[] =>
     reads.filter((c) => (c === 'avth' ? avthFrom : abetaFrom) === 'generic');
-  /** What the matching budget rests on when a coefficient is neither the device's nor typed. */
+  /** What the matching budget rests on when a coefficient is neither the device's nor typed, as
+   *  markup: the coefficients are named as their fields are labelled. */
   const matchNote = $derived.by((): string | undefined => {
     const generic = genericIn(['avth', 'abeta']);
     if (!generic.length) return undefined;
     const one = generic.length === 1;
-    const names = generic.map((c) => (c === 'avth' ? 'A_Vth' : 'A_β')).join(' and ');
+    const names = generic
+      .map((c) => (c === 'avth' ? 'A<sub>VT</sub>' : 'A<sub>β</sub>'))
+      .join(' and ');
     const values = generic
       .map((c) => (c === 'avth' ? `${AVTH_GENERIC} mV·µm` : `${ABETA_GENERIC} %·µm`))
       .join(', ');
-    const headers = generic.map((c) => (c === 'avth' ? '# AVT:' : '# ABETA:')).join(' or ');
-    const reads = avthFrom === 'generic' ? 'every σ below rests' : 'σ(V_os) and σ(I)/I rest';
+    const reads =
+      avthFrom === 'generic' ? 'every σ above rests' : 'σ(V<sub>os</sub>) and σ(I)/I above rest';
     return (
-      `${names} ${one ? 'is a generic placeholder' : 'are generic placeholders'} (${values}): ` +
-      `the device declares no ${headers} header, so ${reads} on ${one ? 'a typical value' : 'typical values'}, ` +
-      `not this device's — type the PDK's ${one ? 'coefficient' : 'coefficients'} to replace ${one ? 'it' : 'them'}`
+      `${names} ${one ? 'is a generic placeholder' : 'are generic placeholders'} (${values}), ` +
+      `not this device's: the device declares ${one ? 'no value' : 'neither'}, so ${reads} on ` +
+      `${one ? 'a typical value' : 'typical values'}. Type your foundry's ` +
+      `${one ? 'value' : 'values'} to replace ${one ? 'it' : 'them'}.`
     );
   });
 
@@ -285,7 +333,20 @@
       return next('the table’s own corner, sfl/sth, is not defined at the sized point');
     },
   );
-  const inFco = $derived(fcoTyped ?? (fcoAuto.value !== undefined ? formatEng(fcoAuto.value) : ''));
+  const inFco = $derived(
+    fcoTyped ?? (fcoAuto.value !== undefined ? fieldValue(fcoAuto.value, 'Hz') : ''),
+  );
+  const avthReason = $derived(reasonOf(inAvth, AVTH_UNIT));
+  const abetaReason = $derived(reasonOf(inAbeta, ABETA_UNIT));
+  const fcoReason = $derived(fcoTyped === null ? undefined : reasonOf(fcoTyped, 'Hz'));
+  const bandReason = $derived(reasonOf(inFlo, 'Hz') ?? reasonOf(inFhi, 'Hz'));
+  /** A field's text in the form it was understood, or the text as typed when it cannot be read. */
+  const understood = (text: string, unit: string): string => {
+    const v = parseNum(text, unit);
+    return v === undefined ? text : fieldValue(v, unit);
+  };
+  /** The corner the band integral reads: the typed one, else the table's, header's or generic. */
+  const fcInUse = $derived(fcoTyped !== null ? parseNum(fcoTyped, 'Hz') : fcoAuto.value);
   /** Where the corner in the field comes from, in the words the noise lines and the copied report
    *  state it in. */
   const fcoSource = $derived(
@@ -304,7 +365,11 @@
       ? PLACEHOLDER_NOTE
       : fcoTyped === null && fcoAuto.from === 'point' && !sizing.result
         ? 'read from the table once a point is sized'
-        : fcoSource,
+        : fcoTyped === null && fcoAuto.from === 'point'
+          ? 'from the table; type a value to override'
+          : fcoTyped === null && fcoAuto.from === 'header'
+            ? 'from the device; type a value to override'
+            : fcoSource,
   );
   /** What a band RMS read on a corner other than the table's own carries, when it is not typed:
    *  the generic corner is not this device's, and a source passed over says why. */
@@ -323,8 +388,8 @@
     const r = sizing.result;
     if (!r) return null;
     // Parse like every sibling field (engineering notation); undefined = not provided → hide.
-    const avthUi = parseNum(inAvth);
-    const abetaUi = parseNum(inAbeta);
+    const avthUi = parseNum(inAvth, AVTH_UNIT);
+    const abetaUi = parseNum(inAbeta, ABETA_UNIT);
     if (avthUi === undefined || abetaUi === undefined) return null;
     // The core owns the preconditions (positive geometry/bias, non-negative coefficients)
     // and throws on violation — e.g. a degenerate bind sizing W to 0, or a negative A
@@ -363,9 +428,9 @@
     // blocks) and throws on violation. Catch → density-only readout, same style as
     // the sizing derived above; empty inputs skip the call without an exception.
     // The table's corner at full precision; the field shows it in engineering notation.
-    const fc = fcoTyped !== null ? parseNum(fcoTyped) : fcoAuto.value;
-    const fLo = parseNum(inFlo);
-    const fHi = parseNum(inFhi);
+    const fc = fcInUse;
+    const fLo = parseNum(inFlo, 'Hz');
+    const fHi = parseNum(inFhi, 'Hz');
     if (fc === undefined || fLo === undefined || fHi === undefined) {
       return { density, rms: null };
     }
@@ -392,7 +457,15 @@
   // 1.8 V answer labeled "2 V").
   let biasNote = $state<string | null>(null);
   function setBiasField(axis: string, el: HTMLInputElement): void {
-    const v = parseNum(el.value);
+    const unit = axisUnit(axis);
+    const reason =
+      reasonOf(el.value, unit) ?? (el.value.trim() === '' ? 'empty: type a number' : null);
+    if (reason !== null) {
+      markInvalid(el, `${reason}; still ${fieldText(sharedBias[axis] ?? 0, unit)}`);
+      return;
+    }
+    markInvalid(el, null);
+    const v = parseNum(el.value, unit);
     const ax = device.grid.axes.find((a) => a.name === axis);
     if (v !== undefined && Number.isFinite(v) && ax) {
       const c = Math.min(Math.max(v, ax.values[0]), ax.values[ax.values.length - 1]);
@@ -403,8 +476,8 @@
           ? `${axis} = ${formatQuantity(v, axisUnit(axis))} is outside the table — clamped to ${formatQuantity(c, axisUnit(axis))}`
           : null;
       sharedBias[axis] = c;
-      el.value = formatEng(c);
-    } else el.value = formatEng(sharedBias[axis] ?? 0);
+      el.value = fieldValue(c, unit);
+    } else el.value = fieldValue(sharedBias[axis] ?? 0, unit);
   }
 
   // Finger realization of the sized W (the width-scaling caveat: realize table-derived
@@ -466,7 +539,12 @@
         ? [line('vn_th', `${formatEng(noise.density)}V/rtHz (noise: ${noiseFrom})`)]
         : []),
       ...(noise?.rms != null
-        ? [line('vn_rms', `${formatEng(noise.rms)}V (f_co ${inFco}Hz, ${fcoSource})`)]
+        ? [
+            line(
+              'vn_rms',
+              `${formatEng(noise.rms)}V (f_co ${formatEng(fcInUse ?? NaN)}Hz, ${fcoSource})`,
+            ),
+          ]
         : []),
       ...(mism ? [line('sigma_Vth', sigmaText(`${formatEng(mism.sigmaVth)}V`, ['avth']))] : []),
       ...(mism
@@ -477,24 +555,37 @@
   }
 </script>
 
-<!-- One bindable quantity: typed (white), worked out by the sizer (dashed and sunk, read-only while
+<!-- One bindable quantity: typed (accent-tinted), worked out by the sizer (dashed and sunk, read-only while
      a pair is in force), open for typing, or not a number (red, with why). -->
 {#snippet bindField(k: BindKey)}
   {@const st = stateOf(k)}
   {@const r = sizing.result}
   {@const v = r ? solvedOf(r, k) : undefined}
   <div class="row" data-bind={k} data-state={st}>
-    <label class="fld" class:solved={st === 'solved'} class:bad={st === 'bad'}>
+    <label
+      class="fld"
+      class:changed={st === 'typed'}
+      class:solved={st === 'solved'}
+      class:bad={st === 'bad'}
+    >
       <span class="k">{@html qLabel(k)} <span class="u">{BIND_UNIT[k]}</span></span>
       {#if st === 'solved'}
         <input
-          value={v === undefined ? '' : show(v, BIND_UNIT[k])}
+          value={v === undefined ? '' : fieldValue(v, BIND_UNIT[k])}
           placeholder="—"
           readonly
           title="worked out by the sizer: release one of the two you set to type here"
         />
       {:else}
-        <input bind:value={bind[k]} placeholder={BIND_HINT[k]} spellcheck="false" />
+        <input
+          bind:value={bind[k]}
+          placeholder={BIND_HINT[k]}
+          spellcheck="false"
+          onchange={() => {
+            const v = parseNum(bind[k], BIND_UNIT[k]);
+            if (v !== undefined) bind[k] = fieldValue(v, BIND_UNIT[k]); // what was understood
+          }}
+        />
       {/if}
     </label>
     {#if st === 'typed' || st === 'bad'}
@@ -507,7 +598,7 @@
     {/if}
   </div>
   {#if st === 'bad'}
-    <div class="rng bad">not a number: “{bind[k].trim()}”</div>
+    <div class="rng bad" role="alert">{reasonOf(bind[k], BIND_UNIT[k])}</div>
   {/if}
 {/snippet}
 
@@ -516,7 +607,7 @@
   <div class="row" data-out={key}>
     <label class="fld solved">
       <span class="k">{@html label} <span class="u">{unit}</span></span>
-      <input value={v === undefined ? '' : show(v, unit)} placeholder="—" readonly />
+      <input value={v === undefined ? '' : fieldValue(v, unit)} placeholder="—" readonly />
     </label>
   </div>
 {/snippet}
@@ -552,111 +643,171 @@
     </ul>
   {/if}
 
-  <!-- The two groups are "Operating point and scale" made visible: physics bounds the first, the
-       designer chooses the second. One from each is the usual design; either group's own pair
-       works too (gm and I_D fix gm/I_D between them). -->
-  <div class="gh">
-    Operating point <span class="x">· set by physics</span>
-    <Help text={CONTROL_HELP.bindPoint} />
-  </div>
-  <div class="fields">
-    {#each POINT_FIELDS as k (k)}{@render bindField(k)}{/each}
-    {@render outField(qLabel('vgs'), 'V', sizing.result?.vgs, 'vgs')}
-  </div>
+  <!-- Two columns where the container is wide enough (a full-width tab), one where it is narrow:
+       the operating point and its bias on the left, the scale and what reads it on the right. -->
+  <div class="cols">
+    <div class="col">
+      <!-- The two groups are "Operating point and scale" made visible: physics bounds the first, the
+           designer chooses the second. One from each is the usual design; either group's own pair
+           works too (gm and I_D fix gm/I_D between them). -->
+      <div class="gh">
+        Operating point <span class="x">· set by physics</span>
+        <Help text={CONTROL_HELP.bindPoint} />
+      </div>
+      <div class="fields">
+        {#each POINT_FIELDS as k (k)}{@render bindField(k)}{/each}
+        {@render outField(qLabel('vgs'), 'V', sizing.result?.vgs, 'vgs')}
+      </div>
 
-  <div class="gh">
-    Size <span class="x">· your choice of scale</span>
-    <Help text={CONTROL_HELP.bindSize} />
-  </div>
-  <div class="fields">
-    {#each SIZE_FIELDS as k (k)}{@render bindField(k)}{/each}
-    {@render outField(qLabel('id_w'), 'A/m', sizing.result?.quantities.id_w, 'id_w')}
-  </div>
-
-  {#if Object.keys(sizingFixed).length}
-    <div class="gh">Bias</div>
-    <div class="fields bias">
-      {#each Object.entries(sizingFixed) as [k, v] (k)}
-        <div class="row">
-          <label class="fld bax"
-            ><span class="k">{@html qLabel(k)} <span class="u">{axisUnit(k)}</span></span>
-            <input
-              value={formatEng(v)}
-              spellcheck="false"
-              onchange={(e) => setBiasField(k, e.currentTarget as HTMLInputElement)}
-            /></label
-          >
+      {#if Object.keys(sizingFixed).length}
+        <div class="gh">Bias</div>
+        <div class="fields bias">
+          {#each Object.entries(sizingFixed) as [k, v] (k)}
+            <div class="row">
+              <label class="fld bax"
+                ><span class="k">{@html qLabel(k)} <span class="u">{axisUnit(k)}</span></span>
+                <input
+                  use:fieldMark={v}
+                  value={fieldValue(v, axisUnit(k))}
+                  spellcheck="false"
+                  onchange={(e) => setBiasField(k, e.currentTarget as HTMLInputElement)}
+                /></label
+              >
+            </div>
+          {/each}
         </div>
-      {/each}
+        {#if biasNote}
+          <ul class="warns bnote"><li>{biasNote}</li></ul>
+        {/if}
+      {/if}
     </div>
-    {#if biasNote}
-      <ul class="warns bnote"><li>{biasNote}</li></ul>
-    {/if}
-  {/if}
+    <div class="col">
+      <div class="gh">
+        Size <span class="x">· your choice of scale</span>
+        <Help text={CONTROL_HELP.bindSize} />
+      </div>
+      <div class="fields">
+        {#each SIZE_FIELDS as k (k)}{@render bindField(k)}{/each}
+        {@render outField(qLabel('id_w'), 'A/m', sizing.result?.quantities.id_w, 'id_w')}
+      </div>
 
-  <!-- Noise and matching parameters are device and process properties (seeded from metadata), so
-       they show whenever the sizer is open; the budgets fill in once a geometry is sized. -->
-  <div class="gh">
-    Noise and matching <Help text={CONTROL_HELP.noise} />
-    <Help text={CONTROL_HELP.matching} />
-  </div>
-  <div class="fields">
-    <!-- Help renders a <button> (a labelable element), so each label needs an explicit `for` —
-         otherwise the button, being first, would steal the label's control. -->
-    <div>
-      <div class="row">
-        <label class="fld" class:out={fcoField === PLACEHOLDER_NOTE} for="sz-fco"
-          ><span class="k"
-            >f<sub>co</sub> <span class="u">Hz</span> <Help text={CONTROL_HELP.fco} /></span
-          >
-          <input
-            id="sz-fco"
-            value={inFco}
-            oninput={(e) => (fcoTyped = e.currentTarget.value)}
-            placeholder="Hz · e.g. 1meg"
-            spellcheck="false"
-          /></label
-        >
+      <!-- Noise and matching parameters are device and process properties (seeded from metadata), so
+           they show whenever the sizer is open; the budgets fill in once a geometry is sized. -->
+      <div class="gh">
+        Noise and matching <Help text={`${CONTROL_HELP.noise} ${CONTROL_HELP.matching}`} />
       </div>
-      <div class="rng" class:out={fcoField === PLACEHOLDER_NOTE} data-fco-from>{fcoField}</div>
-    </div>
-    <div class="row">
-      <label class="fld" for="sz-flo"
-        ><span class="k">band <span class="u">Hz</span> <Help text={CONTROL_HELP.band} /></span>
-        <span class="band"
-          ><input
-            id="sz-flo"
-            aria-label="band low, Hz"
-            bind:value={inFlo}
-            spellcheck="false"
-          />–<input aria-label="band high, Hz" bind:value={inFhi} spellcheck="false" /></span
-        ></label
-      >
-    </div>
-    <div>
-      <div class="row">
-        <label class="fld" class:out={avthFrom === 'generic'} for="sz-avth"
-          ><span class="k"
-            >A<sub>VT</sub> <span class="u">mV·µm</span> <Help text={CONTROL_HELP.avth} /></span
-          >
-          <input id="sz-avth" bind:value={inAvth} placeholder="mV·µm" spellcheck="false" /></label
-        >
-      </div>
-      <div class="rng" class:out={avthFrom === 'generic'} data-from="avth">
-        {COEF_WORDS[avthFrom]}
-      </div>
-    </div>
-    <div>
-      <div class="row">
-        <label class="fld" class:out={abetaFrom === 'generic'} for="sz-abeta"
-          ><span class="k"
-            >A<sub>β</sub> <span class="u">%·µm</span> <Help text={CONTROL_HELP.abeta} /></span
-          >
-          <input id="sz-abeta" bind:value={inAbeta} placeholder="%·µm" spellcheck="false" /></label
-        >
-      </div>
-      <div class="rng" class:out={abetaFrom === 'generic'} data-from="abeta">
-        {COEF_WORDS[abetaFrom]}
+      <div class="fields">
+        <!-- Help renders a <button> (a labelable element), so each label needs an explicit `for` —
+             otherwise the button, being first, would steal the label's control. -->
+        <div>
+          <div class="row">
+            <label
+              class="fld"
+              class:out={fcoField === PLACEHOLDER_NOTE && !fcoReason}
+              class:bad={fcoReason}
+              for="sz-fco"
+              ><span class="k"
+                >f<sub>co</sub> <span class="u">Hz</span> <Help text={CONTROL_HELP.fco} /></span
+              >
+              <input
+                id="sz-fco"
+                value={inFco}
+                oninput={(e) => (fcoTyped = e.currentTarget.value)}
+                onchange={() => {
+                  const v = fcoTyped === null ? undefined : parseNum(fcoTyped, 'Hz');
+                  if (v !== undefined) fcoTyped = fieldValue(v, 'Hz');
+                }}
+                placeholder="Hz · e.g. 1 MHz"
+                spellcheck="false"
+              /></label
+            >
+          </div>
+          {#if fcoReason}
+            <div class="rng bad" role="alert">{fcoReason}</div>
+          {:else}
+            <div class="rng" class:out={fcoField === PLACEHOLDER_NOTE} data-fco-from>
+              {fcoField}
+            </div>
+          {/if}
+        </div>
+        <div>
+          <div class="row">
+            <label class="fld" class:bad={bandReason} for="sz-flo"
+              ><span class="k"
+                >band <span class="u">Hz</span> <Help text={CONTROL_HELP.band} /></span
+              >
+              <span class="band"
+                ><input
+                  id="sz-flo"
+                  aria-label="band low, Hz"
+                  bind:value={inFlo}
+                  spellcheck="false"
+                  onchange={() => (inFlo = understood(inFlo, 'Hz'))}
+                />–<input
+                  aria-label="band high, Hz"
+                  bind:value={inFhi}
+                  spellcheck="false"
+                  onchange={() => (inFhi = understood(inFhi, 'Hz'))}
+                /></span
+              ></label
+            >
+          </div>
+          {#if bandReason}
+            <div class="rng bad" role="alert">{bandReason}</div>
+          {/if}
+        </div>
+        <div>
+          <div class="row">
+            <label
+              class="fld"
+              class:out={avthFrom === 'generic' && !avthReason}
+              class:bad={avthReason}
+              for="sz-avth"
+              ><span class="k"
+                >A<sub>VT</sub> <span class="u">mV·µm</span> <Help text={CONTROL_HELP.avth} /></span
+              >
+              <input
+                id="sz-avth"
+                bind:value={inAvth}
+                placeholder="mV·µm"
+                spellcheck="false"
+              /></label
+            >
+          </div>
+          {#if avthReason}
+            <div class="rng bad" role="alert">{avthReason}</div>
+          {:else}
+            <div class="rng" class:out={avthFrom === 'generic'} data-from="avth">
+              {COEF_WORDS[avthFrom]}
+            </div>
+          {/if}
+        </div>
+        <div>
+          <div class="row">
+            <label
+              class="fld"
+              class:out={abetaFrom === 'generic' && !abetaReason}
+              class:bad={abetaReason}
+              for="sz-abeta"
+              ><span class="k"
+                >A<sub>β</sub> <span class="u">%·µm</span> <Help text={CONTROL_HELP.abeta} /></span
+              >
+              <input
+                id="sz-abeta"
+                bind:value={inAbeta}
+                placeholder="%·µm"
+                spellcheck="false"
+              /></label
+            >
+          </div>
+          {#if abetaReason}
+            <div class="rng bad" role="alert">{abetaReason}</div>
+          {:else}
+            <div class="rng" class:out={abetaFrom === 'generic'} data-from="abeta">
+              {COEF_WORDS[abetaFrom]}
+            </div>
+          {/if}
+        </div>
       </div>
     </div>
   </div>
@@ -707,7 +858,7 @@
         <dd>{`${Number((mism.sigmaIrel * 100).toPrecision(4))} %`}</dd>
       </dl>
       {#if matchNote}
-        <ul class="warns" data-match-note><li>{matchNote}</li></ul>
+        <ul class="warns" data-match-note><li>{@html matchNote}</li></ul>
       {/if}
     {/if}
     <div class="acts">
@@ -729,9 +880,12 @@
 </aside>
 
 <style>
+  /* Beside the charts the sizer is an 18rem column; hosted on its own (a full-width tab) it takes
+     the width it is given. Its fields lay out by that width, not the window's. */
   .sizer {
-    width: 18rem;
-    flex: none;
+    flex: 0 0 18rem;
+    min-width: 0;
+    container-type: inline-size;
     overflow: auto;
     border-left: 1px solid var(--rule);
     padding: var(--s-3) var(--s-4) var(--s-4);
@@ -774,10 +928,26 @@
     font-weight: 400;
     color: var(--faint);
   }
+  .cols {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0 var(--s-5);
+  }
+  @container (min-width: 40rem) {
+    .cols {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
   .fields {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: var(--s-1);
+  }
+  @container (min-width: 64rem) {
+    .fields {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      column-gap: var(--s-4);
+    }
   }
   .row {
     display: flex;
@@ -815,7 +985,7 @@
     gap: var(--s-0);
   }
   .band input {
-    width: 3.25rem;
+    width: 4rem;
   }
   .feas {
     display: flex;
@@ -838,6 +1008,8 @@
     gap: 0 var(--s-3);
     margin: var(--s-2) 0 0;
     font: var(--t-value);
+    /* a label and its value stay within reach of each other at any width */
+    max-width: 32rem;
   }
   .sz dt,
   .budget dt,
@@ -860,6 +1032,7 @@
     margin-top: var(--s-3);
   }
   .warns {
+    max-width: 32rem;
     margin: var(--s-1) 0 0;
     padding: var(--s-1) var(--s-2) var(--s-1) 1.4rem;
     list-style: disc;

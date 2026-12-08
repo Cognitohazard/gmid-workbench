@@ -26,10 +26,10 @@ test('design sheet: add, evaluate to a mix of pass/fail, recompute on edit, pers
   await expect(sp.locator('.bind')).toContainText('W=');
   await expect(sp.locator('.perr')).toHaveCount(0);
 
-  // Fields render engineering notation (2e-12 → "2p", 0.5e-6 → "500n"), and the description
+  // Fields render engineering notation with the unit (2e-12 → "2 pF", 0.5e-6 → "500 nm"), and the description
   // carries inline math ($C_L$, $I_D/W$…) typeset with subscripts rather than raw prose.
-  await expect(sp.locator('.svar[data-param="CL"] .num')).toHaveValue('2p');
-  await expect(sp.locator('.svar[data-param="L"] .num')).toHaveValue('500n');
+  await expect(sp.locator('.svar[data-param="CL"] .num')).toHaveValue('2 pF');
+  await expect(sp.locator('.svar[data-param="L"] .num')).toHaveValue('500 nm');
   await expect(sp.locator('.sdesc sub').first()).toBeVisible();
 
   // Constraints evaluate to a MIX: feasibility/noise pass; headroom fails at the default
@@ -59,7 +59,7 @@ test('design sheet: add, evaluate to a mix of pass/fail, recompute on edit, pers
   const lNum = sp2.locator('.svar[data-param="L"]').locator('.num');
   await lNum.fill('1u');
   await lNum.blur();
-  await expect(lNum).toHaveValue('1u');
+  await expect(lNum).toHaveValue('1 µm');
 
   expect(errors).toEqual([]);
 });
@@ -1439,15 +1439,12 @@ test('operating range: chips report each range end; an end the solve cannot reac
   // silently.
   await expect(sp.locator('.sedges .glabel')).toHaveText('corners');
   // The second question has its own badge, a count of points: the centre and the two ends.
-  // On the demo device the design misses its offset target where it is sized and again at the
-  // low end; the high end sits past the table's drain range, so it is no answer.
-  await expect(sp.locator('[data-compliance]')).toHaveText(
-    'complies at 0 of 3 corners · 2 fail · 1 no answer',
-  );
+  // On the demo device the design misses its offset target where it is sized and at both ends.
+  await expect(sp.locator('[data-compliance]')).toHaveText('complies at 0 of 3 corners · 3 fail');
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
   await expect(sp.locator('[data-verdict-reason]')).toContainText('offset-spec');
   await expect(chips.nth(0)).toHaveAttribute('data-verdict', 'non-compliant');
-  await expect(chips.nth(1)).toHaveAttribute('data-verdict', 'undetermined');
+  await expect(chips.nth(1)).toHaveAttribute('data-verdict', 'non-compliant');
   await sp.locator('.swsel select').selectOption('CM_dc');
   // The range ends join the sweep only with its range-points switch on.
   await sp.locator('[data-sweep-range]').check();
@@ -1471,7 +1468,7 @@ test('operating range: chips report each range end; an end the solve cannot reac
   await expect(chips.nth(0)).toContainText('? undetermined');
   await expect(chips.nth(0)).toContainText('because');
   await expect(sp.locator('[data-compliance]')).toHaveText(
-    'complies at 0 of 3 corners · 1 fail · 2 no answer',
+    'complies at 0 of 3 corners · 2 fail · 1 no answer',
   );
 });
 
@@ -2215,8 +2212,8 @@ test('design sheet: a sweep across the end of the table says where the table end
 
   await page.goto('/');
   await loadDemo(page);
-  // One device whose drain voltage is a knob ranging past the demo table's 1.2 V (it holds 0.3 V
-  // to 1.2 V).
+  // One device whose drain voltage is a knob ranging past the demo table's 1.2 V (it holds 0 to
+  // 1.2 V).
   await page.locator('.load input[type=file]').setInputFiles({
     name: 'edge.json',
     mimeType: 'application/json',
@@ -2472,4 +2469,28 @@ test('design sheet: results by decision and by device property, each taken on re
   await expect(sp.locator('[data-properties-view]')).toHaveCount(0);
 
   expect(errors).toEqual([]);
+});
+
+test('design sheet: a value field that cannot be read is marked invalid and keeps the value in force', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await loadDemo(page);
+  await page.getByRole('button', { name: '+ sheet' }).click();
+  const sp = page.locator('.grid .panel').last();
+  const cl = sp.locator('.svar[data-param="CL"] .num');
+  await expect(cl).toHaveValue('2 pF');
+
+  await cl.fill('3 pf'); // "f" is femto, and a prefix may not follow a prefix
+  await cl.blur();
+  await expect(cl).toHaveAttribute('aria-invalid', 'true');
+  expect(await cl.evaluate((el) => (el as HTMLInputElement).validationMessage)).toContain(
+    'still 2 pF',
+  );
+
+  // Nothing was set: the sheet still holds 2 pF after a reload.
+  await page.reload();
+  await expect(
+    page.locator('.grid .panel').last().locator('.svar[data-param="CL"] .num'),
+  ).toHaveValue('2 pF');
 });
