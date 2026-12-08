@@ -3940,7 +3940,7 @@ describe('solved params — what the search guarantees', () => {
     expect(res.feasible).toBe(false);
     expect(res.warnings.filter((w) => w.rule === 'sheet-solve').map((w) => w.message)).toEqual([
       expect.stringMatching(
-        /^solved param "A" in \[0, 1\] did not settle: read from the final evaluation, .* reads 1\.02µ against a tolerance of 10n/,
+        /^solved param "A" in \[0, 1\] did not settle: read from the final evaluation, .* reads 1\.02e-6 against a tolerance of 1e-8/,
       ),
     ]);
   });

@@ -23,6 +23,10 @@ describe('display units', () => {
   it('falls back to engineering notation in the unit itself', () => {
     expect(formatDisplay(2e-12, 'F', undefined)).toBe('2 pF');
     expect(formatDisplay(12, '1/V', undefined, true)).toBe('12');
+    // A pure number is a plain number, never a prefix with no unit after it.
+    expect(formatDisplay(0.5179, '1', undefined, true)).toBe('0.5179');
+    expect(formatDisplay(0.5179, 'V/V', undefined, true)).toBe('0.5179');
+    expect(formatDisplay(0.5179, '1', undefined)).toBe('0.5179');
     expect(formatDisplay(12, '1/V', undefined)).toBe('12 1/V');
     expect(parseDisplay('2 pF', 'F', undefined)).toBeCloseTo(2e-12, 24);
     expect(formatDisplay(5e6, 'V/s', 'V/h')).toBe('5 MV/s');

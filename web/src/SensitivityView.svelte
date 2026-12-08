@@ -10,7 +10,8 @@
     RANGE_END_SEP,
     displayConversion,
     formatAxisTicks,
-    formatTick,
+    isPureNumberUnit,
+    plainNumber,
     shownUnit,
     type SheetSensitivity,
     type SheetVar,
@@ -81,7 +82,7 @@
     const c = displayConversion(p?.unit, p?.displayUnit);
     if (!c) return spaced(fieldText(step, p?.unit));
     const d = c.to(v + step) - c.to(v);
-    return Number.isFinite(d) ? formatTick(d, 3) : '';
+    return Number.isFinite(d) ? plainNumber(d, 3) : '';
   };
 
   /** The requirement columns: the limiting check first, then every other top-level requirement
@@ -147,10 +148,12 @@
   /** The margin change for one step up of each probed knob, with its sign, in the check's own unit
    *  (named in the column's head): three significant figures, and one prefix for the whole column,
    *  the prefix of its largest value (formatAxisTicks), so the column reads one way. A change that
-   *  reads as zero in that prefix is written 0.00, with no sign. */
+   *  reads as zero in that prefix is written 0.00, with no sign. A pure number takes no prefix. */
   const marginTexts = $derived.by((): Map<string, string> => {
     const vals = ranked.probed.map((k) => k.plus);
-    const texts = formatAxisTicks(vals.map(Math.abs), 3, true);
+    const texts = isPureNumberUnit(marginUnit)
+      ? vals.map((v) => (Number.isFinite(v) ? plainNumber(Math.abs(v), 3) : null))
+      : formatAxisTicks(vals.map(Math.abs), 3, true);
     return new Map(
       ranked.probed.map((k, i) => {
         const t = texts[i];
