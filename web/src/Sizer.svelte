@@ -30,10 +30,19 @@
   import { fieldMark, fieldText, markInvalid } from './eng';
 
   // The sizer reads only the active device and the dashboard's shared bias; everything
-  // below (geometry, noise, matching) is a pure function of those two. The open/close
-  // toggle stays in App, which renders this only while open.
-  let { device, sharedBias }: { device: DeviceTable; sharedBias: Record<string, number> } =
-    $props();
+  // below (geometry, noise, matching) is a pure function of those two. App renders this only
+  // while its view is shown.
+  let {
+    device,
+    sharedBias,
+    deviceName,
+  }: {
+    device: DeviceTable;
+    sharedBias: Record<string, number>;
+    /** The table being sized, as the header names it beside L. It is the bench's active table,
+     *  chosen where every view chooses it. */
+    deviceName?: string;
+  } = $props();
 
   // The entered sizing problem survives close/reopen and a reload alongside the bench
   // — losing the typed numbers to a refresh was a top usability friction. Inputs are
@@ -615,6 +624,12 @@
 <aside class="sizer">
   <h2>Sizer <small>bind any two</small> <Help text={CONTROL_HELP.bind} /></h2>
   <div class="head">
+    {#if deviceName}
+      <!-- The device being sized, named beside L. -->
+      <span class="fld"
+        ><span class="k">Device</span><span class="v" data-sizer-device>{deviceName}</span></span
+      >
+    {/if}
     <label class="fld"
       ><span class="k">L</span>
       <select class="sel" bind:value={sizeL}>
@@ -906,6 +921,7 @@
     display: flex;
     gap: var(--s-2);
     align-items: center;
+    flex-wrap: wrap;
   }
   .pair {
     margin: var(--s-1) 0 0;

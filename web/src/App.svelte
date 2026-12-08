@@ -91,6 +91,7 @@
     SWEEP_AXIS,
     GM_ID,
     type Dashboard,
+    type Panel as DashPanel,
     type PanelTemplate,
   } from './dashboard';
   import {
@@ -116,6 +117,7 @@
     REGISTRY_VERSION,
   } from './families';
   import ProcessSwitch from './ProcessSwitch.svelte';
+  import { qaCountText, qaLines } from './qalines';
   import {
     asks,
     bindingFor,
@@ -404,8 +406,17 @@
   // reads a sheet in the new keys as an empty one and saves it back that way, so the two must
   // not share a slot. The earlier slot is read once, when this one is empty — the loader brings
   // its sheets up to the current keys — and is then left alone for that earlier build.
-  const DASH_KEY = storedKey('gmid.dash.v3', 'the dashboard layout, with the sheets on it');
-  const DASH_KEY_BEFORE = storedKey('gmid.dash.v2', 'the dashboard layout, in an earlier format');
+  // Bumped to .v4 when the sheets left the tabs for a list of their own: a build from before reads
+  // a layout in the new shape as one with no sheets and saves it back that way.
+  const DASH_KEY = storedKey('gmid.dash.v4', 'the dashboard layout, with the sheets on it');
+  /** The earlier slots, newest first, each read only while every later one is empty. */
+  const DASH_KEYS_BEFORE = [
+    storedKey(
+      'gmid.dash.v3',
+      'the dashboard layout, with its sheets in its tabs (an earlier format)',
+    ),
+    storedKey('gmid.dash.v2', 'the dashboard layout, in an earlier format'),
+  ];
   // A saved layout this build could not restore whole: what it lost, and whether the copy that
   // lost it is this build's own slot. While `held`, nothing on the dashboard is saved, so the
   // stored layout stays exactly as it was until the user chooses to keep what was restored
@@ -440,9 +451,13 @@
     const now = restore(DASH_KEY);
     if (now?.lost.length) layoutLost = { lost: now.lost, held: true };
     if (now?.dash) return now.dash;
-    const before = restore(DASH_KEY_BEFORE);
-    if (before?.lost.length && !now) layoutLost = { lost: before.lost, held: false };
-    return before?.dash ?? presetDashboard(dev);
+    for (const key of DASH_KEYS_BEFORE) {
+      const before = restore(key);
+      if (!before) continue;
+      if (before.lost.length && !now) layoutLost = { lost: before.lost, held: false };
+      return before.dash ?? presetDashboard(dev);
+    }
+    return presetDashboard(dev);
   };
   /** Keep the layout as restored: it is saved from now on, without the pieces it lost. */
   function keepLayout(): void {
@@ -667,8 +682,8 @@
   // The clone comes FIRST because withParams copies only the params array — the checks, equations
   // and blocks would stay aliased to the library literal that every other panel reads.
   function addSheetPanel(doc: SheetDoc = EXAMPLES[0], params: Record<string, number> = {}): void {
-    if (!activeTab) return;
-    activeTab.panels.push({
+    if (!dashboard) return;
+    dashboard.sheets.push({
       id: crypto.randomUUID(),
       xExpr: '',
       yExpr: '',
@@ -676,6 +691,36 @@
       render: 'sheet',
       sheet: withParams(cloneDoc(doc), params),
     });
+    // A new sheet is shown at once, in its own view.
+    dashboard.activeSheet = dashboard.sheets.length - 1;
+    setView('sheets');
+  }
+  function removeSheet(id: string): void {
+    if (!dashboard) return;
+    const at = dashboard.sheets.findIndex((p) => p.id === id);
+    if (at < 0) return;
+    dashboard.sheets = dashboard.sheets.filter((p) => p.id !== id);
+    // The sheet shown stays shown: one removed before it moves it down one place.
+    if (at < dashboard.activeSheet) dashboard.activeSheet -= 1;
+    dashboard.activeSheet = Math.min(
+      dashboard.activeSheet,
+      Math.max(0, dashboard.sheets.length - 1),
+    );
+  }
+  /** Apply a panel's edit, in the viewer or the sheets view. */
+  function changePanel(cfg: DashPanel, patch: Partial<DashPanel>): void {
+    // Editing a canonical (auto) panel makes it the user's own, so it survives a device
+    // swap instead of being regenerated away (reseatDashboard preserves non-auto panels).
+    Object.assign(cfg, patch);
+    if (cfg.auto) cfg.auto = false;
+    // A dismissed note of what a stored bench ran before is gone, not kept as undefined.
+    if ('cornersBefore' in patch && !patch.cornersBefore) delete cfg.cornersBefore;
+    // An edited sheet is the user's document from now on: the stored copy a lossy restore
+    // kept in its place (and the record of the loss) give way to it.
+    if (patch.sheet !== undefined && cfg.sheetLost) {
+      delete cfg.sheetStored;
+      delete cfg.sheetLost;
+    }
   }
   function removePanel(id: string): void {
     if (!activeTab) return;
@@ -728,15 +773,21 @@
   // Tablist keyboard model: the arrows move the active tab (focus follows), F2 renames it. Only
   // the tab buttons drive this — the add/columns/template controls sharing the strip are reached
   // with Tab as usual.
+  /** A tab strip's arrow keys: the index the arrow moves to, wrapping, or `undefined` for any other
+   *  key. */
+  function arrowStep(e: KeyboardEvent, i: number, n: number): number | undefined {
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return undefined;
+    e.preventDefault();
+    return (i + (e.key === 'ArrowRight' ? 1 : -1) + n) % n;
+  }
   function focusTab(i: number): void {
     tabsNav?.querySelectorAll<HTMLElement>('[role="tab"]')[i]?.focus();
   }
   function onTabsKey(e: KeyboardEvent): void {
     if (!dashboard || (e.target as HTMLElement).getAttribute('role') !== 'tab') return;
-    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-      e.preventDefault();
-      const n = dashboard.tabs.length;
-      dashboard.activeTab = (dashboard.activeTab + (e.key === 'ArrowRight' ? 1 : -1) + n) % n;
+    const next = arrowStep(e, dashboard.activeTab, dashboard.tabs.length);
+    if (next !== undefined) {
+      dashboard.activeTab = next;
       focusTab(dashboard.activeTab);
     } else if (e.key === 'F2') {
       e.preventDefault();
@@ -1037,13 +1088,11 @@
             `the corner selection: its chosen condition ${conditionLabel(m.p.from.id)} is no longer in ${m.was.device} — that table now belongs to ${m.now.device}; choose again`,
           );
     }
-    for (const tab of dashboard?.tabs ?? [])
-      for (const panel of tab.panels) {
-        if (panel.render !== 'sheet') continue;
-        const name = `${panel.sheet?.title || 'untitled sheet'}" on tab "${tab.name}`;
-        for (const p of plan) notes.push(...boundBlocks(`sheet "${name}"`, panel.sheet, p));
-        for (const m of moved) notes.push(...boundDevice(`sheet "${name}"`, panel.sheet, m));
-      }
+    for (const panel of dashboard?.sheets ?? []) {
+      const name = panel.sheet?.title || 'untitled sheet';
+      for (const p of plan) notes.push(...boundBlocks(`sheet "${name}"`, panel.sheet, p));
+      for (const m of moved) notes.push(...boundDevice(`sheet "${name}"`, panel.sheet, m));
+    }
     for (const lib of userSheets()) {
       for (const p of plan) notes.push(...boundBlocks(`library sheet "${lib.name}"`, lib.doc, p));
       for (const m of moved) notes.push(...boundDevice(`library sheet "${lib.name}"`, lib.doc, m));
@@ -1122,14 +1171,6 @@
   }
 
   // Drop a loaded device from the registry; never remove the last or the active one.
-  // Native <details> popovers (provenance, appearance) ignore Escape; close and hand
-  // focus back to the summary so the key behaves like every other dismissable panel.
-  function closeOnEscape(e: KeyboardEvent): void {
-    if (e.key !== 'Escape') return;
-    const d = e.currentTarget as HTMLDetailsElement;
-    d.open = false;
-    (d.querySelector('summary') as HTMLElement | null)?.focus();
-  }
 
   /** The mark a provenance field carries when its file did not declare it (TableMeta.filled). */
   /** A temperature header the table carried and the importer could not read, in the words the
@@ -1204,8 +1245,7 @@
     screen = null;
     dashboard = null;
     layoutLost = null;
-    sizerOpen = false;
-    pickerOpen = false;
+    view = 'viewer';
     importError = null;
     storeSkipped = [];
     storeFailed = [];
@@ -1220,16 +1260,12 @@
   }
   /** The sheets on the dashboard, kept in the browser with its layout. */
   const settingsSheets = $derived<SheetRow[]>(
-    (dashboard?.tabs ?? []).flatMap((t) =>
-      t.panels
-        .filter((p) => p.render === 'sheet')
-        .map((p) => ({
-          id: p.id,
-          tab: t.name,
-          title: (p.sheet as { title?: string } | undefined)?.title || 'untitled sheet',
-          bytes: 2 * JSON.stringify(p.sheetStored ?? p.sheet ?? null).length,
-        })),
-    ),
+    (dashboard?.sheets ?? []).map((p) => ({
+      id: p.id,
+      tab: 'Sheets',
+      title: (p.sheet as { title?: string } | undefined)?.title || 'untitled sheet',
+      bytes: 2 * JSON.stringify(p.sheetStored ?? p.sheet ?? null).length,
+    })),
   );
   function setStoredByKey(key: string, stored: boolean): void {
     const i = tables.findIndex((d) => tableUid(d.table) === key);
@@ -1257,8 +1293,7 @@
       screen = null;
       conditionNotes = [];
       importError = null;
-      sizerOpen = false;
-      pickerOpen = false;
+      view = 'viewer';
       // The registry is saved only while the bench holds a table: say here that it holds none.
       saveJSON(REG_KEY, { v: REGISTRY_VERSION, order: [], active: 0, nominalByFamily, dimensions });
       return;
@@ -1266,11 +1301,11 @@
     if (i === activeIdx) select(i === 0 ? 1 : 0);
     removeDevice(i);
   }
-  /** Remove a sheet panel, on whichever tab it is. Refused while the restored layout is held
+  /** Remove a sheet from the bench. Refused while the restored layout is held
    *  unsaved: the stored copy would keep the sheet, and it would come back after a reload. */
   function deleteSheetPanel(id: string): void {
     if (!dashboard || layoutLost?.held) return;
-    for (const t of dashboard.tabs) t.panels = t.panels.filter((p) => p.id !== id);
+    removeSheet(id);
   }
   /**
    * Delete everything this app keeps in the browser: the bench as clear all leaves it, and the
@@ -1306,13 +1341,57 @@
     void loadFiles(e.dataTransfer?.files);
   }
 
-  // ── Sizing panel (the "design" workflow). The whole feature lives in <Sizer>; App
-  // owns only the open/close toggle and renders it (against the active device + bias)
-  // while open.
-  let sizerOpen = $state(false);
-  // ── Topology picker (the "which design-type" workflow). Same shape as the sizer: App owns
-  // the toggle and renders it while open, inside the device guard — the search needs a table.
-  let pickerOpen = $state(false);
+  // ── The app's views, one tab each: the viewer (the dashboard of charts), the sizer
+  // (bind any two, read the rest), the design sheets, and the picker (search the library for a design type). Each
+  // takes the full width; the sizer and the picker need a table, so they are offered once one is
+  // loaded.
+  type View = 'viewer' | 'sizer' | 'sheets' | 'picker';
+  const VIEWS: readonly { id: View; label: string; title: string }[] = [
+    { id: 'viewer', label: 'Viewer', title: 'charts of the loaded tables' },
+    { id: 'sizer', label: 'Sizer', title: CONTROL_HELP.size },
+    { id: 'sheets', label: 'Sheets', title: CONTROL_HELP.sheet },
+    { id: 'picker', label: 'Picker', title: CONTROL_HELP.picker },
+  ];
+  // A layout restored or reseated opens on the view it was left on.
+  let view = $derived<View>(dashboard?.view ?? 'viewer');
+  /** Show a view, and keep it with the layout so a reload opens on it. */
+  function setView(v: View): void {
+    view = v;
+    if (dashboard) dashboard.view = v;
+  }
+
+  let viewTabs = $state<HTMLElement>();
+  /** The tab strip's keyboard model: the arrows move the selection, and focus follows it. */
+  function onViewKey(e: KeyboardEvent): void {
+    const next = arrowStep(
+      e,
+      VIEWS.findIndex((v) => v.id === view),
+      VIEWS.length,
+    );
+    if (next === undefined) return;
+    setView(VIEWS[next].id);
+    void tick().then(() =>
+      viewTabs?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus(),
+    );
+  }
+
+  // ── The QA summary: one line for the active table, open to its findings while it has any and
+  // closed when it is clean. A click opens or closes it; choosing another table starts it again
+  // from that table's state.
+  /** Everything QA says about what the bench reads now: the active table's own findings, its
+   *  device's findings across conditions, and the bench's findings across devices. The summary
+   *  never reads clean while any of them stands. */
+  const qaItems = $derived([
+    ...warnings,
+    ...((primaryDevice && deviceQA.get(primaryDevice.deviceUid)) || []),
+    ...benchQA,
+  ]);
+  /** The other loaded tables that carry findings of their own, to open from the list. */
+  const qaOthers = $derived(
+    tables.flatMap((t, i) => (i !== activeIdx && t.warnings.length ? [{ i, t }] : [])),
+  );
+  let qaOpen = $derived(qaItems.length > 0);
+  let fileInput = $state<HTMLInputElement>();
 
   // ── The process switch. The header names the process of the active device; another process is
   // one click away, and the click moves the active device and every block bound by name to a
@@ -1353,13 +1432,9 @@
         .join(', '),
     })),
   );
-  /** Every sheet open on the dashboard, in every tab. */
+  /** Every sheet on the bench. */
   const sheetPanels = (): { id: string; doc: SheetDoc }[] =>
-    (dashboard?.tabs ?? []).flatMap((t) =>
-      t.panels
-        .filter((p) => p.render === 'sheet' && p.sheet)
-        .map((p) => ({ id: p.id, doc: p.sheet! })),
-    );
+    (dashboard?.sheets ?? []).flatMap((p) => (p.sheet ? [{ id: p.id, doc: p.sheet }] : []));
   let switchPlan = $state.raw<Plan | null>(null);
   /** The open plan re-asks the last switch ("change mapping"): confirming it undoes that switch
    *  first, cancelling it leaves the switch as it is. */
@@ -1510,23 +1585,22 @@
           before: s.binding,
           after: bindingFor(r, chosen.get(r.source.deviceUid), plan.to),
         });
-    for (const t of dashboard.tabs)
-      for (const p of t.panels) {
-        if (p.render !== 'sheet' || !p.sheet) continue;
-        const mine = writes.filter((w) => w.panelId === p.id);
-        if (mine.length) {
-          let doc = p.sheet;
-          for (const w of mine)
-            doc = updateBlockAt(doc, w.path, (u) =>
-              u.device === w.before ? { ...u, device: w.after } : u,
-            );
-          p.sheet = doc;
-          // The switched sheet is the designer's document from now on, as after any edit: a
-          // stored copy a lossy restore kept in its place would otherwise be put back over it.
-          delete p.sheetStored;
-          delete p.sheetLost;
-        }
+    for (const p of dashboard.sheets) {
+      if (!p.sheet) continue;
+      const mine = writes.filter((w) => w.panelId === p.id);
+      if (mine.length) {
+        let doc = p.sheet;
+        for (const w of mine)
+          doc = updateBlockAt(doc, w.path, (u) =>
+            u.device === w.before ? { ...u, device: w.after } : u,
+          );
+        p.sheet = doc;
+        // The switched sheet is the designer's document from now on, as after any edit: a
+        // stored copy a lossy restore kept in its place would otherwise be put back over it.
+        delete p.sheetStored;
+        delete p.sheetLost;
       }
+    }
     // The bench's chosen conditions keep only those the device it moves to holds, and a base it
     // does not hold gives way to that device's nominal; the banner names what was dropped, and
     // switch back restores the selection as it was.
@@ -1616,18 +1690,17 @@
   function switchBack(): void {
     const rec = lastSwitch;
     if (!rec || !dashboard) return;
-    for (const t of dashboard.tabs)
-      for (const p of t.panels) {
-        const mine = rec.writes.filter((w) => w.panelId === p.id);
-        if (mine.length && p.sheet) {
-          let doc = p.sheet;
-          for (const w of mine)
-            doc = updateBlockAt(doc, w.path, (u) =>
-              u.device === w.after ? { ...u, device: w.before } : u,
-            );
-          p.sheet = doc;
-        }
+    for (const p of dashboard.sheets) {
+      const mine = rec.writes.filter((w) => w.panelId === p.id);
+      if (mine.length && p.sheet) {
+        let doc = p.sheet;
+        for (const w of mine)
+          doc = updateBlockAt(doc, w.path, (u) =>
+            u.device === w.after ? { ...u, device: w.before } : u,
+          );
+        p.sheet = doc;
       }
+    }
     if (rec.corners) dashboard.corners = rec.corners.before;
     const i = indexOfUid.get(rec.activeBefore);
     if (i !== undefined) select(i);
@@ -1717,62 +1790,28 @@
     {/each}
   </datalist>
   <span class="grow"></span>
-  {#if device}
-    <!-- Escape-to-dismiss is a keyboard ENHANCEMENT on a natively interactive disclosure -->
-    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-    <details class="device" onkeydown={closeOnEscape}>
-      <summary title="active device — open for the table's provenance">{deviceKey(device)}</summary>
-      <dl class="prov">
-        <!-- A field the file did not declare is the importer's default, and says so. -->
-        <dt>device</dt>
-        <dd>
-          {device.id.device}{assumedMark(device, 'device', 'no # device:, named after the file')}
-        </dd>
-        {#each Object.entries(conditionOf(device.id)) as [name, value] (name)}
-          {#if name === 'temp'}
-            <dt>temp</dt>
-            <dd data-temp>
-              {value}°C{assumedMark(device, 'temp', tempUnread(device) ?? 'no # temp:')}
-            </dd>
-          {:else}
-            <dt>{name}</dt>
-            <dd>{value}{assumedMark(device, name, `no # ${name}:`)}</dd>
-          {/if}
-        {/each}
-        {#if device.meta.W !== undefined}<dt>char. W</dt>
-          <dd>{formatSI(device.meta.W)}m</dd>{/if}
-        {#if device.meta.simulator}<dt>simulator</dt>
-          <dd>{device.meta.simulator}</dd>{/if}
-        {#if device.meta.date}<dt>date</dt>
-          <dd>{device.meta.date}</dd>{/if}
-        {#if device.meta.polarity}<dt>polarity</dt>
-          <dd>{device.meta.polarity.device === 'p' ? 'p-channel' : 'n-channel'}</dd>{/if}
-        <dt>noise</dt>
-        <dd data-noise title={CONTROL_HELP.noiseSource}>
-          {deviceNoise}
-        </dd>
-        {#each Object.entries(device.meta.extra ?? {}) as [k, v]}
-          <dt>{k}</dt>
-          <dd>{v}</dd>
-        {/each}
-      </dl>
-    </details>
-  {/if}
   <span class="loadgroup">
     <!-- `multiple`: one file carries one table, so a device's corners arrive as a selection of
          files — which is imported as ONE transaction (see loadFiles). -->
-    <label
-      class="load"
-      title="load mostab .csv characterization tables (several at once — one per corner), or a design-sheet .json"
-    >
-      Load .csv / .json
+    <!-- A real button in the tab order; the file input it opens is labelled and hidden. -->
+    <span class="load">
+      <button
+        type="button"
+        class="btn"
+        onclick={() => fileInput?.click()}
+        title="load mostab .csv characterization tables (several at once — one per corner), or a design-sheet .json"
+        data-load>Load tables</button
+      >
       <input
+        bind:this={fileInput}
         type="file"
         multiple
         accept=".csv,.txt,text/csv,.json,application/json"
+        aria-label="mostab .csv tables or a design-sheet .json"
+        tabindex="-1"
         onchange={(e) => loadFiles((e.currentTarget as HTMLInputElement).files)}
       />
-    </label>
+    </span>
     <!-- Applies to the next import (picker or drop); starts at the default set in ⚙. -->
     <label class="keepnext" title={CONTROL_HELP.keepNext}>
       <input
@@ -1783,17 +1822,6 @@
       />keep after reload
     </label>
   </span>
-  {#if device}<button
-      class="btn size"
-      class:on={sizerOpen}
-      onclick={() => (sizerOpen = !sizerOpen)}
-      title={CONTROL_HELP.size}>size</button
-    ><button
-      class="btn pick"
-      class:on={pickerOpen}
-      onclick={() => (pickerOpen = !pickerOpen)}
-      title={CONTROL_HELP.picker}>pick</button
-    >{/if}
   <button
     class="btn gear"
     aria-label="Settings"
@@ -1802,38 +1830,6 @@
     data-open-settings>⚙</button
   >
 </header>
-<!-- The viewer's sweep and bias controls: what every chart on the dashboard is drawn against. -->
-{#if dashboard}
-  <div class="viewbar" data-viewbar>
-    <label class="axis"
-      >sweep
-      <select
-        value={sweep}
-        onchange={(e) => dashboard && (dashboard.sweep = e.currentTarget.value)}
-      >
-        {#each multiAxes as ax}<option value={ax}>{ax}</option>{/each}
-      </select>
-    </label>
-    <Help text={CONTROL_HELP.sweep} />
-    {#if dashboard.sweep !== sweep}<span class="sweepnote" data-sweep-note
-        >{dashboard.sweep} is not swept by this device — {sweep} is used, and the layout keeps {dashboard.sweep}</span
-      >{/if}
-    {#each shownBiasAxes as a}
-      <label class="slider">
-        {a.name}
-        <input
-          type="range"
-          min={a.values[0]}
-          max={a.values[a.values.length - 1]}
-          step={niceStep(a.values[0], a.values[a.values.length - 1])}
-          bind:value={sharedBias[a.name]}
-        />
-        <span class="val">{formatQuantity(sharedBias[a.name], axisUnit(a.name))}</span>
-        <Help text={CONTROL_HELP.bias} />
-      </label>
-    {/each}
-  </div>
-{/if}
 
 {#if lastSwitch}
   {@const sw = lastSwitch}
@@ -1979,12 +1975,86 @@
   <!-- One selection can partly succeed: the files that failed are named here even when the
        rest of the batch loaded, so the line says "not imported", not "the import failed". -->
   <div class="qa error">not imported — {importError}</div>
-{:else if warnings.length}
-  <div class="qa">
-    <strong>QA</strong>
-    {#each warnings as w}<span class="w {w.severity}" title={w.location ?? ''}
-        >{w.rule}: {w.message}</span
-      >{/each}
+{/if}
+{#if device}
+  <!-- The QA summary: one line, opened on click to the findings and the table's provenance. -->
+  {@const n = qaItems.length}
+  <div class="qa sum" class:open={qaOpen} data-qa>
+    <button
+      type="button"
+      class="qahead"
+      aria-expanded={qaOpen}
+      aria-controls="qa-list"
+      onclick={() => (qaOpen = !qaOpen)}
+      title="the active table's QA findings and where it came from"
+      data-qa-toggle
+    >
+      <span class="tw" aria-hidden="true">{qaOpen ? '▾' : '▸'}</span>
+      <strong>QA</strong>
+      <span class="g {n ? 'near' : 'ok'}" aria-hidden="true">{n ? '≈' : '✓'}</span>
+      <span class="qat"
+        >{tables.length}
+        {tables.length === 1 ? 'table' : 'tables'} checked ·
+        <span class="device" data-device>{deviceKey(device)}</span>: {qaCountText(
+          qaItems,
+        )}{tables.length > 1
+          ? ` · ${qaOthers.length ? `${qaOthers.length} other ${qaOthers.length === 1 ? 'table has' : 'tables have'} warnings` : 'the other tables are clean'}`
+          : ''}</span
+      >
+      <span class="qahint">{qaOpen ? 'click to close' : 'click to open'}</span>
+    </button>
+    <div id="qa-list" class="qalist" hidden={!qaOpen}>
+      {#each qaLines(qaItems) as l (l.rule + l.html)}<span
+          class="w {l.severity}"
+          data-rule={l.rule}
+          title={l.title}
+          ><span class="g" aria-hidden="true">{l.severity === 'error' ? '✗' : '≈'}</span
+          >{@html l.html}</span
+        >{/each}
+      {#each qaOthers as o (o.i)}<button
+          type="button"
+          class="w warning qaother"
+          onclick={() => select(o.i)}
+          title="make this the active table"
+          data-qa-other>{deviceKey(o.t.table)}: {qaCountText(o.t.warnings)}</button
+        >{/each}
+      <!-- Where the active table came from: a field its file did not declare is the importer's
+           default, and says so. -->
+      <dl class="prov" data-provenance>
+        <!-- A field the file did not declare is the importer's default, and says so. -->
+        <dt>device</dt>
+        <dd>
+          {device.id.device}{assumedMark(device, 'device', 'no # device:, named after the file')}
+        </dd>
+        {#each Object.entries(conditionOf(device.id)) as [name, value] (name)}
+          {#if name === 'temp'}
+            <dt>temp</dt>
+            <dd data-temp>
+              {value}°C{assumedMark(device, 'temp', tempUnread(device) ?? 'no # temp:')}
+            </dd>
+          {:else}
+            <dt>{name}</dt>
+            <dd>{value}{assumedMark(device, name, `no # ${name}:`)}</dd>
+          {/if}
+        {/each}
+        {#if device.meta.W !== undefined}<dt>char. W</dt>
+          <dd>{formatSI(device.meta.W)}m</dd>{/if}
+        {#if device.meta.simulator}<dt>simulator</dt>
+          <dd>{device.meta.simulator}</dd>{/if}
+        {#if device.meta.date}<dt>date</dt>
+          <dd>{device.meta.date}</dd>{/if}
+        {#if device.meta.polarity}<dt>polarity</dt>
+          <dd>{device.meta.polarity.device === 'p' ? 'p-channel' : 'n-channel'}</dd>{/if}
+        <dt>noise</dt>
+        <dd data-noise title={CONTROL_HELP.noiseSource}>
+          {deviceNoise}
+        </dd>
+        {#each Object.entries(device.meta.extra ?? {}) as [k, v]}
+          <dt>{k}</dt>
+          <dd>{v}</dd>
+        {/each}
+      </dl>
+    </div>
   </div>
 {/if}
 
@@ -2172,7 +2242,76 @@
   </nav>
 {/if}
 
-{#if dashboard && activeTab}
+{#if device}
+  <!-- The app's views. Each takes the full width under the bench. -->
+  <div class="approw">
+    <div
+      class="apptabs"
+      role="tablist"
+      aria-label="views"
+      tabindex={-1}
+      bind:this={viewTabs}
+      onkeydown={onViewKey}
+    >
+      {#each VIEWS as v (v.id)}
+        <button
+          type="button"
+          role="tab"
+          id={`view-${v.id}`}
+          class="vtab"
+          class:on={view === v.id}
+          aria-selected={view === v.id}
+          aria-controls={`pane-${v.id}`}
+          tabindex={view === v.id ? 0 : -1}
+          title={v.title}
+          onclick={() => setView(v.id)}
+          data-view={v.id}>{v.label}</button
+        >
+      {/each}
+    </div>
+    <!-- Opens a sheet in the sheets view, from whichever view is shown. -->
+    <button class="btn addsheet" onclick={() => addSheetPanel()} title={CONTROL_HELP.sheet}
+      >+ sheet</button
+    >
+  </div>
+{/if}
+<!-- The sweep and bias every chart is drawn against, and the sizer sizes at: under the tabs of
+     the views that read them. -->
+{#if dashboard && (view === 'viewer' || view === 'sizer')}
+  <div class="viewbar" data-viewbar>
+    <!-- The sizer reads the bias, not the sweep. -->
+    {#if view === 'viewer'}
+      <label class="axis"
+        >sweep
+        <select
+          value={sweep}
+          onchange={(e) => dashboard && (dashboard.sweep = e.currentTarget.value)}
+        >
+          {#each multiAxes as ax}<option value={ax}>{ax}</option>{/each}
+        </select>
+      </label>
+      <Help text={CONTROL_HELP.sweep} />
+      {#if dashboard.sweep !== sweep}<span class="sweepnote" data-sweep-note
+          >{dashboard.sweep} is not swept by this device — {sweep} is used, and the layout keeps {dashboard.sweep}</span
+        >{/if}
+    {/if}
+    {#each shownBiasAxes as a}
+      <label class="slider">
+        {a.name}
+        <input
+          type="range"
+          min={a.values[0]}
+          max={a.values[a.values.length - 1]}
+          step={niceStep(a.values[0], a.values[a.values.length - 1])}
+          bind:value={sharedBias[a.name]}
+        />
+        <span class="val">{formatQuantity(sharedBias[a.name], axisUnit(a.name))}</span>
+        <Help text={CONTROL_HELP.bias} />
+      </label>
+    {/each}
+  </div>
+{/if}
+{#if dashboard && activeTab && (view === 'viewer' || !device)}
   {@const d = dashboard}
   <div
     class="tabs"
@@ -2218,7 +2357,6 @@
       {#each templateOptions as { t, i }}<option value={i}>{t.name}</option>{/each}
     </select>
     <button class="btn" onclick={() => addPanel()} title="add a blank panel">+ panel</button>
-    <button class="btn" onclick={() => addSheetPanel()} title={CONTROL_HELP.sheet}>+ sheet</button>
     {#if d.tabs.length > 1}
       <button class="btn" onclick={() => removeTab(d.activeTab)}>remove tab</button>
     {/if}
@@ -2237,8 +2375,47 @@
   ondragleave={() => (dragging = false)}
   ondrop={onDrop}
 >
+  <!-- Every view stays mounted while a table is loaded, so a search, a sizing or a chart keeps
+       its state when the designer looks at another tab; only the selected one is shown. -->
+  {#if device}
+    <div
+      class="pane"
+      id="pane-sizer"
+      role="tabpanel"
+      aria-labelledby="view-sizer"
+      hidden={view !== 'sizer'}
+    >
+      <!-- Mounted only while shown: its sizing marks every gm/ID chart while it is in use, and it
+           restores its problem from storage when it comes back. -->
+      {#if view === 'sizer'}<Sizer {device} {sharedBias} deviceName={deviceKey(device)} />{/if}
+    </div>
+    <div
+      class="pane"
+      id="pane-picker"
+      role="tabpanel"
+      aria-labelledby="view-picker"
+      hidden={view !== 'picker'}
+    >
+      <Picker
+        {bench}
+        onSettings={() => openSettings('solver')}
+        onOpen={(doc, params) => {
+          addSheetPanel(doc, params);
+          // The Open button is now hidden: keep the keyboard on the views, at the sheets.
+          void tick().then(() => document.getElementById('view-sheets')?.focus());
+        }}
+      />
+    </div>
+  {/if}
   {#if device && dashboard && activeTab}
-    <div class="grid" style:--cols={activeTab.cols}>
+    <div
+      class="grid"
+      id="pane-viewer"
+      role="tabpanel"
+      aria-labelledby="view-viewer"
+      hidden={view !== 'viewer'}
+      style:--cols={activeTab.cols}
+    >
       {#each activeTab.panels as cfg (cfg.id)}
         <Panel
           {device}
@@ -2250,20 +2427,7 @@
           families={multiAxes}
           options={exprOptions}
           {styleVersion}
-          onChange={(patch) => {
-            // Editing a canonical (auto) panel makes it the user's own, so it survives a device
-            // swap instead of being regenerated away (reseatDashboard preserves non-auto panels).
-            Object.assign(cfg, patch);
-            if (cfg.auto) cfg.auto = false;
-            // A dismissed note of what a stored bench ran before is gone, not kept as undefined.
-            if ('cornersBefore' in patch && !patch.cornersBefore) delete cfg.cornersBefore;
-            // An edited sheet is the user's document from now on: the stored copy a lossy restore
-            // kept in its place (and the record of the loss) give way to it.
-            if (patch.sheet !== undefined && cfg.sheetLost) {
-              delete cfg.sheetStored;
-              delete cfg.sheetLost;
-            }
-          }}
+          onChange={(patch) => changePanel(cfg, patch)}
           onRemove={() => removePanel(cfg.id)}
         />
       {/each}
@@ -2271,18 +2435,53 @@
         <p class="empty">no panels — use <strong>+ panel</strong> above</p>
       {/if}
     </div>
-    {#if sizerOpen}
-      <Sizer {device} {sharedBias} />
-    {/if}
-    {#if pickerOpen}
-      <Picker {bench} onOpen={(doc, params) => addSheetPanel(doc, params)} />
-    {/if}
+    <!-- The design sheets: one shown at a time, chosen by title; every one stays mounted, so each
+         keeps its evaluation while another is shown. -->
+    {@const dd = dashboard}
+    <div
+      class="sheetspane"
+      id="pane-sheets"
+      role="tabpanel"
+      aria-labelledby="view-sheets"
+      hidden={view !== 'sheets'}
+    >
+      {#if dd.sheets.length}
+        <div class="grid" style:--cols={1}>
+          {#each dd.sheets as cfg, i (cfg.id)}
+            <div class="sheetslot" hidden={i !== dd.activeSheet}>
+              <Panel
+                {device}
+                {overlays}
+                {bench}
+                {sweep}
+                {sharedBias}
+                {cfg}
+                families={multiAxes}
+                options={exprOptions}
+                {styleVersion}
+                onChange={(patch) => changePanel(cfg, patch)}
+                onRemove={() => removeSheet(cfg.id)}
+                open={{
+                  titles: dd.sheets.map((p) => p.sheet?.title || 'untitled sheet'),
+                  active: dd.activeSheet,
+                  onOpen: (k) => (dd.activeSheet = k),
+                }}
+              />
+            </div>
+          {/each}
+        </div>
+      {:else}
+        <p class="sheetsempty">
+          No sheets yet — <strong>+ sheet</strong> opens one, and the picker opens the one it finds.
+        </p>
+      {/if}
+    </div>
   {:else}
     <div class="welcome">
       <h2>No device loaded</h2>
       <p>
-        Import a mostab <code>.csv</code> to begin — use <strong>Load .csv</strong> above, or drop a file
-        here.
+        Import a mostab <code>.csv</code> to begin — use <strong>Load tables</strong> above, or drop a
+        file here.
       </p>
       <p class="hint">
         The app ships with no built-in data. Load your team's characterization tables, or generate
@@ -2386,44 +2585,21 @@
   .grow {
     flex: 1 1 auto;
   }
-  .device {
-    position: relative;
-    font-family: var(--mono);
-  }
-  .device summary {
-    cursor: pointer;
-    list-style: none;
-    color: var(--muted);
-  }
-  .device[open] summary {
-    color: var(--ink);
-  }
-  .device .prov {
-    position: absolute;
-    right: 0;
-    top: 100%;
-    z-index: 30;
+  /* The active table's provenance, at the end of the open QA list. */
+  .prov {
     display: grid;
-    grid-template-columns: auto auto;
+    grid-template-columns: max-content minmax(0, 1fr);
     gap: 0.15rem 0.7rem;
-    margin: 0.3rem 0 0;
-    padding: 0.5rem 0.7rem;
-    background: var(--bg);
-    border: 1px solid var(--rule);
-    border-radius: 4px;
-    box-shadow: 0 2px 10px var(--shadow);
-    white-space: nowrap;
+    margin: var(--s-2) 0 0;
+    font-size: 0.8125rem;
   }
-  .device .prov dt {
+  .prov dt {
     color: var(--faint);
   }
-  .device .prov dd {
+  .prov dd {
     margin: 0;
-    max-width: 24rem;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    overflow-wrap: anywhere;
   }
-  .load,
   .btn {
     cursor: pointer;
     font: inherit;
@@ -2473,6 +2649,166 @@
   .qa.warning {
     display: block;
     color: var(--near);
+  }
+  /* The summary line: one row the height of a QA line, opening to the findings below it. */
+  .qa.sum {
+    display: block;
+    padding: 0;
+    background: var(--sunk);
+    font-family: var(--sans);
+  }
+  .qahint {
+    margin-left: auto;
+    font-size: 0.75rem;
+    color: var(--muted);
+  }
+  .qalist .w {
+    display: block;
+    flex-basis: 100%;
+  }
+  .qalist .w .g {
+    color: var(--near);
+    margin-right: var(--s-1);
+  }
+  .qalist .w.error .g {
+    color: var(--fail);
+  }
+  .qa .qalist .w::before {
+    content: none;
+  }
+
+  .qahead {
+    display: flex;
+    gap: var(--s-2);
+    align-items: baseline;
+    width: 100%;
+    min-height: 1.625rem;
+    box-sizing: border-box;
+    padding: var(--s-1) var(--s-3);
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    /* after the font shorthand, which would reset it: one 26 px line */
+    line-height: 1.125rem;
+    text-align: left;
+    cursor: pointer;
+  }
+  .qahead:disabled {
+    cursor: default;
+    color: inherit;
+  }
+  .qahead:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
+  }
+  .qahead strong {
+    font-family: var(--sans);
+    font-size: 0.6875rem;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+  }
+  .qahead .tw {
+    color: var(--muted);
+    width: 1em;
+  }
+  .qahead .qat {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .qalist {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s-1) 0.9rem;
+    padding: 0 var(--s-3) var(--s-2) 2.25rem;
+  }
+  /* The app's views: 32 px tabs under the bench. */
+  .approw {
+    display: flex;
+    align-items: flex-end;
+    gap: var(--s-2);
+    padding-right: var(--s-3);
+    border-bottom: 1px solid var(--rule);
+    flex-shrink: 0;
+  }
+  .approw .apptabs {
+    flex: 1 1 auto;
+    border-bottom: 0;
+  }
+  .addsheet {
+    margin-bottom: 0.1875rem;
+  }
+  .apptabs {
+    display: flex;
+    align-items: flex-end;
+    gap: var(--s-0);
+    height: 2rem;
+    box-sizing: border-box;
+    flex-shrink: 0;
+    padding: 0 var(--s-3);
+    border-bottom: 1px solid var(--rule);
+  }
+  .vtab {
+    font: var(--t-row);
+    padding: 0.375rem var(--s-3);
+    border: 1px solid transparent;
+    border-bottom: 0;
+    border-radius: 4px 4px 0 0;
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .vtab.on {
+    border-color: var(--rule);
+    background: var(--bg);
+    color: var(--ink);
+    font-weight: 600;
+    margin-bottom: -1px;
+    padding-bottom: calc(0.375rem + 1px);
+  }
+  .vtab:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
+  }
+  .sheetspane {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .sheetsempty {
+    padding: var(--s-4) var(--s-3);
+    color: var(--muted);
+  }
+  /* A full-width view: the sizer or the picker takes the whole width under the tabs. */
+  .pane {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    overflow: auto;
+  }
+  .pane[hidden],
+  .grid[hidden],
+  .sheetspane[hidden],
+  .sheetslot[hidden],
+  .qalist[hidden] {
+    display: none;
+  }
+  .pane > :global(.sizer),
+  .pane > :global(.picker) {
+    width: auto;
+    flex: 1 1 auto;
+    border-left: 0;
+  }
+  .qaother {
+    font: inherit;
+    background: none;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+    text-decoration: underline;
   }
   .qa .w::before {
     content: '';

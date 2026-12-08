@@ -195,7 +195,7 @@ test('staged import: one selection is one transaction — superseded, duplicated
   // first surviving import, found by identity of content and not by object).
   await load(page, 'sample.mostab.csv', 'sample.mostab.csv');
   await expect(page.locator('.devices .dev')).toHaveCount(2);
-  await expect(page.locator('header .device')).toContainText('nch_lvt');
+  await expect(page.locator('[data-device]')).toContainText('nch_lvt');
 
   // A bad file in the middle does not cost the good ones, and it is named — the report survives
   // the selection change that follows it.
@@ -209,7 +209,7 @@ test('staged import: one selection is one transaction — superseded, duplicated
   expect(names[0]).toContain('nch_lvt');
   expect(names[1]).toContain('nch_singleL');
   // The first file that actually imported is the active one.
-  await expect(page.locator('header .device')).toContainText('nch_lvt');
+  await expect(page.locator('[data-device]')).toContainText('nch_lvt');
 
   // Kinds mix inside one selection: the sheet joins the library and the table joins the bench,
   // out of the same transaction (and a table already loaded is refreshed in place, not doubled).
@@ -254,7 +254,7 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv', 'sample.mostab.csv');
   await expect(page.locator('.devices .dev')).toHaveCount(3);
   await condition(page, 'tt', 'nmos_demo').locator('.dname').click();
-  await expect(page.locator('header .device')).toContainText('nmos_demo');
+  await expect(page.locator('[data-device]')).toContainText('nmos_demo');
 
   await page.getByRole('button', { name: '+ sheet' }).click();
   const sp = page.locator('.grid .panel').last();
@@ -281,7 +281,7 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   await expect(sp.locator('[data-corner-row="ss@-40"] .ccd')).toContainText('gain-spec');
   // Two badges: feasibility stamped with where it was asked, compliance as a count of points.
   await expect(sp.locator('.feasb')).toHaveText('feasible at tt');
-  await expect(sp.locator('[data-compliance]')).toHaveText('complies at 1 of 2 corners · 1 fail');
+  await expect(sp.locator('[data-compliance]')).toHaveText('Complies at 1 of 2 corners · 1 fail');
   // Every check row says where that check is tightest over the points measured: the gain target
   // is missed where the design is held, at its own operating point.
   await expect(sp.locator('[data-worst-at="gain-spec"]')).toContainText(/^worst -\d+% at ss@-40$/);
@@ -311,7 +311,7 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   // The badge carries the sized design's own verdict, from its items: the run did not complete.
   await expect(sp.locator('.feasb')).toHaveText('undetermined at tt');
   await expect(sp.locator('[data-compliance]')).toHaveText(
-    'complies at 0 of 2 corners · 1 undetermined · 1 not calculated',
+    'Complies at 0 of 2 corners · 1 undetermined · 1 not calculated',
   );
 
   // The design plane and the knob ranking are statements about one point, so they wait for one.
@@ -344,7 +344,7 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   await expect(sp.locator('.scorntab tbody tr')).toHaveCount(2);
   await expect(sp.locator('[data-corner-row="tt"] .cdes')).toHaveText('sized here');
   await expect(sp.locator('[data-corner-row="ss@-40"] .cdes')).toHaveText('sized at tt');
-  await expect(sp.locator('[data-compliance]')).toHaveText('complies at 1 of 2 corners · 1 fail');
+  await expect(sp.locator('[data-compliance]')).toHaveText('Complies at 1 of 2 corners · 1 fail');
   await expect(sp.locator('.sstamp')).toContainText('ss@-40, with the hardware sized at tt');
   // A knob ranking is about a design free to choose its widths, which a held one is not.
   await expect(sp.locator('.sensb')).toBeDisabled();
@@ -527,13 +527,13 @@ test('legacy binding: a device literally named "family:demo" still resolves', as
     const reg = JSON.parse(localStorage.getItem('gmid.devreg') ?? '{}') as { order?: string[] };
     const uid = (reg.order ?? []).find((u) => u.startsWith('family:demo'));
     if (!uid) return null;
-    const dash = JSON.parse(localStorage.getItem('gmid.dash.v3') ?? '{}') as {
+    const dash = JSON.parse(localStorage.getItem('gmid.dash.v4') ?? '{}') as {
       tabs: { panels: { render: string; sheet?: { blocks?: { device?: string }[] } }[] }[];
+      sheets?: { render: string; sheet?: { blocks?: { device?: string }[] } }[];
     };
-    for (const tab of dash.tabs)
-      for (const p of tab.panels)
-        if (p.render === 'sheet' && p.sheet?.blocks?.[0]) p.sheet.blocks[0].device = uid;
-    localStorage.setItem('gmid.dash.v3', JSON.stringify(dash));
+    for (const p of [...dash.tabs.flatMap((t) => t.panels), ...(dash.sheets ?? [])])
+      if (p.render === 'sheet' && p.sheet?.blocks?.[0]) p.sheet.blocks[0].device = uid;
+    localStorage.setItem('gmid.dash.v4', JSON.stringify(dash));
     return uid;
   });
   expect(patched).toContain('family:demo');
@@ -640,7 +640,7 @@ test('picker: the search names its condition and goes stale when the bench moves
   await page.goto('/');
   await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
   await condition(page, 'tt').locator('.dname').click();
-  await page.locator('header .btn.pick').click();
+  await page.locator('[data-view="picker"]').click();
   const pk = page.locator('aside.picker');
   // It says which condition it will answer about, rather than leaving it to be assumed.
   await expect(pk.locator('.pbtn')).toContainText('at tt');
@@ -825,20 +825,20 @@ test('a table with no # temp: header reads as an assumed 27 °C wherever it is s
 
   // The header's identity, its provenance and its noise line say the temperature was assumed,
   // and QA says so at import.
-  const header = page.locator('header details.device');
-  await expect(header.locator('summary')).toHaveText('nmos_demo · tt · 27°C (assumed)');
+  const header = page.locator('[data-qa]');
+  await expect(header.locator('[data-device]')).toHaveText('nmos_demo · tt · 27°C (assumed)');
   await expect(header.locator('[data-temp]')).toContainText('27°C (assumed: no # temp:)');
   await expect(header.locator('[data-noise]')).toContainText('at 27 °C (assumed)');
-  await expect(page.locator('.qa')).toContainText('no-temp');
+  await expect(page.locator('.qa [data-rule="no-temp"]').first()).toBeAttached();
 
   // So does a sizing on it.
-  await page.locator('header button.size').click();
+  await page.locator('[data-view="sizer"]').click();
   const sizer = page.locator('aside.sizer');
   await sizer.getByPlaceholder('1/V').fill('15');
   await sizer.getByPlaceholder('A · e.g. 100u').fill('100u');
   await expect(sizer.locator('.noise small').first()).toContainText('at 27 °C (assumed)');
   await expect(sizer.locator('.warns li', { hasText: 'no # temp: header' })).toBeVisible();
-  await page.locator('header button.size').click();
+  await page.locator('[data-view="viewer"]').click();
 
   // Beside a declared condition of the same device, its condition label carries the mark, and it
   // does not become the nominal condition by default: the device asks for one to be designated.

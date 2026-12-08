@@ -5,8 +5,10 @@
 import type { LevelRefusal, NetlistAbout, OutsideTable, PlacementFault } from '../types';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
 import { amps } from './nodes';
-import { shown } from './linear';
 import { formatQuantity } from '../units';
+import { apartText, quantityText, rangeText, residualText, sideText, withMinus } from './quantity';
+
+export { quantityText, rangeText, residualText } from './quantity';
 import {
   andList,
   AXES_LOCATION,
@@ -51,18 +53,10 @@ import type { TableCheckRecord } from './tablecheck';
 
 // ── Numbers, units and names as a message quotes them ────────────────────────────────────────
 
-/** A unit as a message follows a number with it: nothing for none or a pure number. */
-export const unitText = (unit: string | undefined): string =>
-  unit && unit !== '1' ? ` ${unit}` : '';
-
-/** A range as a message quotes it. */
-export const rangeText = (lo: number, hi: number, unit: string | undefined): string =>
-  `[${shown(lo)}, ${shown(hi)}]${unitText(unit)}`;
-
 /** A wire's name as a message quotes it. */
 export const wireName = (w: string): string => `"${w}"`;
 
-const valueOf = (d: { unit?: string }, x: number): string => `${shown(x)}${unitText(d.unit)}`;
+const valueOf = (d: { unit?: string }, x: number): string => quantityText(x, d.unit);
 const rangeOf = (d: { unit?: string }, lo: number, hi: number): string => rangeText(lo, hi, d.unit);
 
 /** How a message names a solved param: `solved param "x"`, or `held param "x"` for a node under a
@@ -71,7 +65,8 @@ export const searchWhat = (d: Pick<SearchData, 'held' | 'unknown'>): string =>
   `${d.held ? 'held' : 'solved'} param "${d.unknown}"`;
 
 /** A relation as a message prints it: `lhs - (rhs)`. */
-const relationText = (d: SearchData): string => `${d.relation.lhs} - (${d.relation.rhs})`;
+const relationText = (d: SearchData): string =>
+  `${sideText(d.relation.lhs)} - (${sideText(d.relation.rhs)})`;
 
 /** The members of a set searched alongside this one, with where each stood. */
 const givenText = (d: SearchData): string =>
@@ -208,21 +203,21 @@ function noSolutionMessage(
   if (e.kind === 'held-flat')
     return (
       `${what} found no single solution in ${range}: ${d.relation.lhs} moves by ` +
-      `${e.moves.toExponential(3)} across it where ${d.unknown} alone accounts for ` +
-      `${e.own.toExponential(3)} — holding it does not determine ${d.unknown} here (numerically ` +
+      `${residualText(e.moves, relationUnit(d))} across it where ${d.unknown} alone accounts for ` +
+      `${residualText(e.own, relationUnit(d))} — holding it does not determine ${d.unknown} here (numerically ` +
       `unresolved)${given}`
     );
   if (e.kind === 'flat')
     return (
-      `${what} is not determined by its relation: ${rel} reads ${gOf(lo).toExponential(3)} at ` +
+      `${what} is not determined by its relation: ${rel} reads ${residualText(gOf(lo), relationUnit(d))} at ` +
       `both ends of ${range} and at its middle — it does not appear to depend on ${d.unknown}, so ` +
       `no value of it is singled out${given}`
     );
   if (e.kind === 'step')
     return (
       `${what} found no solution in ${range}: the search closed on ${d.unknown} = ` +
-      `${valueOf(d, e.at.x)}, but ${rel} still reads ${gOf(e.at).toExponential(3)} there, where ` +
-      `just beside the crossing it moves by ${e.band.toExponential(3)} over the tolerance — the ` +
+      `${valueOf(d, e.at.x)}, but ${rel} still reads ${residualText(gOf(e.at), relationUnit(d))} there, where ` +
+      `just beside the crossing it moves by ${residualText(e.band, relationUnit(d))} over the tolerance — the ` +
       `relation steps across the target without touching it (a table edge or a fold)${given}`
     );
   const source = rangeSource(d.range, d.searched, d.unit);
@@ -231,8 +226,8 @@ function noSolutionMessage(
     : range;
   return (
     `${what} found no solution in ${sourced}: ${rel} does not change sign ` +
-    `across it (${gOf(lo).toExponential(3)} at ${shown(lo.x)}, ${gOf(hi).toExponential(3)} at ` +
-    `${shown(hi.x)}) — none, or an even number, of roots there. ` +
+    `across it (${residualText(gOf(lo), relationUnit(d))} at ${valueOf(d, lo.x)}, ${residualText(gOf(hi), relationUnit(d))} at ` +
+    `${valueOf(d, hi.x)}) — none, or an even number, of roots there. ` +
     `${proved ? provedAdvice(d) : noCrossingAdvice(d.range.from, endsRead)}${whyNot}${given}`
   );
 }
@@ -269,9 +264,9 @@ function didNotSettleMessage(d: DidNotSettleData): string {
           const m = off[i];
           const g = o.lhs === undefined || o.rhs === undefined ? undefined : o.lhs - o.rhs;
           return (
-            `${m.relation.lhs} - (${m.relation.rhs}) ${g === undefined ? 'does not evaluate' : `reads ${g.toExponential(3)}`}` +
-            ` against a tolerance of ${o.tolerance.toExponential(3)} (its slope there times ` +
-            `${why.tolRel} of its range)`
+            `${sideText(m.relation.lhs)} - (${sideText(m.relation.rhs)}) ${g === undefined ? 'does not evaluate' : `reads ${residualText(g, relationUnit(m))}`}` +
+            ` against a tolerance of ${residualText(o.tolerance, relationUnit(m))} (its slope there times ` +
+            `${quantityText(why.tolRel * 1e6)} ppm of its range)`
           );
         })
         .join('; ') +
@@ -295,7 +290,7 @@ function didNotSettleMessage(d: DidNotSettleData): string {
     return (
       `${what} in ${whole} did not settle: nothing of the range but ` +
       `${m.unknown} = ${valueOf(m, at.end.x)} could be evaluated, and ${rel} reads ` +
-      `${gOf(at.end).toExponential(3)} there — ${at.stepped.map((s) => stepText(m, s)).join('; ')}${given}`
+      `${residualText(gOf(at.end), relationUnit(m))} there — ${at.stepped.map((s) => stepText(m, s)).join('; ')}${given}`
     );
   const moved = stepsOf(at.ends).map((s) => stepText(m, s));
   const range = moved.length
@@ -547,44 +542,37 @@ export interface FindingText {
   readonly name: string;
   readonly segments: readonly Line[];
   readonly lines: readonly string[];
+  /** What the designer changes to resolve the finding, in one sentence built from its data (see
+   *  fixOf), as segments and as plain text. Absent where the data cannot name a change: a finding
+   *  that is ok, a check that fails (the change is a design choice), and a cause whose data name
+   *  no single change. A finding's own lines may already end in advice of the same kind, in other
+   *  words: a reader that shows this field in its own place shows it instead of that line. */
+  readonly fix?: Line;
+  readonly fixText?: string;
+  /** The text without the lines that advise a change, where `fix` is given; the whole text where
+   *  it is not. A reader that shows `fix` shows these lines before it. */
+  readonly body: readonly Line[];
+  readonly bodyLines: readonly string[];
 }
 
-const finding = (name: string, segments: readonly Line[]): FindingText => ({
-  name,
-  segments,
-  lines: segments.map(lineText),
-});
-
-/** A number with its unit, as a reader reads one: three significant digits, and an SI prefix
- *  joined to the unit. A value from a tenth up to one reads without a prefix (0.45 V, not
- *  450 mV), a ratio of like units takes no prefix, and a pure number from a thousandth up to ten
- *  thousand reads as itself. */
-export const quantityText = (x: number, unit?: string, digits = 3): string =>
-  withMinus(quantityDigits(x, unit, digits));
-
-/** A negative number as text reads it, with the minus sign and not the hyphen. */
-const withMinus = (s: string): string => s.replace(/^-/, '−');
-
-const quantityDigits = (x: number, unit: string | undefined, digits: number): string => {
-  const a = Math.abs(Number(x.toPrecision(digits)));
-  const plain = String(Number(x.toPrecision(digits)));
-  if (!unit || unit === '1') {
-    if (a === 0 || (a >= 1e-3 && a < 1e4)) return plain;
-    return formatQuantity(x, unit, digits);
-  }
-  // A ratio of like units (V/V, A/A) is a pure number with its unit after it: 8090 V/V.
-  if ((a >= 0.1 && a < 1) || /^(\w+)\/\1$/.test(unit)) return `${plain} ${unit}`;
-  return formatQuantity(x, unit, digits);
+/** The lines of a finding's text that advise a change. A finding that names its fix gives its text
+ *  without them as `body`, so a reader that shows the fix reads the advice once. */
+const ADVICE = new WeakSet<Line>();
+const advice = (l: Line): Line => {
+  ADVICE.add(l);
+  return l;
 };
 
-/** `x` with one more digit where three read it the same as `from`: an end the search stepped in
- *  from by less than the rounding. Four at most, which the message standard allows. */
-const apartText = (x: number, from: number, unit?: string): string => {
-  for (let digits = 3; digits <= 4; digits++) {
-    const a = quantityText(x, unit, digits);
-    if (x === from || a !== quantityText(from, unit, digits)) return a;
-  }
-  return quantityText(x, unit, 4);
+const finding = (name: string, segments: readonly Line[], fix?: Line): FindingText => {
+  const body = fix ? segments.filter((l) => !ADVICE.has(l)) : segments;
+  return {
+    name,
+    segments,
+    lines: segments.map(lineText),
+    body,
+    bodyLines: body.map(lineText),
+    ...(fix ? { fix, fixText: lineText(fix) } : {}),
+  };
 };
 
 /** The SI prefix of each engineering group a range is quoted in. */
@@ -759,7 +747,9 @@ function relationLine(d: SearchData): Line[] {
       : d.relation.field === 'solveFor'
         ? t`The equation of ${U}`
         : t`The constraint of ${U}`;
-  return [t`${what} is ${ex(`${d.relation.lhs.trim()} = ${d.relation.rhs.trim()}`)}.`];
+  return [
+    t`${what} is ${ex(`${sideText(d.relation.lhs).trim()} = ${sideText(d.relation.rhs).trim()}`)}.`,
+  ];
 }
 
 /** Whether a search stepped in from an end of its range, so it did not read the whole of it. */
@@ -884,11 +874,11 @@ function searchLines(
 }
 
 /** For a member of a set that failed where the others were held: that they read each other. */
-const setLines = (d: SearchData): Line[] =>
+const setLines = (d: SearchData, ref?: ItemRef): Line[] =>
   d.set && d.set.length > 1
     ? [
         t`${andLines(d.set.map(unknownName))} depend on each other.`,
-        ...separatingLines(d.separatedBy ?? []),
+        ...separatingLines(undeclared(d.separatedBy ?? [], d.declared, ref)),
       ]
     : [];
 
@@ -1033,6 +1023,7 @@ function proofReasonLines(d: SearchData, r: ProofReason): Line[] {
 
 function noSolutionText(
   c: Extract<Cause, { kind: 'no-solution' | 'no-crossing' | 'none-in-range' }>,
+  ref?: ItemRef,
 ): Line[] {
   const d = c.data;
   const { lhs, rhs } = sidesOf(d.relation);
@@ -1044,7 +1035,7 @@ function noSolutionText(
       t`${lhs} does not change with ${U}.`,
       ...relationLine(d),
       t`${lhs} is ${quantityText(d.ends[0].lhs, relationUnit(d))} at both ends and at the middle of the range ${span}.`,
-      t`Change the constraint of ${U} so that it reads ${U}.`,
+      advice(t`Change the constraint of ${U} so that it reads ${U}.`),
     ];
   if (e.kind === 'held-flat')
     return [
@@ -1076,9 +1067,9 @@ function noSolutionText(
             ]),
       );
   } else if (d.range.from === 'table')
-    lines.push(t`Load a table that holds a wider range of lengths.`);
-  else if (d.stage === 'sheet') lines.push(t`Widen the search range of ${U}.`);
-  return [...lines, ...setLines(d), ...givenLines(d)];
+    lines.push(advice(t`Load a table that holds a wider range of lengths.`));
+  else if (d.stage === 'sheet') lines.push(advice(t`Widen the search range of ${U}.`));
+  return [...lines, ...setLines(d, ref), ...givenLines(d)];
 }
 
 /** The simplifications that would separate a set, and where to declare one. None is applied. */
@@ -1090,7 +1081,8 @@ const separatingLines = (names: readonly string[]): Line[] =>
       ]
     : [];
 
-const simplificationLines = (d: DidNotSettleData): Line[] => separatingLines(d.simplifications);
+const simplificationLines = (d: DidNotSettleData, ref?: ItemRef): Line[] =>
+  separatingLines(undeclared(d.simplifications, d.declared, ref));
 
 /** A simplification as the opening of a sentence names it: "without channel-length modulation". */
 const simplificationWords = (name: string): string =>
@@ -1099,7 +1091,7 @@ const simplificationWords = (name: string): string =>
 /** A sentence's opening words, with the first letter upper case. */
 const upperText = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
-function didNotSettleText(d: DidNotSettleData): Line[] {
+function didNotSettleText(d: DidNotSettleData, ref?: ItemRef): Line[] {
   const names = andLines(d.members.map(unknownName));
   const why = d.why;
   const pair = d.members.length > 1 ? [t`${names} depend on each other.`] : [];
@@ -1114,7 +1106,7 @@ function didNotSettleText(d: DidNotSettleData): Line[] {
       ...pair,
       t`The engine searched them in turn ${String(why.sweeps)} times, and they still moved.`,
       t`In the last pass, ${member(why.moved.name)} moved by ${quantityText(why.moved.by, m?.unit)}.`,
-      ...simplificationLines(d),
+      ...simplificationLines(d, ref),
     ];
   }
   if (why.kind === 'member') {
@@ -1123,7 +1115,7 @@ function didNotSettleText(d: DidNotSettleData): Line[] {
       ...pair,
       t`One search found no solution while the engine held the others.`,
       ...inner.slice(0, 1),
-      ...simplificationLines(d),
+      ...simplificationLines(d, ref),
     ];
   }
   if (why.kind === 'verification') {
@@ -1192,7 +1184,7 @@ function unevaluableLines(m: SearchData, at: UnevaluableAt): Line[] {
   ];
 }
 
-function limitText(d: LimitData): Line[] {
+function limitText(d: LimitData, ref?: ItemRef): Line[] {
   const m = d.members[0];
   if (!m)
     return [
@@ -1204,12 +1196,12 @@ function limitText(d: LimitData): Line[] {
     ? [
         t`The engine stopped after ${String(d.count)} calculations, because it reached its limit.`,
         t`The last search was for ${unknownName(m)}.`,
-        t`Raise the calculation limit in the solver settings.`,
+        advice(t`Raise the calculation limit in the solver settings.`),
       ]
     : [
         t`The search for ${unknownName(m)} stopped after ${String(d.count)} trial values, because it reached its limit.`,
-        t`Narrow the search range of ${unknownName(m)}.`,
-        ...setLines({ ...m, set: d.set }),
+        advice(t`Narrow the search range of ${unknownName(m)}.`),
+        ...setLines({ ...m, set: d.set }, ref),
       ];
 }
 
@@ -1363,7 +1355,7 @@ function declarationLines(where: string, f: NonNullable<NotReadData['field']>): 
     case 'unknown-name':
       return [
         t`The simplification ${val(f.value)}, declared on ${on}, is not one that the engine knows.`,
-        t`Declare ${SIMPLIFICATION_LIST}.`,
+        advice(t`Declare ${SIMPLIFICATION_LIST}.`),
       ];
     case 'not-evaluated':
       return [
@@ -1373,13 +1365,13 @@ function declarationLines(where: string, f: NonNullable<NotReadData['field']>): 
     case 'not-typed':
       return [
         t`The drain voltage of the simplification declared on ${on} reads ${nm(f.key ?? '')}, which is not typed.`,
-        t`Type it from numbers, constants and typed inputs.`,
+        advice(t`Type it from numbers, constants and typed inputs.`),
       ];
     case 'triode':
       return [
         t`The simplification declared on ${on} puts the drain of ${f.key ? partName(f.key) : t`the device of this sheet`} at its gate voltage.`,
         t`That device is declared in triode.`,
-        t`Type the drain voltage in the simplification.`,
+        advice(t`Type the drain voltage in the simplification.`),
       ];
     case 'syntax':
       return [t`The drain voltage of the simplification declared on ${on} has a syntax error.`];
@@ -1733,7 +1725,7 @@ function cannotEvaluateText(d: CannotEvaluateData, ref?: ItemRef): Line[] {
         sized,
         t`The simplification reads it at a drain voltage equal to its gate voltage.`,
         t`The table holds no sweep of ${andLines(d.name.split(', ').map((a) => [nm(a)]))}, so it holds no such voltage.`,
-        t`Type the drain voltage in the simplification.`,
+        advice(t`Type the drain voltage in the simplification.`),
       ];
     if (d.why === 'no-sweep')
       return [
@@ -1757,7 +1749,7 @@ function cannotEvaluateText(d: CannotEvaluateData, ref?: ItemRef): Line[] {
     const m = d.unevaluable.member;
     return [
       ...unevaluableLines(m, d.unevaluable.at),
-      ...setLines({ ...m, set: d.unevaluable.set }),
+      ...setLines({ ...m, set: d.unevaluable.set }, ref),
       ...givenLines(m),
     ];
   }
@@ -1882,7 +1874,7 @@ function outsideTableText(d: OutsideTableData, ref?: ItemRef): Line[] {
     t`${part} asks for a ${w.one} of ${quantityText(d.asked, w.unit)}.`,
     t`The table holds ${w.many} ${spanText(lo, hi, w.unit)}.`,
     ...(d.setBy
-      ? [t`Change ${inBlock(d.setBy, path)}, or load a table that holds this ${w.one}.`]
+      ? [advice(t`Change ${inBlock(d.setBy, path)}, or load a table that holds this ${w.one}.`)]
       : []),
   ];
 }
@@ -1956,7 +1948,8 @@ export function failsSummary(item: Item): string | undefined {
 /** Every text a reader sees for one finding, from its kind and data alone, and the item it is
  *  about where the caller has it. */
 export function textOf(f: Finding, ref?: ItemRef): FindingText {
-  return finding(CAUSE_NAMES[f.kind], linesOf(f, ref).map(upperFirst));
+  const fix = fixOf(f, ref);
+  return finding(CAUSE_NAMES[f.kind], linesOf(f, ref).map(upperFirst), fix && upperFirst(fix));
 }
 
 function linesOf(c: Cause, ref?: ItemRef): Line[] {
@@ -1972,15 +1965,249 @@ function linesOf(c: Cause, ref?: ItemRef): Line[] {
     case 'no-solution':
     case 'no-crossing':
     case 'none-in-range':
-      return noSolutionText(c);
+      return noSolutionText(c, ref);
     case 'did-not-settle':
-      return didNotSettleText(c.data);
+      return didNotSettleText(c.data, ref);
     case 'limit':
-      return limitText(c.data);
+      return limitText(c.data, ref);
     case 'statement-false':
       return statementFalseText(c.data);
     case 'fails':
       return failsText(c.data, ref);
+  }
+}
+
+// ── Fixes ─────────────────────────────────────────────────────────────────────────────────────
+
+/** What the designer changes to resolve a finding, from its kind and data alone: one sentence, or
+ *  undefined where the data cannot name a change. A cause that only follows from another item
+ *  (a value that gives no number because one it reads gives none, a block its parent gives no
+ *  value) names none: the item it follows from has the fix. A check that fails names none: which
+ *  requirement to relax, or which decision to move, is the designer's choice, and the data hold
+ *  no single one. A search proved to have no solution names none: no change to the search
+ *  finds one. */
+export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
+  switch (c.kind) {
+    case 'no-solution':
+    case 'no-crossing':
+    case 'none-in-range':
+      return searchFix(c, ref);
+    case 'did-not-settle': {
+      const d = c.data;
+      const left = undeclared(d.simplifications, d.declared, ref);
+      if (left.length)
+        return t`Declare ${left.join(' or ')} on the sheet, so that the engine solves that circuit first.`;
+      if (d.why.kind === 'member') return fixOf(d.why.failure, ref);
+      if (d.why.kind === 'unevaluable') return unevaluableFix(d.why.at);
+      return undefined;
+    }
+    case 'limit': {
+      const m = c.data.members[0];
+      if (c.data.limit === 'evaluations')
+        return t`Raise the calculation limit in the solver settings.`;
+      return m ? t`Narrow the search range of ${unknownName(m)}.` : undefined;
+    }
+    case 'statement-false':
+    case 'fails':
+      return undefined;
+    case 'not-read':
+      return notReadFix(c.data);
+    case 'not-determined':
+      return notDeterminedFix(c.data);
+    case 'outside-table':
+      return outsideFix(c.data, ref);
+    case 'cannot-evaluate':
+      return cannotEvaluateFix(c.data, ref);
+  }
+}
+
+/** A failed search's fix: a relation that does not read its unknown is rewritten; a search that
+ *  stepped in because a part left its table needs that part's table to reach; a range the author
+ *  typed is widened or moved; a length the table does not hold needs a table that holds it. The
+ *  wiring's range, where the circuit can put the wire nowhere else, names no change, and nor does
+ *  a search proved to have no solution. */
+function searchFix(
+  c: Extract<Cause, { kind: 'no-solution' | 'no-crossing' | 'none-in-range' }>,
+  ref?: ItemRef,
+): Line | undefined {
+  const d = c.data;
+  const U = unknownName(d);
+  if (d.ended.kind === 'flat') return t`Change ${relationName(d)} so that it reads ${U}.`;
+  // A hold that reads its unknown too weakly to settle it: no one change is named by the data.
+  if (d.ended.kind === 'held-flat') return undefined;
+  if (c.kind === 'no-solution') return undefined;
+  const authors = d.stage === 'sheet' || d.range.from === 'author';
+  const out = d.ends.find((e) => e.steppedOutside)?.steppedOutside;
+  if (out) {
+    // The search stepped past the table's end, so the point it asked for is just beyond it: the
+    // table's end, and the side, say where the new table has to reach.
+    const w = quantityWords(out.quantity.toLowerCase());
+    const below = out.asked < out.held[0];
+    const end = quantityText(below ? out.held[0] : out.held[1], w.unit);
+    return t`Load a table of ${partName(out.device)} that holds ${w.many} ${below ? 'below' : 'above'} ${end}.`;
+  }
+  if (d.range.from === 'table') return t`Load a table that holds a wider range of lengths.`;
+  if (c.kind === 'none-in-range' && authors) return t`Widen the search range of ${U}.`;
+  if (authors) return t`Move or widen the search range of ${U}.`;
+  return separateFix(d.set, undeclared(d.separatedBy ?? [], d.declared, ref));
+}
+
+/** The simplifications a fix may ask the designer to declare: those that separate the set, less
+ *  any the sheet already declares. None for a set inside a block: the engine starts only the top
+ *  sheet's own searches from the simplified circuit, so no declaration changes how a block's set is
+ *  solved, and one on a parent may already cover it. */
+const undeclared = (
+  by: readonly string[],
+  declared: readonly string[] | undefined,
+  ref: ItemRef | undefined,
+): string[] => (ref?.path.length ? [] : by.filter((s) => !declared?.includes(s)));
+
+/** For a search in a set whose members read each other: the simplification that would find them
+ *  apart, where the analysis names one. */
+const separateFix = (
+  set: readonly unknown[] | undefined,
+  by: readonly string[] | undefined,
+): Line | undefined =>
+  set && set.length > 1 && by?.length
+    ? t`Declare ${by.join(' or ')} on the sheet, so that the engine solves that circuit first.`
+    : undefined;
+
+/** Where a relation gives no number at the points a search tried: the fix the items that gave
+ *  none there name, where every such point names the same one; none where they differ, as no one
+ *  change is then shown to clear them all. */
+const unevaluableFix = (at: UnevaluableAt): Line | undefined => {
+  if (at.where === 'one-point' || !at.points.length) return undefined;
+  const fixes = at.points.map((p) => {
+    for (const f of p.failed) {
+      const fix = fixOf(f.cause, f.ref);
+      if (fix) return fix;
+    }
+    return undefined;
+  });
+  const [first] = fixes;
+  return first && fixes.every((f) => f && lineText(f) === lineText(first)) ? first : undefined;
+};
+
+function notReadFix(d: NotReadData): Line | undefined {
+  const where = d.where.replace(/"/g, '');
+  // A sheet in a format this app does not read: whether a newer app or a damaged file wrote it,
+  // the data do not say, so no change is named.
+  if (d.why === 'format') return undefined;
+  if (d.why === 'reference')
+    return where
+      ? t`Change the reference of block ${nm(where)} to a sheet that the library holds.`
+      : undefined;
+  const f = d.field;
+  if (d.why !== 'field' || !d.entry || !f) return undefined;
+  const n = nm(where);
+  if (d.entry === 'param' && f.name === 'class' && f.problem === 'solved')
+    return f.relation === 'designConstraint'
+      ? t`Remove the mark or the constraint.`
+      : t`Remove the mark or the solve-for entry.`;
+  if (d.entry === 'simplification')
+    switch (f.problem) {
+      case 'unknown-name':
+        return t`Declare ${SIMPLIFICATION_LIST}.`;
+      case 'not-evaluated':
+        return t`Remove it, or declare ${SIMPLIFICATION_LIST}.`;
+      case 'not-typed':
+        return t`Type it from numbers, constants and typed inputs.`;
+      case 'triode':
+        return t`Type the drain voltage in the simplification.`;
+      default:
+        return undefined;
+    }
+  if (d.entry === 'tolerance' && f.problem === 'not-a-number')
+    return t`Give check ${n} a tolerance of zero or more.`;
+  if (d.entry === 'param' && f.problem === 'not-a-number')
+    return t`Give ${n} a number as its ${PARAM_FIELD[f.name] ?? f.name}.`;
+  if (f.problem === 'sign') return t`Set ${n} to +1 or −1.`;
+  return undefined;
+}
+
+function notDeterminedFix(d: NotDeterminedData): Line | undefined {
+  const names = andLines(d.names.map((n) => [nm(n)]));
+  switch (d.why) {
+    case 'decision-missing':
+      return d.names.length
+        ? t`Set ${names} by a typed value, a tie to another device, an equation or a range.`
+        : undefined;
+    case 'decision-twice':
+      return d.names.length ? t`Keep one statement that sets ${names}.` : undefined;
+    case 'assumed-level':
+      return d.names.length
+        ? t`Derive ${names} from the sheet, or class it independent where nothing on the sheet sets it.`
+        : undefined;
+    case 'range-outside': {
+      const r = d.ranges?.[0];
+      return r
+        ? t`Move the search range of ${nm(r.name)} inside ${spanText(r.wires[0], r.wires[1], r.unit)}.`
+        : undefined;
+    }
+    case 'loop':
+    case 'operating-range':
+    case 'netlist':
+      return undefined;
+  }
+}
+
+/** A part read beyond its table: change the value that sets the reading, where the data name it,
+ *  or load a table that holds the point. */
+function outsideFix(d: OutsideTableData, ref?: ItemRef): Line {
+  const w = quantityWords(d.quantity);
+  const path = ref?.kind === 'device' ? ref.path : [];
+  const own = d.device === '' || d.device === 'givens';
+  const part = path.length && own ? partName(path.join('.')) : partName(d.device);
+  // The point asked for, apart from the table's nearer end where three digits would read the same.
+  const near = d.asked < d.held[0] ? d.held[0] : d.held[1];
+  const asked = apartText(d.asked, near, w.unit);
+  return d.setBy
+    ? t`Change ${inBlock(d.setBy, path)}, or load a table of ${part} that holds a ${w.one} of ${asked}.`
+    : t`Load a table of ${part} that holds a ${w.one} of ${asked}.`;
+}
+
+function cannotEvaluateFix(d: CannotEvaluateData, ref?: ItemRef): Line | undefined {
+  const subject: Line = ref ? itemName(ref) : [nm(d.name)];
+  const sweeps = (): Line =>
+    t`Load a table that sweeps ${andLines(d.name.split(', ').map((a) => [nm(a)]))}.`;
+  if (ref?.kind === 'device') {
+    if (d.why === 'no-column') return t`Load a table that holds a column for ${nm(d.name)}.`;
+    if (d.why === 'no-sweep' && d.bySimplification)
+      return t`Type the drain voltage in the simplification.`;
+    if (d.why === 'no-sweep') return sweeps();
+    return undefined;
+  }
+  if (d.unevaluable)
+    return (
+      unevaluableFix(d.unevaluable.at) ??
+      separateFix(
+        d.unevaluable.set,
+        undeclared(d.unevaluable.member.separatedBy ?? [], d.unevaluable.member.declared, ref),
+      )
+    );
+  if (d.hold) return d.outside ? outsideFix(d.outside) : undefined;
+  if (d.inputs?.length)
+    return d.why === 'not-defined' ? t`Define ${nm(d.name)} in the parent sheet.` : undefined;
+  if (d.rangeEnd && d.why === 'syntax')
+    return t`Correct the expression that range end ${nm(d.rangeEnd.name)} sets ${nm(d.rangeEnd.param)} to.`;
+  if (d.rangeEnd && d.why === 'not-defined')
+    return t`Define ${nm(d.name)}, or change the expression that range end ${nm(d.rangeEnd.name)} sets ${nm(d.rangeEnd.param)} to.`;
+  if (d.rangeEnd || d.region) return undefined;
+  if (d.sides && (d.sides.lhs || d.sides.rhs)) {
+    const undefinedNames = [d.sides.lhs, d.sides.rhs].filter((n): n is string => !!n);
+    return t`Define ${andLines(undefinedNames.map((n) => [nm(n)]))}, or change ${subject}.`;
+  }
+  switch (d.why) {
+    case 'not-defined':
+      return t`Define ${nm(d.name)}, or change ${subject}.`;
+    case 'syntax':
+      return t`Correct the syntax of ${subject}.`;
+    case 'no-column':
+      return t`Load a table that holds a column for ${nm(d.name)}.`;
+    case 'no-sweep':
+      return sweeps();
+    default:
+      return undefined;
   }
 }
 
@@ -2129,6 +2356,30 @@ function notCalculatedText(
 export interface DescribeOptions {
   readonly end?: string;
   readonly design?: readonly Item[];
+  /** The list the item is read in, whose items its pointers name: a withheld item's fix is the
+   *  fix of the failed item it waits on, found here. Without it a withheld item names no fix. */
+  readonly list?: readonly Item[];
+}
+
+/** The fix of the first failed item that `on` points at and whose data name one: in the design
+ *  point's list for a pointer to it, in `list` for any other. A pointer to the parent sheet names
+ *  none: the parent's own list holds that item. */
+function rootFix(
+  on: readonly WithheldOn[],
+  list: readonly Item[] | undefined,
+  design: readonly Item[] | undefined,
+  rooted: (r: Item) => Item = (r) => r,
+): Line | undefined {
+  for (const r of on) {
+    if (r.frame === 'parent') continue;
+    const among = r.frame === 'design' ? design : list;
+    const root = among && pointedAt(r, among);
+    // An item of the list read in a block is named by its path from the top, as describe names it.
+    const named = root && r.frame !== 'design' ? rooted(root) : root;
+    const fix = named?.status === 'failed' ? fixOf(named.cause, named) : undefined;
+    if (fix) return upperFirst(fix);
+  }
+  return undefined;
 }
 
 /** What a reader is shown for one item: nothing for an item that is ok; for a failed one, its
@@ -2137,7 +2388,7 @@ export interface DescribeOptions {
 export function describe(
   item: Item,
   within: readonly string[] = [],
-  { end, design }: DescribeOptions = {},
+  { end, design, list }: DescribeOptions = {},
 ): FindingText {
   if (item.status === 'ok')
     return item.attributes?.kind === 'held' ? heldText(item, item.attributes) : finding('', []);
@@ -2149,7 +2400,11 @@ export function describe(
     !item.path.length &&
     item.on.some((r) => r.frame === 'design')
   )
-    return finding(WITHHELD_NAME, notCalculatedText(item.on, end, design));
+    return finding(
+      WITHHELD_NAME,
+      notCalculatedText(item.on, end, design),
+      rootFix(item.on, list, design),
+    );
   // An item read in a block's own list is named by its path from the top, as the parent's list
   // names it: the block's own sheet item as the block, its device as the part.
   const rooted = <R extends ItemRef>(r: R): R =>
@@ -2171,6 +2426,7 @@ export function describe(
               ),
         )
         .filter((l, k, all) => all.findIndex((m) => lineText(m) === lineText(l)) === k),
+      rootFix(item.on, list, design, rooted),
     );
   return textOf(item.cause, rooted(item));
 }

@@ -13,10 +13,8 @@
     conditionKeyOf,
     conditionLabel,
     SPEC_FIELDS,
-    checkLabelOf,
-    formatQuantity,
-    spellUnit,
-    paramLabel,
+    formatEng,
+    formatSI,
     type CharacterizedDevice,
     type DeviceLookup,
     type PickerCandidate,
@@ -24,15 +22,23 @@
     type PickerSpec,
     type PickerVerdict,
     type SheetDoc,
-    type SheetVar,
     type SheetRefEntry,
     type SpecName,
     type ConditionKey,
     VERDICT_WORDS,
   } from '@gmid/mostab-core';
+  import { SvelteSet } from 'svelte/reactivity';
   import Help from './Help.svelte';
   import { CONTROL_HELP } from './help';
-  import { commitEng, fieldMark, fieldText, pct } from './eng';
+  import { fieldMark, markInvalid, pct } from './eng';
+  import {
+    SPEC_VIEW,
+    conversionText,
+    shownValue,
+    typedValue,
+    type SpecFieldView,
+  } from './pickerSpec';
+  import { lookOf } from './verdict';
   import { SEARCHABLE_SHEETS } from './library';
   import { tableUid } from './dashboard';
   import { sheetRefIndex } from './sheetlib.svelte';
@@ -51,9 +57,12 @@
   let {
     bench,
     onOpen,
+    onSettings,
   }: {
     bench: Bench;
     onOpen: (doc: SheetDoc, overrides: Record<string, number>) => void;
+    /** Open Settings where the per-sheet bounds are set. */
+    onSettings?: () => void;
   } = $props();
 
   const refs = $derived(sheetRefIndex());
@@ -69,6 +78,14 @@
   const msBudget = $derived(bounds.msBudget);
   const evalBudget = $derived(bounds.evalBudget);
   let sortKey = $state<PickerSortKey>('margin');
+  /** The rows whose "what limits it" text is open in full. */
+  const whyOpen = new SvelteSet<string>();
+  function toggleWhy(path: string): void {
+    if (whyOpen.has(path)) whyOpen.delete(path);
+    else whyOpen.add(path);
+  }
+  /** Whether the explanation of how the search works is open. Closed by default. */
+  let about = $state(false);
 
   // `$state.raw`: results are replaced wholesale as each sheet lands, and a candidate is
   // read-only plain data — nothing here mutates one, so the deep proxy would be pure cost.
@@ -136,6 +153,31 @@
     deviceOf: DeviceLookup,
   ): string | undefined {
     return preflightCondition(sheet.doc, primaryDevice, key, deviceOf, index).issues[0]?.message;
+  }
+
+  /** Commit a field: what was typed is read in the field's display unit and stored as the SI
+   *  value the engine receives; an empty field states nothing, and text that cannot be read
+   *  marks the field invalid with the reason and keeps the value in force. */
+  function commitField(f: SpecFieldView, el: HTMLInputElement): void {
+    const current = spec[f.name];
+    if (el.value.trim() === '') {
+      markInvalid(el, null);
+      setField(f.name, null);
+      return;
+    }
+    try {
+      const v = typedValue(f, el.value);
+      markInvalid(el, null);
+      el.value = shownValue(f, v);
+      setField(f.name, v);
+    } catch (e) {
+      // Main's rule for every value field: the text stays, the field is marked with the reason,
+      // and the value in force is kept.
+      markInvalid(
+        el,
+        `${(e as Error).message}${current === undefined ? '' : `; still ${shownValue(f, current)}`}`,
+      );
+    }
   }
 
   function setField(name: SpecName, v: number | null): void {
@@ -250,34 +292,23 @@
   // about the results, not about the page, and they are pinned by the core suite.
   const view = $derived(rankCandidates(results, sortKey));
 
-  // ── Names and units, as the library sheets give them (paramLabel, checkLabel): the one source.
-  const docAt = (path: string): SheetDoc | undefined =>
-    SEARCHABLE_SHEETS.find((s) => s.path === path)?.doc;
-  const paramIn = (path: string, name: string): SheetVar | undefined =>
-    docAt(path)?.params.find((p) => p.name === name);
-  const checkNameIn = (path: string, id: string): string => checkLabelOf(docAt(path), id);
-  // The scripting names, shown in place of the labels on request (a click, never a hover).
-  let showNames = $state(false);
-  /** A spec field's label and display unit: those of the first searchable sheet that writes
-   *  the parameter with a label. */
-  const specLook = (name: string): SheetVar | undefined =>
-    SEARCHABLE_SHEETS.map((s) => s.doc.params.find((p) => p.name === name && p.label)).find(
-      Boolean,
-    );
-
   // ── Cell text.
-  const VERDICT: Record<PickerVerdict, string> = {
-    closed: 'closed',
-    'did-not-close': 'did not close',
+  /** How the search went, beside the engine's verdict on the point it stopped at. */
+  const SEARCH: Record<PickerVerdict, string> = {
+    closed: 'search closed',
+    'did-not-close': 'search did not close; verdict at the last point searched',
     'could-not-be-searched': 'not searched',
   };
+  function searchText(c: PickerCandidate): string {
+    return `${SEARCH[c.verdict]} · ${c.evals} ${c.evals === 1 ? 'eval' : 'evals'}`;
+  }
 
   /** The cause column, which is never blank: an infeasible candidate always carries the core's
    *  composed cause, and a closed one names the check with the least room left. */
   function why(c: PickerCandidate): string {
     if (c.cause) return c.cause;
     return c.worstMargin
-      ? `tightest check: ${showNames ? c.worstMargin.id : checkNameIn(c.path, c.worstMargin.id)}`
+      ? `tightest check: ${c.worstMargin.id}`
       : 'no hard check could be measured at this point';
   }
 
@@ -290,16 +321,15 @@
 
   function marginTitle(c: PickerCandidate): string {
     if (!c.worstMargin) return 'no hard check could be measured at this point';
-    const id = checkNameIn(c.path, c.worstMargin.id);
-    if (marginSpeaksFor(c)) return `worst hard-check margin at this point: ${id}`;
-    return `The checks that could be evaluated read ${pct(c.worstMargin.marginPct)} at ${id}. The search found no ${VERDICT_WORDS.feasible} design, and no check names the reason.`;
+    if (marginSpeaksFor(c)) return `worst hard-check margin at this point: ${c.worstMargin.id}`;
+    return `The checks that could be evaluated read ${pct(c.worstMargin.marginPct)} at ${c.worstMargin.id}. The search found no ${VERDICT_WORDS.feasible} design, and no check names the reason.`;
   }
 
   /** Quiescent current, qualified when the back-off ended on the author's slider floor: that
    *  value is a limit of the SEARCH, not a property of the design, and must not read as one. */
   function iq(c: PickerCandidate): string {
     if (c.I_q === undefined) return 'not published';
-    const v = formatQuantity(c.I_q, 'A');
+    const v = `${formatSI(c.I_q)}A`;
     return c.currentAtRangeFloor ? `≤ ${v} (range floor)` : v;
   }
 
@@ -341,12 +371,12 @@
 {#snippet head()}
   <thead>
     <tr>
-      <th>design type</th>
-      <th>verdict</th>
-      <th>margin <Help text={CONTROL_HELP.pickerMargin} /></th>
-      <th>what binds it</th>
+      <th>Verdict</th>
+      <th>Design type</th>
+      <th>Margin <Help text={CONTROL_HELP.pickerMargin} /></th>
+      <th>What limits it</th>
       <th>I<sub>q</sub></th>
-      <th>spec <Help text={CONTROL_HELP.pickerCoverage} /></th>
+      <th>Spec used <Help text={CONTROL_HELP.pickerCoverage} /></th>
     </tr>
   </thead>
 {/snippet}
@@ -355,26 +385,16 @@
      one is, because clicking either applies the same knobs. -->
 {#snippet resultRow(c: PickerCandidate)}
   {@const w = why(c)}
-  <tr class="row v-{c.verdict}" data-path={c.path}>
-    <td class="name">
-      <button class="open" onclick={() => open(c)} title="open this sheet with the values found"
-        >{c.title}</button
-      >
-      <span class="grp">{c.group}</span>
-      {#if Object.keys(c.knobs).length}
-        <span class="knobs"
-          >{#each Object.entries(c.knobs) as [k, v], i (k)}{@const p = paramIn(c.path, k)}{i
-              ? ', '
-              : ''}<code data-knob={k}
-              ><span class="kl">{p && !showNames ? paramLabel(p) : k}</span>
-              <span class="kv">{fieldText(v, p?.unit, p?.displayUnit)}</span></code
-            >{/each}</span
-        >
-      {/if}
-    </td>
+  {@const look = lookOf(c.sheetVerdict)}
+  <tr class="row v-{c.verdict}" data-path={c.path} data-verdict={c.sheetVerdict ?? 'none'}>
     <td class="verdict">
-      <span class="vchip">{VERDICT[c.verdict]}</span>
-      <span class="sub">{c.evals} evals</span>
+      <!-- The engine's verdict on the point the search stopped at, in its four words and looks;
+           a sheet refused before any point was reported has none. -->
+      <span class="vbadge {look.cls}" title={CONTROL_HELP.pickerVerdict} data-sheet-verdict
+        >{look.glyph}
+        {c.sheetVerdict ? VERDICT_WORDS[c.sheetVerdict] : VERDICT_WORDS['not-calculated']}</span
+      >
+      <span class="sub vchip" title={CONTROL_HELP.pickerSearch}>{searchText(c)}</span>
       <!-- What the reported point rests on that the spec did not state (the γ estimate, a
            lesser noise form, an assumed temperature or bias, a DC input, a clamped coordinate):
            a closed row can rest on any of them, so it is marked beside the verdict. -->
@@ -387,139 +407,64 @@
         >
       {/if}
     </td>
+    <td class="name">
+      <span class="ttl"
+        ><b>{c.title}</b>
+        <button
+          class="btn quiet open"
+          aria-label="Open {c.title}"
+          onclick={() => open(c)}
+          title="open {c.title} as a new sheet panel, with the values the search found">Open</button
+        ></span
+      >
+      <span class="grp">{c.group}</span>
+      {#if Object.keys(c.knobs).length}
+        <span class="knobs"
+          >{#each Object.entries(c.knobs) as [k, v], i (k)}{i ? ', ' : ''}<code data-knob={k}
+              >{k}={formatEng(v)}</code
+            >{/each}</span
+        >
+      {/if}
+    </td>
     <td class="mar" title={marginTitle(c)}>{margin(c)}</td>
-    <td class="why" title={w}>{w}</td>
+    <td class="why">
+      <!-- Two lines until clicked; a click opens the whole of it in place, and closes it again. -->
+      <button
+        type="button"
+        class="clamp"
+        class:full={whyOpen.has(c.path)}
+        aria-expanded={whyOpen.has(c.path)}
+        title={whyOpen.has(c.path) ? 'show less' : 'show all of it'}
+        onclick={() => toggleWhy(c.path)}
+        data-why>{w}</button
+      >
+    </td>
     <td class="iq">{iq(c)}</td>
     <td class="cov" title={ignoredText(c)}>{coverage(c)}</td>
   </tr>
 {/snippet}
 
 <aside class="picker">
-  <h2>pick a topology <Help text={CONTROL_HELP.picker} /></h2>
+  <h2>
+    Pick a topology
+    <!-- How the search works, closed until asked for: a click opens the explanation in place. -->
+    <button
+      type="button"
+      class="about"
+      aria-expanded={about}
+      aria-controls="picker-about"
+      aria-label="How the search works"
+      title={about ? 'Hide how the search works' : 'How the search works'}
+      onclick={() => (about = !about)}
+      data-about-toggle>?</button
+    >
+  </h2>
   <p class="lede">
     Type the spec you have. Every amplifier and buffer sheet in the library is searched against it,
     and each says whether it closes, at what current, and what binds it.
   </p>
-
-  <!-- The labels are the sheets' words; the names a script reads replace them on a click. -->
-  <span class="seg names"
-    ><button
-      type="button"
-      aria-pressed={showNames}
-      data-show-names
-      onclick={() => (showNames = !showNames)}>scripting names</button
-    ></span
-  >
-  <div class="spec">
-    {#each SPEC_FIELDS as f (f.name)}
-      {@const v = spec[f.name]}
-      {@const look = specLook(f.name)}
-      <label title={f.note}>
-        <span
-          >{showNames ? f.name : (look?.label ?? f.name)}
-          <i class="u">{look?.displayUnit ?? spellUnit(f.unit)}</i></span
-        >
-        <input
-          class="num"
-          data-spec={f.name}
-          placeholder={look?.displayUnit ?? spellUnit(f.unit)}
-          spellcheck="false"
-          use:fieldMark={v}
-          value={v === undefined ? '' : fieldText(v, f.unit, look?.displayUnit)}
-          onchange={(e) =>
-            commitEng(
-              e.currentTarget,
-              v,
-              (x) => setField(f.name, x),
-              true,
-              f.unit,
-              look?.displayUnit,
-            )}
-        />
-      </label>
-    {/each}
-  </div>
-
-  <!-- The search runs at one named condition. Without a designated nominal there is no such
-       condition, and no other one stands in for it. -->
-  {#if primary && !nominalTable}
-    <p class="fail" data-blocked="nominal">
-      <b>{primary.device}</b> is loaded at {primary.keys.length}
-      {primary.keys.length === 1 ? 'condition' : 'conditions'} and none is designated nominal, so no sheet
-      can be searched — this search always asks about the nominal condition. Designate one in the devices
-      strip above.
-    </p>
-  {/if}
-
-  <div class="go">
-    {#if running}
-      <button class="pbtn" onclick={cancel}>stop</button>
-    {:else}
-      <button class="pbtn" disabled={!nominalTable} onclick={run}
-        >search {total} sheets{#if nominalTable}{` at ${conditionLabel(nominalTable)}`}{/if}</button
-      >
-    {/if}
-    <span class="prog" data-progress
-      >{results.length + unsearched.length} of {total}{elapsed
-        ? ` · ${(elapsed / 1000).toFixed(1)} s`
-        : ''}{cancelled ? ' · stopped' : ''}</span
-    >
-  </div>
-  {#each crashed as c (c.path)}
-    <p class="fail">{c.path} could not be evaluated at all: {c.why}</p>
-  {/each}
-  {#each unsearched as u (u.path)}
-    <p class="fail" data-unsearched={u.path}>{u.path} could not be searched: {u.why}</p>
-  {/each}
-  {#if opened}
-    <p class="hint" data-opened>{opened} — added as a new panel on the dashboard.</p>
-  {/if}
-
-  {#if results.length}
-    <div class="sortbar">
-      <label
-        >sort by
-        <select bind:value={sortKey} data-sort>
-          <option value="margin">margin</option>
-          <option value="current">current</option>
-        </select>
-      </label>
-      <span class="hint" data-stale={staleCause ?? undefined}
-        >{staleCause === 'spec'
-          ? 'the spec has been edited — these rows answer the previous one; search again'
-          : staleCause === 'bench'
-            ? 'the devices have changed — these rows answer the previous bench; search again'
-            : staleCause === 'settings'
-              ? 'the solver settings have changed — these rows answer the previous ones; search again'
-              : `designs found first · ${view.supplied} field${view.supplied === 1 ? '' : 's'} supplied`}</span
-      >
-    </div>
-
-    <table class="res" data-section="ranked">
-      {@render head()}
-      <tbody>
-        {#each view.ranked as c (c.path)}{@render resultRow(c)}{/each}
-      </tbody>
-    </table>
-
-    {#if view.other.length}
-      <h3>answers a different question</h3>
-      <p class="hint">
-        These consumed fewer than {view.threshold} of the {view.supplied} field{view.supplied === 1
-          ? ''
-          : 's'} you supplied, so they are not comparable with the results above and are not ranked against
-        them.
-      </p>
-      <table class="res" data-section="partition">
-        {@render head()}
-        <tbody>
-          {#each view.other as c (c.path)}{@render resultRow(c)}{/each}
-        </tbody>
-      </table>
-    {/if}
-  {/if}
-
-  <div class="honesty">
+  <div class="honesty" id="picker-about" hidden={!about} data-about>
+    <p>{CONTROL_HELP.picker}</p>
     <p>
       Each sheet gets a bounded search — {msBudget} ms of wall clock or {evalBudget} evaluations, whichever
       runs out first (on a small table it is the evaluations; on a full PDK table, the clock). A design
@@ -538,6 +483,126 @@
       would move is out of the search's reach, and yours to change in the sheet.
     </p>
   </div>
+
+  <h3 class="gh">
+    Specification <span class="x">· hover a label for its scripting name</span>
+  </h3>
+  <div class="spec">
+    {#each SPEC_VIEW as f (f.name)}
+      {@const v = spec[f.name]}
+      <div class="sf">
+        <label
+          class="fld"
+          class:changed={v !== undefined}
+          title="{f.name} · {f.note}{f.converted
+            ? ` · typed in ${f.unit}, passed to the engine in ${f.siUnit}`
+            : ''}"
+        >
+          <span class="k">{f.label} <span class="u">{f.unit}</span></span>
+          <input
+            data-spec={f.name}
+            spellcheck="false"
+            use:fieldMark={v}
+            value={v === undefined ? '' : shownValue(f, v)}
+            onchange={(e) => commitField(f, e.currentTarget)}
+          />
+        </label>
+        {#if f.converted && v !== undefined}<div class="rng" data-conversion={f.name}>
+            {conversionText(f, v)}
+          </div>{/if}
+      </div>
+    {/each}
+  </div>
+
+  <!-- The search runs at one named condition. Without a designated nominal there is no such
+       condition, and no other one stands in for it. -->
+  {#if primary && !nominalTable}
+    <p class="fail" data-blocked="nominal">
+      <b>{primary.device}</b> is loaded at {primary.keys.length}
+      {primary.keys.length === 1 ? 'condition' : 'conditions'} and none is designated nominal, so no sheet
+      can be searched — this search always asks about the nominal condition. Designate one in the devices
+      strip above.
+    </p>
+  {/if}
+
+  <div class="go">
+    {#if running}
+      <button class="btn pbtn" onclick={cancel}>stop</button>
+    {:else}
+      <button class="btn primary pbtn" disabled={!nominalTable} onclick={run}
+        >Search {total} sheets{#if nominalTable}{` at ${conditionLabel(nominalTable)}`}{/if}</button
+      >
+    {/if}
+    <span class="prog" data-progress
+      >{results.length + unsearched.length} of {total}{elapsed
+        ? ` · ${(elapsed / 1000).toFixed(1)} s`
+        : ''}{cancelled ? ' · stopped' : ''}</span
+    >
+    <span class="budget" data-budget
+      >each sheet: {msBudget} ms or {evalBudget} evaluations, from Settings{#if onSettings}
+        · <button class="btn quiet" onclick={onSettings} data-budget-change>change</button
+        >{/if}</span
+    >
+  </div>
+  {#each crashed as c (c.path)}
+    <p class="fail">{c.path} could not be evaluated at all: {c.why}</p>
+  {/each}
+  {#each unsearched as u (u.path)}
+    <p class="fail" data-unsearched={u.path}>{u.path} could not be searched: {u.why}</p>
+  {/each}
+  {#if opened}
+    <p class="hint" data-opened>{opened} — opened in the Sheets view.</p>
+  {/if}
+
+  {#if results.length}
+    <div class="sortbar">
+      <label
+        >sort by
+        <select bind:value={sortKey} data-sort>
+          <option value="margin">margin</option>
+          <option value="current">current</option>
+        </select>
+      </label>
+      <span class="hint" data-stale={staleCause ?? undefined}
+        >{staleCause === 'spec'
+          ? 'the spec has been edited — these rows answer the previous one; search again'
+          : staleCause === 'bench'
+            ? 'the devices have changed — these rows answer the previous bench; search again'
+            : staleCause === 'settings'
+              ? 'the solver settings have changed — these rows answer the previous ones; search again'
+              : sortKey === 'margin'
+                ? `best margin first; ${VERDICT_WORDS['non-compliant']}, ${VERDICT_WORDS.infeasible} and ${VERDICT_WORDS.undetermined} below · ${view.supplied} field${view.supplied === 1 ? '' : 's'} supplied`
+                : `designs found first, then by current · ${view.supplied} field${view.supplied === 1 ? '' : 's'} supplied`}</span
+      >
+    </div>
+
+    <div class="scroll">
+      <table class="res" data-section="ranked">
+        {@render head()}
+        <tbody>
+          {#each view.ranked as c (c.path)}{@render resultRow(c)}{/each}
+        </tbody>
+      </table>
+    </div>
+
+    {#if view.other.length}
+      <h3>answers a different question</h3>
+      <p class="hint">
+        These consumed fewer than {view.threshold} of the {view.supplied} field{view.supplied === 1
+          ? ''
+          : 's'} you supplied, so they are not comparable with the results above and are not ranked against
+        them.
+      </p>
+      <div class="scroll">
+        <table class="res" data-section="partition">
+          {@render head()}
+          <tbody>
+            {#each view.other as c (c.path)}{@render resultRow(c)}{/each}
+          </tbody>
+        </table>
+      </div>
+    {/if}
+  {/if}
 </aside>
 
 <style>
@@ -573,49 +638,65 @@
     font-size: 0.85em;
     color: var(--faint);
   }
-  .names {
-    /* The shared .seg clips its overflow, so in this scrolling column it must not shrink. */
-    flex: none;
-    align-self: flex-start;
+  .gh {
+    margin: 0.25rem 0 0;
+    font: var(--t-head);
+    color: var(--muted);
+    padding-bottom: 0.125rem;
+    border-bottom: 1px solid var(--rule);
   }
+  .gh .x {
+    font-weight: 400;
+    color: var(--faint);
+  }
+  /* Three columns of label and field, as the sheet panel lays out its params. */
   .spec {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
-    gap: 0.3rem 0.6rem;
+    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+    gap: 0.25rem 1.125rem;
   }
-  .spec label {
+  /* Positioned, so a refused entry's reason sits just under its own field. */
+  .sf {
+    position: relative;
+    min-width: 0;
+  }
+  /* flex: none, or the column shrinks a box that scrolls sideways to nothing. */
+  .scroll {
+    flex: none;
+    overflow-x: auto;
+  }
+  .res {
+    min-width: 44rem;
+  }
+  /* On a narrow screen the picker takes the whole width while it is open. */
+  @media (max-width: 760px) {
+    .picker {
+      width: 100%;
+      border-left: 0;
+    }
+  }
+  .spec .fld {
     display: flex;
     justify-content: space-between;
-    align-items: baseline;
-    gap: 0.4rem;
+    width: 100%;
   }
-  .picker input,
-  .picker select {
-    font: inherit;
-    font-size: calc(0.85rem * var(--text-scale));
-    width: 5.5rem;
-    min-width: 0;
-    background: transparent;
-    color: inherit;
-    border: 1px solid var(--rule);
-    border-radius: 3px;
-    padding: 0.1rem 0.25rem;
+  .spec .k {
+    font: var(--t-row);
+    white-space: nowrap;
   }
-  .pbtn {
-    cursor: pointer;
+  .picker .sortbar select {
     font: inherit;
-    color: inherit;
-    background: none;
-    border: 1px solid var(--field-edge);
-    border-radius: 4px;
-    padding: 0.15rem 0.5rem;
   }
   .go {
     display: flex;
     align-items: center;
     gap: 0.6rem;
     flex-wrap: wrap;
-    margin-top: 0.2rem;
+    margin-top: 0.4rem;
+  }
+  .budget {
+    font: var(--t-note);
+    color: var(--muted);
   }
   .fail {
     margin: 0;
@@ -654,21 +735,48 @@
   .res .name {
     min-width: 11rem;
   }
-  .res .open {
-    font: inherit;
-    color: inherit;
-    background: none;
-    border: none;
-    padding: 0;
-    text-align: left;
-    cursor: pointer;
-    text-decoration: underline dotted;
+  .res .name b {
+    font-weight: 600;
   }
-  .res .open:hover {
-    text-decoration: underline;
+  .res .ttl {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+  .res .open {
+    flex: none;
+  }
+  .about {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.05em;
+    height: 1.05em;
+    padding: 0;
+    margin-left: 0.25rem;
+    border-radius: 50%;
+    border: 1px solid var(--field-edge);
+    font: inherit;
+    font-size: 0.72em;
+    font-weight: 600;
+    line-height: 1;
+    color: var(--faint);
+    background: none;
+    cursor: pointer;
+    vertical-align: 0.1em;
+  }
+  .about:hover,
+  .about[aria-expanded='true'] {
+    color: var(--ink);
+    border-color: var(--ink);
+  }
+  .res .vbadge {
+    white-space: nowrap;
   }
   .res .grp,
   .res .sub,
+  .res .caveat,
   .res .knobs {
     display: block;
     font-size: 0.85em;
@@ -683,43 +791,36 @@
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
   }
-  /* The cause runs long (it names every fact that applies); two lines here, the whole of it
-     in the cell's tooltip. */
-  .res .why {
+  /* The cause runs long (it names every fact that applies): two lines, and the whole of it when
+     the text is clicked. A button with its chrome reset, so it reads as the text it is. */
+  .res .why .clamp {
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
     line-clamp: 2;
     overflow: hidden;
     max-width: 20rem;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .res .why .clamp.full {
+    display: block;
+    -webkit-line-clamp: unset;
+    line-clamp: none;
   }
   .res .cov {
     text-decoration: underline dotted;
     text-underline-offset: 2px;
   }
-  .vchip {
-    display: inline-block;
-    border-radius: 3px;
-    padding: 0 0.3rem;
-    white-space: nowrap;
-    background: var(--tint);
-  }
-  .v-closed .vchip {
-    color: var(--ok);
-    background: var(--ok-tint);
-  }
-  .v-did-not-close .vchip {
-    color: var(--fail);
-    background: var(--fail-tint);
-  }
-  /* "Not searched" is deliberately neutral, not red: the sheet made no claim either way. */
-  .v-could-not-be-searched .vchip {
-    background: var(--tint);
-  }
   .honesty {
-    margin-top: 0.6rem;
-    padding-top: 0.5rem;
-    border-top: 1px solid var(--rule);
+    padding: 0.5rem 0.75rem;
+    border-left: 2px solid var(--accent);
+    background: var(--sunk);
     font-size: 0.8em;
     color: var(--muted);
     display: flex;
@@ -728,5 +829,8 @@
   }
   .honesty p {
     margin: 0;
+  }
+  .honesty[hidden] {
+    display: none;
   }
 </style>

@@ -133,7 +133,7 @@ test('settings: stored data deletes one table, a sheet, then everything, and non
     await expect(r.locator('[data-stored-size]')).toHaveText(/^[\d.]+ [kMG]?B$/);
   await expect(dlg.locator('[data-stored-sheet]')).toHaveCount(1);
   await expect(dlg.locator('[data-stored-key="gmid.devreg"]')).toBeVisible();
-  await expect(dlg.locator('[data-stored-key="gmid.dash.v3"]')).toBeVisible();
+  await expect(dlg.locator('[data-stored-key="gmid.dash.v4"]')).toBeVisible();
   await page.screenshot({ path: `${SCREENS}/settings-stored.png` });
 
   // Delete one table: it leaves the list, the bench and the browser's storage.
@@ -151,7 +151,7 @@ test('settings: stored data deletes one table, a sheet, then everything, and non
 
   // Gone after a reload.
   await page.reload();
-  await expect(page.locator('header .device')).toContainText('nmos_demo');
+  await expect(page.locator('[data-device]')).toContainText('nmos_demo');
   await expect(strip(page).locator('.dev', { hasText: 'nmos_half' })).toHaveCount(0);
   await expect(page.locator('.grid .panel [data-feasibility]')).toHaveCount(0);
   await openSettings(page, 'stored');

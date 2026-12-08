@@ -142,10 +142,10 @@ test('importer: loads a mostab CSV, swaps the device, surfaces QA, seeds the siz
   await confirmImport(page);
 
   // Device swapped to the imported table; QA panel surfaces the 200mV vgs step.
-  await expect(page.locator('header .device')).toContainText('nch_lvt');
-  await expect(page.locator('.qa')).toContainText('vgs-step');
+  await expect(page.locator('[data-device]')).toContainText('nch_lvt');
+  await expect(page.locator('.qa [data-rule="vgs-step"]').first()).toBeAttached();
   // Deepened data-trust: the fixture's gm is not d(id)/d(vgs), and the QA panel says so.
-  await expect(page.locator('.qa')).toContainText('gm-consistency');
+  await expect(page.locator('.qa [data-rule="gm-consistency"]').first()).toBeAttached();
   // Panels re-seed for the new device and render (fixture has 2 L lines).
   await expect(page.locator('.grid canvas').first()).toBeVisible();
   await expect.poll(() => curves(page.locator('.grid .panel').first())).toContain('L = ');
@@ -153,7 +153,7 @@ test('importer: loads a mostab CSV, swaps the device, surfaces QA, seeds the siz
 
   // The matching panel seeds A_Vth / A_β from the table's Pelgrom metadata, not generic
   // defaults: # AVT 3.5e-9 V·m → 3.5 mV·µm, # ABETA 2e-8 ·m → 2 %·µm.
-  await page.locator('header button.size').click();
+  await page.locator('[data-view="sizer"]').click();
   const sizer = page.locator('aside.sizer');
   await expect(sizer.getByPlaceholder('mV·µm')).toHaveValue('3.5');
   await expect(sizer.getByPlaceholder('%·µm')).toHaveValue('2');
@@ -163,14 +163,14 @@ test('importer: loads a mostab CSV, swaps the device, surfaces QA, seeds the siz
   await expect(sizer.locator('[data-fco-from]')).toHaveText(
     'from the device; type a value to override',
   );
-  await page.locator('header button.size').click(); // close
+  await page.locator('[data-view="viewer"]').click(); // back to the viewer
 
   // Switch back to the demo via the device strip (the import accumulated, so both are loaded).
   // QA follows the ACTIVE device: the import's gm-consistency warning is gone — the demo has its
   // own (different) QA, not the stale import's.
   await page.locator('.devices .dev').first().locator('.dname').click();
-  await expect(page.locator('header .device')).toContainText('nmos_demo');
-  await expect(page.locator('.qa')).not.toContainText('gm-consistency');
+  await expect(page.locator('[data-device]')).toContainText('nmos_demo');
+  await expect(page.locator('.qa [data-rule="gm-consistency"]')).toHaveCount(0);
 
   expect(errors).toEqual([]);
 });
@@ -181,7 +181,7 @@ test('importer: a single-axis table (no L) renders one curve per panel, no error
   await page.goto('/');
   await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/single-l.mostab.csv');
   await confirmImport(page);
-  await expect(page.locator('header .device')).toContainText('nch_singleL');
+  await expect(page.locator('[data-device]')).toContainText('nch_singleL');
   // No L axis → the preset family is (none); panels chart a single curve, no per-panel error.
   await expect(page.locator('.grid canvas').first()).toBeVisible();
   await expect(page.locator('.grid .perr')).toHaveCount(0);
@@ -211,7 +211,7 @@ test('templates: the menu only offers plots the active device can compute', asyn
   // Import a sparse table — VGS/ID/GM + W metadata only, no CGG and no GDS columns.
   await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/single-l.mostab.csv');
   await confirmImport(page);
-  await expect(page.locator('header .device')).toContainText('nch_singleL');
+  await expect(page.locator('[data-device]')).toContainText('nch_singleL');
 
   const offered = () =>
     page
@@ -240,7 +240,7 @@ test('templates: the menu only offers plots the active device can compute', asyn
 test('size: bind any two of {gm, gm/ID, ID} → width, vgs, feasibility', async ({ page }) => {
   await page.goto('/');
   await loadDemo(page);
-  await page.locator('header button.size').click();
+  await page.locator('[data-view="sizer"]').click();
   const sizer = page.locator('aside.sizer');
   await expect(sizer).toBeVisible();
   await expect(sizer).toContainText('enter exactly two'); // nothing entered yet
@@ -332,7 +332,7 @@ test('size: bind any two of {gm, gm/ID, ID} → width, vgs, feasibility', async 
   // The entered problem survives a reload with the bench: reopening the sizer brings
   // back the typed bind pair, not a blank panel to refill.
   await page.reload();
-  await page.locator('header button.size').click();
+  await page.locator('[data-view="sizer"]').click();
   await expect(page.locator('aside.sizer').getByPlaceholder('1/V')).toHaveValue('60');
   await expect(page.locator('aside.sizer').getByPlaceholder('A · e.g. 100u')).toHaveValue('100 µ');
 });
@@ -342,9 +342,9 @@ test('size: a spec-first bind — fT sets the operating point, and an unreachabl
 }) => {
   await page.goto('/');
   await loadDemo(page);
-  await page.locator('header button.size').click();
+  await page.locator('[data-view="sizer"]').click();
   const sizer = page.locator('aside.sizer');
-  const lSelect = sizer.locator('select').first();
+  const lSelect = sizer.locator('select:not([data-sizer-device])').first();
 
   // The demo's fT reaches ~171 GHz at L = 180 nm but only ~1.3 GHz at L = 2 µm, so 30 GHz
   // is a target the shortest device meets and the longest cannot — the case where "which L?"
@@ -382,7 +382,7 @@ test('size: the pair in force is named, the rest is worked out, and releasing on
 }) => {
   await page.goto('/');
   await loadDemo(page);
-  await page.locator('header button.size').click();
+  await page.locator('[data-view="sizer"]').click();
   const sizer = page.locator('aside.sizer');
   const field = (k: string) => sizer.locator(`[data-bind="${k}"]`);
 
@@ -426,34 +426,24 @@ test('size: the pair in force is named, the rest is worked out, and releasing on
 test('size: two columns where its container is wide, one where it is narrow', async ({ page }) => {
   await page.goto('/');
   await loadDemo(page);
-  await page.locator('header button.size').click();
+  await page.locator('[data-view="sizer"]').click();
   const sizer = page.locator('aside.sizer');
   const top = (label: string) =>
     sizer
       .locator('.gh', { hasText: new RegExp('^\\s*' + label) })
       .evaluate((el) => el.getBoundingClientRect());
 
-  // Beside the charts: one column, size below the operating point and its bias.
+  // In its full-width tab: operating point and bias on the left, size and noise on the right,
+  // side by side.
   let op = await top('Operating point');
   let size = await top('Size');
-  expect(size.top).toBeGreaterThan(op.top);
-  expect(size.left).toBeCloseTo(op.left, 0);
-
-  // Hosted at full width (as a tab would host it): operating point and bias on the left, size
-  // and noise on the right, side by side.
-  await sizer.evaluate((el) => document.body.replaceChildren(el));
-  await expect(sizer).toBeVisible();
-  op = await top('Operating point');
-  size = await top('Size');
   expect(size.left).toBeGreaterThan(op.left + 200);
   expect(Math.abs(size.top - op.top)).toBeLessThan(4);
   const bias = await top('Bias');
   expect(bias.left).toBeCloseTo(op.left, 0);
 
-  // Hosted 400 px wide, it falls back to one column.
-  await sizer.evaluate((el) => {
-    (el as HTMLElement).style.width = '400px';
-  });
+  // In a 400 px window it falls back to one column: size below the operating point and its bias.
+  await page.setViewportSize({ width: 400, height: 900 });
   op = await top('Operating point');
   size = await top('Size');
   expect(size.top).toBeGreaterThan(op.top);
@@ -465,7 +455,7 @@ test('size: a coefficient that is a placeholder, not from the process, reads amb
 }) => {
   await page.goto('/');
   await loadDemo(page);
-  await page.locator('header button.size').click();
+  await page.locator('[data-view="sizer"]').click();
   const sizer = page.locator('aside.sizer');
   // The demo declares no Pelgrom coefficients: both fields are the amber placeholder state.
   const abeta = sizer.locator('label.fld', { has: page.locator('#sz-abeta') });
@@ -543,7 +533,7 @@ test('dense family: colorbar by default, switchable to a sampled subset, persist
   // The legend config persists across a reload: the device restores from local storage
   // and the saved layout — sampled legend, N=5 — restores against it.
   await page.reload();
-  await expect(page.locator('header .device')).toContainText('nmos_demo');
+  await expect(page.locator('[data-device]')).toContainText('nmos_demo');
   const pg2 = page.locator('.grid .panel').nth(2);
   await expect(pg2.locator('.plegend')).toContainText('sample');
   await expect(pg2.locator('.pfoot .sw')).toHaveCount(5);
@@ -622,15 +612,15 @@ test('overlay: a second loaded device draws alongside the active one, dashed and
   await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/sample.mostab.csv');
   await confirmImport(page);
   await expect(page.locator('.devices .dev')).toHaveCount(2);
-  await expect(page.locator('header .device')).toContainText('nch_lvt'); // the import is active
+  await expect(page.locator('[data-device]')).toContainText('nch_lvt'); // the import is active
 
   // QA follows the ACTIVE device (derived, not a stale stored array): nch_lvt has warnings;
   // making the clean demo active must clear them — not keep showing the last import's QA.
-  await expect(page.locator('.qa')).toContainText('gm-consistency');
+  await expect(page.locator('.qa [data-rule="gm-consistency"]').first()).toBeAttached();
   await page.locator('.devices .dev').first().locator('.dname').click(); // demo active
-  await expect(page.locator('.qa')).not.toContainText('gm-consistency'); // demo's QA differs
+  await expect(page.locator('.qa [data-rule="gm-consistency"]')).toHaveCount(0); // demo's QA differs
   await page.locator('.devices .dev').nth(1).locator('.dname').click(); // back to nch_lvt
-  await expect(page.locator('.qa')).toContainText('gm-consistency');
+  await expect(page.locator('.qa [data-rule="gm-consistency"]').first()).toBeAttached();
 
   const p0 = page.locator('.grid .panel').first();
   const before = (await curves(p0)).split(', ').length; // active device's curves only
@@ -746,11 +736,11 @@ test('dashboard: editing, tables, tabs, degeneracy, persistence', async ({ page 
   // Persistence: the customized LAYOUT survives a reload — the device restores from
   // local storage and the saved layout restores against it: p0 = table.
   await page.reload();
-  await expect(page.locator('header .device')).toContainText('nmos_demo');
+  await expect(page.locator('[data-device]')).toContainText('nmos_demo');
   await expect(page.locator('.grid .panel').first().locator('table')).toBeVisible();
 
   // A corrupt saved layout falls back to the canonical preset rather than crashing.
-  await page.evaluate(() => localStorage.setItem('gmid.dash.v3', '{not valid json'));
+  await page.evaluate(() => localStorage.setItem('gmid.dash.v4', '{not valid json'));
   await page.reload();
   await loadDemoNoVsb(page);
   await expect(page.locator('.grid .panel')).toHaveCount(5);
@@ -1002,7 +992,7 @@ test('persistence: loaded devices survive a reload and can be forgotten', async 
   // Reload: both tables come back from local storage, no re-import needed.
   await page.reload();
   await expect(page.locator('.devices .dev')).toHaveCount(2);
-  await expect(page.locator('header .device')).toContainText('nch_lvt'); // the active device is restored too
+  await expect(page.locator('[data-device]')).toContainText('nch_lvt'); // the active device is restored too
 
   // Re-importing an already-loaded table refreshes it instead of duplicating a chip.
   await loadDemo(page);
@@ -1046,7 +1036,7 @@ test('dashboard: a family or sweep the active device lacks is kept, drawn withou
   // bench sweeps vgs, each saying so, and neither choice is erased.
   await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/single-l.mostab.csv');
   await confirmImport(page);
-  await expect(page.locator('header .device')).toContainText('nch_singleL');
+  await expect(page.locator('[data-device]')).toContainText('nch_singleL');
   await expect(page.locator('[data-family-note]')).toHaveCount(1);
   await expect(page.locator('[data-family-note]')).toContainText(
     'family l: this device does not sweep it, so one curve is drawn',
@@ -1057,7 +1047,7 @@ test('dashboard: a family or sweep the active device lacks is kept, drawn withou
 
   // Back on the demo device both come back as they were.
   await page.locator('.devices .dev').first().locator('.dname').click();
-  await expect(page.locator('header .device')).toContainText('nmos_demo');
+  await expect(page.locator('[data-device]')).toContainText('nmos_demo');
   await expect(page.locator('[data-family-note]')).toHaveCount(0);
   await expect(page.locator('[data-sweep-note]')).toHaveCount(0);
   await expect(sweepSel).toHaveValue('vds');
