@@ -38,6 +38,7 @@
     formatEng,
     formatSI,
     formatQuantity,
+    displayConversion,
     operatingPointOf,
     BASE_QUANTITIES,
     DERIVED_QUANTITIES,
@@ -1542,11 +1543,22 @@
     return sweptAnswer?.sweep ?? null;
   });
 
-  /** The swept parameter's unit — the caption's only use of it. */
-  const sweptUnit = $derived(swept?.unit ?? '');
-  /** A value of the swept param, as every reader writes one: with its prefix and unit. */
+  /** The swept param as its field shows it: in its display unit where it has one (a gain ratio
+   *  in dB, a slew rate in V/µs). The sweep's values stay in SI; only what is shown converts. */
+  const sweptParam = $derived(cfg.params.find((p) => p.name === active));
+  const sweptConv = $derived(displayConversion(sweptParam?.unit, sweptParam?.displayUnit));
+  /** The swept parameter's unit as its field shows it: the caption's and the axis title's. */
+  const sweptUnit = $derived(sweptConv?.unit ?? swept?.unit ?? '');
+  /** A swept value at the place it is drawn along the chart's x axis. */
+  const shownX = (v: number): number => (sweptConv ? sweptConv.to(v) : v);
+  /** A value of the swept param, as every reader writes one: with its prefix and unit, in the
+   *  unit its field shows. */
   const sweptText = (v: number): string =>
-    Number.isFinite(v) ? formatQuantity(v, sweptUnit ? spellUnit(sweptUnit) : undefined) : '—';
+    !Number.isFinite(v)
+      ? '—'
+      : sweptConv
+        ? valueText(v, sweptParam?.unit, sweptParam?.displayUnit)
+        : formatQuantity(v, sweptUnit ? spellUnit(sweptUnit) : undefined);
   /** An axis title: the quantity and, where it has one, its unit in brackets. */
   const axisTitle = (name: string, unit: string): string => (unit ? `${name} (${unit})` : name);
 
@@ -1665,13 +1677,15 @@
       lineWidth: lineStyles.map((l) => l.width),
       lineDash: lineStyles.map((l) => l.dash),
       endLabels: lineStyles.map((l) => l.label),
-      spans: uncalculated,
+      spans: uncalculated.map((u) => ({ ...u, lo: shownX(u.lo), hi: shownX(u.hi) })),
     };
+    // Drawn along the axis in the unit the param's field shows.
+    const x = swept.x.map(shownX);
     // One named result: its own scale, a gap wherever a sample does not determine it.
     if (plotted)
-      return curve ? { x: swept.x, lines: [curve.y], lineLabels: [curve.name], ...styled } : null;
+      return curve ? { x, lines: [curve.y], lineLabels: [curve.name], ...styled } : null;
     return {
-      x: swept.x,
+      x,
       lines: swept.checks.map((r) => r.marginPct.map((m) => (m == null ? null : m * 100))),
       lineLabels: swept.checks.map(seriesLabel),
       ...styled,

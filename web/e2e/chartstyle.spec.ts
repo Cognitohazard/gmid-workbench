@@ -52,15 +52,24 @@ test('viewer: a family of curves takes the four series slots in order, each with
   expect(errors).toEqual([]);
 });
 
-test('viewer: the overview draws the gm/ID design charts, the fourth V_GS', async ({ page }) => {
+test('viewer: the overview draws the four gm/ID design charts, the fourth V_GS', async ({
+  page,
+}) => {
   await page.goto('/');
   await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo.mostab.csv');
   await confirmImport(page);
   const titles = page.locator('.grid .panel .ptitle');
-  await expect(titles.nth(3)).toHaveText('Gate–source voltage');
-  await expect(titles.first()).toHaveText('Current density');
-  // V* is 2/(gm/ID), the overview's own x axis: offered in the menu, not drawn by default.
-  await expect(titles.filter({ hasText: /V\*|overdrive/i })).toHaveCount(0);
+  await expect(titles).toHaveText([
+    'Current density',
+    'Transit frequency',
+    'Intrinsic gain',
+    'Gate–source voltage',
+  ]);
+  // Thermal noise and V* (2/(gm/ID), the overview's own x axis) are offered in the add-panel
+  // menu, not drawn by default.
+  const menu = page.locator('select.tpl option');
+  await expect(menu.filter({ hasText: 'noise (v_n,th) vs gm/ID' })).toHaveCount(1);
+  await expect(menu.filter({ hasText: 'V* vs gm/ID' })).toHaveCount(1);
 });
 
 test('viewer: a fifth length opens a second chart, and a length keeps its hue while it stays on', async ({

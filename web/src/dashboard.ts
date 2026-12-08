@@ -286,7 +286,7 @@ export const TEMPLATES: readonly PanelTemplate[] = [
   { name: 'f_T vs gm/ID', xExpr: GM_ID, yExpr: 'ft' },
   { name: 'gain (gm/g_ds) vs gm/ID', xExpr: GM_ID, yExpr: 'gm_gds' },
   { name: 'V_GS vs gm/ID', xExpr: GM_ID, yExpr: SWEEP_AXIS },
-  { name: 'noise (v_n,th) vs gm/ID', xExpr: GM_ID, yExpr: 'vnth_m' },
+  { name: 'noise (v_n,th) vs gm/ID', xExpr: GM_ID, yExpr: 'vnth_m', menuOnly: true },
   { name: 'V* vs gm/ID', xExpr: GM_ID, yExpr: 'vstar', menuOnly: true },
   { name: 'I_D vs V_GS', xExpr: SWEEP_AXIS, yExpr: 'id' },
   { name: 'g_m vs V_GS', xExpr: SWEEP_AXIS, yExpr: 'gm' },
@@ -295,9 +295,10 @@ export const TEMPLATES: readonly PanelTemplate[] = [
 ];
 
 // The gm/ID design set, in preset order — the Overview tab is exactly these (filtered to
-// what the device can compute). Derived from TEMPLATES so the menu and the preset agree; a
-// template marked menuOnly (V*, which is 2/(gm/ID), the preset's own x axis) is offered in the
-// menu and left out of the preset.
+// what the device can compute): the four charts of the design, current density, transit
+// frequency, intrinsic gain and V_GS. Derived from TEMPLATES so the menu and the preset agree; a
+// template marked menuOnly (thermal noise; V*, which is 2/(gm/ID), the preset's own x axis) is
+// offered in the menu and left out of the preset.
 const CANON_TEMPLATES = TEMPLATES.filter((t) => t.xExpr === GM_ID && !t.menuOnly);
 
 /** A template is plottable when BOTH its axes resolve for a device. `resolvable` is the set of

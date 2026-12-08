@@ -27,11 +27,11 @@ test('design sheet: add, evaluate to a mix of pass/fail, recompute on edit, pers
 
   await page.goto('/');
   await loadDemo(page);
-  await expect(page.locator('.grid .panel')).toHaveCount(5); // canonical preset
+  await expect(page.locator('.grid .panel')).toHaveCount(4); // canonical preset
 
-  // Add a design sheet → a 6th panel, pre-loaded with the vetted single-device sizing example.
+  // Add a design sheet → a 5th panel, pre-loaded with the vetted single-device sizing example.
   await addSheet(page);
-  await expect(page.locator('.grid .panel')).toHaveCount(6);
+  await expect(page.locator('.grid .panel')).toHaveCount(5);
   const sp = page.locator('.grid .panel').last();
   await expect(sp.locator('.sheet')).toBeVisible();
   await expect(sp.locator('.shead')).toContainText('Single NMOS gm/ID sizing');
@@ -136,17 +136,17 @@ test('device swap preserves the user’s tabs (an authored sheet is not wiped)',
   await page.goto('/');
   await loadDemo(page);
   await addSheet(page);
-  await expect(page.locator('.grid .panel')).toHaveCount(6);
+  await expect(page.locator('.grid .panel')).toHaveCount(5);
 
   // Swap the active device by loading a DIFFERENT device. The user's panels — including the
   // sheet — must survive the reseat; before the fix this re-seeded the canonical preset and
-  // dropped them back to 5. The second device carries the bias sweeps the sheet states, so the
+  // dropped them back to 4. The second device carries the bias sweeps the sheet states, so the
   // sheet that survives is still a working one: it is sized on the new device and gives its
   // verdict there.
   await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-half.mostab.csv');
   await confirmImport(page);
   await expect(page.locator('[data-device]')).toContainText('nmos_half');
-  await expect(page.locator('.grid .panel')).toHaveCount(6);
+  await expect(page.locator('.grid .panel')).toHaveCount(5);
   const sp = page.locator('.grid .panel').last();
   await expect(sp.locator('.sheet')).toBeVisible();
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute(
@@ -161,7 +161,7 @@ test('device swap keeps an EDITED canonical panel (editing clears its auto marke
 }) => {
   await page.goto('/');
   await loadDemo(page);
-  await expect(page.locator('.grid .panel')).toHaveCount(5);
+  await expect(page.locator('.grid .panel')).toHaveCount(4);
 
   // Edit a canonical panel — flip the first one to a table. That makes it the user's own.
   await page
@@ -175,7 +175,7 @@ test('device swap keeps an EDITED canonical panel (editing clears its auto marke
   // user-owned) table survives. Before the fix it kept auto:true and was deleted with the preset.
   await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/sample.mostab.csv');
   await confirmImport(page);
-  await expect(page.locator('.grid .panel')).toHaveCount(6);
+  await expect(page.locator('.grid .panel')).toHaveCount(5);
   await expect(page.locator('.grid .ptable')).toHaveCount(1);
 });
 
@@ -184,7 +184,7 @@ test('device swap respects a deleted Overview tab (no canonical panels misplaced
 }) => {
   await page.goto('/');
   await loadDemo(page);
-  await expect(page.locator('.grid .panel')).toHaveCount(5);
+  await expect(page.locator('.grid .panel')).toHaveCount(4);
 
   // Add a user tab, then delete the (active) Overview tab so no auto-marked tab remains.
   await (await dashMenu(page)).locator('.tab.add').click();
@@ -214,7 +214,7 @@ test('design sheet: switching the example replaces the doc; a removed sheet is g
 
   // Removing the sheet panel drops it.
   await sp.locator('.shead .sclose').click();
-  await expect(page.locator('.grid .panel')).toHaveCount(5);
+  await expect(page.locator('.grid .panel')).toHaveCount(4);
 });
 
 test('design sheet: the noise & matching example evaluates and sweeps to a feasible window', async ({
@@ -953,6 +953,57 @@ test('design sheet: an imported solveFor survives import and reload (not silentl
   await expect(after.locator('.srules tr.st-fail')).toHaveCount(0);
 
   expect(errors).toEqual([]);
+});
+
+test('design sheet: a sweep reads its param in the unit its field shows', async ({ page }) => {
+  await page.goto('/');
+  await loadDemo(page);
+  // A gain target held as a ratio and shown in dB, with a range so it sweeps.
+  await page.locator('.load input[type=file]').setInputFiles({
+    name: 'gain-in-db.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(
+      JSON.stringify({
+        title: 'Gain target in dB',
+        polarity: 'n',
+        formatVersion: 2,
+        params: [
+          { name: 'L', value: 5e-7 },
+          { name: 'Ib', value: 1e-5 },
+          {
+            name: 'Av_target',
+            value: 30,
+            min: 10,
+            max: 100,
+            unit: 'V/V',
+            displayUnit: 'dB',
+            role: 'spec',
+          },
+        ],
+        givens: { L: 'L', id: 'Ib', gm_id: '12', vds: '0.9' },
+        nodes: { d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
+        levels: { out: '0.9' },
+        ports: ['in'],
+        equations: [{ name: 'Av', expr: 'gm_gds' }],
+        checks: [{ id: 'gain', kind: 'spec', lhs: 'Av', op: '>=', rhs: 'Av_target' }],
+      }),
+    ),
+  });
+  await addSheet(page);
+  await pickSheet(page, 'Gain target in dB');
+  const sp = page.locator('.grid .panel').last();
+  await expect(sp.locator('.svar[data-param="Av_target"] .num')).toHaveValue(/^29\.5/);
+  await sp.locator('.swsel select').first().selectOption('Av_target');
+  await expect(sp.locator('.pchart canvas')).toBeVisible({ timeout: 60_000 });
+  // The axis and the caption read dB, as the field does, never the ratio's V/V.
+  await expect(sp.locator('[data-axis-title="x"]')).toContainText('(dB)');
+  const window = sp.locator('[data-sweep-window]');
+  await expect(window).toContainText(' dB');
+  await expect(window).not.toContainText('V/V');
+  // Plotting a result, the caption names the swept param's unit as the field does.
+  await sp.locator('[data-plot]').selectOption('Av');
+  const caption = sp.locator('[data-sweep-caption][data-plot-curve="Av"]');
+  await expect(caption).toContainText('against Av_target in dB', { timeout: 60_000 });
 });
 
 test('design sheet: an imported diode connection survives import and reload (not silently stripped)', async ({
@@ -2088,40 +2139,40 @@ test('dashboard: a saved layout the loader cannot read whole is kept, not saved 
   page.on('pageerror', (e) => errors.push(String(e)));
 
   type StoredDash = { tabs: { panels: { xExpr: unknown }[] }[] };
-  /** The stored first tab's panel count and its sixth panel's X axis. */
+  /** The stored first tab's panel count and its fifth panel's X axis (the one the user added). */
   const stored = () =>
     page.evaluate(() => {
       const dash = JSON.parse(localStorage.getItem('gmid.dash.v4') ?? '{"tabs":[]}') as StoredDash;
       const panels = dash.tabs[0]?.panels ?? [];
-      return { count: panels.length, x5: panels[5]?.xExpr };
+      return { count: panels.length, x4: panels[4]?.xExpr };
     });
 
   await page.goto('/');
   await loadDemo(page);
   // A panel of the user's own (the canonical ones are regenerated for every device anyway).
   await (await dashMenu(page)).getByRole('button', { name: '+ panel', exact: true }).click();
-  await expect(page.locator('.grid .panel')).toHaveCount(6);
-  await expect.poll(async () => (await stored()).count).toBe(6);
+  await expect(page.locator('.grid .panel')).toHaveCount(5);
+  await expect.poll(async () => (await stored()).count).toBe(5);
   // Its axis written in a shape this build does not read.
   await page.evaluate(() => {
     const dash = JSON.parse(localStorage.getItem('gmid.dash.v4') ?? '{}') as StoredDash;
-    dash.tabs[0].panels[5].xExpr = { expr: '' };
+    dash.tabs[0].panels[4].xExpr = { expr: '' };
     localStorage.setItem('gmid.dash.v4', JSON.stringify(dash));
   });
   await page.reload();
   await loadDemo(page);
   const line = page.locator('[data-layout-lost]');
-  await expect(line).toContainText('tabs[0].panels[5]');
-  await expect(page.locator('.grid .panel')).toHaveCount(5);
+  await expect(line).toContainText('tabs[0].panels[4]');
+  await expect(page.locator('.grid .panel')).toHaveCount(4);
   // A change on the dashboard is not saved while the stored layout is held.
   await (await dashMenu(page)).getByRole('button', { name: '+ panel', exact: true }).click();
-  await expect(page.locator('.grid .panel')).toHaveCount(6);
-  await expect.poll(stored).toEqual({ count: 6, x5: { expr: '' } });
+  await expect(page.locator('.grid .panel')).toHaveCount(5);
+  await expect.poll(stored).toEqual({ count: 5, x4: { expr: '' } });
 
   // Keeping the layout saves it as it is now.
   await line.locator('[data-layout-keep]').click();
   await expect(line).toHaveCount(0);
-  await expect.poll(stored).toEqual({ count: 6, x5: 'gm_id' });
+  await expect.poll(stored).toEqual({ count: 5, x4: 'gm_id' });
 
   expect(errors).toEqual([]);
 });
