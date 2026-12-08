@@ -96,13 +96,13 @@ test('panels: canonical grid renders, every picker option computes, hover gives 
   await page.screenshot({ path: `${SCREENS}/panels.png`, fullPage: true });
 
   // The custom-expression escape hatch still works: switch Y to custom, type a bad expression
-  // → the panel error shows and the last good chart stays.
+  // → the panel error shows and no chart is left under it.
   await pickQuantity(ySel, '__custom__');
   const yCustom = p0.locator('.ex').first();
   await yCustom.fill('gm/(');
   await yCustom.blur();
   await expect(p0.locator('.perr')).toBeVisible();
-  await expect(p0.locator('canvas')).toBeVisible();
+  await expect(p0.locator('canvas')).toHaveCount(0);
 
   expect(errors).toEqual([]);
 });
@@ -722,6 +722,9 @@ test('dashboard: editing, tables, tabs, degeneracy, persistence', async ({ page 
   // flags every panel instead of drawing a collapsed smear.
   await page.locator('.viewbar .axis select').selectOption('vds');
   await expect(page.locator('.grid .perr').first()).toContainText(/does not vary|monoton/i);
+  // A panel that says nothing is drawn shows no chart from before.
+  const flagged = page.locator('.grid .panel').filter({ has: page.locator('.perr') });
+  await expect(flagged.first().locator('canvas')).toHaveCount(0);
   await page.locator('.viewbar .axis select').selectOption('vgs'); // restore
 
   // Tabs: add an empty tab (charts gone, hint shown), switch back (charts return; p0 is a

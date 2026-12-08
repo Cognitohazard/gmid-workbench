@@ -199,8 +199,8 @@
   // owns the condition the whole run is projected to.
 
   // The overlaid family of curves across the primary + any overlay devices, on one shared X
-  // lattice. A degenerate X or bad expression yields no curves and a message; the last good
-  // chart stays. Phase 1 draws overlays only for a DISCRETE (small) family — with overlays and
+  // lattice. A degenerate X or bad expression yields no curves and a message, and the plot area
+  // is cleared. Phase 1 draws overlays only for a DISCRETE (small) family — with overlays and
   // a dense family, fall back to the primary alone and note it; the colorbar/sample machinery
   // below is therefore always single-device.
   const built = $derived.by(() => {
@@ -590,13 +590,17 @@
   };
 
   // Each chart's lifecycle (destroy / create-or-refit / restyle) is hosted by its ChartBox; a null
-  // display (bad expr / degenerate) leaves the last good charts up.
-  // The charts on screen: the display's, or the last good ones while the display has none (a bad
-  // expression or a degenerate axis leaves the last good charts up, as it always has).
+  // The charts on screen: the display's. When the panel reports that nothing can be drawn (a bad
+  // expression, an X that does not vary, a column the table lacks), the plot area is cleared: a
+  // chart left from an earlier configuration under that message would read as a current result.
   type Group = NonNullable<typeof display>['groups'][number];
   let shownGroups = $state.raw<Group[]>([]);
   $effect(() => {
     if (display) shownGroups = display.groups;
+    else if (built.err) {
+      shownGroups = [];
+      cursorAt = null;
+    }
   });
   const onChartCursor = (chart: number, info: CursorInfo | null): void => {
     if (info) cursorAt = { chart, info };

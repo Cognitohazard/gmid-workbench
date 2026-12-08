@@ -52,12 +52,27 @@ test('a table without cgg says what it costs, at import, in the picker, the char
   await expect(ft).toContainText('ft needs the cgg column, which this table lacks');
   await page.keyboard.press('Escape');
 
-  // A chart of it, typed by hand, says the same rather than that a name is unknown.
+  // A chart of it, typed by hand, says the same rather than that a name is unknown, and the
+  // chart drawn before it does not stay up under the message.
+  await expect(p0.locator('canvas')).toBeVisible();
   await pickQuantity(ySel, '__custom__');
   const yCustom = p0.locator('.ex').first();
   await yCustom.fill('ft');
   await yCustom.blur();
   await expect(p0.locator('.perr')).toHaveText('ft needs the cgg column, which this table lacks');
+  await expect(p0.locator('canvas')).toHaveCount(0);
+
+  // An X that does not vary along the sweep draws nothing, and nothing is left on screen.
+  await yCustom.fill('gm');
+  await yCustom.blur();
+  await expect(p0.locator('canvas')).toBeVisible();
+  const xSel = p0.locator('.qpick').first(); // Y is a typed field now, so X is the only list
+  await pickQuantity(xSel, '__custom__');
+  const xCustom = p0.locator('.ex').nth(1);
+  await xCustom.fill('vth');
+  await xCustom.blur();
+  await expect(p0.locator('.perr')).toContainText('does not vary with vgs, so nothing is drawn');
+  await expect(p0.locator('canvas')).toHaveCount(0);
 
   // The sizer shows no value for fT, and why, never "undefined".
   await page.locator('[data-view="sizer"]').click();
