@@ -1726,7 +1726,7 @@ interface WalkLevel {
  * (`vgs`, `block__vgs`), except a gate, drain or body voltage the device's givens state, which is
  * the stated expression; an equation, and anything else, is an opaque term. Constants fold.
  */
-function symbolsOf(root: SheetDoc, rootValues: Record<string, number>) {
+function symbolsOf(root: SheetDoc, rootValues: Record<string, number>, ids?: Map<string, string>) {
   const docAt = (chain: readonly SheetBlock[]): SheetDoc =>
     chain.length ? (chain[chain.length - 1].doc as SheetDoc) : root;
   /** A parent's override of `name` at the end of `chain` (see blockOverride). */
@@ -1747,13 +1747,17 @@ function symbolsOf(root: SheetDoc, rootValues: Record<string, number>) {
   const resolve = (name: string, chain: readonly SheetBlock[]): Poly | undefined => {
     const d = docAt(chain);
     const pre = providePrefix(chain);
+    const atom = (spelt: string, id: string): Poly => {
+      ids?.set(spelt, `${id}${levelPath(chain)}${name}`);
+      return atomPoly(spelt);
+    };
     if (d.params.some((q) => q.name === name)) {
       const over = overrideOf(chain, name);
       return over !== undefined
         ? guarded(`${pre}${name}`, () => srcIn(over, chain.slice(0, -1)))
-        : atomPoly(`${pre}${name}`);
+        : atom(`${pre}${name}`, 'p:');
     }
-    if (d.equations.some((e) => e.name === name)) return atomPoly(`eq(${pre}${name})`);
+    if (d.equations.some((e) => e.name === name)) return atom(`eq(${pre}${name})`, 'e:');
     const split = splitProvide(name);
     if (split) {
       const kid = (Array.isArray(d.blocks) ? d.blocks : []).find((b) => b.name === split[0]);
@@ -1765,7 +1769,7 @@ function symbolsOf(root: SheetDoc, rootValues: Record<string, number>) {
       const given = (d.givens as unknown as Record<string, unknown>)[name];
       if ((AXIS_GIVENS as readonly string[]).includes(name) && typeof given === 'string')
         return guarded(`${pre}#${name}`, () => srcIn(given, chain));
-      return atomPoly(`${pre}${name}`);
+      return atom(`${pre}${name}`, 'd:');
     }
     // Not a name of this sheet: an expression constant, or an unresolved term (see Resolver).
     return Object.prototype.hasOwnProperty.call(CONSTANTS, name)
@@ -1788,6 +1792,10 @@ function symbolsOf(root: SheetDoc, rootValues: Record<string, number>) {
   };
   return { srcIn, resolve, valueAt, docAt, overrideOf };
 }
+
+/** A block chain as the structural analysis names its level: `''` at the top, `in.` below. */
+const levelPath = (chain: readonly SheetBlock[]): string =>
+  chain.map((b) => `${b.name}${PATH_SEP}`).join('');
 
 /**
  * Every declared axis-sign selector the bias axes of the device sized at the end of `chain` read —
@@ -2665,6 +2673,100 @@ export interface SolvedWiring {
    *  block path of the sheet that holds it, so a caller can read that expression against the
    *  document it evaluates — a gate held at a hold's value where the design is held. */
   held: Map<string, { expr: string; path: string[] }>;
+}
+
+/** A loop of the wiring whose statements are all fixed before anything is searched: wires one
+ *  statement too many sets (see statedTwice). */
+export interface StatedTwice {
+  /** The wires the loop runs through, by name, gnd included where it is on it. */
+  wires: string[];
+  /** The statements around the loop, as the wiring check labels them: a held level
+   *  (`levels.out`), a placement's terminal pair (`in.ds`, `givens.gs`), an element by its name. */
+  relations: string[];
+}
+
+/**
+ * The loops of a sheet's wiring that state a wire twice, read before the sheet is evaluated: each
+ * loop whose relations, written as linear forms over params and device quantities, read only
+ * unknowns that `fixed` says are fixed before any search — a typed value, an equation or device
+ * quantity of typed values — counted by rank, one per independent loop. Nothing the engine solves
+ * can make such a loop hold: two of its statements set one wire. A loop that reads a solved value,
+ * or a term the count cannot read as linear (`abs`, a product), is left to the wiring check, which
+ * reads it at the evaluated design (dofOf).
+ *
+ * `fixed` is asked with the structural analysis's unknown ids (`p:V_x`, `e:in.gain`, `d:vgs`).
+ * `tableAt` gives the table the device at the end of a block chain is sized on: the direction of its
+ * axes sets the sign of its relations, and a device whose signs cannot be read forms none. Values do
+ * not enter: every relation is formed at zero, since the count reads only the forms. Empty for a
+ * sheet that runs no wiring check of its own.
+ */
+export function statedTwice(
+  doc: SheetDoc,
+  tableAt: (chain: readonly SheetBlock[]) => DeviceTable | undefined,
+  fixed: (id: string) => boolean,
+): StatedTwice[] {
+  if (!statesWiring(doc) || doc.nodes === 'none') return [];
+  const zero = (d: SheetDoc): WalkLevel['report'] => {
+    const held: unknown = d.levels;
+    return {
+      wiringValues: {
+        levels: Object.fromEntries(Object.keys(isObject(held) ? held : {}).map((w) => [w, 0])),
+        elements: Object.fromEntries(
+          (Array.isArray(d.elements) ? d.elements : []).flatMap((e) =>
+            isObject(e) && typeof e.name === 'string' ? [[e.name, 0]] : [],
+          ),
+        ),
+      },
+    };
+  };
+  const levels = walkLevels(doc).map((lv) => ({ ...lv, report: zero(lv.doc) }));
+  const ids = new Map<string, string>();
+  const sym = symbolsOf(doc, {}, ids);
+  const names = new OpaqueNames();
+  const rels: WalkRelation[] = [];
+  for (const dev of collectDevices(doc, levels).devices) {
+    const owner = sym.docAt(dev.chain);
+    const point: DevicePoint = {
+      vgs: 0,
+      vds: 0,
+      vsb: 0,
+      id: 0,
+      ...axesOf(tableAt(dev.chain)),
+      polarity: owner.polarity === 'p' ? 'p' : 'n',
+    };
+    ids.set(`${providePrefix(dev.chain)}vgs`, `d:${levelPath(dev.chain)}vgs`);
+    const formed = deviceRelations({ ...dev, point }, sym, names);
+    if (typeof formed !== 'string') rels.push(...formed);
+  }
+  const held = levelAnchors(levels, sym, names, []);
+  rels.push(...held.elementRels, ...held.anchors);
+  const seeds = new Map<string, number>();
+  if (rels.some((r) => r.a === GROUND || r.b === GROUND)) {
+    rels.push(
+      relation(REF, GROUND, 0, new Map(), {
+        kind: RELATION_KINDS.ground,
+        inst: '',
+        tie: '',
+        label: GROUND,
+      }),
+    );
+    seeds.set(GROUND, 0);
+  }
+  for (const a of held.anchors) if (!seeds.has(a.b)) seeds.set(a.b, 0);
+  const settled = (m: string): boolean => {
+    if (m === '') return true;
+    const id = ids.get(m);
+    return id !== undefined && fixed(id);
+  };
+  const loops = dcWalk(rels, seeds).blocks.flatMap((b) =>
+    b.chords.filter((c) => c.row.size > 0 && [...c.row.keys()].every(settled)),
+  );
+  return rankOf(loops.map((c) => c.row)).independent.map((i) => ({
+    wires: [...new Set(loops[i].cycle.flatMap((r) => [r.a, r.b]))]
+      .filter((w) => w !== REF)
+      .sort(cmp),
+    relations: loops[i].cycle.map((r) => r.label),
+  }));
 }
 
 /** The value of a linear form whose every atom `valueOf` can read, or undefined where it reads one

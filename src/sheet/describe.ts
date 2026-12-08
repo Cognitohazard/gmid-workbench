@@ -1477,6 +1477,7 @@ function notDeterminedText(d: NotDeterminedData, ref?: ItemRef): Line[] {
     case 'under':
     case 'cycle':
     case 'unresolved':
+    case 'wiring':
       return [head, ...(d.structure ?? []).flatMap(structureLines)];
     case 'netlist':
       // Each finding of the netlist check gives its own lines, in the order raised.
@@ -1528,6 +1529,8 @@ function structureFix(f: StructureFinding): Line {
       return f.names.length > 1
         ? t`Give ${names(f.names, 'or')} a value, or let a constraint solve one of them.`
         : t`Give ${names(f.names, 'or')} an expression that does not read itself, or let a constraint solve it.`;
+    case 'wiring':
+      return t`Remove one of ${names(f.relations, 'and')}, or let a constraint solve a value they read.`;
   }
 }
 
@@ -1553,9 +1556,16 @@ function structureLines(p: StructureFinding): Line[] {
         return p.names.length > 1
           ? t`${names} are defined in terms of each other.`
           : t`${names} is defined in terms of itself.`;
+      case 'wiring':
+        return t`The wiring sets a wire on the loop through ${names} twice.`;
     }
   })();
-  return [what, structureFix(p)];
+  // The loop's statements, on a line of their own: what closes it, and why no search can help.
+  const how =
+    p.why === 'wiring'
+      ? [t`${read} close the loop, and none of them reads a value the engine solves.`]
+      : [];
+  return [what, ...how, structureFix(p)];
 }
 
 /** Each line once, in the order given: findings whose data say the same give one sentence. */
@@ -2226,6 +2236,7 @@ function notDeterminedFix(d: NotDeterminedData): Line | undefined {
     case 'under':
     case 'cycle':
     case 'unresolved':
+    case 'wiring':
       return d.structure?.length === 1 ? structureFix(d.structure[0]) : undefined;
   }
 }

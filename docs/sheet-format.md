@@ -622,7 +622,7 @@ every name an expression reads must resolve. The analysis is the one that orders
 point, at each range end and other condition (on the design as it is held there), and in each block,
 where the block is evaluated.
 
-It reports four problems, each with its fix:
+It reports five problems, each with its fix:
 
 - **a name nothing defines**: a name an equation or a solved relation reads that is no parameter,
   equation or block output of the sheet, no quantity of its device, no column of the table the
@@ -633,7 +633,22 @@ It reports four problems, each with its fix:
 - **a parameter nothing determines**: a solved parameter whose relation does not move with it. The
   analysis reads a device one quantity at a time, so it finds this where validation, which reads a
   device whole, does not: with gm/ID given, a current solved against the gate-source voltage reads
-  the device, but the voltage does not move with the current.
+  the device, but the voltage does not move with the current;
+- **a wire stated twice**: a loop of the wiring (see [What the check reports](#what-the-check-reports))
+  whose statements read only values set before anything is solved: typed values, and equations
+  and device quantities that read no solved parameter. Two of them set one wire, and nothing the
+  engine searches for can make them agree. Each such loop is counted once, by rank over the
+  relations written as linear forms; an identity (a diode's gate and drain relations, a mirror
+  given its reference's `vgs`) is no loop. A loop that reads a solved parameter, directly or
+  through what it determines, may be what that search makes hold, and a relation the count cannot
+  read as linear (`abs`, a product of parameters) is not counted; both are left to the wiring
+  check, which reads them at the evaluated design. Read at the top of the tree, where the wiring
+  check runs, with each device's signs taken from the table it is sized on, and only where
+  validation refuses nothing in the netlist: a refused level, a short or a misspelt wire is
+  reported in its own words, once. The limit: a solved parameter whose relation restates a loop the
+  wiring already states (`V_out` solved as `VDD - abs(load__vgs)` beside the diode load that puts
+  `out` one gate-source voltage below `vdd`) is the same statement written twice, and is not caught
+  before evaluation; the wiring check counts it at the evaluated design.
 
 Validation refuses a solved relation that does not read its parameter at all, in its own words; the
 gate does not report that parameter again. A held design (a range end, another condition) is read
@@ -649,7 +664,10 @@ reaches a parameter the engine searches for leaves the sheet with no design: the
 reaches are not run, the sheet's own item carries the problem, and no range end is run. One
 confined to equations leaves the design standing: each equation it is about carries the problem,
 what reads it is withheld on it, the range ends are run, and a warning (`sheet-structure`) says what
-was found. A block's output that its own gate withholds is withheld in the parent as following from
+was found. A wire stated twice withholds nothing the evaluation computes: the design is evaluated and
+shown, and the wiring check reports both claims of the loop at it. The sheet's own item carries the
+problem and the same warning says what was found. The point has no answer, and no range end is
+run, since the sheet stands by no design. A block's output that its own gate withholds is withheld in the parent as following from
 the block. A script (`runSheet`, `evaluateSheet`) gets the same result as the app. The result
 carries the problems the gate found at the sheet's own level as `structure`.
 

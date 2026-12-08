@@ -519,6 +519,97 @@ describe('the source follower: a held gate, a held drain, a derived source', () 
   });
 });
 
+describe('the structure gate: a wire the wiring states twice', () => {
+  /** The gate's findings on the wiring, as the result carries them. */
+  const wiring = (r: SheetResult) => (r.structure ?? []).filter((f) => f.why === 'wiring');
+  /** The sheet's own item. */
+  const sheetItem = (r: SheetResult) => r.items?.find((i) => i.kind === 'sheet' && !i.path.length);
+
+  it('refuses the inverter before evaluation: the held input and each sized gate set one wire', () => {
+    // Every value the two loops read is set before anything is solved: V_in and VDD are typed and
+    // each device is sized at its own typed current and gm/ID, so nothing can make them agree.
+    const r = runSheet(inverter(), t);
+    expect(wiring(r)).toEqual([
+      expect.objectContaining({
+        names: ['gnd', 'in'],
+        relations: expect.arrayContaining(['levels.in', 'n.gs']),
+      }),
+      expect.objectContaining({
+        names: ['gnd', 'in', 'vdd'],
+        relations: expect.arrayContaining(['p.gs']),
+      }),
+    ]);
+    expect(r.verdict?.verdict).toBe('undetermined');
+    expect(sheetItem(r)).toMatchObject({
+      status: 'failed',
+      cause: { kind: 'not-determined', data: { why: 'wiring' } },
+    });
+    // Nothing the evaluation computes reads a wire: the design is evaluated and shown, and the
+    // wiring check still reports what it reads at it.
+    expect(r.blocks!.every((b) => b.sizing?.ok)).toBe(true);
+    expect(r.nodes!.dof).toMatchObject({ proven: 2 });
+    // The sheet stands by no design: the point has no answer.
+    expect(r.point?.state).toBe('no-answer');
+    // The app and a script get the same result.
+    const e = evaluateSheet(inverter(), t);
+    expect(e.structure).toEqual(r.structure);
+    expect(e.items?.map((i) => [i.kind, i.name, i.status])).toEqual(
+      r.items?.map((i) => [i.kind, i.name, i.status]),
+    );
+  });
+
+  it('names both statements and the fix', () => {
+    const r = runSheet(follower(false), t);
+    const [f] = wiring(r);
+    expect(f.names).toEqual(['gnd', 'in', 'out']);
+    expect(f.relations).toEqual(expect.arrayContaining(['levels.in', 'm.gs', 'm.bs']));
+    expect(sheetItem(r)).toMatchObject({
+      cause: {
+        data: {
+          structure: [
+            expect.objectContaining({
+              why: 'wiring',
+              fix: expect.stringMatching(
+                /^Remove one of .*, or let a constraint solve a value they read\.$/,
+              ),
+            }),
+          ],
+        },
+      },
+    });
+  });
+
+  it('leaves a loop a solve may close to the wiring check, which reads it at the design', () => {
+    // vgs_est is solved: the loop reads it, so it is the solve's to make hold.
+    const r = runSheet(follower(true), t);
+    expect(wiring(r)).toEqual([]);
+    expect(r.structure).toBeUndefined();
+    expect(r.nodes!.dof).toMatchObject({ proven: 1 });
+  });
+
+  it('counts no identity, and no loop it cannot read as linear', () => {
+    // A diode's gate and drain relations say the same thing.
+    expect(
+      runSheet(
+        {
+          title: 'diode',
+          polarity: 'n',
+          formatVersion: 2,
+          params: [param('I', 10e-6)],
+          givens: { L: '0.5e-6', id: 'I', gm_id: '10' },
+          nodes: { d: 'x', g: 'x', s: 'gnd', b: 'gnd' },
+          equations: [],
+          checks: [],
+        },
+        t,
+      ).structure,
+    ).toBeUndefined();
+    // Undeclared, p_sign*(VDD - V_out) is a product: the drain loop is not counted, the two gate
+    // loops still are.
+    expect(wiring(runSheet(inverter({ selector: false }), t))).toHaveLength(2);
+  });
+});
+
 describe('a structural diode: the gate on the drain wire', () => {
   const diodeGivens: SheetGivens = { L: '0.5e-6', id: 'I', gm_id: '10' };
   const own = (extra: Partial<SheetDoc> = {}, givens: Partial<SheetGivens> = {}): SheetDoc => ({

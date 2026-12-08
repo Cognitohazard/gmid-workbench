@@ -81,11 +81,18 @@ import {
   structureOf,
   structureOrigin,
 } from './structure';
-import { STRUCTURE, structureGate, type StructureGate, type StructureFinding } from './gate';
+import {
+  STRUCTURE,
+  readingSolved,
+  structureGate,
+  type StructureGate,
+  type StructureFinding,
+} from './gate';
 import { relationDirection, type ProofDirection, type ProofLevel } from './proof';
 import {
   dcInputs,
   openRanges,
+  netlistRefused,
   notReadByItsRelation,
   paramsOfTree,
   solvedRelation,
@@ -135,6 +142,7 @@ import {
   readsParentSelector,
   solvedWiring,
   STANDALONE,
+  statedTwice,
   structuralDiodes,
   unwalkedReport,
   selectorsBeyondTable,
@@ -2039,6 +2047,7 @@ interface NodeRef {
 function structureGateOf(node: NodeRef): StructureGate | undefined {
   const { doc, table } = node;
   let report = structureOf(doc);
+  const wiring = wiringFindings(node);
   // The common case, every library sheet: nothing to find.
   if (
     !report.unresolved.length &&
@@ -2046,7 +2055,9 @@ function structureGateOf(node: NodeRef): StructureGate | undefined {
     !report.over.length &&
     !report.under.some((u) => u.startsWith('p:'))
   )
-    return undefined;
+    return wiring.length
+      ? { problems: wiring, params: new Set(), equations: new Set(), device: false }
+      : undefined;
   const ownUnplaced = report.unresolved.some((q) => !q.includes(PATH_SEP));
   if (ownUnplaced && table && doc.givens) report = withColumns(doc, table);
   // A param validation refuses as one its relation does not read is that refusal's to report; read
@@ -2060,8 +2071,47 @@ function structureGateOf(node: NodeRef): StructureGate | undefined {
     pinned: Object.keys(node.pinned ?? {}),
     refused: loose ? doc.params.filter((p) => notReadByItsRelation(doc, p)).map((p) => p.name) : [],
   });
-  return gate.problems.length ? gate : undefined;
+  const problems = [...gate.problems, ...wiring];
+  return problems.length ? { ...gate, problems } : undefined;
 }
+
+/**
+ * The loops of the wiring that state a wire twice (statedTwice), as findings of the structure gate:
+ * read at the top of the full circuit, where the wiring check runs, with the devices' tables as the
+ * evaluation resolves them. A loop reads only unknowns that read no solved param. Read once per
+ * document and table.
+ */
+function wiringFindings(node: NodeRef): StructureFinding[] {
+  const { doc, table, resolveDevice } = node;
+  if (node.depth !== 0 || node.circuit) return [];
+  const origin = structureOrigin(doc);
+  let byTable = WIRING_FINDINGS.get(origin);
+  if (!byTable) WIRING_FINDINGS.set(origin, (byTable = new WeakMap()));
+  const key = table ?? NO_TABLE;
+  let found = byTable.get(key);
+  if (!found) {
+    // A netlist validation refuses is reported in its own words; it is not counted again here.
+    if (netlistRefused(doc)) {
+      byTable.set(key, []);
+      return [];
+    }
+    const solved = readingSolved(structureOf(doc));
+    const tableAt = (chain: readonly SheetBlock[]): DeviceTable | undefined =>
+      chain.reduce<DeviceTable | undefined>(
+        (t, b) => (b.device !== undefined ? resolveDevice?.(b.device) : t),
+        table,
+      );
+    found = statedTwice(doc, tableAt, (id) => !solved.has(id)).map((s) => ({
+      why: 'wiring' as const,
+      names: s.wires,
+      relations: s.relations,
+    }));
+    byTable.set(key, found);
+  }
+  return found;
+}
+const WIRING_FINDINGS = new WeakMap<SheetDoc, WeakMap<object, StructureFinding[]>>();
+const NO_TABLE = {};
 
 /** The structural analysis of a sized document whose names include columns of `table`: each
  *  pass-through column under the name the sizing puts it in scope by (mergeSized), its own or,
@@ -5412,6 +5462,10 @@ export function pointOutcome(
         : { state: 'no-answer', error: unfinishedBecause(res)[0] };
   }
   if (assumed.length) answer = { state: 'no-answer', error: assumedLevelRefusal(assumed) };
+  // A wire the wiring states twice leaves the design sized, and walked, but stands by none of it.
+  const twice = (res.structure ?? []).filter((f) => f.why === 'wiring');
+  if (twice.length && answer.state !== 'no-answer')
+    answer = { state: 'no-answer', error: structureMessage(twice) };
   return { sized, ...answer };
 }
 

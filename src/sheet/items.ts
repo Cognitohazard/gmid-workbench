@@ -154,7 +154,15 @@ export const under = (block: string, items: readonly Item[]): Item[] =>
 export function itemsOf(doc: SheetDoc, res: SheetResult): Item[] {
   const written = res.items ?? [];
   const sheetWritten = written.find((i) => i.kind === 'sheet' && i.path.length === 0);
-  const out: Item[] = [sheetWritten ?? { kind: 'sheet', path: [], name: '', status: 'ok' }];
+  // A wire the wiring states twice withholds nothing the evaluation computes, and the sheet stands
+  // by no design while it does: the sheet's own item fails with it, and the design is shown.
+  const twice = (res.structure ?? []).filter((f) => f.why === 'wiring');
+  const out: Item[] = [
+    sheetWritten ??
+      (twice.length
+        ? { kind: 'sheet', path: [], name: '', status: 'failed', cause: structureCause(twice) }
+        : { kind: 'sheet', path: [], name: '', status: 'ok' }),
+  ];
   const withheldOn = (name: string): WithheldOn[] | undefined => {
     const c = res.withheld?.[name];
     return c === undefined ? undefined : [onOf(written, refOfCause(res, c))];
