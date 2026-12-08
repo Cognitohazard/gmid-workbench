@@ -21,6 +21,7 @@ import {
   qaList,
   storedRows,
   tablesChecked,
+  overlayChoices,
 } from './helpers';
 
 const SCREENS = 'e2e/__screens__';
@@ -129,9 +130,11 @@ test('device conditions: overlaying the corners is a chart menu control, absent 
 
   await page.goto('/');
   await loadDemo(page);
-  // A device loaded at one condition has nothing to overlay and nothing to choose between: no
-  // overlay menu, one condition chip.
-  await expect(overlayMenu(page)).toHaveCount(0);
+  // A device loaded at one condition has nothing to overlay and nothing to choose between: the
+  // overlay menu lists only the table the bench reads, which cannot be ticked off, and there is
+  // one condition chip.
+  await expect(overlayMenu(page).locator('[data-overlay-fixed]')).toHaveCount(1);
+  await expect(overlayChoices(page)).toHaveCount(0);
   await expect(conditionChips(page)).toHaveCount(1);
 
   await load(page, 'demo-ss.mostab.csv');

@@ -179,6 +179,10 @@ export async function setBias(page: Page, axis: string, text: string) {
 }
 
 /** A chart panel's "overlay another table…" menu (the first panel's, unless one is given). */
+/** The overlay menu's entries that can be ticked: every one but the bench's own table. */
+export const overlayChoices = (page: Page) =>
+  overlayMenu(page).locator('[data-overlay-item]:not([data-overlay-fixed])');
+
 export const overlayMenu = (page: Page, panel?: Locator) =>
   (panel ?? page.locator('.grid .panel').first()).locator('[data-overlay-menu]');
 
@@ -193,7 +197,7 @@ export async function overlayTable(page: Page, device: string, condition?: strin
   const group = menu.locator('.ovgroup', { has: page.locator('.ovdev', { hasText: device }) });
   const item = condition
     ? group.locator(`[data-overlay-item][data-condition="${condition}"]`)
-    : group.locator('[data-overlay-item]').first();
+    : group.locator('[data-overlay-item]:not([data-overlay-fixed])').first();
   await item.locator('input').setChecked(on);
   await menu.locator('summary').click();
 }

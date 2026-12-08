@@ -14,6 +14,7 @@ import {
   overlayTable,
   removeTable,
   dashMenu,
+  overlayChoices,
 } from './helpers';
 
 const SCREENS = 'e2e/__screens__';
@@ -643,7 +644,7 @@ test('overlay: a second loaded device draws alongside the active one, dashed and
   // The device select lists the loaded devices from the first load; with one table there is
   // nothing to overlay.
   await expect(deviceOptions(page)).toHaveCount(1);
-  await expect(page.locator('[data-overlay-menu]')).toHaveCount(0);
+  await expect(overlayChoices(page)).toHaveCount(0);
 
   // Import a real device; it ACCUMULATES (the demo stays) and the select lists both.
   await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/sample.mostab.csv');

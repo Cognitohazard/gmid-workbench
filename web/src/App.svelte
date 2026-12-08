@@ -1340,13 +1340,29 @@
             idx.length > 1
               ? { on: deviceOverlaid(f), toggle: () => toggleDeviceOverlay(f) }
               : undefined,
-          items: idx.map((i) => ({
-            key: tableUid(tables[i].table),
-            label: conditionText(tables[i].table),
-            condition: conditionLabel(tables[i].table),
-            on: overlayIdx.includes(i),
-            toggle: () => toggleOverlay(i),
-          })),
+          // The table the bench reads is listed first and cannot be ticked off: it is always
+          // drawn, and the entry says so rather than leaving the reader to wonder where it went.
+          items: [
+            ...(f === primaryDevice && activeIdx >= 0 && activeIdx < tables.length
+              ? [
+                  {
+                    key: tableUid(tables[activeIdx].table),
+                    label: conditionText(tables[activeIdx].table),
+                    condition: conditionLabel(tables[activeIdx].table),
+                    on: true,
+                    toggle: () => {},
+                    fixed: 'the table the bench reads is always drawn; overlays are the others',
+                  },
+                ]
+              : []),
+            ...idx.map((i) => ({
+              key: tableUid(tables[i].table),
+              label: conditionText(tables[i].table),
+              condition: conditionLabel(tables[i].table),
+              on: overlayIdx.includes(i),
+              toggle: () => toggleOverlay(i),
+            })),
+          ],
         };
       })
       .filter((g) => g.items.length > 0);

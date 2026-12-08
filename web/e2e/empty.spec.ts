@@ -114,21 +114,28 @@ test('disabled controls: a second condition frees the corner choices, and their 
   await expect(all).toHaveAttribute('aria-pressed', 'true');
 });
 
-test('disabled controls: the active device’s overlay box cannot be ticked, by mouse or key', async ({
+test('disabled controls: the table the bench reads cannot be ticked off the overlay, by mouse or key', async ({
   page,
 }) => {
   await page.goto('/');
   await loadDemo(page);
-  const box = page
-    .locator('nav[aria-label="loaded devices"] .dev', { hasText: 'nmos_demo' })
-    .locator('.dov input');
+  // A chart's overlay menu lists the table the bench reads, ticked, because it is always drawn.
+  // The entry keeps its place and the tab order, says why it cannot change, and does not.
+  const menu = page.locator('.grid .panel').first().locator('[data-overlay-menu]');
+  await menu.locator('summary').click();
+  const box = menu.locator('[data-overlay-fixed] input');
+  await expect(box).toBeChecked();
   await expect(box).toHaveAttribute('aria-disabled', 'true');
   await expect(box).toHaveAttribute('aria-description', /always drawn/);
+  await expect(menu.locator('[data-overlay-fixed]')).toHaveAttribute('title', /always drawn/);
   await box.click({ force: true });
-  await expect(box).not.toBeChecked();
+  await expect(box).toBeChecked();
+  await expect(page.locator('.why-disabled-note')).toHaveText(
+    'the table the bench reads is always drawn; overlays are the others',
+  );
   await box.focus();
   await page.keyboard.press('Space');
-  await expect(box).not.toBeChecked();
+  await expect(box).toBeChecked();
 });
 
 test('disabled controls: a reason given as a description opens when the control is clicked or pressed', async ({

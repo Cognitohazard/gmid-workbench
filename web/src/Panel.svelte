@@ -57,6 +57,8 @@
     label: string;
     /** The condition's key, as the header's chips carry it. */
     condition?: string;
+    /** Why this entry cannot be changed, when it cannot. */
+    fixed?: string;
     on: boolean;
     toggle: () => void;
   }
@@ -949,8 +951,19 @@
                   >
                 {/if}
                 {#each g.items as it (it.key)}
-                  <label class="ovitem" data-overlay-item data-condition={it.condition}
-                    ><input type="checkbox" checked={it.on} onchange={it.toggle} />
+                  <label
+                    class="ovitem"
+                    class:fixed={it.fixed}
+                    data-overlay-item
+                    data-condition={it.condition}
+                    data-overlay-fixed={it.fixed ? '' : undefined}
+                    title={it.fixed}
+                    ><input
+                      type="checkbox"
+                      checked={it.on}
+                      use:disabledWhy={it.fixed ? { reason: it.fixed, inline: true } : null}
+                      onchange={it.toggle}
+                    />
                     {it.label}</label
                   >
                 {/each}
@@ -1233,6 +1246,9 @@
       top: auto;
       min-width: 0;
     }
+  }
+  .ovitem.fixed {
+    color: var(--muted);
   }
   .ovgroup + .ovgroup {
     margin-top: 0.4rem;
