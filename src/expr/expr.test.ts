@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { createEngine } from './index';
+import { createEngine, syntaxAt } from './index';
 import { ExprError } from '../types';
 import type { Scope, Value } from '../types';
 
@@ -167,5 +167,23 @@ describe('createEngine — errors', () => {
   it('throws ExprError when an array is used as a ternary condition', () => {
     const a = new Float64Array([1, 2]);
     expect(() => eng.evaluate('a ? 1 : 2', scopeOf({ a }))).toThrow(ExprError);
+  });
+});
+
+describe('the minus sign as the display writes it', () => {
+  // A negative value copied from the app's display carries U+2212, not the hyphen.
+  it('reads U+2212 as the hyphen, in a literal, an operator and an exponent', () => {
+    const empty = scopeOf({});
+    for (const [typed, ascii] of [
+      ['−38.96u', '-38.96u'],
+      ['2*−1', '2*-1'],
+      ['1e−6', '1e-6'],
+      ['3 − 1', '3 - 1'],
+    ])
+      expect(eng.evaluate(typed, empty)).toBe(eng.evaluate(ascii, empty));
+  });
+
+  it('points at the same character where the parser refuses an expression with U+2212', () => {
+    expect(syntaxAt('−1 +')).toEqual(syntaxAt('-1 +'));
   });
 });

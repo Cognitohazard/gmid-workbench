@@ -18,7 +18,7 @@ import {
 } from '../corners';
 import { DEFAULT_TEMP_C, PHYS, UT, kelvin } from '../constants';
 import { strides } from '../grid';
-import { formatQuantity } from '../units';
+import { formatQuantity, withMinus } from '../units';
 import { HEADER_NAMES, unreadHeader, type ReadField } from '../parse';
 import {
   DERIVED_FORMS,
@@ -324,7 +324,8 @@ export function validate(table: DeviceTable): QAWarning[] {
     // A temperature the table did not declare is the default, and the finding says so: a cold
     // characterization read at 27 °C can sit past these limits and be valid data.
     const assumed = table.meta.filled?.includes('temp') ?? false;
-    const at = assumed ? `${tempC} °C (assumed: no readable # temp:)` : `${tempC} °C`;
+    const t = withMinus(String(tempC));
+    const at = assumed ? `${t} °C (assumed: no readable # temp:)` : `${t} °C`;
     const scale = PHYS.T / kelvin(tempC); // 1 @27 °C, >1 colder, <1 hotter
     const ceiling = GM_ID_CEILING * scale; // ~38.7@27, ~49.8@−40, ~29.2@125
     const unitError = GM_ID_UNIT_ERROR * scale; // ~45@27, temp-scaled

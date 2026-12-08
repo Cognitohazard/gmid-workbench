@@ -555,7 +555,7 @@ test('design sheet: a check reads by its label, in its display unit, and its scr
   // gain in dB, offset in mV, on both sides of the value.
   const gain = sp.locator('.srules tr[data-check="gain-spec"]');
   await expect(gain.locator('[data-note-toggle="gain-spec"]')).toHaveText('gain');
-  await expect(gain.locator('.rnum')).toHaveText(/^-?[\d.]+ dB \/ [\d.]+ dB$/);
+  await expect(gain.locator('.rnum')).toHaveText(/^[-−]?[\d.]+ dB \/ [\d.]+ dB$/);
   const offset = sp.locator('.srules tr[data-check="offset-spec"]');
   await expect(offset.locator('[data-note-toggle="offset-spec"]')).toHaveText('offset');
   await expect(offset.locator('.rnum')).toHaveText(/^[\d.]+ mV \/ [\d.]+ mV$/);
@@ -2569,7 +2569,7 @@ test('design sheet: each device’s operating point, the current at each held wi
   // enters at vdd leaves at ground. Listed per wire, not added up.
   const delivered = sp.locator('[data-delivered]');
   await expect(delivered).toContainText(
-    /^current delivered at each fixed wire: .*gnd -[\d.]+ µA.*vdd [\d.]+ µA/,
+    /^current delivered at each fixed wire: .*gnd −[\d.]+ µA.*vdd [\d.]+ µA/,
   );
 
   // Every wire's voltage and how it was found: a held wire, or the devices it was reached through.

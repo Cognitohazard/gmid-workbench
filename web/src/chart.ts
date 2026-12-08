@@ -344,12 +344,10 @@ export class ChartAdapter {
     // unlabelled gridlines; those null splits must map back to null, not the string "null".
     // A linear axis is written in one form, every tick with the prefix of the largest
     // (formatAxisTicks); a log axis spans decades, so each tick takes its own.
-    // A negative tick reads with the true minus sign, as the rest of the app writes one.
     const fmtTicks = (log: boolean) => (_u: uPlot, splits: number[]) =>
-      (log
+      log
         ? splits.map((v) => (Number.isFinite(v) ? formatTick(v, 3) : null))
-        : formatAxisTicks(splits)
-      ).map((t) => (t === null ? null : t.replace(/-/g, '−')));
+        : formatAxisTicks(splits);
     const opts: Options = {
       width: this.el.clientWidth || 800,
       height: this.el.clientHeight || 360,

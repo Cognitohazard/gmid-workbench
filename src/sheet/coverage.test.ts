@@ -581,7 +581,7 @@ describe('a gate on a shared node keeps its supply where the design is held', ()
       expect(base.held, hold).toEqual({});
       const said = base.warnings.find((w) => w.rule === 'sheet-solve')?.message;
       expect(said, hold).toMatch(
-        /a current balance must be zero where the design is sized — it reads -?[\d.]+ [pnµm]?A here \(tolerance [\d.]+ [pnµm]?A/,
+        /a current balance must be zero where the design is sized — it reads −?[\d.]+ [pnµm]?A here \(tolerance [\d.]+ [pnµm]?A/,
       );
       // The declaration is false where it was made: its own outcome, not a solve that failed.
       expect(base.solve, hold).toEqual({

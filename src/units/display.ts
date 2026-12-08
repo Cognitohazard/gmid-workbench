@@ -7,7 +7,16 @@
 //   - a fixed SI prefix on a quotient's denominator: `V/µs` for V/s.
 // Anything else is not a display unit of that quantity, and the value is shown in its own unit.
 
-import { formatQuantity, formatTick, isPureNumberUnit, parseSI, plainNumber } from './index';
+import {
+  asciiMinus,
+  formatQuantity,
+  formatTick,
+  isPureNumberUnit,
+  keptFigures,
+  parseSI,
+  plainNumber,
+  withMinus,
+} from './index';
 
 /** SI prefix → power of ten, as a display unit may fix one. */
 const PREFIX_POWER: Readonly<Record<string, number>> = {
@@ -72,9 +81,9 @@ export function displayConversion(
 
 /** The displayed number, without its unit: four significant figures, or two decimals in dB, so
  *  a gain just short of its limit never reads as equal to it. */
-function displayNumber(d: number, unit: string): string {
-  if (unit === 'dB') return (Math.round(d * 100) / 100).toString();
-  return String(Number(d.toPrecision(4)));
+function displayNumber(d: number, unit: string, trailing = false): string {
+  const n = unit === 'dB' ? Math.round(d * 100) / 100 : Number(d.toPrecision(4));
+  return withMinus(!trailing ? String(n) : unit === 'dB' ? n.toFixed(2) : keptFigures(n, 4));
 }
 
 /** A unit as a reader writes it: `ohm` → Ω, `sqrt(Hz)` → √Hz, `^2` → ², `deg` → °, `*` → ·, and nothing for a pure
@@ -93,7 +102,8 @@ export function spellUnit(u: string): string {
  * A value as a reader reads it: in its display unit where it has one (`23.5 dB`, `5 V/µs`), else
  * in engineering notation with its own unit (formatQuantity). `ratioBare` writes a ratio (V/V, 1/V,
  * 1) as the number alone, the unit set beside it; `spelled` writes the unit as a reader does
- * (spellUnit), for a value that is only read.
+ * (spellUnit), for a value that is only read; `trailing` keeps every significant figure (`0.5170`,
+ * not `0.517`), so values read side by side carry the same number of figures.
  */
 export function formatDisplay(
   v: number,
@@ -101,20 +111,24 @@ export function formatDisplay(
   display: string | undefined,
   ratioBare = false,
   spelled = false,
+  trailing = false,
 ): string {
   const c = displayConversion(unit, display);
   // A value the display unit cannot write (a gain of zero or below has no dB) reads in its own
   // unit, which says it is not in the display unit.
   const d = c?.to(v);
   if (c && d !== undefined && Number.isFinite(d))
-    return `${displayNumber(d, c.unit)} ${spelled ? spellUnit(c.unit) : c.unit}`;
+    return `${displayNumber(d, c.unit, trailing)} ${spelled ? spellUnit(c.unit) : c.unit}`;
   // A pure number is plain wherever it is read (`0.5176`). A ratio whose unit is read beside it
   // takes its prefix set off by a space (`517.6 m`).
   // A gain the display unit could not write keeps its unit, which says it is not in that unit.
   if (isPureNumberUnit(unit))
-    return c && unit !== '1' ? `${plainNumber(v, 4)} ${unit}` : plainNumber(v, 4);
-  if (ratioBare && !c && unit !== undefined && BARE_UNITS.has(unit)) return formatTick(v, 4);
-  return formatQuantity(v, spelled && unit !== undefined ? spellUnit(unit) : unit);
+    return c && unit !== '1'
+      ? `${plainNumber(v, 4, trailing)} ${unit}`
+      : plainNumber(v, 4, trailing);
+  if (ratioBare && !c && unit !== undefined && BARE_UNITS.has(unit))
+    return formatTick(v, 4, trailing);
+  return formatQuantity(v, spelled && unit !== undefined ? spellUnit(unit) : unit, 4, trailing);
 }
 
 /** The unit a field's label carries, spelled as a reader writes it: the display unit where it
@@ -150,7 +164,7 @@ export function parseDisplay(
 ): number {
   const c = displayConversion(unit, display);
   // A unit may be typed as the field shows it (`60°`, `5 nV/√Hz`) or as the sheet writes it.
-  const t = text.trim();
+  const t = asciiMinus(text.trim());
   if (!c) return parseSI(unwrite(t, unit), unit);
   // The display unit may also be typed with an ASCII u for µ (`V/us`).
   const suffix = [c.unit, spellUnit(c.unit), c.unit.replace('µ', 'u')].find((u) => t.endsWith(u));

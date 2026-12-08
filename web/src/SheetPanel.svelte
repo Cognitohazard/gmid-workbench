@@ -40,6 +40,7 @@
     unreadFormat,
     formatEng,
     formatSI,
+    withMinus,
     isPureNumberUnit,
     plainNumber,
     formatQuantity,
@@ -1213,7 +1214,7 @@
   /** A condition as the corner table writes it: its corner, then its temperature. */
   const condCell = (key: ConditionKey): string => {
     const parts = Object.entries(key).map(([k, v]) =>
-      k === 'corner' ? String(v) : k === 'temp' ? `${v}°C` : `${k} ${v}`,
+      k === 'corner' ? String(v) : k === 'temp' ? `${withMinus(String(v))}°C` : `${k} ${v}`,
     );
     return parts.length ? parts.join(' · ') : condLabel(key);
   };
@@ -2355,9 +2356,9 @@
   const provideText = (k: string, v: number): string =>
     QUANTITY_UNIT.get(k) === '' && Number.isFinite(v) ? plainNumber(v, 4) : fmt(v);
   /** A param's value as prose reads it: in its display unit where it has one, with its unit. */
-  const paramValueText = (name: string, v: number): string => {
+  const paramValueText = (name: string, v: number, trailing = false): string => {
     const p = cfg.params.find((q) => q.name === name);
-    return valueText(v, p?.unit, p?.displayUnit);
+    return valueText(v, p?.unit, p?.displayUnit, trailing);
   };
   /** One read beyond a device's table, from its record (SizingReport.outside): what was asked and
    *  what the table holds. Decided by the typed field, never from the error's wording. */
@@ -2389,7 +2390,7 @@
       .map(([k, v]) => {
         // A ratio reads as a plain number: an SI prefix on one (`200m`) reads as a length.
         const unit = QUANTITY_UNIT.get(k);
-        return [k, unit ? formatQuantity(v, unit) : String(Number(v.toPrecision(4)))];
+        return [k, formatQuantity(v, unit)];
       });
   /** The current the source holding each held wire delivers, in the run shown (NodesReport
    *  balance `delivered`). Listed per wire, never summed: the netlist does not say which is a
@@ -2432,9 +2433,10 @@
   const searchOf = (name: string): SolveRange | undefined =>
     result?.ranges?.find((r) => r.param === name);
 
+  // Every figure is kept, so the same value at sibling corners reads to the same figures.
   const rangeEndSolved = (e: RangeEndReport): string =>
     Object.entries(e.solved)
-      .map(([k, v]) => `${paramLabelOf(cfg, k)} ${paramValueText(k, v)}`)
+      .map(([k, v]) => `${paramLabelOf(cfg, k)} ${paramValueText(k, v, true)}`)
       .join(' · ');
   /** What a range-end chip says beside its verdict: where the held design's bias landed, where it
    *  is compliant there; otherwise why, in the core's words — the reason for its verdict, or, at an

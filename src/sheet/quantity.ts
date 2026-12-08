@@ -1,7 +1,7 @@
 // Numbers as a message quotes them: every value a finding's text carries goes through here, so a
 // reader sees engineering notation with the unit and never the float the engine computed.
 
-import { formatQuantity } from '../units';
+import { formatQuantity, withMinus } from '../units';
 
 /** A number with its unit, as a reader reads one: three significant digits, and an SI prefix
  *  joined to the unit. A value from a tenth up to one reads without a prefix (0.45 V, not
@@ -9,9 +9,6 @@ import { formatQuantity } from '../units';
  *  thousand reads as itself. */
 export const quantityText = (x: number, unit?: string, digits = 3): string =>
   withMinus(quantityDigits(x, unit, digits));
-
-/** A negative number as text reads it, with the minus sign and not the hyphen. */
-export const withMinus = (s: string): string => s.replace(/^-/, '−');
 
 const quantityDigits = (x: number, unit: string | undefined, digits: number): string => {
   const a = Math.abs(Number(x.toPrecision(digits)));

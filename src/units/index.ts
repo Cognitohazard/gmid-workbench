@@ -22,6 +22,22 @@ const SUFFIX_FACTORS: Readonly<Record<string, number>> = {
 // optional scientific exponent. Examples: 1.8, .5, 1e-7, 2.5E3, -3.
 const NUMBER_BODY = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/;
 
+/** The minus sign a reader reads (U+2212). The display formatters write it for a negative number
+ *  and the parsers read it as a hyphen, so a value shown in a field reads back as typed. */
+export const MINUS = '\u2212';
+
+/** Text with every minus sign as the ASCII hyphen a number parser reads. */
+export const asciiMinus = (s: string): string => s.replace(/\u2212/g, '-');
+
+/** A number's text with its sign as a reader reads it: the minus sign, not the hyphen. An exponent
+ *  keeps its hyphen: 2.5e-6 is notation for a positive number, not a negative one. */
+export const withMinus = (s: string): string => s.replace(/^-/, MINUS);
+
+/** A rounded number written to exactly `sig` significant figures, trailing zeros kept, never in
+ *  exponent form: 0.5170, 370.0, 12350. */
+export const keptFigures = (r: number, sig: number): string =>
+  Math.abs(r) >= 10 ** sig ? String(r) : r.toPrecision(sig);
+
 /**
  * Parse engineering notation into a plain number.
  *
@@ -34,7 +50,7 @@ export function parseEng(s: string): number {
   if (typeof s !== 'string') {
     throw new TypeError(`parseEng: expected string, got ${typeof s}`);
   }
-  const trimmed = s.trim();
+  const trimmed = asciiMinus(s.trim());
   if (trimmed === '') {
     throw new TypeError('parseEng: empty input');
   }
@@ -110,7 +126,7 @@ export function parseSI(s: string, unit?: string): number {
   if (typeof s !== 'string') {
     throw new TypeError(`expected text, got ${typeof s}`);
   }
-  const trimmed = s.trim();
+  const trimmed = asciiMinus(s.trim());
   if (trimmed === '') {
     throw new TypeError('empty: type a number');
   }
@@ -201,12 +217,19 @@ function formatLadder(x: number, sig: number, suffixes: readonly string[]): stri
   return p.number + p.prefix;
 }
 
+/** ladderParts for a reader: the SI ladder, and a true minus. */
+function siParts(x: number, sig: number, trailing = false): { number: string; prefix: string } {
+  const p = ladderParts(x, sig, SI_SUFFIXES, trailing);
+  return { number: withMinus(p.number), prefix: p.prefix };
+}
+
 /** formatLadder in two parts: the number, and the prefix that follows it — empty for a value
  *  that needs none and for one outside the ladder, which reads in scientific notation. */
 function ladderParts(
   x: number,
   sig: number,
   suffixes: readonly string[],
+  trailing = false,
 ): { number: string; prefix: string } {
   if (!Number.isFinite(x)) {
     // NaN / ±Infinity have no engineering suffix; render the JS string.
@@ -235,7 +258,8 @@ function ladderParts(
 
   const idx = ZERO_INDEX + exp3 / 3;
   if (idx >= 0 && idx < suffixes.length) {
-    return { number: sign + trimZeros(mantissa, safeSig), prefix: suffixes[idx] };
+    const n = trailing ? keptFigures(mantissa, safeSig) : trimZeros(mantissa, safeSig);
+    return { number: sign + n, prefix: suffixes[idx] };
   }
 
   // Out of suffix range: fall back to scientific notation with the same sig-figs.
@@ -259,26 +283,28 @@ export function formatEng(x: number, sig = 4): string {
  * Display only (axis ticks, labels) — does NOT round-trip through parseEng.
  */
 export function formatSI(x: number, sig = 4): string {
-  return formatLadder(x, sig, SI_SUFFIXES);
+  const p = siParts(x, sig);
+  return p.number + p.prefix;
 }
 
 /** A value with its unit as a reader reads one: the SI prefix joined to the unit and set off from
- *  the number — `900 mV`, `10 µA`. `sig` significant figures, as formatSI.
+ *  the number — `900 mV`, `10 µA`. `sig` significant figures, as formatSI; with `trailing`, all
+ *  of them are written (`370.0 mV`), so values read side by side carry the same figures.
  *
  *  A dimensionless value (no unit, `1`, or a ratio of like units: `V/V`, `A/A`) is a plain
  *  number and never takes a prefix, since a
  *  prefix with no unit after it reads as a unit (`517.9 m` is not metres): `0.5179`, `12`,
  *  `1500`. Only a magnitude a plain number cannot hold readably, below 0.001 or from a million
  *  up, is written with an exponent: `2.5e-6`. */
-export function formatQuantity(x: number, unit?: string, sig = 4): string {
-  if (isPureNumberUnit(unit)) return plainNumber(x, sig);
-  const p = ladderParts(x, sig, SI_SUFFIXES);
+export function formatQuantity(x: number, unit?: string, sig = 4, trailing = false): string {
+  if (isPureNumberUnit(unit)) return plainNumber(x, sig, trailing);
+  const p = siParts(x, sig, trailing);
   return `${p.number} ${p.prefix}${unit}`;
 }
 
 /** A dimensionless value as a plain number with `sig` significant figures (trailing zeros
- *  dropped), or with an exponent below 0.001 or from a million up. */
-export function plainNumber(x: number, sig = 4): string {
+ *  dropped, unless `trailing`), or with an exponent below 0.001 or from a million up. */
+export function plainNumber(x: number, sig = 4, trailing = false): string {
   if (!Number.isFinite(x)) return String(x);
   const s = Math.max(1, Math.floor(sig));
   // Rounded first, so the form is chosen on the number written: 999999.7 is 1e6, 0.00099996 is
@@ -288,9 +314,9 @@ export function plainNumber(x: number, sig = 4): string {
   const a = Math.abs(r);
   if (a < 1e-3 || a >= 1e6) {
     const [m, e] = r.toExponential(s - 1).split('e');
-    return `${String(Number(m))}e${Number(e)}`;
+    return withMinus(`${trailing ? m : String(Number(m))}e${Number(e)}`);
   }
-  return String(r);
+  return withMinus(trailing ? keptFigures(r, s) : String(r));
 }
 
 /** Whether a unit names a pure number: none, `1`, or a ratio of like units (`V/V`, `A/A`). */
@@ -300,8 +326,8 @@ export function isPureNumberUnit(unit: string | undefined): boolean {
 
 /** An axis tick as formatQuantity writes a value whose unit is in the axis title: the number, then
  *  its SI prefix set off by a space — `10 m`, `100 M`, `1`. `sig` significant figures. */
-export function formatTick(x: number, sig = 3): string {
-  const p = ladderParts(x, sig, SI_SUFFIXES);
+export function formatTick(x: number, sig = 3, trailing = false): string {
+  const p = siParts(x, sig, trailing);
   return p.prefix ? `${p.number} ${p.prefix}` : p.number;
 }
 
@@ -331,7 +357,7 @@ export function formatAxisTicks(
     // A tick that is zero but for rounding in the splits reads 0, not an exponent.
     const r = (v / f).toPrecision(sig);
     const n = Math.abs(v) < big * 1e-9 ? '0' : trailing ? r : String(Number(r));
-    return prefix && n !== '0' ? `${n} ${prefix}` : n;
+    return withMinus(prefix && n !== '0' ? `${n} ${prefix}` : n);
   });
 }
 
