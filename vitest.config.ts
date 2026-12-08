@@ -7,6 +7,13 @@ export default defineConfig({
     include: ['src/**/*.test.ts', 'web/src/**/*.test.ts'],
     environment: 'node',
   },
+  // Transform TypeScript with fixed options rather than the nearest tsconfig (given as text, Vite
+  // reads no tsconfig at all): the web app's extends a package the core job does not install.
+  esbuild: {
+    tsconfigRaw: JSON.stringify({
+      compilerOptions: { target: 'es2022', useDefineForClassFields: true },
+    }),
+  },
   resolve: {
     alias: { '@gmid/mostab-core': fileURLToPath(new URL('./src/index.ts', import.meta.url)) },
   },
