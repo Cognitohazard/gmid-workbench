@@ -105,8 +105,3 @@ export function worstSeverity(warnings: readonly QAWarning[]): Severity | undefi
   if (warnings.some((w) => w.severity === 'warning')) return 'warning';
   return warnings.length ? 'info' : undefined;
 }
-
-/** What the findings of several tables are called together, by the most severe among them. */
-export function severityWord(sev: Severity | undefined): string {
-  return sev === 'error' ? 'errors' : sev === 'warning' ? 'warnings' : 'notes';
-}

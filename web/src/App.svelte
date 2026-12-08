@@ -119,7 +119,7 @@
     REGISTRY_VERSION,
   } from './families';
   import ProcessSwitch from './ProcessSwitch.svelte';
-  import { qaCountText, qaLines, severityWord, worstSeverity } from './qalines';
+  import { qaCountText, qaLines, worstSeverity } from './qalines';
   import {
     asks,
     bindingFor,
@@ -1513,34 +1513,29 @@
     ...otherDeviceNotes,
     ...libraryNotes,
   ]);
-  /** The other loaded tables that carry findings of their own, to open from the list. */
+  /** The other loaded tables that carry findings of their own, named on the QA line to read. */
   const qaOthers = $derived(
     tables.flatMap((t, i) => (i !== activeIdx && t.warnings.length ? [{ i, t }] : [])),
   );
   /** The most severe finding the summary counts, for its mark: an error never reads as a warning. */
   const qaWorst = $derived(worstSeverity(qaItems));
-  /** The summary's count, split where a narrow window may cut it: the counts by severity are
-   *  always shown whole, what the lines fold may be cut short. */
-  const qaCount = $derived.by(() => {
-    const t = qaCountText(qaItems);
-    const i = t.indexOf(' (');
-    return i < 0 ? { head: t, fold: '' } : { head: t.slice(0, i), fold: t.slice(i) };
-  });
-  /** What the summary says of the other tables, after the table the bench reads. */
-  const qaOthersText = $derived(
-    tables.length > 1
-      ? ` · ${qaOthers.length ? `${qaOthers.length} other ${qaOthers.length === 1 ? 'table has' : 'tables have'} ${severityWord(worstSeverity(qaOthers.flatMap((o) => o.t.warnings)))}` : 'the other tables are clean'}`
-      : '',
+  /** Said after the count when every other table is clean; a table with findings is named with
+   *  its count at the right of the line instead. */
+  const qaCleanText = $derived(
+    tables.length > 1 && !qaOthers.length ? ' · the other tables are clean' : '',
   );
-  /** The part of the summary after the count. A flex item drops a leading space, so it starts
-   *  with a no-break one. */
-  const qaTail = $derived((qaCount.fold + qaOthersText).replace(/^ /, '\u00a0'));
-  /** The whole summary line, for the tooltip of a line the window cuts short. */
+  /** The whole summary line, for the toggle's tooltip. */
   const qaSummary = $derived(
     device
-      ? `${tables.length} ${tables.length === 1 ? 'table' : 'tables'} checked · ${deviceKey(device)}: ${qaCountText(qaItems)}${qaOthersText}`
+      ? `${tables.length} ${tables.length === 1 ? 'table' : 'tables'} checked · ${deviceKey(device)}: ${qaCountText(qaItems)}${qaCleanText}`
       : '',
   );
+  /** Another table as the QA line names it: its condition when it is the same device as the
+   *  table read now ("ff@85"), else its device and condition. */
+  const otherTableLabel = (t: DeviceTable): string =>
+    primaryDevice && deviceOf(tableUid(t)) === primaryDevice
+      ? conditionLabel(t)
+      : `${t.id.device} ${conditionLabel(t)}`;
   /** The QA summary is one line until it is clicked open, whatever it says: the count and the
    *  warning mark say there is something to read, and the list never pushes the bench down on
    *  its own. */
@@ -2240,34 +2235,46 @@
        under "details" beside the viewer's device select. -->
   {@const n = qaItems.length}
   <div class="qa sum" class:open={qaOpen} data-qa>
-    <button
-      type="button"
-      class="qahead"
-      aria-expanded={qaOpen}
-      aria-controls="qa-list"
-      onclick={() => (qaOpen = !qaOpen)}
-      title={`${qaSummary} — the QA findings of the bench`}
-      data-qa-toggle
-    >
-      <span class="tw" aria-hidden="true">{qaOpen ? '▾' : '▸'}</span>
-      <strong>QA</strong>
-      <span
-        class="g {qaWorst === 'error' ? 'fail' : n ? 'near' : 'ok'}"
-        aria-hidden="true"
-        data-qa-mark={qaWorst ?? 'clean'}>{qaWorst === 'error' ? '✗' : n ? '≈' : '✓'}</span
+    <!-- The summary, then each other table with findings, named with its count, at the right;
+         a narrow window wraps the line rather than cutting a count. -->
+    <div class="qarow">
+      <button
+        type="button"
+        class="qahead"
+        aria-expanded={qaOpen}
+        aria-controls="qa-list"
+        onclick={() => (qaOpen = !qaOpen)}
+        title={`${qaSummary} — the QA findings of the table read now`}
+        data-qa-toggle
       >
-      <!-- Three parts, so a window too narrow for the line cuts the device's name and the other
-           tables short, never the count. -->
-      <span class="qasum"
-        ><span class="qat"
+        <span class="tw" aria-hidden="true">{qaOpen ? '▾' : '▸'}</span>
+        <strong>QA</strong>
+        <span
+          class="g {qaWorst === 'error' ? 'fail' : n ? 'near' : 'ok'}"
+          aria-hidden="true"
+          data-qa-mark={qaWorst ?? 'clean'}>{qaWorst === 'error' ? '✗' : n ? '≈' : '✓'}</span
+        >
+        <span class="qasum"
           >{tables.length}
           {tables.length === 1 ? 'table' : 'tables'} checked ·
-          <span class="device" data-device>{deviceKey(device)}</span></span
-        ><span class="qac" data-qa-count>: {qaCount.head}</span><span class="qao">{qaTail}</span
-        ></span
-      >
-      <span class="qahint">{qaOpen ? 'click to close' : 'click to open'}</span>
-    </button>
+          <span class="device" data-device>{deviceKey(device)}</span><span class="qac" data-qa-count
+            >: {qaCountText(qaItems)}</span
+          >{qaCleanText}</span
+        >
+        <span class="qahint">{qaOpen ? 'click to close' : 'click to open'}</span>
+      </button>
+      {#if qaOthers.length}
+        <span class="qaothers">
+          {#each qaOthers as o (o.i)}<button
+              type="button"
+              class="qaother {worstSeverity(o.t.warnings)}"
+              onclick={() => select(o.i)}
+              title={`read ${deviceKey(o.t.table)} now`}
+              data-qa-other>{otherTableLabel(o.t.table)}: {qaCountText(o.t.warnings)}</button
+            >{/each}
+        </span>
+      {/if}
+    </div>
     <div id="qa-list" class="qalist" hidden={!qaOpen}>
       {#if !qaItems.length}<span class="w none" data-qa-none
           >No findings for the table read now.</span
@@ -2278,13 +2285,6 @@
           title={l.title}
           ><span class="g" aria-hidden="true">{l.severity === 'error' ? '✗' : '≈'}</span
           >{@html l.html}</span
-        >{/each}
-      {#each qaOthers as o (o.i)}<button
-          type="button"
-          class="w warning qaother"
-          onclick={() => select(o.i)}
-          title="make this the active table"
-          data-qa-other>{deviceKey(o.t.table)}: {qaCountText(o.t.warnings)}</button
         >{/each}
     </div>
   </div>
@@ -2955,7 +2955,6 @@
     font-family: var(--sans);
   }
   .qahint {
-    margin-left: auto;
     font-size: 0.75rem;
     color: var(--muted);
   }
@@ -2977,11 +2976,38 @@
     content: none;
   }
 
+  /* The toggle, then the other tables' counts at the right; wraps rather than cutting. */
+  .qarow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: var(--s-3);
+    padding-right: var(--s-3);
+  }
+  .qaothers {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0 var(--s-3);
+    margin-left: auto;
+    font-size: 0.8125rem;
+  }
+  .qaothers .qaother {
+    white-space: nowrap;
+    color: var(--near);
+  }
+  .qaothers .qaother.error {
+    color: var(--fail);
+  }
+  .qaothers .qaother.info {
+    color: var(--muted);
+  }
   .qahead {
     display: flex;
+    flex: 0 1 auto;
+    min-width: 0;
     gap: var(--s-2);
     align-items: baseline;
-    width: 100%;
     min-height: 1.625rem;
     box-sizing: border-box;
     padding: var(--s-1) var(--s-3);
@@ -3011,25 +3037,6 @@
   .qahead .tw {
     color: var(--muted);
     width: 1em;
-  }
-  /* One line at every width: a summary longer than the window ends in an ellipsis, and the whole
-     of it is the button's name and tooltip; the list it opens says the rest. */
-  .qahead .qat,
-  .qahead .qao {
-    flex: 0 1 auto;
-    min-width: 0;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .qahead .qac {
-    flex: 0 0 auto;
-    white-space: nowrap;
-  }
-  .qahead .qasum {
-    display: flex;
-    flex: 0 1 auto;
-    min-width: 0;
   }
   .qahead .g.fail {
     color: var(--fail);

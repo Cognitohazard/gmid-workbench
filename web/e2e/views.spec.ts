@@ -45,7 +45,7 @@ test('the QA summary is one line that opens and closes on click', async ({ page 
   await expect(qa.locator('.qalist')).toBeVisible();
 });
 
-test('the QA summary stays one line when several tables have findings; opened, its lines read from the left', async ({
+test('the QA line names each other table with findings and its count, at the right; opened, its lines read from the left', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -57,43 +57,46 @@ test('the QA summary stays one line when several tables have findings; opened, i
   const qa = page.locator('[data-qa]');
   const toggle = qa.locator('[data-qa-toggle]');
   await expect(toggle).toContainText('2 tables checked');
-  await expect(toggle).toContainText('1 other table has notes');
+  // The other table is named on the line with its count, at the right, and reads it on a click.
+  const other = qa.locator('[data-qa-other]');
+  await expect(other).toHaveCount(1);
+  await expect(other).toHaveText('nmos_demo tt: 1 note (4 lengths)');
+  await expect(toggle).not.toContainText('other table');
   // Still one closed line: nothing pushes the views down until the reader asks.
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await expect(qa.locator('.qalist')).toBeHidden();
   expect((await qa.boundingBox())!.height).toBeLessThanOrEqual(30);
+  const row = (await qa.boundingBox())!;
+  const ob = (await other.boundingBox())!;
+  expect(row.x + row.width - (ob.x + ob.width)).toBeLessThan(24); // at the right
   const tabs = page.locator('.approw');
   const below = (await tabs.boundingBox())!.y;
 
-  // Opened, every line starts at the list's left edge: the findings, the link to the other
-  // table, and the provenance of the table read now, which is a short note, not a table.
+  // Opened, the findings start at the list's left edge, and the table's provenance is not there.
   await toggle.click();
   const lines = qa.locator('.qalist > .w');
   await expect(lines.first()).toBeVisible();
   const left = (await lines.first().boundingBox())!.x;
-  const other = qa.locator('[data-qa-other]');
-  await expect(other).toHaveCount(1);
-  const box = (await other.boundingBox())!;
-  expect(Math.abs(box.x - left)).toBeLessThan(2);
-  const text = await other.evaluate((el) => {
-    const r = document.createRange();
-    r.selectNodeContents(el);
-    return r.getBoundingClientRect().x;
-  });
-  expect(Math.abs(text - left)).toBeLessThan(2);
-  // The table's provenance is not in the QA block.
+  for (const b of await lines.all())
+    expect(Math.abs((await b.boundingBox())!.x - left)).toBeLessThan(2);
   await expect(qa.locator('[data-provenance]')).toHaveCount(0);
   // It moves the views down only while it is open.
   expect((await tabs.boundingBox())!.y).toBeGreaterThan(below);
   await toggle.click();
   await expect.poll(async () => (await tabs.boundingBox())!.y).toBe(below);
 
-  // On a phone the closed summary is still one line: cut short with an ellipsis, the whole of it
-  // in the button's name and tooltip.
+  // On a phone the line wraps rather than cutting: every count is shown whole.
   await page.setViewportSize({ width: 400, height: 800 });
-  await expect.poll(async () => (await qa.boundingBox())!.height).toBeLessThanOrEqual(30);
-  await expect(toggle).toHaveAttribute('title', /2 tables checked .* 1 other table has notes/);
-  await expect(toggle).toHaveAccessibleName(/1 other table has notes/);
+  for (const el of [qa.locator('[data-qa-count]'), other]) {
+    const b = (await el.boundingBox())!;
+    expect(b.x + b.width).toBeLessThanOrEqual(401);
+    expect(await el.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
+  }
+  await expect(other).toHaveText('nmos_demo tt: 1 note (4 lengths)');
+
+  // A click on the other table reads it.
+  await other.click();
+  await expect(qa.locator('[data-device]')).toContainText('nmos_demo');
 });
 
 test('the views are 32 px tabs; the sizer and the picker each take the full width', async ({
@@ -179,7 +182,7 @@ test('the QA summary counts the device’s findings and opens to another table�
   const qa = page.locator('[data-qa]');
   await expect(qa.locator('[data-qa-toggle]')).toContainText('2 tables checked');
   await expect(qa.locator('.qalist')).toContainText('2 loaded tables claim "nmos_demo" at tt');
-  // The other table's findings are one click away from the list.
+  // The other table is named on the QA line with its count, one click from being read.
   const other = qa.locator('[data-qa-other]');
   await expect(other).toHaveCount(1);
   await expect(other).toContainText('1 note (4 lengths)');
@@ -208,7 +211,7 @@ test('a table QA finds nothing in reads clean, closed, and opens to its provenan
   await expect(await deviceDetails(page)).toContainText('nmos_clean');
 });
 
-test('closed, the QA summary marks an error as an error, counts each severity, and a phone still shows the count', async ({
+test('closed, the QA summary marks an error as an error, counts each severity, and a phone shows the count whole', async ({
   page,
 }) => {
   // The gate-voltage column written in millivolts: the data check reports an error, not a
@@ -234,14 +237,16 @@ test('closed, the QA summary marks an error as an error, counts each severity, a
   await expect(qa.locator('[data-qa-mark]')).toHaveAttribute('data-qa-mark', 'error');
   await expect(qa.locator('[data-qa-mark]')).toHaveText('✗');
   // Each severity under its own word: the error, the warnings, and the note.
-  await expect(qa.locator('[data-qa-count]')).toHaveText(': 1 error, 2 warnings, 1 note');
+  await expect(qa.locator('[data-qa-count]')).toHaveText(
+    ': 1 error, 2 warnings, 1 note (10 findings across lengths)',
+  );
   await expect(toggle).toHaveAccessibleName(/1 error/);
 
-  // On a phone the line is cut short before the count is: the count is shown whole.
+  // On a phone the line wraps rather than cutting: the count is shown whole.
   await page.setViewportSize({ width: 400, height: 800 });
-  await expect.poll(async () => (await qa.boundingBox())!.height).toBeLessThanOrEqual(30);
   const count = qa.locator('[data-qa-count]');
-  const [c, t] = [(await count.boundingBox())!, (await toggle.boundingBox())!];
-  expect(c.x + c.width).toBeLessThanOrEqual(t.x + t.width);
+  await expect(count).toHaveText(': 1 error, 2 warnings, 1 note (10 findings across lengths)');
+  const c = (await count.boundingBox())!;
+  expect(c.x + c.width).toBeLessThanOrEqual(401);
   expect(await count.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
 });
