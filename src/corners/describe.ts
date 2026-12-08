@@ -610,7 +610,7 @@ export function conditionIssueText(
     case 'no-design':
       return issue.reason === 'no-design-at-base'
         ? said([
-            t`The engine did not run ${where}, because ${noDesignClause()}.`,
+            t`The engine did not run ${where}, because ${noDesignClause(design)}.`,
             ...issue.on.flatMap((r) => {
               const i = design && pointedAt(r, design);
               return i ? [designLine(i)] : [];

@@ -341,6 +341,7 @@ test('design sheet: a composed child sizes against a chosen loaded device (multi
   await expect(sp2.locator('.suse', { hasText: 'cs' }).locator('.dsel')).toContainText(
     'not loaded',
   );
+  await expect(sp2.locator('[data-feasibility]')).toContainText('undetermined: load nmos_half');
 
   expect(errors).toEqual([]);
 });

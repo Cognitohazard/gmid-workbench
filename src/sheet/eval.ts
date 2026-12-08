@@ -103,6 +103,7 @@ import {
   type Item,
   type Verdict,
   type ItemRef,
+  type NotReadData,
   type RelationField,
   type SearchData,
   type SearchEnd,
@@ -1486,7 +1487,7 @@ function evalBlocks(
     // format this app does not read, composition nested too deep, or a device table that does not
     // resolve. Its report holds one item, its own sheet item, failed as not read; a reference
     // carries the sheet it names, so the block's own list and its parent's give one sentence.
-    const notEvaluated = (message: string): void => {
+    const notEvaluated = (message: string, device?: NotReadData['device']): void => {
       warn({ rule: 'sheet-block', severity: 'error', message, location: block.name });
       reports.push({
         name: block.name,
@@ -1510,7 +1511,13 @@ function evalBlocks(
                       message,
                       field: { name: 'ref', value: block.ref, problem: 'no-sheet' },
                     }
-                  : { why: 'field', where: block.name, message, entry: 'block' },
+                  : {
+                      why: 'field',
+                      where: block.name,
+                      message,
+                      entry: 'block',
+                      ...(device ? { device } : {}),
+                    },
             },
           },
         ],
@@ -1555,7 +1562,14 @@ function evalBlocks(
       childTable = resolveDevice?.(block.device);
       if (childTable === undefined) {
         const named = resolveDevice?.nameOf?.(block.device) ?? block.device;
-        notEvaluated(`block "${block.name}": device "${named}" did not resolve`);
+        notEvaluated(`block "${block.name}": device "${named}" did not resolve`, {
+          binding: block.device,
+          name: named,
+        });
+        // What the block would publish follows from it: withheld, so what reads it says so rather
+        // than reading as a name the sheet does not define.
+        for (const key of srcDoc.provides ?? [])
+          withheld.set(joinProvide(block.name, key), block.name);
         continue;
       }
     }

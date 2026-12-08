@@ -88,6 +88,7 @@
     type Verdict,
     VERDICT_WORDS,
     verdictText,
+    unloadedDevice,
     describe as describeItem,
     failsBrief,
     findingLines,
@@ -642,6 +643,17 @@
   const loadWords = $derived(
     missingDevices.length ? `load ${andWords(missingDevices.map((m) => m.name))}` : '',
   );
+  /** What the verdict word carries after it while the design is undetermined for want of a table:
+   *  ": load pmos_demo · demo_c". A decided verdict reads as it always does; the load prompt is
+   *  then the line under it. */
+  const loadContext = (v: string | undefined): string =>
+    loadWords && v === 'undetermined' ? `: ${loadWords}` : '';
+  /** The verdict as the panel reads it under the load prompt: the blocks the prompt names are
+   *  said there once, so their own sentences are not repeated here. */
+  const promptedVerdict = <V extends Verdict<AnyVerdict> | undefined>(v: V): V =>
+    v && missingDevices.length
+      ? ({ ...v, failed: v.failed.filter((f) => !unloadedDevice(f)) } as V)
+      : v;
   /** The reference run's numbers. Absent when a condition was refused before the engine ran —
    *  and then NOTHING fabricates one: the panel shows what it could not evaluate instead. */
   const result = $derived<SheetResult | undefined>(refRun?.result);
@@ -800,7 +812,9 @@
     }
     return distinct(lines);
   };
-  const reasonLines = $derived(reasonOf(shownVerdict, result?.items, result?.rangeEnds));
+  const reasonLines = $derived(
+    reasonOf(promptedVerdict(shownVerdict), result?.items, result?.rangeEnds),
+  );
   /** The run on screen when it started and did not complete: its values are partial. */
   const partialRun = $derived(
     refRun && refRun.state === 'not-evaluated' && refRun.result ? refRun : undefined,
@@ -949,12 +963,14 @@
       );
     // The word of the sized design's verdict (ConditionAggregate.verdict), never another — or,
     // where it is undetermined for want of a device's table, what to load.
-    const verdict = loadWords || VERDICT_WORDS[agg.verdict?.verdict ?? 'not-calculated'];
-    if (!agg.base) return verdict;
-    if (multi) return `${verdict} at ${condLabel(agg.base)}`;
+    const v = agg.verdict?.verdict;
+    const verdict = VERDICT_WORDS[v ?? 'not-calculated'];
+    const load = loadContext(v);
+    if (!agg.base) return verdict + load;
+    if (multi) return `${verdict} at ${condLabel(agg.base)}${load}`;
     return nominalKey && sameCondition(agg.base, nominalKey)
-      ? verdict
-      : `${verdict} · sized at ${condLabel(agg.base)}`;
+      ? verdict + load
+      : `${verdict} · sized at ${condLabel(agg.base)}${load}`;
   });
   const feasClass = $derived(
     holding ? POINT_CLASS[heldCentre?.state ?? 'not-run'] : FEAS_CLASS[agg.feasibility],
@@ -1112,7 +1128,8 @@
    *  has no answer, with its state, and what binds at the design point. The engine's full text
    *  for the row (runDetail) is one click away. */
   const runSummary = (r: ConditionRun): string => {
-    if (r.design === 'sized' && loadWords) return loadWords;
+    if (r.design === 'sized' && loadContext(r.result?.verdict?.verdict))
+      return `${VERDICT_WORDS.undetermined}${loadContext(r.result?.verdict?.verdict)}`;
     if (r.state === 'not-evaluated' && r.points[0].state !== 'does-not-comply')
       return POINT_TEXT['not-run'];
     if (r.points[0].error) return pointWord(r.points[0]);
@@ -3042,7 +3059,7 @@
                 : CONTROL_HELP.feasBadge}
             data-feasibility
             data-verdict={v ?? 'not-calculated'}
-            >{look.glyph} {loadWords || VERDICT_WORDS[v ?? 'not-calculated']}</span
+            >{look.glyph} {VERDICT_WORDS[v ?? 'not-calculated']}{loadContext(v)}</span
           >
           {#if !holding && agg.base && nominalKey && !sameCondition(agg.base, nominalKey)}
             <span class="sheldat" data-badge-stamp>sized at {condLabel(agg.base)}</span>
@@ -3990,7 +4007,12 @@
       {#if res.rangeEnds?.length}
         <!-- The design point's entry reads the same point the compliance count reads. -->
         {@const dpt = refRun?.points[0]}
-        {@const dv = dpt ? POINT_WORD[dpt.state] : 'not-calculated'}
+        <!-- A centre with no answer whose design verdict is decided reads that verdict. -->
+        {@const dv = !dpt
+          ? 'not-calculated'
+          : dpt.state === 'no-answer' && dpt.verdict
+            ? dpt.verdict.verdict
+            : POINT_WORD[dpt.state]}
         {@const dlook = lookOf(dv === 'not-calculated' ? undefined : dv)}
         {@const dline =
           dpt?.state === 'complies' ? undefined : dpt?.error ? undefined : reasonLines[0]}
@@ -4001,10 +4023,12 @@
           <!-- The design point is a corner too: the compliance count includes it, so the list
                does. -->
           <span class="sedge" data-design-point data-verdict={dv}>
-            <span class="vbadge {dlook.cls}">{dlook.glyph} {loadWords || VERDICT_WORDS[dv]}</span>
+            <span class="vbadge {dlook.cls}"
+              >{dlook.glyph} {VERDICT_WORDS[dv]}{loadContext(dv)}</span
+            >
             {designPointName(res.values)}
             {#if missingDevices.length}<i data-load-short
-                >{missingDevices.map((m) => `${m.name}: ${m.blocks.join(', ')}`).join('; ')}</i
+                >· blocks {missingDevices.flatMap((m) => m.blocks).join(', ')}</i
               >{:else if dline}<i>{@render line(dline)}</i>{:else if dpt?.error}<i>{dpt.error}</i
               >{/if}
           </span>

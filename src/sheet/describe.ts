@@ -55,6 +55,7 @@ import type {
   Verdict,
   WithheldOn,
 } from './states';
+import { verdictOf } from './states';
 import { incompleteOn } from './states';
 import type { StructureFinding, StructureProblem } from './gate';
 import type { ProofReason } from './proof';
@@ -2378,8 +2379,13 @@ export const pointedAt = (r: ItemRef, design: readonly Item[]): Item | undefined
   );
 
 /** The clause every text that says the design point gives no design to run on is written with:
- *  a range end not calculated or not run, a held condition not run, and the condition issue. */
-export const noDesignClause = (): Line => t`the design point has no design`;
+ *  a range end not calculated or not run, a held condition not run, and the condition issue. Given
+ *  the design point's items, it says what they show: that it has no design only where that is
+ *  proved (its verdict is infeasible), else that it is undetermined. */
+export const noDesignClause = (design?: readonly Item[]): Line =>
+  design && verdictOf(design).verdict !== 'infeasible'
+    ? t`the design point is ${VERDICT_WORDS.undetermined}`
+    : t`the design point has no design`;
 
 /** Why a range end is not calculated, from the design point's items its pointers name: the design
  *  point has no design (noDesignClause) where one of them failed for a cause other than
@@ -2397,7 +2403,7 @@ export function designReason(on: readonly WithheldOn[], design: readonly Item[])
     i.status === 'failed' &&
     i.cause.kind === 'not-determined' &&
     i.cause.data.why === 'assumed-level';
-  if (items.some((i) => i.status === 'failed' && !determined(i))) return noDesignClause();
+  if (items.some((i) => i.status === 'failed' && !determined(i))) return noDesignClause(design);
   if (items.some((i) => determined(i) && !assumed(i)))
     return t`the statements of the sheet do not determine one design`;
   if (items.some(assumed)) return t`the design point rests on an assumed level`;
@@ -2581,8 +2587,28 @@ export function verdictText(
   // Without the lead, a reader that names the verdict itself gives a top-level item's own text, so
   // only an item inside a block (told in full in that block) and a range end's malformed entry
   // (which has no text of its own) are said here, as a sentence of their own.
+  // A block whose device has no table to size on: one clause for each device, naming every block
+  // sized on it and the one fix, loading that table. What follows from those blocks is withheld,
+  // and says so in its own list; it names no fix of its own.
+  const unloaded = new Map<string, string[]>();
+  for (const f of v.verdict === 'undetermined' ? v.failed.map(rooted) : []) {
+    const device = unloadedDevice(f);
+    if (device) unloaded.set(device, [...(unloaded.get(device) ?? []), f.path.join('.')]);
+  }
+  for (const [device, blocks] of unloaded) {
+    const which =
+      blocks.length > 1
+        ? t`blocks ${andLines(blocks.map((b) => [nm(b)]))} are`
+        : t`block ${nm(blocks[0])} is`;
+    lines.push(
+      lead
+        ? t`The verdict is ${VERDICT_WORDS.undetermined}, because no table of ${nm(device)} is loaded, and ${which} sized on it. Load a table of ${nm(device)}.`
+        : t`No table of ${nm(device)} is loaded, and ${which} sized on it. Load a table of ${nm(device)}.`,
+    );
+  }
   if (v.verdict === 'undetermined')
     for (const f of v.failed.map(rooted)) {
+      if (unloadedDevice(f)) continue;
       if (!lead && f.end === undefined && !f.path.length) continue;
       const clause =
         f.end !== undefined
@@ -2596,6 +2622,11 @@ export function verdictText(
     }
   return distinctLines(lines);
 }
+
+/** The device a failed block names that has no table to size on, as the resolver names it: the
+ *  one cause whose fix is loading a table (see NotReadData.device). */
+export const unloadedDevice = (f: { readonly cause: Cause }): string | undefined =>
+  f.cause.kind === 'not-read' ? f.cause.data.device?.name : undefined;
 
 /** What a held point or range end that was not run is shown: its own word, and why. */
 export const notAskedText = (what: 'range end' | 'held point', name: string): FindingText =>

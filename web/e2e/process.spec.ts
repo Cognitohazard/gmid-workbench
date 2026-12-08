@@ -285,15 +285,23 @@ test('a block whose device is not loaded: the sheet asks for it, and runs again 
   // reason follows the action.
   const badge = sp.locator('[data-feasibility]').first();
   await expect(badge).toHaveAttribute('data-verdict', 'undetermined');
-  await expect(badge).toContainText('load pmos_demo · demo_c');
+  await expect(badge).toContainText('undetermined: load pmos_demo · demo_c');
   const prompt = sp.locator('[data-load-prompt]');
   await expect(prompt).toContainText('Load pmos_demo · demo_c: blocks ldr and ld are sized on it.');
   await expect(sp.locator('[data-verdict-sentence]')).toContainText('Undetermined at tt');
-  await expect(sp.locator('[data-verdict-sentence]')).toContainText('cannot read block ldr');
+  // The verdict line names the load once, in the prompt: no block's own "cannot read" sentence,
+  // and no fix of a consequence ("Define …"). A cause of its own, the bias part's length, stays.
+  await expect(sp.locator('[data-verdict-sentence]')).not.toContainText('cannot read block');
+  await expect(sp.locator('[data-verdict-sentence]')).not.toContainText('Define');
+  await expect(sp.locator('[data-verdict-sentence]')).toContainText('outside its table');
   const centre = sp.locator('[data-design-point]').first();
   await expect(centre).toHaveAttribute('data-verdict', 'undetermined');
-  await expect(centre).toContainText('load pmos_demo · demo_c');
-  await expect(centre.locator('[data-load-short]')).toHaveText('pmos_demo · demo_c: ldr, ld');
+  await expect(centre).toContainText('undetermined: load pmos_demo · demo_c');
+  await expect(centre.locator('[data-load-short]')).toHaveText('· blocks ldr, ld');
+  // A range end waiting on it says the design point is undetermined, not that it has no design.
+  await expect(sp.locator('[data-range-end]').first()).toContainText(
+    'because the design point is undetermined',
+  );
   expect(await sp.innerText()).not.toContain('family:');
 
   // Its Load tables is the header's: it opens the same picker. Loaded, the sheet runs again.
@@ -304,6 +312,60 @@ test('a block whose device is not loaded: the sheet asks for it, and runs again 
   await expect(prompt).toHaveCount(0);
   await expect(badge).not.toContainText('load');
   await expect(sp.locator('[data-verdict-sentence]')).not.toContainText('cannot read block ldr');
+});
+
+test('a block whose device is not loaded, beside a requirement that fails: non-compliant, and the prompt stays', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await load(page, 'proc-a-nmos');
+  // A sheet whose own requirement fails whatever its load block would give, and whose load block
+  // names a device that is not loaded.
+  const doc = {
+    title: 'Gain with a missing load',
+    formatVersion: 2,
+    nodes: 'none',
+    polarity: 'n',
+    params: [
+      { name: 'L', value: 5e-7 },
+      { name: 'A_min', value: 1e9 },
+    ],
+    givens: { L: 'L', gm_id: '12', id: '2e-5', vds: '0.5' },
+    equations: [{ name: 'A', expr: 'gm_gds' }],
+    checks: [{ id: 'gain', kind: 'spec', lhs: 'A', op: '>=', rhs: 'A_min' }],
+    blocks: [
+      {
+        name: 'ld',
+        device: 'family:["demo_c","pmos_demo","p"]',
+        doc: {
+          title: 'load',
+          polarity: 'p',
+          params: [],
+          givens: { L: '5e-7', gm_id: '10', id: '2e-5', vds: '0.5' },
+          equations: [],
+          checks: [],
+        },
+      },
+    ],
+  };
+  await page.locator('.load input[type=file]').setInputFiles({
+    name: 'missing-load.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(doc)),
+  });
+  await addSheet(page);
+  const sp = page.locator('.grid .panel').last();
+  await pickSheet(sp, 'Gain with a missing load');
+
+  // The verdict is the engine's, and comes first: non-compliant, as runSheet gives it. The badge
+  // reads as it always does; the load prompt is the line under it.
+  const badge = sp.locator('[data-feasibility]').first();
+  await expect(badge).toHaveAttribute('data-verdict', 'non-compliant');
+  await expect(badge).not.toContainText('load');
+  await expect(sp.locator('[data-load-prompt]')).toContainText(
+    'Load pmos_demo · demo_c: block ld is sized on it.',
+  );
+  await expect(sp.locator('[data-load-prompt] [data-load-missing]')).toBeVisible();
 });
 
 test('before the switch: listed in the popover; no device to move to: refused with why', async ({

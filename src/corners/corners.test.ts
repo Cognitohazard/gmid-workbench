@@ -6,6 +6,7 @@
 // forms — gm/gds = (gm/ID)·VA with VA = VA_PER_L·L — never read back off the engine.
 
 import { conditionOf } from '../condition';
+import { lineText, verdictText } from '../sheet/describe';
 import { describe, it, expect } from 'vitest';
 import {
   generateDemoDevice,
@@ -871,6 +872,51 @@ describe('runCondition', () => {
     expect(
       both.state === 'not-evaluated' && both.issues.filter((i) => i.kind === 'absent-condition'),
     ).toMatchObject([{ block: 'tailblk', blocks: ['tailblk', 'tailblk2'] }]);
+  });
+
+  it('names the table to load once, and withholds what follows from the blocks sized on it', () => {
+    // The parent reads an output of the block. With the block's device missing, that output is
+    // withheld on the block, so no finding downstream names a fix of its own ("Define …"): the
+    // verdict says once which table to load and which blocks it sizes.
+    const doc = withTail('tail-binding');
+    const tail = doc.blocks![0];
+    const reading: SheetDoc = {
+      ...doc,
+      equations: [...doc.equations, { name: 'g_tail', expr: 'tailblk__gm + tailblk2__gm' }],
+      blocks: [
+        {
+          ...tail,
+          doc: { ...tail.doc!, equations: [{ name: 'gm', expr: '2' }], provides: ['gm'] },
+        },
+        {
+          ...tail,
+          name: 'tailblk2',
+          doc: { ...tail.doc!, equations: [{ name: 'gm', expr: '2' }], provides: ['gm'] },
+        },
+      ],
+    };
+    const res = runSheet(reading, tableAt(primary, key('tt', 27)), noDevices);
+    expect(res.verdict?.verdict).toBe('undetermined');
+    const text = verdictText(res.verdict!).map(lineText);
+    expect(text).toEqual([
+      'The verdict is undetermined, because no table of tail-binding is loaded, and blocks tailblk and tailblk2 are sized on it. Load a table of tail-binding.',
+    ]);
+    // A resolver that names the binding names it so here too.
+    const said = verdictText(
+      runSheet(
+        reading,
+        tableAt(primary, key('tt', 27)),
+        Object.assign((): undefined => undefined, { nameOf: () => 'pmos_demo · demo_c' }),
+      ).verdict!,
+      [],
+      { lead: false },
+    ).map(lineText);
+    expect(said).toEqual([
+      'No table of pmos_demo · demo_c is loaded, and blocks tailblk and tailblk2 are sized on it. Load a table of pmos_demo · demo_c.',
+    ]);
+    // The equation that reads the block is withheld on it, not a name the sheet does not define.
+    const g = res.items?.find((i) => i.name === 'g_tail');
+    expect(g?.status).toBe('withheld');
   });
 
   it('refuses a child device that is ambiguous at the run’s condition, naming the block', () => {
