@@ -228,6 +228,10 @@ test('between a phone and a desktop the QA strip stays one line, and a long devi
     await expect(qa.locator('[data-device] .drest')).toHaveText(/sky130A · ss · /);
     expect(await whole('[data-device] .drest'), `${width} px`).toBe(true);
     expect(await whole('[data-qa-count]'), `${width} px`).toBe(true);
+    // And the name never runs into the count.
+    const rest = (await qa.locator('[data-device] .drest').boundingBox())!;
+    const count = (await qa.locator('[data-qa-count]').boundingBox())!;
+    expect(rest.x + rest.width, `${width} px`).toBeLessThanOrEqual(count.x + 0.5);
   }
   // The cut name is whole in its title and in the line's accessible name.
   await expect(qa.locator('[data-device]')).toHaveAttribute(

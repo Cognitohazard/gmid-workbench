@@ -3098,6 +3098,7 @@
   .qasum .device {
     display: flex;
     min-width: 0;
+    overflow: hidden;
     font-family: var(--mono);
   }
   .qasum .dname {
@@ -3121,6 +3122,9 @@
     /* A phone's line holds a full name, a condition with its temperature included. */
     .qa.sum {
       font-size: 0.8125rem;
+    }
+    .qasum .device {
+      font-size: 0.6875rem;
     }
     .qarow {
       column-gap: var(--s-2);
