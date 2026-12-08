@@ -78,7 +78,7 @@ export interface ChartData {
    *  by a break mark on the y axis, the range itself kept linear. A line that leaves the range
    *  crosses its end (the cut) and runs on inside the strip, its distance past the cut drawn on a
    *  log scale out to the farthest value drawn there; it is never held flat along the cut. A
-   *  labelled line that lies wholly in a strip is printed with its bound, in `unit`, where it is
+   *  labelled line that lies wholly in a strip has its bound printed, in `unit`, where it is
    *  nearest the cut. Absent ⇒ lines past the range are clipped at its edges. */
   yStrips?: { px: number; unit: string };
   /** The plot's height as a share of its width, held between `min` and `max` CSS px. The chart
@@ -636,7 +636,13 @@ export class ChartAdapter {
           ...(this.yLog
             ? { splits: logSplits(labelPx), space: 4 }
             : strips
-              ? { splits: (u: uPlot) => rangeSplits(strips, u.bbox.height / devicePixelRatio) }
+              ? {
+                  splits: (u: uPlot) =>
+                    rangeSplits(
+                      strips,
+                      u.bbox.height / devicePixelRatio - 2 * (this.strips?.px ?? 0),
+                    ),
+                }
               : {}),
           font: tickFont,
           // Hug the widest tick label rather than uPlot's fixed 50 px.
@@ -724,26 +730,7 @@ export class ChartAdapter {
       },
     };
     const u = new uPlot(opts, this.aligned(data), this.el);
-    // The members' tooltip: the binding limit's name and value, beside it on the plot.
     this.tip = null;
-    if (this.envelope) {
-      const tip = document.createElement('div');
-      tip.className = 'u-limits-tip';
-      Object.assign(tip.style, {
-        position: 'absolute',
-        pointerEvents: 'none',
-        display: 'none',
-        whiteSpace: 'nowrap',
-        font: `${END_LABEL_FONT_PX}px system-ui, sans-serif`,
-        color: this.tok.ink,
-        background: this.tok.bg,
-        border: `1px solid ${this.tok.rule}`,
-        padding: '1px 5px',
-        zIndex: '2',
-      });
-      u.over.appendChild(tip);
-      this.tip = tip;
-    }
     return u;
   }
 
@@ -841,6 +828,7 @@ export class ChartAdapter {
         Math.round(v / dpr),
       ),
     );
+    this.el.dataset.strips = '';
     if (!this.strips || !this.yRange) return;
     const [lo, hi] = this.yRange;
     const cuts = [hi, lo].map((v) => self.valToPos(v, 'y', true) / dpr);
@@ -914,6 +902,7 @@ export class ChartAdapter {
   /** The band between the envelope and 0 wherever the envelope is below 0, hatched across the 45°
    *  of the spans' hatch in the fail colour, behind the lines: a limit missed reads without colour. */
   private drawHatch(self: uPlot): void {
+    this.el.dataset.hatched = '';
     const pts = this.envelopePoints(self);
     if (!pts.length || this.yLog) return;
     const ys = self.scales.y;
@@ -945,6 +934,10 @@ export class ChartAdapter {
     }
     close();
     ctx.clip();
+    // How many of the envelope's values lie below 0, inside the band hatched: published so a test
+    // can hold the chart to hatching where a limit is missed.
+    const raw = this.lastData.lines[this.envelope!.line] ?? [];
+    this.el.dataset.hatched = String(raw.filter((v) => v != null && v < 0).length);
     ctx.strokeStyle = this.tok.fail;
     ctx.globalAlpha = 0.7;
     ctx.lineWidth = dpr;
@@ -1005,6 +998,7 @@ export class ChartAdapter {
   /** A short vertical tick on the envelope wherever its binding member changes. The count is
    *  published on the chart's element. */
   private drawSegmentTicks(self: uPlot): void {
+    this.el.dataset.segmentTicks = '';
     if (!this.envelope) return;
     const { ctx } = self;
     const dpr = devicePixelRatio;
@@ -1031,8 +1025,9 @@ export class ChartAdapter {
   }
 
   /**
-   * Each labelled line that lies wholly in a strip, printed with its bound where it is nearest the
-   * cut: "gain ≥ +238 %", just inside the range by that point, joined to it by a short leader. It
+   * Each labelled line that lies wholly in a strip, printed with its bound in its own colour where
+   * it is nearest the cut: "≥ +238 %", just inside the range by that point, joined to it by a short
+   * leader. The line itself is named once, at its end or in the key, with its clip. It
    * takes the nearest spot no line crosses, or that point's own spot where none is clear. The
    * boxes are kept clear by the labels after them, and published on the chart's element.
    */
@@ -1063,7 +1058,8 @@ export class ChartAdapter {
         x: self.valToPos(xs[near.k] as number, 'x', true),
         y: self.valToPos(this.disp(near.v), 'y', true),
       };
-      const text = `${this.lastData.lineLabels[i]} ${this.boundText(near.v, up)}`;
+      // The line is named once, at its end (or in the key); here, in its colour, only its bound.
+      const text = this.boundText(near.v, up);
       const w = ctx.measureText(text).width + 4 * dpr;
       const cut = self.valToPos(up ? hi : lo, 'y', true);
       const rows = [0.5, 1.5].map((r) => cut + (up ? 1 : -1) * (r * gap + 2 * dpr));
@@ -1119,7 +1115,7 @@ export class ChartAdapter {
    */
   private drawLimits(self: uPlot): void {
     const env = this.envelope;
-    const tip = this.tip;
+    let tip = this.tip;
     this.el.dataset.limits = '';
     if (tip) tip.style.display = 'none';
     if (!env || !(this.limitsFocus || this.limitsKey)) {
@@ -1174,7 +1170,8 @@ export class ChartAdapter {
     const v = env.members[b].values[k];
     const name = env.members[b].label;
     this.el.dataset.limits = JSON.stringify({ shown: env.members.length, binding: name, value: v });
-    if (!tip || v == null) return;
+    if (v == null) return;
+    tip ??= this.makeTip(self);
     tip.textContent = `${name}: ${this.valueText(v)}`;
     tip.style.display = 'block';
     const x = self.valToPos(xs[k] as number, 'x');
@@ -1183,6 +1180,28 @@ export class ChartAdapter {
     const left = x + 10 + w > bbox.width / dpr ? x - 10 - w : x + 10;
     tip.style.left = `${Math.max(0, left)}px`;
     tip.style.top = `${Math.max(0, y - 22)}px`;
+  }
+
+  /** The members' tooltip, made on the plot the first time it is wanted: the binding limit's name
+   *  and value, beside it. */
+  private makeTip(u: uPlot): HTMLDivElement {
+    const tip = document.createElement('div');
+    tip.className = 'u-limits-tip';
+    Object.assign(tip.style, {
+      position: 'absolute',
+      pointerEvents: 'none',
+      display: 'none',
+      whiteSpace: 'nowrap',
+      font: `${END_LABEL_FONT_PX}px system-ui, sans-serif`,
+      color: this.tok.ink,
+      background: this.tok.bg,
+      border: `1px solid ${this.tok.rule}`,
+      padding: '1px 5px',
+      zIndex: '2',
+    });
+    u.over.appendChild(tip);
+    this.tip = tip;
+    return tip;
   }
 
   /** A y value as the tooltip says it: signed, with the strips' unit where there is one. */
@@ -1723,9 +1742,6 @@ export class ChartAdapter {
     }
     ctx.restore();
     if (this.envelope) this.el.dataset.envelope = JSON.stringify(segs);
-    this.el.dataset.plotBox = JSON.stringify(
-      [bbox.left, topY, right, bottomY].map((v) => Math.round(v / dpr)),
-    );
     this.el.dataset.endLabels = JSON.stringify(
       placed.map((p) => ({
         ...p,

@@ -679,7 +679,8 @@ test('margin chart: a line wholly past the cut is drawn in its strip with its bo
     box: number[];
   }[];
   expect(bounds).toHaveLength(1);
-  expect(bounds[0].text).toMatch(/^far ≥\u00a0\+\d{3}\u00a0%$/);
+  expect(bounds[0].name).toBe('far');
+  expect(bounds[0].text).toMatch(/^≥\u00a0\+\d{3}\u00a0%$/);
   const [left, top, right, bottom] = JSON.parse(
     (await chart.getAttribute('data-plot-box'))!,
   ) as number[];
@@ -698,6 +699,8 @@ test('margin chart: a line wholly past the cut is drawn in its strip with its bo
   );
   expect(strips.lines.map((l) => l.name)).toEqual(['physical limits', 'adv', 'far', 'rising']);
   await expect(chart).toHaveAttribute('data-segment-ticks', '1');
+  // The floor binds below 0 at low Ib: the band down to 0 is hatched there.
+  expect(Number(await chart.getAttribute('data-hatched'))).toBeGreaterThan(0);
   const segs = JSON.parse((await chart.getAttribute('data-envelope')) || '[]') as {
     name: string;
     where: string;
