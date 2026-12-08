@@ -66,7 +66,7 @@ test('sensitivity: the margin column names its unit and reads one way; values ca
   await expect(sens.locator('[data-margin-head]')).toHaveText('margin (V), +1 %');
   const steps = await sens.locator('td[data-margin-step]').allInnerTexts();
   expect(steps.length).toBeGreaterThan(0);
-  for (const s of steps.filter(Boolean)) expect(s).toMatch(/^[+−]\d(\.\d+)?\d* ?[fpnµmk]?$/);
+  for (const s of steps.filter(Boolean)) expect(s).toMatch(/^[+−][\d.]+( [fpnµmkMG])?$/);
   for (const s of steps.filter(Boolean))
     expect(s.replace(/[^\d]/g, '').replace(/^0+/, '').length).toBeLessThanOrEqual(3);
   // The knob's value and step read as its field does: the prefix only, the unit by the knob.

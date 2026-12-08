@@ -803,13 +803,13 @@ test('composed sheet: a signed-PMOS child with its sign param still +1 gets a ro
   await pickSheet(sp, '5T OTA');
 
   // Until they are bound, the p-channel load devices are sized on the active NMOS table, which
-  // declares the other polarity: said once per block, for the run — the range-end chips, which
-  // re-evaluate the same binding, do not repeat it.
+  // declares the other polarity: said once, on one line naming both blocks, for the run — the
+  // range-end chips, which re-evaluate the same binding, do not repeat it.
   const inherited = sp.locator('.pwarn', { hasText: 'names no device, so it is sized on' });
-  // The run with its range ends takes a few seconds on a loaded machine; the lines appear with
-  // the result, so give the first one the run's time.
-  await expect(inherited.filter({ hasText: 'block "ld"' })).toHaveCount(1, { timeout: 30_000 });
-  await expect(inherited.filter({ hasText: 'block "ldr"' })).toHaveCount(1);
+  // The run with its range ends takes a few seconds on a loaded machine; the line appears with
+  // the result, so give it the run's time.
+  await expect(inherited).toHaveCount(1, { timeout: 30_000 });
+  await expect(inherited).toContainText('blocks "ldr" and "ld": each names no device');
   await expect(sp.locator('[data-range-end]').first()).toBeVisible();
   await expect(sp.locator('[data-range-end][title*="names no device"]')).toHaveCount(0);
 
@@ -1494,7 +1494,7 @@ test('operating range: chips report each range end; an end the solve cannot reac
   // On the demo device the design misses its offset target where it is sized and at both ends.
   await expect(sp.locator('[data-compliance]')).toHaveText('Complies at 0 of 3 corners · 3 fail');
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
-  await expect(sp.locator('[data-verdict-reason]')).toContainText('offset-spec');
+  await expect(sp.locator('[data-verdict-reason]')).toContainText('offset fails');
   await expect(chips.nth(0)).toHaveAttribute('data-verdict', 'non-compliant');
   await expect(chips.nth(1)).toHaveAttribute('data-verdict', 'non-compliant');
   // The three failing corners the count names are the three the list shows.
@@ -2585,9 +2585,7 @@ test('sheet panel: the verdict sentence leads, checks are grouped, and long text
   // The verdict sentence is the first thing after the head: the word, where it was asked, and
   // the core's reason. Before the inputs, the blocks and the checks.
   const sentence = sp.locator('[data-verdict-sentence]');
-  await expect(sentence.locator('.slead')).toContainText(
-    /^Non-compliant at tt: offset-spec fails\./,
-  );
+  await expect(sentence.locator('.slead')).toContainText(/^Non-compliant at tt: offset fails\./);
   const order = await sp.evaluate((el) =>
     ['[data-verdict-sentence]', '.sgroup', '.suses', '.srules'].map(
       (q) => el.querySelector(q)?.getBoundingClientRect().top ?? -1,
