@@ -241,6 +241,25 @@ describe('a failed top-level search withholds what it did not find', () => {
     expect(res.values.I).toBeCloseTo(2e-5, 9);
   });
 
+  it('never says a solved param that was not found is not defined', () => {
+    // A and B read each other through TT too strongly to settle: neither is found. TT reads B, and
+    // has no value because B has none; B is a param of the sheet, defined all along.
+    const doc: SheetDoc = {
+      title: 'not settled',
+      polarity: 'n',
+      params: [
+        { name: 'A', value: 0, min: 0, max: 10, designConstraint: { lhs: 'A + TT', rhs: '5' } },
+        { name: 'B', value: 0, min: 0, max: 10, designConstraint: { lhs: 'B - A', rhs: '-2' } },
+      ],
+      equations: [{ name: 'TT', expr: 'B/2' }],
+      checks: [],
+    };
+    const res = evaluateSheet(doc, dev);
+    expect(res.solve?.kind).toBe('not-settled');
+    expect(res.withheld).toMatchObject({ A: 'A', B: 'B', TT: 'B' });
+    expect(res.warnings.filter((w) => w.rule === 'sheet-undeclared')).toEqual([]);
+  });
+
   it('says what follows from the failed search apart from what follows from a block', () => {
     const res = runSheet(sheet(solved), dev);
     const line = res.warnings.find((w) => w.rule === 'sheet-follow-on');
