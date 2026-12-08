@@ -63,6 +63,7 @@
     },
     {
       "name": "C1_est",
+      "label": "stage-1 output capacitance",
       "value": 0.5e-12,
       "unit": "F",
       "role": "spec",
@@ -110,6 +111,7 @@
     },
     {
       "name": "I1",
+      "label": "reference current",
       "value": 20e-6,
       "min": 4e-6,
       "max": 200e-6,
@@ -120,6 +122,7 @@
     },
     {
       "name": "K2",
+      "label": "stage-2 mirror ratio",
       "value": 3,
       "min": 1,
       "max": 16,
@@ -250,6 +253,7 @@
         "params": [
           {
             "name": "Wx",
+            "label": "width",
             "value": 1e-6,
             "unit": "m",
             "role": "spec",
@@ -257,13 +261,21 @@
           },
           {
             "name": "vgsx",
+            "label": "V_GS",
             "value": 0.6,
             "unit": "V",
             "role": "spec",
             "note": "the bias reference's gate voltage — the gate wire the two share"
           },
-          { "name": "Lx", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "vx", "value": 0.4, "unit": "V", "role": "spec", "note": "the tail node" }
+          { "name": "Lx", "label": "length", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          {
+            "name": "vx",
+            "label": "V_DS",
+            "value": 0.4,
+            "unit": "V",
+            "role": "spec",
+            "note": "the tail node"
+          }
         ],
         "givens": { "L": "Lx", "W": "Wx", "vgs": "vgsx", "vds": "vx", "region": "saturation" },
         "equations": [],
@@ -282,6 +294,7 @@
         "params": [
           {
             "name": "Wx",
+            "label": "width",
             "value": 3e-6,
             "unit": "m",
             "role": "spec",
@@ -289,13 +302,21 @@
           },
           {
             "name": "vgsx",
+            "label": "V_GS",
             "value": 0.61,
             "unit": "V",
             "role": "spec",
             "note": "the bias reference's gate voltage — the gate wire the two share"
           },
-          { "name": "Lx", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "vx", "value": 0.9, "unit": "V", "role": "spec", "note": "the output level" }
+          { "name": "Lx", "label": "length", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          {
+            "name": "vx",
+            "label": "V_DS",
+            "value": 0.9,
+            "unit": "V",
+            "role": "spec",
+            "note": "the output level"
+          }
         ],
         "givens": { "L": "Lx", "W": "Wx", "vgs": "vgsx", "vds": "vx", "region": "saturation" },
         "equations": [],
@@ -315,11 +336,12 @@
         "description": "The second-stage gain device (per side), carrying what the stage-2 load on its side delivers, at the output common mode; its gm sets the RHP zero, second pole, and nulling resistor. It is sized before the first stage, because its gate-source voltage is what fixes the stage-1 output level the rest of the sheet biases against.",
         "polarity": "p",
         "params": [
-          { "name": "Ix", "value": 60e-6, "unit": "A", "role": "spec" },
-          { "name": "Lx", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gx", "value": 12, "unit": "1/V", "role": "choice" },
+          { "name": "Ix", "label": "current", "value": 60e-6, "unit": "A", "role": "spec" },
+          { "name": "Lx", "label": "length", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          { "name": "gx", "label": "gm/ID", "value": 12, "unit": "1/V", "role": "choice" },
           {
             "name": "vx",
+            "label": "V_DS",
             "value": 0.9,
             "unit": "V",
             "role": "spec",
@@ -359,11 +381,12 @@
         "description": "A stage-1 current-source load (not a mirror — this is what removes the mirror pole) at the stage-1 output common mode. It carries half of what the tail delivers: the common-mode feedback loop sets its gate so that it takes exactly the current the input device below hands it.",
         "polarity": "p",
         "params": [
-          { "name": "Ix", "value": 10e-6, "unit": "A", "role": "spec" },
-          { "name": "Lx", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gx", "value": 8, "unit": "1/V", "role": "choice" },
+          { "name": "Ix", "label": "current", "value": 10e-6, "unit": "A", "role": "spec" },
+          { "name": "Lx", "label": "length", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          { "name": "gx", "label": "gm/ID", "value": 8, "unit": "1/V", "role": "choice" },
           {
             "name": "vx",
+            "label": "V_DS",
             "value": 0.67,
             "unit": "V",
             "role": "spec",
@@ -403,17 +426,18 @@
         "description": "Half-circuit input device, in one branch with the stage-1 load above it and carrying that device's current: half of what the tail delivers. Its drain sits at the stage-1 output common mode, its source one vgs below the input common mode.",
         "polarity": "n",
         "params": [
-          { "name": "Ix", "value": 10e-6, "unit": "A", "role": "spec" },
-          { "name": "Lx", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gx", "value": 12, "unit": "1/V", "role": "choice" },
+          { "name": "Ix", "label": "current", "value": 10e-6, "unit": "A", "role": "spec" },
+          { "name": "Lx", "label": "length", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          { "name": "gx", "label": "gm/ID", "value": 12, "unit": "1/V", "role": "choice" },
           {
             "name": "vx",
+            "label": "V_DS",
             "value": 0.7,
             "unit": "V",
             "role": "spec",
             "note": "the drain sits at the stage-1 output level and the source at the tail node, so the parent drives this from the V1 equation's expression written out — a block's overrides are evaluated before the sheet's equations, so the level is restated here rather than referenced"
           },
-          { "name": "vsbx", "value": 0.4, "unit": "V", "role": "spec" }
+          { "name": "vsbx", "label": "V_SB", "value": 0.4, "unit": "V", "role": "spec" }
         ],
         "givens": {
           "L": "Lx",

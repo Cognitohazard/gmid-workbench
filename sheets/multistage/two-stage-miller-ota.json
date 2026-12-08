@@ -55,6 +55,7 @@
     },
     {
       "name": "C1_est",
+      "label": "stage-1 output capacitance",
       "value": 0.5e-12,
       "unit": "F",
       "role": "spec",
@@ -94,6 +95,7 @@
     },
     {
       "name": "I1",
+      "label": "reference current",
       "value": 20e-6,
       "min": 4e-6,
       "max": 200e-6,
@@ -104,6 +106,7 @@
     },
     {
       "name": "K2",
+      "label": "stage-2 mirror ratio",
       "value": 3,
       "min": 1,
       "max": 16,
@@ -253,6 +256,7 @@
         "params": [
           {
             "name": "Wx",
+            "label": "width",
             "value": 1e-6,
             "unit": "m",
             "role": "spec",
@@ -260,13 +264,21 @@
           },
           {
             "name": "vgsx",
+            "label": "V_GS",
             "value": 0.6,
             "unit": "V",
             "role": "spec",
             "note": "the bias reference's gate voltage — the gate wire the two share"
           },
-          { "name": "Lx", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "vx", "value": 0.4, "unit": "V", "role": "spec", "note": "the tail node" }
+          { "name": "Lx", "label": "length", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          {
+            "name": "vx",
+            "label": "V_DS",
+            "value": 0.4,
+            "unit": "V",
+            "role": "spec",
+            "note": "the tail node"
+          }
         ],
         "givens": { "L": "Lx", "W": "Wx", "vgs": "vgsx", "vds": "vx", "region": "saturation" },
         "equations": [],
@@ -289,9 +301,9 @@
         "description": "The diode-connected side of the stage-1 current-mirror load. It carries the current of the input device below it — what the tail delivers less the output-side device's share — and its drain is its gate, so it sits one $V_{GS}$ below the supply whatever the stage-1 output does. That gate is the mirror node: this device's width and gate voltage are what the output side copies.",
         "polarity": "p",
         "params": [
-          { "name": "Ix", "value": 10e-6, "unit": "A", "role": "spec" },
-          { "name": "Lx", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gx", "value": 8, "unit": "1/V", "role": "choice" }
+          { "name": "Ix", "label": "current", "value": 10e-6, "unit": "A", "role": "spec" },
+          { "name": "Lx", "label": "length", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          { "name": "gx", "label": "gm/ID", "value": 8, "unit": "1/V", "role": "choice" }
         ],
         "givens": { "L": "Lx", "id": "Ix", "gm_id": "gx", "diode": true },
         "equations": [],
@@ -318,11 +330,12 @@
         "description": "The second-stage gain device carrying the full stage-2 current — what its load delivers — at the output DC level. Its gm sets the RHP zero, the second pole, and the nulling resistor; its gate capacitance dominates the stage-1 output node cap.",
         "polarity": "p",
         "params": [
-          { "name": "Ix", "value": 60e-6, "unit": "A", "role": "spec" },
-          { "name": "Lx", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gx", "value": 12, "unit": "1/V", "role": "choice" },
+          { "name": "Ix", "label": "current", "value": 60e-6, "unit": "A", "role": "spec" },
+          { "name": "Lx", "label": "length", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          { "name": "gx", "label": "gm/ID", "value": 12, "unit": "1/V", "role": "choice" },
           {
             "name": "vx",
+            "label": "V_DS",
             "value": 0.9,
             "unit": "V",
             "role": "spec",
@@ -361,6 +374,7 @@
         "params": [
           {
             "name": "Wx",
+            "label": "width",
             "value": 0.3e-6,
             "unit": "m",
             "role": "spec",
@@ -368,14 +382,16 @@
           },
           {
             "name": "vgsx",
+            "label": "V_GS",
             "value": 0.7,
             "unit": "V",
             "role": "spec",
             "note": "the diode side's gate voltage — the mirror node the two share, in the sign convention of the diode side's table"
           },
-          { "name": "Lx", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          { "name": "Lx", "label": "length", "value": 0.5e-6, "unit": "m", "role": "choice" },
           {
             "name": "vx",
+            "label": "V_DS",
             "value": 0.57,
             "unit": "V",
             "role": "spec",
@@ -402,17 +418,25 @@
         "description": "The input device whose drain is the stage-1 output — the second stage's gate — sized at its share of what the tail delivers. The pair's two devices share a gate drive and a source but not a drain, so the tail current does not split evenly between them, and this is the one whose output conductance loads the first-stage gain. Its source sits at the tail node — that is its body bias — and its drain-source voltage is what is left between the stage-1 output and that source. Its width is what its partner on the diode side copies; its gate-source voltage differs from its partner's by the input offset that holds the stage-1 output where it is.",
         "polarity": "n",
         "params": [
-          { "name": "Ix", "value": 10e-6, "unit": "A", "role": "spec" },
-          { "name": "Lx", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gx", "value": 12, "unit": "1/V", "role": "choice" },
+          { "name": "Ix", "label": "current", "value": 10e-6, "unit": "A", "role": "spec" },
+          { "name": "Lx", "label": "length", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          { "name": "gx", "label": "gm/ID", "value": 12, "unit": "1/V", "role": "choice" },
           {
             "name": "vx",
+            "label": "V_DS",
             "value": 0.87,
             "unit": "V",
             "role": "spec",
             "note": "from the stage-1 output down to the tail node"
           },
-          { "name": "vsbx", "value": 0.4, "unit": "V", "role": "spec", "note": "the tail node" }
+          {
+            "name": "vsbx",
+            "label": "V_SB",
+            "value": 0.4,
+            "unit": "V",
+            "role": "spec",
+            "note": "the tail node"
+          }
         ],
         "givens": {
           "L": "Lx",
@@ -454,6 +478,7 @@
         "params": [
           {
             "name": "Wx",
+            "label": "width",
             "value": 0.8e-6,
             "unit": "m",
             "role": "spec",
@@ -461,6 +486,7 @@
           },
           {
             "name": "Ix",
+            "label": "current",
             "value": 10e-6,
             "unit": "A",
             "role": "spec",
@@ -468,12 +494,14 @@
           },
           {
             "name": "Lx",
+            "label": "length",
             "value": 0.5e-6,
             "unit": "m",
             "role": "choice"
           },
           {
             "name": "vx",
+            "label": "V_DS",
             "value": 0.77,
             "unit": "V",
             "role": "spec",
@@ -481,6 +509,7 @@
           },
           {
             "name": "vsbx",
+            "label": "V_SB",
             "value": 0.4,
             "unit": "V",
             "role": "spec",

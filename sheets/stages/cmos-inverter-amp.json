@@ -57,6 +57,7 @@
     },
     {
       "name": "cdd_per_um",
+      "label": "drain capacitance per width",
       "value": 0.35e-15,
       "unit": "F/um",
       "role": "spec",

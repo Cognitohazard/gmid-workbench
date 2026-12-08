@@ -70,10 +70,10 @@ export function displayConversion(
   return undefined;
 }
 
-/** The displayed number, without its unit: four significant figures, or one decimal in dB. */
+/** The displayed number, without its unit: four significant figures, or two decimals in dB, so
+ *  a gain just short of its limit never reads as equal to it. */
 function displayNumber(d: number, unit: string): string {
-  if (!Number.isFinite(d)) return String(d);
-  if (unit === 'dB') return (Math.round(d * 10) / 10).toString();
+  if (unit === 'dB') return (Math.round(d * 100) / 100).toString();
   return String(Number(d.toPrecision(4)));
 }
 
@@ -101,8 +101,11 @@ export function formatDisplay(
   spelled = false,
 ): string {
   const c = displayConversion(unit, display);
-  if (c) return `${displayNumber(c.to(v), c.unit)} ${c.unit}`;
-  if (ratioBare && unit !== undefined && BARE_UNITS.has(unit)) return formatQuantity(v);
+  // A value the display unit cannot write (a gain of zero or below has no dB) reads in its own
+  // unit, which says it is not in the display unit.
+  const d = c?.to(v);
+  if (c && d !== undefined && Number.isFinite(d)) return `${displayNumber(d, c.unit)} ${c.unit}`;
+  if (ratioBare && !c && unit !== undefined && BARE_UNITS.has(unit)) return formatQuantity(v);
   return formatQuantity(v, spelled && unit !== undefined ? spellUnit(unit) : unit);
 }
 
@@ -123,8 +126,16 @@ export function parseDisplay(
   const c = displayConversion(unit, display);
   if (!c) return parseSI(text, unit);
   const t = text.trim();
-  const body = t.endsWith(c.unit) ? t.slice(0, -c.unit.length).trim() : t;
+  // The display unit may be typed with an ASCII u for µ (`V/us`).
+  const suffix = [c.unit, c.unit.replace('µ', 'u')].find((u) => t.endsWith(u));
+  const body = suffix ? t.slice(0, -suffix.length).trim() : t;
   const d = Number(body);
-  if (body === '' || !Number.isFinite(d)) throw new TypeError(`not a number in ${c.unit}: "${t}"`);
-  return c.from(d);
+  if (body !== '' && Number.isFinite(d)) return c.from(d);
+  // Not a number in the display unit: the value may be typed in its own unit instead
+  // (`15 V/V` in a dB field, `5e6 V/s` in a V/µs one).
+  try {
+    return parseSI(t, unit);
+  } catch {
+    throw new TypeError(`not a number in ${c.unit} or ${unit}: "${t}"`);
+  }
 }

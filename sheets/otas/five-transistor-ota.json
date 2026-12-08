@@ -285,7 +285,7 @@
         "params": [
           {
             "name": "I_side",
-            "label": "current of side",
+            "label": "branch current",
             "value": 10e-6,
             "unit": "A",
             "role": "spec"
@@ -341,7 +341,7 @@
         "params": [
           {
             "name": "I_side",
-            "label": "current of side",
+            "label": "branch current",
             "value": 10e-6,
             "unit": "A",
             "role": "spec"
@@ -388,7 +388,7 @@
           },
           {
             "name": "I_side",
-            "label": "current of side",
+            "label": "branch current",
             "value": 10e-6,
             "unit": "A",
             "role": "spec",

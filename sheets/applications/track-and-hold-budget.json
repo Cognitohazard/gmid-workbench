@@ -31,7 +31,7 @@
     },
     {
       "name": "vds_test",
-      "label": "V_DS of test",
+      "label": "triode probe V_DS",
       "value": 0.05,
       "unit": "V",
       "role": "spec",
@@ -40,7 +40,7 @@
     },
     {
       "name": "gm_id_on",
-      "label": "gm/ID of on",
+      "label": "gm/ID of the switch",
       "value": 5,
       "min": 3,
       "max": 12,
@@ -70,6 +70,7 @@
     },
     {
       "name": "eps_settle",
+      "label": "settling accuracy",
       "value": 1e-3,
       "unit": "1",
       "role": "spec",

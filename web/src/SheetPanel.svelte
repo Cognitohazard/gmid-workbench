@@ -90,11 +90,13 @@
     VERDICT_WORDS,
     verdictText,
     describe as describeItem,
-    checkDisplayUnit,
-    checkLabel,
-    checkUnit,
+    checkLabelOf,
+    checkSideText,
+    checkUnitOf,
     formatDisplay,
+    paramLabelOf,
     paramLabel,
+    spellUnit,
     hasNumber,
     lineText,
     sizedNetlist,
@@ -913,8 +915,8 @@
   const checkIdText = (id: string): string => {
     const at = id.indexOf(RANGE_END_SEP);
     return at < 0
-      ? labelOfCheck(id)
-      : `${labelOfCheck(id.slice(at + RANGE_END_SEP.length))} at ${endName(id.slice(0, at))}`;
+      ? checkLabelOf(cfg, id)
+      : `${checkLabelOf(cfg, id.slice(at + RANGE_END_SEP.length))} at ${endName(id.slice(0, at))}`;
   };
   /** One point's state in words, with why where it has no check outcomes to read. */
   const pointText = (pt: CompliancePoint): string =>
@@ -2063,20 +2065,9 @@
   /** A signed change, for the sensitivity readout: an explicit '+' so the direction reads at a
    *  glance, and '—' wherever a probe produced no number — never a stand-in zero. */
   const signedFmt = (v: number, unit?: string): string =>
-    Number.isFinite(v) ? `${v >= 0 ? '+' : ''}${formatQuantity(v, unit)}` : '—';
-  /** A parameter of this sheet in the designer's words, or its name. */
-  const labelOfParam = (name: string): string => {
-    const p = cfg.params.find((q) => q.name === name);
-    return p ? paramLabel(p) : name;
-  };
-  /** The unit a check of this sheet (or one qualified by a range end) is measured in. */
-  const unitOfCheck = (id: string): string | undefined => {
-    const at = id.indexOf(RANGE_END_SEP);
-    const own = cfg.checks.find(
-      (c) => c.id === (at < 0 ? id : id.slice(at + RANGE_END_SEP.length)),
-    );
-    return own ? checkUnit(cfg, own) : undefined;
-  };
+    Number.isFinite(v)
+      ? `${v >= 0 ? '+' : ''}${formatQuantity(v, unit === undefined ? undefined : spellUnit(unit))}`
+      : '—';
 
   const rangeEndSolved = (e: RangeEndReport): string =>
     Object.entries(e.solved)
@@ -2139,22 +2130,7 @@
    *  series — consumers read the field, never parse the id's trailing separator. The words are
    *  the reading: the held design's tightest margin at that range end. */
   const seriesLabel = (r: { id: string; rangeEnd?: string }): string =>
-    r.rangeEnd ? `worst margin at ${endName(r.rangeEnd)}` : labelOfCheck(r.id);
-  /** A check of this sheet in the designer's words (the sheet's label), or its id. */
-  const labelOfCheck = (id: string): string => {
-    const own = cfg.checks.find((c) => c.id === id);
-    return own ? checkLabel(own) : id;
-  };
-  /** A side of a check as its row shows it: in the unit the sheet shows that check in
-   *  (checkDisplayUnit), else its own (checkUnit); an engine check the sheet does not write reads
-   *  as the number alone. */
-  const checkValue = (r: CheckResult, v: number): string => {
-    const own = cfg.checks.find((c) => c.id === r.id);
-    if (!Number.isFinite(v)) return '—';
-    return own
-      ? formatDisplay(v, checkUnit(cfg, own), checkDisplayUnit(cfg, own), false, true)
-      : formatQuantity(v);
-  };
+    r.rangeEnd ? `worst margin at ${endName(r.rangeEnd)}` : checkLabelOf(cfg, r.id);
   const CHIP: Record<CheckStatus, string> = { pass: '✓', amber: '≈', fail: '✗', na: '—' };
   /** The glyph class of a check's status (the shared .g looks). */
   const STATUS_GLYPH: Record<CheckStatus, string> = {
@@ -2459,8 +2435,9 @@
         p.unit,
         p.displayUnit,
       )}
-  <!-- The unit the field is read in: its display unit where it has one. -->
-  {@const unitShown = p.displayUnit ?? p.unit}
+  <!-- The unit the field is read in: its display unit where it has one, spelled as a reader
+       writes it beside the label (the field keeps the spelling it is typed in). -->
+  {@const unitShown = p.displayUnit ?? (p.unit !== undefined ? spellUnit(p.unit) : undefined)}
   <div class="sfield">
     <div
       class="svar fld"
@@ -3258,7 +3235,7 @@
               onchange={(e) => onSweep((e.currentTarget as HTMLSelectElement).value)}
             >
               <option value="">off</option>
-              {#each sweepable as p}<option value={p.name}>{p.name}</option>{/each}
+              {#each sweepable as p}<option value={p.name}>{paramLabel(p)}</option>{/each}
             </select>
           </label>
         {/if}
@@ -3309,7 +3286,7 @@
               onchange={(e) => onSweep2((e.currentTarget as HTMLSelectElement).value)}
             >
               <option value="">off</option>
-              {#each sweepable2 as p}<option value={p.name}>{p.name}</option>{/each}
+              {#each sweepable2 as p}<option value={p.name}>{paramLabel(p)}</option>{/each}
             </select>
           </label>
         {/if}
@@ -3483,16 +3460,16 @@
             step of each knob, in that check’s own units — ↑ raises the knob, ↓ lowers it
           </p>
           {#each sensLines.knobs as k}
-            {@const u = unitOfCheck(focusCheck.id)}
+            {@const u = checkUnitOf(cfg, focusCheck.id)}
             <div class="skline" title="step {fmt(k.step)} on {k.param}">
-              <span class="sknob">{labelOfParam(k.param)}</span>
+              <span class="sknob">{paramLabelOf(cfg, k.param)}</span>
               <span>↑ {signedFmt(k.plus, u)}</span>
               <span>↓ {signedFmt(k.minus, u)}</span>
             </div>
           {/each}
           {#each sensLines.blocked as b}
             <div class="skline dead">
-              <span class="sknob">{labelOfParam(b.param)}</span><span>{b.why}</span>
+              <span class="sknob">{paramLabelOf(cfg, b.param)}</span><span>{b.why}</span>
             </div>
           {/each}
           {#if !sensLines.knobs.length && !sensLines.blocked.length}
@@ -3662,7 +3639,7 @@
                         class="rid rnote"
                         aria-expanded={opened.has(key)}
                         data-note-toggle={r.id}
-                        onclick={() => toggleOpen(key)}>{labelOfCheck(r.id)}</button
+                        onclick={() => toggleOpen(key)}>{checkLabelOf(cfg, r.id)}</button
                       ><span class="m relsub req">{@html qFormula(r.text)}</span></td
                     >
                     <td class="m rel"><span class="req">{@html qFormula(r.text)}</span></td>
@@ -3670,7 +3647,11 @@
                       <td class="m rnum na" colspan="3">— {VERDICT_WORDS['not-calculated']}</td>
                     {:else}
                       <td class="m rnum"
-                        >{checkValue(r, r.lhsValue)} / {checkValue(r, r.rhsValue)}</td
+                        >{checkSideText(cfg, r.id, r.lhsValue)} / {checkSideText(
+                          cfg,
+                          r.id,
+                          r.rhsValue,
+                        )}</td
                       >
                       <td class="m rmar" class:neg={r.marginPct < 0}>{pct(r.marginPct)}</td>
                       <td class="rbar"

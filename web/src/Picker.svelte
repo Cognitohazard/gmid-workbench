@@ -13,8 +13,9 @@
     conditionKeyOf,
     conditionLabel,
     SPEC_FIELDS,
-    checkLabel,
+    checkLabelOf,
     formatQuantity,
+    spellUnit,
     paramLabel,
     type CharacterizedDevice,
     type DeviceLookup,
@@ -254,10 +255,9 @@
     SEARCHABLE_SHEETS.find((s) => s.path === path)?.doc;
   const paramIn = (path: string, name: string): SheetVar | undefined =>
     docAt(path)?.params.find((p) => p.name === name);
-  const checkNameIn = (path: string, id: string): string => {
-    const c = docAt(path)?.checks.find((q) => q.id === id);
-    return c ? checkLabel(c) : id;
-  };
+  const checkNameIn = (path: string, id: string): string => checkLabelOf(docAt(path), id);
+  // The scripting names, shown in place of the labels on request (a click, never a hover).
+  let showNames = $state(false);
   /** A spec field's label and display unit: those of the first searchable sheet that writes
    *  the parameter with a label. */
   const specLook = (name: string): SheetVar | undefined =>
@@ -277,7 +277,7 @@
   function why(c: PickerCandidate): string {
     if (c.cause) return c.cause;
     return c.worstMargin
-      ? `tightest check: ${checkNameIn(c.path, c.worstMargin.id)}`
+      ? `tightest check: ${showNames ? c.worstMargin.id : checkNameIn(c.path, c.worstMargin.id)}`
       : 'no hard check could be measured at this point';
   }
 
@@ -290,8 +290,9 @@
 
   function marginTitle(c: PickerCandidate): string {
     if (!c.worstMargin) return 'no hard check could be measured at this point';
-    if (marginSpeaksFor(c)) return `worst hard-check margin at this point: ${c.worstMargin.id}`;
-    return `The checks that could be evaluated read ${pct(c.worstMargin.marginPct)} at ${c.worstMargin.id}. The search found no ${VERDICT_WORDS.feasible} design, and no check names the reason.`;
+    const id = checkNameIn(c.path, c.worstMargin.id);
+    if (marginSpeaksFor(c)) return `worst hard-check margin at this point: ${id}`;
+    return `The checks that could be evaluated read ${pct(c.worstMargin.marginPct)} at ${id}. The search found no ${VERDICT_WORDS.feasible} design, and no check names the reason.`;
   }
 
   /** Quiescent current, qualified when the back-off ended on the author's slider floor: that
@@ -364,8 +365,8 @@
         <span class="knobs"
           >{#each Object.entries(c.knobs) as [k, v], i (k)}{@const p = paramIn(c.path, k)}{i
               ? ', '
-              : ''}<code data-knob={k} title={k}
-              ><span class="kl">{p ? paramLabel(p) : k}</span>
+              : ''}<code data-knob={k}
+              ><span class="kl">{p && !showNames ? paramLabel(p) : k}</span>
               <span class="kv">{fieldText(v, p?.unit, p?.displayUnit)}</span></code
             >{/each}</span
         >
@@ -400,16 +401,28 @@
     and each says whether it closes, at what current, and what binds it.
   </p>
 
+  <!-- The labels are the sheets' words; the names a script reads replace them on a click. -->
+  <span class="seg names"
+    ><button
+      type="button"
+      aria-pressed={showNames}
+      data-show-names
+      onclick={() => (showNames = !showNames)}>scripting names</button
+    ></span
+  >
   <div class="spec">
     {#each SPEC_FIELDS as f (f.name)}
       {@const v = spec[f.name]}
       {@const look = specLook(f.name)}
-      <label title="{f.note} — scripting name {f.name}">
-        <span>{look?.label ?? f.name} <i class="u">{look?.displayUnit ?? f.unit}</i></span>
+      <label title={f.note}>
+        <span
+          >{showNames ? f.name : (look?.label ?? f.name)}
+          <i class="u">{look?.displayUnit ?? spellUnit(f.unit)}</i></span
+        >
         <input
           class="num"
           data-spec={f.name}
-          placeholder={f.unit}
+          placeholder={look?.displayUnit ?? spellUnit(f.unit)}
           spellcheck="false"
           use:fieldMark={v}
           value={v === undefined ? '' : fieldText(v, f.unit, look?.displayUnit)}
@@ -559,6 +572,11 @@
     margin: 0;
     font-size: 0.85em;
     color: var(--faint);
+  }
+  .names {
+    /* The shared .seg clips its overflow, so in this scrolling column it must not shrink. */
+    flex: none;
+    align-self: flex-start;
   }
   .spec {
     display: grid;

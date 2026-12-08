@@ -64,6 +64,7 @@
     },
     {
       "name": "gds_load_est",
+      "label": "drain load conductance",
       "value": 3e-6,
       "unit": "S",
       "role": "spec",
@@ -265,7 +266,7 @@
         "params": [
           {
             "name": "I_half",
-            "label": "current of half",
+            "label": "half the tail current",
             "value": 10e-6,
             "unit": "A",
             "role": "spec"

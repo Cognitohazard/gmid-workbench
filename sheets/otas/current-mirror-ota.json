@@ -105,6 +105,7 @@
     },
     {
       "name": "V_nmir",
+      "label": "NMOS diode node",
       "value": 0.8,
       "min": 0,
       "max": 1.8,
@@ -146,6 +147,7 @@
     },
     {
       "name": "K_m",
+      "label": "mirror ratio",
       "value": 2,
       "min": 1,
       "max": 8,
@@ -281,7 +283,7 @@
         "params": [
           {
             "name": "I_side",
-            "label": "current of side",
+            "label": "branch current",
             "value": 10e-6,
             "unit": "A",
             "role": "spec"
@@ -320,7 +322,7 @@
         "params": [
           {
             "name": "I_side",
-            "label": "current of side",
+            "label": "branch current",
             "value": 10e-6,
             "unit": "A",
             "role": "spec"
@@ -384,7 +386,7 @@
           },
           {
             "name": "I_side",
-            "label": "current of side",
+            "label": "branch current",
             "value": 10e-6,
             "unit": "A",
             "role": "spec"
@@ -420,7 +422,7 @@
           },
           {
             "name": "I_side",
-            "label": "current of side",
+            "label": "branch current",
             "value": 10e-6,
             "unit": "A",
             "role": "spec"

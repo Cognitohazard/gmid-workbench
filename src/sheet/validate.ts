@@ -9,6 +9,8 @@
 
 import type { LevelRefusal, QAWarning } from '../types';
 import { compileExpr } from '../derive';
+import { displayConversion } from '../units/display';
+import { checkUnit } from './labels';
 import { CONSTANTS } from '../constants';
 
 /** The names of the constants every expression may read. */
@@ -1719,6 +1721,7 @@ export function validateSheet(
   out.push(...simplificationProblems(doc));
   out.push(...noiseFormProblems(doc));
   out.push(...polarityProblems(doc));
+  out.push(...displayUnitProblems(doc));
 
   // A diode connection already fixes vds; declaring both means one of them is a fiction, and
   // guessing which the author meant would be worse than saying so.
@@ -2711,6 +2714,34 @@ function blockProblems(doc: SheetDoc, depth: number, open: OpenRanges | undefine
         }
       }
     }
+  }
+  return out;
+}
+
+/**
+ * A display unit that is not one of its quantity's (displayConversion): the value is shown in its
+ * own unit instead, and the sheet is told so rather than left to wonder why its dB reads in V/V.
+ */
+function displayUnitProblems(doc: SheetDoc): QAWarning[] {
+  const out: QAWarning[] = [];
+  const say = (what: string, display: string, unit: string | undefined, location: string) =>
+    out.push({
+      rule: 'sheet-display-unit',
+      severity: 'warning',
+      message:
+        `${what} is to be shown in "${display}", which is not a unit its ` +
+        `${unit ? `unit "${unit}"` : 'value'} converts to exactly — it is shown in ` +
+        `${unit ? `"${unit}"` : 'its own unit'}. A display unit is dB for a ratio (V/V), a fixed ` +
+        `prefix on the unit (mV for V), or a fixed prefix on its denominator (V/µs for V/s)`,
+      location,
+    });
+  for (const p of doc.params)
+    if (p.displayUnit && p.displayUnit !== p.unit && !displayConversion(p.unit, p.displayUnit))
+      say(`param "${p.name}"`, p.displayUnit, p.unit, p.name);
+  for (const c of doc.checks) {
+    const unit = checkUnit(doc, c);
+    if (c.displayUnit && c.displayUnit !== unit && !displayConversion(unit, c.displayUnit))
+      say(`check "${c.id}"`, c.displayUnit, unit, c.id);
   }
   return out;
 }

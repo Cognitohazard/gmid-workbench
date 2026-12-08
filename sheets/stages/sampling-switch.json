@@ -63,7 +63,7 @@
     },
     {
       "name": "gm_id_on",
-      "label": "gm/ID of on",
+      "label": "gm/ID of the switch",
       "value": 3.5,
       "min": 2.5,
       "max": 8,
@@ -73,7 +73,7 @@
     },
     {
       "name": "vds_test",
-      "label": "V_DS of test",
+      "label": "triode probe V_DS",
       "value": 0.05,
       "unit": "V",
       "role": "spec",

@@ -100,10 +100,10 @@
         "description": "The local-feedback device that senses the follower current; its transconductance into the follower's output resistance, gm_fb/gds_in, is the loop gain that lowers the output resistance. It sinks everything that arrives at the output node: the input device's current plus the output source's.",
         "polarity": "n",
         "params": [
-          { "name": "Ix", "value": 50e-6, "unit": "A", "role": "spec" },
-          { "name": "Lx", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gx", "value": 10, "unit": "1/V", "role": "choice" },
-          { "name": "vx", "value": 0.6, "unit": "V", "role": "spec" }
+          { "name": "Ix", "label": "current", "value": 50e-6, "unit": "A", "role": "spec" },
+          { "name": "Lx", "label": "length", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          { "name": "gx", "label": "gm/ID", "value": 10, "unit": "1/V", "role": "choice" },
+          { "name": "vx", "label": "V_DS", "value": 0.6, "unit": "V", "role": "spec" }
         ],
         "givens": { "L": "Lx", "id": "Ix", "gm_id": "gx", "vds": "vx", "region": "saturation" },
         "equations": [],
@@ -130,11 +130,11 @@
         "description": "The source-follower input device carrying a fixed current; its gm sets the base output resistance and its vgs the DC level shift.",
         "polarity": "n",
         "params": [
-          { "name": "Ix", "value": 50e-6, "unit": "A", "role": "spec" },
-          { "name": "Lx", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gx", "value": 10, "unit": "1/V", "role": "choice" },
-          { "name": "vx", "value": 0.6, "unit": "V", "role": "spec" },
-          { "name": "vsbx", "value": 0, "unit": "V", "role": "spec" }
+          { "name": "Ix", "label": "current", "value": 50e-6, "unit": "A", "role": "spec" },
+          { "name": "Lx", "label": "length", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          { "name": "gx", "label": "gm/ID", "value": 10, "unit": "1/V", "role": "choice" },
+          { "name": "vx", "label": "V_DS", "value": 0.6, "unit": "V", "role": "spec" },
+          { "name": "vsbx", "label": "V_SB", "value": 0, "unit": "V", "role": "spec" }
         ],
         "givens": {
           "L": "Lx",

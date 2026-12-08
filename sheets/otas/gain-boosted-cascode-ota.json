@@ -97,6 +97,7 @@
     },
     {
       "name": "V_a",
+      "label": "NMOS internal node",
       "value": 0.55,
       "min": 0.2,
       "max": 1.0,
@@ -107,6 +108,7 @@
     },
     {
       "name": "V_b",
+      "label": "PMOS internal node",
       "value": 1.52,
       "min": 0.8,
       "max": 1.7,
@@ -117,6 +119,7 @@
     },
     {
       "name": "V_ar",
+      "label": "diode-side NMOS internal node",
       "value": 0.55,
       "min": 0.2,
       "max": 0.9,
@@ -127,6 +130,7 @@
     },
     {
       "name": "V_br",
+      "label": "diode-side PMOS internal node",
       "value": 1.52,
       "min": 0.9,
       "max": 1.7,
@@ -424,7 +428,7 @@
         "params": [
           {
             "name": "I_half",
-            "label": "current of half",
+            "label": "half the tail current",
             "value": 10e-6,
             "unit": "A",
             "role": "spec"
@@ -483,7 +487,7 @@
         "params": [
           {
             "name": "I_half",
-            "label": "current of half",
+            "label": "half the tail current",
             "value": 10e-6,
             "unit": "A",
             "role": "spec"
@@ -539,7 +543,7 @@
         "params": [
           {
             "name": "I_half",
-            "label": "current of half",
+            "label": "half the tail current",
             "value": 10e-6,
             "unit": "A",
             "role": "spec"
@@ -595,7 +599,7 @@
         "params": [
           {
             "name": "I_half",
-            "label": "current of half",
+            "label": "half the tail current",
             "value": 10e-6,
             "unit": "A",
             "role": "spec"
@@ -653,7 +657,7 @@
           },
           {
             "name": "I_side",
-            "label": "current of side",
+            "label": "branch current",
             "value": 10e-6,
             "unit": "A",
             "role": "spec"
@@ -700,7 +704,7 @@
           },
           {
             "name": "I_side",
-            "label": "current of side",
+            "label": "branch current",
             "value": 10e-6,
             "unit": "A",
             "role": "spec"

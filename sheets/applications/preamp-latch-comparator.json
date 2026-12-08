@@ -53,6 +53,7 @@
     },
     {
       "name": "C_p_est",
+      "label": "preamp output capacitance",
       "value": 5e-14,
       "unit": "F",
       "role": "spec",
@@ -60,6 +61,7 @@
     },
     {
       "name": "vos_latch_est",
+      "label": "latch offset",
       "value": 3e-2,
       "unit": "V",
       "role": "spec",

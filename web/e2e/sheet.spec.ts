@@ -520,6 +520,31 @@ test('design sheet: a param note surfaces as a title tooltip', async ({ page }) 
   await expect(sp.locator('[data-note="CL"]')).toContainText('scripting name CL');
 });
 
+test('design sheet: a check reads by its label, in its display unit, and its scripting name opens on click', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await loadDemo(page);
+  await page.getByRole('button', { name: '+ sheet' }).click();
+  const sp = page.locator('.grid .panel').last();
+  await pickSheet(sp, '5T OTA');
+
+  // The library sheet names its checks in the designer's words and states their display units:
+  // gain in dB, offset in mV, on both sides of the value.
+  const gain = sp.locator('.srules tr[data-check="gain-spec"]');
+  await expect(gain.locator('[data-note-toggle="gain-spec"]')).toHaveText('gain');
+  await expect(gain.locator('.rnum')).toHaveText(/^-?[\d.]+ dB \/ [\d.]+ dB$/);
+  const offset = sp.locator('.srules tr[data-check="offset-spec"]');
+  await expect(offset.locator('[data-note-toggle="offset-spec"]')).toHaveText('offset');
+  await expect(offset.locator('.rnum')).toHaveText(/^[\d.]+ mV \/ [\d.]+ mV$/);
+
+  // The scripting name is not under the pointer; a click on the label opens it.
+  await expect(offset.locator('[data-note-toggle="offset-spec"]')).not.toHaveAttribute('title');
+  await expect(sp.locator('[data-note="offset-spec"]')).toHaveCount(0);
+  await offset.locator('[data-note-toggle="offset-spec"]').click();
+  await expect(sp.locator('[data-note="offset-spec"]')).toContainText('scripting name offset-spec');
+});
+
 test('design sheet: library topologies load from the grouped picker and evaluate', async ({
   page,
 }) => {

@@ -4,21 +4,23 @@
   // the row for a 1 % larger knob (SheetSensitivityResult.relPerPct). Every cell is a difference of
   // full evaluations of the design, sized and solved again. A cell with no number is empty and says
   // why under the pointer.
-  import { checkLabel, paramLabel, type SheetDoc, type SheetSensitivity } from '@gmid/mostab-core';
+  import {
+    checkLabelOf,
+    paramLabelOf,
+    type SheetDoc,
+    type SheetSensitivity,
+  } from '@gmid/mostab-core';
   import { CONTROL_HELP } from './help';
   import { signedRatio } from './labels';
 
   let { rows, doc }: { rows: SheetSensitivity[]; doc?: SheetDoc } = $props();
 
-  /** A knob and a check as the sheet names them in the designer's words. */
-  const knobName = (name: string): string => {
-    const p = doc?.params.find((q) => q.name === name);
-    return p ? paramLabel(p) : name;
-  };
-  const checkName = (id: string): string => {
-    const c = doc?.checks.find((q) => q.id === id);
-    return c ? checkLabel(c) : id;
-  };
+  /** The scripting names, shown in place of the sheet's labels on a click. */
+  let showNames = $state(false);
+  /** A knob and a check as the sheet names them in the designer's words, or by the names a
+   *  script reads. */
+  const knobName = (name: string): string => (showNames ? name : paramLabelOf(doc, name));
+  const checkName = (id: string): string => (showNames ? id : checkLabelOf(doc, id));
 
   /** The knobs that were probed, and the row names in the order the sheet writes them. */
   const knobs = $derived(rows.filter((r) => r.results.length || r.checks.length));
@@ -59,7 +61,17 @@
 
 {#if knobs.length && (results.length || checks.length)}
   <div class="sview" data-decisions-view>
-    <span class="glabel" title={CONTROL_HELP.decisionsView}>results by decision</span>
+    <div class="shead">
+      <span class="glabel" title={CONTROL_HELP.decisionsView}>results by decision</span>
+      <span class="seg"
+        ><button
+          type="button"
+          aria-pressed={showNames}
+          data-show-names
+          onclick={() => (showNames = !showNames)}>scripting names</button
+        ></span
+      >
+    </div>
     <p class="scap">
       Each cell gives how many percent a result moves when the decision above it is 1 % larger. The
       design is sized and solved again for every cell.
@@ -69,7 +81,7 @@
         <thead>
           <tr>
             <th></th>
-            {#each knobs as k}<th title={k.error ?? k.param}>{knobName(k.param)}</th>{/each}
+            {#each knobs as k}<th title={k.error}>{knobName(k.param)}</th>{/each}
           </tr>
         </thead>
         <tbody>
@@ -84,7 +96,7 @@
           {/each}
           {#each checks as id}
             <tr>
-              <th title={id}>left side of {checkName(id)}</th>
+              <th>left side of {checkName(id)}</th>
               {#each knobs as k}
                 {@const c = checkCell(k, id)}
                 <td class:none={!c.text} title={c.why}>{c.text}</td>
@@ -106,6 +118,12 @@
     border: 1px solid var(--rule);
     border-radius: 4px;
     min-width: 0;
+  }
+  .shead {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
   }
   .glabel {
     font-size: calc(0.66rem * var(--text-scale));

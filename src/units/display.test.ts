@@ -3,7 +3,7 @@ import { displayConversion, formatDisplay, parseDisplay } from './display';
 
 describe('display units', () => {
   it('shows a voltage gain in dB and reads it back', () => {
-    expect(formatDisplay(15, 'V/V', 'dB')).toBe('23.5 dB');
+    expect(formatDisplay(15, 'V/V', 'dB')).toBe('23.52 dB');
     expect(parseDisplay('23.5 dB', 'V/V', 'dB')).toBeCloseTo(14.96, 2);
     expect(parseDisplay('20', 'V/V', 'dB')).toBeCloseTo(10, 12);
   });
@@ -26,6 +26,17 @@ describe('display units', () => {
     expect(formatDisplay(12, '1/V', undefined)).toBe('12 1/V');
     expect(parseDisplay('2 pF', 'F', undefined)).toBeCloseTo(2e-12, 24);
     expect(formatDisplay(5e6, 'V/s', 'V/h')).toBe('5 MV/s');
+  });
+
+  it('writes a gain that has no dB in its own unit', () => {
+    expect(formatDisplay(0, 'V/V', 'dB')).toBe('0 V/V');
+    expect(formatDisplay(-2, 'V/V', 'dB', true)).toBe('-2 V/V');
+  });
+
+  it('reads an ASCII u for µ, and a value typed in its own unit', () => {
+    expect(parseDisplay('5 V/us', 'V/s', 'V/µs')).toBeCloseTo(5e6, 6);
+    expect(parseDisplay('5e6 V/s', 'V/s', 'V/µs')).toBeCloseTo(5e6, 6);
+    expect(parseDisplay('15 V/V', 'V/V', 'dB')).toBe(15);
   });
 
   it('refuses text that is not a number in the display unit', () => {

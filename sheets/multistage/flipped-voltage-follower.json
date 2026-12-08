@@ -88,10 +88,10 @@
         "description": "The feedback device that regulates the input device's current; its gm sets the loop gain that drives the output resistance down. It is the only other device on the output node, so it carries the input device's current, $I_{in}$, on to ground. Its source is at ground and its drain IS the output node, so its drain-source voltage is $V_{out}$ outright. Its gate is the branch's internal node X, and since that gate sits one gate-source voltage above the grounded source, sizing this device is what FIXES node X — there is nothing left about the node to type. It is placed first in the branch for exactly that reason: the input device's drain-source voltage is then measured down from the node this sizing produced.",
         "polarity": "n",
         "params": [
-          { "name": "Ix", "value": 50e-6, "unit": "A", "role": "spec" },
-          { "name": "Lx", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gx", "value": 10, "unit": "1/V", "role": "choice" },
-          { "name": "vx", "value": 0.6, "unit": "V", "role": "spec" }
+          { "name": "Ix", "label": "current", "value": 50e-6, "unit": "A", "role": "spec" },
+          { "name": "Lx", "label": "length", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          { "name": "gx", "label": "gm/ID", "value": 10, "unit": "1/V", "role": "choice" },
+          { "name": "vx", "label": "V_DS", "value": 0.6, "unit": "V", "role": "spec" }
         ],
         "givens": { "L": "Lx", "id": "Ix", "gm_id": "gx", "vds": "vx", "region": "saturation" },
         "equations": [],
@@ -118,11 +118,11 @@
         "description": "The FVF input device. It carries the branch's fixed current, read from the feedback device below it in the same branch; its gm and output conductance set the base output resistance, and its constant current keeps its Vgs (hence the level shift) nearly fixed. Its source is the output node and its drain is node X, so its drain-source voltage is the distance between those two nodes rather than a free choice.",
         "polarity": "n",
         "params": [
-          { "name": "Ix", "value": 50e-6, "unit": "A", "role": "spec" },
-          { "name": "Lx", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gx", "value": 10, "unit": "1/V", "role": "choice" },
-          { "name": "vx", "value": 0.6, "unit": "V", "role": "spec" },
-          { "name": "vsbx", "value": 0, "unit": "V", "role": "spec" }
+          { "name": "Ix", "label": "current", "value": 50e-6, "unit": "A", "role": "spec" },
+          { "name": "Lx", "label": "length", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          { "name": "gx", "label": "gm/ID", "value": 10, "unit": "1/V", "role": "choice" },
+          { "name": "vx", "label": "V_DS", "value": 0.6, "unit": "V", "role": "spec" },
+          { "name": "vsbx", "label": "V_SB", "value": 0, "unit": "V", "role": "spec" }
         ],
         "givens": {
           "L": "Lx",

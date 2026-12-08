@@ -84,7 +84,7 @@
     },
     {
       "name": "vds_lo",
-      "label": "V_DS of lo",
+      "label": "reference node",
       "value": 0.3,
       "min": 0,
       "max": 0.6,
@@ -114,6 +114,7 @@
     },
     {
       "name": "k_x",
+      "label": "output node ratio",
       "value": 0.3,
       "min": 0,
       "max": 0.8,

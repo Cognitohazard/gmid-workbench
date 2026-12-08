@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { checkDisplayUnit, checkLabel, checkUnit, paramLabel } from './labels';
+import {
+  checkDisplayUnit,
+  checkLabel,
+  checkLabelOf,
+  checkSideText,
+  checkUnit,
+  paramLabel,
+  paramLabelOf,
+} from './labels';
+import { validateSheet } from './validate';
 import { sanitizeSheet } from './load';
 import type { SheetDoc } from './types';
 
@@ -33,6 +42,26 @@ describe('labels and units of a sheet', () => {
   it('shows a check in the display unit of the parameter it is checked against', () => {
     expect(checkDisplayUnit(doc, doc.checks[0])).toBe('dB');
     expect(checkDisplayUnit(doc, doc.checks[1])).toBeUndefined();
+  });
+
+  it('looks a label and a side up by name, a range-end id by its own check', () => {
+    expect(paramLabelOf(doc, 'Av_target')).toBe('gain');
+    expect(paramLabelOf(doc, 'nope')).toBe('nope');
+    expect(checkLabelOf(doc, 'CM_dc=lo@gain-spec')).toBe('gain');
+    expect(checkSideText(doc, 'gain-spec', 15)).toBe('23.52 dB');
+    expect(checkSideText(doc, 'margin', 0.1)).toBe('100 mV');
+    expect(checkSideText(doc, 'region', 0.1)).toBe('100m');
+  });
+
+  it('warns of a display unit its quantity does not convert to', () => {
+    const bad: SheetDoc = {
+      ...doc,
+      params: [...doc.params, { name: 'VDD', value: 1.8, unit: 'V', displayUnit: 'dB' }],
+    };
+    const ws = validateSheet(bad).filter((w) => w.rule === 'sheet-display-unit');
+    expect(ws).toHaveLength(1);
+    expect(ws[0].message).toContain('param "VDD"');
+    expect(validateSheet(doc).filter((w) => w.rule === 'sheet-display-unit')).toEqual([]);
   });
 
   it('keeps labels and display units through the loader', () => {

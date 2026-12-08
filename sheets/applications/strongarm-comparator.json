@@ -13,6 +13,7 @@
     },
     {
       "name": "dV_int",
+      "label": "integrated voltage",
       "value": 0.2,
       "unit": "V",
       "role": "spec",
@@ -90,6 +91,7 @@
     },
     {
       "name": "gm_latch_est",
+      "label": "latch gm",
       "value": 1e-3,
       "unit": "S",
       "role": "spec",

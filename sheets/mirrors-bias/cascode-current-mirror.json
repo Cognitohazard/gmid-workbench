@@ -44,6 +44,7 @@
     },
     {
       "name": "k_x",
+      "label": "output node ratio",
       "value": 1,
       "min": 0,
       "max": 2,

@@ -57,6 +57,7 @@
     },
     {
       "name": "cdd_per_um",
+      "label": "drain capacitance per width",
       "value": 0.35e-15,
       "unit": "F/um",
       "role": "spec",
@@ -130,7 +131,7 @@
         "description": "The input device. Its transconductance is set from the bandwidth spec and its inversion level by the efficiency knob, so the branch current follows from the two, and the current-source device in series reads that current. It exposes its transconductance, output conductance, drain current, gate capacitance, channel-noise density and width.",
         "polarity": "n",
         "params": [
-          { "name": "gm_i", "value": 1.5708e-4, "unit": "S", "role": "spec" },
+          { "name": "gm_i", "label": "input gm", "value": 1.5708e-4, "unit": "S", "role": "spec" },
           { "name": "L_i", "label": "L of i", "value": 0.5e-6, "unit": "m", "role": "choice" },
           {
             "name": "gm_id_i",

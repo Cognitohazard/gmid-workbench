@@ -57,7 +57,7 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
     ['VDD', '1.8', '1.8 V'],
     ['CL', '2p', '2 pF'],
     // Gain is typed in dB (its display unit); 32.04 dB is the 40 V/V the engine reads.
-    ['Av_target', '32.04', '32 dB'],
+    ['Av_target', '32.04', '32.04 dB'],
     ['GBW_target', '1e7', '10 MHz'],
   ];
   for (const [name, typed, shown] of spec) {
@@ -66,6 +66,15 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
     await box.blur();
     await expect(box).toHaveValue(shown);
   }
+
+  // The spec fields read by the sheets' labels; the scripting names replace them on a click.
+  const gainLabel = pk.locator('label:has(input[data-spec="Av_target"])');
+  await expect(gainLabel).toContainText('gain');
+  await expect(gainLabel).not.toHaveAttribute('title', /Av_target/);
+  await pk.locator('[data-show-names]').click();
+  await expect(gainLabel).toContainText('Av_target');
+  await pk.locator('[data-show-names]').click();
+  await expect(gainLabel).not.toContainText('Av_target');
 
   await pk.getByRole('button', { name: /^search \d+ sheets/ }).click();
 

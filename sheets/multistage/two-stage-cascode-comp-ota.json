@@ -63,6 +63,7 @@
     },
     {
       "name": "C1_est",
+      "label": "stage-1 output capacitance",
       "value": 0.5e-12,
       "unit": "F",
       "role": "spec",
@@ -102,6 +103,7 @@
     },
     {
       "name": "I1",
+      "label": "reference current",
       "value": 20e-6,
       "min": 4e-6,
       "max": 200e-6,
@@ -112,6 +114,7 @@
     },
     {
       "name": "K2",
+      "label": "stage-2 mirror ratio",
       "value": 3,
       "min": 1,
       "max": 16,
@@ -239,6 +242,7 @@
     },
     {
       "name": "V_casc",
+      "label": "diode-side cascode V_DS",
       "value": 0.25,
       "min": 0.1,
       "max": 0.6,
@@ -249,6 +253,7 @@
     },
     {
       "name": "V_casco",
+      "label": "output-side cascode V_DS",
       "value": 0.5,
       "min": 0.1,
       "max": 0.7,
@@ -365,9 +370,9 @@
         "description": "The diode-connected side of the stage-1 current-mirror load. It carries the current of the input device and the cascode below it — what the tail delivers less the output-side device's share — and its drain is its gate, so it sits one $V_{GS}$ below the supply whatever the stage-1 output does. That gate is the mirror node: this device's width and gate voltage are what the output side copies.",
         "polarity": "p",
         "params": [
-          { "name": "Ix", "value": 10e-6, "unit": "A", "role": "spec" },
-          { "name": "Lx", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gx", "value": 8, "unit": "1/V", "role": "choice" }
+          { "name": "Ix", "label": "current", "value": 10e-6, "unit": "A", "role": "spec" },
+          { "name": "Lx", "label": "length", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          { "name": "gx", "label": "gm/ID", "value": 8, "unit": "1/V", "role": "choice" }
         ],
         "givens": { "L": "Lx", "id": "Ix", "gm_id": "gx", "diode": true },
         "equations": [],
@@ -394,11 +399,12 @@
         "description": "The second-stage gain device carrying the full stage-2 current — what its load delivers — at the output DC level; its gm sets the second pole and its gate cap dominates the stage-1 output node.",
         "polarity": "p",
         "params": [
-          { "name": "Ix", "value": 60e-6, "unit": "A", "role": "spec" },
-          { "name": "Lx", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gx", "value": 12, "unit": "1/V", "role": "choice" },
+          { "name": "Ix", "label": "current", "value": 60e-6, "unit": "A", "role": "spec" },
+          { "name": "Lx", "label": "length", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          { "name": "gx", "label": "gm/ID", "value": 12, "unit": "1/V", "role": "choice" },
           {
             "name": "vx",
+            "label": "V_DS",
             "value": 0.9,
             "unit": "V",
             "role": "spec",
@@ -437,6 +443,7 @@
         "params": [
           {
             "name": "Wx",
+            "label": "width",
             "value": 0.3e-6,
             "unit": "m",
             "role": "spec",
@@ -444,14 +451,16 @@
           },
           {
             "name": "vgsx",
+            "label": "V_GS",
             "value": 0.7,
             "unit": "V",
             "role": "spec",
             "note": "the diode side's gate voltage — the mirror node the two share, in the sign convention of the diode side's table"
           },
-          { "name": "Lx", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          { "name": "Lx", "label": "length", "value": 0.5e-6, "unit": "m", "role": "choice" },
           {
             "name": "vx",
+            "label": "V_DS",
             "value": 0.57,
             "unit": "V",
             "role": "spec",
@@ -480,24 +489,28 @@
         "params": [
           {
             "name": "Ix",
+            "label": "current",
             "value": 10e-6,
             "unit": "A",
             "role": "spec"
           },
           {
             "name": "Lx",
+            "label": "length",
             "value": 0.5e-6,
             "unit": "m",
             "role": "choice"
           },
           {
             "name": "gx",
+            "label": "gm/ID",
             "value": 12,
             "unit": "1/V",
             "role": "choice"
           },
           {
             "name": "vx",
+            "label": "V_DS",
             "value": 0.37,
             "unit": "V",
             "role": "spec",
@@ -505,6 +518,7 @@
           },
           {
             "name": "vsbx",
+            "label": "V_SB",
             "value": 0.4,
             "unit": "V",
             "role": "spec",
@@ -551,6 +565,7 @@
         "params": [
           {
             "name": "Wx",
+            "label": "width",
             "value": 0.9e-6,
             "unit": "m",
             "role": "spec",
@@ -558,6 +573,7 @@
           },
           {
             "name": "Ix",
+            "label": "current",
             "value": 10e-6,
             "unit": "A",
             "role": "spec",
@@ -565,12 +581,14 @@
           },
           {
             "name": "Lx",
+            "label": "length",
             "value": 0.5e-6,
             "unit": "m",
             "role": "choice"
           },
           {
             "name": "vx",
+            "label": "V_DS",
             "value": 0.37,
             "unit": "V",
             "role": "spec",
@@ -578,6 +596,7 @@
           },
           {
             "name": "vsbx",
+            "label": "V_SB",
             "value": 0.4,
             "unit": "V",
             "role": "spec",
@@ -614,24 +633,28 @@
         "params": [
           {
             "name": "Ix",
+            "label": "current",
             "value": 10e-6,
             "unit": "A",
             "role": "spec"
           },
           {
             "name": "Lx",
+            "label": "length",
             "value": 0.5e-6,
             "unit": "m",
             "role": "choice"
           },
           {
             "name": "gx",
+            "label": "gm/ID",
             "value": 10,
             "unit": "1/V",
             "role": "choice"
           },
           {
             "name": "vx",
+            "label": "V_DS",
             "value": 0.4,
             "unit": "V",
             "role": "spec",
@@ -639,6 +662,7 @@
           },
           {
             "name": "vsbx",
+            "label": "V_SB",
             "value": 0.3,
             "unit": "V",
             "role": "spec",
@@ -685,15 +709,17 @@
         "params": [
           {
             "name": "Wx",
+            "label": "width",
             "value": 0.6e-6,
             "unit": "m",
             "role": "spec",
             "note": "the diode-side cascode's width — the two are matched"
           },
-          { "name": "Ix", "value": 10e-6, "unit": "A", "role": "spec" },
-          { "name": "Lx", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          { "name": "Ix", "label": "current", "value": 10e-6, "unit": "A", "role": "spec" },
+          { "name": "Lx", "label": "length", "value": 0.5e-6, "unit": "m", "role": "choice" },
           {
             "name": "vx",
+            "label": "V_DS",
             "value": 0.5,
             "unit": "V",
             "role": "spec",
@@ -701,6 +727,7 @@
           },
           {
             "name": "vsbx",
+            "label": "V_SB",
             "value": 0.7,
             "unit": "V",
             "role": "spec",

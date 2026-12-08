@@ -5,7 +5,8 @@
 // (`name`, `id`) is what expressions read; it is never replaced, only shown beside the label.
 
 import type { SheetCheck, SheetDoc, SheetVar } from './types';
-import { unitOfSides } from './types';
+import { RANGE_END_SEP, unitOfSides } from './types';
+import { formatDisplay } from '../units/display';
 
 /** A parameter in the designer's words, or its scripting name where the sheet gives none. */
 export const paramLabel = (p: Pick<SheetVar, 'name' | 'label'>): string => p.label ?? p.name;
@@ -38,4 +39,48 @@ export function checkDisplayUnit(
     if (d) return d;
   }
   return undefined;
+}
+
+/** A check id without the range end it may be qualified by (`CM_dc=lo@gain-spec` → `gain-spec`). */
+const ownCheckId = (id: string): string => {
+  const at = id.indexOf(RANGE_END_SEP);
+  return at < 0 ? id : id.slice(at + RANGE_END_SEP.length);
+};
+
+/** A parameter of `doc` by name, in the designer's words; its name where the sheet gives none
+ *  or has no such parameter. */
+export function paramLabelOf(doc: Pick<SheetDoc, 'params'> | undefined, name: string): string {
+  const p = doc?.params.find((q) => q.name === name);
+  return p ? paramLabel(p) : name;
+}
+
+/** A check of `doc` by id (a range-end-qualified id names its own check), in the designer's
+ *  words; its id where the sheet gives none or has no such check. */
+export function checkLabelOf(doc: Pick<SheetDoc, 'checks'> | undefined, id: string): string {
+  const c = doc?.checks.find((q) => q.id === ownCheckId(id));
+  return c ? checkLabel(c) : ownCheckId(id);
+}
+
+/** The unit a check of `doc` is measured in, by id (checkUnit). */
+export function checkUnitOf(
+  doc: Pick<SheetDoc, 'params' | 'equations' | 'checks'> | undefined,
+  id: string,
+): string | undefined {
+  const c = doc?.checks.find((q) => q.id === ownCheckId(id));
+  return doc && c ? checkUnit(doc, c) : undefined;
+}
+
+/**
+ * A side of a check of `doc` as a reader reads it: in the unit the sheet shows that check in,
+ * else its own unit, spelled as a reader writes it; the number alone for a check the sheet does
+ * not write (one the engine adds).
+ */
+export function checkSideText(
+  doc: Pick<SheetDoc, 'params' | 'equations' | 'checks'> | undefined,
+  id: string,
+  v: number,
+): string {
+  const c = doc?.checks.find((q) => q.id === ownCheckId(id));
+  if (!doc || !c) return formatDisplay(v, undefined, undefined);
+  return formatDisplay(v, checkUnit(doc, c), checkDisplayUnit(doc, c), false, true);
 }

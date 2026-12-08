@@ -38,6 +38,7 @@
     },
     {
       "name": "vds",
+      "label": "V_DS",
       "value": 0.9,
       "unit": "V",
       "role": "spec",

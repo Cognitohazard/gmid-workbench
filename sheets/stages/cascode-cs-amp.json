@@ -24,6 +24,7 @@
     },
     {
       "name": "V_x",
+      "label": "cascode source node",
       "value": 0.4,
       "min": 0.1,
       "max": 0.85,

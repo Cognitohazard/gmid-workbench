@@ -50,6 +50,7 @@
     },
     {
       "name": "vds",
+      "label": "V_DS",
       "value": 0.6,
       "unit": "V",
       "role": "spec",
@@ -66,6 +67,7 @@
     },
     {
       "name": "fco_est",
+      "label": "flicker corner",
       "value": 8e6,
       "unit": "Hz",
       "role": "spec",

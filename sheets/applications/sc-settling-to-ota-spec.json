@@ -13,6 +13,7 @@
     },
     {
       "name": "eps_s",
+      "label": "static settling error",
       "value": 1e-3,
       "unit": "1",
       "role": "spec",
@@ -20,6 +21,7 @@
     },
     {
       "name": "eps_d",
+      "label": "dynamic settling error",
       "value": 1e-3,
       "unit": "1",
       "role": "spec",
@@ -67,6 +69,7 @@
     },
     {
       "name": "t_slew_frac",
+      "label": "slewing share of the half-period",
       "value": 0.3,
       "min": 0.05,
       "max": 0.9,
@@ -121,8 +124,14 @@
         "description": "One input device sized so the OTA's open-loop unity-gain frequency equals GBW_req into the effective load. gm is fixed by the settling flow; gm/ID is the efficiency knob.",
         "polarity": "n",
         "params": [
-          { "name": "GBW_c", "value": 1e8, "unit": "Hz", "role": "spec" },
-          { "name": "CLeff_c", "value": 1.4e-12, "unit": "F", "role": "spec" },
+          { "name": "GBW_c", "label": "GBW", "value": 1e8, "unit": "Hz", "role": "spec" },
+          {
+            "name": "CLeff_c",
+            "label": "effective load capacitance",
+            "value": 1.4e-12,
+            "unit": "F",
+            "role": "spec"
+          },
           {
             "name": "gm_id_c",
             "label": "gm/ID of c",

@@ -47,6 +47,7 @@
     },
     {
       "name": "k_s",
+      "label": "source level ratio",
       "value": 1,
       "min": 0,
       "max": 2,

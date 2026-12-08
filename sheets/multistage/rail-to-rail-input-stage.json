@@ -94,6 +94,7 @@
     },
     {
       "name": "Vtail_n",
+      "label": "NMOS tail headroom",
       "value": 0.2,
       "unit": "V",
       "role": "spec",
@@ -101,6 +102,7 @@
     },
     {
       "name": "Vtail_p",
+      "label": "PMOS tail headroom",
       "value": 0.2,
       "unit": "V",
       "role": "spec",
@@ -124,10 +126,10 @@
         "description": "Half-circuit NMOS input device at half its tail current; conducts toward the top rail. Its vgs and the NMOS tail headroom set the low end of its common-mode range.",
         "polarity": "n",
         "params": [
-          { "name": "Ix", "value": 10e-6, "unit": "A", "role": "spec" },
-          { "name": "Lx", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gx", "value": 12, "unit": "1/V", "role": "choice" },
-          { "name": "vx", "value": 0.6, "unit": "V", "role": "spec" }
+          { "name": "Ix", "label": "current", "value": 10e-6, "unit": "A", "role": "spec" },
+          { "name": "Lx", "label": "length", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          { "name": "gx", "label": "gm/ID", "value": 12, "unit": "1/V", "role": "choice" },
+          { "name": "vx", "label": "V_DS", "value": 0.6, "unit": "V", "role": "spec" }
         ],
         "givens": { "L": "Lx", "id": "Ix", "gm_id": "gx", "vds": "vx", "region": "saturation" },
         "equations": [],
@@ -153,11 +155,12 @@
         "description": "Half-circuit PMOS input device at half its tail current; conducts toward the bottom rail. Its vgs and the PMOS tail headroom set the high end of its common-mode range.",
         "polarity": "p",
         "params": [
-          { "name": "Ix", "value": 10e-6, "unit": "A", "role": "spec" },
-          { "name": "Lx", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gx", "value": 12, "unit": "1/V", "role": "choice" },
+          { "name": "Ix", "label": "current", "value": 10e-6, "unit": "A", "role": "spec" },
+          { "name": "Lx", "label": "length", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          { "name": "gx", "label": "gm/ID", "value": 12, "unit": "1/V", "role": "choice" },
           {
             "name": "vx",
+            "label": "V_DS",
             "value": 0.6,
             "unit": "V",
             "role": "spec",
