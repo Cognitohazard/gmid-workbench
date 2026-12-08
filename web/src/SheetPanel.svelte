@@ -4005,7 +4005,11 @@
       <DecisionsView rows={sens} doc={cfg} />
     {/if}
     {#if propsShot}
-      <PropertiesView view={propsShot.view} />
+      <PropertiesView
+        view={propsShot.view}
+        checkText={checkIdText}
+        isCheck={(n) => !!result && treeCheckResults(result).has(n)}
+      />
     {/if}
 
     {#if cfg.description}

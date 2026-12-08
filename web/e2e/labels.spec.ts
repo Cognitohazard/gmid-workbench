@@ -88,6 +88,46 @@ test('sensitivity: the margin column names its unit and reads one way; values ca
   expect(new Set(names).size).toBe(names.length);
   await expect(decisions.locator('th[data-result="cgg_in"]')).toHaveText('Cgg,in');
   await expect(decisions.locator('th[data-result="in__cgg"]')).toHaveText('Cgg of in');
+
+  // The device-property table names its rows and columns the same way, no two rows alike: a
+  // block's value as the quantity of that block, a requirement by the panel's label for it, each
+  // column by its symbol. The toggle shows the scripting names.
+  await sp.locator('[data-properties-button]').click();
+  const props = sp.locator('[data-properties-view]');
+  await expect(props).toBeVisible({ timeout: 60_000 });
+  // Two groups, as the sensitivity table separates them, and no two rows alike within a group.
+  await expect(props.locator('tr[data-group="results"]')).toHaveText('results');
+  await expect(props.locator('tr[data-group="checks"]')).toHaveText('requirements and checks');
+  for (const g of ['results', 'checks']) {
+    const rows = await props.locator(`th[data-row-group="${g}"]`).allInnerTexts();
+    expect(rows.length).toBeGreaterThan(3);
+    expect(new Set(rows).size).toBe(rows.length);
+  }
+  // The sheet's result GBW and its requirement labelled GBW each read plain GBW, one per group,
+  // with no scripting name beside either.
+  await expect(props.locator('th[data-row-group="results"][data-row="GBW"]')).toHaveText('GBW');
+  await expect(props.locator('th[data-row-group="checks"][data-row="gbw-spec"]')).toHaveText('GBW');
+  // The notes name columns as the table does, and one line names every table that lacks the
+  // same columns.
+  await expect(
+    props.locator('p[data-note]', { hasText: 'No formula reads' }).first().locator('sub').first(),
+  ).toBeVisible();
+  await expect(props.locator('p[data-note]', { hasText: /^The tables of / })).toHaveCount(1);
+  await expect(props.locator('p[data-note]', { hasText: /^The table of / })).toHaveCount(0);
+  await expect(props.locator('th[data-row="in__gm"]')).toHaveText('gm of in');
+  await expect(props.locator('th[data-row="gain-spec"]')).toHaveText('gain');
+  // A check of a block it refuses reads by the panel's words for it too, not by its id.
+  const region = props.locator('th[data-row="in.region"]');
+  await expect(region).toBeVisible();
+  await expect(region).not.toHaveText('in.region');
+  await expect(region).toContainText('in');
+  await expect(props.locator('th[data-column="cgg"]').first().locator('sub')).toHaveText('gg');
+  await props.locator('[data-show-names]').click();
+  await expect(props.locator('th[data-row="gain-spec"]')).toHaveText('gain-spec');
+  await expect(
+    props.locator('p[data-note]', { hasText: 'No formula reads' }).first().locator('code').first(),
+  ).toBeVisible();
+  await expect(props.locator('th[data-column="cgg"]').first()).toHaveText('cgg');
 });
 
 test('corners: over several conditions the list names every corner the count counts', async ({
@@ -173,4 +213,39 @@ test('over several conditions the feasible headline says each open corner once p
   const texts = await open.allInnerTexts();
   expect(new Set(texts).size).toBe(texts.length);
   for (const t of texts) expect(t).toMatch(/^At .+, the result is undetermined/);
+});
+
+test('device properties: at 400 px the table scrolls inside its own box and the page does not', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 400, height: 900 });
+  await page.goto('/');
+  await loadDemo(page);
+  const sp = await fiveT(page);
+  await sp.getByRole('button', { name: 'sensitivities' }).click();
+  await expect(sp.locator('[data-sensitivity-view]')).toBeVisible({ timeout: 60_000 });
+  await sp.locator('[data-properties-button]').click();
+  const props = sp.locator('[data-properties-view]');
+  await expect(props).toBeVisible({ timeout: 60_000 });
+  const box = props.locator('.stable');
+  const wide = await box.evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth }));
+  expect(wide.scroll).toBeGreaterThan(wide.client); // wider than its box: it scrolls there
+  await box.evaluate((el) => (el.scrollLeft = el.scrollWidth));
+  // Scrolled to its end, the last column sits inside the box, and so inside the 400 px page.
+  const last = await props
+    .locator('th[data-column="cgg"]')
+    .last()
+    .evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const b = (el.closest('.stable') as HTMLElement).getBoundingClientRect();
+      return { right: r.right, boxRight: b.right, boxLeft: b.left, left: r.left };
+    });
+  expect(last.left).toBeGreaterThanOrEqual(last.boxLeft - 1);
+  expect(last.right).toBeLessThanOrEqual(last.boxRight + 1);
+  expect(last.boxRight).toBeLessThanOrEqual(400);
+  const page_ = await page.evaluate(() => ({
+    scroll: document.documentElement.scrollWidth,
+    view: window.innerWidth,
+  }));
+  expect(page_.scroll).toBeLessThanOrEqual(page_.view);
 });
