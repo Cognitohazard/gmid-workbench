@@ -1826,6 +1826,13 @@
   /** A binding the menu does not offer. A document written before children named devices
    *  stores a raw table uid; it still resolves, and is shown as the device it names rather than
    *  as something missing. A binding nothing answers to is the one that reads "not loaded". */
+  /** The label of the device a block's box shows, as its option reads. */
+  const blockDeviceLabel = (binding: string | undefined, depth: number): string =>
+    !binding
+      ? depth === 1
+        ? `↳ ${primary?.device ?? 'active device'}`
+        : '↳ parent block’s device'
+      : (bench.options.find((o) => o.binding === binding)?.label ?? bindingOption(binding));
   const bindingOption = (binding: string): string => {
     const f = bench.deviceOf(binding);
     return f ? `${deviceLabel(f)} · stored by table` : `${describeBinding(binding)} (not loaded)`;
@@ -2760,7 +2767,7 @@
           <select
             class="dsel sel"
             aria-label="device of block {c?.name ?? block?.name}"
-            title={CONTROL_HELP.blockDevice}
+            title={`${blockDeviceLabel(authored.device, path.length)}\n\n${CONTROL_HELP.blockDevice}`}
             value={authored.device ?? ''}
             onchange={(e) => setBlockDevice(path, (e.currentTarget as HTMLSelectElement).value)}
           >
@@ -4803,9 +4810,10 @@
   .dsl {
     display: none;
   }
-  /* The device name is read whole: the box takes the width of the device chosen, and where the
-     row is narrower it drops to a line of its own rather than cutting the name. (A browser
-     without field-sizing sizes it to the longest name, held to the row.) */
+  /* The device name is read whole: the box takes the width of the device chosen and, when that
+     does not fit beside the block's name, drops to a line of its own. A name longer than the
+     whole row is held to it; the full name is then in the box's tooltip and its open list. (A
+     browser without field-sizing sizes the box to the longest name, held to the row.) */
   .bdev .dsel {
     min-width: 0;
     max-width: 100%;

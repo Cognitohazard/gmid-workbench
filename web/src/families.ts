@@ -171,7 +171,8 @@ export function describeBinding(binding: string): string {
 export function issueText(issue: { readonly message: string; readonly device?: string }): string {
   const b = issue.device;
   if (!b?.startsWith(FAMILY_PREFIX)) return issue.message;
-  return issue.message.split(`"${b}"`).join(describeBinding(b));
+  // The core quotes the binding; the name keeps the quotes, as the block name beside it does.
+  return issue.message.split(`"${b}"`).join(`"${describeBinding(b)}"`);
 }
 
 /** Everything about one device that a projection or a designation display reads: its identity,

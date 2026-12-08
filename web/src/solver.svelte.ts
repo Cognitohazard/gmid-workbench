@@ -66,8 +66,9 @@ export function settingNumber(v: number): string {
   return a !== 0 && (a < 1e-3 || a >= 1e6) ? r.toExponential().replace('e+', 'e') : String(r);
 }
 
-/** A setting's value as the settings page and the panel marker show it: a plain number (a
- *  tolerance reads `0.000001`, not an SI prefix on a fraction), with its unit where it has one. */
+/** A setting's value as the settings page and the panel marker show it: its number as
+ *  settingNumber writes it (plain, or exponent form below 1e-3: a tolerance reads `1e-6`), with its
+ *  unit where it has one. */
 export function settingText(key: keyof Settings, v: number): string {
   const unit = SOLVER_HELP[key].unit;
   return `${settingNumber(v)}${unit ? ` ${unit}` : ''}`;
