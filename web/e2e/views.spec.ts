@@ -29,7 +29,7 @@ test('the QA summary is one line that opens and closes on click', async ({ page 
   const line = qa.locator('.qalist .w[data-rule="no-saturation"]');
   await expect(line).toHaveCount(1);
   await expect(line).toHaveText(
-    '≈gds never falls along VDS at L = 180 nm, 500 nm, 1 µm, 2 µm: the device may not reach saturation',
+    'igds never falls along VDS at L = 180 nm, 500 nm, 1 µm, 2 µm: the device may not reach saturation',
   );
   await expect(line.locator('sub').first()).toHaveText('ds');
   await expect(qa.locator('.qalist')).not.toContainText('no-saturation');
@@ -241,6 +241,19 @@ test('closed, the QA summary marks an error as an error, counts each severity, a
     ': 1 error, 2 warnings, 1 note (10 findings across lengths)',
   );
   await expect(toggle).toHaveAccessibleName(/1 error/);
+
+  // Opened, the most severe first, each with its own mark: never a severity by colour alone.
+  await toggle.click();
+  const marks = await qa
+    .locator('.qalist > .w[data-rule]')
+    .evaluateAll((ws) => ws.map((w) => [w.classList[1], w.querySelector('.g')?.textContent]));
+  expect(marks).toEqual([
+    ['error', '✗'],
+    ['warning', '≈'],
+    ['warning', '≈'],
+    ['info', 'i'],
+  ]);
+  await toggle.click();
 
   // On a phone the line wraps rather than cutting: the count is shown whole.
   await page.setViewportSize({ width: 400, height: 800 });

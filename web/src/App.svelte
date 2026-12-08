@@ -119,7 +119,7 @@
     REGISTRY_VERSION,
   } from './families';
   import ProcessSwitch from './ProcessSwitch.svelte';
-  import { qaCountText, qaLines, worstSeverity } from './qalines';
+  import { qaCountText, qaLines, severityMark, worstSeverity } from './qalines';
   import {
     asks,
     bindingFor,
@@ -2233,7 +2233,6 @@
 {#if device}
   <!-- The QA summary: one line, opened on click to the findings. Where the table came from is
        under "details" beside the viewer's device select. -->
-  {@const n = qaItems.length}
   <div class="qa sum" class:open={qaOpen} data-qa>
     <!-- The summary, then each other table with findings, named with its count, at the right;
          a narrow window wraps the line rather than cutting a count. -->
@@ -2250,9 +2249,15 @@
         <span class="tw" aria-hidden="true">{qaOpen ? '▾' : '▸'}</span>
         <strong>QA</strong>
         <span
-          class="g {qaWorst === 'error' ? 'fail' : n ? 'near' : 'ok'}"
+          class="g {qaWorst === 'error'
+            ? 'fail'
+            : qaWorst === 'warning'
+              ? 'near'
+              : qaWorst
+                ? 'note'
+                : 'ok'}"
           aria-hidden="true"
-          data-qa-mark={qaWorst ?? 'clean'}>{qaWorst === 'error' ? '✗' : n ? '≈' : '✓'}</span
+          data-qa-mark={qaWorst ?? 'clean'}>{qaWorst ? severityMark(qaWorst) : '✓'}</span
         >
         <span class="qasum"
           >{tables.length}
@@ -2283,8 +2288,7 @@
           class="w {l.severity}"
           data-rule={l.rule}
           title={l.title}
-          ><span class="g" aria-hidden="true">{l.severity === 'error' ? '✗' : '≈'}</span
-          >{@html l.html}</span
+          ><span class="g" aria-hidden="true">{severityMark(l.severity)}</span>{@html l.html}</span
         >{/each}
     </div>
   </div>
@@ -2971,6 +2975,20 @@
   }
   .qalist .w.error .g {
     color: var(--fail);
+  }
+  /* A note's mark: a letter, in its own circle, so a note never reads as a warning by colour. */
+  .qalist .w.info .g,
+  .qahead .g.note {
+    display: inline-grid;
+    place-items: center;
+    width: 1.05em;
+    height: 1.05em;
+    border: 1px solid currentColor;
+    border-radius: 50%;
+    font-size: 0.75em;
+    font-style: italic;
+    font-weight: 600;
+    color: var(--muted);
   }
   .qa .qalist .w::before {
     content: none;

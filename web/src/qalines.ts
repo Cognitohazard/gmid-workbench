@@ -46,33 +46,37 @@ export function qaLines(warnings: readonly QAWarning[]): QALine[] {
     if (w.location) g.where.push(w.location);
     groups.set(key, g);
   }
-  return [...groups.values()].map(({ w, lengths, where }) => {
-    const shape = w.message.replace(AT_LENGTH, PLACE);
-    // The lengths are listed once, where the first one stood.
-    const i = shape.indexOf(PLACE);
-    const once =
-      i < 0
-        ? shape
-        : shape.slice(0, i + 1) +
-          shape
-            .slice(i + 1)
-            .split(PLACE)
-            .join('');
-    // The checks join a finding to its consequence with a dash; a sentence reads it as a colon.
-    const words = once.replace(' — device ', ': the device ');
-    const [before, after = ''] = words.split(PLACE);
-    const at = lengths.length
-      ? `at L = ${lengths.map((l) => formatQuantity(l, 'm')).join(', ')}`
-      : '';
-    const html = `${typeset(before)}${at ? escape(at) : ''}${typeset(after)}`;
-    return {
-      rule: w.rule,
-      severity: w.severity,
-      html,
-      title: [w.rule, ...where].join(' · '),
-      lengths: lengths.length,
-    };
-  });
+  // The most severe first: errors, then warnings, then notes, each in the order found.
+  const rank: Record<Severity, number> = { error: 0, warning: 1, info: 2 };
+  return [...groups.values()]
+    .sort((a, b) => rank[a.w.severity] - rank[b.w.severity])
+    .map(({ w, lengths, where }) => {
+      const shape = w.message.replace(AT_LENGTH, PLACE);
+      // The lengths are listed once, where the first one stood.
+      const i = shape.indexOf(PLACE);
+      const once =
+        i < 0
+          ? shape
+          : shape.slice(0, i + 1) +
+            shape
+              .slice(i + 1)
+              .split(PLACE)
+              .join('');
+      // The checks join a finding to its consequence with a dash; a sentence reads it as a colon.
+      const words = once.replace(' — device ', ': the device ');
+      const [before, after = ''] = words.split(PLACE);
+      const at = lengths.length
+        ? `at L = ${lengths.map((l) => formatQuantity(l, 'm')).join(', ')}`
+        : '';
+      const html = `${typeset(before)}${at ? escape(at) : ''}${typeset(after)}`;
+      return {
+        rule: w.rule,
+        severity: w.severity,
+        html,
+        title: [w.rule, ...where].join(' · '),
+        lengths: lengths.length,
+      };
+    });
 }
 
 /** The count the summary gives, matching the lines the list shows: one per folded line, with the
@@ -104,4 +108,9 @@ export function worstSeverity(warnings: readonly QAWarning[]): Severity | undefi
   if (warnings.some((w) => w.severity === 'error')) return 'error';
   if (warnings.some((w) => w.severity === 'warning')) return 'warning';
   return warnings.length ? 'info' : undefined;
+}
+
+/** The mark a finding of this severity carries, so the severity never rests on colour alone. */
+export function severityMark(sev: Severity): string {
+  return sev === 'error' ? '✗' : sev === 'warning' ? '≈' : 'i';
 }
