@@ -2603,7 +2603,7 @@
   .qalist .w.error .g {
     color: var(--fail);
   }
-  .qalist .w::before {
+  .qa .qalist .w::before {
     content: none;
   }
 
