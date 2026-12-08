@@ -433,9 +433,10 @@ export const OCCURS_ON: { readonly [C in CauseName]: readonly ItemKind[] } = {
   // A sheet that is not read at all, or one entry whose field is malformed on a sheet that is
   // still read and evaluated (the entry named by the finding).
   'not-read': ['sheet', 'value', 'device', 'search', 'requirement'],
-  // On the sheet, or on a value the sheet marks as assumed that the design rests on; and on the
-  // device or the selector a finding of the netlist check names.
-  'not-determined': ['sheet', 'value', 'device'],
+  // On the sheet, or on a value the sheet marks as assumed that the design rests on; on the
+  // device or the selector a finding of the netlist check names; and on a solved param whose own
+  // relation does not read it, which validation and the solve both refuse on its item.
+  'not-determined': ['sheet', 'value', 'device', 'search'],
   'outside-table': ['device'],
   // A block's sheet that is not evaluated because a value its parent sets gives no number.
   'cannot-evaluate': ['sheet', 'value', 'device', 'requirement', 'search'],

@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type { DeviceTable } from '../types';
 import { evaluateSheet, runSheet } from './index';
 import { describe as describeItem } from './describe';
-import { loadLibrary, REFS, table } from './library.fixtures';
+import { loadLibrary, REFS, sheet, table } from './library.fixtures';
 import { analyzeStructure } from './structure';
 import { holdHardware } from './coverage';
 import { structuralDiodes } from './nodes';
@@ -369,7 +369,84 @@ describe('the structure gate', () => {
     };
     const res = runSheet(doc);
     expect(res.structure).toBeUndefined();
-    expect(res.warnings.filter((w) => /does not read x/.test(w.message))).toHaveLength(1);
+    // Every error is about x, and there is exactly one: validation's refusal, which the solve
+    // repeats word for word and the result keeps once.
+    const errors = res.warnings.filter((w) => w.severity === 'error');
+    expect(errors.map((w) => w.message)).toEqual([
+      'param "x": its relation q - (2) does not read x, so it cannot single x out — write the ' +
+        'relation in terms of the param it solves',
+    ]);
+    // x was not searched: no search reads the same value everywhere and reports that.
+    expect(
+      res.items?.some(
+        (i) =>
+          i.status === 'failed' &&
+          ['no-solution', 'no-crossing', 'none-in-range'].includes(i.cause.kind),
+      ),
+    ).toBe(false);
+    expect(res.verdict?.verdict).toBe('undetermined');
+    // One failed item, x's own, in the verdict too.
+    expect(res.verdict?.failed.map((f) => [f.kind, f.name, f.cause.kind])).toEqual([
+      ['search', 'x', 'not-determined'],
+    ]);
+    // The engine refuses it in the same words, on the same item, when evaluated without validation.
+    const bare = evaluateSheet(doc);
+    expect(bare.warnings.filter((w) => w.severity === 'error').map((w) => w.message)).toEqual(
+      errors.map((w) => w.message),
+    );
+    expect(bare.items?.map((i) => [i.kind, i.name, i.status])).toEqual(
+      res.items?.map((i) => [i.kind, i.name, i.status]),
+    );
+    // Two such params: each refused once, on its own item.
+    const two: SheetDoc = {
+      ...doc,
+      params: [
+        { name: 'x', value: 0, min: 0, max: 1, designConstraint: { lhs: 'q', rhs: '2' } },
+        { name: 'y', value: 0, min: 0, max: 1, designConstraint: { lhs: 'q', rhs: '3' } },
+        { name: 'q', value: 1 },
+      ],
+    };
+    for (const r of [runSheet(two), evaluateSheet(two)]) {
+      expect(
+        r.warnings.filter((w) => w.severity === 'error').map((w) => w.message.slice(0, 9)),
+      ).toEqual(['param "x"', 'param "y"']);
+      expect(r.verdict?.failed.map((f) => [f.kind, f.name])).toEqual([
+        ['search', 'x'],
+        ['search', 'y'],
+      ]);
+    }
+  });
+
+  it('leaves such a param out of the simplified circuit, whose outcome stands without it', () => {
+    // The telescopic OTA solved on its simplified circuit, with and without a solved param whose
+    // relation reads only VDD. The simplified circuit neither searches it nor reports it, so the
+    // full circuit keeps its starting values, and the param is refused once, by the full circuit.
+    const ota = sheet('otas/telescopic-cascode-ota.json');
+    const simplified = { ...ota, simplifications: ['no-channel-length-modulation'] } as SheetDoc;
+    const withZz: SheetDoc = {
+      ...simplified,
+      params: [
+        ...simplified.params,
+        { name: 'zz', value: 0.5, min: 0, max: 1, designConstraint: { lhs: 'VDD', rhs: '2' } },
+      ],
+    };
+    const base = runSheet(simplified, table, undefined, REFS);
+    const res = runSheet(withZz, table, undefined, REFS);
+    expect(base.simplified?.outcome).toBe('found');
+    expect(res.simplified?.outcome).toBe('found');
+    expect(res.simplified?.values).toEqual(base.simplified?.values);
+    expect(res.simplified?.items.some((i) => i.name === 'zz')).toBe(false);
+    expect(res.simplified?.order).toEqual(base.simplified?.order);
+    // zz is refused once, on its own item, by the full circuit; the verdict is the base sheet's.
+    expect(
+      res.items
+        ?.filter((i) => i.name === 'zz')
+        .map((i) => [i.kind, i.status, i.status === 'failed' && i.cause.kind]),
+    ).toEqual([['search', 'failed', 'not-determined']]);
+    expect(res.verdict?.verdict).toBe(base.verdict?.verdict);
+    expect(
+      res.warnings.filter((w) => w.severity === 'error' && w.message.startsWith('param "zz"')),
+    ).toHaveLength(1);
   });
 
   it('takes a pinned param as a value: what reads it is evaluated', () => {
