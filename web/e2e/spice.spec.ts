@@ -1,0 +1,132 @@
+import { test, expect, type Page } from '@playwright/test';
+import { loadDemo, pickSheet } from './helpers';
+
+// The SPICE export: the run on screen written as a netlist with its verdict in the header, offered
+// for copying and download; refused, with the engine's reason quoted, for a design not found.
+
+const SCREENS = 'e2e/__screens__';
+
+function watchErrors(page: Page): string[] {
+  const errors: string[] = [];
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  page.on('pageerror', (e) => errors.push(String(e)));
+  return errors;
+}
+
+test('SPICE export: the 5T OTA is written as a netlist with its verdict, copied and downloaded', async ({
+  page,
+  context,
+}) => {
+  const errors = watchErrors(page);
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.goto('/');
+  await loadDemo(page);
+  await page.getByRole('button', { name: '+ sheet' }).click();
+  const sp = page.locator('.grid .panel').last();
+  await pickSheet(sp, '5T OTA');
+  await expect(sp.locator('[data-feasibility]')).toHaveAttribute(
+    'data-verdict',
+    /^(feasible|non-compliant)$/,
+  );
+  const verdict = await sp.locator('[data-feasibility]').getAttribute('data-verdict');
+
+  await sp.locator('.sexpmenu summary').click();
+  await sp.locator('[data-spice-open]').click();
+  const dlg = page.locator('[data-spice-export="netlist"]');
+  await expect(dlg).toBeVisible();
+  await expect(dlg.locator('[data-spice-verdict]')).toHaveAttribute('data-spice-verdict', verdict!);
+  const pre = dlg.locator('[data-spice-text]');
+  await expect(pre).toContainText('* 5T OTA, sized on characterization tables');
+  await expect(pre).toContainText(`* verdict: ${verdict}`);
+  // Four header lines before the first card; the intro line spells the count.
+  const head = (await pre.innerText()).split('\n');
+  expect(head[4]).toMatch(/^Mbias /);
+  if (verdict === 'non-compliant')
+    expect(head[3]).toMatch(/^\* \S+ fails: .* against at most .*, margin -/);
+  await expect(dlg.locator('[data-spice-intro]')).toContainText(
+    'Six transistors on the nmos_demo tables at tt.',
+  );
+  // Six transistors on the sheet's wires, ground as node 0, the bias current and the supply.
+  const text = await pre.innerText();
+  const ms = text.split('\n').filter((l) => /^M\w+ /.test(l));
+  // In the sheet's block order.
+  expect(ms.map((l) => l.split(' ')[0])).toEqual(['Mbias', 'Mtail', 'Min', 'Mldr', 'Minr', 'Mld']);
+  expect(ms.find((l) => l.startsWith('Mtail '))).toMatch(
+    /^Mtail +tail +vbn +0 +0 +nmos_demo +W=[\d.]+u +L=[\d.]+u$/,
+  );
+  expect(text).toMatch(/^Iiref +vdd +vbn +\S+$/m);
+  expect(text).toMatch(/^Vvdd +vdd +0 +1\.8$/m);
+  expect(text).not.toMatch(/operating point/);
+
+  // The operating point as comments, on request; no card is added.
+  await dlg.locator('[data-spice-op]').check();
+  await expect(pre).toContainText('* Mtail operating point: id=');
+  await dlg.screenshot({ path: `${SCREENS}/spice-export.png` });
+
+  await dlg.locator('[data-spice-copy]').click();
+  await expect(dlg.locator('[data-spice-copy]')).toHaveText('Copied ✓');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(await pre.innerText());
+
+  const [file] = await Promise.all([
+    page.waitForEvent('download'),
+    dlg.locator('[data-spice-download]').click(),
+  ]);
+  expect(file.suggestedFilename()).toBe('5t-ota.sp');
+
+  // The header says the p-channel blocks, bound to no p-channel device, carry a generic name.
+  await expect(pre).toContainText('* written with a generic model name');
+  await expect(pre).toContainText('ld');
+
+  // Tab stays inside the dialog; Escape closes it and gives focus back to the button.
+  for (let k = 0; k < 6; k++) await page.keyboard.press('Tab');
+  expect(await dlg.evaluate((d) => d.contains(document.activeElement))).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(dlg).toHaveCount(0);
+  await expect(sp.locator('.sexpmenu summary')).toBeFocused();
+  expect(errors).toEqual([]);
+});
+
+test('SPICE export: an undetermined design is refused, with the engine’s reason quoted', async ({
+  page,
+}) => {
+  const errors = watchErrors(page);
+  await page.goto('/');
+  await loadDemo(page);
+  await page.getByRole('button', { name: '+ sheet' }).click();
+  const sp = page.locator('.grid .panel').last();
+  await pickSheet(sp, 'SC settling to OTA spec');
+  // A drain voltage the demo table does not hold: the design is undetermined.
+  const vds = sp.locator('.svar[data-param="vds_in"] .num');
+  await vds.fill('1.5');
+  await vds.blur();
+  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
+  // The panel's reason, line by line: the lead's lines and those behind its "why" (the lead also
+  // says where the verdict was asked, which the dialog states in its own header).
+  const reason = (
+    await sp
+      .locator('[data-verdict-reason] .sl, [data-verdict-reason] [data-why] > p:not(.snotev)')
+      .allTextContents()
+  ).join(' ');
+
+  await sp.locator('.sexpmenu summary').click();
+  await sp.locator('[data-spice-open]').click();
+  const dlg = page.locator('[data-spice-export="refused"]');
+  await expect(dlg).toBeVisible();
+  await expect(dlg.locator('[data-spice-refusal]')).toContainText('No netlist for this result.');
+  await expect(dlg.locator('[data-spice-refusal]')).toContainText('The design is undetermined.');
+  // The quote is the panel's own reason, line for line.
+  const quoted = await dlg.locator('[data-spice-reason]').innerText();
+  expect(quoted.replace(/\s+/g, ' ').trim()).toBe(reason.replace(/\s+/g, ' ').trim());
+  await expect(dlg.locator('[data-spice-text]')).toHaveCount(0);
+  // Copy and Download keep their place, disabled, with the reason they are.
+  for (const b of ['[data-spice-copy]', '[data-spice-download]']) {
+    await expect(dlg.locator(b)).toBeDisabled();
+    await expect(dlg.locator(b)).toHaveAttribute('aria-describedby', 'spice-why');
+  }
+  // As drawn: no option and no line under the buttons; the banner is their reason.
+  await expect(dlg.locator('[data-spice-op]')).toHaveCount(0);
+  await dlg.screenshot({ path: `${SCREENS}/spice-refused.png` });
+  await dlg.locator('[data-spice-close]').click();
+  await expect(dlg).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

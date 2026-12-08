@@ -92,6 +92,11 @@
     describe as describeItem,
     hasNumber,
     lineText,
+    sizedNetlist,
+    spiceNameClashes,
+    failsSummary,
+    type NetlistDevice,
+    type SizedNetlist,
     incompleteText,
     simplifiedText,
   } from '@gmid/mostab-core';
@@ -112,6 +117,7 @@
   import { CONTROL_HELP, SOLVER_HELP, VERDICT_TITLE, NOT_YET, PARTIAL_VALUES } from './help';
   import { LOOK, lookOf, drawPattern, type AnyVerdict } from './verdict';
   import DecisionsView from './DecisionsView.svelte';
+  import SpiceExport from './SpiceExport.svelte';
   import PropertiesView from './PropertiesView.svelte';
   import { changedSolverSettings, settingText, solverSettings } from './solver.svelte';
   import { commitEng, fieldMark, fieldText, pct } from './eng';
@@ -1836,6 +1842,98 @@
   // Download the sheet as a JSON file: as-authored (refs stay refs — the shareable
   // source), or flattened through the library index (every ref inlined — the frozen,
   // self-contained deliverable).
+  // ── SPICE export: the run on screen written as a netlist, or refused with the engine's reason.
+  let spiceOpen = $state(false);
+  /** The export menu the dialog was opened from, which takes focus back when it closes. */
+  let spiceFrom: HTMLElement | undefined;
+  const primaryPolarity = $derived(primary?.conditions[0]?.meta.polarity?.device);
+  /** Whether a device is written with the sheet's own device, or bound to one of its own. A
+   *  device of neither kind was sized on the sheet's table, of the other channel type. */
+  const spiceNamed = (d: NetlistDevice): boolean =>
+    !!d.device || (!!primary && primaryPolarity === d.polarity);
+  /** The model a device is written with: the device its block is bound to, else the sheet's own
+   *  device where the channel types agree, else a generic nmos / pmos, which a note says. */
+  const spiceModel = (d: NetlistDevice): string =>
+    d.device
+      ? (bench.deviceOf(d.device)?.device ?? d.device)
+      : spiceNamed(d) && primary
+        ? primary.device
+        : d.polarity === 'p'
+          ? 'pmos'
+          : 'nmos';
+  /** Why the SPICE export cannot be opened at all, or undefined. */
+  const spiceBlocked = $derived(restoreLost?.length ? CONTROL_HELP.restoreHeld : undefined);
+  /** What the export dialog shows: the netlist and how it is written, or why none is. Read only
+   *  while the dialog is open. The verdict and its reason are the ones the panel shows for the run
+   *  on screen (the held design's, while it is held at another condition); the header also carries
+   *  what the run rests on and every warning and note, as "copy results" does. */
+  const spice = $derived.by(() => {
+    if (!spiceOpen) return undefined;
+    const shown = holding ? result?.heldVerdict : result?.verdict;
+    const verdict = shown?.verdict;
+    const reasons = reasonOf(shown, result?.items, result?.rangeEnds).map(lineText);
+    const refused = (why: string) => ({
+      verdict,
+      net: undefined,
+      options: {},
+      table: undefined,
+      generic: false,
+      refusal: { why, reasons },
+    });
+    if (spiceBlocked) return refused(spiceBlocked);
+    if (evaluator.busy('run'))
+      return refused('The sheet is being evaluated; the netlist is written once it is done.');
+    if (!result) return refused('The sheet was not evaluated at this condition.');
+    const found = holding
+      ? verdict === 'compliant' || verdict === 'non-compliant'
+      : verdict === 'feasible' || verdict === 'non-compliant';
+    if (!found) return refused(`The design is ${VERDICT_WORDS[verdict ?? 'undetermined']}.`);
+    if (result.withheld && Object.keys(result.withheld).length)
+      return refused('Part of the design is withheld, so no design was found.');
+    const net: SizedNetlist = sizedNetlist(rrCut, result);
+    if (!net.circuit) return refused('This sheet is not a circuit: it names no wiring.');
+    const unsized = net.devices.filter((d) => !d.sized).map((d) => d.path || 'the sheet’s device');
+    if (unsized.length) return refused(`Not every device is sized: ${unsized.join(', ')}.`);
+    const clashes = spiceNameClashes(net);
+    if (clashes.length)
+      return refused(
+        `SPICE reads node names without case, so ${clashes.map((g) => `the wires ${g.join(' and ')}`).join(', and ')} would be one node. Rename one of each in the sheet.`,
+      );
+    const generic = net.devices.filter((d) => !spiceNamed(d)).map((d) => d.path || 'the sheet');
+    const failed = (shown?.failed ?? []).flatMap((f) => {
+      const item = f.path.length || f.end ? undefined : itemAt(result.items, f);
+      const line = item && failsSummary(item);
+      return line ? [line] : [];
+    });
+    const options = {
+      model: spiceModel,
+      ...(refKey ? { condition: condLabel(refKey) } : {}),
+      ...(holding && verdict ? { verdict: VERDICT_WORDS[verdict] } : {}),
+      // One line under the verdict: the requirement that fails, else the verdict's own reason.
+      ...(failed.length || reasons.length ? { summary: failed[0] ?? reasons.join(' ') } : {}),
+      notes: [
+        ...failed.slice(1),
+        ...(generic.length
+          ? [
+              `written with a generic model name, as no device of its channel type is bound: ${generic.join(', ')}`,
+            ]
+          : []),
+        ...runCaveats(result, rr.doc).sentences.map((c) => `rests on: ${c}`),
+        ...warnLines.map((w) => `warning: ${w}`),
+        ...restatedWarnings.map((w) => `warning: ${w}`),
+        ...rangeNotes.map((n) => `note: ${n}`),
+      ],
+    };
+    return {
+      verdict,
+      net,
+      options,
+      table: primary?.device,
+      generic: generic.length > 0,
+      refusal: undefined,
+    };
+  });
+
   // One-click handoff of the EVALUATED numbers (name/value lines, engineering
   // notation): every computed value plus each child's, already child__-prefixed —
   // the recipe exports as JSON, the answers copy as text.
@@ -2860,6 +2958,18 @@
                   }}>flattened JSON</button
                 >
               {/if}
+              <button
+                role="menuitem"
+                disabled={!!spiceBlocked}
+                title={spiceBlocked ?? CONTROL_HELP.exportSpice}
+                onclick={(e) => {
+                  const menu = e.currentTarget.closest('details') as HTMLDetailsElement;
+                  menu.open = false;
+                  spiceFrom = menu.querySelector('summary') ?? undefined;
+                  spiceOpen = true;
+                }}
+                data-spice-open>SPICE netlist…</button
+              >
             </div>
           </details>
         </span>
@@ -3791,6 +3901,21 @@
     {/if}
   {/if}
 </div>
+{#if spice}
+  <SpiceExport
+    title={cfg.title}
+    verdict={spice.verdict}
+    net={spice.net}
+    options={spice.options}
+    refusal={spice.refusal}
+    table={spice.table}
+    generic={spice.generic}
+    onclose={() => {
+      spiceOpen = false;
+      spiceFrom?.focus();
+    }}
+  />
+{/if}
 
 <style>
   /* The sheet panel in the shared system: 13 px rows on a 21 px rhythm, values in monospace,
