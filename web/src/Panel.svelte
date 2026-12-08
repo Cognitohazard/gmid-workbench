@@ -928,8 +928,11 @@
       <span class="grow"></span>
       {#if overlayMenu.length > 0}
         <details class="ovmenu" data-overlay-menu bind:this={ovMenu}>
-          <summary class="rm" title="draw other loaded tables against this one"
-            >overlay another table…</summary
+          <summary
+            class="rm"
+            aria-label="overlay another table…"
+            title="overlay another table: draw other loaded tables against this one"
+            >overlay…</summary
           >
           <div class="ovlist">
             {#each overlayMenu as g (g.label)}
