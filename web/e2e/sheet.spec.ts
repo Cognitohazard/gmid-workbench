@@ -1444,8 +1444,11 @@ test('operating range: chips report each range end; an end the solve cannot reac
   // The 5T claims a CM range; the engine checks both ends on every evaluation and the
   // panel reports one chip per range end. (Whether they read ✓ or ✗ on the demo device is the
   // demo's business — budgets are tuned for real tables — the report SHAPE is the contract.)
-  const chips = sp.locator('.sedge');
+  const chips = sp.locator('.sedge[data-range-end]');
   await expect(chips).toHaveCount(2);
+  // The design point is listed first, as the third corner the compliance count includes.
+  await expect(sp.locator('.sedge')).toHaveCount(3);
+  await expect(sp.locator('.sedge').first()).toHaveAttribute('data-design-point', '');
   // Each end is named as the corner it is, by the value the axis takes there, never the bare name
   // alone; the two ends read apart.
   await expect(chips.nth(0)).toHaveAttribute('data-range-end', 'CM_dc=lo');
@@ -1463,11 +1466,15 @@ test('operating range: chips report each range end; an end the solve cannot reac
   await expect(sp.locator('.sedges .glabel')).toHaveText('corners');
   // The second question has its own badge, a count of points: the centre and the two ends.
   // On the demo device the design misses its offset target where it is sized and at both ends.
-  await expect(sp.locator('[data-compliance]')).toHaveText('complies at 0 of 3 corners · 3 fail');
+  await expect(sp.locator('[data-compliance]')).toHaveText('Complies at 0 of 3 corners · 3 fail');
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
   await expect(sp.locator('[data-verdict-reason]')).toContainText('offset-spec');
   await expect(chips.nth(0)).toHaveAttribute('data-verdict', 'non-compliant');
   await expect(chips.nth(1)).toHaveAttribute('data-verdict', 'non-compliant');
+  // The three failing corners the count names are the three the list shows.
+  const dp = sp.locator('.sedge[data-design-point]');
+  await expect(dp).toHaveAttribute('data-verdict', 'non-compliant');
+  await expect(dp).toContainText(/design point, CM_dc = [\d.]+ m?V \S/);
   await sp.locator('.swsel select').selectOption('CM_dc');
   // The range ends join the sweep only with its range-points switch on.
   await sp.locator('[data-sweep-range]').check();
@@ -1480,6 +1487,15 @@ test('operating range: chips report each range end; an end the solve cannot reac
   // With a range there is more than one point to read, so every check row says where it is
   // tightest — at this one condition, its own operating point or a named range end.
   await expect(sp.locator('[data-worst-at="offset-spec"]')).toContainText(/^worst .+ at tt/);
+  // An advisory check that holds at the design point and fails at a range end reads by its worst
+  // case: the failing mark, still grey as advisory, and its worst margin in red.
+  const sat = sp.locator('.srules tr:has([data-worst-at="input-sat-margin"])');
+  await expect(sat).toHaveClass(/advisory/);
+  await expect(sat.locator('.rmar')).toHaveText(/^\+/);
+  await expect(sat.locator('[data-worst-at="input-sat-margin"]')).toHaveText(/^worst -\d+% at /);
+  await expect(sat.locator('[data-worst-at="input-sat-margin"]')).toHaveClass(/neg/);
+  await expect(sat.locator('.g')).toHaveAttribute('data-mark', 'fail');
+  await expect(sat.locator('.g')).toHaveText('✗');
 
   // Make the low end unreachable: no tail-node position produces CM_in = 0.3 (the demo
   // table's diode drop alone exceeds it). Nothing was measured there, so the chip is neither
@@ -1491,7 +1507,7 @@ test('operating range: chips report each range end; an end the solve cannot reac
   await expect(chips.nth(0)).toContainText('? undetermined');
   await expect(chips.nth(0)).toContainText('because');
   await expect(sp.locator('[data-compliance]')).toHaveText(
-    'complies at 0 of 3 corners · 2 fail · 1 undetermined',
+    'Complies at 0 of 3 corners · 2 fail · 1 undetermined',
   );
 });
 
@@ -1625,7 +1641,7 @@ test('operating range: a range end that was not run reads as a question nobody a
   await page.getByRole('button', { name: '+ sheet' }).click();
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, '5T OTA');
-  const chips = sp.locator('.sedge');
+  const chips = sp.locator('.sedge[data-range-end]');
   await expect(chips).toHaveCount(2);
 
   // Push the CENTRE past what the tail node can produce (still inside the sliders, so this is
@@ -1664,7 +1680,7 @@ test('operating range: a range end that was not run reads as a question nobody a
   // (asked, unanswered) apart from the two ends (never asked).
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
   await expect(sp.locator('[data-compliance]')).toHaveText(
-    'complies at 0 of 3 corners · 1 undetermined · 2 not calculated',
+    'Complies at 0 of 3 corners · 1 undetermined · 2 not calculated',
   );
   await expect(sp.locator('[data-not-evaluated]')).toContainText('The run is not complete.');
 
@@ -2663,4 +2679,14 @@ test('design sheet: a value field that cannot be read is marked invalid and keep
   await expect(
     page.locator('.grid .panel').last().locator('.svar[data-param="CL"] .num'),
   ).toHaveValue('2 pF');
+});
+
+test('a margin under half a percent keeps its sign and first digit', async ({ page }) => {
+  await page.goto('/');
+  // The one formatter every margin goes through, read from the page's own module.
+  const shown = await page.evaluate(async (path) => {
+    const { pct } = (await import(path)) as { pct: (v: number) => string };
+    return [pct(-0.0022), pct(-0.00022), pct(0.004), pct(-0.123), pct(0), pct(-2e-16)];
+  }, '/src/eng.ts');
+  expect(shown).toEqual(['-0.2%', '-0.02%', '+0.4%', '-12%', '+0%', '-<0.0001%']);
 });

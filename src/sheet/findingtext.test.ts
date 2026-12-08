@@ -18,6 +18,9 @@ import { quantityText, rangeText, residualText } from './quantity';
 import type { Item } from './states';
 import type { SheetResult } from './types';
 
+/** How an advice line opens: the verbs the finding texts advise a change with. */
+const ADVISES = /^(Change|Load|Widen|Move|Raise|Narrow|Declare|Type|Give|Set|Rewrite) /;
+
 /** A float as the engine computes it: six or more decimals, or an exponent. */
 const RAW = /\d\.\d{6,}|\de[-+]?\d/;
 
@@ -105,6 +108,27 @@ describe('the fix a finding names', () => {
     expect([...missing]).toEqual([]);
     // The library does produce such findings: the test is not passing on an empty set.
     expect(seen.size).toBeGreaterThan(0);
+  });
+  it('gives the text without its advice where it names the fix, so the fix reads once', () => {
+    let advised = 0;
+    for (const { what, res } of RUNS)
+      for (const { where, items } of lists(res))
+        for (const item of items) {
+          const f = describeItem(item, [], { list: items, design: res.items });
+          if (!f.fixText) {
+            expect(f.bodyLines, `${what}, ${where}: ${item.name}`).toEqual(f.lines);
+            continue;
+          }
+          // The body drops only lines of the text, and never the fix's own words.
+          expect(f.bodyLines.every((l) => f.lines.includes(l))).toBe(true);
+          expect(f.bodyLines, `${what}, ${where}: ${item.name}`).not.toContain(f.fixText);
+          // Nor any line that advises a change, which would read beside the fix a second time.
+          for (const l of f.bodyLines)
+            expect(l, `${what}, ${where}: ${item.name}`).not.toMatch(ADVISES);
+          if (f.bodyLines.length < f.lines.length) advised++;
+        }
+    // The library does produce a finding whose text carried its own advice.
+    expect(advised).toBeGreaterThan(0);
   });
 });
 
