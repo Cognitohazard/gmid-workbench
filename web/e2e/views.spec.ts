@@ -29,8 +29,8 @@ test('the QA summary is one line that opens and closes on click', async ({ page 
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await expect(toggle).toContainText('click to open');
   await expect(qa.locator('.qalist')).toBeHidden();
-  // Closed, it is one line.
-  expect((await qa.boundingBox())!.height).toBeLessThanOrEqual(28);
+  // Closed, it is one line: the mock's QA row is about 30 px, and two lines would be far taller.
+  expect((await qa.boundingBox())!.height).toBeLessThanOrEqual(30);
 
   // The keyboard opens it again.
   await toggle.focus();
