@@ -15,6 +15,7 @@
   } from '@gmid/mostab-core';
   import { CONTROL_HELP } from './help';
   import { fieldText } from './eng';
+  import { isRatioZero } from './labels';
 
   let {
     rows,
@@ -42,9 +43,6 @@
     /** The condition the design was probed at. */
     at: string;
   } = $props();
-
-  /** Below this a relative sensitivity reads as zero. */
-  const ZERO = 0.005;
 
   const paramOf = (name: string): SheetVar | undefined => params.find((p) => p.name === name);
   /** A knob's unit beside its name, as a field's label carries it: the display unit where it has
@@ -111,14 +109,14 @@
 
   /** A relative sensitivity to two decimals, with its sign. */
   const signed2 = (v: number): string =>
-    Math.abs(v) < ZERO ? '0.00' : `${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(2)}`;
+    isRatioZero(v) ? '0.00' : `${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(2)}`;
 
   function cell(row: SheetSensitivity, id: string): { text: string; zero: boolean; why: string } {
     const c = row.checks.find((x) => x.id === id);
     if (c?.relPerPct !== undefined)
       return {
         text: signed2(c.relPerPct),
-        zero: Math.abs(c.relPerPct) < ZERO,
+        zero: isRatioZero(c.relPerPct),
         why: `${checkText(id)} moves ${signed2(c.relPerPct)} % for 1 % of ${knobText(row.param)}.`,
       };
     return { text: '', zero: false, why: c?.why ?? row.error ?? 'no slope was taken' };

@@ -6,7 +6,7 @@
   // on a click, so the reason is reachable by keyboard and by touch, not only under a pointer.
   import { paramLabelOf, type SheetDoc, type SheetSensitivity } from '@gmid/mostab-core';
   import { CONTROL_HELP } from './help';
-  import { RATIO_ZERO, signedRatio } from './labels';
+  import { isRatioZero, signedRatio } from './labels';
 
   let { rows, doc }: { rows: SheetSensitivity[]; doc?: SheetDoc } = $props();
 
@@ -33,7 +33,7 @@
       return {
         text: signed(r.relPerPct),
         why: `${name} moves ${signed(r.relPerPct)} % for 1 % of ${knobName(k.param)}.`,
-        zero: Math.abs(r.relPerPct) < RATIO_ZERO,
+        zero: isRatioZero(r.relPerPct),
       };
     return {
       text: '',
@@ -154,7 +154,7 @@
   .why > summary {
     cursor: pointer;
     color: var(--accent);
-    font-family: var(--sans);
+    font: var(--t-head);
   }
   .why[open] > p {
     margin: var(--s-1) 0 0;

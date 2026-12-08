@@ -2641,7 +2641,7 @@ test('design sheet: an empty decisions cell opens its reason on a click, and a n
   await expect(reason).toBeHidden();
   await empty.getByText('why').click();
   await expect(reason).toBeVisible();
-  await expect(reason).toContainText('z');
+  await expect(reason).toContainText(/^z is zero at the design/);
   // And by keyboard: the summary takes focus and toggles.
   await empty.locator('summary').press('Enter');
   await expect(reason).toBeHidden();
