@@ -64,6 +64,7 @@ import {
   withParams,
   rangePoints,
   SIMPLIFICATION_NAMES,
+  firstSimplification,
   type SimplificationCost,
   type StartRefusal,
   type SimplificationName,
@@ -2055,21 +2056,16 @@ function declarationIn(
   doc: SheetDoc,
   at: readonly string[],
 ): SimplificationRead | undefined {
-  if (!Array.isArray(list)) return undefined;
-  for (const s of list) {
-    const name = typeof s === 'string' ? s : isPlainObject(s) ? s.name : undefined;
-    if (!SIMPLIFICATION_NAMES.includes(name as SimplificationName)) continue;
-    if (typeof s === 'string') return { name: name as SimplificationName, vds: 'own-gate', at };
-    const values: Record<string, number> = {};
-    for (const p of doc.params) if (Number.isFinite(p.value)) values[p.name] = p.value;
-    const written = (s as { vds?: unknown }).vds;
-    const vds =
-      typeof written === 'string'
-        ? evalFinite(written, values, scalarScope(values), NO_WARN, 'simplification vds')
-        : undefined;
-    return { name: name as SimplificationName, vds: vds ?? NaN, at };
-  }
-  return undefined;
+  const s = firstSimplification(list);
+  if (!s) return undefined;
+  if (s.form === 'bare') return { name: s.name, vds: 'own-gate', at };
+  const values: Record<string, number> = {};
+  for (const p of doc.params) if (Number.isFinite(p.value)) values[p.name] = p.value;
+  const vds =
+    typeof s.vds === 'string'
+      ? evalFinite(s.vds, values, scalarScope(values), NO_WARN, 'simplification vds')
+      : undefined;
+  return { name: s.name, vds: vds ?? NaN, at };
 }
 
 /** The givens of a device as the simplified circuit reads them under `s`: a device that is not
@@ -2088,13 +2084,7 @@ function simplifiedGivens(g: SheetGivens, s: SimplificationRead | undefined): Sh
 /** Whether a document's tree declares a simplification the engine evaluates, on a sheet or on a
  *  block entry. */
 function declaresSimplification(doc: SheetDoc): boolean {
-  const named = (list: unknown): boolean =>
-    Array.isArray(list) &&
-    list.some((s) =>
-      SIMPLIFICATION_NAMES.includes(
-        (typeof s === 'string' ? s : isPlainObject(s) ? s.name : undefined) as SimplificationName,
-      ),
-    );
+  const named = (list: unknown): boolean => firstSimplification(list) !== undefined;
   return (
     named(doc.simplifications) ||
     (doc.blocks ?? []).some(

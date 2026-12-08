@@ -1832,6 +1832,28 @@ export type SimplificationName = 'no-channel-length-modulation';
  *  so a declared simplification is never silently ignored. */
 export const SIMPLIFICATION_NAMES: readonly SimplificationName[] = ['no-channel-length-modulation'];
 
+/** A declaration as the engine reads it: its name, bare or typed, with the typed drain voltage as
+ *  written. */
+export type SimplificationDeclared =
+  | { name: SimplificationName; form: 'bare' }
+  | { name: SimplificationName; form: 'typed'; vds: unknown };
+
+/** The first simplification in a declaration list that the engine evaluates: the one that list
+ *  declares. A name the engine does not evaluate is skipped (validation refuses it); a list that
+ *  is not a list, or names none the engine evaluates, declares nothing. */
+export function firstSimplification(list: unknown): SimplificationDeclared | undefined {
+  if (!Array.isArray(list)) return undefined;
+  for (const s of list) {
+    const obj = typeof s === 'object' && s !== null && !Array.isArray(s);
+    const name = typeof s === 'string' ? s : obj ? (s as { name?: unknown }).name : undefined;
+    if (!SIMPLIFICATION_NAMES.includes(name as SimplificationName)) continue;
+    return typeof s === 'string'
+      ? { name: name as SimplificationName, form: 'bare' }
+      : { name: name as SimplificationName, form: 'typed', vds: (s as { vds?: unknown }).vds };
+  }
+  return undefined;
+}
+
 /** One declared simplification: its name alone, or its name with the drain voltage it reads each
  *  covered device at, an expression of numbers, constants and typed params. */
 export type SheetSimplification = SimplificationName | { name: SimplificationName; vds: string };

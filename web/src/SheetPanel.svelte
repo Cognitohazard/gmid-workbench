@@ -98,6 +98,7 @@
     type SizedNetlist,
     incompleteText,
     SIMPLIFICATION_NAMES,
+    firstSimplification,
     type SimplificationName,
     type SheetSimplification,
   } from '@gmid/mostab-core';
@@ -2223,18 +2224,14 @@
   // voltage is right for one channel type only. How each device is then read is the engine's
   // (SheetBlockReport.simplification), never worked out here.
   type Form = 'none' | 'bare' | 'typed';
-  /** The form a declaration list as written takes: its first simplification the engine
-   *  evaluates, bare or typed, with the typed drain voltage. */
+  /** The form a declaration list as written takes, as the engine reads it (firstSimplification):
+   *  none, bare, or typed with its drain voltage as written. */
   function formOf(list: unknown): { form: Form; vds: string } {
-    if (!Array.isArray(list)) return { form: 'none', vds: '' };
-    for (const x of list) {
-      const name = typeof x === 'string' ? x : (x as { name?: unknown } | null)?.name;
-      if (!SIMPLIFICATION_NAMES.includes(name as SimplificationName)) continue;
-      if (typeof x === 'string') return { form: 'bare', vds: '' };
-      const vds = (x as { vds?: unknown }).vds;
-      return { form: 'typed', vds: typeof vds === 'string' ? vds : '' };
-    }
-    return { form: 'none', vds: '' };
+    const s = firstSimplification(list);
+    if (!s) return { form: 'none', vds: '' };
+    return s.form === 'bare'
+      ? { form: 'bare', vds: '' }
+      : { form: 'typed', vds: typeof s.vds === 'string' ? s.vds : '' };
   }
   /** A declaration list of one simplification in a form; none for `none`. */
   function listOf(form: Form, vds: string): SheetSimplification[] | undefined {

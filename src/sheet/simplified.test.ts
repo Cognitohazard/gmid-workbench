@@ -11,6 +11,7 @@ import { ekvTable } from '../demo/ekv.fixtures';
 import type { DeviceTable } from '../types';
 import {
   evaluateSheet,
+  firstSimplification,
   runSheet,
   describe as describeItem,
   lineText,
@@ -850,5 +851,20 @@ describe('the full circuit held at the simplified values, where its wiring allow
       'At these values the full circuit cannot size part in, and no relation that reads it has a cost.',
     );
     expect(lines).toContain('Part in asks for a drain-source voltage of 1.3 V.');
+  });
+});
+
+describe('the simplification a declaration list declares', () => {
+  it('is its first one the engine evaluates, bare or typed', () => {
+    expect(firstSimplification(undefined)).toBeUndefined();
+    expect(firstSimplification([])).toBeUndefined();
+    expect(firstSimplification(['not-evaluated'])).toBeUndefined();
+    expect(firstSimplification(['not-evaluated', 'no-channel-length-modulation'])).toEqual({
+      name: 'no-channel-length-modulation',
+      form: 'bare',
+    });
+    expect(
+      firstSimplification([{ name: 'no-channel-length-modulation', vds: '0.9' }, ...BARE]),
+    ).toEqual({ name: 'no-channel-length-modulation', form: 'typed', vds: '0.9' });
   });
 });
