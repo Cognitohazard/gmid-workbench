@@ -31,8 +31,9 @@ async function loadWithoutCgg(page: Page): Promise<void> {
   });
   // Import: one line under the table for each missing input, naming what it takes away.
   await expect(page.locator('[data-lacks]').first()).toContainText(
-    /No cgg column: .*ft.* cannot be drawn or sized/,
+    /No cgg column: .*fT.* cannot be drawn or sized/,
   );
+  await expect(page.locator('[data-lacks] code').first()).toHaveText('cgg');
   await confirmImport(page);
   await expect(page.locator('[data-device]')).toContainText('nmos_demo');
 }
@@ -48,8 +49,19 @@ test('a table without cgg says what it costs, at import, in the picker, the char
   const ySel = p0.locator('.qpick').first();
   await ySel.locator('.qtrigger').click();
   const ft = ySel.locator('.qopt[data-value="ft"]');
-  await expect(ft).toBeDisabled();
+  await expect(ft).toHaveAttribute('aria-disabled', 'true');
   await expect(ft).toContainText('ft needs the cgg column, which this table lacks');
+  // It takes focus, so its reason is read out, but it cannot be chosen by key or by click.
+  await ft.focus();
+  await expect(ft).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowUp');
+  await expect(ft).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(ft).toBeVisible();
+  await ft.dispatchEvent('click');
+  await expect(ft).toBeVisible();
+  await expect(ySel).not.toHaveAttribute('data-value', 'ft');
   await page.keyboard.press('Escape');
 
   // A chart of it, typed by hand, says the same rather than that a name is unknown, and the
@@ -59,7 +71,7 @@ test('a table without cgg says what it costs, at import, in the picker, the char
   const yCustom = p0.locator('.ex').first();
   await yCustom.fill('ft');
   await yCustom.blur();
-  await expect(p0.locator('.perr')).toHaveText('ft needs the cgg column, which this table lacks');
+  await expect(p0.locator('.perr')).toHaveText('⚠ ft needs the cgg column, which this table lacks');
   await expect(p0.locator('canvas')).toHaveCount(0);
 
   // An X that does not vary along the sweep draws nothing, and nothing is left on screen.
@@ -83,6 +95,7 @@ test('a table without cgg says what it costs, at import, in the picker, the char
     'title',
     'no cgg column: this table gives no value for it',
   );
-  await expect(sizer).toContainText('ft needs the cgg column, which this table lacks');
+  await expect(sizer).toContainText('fT needs the cgg column, which this table lacks');
+  await expect(sizer.locator('.warns code').first()).toHaveText('cgg');
   await expect(sizer).not.toContainText('undefined');
 });

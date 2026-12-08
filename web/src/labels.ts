@@ -3,6 +3,8 @@ import {
   DERIVED_QUANTITIES,
   PROVIDE_SEP,
   formatQuantity,
+  quantityAvailability,
+  type DeviceTable,
 } from '@gmid/mostab-core';
 
 // Pretty quantity labels with subscripts, for DISPLAY only (axis labels, table headers)
@@ -87,6 +89,36 @@ export function qLabel(expr: string): string {
     return withQualifier(qLabel(expr.slice(0, us)), expr.slice(us + 1));
   }
   return escapeHtml(expr);
+}
+
+/**
+ * A sentence from the core as safe HTML, with the names it carries typeset: each of `quantities`
+ * as its display symbol, each of `columns` and every `# KEY:` header in mono. A name that is both
+ * (a base quantity whose own column is missing) is a column. Everything else is escaped text.
+ */
+export function markNames(
+  text: string,
+  quantities: Iterable<string>,
+  columns: Iterable<string>,
+): string {
+  const cols = new Set(columns);
+  const qs = new Set(quantities);
+  return text.replace(/#\s?[A-Za-z_]\w*:|[A-Za-z_]\w*|[^#A-Za-z_]+|#/g, (tok) => {
+    if ((tok.length > 1 && tok.startsWith('#')) || cols.has(tok))
+      return `<code>${escapeHtml(tok)}</code>`;
+    if (qs.has(tok)) return qLabel(tok);
+    return escapeHtml(tok);
+  });
+}
+
+/** The names a table's missing-input sentences carry: the quantities it cannot give, and the
+ *  columns they need. */
+export function unavailableNames(table: DeviceTable): { quantities: string[]; columns: string[] } {
+  const out = quantityAvailability(table).filter((a) => !a.available);
+  return {
+    quantities: out.map((a) => a.key),
+    columns: [...new Set(out.flatMap((a) => a.missing))],
+  };
 }
 
 /**

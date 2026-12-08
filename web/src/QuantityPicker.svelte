@@ -52,7 +52,8 @@
     }
     if (!menu || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
     e.preventDefault();
-    const items = [...menu.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
+    // An entry the table cannot compute still takes focus, so its reason is read out with it.
+    const items = [...menu.querySelectorAll<HTMLButtonElement>('button')];
     if (items.length === 0) return;
     const i = items.indexOf(document.activeElement as HTMLButtonElement);
     const next =
@@ -115,9 +116,11 @@
             data-value={o.value}
             title={o.unavailable ?? o.label}
             class:sel={o.value === value}
-            disabled={o.unavailable !== undefined}
+            aria-disabled={o.unavailable !== undefined}
             data-unavailable={o.unavailable}
-            onclick={() => pick(o.value)}
+            onclick={() => {
+              if (o.unavailable === undefined) pick(o.value);
+            }}
           >
             <span class="qsym">{@html qLabel(o.value)}</span>
             {#if o.unavailable}<span class="qwhy">{o.unavailable}</span>
@@ -196,7 +199,7 @@
     white-space: nowrap;
     cursor: pointer;
   }
-  .qopt:hover {
+  .qopt:hover:not([aria-disabled='true']) {
     background: var(--tint);
   }
   .qopt:focus-visible {
@@ -204,7 +207,7 @@
     outline: 2px solid var(--focus);
     outline-offset: -2px;
   }
-  .qopt:disabled {
+  .qopt[aria-disabled='true'] {
     cursor: default;
     color: var(--muted);
   }

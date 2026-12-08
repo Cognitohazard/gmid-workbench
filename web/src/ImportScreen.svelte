@@ -26,6 +26,7 @@
     typed,
     type ImportRow,
   } from './importscreen';
+  import { markNames, unavailableNames } from './labels';
 
   let {
     mode,
@@ -321,10 +322,15 @@
             {/if}
             {@const lacks = missingInputNotes(r.table)}
             {#if lacks.length && !r.error}
+              {@const names = unavailableNames(r.table)}
               <!-- What this table cannot give, said at import: not a QA finding, since a valid
                    export may leave an optional column out. -->
               <tr class="lacks" data-lacks={r.name}>
-                <td colspan={cols}>{lacks.map((n) => n.message).join(' · ')}</td>
+                <td colspan={cols}
+                  >{@html lacks
+                    .map((n) => markNames(n.message, names.quantities, names.columns))
+                    .join(' · ')}</td
+                >
               </tr>
             {/if}
             {#if r.error}
@@ -510,6 +516,9 @@
   .lacks td {
     color: var(--muted);
     font-size: 0.85em;
+  }
+  .lacks :global(code) {
+    font-family: var(--mono);
   }
   .qa-cell .btn.quiet {
     padding: 0 4px;

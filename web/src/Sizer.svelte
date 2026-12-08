@@ -24,7 +24,7 @@
   } from '@gmid/mostab-core';
   import Help from './Help.svelte';
   import { CONTROL_HELP } from './help';
-  import { axisUnit, qLabel } from './labels';
+  import { axisUnit, markNames, qLabel, unavailableNames } from './labels';
   import { sizingBias, reduceForSizing, LENGTH_AXIS } from './dashboard';
   import { sizeMark } from './sizemark.svelte';
   import { untrack } from 'svelte';
@@ -192,6 +192,8 @@
     const a = availabilityOf(sizingTable, k);
     return a && !a.available ? missingShort(a) : undefined;
   };
+  /** The quantities and columns the sizer's sentences may name, typeset where they appear. */
+  const names = $derived(unavailableNames(sizingTable));
   /** A figure as the readout shows it: its value, or "—" and why the table gives none. */
   const readout = (k: 'ft' | 'gm_gds', show: (v: number) => string): string => {
     const v = sizing.result?.quantities[k];
@@ -673,7 +675,9 @@
        next to the L control that selects the geometry. -->
   {#if sizing.result?.warnings?.length}
     <ul class="warns">
-      {#each sizing.result.warnings as w}<li>{w}</li>{/each}
+      {#each sizing.result.warnings as w}<li>
+          {@html markNames(w, names.quantities, names.columns)}
+        </li>{/each}
     </ul>
   {/if}
 
@@ -904,7 +908,7 @@
       >
     </div>
   {:else if sizing.err}
-    <p class="err">{sizing.err}</p>
+    <p class="err">{@html markNames(sizing.err, names.quantities, names.columns)}</p>
     {#if sizing.fix}
       <p class="hint">{sizing.fix}</p>
     {/if}
@@ -1083,6 +1087,10 @@
   .err {
     color: var(--fail);
     margin: var(--s-1) 0 0;
+  }
+  .warns :global(code),
+  .err :global(code) {
+    font-family: var(--mono);
   }
   .hint {
     color: var(--faint);

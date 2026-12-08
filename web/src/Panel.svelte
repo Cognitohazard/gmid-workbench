@@ -949,13 +949,13 @@
       >
     </div>
   {/if}
-  {#if built.err}<p class="perr" title={built.err}>{built.err}</p>{/if}
+  {#if built.err}<p class="perr" title={built.err}>⚠ {built.err}</p>{/if}
   {#if cfg.render !== 'sheet' && cfg.family && !family}<p class="pnote" data-family-note>
       family {cfg.family}: this device does not sweep it, so one curve is drawn; the panel keeps it
       for a device that does
     </p>{/if}
   {#if built.ov?.warning}<p class="pwarn" title={built.ov.warning}>⚠ {built.ov.warning}</p>{/if}
-  {#if scaleNote}<p class="pnote" data-scale-note>{scaleNote}</p>{/if}
+  {#if scaleNote}<p class="pwarn" data-scale-note title={scaleNote}>⚠ {scaleNote}</p>{/if}
   {#if built.gated}<p class="pwarn">
       ⚠ overlay hidden — {built.gated} family values exceed {LARGE_FAMILY}; showing the active
       device only
