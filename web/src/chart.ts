@@ -611,66 +611,141 @@ export class ChartAdapter {
   }
 
   /**
-   * Each labelled line's name in the right gutter, level with the line's last drawn value: a short
-   * stroke in the line's own colour, width and dash, then the words in ink. Labels that would
-   * overlap are pushed apart, and kept inside the plot's height. Says whether they were drawn.
+   * Each labelled line's name where the line leaves the plot: in the right gutter, level with its
+   * last drawn value, for a line that reaches the right edge; inside the plot, beside the point on
+   * the top or bottom edge where it crosses out for good, for one that leaves earlier. A short
+   * stroke in the line's own colour, width and dash, then the words in ink. Gutter labels that
+   * would overlap are set apart by the least total movement; edge labels that would overlap step
+   * inward a row at a time; a label moved off its line's exit is joined to it by a thin leader. The placements are published on the chart's element (data-end-labels, in CSS
+   * pixels) so a test can hold each label to its line. Says whether they were drawn.
    */
   private drawEndLabels(self: uPlot): boolean {
+    this.el.dataset.endLabels = '';
     if (!this.labelGutter(self)) return false;
     const { ctx, bbox } = self;
     const dpr = devicePixelRatio;
     const ys = self.scales.y;
     if (ys.min == null || ys.max == null) return false;
-    const items: { i: number; y: number }[] = [];
+    const right = bbox.left + bbox.width;
+    const topY = bbox.top;
+    const bottomY = bbox.top + bbox.height;
+    const gap = 13 * dpr;
+    const font = `${END_LABEL_FONT_PX * dpr}px system-ui, sans-serif`;
+    // A line that reaches the right edge is named in the gutter, level with its end; one that leaves
+    // through the top or bottom first is named inside the plot, beside the point where it leaves.
+    const side: { i: number; exitX: number; exitY: number; y: number }[] = [];
+    const edge: { i: number; exitX: number; exitY: number; up: boolean }[] = [];
     for (let i = 0; i < self.series.length - 1; i++) {
       if (!this.endLabels[i]) continue;
-      const col = self.data[i + 1];
-      let last: number | null = null;
-      for (let k = col.length - 1; k >= 0; k--) {
-        const v = col[k];
-        if (v != null && Number.isFinite(v)) {
-          last = v;
-          break;
-        }
-      }
-      if (last == null) continue;
-      const clamped = Math.min(ys.max, Math.max(ys.min, last));
-      items.push({ i, y: self.valToPos(clamped, 'y', true) });
+      const exit = this.exitOf(self, i);
+      if (!exit) continue;
+      if (exit.x >= right - 1) side.push({ i, exitX: exit.x, exitY: exit.y, y: exit.y });
+      else edge.push({ i, exitX: exit.x, exitY: exit.y, up: exit.y <= topY + 1 });
     }
-    const gap = 13 * dpr;
     // Labels that cannot be set apart inside the plot's height are left to the legend.
-    if (!items.length || items.length * gap > bbox.height) return false;
-    items.sort((a, b) => a.y - b.y);
-    const top = bbox.top + gap / 2;
-    const bottom = bbox.top + bbox.height - gap / 2;
-    for (let k = 0; k < items.length; k++)
-      items[k].y = Math.max(items[k].y, k ? items[k - 1].y + gap : top);
-    // Pushed past the bottom: walk back up so the last label sits at the bottom edge.
-    if (items[items.length - 1].y > bottom) {
-      items[items.length - 1].y = bottom;
-      for (let k = items.length - 2; k >= 0; k--)
-        items[k].y = Math.min(items[k].y, items[k + 1].y - gap);
-    }
-    const x0 = bbox.left + bbox.width + 6 * dpr;
-    const maxText = (END_LABEL_MAX_GUTTER - 26) * dpr;
+    if (!side.length && !edge.length) return false;
+    if (side.length * gap > bbox.height) return false;
+    placeApart(side, gap, topY + gap / 2, bottomY - gap / 2);
     ctx.save();
-    ctx.font = `${END_LABEL_FONT_PX * dpr}px system-ui, sans-serif`;
-    ctx.textAlign = 'left';
+    ctx.font = font;
     ctx.textBaseline = 'middle';
-    for (const { i, y } of items) {
+    const placed: { name: string; labelY: number; exitY: number; leader: boolean }[] = [];
+    const leaderTo = (i: number, fx: number, fy: number, tx: number, ty: number): void => {
+      ctx.strokeStyle = this.colorAt(i);
+      ctx.globalAlpha = 0.7;
+      ctx.lineWidth = dpr;
+      ctx.setLineDash([2 * dpr, 2 * dpr]);
+      ctx.beginPath();
+      ctx.moveTo(fx, fy);
+      ctx.lineTo(tx, ty);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    };
+    const swatch = (i: number, x: number, y: number): void => {
       const dash = this.dashAt(i);
       ctx.strokeStyle = this.colorAt(i);
       ctx.lineWidth = (this.widths[i] ?? 1.5) * dpr;
       ctx.setLineDash(dash ? dash.map((d) => d * dpr) : []);
       ctx.beginPath();
-      ctx.moveTo(x0, y);
-      ctx.lineTo(x0 + 12 * dpr, y);
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + 12 * dpr, y);
       ctx.stroke();
+    };
+    // The gutter.
+    const x0 = right + 6 * dpr;
+    const maxText = (END_LABEL_MAX_GUTTER - 26) * dpr;
+    ctx.textAlign = 'left';
+    for (const { i, exitY, y } of side) {
+      const leader = Math.abs(y - exitY) > 2 * dpr;
+      if (leader) leaderTo(i, right, exitY, x0 - 2 * dpr, y);
+      swatch(i, x0, y);
       ctx.fillStyle = this.tok.ink;
       ctx.fillText(fitText(ctx, this.endText(i), maxText), x0 + 16 * dpr, y);
+      placed.push({ name: this.endText(i), labelY: y / dpr, exitY: exitY / dpr, leader });
+    }
+    // The edges: each label starts just past its line's exit; labels that would overlap along an
+    // edge step inward a row at a time, each joined to its exit by a short leader.
+    const rows: { row: number; from: number; to: number }[][] = [];
+    for (const e of edge.sort((a, b) => a.exitX - b.exitX)) {
+      const text = this.endText(e.i);
+      const w = 16 * dpr + ctx.measureText(text).width;
+      const from = Math.min(e.exitX + 4 * dpr, right - w);
+      let row = 0;
+      const key = e.up ? 0 : 1;
+      rows[key] ??= [];
+      const taken = rows[key];
+      while (taken.some((t) => t.row === row && t.from < from + w && from < t.to)) row++;
+      taken.push({ row, from, to: from + w + 6 * dpr });
+      const y = e.up ? topY + gap / 2 + row * gap : bottomY - gap / 2 - row * gap;
+      const leader = row > 0;
+      if (leader) leaderTo(e.i, e.exitX, e.exitY, from, y);
+      // A halo in the ground colour keeps the words legible over the lines beneath.
+      swatch(e.i, from, y);
+      ctx.lineWidth = 3 * dpr;
+      ctx.setLineDash([]);
+      ctx.strokeStyle = this.tok.bg;
+      ctx.strokeText(text, from + 16 * dpr, y);
+      ctx.fillStyle = this.tok.ink;
+      ctx.fillText(text, from + 16 * dpr, y);
+      placed.push({ name: text, labelY: y / dpr, exitY: e.exitY / dpr, leader });
     }
     ctx.restore();
+    this.el.dataset.endLabels = JSON.stringify(
+      placed.map((p) => ({ ...p, labelY: Math.round(p.labelY), exitY: Math.round(p.exitY) })),
+    );
     return true;
+  }
+
+  /**
+   * Where a line leaves the plot, in canvas pixels: its last drawn point where that is inside the
+   * plot's height, else the point on the top or bottom edge where it last crossed out of it. None
+   * for a line with no drawn value.
+   */
+  private exitOf(self: uPlot, i: number): { x: number; y: number } | null {
+    const xs = self.data[0];
+    const col = self.data[i + 1];
+    const ys = self.scales.y;
+    const lo = ys.min as number;
+    const hi = ys.max as number;
+    let k = col.length - 1;
+    while (k >= 0 && (col[k] == null || !Number.isFinite(col[k] as number))) k--;
+    if (k < 0) return null;
+    const last = col[k] as number;
+    const at = (x: number, v: number) => ({
+      x: self.valToPos(x, 'x', true),
+      y: self.valToPos(Math.min(hi, Math.max(lo, v)), 'y', true),
+    });
+    if (last >= lo && last <= hi) return at(xs[k] as number, last);
+    // Past an edge at its end: walk back to the last point inside, and cross the edge between.
+    let j = k;
+    while (j >= 0 && col[j] != null && ((col[j] as number) > hi || (col[j] as number) < lo)) j--;
+    if (j < 0 || col[j] == null) return at(xs[k] as number, last);
+    const a = col[j] as number;
+    const b = col[j + 1] as number;
+    const edge = b > hi ? hi : lo;
+    const t = (edge - a) / (b - a);
+    const x = (xs[j] as number) + t * ((xs[j + 1] as number) - (xs[j] as number));
+    return at(x, edge);
   }
 
   private emitCursor(self: uPlot): void {
@@ -693,6 +768,40 @@ export class ChartAdapter {
     const fs = this.focusedSeries;
     this.onCursor({ x, focusedLine: fs != null && fs > 0 ? fs - 1 : null, perLine });
   }
+}
+
+/**
+ * Set labels apart with the least total movement: each wants to sit at its own `y`; labels that
+ * would come closer than `gap` are gathered into a run spaced `gap` apart and centred on the mean
+ * of what they want, and runs that then touch merge, all held between `top` and `bottom`.
+ */
+export function placeApart(items: { y: number }[], gap: number, top: number, bottom: number): void {
+  const order = [...items].sort((a, b) => a.y - b.y);
+  const want = order.map((it) => it.y);
+  type Run = { from: number; to: number; start: number };
+  const runs: Run[] = [];
+  const settle = (r: Run): void => {
+    const n = r.to - r.from + 1;
+    let mean = 0;
+    for (let k = r.from; k <= r.to; k++) mean += want[k] - (k - r.from) * gap;
+    r.start = Math.min(bottom - (n - 1) * gap, Math.max(top, mean / n));
+  };
+  for (let k = 0; k < order.length; k++) {
+    const r: Run = { from: k, to: k, start: want[k] };
+    settle(r);
+    runs.push(r);
+    // Merge back while this run overlaps the one before it.
+    while (runs.length > 1) {
+      const prev = runs[runs.length - 2];
+      const cur = runs[runs.length - 1];
+      if (prev.start + (prev.to - prev.from + 1) * gap <= cur.start) break;
+      prev.to = cur.to;
+      runs.pop();
+      settle(prev);
+    }
+  }
+  for (const r of runs)
+    for (let k = r.from; k <= r.to; k++) order[k].y = r.start + (k - r.from) * gap;
 }
 
 let measureCtx: CanvasRenderingContext2D | null = null;

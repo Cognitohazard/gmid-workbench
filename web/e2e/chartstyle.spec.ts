@@ -337,4 +337,16 @@ test('margin chart: the level physical limits are drawn as one line, the others 
   expect(await folded.count()).toBe((await level.count()) - 1);
   await expect(folded.locator('i')).toHaveCount(0);
   await expect(level.filter({ hasNot: page.locator('[data-folded]') }).locator('i')).toHaveCount(1);
+
+  // Every drawn line is named where it leaves the plot: each label within a few pixels of its
+  // line's exit, or joined to it by a leader. Slew rate leaves through the top, and is named there.
+  await expect(sp.locator('.pchart')).toHaveAttribute('data-end-labels', /slew rate/);
+  const placed = JSON.parse(
+    (await sp.locator('.pchart').getAttribute('data-end-labels')) ?? '[]',
+  ) as { name: string; labelY: number; exitY: number; leader: boolean }[];
+  expect(placed.length).toBeGreaterThanOrEqual(8);
+  for (const p of placed)
+    expect(p.leader || Math.abs(p.labelY - p.exitY) <= 8, `${p.name} sits at its exit`).toBe(true);
+  const slew = placed.find((p) => p.name === 'slew rate')!;
+  expect(Math.abs(slew.labelY - slew.exitY)).toBeLessThanOrEqual(8);
 });
