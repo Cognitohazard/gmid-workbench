@@ -6,6 +6,7 @@
   // values and the misses, which the two tables carry.
   import {
     formatQuantity,
+    formatTick,
     simplifiedText,
     type RelationField,
     type SheetBlockReport,
@@ -61,9 +62,10 @@
     hold: 'hold',
   };
 
-  /** A number in the report's own unit; the bare number where the engine gives no unit. */
+  /** A number in the report's own unit; where the engine gives none, the number with its prefix
+   *  set off by a space, as the axes write it ("9.467 µ"). */
   const q = (v: number, unit: string | undefined): string =>
-    Number.isFinite(v) ? formatQuantity(v, unit ?? '') : '—';
+    !Number.isFinite(v) ? '—' : unit && unit !== '1' ? formatQuantity(v, unit) : formatTick(v, 4);
   /** A found value: with its unit, or a plain number for a ratio. */
   const qv = (v: number, unit: string): string =>
     (unit && unit !== '1') || !Number.isFinite(v) ? q(v, unit) : String(Number(v.toPrecision(4)));
