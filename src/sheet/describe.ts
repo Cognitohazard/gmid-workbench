@@ -1975,8 +1975,9 @@ export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
       return searchFix(c);
     case 'did-not-settle': {
       const d = c.data;
-      if (d.simplifications.length)
-        return t`Declare ${d.simplifications.join(' or ')} on the sheet, so that the engine solves that circuit first.`;
+      const left = undeclared(d.simplifications, d.declared, d.members);
+      if (left.length)
+        return t`Declare ${left.join(' or ')} on the sheet, so that the engine solves that circuit first.`;
       if (d.why.kind === 'member') return fixOf(d.why.failure);
       if (d.why.kind === 'unevaluable') return unevaluableFix(d.why.at);
       return undefined;
@@ -2028,8 +2029,20 @@ function searchFix(
   if (d.range.from === 'table') return t`Load a table that holds a wider range of lengths.`;
   if (c.kind === 'none-in-range' && authors) return t`Widen the search range of ${U}.`;
   if (authors) return t`Move or widen the search range of ${U}.`;
-  return separateFix(d.set, d.separatedBy);
+  return separateFix(d.set, undeclared(d.separatedBy ?? [], d.declared, d.set ?? []));
 }
+
+/** The simplifications a fix may ask the designer to declare: those that separate the set, less
+ *  any the sheet already declares, and none where a member was held at its value on the simplified
+ *  circuit, which a declaration already in force is the only source of. */
+const undeclared = (
+  by: readonly string[],
+  declared: readonly string[] | undefined,
+  members: readonly SearchData[],
+): string[] =>
+  members.some((m) => m.given?.some((o) => o.start === 'simplified'))
+    ? []
+    : by.filter((s) => !declared?.includes(s));
 
 /** For a search in a set whose members read each other: the simplification that would find them
  *  apart, where the analysis names one. */
@@ -2149,7 +2162,14 @@ function cannotEvaluateFix(d: CannotEvaluateData, ref?: ItemRef): Line | undefin
   if (d.unevaluable)
     return (
       unevaluableFix(d.unevaluable.at) ??
-      separateFix(d.unevaluable.set, d.unevaluable.member.separatedBy)
+      separateFix(
+        d.unevaluable.set,
+        undeclared(
+          d.unevaluable.member.separatedBy ?? [],
+          d.unevaluable.member.declared,
+          d.unevaluable.set ?? [d.unevaluable.member],
+        ),
+      )
     );
   if (d.hold) return d.outside ? outsideFix(d.outside) : undefined;
   if (d.inputs?.length)

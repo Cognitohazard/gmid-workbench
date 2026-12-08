@@ -162,6 +162,23 @@ describe('the fix, kind by kind, on a table whose drain voltages start at 0.3 V'
     );
   });
 
+  it('never asks the designer to declare a simplification the sheet already declares', () => {
+    const doc = sheet('otas/telescopic-cascode-ota.json');
+    const declared = runSheet(
+      { ...doc, simplifications: ['no-channel-length-modulation'] },
+      short,
+      undefined,
+      REFS,
+    );
+    const fixes = lists(declared).flatMap(({ items }) =>
+      items
+        .filter((i) => i.status !== 'ok')
+        .map((i) => describeItem(i, [], { list: items, design: declared.items }).fixText ?? ''),
+    );
+    expect(fixes.length).toBeGreaterThan(0);
+    expect(fixes.filter((f) => f.startsWith('Declare no-channel-length-modulation'))).toEqual([]);
+  });
+
   it('names none where the points a search tried fail on different parts: no one change is shown to clear them', () => {
     const { item, items } = find(
       run('otas/gain-boosted-cascode-ota.json'),

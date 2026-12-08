@@ -1995,6 +1995,16 @@ interface NodeRef {
   start?: Readonly<Record<string, number>>;
 }
 
+/** The simplifications a document declares on itself, by name: the ones its findings must not ask
+ *  to declare again. */
+function declaredOn(doc: SheetDoc): SimplificationName[] {
+  const list: unknown = doc.simplifications;
+  if (!Array.isArray(list)) return [];
+  return SIMPLIFICATION_NAMES.filter((n) =>
+    list.some((s) => (typeof s === 'string' ? s : isPlainObject(s) ? s.name : undefined) === n),
+  );
+}
+
 /** The simplifications the engine evaluates under which the structural analysis finds each of
  *  `names` alone: the ones that would separate a group of solved params that read each other.
  *  None applied; named only. */
@@ -4520,6 +4530,7 @@ function settle(
           ctx.doc,
           set.map((o) => o.p.name),
         );
+        const declared = declaredOn(ctx.doc);
         return {
           ok: false,
           res: found.res,
@@ -4528,9 +4539,14 @@ function settle(
           ...failOn(
             inner.kind === 'limit' && outOfBudget(found.failure)
               ? { kind: 'limit', data: { ...inner.data, set: members } }
-              : (withSet(inner, members, by) ?? {
+              : (withSet(inner, members, by, declared) ?? {
                   kind: 'did-not-settle',
-                  data: { members, simplifications: by, why: { kind: 'member', failure: inner } },
+                  data: {
+                    members,
+                    simplifications: by,
+                    ...(declared.length ? { declared } : {}),
+                    why: { kind: 'member', failure: inner },
+                  },
                 }),
           ),
         };
@@ -4562,6 +4578,7 @@ function settle(
           ctx.doc,
           set.map((o) => o.p.name),
         ),
+        ...(declaredOn(ctx.doc).length ? { declared: declaredOn(ctx.doc) } : {}),
         why: {
           kind: 'sweeps',
           sweeps: solveSweeps,
