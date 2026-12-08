@@ -2665,7 +2665,9 @@ export function verdictText(
       const clause =
         f.end !== undefined
           ? t`the entry of range end ${nm(f.end)} is not well formed`
-          : withheldClause({ kind: f.kind, path: f.path, name: f.name, cause: f.cause.kind });
+          : f.cause.kind === 'not-determined' && f.cause.data.why === 'range-missing'
+            ? t`${andLines(f.cause.data.names.map((n) => [nm(n)]))} ${f.cause.data.names.length > 1 ? 'have' : 'has'} no range to search`
+            : withheldClause({ kind: f.kind, path: f.path, name: f.name, cause: f.cause.kind });
       lines.push(
         lead
           ? t`The verdict is ${VERDICT_WORDS.undetermined}, because ${clause}.`

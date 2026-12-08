@@ -1459,9 +1459,11 @@ function childWarning(name: string, res: SheetResult, w: QAWarning): QAWarning {
 }
 
 /** What `block` provides to `parent`: the keys its sheet declares, or, where its sheet is not
- *  known (a reference no library answers), every `block__key` name the parent reads. */
+ *  known or not read (a reference no library answers, a format this app does not read), every
+ *  `block__key` name the parent reads. */
 function providesOf(parent: SheetDoc, block: SheetBlock): string[] {
-  if (block.doc) return [...(block.doc.provides ?? [])];
+  if (block.doc && formatOf(block.doc) !== 'unknown' && Array.isArray(block.doc.provides))
+    return [...block.doc.provides];
   const prefix = joinProvide(block.name, '');
   const found = new Set<string>();
   const visit = (v: unknown): void => {
@@ -1578,6 +1580,7 @@ function evalBlocks(
         undefined,
         !seenNames.has(block.name),
       );
+      seenNames.add(block.name);
       continue;
     }
     if (seenNames.has(block.name)) {
@@ -2229,7 +2232,7 @@ function waitingOnBlocks(
   const unread = unreadBlocks(probe);
   const byBlock = (n: string): string | undefined => {
     const c = probe.withheld?.[n];
-    return c !== undefined && unread.has(c) ? c : undefined;
+    return c !== undefined && unread.has(c) && !(n in probe.values) ? c : undefined;
   };
   const out = new Map<string, string>();
   for (let grew = true; grew;) {
@@ -2759,6 +2762,9 @@ interface Failed {
   /** The param whose own statement failed, where the failure is about that one param's statement:
    *  its item carries it (searchItems). */
   param?: string;
+  /** The params a failure of their own statements is about, where it is about several (a missing
+   *  range): each one's item carries it (searchItems). */
+  params?: readonly string[];
   failure: SolveFailure;
   /** The cause today's failure record was derived from. */
   cause: Cause;
@@ -5092,7 +5098,18 @@ function solveNode(given: NodeRef): SheetResult {
       unfound.set(n, n);
       unsearched.set(n, issue.range ? 'no-range' : 'declaration');
     }
-    if (!failed.length)
+    // A param with no range fails on its own item, as validation's finding about it does: each one
+    // says it has nowhere to be searched. Any other declaration problem is the sheet's.
+    if (!failed.length && issue.range)
+      failed.push({
+        params: issue.params,
+        probe: firstProbe(),
+        ...failOn({
+          kind: 'not-determined',
+          data: { why: 'range-missing', names: issue.params, message: issue.message },
+        }),
+      });
+    else if (!failed.length)
       failed.push({
         probe: firstProbe(),
         ...failOn(
@@ -5100,7 +5117,7 @@ function solveNode(given: NodeRef): SheetResult {
             {
               kind: 'not-determined',
               data: {
-                why: issue.range ? 'range-missing' : declarationWhy(doc, issue.params),
+                why: declarationWhy(doc, issue.params),
                 names: issue.params,
                 message: issue.message,
               },
@@ -5133,10 +5150,10 @@ function solveNode(given: NodeRef): SheetResult {
       }),
     });
   }
-  // A solved param whose relation reads what a block withholds (an output of a block that is not
-  // evaluated or whose own solve did not land, or this sheet's device where its givens read one) is
-  // not searched: no value of it gives that block a value. It waits on the block, as every other
-  // reader does, and the block's own item says why.
+  // A solved param whose relation reads what a block that is not evaluated at all withholds
+  // (directly, or through this sheet's device or an equation) is not searched: no value of it
+  // gives that block a value. It waits on the block, as every other reader does, and the block's
+  // own item says why. A block whose own solve fails at one trial value is not such a block.
   if (someBlockUnread(node))
     for (const [n, block] of waitingOnBlocks(doc, firstProbe(), unfound, node.pinned))
       unfound.set(n, block);
@@ -5302,8 +5319,12 @@ function solveNode(given: NodeRef): SheetResult {
   }
   if (failed.length) return ranged(withUnfound(node, failed, unfound, at));
 
-  const final = last as SheetResult;
-  const off = unknowns.filter((u) => !holdsAt(u, final, slope, solveTolRel));
+  // Where params wait on a block that is not evaluated (waitingOnBlocks), what reads them was
+  // deferred above, not searched: the final read withholds them all, and verifies only the rest.
+  const final = unfound.size ? evaluateOnce(ctx, at, unfound) : (last as SheetResult);
+  const off = unknowns.filter(
+    (u) => !unfound.has(u.p.name) && !holdsAt(u, final, slope, solveTolRel),
+  );
   if (off.length) {
     // Only the params read off their tolerance are not found: every other one verified where it
     // landed, unless it landed by reading one of them (withUnfound).

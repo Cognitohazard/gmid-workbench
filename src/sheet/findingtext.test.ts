@@ -427,6 +427,41 @@ describe('the verdict over a block that cannot be read', () => {
     ).toEqual([]);
   });
 
+  it('withholds a solved param whose relation reads such a block, and what reads that param', () => {
+    const d = EXAMPLES.find((x) => x.title === 'NMOS cascode (gain-boosted output)')!;
+    const doc = {
+      ...d,
+      params: [
+        ...d.params,
+        {
+          name: 'yy',
+          value: 1,
+          min: 0.01,
+          max: 100,
+          designConstraint: { lhs: 'yy*cs__gm', rhs: '1e-3' },
+        },
+        // A second solved param that reads the first through an equation: deferred behind it.
+        { name: 'zz', value: 1, min: 0, max: 10, designConstraint: { lhs: 'zz - Ey', rhs: '1' } },
+      ],
+      equations: [...d.equations, { name: 'Ey', expr: 'yy*2' }],
+      blocks: d.blocks?.map((b) => (b.name === 'cs' ? { ...b, device: 'not-loaded' } : b)),
+    };
+    const res = runSheet(doc, table);
+    const item = (n: string) => res.items?.find((i) => i.path.length === 0 && i.name === n);
+    expect(item('yy')).toMatchObject({
+      kind: 'search',
+      status: 'withheld',
+      on: [{ path: ['cs'] }],
+    });
+    expect(item('Ey')).toMatchObject({ status: 'withheld', on: [{ path: ['cs'] }] });
+    expect(item('zz')).toMatchObject({
+      kind: 'search',
+      status: 'withheld',
+      on: [{ path: ['cs'] }],
+    });
+    expect(res.verdict?.failed.map((f) => f.path.join('.'))).toEqual(['cs']);
+  });
+
   it('leaves what a block of a name used twice provides to the first of that name', () => {
     const twice = {
       ...ota,
