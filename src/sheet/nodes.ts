@@ -44,6 +44,7 @@ import {
   GROUND,
   IDENTIFIER,
   MAX_BLOCK_DEPTH,
+  META_PUBLISHED,
   NODE_KEYS,
   PARAM_CONVENTIONS,
   PATH_SEP,
@@ -79,6 +80,7 @@ import {
   atomPoly,
   canon,
   constPoly,
+  constantOf as constantValue,
   hasOpaque,
   linearForm,
   normalize,
@@ -1731,7 +1733,7 @@ function symbolsOf(
   rootValues: Record<string, number>,
   ids?: Map<string, string>,
   literals?: Map<string, string>,
-  constantAt?: (name: string, chain: readonly SheetBlock[]) => SharedConstant | undefined,
+  constantAt?: (name: string, chain: readonly SheetBlock[]) => number | null | undefined,
 ) {
   const docAt = (chain: readonly SheetBlock[]): SheetDoc =>
     chain.length ? (chain[chain.length - 1].doc as SheetDoc) : root;
@@ -1748,10 +1750,13 @@ function symbolsOf(
       visiting.delete(key);
     }
   };
-  /** A named constant as the count reads it where `chain` ends: its value, and the shared symbol
-   *  it stands for where it is a term of its own (see bareConstants). */
-  const constantOf = (name: string, chain: readonly SheetBlock[]): SharedConstant =>
-    constantAt?.(name, chain) ?? { symbol: `${CONSTANT_SYMBOL}${name}`, value: CONSTANTS[name] };
+  /** A named constant's value where `chain` ends: the table's, for a scalar the level's table
+   *  gives (`T`, `UT`); null where that table is not resolved, so the value is not known; else the
+   *  expression scope's. */
+  const constantOf = (name: string, chain: readonly SheetBlock[]): number | null => {
+    const v = constantAt?.(name, chain);
+    return v === undefined ? CONSTANTS[name] : v;
+  };
   /** Whether `name`, read where `chain` ends, is a named constant rather than a name of the sheet. */
   const isConstant = (name: string, chain: readonly SheetBlock[]): boolean => {
     const d = docAt(chain);
@@ -1761,27 +1766,38 @@ function symbolsOf(
       !d.equations.some((e) => e.name === name)
     );
   };
+  /** One shared symbol per constant value, at twelve significant figures, so rounding cannot part
+   *  two spellings of one value. */
+  const shared = new Map<string, string>();
   /** The form of a parsed expression. Where numbers are decisions (`literals`), every named
-   *  constant is folded to its number, and one that stands as a term of its own (`UT`, `10*UT`) is
-   *  then moved to its shared symbol: no decision of the designer's, the same wherever it is
-   *  written, so it cancels as a param's name does. In a product or a quotient with anything else
-   *  (`n*UT`, `k*T/q`) it stays its number. */
+   *  constant is folded to its number. Then the terms made only of named constants and numbers
+   *  (`UT`, `10*UT`, `k*T/q*23`, `-UT*(-23)`) are summed and moved to one shared symbol keyed by
+   *  their value: no decision of the designer's, the same wherever that value is written, so it
+   *  cancels as a param's name does. A constant in a product or a quotient with anything else
+   *  (`n*UT`) stays its number, and a term of numbers alone stays a number written here. */
   const fromNode = (node: Node, chain: readonly SheetBlock[]): Poly => {
     let p = normalize(node, (n) => resolve(n, chain));
     if (!literals) return p;
-    for (const { name, k } of bareConstants(node, (n) => isConstant(n, chain))) {
-      const { symbol, value } = constantOf(name, chain);
-      literals.set(`constant ${symbol}`, symbol);
-      p = add(
-        p,
-        new Map([
-          ['', -k * value],
-          [symbol, k * value],
-        ]),
-      );
-      const left = p.get('');
-      if (left !== undefined && Math.abs(left) <= 1e-12 * Math.abs(k * value)) p.delete('');
+    let total = 0;
+    for (const t of constantTerms(node, (n) => isConstant(n, chain))) {
+      const v = constantValue(normalize(t.node, (n) => resolve(n, chain)));
+      if (v === undefined) return p;
+      total += t.sign * v;
     }
+    if (total === 0 || !Number.isFinite(total)) return p;
+    const key = String(Number(total.toPrecision(12)));
+    let symbol = shared.get(key);
+    if (symbol === undefined) shared.set(key, (symbol = `${CONSTANT_SYMBOL}${shared.size}`));
+    literals.set(`constant ${key}`, symbol);
+    p = add(
+      p,
+      new Map([
+        ['', -total],
+        [symbol, total],
+      ]),
+    );
+    const left = p.get('');
+    if (left !== undefined && Math.abs(left) <= 1e-12 * Math.abs(total)) p.delete('');
     return p;
   };
   /** `p` with its constant term read as a decision of its own, written at `place` (see
@@ -1826,7 +1842,12 @@ function symbolsOf(
     }
     // A table scalar that is a physical constant (`UT`, `T`) is the table's value of it, set by the
     // table and no decision of the designer's: its number, as a constant's is (see fromNode).
-    if (literals && hasConstant(name)) return constPoly(constantOf(name, chain).value);
+    if (literals && hasConstant(name)) {
+      const v = constantOf(name, chain);
+      // A table scalar of a table that is not resolved is not known: a term that reads it is not
+      // one the count can read.
+      return v === null ? atomPoly(`unknown(${pre}${name})`) : constPoly(v);
+    }
     if (d.givens && DEVICE_NAMES.has(name)) {
       const given = (d.givens as unknown as Record<string, unknown>)[name];
       if ((AXIS_GIVENS as readonly string[]).includes(name) && typeof given === 'string')
@@ -1861,23 +1882,28 @@ const overridePlace = (chain: readonly SheetBlock[], name: string): string =>
 const givenPlace = (chain: readonly SheetBlock[], key: string): string =>
   `given ${levelPath(chain)}${key}`;
 
-/** A named constant as the count reads it at one level: the symbol it shares with every place that
- *  reads the same value, and that value. */
-interface SharedConstant {
-  symbol: string;
-  value: number;
-}
-
 /**
- * The named constants that stand as additive terms of their own in an expression, each with the
- * number it is scaled by: `UT`, `10*UT`, `UT/2`, `-UT`. A constant in a product or a quotient with
- * anything but numbers is no such term.
+ * The additive terms of an expression made only of named constants and numbers, with at least one
+ * constant (`UT`, `10*UT`, `k*T/q*23`, `-UT*(-23)`), each with the sign the sum gives it.
  */
-function bareConstants(
+function constantTerms(
   node: Node,
   isConstant: (name: string) => boolean,
-): { name: string; k: number }[] {
-  const out: { name: string; k: number }[] = [];
+): { node: Node; sign: number }[] {
+  const out: { node: Node; sign: number }[] = [];
+  /** Whether a term reads only numbers and constants, and how many constants. */
+  const only = (n: Node): number | undefined => {
+    if (n.type === 'Literal') return typeof n.value === 'number' ? 0 : undefined;
+    if (n.type === 'Identifier') return isConstant(n.name) ? 1 : undefined;
+    if (n.type === 'UnaryExpression' && (n.operator === '-' || n.operator === '+'))
+      return only(n.argument);
+    if (n.type === 'BinaryExpression' && ['*', '/', '^'].includes(n.operator)) {
+      const a = only(n.left);
+      const b = only(n.right);
+      return a === undefined || b === undefined ? undefined : a + b;
+    }
+    return undefined;
+  };
   const term = (n: Node, sign: number): void => {
     if (n.type === 'BinaryExpression' && (n.operator === '+' || n.operator === '-')) {
       term(n.left, sign);
@@ -1888,26 +1914,7 @@ function bareConstants(
       term(n.argument, n.operator === '-' ? -sign : sign);
       return;
     }
-    // A product of numbers and one name, dividing only by numbers.
-    let k = sign;
-    const names: string[] = [];
-    const factor = (f: Node, power: 1 | -1): boolean => {
-      if (f.type === 'Literal' && typeof f.value === 'number') {
-        k *= power === 1 ? f.value : 1 / f.value;
-        return true;
-      }
-      if (f.type === 'Identifier' && power === 1) {
-        names.push(f.name);
-        return true;
-      }
-      if (f.type === 'BinaryExpression' && f.operator === '*')
-        return factor(f.left, power) && factor(f.right, power);
-      if (f.type === 'BinaryExpression' && f.operator === '/' && power === 1)
-        return factor(f.left, 1) && factor(f.right, -1);
-      return false;
-    };
-    if (factor(n, 1) && names.length === 1 && isConstant(names[0]) && Number.isFinite(k))
-      out.push({ name: names[0], k });
+    if ((only(n) ?? 0) > 0) out.push({ node: n, sign });
   };
   term(node, 1);
   return out;
@@ -2867,18 +2874,14 @@ export function statedTwice(
   // state it twice, as two typed params would.
   const literals = new Map<string, string>();
   // A table scalar that is a constant (`T`, `UT`) is the value of the table the level is evaluated
-  // on: one symbol per value, so two levels on tables at one temperature share it and two at
-  // different temperatures do not. A constant no table gives is the expression scope's.
-  const byValue = new Map<string, string>();
-  const constantAt = (name: string, chain: readonly SheetBlock[]): SharedConstant | undefined => {
+  // on; where the level names a table that is not resolved, it is not known (null). A constant no
+  // table gives is the expression scope's.
+  const named = tableAt([]) !== undefined;
+  const constantAt = (name: string, chain: readonly SheetBlock[]): number | null | undefined => {
     const table = tableAt(chain);
-    const value = table ? metaScalars(table.meta)[name] : undefined;
-    if (value === undefined) return undefined;
-    const key = `${name}=${value}`;
-    let symbol = byValue.get(key);
-    if (symbol === undefined)
-      byValue.set(key, (symbol = `${CONSTANT_SYMBOL}${name}__${byValue.size}`));
-    return { symbol, value };
+    if (!META_PUBLISHED.has(name)) return undefined;
+    if (!table) return named || chain.some((b) => b.device !== undefined) ? null : undefined;
+    return metaScalars(table.meta)[name];
   };
   const sym = symbolsOf(doc, {}, ids, literals, constantAt);
   const written = new Set<string>();

@@ -648,12 +648,13 @@ It reports five problems, each with its fix:
   a given, an element's value, a parent's override. Each number is a decision of its own, so `0.6`
   held as a level and `0.6` given as `vgs` are two, as two typed parameters of one value are; a
   number a parent writes once is one decision wherever the child reads it. A named physical constant (`UT`, `q`, `k`) is no
-  decision. Standing as a term of its own (`UT`, `10*UT`) it is one symbol wherever it is
-  written, so `10*UT` written at two places cancels, and a number written against it is a decision
-  of its own. In a product or a quotient with a parameter (`n*UT`, `n*k*T/q`) it is a number, and
-  the term a decision through the parameter. `T` and `UT` are the values of the table each level is
-  evaluated on: two levels on tables at one temperature share them, and two at different
-  temperatures do not. One decision written
+  decision. A term made only of named constants and numbers (`UT`, `10*UT`, `k*T/q*23`) is a
+  constant however it is spelled: its value, to twelve significant figures, is one symbol wherever
+  it is written, so `23*UT` and `k*T/q*23` cancel, and a number written against it is a decision of
+  its own. In a product or a quotient with a parameter (`n*UT`, `n*k*T/q`) a constant is a number,
+  and the term a decision through the parameter. `T` and `UT` are the values of the table each
+  level is evaluated on, so the same spelling on tables at different temperatures is two values;
+  where a level's table is not resolved they are not known, and no loop through them is counted. One decision written
   twice in the same symbols is no loop, since no edit can make it disagree: a diode's gate and
   drain relations, a mirror given its reference's `vgs`, `V_in` both held as a level and given as
   `vgs`. Each such loop is counted once, by rank over the relations written as linear forms. A loop that reads a solved parameter, directly or

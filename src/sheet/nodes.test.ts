@@ -688,6 +688,9 @@ describe('the structure gate: a wire the wiring states twice', () => {
     for (const V_in of [0.6, Math.PI * 0.2])
       expect(twice('V_in', 'pi*x', V_in), `pi*x at ${V_in}`).toEqual([['levels.in', 'givens.gs']]);
     expect(twice('n*UT', 'UT*n')).toEqual([]);
+    // A term of constants and numbers alone is a constant, however it is spelled.
+    expect(twice('23*UT', 'k*T/q*23')).toEqual([]);
+    expect(twice('23*UT', '-UT*(-23)')).toEqual([]);
     // The thermal voltage as it is usually written: a quotient of constants times a param.
     for (const V_in of [0.6, (25 * CONSTANTS.k * 300.15) / CONSTANTS.q])
       expect(twice('V_in', 'n*k*T/q', V_in), `n*k*T/q at ${V_in}`).toEqual([
@@ -726,6 +729,10 @@ describe('the structure gate: a wire the wiring states twice', () => {
     };
     expect(on(t)).toEqual([]);
     expect(on(hot).map((f) => f.relations)).toEqual([expect.arrayContaining(['levels.a', 'm.gs'])]);
+    // A device whose table is not resolved: its table's UT is not known, so no loop through it is
+    // counted, and the block's own refusal stands alone.
+    const missing: SheetDoc = { ...doc, blocks: [{ ...doc.blocks![0], device: 'missing' }] };
+    expect(wiring(runSheet(missing, t, () => undefined))).toEqual([]);
   });
 
   it('reads a number a parent writes once as one decision, wherever the child reads it', () => {
