@@ -504,6 +504,22 @@ describe('a gate on a shared node keeps its supply where the design is held', ()
     ).toEqual([]);
   });
 
+  it('reads a current written with a constant as a number, unless the sheet defines that name', () => {
+    // 1e-6*pi reads only a constant: a source by statement, like 1e-6, and nothing to ask.
+    const lone = (params: SheetDoc['params']): SheetDoc =>
+      notACircuit({
+        title: 'lone',
+        polarity: 'n',
+        params,
+        equations: [],
+        checks: [],
+        givens: { L: '1e-6', vgs: '0.6', id: '1e-6*pi', vds: '0.9' },
+      });
+    expect(flagged(lone([]))).toEqual([]);
+    // A param named pi is the sheet's, not the constant: the current reads a decision.
+    expect(flagged(lone([{ name: 'pi', value: 3 }]))).toEqual(['warning givens']);
+  });
+
   it('asks nothing of a diode connection: its gate follows its current', () => {
     // A diode given its drop and the current fed into it, and no width, is held at that width
     // and current, and its gate voltage — its own drain — is read from the table: the circuit's

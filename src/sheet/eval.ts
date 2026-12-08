@@ -2193,6 +2193,9 @@ function evaluateOnce(
       w.cause === undefined && w.rule === 'sheet-undeclared' && w.symbol !== undefined
         ? withheld.get(w.symbol)
         : undefined;
+    // A param of this sheet is defined, whether or not a search found it: one withheld has no value
+    // because its search did not land, which the search says, and is never "not defined".
+    if (cause !== undefined && doc.params.some((p) => p.name === w.symbol)) return;
     const missing =
       w.rule === 'sheet-undeclared' && w.symbol !== undefined ? noValue(w.symbol) : undefined;
     const said = missing ? { ...w, message: `${w.location}: ${missing}` } : w;

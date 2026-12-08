@@ -240,10 +240,22 @@ function unsettledGates(doc: SheetDoc, top: boolean): QAWarning[] {
   ): void => {
     if (!givens || givens.W !== undefined || givens.vgs === undefined || diode) return;
     if (typeof givens.id !== 'string') return;
-    const id = ((block && blockOverride(block, givens.id.trim())) ?? givens.id).trim();
+    const over = block ? blockOverride(block, givens.id.trim()) : undefined;
+    const id = (over ?? givens.id).trim();
+    // The sheet the current is read in: this one where it is this sheet's device or an override
+    // sets it, else the block's own.
+    const scope = over !== undefined || !block?.doc ? doc : block.doc;
     const name = (k: string): string => (block ? joinProvide(block.name, k) : k);
-    // A number reads no name: an expression of literals (and constants) is a source by statement.
-    const literal = parses(id) && namesOf(id).length === 0;
+    // A number reads no name: an expression of literals and constants is a source by statement. A
+    // constant's name the sheet defines is the sheet's, and not a constant.
+    const literal =
+      parses(id) &&
+      namesOf(id).every(
+        (n) =>
+          isConstantName(n) &&
+          !scope.params.some((p) => p.name === n) &&
+          !scope.equations.some((e) => e.name === n),
+      );
     if (literal || read.has(name('id')) || read.has(name('vgs'))) return;
     out.push({
       rule: 'sheet-held-current',

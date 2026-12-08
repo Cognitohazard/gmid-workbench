@@ -235,9 +235,8 @@ describe('a check that reads a value the run did not find', () => {
     expect(messages).toContain(
       'equation "Av": "gm_pair" has no value: it follows from "V_tail", which the engine did not find',
     );
-    expect(messages).toContain(
-      'block "tail" param vds_t: "V_tail" has no value: the engine did not find it',
-    );
+    // The search's own param is not repeated as a warning: its search already says it was not found.
+    expect(messages.some((m) => m.includes('"V_tail" has no value'))).toBe(false);
     expect(messages.some((m) => /is not defined/.test(m))).toBe(false);
     const typo = runSheet(
       {
