@@ -1682,8 +1682,7 @@
     // Drawn along the axis in the unit the param's field shows.
     const x = swept.x.map(shownX);
     // One named result: its own scale, a gap wherever a sample does not determine it.
-    if (plotted)
-      return curve ? { x, lines: [curve.y], lineLabels: [curve.name], ...styled } : null;
+    if (plotted) return curve ? { x, lines: [curve.y], lineLabels: [curve.name], ...styled } : null;
     return {
       x,
       lines: swept.checks.map((r) => r.marginPct.map((m) => (m == null ? null : m * 100))),
