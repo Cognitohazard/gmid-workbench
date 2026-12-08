@@ -2288,7 +2288,7 @@
     });
     const options = {
       model: spiceModel,
-      ...(refKey ? { condition: condText(refKey) } : {}),
+      ...(refKey ? { condition: condLabel(refKey) } : {}),
       ...(holding && verdict ? { verdict: VERDICT_WORDS[verdict] } : {}),
       // One line under the verdict: the requirement that fails, else the verdict's own reason.
       ...(failed.length || reasons.length ? { summary: failed[0] ?? reasons.join(' ') } : {}),
@@ -4330,6 +4330,12 @@
                   data-verdict={w}
                 >
                   <span class="vbadge {lk.cls}">{lk.glyph} {VERDICT_WORDS[w]}</span>
+                  {#if pt.state === 'complies' || pt.state === 'does-not-comply'}{@render advisoryFails(
+                      (pt.rangeEnd === undefined
+                        ? r.result?.checks
+                        : r.result?.rangeEnds?.find((e) => e.name === pt.rangeEnd)?.checks) ?? [],
+                      ' ·',
+                    )}{/if}
                   {pt.rangeEnd !== undefined
                     ? endName(pt.rangeEnd)
                     : designPointName(r.result?.values ?? {})}
@@ -5695,9 +5701,9 @@
     gap: var(--s-1) var(--s-2);
     margin-top: var(--s-2);
   }
-  /* An advisory that fails at a corner, in the advisory check's muted mark: never a status. */
+  /* An advisory that fails at a corner, in the advisory hue: never a status colour. */
   .advf {
-    color: var(--muted);
+    color: var(--advisory);
   }
   /* A corner chip holds its reason in full: it wraps, and is never cut. */
   .sedge {

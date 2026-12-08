@@ -43,7 +43,6 @@ import type {
   TableId,
 } from '../types';
 import { DEFAULT_TEMP_C } from '../constants';
-import { withMinus } from '../units';
 
 export type { ConditionDimension, ConditionKey, ConditionValue } from '../types';
 export {
@@ -52,6 +51,7 @@ export {
   conditionPart,
   conditionPartText,
   conditionKeyOf,
+  temperatureText,
   conditionOf,
   dimensionName,
   sameCondition,
@@ -70,6 +70,7 @@ import {
   dimensionName,
   isTableId,
   sameCondition,
+  temperatureText,
   valueIn,
 } from '../condition';
 import type {
@@ -176,18 +177,18 @@ function labelOf(of: TableId | ConditionKey | DeviceTable, shown: boolean): stri
   const corner = cornerV === undefined ? undefined : String(cornerV).trim();
   const noCorner = corner !== undefined && filled.includes('corner');
   const noTemp = tempV !== undefined && filled.includes('temp');
-  const temp = shown ? `${withMinus(String(tempV))} °C` : `${tempV}`;
+  // The temperature with its unit: as a reader reads it when shown, else as the key spells it.
+  const withUnit = shown ? temperatureText(tempV ?? '') : `${tempV} °C`;
   const at = shown ? ' · ' : '@';
   let head: string;
   if (corner === undefined)
-    head =
-      tempV === undefined ? '' : `${shown ? temp : `${tempV} °C`}${noTemp ? ' (assumed)' : ''}`;
+    head = tempV === undefined ? '' : `${withUnit}${noTemp ? ' (assumed)' : ''}`;
   else if (tempV === undefined) head = noCorner ? `${corner} (assumed)` : corner;
   else if (noTemp)
-    head = `${corner}${at}${shown ? temp : `${tempV} °C`} (${noCorner ? 'corner and temperature assumed' : 'assumed'})`;
+    head = `${corner}${at}${withUnit} (${noCorner ? 'corner and temperature assumed' : 'assumed'})`;
   else {
     const named = noCorner ? `${corner} (assumed)` : corner;
-    head = tempV === DEFAULT_TEMP_C ? named : `${named}${at}${temp}`;
+    head = tempV === DEFAULT_TEMP_C ? named : `${named}${at}${shown ? withUnit : tempV}`;
   }
   const rest = Object.entries(cond)
     .filter(([n]) => dimensionName(n) !== 'corner' && dimensionName(n) !== 'temp')
@@ -205,9 +206,7 @@ export function conditionLabelIn(
   device: CharacterizedDevice | undefined,
   key: ConditionKey,
 ): string {
-  const at = conditionKeyOf(key);
-  const member = device?.conditions.find((t) => sameCondition(conditionKeyOf(t.id), at));
-  return member ? conditionLabel(member) : conditionLabel(key);
+  return labelOf(memberOr(device, key), false);
 }
 
 /** conditionLabelIn as a reader reads it (conditionText). */
@@ -215,9 +214,16 @@ export function conditionTextIn(
   device: CharacterizedDevice | undefined,
   key: ConditionKey,
 ): string {
+  return labelOf(memberOr(device, key), true);
+}
+
+/** The table of `device` at `key`, whose record says what its file declared; else the key. */
+function memberOr(
+  device: CharacterizedDevice | undefined,
+  key: ConditionKey,
+): DeviceTable | ConditionKey {
   const at = conditionKeyOf(key);
-  const member = device?.conditions.find((t) => sameCondition(conditionKeyOf(t.id), at));
-  return member ? conditionText(member) : conditionText(key);
+  return device?.conditions.find((t) => sameCondition(conditionKeyOf(t.id), at)) ?? key;
 }
 
 // --- device identity ---------------------------------------------------------

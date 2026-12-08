@@ -55,9 +55,12 @@ export function conditionPart(name: string, v: ConditionValue): string {
  *  the minus sign and set off from its unit (`−40 °C`). conditionPart stays the spelling a
  *  stored table's identity is built from. */
 export function conditionPartText(name: string, v: ConditionValue): string {
-  return dimensionName(name) === 'temp'
-    ? `${withMinus(String(v).trim())} °C`
-    : conditionPart(name, v);
+  return dimensionName(name) === 'temp' ? temperatureText(v) : conditionPart(name, v);
+}
+
+/** A temperature as a reader reads it: the minus sign, and the unit after a space (`−40 °C`). */
+export function temperatureText(v: ConditionValue): string {
+  return `${withMinus(String(v).trim())} °C`;
 }
 
 /**

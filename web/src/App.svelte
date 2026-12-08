@@ -18,7 +18,7 @@
     readsGamma,
     unreadHeader,
     formatQuantity,
-    withMinus,
+    temperatureText,
     validate,
     validateFile,
     validateDevices,
@@ -2377,7 +2377,7 @@
           {#if name === 'temp'}
             <dt>temp</dt>
             <dd data-temp>
-              {withMinus(String(value))} °C{assumedMark(
+              {temperatureText(value)}{assumedMark(
                 device,
                 'temp',
                 tempUnread(device) ?? 'no # temp:',

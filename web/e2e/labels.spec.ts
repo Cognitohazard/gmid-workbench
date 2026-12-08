@@ -263,4 +263,10 @@ test('sheet panel: a corner chip says an advisory fails there, and keeps its ver
   await expect(chip).toContainText('CM_dc = 1.35 V');
   await expect(chip).toHaveAttribute('data-verdict', 'non-compliant');
   await expect(sp.locator('.sedge[data-design-point] [data-advisory-fails]')).toHaveCount(0);
+  // With the offset met, the chip is compliant, and still says the advisory fails there.
+  const vos = sp.locator('.svar[data-param="vos_target"] .num');
+  await vos.fill('30m');
+  await vos.press('Enter');
+  await expect(chip).toHaveAttribute('data-verdict', 'compliant');
+  await expect(chip).toContainText('compliant · ✗ 1 advisory fails ·');
 });
