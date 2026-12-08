@@ -624,7 +624,9 @@ describe.each(DEVICES)(
       expect(tail.cause.data.set?.map((m) => m.unknown)).toEqual(['V_tail', 'out_share']);
       expect(tail.cause.data.separatedBy).toEqual(['no-channel-length-modulation']);
       const lines = describeItem(tail).lines;
-      expect(lines).toContain('Without channel-length modulation, the analysis finds them apart.');
+      expect(lines).toContain(
+        'With the drain voltage held at the gate voltage, the analysis finds them apart.',
+      );
       expect(lines).toContain(
         'A simplification declared on the sheet solves that circuit beside this one.',
       );

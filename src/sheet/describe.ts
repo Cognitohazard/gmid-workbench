@@ -1067,9 +1067,13 @@ const separatingLines = (names: readonly string[]): Line[] =>
 const simplificationLines = (d: DidNotSettleData, ref?: ItemRef): Line[] =>
   separatingLines(undeclared(d.simplifications, d.declared, ref));
 
-/** A simplification as the opening of a sentence names it: "without channel-length modulation". */
+/** A simplification the engine names as one that would separate a set, as the opening of a
+ *  sentence names it, by the label of the form the sheet declares it in: "with the drain voltage
+ *  held at the gate voltage". */
 const simplificationWords = (name: string): string =>
-  SIMPLIFICATION_WORDS[name as SimplificationName] ?? `with ${name}`;
+  SIMPLIFICATION_NAMES.includes(name as SimplificationName)
+    ? `with the ${simplificationLabelWords(false)}`
+    : `with ${name}`;
 
 /** A sentence's opening words, with the first letter upper case. */
 const upperText = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
@@ -2497,9 +2501,6 @@ export const incompleteMessage = (items: readonly Item[], options: DescribeOptio
 export const SIMPLIFIED_NAME = 'simplified circuit';
 
 /** A simplification as the opening of a sentence about the circuit it gives. */
-const SIMPLIFICATION_WORDS: { readonly [S in SimplificationName]: string } = {
-  'no-channel-length-modulation': 'without channel-length modulation',
-};
 
 /** The one label of a declared simplification, in its bare form (each covered transistor that is
  *  not diode-connected read with its drain at its own gate voltage) and its typed form (at a typed
