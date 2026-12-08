@@ -5,7 +5,7 @@
 // (`name`, `id`) is what expressions read; it is never replaced, only shown beside the label.
 
 import type { SheetCheck, SheetDoc, SheetVar } from './types';
-import { RANGE_END_SEP, unitOfSides } from './types';
+import { RANGE_END_SEP, REGION_CHECK_ID, unitOfSides } from './types';
 import { formatDisplay } from '../units/display';
 
 /** A parameter in the designer's words, or its scripting name where the sheet gives none. */
@@ -55,10 +55,30 @@ export function paramLabelOf(doc: Pick<SheetDoc, 'params'> | undefined, name: st
 }
 
 /** A check of `doc` by id (a range-end-qualified id names its own check), in the designer's
- *  words; its id where the sheet gives none or has no such check. */
-export function checkLabelOf(doc: Pick<SheetDoc, 'checks'> | undefined, id: string): string {
-  const c = doc?.checks.find((q) => q.id === ownCheckId(id));
-  return c ? checkLabel(c) : ownCheckId(id);
+ *  words; its id where the sheet gives none or has no such check. A check inside a block is named
+ *  by its path (`nmir_r.region`): its label in the block's sheet, after the block's name, and a
+ *  declared region check as the region of that block. A block that only references a sheet is
+ *  read through `resolve`, where the reader gives one. */
+export function checkLabelOf(
+  doc: Pick<SheetDoc, 'checks'> | undefined,
+  id: string,
+  resolve?: (ref: string) => SheetDoc | undefined,
+): string {
+  const own = ownCheckId(id);
+  const c = doc?.checks.find((q) => q.id === own);
+  if (c) return checkLabel(c);
+  const parts = own.split('.');
+  if (parts.length < 2) return own;
+  const path = parts.slice(0, -1);
+  const last = parts[parts.length - 1];
+  if (last === REGION_CHECK_ID) return `region of ${path.join('.')}`;
+  let at: Pick<SheetDoc, 'checks' | 'blocks'> | undefined = doc;
+  for (const name of path) {
+    const b = at?.blocks?.find((q) => q.name === name);
+    at = b?.doc ?? (b?.ref !== undefined ? resolve?.(b.ref) : undefined);
+  }
+  const inner = at?.checks.find((q) => q.id === last);
+  return inner ? `${checkLabel(inner)} of ${path.join('.')}` : own;
 }
 
 /** The unit a check of `doc` is measured in, by id (checkUnit). */

@@ -77,12 +77,13 @@ function displayNumber(d: number, unit: string): string {
   return String(Number(d.toPrecision(4)));
 }
 
-/** A unit as a reader writes it: `ohm` → Ω, `sqrt(Hz)` → √Hz, `^2` → ², `deg` → °, and nothing for a pure
+/** A unit as a reader writes it: `ohm` → Ω, `sqrt(Hz)` → √Hz, `^2` → ², `deg` → °, `*` → ·, and nothing for a pure
  *  number (`1`). A field keeps the spelling it is typed in; a value only read takes this one. */
 export function spellUnit(u: string): string {
   if (u === '1') return '';
   if (u === 'deg') return '°';
   return u
+    .replace(/\*/g, '·')
     .replace(/\bohm\b/g, 'Ω')
     .replace(/sqrt\(([^)]*)\)/g, '√$1')
     .replace(/\^2/g, '²');
@@ -105,7 +106,8 @@ export function formatDisplay(
   // A value the display unit cannot write (a gain of zero or below has no dB) reads in its own
   // unit, which says it is not in the display unit.
   const d = c?.to(v);
-  if (c && d !== undefined && Number.isFinite(d)) return `${displayNumber(d, c.unit)} ${c.unit}`;
+  if (c && d !== undefined && Number.isFinite(d))
+    return `${displayNumber(d, c.unit)} ${spelled ? spellUnit(c.unit) : c.unit}`;
   // A ratio reads as the number and its prefix set off by a space (`517.6 m`), the unit beside.
   if (ratioBare && !c && unit !== undefined && BARE_UNITS.has(unit)) return formatTick(v, 4);
   return formatQuantity(v, spelled && unit !== undefined ? spellUnit(unit) : unit);

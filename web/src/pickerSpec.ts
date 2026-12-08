@@ -37,12 +37,12 @@ export interface SpecFieldView {
   readonly converted: boolean;
 }
 
-/** The relation a sheet's requirement states against a spec param: ≥ for a floor, ≤ for a
- *  ceiling. Only a requirement (kind spec) says what the param is a target for; a physical check
- *  that reads it (the common mode inside its range, a stack under the supply) does not. */
+/** The relation a sheet's requirement or advisory check states against a spec param: ≥ for a
+ *  floor, ≤ for a ceiling. A physical check that reads the param (the common mode inside its
+ *  range, a stack under the supply) says nothing of what it is a target for. */
 function relationOf(doc: SheetDoc, name: string): '≥' | '≤' | '' {
   for (const c of doc.checks) {
-    if (c.kind !== 'spec') continue;
+    if (c.kind === 'physical') continue;
     const onRight = c.rhs.trim() === name;
     const onLeft = c.lhs.trim() === name;
     if (!onRight && !onLeft) continue;

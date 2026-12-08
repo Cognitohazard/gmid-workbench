@@ -32,6 +32,7 @@ import {
   type FindingText,
   type Line,
   findingLines,
+  marginText,
 } from '../sheet/describe';
 import type { DesignVerdict, HeldVerdict, Item, ItemRef, Verdict } from '../sheet/states';
 import {
@@ -424,11 +425,8 @@ const noDesignToHold = (run: ConditionRun): boolean =>
 // --- the margins ---------------------------------------------------------------------------
 
 /** A relative margin as a reader reads it: percent, two significant digits, the true minus sign. */
-const percent = (marginPct: number): string => {
-  const p = marginPct * 100;
-  const shown = String(Number(Math.abs(p).toPrecision(2)));
-  return `${p < 0 ? '−' : ''}${shown} %`;
-};
+/** A margin in the one form every reader writes it (marginText). */
+const percent = marginText;
 
 type At = { readonly key: ConditionKey; readonly rangeEnd?: string };
 

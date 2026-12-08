@@ -1494,7 +1494,9 @@ test('operating range: chips report each range end; an end the solve cannot reac
   // On the demo device the design misses its offset target where it is sized and at both ends.
   await expect(sp.locator('[data-compliance]')).toHaveText('Complies at 0 of 3 corners · 3 fail');
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
-  await expect(sp.locator('[data-verdict-reason]')).toContainText('offset fails');
+  await expect(sp.locator('[data-verdict-reason]')).toContainText(
+    /offset [\d.]+ mV against at most 10 mV/,
+  );
   await expect(chips.nth(0)).toHaveAttribute('data-verdict', 'non-compliant');
   await expect(chips.nth(1)).toHaveAttribute('data-verdict', 'non-compliant');
   // The three failing corners the count names are the three the list shows.
@@ -1518,7 +1520,7 @@ test('operating range: chips report each range end; an end the solve cannot reac
   const sat = sp.locator('.srules tr:has([data-worst-at="input-sat-margin"])');
   await expect(sat).toHaveClass(/advisory/);
   await expect(sat.locator('.rmar')).toHaveText(/^\+/);
-  await expect(sat.locator('[data-worst-at="input-sat-margin"]')).toHaveText(/^worst -\d+% at /);
+  await expect(sat.locator('[data-worst-at="input-sat-margin"]')).toHaveText(/^worst −\d+ % at /);
   await expect(sat.locator('[data-worst-at="input-sat-margin"]')).toHaveClass(/neg/);
   await expect(sat.locator('.g')).toHaveAttribute('data-mark', 'fail');
   await expect(sat.locator('.g')).toHaveText('✗');
@@ -1574,7 +1576,7 @@ test('design sheet: evaluation runs off the page — it stays responsive, says s
   await expect(sp.locator('[data-sweeping]')).toHaveText('sweeping gm_id_in…');
   await expect.poll(() => workers).toBeGreaterThan(before);
   await expect(sp.locator('.pchart canvas')).toBeVisible({ timeout: 60_000 });
-  await expect(sp.locator('[data-axis-title="x"]')).toContainText('gm_id_in');
+  await expect(sp.locator('[data-axis-title="x"]')).toContainText('gm/ID of in');
   await expect(sp.locator('[data-busy]')).toHaveCount(0);
 
   expect(errors).toEqual([]);
@@ -2585,7 +2587,10 @@ test('sheet panel: the verdict sentence leads, checks are grouped, and long text
   // The verdict sentence is the first thing after the head: the word, where it was asked, and
   // the core's reason. Before the inputs, the blocks and the checks.
   const sentence = sp.locator('[data-verdict-sentence]');
-  await expect(sentence.locator('.slead')).toContainText(/^Non-compliant at tt: offset fails\./);
+  // The failing requirement leads in one line, in its label and display unit, with its margin.
+  await expect(sentence.locator('.slead')).toContainText(
+    /^Non-compliant at tt: offset [\d.]+ mV against at most 10 mV, margin −\d+ %/,
+  );
   const order = await sp.evaluate((el) =>
     ['[data-verdict-sentence]', '.sgroup', '.suses', '.srules'].map(
       (q) => el.querySelector(q)?.getBoundingClientRect().top ?? -1,
@@ -2728,5 +2733,5 @@ test('a margin under half a percent keeps its sign and first digit', async ({ pa
       pct(-2e-16),
     ];
   }, '/src/eng.ts');
-  expect(shown).toEqual(['-0.2%', '-0.02%', '+0.4%', '+0.1%', '-12%', '+0%', '-<0.0001%']);
+  expect(shown).toEqual(['−0.2 %', '−0.02 %', '+0.4 %', '+0.1 %', '−12 %', '+0 %', '−<0.0001 %']);
 });

@@ -80,7 +80,7 @@
     },
     {
       "name": "p_sign",
-      "label": "V_DS sign of p",
+      "label": "V_DS sign of p (+1 n-style, −1 signed p)",
       "value": 1,
       "unit": "1",
       "role": "spec",

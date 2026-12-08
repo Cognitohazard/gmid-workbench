@@ -62,11 +62,11 @@ describe('numbers in finding text', () => {
   });
 
   it('writes a margin in one form: whole percents, and the first digit below half a percent', () => {
-    expect(marginText(-0.617)).toBe('-62%');
-    expect(marginText(0.3)).toBe('+30%');
-    expect(marginText(-0.0022)).toBe('-0.2%');
-    expect(marginText(0.00096)).toBe('+0.1%');
-    expect(marginText(-2e-16)).toBe('-<0.0001%');
+    expect(marginText(-0.617)).toBe('−62 %');
+    expect(marginText(0.3)).toBe('+30 %');
+    expect(marginText(-0.0022)).toBe('−0.2 %');
+    expect(marginText(0.00096)).toBe('+0.1 %');
+    expect(marginText(-2e-16)).toBe('−<0.0001 %');
     expect(marginText(2e4)).toBe('—');
   });
 

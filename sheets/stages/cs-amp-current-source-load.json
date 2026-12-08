@@ -116,7 +116,7 @@
     },
     {
       "name": "load_sign",
-      "label": "V_DS sign of load",
+      "label": "V_DS sign of load (+1 n-style, −1 signed p)",
       "value": 1,
       "unit": "1",
       "role": "spec",

@@ -15,7 +15,6 @@
     readsGamma,
     unreadHeader,
     formatQuantity,
-    formatSI,
     validate,
     validateFile,
     validateDevices,
@@ -2038,7 +2037,7 @@
           {/if}
         {/each}
         {#if device.meta.W !== undefined}<dt>char. W</dt>
-          <dd>{formatSI(device.meta.W)}m</dd>{/if}
+          <dd>{formatQuantity(device.meta.W, 'm')}</dd>{/if}
         {#if device.meta.simulator}<dt>simulator</dt>
           <dd>{device.meta.simulator}</dd>{/if}
         {#if device.meta.date}<dt>date</dt>

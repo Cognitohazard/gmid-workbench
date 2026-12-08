@@ -311,8 +311,13 @@
   let showNames = $state(false);
   const docAt = (path: string): SheetDoc | undefined =>
     SEARCHABLE_SHEETS.find((s) => s.path === path)?.doc;
+  /** A library sheet a block references, for a check inside it. */
+  const refDoc = (ref: string): SheetDoc | undefined => {
+    const hit = refs.get(ref);
+    return hit && 'doc' in hit ? hit.doc : undefined;
+  };
   const checkName = (path: string, id: string): string =>
-    showNames ? id : checkLabelOf(docAt(path), id);
+    showNames ? id : checkLabelOf(docAt(path), id, refDoc);
   const knobName = (path: string, name: string): string =>
     showNames ? name : paramLabelOf(docAt(path), name);
   const knobValue = (path: string, name: string, v: number): string => {
@@ -566,8 +571,7 @@
     >
     <span class="budget" data-budget
       >each sheet: {msBudget} ms or {evalBudget} evaluations, from Settings{#if onSettings}
-        · <button class="btn quiet" onclick={onSettings} data-budget-change>change</button
-        >{/if}</span
+        <button class="btn quiet" onclick={onSettings} data-budget-change>change</button>{/if}</span
     >
   </div>
   {#each crashed as c (c.path)}

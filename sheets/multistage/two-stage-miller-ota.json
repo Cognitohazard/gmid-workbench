@@ -215,7 +215,7 @@
     },
     {
       "name": "out_sign",
-      "label": "V_DS sign of out",
+      "label": "V_DS sign of out (+1 n-style, −1 signed p)",
       "value": 1,
       "unit": "1",
       "role": "spec",
@@ -224,7 +224,7 @@
     },
     {
       "name": "ld1o_sign",
-      "label": "V_DS sign of ld1o",
+      "label": "V_DS sign of ld1o (+1 n-style, −1 signed p)",
       "value": 1,
       "unit": "1",
       "role": "spec",

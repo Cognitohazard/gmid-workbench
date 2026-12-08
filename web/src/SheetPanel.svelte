@@ -89,6 +89,7 @@
     VERDICT_WORDS,
     verdictText,
     describe as describeItem,
+    failsBrief,
     findingLines,
     checkLabelOf,
     checkUnitOf,
@@ -730,6 +731,18 @@
         lines.push(...verdictText({ ...v, held: [], failed: [f] }));
         continue;
       }
+      // A requirement of this sheet that fails leads in one line, in its words and its display
+      // unit; the names a script reads open with its row's note.
+      if (
+        !f.path.length &&
+        f.end === undefined &&
+        item.status === 'failed' &&
+        item.cause.kind === 'fails' &&
+        item.kind === 'requirement'
+      ) {
+        lines.push(failsBrief(item.cause.data, item, (x) => checkSideText(cfg, item.name, x)));
+        continue;
+      }
       const text = findingLines(describeItem(item, [], { end: f.end }));
       // An item inside a block is told in full in that block's card. Here it is named once: by
       // the verdict line where that line names it, else by the first line of its own text, whose
@@ -968,7 +981,7 @@
   const marginWords = (m: number): string => {
     const p = pct(Math.abs(m)).replace('+', '');
     if (p === '—') return m < 0 ? 'misses its limit' : 'clears its limit';
-    if (p === '0%') return m < 0 ? 'misses its limit by under 1%' : 'clears its limit by under 1%';
+    if (p === '0 %') return m < 0 ? 'exactly misses its limit' : 'sits exactly on its limit';
     return m < 0 ? `misses its limit by ${p}` : `clears its limit by ${p}`;
   };
   /** Where a check is tightest, as its column writes it: the condition, and the range end when it
@@ -3721,8 +3734,8 @@
       {/if}
       <SweepMap
         map={swept2}
-        xName={active}
-        yName={active2}
+        xName={paramLabelOf(cfg, active)}
+        yName={paramLabelOf(cfg, active2)}
         design={{
           x: cfg.params.find((p) => p.name === active)?.value,
           y: cfg.params.find((p) => p.name === active2)?.value,
@@ -3789,7 +3802,9 @@
           bind:this={el}
           data-uncalculated={uncalculated.map((u) => `${fmt(u.lo)}–${fmt(u.hi)}`).join(' ')}
         ></div>
-        <div class="scx" data-axis-title="x">{axisTitle(active, sweptUnit)}</div>
+        <div class="scx" data-axis-title="x">
+          {axisTitle(paramLabelOf(cfg, active), spellUnit(sweptUnit || '1'))}
+        </div>
       </div>
       <!-- Colour key: every line, in the order the chart strokes them, with its own colour, width
          and dash. The chart labels the requirement lines at their right ends where it is wide
@@ -4738,13 +4753,43 @@
       width: 2.5rem;
     }
   }
+  /* On a phone-width panel each check is a small block: its name and relation, its value on a line
+     of its own, then its margin beside where it is worst. Nothing runs past the edge. */
   @container (max-width: 28rem) {
+    .srules,
+    .srules tbody {
+      display: block;
+    }
+    .srules tr:not(.grp):not(.rnoterow) {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      column-gap: var(--s-2);
+      padding-block: var(--s-0);
+    }
+    .srules tr.grp,
+    .srules tr.rnoterow {
+      display: block;
+    }
+    .srules tr > td {
+      border-bottom: 0;
+    }
+    .srules tr:not(.grp):not(.rnoterow) {
+      border-bottom: 1px solid var(--rule);
+    }
+    .srules td.name,
+    .srules td.rnum {
+      grid-column: 1 / -1;
+    }
+    .srules td.rnum {
+      text-align: left;
+    }
     .srules td.rbar {
       display: none;
     }
     .srules td.rworst {
       max-width: none;
-      min-width: 5rem;
+      min-width: 0;
+      width: auto;
       white-space: normal;
       line-height: 1.3;
     }

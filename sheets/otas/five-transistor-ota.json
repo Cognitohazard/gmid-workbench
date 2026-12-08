@@ -210,7 +210,7 @@
     },
     {
       "name": "ld_sign",
-      "label": "V_DS sign of ld",
+      "label": "V_DS sign of ld (+1 n-style, −1 signed p)",
       "value": 1,
       "unit": "1",
       "role": "spec",

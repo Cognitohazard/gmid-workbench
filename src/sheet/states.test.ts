@@ -562,7 +562,7 @@ group('the texts a reader sees, by the message standard', () => {
     expect(textOf(hardFail, { kind: 'requirement', path: [], name: 'gain-spec' }).lines).toEqual([
       'gain-spec fails.',
       'gain is 2, and gain-spec requires at least 1.',
-      'The margin is -100%.',
+      'The margin is −100 %.',
     ]);
   });
 

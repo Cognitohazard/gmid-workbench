@@ -1911,6 +1911,17 @@ function marginLine(d: FailsData): Line[] {
   return Math.abs(d.rhs) > 0 ? [t`The margin is ${marginText(d.marginPct)}.`] : [];
 }
 
+/**
+ * A failed check in one line, as a verdict's lead reads it: the check, its value against its
+ * limit, and the margin — "offset 16.17 mV against at most 10 mV, margin −62 %". `side` writes a
+ * value of the check's sides (a reader passes its display unit); the check is a named segment the
+ * reader shows by its label. The full statement (failsText) stays the item's own text.
+ */
+export function failsBrief(d: FailsData, ref: ItemRef, side: (v: number) => string): Line {
+  const margin = Math.abs(d.rhs) > 0 ? t`, margin ${marginText(d.marginPct)}` : t``;
+  return t`${itemName(ref)} ${side(d.lhs)} against ${requires(d.text.op)} ${side(d.rhs)}${margin}`;
+}
+
 function failsText(d: FailsData, ref?: ItemRef): Line[] {
   // The check a declared region adds: its sides are the engine's, from the region, so the text
   // names the part it tests. Its unit is given only where the data hold it.

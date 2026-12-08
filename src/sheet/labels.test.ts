@@ -72,4 +72,29 @@ describe('labels and units of a sheet', () => {
     expect(out?.checks[0]).toMatchObject({ label: 'gain' });
     expect(out?.checks[1]).toMatchObject({ unit: 'V' });
   });
+
+  it('names a check inside a block by its path: its label after the block, a region as the region of the block', () => {
+    const inner = {
+      title: 'inner',
+      params: [],
+      equations: [],
+      checks: [{ id: 'gain-spec', label: 'gain', kind: 'spec', lhs: 'a', op: '>=', rhs: 'b' }],
+    };
+    const doc = {
+      title: 'outer',
+      params: [],
+      equations: [],
+      checks: [],
+      blocks: [
+        { name: 'amp', doc: inner },
+        { name: 'lib', ref: 'x/y' },
+      ],
+    } as unknown as SheetDoc;
+    expect(checkLabelOf(doc, 'amp.gain-spec')).toBe('gain of amp');
+    expect(checkLabelOf(doc, 'amp.region')).toBe('region of amp');
+    expect(checkLabelOf(doc, 'lib.gain-spec')).toBe('lib.gain-spec');
+    expect(checkLabelOf(doc, 'lib.gain-spec', () => inner as unknown as SheetDoc)).toBe(
+      'gain of lib',
+    );
+  });
 });
