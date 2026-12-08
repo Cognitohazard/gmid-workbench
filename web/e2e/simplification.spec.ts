@@ -111,3 +111,27 @@ test('a group that did not settle offers the simplification that separates it, w
   await sp.locator('[data-sheet-simplification]').selectOption('none');
   await expect(sp.locator('[data-declared]')).toHaveCount(0);
 });
+
+test('an undetermined map cell set as the design says why in the verdict line', async ({
+  page,
+}) => {
+  // The same construction: every cell's group does not settle, so every cell is undetermined.
+  test.setTimeout(240_000);
+  await page.addInitScript(() =>
+    localStorage.setItem('gmid.solver', JSON.stringify({ solveSweeps: 1 })),
+  );
+  const sp = await fiveT(page, /undetermined/);
+  await sp.locator('.swsel select').selectOption('gm_id_in');
+  await sp.locator('.swsel2 select').selectOption('L_in');
+  const cells = sp.locator('[data-sweep-map] .smapc');
+  await expect(cells).toHaveAttribute('data-map-verdicts', /^undetermined:\d+$/, {
+    timeout: 180_000,
+  });
+  await cells.click({ position: { x: 4, y: 4 } });
+  await expect(sp.locator('[data-map-set]')).toContainText('Set from the map: gm_id_in = ');
+  // The reason is in the verdict line itself, not only under the pointer.
+  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
+  await expect(sp.locator('[data-verdict-reason]')).toContainText('did not converge', {
+    timeout: 60_000,
+  });
+});
