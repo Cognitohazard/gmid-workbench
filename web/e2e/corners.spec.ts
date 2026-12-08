@@ -399,6 +399,9 @@ test('sheet panel: the badge over several conditions holds the verdict word of t
   await expect(badge).toHaveAttribute('data-verdict', 'non-compliant');
   await expect(badge).toContainText('non-compliant at tt');
   await expect(badge).not.toContainText('infeasible');
+  // The check that decides the badge is named by its label, never its scripting id.
+  await expect(badge.locator('i')).toContainText(/^offset /);
+  await expect(badge).not.toContainText('offset-spec');
 });
 
 test('sheet panel: the worker is sent the tables a job evaluates, and the outline of the rest', async ({

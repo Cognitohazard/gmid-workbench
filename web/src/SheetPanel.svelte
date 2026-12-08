@@ -2979,7 +2979,9 @@
             data-feasibility
             data-verdict={agg.verdict?.verdict ?? 'not-calculated'}
           >
-            {feasText}{#if binding && namesBinding}<i>{binding.id} {pct(binding.marginPct)}</i>{/if}
+            {feasText}{#if binding && namesBinding}<i
+                >{checkIdText(binding.id)} {pct(binding.marginPct)}</i
+              >{/if}
           </span>
         {:else}
           {@const v = shownVerdict?.verdict}
