@@ -310,6 +310,11 @@ export interface CharacterizedDevice {
    *  member is loaded but more than one table claims its condition (`ambiguous` — remove all
    *  but one of them). Absent unless `nominalSource` is `unresolved`. */
   readonly unresolvedNominal?: 'absent' | 'ambiguous';
+  /** Where the nominal rule (a designation, or the automatic rule) lands on a condition that more
+   *  than one table claims: that condition. No table there is nominal, but a design asked about
+   *  the nominal condition is still sized there, and the engine says which device and its fix
+   *  (see runPrepared), rather than nothing being asked. */
+  readonly ambiguousAt?: ConditionKey;
   /** On an automatic nominal, the dimensions of its condition that its file did not declare
    *  (TableMeta.filled): by default its corner taken as `tt`, its temperature as 27 °C. Set only
    *  when no member of the device declares its condition, because a filled-in condition never
@@ -462,7 +467,12 @@ function designate(
   opts: GroupDevicesOptions | undefined,
 ): Pick<
   CharacterizedDevice,
-  'nominal' | 'nominalSource' | 'unresolvedNominal' | 'nominalAssumed' | 'nominalPassedOver'
+  | 'nominal'
+  | 'nominalSource'
+  | 'unresolvedNominal'
+  | 'nominalAssumed'
+  | 'nominalPassedOver'
+  | 'ambiguousAt'
 > {
   const wanted = opts?.nominalByDevice?.get(deviceUid);
   if (wanted !== undefined) {
@@ -471,7 +481,12 @@ function designate(
     if (!hit)
       return { nominal: undefined, nominalSource: 'unresolved', unresolvedNominal: 'absent' };
     if (duplicates.some((d) => sameCondition(d, conditionKeyOf(hit.id))))
-      return { nominal: undefined, nominalSource: 'unresolved', unresolvedNominal: 'ambiguous' };
+      return {
+        nominal: undefined,
+        nominalSource: 'unresolved',
+        unresolvedNominal: 'ambiguous',
+        ambiguousAt: conditionKeyOf(hit.id),
+      };
     return { nominal: hit, nominalSource: 'designated' };
   }
   if (conditions.length === 1) return autoNominal(conditions[0]);
@@ -484,8 +499,17 @@ function designate(
     : [];
   const passed = setAside.length ? { nominalPassedOver: setAside } : {};
   const near = fills.length ? fillMember(pool, fills) : undefined;
-  return near
-    ? { ...autoNominal(near), ...passed }
+  if (near) return { ...autoNominal(near), ...passed };
+  // The rule asked of each condition once: where it lands on one that more than one table
+  // claims, that is where a nominal design is sized.
+  const once = pool.filter(
+    (t, i) =>
+      pool.findIndex((u) => sameCondition(conditionKeyOf(u.id), conditionKeyOf(t.id))) === i,
+  );
+  const landed = fills.length ? fillMember(once, fills) : once.length === 1 ? once[0] : undefined;
+  const at = landed && conditionKeyOf(landed.id);
+  return at && duplicates.some((d) => sameCondition(d, at))
+    ? { nominal: undefined, nominalSource: 'none', ambiguousAt: at, ...passed }
     : { nominal: undefined, nominalSource: 'none', ...passed };
 }
 

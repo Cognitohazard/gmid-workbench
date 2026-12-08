@@ -67,7 +67,8 @@ export function baseOf(
   selection: CornerSelection,
 ): ConditionKey | undefined {
   if (selection.base) return selection.base;
-  return device?.nominal ? conditionKeyOf(device.nominal.id) : undefined;
+  // A nominal condition more than one table claims is still where the nominal design is sized.
+  return device?.nominal ? conditionKeyOf(device.nominal.id) : device?.ambiguousAt;
 }
 
 /** The conditions the selection names, each once and in the selection's order (`'all'`: the

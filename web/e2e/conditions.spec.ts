@@ -197,9 +197,15 @@ test('import screen: with temperature removed as a dimension, two temperatures o
   await expect(
     (await qaList(page)).locator('[data-rule="device-duplicate-condition"]').first(),
   ).toBeVisible();
+  // A sheet is sized at that one condition, and told which device's tables claim it and the fix.
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
-  await expect(sp.locator('[data-blocked="nominal"]')).toBeVisible();
+  await expect(sp.locator('[data-blocked="nominal"]')).toHaveCount(0);
+  await expect(sp.locator('[data-feasibility]').first()).toHaveAttribute(
+    'data-verdict',
+    'undetermined',
+  );
+  await expect(sp.locator('[data-verdict-sentence]')).toContainText('Remove all but one of them.');
 
   expect(errors).toEqual([]);
 });
