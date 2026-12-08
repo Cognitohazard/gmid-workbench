@@ -1726,7 +1726,12 @@ interface WalkLevel {
  * (`vgs`, `block__vgs`), except a gate, drain or body voltage the device's givens state, which is
  * the stated expression; an equation, and anything else, is an opaque term. Constants fold.
  */
-function symbolsOf(root: SheetDoc, rootValues: Record<string, number>, ids?: Map<string, string>) {
+function symbolsOf(
+  root: SheetDoc,
+  rootValues: Record<string, number>,
+  ids?: Map<string, string>,
+  literals?: Map<string, string>,
+) {
   const docAt = (chain: readonly SheetBlock[]): SheetDoc =>
     chain.length ? (chain[chain.length - 1].doc as SheetDoc) : root;
   /** A parent's override of `name` at the end of `chain` (see blockOverride). */
@@ -1742,8 +1747,24 @@ function symbolsOf(root: SheetDoc, rootValues: Record<string, number>, ids?: Map
       visiting.delete(key);
     }
   };
-  const srcIn = (src: string, chain: readonly SheetBlock[]): Poly =>
-    normalizeSrc(src, (n) => resolve(n, chain));
+  /** `p` with its constant term read as a decision of its own, written at `place` (see
+   *  statedTwice): one atom per place, so numbers written at two places never cancel. Only where
+   *  the reader asked for it (`literals`); else `p` itself. */
+  const keyed = (p: Poly, place: string | undefined): Poly => {
+    const c = p.get('');
+    if (!literals || place === undefined || c === undefined) return p;
+    let atom = literals.get(place);
+    if (atom === undefined) literals.set(place, (atom = `lit__${literals.size}`));
+    const out = new Map(p);
+    out.delete('');
+    out.set(atom, c);
+    return out;
+  };
+  const srcIn = (src: string, chain: readonly SheetBlock[], place?: string): Poly =>
+    keyed(
+      normalizeSrc(src, (n) => resolve(n, chain)),
+      place,
+    );
   const resolve = (name: string, chain: readonly SheetBlock[]): Poly | undefined => {
     const d = docAt(chain);
     const pre = providePrefix(chain);
@@ -1754,7 +1775,9 @@ function symbolsOf(root: SheetDoc, rootValues: Record<string, number>, ids?: Map
     if (d.params.some((q) => q.name === name)) {
       const over = overrideOf(chain, name);
       return over !== undefined
-        ? guarded(`${pre}${name}`, () => srcIn(over, chain.slice(0, -1)))
+        ? guarded(`${pre}${name}`, () =>
+            srcIn(over, chain.slice(0, -1), overridePlace(chain, name)),
+          )
         : atom(`${pre}${name}`, 'p:');
     }
     if (d.equations.some((e) => e.name === name)) return atom(`eq(${pre}${name})`, 'e:');
@@ -1768,7 +1791,7 @@ function symbolsOf(root: SheetDoc, rootValues: Record<string, number>, ids?: Map
     if (d.givens && DEVICE_NAMES.has(name)) {
       const given = (d.givens as unknown as Record<string, unknown>)[name];
       if ((AXIS_GIVENS as readonly string[]).includes(name) && typeof given === 'string')
-        return guarded(`${pre}#${name}`, () => srcIn(given, chain));
+        return guarded(`${pre}#${name}`, () => srcIn(given, chain, givenPlace(chain, name)));
       return atom(`${pre}${name}`, 'd:');
     }
     // Not a name of this sheet: an expression constant, or an unresolved term (see Resolver).
@@ -1790,8 +1813,16 @@ function symbolsOf(root: SheetDoc, rootValues: Record<string, number>, ids?: Map
     }
     return chain.length ? p.value : (rootValues[name] ?? p.value);
   };
-  return { srcIn, resolve, valueAt, docAt, overrideOf };
+  return { srcIn, resolve, valueAt, docAt, overrideOf, keyed };
 }
+
+/** Where a parent's override of `name` is written: the block entry at the end of `chain`. */
+const overridePlace = (chain: readonly SheetBlock[], name: string): string =>
+  `set ${levelPath(chain)}${name}`;
+
+/** Where a device's given `key` is written: the givens of the sheet at the end of `chain`. */
+const givenPlace = (chain: readonly SheetBlock[], key: string): string =>
+  `given ${levelPath(chain)}${key}`;
 
 /** A block chain as the structural analysis names its level: `''` at the top, `in.` below. */
 const levelPath = (chain: readonly SheetBlock[]): string =>
@@ -2057,13 +2088,23 @@ function axisForm(
   src: string | undefined,
   chain: readonly SheetBlock[],
   where: string,
+  place: string,
 ): Poly {
   if (src === undefined) return new Map();
   const node = parseExpr(src);
-  if (!node) return names.named(linearForm(sym.srcIn(src, chain)), src, where);
+  if (!node) return names.named(linearForm(sym.srcIn(src, chain, place)), src, where);
   if (node.type === 'Identifier') {
     const over = sym.overrideOf(chain, node.name);
-    if (over !== undefined) return axisForm(sym, names, axis, over, chain.slice(0, -1), where);
+    if (over !== undefined)
+      return axisForm(
+        sym,
+        names,
+        axis,
+        over,
+        chain.slice(0, -1),
+        where,
+        overridePlace(chain, node.name),
+      );
   }
   const owner = sym.docAt(chain);
   const root = selectorRoot(node, (n) =>
@@ -2076,10 +2117,10 @@ function axisForm(
     const v = sym.valueAt(root.name, chain);
     if ((v === 1 || v === -1) && v === axis) {
       const inner = normalize(root.inner, (n) => sym.resolve(n, chain));
-      return names.named(linearForm(scale(inner, v * root.sign)), src, where);
+      return names.named(linearForm(sym.keyed(scale(inner, v * root.sign), place)), src, where);
     }
   }
-  return names.named(linearForm(sym.srcIn(src, chain)), src, where);
+  return names.named(linearForm(sym.srcIn(src, chain, place)), src, where);
 }
 
 /** The signs that turn a device's gate, drain and body voltages, as its table states them, into
@@ -2108,7 +2149,7 @@ function terminalForms(
 ): { gs: Poly; ds: Poly; bs: Poly } {
   const at = (key: string): string => `${deviceName(dev.name)} ${key}`;
   const form = (src: string | undefined, key: string): Poly =>
-    axisForm(sym, names, axis, src, dev.chain, at(key));
+    axisForm(sym, names, axis, src, dev.chain, at(key), givenPlace(dev.chain, key));
   const gs =
     dev.givens.vgs !== undefined
       ? form(dev.givens.vgs, 'vgs')
@@ -2228,7 +2269,11 @@ function levelAnchors(
       }
       const form =
         typeof e === 'string'
-          ? names.named(linearForm(sym.srcIn(e, lv.chain)), e, where(`levels.${w}`))
+          ? names.named(
+              linearForm(sym.srcIn(e, lv.chain, `level ${lv.inst} ${w}`)),
+              e,
+              where(`levels.${w}`),
+            )
           : new Map();
       out.anchors.push(
         relation(wire, REF, v, form, {
@@ -2259,11 +2304,11 @@ function levelAnchors(
           const form =
             typeof e.value === 'string'
               ? names.named(
-                  linearForm(sym.srcIn(e.value, lv.chain)),
+                  linearForm(sym.srcIn(e.value, lv.chain, `element ${lv.inst} ${String(e.name)}`)),
                   e.value,
                   where(String(e.name)),
                 )
-              : constPoly(known);
+              : sym.keyed(constPoly(known), `element ${lv.inst} ${String(e.name)}`);
           out.elementRels.push(
             relation(from, to, known, form, {
               kind: RELATION_KINDS.element,
@@ -2722,7 +2767,11 @@ export function statedTwice(
   };
   const levels = walkLevels(doc).map((lv) => ({ ...lv, report: zero(lv.doc) }));
   const ids = new Map<string, string>();
-  const sym = symbolsOf(doc, {}, ids);
+  // Each number written at one place is a decision of its own: two places that write one value
+  // state it twice, as two typed params would.
+  const literals = new Map<string, string>();
+  const sym = symbolsOf(doc, {}, ids, literals);
+  const written = new Set<string>();
   const names = new OpaqueNames();
   const rels: WalkRelation[] = [];
   for (const dev of collectDevices(doc, levels).devices) {
@@ -2754,8 +2803,9 @@ export function statedTwice(
     seeds.set(GROUND, 0);
   }
   for (const a of held.anchors) if (!seeds.has(a.b)) seeds.set(a.b, 0);
+  for (const atom of literals.values()) written.add(atom);
   const settled = (m: string): boolean => {
-    if (m === '') return true;
+    if (m === '' || written.has(m)) return true;
     const id = ids.get(m);
     return id !== undefined && fixed(id);
   };

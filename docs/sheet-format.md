@@ -642,10 +642,15 @@ It reports five problems, each with its fix:
 - **a wire stated twice**: a loop of the wiring (see [What the check reports](#what-the-check-reports))
   whose statements read only values set before anything is solved: typed values, and equations
   and device quantities that read no solved parameter and no parameter classed `assumed` (a level
-  that reads one is refused as an assumed level, in its own words). Two of them set one wire, and nothing the
-  engine searches for can make them agree. Each such loop is counted once, by rank over the
-  relations written as linear forms; an identity (a diode's gate and drain relations, a mirror
-  given its reference's `vgs`) is no loop. A loop that reads a solved parameter, directly or
+  that reads one is refused as an assumed level, in its own words). Such a loop holds two
+  independent decisions about one wire, whatever their values, and nothing the engine searches for
+  can make them agree. A decision is a typed parameter, or a number written at one place: a level,
+  a given, an element's value, a parent's override. Each number is a decision of its own, so `0.6`
+  held as a level and `0.6` given as `vgs` are two, as two typed parameters of one value are; a
+  number a parent writes once is one decision wherever the child reads it. One decision written
+  twice in the same symbols is no loop, since no edit can make it disagree: a diode's gate and
+  drain relations, a mirror given its reference's `vgs`, `V_in` both held as a level and given as
+  `vgs`. Each such loop is counted once, by rank over the relations written as linear forms. A loop that reads a solved parameter, directly or
   through what it determines, may be what that search makes hold, and a relation the count cannot
   read as linear (`abs`, a product of parameters) is not counted; both are left to the wiring
   check, which reads them at the evaluated design. Read at the top of the tree, where the wiring

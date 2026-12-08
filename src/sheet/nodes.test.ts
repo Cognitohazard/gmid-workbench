@@ -570,7 +570,7 @@ describe('the structure gate: a wire the wiring states twice', () => {
             expect.objectContaining({
               why: 'wiring',
               fix: expect.stringMatching(
-                /^Write one of .* in terms of the others?, or let a constraint solve a value they read\.$/,
+                /^Remove .*, or write one of them in terms of the others?\.$/,
               ),
             }),
           ],
@@ -636,6 +636,65 @@ describe('the structure gate: a wire the wiring states twice', () => {
     const assumed = runSheet(doc({ unit: 'V', class: 'assumed' }), t);
     expect(assumed.structure).toBeUndefined();
     expect(sheetItem(assumed)?.status).toBe('ok');
+  });
+
+  it('counts each number written at one place as a decision of its own, whatever its value', () => {
+    // One device with its gate held and its gate-source voltage given: two decisions about the
+    // gate wire unless one is written in terms of the other.
+    const cs = (level: string, vgs: string): SheetDoc => ({
+      title: 'cs',
+      polarity: 'n',
+      formatVersion: 2,
+      params: [vparam('V_in', 0.6), vparam('V_g', 0.6), vparam('V_out', 0.9), param('I', 10e-6)],
+      givens: { L: '0.5e-6', vgs, id: 'I', vds: 'V_out' },
+      nodes: { d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
+      levels: { in: level, out: 'V_out' },
+      equations: [],
+      checks: [],
+    });
+    const twice = (level: string, vgs: string) => {
+      const doc = cs(level, vgs);
+      expect(validateSheet(doc).filter((w) => w.severity === 'error')).toEqual([]);
+      return wiring(runSheet(doc, t)).map((f) => f.relations);
+    };
+    // Two typed params of one value, a number against a param, two numbers that agree, two that
+    // do not: each is two decisions about the gate wire.
+    for (const [level, vgs] of [
+      ['V_in', 'V_g'],
+      ['0.6', 'V_in'],
+      ['0.6', '0.6'],
+      ['0.6', '0.7'],
+    ])
+      expect(twice(level, vgs), `${level} / ${vgs}`).toEqual([['levels.in', 'givens.gs']]);
+    // One decision written twice: the level and the given read the same param. The drain's level
+    // and its given vds read V_out the same way.
+    expect(twice('V_in', 'V_in')).toEqual([]);
+  });
+
+  it('reads a number a parent writes once as one decision, wherever the child reads it', () => {
+    // The parent sets vg to 0.6 once; the child holds its gate at vg and gives its device vg.
+    const child: SheetDoc = {
+      title: 'cs',
+      polarity: 'n',
+      formatVersion: 2,
+      params: [vparam('vg', 0.5), vparam('V_out', 0.9), param('I', 10e-6)],
+      givens: { L: '0.5e-6', vgs: 'vg', id: 'I', vds: 'V_out' },
+      nodes: { d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
+      levels: { in: 'vg', out: 'V_out' },
+      equations: [],
+      checks: [],
+    };
+    const doc: SheetDoc = {
+      title: 'parent',
+      polarity: 'n',
+      formatVersion: 2,
+      params: [],
+      blocks: [{ name: 'a', doc: child, params: { vg: '0.6' }, ports: {} }],
+      equations: [],
+      checks: [],
+    };
+    expect(validateSheet(doc).filter((w) => w.severity === 'error')).toEqual([]);
+    expect(runSheet(doc, t).structure).toBeUndefined();
   });
 
   it('leaves a loop a solve may close to the wiring check, which reads it at the design', () => {
