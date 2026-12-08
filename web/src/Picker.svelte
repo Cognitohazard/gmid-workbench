@@ -13,8 +13,9 @@
     conditionKeyOf,
     conditionLabel,
     SPEC_FIELDS,
-    formatEng,
-    formatSI,
+    checkLabel,
+    formatQuantity,
+    paramLabel,
     type CharacterizedDevice,
     type DeviceLookup,
     type PickerCandidate,
@@ -22,6 +23,7 @@
     type PickerSpec,
     type PickerVerdict,
     type SheetDoc,
+    type SheetVar,
     type SheetRefEntry,
     type SpecName,
     type ConditionKey,
@@ -247,6 +249,22 @@
   // about the results, not about the page, and they are pinned by the core suite.
   const view = $derived(rankCandidates(results, sortKey));
 
+  // ── Names and units, as the library sheets give them (paramLabel, checkLabel): the one source.
+  const docAt = (path: string): SheetDoc | undefined =>
+    SEARCHABLE_SHEETS.find((s) => s.path === path)?.doc;
+  const paramIn = (path: string, name: string): SheetVar | undefined =>
+    docAt(path)?.params.find((p) => p.name === name);
+  const checkNameIn = (path: string, id: string): string => {
+    const c = docAt(path)?.checks.find((q) => q.id === id);
+    return c ? checkLabel(c) : id;
+  };
+  /** A spec field's label and display unit: those of the first searchable sheet that writes
+   *  the parameter with a label. */
+  const specLook = (name: string): SheetVar | undefined =>
+    SEARCHABLE_SHEETS.map((s) => s.doc.params.find((p) => p.name === name && p.label)).find(
+      Boolean,
+    );
+
   // ── Cell text.
   const VERDICT: Record<PickerVerdict, string> = {
     closed: 'closed',
@@ -259,7 +277,7 @@
   function why(c: PickerCandidate): string {
     if (c.cause) return c.cause;
     return c.worstMargin
-      ? `tightest check: ${c.worstMargin.id}`
+      ? `tightest check: ${checkNameIn(c.path, c.worstMargin.id)}`
       : 'no hard check could be measured at this point';
   }
 
@@ -280,7 +298,7 @@
    *  value is a limit of the SEARCH, not a property of the design, and must not read as one. */
   function iq(c: PickerCandidate): string {
     if (c.I_q === undefined) return 'not published';
-    const v = `${formatSI(c.I_q)}A`;
+    const v = formatQuantity(c.I_q, 'A');
     return c.currentAtRangeFloor ? `≤ ${v} (range floor)` : v;
   }
 
@@ -344,8 +362,11 @@
       <span class="grp">{c.group}</span>
       {#if Object.keys(c.knobs).length}
         <span class="knobs"
-          >{#each Object.entries(c.knobs) as [k, v], i (k)}{i ? ', ' : ''}<code data-knob={k}
-              >{k}={formatEng(v)}</code
+          >{#each Object.entries(c.knobs) as [k, v], i (k)}{@const p = paramIn(c.path, k)}{i
+              ? ', '
+              : ''}<code data-knob={k} title={k}
+              ><span class="kl">{p ? paramLabel(p) : k}</span>
+              <span class="kv">{fieldText(v, p?.unit, p?.displayUnit)}</span></code
             >{/each}</span
         >
       {/if}
@@ -382,16 +403,25 @@
   <div class="spec">
     {#each SPEC_FIELDS as f (f.name)}
       {@const v = spec[f.name]}
-      <label title="{f.note} ({f.unit})">
-        <span>{f.name}</span>
+      {@const look = specLook(f.name)}
+      <label title="{f.note} — scripting name {f.name}">
+        <span>{look?.label ?? f.name} <i class="u">{look?.displayUnit ?? f.unit}</i></span>
         <input
           class="num"
           data-spec={f.name}
           placeholder={f.unit}
           spellcheck="false"
           use:fieldMark={v}
-          value={v === undefined ? '' : fieldText(v, f.unit)}
-          onchange={(e) => commitEng(e.currentTarget, v, (x) => setField(f.name, x), true, f.unit)}
+          value={v === undefined ? '' : fieldText(v, f.unit, look?.displayUnit)}
+          onchange={(e) =>
+            commitEng(
+              e.currentTarget,
+              v,
+              (x) => setField(f.name, x),
+              true,
+              f.unit,
+              look?.displayUnit,
+            )}
         />
       </label>
     {/each}

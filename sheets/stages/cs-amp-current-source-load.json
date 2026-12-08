@@ -3,9 +3,17 @@
   "description": "Common-source stage with a current-source load: the canonical $g_m/I_D$ first sheet. $g_m$ is fixed from the bandwidth spec (with an explicit over-design factor) and $g_m/I_D$ is the efficiency knob. Both devices are blocks: the input device is sized first, from the bandwidth spec, and the load reads the current it lands on, so the branch current is typed once and the load's output conductance and noise enter the gain and noise budgets honestly. The load's gate is a port, deliberately: the stage is sized from its bandwidth specification, which fixes the branch current, and a mirror bias drawn there would make that current follow the data and turn the specification into a check. The input gate is a port as well: the stage that drives it supplies its signal and its DC level. The output is held at $V_{out}$, the level the application's feedback keeps it at, and nothing is solved. Pick the load block's device from a table of the opposite polarity (set load_sign to -1 for a signed-PMOS table).",
   "polarity": "n",
   "params": [
-    { "name": "VDD", "value": 1.8, "unit": "V", "role": "spec", "class": "independent" },
+    {
+      "name": "VDD",
+      "label": "supply",
+      "value": 1.8,
+      "unit": "V",
+      "role": "spec",
+      "class": "independent"
+    },
     {
       "name": "V_out",
+      "label": "output level",
       "value": 0.9,
       "min": 0.2,
       "max": 1.6,
@@ -16,21 +24,32 @@
     },
     {
       "name": "GBW_target",
+      "label": "GBW",
       "value": 10e6,
       "unit": "Hz",
       "role": "spec",
       "note": "the bandwidth the input device is sized for: its gm is set to 2*pi*GBW_target*CL times the over-design factor, so this number sets the current. Ten megahertz into 2 pF is the range of a single gain stage biased at tens of microamps. An example, to be replaced with the design's own spec"
     },
-    { "name": "CL", "value": 2e-12, "unit": "F", "role": "spec", "note": "load capacitance" },
+    {
+      "name": "CL",
+      "label": "load capacitance",
+      "value": 2e-12,
+      "unit": "F",
+      "role": "spec",
+      "note": "load capacitance"
+    },
     {
       "name": "Av_target",
+      "label": "gain",
       "value": 15,
       "unit": "V/V",
+      "displayUnit": "dB",
       "role": "spec",
       "note": "DC gain target: 15 (about 24 dB) is a modest floor for an uncascoded common-source stage at half-micron lengths, whose intrinsic gain is halved by a load of equal output conductance. An example, to be replaced with the design's own spec"
     },
     {
       "name": "vn_target",
+      "label": "input noise",
       "value": 20e-9,
       "unit": "V/sqrt(Hz)",
       "role": "spec",
@@ -46,6 +65,7 @@
     },
     {
       "name": "gbw_margin",
+      "label": "GBW over-design",
       "value": 0.25,
       "min": 0,
       "max": 1,
@@ -55,6 +75,7 @@
     },
     {
       "name": "L",
+      "label": "length",
       "value": 0.5e-6,
       "min": 0.18e-6,
       "max": 2e-6,
@@ -63,6 +84,7 @@
     },
     {
       "name": "gm_id",
+      "label": "gm/ID",
       "value": 12,
       "min": 6,
       "max": 18,
@@ -72,6 +94,7 @@
     },
     {
       "name": "L_load",
+      "label": "L of load",
       "value": 0.5e-6,
       "min": 0.18e-6,
       "max": 2e-6,
@@ -81,6 +104,7 @@
     },
     {
       "name": "gm_id_load",
+      "label": "gm/ID of load",
       "value": 8,
       "min": 4,
       "max": 14,
@@ -90,6 +114,7 @@
     },
     {
       "name": "load_sign",
+      "label": "V_DS sign of load",
       "value": 1,
       "unit": "1",
       "role": "spec",
@@ -106,9 +131,15 @@
         "polarity": "n",
         "params": [
           { "name": "gm_i", "value": 1.5708e-4, "unit": "S", "role": "spec" },
-          { "name": "L_i", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gm_id_i", "value": 12, "unit": "1/V", "role": "choice" },
-          { "name": "vds_i", "value": 0.9, "unit": "V", "role": "spec" }
+          { "name": "L_i", "label": "L of i", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          {
+            "name": "gm_id_i",
+            "label": "gm/ID of i",
+            "value": 12,
+            "unit": "1/V",
+            "role": "choice"
+          },
+          { "name": "vds_i", "label": "V_DS of i", "value": 0.9, "unit": "V", "role": "spec" }
         ],
         "givens": {
           "L": "L_i",
@@ -121,6 +152,8 @@
         "checks": [
           {
             "id": "feasible-inversion",
+            "label": "gm/ID within the table",
+            "unit": "1/V",
             "kind": "physical",
             "lhs": "gm_id_i",
             "op": "<=",
@@ -145,11 +178,24 @@
         "description": "One device biased as a current source: carries the stage current at a declared vds, exposing its output conductance, transconductance (its drain-noise scale), saturation headroom and width.",
         "polarity": "p",
         "params": [
-          { "name": "I_load", "value": 10e-6, "unit": "A", "role": "spec" },
-          { "name": "L_ld", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gm_id_ld", "value": 8, "unit": "1/V", "role": "choice" },
+          {
+            "name": "I_load",
+            "label": "load current",
+            "value": 10e-6,
+            "unit": "A",
+            "role": "spec"
+          },
+          { "name": "L_ld", "label": "L of ld", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          {
+            "name": "gm_id_ld",
+            "label": "gm/ID of ld",
+            "value": 8,
+            "unit": "1/V",
+            "role": "choice"
+          },
           {
             "name": "vds_ld",
+            "label": "V_DS of ld",
             "value": 0.9,
             "unit": "V",
             "role": "spec",
@@ -167,6 +213,8 @@
         "checks": [
           {
             "id": "feasible-inversion",
+            "label": "gm/ID within the table",
+            "unit": "1/V",
             "kind": "physical",
             "lhs": "gm_id_ld",
             "op": "<=",
@@ -224,9 +272,17 @@
     }
   ],
   "checks": [
-    { "id": "gain-spec", "kind": "spec", "lhs": "Av", "op": ">=", "rhs": "Av_target" },
+    {
+      "id": "gain-spec",
+      "label": "gain",
+      "kind": "spec",
+      "lhs": "Av",
+      "op": ">=",
+      "rhs": "Av_target"
+    },
     {
       "id": "noise-spec",
+      "label": "noise",
       "kind": "advisory",
       "lhs": "vn_in",
       "op": "<=",
@@ -235,6 +291,7 @@
     },
     {
       "id": "gbw-margin",
+      "label": "GBW",
       "kind": "advisory",
       "lhs": "GBW",
       "op": ">=",

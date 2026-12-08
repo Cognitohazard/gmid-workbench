@@ -90,6 +90,11 @@
     VERDICT_WORDS,
     verdictText,
     describe as describeItem,
+    checkDisplayUnit,
+    checkLabel,
+    checkUnit,
+    formatDisplay,
+    paramLabel,
     hasNumber,
     lineText,
     sizedNetlist,
@@ -907,7 +912,9 @@
   /** A check id as shown: one qualified by a range end (`CM_dc=lo@sr-spec`) names the end. */
   const checkIdText = (id: string): string => {
     const at = id.indexOf(RANGE_END_SEP);
-    return at < 0 ? id : `${id.slice(at + RANGE_END_SEP.length)} at ${endName(id.slice(0, at))}`;
+    return at < 0
+      ? labelOfCheck(id)
+      : `${labelOfCheck(id.slice(at + RANGE_END_SEP.length))} at ${endName(id.slice(0, at))}`;
   };
   /** One point's state in words, with why where it has no check outcomes to read. */
   const pointText = (pt: CompliancePoint): string =>
@@ -1351,7 +1358,7 @@
     p.min !== undefined && p.max !== undefined && p.min > 0 && p.max / p.min >= 10;
   /** The span a parameter's slider covers, as its fields write values. */
   const sweepSpan = (p: SheetVar): string =>
-    `${fieldText(p.min ?? NaN, p.unit)} to ${fieldText(p.max ?? NaN, p.unit)}`;
+    `${fieldText(p.min ?? NaN, p.unit, p.displayUnit)} to ${fieldText(p.max ?? NaN, p.unit, p.displayUnit)}`;
   // The active sweep param, ignoring a stale selection that no longer names a sweepable var.
   const active = $derived(sweep && sweepable.some((p) => p.name === sweep) ? sweep : '');
   // The chart is drawn at ONE condition: the one asked about, or — with several on the page —
@@ -1586,7 +1593,7 @@
     return {
       x: swept.x,
       lines: swept.checks.map((r) => r.marginPct.map((m) => (m == null ? null : m * 100))),
-      lineLabels: swept.checks.map(checkLabel),
+      lineLabels: swept.checks.map(seriesLabel),
       ...styled,
       yRange: [-MARGIN_CLIP, MARGIN_CLIP],
     };
@@ -2055,8 +2062,21 @@
     result?.ranges?.find((r) => r.param === name);
   /** A signed change, for the sensitivity readout: an explicit '+' so the direction reads at a
    *  glance, and '—' wherever a probe produced no number — never a stand-in zero. */
-  const signedFmt = (v: number): string =>
-    Number.isFinite(v) ? `${v >= 0 ? '+' : ''}${formatSI(v)}` : '—';
+  const signedFmt = (v: number, unit?: string): string =>
+    Number.isFinite(v) ? `${v >= 0 ? '+' : ''}${formatQuantity(v, unit)}` : '—';
+  /** A parameter of this sheet in the designer's words, or its name. */
+  const labelOfParam = (name: string): string => {
+    const p = cfg.params.find((q) => q.name === name);
+    return p ? paramLabel(p) : name;
+  };
+  /** The unit a check of this sheet (or one qualified by a range end) is measured in. */
+  const unitOfCheck = (id: string): string | undefined => {
+    const at = id.indexOf(RANGE_END_SEP);
+    const own = cfg.checks.find(
+      (c) => c.id === (at < 0 ? id : id.slice(at + RANGE_END_SEP.length)),
+    );
+    return own ? checkUnit(cfg, own) : undefined;
+  };
 
   const rangeEndSolved = (e: RangeEndReport): string =>
     Object.entries(e.solved)
@@ -2118,8 +2138,23 @@
   /** One label for a range end's aggregate sweep curve, shared by the legend and the chart
    *  series — consumers read the field, never parse the id's trailing separator. The words are
    *  the reading: the held design's tightest margin at that range end. */
-  const checkLabel = (r: { id: string; rangeEnd?: string }): string =>
-    r.rangeEnd ? `worst margin at ${endName(r.rangeEnd)}` : r.id;
+  const seriesLabel = (r: { id: string; rangeEnd?: string }): string =>
+    r.rangeEnd ? `worst margin at ${endName(r.rangeEnd)}` : labelOfCheck(r.id);
+  /** A check of this sheet in the designer's words (the sheet's label), or its id. */
+  const labelOfCheck = (id: string): string => {
+    const own = cfg.checks.find((c) => c.id === id);
+    return own ? checkLabel(own) : id;
+  };
+  /** A side of a check as its row shows it: in the unit the sheet shows that check in
+   *  (checkDisplayUnit), else its own (checkUnit); an engine check the sheet does not write reads
+   *  as the number alone. */
+  const checkValue = (r: CheckResult, v: number): string => {
+    const own = cfg.checks.find((c) => c.id === r.id);
+    if (!Number.isFinite(v)) return '—';
+    return own
+      ? formatDisplay(v, checkUnit(cfg, own), checkDisplayUnit(cfg, own), false, true)
+      : formatQuantity(v);
+  };
   const CHIP: Record<CheckStatus, string> = { pass: '✓', amber: '≈', fail: '✗', na: '—' };
   /** The glyph class of a check's status (the shared .g looks). */
   const STATUS_GLYPH: Record<CheckStatus, string> = {
@@ -2169,7 +2204,9 @@
   const biasStr = (b: Record<string, number> | undefined, assumed?: string[]): string =>
     b
       ? Object.entries(b)
-          .map(([k, v]) => `${k} ${formatSI(v)}${axisUnit(k)}${assumed?.includes(k) ? '?' : ''}`)
+          .map(
+            ([k, v]) => `${k} ${formatQuantity(v, axisUnit(k))}${assumed?.includes(k) ? '?' : ''}`,
+          )
           .join(', ')
       : '';
   const biasText = $derived(biasStr(result?.sizing?.bias, result?.sizing?.assumed));
@@ -2417,7 +2454,13 @@
   <!-- The field grows to its text, so a long unit (30 nV/sqrt(Hz)) is never cut. -->
   {@const shown = notFound(p)
     ? '—'
-    : fieldText(engineSolved(p) ? (result?.values[p.name] ?? p.value) : p.value, p.unit)}
+    : fieldText(
+        engineSolved(p) ? (result?.values[p.name] ?? p.value) : p.value,
+        p.unit,
+        p.displayUnit,
+      )}
+  <!-- The unit the field is read in: its display unit where it has one. -->
+  {@const unitShown = p.displayUnit ?? p.unit}
   <div class="sfield">
     <div
       class="svar fld"
@@ -2427,19 +2470,22 @@
       data-param={p.name}
       data-item={itemKey({ kind: engineSolved(p) ? 'search' : 'value', path: [], name: p.name })}
     >
-      <!-- The name opens the parameter's note; a parameter without one names its field only. -->
-      {#if p.note}
+      <!-- The parameter in the designer's words, with its unit; the name opens its note and the
+           scripting name expressions read. One without either names its field only. -->
+      {#if p.note || p.label}
         <button
           type="button"
           class="vn"
           aria-expanded={opened.has(key)}
           data-note-toggle={p.name}
           onclick={() => toggleOpen(key)}
-          >{@html qLabel(p.name)}{#if p.unit}<i class="u">{p.unit}</i>{/if}</button
+          >{#if p.label}{p.label}{:else}{@html qLabel(p.name)}{/if}{#if unitShown}<i class="u"
+              >{unitShown}</i
+            >{/if}</button
         >
       {:else}
         <span class="vn"
-          >{@html qLabel(p.name)}{#if p.unit}<i class="u">{p.unit}</i>{/if}</span
+          >{@html qLabel(p.name)}{#if unitShown}<i class="u">{unitShown}</i>{/if}</span
         >
       {/if}
       <!-- A solved param is found, not set: show where the search landed (the authored value is
@@ -2451,7 +2497,7 @@
         type="text"
         inputmode="text"
         spellcheck="false"
-        aria-label="{p.name}{p.unit ? ` (${p.unit})` : ''}"
+        aria-label="{paramLabel(p)}{unitShown ? ` (${unitShown})` : ''}"
         readonly={engineSolved(p)}
         tabindex={engineSolved(p) ? -1 : undefined}
         class:out={!!out}
@@ -2466,6 +2512,7 @@
             (v) => v != null && setParam(p.name, v),
             false,
             p.unit,
+            p.displayUnit,
           )}
       />
       {#if isSweepable(p)}
@@ -2507,15 +2554,17 @@
     {#if isSweepable(p)}
       {#if p.value < p.min || p.value > p.max}
         <span class="rng out vout" data-sweep-outside={p.name}
-          >{p.name} = {fieldText(p.value, p.unit)} lies outside its sweep range {sweepSpan(p)}</span
+          >{paramLabel(p)} = {fieldText(p.value, p.unit, p.displayUnit)} lies outside its sweep range
+          {sweepSpan(p)}</span
         >
       {:else}
         <span class="rng ssweep" data-sweep-note={p.name}>sweep {sweepSpan(p)}</span>
       {/if}
     {/if}
-    {#if p.note && opened.has(key)}<p class="snote pnote" data-note={p.name}>
-        {@html mathText(p.note)}
-      </p>{/if}
+    {#if opened.has(key)}<div class="snote pnote" data-note={p.name}>
+        {#if p.note}<p>{@html mathText(p.note)}</p>{/if}
+        <p class="sname">scripting name <code>{p.name}</code></p>
+      </div>{/if}
   </div>
 {/snippet}
 
@@ -3434,14 +3483,17 @@
             step of each knob, in that check’s own units — ↑ raises the knob, ↓ lowers it
           </p>
           {#each sensLines.knobs as k}
+            {@const u = unitOfCheck(focusCheck.id)}
             <div class="skline" title="step {fmt(k.step)} on {k.param}">
-              <code>{k.param}</code>
-              <span>↑ {signedFmt(k.plus)}</span>
-              <span>↓ {signedFmt(k.minus)}</span>
+              <span class="sknob">{labelOfParam(k.param)}</span>
+              <span>↑ {signedFmt(k.plus, u)}</span>
+              <span>↓ {signedFmt(k.minus, u)}</span>
             </div>
           {/each}
           {#each sensLines.blocked as b}
-            <div class="skline dead"><code>{b.param}</code><span>{b.why}</span></div>
+            <div class="skline dead">
+              <span class="sknob">{labelOfParam(b.param)}</span><span>{b.why}</span>
+            </div>
           {/each}
           {#if !sensLines.knobs.length && !sensLines.blocked.length}
             <div class="skline dead">this sheet has no free design knob to probe</div>
@@ -3452,7 +3504,7 @@
       </div>
     {/if}
     {#if sens}
-      <DecisionsView rows={sens} />
+      <DecisionsView rows={sens} doc={cfg} />
     {/if}
     {#if propsShot}
       <PropertiesView view={propsShot.view} />
@@ -3555,7 +3607,9 @@
                       >— {VERDICT_WORDS['not-calculated']}</span
                     >
                   {:else}
-                    <span class="sval">{fmt(res.values[eq.name])}{eq.unit ?? ''}</span>
+                    <span class="sval"
+                      >{formatDisplay(res.values[eq.name], eq.unit, undefined, false, true)}</span
+                    >
                   {/if}</span
                 >
                 {#if eq.note}{@render clamp(`eq:${eq.name}`, mathText(eq.note), 'snote')}{/if}
@@ -3591,6 +3645,7 @@
                     class:advisory={r.kind === 'advisory'}
                     class:hl={(r.status === 'fail' || worstFails) && r.kind !== 'advisory'}
                     title={checkTitle(r)}
+                    data-check={r.id}
                     data-item={itemKey({ kind: 'requirement', path: [], name: r.id })}
                   >
                     <td class="name"
@@ -3601,21 +3656,22 @@
                           : r.status === 'na'
                             ? CONTROL_HELP.checkNa
                             : undefined}>{CHIP[r.status]}</span
-                      >{#if note || (r.detail && r.status !== 'na')}<button
-                          type="button"
-                          class="rid rnote"
-                          aria-expanded={opened.has(key)}
-                          data-note-toggle={r.id}
-                          onclick={() => toggleOpen(key)}>{r.id}</button
-                        >{:else}<b class="rid">{r.id}</b>{/if}<span class="m relsub req"
-                        >{@html qFormula(r.text)}</span
-                      ></td
+                      ><!-- The check in the designer's words; it opens its note and its scripting
+                           name. --><button
+                        type="button"
+                        class="rid rnote"
+                        aria-expanded={opened.has(key)}
+                        data-note-toggle={r.id}
+                        onclick={() => toggleOpen(key)}>{labelOfCheck(r.id)}</button
+                      ><span class="m relsub req">{@html qFormula(r.text)}</span></td
                     >
                     <td class="m rel"><span class="req">{@html qFormula(r.text)}</span></td>
                     {#if r.status === 'na'}
                       <td class="m rnum na" colspan="3">— {VERDICT_WORDS['not-calculated']}</td>
                     {:else}
-                      <td class="m rnum">{fmt(r.lhsValue)} / {fmt(r.rhsValue)}</td>
+                      <td class="m rnum"
+                        >{checkValue(r, r.lhsValue)} / {checkValue(r, r.rhsValue)}</td
+                      >
                       <td class="m rmar" class:neg={r.marginPct < 0}>{pct(r.marginPct)}</td>
                       <td class="rbar"
                         >{@render marginBar(
@@ -3650,6 +3706,7 @@
                         {#if r.detail && r.status !== 'na'}<p class="snote sdetail">
                             {r.detail}
                           </p>{/if}
+                        <p class="snote sname">scripting name <code>{r.id}</code></p>
                       </td>
                     </tr>
                   {/if}
@@ -3859,8 +3916,9 @@
             class="kitem"
             class:req={r.kind === 'spec'}
             data-line-kind={r.kind}
+            data-check={r.rangeEnd ? undefined : r.id}
             data-line-color={lineStyles[i]?.color}
-            ><i style={swatchStyle(lineStyles[i])}></i>{checkLabel(
+            ><i style={swatchStyle(lineStyles[i])}></i>{seriesLabel(
               r,
             )}{#if r.kind === 'advisory'}&nbsp;·&nbsp;adv{/if}</span
           >
@@ -4980,7 +5038,7 @@
     gap: 0 var(--s-4);
     font-family: var(--mono);
   }
-  .skline code {
+  .skline .sknob {
     min-width: 7rem;
   }
   .skline.dead {

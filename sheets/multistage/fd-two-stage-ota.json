@@ -3,9 +3,17 @@
   "description": "The fully differential version of the two-stage Miller OTA: a differential input stage with current-source loads driving a differential common-source second stage, Miller-compensated with $C_c$ on each side. The small-signal frequency plan is the same as the single-ended Miller OTA — GBW = $g_{m1}/(2*\\pi*C_c)$, an RHP zero $z = g_{m2}/C_c$ removed by the $R_z = 1/g_{m2}$ nulling resistor, a second-pole/phase-margin estimate, and a slew rate that is the smaller of what the tail delivers into $C_c$ and what one stage-2 load delivers into $C_L$. Three things genuinely differ in the fully differential form: the stage-1 load is a current source rather than a current mirror, so there is no mirror pole or pole-zero doublet in the signal path (a cleaner frequency response); the differential output swing is twice the single-ended range; and a common-mode feedback loop is needed to set the output common mode, costing supply current. As in the telescopic sheet, the CMFB loop is out of scope (no loop solving) and appears only as the current line item $I_{cmfb}$. The stage-1 output common mode $V_1$ is the node the CMFB loop holds, but it is not a free number: that node is the stage-2 gate, so the loop must hold it exactly one stage-2 $V_{GS}$ from the supply, and the sheet derives it there rather than asking for it. The first-stage current is stated the way the circuit sets it: the bias reference is programmed with $I_1$, the tail device shares that reference's gate and width, and each side of the first stage carries half of what the tail delivers, the stage-1 loads included — their gate is the common-mode feedback loop's to set, and the loop sets it so they carry what the pair hands them, so that gate is a port of this sheet, where the loop would connect. The second stage carries what its load delivers: each stage-2 load is a mirror output of the same reference, on its gate at $K_2$ times its width and at its length, so the stage-2 current is $K_2 I_1$ less that mirror's drain-voltage error, and the second-stage device on each side is handed what its load delivers. The two inputs are held at $CM_{dc}$ and the two outputs at $V_{out2}$, the level the output common-mode loop keeps them at, and the tail node is solved by a design constraint so that the input common mode the pair produces equals $CM_{dc}$. The pole and phase-margin equations are ESTIMATE-grade; the simulator owns stability sign-off. On the demo NMOS table the polarity-inverted devices keep their sign params at +1.",
   "polarity": "n",
   "params": [
-    { "name": "VDD", "value": 1.8, "unit": "V", "role": "spec", "class": "independent" },
+    {
+      "name": "VDD",
+      "label": "supply",
+      "value": 1.8,
+      "unit": "V",
+      "role": "spec",
+      "class": "independent"
+    },
     {
       "name": "CL",
+      "label": "load capacitance",
       "value": 5e-12,
       "unit": "F",
       "role": "spec",
@@ -13,13 +21,16 @@
     },
     {
       "name": "Av_target",
+      "label": "gain",
       "value": 100,
       "unit": "V/V",
+      "displayUnit": "dB",
       "role": "spec",
       "note": "differential DC gain target: 100 (40 dB), a 1 % static error in unity feedback, is a loose floor for a general-purpose two-stage amplifier, which commonly reaches 60 to 80 dB. An example, to be replaced with the design's own spec"
     },
     {
       "name": "GBW_target",
+      "label": "GBW",
       "value": 5e6,
       "unit": "Hz",
       "role": "spec",
@@ -27,6 +38,7 @@
     },
     {
       "name": "PM_target",
+      "label": "phase margin",
       "value": 45,
       "unit": "deg",
       "role": "spec",
@@ -34,13 +46,16 @@
     },
     {
       "name": "SR_target",
+      "label": "slew rate",
       "value": 5e6,
       "unit": "V/s",
+      "displayUnit": "V/µs",
       "role": "spec",
       "note": "slew-rate target: 5 V/us moves a 1 V step in 200 ns, in keeping with a few-megahertz general-purpose amplifier driving 5 pF. An example, to be replaced with the design's own spec"
     },
     {
       "name": "swing_target",
+      "label": "output swing",
       "value": 0.6,
       "unit": "V",
       "role": "spec",
@@ -55,6 +70,7 @@
     },
     {
       "name": "CM_dc",
+      "label": "input CM",
       "value": 1.0,
       "min": 0.7,
       "max": 1.3,
@@ -65,6 +81,7 @@
     },
     {
       "name": "V_tail",
+      "label": "tail node",
       "value": 0.4,
       "min": 0.1,
       "max": 0.8,
@@ -75,6 +92,7 @@
     },
     {
       "name": "I_cmfb",
+      "label": "CMFB current",
       "value": 10e-6,
       "unit": "A",
       "role": "spec",
@@ -82,6 +100,7 @@
     },
     {
       "name": "Cc",
+      "label": "compensation capacitor",
       "value": 3e-12,
       "min": 0.5e-12,
       "max": 20e-12,
@@ -110,6 +129,7 @@
     },
     {
       "name": "gm_id_in",
+      "label": "gm/ID of in",
       "value": 12,
       "min": 6,
       "max": 18,
@@ -119,6 +139,7 @@
     },
     {
       "name": "gm_id_ld1",
+      "label": "gm/ID of ld1",
       "value": 8,
       "min": 4,
       "max": 14,
@@ -128,6 +149,7 @@
     },
     {
       "name": "gm_id_tail",
+      "label": "gm/ID of tail",
       "value": 10,
       "min": 4,
       "max": 16,
@@ -137,6 +159,7 @@
     },
     {
       "name": "gm_id_s2",
+      "label": "gm/ID of s2",
       "value": 12,
       "min": 6,
       "max": 18,
@@ -144,9 +167,18 @@
       "role": "choice",
       "note": "stage-2 device inversion"
     },
-    { "name": "L_in", "value": 0.5e-6, "min": 0.18e-6, "max": 2e-6, "unit": "m", "role": "choice" },
+    {
+      "name": "L_in",
+      "label": "L of in",
+      "value": 0.5e-6,
+      "min": 0.18e-6,
+      "max": 2e-6,
+      "unit": "m",
+      "role": "choice"
+    },
     {
       "name": "L_ld1",
+      "label": "L of ld1",
       "value": 0.5e-6,
       "min": 0.18e-6,
       "max": 2e-6,
@@ -155,6 +187,7 @@
     },
     {
       "name": "L_tail",
+      "label": "L of tail",
       "value": 0.5e-6,
       "min": 0.18e-6,
       "max": 2e-6,
@@ -162,9 +195,18 @@
       "role": "choice",
       "note": "length of the bias reference, the tail device and the stage-2 loads, which mirror at one length: longer shrinks the mirrors' drain-voltage error"
     },
-    { "name": "L_s2", "value": 0.5e-6, "min": 0.18e-6, "max": 2e-6, "unit": "m", "role": "choice" },
+    {
+      "name": "L_s2",
+      "label": "L of s2",
+      "value": 0.5e-6,
+      "min": 0.18e-6,
+      "max": 2e-6,
+      "unit": "m",
+      "role": "choice"
+    },
     {
       "name": "V_out2",
+      "label": "stage-2 output level",
       "value": 0.9,
       "min": 0.6,
       "max": 1.2,
@@ -175,6 +217,7 @@
     },
     {
       "name": "ld_sign",
+      "label": "V_DS sign of ld",
       "value": 1,
       "unit": "1",
       "role": "spec",
@@ -183,6 +226,7 @@
     },
     {
       "name": "out_sign",
+      "label": "V_DS sign of out",
       "value": 1,
       "unit": "1",
       "role": "spec",
@@ -287,6 +331,8 @@
         "checks": [
           {
             "id": "feasible-inversion",
+            "label": "gm/ID within the table",
+            "unit": "1/V",
             "kind": "physical",
             "lhs": "gx",
             "op": "<=",
@@ -329,6 +375,8 @@
         "checks": [
           {
             "id": "feasible-inversion",
+            "label": "gm/ID within the table",
+            "unit": "1/V",
             "kind": "physical",
             "lhs": "gx",
             "op": "<=",
@@ -379,6 +427,8 @@
         "checks": [
           {
             "id": "feasible-inversion",
+            "label": "gm/ID within the table",
+            "unit": "1/V",
             "kind": "physical",
             "lhs": "gx",
             "op": "<=",
@@ -525,6 +575,7 @@
   "checks": [
     {
       "id": "gain-spec",
+      "label": "gain",
       "kind": "spec",
       "lhs": "Av",
       "op": ">=",
@@ -533,6 +584,7 @@
     },
     {
       "id": "sr-spec",
+      "label": "slew rate",
       "kind": "spec",
       "lhs": "SR",
       "op": ">=",
@@ -541,6 +593,7 @@
     },
     {
       "id": "swing-spec",
+      "label": "output swing",
       "kind": "spec",
       "lhs": "swing_diff",
       "op": ">=",
@@ -549,6 +602,7 @@
     },
     {
       "id": "gbw-spec",
+      "label": "GBW",
       "kind": "advisory",
       "lhs": "GBW",
       "op": ">=",
@@ -557,6 +611,7 @@
     },
     {
       "id": "pm-spec",
+      "label": "phase margin",
       "kind": "advisory",
       "lhs": "PM",
       "op": ">=",
@@ -565,6 +620,8 @@
     },
     {
       "id": "input-sat-margin",
+      "label": "input headroom",
+      "unit": "V",
       "kind": "advisory",
       "lhs": "V1 - V_tail - in__vdsat",
       "op": ">=",

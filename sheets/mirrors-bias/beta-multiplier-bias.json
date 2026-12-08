@@ -5,6 +5,7 @@
   "params": [
     {
       "name": "I_bias",
+      "label": "bias current",
       "value": 10e-6,
       "min": 1e-6,
       "max": 100e-6,
@@ -24,6 +25,7 @@
     },
     {
       "name": "R_bias",
+      "label": "bias resistor",
       "value": 5000,
       "min": 100,
       "max": 100000,
@@ -44,6 +46,7 @@
     },
     {
       "name": "L",
+      "label": "length",
       "value": 1e-6,
       "min": 0.18e-6,
       "max": 2e-6,
@@ -52,6 +55,7 @@
     },
     {
       "name": "gm_id_bm",
+      "label": "gm/ID of bm",
       "value": 8,
       "min": 4,
       "max": 14,
@@ -70,13 +74,15 @@
         "params": [
           { "name": "I1", "value": 10e-6, "unit": "A", "role": "spec" },
           { "name": "L1", "value": 1e-6, "unit": "m", "role": "choice" },
-          { "name": "gm_id_1", "value": 8, "unit": "1/V", "role": "choice" }
+          { "name": "gm_id_1", "label": "gm/ID of 1", "value": 8, "unit": "1/V", "role": "choice" }
         ],
         "givens": { "L": "L1", "id": "I1", "gm_id": "gm_id_1", "diode": true },
         "equations": [],
         "checks": [
           {
             "id": "feasible-inversion",
+            "label": "gm/ID within the table",
+            "unit": "1/V",
             "kind": "physical",
             "lhs": "gm_id_1",
             "op": "<=",
@@ -124,6 +130,8 @@
   "checks": [
     {
       "id": "feasible-inversion",
+      "label": "gm/ID within the table",
+      "unit": "1/V",
       "kind": "physical",
       "lhs": "gm_id",
       "op": "<=",
@@ -132,6 +140,7 @@
     },
     {
       "id": "self-bias-fixed-point",
+      "label": "self-bias loop",
       "kind": "spec",
       "lhs": "delta_vgs",
       "op": "==",
@@ -141,6 +150,7 @@
     },
     {
       "id": "gm-identity",
+      "label": "gm identity",
       "kind": "advisory",
       "lhs": "m1__gm",
       "op": "==",

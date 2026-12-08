@@ -3,17 +3,27 @@
   "description": "A source-degenerated differential pair: a resistor $R_s$ in each source lifts the linear input range and improves offset at the cost of transconductance. The effective transconductance is $G_m = g_m/(1 + (g_m + g_{mb})*R_s)$; the degeneration factor $n_{deg} = 1 + (g_m + g_{mb})*R_s$ divides GBW and the input offset while the ~1-decade linear range extends to about $V^* + (I_{tail}/2)*R_s$. The two resistors meet at the tail node, and the tail is drawn: a diode-connected bias reference carries the programmed $I_{tail}$, the tail device sits on that reference's gate at that reference's width with the tail node as its drain, and each side of the pair carries half of what the tail delivers there. Entered from the COMMON MODE: the tail node $V_{tail}$ is the one free bias variable, solved by a design constraint so that the produced $CM_{in} = V_s + V_{GS}$ equals $CM_{dc}$. No gate is a port: the two inputs are held at $CM_{dc}$, and the two drains at $V_{out,dc}$, the level the undrawn load sets. The device's source node sits one resistor drop above the tail node, $V_s = V_{tail} + I_D*R_s$ — its FULL elevation above the bulk, tail lift and resistor drop together — and both bias coordinates follow from it ($v_{sb} = V_s$, $v_{ds} = V_{out} - V_s$), so the body effect is charged in full rather than only the resistor's few tens of millivolts. The resistor drop comes out of the tail device's drain-source voltage, so the low end of the common-mode range is where that device leaves saturation, and a check says so. Degeneration also raises each device's output resistance, to $r_o (1 + (g_m + g_{mb}) R_s) + R_s$, and the output resistance and the gain into the estimated load conductance count it.",
   "polarity": "n",
   "params": [
-    { "name": "VDD", "value": 1.8, "unit": "V", "role": "spec", "class": "independent" },
-    { "name": "CL", "value": 2e-12, "unit": "F", "role": "spec" },
+    {
+      "name": "VDD",
+      "label": "supply",
+      "value": 1.8,
+      "unit": "V",
+      "role": "spec",
+      "class": "independent"
+    },
+    { "name": "CL", "label": "load capacitance", "value": 2e-12, "unit": "F", "role": "spec" },
     {
       "name": "Av_target",
+      "label": "gain",
       "value": 10,
       "unit": "V/V",
+      "displayUnit": "dB",
       "role": "spec",
       "note": "gain target AFTER degeneration: n_deg divides the raw gm, so this is what is left once the linear range is bought"
     },
     {
       "name": "GBW_target",
+      "label": "GBW",
       "value": 3.5e6,
       "unit": "Hz",
       "role": "spec",
@@ -21,13 +31,16 @@
     },
     {
       "name": "SR_target",
+      "label": "slew rate",
       "value": 5e6,
       "unit": "V/s",
+      "displayUnit": "V/µs",
       "role": "spec",
       "note": "slew-rate target: the tail current into the 2 pF load; 5 V/us moves a 0.5 V step in 100 ns, the range of a low-power transconductor at a 20 uA-class tail. An example, to be replaced with the design's own spec"
     },
     {
       "name": "linrange_target",
+      "label": "linear range",
       "value": 0.25,
       "unit": "V",
       "role": "spec",
@@ -35,6 +48,7 @@
     },
     {
       "name": "vn_target",
+      "label": "input noise",
       "value": 35e-9,
       "unit": "V/sqrt(Hz)",
       "role": "spec",
@@ -42,6 +56,7 @@
     },
     {
       "name": "vos_target",
+      "label": "offset",
       "value": 3e-3,
       "unit": "V",
       "role": "spec",
@@ -56,6 +71,7 @@
     },
     {
       "name": "CM_lo",
+      "label": "input CM from",
       "value": 1.05,
       "unit": "V",
       "role": "spec",
@@ -64,6 +80,7 @@
     },
     {
       "name": "CM_hi",
+      "label": "input CM to",
       "value": 1.25,
       "unit": "V",
       "role": "spec",
@@ -72,6 +89,7 @@
     },
     {
       "name": "CM_dc",
+      "label": "input CM",
       "value": 1.15,
       "min": 0.7,
       "max": 1.3,
@@ -82,6 +100,7 @@
     },
     {
       "name": "V_out_dc",
+      "label": "output DC level",
       "value": 0.9,
       "unit": "V",
       "role": "spec",
@@ -90,6 +109,7 @@
     },
     {
       "name": "V_tail",
+      "label": "tail node",
       "value": 0.25,
       "min": 0.05,
       "max": 0.7,
@@ -98,10 +118,25 @@
       "designConstraint": { "lhs": "CM_in", "rhs": "CM_dc" },
       "note": "the tail node — the tail device's drain, where the two degeneration resistors meet. Solved rather than set: searched between min and max (the range it is searched in, not slider bounds) until the produced common mode equals CM_dc. The input device's source sits one resistor drop above it. The range reaches below the tail device's saturation voltage on purpose: a common mode that leaves the tail too little drain-source voltage then lands and fails the tail device's saturation check, where a higher floor would leave the question unanswered"
     },
-    { "name": "avt", "value": 5e-9, "unit": "V*m", "role": "spec", "note": "Pelgrom A_VT" },
-    { "name": "abeta", "value": 1e-8, "unit": "m", "role": "spec", "note": "Pelgrom A_beta" },
+    {
+      "name": "avt",
+      "label": "Pelgrom A_VT",
+      "value": 5e-9,
+      "unit": "V*m",
+      "role": "spec",
+      "note": "Pelgrom A_VT"
+    },
+    {
+      "name": "abeta",
+      "label": "Pelgrom A_β",
+      "value": 1e-8,
+      "unit": "m",
+      "role": "spec",
+      "note": "Pelgrom A_beta"
+    },
     {
       "name": "I_tail",
+      "label": "tail current",
       "value": 22e-6,
       "min": 2e-6,
       "max": 200e-6,
@@ -112,6 +147,7 @@
     },
     {
       "name": "R_s",
+      "label": "degeneration resistor",
       "value": 12000,
       "min": 0,
       "max": 50000,
@@ -122,6 +158,7 @@
     },
     {
       "name": "gm_id_in",
+      "label": "gm/ID of in",
       "value": 14,
       "min": 6,
       "max": 18,
@@ -131,6 +168,7 @@
     },
     {
       "name": "gm_id_tail",
+      "label": "gm/ID of tail",
       "value": 14,
       "min": 4,
       "max": 16,
@@ -140,6 +178,7 @@
     },
     {
       "name": "L_in",
+      "label": "L of in",
       "value": 2e-6,
       "min": 0.18e-6,
       "max": 2e-6,
@@ -149,6 +188,7 @@
     },
     {
       "name": "L_tail",
+      "label": "L of tail",
       "value": 0.5e-6,
       "min": 0.18e-6,
       "max": 2e-6,
@@ -173,6 +213,7 @@
         "params": [
           {
             "name": "W_t",
+            "label": "W of t",
             "value": 1e-6,
             "unit": "m",
             "role": "spec",
@@ -180,13 +221,21 @@
           },
           {
             "name": "vgs_t",
+            "label": "V_GS of t",
             "value": 0.6,
             "unit": "V",
             "role": "spec",
             "note": "the bias reference's gate voltage — the gate wire the two share"
           },
-          { "name": "L_t", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "vds_t", "value": 0.25, "unit": "V", "role": "spec", "note": "the tail node" }
+          { "name": "L_t", "label": "L of t", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          {
+            "name": "vds_t",
+            "label": "V_DS of t",
+            "value": 0.25,
+            "unit": "V",
+            "role": "spec",
+            "note": "the tail node"
+          }
         ],
         "givens": {
           "L": "L_t",
@@ -214,12 +263,25 @@
         "description": "Half-circuit input device, carrying half of what the tail delivers, with R_s between its source and the tail node. Its source node V_s sits that current's drop across R_s above the tail node: vsb = V_s (the FULL elevation above the bulk, not just the resistor lift) and vds = V_out_dc - V_s.",
         "polarity": "n",
         "params": [
-          { "name": "I_half", "value": 10e-6, "unit": "A", "role": "spec" },
-          { "name": "L_i", "value": 2e-6, "unit": "m", "role": "choice" },
-          { "name": "gm_id_i", "value": 14, "unit": "1/V", "role": "choice" },
-          { "name": "vds_i", "value": 0.55, "unit": "V", "role": "spec" },
+          {
+            "name": "I_half",
+            "label": "current of half",
+            "value": 10e-6,
+            "unit": "A",
+            "role": "spec"
+          },
+          { "name": "L_i", "label": "L of i", "value": 2e-6, "unit": "m", "role": "choice" },
+          {
+            "name": "gm_id_i",
+            "label": "gm/ID of i",
+            "value": 14,
+            "unit": "1/V",
+            "role": "choice"
+          },
+          { "name": "vds_i", "label": "V_DS of i", "value": 0.55, "unit": "V", "role": "spec" },
           {
             "name": "vsb_i",
+            "label": "V_SB of i",
             "value": 0.35,
             "unit": "V",
             "role": "spec",
@@ -238,6 +300,8 @@
         "checks": [
           {
             "id": "feasible-inversion",
+            "label": "gm/ID within the table",
+            "unit": "1/V",
             "kind": "physical",
             "lhs": "gm_id_i",
             "op": "<=",
@@ -347,11 +411,33 @@
     }
   ],
   "checks": [
-    { "id": "gain-spec", "kind": "spec", "lhs": "Av", "op": ">=", "rhs": "Av_target" },
-    { "id": "gbw-spec", "kind": "advisory", "lhs": "GBW", "op": ">=", "rhs": "GBW_target" },
-    { "id": "sr-spec", "kind": "spec", "lhs": "SR", "op": ">=", "rhs": "SR_target" },
+    {
+      "id": "gain-spec",
+      "label": "gain",
+      "kind": "spec",
+      "lhs": "Av",
+      "op": ">=",
+      "rhs": "Av_target"
+    },
+    {
+      "id": "gbw-spec",
+      "label": "GBW",
+      "kind": "advisory",
+      "lhs": "GBW",
+      "op": ">=",
+      "rhs": "GBW_target"
+    },
+    {
+      "id": "sr-spec",
+      "label": "slew rate",
+      "kind": "spec",
+      "lhs": "SR",
+      "op": ">=",
+      "rhs": "SR_target"
+    },
     {
       "id": "linrange-spec",
+      "label": "linear range",
       "kind": "spec",
       "lhs": "linrange",
       "op": ">=",
@@ -360,15 +446,25 @@
     },
     {
       "id": "noise-spec",
+      "label": "noise",
       "kind": "advisory",
       "lhs": "vn_in",
       "op": "<=",
       "rhs": "vn_target",
       "note": "reads each device's thermal noise from the table where the table carries it, and the gamma = 1 estimate where it does not; it stays advisory because a sheet cannot know which table it will be evaluated on, and the simulator owns noise sign-off"
     },
-    { "id": "offset-spec", "kind": "spec", "lhs": "vos", "op": "<=", "rhs": "vos_target" },
+    {
+      "id": "offset-spec",
+      "label": "offset",
+      "kind": "spec",
+      "lhs": "vos",
+      "op": "<=",
+      "rhs": "vos_target"
+    },
     {
       "id": "input-sat-margin",
+      "label": "input headroom",
+      "unit": "V",
       "kind": "advisory",
       "lhs": "V_out_dc - V_s - in__vdsat",
       "op": ">=",
@@ -377,6 +473,7 @@
     },
     {
       "id": "cm-not-below",
+      "label": "CM not below",
       "kind": "physical",
       "lhs": "CM_in",
       "op": ">=",
@@ -385,6 +482,7 @@
     },
     {
       "id": "cm-not-above",
+      "label": "CM not above",
       "kind": "physical",
       "lhs": "CM_hi",
       "op": ">=",

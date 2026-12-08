@@ -3,16 +3,26 @@
   "description": "A fully differential telescopic-cascode OTA. Each side stacks an input device, an NMOS cascode, a PMOS cascode, and a PMOS load between the rails, above a tail device shared by the two sides; the cascodes boost the output resistance so a single stage reaches high gain. $A_v = g_{m,in} * R_{out}$, where each side's output resistance is a cascode-boosted branch resistance combined in parallel: looking down, the NMOS cascode multiplies the input device's $r_o$ by about its own gain, $r_{o,cascn}(1 + (g_m + g_{mb})_{cascn} r_{o,in}) + r_{o,in}$; looking up, the PMOS cascode does the same to the load's, $r_{o,cascp}(1 + (g_m + g_{mb})_{cascp} r_{o,load}) + r_{o,load}$. Each cascode's source moves with the current while its body stays on its rail, so it answers through $g_m + g_{mb}$, and its own $r_o$ adds in series. Being fully differential, there is no current-mirror in the signal path and therefore no mirror pole or its attendant pole-zero doublet — a real frequency-response advantage over the single-ended mirror-loaded stage. Common-mode feedback is required to set the output common mode, but the CMFB loop itself is out of this sheet's scope (no loop solving): it appears only as a current line item $I_{cmfb}$ added to the supply budget. The differential output swing is twice the single-ended cascoded headroom. Only the tail's bias reference is programmed, with $I_{tail}$: the tail device shares its gate and width and delivers the programmed current less the mirror's drain-voltage error, and each side carries half of what it delivers, so a design held fixed at another process condition follows its reference instead of carrying a typed current. Entered from the COMMON MODE like its siblings: the tail node is solved by a design constraint so the input common mode it produces, the tail node plus the input devices' gate-source voltage, equals $CM_{dc}$. The cascode gates are bias lines drawn with the branches that set them, each a stacked replica bias with its own programmed current: a diode on the rail whose drop places the node under the cascode, and a device at the cascode's inversion level stacked on it, whose gate is the cascode gate. The nodes under the two cascodes, $V_a$ and $V_b$, are solved under those gates by design constraints, so wherever the design is held they move with the devices, as silicon's do; the knobs that place them are the bias branches' inversion levels. The loads' gate is the common-mode feedback loop's, which this sheet does not draw, so it stays a port. The two inputs are held at $CM_{dc}$ and the two outputs at $V_{out}$, the level the output common-mode loop keeps them at. Every device in the stack declares that it must stay saturated. On the demo NMOS table every device sizes against the same data.",
   "polarity": "n",
   "params": [
-    { "name": "VDD", "value": 1.8, "unit": "V", "role": "spec", "class": "independent" },
+    {
+      "name": "VDD",
+      "label": "supply",
+      "value": 1.8,
+      "unit": "V",
+      "role": "spec",
+      "class": "independent"
+    },
     {
       "name": "Av_target",
+      "label": "gain",
       "value": 300,
       "unit": "V/V",
+      "displayUnit": "dB",
       "role": "spec",
       "note": "differential DC gain target: 300 (about 50 dB) is what one cascoded stage reaches at these lengths without gain boosting, about 8-bit static accuracy in unity feedback, the class of a switched-capacitor integrator or sample-and-hold of moderate precision. An example, to be replaced with the design's own spec"
     },
     {
       "name": "swing_target",
+      "label": "output swing",
       "value": 0.5,
       "unit": "V",
       "role": "spec",
@@ -20,6 +30,7 @@
     },
     {
       "name": "v_margin",
+      "label": "output headroom margin",
       "value": 0.3,
       "unit": "V",
       "role": "spec",
@@ -27,6 +38,7 @@
     },
     {
       "name": "I_cmfb",
+      "label": "CMFB current",
       "value": 10e-6,
       "unit": "A",
       "role": "spec",
@@ -34,6 +46,7 @@
     },
     {
       "name": "I_tail",
+      "label": "tail current",
       "value": 40e-6,
       "min": 8e-6,
       "max": 400e-6,
@@ -44,6 +57,7 @@
     },
     {
       "name": "gm_id_in",
+      "label": "gm/ID of in",
       "value": 12,
       "min": 6,
       "max": 18,
@@ -53,6 +67,7 @@
     },
     {
       "name": "gm_id_cascn",
+      "label": "gm/ID of cascn",
       "value": 8,
       "min": 4,
       "max": 14,
@@ -62,6 +77,7 @@
     },
     {
       "name": "gm_id_cascp",
+      "label": "gm/ID of cascp",
       "value": 8,
       "min": 4,
       "max": 14,
@@ -71,6 +87,7 @@
     },
     {
       "name": "gm_id_load",
+      "label": "gm/ID of load",
       "value": 8,
       "min": 4,
       "max": 14,
@@ -80,6 +97,7 @@
     },
     {
       "name": "gm_id_tail",
+      "label": "gm/ID of tail",
       "value": 8,
       "min": 4,
       "max": 14,
@@ -87,9 +105,18 @@
       "role": "choice",
       "note": "inversion level of the bias reference, which the tail device inherits through the shared gate: a higher V* costs headroom at the tail node"
     },
-    { "name": "L_in", "value": 0.5e-6, "min": 0.18e-6, "max": 2e-6, "unit": "m", "role": "choice" },
+    {
+      "name": "L_in",
+      "label": "L of in",
+      "value": 0.5e-6,
+      "min": 0.18e-6,
+      "max": 2e-6,
+      "unit": "m",
+      "role": "choice"
+    },
     {
       "name": "L_cascn",
+      "label": "L of cascn",
       "value": 0.5e-6,
       "min": 0.18e-6,
       "max": 2e-6,
@@ -98,6 +125,7 @@
     },
     {
       "name": "L_cascp",
+      "label": "L of cascp",
       "value": 0.5e-6,
       "min": 0.18e-6,
       "max": 2e-6,
@@ -106,6 +134,7 @@
     },
     {
       "name": "L_load",
+      "label": "L of load",
       "value": 0.5e-6,
       "min": 0.18e-6,
       "max": 2e-6,
@@ -114,6 +143,7 @@
     },
     {
       "name": "L_tail",
+      "label": "L of tail",
       "value": 0.5e-6,
       "min": 0.18e-6,
       "max": 2e-6,
@@ -122,6 +152,7 @@
     },
     {
       "name": "gm_id_cbn",
+      "label": "gm/ID of cbn",
       "value": 17.5,
       "min": 6,
       "max": 24,
@@ -131,6 +162,7 @@
     },
     {
       "name": "L_cbn",
+      "label": "L of cbn",
       "value": 2e-6,
       "min": 0.18e-6,
       "max": 2e-6,
@@ -140,6 +172,7 @@
     },
     {
       "name": "I_cbn",
+      "label": "current of cbn",
       "value": 5e-6,
       "unit": "A",
       "role": "choice",
@@ -148,6 +181,7 @@
     },
     {
       "name": "gm_id_cbp",
+      "label": "gm/ID of cbp",
       "value": 24,
       "min": 6,
       "max": 28,
@@ -157,6 +191,7 @@
     },
     {
       "name": "L_cbp",
+      "label": "L of cbp",
       "value": 0.5e-6,
       "min": 0.18e-6,
       "max": 2e-6,
@@ -166,6 +201,7 @@
     },
     {
       "name": "I_cbp",
+      "label": "current of cbp",
       "value": 5e-6,
       "unit": "A",
       "role": "choice",
@@ -174,6 +210,7 @@
     },
     {
       "name": "CM_dc",
+      "label": "input CM",
       "value": 0.95,
       "min": 0.7,
       "max": 1.3,
@@ -184,6 +221,7 @@
     },
     {
       "name": "V_s",
+      "label": "source node",
       "value": 0.32,
       "min": 0.1,
       "max": 0.45,
@@ -204,6 +242,7 @@
     },
     {
       "name": "V_out",
+      "label": "output level",
       "value": 0.95,
       "min": 0.6,
       "max": 1.2,
@@ -224,6 +263,7 @@
     },
     {
       "name": "p_sign",
+      "label": "V_DS sign of p",
       "value": 1,
       "unit": "1",
       "role": "spec",
@@ -273,6 +313,7 @@
         "params": [
           {
             "name": "W_t",
+            "label": "W of t",
             "value": 1e-6,
             "unit": "m",
             "role": "spec",
@@ -280,6 +321,7 @@
           },
           {
             "name": "vgs_t",
+            "label": "V_GS of t",
             "value": 0.6,
             "unit": "V",
             "role": "spec",
@@ -287,12 +329,14 @@
           },
           {
             "name": "L_t",
+            "label": "L of t",
             "value": 0.5e-6,
             "unit": "m",
             "role": "choice"
           },
           {
             "name": "vds_t",
+            "label": "V_DS of t",
             "value": 0.4,
             "unit": "V",
             "role": "spec",
@@ -343,6 +387,8 @@
         "checks": [
           {
             "id": "feasible-inversion",
+            "label": "gm/ID within the table",
+            "unit": "1/V",
             "kind": "physical",
             "lhs": "gx",
             "op": "<=",
@@ -388,6 +434,8 @@
         "checks": [
           {
             "id": "feasible-inversion",
+            "label": "gm/ID within the table",
+            "unit": "1/V",
             "kind": "physical",
             "lhs": "gx",
             "op": "<=",
@@ -439,6 +487,8 @@
         "checks": [
           {
             "id": "feasible-inversion",
+            "label": "gm/ID within the table",
+            "unit": "1/V",
             "kind": "physical",
             "lhs": "gx",
             "op": "<=",
@@ -482,6 +532,8 @@
         "checks": [
           {
             "id": "feasible-inversion",
+            "label": "gm/ID within the table",
+            "unit": "1/V",
             "kind": "physical",
             "lhs": "gx",
             "op": "<=",
@@ -557,6 +609,7 @@
   "checks": [
     {
       "id": "gain-spec",
+      "label": "gain",
       "kind": "spec",
       "lhs": "Av",
       "op": ">=",
@@ -565,6 +618,7 @@
     },
     {
       "id": "swing-spec",
+      "label": "output swing",
       "kind": "spec",
       "lhs": "swing_diff",
       "op": ">=",

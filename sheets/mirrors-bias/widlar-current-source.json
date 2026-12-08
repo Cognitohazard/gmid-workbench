@@ -5,6 +5,7 @@
   "params": [
     {
       "name": "I_in",
+      "label": "input current",
       "value": 20e-6,
       "unit": "A",
       "role": "spec",
@@ -13,6 +14,7 @@
     },
     {
       "name": "I_out",
+      "label": "output current",
       "value": 5e-6,
       "min": 1e-6,
       "max": 20e-6,
@@ -23,6 +25,7 @@
     },
     {
       "name": "R_s",
+      "label": "degeneration resistor",
       "value": 10000,
       "min": 100,
       "max": 200000,
@@ -33,6 +36,7 @@
     },
     {
       "name": "M_ratio",
+      "label": "mirror ratio",
       "value": 1,
       "min": 1,
       "max": 8,
@@ -42,6 +46,7 @@
     },
     {
       "name": "V_out",
+      "label": "output level",
       "value": 0.9,
       "min": 0.05,
       "max": 1.6,
@@ -52,6 +57,7 @@
     },
     {
       "name": "L",
+      "label": "length",
       "value": 1e-6,
       "min": 0.18e-6,
       "max": 2e-6,
@@ -60,6 +66,7 @@
     },
     {
       "name": "gm_id_r",
+      "label": "gm/ID of r",
       "value": 8,
       "min": 4,
       "max": 14,
@@ -113,6 +120,8 @@
   "checks": [
     {
       "id": "feasible-inversion",
+      "label": "gm/ID within the table",
+      "unit": "1/V",
       "kind": "physical",
       "lhs": "gm_id",
       "op": "<=",
@@ -121,6 +130,7 @@
     },
     {
       "id": "widlar-fixed-point",
+      "label": "Widlar loop",
       "kind": "spec",
       "lhs": "delta_vgs",
       "op": "==",
@@ -130,6 +140,7 @@
     },
     {
       "id": "widlar-steps-down",
+      "label": "Widlar steps down",
       "kind": "advisory",
       "lhs": "I_out",
       "op": "<=",

@@ -3,9 +3,17 @@
   "description": "A common-gate stage: the input drives the source, the gate is AC-grounded, and the output is taken at the drain. It presents a low input resistance (a current-mode input, so it is the classic input matching / current-buffer stage) and a non-inverting voltage gain $A_v = (g_m + g_{mb} + g_{ds})*par(R_{load}, 1/g_{ds})$ equal in magnitude to a common source. Its current transfer from source to drain is essentially unity, so it passes an input current to the load with a low input impedance. Both figures carry the source-body generator: the input drives the source, so $g_{mb}$ acts in parallel with $g_m$ rather than as a second-order correction. The input resistance is the DIVIDED form $R_{in} = (R_{load} + r_o)/(1 + (g_m + g_{mb})*r_o)$ — the drain load appears at the source divided by the device's own loop gain, which is why the popular $1/(g_m + g_{mb})$ shorthand reads low here. The load resistor returns to $V_{DD}$ and carries the whole branch current, so the drain sits at $V_{out} = V_{DD} - I_{bias}*R_{load}$. The device source sits at the input DC level $V_{in}$, so its givens declare $V_{DS} = V_{out} - V_{in}$ and $V_{SB} = V_{in}$ (body grounded); a table with no $g_{mb}$ column leaves these equations unresolved rather than quietly dropping the term. The input (source) is held at $V_{in}$. The gate is a port because its bias is not drawn: it has to sit one device $V_{GS}$ above $V_{in}$, the voltage a bias line outside the sheet supplies. Nothing is solved.",
   "polarity": "n",
   "params": [
-    { "name": "VDD", "value": 1.8, "unit": "V", "role": "spec", "class": "independent" },
+    {
+      "name": "VDD",
+      "label": "supply",
+      "value": 1.8,
+      "unit": "V",
+      "role": "spec",
+      "class": "independent"
+    },
     {
       "name": "V_in",
+      "label": "input level",
       "value": 0.3,
       "min": 0.05,
       "max": 1.0,
@@ -16,6 +24,7 @@
     },
     {
       "name": "R_load",
+      "label": "load resistor",
       "value": 50e3,
       "min": 1e3,
       "max": 500e3,
@@ -26,6 +35,7 @@
     },
     {
       "name": "Rin_target",
+      "label": "input resistance",
       "value": 2e3,
       "unit": "ohm",
       "role": "spec",
@@ -33,14 +43,24 @@
     },
     {
       "name": "Av_target",
+      "label": "gain",
       "value": 10,
       "unit": "V/V",
+      "displayUnit": "dB",
       "role": "spec",
       "note": "DC gain target: 10 (20 dB) into the 50 kOhm load, the range of a common-gate input or current-buffer stage, where the low input resistance is the point and the gain comes second. An example, to be replaced with the design's own spec"
     },
-    { "name": "CL", "value": 2e-12, "unit": "F", "role": "spec", "note": "load capacitance" },
+    {
+      "name": "CL",
+      "label": "load capacitance",
+      "value": 2e-12,
+      "unit": "F",
+      "role": "spec",
+      "note": "load capacitance"
+    },
     {
       "name": "GBW_target",
+      "label": "GBW",
       "value": 10e6,
       "unit": "Hz",
       "role": "spec",
@@ -56,6 +76,7 @@
     },
     {
       "name": "I_bias",
+      "label": "bias current",
       "value": 20e-6,
       "min": 2e-6,
       "max": 200e-6,
@@ -65,6 +86,7 @@
     },
     {
       "name": "gm_id",
+      "label": "gm/ID",
       "value": 10,
       "min": 6,
       "max": 18,
@@ -74,6 +96,7 @@
     },
     {
       "name": "L",
+      "label": "length",
       "value": 0.5e-6,
       "min": 0.18e-6,
       "max": 2e-6,
@@ -137,6 +160,8 @@
   "checks": [
     {
       "id": "feasible-inversion",
+      "label": "gm/ID within the table",
+      "unit": "1/V",
       "kind": "physical",
       "lhs": "gm_id",
       "op": "<=",
@@ -145,15 +170,24 @@
     },
     {
       "id": "input-match",
+      "label": "input resistance",
       "kind": "spec",
       "lhs": "Rin",
       "op": "<=",
       "rhs": "Rin_target",
       "note": "the resistance looking into the source must meet the input-resistance budget. This is what a common gate is usually infeasible on: closing it takes proportionally more gm, i.e. more current, not a different topology"
     },
-    { "id": "gain-spec", "kind": "spec", "lhs": "Av", "op": ">=", "rhs": "Av_target" },
+    {
+      "id": "gain-spec",
+      "label": "gain",
+      "kind": "spec",
+      "lhs": "Av",
+      "op": ">=",
+      "rhs": "Av_target"
+    },
     {
       "id": "gbw-margin",
+      "label": "GBW",
       "kind": "advisory",
       "lhs": "GBW",
       "op": ">=",

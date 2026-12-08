@@ -3,9 +3,17 @@
   "description": "A telescopic (non-boosted) cascode common-source stage: a common-source input device with a cascode device stacked in series on top, driving a current-source load. The cascode raises the stage output resistance to about $A_{v0,casc}/g_{ds,in}$, so the gain is no longer limited by the input device's own output resistance but by whatever the load presents - here a plain current source, so the load's $g_{ds}$ sets the ceiling. All three devices carry the same branch current, stacked in series between the rails: the input device and the current-source load are blocks, and the cascode between them is the sheet's own device, sized at the input device's drain current. The load is in series with the stack at DC; it is only in the small-signal output resistance that its $g_{ds}$ appears in parallel with the cascoded branch. The cascode's gate is drawn with the branch that sets it: a diode-connected NMOS at a low inversion level, carrying its own programmed current, one strong-inversion $V_{GS}$ above ground. The node under the cascode is solved under that gate by a design constraint, so wherever the design is held it moves with the devices; the bias diode's inversion level is the knob that places it. The load's gate stays a port: the stage is sized from its bandwidth specification, which fixes the branch current, and a mirror bias drawn there would make that current follow the data and turn the specification into a check. The input gate is a port as well, driven by the stage before this one. Set load_sign to -1 for a signed-PMOS load table.",
   "polarity": "n",
   "params": [
-    { "name": "VDD", "value": 1.8, "unit": "V", "role": "spec", "class": "independent" },
+    {
+      "name": "VDD",
+      "label": "supply",
+      "value": 1.8,
+      "unit": "V",
+      "role": "spec",
+      "class": "independent"
+    },
     {
       "name": "V_out",
+      "label": "output level",
       "value": 0.9,
       "min": 0.3,
       "max": 1.6,
@@ -24,9 +32,17 @@
       "designConstraint": { "lhs": "V_x + vgs", "rhs": "cb__vgs" },
       "note": "cascode source (input drain) DC level. Solved, not set: the cascode's gate is the bias diode's, so this is the node that hangs the cascode's own gate-source voltage under it. A higher node gives the input device headroom and the cascode less; gm_id_cb is the knob that moves it. Searched between min and max, inside the range the wiring puts the node in; the stored value is never read"
     },
-    { "name": "CL", "value": 2e-12, "unit": "F", "role": "spec", "note": "load capacitance" },
+    {
+      "name": "CL",
+      "label": "load capacitance",
+      "value": 2e-12,
+      "unit": "F",
+      "role": "spec",
+      "note": "load capacitance"
+    },
     {
       "name": "GBW_target",
+      "label": "GBW",
       "value": 10e6,
       "unit": "Hz",
       "role": "spec",
@@ -34,13 +50,16 @@
     },
     {
       "name": "Av_target",
+      "label": "gain",
       "value": 200,
       "unit": "V/V",
+      "displayUnit": "dB",
       "role": "spec",
       "note": "a cascode buys a large gain"
     },
     {
       "name": "vn_target",
+      "label": "input noise",
       "value": 20e-9,
       "unit": "V/sqrt(Hz)",
       "role": "spec",
@@ -48,6 +67,7 @@
     },
     {
       "name": "I_bias",
+      "label": "bias current",
       "value": 20e-6,
       "min": 2e-6,
       "max": 200e-6,
@@ -57,6 +77,7 @@
     },
     {
       "name": "gm_id_in",
+      "label": "gm/ID of in",
       "value": 12,
       "min": 6,
       "max": 18,
@@ -66,6 +87,7 @@
     },
     {
       "name": "gm_id_casc",
+      "label": "gm/ID of casc",
       "value": 10,
       "min": 6,
       "max": 18,
@@ -75,6 +97,7 @@
     },
     {
       "name": "gm_id_load",
+      "label": "gm/ID of load",
       "value": 8,
       "min": 4,
       "max": 14,
@@ -84,6 +107,7 @@
     },
     {
       "name": "L",
+      "label": "length",
       "value": 0.5e-6,
       "min": 0.18e-6,
       "max": 2e-6,
@@ -93,6 +117,7 @@
     },
     {
       "name": "gm_id_cb",
+      "label": "gm/ID of cb",
       "value": 3,
       "min": 2.5,
       "max": 12,
@@ -102,6 +127,7 @@
     },
     {
       "name": "I_cb",
+      "label": "current of cb",
       "value": 5e-6,
       "unit": "A",
       "role": "choice",
@@ -110,6 +136,7 @@
     },
     {
       "name": "L_load",
+      "label": "L of load",
       "value": 0.5e-6,
       "min": 0.18e-6,
       "max": 2e-6,
@@ -118,6 +145,7 @@
     },
     {
       "name": "load_sign",
+      "label": "V_DS sign of load",
       "value": 1,
       "unit": "1",
       "role": "spec",
@@ -139,10 +167,16 @@
         "description": "The input device at the branch current. Its drain is the node under the cascode, V_x, which is the cascode's source; it exposes its transconductance, output conductance, drain current (carried up by the cascode), and channel-noise density.",
         "polarity": "n",
         "params": [
-          { "name": "I_in", "value": 20e-6, "unit": "A", "role": "spec" },
-          { "name": "L_i", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gm_id_i", "value": 12, "unit": "1/V", "role": "choice" },
-          { "name": "vds_i", "value": 0.4, "unit": "V", "role": "spec" }
+          { "name": "I_in", "label": "input current", "value": 20e-6, "unit": "A", "role": "spec" },
+          { "name": "L_i", "label": "L of i", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          {
+            "name": "gm_id_i",
+            "label": "gm/ID of i",
+            "value": 12,
+            "unit": "1/V",
+            "role": "choice"
+          },
+          { "name": "vds_i", "label": "V_DS of i", "value": 0.4, "unit": "V", "role": "spec" }
         ],
         "givens": {
           "L": "L_i",
@@ -155,6 +189,8 @@
         "checks": [
           {
             "id": "feasible-inversion",
+            "label": "gm/ID within the table",
+            "unit": "1/V",
             "kind": "physical",
             "lhs": "gm_id_i",
             "op": "<=",
@@ -178,11 +214,18 @@
         "description": "One device biased as a current source at the branch current, exposing the output conductance that sets the cascode stage's gain ceiling, its transconductance (drain-noise scale), and its saturation headroom.",
         "polarity": "p",
         "params": [
-          { "name": "I_load", "value": 20e-6, "unit": "A", "role": "spec" },
-          { "name": "L_l", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gm_id_l", "value": 8, "unit": "1/V", "role": "choice" },
+          {
+            "name": "I_load",
+            "label": "load current",
+            "value": 20e-6,
+            "unit": "A",
+            "role": "spec"
+          },
+          { "name": "L_l", "label": "L of l", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          { "name": "gm_id_l", "label": "gm/ID of l", "value": 8, "unit": "1/V", "role": "choice" },
           {
             "name": "vds_l",
+            "label": "V_DS of l",
             "value": 0.9,
             "unit": "V",
             "role": "spec",
@@ -200,6 +243,8 @@
         "checks": [
           {
             "id": "feasible-inversion",
+            "label": "gm/ID within the table",
+            "unit": "1/V",
             "kind": "physical",
             "lhs": "gm_id_l",
             "op": "<=",
@@ -267,15 +312,25 @@
   "checks": [
     {
       "id": "feasible-inversion",
+      "label": "gm/ID within the table",
+      "unit": "1/V",
       "kind": "physical",
       "lhs": "gm_id_casc",
       "op": "<=",
       "rhs": "ceiling",
       "note": "cascode gm/ID cannot exceed the weak-inversion ceiling of the data"
     },
-    { "id": "gain-spec", "kind": "spec", "lhs": "Av", "op": ">=", "rhs": "Av_target" },
+    {
+      "id": "gain-spec",
+      "label": "gain",
+      "kind": "spec",
+      "lhs": "Av",
+      "op": ">=",
+      "rhs": "Av_target"
+    },
     {
       "id": "noise-spec",
+      "label": "noise",
       "kind": "advisory",
       "lhs": "vn_in",
       "op": "<=",
@@ -284,6 +339,7 @@
     },
     {
       "id": "gbw-margin",
+      "label": "GBW",
       "kind": "advisory",
       "lhs": "GBW",
       "op": ">=",

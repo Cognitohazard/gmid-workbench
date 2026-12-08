@@ -14,7 +14,6 @@
     noiseSource,
     readsGamma,
     unreadHeader,
-    formatEng,
     formatQuantity,
     formatSI,
     validate,
@@ -1829,7 +1828,7 @@
           step={niceStep(a.values[0], a.values[a.values.length - 1])}
           bind:value={sharedBias[a.name]}
         />
-        <span class="val">{formatEng(sharedBias[a.name])}{axisUnit(a.name)}</span>
+        <span class="val">{formatQuantity(sharedBias[a.name], axisUnit(a.name))}</span>
         <Help text={CONTROL_HELP.bias} />
       </label>
     {/each}

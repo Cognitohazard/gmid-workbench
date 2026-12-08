@@ -36,7 +36,7 @@ test('design sheet: add, evaluate to a mix of pass/fail, recompute on edit, pers
   // gm/ID = 12 (V* ≈ 167 mV < the 200 mV floor) — the gm/ID trade made visible.
   await expect(sp.locator('.srules tr.st-pass').first()).toBeVisible();
   await expect(sp.locator('.srules tr.st-fail').first()).toBeVisible();
-  const headroom = sp.locator('.srules tr', { hasText: 'headroom' });
+  const headroom = sp.locator('.srules tr[data-check="headroom"]');
   await expect(headroom).toHaveClass(/st-fail/);
   await page.screenshot({ path: `${SCREENS}/sheet.png`, fullPage: true });
 
@@ -53,7 +53,7 @@ test('design sheet: add, evaluate to a mix of pass/fail, recompute on edit, pers
   const sp2 = page.locator('.grid .panel').last();
   await expect(sp2.locator('.sheet')).toBeVisible();
   await expect(sp2.locator('.svar[data-param="gm_id"]').locator('.num')).toHaveValue('8');
-  await expect(sp2.locator('.srules tr', { hasText: 'headroom' })).toHaveClass(/st-pass/);
+  await expect(sp2.locator('.srules tr[data-check="headroom"]')).toHaveClass(/st-pass/);
 
   // An engineering-suffixed entry parses back to SI and normalizes on commit ("1u" → 1e-6 → "1u").
   const lNum = sp2.locator('.svar[data-param="L"]').locator('.num');
@@ -209,8 +209,8 @@ test('design sheet: the noise & matching example evaluates and sweeps to a feasi
 
   await pickSheet(sp, 'NMOS noise & matching');
   // The integrated-noise and Pelgrom-offset constraints are present.
-  await expect(sp.locator('.srules tr', { hasText: 'noise-spec' })).toBeVisible();
-  await expect(sp.locator('.srules tr', { hasText: 'offset-spec' })).toBeVisible();
+  await expect(sp.locator('.srules tr[data-check="noise-spec"]')).toBeVisible();
+  await expect(sp.locator('.srules tr[data-check="offset-spec"]')).toBeVisible();
 
   // Sweep gm/ID → a margin chart and a bounded feasible window.
   await sp.locator('.swsel select').selectOption('gm_id');
@@ -239,7 +239,7 @@ test('design sheet: a composed cascode shows its block and composes feasibility,
   await expect(sp.locator('.suse', { hasText: 'cs' })).toHaveAttribute('data-verdict', 'feasible');
   await expect(sp.locator('.suse .prov')).toContainText('Av0,cs');
   // The parent's composed gain check evaluates over the child's provided scalars.
-  await expect(sp.locator('.srules tr', { hasText: 'gain-spec' })).toBeVisible();
+  await expect(sp.locator('.srules tr[data-check="gain-spec"]')).toBeVisible();
 
   // Sweep the shared knob → a feasibility curve over the WHOLE composition.
   await sp.locator('.swsel select').selectOption('gm_id');
@@ -438,8 +438,8 @@ test('design sheet: a failing advisory check reads as advisory, distinct from a 
   // check, a hard failure) and gbw-margin (an advisory check). Only the advisory check carries the
   // advisory marker + wording — the two must be visually distinct (the audit finding this
   // addresses).
-  const headroom = sp.locator('.srules tr', { hasText: 'headroom' });
-  const gbw = sp.locator('.srules tr', { hasText: 'gbw-margin' });
+  const headroom = sp.locator('.srules tr[data-check="headroom"]');
+  const gbw = sp.locator('.srules tr[data-check="gbw-margin"]');
   await expect(headroom).toHaveClass(/st-fail/);
   await expect(headroom).not.toHaveClass(/advisory/);
   await expect(gbw).toHaveClass(/st-fail/);
@@ -512,11 +512,12 @@ test('design sheet: a param note surfaces as a title tooltip', async ({ page }) 
   await page.getByRole('button', { name: '+ sheet' }).click();
   const sp = page.locator('.grid .panel').last();
 
-  // The CL spec param carries a note; it shows as the param row's title attribute.
-  // The note opens from the parameter's name, on click only.
-  await expect(sp.locator('.svar', { hasText: 'CL' })).not.toHaveAttribute('title');
+  // The CL spec param carries a note. It opens from the parameter's name, on click only, with
+  // the scripting name beside it.
+  await expect(sp.locator('.svar[data-param="CL"]')).not.toHaveAttribute('title');
   await sp.locator('[data-note-toggle="CL"]').click();
-  await expect(sp.locator('[data-note="CL"]')).toHaveText('load capacitance');
+  await expect(sp.locator('[data-note="CL"]')).toContainText('load capacitance');
+  await expect(sp.locator('[data-note="CL"]')).toContainText('scripting name CL');
 });
 
 test('design sheet: library topologies load from the grouped picker and evaluate', async ({
@@ -1698,7 +1699,7 @@ test('design sheet: the sensitivity readout ranks the knobs that move the bindin
   // step. V* = 2/(gm/ID) depends on the efficiency knob and not at all on L, so gm_id leads.
   const lines = sens.locator('.skline');
   await expect(lines).toHaveCount(2);
-  await expect(lines.first().locator('code')).toHaveText('gm_id');
+  await expect(lines.first().locator('.sknob')).toHaveText('gm_id');
   await expect(lines.first()).toContainText('↑');
   await expect(lines.first()).toContainText('↓');
   await page.screenshot({ path: `${SCREENS}/sheet-sensitivity.png`, fullPage: true });
@@ -1906,7 +1907,7 @@ test('design sheet: a stored panel restored without a check gives no verdict unt
   const sp = page.locator('.grid .panel').last();
   await expect(sp.locator('.shead strong')).toHaveText('Single NMOS gm/ID sizing');
   // At its defaults the headroom check fails, so the design reads infeasible.
-  await expect(sp.locator('.srules tr', { hasText: 'headroom' })).toHaveClass(/st-fail/);
+  await expect(sp.locator('.srules tr[data-check="headroom"]')).toHaveClass(/st-fail/);
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
   await expect(sp.locator('[data-refused]')).toHaveCount(0);
 
@@ -1948,7 +1949,7 @@ test('design sheet: a stored panel restored without a check gives no verdict unt
   await expect(sp3.locator('[data-refused]')).toHaveCount(0);
   await expect(sp3.locator('.shead strong')).toHaveText('Single NMOS gm/ID sizing');
   await expect(sp3.locator('[data-feasibility]')).toBeVisible();
-  await expect(sp3.locator('.srules tr', { hasText: 'headroom' })).toHaveCount(0);
+  await expect(sp3.locator('.srules tr[data-check="headroom"]')).toHaveCount(0);
   await expect.poll(storedChecks).not.toContain('headroom:contract');
 
   expect(errors).toEqual([]);
@@ -2525,8 +2526,8 @@ test('sheet panel: the verdict sentence leads, checks are grouped, and long text
     'Advisory',
     'Physical limits',
   ]);
-  await expect(sp.locator('.srules tr.req', { hasText: 'offset-spec' })).toHaveClass(/hl/);
-  await expect(sp.locator('.srules tr.adv', { hasText: 'gbw-spec' })).toBeVisible();
+  await expect(sp.locator('.srules tr.req[data-check="offset-spec"]')).toHaveClass(/hl/);
+  await expect(sp.locator('.srules tr.adv[data-check="gbw-spec"]')).toBeVisible();
 
   // The description shows one line and opens on click; a parameter's note and a check's note are
   // hidden and open from their names. Each opens on its own, by mouse or keyboard.
@@ -2579,7 +2580,7 @@ test('sheet panel: the verdict sentence leads, checks are grouped, and long text
   await gmidNum.fill('20');
   await gmidNum.press('Enter');
   await expect(sp.locator('[data-sweep-outside="gm_id_in"]')).toHaveText(
-    'gm_id_in = 20 lies outside its sweep range 6 to 18',
+    'gm/ID of in = 20 lies outside its sweep range 6 to 18',
   );
   await expect(gmidNum).toHaveValue('20');
   await gmidNum.fill('12');

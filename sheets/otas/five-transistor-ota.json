@@ -3,17 +3,27 @@
   "description": "The five-transistor OTA, biased from the TAIL NODE and entered from the COMMON MODE, and drawn at rest: the feedback the application closes around it holds the output at $V_{out,dc}$, and the two inputs sit apart by whatever offset that takes. Internally the tail node is the one free bias variable: the pair's source sits at $V_{tail}$, so both of its transistors have $V_{tail}$ as their body bias and a drain-source voltage measured up from it — to the output on one side, to the load's diode node on the other — and every device is read straight out of the table. The currents are stated the way the circuit sets them: only the bias reference is programmed, with $I_{tail}$; the tail device shares that reference's gate and width, so what it delivers is $I_{tail}$ less the mirror's drain-voltage error; the pair's two transistors are one width, each carrying its own share of what the tail delivers, so the two add up to it; the load's diode side carries the diode-side transistor's current; and the load mirror's output side shares its diode side's gate, so what it returns to the output is read from the table at its own drain voltage. The share is the one thing solved besides the tail node: a design constraint solves it so that the currents at the output node balance — the output-side transistor takes exactly what the mirror's output side returns. Wherever the output does not sit one load $V_{GS}$ below the supply, the mirror's two sides and the pair's two drains sit at different voltages, the share is not one half, and the two pair transistors need different gate-source voltages for their currents. That difference is the input offset the feedback has to apply to hold the output, and the sheet reports it directly as the systematic offset. Held fixed and asked about at another process condition, the design therefore moves as the silicon would — one programmed current, with every other device following it through a shared gate or a shared node. Externally the designer types the common mode the application presents: $CM_{in}$, the tail node plus the mean of the two gate-source voltages, rises monotonically with the tail node, so a second design constraint has the engine search $V_{tail}$ inside its stated range until the produced common mode equals $CM_{dc}$ — a search that keeps the answer enclosed and owes nothing to a starting guess. Every bias gate is drawn — the tail device on the bias reference's gate, the mirror's output side on its diode side's — so the only ports are the two input gates, which the application drives. Sweep $CM_{dc}$ to trace the common-mode axis. Gain falls as the common mode rises, because lifting the tail node squeezes the pair's own $v_{ds}$, but it is the pair's diode-side transistor, whose drain sits one load $V_{GS}$ below the supply, that runs out first: its saturation check ends the usable common-mode range while the gain still has room (on a sky130 tt realization at 1.40 V, where the gain is 34.9 against 15).",
   "polarity": "n",
   "params": [
-    { "name": "VDD", "value": 1.8, "unit": "V", "role": "spec", "class": "independent" },
-    { "name": "CL", "value": 2e-12, "unit": "F", "role": "spec" },
+    {
+      "name": "VDD",
+      "label": "supply",
+      "value": 1.8,
+      "unit": "V",
+      "role": "spec",
+      "class": "independent"
+    },
+    { "name": "CL", "label": "load capacitance", "value": 2e-12, "unit": "F", "role": "spec" },
     {
       "name": "Av_target",
+      "label": "gain",
       "value": 15,
       "unit": "V/V",
+      "displayUnit": "dB",
       "role": "spec",
       "note": "DC gain target: 15 (about 24 dB) is a modest floor for a single uncascoded stage at half-micron lengths, the class of a bias-loop or reference buffer, a comparator preamplifier or a low-precision follower. An example, to be replaced with the design's own spec"
     },
     {
       "name": "GBW_target",
+      "label": "GBW",
       "value": 8e6,
       "unit": "Hz",
       "role": "spec",
@@ -21,13 +31,16 @@
     },
     {
       "name": "SR_target",
+      "label": "slew rate",
       "value": 5e6,
       "unit": "V/s",
+      "displayUnit": "V/µs",
       "role": "spec",
       "note": "slew-rate target: the tail current into the 2 pF load; 5 V/us moves a 0.5 V step in 100 ns, the range of a low-power single-stage OTA at a 20 uA tail. An example, to be replaced with the design's own spec"
     },
     {
       "name": "vn_target",
+      "label": "input noise",
       "value": 30e-9,
       "unit": "V/sqrt(Hz)",
       "role": "spec",
@@ -35,6 +48,7 @@
     },
     {
       "name": "vos_target",
+      "label": "offset",
       "value": 10e-3,
       "unit": "V",
       "role": "spec",
@@ -42,6 +56,7 @@
     },
     {
       "name": "CM_lo",
+      "label": "input CM from",
       "value": 1.0,
       "unit": "V",
       "role": "spec",
@@ -50,6 +65,7 @@
     },
     {
       "name": "CM_hi",
+      "label": "input CM to",
       "value": 1.35,
       "unit": "V",
       "role": "spec",
@@ -58,6 +74,7 @@
     },
     {
       "name": "CM_dc",
+      "label": "input CM",
       "value": 1.1,
       "min": 0.85,
       "max": 1.45,
@@ -68,6 +85,7 @@
     },
     {
       "name": "V_out_dc",
+      "label": "output DC level",
       "value": 0.9,
       "unit": "V",
       "role": "spec",
@@ -76,15 +94,31 @@
     },
     {
       "name": "PM_target",
+      "label": "phase margin",
       "value": 60,
       "unit": "deg",
       "role": "spec",
       "note": "phase-margin target: 60 degrees is the usual figure for a well-damped unity-gain follower; the equation is estimate-grade, and an open-loop use needs none of it. An example, to be replaced with the design's own spec"
     },
-    { "name": "avt", "value": 5e-9, "unit": "V*m", "role": "spec", "note": "Pelgrom A_VT" },
-    { "name": "abeta", "value": 1e-8, "unit": "m", "role": "spec", "note": "Pelgrom A_beta" },
+    {
+      "name": "avt",
+      "label": "Pelgrom A_VT",
+      "value": 5e-9,
+      "unit": "V*m",
+      "role": "spec",
+      "note": "Pelgrom A_VT"
+    },
+    {
+      "name": "abeta",
+      "label": "Pelgrom A_β",
+      "value": 1e-8,
+      "unit": "m",
+      "role": "spec",
+      "note": "Pelgrom A_beta"
+    },
     {
       "name": "V_tail",
+      "label": "tail node",
       "value": 0.4,
       "min": 0.15,
       "max": 0.8,
@@ -95,6 +129,7 @@
     },
     {
       "name": "out_share",
+      "label": "output-side share",
       "value": 0.5,
       "min": 0.01,
       "max": 0.99,
@@ -105,6 +140,7 @@
     },
     {
       "name": "I_tail",
+      "label": "tail current",
       "value": 20e-6,
       "min": 2e-6,
       "max": 200e-6,
@@ -115,6 +151,7 @@
     },
     {
       "name": "gm_id_in",
+      "label": "gm/ID of in",
       "value": 12,
       "min": 6,
       "max": 18,
@@ -124,6 +161,7 @@
     },
     {
       "name": "gm_id_ld",
+      "label": "gm/ID of ld",
       "value": 8,
       "min": 4,
       "max": 14,
@@ -133,6 +171,7 @@
     },
     {
       "name": "gm_id_tail",
+      "label": "gm/ID of tail",
       "value": 10,
       "min": 4,
       "max": 16,
@@ -140,10 +179,27 @@
       "role": "choice",
       "note": "inversion level of the bias reference, which the tail device inherits through the shared gate: higher V* costs CM-low headroom"
     },
-    { "name": "L_in", "value": 0.5e-6, "min": 0.18e-6, "max": 2e-6, "unit": "m", "role": "choice" },
-    { "name": "L_ld", "value": 0.5e-6, "min": 0.18e-6, "max": 2e-6, "unit": "m", "role": "choice" },
+    {
+      "name": "L_in",
+      "label": "L of in",
+      "value": 0.5e-6,
+      "min": 0.18e-6,
+      "max": 2e-6,
+      "unit": "m",
+      "role": "choice"
+    },
+    {
+      "name": "L_ld",
+      "label": "L of ld",
+      "value": 0.5e-6,
+      "min": 0.18e-6,
+      "max": 2e-6,
+      "unit": "m",
+      "role": "choice"
+    },
     {
       "name": "L_tail",
+      "label": "L of tail",
       "value": 0.5e-6,
       "min": 0.18e-6,
       "max": 2e-6,
@@ -153,6 +209,7 @@
     },
     {
       "name": "ld_sign",
+      "label": "V_DS sign of ld",
       "value": 1,
       "unit": "1",
       "role": "spec",
@@ -176,6 +233,7 @@
         "params": [
           {
             "name": "W_t",
+            "label": "W of t",
             "value": 1e-6,
             "unit": "m",
             "role": "spec",
@@ -183,13 +241,21 @@
           },
           {
             "name": "vgs_t",
+            "label": "V_GS of t",
             "value": 0.6,
             "unit": "V",
             "role": "spec",
             "note": "the bias reference's gate voltage — the gate wire the two share"
           },
-          { "name": "L_t", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "vds_t", "value": 0.4, "unit": "V", "role": "spec", "note": "the tail node" }
+          { "name": "L_t", "label": "L of t", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          {
+            "name": "vds_t",
+            "label": "V_DS of t",
+            "value": 0.4,
+            "unit": "V",
+            "role": "spec",
+            "note": "the tail node"
+          }
         ],
         "givens": {
           "L": "L_t",
@@ -217,11 +283,23 @@
         "description": "The pair transistor whose drain is the output, sized at its share of what the tail delivers. The pair's two transistors share a gate drive and a source but not a drain, so the tail current does not split evenly between them, and this is the one whose $g_{ds}$ loads the output. Both of its bias coordinates come from the tail node directly: the source sits at $V_{tail}$, so that is its body bias, and its drain-source voltage is what is left between the output level and that source. It publishes its width, which its partner on the diode side copies, and its gate-source voltage, which differs from its partner's by the input offset that holds the output where it is.",
         "polarity": "n",
         "params": [
-          { "name": "I_side", "value": 10e-6, "unit": "A", "role": "spec" },
-          { "name": "L_i", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gm_id_i", "value": 12, "unit": "1/V", "role": "choice" },
-          { "name": "vds_i", "value": 0.5, "unit": "V", "role": "spec" },
-          { "name": "vsb_i", "value": 0.4, "unit": "V", "role": "spec" }
+          {
+            "name": "I_side",
+            "label": "current of side",
+            "value": 10e-6,
+            "unit": "A",
+            "role": "spec"
+          },
+          { "name": "L_i", "label": "L of i", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          {
+            "name": "gm_id_i",
+            "label": "gm/ID of i",
+            "value": 12,
+            "unit": "1/V",
+            "role": "choice"
+          },
+          { "name": "vds_i", "label": "V_DS of i", "value": 0.5, "unit": "V", "role": "spec" },
+          { "name": "vsb_i", "label": "V_SB of i", "value": 0.4, "unit": "V", "role": "spec" }
         ],
         "givens": {
           "L": "L_i",
@@ -235,6 +313,8 @@
         "checks": [
           {
             "id": "feasible-inversion",
+            "label": "gm/ID within the table",
+            "unit": "1/V",
             "kind": "physical",
             "lhs": "gm_id_i",
             "op": "<=",
@@ -259,15 +339,23 @@
         "description": "The diode-connected side of the mirror load. It carries the current of the pair transistor above it — what the tail delivers less the output-side transistor's share — and its drain is its gate, so it sits one $V_{GS}$ below the supply whatever the output does. That gate is the mirror node: this device's $g_m$ sets the second pole, its width and gate voltage are what the output side copies, and its drain is where the pair transistor in the same branch has its own.",
         "polarity": "p",
         "params": [
-          { "name": "I_side", "value": 10e-6, "unit": "A", "role": "spec" },
-          { "name": "L_l", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gm_id_l", "value": 8, "unit": "1/V", "role": "choice" }
+          {
+            "name": "I_side",
+            "label": "current of side",
+            "value": 10e-6,
+            "unit": "A",
+            "role": "spec"
+          },
+          { "name": "L_l", "label": "L of l", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          { "name": "gm_id_l", "label": "gm/ID of l", "value": 8, "unit": "1/V", "role": "choice" }
         ],
         "givens": { "L": "L_l", "id": "I_side", "gm_id": "gm_id_l", "diode": true },
         "equations": [],
         "checks": [
           {
             "id": "feasible-inversion",
+            "label": "gm/ID within the table",
+            "unit": "1/V",
             "kind": "physical",
             "lhs": "gm_id_l",
             "op": "<=",
@@ -292,6 +380,7 @@
         "params": [
           {
             "name": "W_i",
+            "label": "W of i",
             "value": 0.8e-6,
             "unit": "m",
             "role": "spec",
@@ -299,6 +388,7 @@
           },
           {
             "name": "I_side",
+            "label": "current of side",
             "value": 10e-6,
             "unit": "A",
             "role": "spec",
@@ -306,12 +396,14 @@
           },
           {
             "name": "L_i",
+            "label": "L of i",
             "value": 0.5e-6,
             "unit": "m",
             "role": "choice"
           },
           {
             "name": "vds_i",
+            "label": "V_DS of i",
             "value": 0.7,
             "unit": "V",
             "role": "spec",
@@ -319,6 +411,7 @@
           },
           {
             "name": "vsb_i",
+            "label": "V_SB of i",
             "value": 0.4,
             "unit": "V",
             "role": "spec"
@@ -354,6 +447,7 @@
         "params": [
           {
             "name": "W_l",
+            "label": "W of l",
             "value": 0.3e-6,
             "unit": "m",
             "role": "spec",
@@ -361,14 +455,16 @@
           },
           {
             "name": "vgs_l",
+            "label": "V_GS of l",
             "value": 0.7,
             "unit": "V",
             "role": "spec",
             "note": "the diode side's gate voltage — the mirror node the two share, in the sign convention of the diode side's table"
           },
-          { "name": "L_l", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          { "name": "L_l", "label": "L of l", "value": 0.5e-6, "unit": "m", "role": "choice" },
           {
             "name": "vds_l",
+            "label": "V_DS of l",
             "value": 0.9,
             "unit": "V",
             "role": "spec",
@@ -482,28 +578,59 @@
     }
   ],
   "checks": [
-    { "id": "gain-spec", "kind": "spec", "lhs": "Av", "op": ">=", "rhs": "Av_target" },
-    { "id": "gbw-spec", "kind": "advisory", "lhs": "GBW", "op": ">=", "rhs": "GBW_target" },
+    {
+      "id": "gain-spec",
+      "label": "gain",
+      "kind": "spec",
+      "lhs": "Av",
+      "op": ">=",
+      "rhs": "Av_target"
+    },
+    {
+      "id": "gbw-spec",
+      "label": "GBW",
+      "kind": "advisory",
+      "lhs": "GBW",
+      "op": ">=",
+      "rhs": "GBW_target"
+    },
     {
       "id": "pm-spec",
+      "label": "phase margin",
       "kind": "advisory",
       "lhs": "PM",
       "op": ">=",
       "rhs": "PM_target",
       "note": "estimate: margin left at crossover once the mirror doublet is paid for; advisory, since an open-loop OTA needs none of it and sim owns the real stability"
     },
-    { "id": "sr-spec", "kind": "spec", "lhs": "SR", "op": ">=", "rhs": "SR_target" },
+    {
+      "id": "sr-spec",
+      "label": "slew rate",
+      "kind": "spec",
+      "lhs": "SR",
+      "op": ">=",
+      "rhs": "SR_target"
+    },
     {
       "id": "noise-spec",
+      "label": "noise",
       "kind": "advisory",
       "lhs": "vn_in",
       "op": "<=",
       "rhs": "vn_target",
       "note": "reads each device's thermal noise from the table where the table carries it, and the gamma = 1 estimate where it does not; it stays advisory because a sheet cannot know which table it will be evaluated on, and the simulator owns noise sign-off"
     },
-    { "id": "offset-spec", "kind": "spec", "lhs": "vos", "op": "<=", "rhs": "vos_target" },
+    {
+      "id": "offset-spec",
+      "label": "offset",
+      "kind": "spec",
+      "lhs": "vos",
+      "op": "<=",
+      "rhs": "vos_target"
+    },
     {
       "id": "cm-not-below",
+      "label": "CM not below",
       "kind": "physical",
       "lhs": "CM_in",
       "op": ">=",
@@ -512,6 +639,7 @@
     },
     {
       "id": "cm-not-above",
+      "label": "CM not above",
       "kind": "physical",
       "lhs": "CM_hi",
       "op": ">=",
@@ -520,6 +648,8 @@
     },
     {
       "id": "input-sat-margin",
+      "label": "input headroom",
+      "unit": "V",
       "kind": "advisory",
       "lhs": "min(VDD - abs(ldr__vgs) - V_tail - inr__vdsat, V_out_dc - V_tail - in__vdsat)",
       "op": ">=",

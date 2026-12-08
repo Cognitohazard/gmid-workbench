@@ -3,24 +3,42 @@
   "description": "Common-source stage with a diode-connected transistor as the load. The load's low-impedance $\\approx 1/g_m$ sets a gain that is a ratio of transconductances, $A_v = g_{m,in}/(g_{m,load} + g_{ds,in} + g_{ds,load})$, which is well-controlled across process and temperature - the classic teaching load. Both devices are blocks (pick the load's device from a table of the opposite polarity): the input device is sized first, from the bandwidth spec, and the load reads the current it lands on, so the branch current is typed once. Because the load is diode-connected, its drain-source voltage equals its own gate-source voltage, so its givens and its wiring declare the connection and the table is read along that diagonal - there is no drop to estimate, and no polarity knob to set, since the diagonal follows whichever sign convention the table itself uses. The output DC level sits one load $V_{GS}$ below the supply, and it is the one value the sheet solves: the input device's drain sits there, and the load's drop depends on the current the input device sets, so the engine searches for the level at which the two agree. The input gate is a port: the stage that drives it supplies its signal and its DC level, which is the gate-source voltage the sizing lands on.",
   "polarity": "n",
   "params": [
-    { "name": "VDD", "value": 1.8, "unit": "V", "role": "spec", "class": "independent" },
+    {
+      "name": "VDD",
+      "label": "supply",
+      "value": 1.8,
+      "unit": "V",
+      "role": "spec",
+      "class": "independent"
+    },
     {
       "name": "GBW_target",
+      "label": "GBW",
       "value": 10e6,
       "unit": "Hz",
       "role": "spec",
       "note": "the bandwidth the input device is sized for: its gm is set to 2*pi*GBW_target*CL times the over-design factor, so this number sets the current. Ten megahertz into 2 pF is the range of a single gain stage biased at tens of microamps. An example, to be replaced with the design's own spec"
     },
-    { "name": "CL", "value": 2e-12, "unit": "F", "role": "spec", "note": "load capacitance" },
+    {
+      "name": "CL",
+      "label": "load capacitance",
+      "value": 2e-12,
+      "unit": "F",
+      "role": "spec",
+      "note": "load capacitance"
+    },
     {
       "name": "Av_target",
+      "label": "gain",
       "value": 4,
       "unit": "V/V",
+      "displayUnit": "dB",
       "role": "spec",
       "note": "a diode load gives a modest, well-controlled gain"
     },
     {
       "name": "vn_target",
+      "label": "input noise",
       "value": 20e-9,
       "unit": "V/sqrt(Hz)",
       "role": "spec",
@@ -36,6 +54,7 @@
     },
     {
       "name": "gbw_margin",
+      "label": "GBW over-design",
       "value": 0.25,
       "min": 0,
       "max": 1,
@@ -45,6 +64,7 @@
     },
     {
       "name": "L",
+      "label": "length",
       "value": 0.5e-6,
       "min": 0.18e-6,
       "max": 2e-6,
@@ -53,6 +73,7 @@
     },
     {
       "name": "gm_id",
+      "label": "gm/ID",
       "value": 12,
       "min": 6,
       "max": 18,
@@ -62,6 +83,7 @@
     },
     {
       "name": "L_load",
+      "label": "L of load",
       "value": 0.5e-6,
       "min": 0.18e-6,
       "max": 2e-6,
@@ -70,6 +92,7 @@
     },
     {
       "name": "gm_id_load",
+      "label": "gm/ID of load",
       "value": 8,
       "min": 4,
       "max": 14,
@@ -79,6 +102,7 @@
     },
     {
       "name": "V_out",
+      "label": "output level",
       "value": 1.13,
       "min": 0,
       "max": 1.8,
@@ -97,9 +121,15 @@
         "polarity": "n",
         "params": [
           { "name": "gm_i", "value": 1.5708e-4, "unit": "S", "role": "spec" },
-          { "name": "L_i", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gm_id_i", "value": 12, "unit": "1/V", "role": "choice" },
-          { "name": "vds_i", "value": 1.13, "unit": "V", "role": "spec" }
+          { "name": "L_i", "label": "L of i", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          {
+            "name": "gm_id_i",
+            "label": "gm/ID of i",
+            "value": 12,
+            "unit": "1/V",
+            "role": "choice"
+          },
+          { "name": "vds_i", "label": "V_DS of i", "value": 1.13, "unit": "V", "role": "spec" }
         ],
         "givens": {
           "L": "L_i",
@@ -112,6 +142,8 @@
         "checks": [
           {
             "id": "feasible-inversion",
+            "label": "gm/ID within the table",
+            "unit": "1/V",
             "kind": "physical",
             "lhs": "gm_id_i",
             "op": "<=",
@@ -136,15 +168,29 @@
         "description": "One device diode-connected (gate tied to drain), so its vds equals its vgs. Carries the stage current, exposing its transconductance (which sets the gain and the output level), its output conductance, its gate-source drop and its width.",
         "polarity": "p",
         "params": [
-          { "name": "I_load", "value": 10e-6, "unit": "A", "role": "spec" },
-          { "name": "L_ld", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gm_id_ld", "value": 8, "unit": "1/V", "role": "choice" }
+          {
+            "name": "I_load",
+            "label": "load current",
+            "value": 10e-6,
+            "unit": "A",
+            "role": "spec"
+          },
+          { "name": "L_ld", "label": "L of ld", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          {
+            "name": "gm_id_ld",
+            "label": "gm/ID of ld",
+            "value": 8,
+            "unit": "1/V",
+            "role": "choice"
+          }
         ],
         "givens": { "L": "L_ld", "id": "I_load", "gm_id": "gm_id_ld", "diode": true },
         "equations": [],
         "checks": [
           {
             "id": "feasible-inversion",
+            "label": "gm/ID within the table",
+            "unit": "1/V",
             "kind": "physical",
             "lhs": "gm_id_ld",
             "op": "<=",
@@ -206,9 +252,17 @@
     }
   ],
   "checks": [
-    { "id": "gain-spec", "kind": "spec", "lhs": "Av", "op": ">=", "rhs": "Av_target" },
+    {
+      "id": "gain-spec",
+      "label": "gain",
+      "kind": "spec",
+      "lhs": "Av",
+      "op": ">=",
+      "rhs": "Av_target"
+    },
     {
       "id": "noise-spec",
+      "label": "noise",
       "kind": "advisory",
       "lhs": "vn_in",
       "op": "<=",
@@ -217,6 +271,7 @@
     },
     {
       "id": "gbw-margin",
+      "label": "GBW",
       "kind": "advisory",
       "lhs": "GBW",
       "op": ">=",

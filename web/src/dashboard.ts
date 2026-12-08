@@ -590,6 +590,8 @@ const DESCRIPTIVE_KEYS: ReadonlySet<string> = new Set([
   'description',
   'note',
   'justification',
+  'label',
+  'displayUnit',
 ]);
 
 /**

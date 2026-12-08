@@ -3,9 +3,10 @@
   "description": "A complementary (concurrent) input stage: an NMOS differential pair and a PMOS differential pair in parallel, so their transconductances sum and the input common-mode range spans rail to rail. The NMOS pair conducts near the top rail, the PMOS pair near the bottom rail, and both conduct in the middle. That middle overlap is the well-known weakness: the total $g_m$ nearly doubles where both pairs are on, so the loop gain and bandwidth swing across the common-mode range. The equations expose $g_m$ in the three CM regions and the $g_m$-variation ratio; constant-$g_m$ control (current switching that holds $g_{m,n} + g_{m,p}$ constant) is the standard fix and is a simulation-level technique out of this sheet's scope. The common-mode-range equations show the overlap window. The sheet declares that it is not a circuit: each pair is one half-circuit device at half its tail current with its drain-source voltage stated rather than wired, so the sheet has no ports and nothing is solved. On the demo NMOS table both pairs size against the same data, so the PMOS sign param stays at +1.",
   "polarity": "n",
   "params": [
-    { "name": "VDD", "value": 1.8, "unit": "V", "role": "spec" },
+    { "name": "VDD", "label": "supply", "value": 1.8, "unit": "V", "role": "spec" },
     {
       "name": "gm_ratio_target",
+      "label": "gm flatness",
       "value": 2.5,
       "unit": "1",
       "role": "spec",
@@ -13,6 +14,7 @@
     },
     {
       "name": "I_n",
+      "label": "NMOS tail current",
       "value": 20e-6,
       "min": 4e-6,
       "max": 200e-6,
@@ -22,6 +24,7 @@
     },
     {
       "name": "I_p",
+      "label": "PMOS tail current",
       "value": 20e-6,
       "min": 4e-6,
       "max": 200e-6,
@@ -31,6 +34,7 @@
     },
     {
       "name": "gm_id_n",
+      "label": "gm/ID of n",
       "value": 12,
       "min": 6,
       "max": 18,
@@ -40,6 +44,7 @@
     },
     {
       "name": "gm_id_p",
+      "label": "gm/ID of p",
       "value": 12,
       "min": 6,
       "max": 18,
@@ -47,10 +52,27 @@
       "role": "choice",
       "note": "PMOS-pair inversion"
     },
-    { "name": "L_n", "value": 0.5e-6, "min": 0.18e-6, "max": 2e-6, "unit": "m", "role": "choice" },
-    { "name": "L_p", "value": 0.5e-6, "min": 0.18e-6, "max": 2e-6, "unit": "m", "role": "choice" },
+    {
+      "name": "L_n",
+      "label": "L of n",
+      "value": 0.5e-6,
+      "min": 0.18e-6,
+      "max": 2e-6,
+      "unit": "m",
+      "role": "choice"
+    },
+    {
+      "name": "L_p",
+      "label": "L of p",
+      "value": 0.5e-6,
+      "min": 0.18e-6,
+      "max": 2e-6,
+      "unit": "m",
+      "role": "choice"
+    },
     {
       "name": "vds_n",
+      "label": "V_DS of n",
       "value": 0.6,
       "min": 0.15,
       "max": 1.2,
@@ -61,6 +83,7 @@
     },
     {
       "name": "vds_p",
+      "label": "V_DS of p",
       "value": 0.6,
       "min": 0.15,
       "max": 1.2,
@@ -85,6 +108,7 @@
     },
     {
       "name": "p_sign",
+      "label": "V_DS sign of p",
       "value": 1,
       "unit": "1",
       "role": "spec",
@@ -110,6 +134,8 @@
         "checks": [
           {
             "id": "feasible-inversion",
+            "label": "gm/ID within the table",
+            "unit": "1/V",
             "kind": "physical",
             "lhs": "gx",
             "op": "<=",
@@ -143,6 +169,8 @@
         "checks": [
           {
             "id": "feasible-inversion",
+            "label": "gm/ID within the table",
+            "unit": "1/V",
             "kind": "physical",
             "lhs": "gx",
             "op": "<=",
@@ -219,6 +247,7 @@
   "checks": [
     {
       "id": "no-dead-zone",
+      "label": "no CM dead zone",
       "kind": "physical",
       "lhs": "cm_p_max",
       "op": ">=",
@@ -227,6 +256,7 @@
     },
     {
       "id": "gm-flatness",
+      "label": "gm flatness",
       "kind": "advisory",
       "lhs": "gm_ratio",
       "op": "<=",

@@ -5,6 +5,7 @@
   "params": [
     {
       "name": "I_pre",
+      "label": "preamp current",
       "value": 5e-5,
       "min": 5e-6,
       "max": 5e-4,
@@ -14,6 +15,7 @@
     },
     {
       "name": "gm_id_pre",
+      "label": "gm/ID of pre",
       "value": 15,
       "min": 6,
       "max": 20,
@@ -23,6 +25,7 @@
     },
     {
       "name": "L_pre",
+      "label": "L of pre",
       "value": 5e-7,
       "min": 1.8e-7,
       "max": 2e-6,
@@ -31,6 +34,7 @@
     },
     {
       "name": "vds_pre",
+      "label": "V_DS of pre",
       "value": 0.6,
       "unit": "V",
       "role": "spec",
@@ -39,6 +43,7 @@
     },
     {
       "name": "R_L",
+      "label": "load resistor",
       "value": 2e4,
       "min": 1e3,
       "max": 2e5,
@@ -62,6 +67,7 @@
     },
     {
       "name": "avt",
+      "label": "Pelgrom A_VT",
       "value": 5e-9,
       "unit": "V*m",
       "role": "spec",
@@ -69,6 +75,7 @@
     },
     {
       "name": "abeta",
+      "label": "Pelgrom A_β",
       "value": 1e-8,
       "unit": "m",
       "role": "spec",
@@ -76,6 +83,7 @@
     },
     {
       "name": "vos_target",
+      "label": "offset",
       "value": 5e-3,
       "unit": "V",
       "role": "spec",
@@ -83,13 +91,16 @@
     },
     {
       "name": "A_pre_min",
+      "label": "preamp gain",
       "value": 5,
       "unit": "V/V",
+      "displayUnit": "dB",
       "role": "spec",
       "note": "minimum preamp gain to suppress the latch offset and kickback"
     },
     {
       "name": "tau_budget",
+      "label": "recovery time",
       "value": 1e-9,
       "unit": "s",
       "role": "spec",
@@ -144,6 +155,8 @@
   "checks": [
     {
       "id": "feasible-inversion",
+      "label": "gm/ID within the table",
+      "unit": "1/V",
       "kind": "physical",
       "lhs": "gm_id_pre",
       "op": "<=",
@@ -152,6 +165,7 @@
     },
     {
       "id": "offset-spec",
+      "label": "offset",
       "kind": "spec",
       "lhs": "vos_total",
       "op": "<=",
@@ -160,6 +174,7 @@
     },
     {
       "id": "preamp-gain",
+      "label": "preamp gain",
       "kind": "advisory",
       "lhs": "A_pre",
       "op": ">=",
@@ -168,6 +183,7 @@
     },
     {
       "id": "recovery-delay",
+      "label": "recovery delay",
       "kind": "advisory",
       "lhs": "tau_pre",
       "op": "<=",

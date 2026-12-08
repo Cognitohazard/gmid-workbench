@@ -194,6 +194,10 @@ export function sanitizeSheet(
         else dropField(pp.role !== undefined, `params[${i}].role`);
         if (typeof pp.note === 'string') out.note = pp.note;
         else dropField(pp.note !== undefined, `params[${i}].note`);
+        for (const k of ['label', 'displayUnit'] as const) {
+          if (typeof pp[k] === 'string' && pp[k] !== '') out[k] = pp[k];
+          else dropField(pp[k] !== undefined, `params[${i}].${k}`);
+        }
         // Load-bearing, not cosmetic: dropping solveFor silently reverts a solved bias loop to
         // a hand-tuned estimate, which is exactly the wrong answer the field exists to prevent.
         if (typeof pp.solveFor === 'string' && pp.solveFor !== '') out.solveFor = pp.solveFor;
@@ -263,6 +267,10 @@ export function sanitizeSheet(
         else dropField(rr.tolPct !== undefined, `checks[${i}].tolPct`);
         if (typeof rr.justification === 'string') out.justification = rr.justification;
         else dropField(rr.justification !== undefined, `checks[${i}].justification`);
+        for (const k of ['label', 'unit', 'displayUnit'] as const) {
+          if (typeof rr[k] === 'string' && rr[k] !== '') out[k] = rr[k];
+          else dropField(rr[k] !== undefined, `checks[${i}].${k}`);
+        }
         if (typeof rr.note === 'string') out.note = rr.note;
         else dropField(rr.note !== undefined, `checks[${i}].note`);
         return [out];

@@ -5,6 +5,7 @@
   "params": [
     {
       "name": "I_in",
+      "label": "input current",
       "value": 20e-6,
       "unit": "A",
       "role": "spec",
@@ -13,6 +14,7 @@
     },
     {
       "name": "K",
+      "label": "mirror ratio",
       "value": 4,
       "min": 1,
       "max": 16,
@@ -22,6 +24,7 @@
     },
     {
       "name": "VDD",
+      "label": "supply",
       "value": 1.8,
       "unit": "V",
       "role": "spec",
@@ -30,6 +33,7 @@
     },
     {
       "name": "V_out",
+      "label": "output level",
       "value": 1.1,
       "min": 0.05,
       "max": 1.6,
@@ -50,6 +54,7 @@
     },
     {
       "name": "L",
+      "label": "length",
       "value": 1e-6,
       "min": 0.18e-6,
       "max": 2e-6,
@@ -59,6 +64,7 @@
     },
     {
       "name": "L_c",
+      "label": "L of c",
       "value": 1e-6,
       "min": 0.18e-6,
       "max": 2e-6,
@@ -68,6 +74,7 @@
     },
     {
       "name": "gm_id_m",
+      "label": "gm/ID of m",
       "value": 8,
       "min": 4,
       "max": 14,
@@ -77,6 +84,7 @@
     },
     {
       "name": "gm_id_c",
+      "label": "gm/ID of c",
       "value": 8,
       "min": 4,
       "max": 14,
@@ -86,6 +94,7 @@
     },
     {
       "name": "v_margin",
+      "label": "output headroom margin",
       "value": 0.05,
       "unit": "V",
       "role": "spec",
@@ -93,6 +102,7 @@
     },
     {
       "name": "avt",
+      "label": "Pelgrom A_VT",
       "value": 5e-9,
       "unit": "V*m",
       "role": "spec",
@@ -100,6 +110,7 @@
     },
     {
       "name": "abeta",
+      "label": "Pelgrom A_β",
       "value": 1e-8,
       "unit": "m",
       "role": "spec",
@@ -107,6 +118,7 @@
     },
     {
       "name": "err_target",
+      "label": "gain-error budget",
       "value": 0.05,
       "unit": "1",
       "role": "spec",
@@ -114,6 +126,7 @@
     },
     {
       "name": "match_target",
+      "label": "mismatch budget",
       "value": 0.05,
       "unit": "1",
       "role": "spec",
@@ -128,15 +141,23 @@
         "description": "The bottom reference device, diode-connected at the input current — the one device on this sheet whose current is typed. Its drain is its gate, so its drain voltage is its own gate-source voltage, read off the table with nothing estimated. It publishes its width and its gate voltage, which is all the output mirror device needs to copy it; the output cascode holds that device's drain within tens of millivolts of this one's.",
         "polarity": "n",
         "params": [
-          { "name": "I_ref", "value": 20e-6, "unit": "A", "role": "spec" },
-          { "name": "L_r", "value": 1e-6, "unit": "m", "role": "choice" },
-          { "name": "gm_id_r", "value": 8, "unit": "1/V", "role": "choice" }
+          {
+            "name": "I_ref",
+            "label": "reference current",
+            "value": 20e-6,
+            "unit": "A",
+            "role": "spec"
+          },
+          { "name": "L_r", "label": "L of r", "value": 1e-6, "unit": "m", "role": "choice" },
+          { "name": "gm_id_r", "label": "gm/ID of r", "value": 8, "unit": "1/V", "role": "choice" }
         ],
         "givens": { "L": "L_r", "id": "I_ref", "gm_id": "gm_id_r", "diode": true },
         "equations": [],
         "checks": [
           {
             "id": "feasible-inversion",
+            "label": "gm/ID within the table",
+            "unit": "1/V",
             "kind": "physical",
             "lhs": "gm_id_r",
             "op": "<=",
@@ -159,11 +180,24 @@
         "description": "The diode-connected cascode stacked on the reference device, carrying the same reference current, read from that device rather than typed. Its source stands on the reference device's drain rather than the bulk, so its body bias is declared as that node's voltage - the reference diode's own drop - rather than defaulted to zero, which would understate its threshold. Its vgs adds to the bottom device's to set the top of the reference stack, which is the gate of both cascodes; the output cascode takes K times its width.",
         "polarity": "n",
         "params": [
-          { "name": "I_ref", "value": 20e-6, "unit": "A", "role": "spec" },
-          { "name": "L_rc", "value": 1e-6, "unit": "m", "role": "choice" },
-          { "name": "gm_id_rc", "value": 8, "unit": "1/V", "role": "choice" },
+          {
+            "name": "I_ref",
+            "label": "reference current",
+            "value": 20e-6,
+            "unit": "A",
+            "role": "spec"
+          },
+          { "name": "L_rc", "label": "L of rc", "value": 1e-6, "unit": "m", "role": "choice" },
+          {
+            "name": "gm_id_rc",
+            "label": "gm/ID of rc",
+            "value": 8,
+            "unit": "1/V",
+            "role": "choice"
+          },
           {
             "name": "vsb_rc",
+            "label": "V_SB of rc",
             "value": 0.7,
             "unit": "V",
             "role": "spec",
@@ -181,6 +215,8 @@
         "checks": [
           {
             "id": "feasible-inversion",
+            "label": "gm/ID within the table",
+            "unit": "1/V",
             "kind": "physical",
             "lhs": "gm_id_rc",
             "op": "<=",
@@ -206,6 +242,7 @@
         "params": [
           {
             "name": "W_o",
+            "label": "W of o",
             "value": 4e-6,
             "unit": "m",
             "role": "spec",
@@ -213,14 +250,16 @@
           },
           {
             "name": "vgs_o",
+            "label": "V_GS of o",
             "value": 0.7,
             "unit": "V",
             "role": "spec",
             "note": "the reference device's gate voltage — the gate wire the two share"
           },
-          { "name": "L_o", "value": 1e-6, "unit": "m", "role": "choice" },
+          { "name": "L_o", "label": "L of o", "value": 1e-6, "unit": "m", "role": "choice" },
           {
             "name": "vds_o",
+            "label": "V_DS of o",
             "value": 0.7,
             "unit": "V",
             "role": "spec",
@@ -310,6 +349,8 @@
   "checks": [
     {
       "id": "feasible-inversion",
+      "label": "gm/ID within the table",
+      "unit": "1/V",
       "kind": "physical",
       "lhs": "gm_id_c",
       "op": "<=",
@@ -318,6 +359,7 @@
     },
     {
       "id": "compliance",
+      "label": "output compliance",
       "kind": "physical",
       "lhs": "V_out",
       "op": ">=",
@@ -326,6 +368,7 @@
     },
     {
       "id": "systematic-error",
+      "label": "systematic error",
       "kind": "spec",
       "lhs": "abs(sys_err)",
       "op": "<=",
@@ -334,6 +377,7 @@
     },
     {
       "id": "random-matching",
+      "label": "random mismatch",
       "kind": "spec",
       "lhs": "sigma_ratio",
       "op": "<=",
@@ -341,6 +385,7 @@
     },
     {
       "id": "ref-stack-headroom",
+      "label": "reference-stack headroom",
       "kind": "advisory",
       "lhs": "v_in_ref",
       "op": "<=",

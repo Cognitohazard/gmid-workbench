@@ -1,7 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { test, expect, type Locator } from '@playwright/test';
 import { loadDemo, confirmImport, setPickerBound } from './helpers';
-import { parseEng, parseSI } from '../../src/index';
 
 const SCREENS = 'e2e/__screens__';
 
@@ -57,7 +56,8 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
   const spec: [string, string, string][] = [
     ['VDD', '1.8', '1.8 V'],
     ['CL', '2p', '2 pF'],
-    ['Av_target', '40', '40'],
+    // Gain is typed in dB (its display unit); 32.04 dB is the 40 V/V the engine reads.
+    ['Av_target', '32.04', '32 dB'],
     ['GBW_target', '1e7', '10 MHz'],
   ];
   for (const [name, typed, shown] of spec) {
@@ -121,20 +121,16 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
   // failure should read as "no knob was reported", not as a locator timeout on a value read.
   await expect(knob).toBeVisible();
   const knobName = await knob.getAttribute('data-knob');
-  const knobValue = (await knob.innerText()).split('=')[1];
+  const knobValue = await knob.locator('.kv').innerText();
   expect(knobValue).toBeTruthy();
 
   await row.locator('button.open').click();
   await expect(page.locator('.grid .panel')).toHaveCount(7);
   const opened = page.locator('.grid .panel').nth(6);
   await expect(opened.locator('.shead strong')).toHaveText('Two-stage Miller OTA');
-  // The row reads the knob in SPICE notation, the field in SI form with its unit: the same number.
+  // The row reads the knob as the field does, through the one formatter: the same text.
   const knobField = opened.locator(`.svar[data-param="${knobName}"]`);
-  const knobUnit = (await knobField.locator('.vn i').count())
-    ? await knobField.locator('.vn i').innerText()
-    : undefined;
-  const fieldValue = parseSI(await knobField.locator('.num').inputValue(), knobUnit);
-  expect(fieldValue / parseEng(knobValue)).toBeCloseTo(1, 3);
+  await expect(knobField.locator('.num')).toHaveValue(knobValue);
   await expect(opened.locator('.svar[data-param="VDD"] .num')).toHaveValue('1.8 V');
   await expect(opened.locator('.svar[data-param="CL"] .num')).toHaveValue('2 pF');
 

@@ -5,6 +5,7 @@
   "params": [
     {
       "name": "T_s",
+      "label": "clock period",
       "value": 2e-8,
       "unit": "s",
       "role": "spec",
@@ -26,16 +27,39 @@
     },
     {
       "name": "beta",
+      "label": "feedback factor",
       "value": 0.5,
       "unit": "1",
       "role": "spec",
       "note": "feedback factor; typically Cf/(Cs+Cf) for an SC gain stage"
     },
-    { "name": "Cs", "value": 2e-12, "unit": "F", "role": "spec", "note": "sampling cap" },
-    { "name": "Cf", "value": 5e-13, "unit": "F", "role": "spec", "note": "feedback cap" },
-    { "name": "CL", "value": 1e-12, "unit": "F", "role": "spec", "note": "explicit load cap" },
+    {
+      "name": "Cs",
+      "label": "sampling capacitor",
+      "value": 2e-12,
+      "unit": "F",
+      "role": "spec",
+      "note": "sampling cap"
+    },
+    {
+      "name": "Cf",
+      "label": "feedback capacitor",
+      "value": 5e-13,
+      "unit": "F",
+      "role": "spec",
+      "note": "feedback cap"
+    },
+    {
+      "name": "CL",
+      "label": "load capacitance",
+      "value": 1e-12,
+      "unit": "F",
+      "role": "spec",
+      "note": "explicit load cap"
+    },
     {
       "name": "V_step",
+      "label": "output step",
       "value": 0.5,
       "unit": "V",
       "role": "spec",
@@ -52,6 +76,7 @@
     },
     {
       "name": "gm_id_in",
+      "label": "gm/ID of in",
       "value": 12,
       "min": 6,
       "max": 18,
@@ -61,6 +86,7 @@
     },
     {
       "name": "L_in",
+      "label": "L of in",
       "value": 5e-7,
       "min": 1.8e-7,
       "max": 2e-6,
@@ -69,6 +95,7 @@
     },
     {
       "name": "vds_in",
+      "label": "V_DS of in",
       "value": 0.9,
       "unit": "V",
       "role": "spec",
@@ -77,6 +104,7 @@
     },
     {
       "name": "ft_margin",
+      "label": "fT margin",
       "value": 5,
       "min": 2,
       "max": 20,
@@ -95,9 +123,15 @@
         "params": [
           { "name": "GBW_c", "value": 1e8, "unit": "Hz", "role": "spec" },
           { "name": "CLeff_c", "value": 1.4e-12, "unit": "F", "role": "spec" },
-          { "name": "gm_id_c", "value": 12, "unit": "1/V", "role": "choice" },
-          { "name": "L_c", "value": 5e-7, "unit": "m", "role": "choice" },
-          { "name": "vds_c", "value": 0.9, "unit": "V", "role": "spec" }
+          {
+            "name": "gm_id_c",
+            "label": "gm/ID of c",
+            "value": 12,
+            "unit": "1/V",
+            "role": "choice"
+          },
+          { "name": "L_c", "label": "L of c", "value": 5e-7, "unit": "m", "role": "choice" },
+          { "name": "vds_c", "label": "V_DS of c", "value": 0.9, "unit": "V", "role": "spec" }
         ],
         "givens": {
           "L": "L_c",
@@ -110,6 +144,8 @@
         "checks": [
           {
             "id": "feasible-inversion",
+            "label": "gm/ID within the table",
+            "unit": "1/V",
             "kind": "physical",
             "lhs": "gm_id_c",
             "op": "<=",
@@ -183,6 +219,7 @@
   "checks": [
     {
       "id": "device-fast-enough",
+      "label": "device fT",
       "kind": "advisory",
       "lhs": "ft_in",
       "op": ">=",

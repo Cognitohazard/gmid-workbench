@@ -1,15 +1,13 @@
 // Numeric-entry and margin formatting shared by the panels. Presentation only: parsing and
 // formatting live in the core, and these are the idioms every panel wraps them in.
 
-import { formatQuantity, parseSI, MARGIN_PCT_CAP } from '@gmid/mostab-core';
+import { formatDisplay, parseDisplay, MARGIN_PCT_CAP } from '@gmid/mostab-core';
 
-/** How a field shows its value: engineering notation with SI prefixes, a space and the unit
- *  ("750 mV", "3.168 MHz"), editable or read-only alike; a ratio reads as the number alone.
- *  parseSI reads it back. */
-export const fieldText = (v: number, unit?: string): string =>
-  unit !== undefined && RATIO_UNITS.has(unit) ? formatQuantity(v) : formatQuantity(v, unit);
-/** Units a ratio is read in: its value reads as the number alone, the unit beside the field. */
-const RATIO_UNITS: ReadonlySet<string> = new Set(['1', '1/V', 'V/V']);
+/** How a field shows its value: in its display unit where it has one ("23.5 dB", "5 V/µs"),
+ *  else engineering notation with SI prefixes, a space and the unit ("750 mV", "3.168 MHz"),
+ *  editable or read-only alike; a ratio reads as the number alone. commitEng reads it back. */
+export const fieldText = (v: number, unit?: string, display?: string): string =>
+  formatDisplay(v, unit, display, true);
 
 /** The reason shown under each field marked invalid. */
 const reasons = new WeakMap<HTMLInputElement, HTMLElement>();
@@ -79,6 +77,7 @@ export function commitEng(
   set: (v: number | null) => void,
   clearable = false,
   unit?: string,
+  display?: string,
 ): void {
   const raw = el.value.trim();
   if (raw === '' && clearable) {
@@ -87,14 +86,14 @@ export function commitEng(
     return;
   }
   try {
-    const v = parseSI(raw, unit);
+    const v = parseDisplay(raw, unit, display);
     markInvalid(el, null);
-    el.value = fieldText(v, unit);
+    el.value = fieldText(v, unit, display);
     set(v);
   } catch (e) {
     markInvalid(
       el,
-      `${(e as Error).message}${current === undefined ? '' : `; still ${fieldText(current, unit)}`}`,
+      `${(e as Error).message}${current === undefined ? '' : `; still ${fieldText(current, unit, display)}`}`,
     );
   }
 }

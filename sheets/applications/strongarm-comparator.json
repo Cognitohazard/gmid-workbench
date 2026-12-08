@@ -5,6 +5,7 @@
   "params": [
     {
       "name": "C_int",
+      "label": "integrating capacitor",
       "value": 2e-14,
       "unit": "F",
       "role": "spec",
@@ -19,6 +20,7 @@
     },
     {
       "name": "I_int",
+      "label": "integration current",
       "value": 2e-5,
       "min": 2e-6,
       "max": 2e-4,
@@ -28,6 +30,7 @@
     },
     {
       "name": "gm_id_in",
+      "label": "gm/ID of in",
       "value": 12,
       "min": 6,
       "max": 18,
@@ -37,6 +40,7 @@
     },
     {
       "name": "L_in",
+      "label": "L of in",
       "value": 5e-7,
       "min": 1.8e-7,
       "max": 2e-6,
@@ -45,6 +49,7 @@
     },
     {
       "name": "vds_in",
+      "label": "V_DS of in",
       "value": 0.6,
       "unit": "V",
       "role": "spec",
@@ -53,6 +58,7 @@
     },
     {
       "name": "avt",
+      "label": "Pelgrom A_VT",
       "value": 5e-9,
       "unit": "V*m",
       "role": "spec",
@@ -60,6 +66,7 @@
     },
     {
       "name": "abeta",
+      "label": "Pelgrom A_β",
       "value": 1e-8,
       "unit": "m",
       "role": "spec",
@@ -67,6 +74,7 @@
     },
     {
       "name": "vos_target",
+      "label": "offset",
       "value": 1e-2,
       "unit": "V",
       "role": "spec",
@@ -74,6 +82,7 @@
     },
     {
       "name": "noise_target",
+      "label": "noise budget",
       "value": 1e-3,
       "unit": "V",
       "role": "spec",
@@ -88,6 +97,7 @@
     },
     {
       "name": "V_logic",
+      "label": "logic level",
       "value": 0.9,
       "unit": "V",
       "role": "spec",
@@ -95,6 +105,7 @@
     },
     {
       "name": "T_clk_half",
+      "label": "half clock period",
       "value": 1e-9,
       "unit": "s",
       "role": "spec",
@@ -102,6 +113,7 @@
     },
     {
       "name": "vstar_floor",
+      "label": "V* floor",
       "value": 0.1,
       "unit": "V",
       "role": "spec",
@@ -150,6 +162,8 @@
   "checks": [
     {
       "id": "feasible-inversion",
+      "label": "gm/ID within the table",
+      "unit": "1/V",
       "kind": "physical",
       "lhs": "gm_id_in",
       "op": "<=",
@@ -158,6 +172,7 @@
     },
     {
       "id": "headroom",
+      "label": "headroom",
       "kind": "physical",
       "lhs": "vstar",
       "op": ">=",
@@ -166,6 +181,7 @@
     },
     {
       "id": "offset-spec",
+      "label": "offset",
       "kind": "spec",
       "lhs": "vos",
       "op": "<=",
@@ -174,6 +190,7 @@
     },
     {
       "id": "noise-spec",
+      "label": "noise",
       "kind": "advisory",
       "lhs": "sigma_n",
       "op": "<=",
@@ -182,6 +199,7 @@
     },
     {
       "id": "decision-time",
+      "label": "decision time",
       "kind": "advisory",
       "lhs": "t_decide",
       "op": "<=",

@@ -9,6 +9,7 @@
     lookup,
     subsample,
     formatQuantity,
+    quantityLabel,
     parseSI,
     noiseLabel,
     noiseSource,
@@ -514,21 +515,8 @@
 
   // The chart's header: what it plots, and the slice of the table it is read at — the device and
   // every bias held fixed — so a screenshot or an exported image carries both.
-  const TITLES: Readonly<Record<string, string>> = {
-    id_w: 'Current density',
-    ft: 'Transit frequency',
-    gm_gds: 'Intrinsic gain',
-    av0: 'Intrinsic gain',
-    vstar: 'Overdrive voltage V*',
-    vnth_m: 'Input-referred thermal noise',
-    vnth: 'Input-referred thermal noise',
-    id: 'Drain current',
-    gm: 'Transconductance',
-    gm_id: 'Transconductance efficiency',
-    vgs: 'Gate–source voltage',
-  };
   const chartTitle = $derived(
-    TITLES[cfg.yExpr] ?? `${qPlain(cfg.yExpr)} against ${qPlain(cfg.xExpr)}`,
+    quantityLabel(cfg.yExpr) ?? `${qPlain(cfg.yExpr)} against ${qPlain(cfg.xExpr)}`,
   );
   /** The slice, as label and value pairs after the device: each bias held fixed. */
   const sliceParts = $derived(

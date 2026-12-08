@@ -3,17 +3,27 @@
   "description": "The bare differential-pair transconductor sized by half-circuit: one input device, the tail source under it, and the diode-connected reference that biases the tail. Biased from the TAIL NODE and entered from the COMMON MODE, exactly like the 5T OTA: the pair's source sits at $V_{tail}$ (its body bias), its drain-source voltage is $V_{out} - V_{tail}$, and the tail device's drop IS the tail node — nothing iterated, no estimate to retune. The currents are stated the way the circuit sets them: only the bias reference is programmed, with $I_{tail}$; the tail device shares that reference's gate and width, so what it delivers is $I_{tail}$ less the mirror's drain-voltage error; and each side of the pair carries half of what the tail delivers. Held fixed and asked about at another process condition, the design therefore moves as the silicon would — one programmed current, with every other device following it through a shared gate or a shared node. A design constraint places the tail node: the engine searches $V_{tail}$ in its range until the produced $CM_{in} = V_{tail} + V_{GS}$ equals the $CM_{dc}$ the application presents; sweep $CM_{dc}$ to trace the common-mode axis. No gate is a port: the two inputs are held at $CM_{dc}$, and the two drains at $V_{out,dc}$, the level the undrawn load sets. The load is left abstract — a spec conductance gds_load_est (its inverse is the load resistance $R_L$) — so this sheet sizes the input stage independently of whatever mirror, resistor, or cascode terminates the drains. The common-mode gain and CMRR are estimate-grade (the tail output conductance sets them); a real CMRR also depends on drain-load and layout mismatch, so trust the sim for sign-off.",
   "polarity": "n",
   "params": [
-    { "name": "VDD", "value": 1.8, "unit": "V", "role": "spec", "class": "independent" },
-    { "name": "CL", "value": 2e-12, "unit": "F", "role": "spec" },
+    {
+      "name": "VDD",
+      "label": "supply",
+      "value": 1.8,
+      "unit": "V",
+      "role": "spec",
+      "class": "independent"
+    },
+    { "name": "CL", "label": "load capacitance", "value": 2e-12, "unit": "F", "role": "spec" },
     {
       "name": "Av_target",
+      "label": "gain",
       "value": 20,
       "unit": "V/V",
+      "displayUnit": "dB",
       "role": "spec",
       "note": "DC gain target: 20 (26 dB) is the range of a bare half-micron pair at moderate inversion, the class of a preamplifier or an open-loop transconductor. An example, to be replaced with the design's own spec"
     },
     {
       "name": "GBW_target",
+      "label": "GBW",
       "value": 8e6,
       "unit": "Hz",
       "role": "spec",
@@ -21,13 +31,16 @@
     },
     {
       "name": "SR_target",
+      "label": "slew rate",
       "value": 5e6,
       "unit": "V/s",
+      "displayUnit": "V/µs",
       "role": "spec",
       "note": "slew-rate target: the tail current into the 2 pF load; 5 V/us moves a 0.5 V step in 100 ns and leaves a 20 uA tail some margin. An example, to be replaced with the design's own spec"
     },
     {
       "name": "vn_target",
+      "label": "input noise",
       "value": 25e-9,
       "unit": "V/sqrt(Hz)",
       "role": "spec",
@@ -35,6 +48,7 @@
     },
     {
       "name": "vos_target",
+      "label": "offset",
       "value": 9e-3,
       "unit": "V",
       "role": "spec",
@@ -49,6 +63,7 @@
     },
     {
       "name": "CM_lo",
+      "label": "input CM from",
       "value": 1.0,
       "unit": "V",
       "role": "spec",
@@ -57,6 +72,7 @@
     },
     {
       "name": "CM_hi",
+      "label": "input CM to",
       "value": 1.15,
       "unit": "V",
       "role": "spec",
@@ -65,6 +81,7 @@
     },
     {
       "name": "CM_dc",
+      "label": "input CM",
       "value": 1.05,
       "min": 0.7,
       "max": 1.3,
@@ -75,6 +92,7 @@
     },
     {
       "name": "V_out_dc",
+      "label": "output DC level",
       "value": 0.9,
       "unit": "V",
       "role": "spec",
@@ -83,6 +101,7 @@
     },
     {
       "name": "V_tail",
+      "label": "tail node",
       "value": 0.33,
       "min": 0.1,
       "max": 0.8,
@@ -91,10 +110,25 @@
       "designConstraint": { "lhs": "CM_in", "rhs": "CM_dc" },
       "note": "the tail node — the one free bias variable, solved rather than set: the engine searches between min and max (the range it is searched in, not slider bounds) until the produced common mode equals CM_dc. The shown value is where it landed"
     },
-    { "name": "avt", "value": 5e-9, "unit": "V*m", "role": "spec", "note": "Pelgrom A_VT" },
-    { "name": "abeta", "value": 1e-8, "unit": "m", "role": "spec", "note": "Pelgrom A_beta" },
+    {
+      "name": "avt",
+      "label": "Pelgrom A_VT",
+      "value": 5e-9,
+      "unit": "V*m",
+      "role": "spec",
+      "note": "Pelgrom A_VT"
+    },
+    {
+      "name": "abeta",
+      "label": "Pelgrom A_β",
+      "value": 1e-8,
+      "unit": "m",
+      "role": "spec",
+      "note": "Pelgrom A_beta"
+    },
     {
       "name": "I_tail",
+      "label": "tail current",
       "value": 20e-6,
       "min": 2e-6,
       "max": 200e-6,
@@ -105,6 +139,7 @@
     },
     {
       "name": "gm_id_in",
+      "label": "gm/ID of in",
       "value": 12,
       "min": 6,
       "max": 18,
@@ -114,6 +149,7 @@
     },
     {
       "name": "gm_id_tail",
+      "label": "gm/ID of tail",
       "value": 10,
       "min": 4,
       "max": 16,
@@ -121,9 +157,18 @@
       "role": "choice",
       "note": "inversion level of the bias reference, which the tail device inherits through the shared gate: higher V* costs CM-low headroom but tightens the current source"
     },
-    { "name": "L_in", "value": 0.5e-6, "min": 0.18e-6, "max": 2e-6, "unit": "m", "role": "choice" },
+    {
+      "name": "L_in",
+      "label": "L of in",
+      "value": 0.5e-6,
+      "min": 0.18e-6,
+      "max": 2e-6,
+      "unit": "m",
+      "role": "choice"
+    },
     {
       "name": "L_tail",
+      "label": "L of tail",
       "value": 0.5e-6,
       "min": 0.18e-6,
       "max": 2e-6,
@@ -148,6 +193,7 @@
         "params": [
           {
             "name": "W_t",
+            "label": "W of t",
             "value": 1e-6,
             "unit": "m",
             "role": "spec",
@@ -155,14 +201,16 @@
           },
           {
             "name": "vgs_t",
+            "label": "V_GS of t",
             "value": 0.6,
             "unit": "V",
             "role": "spec",
             "note": "the bias reference's gate voltage — the gate wire the two share"
           },
-          { "name": "L_t", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          { "name": "L_t", "label": "L of t", "value": 0.5e-6, "unit": "m", "role": "choice" },
           {
             "name": "vds_t",
+            "label": "V_DS of t",
             "value": 0.33,
             "unit": "V",
             "role": "spec",
@@ -195,11 +243,23 @@
         "description": "Half-circuit input device carrying half of what the tail device delivers. Its source sits at the tail node — that is its body bias — and its drain at V_out_dc, so its drain-source voltage is what is left between them.",
         "polarity": "n",
         "params": [
-          { "name": "I_half", "value": 10e-6, "unit": "A", "role": "spec" },
-          { "name": "L_i", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gm_id_i", "value": 12, "unit": "1/V", "role": "choice" },
-          { "name": "vds_i", "value": 0.57, "unit": "V", "role": "spec" },
-          { "name": "vsb_i", "value": 0.33, "unit": "V", "role": "spec" }
+          {
+            "name": "I_half",
+            "label": "current of half",
+            "value": 10e-6,
+            "unit": "A",
+            "role": "spec"
+          },
+          { "name": "L_i", "label": "L of i", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          {
+            "name": "gm_id_i",
+            "label": "gm/ID of i",
+            "value": 12,
+            "unit": "1/V",
+            "role": "choice"
+          },
+          { "name": "vds_i", "label": "V_DS of i", "value": 0.57, "unit": "V", "role": "spec" },
+          { "name": "vsb_i", "label": "V_SB of i", "value": 0.33, "unit": "V", "role": "spec" }
         ],
         "givens": {
           "L": "L_i",
@@ -213,6 +273,8 @@
         "checks": [
           {
             "id": "feasible-inversion",
+            "label": "gm/ID within the table",
+            "unit": "1/V",
             "kind": "physical",
             "lhs": "gm_id_i",
             "op": "<=",
@@ -310,20 +372,50 @@
     }
   ],
   "checks": [
-    { "id": "gain-spec", "kind": "spec", "lhs": "Av", "op": ">=", "rhs": "Av_target" },
-    { "id": "gbw-spec", "kind": "advisory", "lhs": "GBW", "op": ">=", "rhs": "GBW_target" },
-    { "id": "sr-spec", "kind": "spec", "lhs": "SR", "op": ">=", "rhs": "SR_target" },
+    {
+      "id": "gain-spec",
+      "label": "gain",
+      "kind": "spec",
+      "lhs": "Av",
+      "op": ">=",
+      "rhs": "Av_target"
+    },
+    {
+      "id": "gbw-spec",
+      "label": "GBW",
+      "kind": "advisory",
+      "lhs": "GBW",
+      "op": ">=",
+      "rhs": "GBW_target"
+    },
+    {
+      "id": "sr-spec",
+      "label": "slew rate",
+      "kind": "spec",
+      "lhs": "SR",
+      "op": ">=",
+      "rhs": "SR_target"
+    },
     {
       "id": "noise-spec",
+      "label": "noise",
       "kind": "advisory",
       "lhs": "vn_in",
       "op": "<=",
       "rhs": "vn_target",
       "note": "reads each device's thermal noise from the table where the table carries it, and the gamma = 1 estimate where it does not; it stays advisory because a sheet cannot know which table it will be evaluated on, and the simulator owns noise sign-off"
     },
-    { "id": "offset-spec", "kind": "spec", "lhs": "vos", "op": "<=", "rhs": "vos_target" },
+    {
+      "id": "offset-spec",
+      "label": "offset",
+      "kind": "spec",
+      "lhs": "vos",
+      "op": "<=",
+      "rhs": "vos_target"
+    },
     {
       "id": "cm-not-below",
+      "label": "CM not below",
       "kind": "physical",
       "lhs": "CM_in",
       "op": ">=",
@@ -332,6 +424,7 @@
     },
     {
       "id": "cm-not-above",
+      "label": "CM not above",
       "kind": "physical",
       "lhs": "CM_hi",
       "op": ">=",
@@ -340,6 +433,8 @@
     },
     {
       "id": "input-sat-margin",
+      "label": "input headroom",
+      "unit": "V",
       "kind": "advisory",
       "lhs": "V_out_dc - V_tail - in__vdsat",
       "op": ">=",
@@ -348,6 +443,7 @@
     },
     {
       "id": "cmrr-spec",
+      "label": "CMRR",
       "kind": "advisory",
       "lhs": "CMRR",
       "op": ">=",

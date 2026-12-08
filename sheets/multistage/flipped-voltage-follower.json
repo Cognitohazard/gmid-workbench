@@ -3,9 +3,17 @@
   "description": "The flipped voltage follower (FVF): a source follower whose bias current is held constant by a shunt feedback device, so the input device's gate-source voltage barely moves and the buffer is highly linear with very low output resistance. Because the current through the input device is fixed, its $V_{GS}$ is constant and the output tracks the input with little level-shift variation — the reason the FVF is the workhorse buffer inside low-dropout regulators and switched-capacitor drivers. The feedback device closes a local loop that multiplies the follower's already-low output resistance down to $R_{out} \\approx g_{ds,in}/((g_{m,in} + g_{mb,in})*g_{m,fb})$, the body term entering because the output is the input device's source. This sheet sizes the DC operating point and low-frequency output resistance; the local loop's stability is a small-signal AC check the simulator owns. One current is typed, the bias source's $I_{in}$ into node X: the input device carries it down to the output, and the feedback device, the only other device on the output node, carries the same current on to ground. The branch's internal node is derived rather than declared: node X is the feedback device's gate, one gate-source voltage above its grounded source, and the input device's drain-source voltage is whatever remains of that above the output. Deriving it is also what makes the sheet state the cell's real output ceiling — see V_out. The input gate is held at $V_{out}$ plus the input device's $V_{GS}$, the input level the application presents, so no gate is a port. The output level is stated at the design point and carries a hold: where the design is held at another condition, the input gate stays at that level and the output is solved again under it. On the demo NMOS table both devices size against the same data.",
   "polarity": "n",
   "params": [
-    { "name": "VDD", "value": 1.8, "unit": "V", "role": "spec", "class": "independent" },
+    {
+      "name": "VDD",
+      "label": "supply",
+      "value": 1.8,
+      "unit": "V",
+      "role": "spec",
+      "class": "independent"
+    },
     {
       "name": "V_out",
+      "label": "output level",
       "value": 0.3,
       "min": 0.1,
       "max": 0.4,
@@ -16,6 +24,7 @@
     },
     {
       "name": "Rout_target",
+      "label": "output resistance",
       "value": 100,
       "unit": "ohm",
       "role": "spec",
@@ -23,6 +32,7 @@
     },
     {
       "name": "I_in",
+      "label": "input current",
       "value": 50e-6,
       "min": 5e-6,
       "max": 500e-6,
@@ -33,6 +43,7 @@
     },
     {
       "name": "gm_id_in",
+      "label": "gm/ID of in",
       "value": 10,
       "min": 6,
       "max": 18,
@@ -42,6 +53,7 @@
     },
     {
       "name": "gm_id_fb",
+      "label": "gm/ID of fb",
       "value": 10,
       "min": 6,
       "max": 18,
@@ -49,8 +61,24 @@
       "role": "choice",
       "note": "feedback device inversion: at the branch current I_in it sets gm_fb, hence the loop gain"
     },
-    { "name": "L_in", "value": 0.5e-6, "min": 0.18e-6, "max": 2e-6, "unit": "m", "role": "choice" },
-    { "name": "L_fb", "value": 0.5e-6, "min": 0.18e-6, "max": 2e-6, "unit": "m", "role": "choice" }
+    {
+      "name": "L_in",
+      "label": "L of in",
+      "value": 0.5e-6,
+      "min": 0.18e-6,
+      "max": 2e-6,
+      "unit": "m",
+      "role": "choice"
+    },
+    {
+      "name": "L_fb",
+      "label": "L of fb",
+      "value": 0.5e-6,
+      "min": 0.18e-6,
+      "max": 2e-6,
+      "unit": "m",
+      "role": "choice"
+    }
   ],
   "blocks": [
     {
@@ -70,6 +98,8 @@
         "checks": [
           {
             "id": "feasible-inversion",
+            "label": "gm/ID within the table",
+            "unit": "1/V",
             "kind": "physical",
             "lhs": "gx",
             "op": "<=",
@@ -106,6 +136,8 @@
         "checks": [
           {
             "id": "feasible-inversion",
+            "label": "gm/ID within the table",
+            "unit": "1/V",
             "kind": "physical",
             "lhs": "gx",
             "op": "<=",
@@ -172,6 +204,7 @@
   "checks": [
     {
       "id": "rout-spec",
+      "label": "output resistance",
       "kind": "spec",
       "lhs": "Rout",
       "op": "<=",
@@ -180,6 +213,7 @@
     },
     {
       "id": "branch-headroom",
+      "label": "branch headroom",
       "kind": "physical",
       "lhs": "VDD",
       "op": ">=",

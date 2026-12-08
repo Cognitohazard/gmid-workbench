@@ -292,6 +292,8 @@ export interface ImportHints {
 /** Definition of a canonical base quantity. */
 export interface BaseQuantity {
   readonly key: string; // canonical, lower-case, e.g. "gm", "id", "vgs"
+  /** What the quantity is, in words, as a chart is titled ("Transit frequency"). */
+  readonly label?: string;
   readonly unit: string; // SI unit string, e.g. "S", "A", "V", "F"
   readonly required: boolean;
   readonly axis?: boolean; // true if it is a sweep axis (vgs, l, vds, vsb)
@@ -349,6 +351,8 @@ export interface DerivedFallback {
 /** Definition of a derived quantity as an expression over the base namespace. */
 export interface DerivedQuantity {
   readonly key: string; // e.g. "gm_id", "ft", "vstar"
+  /** What the quantity is, in words, as a chart is titled ("Transit frequency"). */
+  readonly label?: string;
   readonly expr: string; // closed-form over base quantities + constants, e.g. "gm/id"
   readonly unit: string;
   /** Lesser forms in order of preference, each tried only when everything before it cannot be

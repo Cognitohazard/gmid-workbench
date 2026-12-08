@@ -3,17 +3,27 @@
   "description": "A single-ended folded cascode, drawn at rest: the input pair steers current into two folding nodes, and a cascoded branch on each side carries what is left of each folding source's current down to a cascoded NMOS current mirror, whose output side is the high-impedance output. The feedback the application closes around it holds the output at $V_{out,dc}$, and the two inputs sit apart by whatever offset that takes. The mirror is the low-voltage kind: its two devices share a gate, and that gate is the diode side's output node — where the diode side's PMOS and NMOS cascodes meet — so that node sits one mirror $V_{GS}$ above ground while the output sits at $V_{out,dc}$. The two sides therefore do not sit at the same voltages, and every device below the tail is drawn on its own side. It is the branch-current bookkeeping showcase. The tail is drawn the way the circuit sets it: only the bias reference is programmed, with $I_{tail}$; the tail device shares its gate and width and delivers the programmed current less the mirror's drain-voltage error, and the pair's two transistors are one width, each carrying its own share of what the tail delivers. The folding current sources are mirror outputs of a PMOS bias line derived from the same reference, as one reference programs a whole chip's bias: an NMOS mirror output on the reference's gate wire, $K_p$ times its width, sinks its current from a diode-connected PMOS, and the output side's folding source sits on that diode's gate at $K_b$ times its width. The PMOS gate wire's level is solved, by a one-unknown search on that level, so that the NMOS device's drain voltage is the diode's, the one current both carry. The folding source's current, about $K_b K_p I_{tail}$, is read from the table at its own drain voltage, and its partner on the diode side shares its gate and width, so its current is read the same way at its own. On each side the cascoded branch carries the fold current, the folding source's current less the pair transistor's: on the output side that is $I_{fold}$; on the diode side it is what the mirror's diode side carries, and the mirror's output side shares its gate and width, so what it pulls from the output is read from the table at its own drain voltage. The share is solved by a design constraint so that the currents at the output node balance, and the difference between the two pair transistors' gate-source voltages is reported as the systematic offset. The fold current is a real design knob, set by the two ratios: it must be at least the input device's current, so that when slewing steers the whole tail current into one folding node the branch there never starves, but the folding current sources add input-referred noise, so more fold current trades noise for slew headroom. Gain is the pair's transconductance times the folded-cascode output resistance, read on the output side; unlike the telescopic it separates the input CM range from the output swing, at the cost of the extra branch current and its noise. The stack is parameterized by its NODES: the tail node is solved by a design constraint so the produced $CM_{in}$ equals $CM_{dc}$; the gates of the cascodes are bias lines both sides share, each a diode-connected device at a low inversion level carrying its own programmed current — an NMOS one strong-inversion $V_{GS}$ above ground for the NMOS cascodes, a PMOS one the same below the supply for the PMOS cascodes. The output side's folding node $V_{fold}$ and mirror-drain node $V_c$ are solved under those gates by design constraints, and so are the diode side's two nodes, so wherever the design is held the nodes move with the devices; the knobs that place them are the bias diodes' inversion levels. Every bias gate is drawn, so the only ports are the two input gates, which the application drives. Every device $V_{DS}$ is a subtraction between adjacent nodes and every source-above-bulk device carries its true body bias, so the drops close each branch by construction.",
   "polarity": "n",
   "params": [
-    { "name": "VDD", "value": 1.8, "unit": "V", "role": "spec", "class": "independent" },
-    { "name": "CL", "value": 2e-12, "unit": "F", "role": "spec" },
+    {
+      "name": "VDD",
+      "label": "supply",
+      "value": 1.8,
+      "unit": "V",
+      "role": "spec",
+      "class": "independent"
+    },
+    { "name": "CL", "label": "load capacitance", "value": 2e-12, "unit": "F", "role": "spec" },
     {
       "name": "Av_target",
+      "label": "gain",
       "value": 300,
       "unit": "V/V",
+      "displayUnit": "dB",
       "role": "spec",
       "note": "DC gain target: 300 (about 50 dB) is what one cascoded stage reaches at these lengths without gain boosting, about 8-bit static accuracy in unity feedback, the class of a switched-capacitor integrator or sample-and-hold of moderate precision. An example, to be replaced with the design's own spec"
     },
     {
       "name": "GBW_target",
+      "label": "GBW",
       "value": 8e6,
       "unit": "Hz",
       "role": "spec",
@@ -21,13 +31,16 @@
     },
     {
       "name": "SR_target",
+      "label": "slew rate",
       "value": 5e6,
       "unit": "V/s",
+      "displayUnit": "V/µs",
       "role": "spec",
       "note": "slew-rate target: the tail current into the 2 pF load; 5 V/us moves a 0.5 V step in 100 ns, the range of a low-power single-stage OTA at a 20 uA tail. An example, to be replaced with the design's own spec"
     },
     {
       "name": "vn_target",
+      "label": "input noise",
       "value": 40e-9,
       "unit": "V/sqrt(Hz)",
       "role": "spec",
@@ -35,6 +48,7 @@
     },
     {
       "name": "vos_target",
+      "label": "offset",
       "value": 12e-3,
       "unit": "V",
       "role": "spec",
@@ -42,6 +56,7 @@
     },
     {
       "name": "CM_lo",
+      "label": "input CM from",
       "value": 1.0,
       "unit": "V",
       "role": "spec",
@@ -50,6 +65,7 @@
     },
     {
       "name": "CM_hi",
+      "label": "input CM to",
       "value": 1.45,
       "unit": "V",
       "role": "spec",
@@ -58,6 +74,7 @@
     },
     {
       "name": "CM_dc",
+      "label": "input CM",
       "value": 1.05,
       "min": 0.7,
       "max": 1.3,
@@ -68,6 +85,7 @@
     },
     {
       "name": "V_out_dc",
+      "label": "output DC level",
       "value": 0.9,
       "unit": "V",
       "role": "spec",
@@ -76,6 +94,7 @@
     },
     {
       "name": "V_tail",
+      "label": "tail node",
       "value": 0.4,
       "min": 0.1,
       "max": 0.8,
@@ -129,6 +148,7 @@
     },
     {
       "name": "out_share",
+      "label": "output-side share",
       "value": 0.5,
       "min": 0.01,
       "max": 0.99,
@@ -147,10 +167,25 @@
       "solveFor": "pbias__V_b",
       "note": "the PMOS bias line: the gate wire the folding sources share, which is the PMOS bias diode's drain and the drain of the NMOS mirror output that sinks its current. Solved, not set: that NMOS device's current depends on its drain voltage, the diode's gate-source voltage depends on that current, and the wire sits one diode drop below the supply, so the engine searches for the level at which the two agree. It is searched between ground and the supply, the range the wiring puts the wire in; the stored value is never read"
     },
-    { "name": "avt", "value": 5e-9, "unit": "V*m", "role": "spec", "note": "Pelgrom A_VT" },
-    { "name": "abeta", "value": 1e-8, "unit": "m", "role": "spec", "note": "Pelgrom A_beta" },
+    {
+      "name": "avt",
+      "label": "Pelgrom A_VT",
+      "value": 5e-9,
+      "unit": "V*m",
+      "role": "spec",
+      "note": "Pelgrom A_VT"
+    },
+    {
+      "name": "abeta",
+      "label": "Pelgrom A_β",
+      "value": 1e-8,
+      "unit": "m",
+      "role": "spec",
+      "note": "Pelgrom A_beta"
+    },
     {
       "name": "sign_p",
+      "label": "V_DS sign of p",
       "value": 1,
       "unit": "1",
       "role": "spec",
@@ -159,6 +194,7 @@
     },
     {
       "name": "I_tail",
+      "label": "tail current",
       "value": 20e-6,
       "min": 2e-6,
       "max": 200e-6,
@@ -187,6 +223,7 @@
     },
     {
       "name": "gm_id_cbn",
+      "label": "gm/ID of cbn",
       "value": 3.6,
       "min": 2.5,
       "max": 12,
@@ -196,6 +233,7 @@
     },
     {
       "name": "I_cbn",
+      "label": "current of cbn",
       "value": 5e-6,
       "unit": "A",
       "role": "choice",
@@ -204,6 +242,7 @@
     },
     {
       "name": "gm_id_cbp",
+      "label": "gm/ID of cbp",
       "value": 3,
       "min": 2.5,
       "max": 12,
@@ -213,6 +252,7 @@
     },
     {
       "name": "I_cbp",
+      "label": "current of cbp",
       "value": 5e-6,
       "unit": "A",
       "role": "choice",
@@ -221,6 +261,7 @@
     },
     {
       "name": "gm_id_in",
+      "label": "gm/ID of in",
       "value": 14,
       "min": 6,
       "max": 18,
@@ -230,6 +271,7 @@
     },
     {
       "name": "gm_id_casc",
+      "label": "gm/ID of casc",
       "value": 10,
       "min": 4,
       "max": 16,
@@ -239,6 +281,7 @@
     },
     {
       "name": "gm_id_cs",
+      "label": "gm/ID of cs",
       "value": 8,
       "min": 4,
       "max": 14,
@@ -248,6 +291,7 @@
     },
     {
       "name": "L_in",
+      "label": "L of in",
       "value": 1e-6,
       "min": 0.18e-6,
       "max": 2e-6,
@@ -257,6 +301,7 @@
     },
     {
       "name": "L_casc",
+      "label": "L of casc",
       "value": 0.5e-6,
       "min": 0.18e-6,
       "max": 2e-6,
@@ -265,6 +310,7 @@
     },
     {
       "name": "L_cs",
+      "label": "L of cs",
       "value": 1e-6,
       "min": 0.18e-6,
       "max": 2e-6,
@@ -274,6 +320,7 @@
     },
     {
       "name": "gm_id_tail",
+      "label": "gm/ID of tail",
       "value": 8,
       "min": 4,
       "max": 14,
@@ -283,6 +330,7 @@
     },
     {
       "name": "L_tail",
+      "label": "L of tail",
       "value": 0.5e-6,
       "min": 0.18e-6,
       "max": 2e-6,
@@ -337,6 +385,7 @@
         "params": [
           {
             "name": "W_t",
+            "label": "W of t",
             "value": 1e-6,
             "unit": "m",
             "role": "spec",
@@ -344,6 +393,7 @@
           },
           {
             "name": "vgs_t",
+            "label": "V_GS of t",
             "value": 0.6,
             "unit": "V",
             "role": "spec",
@@ -351,12 +401,14 @@
           },
           {
             "name": "L_t",
+            "label": "L of t",
             "value": 0.5e-6,
             "unit": "m",
             "role": "choice"
           },
           {
             "name": "vds_t",
+            "label": "V_DS of t",
             "value": 0.4,
             "unit": "V",
             "role": "spec",
@@ -389,11 +441,23 @@
         "description": "The pair transistor on the output side's folding node, sized at its share of what the tail delivers; it evaluates before the folding branch so the branch can read its current. It publishes its width, which its partner on the diode side copies, and its gate-source voltage, which differs from its partner's by the input offset that holds the output where it is.",
         "polarity": "n",
         "params": [
-          { "name": "I_side", "value": 10e-6, "unit": "A", "role": "spec" },
-          { "name": "L_i", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gm_id_i", "value": 14, "unit": "1/V", "role": "choice" },
-          { "name": "vds_i", "value": 1.05, "unit": "V", "role": "spec" },
-          { "name": "vsb_i", "value": 0.35, "unit": "V", "role": "spec" }
+          {
+            "name": "I_side",
+            "label": "current of side",
+            "value": 10e-6,
+            "unit": "A",
+            "role": "spec"
+          },
+          { "name": "L_i", "label": "L of i", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          {
+            "name": "gm_id_i",
+            "label": "gm/ID of i",
+            "value": 14,
+            "unit": "1/V",
+            "role": "choice"
+          },
+          { "name": "vds_i", "label": "V_DS of i", "value": 1.05, "unit": "V", "role": "spec" },
+          { "name": "vsb_i", "label": "V_SB of i", "value": 0.35, "unit": "V", "role": "spec" }
         ],
         "givens": {
           "L": "L_i",
@@ -407,6 +471,8 @@
         "checks": [
           {
             "id": "feasible-inversion",
+            "label": "gm/ID within the table",
+            "unit": "1/V",
             "kind": "physical",
             "lhs": "gm_id_i",
             "op": "<=",
@@ -433,6 +499,7 @@
         "params": [
           {
             "name": "W_p",
+            "label": "W of p",
             "value": 2e-6,
             "unit": "m",
             "role": "spec",
@@ -440,13 +507,14 @@
           },
           {
             "name": "vgs_p",
+            "label": "V_GS of p",
             "value": 0.7,
             "unit": "V",
             "role": "spec",
             "note": "the PMOS bias diode's gate voltage — the bias line the two share, in the sign convention of the diode's table"
           },
-          { "name": "L_p", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "vds_p", "value": 0.4, "unit": "V", "role": "spec" }
+          { "name": "L_p", "label": "L of p", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          { "name": "vds_p", "label": "V_DS of p", "value": 0.4, "unit": "V", "role": "spec" }
         ],
         "givens": {
           "L": "L_p",
@@ -474,11 +542,17 @@
         "description": "Cascodes the output side's folding current source; carries the fold current I_fold, the output side's folding-source current less the output-side pair transistor's. Its gm + gmb against the folding node's resistance sets the PMOS-side cascode boost. It publishes its width, which the diode-side cascode copies.",
         "polarity": "p",
         "params": [
-          { "name": "I_f", "value": 20e-6, "unit": "A", "role": "spec" },
-          { "name": "L_c", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gm_id_c", "value": 10, "unit": "1/V", "role": "choice" },
-          { "name": "vds_c", "value": 0.5, "unit": "V", "role": "spec" },
-          { "name": "vsb_c", "value": 0.4, "unit": "V", "role": "spec" }
+          { "name": "I_f", "label": "current of f", "value": 20e-6, "unit": "A", "role": "spec" },
+          { "name": "L_c", "label": "L of c", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          {
+            "name": "gm_id_c",
+            "label": "gm/ID of c",
+            "value": 10,
+            "unit": "1/V",
+            "role": "choice"
+          },
+          { "name": "vds_c", "label": "V_DS of c", "value": 0.5, "unit": "V", "role": "spec" },
+          { "name": "vsb_c", "label": "V_SB of c", "value": 0.4, "unit": "V", "role": "spec" }
         ],
         "givens": {
           "L": "L_c",
@@ -492,6 +566,8 @@
         "checks": [
           {
             "id": "feasible-inversion",
+            "label": "gm/ID within the table",
+            "unit": "1/V",
             "kind": "physical",
             "lhs": "gm_id_c",
             "op": "<=",
@@ -518,6 +594,7 @@
         "params": [
           {
             "name": "W_p",
+            "label": "W of p",
             "value": 2e-6,
             "unit": "m",
             "role": "spec",
@@ -525,13 +602,14 @@
           },
           {
             "name": "vgs_p",
+            "label": "V_GS of p",
             "value": 0.7,
             "unit": "V",
             "role": "spec",
             "note": "the output-side source's gate voltage — the bias line the two share, in the sign convention of that source's table"
           },
-          { "name": "L_p", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "vds_p", "value": 0.4, "unit": "V", "role": "spec" }
+          { "name": "L_p", "label": "L of p", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          { "name": "vds_p", "label": "V_DS of p", "value": 0.4, "unit": "V", "role": "spec" }
         ],
         "givens": {
           "L": "L_p",
@@ -561,6 +639,7 @@
         "params": [
           {
             "name": "W_i",
+            "label": "W of i",
             "value": 1e-6,
             "unit": "m",
             "role": "spec",
@@ -568,20 +647,22 @@
           },
           {
             "name": "I_side",
+            "label": "current of side",
             "value": 10e-6,
             "unit": "A",
             "role": "spec",
             "note": "what the tail delivers less the output-side transistor's share"
           },
-          { "name": "L_i", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          { "name": "L_i", "label": "L of i", "value": 0.5e-6, "unit": "m", "role": "choice" },
           {
             "name": "vds_i",
+            "label": "V_DS of i",
             "value": 1.05,
             "unit": "V",
             "role": "spec",
             "note": "from the tail node up to the diode side's folding node"
           },
-          { "name": "vsb_i", "value": 0.35, "unit": "V", "role": "spec" }
+          { "name": "vsb_i", "label": "V_SB of i", "value": 0.35, "unit": "V", "role": "spec" }
         ],
         "givens": {
           "L": "L_i",
@@ -611,10 +692,10 @@
         "description": "The diode side of the bottom mirror, carrying the diode side's fold current — its folding source's current less the diode-side pair transistor's. Its gate is the diode side's output node, where the two diode-side cascodes meet, so that node sits one $V_{GS}$ above ground, and its width and gate voltage are what the mirror's output side copies. Its drain is the diode side's NMOS internal node.",
         "polarity": "n",
         "params": [
-          { "name": "I_f", "value": 20e-6, "unit": "A", "role": "spec" },
-          { "name": "L_m", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gm_id_m", "value": 8, "unit": "1/V", "role": "choice" },
-          { "name": "vds_m", "value": 0.3, "unit": "V", "role": "spec" }
+          { "name": "I_f", "label": "current of f", "value": 20e-6, "unit": "A", "role": "spec" },
+          { "name": "L_m", "label": "L of m", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          { "name": "gm_id_m", "label": "gm/ID of m", "value": 8, "unit": "1/V", "role": "choice" },
+          { "name": "vds_m", "label": "V_DS of m", "value": 0.3, "unit": "V", "role": "spec" }
         ],
         "givens": {
           "L": "L_m",
@@ -627,6 +708,8 @@
         "checks": [
           {
             "id": "feasible-inversion",
+            "label": "gm/ID within the table",
+            "unit": "1/V",
             "kind": "physical",
             "lhs": "gm_id_m",
             "op": "<=",
@@ -652,6 +735,7 @@
         "params": [
           {
             "name": "W_m",
+            "label": "W of m",
             "value": 2e-6,
             "unit": "m",
             "role": "spec",
@@ -659,13 +743,14 @@
           },
           {
             "name": "vgs_m",
+            "label": "V_GS of m",
             "value": 0.7,
             "unit": "V",
             "role": "spec",
             "note": "the diode side's gate voltage — the gate the two share"
           },
-          { "name": "L_m", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "vds_m", "value": 0.3, "unit": "V", "role": "spec" }
+          { "name": "L_m", "label": "L of m", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          { "name": "vds_m", "label": "V_DS of m", "value": 0.3, "unit": "V", "role": "spec" }
         ],
         "givens": {
           "L": "L_m",
@@ -693,11 +778,17 @@
         "description": "Cascodes the mirror's output side and carries its current. Its gm + gmb against the mirror output device's ro sets the NMOS-side cascode boost. It publishes its width, which the diode-side cascode copies.",
         "polarity": "n",
         "params": [
-          { "name": "I_f", "value": 20e-6, "unit": "A", "role": "spec" },
-          { "name": "L_c", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gm_id_c", "value": 10, "unit": "1/V", "role": "choice" },
-          { "name": "vds_c", "value": 0.6, "unit": "V", "role": "spec" },
-          { "name": "vsb_c", "value": 0.3, "unit": "V", "role": "spec" }
+          { "name": "I_f", "label": "current of f", "value": 20e-6, "unit": "A", "role": "spec" },
+          { "name": "L_c", "label": "L of c", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          {
+            "name": "gm_id_c",
+            "label": "gm/ID of c",
+            "value": 10,
+            "unit": "1/V",
+            "role": "choice"
+          },
+          { "name": "vds_c", "label": "V_DS of c", "value": 0.6, "unit": "V", "role": "spec" },
+          { "name": "vsb_c", "label": "V_SB of c", "value": 0.3, "unit": "V", "role": "spec" }
         ],
         "givens": {
           "L": "L_c",
@@ -711,6 +802,8 @@
         "checks": [
           {
             "id": "feasible-inversion",
+            "label": "gm/ID within the table",
+            "unit": "1/V",
             "kind": "physical",
             "lhs": "gm_id_c",
             "op": "<=",
@@ -737,15 +830,16 @@
         "params": [
           {
             "name": "W_c",
+            "label": "W of c",
             "value": 2e-6,
             "unit": "m",
             "role": "spec",
             "note": "the output-side cascode's width"
           },
-          { "name": "I_f", "value": 20e-6, "unit": "A", "role": "spec" },
-          { "name": "L_c", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "vds_c", "value": 0.4, "unit": "V", "role": "spec" },
-          { "name": "vsb_c", "value": 0.3, "unit": "V", "role": "spec" }
+          { "name": "I_f", "label": "current of f", "value": 20e-6, "unit": "A", "role": "spec" },
+          { "name": "L_c", "label": "L of c", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          { "name": "vds_c", "label": "V_DS of c", "value": 0.4, "unit": "V", "role": "spec" },
+          { "name": "vsb_c", "label": "V_SB of c", "value": 0.3, "unit": "V", "role": "spec" }
         ],
         "givens": {
           "L": "L_c",
@@ -777,15 +871,16 @@
         "params": [
           {
             "name": "W_c",
+            "label": "W of c",
             "value": 2e-6,
             "unit": "m",
             "role": "spec",
             "note": "the output-side cascode's width"
           },
-          { "name": "I_f", "value": 20e-6, "unit": "A", "role": "spec" },
-          { "name": "L_c", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "vds_c", "value": 0.7, "unit": "V", "role": "spec" },
-          { "name": "vsb_c", "value": 0.4, "unit": "V", "role": "spec" }
+          { "name": "I_f", "label": "current of f", "value": 20e-6, "unit": "A", "role": "spec" },
+          { "name": "L_c", "label": "L of c", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          { "name": "vds_c", "label": "V_DS of c", "value": 0.7, "unit": "V", "role": "spec" },
+          { "name": "vsb_c", "label": "V_SB of c", "value": 0.4, "unit": "V", "role": "spec" }
         ],
         "givens": {
           "L": "L_c",
@@ -903,11 +998,33 @@
     }
   ],
   "checks": [
-    { "id": "gain-spec", "kind": "spec", "lhs": "Av", "op": ">=", "rhs": "Av_target" },
-    { "id": "gbw-spec", "kind": "advisory", "lhs": "GBW", "op": ">=", "rhs": "GBW_target" },
-    { "id": "sr-spec", "kind": "spec", "lhs": "SR", "op": ">=", "rhs": "SR_target" },
+    {
+      "id": "gain-spec",
+      "label": "gain",
+      "kind": "spec",
+      "lhs": "Av",
+      "op": ">=",
+      "rhs": "Av_target"
+    },
+    {
+      "id": "gbw-spec",
+      "label": "GBW",
+      "kind": "advisory",
+      "lhs": "GBW",
+      "op": ">=",
+      "rhs": "GBW_target"
+    },
+    {
+      "id": "sr-spec",
+      "label": "slew rate",
+      "kind": "spec",
+      "lhs": "SR",
+      "op": ">=",
+      "rhs": "SR_target"
+    },
     {
       "id": "fold-current",
+      "label": "fold current",
       "kind": "physical",
       "lhs": "I_fold",
       "op": ">=",
@@ -916,15 +1033,24 @@
     },
     {
       "id": "noise-spec",
+      "label": "noise",
       "kind": "advisory",
       "lhs": "vn_in",
       "op": "<=",
       "rhs": "vn_target",
       "note": "reads each device's thermal noise from the table where the table carries it, and the gamma = 1 estimate where it does not; it stays advisory because a sheet cannot know which table it will be evaluated on, and the simulator owns noise sign-off"
     },
-    { "id": "offset-spec", "kind": "spec", "lhs": "vos", "op": "<=", "rhs": "vos_target" },
+    {
+      "id": "offset-spec",
+      "label": "offset",
+      "kind": "spec",
+      "lhs": "vos",
+      "op": "<=",
+      "rhs": "vos_target"
+    },
     {
       "id": "cm-not-below",
+      "label": "CM not below",
       "kind": "physical",
       "lhs": "CM_in",
       "op": ">=",
@@ -933,6 +1059,7 @@
     },
     {
       "id": "cm-not-above",
+      "label": "CM not above",
       "kind": "physical",
       "lhs": "CM_hi",
       "op": ">=",
