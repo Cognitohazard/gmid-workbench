@@ -8,16 +8,23 @@ test('the QA summary is one line that opens and closes on click', async ({ page 
   await loadDemo(page);
   const qa = page.locator('[data-qa]');
   const toggle = qa.locator('[data-qa-toggle]');
-  // The demo table has findings, so the summary opens to them.
-  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-  await expect(toggle).toContainText('nmos_demo');
+  // The demo table has findings: the summary says so in its one line, and stays closed until it
+  // is clicked.
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await expect(toggle).toContainText(
     '1 table checked · nmos_demo · tt · 27°C: 1 warning (4 lengths)',
   );
-  // The count matches the list: the four lengths are one folded line.
-  await expect(page.locator('[data-qa] .qalist [data-rule]')).toHaveCount(1);
+  await expect(toggle).toContainText('click to open');
+  await expect(qa.locator('.qalist')).toBeHidden();
+  // Closed, it is one line: the mock's QA row is about 30 px, and two lines would be far taller.
+  expect((await qa.boundingBox())!.height).toBeLessThanOrEqual(30);
+
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   await expect(toggle).toContainText('click to close');
   await expect(qa.locator('.qalist')).toBeVisible();
+  // The count matches the list: the four lengths are one folded line.
+  await expect(page.locator('[data-qa] .qalist [data-rule]')).toHaveCount(1);
   // The four findings, one per length, read as one line that lists the lengths, quantities
   // typeset and lengths in engineering notation; the rule's code is data, not words.
   const line = qa.locator('.qalist .w[data-rule="no-saturation"]');
@@ -31,15 +38,57 @@ test('the QA summary is one line that opens and closes on click', async ({ page 
 
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  await expect(toggle).toContainText('click to open');
   await expect(qa.locator('.qalist')).toBeHidden();
-  // Closed, it is one line: the mock's QA row is about 30 px, and two lines would be far taller.
-  expect((await qa.boundingBox())!.height).toBeLessThanOrEqual(30);
 
   // The keyboard opens it again.
   await toggle.focus();
   await page.keyboard.press('Enter');
   await expect(qa.locator('.qalist')).toBeVisible();
+});
+
+test('the QA summary stays one line when several tables warn; opened, its lines read from the left', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/');
+  await loadDemo(page);
+  // A second table with findings of its own, read now: the bench has warnings on both.
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/sample.mostab.csv');
+  await confirmImport(page);
+  const qa = page.locator('[data-qa]');
+  const toggle = qa.locator('[data-qa-toggle]');
+  await expect(toggle).toContainText('2 tables checked');
+  await expect(toggle).toContainText('1 other table has warnings');
+  // Still one closed line: nothing pushes the views down until the reader asks.
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(qa.locator('.qalist')).toBeHidden();
+  expect((await qa.boundingBox())!.height).toBeLessThanOrEqual(30);
+  const tabs = page.locator('.approw');
+  const below = (await tabs.boundingBox())!.y;
+
+  // Opened, every line starts at the list's left edge: the findings, the link to the other
+  // table, and the provenance of the table read now, which is a short note, not a table.
+  await toggle.click();
+  const lines = qa.locator('.qalist > .w');
+  await expect(lines.first()).toBeVisible();
+  const left = (await lines.first().boundingBox())!.x;
+  const other = qa.locator('[data-qa-other]');
+  await expect(other).toHaveCount(1);
+  const box = (await other.boundingBox())!;
+  expect(Math.abs(box.x - left)).toBeLessThan(2);
+  const text = await other.evaluate((el) => {
+    const r = document.createRange();
+    r.selectNodeContents(el);
+    return r.getBoundingClientRect().x;
+  });
+  expect(Math.abs(text - left)).toBeLessThan(2);
+  const prov = qa.locator('[data-provenance]');
+  expect(Math.abs((await prov.boundingBox())!.x - left)).toBeLessThan(2);
+  expect((await prov.boundingBox())!.height).toBeLessThanOrEqual(40);
+  // It moves the views down only while it is open.
+  expect((await tabs.boundingBox())!.y).toBeGreaterThan(below);
+  await toggle.click();
+  await expect.poll(async () => (await tabs.boundingBox())!.y).toBe(below);
 });
 
 test('the views are 32 px tabs; the sizer and the picker each take the full width', async ({

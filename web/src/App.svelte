@@ -1517,7 +1517,10 @@
   const qaOthers = $derived(
     tables.flatMap((t, i) => (i !== activeIdx && t.warnings.length ? [{ i, t }] : [])),
   );
-  let qaOpen = $derived(qaItems.length > 0);
+  /** The QA summary is one line until it is clicked open, whatever it says: the count and the
+   *  warning mark say there is something to read, and the list never pushes the bench down on
+   *  its own. */
+  let qaOpen = $state(false);
   let fileInput = $state<HTMLInputElement>();
   let dashMenu = $state<HTMLDetailsElement>();
   /** A bias typed past the end of the tables' sweep, and the end it reads instead: said beside
@@ -2812,19 +2815,21 @@
   .grow {
     flex: 1 1 auto;
   }
-  /* The active table's provenance, at the end of the open QA list. */
+  /* The active table's provenance, at the end of the open QA list: one wrapping line of name and
+     value pairs, so it reads as a note and not as a table in the block. */
   .prov {
-    display: grid;
-    grid-template-columns: max-content minmax(0, 1fr);
-    gap: 0.15rem 0.7rem;
-    margin: var(--s-2) 0 0;
+    display: flex;
+    flex-wrap: wrap;
+    flex-basis: 100%;
+    gap: 0 0.3rem;
+    margin: var(--s-1) 0 0;
     font-size: 0.8125rem;
   }
   .prov dt {
     color: var(--faint);
   }
   .prov dd {
-    margin: 0;
+    margin: 0 0.6rem 0 0;
     overflow-wrap: anywhere;
   }
   .btn {
@@ -3023,6 +3028,7 @@
     border-left: 0;
   }
   .qaother {
+    text-align: left;
     font: inherit;
     background: none;
     border: 0;
