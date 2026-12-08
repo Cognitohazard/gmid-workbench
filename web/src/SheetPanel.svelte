@@ -3893,7 +3893,7 @@
       <PropertiesView
         view={propsShot.view}
         checkText={checkIdText}
-        isCheck={(n) => !!result?.checks.some((c) => c.id === n)}
+        isCheck={(n) => !!result && treeCheckResults(result).has(n)}
       />
     {/if}
 

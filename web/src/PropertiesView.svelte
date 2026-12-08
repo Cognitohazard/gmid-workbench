@@ -11,7 +11,7 @@
     type PropertySensitivities,
   } from '@gmid/mostab-core';
   import { CONTROL_HELP } from './help';
-  import { isRatioZero, qLabel, rowLabels, signedRatio } from './labels';
+  import { isRatioZero, qLabel, qPlain, rowLabels, signedRatio } from './labels';
   import Why from './Why.svelte';
 
   let {
@@ -95,7 +95,7 @@
     row: { relPerPct?: number; why?: string } | undefined,
     what: string,
   ): { text: string; why: string; zero: boolean } {
-    const of = `${c.key} of ${deviceWords(c.device)}`;
+    const of = `${showNames ? c.key : qPlain(c.key)} of ${deviceWords(c.device)}`;
     if (row?.relPerPct === 0) return { text: '·', why: `${what} does not read ${of}.`, zero: true };
     if (row?.relPerPct !== undefined)
       return {
@@ -179,7 +179,9 @@
                     <td class="none" data-empty-cell
                       ><Why
                         text={x.why}
-                        about="is {rowText(name)} empty for {c.key} of {deviceWords(c.device)}"
+                        about="is {rowText(name)} empty for {showNames
+                          ? c.key
+                          : qPlain(c.key)} of {deviceWords(c.device)}"
                       /></td
                     >
                   {/if}
@@ -201,7 +203,9 @@
                     <td class="none" data-empty-cell
                       ><Why
                         text={x.why}
-                        about="is {rowText(id)} empty for {c.key} of {deviceWords(c.device)}"
+                        about="is {rowText(id)} empty for {showNames
+                          ? c.key
+                          : qPlain(c.key)} of {deviceWords(c.device)}"
                       /></td
                     >
                   {/if}

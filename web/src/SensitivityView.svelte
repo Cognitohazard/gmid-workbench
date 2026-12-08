@@ -81,7 +81,7 @@
     const c = displayConversion(p?.unit, p?.displayUnit);
     if (!c) return spaced(fieldText(step, p?.unit));
     const d = c.to(v + step) - c.to(v);
-    return Number.isFinite(d) ? spaced(formatTick(d, 3)) : '';
+    return Number.isFinite(d) ? formatTick(d, 3) : '';
   };
 
   /** The requirement columns: the limiting check first, then every other top-level requirement

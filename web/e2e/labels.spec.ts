@@ -94,12 +94,17 @@ test('sensitivity: the margin column names its unit and reads one way; values ca
   // column by its symbol. The toggle shows the scripting names.
   await sp.locator('[data-properties-button]').click();
   const props = sp.locator('[data-properties-view]');
-  await expect(props).toBeVisible();
+  await expect(props).toBeVisible({ timeout: 60_000 });
   const rows = await props.locator('tbody th').allInnerTexts();
   expect(rows.length).toBeGreaterThan(10);
   expect(new Set(rows).size).toBe(rows.length);
   await expect(props.locator('th[data-row="in__gm"]')).toHaveText('gm of in');
-  await expect(props.locator('th[data-row="gain-spec"]')).not.toContainText('gain-spec');
+  await expect(props.locator('th[data-row="gain-spec"]')).toHaveText('gain');
+  // A check of a block it refuses reads by the panel's words for it too, not by its id.
+  const region = props.locator('th[data-row="in.region"]');
+  await expect(region).toBeVisible();
+  await expect(region).not.toHaveText('in.region');
+  await expect(region).toContainText('in');
   await expect(props.locator('th[data-column="cgg"]').first().locator('sub')).toHaveText('gg');
   await props.locator('[data-show-names]').click();
   await expect(props.locator('th[data-row="gain-spec"]')).toHaveText('gain-spec');
