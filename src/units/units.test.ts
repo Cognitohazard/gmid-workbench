@@ -131,7 +131,7 @@ describe('formatSI', () => {
     expect(formatSI(1.5e-6)).toBe('1.5µ');
     expect(formatSI(1e-3)).toBe('1m');
     expect(formatSI(0)).toBe('0');
-    expect(formatSI(-2.5e9)).toBe('-2.5G');
+    expect(formatSI(-2.5e9)).toBe('−2.5G');
   });
 });
 
@@ -141,7 +141,7 @@ describe('formatTick', () => {
     expect(formatTick(1e8)).toBe('100 M');
     expect(formatTick(1)).toBe('1');
     expect(formatTick(0)).toBe('0');
-    expect(formatTick(-2.5e-6)).toBe('-2.5 µ');
+    expect(formatTick(-2.5e-6)).toBe('−2.5 µ');
     expect(formatTick(1.23456e9)).toBe('1.23 G');
   });
 });
@@ -157,7 +157,7 @@ describe('formatAxisTicks', () => {
     ]);
     expect(formatAxisTicks([0, 2e-6, 4e-6, 6e-6])).toEqual(['0', '2 µ', '4 µ', '6 µ']);
     expect(formatAxisTicks([500e-6, 750e-6, 1e-3])).toEqual(['0.5 m', '0.75 m', '1 m']);
-    expect(formatAxisTicks([-20e-3, 0, 20e-3])).toEqual(['-20 m', '0', '20 m']);
+    expect(formatAxisTicks([-20e-3, 0, 20e-3])).toEqual(['−20 m', '0', '20 m']);
     expect(formatAxisTicks([1, NaN])).toEqual(['1', null]);
     expect(formatAxisTicks([2.7e-17, 0.2, 0.4])).toEqual(['0', '200 m', '400 m']);
     // A column of measured values keeps its figures: 66.0, not 66.
@@ -255,7 +255,7 @@ describe('parseSI', () => {
     expect(formatQuantity(0.517936, '1')).toBe('0.5179');
     expect(formatQuantity(12)).toBe('12');
     expect(formatQuantity(1500)).toBe('1500');
-    expect(formatQuantity(-0.04)).toBe('-0.04');
+    expect(formatQuantity(-0.04)).toBe('−0.04');
     expect(formatQuantity(2.5e-6)).toBe('2.5e-6');
     expect(formatQuantity(3.2e7)).toBe('3.2e7');
     expect(formatQuantity(0)).toBe('0');
@@ -263,9 +263,17 @@ describe('parseSI', () => {
     expect(formatQuantity(0.5179, 'A/A')).toBe('0.5179');
     // The form is chosen on the rounded number.
     expect(formatQuantity(999999.7)).toBe('1e6');
-    expect(formatQuantity(-999999.7)).toBe('-1e6');
+    expect(formatQuantity(-999999.7)).toBe('−1e6');
     expect(formatQuantity(0.00099996)).toBe('0.001');
     expect(plainNumber(0.5179, 0)).toBe('0.5');
+    // A negative reads with the true minus, and reads back through parseSI.
+    expect(formatQuantity(-38.96e-6, 'A')).toBe('−38.96 µA');
+    expect(parseSI('−38.96 µA', 'A')).toBeCloseTo(-38.96e-6, 12);
+    expect(parseSI(formatQuantity(-0.04), undefined)).toBe(-0.04);
+    // With trailing, every significant figure is written, so siblings read alike.
+    expect(formatQuantity(0.517, undefined, 4, true)).toBe('0.5170');
+    expect(formatQuantity(0.37, 'V', 4, true)).toBe('370.0 mV');
+    expect(formatQuantity(-2e-9, undefined, 3, true)).toBe('−2.00e-9');
   });
 
   it('reads back every formatQuantity output in its unit', () => {

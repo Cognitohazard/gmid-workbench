@@ -3,6 +3,7 @@ import {
   DERIVED_QUANTITIES,
   PROVIDE_SEP,
   formatQuantity,
+  plainNumber,
   spellUnit,
   quantityAvailability,
   simplificationLabel,
@@ -301,7 +302,7 @@ export function rowLabels(names: readonly string[]): Map<string, { html: string;
  *  `1/V` (an SI prefix on a reciprocal reads wrongly, so its number is written plainly), else as
  *  formatQuantity writes it — `500 nm`, `20 µA`. */
 export function valueWithUnit(v: number, unit: string): string {
-  if (unit.startsWith('1/')) return `${String(Number(v.toPrecision(4)))} /${unit.slice(2)}`;
+  if (unit.startsWith('1/')) return `${plainNumber(v, 4)} /${unit.slice(2)}`;
   return formatQuantity(v, unit);
 }
 

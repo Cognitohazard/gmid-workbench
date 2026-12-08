@@ -366,7 +366,7 @@
     const ticks = at
       .map((_, i) => ({
         at: pos[i],
-        text: (texts[i] ?? '').replace(/-/g, '−'),
+        text: texts[i] ?? '',
         // A tick near an end of the plane is set inside it, so its label is not cut.
         edge: (pos[i] < 0.06 ? 'lo' : pos[i] > 0.94 ? 'hi' : '') as '' | 'lo' | 'hi',
       }))

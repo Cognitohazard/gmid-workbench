@@ -2743,7 +2743,7 @@ const heldAt = (vds: 'own-gate' | number | 'typed'): string =>
   vds === 'own-gate'
     ? SIMPLIFICATION_LABEL.gate
     : typeof vds === 'number' && Number.isFinite(vds)
-      ? `${Number(vds.toPrecision(4))} V`
+      ? `${withMinus(String(Number(vds.toPrecision(4))))} V`
       : SIMPLIFICATION_LABEL.typed;
 
 /** A declaration by its label inside an engine sentence, which takes no bracketed aside: "drain

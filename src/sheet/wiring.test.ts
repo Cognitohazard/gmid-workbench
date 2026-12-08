@@ -604,7 +604,7 @@ describe('the current balance at held wires and lone terminals', () => {
     expect(r.nodes!.balance.find((b) => b.wire === 't')).toMatchObject({ held: true });
     const raised = wiring(r).find((w) => w.message.startsWith('wire "t" is held'))!;
     // Currents read with an SI prefix: I = 10 µA.
-    expect(raised.message).toContain('an ideal source supplies 10 µA (m.s 10 µA, tail.d -20 µA;');
+    expect(raised.message).toContain('an ideal source supplies 10 µA (m.s 10 µA, tail.d −20 µA;');
     expect(r.nodes!.state).toBe('checked-with-findings');
   });
 

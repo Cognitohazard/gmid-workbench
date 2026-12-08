@@ -34,7 +34,7 @@ describe('display units', () => {
 
   it('writes a gain that has no dB in its own unit', () => {
     expect(formatDisplay(0, 'V/V', 'dB')).toBe('0 V/V');
-    expect(formatDisplay(-2, 'V/V', 'dB', true)).toBe('-2 V/V');
+    expect(formatDisplay(-2, 'V/V', 'dB', true)).toBe('−2 V/V');
   });
 
   it('reads an ASCII u for µ, and a value typed in its own unit', () => {

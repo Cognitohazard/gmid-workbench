@@ -501,7 +501,7 @@
     if (!r || wc === undefined || r.W / wc < 1.5) return null;
     const nf = Math.round(r.W / wc);
     const pct = ((nf * wc) / r.W - 1) * 100;
-    return { nf, wc, W: nf * wc, pctText: `${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%` };
+    return { nf, wc, W: nf * wc, pctText: `${pct >= 0 ? '+' : '−'}${Math.abs(pct).toFixed(1)}%` };
   });
 
   // One-click handoff of the sized numbers (engineering notation, one name per line —
