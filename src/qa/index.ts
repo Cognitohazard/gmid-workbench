@@ -1125,7 +1125,7 @@ export function validateDeviceConditions(f: CharacterizedDevice): QAWarning[] {
     out.push({
       rule: 'device-duplicate-condition',
       severity: 'error',
-      message: `${n} loaded tables claim "${f.device}" at ${label} — nothing evaluates at an ambiguous condition; remove one or replace it explicitly`,
+      message: `${n} loaded tables claim "${f.device}" at ${label} — nothing evaluates at an ambiguous condition; remove all but one of them, or replace it explicitly`,
       location: label,
     });
   }

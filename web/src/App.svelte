@@ -1445,7 +1445,7 @@
         severity: 'error',
         message:
           f.unresolvedNominal === 'ambiguous'
-            ? `the designated nominal condition of ${f.device} is claimed by two tables — remove one`
+            ? `the designated nominal condition of ${f.device} is claimed by more than one table — remove all but one of them`
             : `the designated nominal condition of ${f.device} is not loaded — choose one`,
       });
     else if (multi && f.nominalSource === 'none')

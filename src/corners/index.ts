@@ -1274,7 +1274,7 @@ export function canProjectAt(
     return {
       kind: 'ambiguous-condition',
       device: device.device,
-      message: `several loaded tables claim "${device.device}" at ${conditionLabelIn(device, key)} — remove one or replace it explicitly`,
+      message: `several loaded tables claim "${device.device}" at ${conditionLabelIn(device, key)} — remove all but one of them, or replace it explicitly`,
     };
   }
   if (!tableAt(device, key)) {
