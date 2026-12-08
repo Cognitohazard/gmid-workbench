@@ -830,6 +830,10 @@ group('the message standard, as a test reads it', () => {
     ])
       expect(standardProblems(line)).toContain('opens with a label and a colon');
     expect(standardProblems(Array(21).fill('word').join(' '))).toContain('more than 20 words');
+    // A separator between words is not a word of its own.
+    expect(standardProblems(`${Array(20).fill('word').join(' ')} · —`)).not.toContain(
+      'more than 20 words',
+    );
   });
 });
 

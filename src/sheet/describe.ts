@@ -466,7 +466,12 @@ export function standardProblems(line: string | Line): string[] {
   const has = (re: RegExp, what: string): void => {
     if (re.test(text)) out.push(what);
   };
-  if (text.trim().split(/\s+/).length > 20) out.push('more than 20 words');
+  // A word holds a letter or a digit; a separator such as "·" or a dash is not one.
+  const words = text
+    .trim()
+    .split(/\s+/)
+    .filter((w) => /[\p{L}\p{N}]/u.test(w));
+  if (words.length > 20) out.push('more than 20 words');
   const label = /^[^\s:]+(?: [^\s:]+){0,3}:\s/;
   has(label, 'opens with a label and a colon');
   if (!label.test(text)) has(/:\s/, 'a colon inside the line');
