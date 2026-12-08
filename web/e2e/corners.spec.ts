@@ -459,7 +459,7 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   // Every check row says where that check is tightest over the points measured: the gain target
   // is missed where the design is held, at its own operating point.
   await expect(sp.locator('[data-worst-at="gain-spec"]')).toContainText(
-    /^worst −\d+\u00a0% at ss · −40\u00a0°C$/,
+    /^worst −\d+\u00a0% at ss\u00a0·\u00a0−40\u00a0°C$/,
   );
   // The tightest margin over the set names its check; no hard check sits exactly on its limit
   // here, so the line names none.
@@ -503,6 +503,8 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   await sp.locator('[data-corner-base]').selectOption({ label: 'ss · −40 °C' });
   await expect(sp.locator('.scorntab')).toHaveCount(0);
   await expect(sp.locator('.scond')).toHaveText('at ss · −40 °C');
+  // The condition never breaks inside: its spaces are no-break spaces.
+  expect(await sp.locator('.scond').textContent()).toContain('ss\u00a0·\u00a0−40\u00a0°C');
   // Sized at a corner, the badge says so: this is not the nominal design.
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
   await expect(sp.locator('[data-badge-stamp]')).toHaveText('sized at ss · −40 °C');

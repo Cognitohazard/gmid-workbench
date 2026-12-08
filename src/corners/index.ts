@@ -43,6 +43,7 @@ import type {
   TableId,
 } from '../types';
 import { DEFAULT_TEMP_C } from '../constants';
+import { UNIT_SPACE } from '../units';
 
 export type { ConditionDimension, ConditionKey, ConditionValue } from '../types';
 export {
@@ -52,6 +53,7 @@ export {
   conditionPartText,
   conditionKeyOf,
   temperatureText,
+  CONDITION_SEP,
   conditionOf,
   dimensionName,
   sameCondition,
@@ -72,6 +74,7 @@ import {
   sameCondition,
   temperatureText,
   valueIn,
+  CONDITION_SEP,
 } from '../condition';
 import type {
   CheckKind,
@@ -180,7 +183,7 @@ function labelOf(of: TableId | ConditionKey | DeviceTable, shown: boolean): stri
   const noTemp = tempV !== undefined && filled.includes('temp');
   // The temperature with its unit: as a reader reads it when shown, else as the key spells it.
   const withUnit = shown ? temperatureText(tempV ?? '') : `${tempV} °C`;
-  const at = shown ? ' · ' : '@';
+  const at = shown ? CONDITION_SEP : '@';
   let head: string;
   if (corner === undefined)
     head = tempV === undefined ? '' : `${withUnit}${noTemp ? ' (assumed)' : ''}`;
@@ -196,7 +199,8 @@ function labelOf(of: TableId | ConditionKey | DeviceTable, shown: boolean): stri
     .map(([n, v]) => {
       const name = n.trim();
       const assumed = filled.includes(name) || filled.includes(dimensionName(n));
-      return `${name} ${typeof v === 'string' ? v.trim() : v}${assumed ? ' (assumed)' : ''}`;
+      const value = typeof v === 'string' ? v.trim() : v;
+      return `${name}${shown ? UNIT_SPACE : ' '}${value}${assumed ? ' (assumed)' : ''}`;
     });
   return [head, ...rest].filter((p) => p !== '').join(', ');
 }

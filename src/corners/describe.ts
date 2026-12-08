@@ -51,7 +51,8 @@ import {
   type ConditionKey,
   type ConditionRun,
 } from './index';
-import { temperatureText, valueIn } from '../condition';
+import { CONDITION_SEP, temperatureText, valueIn } from '../condition';
+import { UNIT_SPACE } from '../units';
 
 /** Sentences, and the notes of the conditions they name (conditionNote), kept apart so a reader
  *  can show each note once. */
@@ -93,12 +94,12 @@ export function conditionWords(device: CharacterizedDevice | undefined, key: Con
         ? corner
           ? [nm(corner)]
           : []
-        : t`${nm(corner)} · ${temperatureText(temp)}`;
+        : t`${nm(corner)}${CONDITION_SEP}${temperatureText(temp)}`;
   const rest = Object.entries(cond).filter(
     ([n]) => dimensionName(n) !== 'corner' && dimensionName(n) !== 'temp',
   );
   return rest.reduce<Line>((line, [n, v]) => {
-    const word = t`${nm(n.trim())} ${typeof v === 'string' ? nm(v.trim()) : String(v)}`;
+    const word = t`${nm(n.trim())}${UNIT_SPACE}${typeof v === 'string' ? nm(v.trim()) : String(v)}`;
     return line.length ? t`${line}, ${word}` : word;
   }, head);
 }
