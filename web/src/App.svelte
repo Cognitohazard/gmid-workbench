@@ -137,6 +137,7 @@
     polarityOf,
     PICKS_KEY,
     processesOf,
+    processDeviceChips,
     processKeyOf,
     refusal,
     slotsOf,
@@ -1576,19 +1577,7 @@
   const activeProcess = $derived(
     primaryDevice ? processes.find((p) => p.key === processKeyOf(primaryDevice)) : undefined,
   );
-  /** The devices loaded for the active process, by name, for the header's chips: the process is
-   *  named beside them. Two devices of one process can share a name and differ in polarity; those
-   *  two add it (`lvt · n`, `lvt · p`). */
-  const processDeviceChips = $derived.by(() => {
-    const here = primaryDevice ? processKeyOf(primaryDevice) : undefined;
-    const inProcess = devices.filter((d) => processKeyOf(d) === here);
-    const shared = (d: CharacterizedDevice): boolean =>
-      inProcess.some((o) => o !== d && o.device === d.device);
-    return inProcess.map((d) => ({
-      uid: d.deviceUid,
-      label: shared(d) ? `${d.device} · ${polarityOf(d)}` : d.device,
-    }));
-  });
+  const deviceChips = $derived(processDeviceChips(devices, primaryDevice));
   /** Picks remembered per ordered pair of processes. Stored in this browser, listed under ⚙ with
    *  a delete for each, and removed by "Remove every table". */
   let picks = $state<StoredPicks>(loadJSON(PICKS_KEY, parsePicks, () => ({})));
@@ -1991,7 +1980,7 @@
          loaded and do nothing on a click: the Device select below picks the one the bench reads. -->
       <span class="hgrp" role="group" aria-labelledby="devices-label" data-header-devices>
         <span class="hlab" id="devices-label">Devices</span>
-        {#each processDeviceChips as d (d.uid)}<span class="chip dev" data-device-chip={d.label}
+        {#each deviceChips as d (d.uid)}<span class="chip dev" data-device-chip={d.label}
             >{d.label}</span
           >{/each}
       </span>
@@ -2752,9 +2741,32 @@
       gap: 0.375rem 0.5rem;
     }
   }
-  /* Wide, the chip groups sit in the header's own row as if unwrapped. */
+  /* The device and condition chips move as one: where the row cannot hold them, they take the
+     next row whole, and break between their groups only on a row of their own. */
   .hchips {
-    display: contents;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.625rem;
+    min-width: 0;
+  }
+  /* Above phone width Load keeps the first row beside the ⚙, whatever wraps: it is pinned in the
+     corner, and the right padding reserves its place as it does the ⚙'s. */
+  @media (min-width: 601px) {
+    header {
+      padding-right: calc(3rem + 7.25rem);
+    }
+    .loadgroup {
+      position: absolute;
+      top: 0.3125rem;
+      right: 3rem;
+    }
+    /* The first row is as tall as Load, so a wrapped header's first row centres on it. */
+    h1 {
+      min-height: 1.875rem;
+      display: flex;
+      align-items: center;
+    }
   }
   h1 {
     font-size: 0.875rem;
