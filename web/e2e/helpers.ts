@@ -279,8 +279,8 @@ export async function showView(page: Page, view: 'viewer' | 'sizer' | 'sheets' |
 
 /** The QA strip's count of the tables on the bench, in every view: the open list's last line. */
 export const tablesChecked = (page: Page, n: number) =>
-  expect(page.locator('[data-qa-checked]')).toContainText(
-    ` · ${n} ${n === 1 ? 'table' : 'tables'} checked`,
+  expect(page.locator('[data-qa-checked]')).toHaveText(
+    `${n} ${n === 1 ? 'table' : 'tables'} checked`,
   );
 
 /** Whether an imported sheet is in the library, as Settings > Stored data lists it. */

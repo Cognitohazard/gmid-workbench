@@ -1554,18 +1554,29 @@
       const own = pdk && rest.startsWith(`${pdk} · `) ? rest.slice(pdk.length + 3) : rest;
       return `${own}: ${qaCountText(o.t.warnings)}`;
     }
-    return `+${qaOthers.length} ${qaOthers.length === 1 ? 'table' : 'tables'}`;
+    return `+${qaOthers.length} ${qaOthers.length === 1 ? 'table' : 'tables'}${qaOthersWorse ? ` · ${qaOthersWorse}` : ''}`;
+  });
+  /** A worse finding in another table than any in the table read now (a warning or an error where
+   *  this one has at most a note, an error where it has a warning), counted in words, so the
+   *  closed line never hides it behind a note: "1 warning". Empty where the table read now is
+   *  as bad or worse. */
+  const qaOthersWorse = $derived.by(() => {
+    const rank: Record<Severity, number> = { info: 0, warning: 1, error: 2 };
+    const theirs = worstSeverity(qaOthers.flatMap((o) => o.t.warnings));
+    if (!theirs || theirs === 'info' || (qaWorst && rank[qaWorst] >= rank[theirs])) return '';
+    const n = qaOthers.reduce(
+      (k, o) => k + qaLines(o.t.warnings).filter((l) => l.severity === theirs).length,
+      0,
+    );
+    return `${n} ${theirs}${n === 1 ? '' : 's'}`;
   });
   /** The same, said whole, for the button's accessible name: its short form on a phone is "+4". */
   const qaOthersLabel = $derived(
-    `${qaOthers.length} other ${qaOthers.length === 1 ? 'table' : 'tables'} with findings: open the list`,
+    `${qaOthers.length} other ${qaOthers.length === 1 ? 'table' : 'tables'} with findings${qaOthersWorse ? `, ${qaOthersWorse}` : ''}: open the list`,
   );
-  /** The table read now in full, how many tables were checked, and that the others are clean
-   *  where they are: the open list's last line, so a name a narrow line cuts is read whole. */
+  /** How many tables were checked: the open list's last line. */
   const qaCheckedText = $derived(
-    `${fullName(qaNames[activeIdx])} is read now: ${qaCountText(qaItems)} · ${tables.length} ${tables.length === 1 ? 'table' : 'tables'} checked${
-      tables.length > 1 && !qaOthers.length ? ' · the other tables are clean' : ''
-    }`,
+    `${tables.length} ${tables.length === 1 ? 'table' : 'tables'} checked`,
   );
   /** The count on the line, by severity; how the lengths fold ("(4 lengths)") is said in the open
    *  list, so the line keeps its room for the table's name. */
@@ -2303,7 +2314,7 @@
           >{#if qaWorst}{@render mark(qaWorst)}{:else}✓{/if}</span
         >
         <span class="qasum"
-          ><span class="device" data-device
+          ><span class="device" title={fullName(qaNames[activeIdx])} data-device
             ><span class="dname">{qaNames[activeIdx]?.device}</span
             >{#if qaNames[activeIdx]?.rest}<span class="drest"
                 >&nbsp;· {qaNames[activeIdx]?.rest}</span
@@ -2320,7 +2331,8 @@
           onclick={() => (qaOpen = !qaOpen)}
           aria-label={qaOthersLabel}
           data-qa-others
-          ><span class="long">{qaOthersText}</span><span class="short">+{qaOthers.length}</span
+          ><span class="long">{qaOthersText}</span><span class="short"
+            >+{qaOthers.length}{qaOthersWorse ? ` · ${qaOthersWorse}` : ''}</span
           ></button
         >
       {/if}
@@ -3082,9 +3094,11 @@
   }
   /* The count stays whole, and so do the process and the condition that tell the tables apart;
      only a device name too long for the line gives way, at its end. */
+  /* The table's name in monospace, as the mock and the condition chips set it. */
   .qasum .device {
     display: flex;
     min-width: 0;
+    font-family: var(--mono);
   }
   .qasum .dname {
     min-width: 0;
