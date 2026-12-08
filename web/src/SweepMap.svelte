@@ -360,15 +360,21 @@
     }
     const pos = at.map((t) => (span > 0 ? posOf(t) : 0.5));
     const texts = formatAxisTicks(at);
-    return {
-      unit: title,
-      ticks: at.map((_, i) => ({
+    // Round ticks in a display unit fall unevenly over the cells (dB over cells even in V/V); one
+    // that lands within a tenth of the axis of the tick before it is left out, so labels never
+    // crowd. Even ticks over three or more cells are never that close.
+    const ticks = at
+      .map((_, i) => ({
         at: pos[i],
         text: (texts[i] ?? '').replace(/-/g, '−'),
         // A tick near an end of the plane is set inside it, so its label is not cut.
-        edge: pos[i] < 0.06 ? 'lo' : pos[i] > 0.94 ? 'hi' : '',
-      })),
-    };
+        edge: (pos[i] < 0.06 ? 'lo' : pos[i] > 0.94 ? 'hi' : '') as '' | 'lo' | 'hi',
+      }))
+      .sort((p, q) => p.at - q.at);
+    const kept: typeof ticks = [];
+    for (const t of ticks)
+      if (!kept.length || t.at - kept[kept.length - 1].at >= 1 / 10) kept.push(t);
+    return { unit: title, ticks: kept };
   }
   // The unit as the sweep chart's title spells it (Ω, √Hz); a pure number has none.
   const titleUnit = (u: string): string => (!u || u === '1' ? '' : spellUnit(u));
