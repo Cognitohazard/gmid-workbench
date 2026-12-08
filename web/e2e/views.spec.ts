@@ -12,7 +12,9 @@ test('the QA summary is one line that opens and closes on click', async ({ page 
   // The demo table has findings: the summary says so in its one line, and stays closed until it
   // is clicked.
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  await expect(toggle).toContainText('1 table checked · nmos_demo · tt · 27°C: 1 note (4 lengths)');
+  await expect(toggle).toContainText(
+    '1 table checked · nmos_demo · tt · 27 °C: 1 note (4 lengths)',
+  );
   await expect(toggle).toContainText('click to open');
   // Its one finding is a note: the closed line carries the note's own mark, not a warning's.
   await expect(qa.locator('[data-qa-mark]')).toHaveAttribute('data-qa-mark', 'info');
@@ -122,7 +124,7 @@ test('the views are 32 px tabs; the sizer and the picker each take the full widt
   expect((await sizer.boundingBox())!.width).toBeGreaterThan(1200);
   // Its header names the device beside L. The viewer's row is not shown: the sizer's own Bias
   // fields are the bias it reads, once.
-  await expect(sizer.locator('[data-sizer-device]')).toHaveText('nmos_demo · tt · 27°C');
+  await expect(sizer.locator('[data-sizer-device]')).toHaveText('nmos_demo · tt · 27 °C');
   await expect(page.locator('[data-viewbar]')).toHaveCount(0);
   await expect(sizer.locator('.bax input').first()).toBeVisible();
 
@@ -199,7 +201,7 @@ test('a table QA finds nothing in reads clean, closed, and opens to its provenan
   await confirmImport(page);
   const qa = page.locator('[data-qa]');
   const toggle = qa.locator('[data-qa-toggle]');
-  await expect(toggle).toContainText('1 table checked · nmos_clean · tt · 27°C: no warnings');
+  await expect(toggle).toContainText('1 table checked · nmos_clean · tt · 27 °C: no warnings');
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await expect(qa.locator('.qalist')).toBeHidden();
   await expect(qa.locator('.g').first()).toHaveText('✓');

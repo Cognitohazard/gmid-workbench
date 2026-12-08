@@ -249,3 +249,24 @@ test('device properties: at 400 px the table scrolls inside its own box and the 
   }));
   expect(page_.scroll).toBeLessThanOrEqual(page_.view);
 });
+
+test('sheet panel: a corner chip says an advisory fails there, and keeps its verdict word', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await loadDemo(page);
+  const sp = await fiveT(page);
+  // The input headroom is advisory, and it fails only at the top of the common-mode range.
+  const chip = sp.locator('.sedge[data-range-end]', { has: page.locator('[data-advisory-fails]') });
+  await expect(chip).toHaveCount(1);
+  await expect(chip.locator('[data-advisory-fails]')).toHaveText('· ✗ 1 advisory fails ·');
+  await expect(chip).toContainText('CM_dc = 1.35 V');
+  await expect(chip).toHaveAttribute('data-verdict', 'non-compliant');
+  await expect(sp.locator('.sedge[data-design-point] [data-advisory-fails]')).toHaveCount(0);
+  // With the offset met, the chip is compliant, and still says the advisory fails there.
+  const vos = sp.locator('.svar[data-param="vos_target"] .num');
+  await vos.fill('30m');
+  await vos.press('Enter');
+  await expect(chip).toHaveAttribute('data-verdict', 'compliant');
+  await expect(chip).toContainText('compliant · ✗ 1 advisory fails ·');
+});

@@ -12,6 +12,7 @@ import type {
   TableId,
 } from './types';
 import { DEFAULT_CORNER, DEFAULT_TEMP_C } from './constants';
+import { withMinus } from './units';
 
 /** The condition dimensions a bench uses when the designer names none: the corner, filled as
  *  `tt`, and the temperature in °C, filled as 27. */
@@ -48,6 +49,18 @@ export function valueIn(cond: ConditionKey, name: string): ConditionValue | unde
 export function conditionPart(name: string, v: ConditionValue): string {
   const n = dimensionName(name);
   return n === 'corner' ? String(v) : n === 'temp' ? `${v}°C` : `${name} ${v}`;
+}
+
+/** conditionPart as a reader reads it, for text shown and never compared: the temperature with
+ *  the minus sign and set off from its unit (`−40 °C`). conditionPart stays the spelling a
+ *  stored table's identity is built from. */
+export function conditionPartText(name: string, v: ConditionValue): string {
+  return dimensionName(name) === 'temp' ? temperatureText(v) : conditionPart(name, v);
+}
+
+/** A temperature as a reader reads it: the minus sign, and the unit after a space (`−40 °C`). */
+export function temperatureText(v: ConditionValue): string {
+  return `${withMinus(String(v).trim())} °C`;
 }
 
 /**

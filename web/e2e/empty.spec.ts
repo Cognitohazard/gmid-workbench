@@ -201,5 +201,5 @@ test('the picker without a nominal names where to designate one, and that is whe
   await designateNominal(page, 'ss@-40');
   await expect(blocked).toHaveCount(0);
   await expect(go).not.toHaveAttribute('aria-disabled', 'true');
-  await expect(go).toContainText('at ss@-40');
+  await expect(go).toContainText('at ss · −40 °C');
 });

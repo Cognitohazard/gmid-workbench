@@ -51,7 +51,7 @@ import {
   type ConditionKey,
   type ConditionRun,
 } from './index';
-import { valueIn } from '../condition';
+import { temperatureText, valueIn } from '../condition';
 
 /** Sentences, and the notes of the conditions they name (conditionNote), kept apart so a reader
  *  can show each note once. */
@@ -66,9 +66,6 @@ const distinct = (ls: readonly Line[]): Line[] =>
 
 // --- the condition -------------------------------------------------------------------------
 
-/** A temperature as a reader reads it: the true minus sign, and the unit after a space. */
-const celsius = (temp: number): string => `${String(temp).replace('-', '−')} °C`;
-
 /** The member of `device` at `key`, whose table's record says what its file declared. */
 const memberAt = (device: CharacterizedDevice | undefined, key: ConditionKey) => {
   const at = conditionKeyOf(key);
@@ -76,8 +73,8 @@ const memberAt = (device: CharacterizedDevice | undefined, key: ConditionKey) =>
 };
 
 /**
- * A condition in words: the corner as the file spells it, a space, the temperature ("ss 125 °C",
- * "ss −40 °C"), then any other dimension as its name and value ("tt 27 °C vdd 1.62"). A condition
+ * A condition in words: the corner as the file spells it, then the temperature ("ss · 125 °C",
+ * "ss · −40 °C"), then any other dimension as its name and value ("tt · 27 °C, vdd 1.62"). A condition
  * with no corner reads its temperature alone, and one with no finite temperature its corner
  * alone. What the file did not declare is not marked here: it is the condition's note
  * (conditionNote), which every sentence naming the condition returns.
@@ -91,18 +88,18 @@ export function conditionWords(device: CharacterizedDevice | undefined, key: Con
   const finite = typeof temp === 'number' && Number.isFinite(temp);
   const head: Line =
     !corner && finite
-      ? t`${celsius(temp)}`
+      ? t`${temperatureText(temp)}`
       : !finite
         ? corner
           ? [nm(corner)]
           : []
-        : t`${nm(corner)} ${celsius(temp)}`;
+        : t`${nm(corner)} · ${temperatureText(temp)}`;
   const rest = Object.entries(cond).filter(
     ([n]) => dimensionName(n) !== 'corner' && dimensionName(n) !== 'temp',
   );
   return rest.reduce<Line>((line, [n, v]) => {
     const word = t`${nm(n.trim())} ${typeof v === 'string' ? nm(v.trim()) : String(v)}`;
-    return line.length ? t`${line} ${word}` : word;
+    return line.length ? t`${line}, ${word}` : word;
   }, head);
 }
 
@@ -122,7 +119,7 @@ export function conditionNote(device: CharacterizedDevice | undefined, key: Cond
   const temp = valueIn(cond, 'temp');
   if (filled.includes('temp') && typeof temp === 'number')
     out.push(
-      t`The engine assumes ${celsius(temp)}, because the table of ${of} states no temperature.`,
+      t`The engine assumes ${temperatureText(temp)}, because the table of ${of} states no temperature.`,
     );
   const corner = valueIn(cond, 'corner');
   if (filled.includes('corner') && corner !== undefined)
