@@ -376,6 +376,24 @@ function rangeEndMargin(e: RangeEndReport): number | null {
   return worst ?? 0;
 }
 
+/**
+ * The check that limits one map cell: limitingCheck at the design point, and, where the run asked
+ * each range end, the worst readable margin there too (the same reading rangeEndMargin takes), the
+ * tighter of the two. A range end's check is named `end@check`.
+ */
+function cellLimit(res: SheetResult): { id: string; marginPct: number } | undefined {
+  let worst = limitingCheck(res);
+  for (const e of res.rangeEnds ?? []) {
+    const verdict = e.verdict?.verdict;
+    if ((verdict !== 'compliant' && verdict !== 'non-compliant') || !isComplete(e)) continue;
+    const readable = readableIn(e.items);
+    const found = worstBy(treeCheckResults(e), (rr, id) => isMeasurable(rr) && readable(id));
+    if (found && (!worst || found.marginPct < worst.marginPct))
+      worst = { id: `${e.name}${RANGE_END_SEP}${found.id}`, marginPct: found.marginPct };
+  }
+  return worst;
+}
+
 /** A failing hard check — what "binds". */
 const isFailing = (rr: CheckResult): boolean => isHardCheck(rr.kind) && rr.status === 'fail';
 
@@ -758,6 +776,7 @@ export function sweepSheet2(
     feasible: [],
     verdicts: [],
     binding: [],
+    limiting: [],
     outside: [],
   };
   if (paramX === paramY || !sweepable(px) || !sweepable(py)) return empty;
@@ -810,7 +829,7 @@ export function sweepSheet2(
       // infeasibility came from something other than a failing check (sizing error, child
       // structural error), which bindingCheck reports as "no check to name".
       brow.push(verdict === 'feasible' ? null : (bindingCheck(res)?.id ?? null));
-      lrow.push(limitingCheck(res) ?? null);
+      lrow.push(cellLimit(res) ?? null);
       orow.push(outsideIn(res));
       if (checked) erow.push(res.rangeEnds ?? []);
       if (asked !== undefined) {

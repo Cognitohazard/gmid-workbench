@@ -13,9 +13,10 @@
     type OutsideTable,
     type SheetSweep2,
   } from '@gmid/mostab-core';
-  import { drawPattern, LOOK, type MapPattern } from './verdict';
+  import { drawPattern, LOOK } from './verdict';
   import { viridis, viridisSpan, rgbOf } from './colormap';
   import { valueWithUnit } from './labels';
+  import { pct } from './eng';
 
   let {
     map,
@@ -24,6 +25,7 @@
     design,
     styleVersion,
     beyond,
+    checkText,
     onSet,
   }: {
     map: SheetSweep2;
@@ -35,6 +37,8 @@
     styleVersion: number;
     /** A read beyond a device's table, in words. */
     beyond: (r: OutsideTable) => string;
+    /** A check id in words. */
+    checkText: (id: string) => string;
     /** Writes a cell's two values into the sheet. */
     onSet: (x: number, y: number) => void;
   } = $props();
@@ -42,14 +46,17 @@
   /** The margin at which the fill reaches its darkest: more room than this reads alike. */
   const FULL_MARGIN = 0.6;
 
-  /** How each verdict is drawn where it is not a margin: its fill token and its pattern. */
+  /** The fill and pattern ink of each verdict that is not drawn as a margin; the pattern is the
+   *  verdict's own (LOOK). A feasible cell with no measured margin is drawn plain in the ok tint. */
   const CELL: Readonly<
-    Record<Exclude<DesignVerdict, 'feasible'>, { fill: string; ink: string; pattern: MapPattern }>
+    Record<Exclude<DesignVerdict, 'feasible'> | 'unmeasured', { fill: string; ink: string }>
   > = {
-    'non-compliant': { fill: '--fail-tint', ink: '--fail', pattern: 'hatch' },
-    infeasible: { fill: '--fail-tint', ink: '--fail', pattern: 'cross' },
-    undetermined: { fill: '--tint', ink: '--tint', pattern: 'plain' },
+    'non-compliant': { fill: '--fail-tint', ink: '--fail' },
+    infeasible: { fill: '--fail-tint', ink: '--fail' },
+    undetermined: { fill: '--und-tint', ink: '--und' },
+    unmeasured: { fill: '--ok-tint', ink: '--ok' },
   };
+  type CellVerdict = keyof typeof CELL;
 
   let canvas: HTMLCanvasElement | undefined = $state();
   let tip = $state('');
@@ -58,7 +65,6 @@
   const ny = $derived(map.y.length);
   const fmtX = (v: number) => valueWithUnit(v, map.unitX);
   const fmtY = (v: number) => valueWithUnit(v, map.unitY);
-  const pct = (m: number) => `${m >= 0 ? '+' : '−'}${Math.abs(Math.round(m * 100))} %`;
 
   /** The cell nearest the design as set, or null where the design lies off the plane. */
   const designCell = $derived.by((): { xi: number; yi: number } | null => {
@@ -93,7 +99,9 @@
   });
 
   /** The requirements that fail somewhere on the plane: the map's cause in words. */
-  const failing = $derived([...new Set(map.binding.flat().filter((b): b is string => !!b))]);
+  const failing = $derived(
+    [...new Set(map.binding.flat().filter((b): b is string => !!b))].map((b) => checkText(b)),
+  );
 
   /** How many cells read each verdict, as "verdict:count" pairs, for a test to read what the
    *  canvas paints. */
@@ -106,6 +114,21 @@
       .join(' ');
   });
 
+  /** How many cells are drawn each way — as a margin, a value, or a verdict's look — for a test to
+   *  read what the canvas paints. */
+  const looks = $derived.by(() => {
+    const n: Record<string, number> = {};
+    for (let yi = 0; yi < ny; yi++)
+      for (let xi = 0; xi < nx; xi++) {
+        const l = lookAt(yi, xi, [0, 1]);
+        const k = l.value ? 'value' : l.margin !== undefined ? 'margin' : (l.verdict ?? '');
+        n[k] = (n[k] ?? 0) + 1;
+      }
+    return Object.entries(n)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([k, c]) => `${k}:${c}`)
+      .join(' ');
+  });
   const token = (cs: CSSStyleDeclaration, name: string): string =>
     cs.getPropertyValue(name).trim() || cs.color;
   /** A colour between two, by t in [0, 1], for the margin fill. */
@@ -121,7 +144,7 @@
   function paintCell(
     ctx: CanvasRenderingContext2D,
     cs: CSSStyleDeclaration,
-    look: { margin?: number; value?: string; verdict?: Exclude<DesignVerdict, 'feasible'> },
+    look: { margin?: number; value?: string; verdict?: CellVerdict },
     x: number,
     y: number,
     w: number,
@@ -138,10 +161,11 @@
       ctx.fillRect(x, y, w, h);
       return;
     }
-    const c = CELL[look.verdict ?? 'undetermined'];
+    const v = look.verdict ?? 'undetermined';
+    const c = CELL[v];
     ctx.fillStyle = token(cs, c.fill);
     ctx.fillRect(x, y, w, h);
-    drawPattern(ctx, c.pattern, x, y, w, h, token(cs, c.ink), 6);
+    if (v !== 'unmeasured') drawPattern(ctx, LOOK[v].pattern, x, y, w, h, token(cs, c.ink), 6);
   }
 
   /** What a cell shows: its value on a value map, else its margin where it complies, else its
@@ -150,7 +174,7 @@
     yi: number,
     xi: number,
     span: readonly [number, number],
-  ): { margin?: number; value?: string; verdict?: Exclude<DesignVerdict, 'feasible'> } {
+  ): { margin?: number; value?: string; verdict?: CellVerdict } {
     if (map.value) {
       const v = map.value.z[yi]?.[xi];
       const lo = valueSpan?.[0] ?? 0;
@@ -159,7 +183,12 @@
       return { value: viridis(hi > lo ? (v - lo) / (hi - lo) : 0.5, span) };
     }
     const verdict = map.verdicts[yi]?.[xi] ?? 'undetermined';
-    if (verdict === 'feasible') return { margin: map.limiting?.[yi]?.[xi]?.marginPct ?? 0 };
+    // A feasible cell is shaded by its limiting margin; one with no measured margin is never drawn
+    // as a margin of zero.
+    if (verdict === 'feasible') {
+      const lim = map.limiting[yi]?.[xi];
+      return lim ? { margin: lim.marginPct } : { verdict: 'unmeasured' };
+    }
     return { verdict };
   }
 
@@ -236,16 +265,20 @@
       return [`${where}: ${what}`, ...reads].join('\n');
     }
     const verdict = map.verdicts[yi]?.[xi] ?? 'undetermined';
-    const lim = map.limiting?.[yi]?.[xi];
+    const lim = map.limiting[yi]?.[xi];
     const bind = map.binding[yi]?.[xi];
     const why =
-      verdict === 'feasible' && lim
-        ? `, ${lim.id} limits at ${pct(lim.marginPct)}`
+      verdict === 'feasible'
+        ? lim
+          ? `, ${checkText(lim.id)} limits at ${pct(lim.marginPct)}`
+          : ', no margin measured'
         : bind && lim && lim.id === bind
-          ? `, ${bind} ${pct(lim.marginPct)}`
+          ? `, ${checkText(bind)} ${pct(lim.marginPct)}`
           : bind
-            ? `, ${bind} fails`
-            : '';
+            ? `, ${checkText(bind)} fails`
+            : verdict === 'undetermined' && !reads.length
+              ? ', the run did not determine it'
+              : '';
     return [`${where}: ${VERDICT_WORDS[verdict]}${why}`, ...reads].join('\n');
   }
 
@@ -259,8 +292,9 @@
   /** A legend swatch painted as the map paints that cell. */
   function swatch(
     node: HTMLCanvasElement,
-    look: { margin?: number; verdict?: Exclude<DesignVerdict, 'feasible'>; ramp?: boolean },
+    arg: { look: { margin?: number; verdict?: CellVerdict; ramp?: boolean }; style: number },
   ) {
+    let look = arg.look;
     const paint = () => {
       const ctx = node.getContext('2d');
       if (!ctx) return;
@@ -280,7 +314,12 @@
       } else paintCell(ctx, cs, look, 0, 0, node.width, node.height);
     };
     paint();
-    return { update: paint };
+    return {
+      update(next: typeof arg) {
+        look = next.look;
+        paint();
+      },
+    };
   }
 </script>
 
@@ -294,7 +333,8 @@
         Each cell is coloured by <b>{map.value.name}</b>, from
         {formatQuantity(valueSpan[0], map.value.unit)} (dark) to
         {formatQuantity(valueSpan[1], map.value.unit)} (bright). A cell is grey where the result reads
-        a device beyond its table there, or a value the solve did not find.
+        a device beyond its table there, or a value the solve did not find. Click a cell to set the design
+        to it.
       {:else}
         No cell of this plane determines <b>{map.value.name}</b>.
       {/if}
@@ -318,6 +358,7 @@
       class="cells smapc"
       bind:this={canvas}
       data-map-verdicts={counts}
+      data-map-looks={looks}
       data-design-cell={designCell ? `${designCell.xi},${designCell.yi}` : ''}
       title={tip}
       aria-label={map.value
@@ -337,9 +378,9 @@
       {#each ticks(nx) as i (i)}
         <!-- The last tick ends at the plane's edge rather than past it. -->
         <span
-          style:left="{((i + 0.5) / nx) * 100}%"
-          style:transform={i === nx - 1 && nx > 1 ? 'translateX(-100%)' : undefined}
-          >{fmtX(map.x[i])}</span
+          style:left={i === nx - 1 && nx > 1 ? undefined : `${((i + 0.5) / nx) * 100}%`}
+          style:right={i === nx - 1 && nx > 1 ? '0' : undefined}
+          style:transform={i === nx - 1 && nx > 1 ? 'none' : undefined}>{fmtX(map.x[i])}</span
         >
       {/each}
     </div>
@@ -350,12 +391,13 @@
   {#if !map.value}
     <div class="legend" data-map-legend>
       <span data-legend="feasible"
-        ><canvas use:swatch={{ ramp: true }} width="36" height="14"></canvas>margin 0 to +{FULL_MARGIN *
-          100} %, faint to strong</span
+        ><canvas use:swatch={{ look: { ramp: true }, style: styleVersion }} width="36" height="14"
+        ></canvas>margin 0 to +{FULL_MARGIN * 100} %, faint to strong</span
       >
       {#each ['non-compliant', 'infeasible', 'undetermined'] as const as v (v)}
         <span data-legend={v}
-          ><canvas use:swatch={{ verdict: v }} width="22" height="14"></canvas>{LOOK[v].glyph}
+          ><canvas use:swatch={{ look: { verdict: v }, style: styleVersion }} width="22" height="14"
+          ></canvas>{LOOK[v].glyph}
           {VERDICT_WORDS[v]}</span
         >
       {/each}

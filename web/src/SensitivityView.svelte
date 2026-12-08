@@ -5,9 +5,14 @@
   // change for the +1 % step, and the rows are ranked by how far a step moves that margin. A cell of
   // 0.00 is shown faint rather than left empty, so a knob that does nothing visibly does nothing; a
   // cell with no number is empty and says why under the pointer.
-  import { formatQuantity, type SheetSensitivity, type SheetVar } from '@gmid/mostab-core';
+  import {
+    RANGE_END_SEP,
+    formatQuantity,
+    type SheetSensitivity,
+    type SheetVar,
+  } from '@gmid/mostab-core';
   import { CONTROL_HELP } from './help';
-  import { signedRatio, valueWithUnit } from './labels';
+  import { valueWithUnit } from './labels';
 
   let {
     rows,
@@ -37,7 +42,12 @@
   const columns = $derived.by((): string[] => {
     const all = rows.find((r) => r.checks.length)?.checks ?? [];
     const own = all
-      .filter((c) => !c.id.includes('.') && (c.kind === 'spec' || c.kind === 'advisory'))
+      .filter(
+        (c) =>
+          !c.id.includes('.') &&
+          !c.id.includes(RANGE_END_SEP) &&
+          (c.kind === 'spec' || c.kind === 'advisory'),
+      )
       .map((c) => c.id);
     return [focus.id, ...own.filter((id) => id !== focus.id)];
   });
@@ -67,16 +77,26 @@
     return { probed, blocked };
   });
 
+  /** A relative sensitivity to two decimals, with its sign. */
+  const signed2 = (v: number): string =>
+    Math.abs(v) < ZERO ? '0.00' : `${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(2)}`;
+
   function cell(row: SheetSensitivity, id: string): { text: string; zero: boolean; why: string } {
     const c = row.checks.find((x) => x.id === id);
     if (c?.relPerPct !== undefined)
       return {
-        text: Math.abs(c.relPerPct) < ZERO ? '0.00' : signedRatio(c.relPerPct),
+        text: signed2(c.relPerPct),
         zero: Math.abs(c.relPerPct) < ZERO,
-        why: `${checkText(id)} moves ${signedRatio(c.relPerPct)} % for 1 % of ${row.param}.`,
+        why: `${checkText(id)} moves ${signed2(c.relPerPct)} % for 1 % of ${row.param}.`,
       };
-    return { text: '', zero: false, why: c?.why ?? row.error ?? '' };
+    return { text: '', zero: false, why: c?.why ?? row.error ?? 'no slope was taken' };
   }
+  /** Why the step-up margin is missing: the knob's own reason, or that only a step down was
+   *  taken (a knob at its upper bound). */
+  const stepWhy = (row: SheetSensitivity, plus: number): string =>
+    Number.isFinite(plus)
+      ? (row.error ?? '')
+      : (row.error ?? 'at its upper bound: only a step down was taken');
 
   /** The margin change for one step up, with its sign, in the check's own SI units. */
   const signedSI = (v: number): string =>
@@ -116,7 +136,7 @@
       <tbody>
         {#each ranked.probed as k (k.row.param)}
           <tr data-knob={k.row.param}>
-            <td class="l"><code>{k.row.param}</code></td>
+            <td class="l" title={k.row.error ?? ''}><code>{k.row.param}</code></td>
             <td>{valueWithUnit(k.row.value, unitOf(k.row.param))}</td>
             <td>{valueWithUnit(k.row.step, unitOf(k.row.param))}</td>
             {#each columns as id, i (id)}
@@ -125,8 +145,12 @@
                 >{c.text}</td
               >
               {#if i === 0}
-                <td class="lim" class:up={k.plus > 0} class:dn={k.plus < 0} data-margin-step
-                  >{signedSI(k.plus)}</td
+                <td
+                  class="lim"
+                  class:up={k.plus > 0}
+                  class:dn={k.plus < 0}
+                  title={stepWhy(k.row, k.plus)}
+                  data-margin-step>{signedSI(k.plus)}</td
                 >
               {/if}
             {/each}

@@ -1685,6 +1685,10 @@ test('design sheet: the sensitivity readout ranks the knobs that move the bindin
   await expect(rows.first().locator('[data-margin-step]')).toHaveText(/^[+−]/);
   // The limiting requirement leads the columns.
   await expect(sens.locator('thead th').nth(3)).toContainText('headroom');
+  // It fails here, so its columns are tinted as failing; L does nothing to headroom, and says so
+  // with a faint zero rather than an empty cell.
+  await expect(sens).toHaveClass(/failing/);
+  await expect(sens.locator('tr[data-knob="L"] td.zero').first()).toHaveText('0.00');
   await page.screenshot({ path: `${SCREENS}/sheet-sensitivity.png`, fullPage: true });
 
   // It is a snapshot of one operating point: moving the design retires it rather than letting a
@@ -2267,7 +2271,10 @@ test('design sheet: a sweep across the end of the table says where the table end
   // The cell's place and verdict, then its read beyond the table.
   await expect(canvas).toHaveAttribute('title', /^VD = [^\n]+: undetermined\nvds = /);
   await canvas.hover({ position: { x: 3, y: box.height / 2 } });
-  await expect(canvas).toHaveAttribute('title', /^VD = [^\n]+: feasible, \S+ limits at [+−]\d+ %/);
+  await expect(canvas).toHaveAttribute(
+    'title',
+    /^VD = [^\n]+: feasible, \S+ limits at [+−-]?\d+ ?%/,
+  );
 
   expect(errors).toEqual([]);
 });

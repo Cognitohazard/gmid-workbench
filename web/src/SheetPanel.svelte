@@ -111,7 +111,7 @@
     type LineStyle,
   } from './chart';
   import { chartHost } from './chartHost.svelte';
-  import { axisUnit, qFormula, qLabel, mathText, mathPlain } from './labels';
+  import { axisUnit, qFormula, qLabel, mathText, mathPlain, valueWithUnit } from './labels';
   import { CONTROL_HELP, SOLVER_HELP, VERDICT_TITLE, NOT_YET, PARTIAL_VALUES } from './help';
   import { LOOK, lookOf, type AnyVerdict } from './verdict';
   import DecisionsView from './DecisionsView.svelte';
@@ -2017,7 +2017,22 @@
 
   // ── The 2-D map (SweepMap) sets the design to a cell on click: both values are written into the
   // sheet as typed values, and the two they replaced are kept so one click takes them back.
-  let mapUndo = $state<{ from: Record<string, number>; to: string } | null>(null);
+  let mapSet = $state<{
+    from: Record<string, number>;
+    set: Record<string, number>;
+    to: string;
+  } | null>(null);
+  /** The undo is offered only while both values are still the ones the map set: an edit since, or
+   *  another pair of params swept, retires it rather than letting it overwrite newer work. */
+  const mapUndo = $derived(
+    mapSet &&
+      Object.entries(mapSet.set).every(
+        ([n, v]) =>
+          (n === active || n === active2) && cfg.params.find((p) => p.name === n)?.value === v,
+      )
+      ? mapSet
+      : null,
+  );
   function setValues(values: Record<string, number>): void {
     onChange({
       ...cfg,
@@ -2031,15 +2046,17 @@
       if (p) from[n] = p.value;
     }
     const unit = (n: string) => cfg.params.find((q) => q.name === n)?.unit ?? '';
-    mapUndo = {
+    const set = { [active]: x, [active2]: y };
+    mapSet = {
       from,
-      to: `${active} = ${formatQuantity(x, unit(active))}, ${active2} = ${formatQuantity(y, unit(active2))}`,
+      set,
+      to: `${active} = ${valueWithUnit(x, unit(active))}, ${active2} = ${valueWithUnit(y, unit(active2))}`,
     };
-    setValues({ [active]: x, [active2]: y });
+    setValues(set);
   }
   function undoMapSet(): void {
     if (mapUndo) setValues(mapUndo.from);
-    mapUndo = null;
+    mapSet = null;
   }
 </script>
 
@@ -3073,6 +3090,7 @@
         }}
         {styleVersion}
         beyond={(r) => `${r.device === OWN_DEVICE ? '' : `"${r.device}": `}${beyondText(r)}`}
+        checkText={checkIdText}
         onSet={setFromMap}
       />
       {#if mapUndo}
@@ -3889,6 +3907,12 @@
   .propb.on {
     color: var(--ink);
     border-color: currentColor;
+  }
+  .sexp button:disabled {
+    color: var(--faint);
+    background: var(--sunk);
+    border-color: var(--rule);
+    cursor: not-allowed;
   }
   .sexp {
     display: inline-flex;

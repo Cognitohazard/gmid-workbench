@@ -386,6 +386,13 @@ describe('operating axes — the corners of a claimed box, checked on the held d
     expect(on.feasible).toEqual(off.feasible);
     expect(off.range).toBe('not-checked');
     expect(off.rangeEnds).toBeUndefined();
+    // Asked at every corner, a cell's limiting margin is never looser than the design point's.
+    for (let yi = 0; yi < 3; yi++)
+      for (let xi = 0; xi < 3; xi++) {
+        const a = on.limiting[yi][xi];
+        const b = off.limiting[yi][xi];
+        if (a && b) expect(a.marginPct).toBeLessThanOrEqual(b.marginPct);
+      }
   });
 
   it('a map names each cell’s limiting check and its margin, as one run of that cell does', () => {
@@ -407,7 +414,7 @@ describe('operating axes — the corners of a claimed box, checked on the held d
           },
           dev,
         );
-        expect(map.limiting?.[yi][xi] ?? undefined).toEqual(limitingCheck(cell));
+        expect(map.limiting[yi][xi] ?? undefined).toEqual(limitingCheck(cell));
       }
   });
 

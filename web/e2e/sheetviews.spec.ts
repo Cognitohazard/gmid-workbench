@@ -23,6 +23,9 @@ test('map: names each cell under the pointer, outlines the design, and a click s
   // The axes carry units; the legend names the margin ramp, each textured verdict and the design.
   await expect(map.locator('[data-axis-title="y"]')).toContainText('L (m)');
   await expect(map.locator('[data-legend]')).toHaveCount(5);
+  // Every feasible cell is shaded by a measured margin; the rest take their verdict's look.
+  await expect(cells).toHaveAttribute('data-map-looks', /margin:\d+/);
+  await expect(cells).not.toHaveAttribute('data-map-looks', /unmeasured/);
   // The design as set sits on the plane, outlined.
   const before = await cells.getAttribute('data-design-cell');
   expect(before).toMatch(/^\d+,\d+$/);
@@ -35,13 +38,23 @@ test('map: names each cell under the pointer, outlines the design, and a click s
   // A click writes the cell's two values into the sheet; the outline follows, and undo takes the
   // two values back.
   const gm = sp.locator('.svar[data-param="gm_id"] .num');
+  const len = sp.locator('.svar[data-param="L"] .num');
   const gmBefore = await gm.inputValue();
+  const lBefore = await len.inputValue();
   await cells.click({ position: { x: box.width - 4, y: 4 } });
   await expect(sp.locator('[data-map-set]')).toContainText('Set from the map: gm_id = ');
   await expect(gm).not.toHaveValue(gmBefore);
   await expect(cells).not.toHaveAttribute('data-design-cell', before!, { timeout: 30_000 });
   await sp.locator('[data-map-set] button', { hasText: 'undo' }).click();
   await expect(gm).toHaveValue(gmBefore);
+  await expect(len).toHaveValue(lBefore);
+  await expect(sp.locator('[data-map-set]')).toHaveCount(0);
+
+  // An edit after a click retires the undo rather than letting it overwrite the edit.
+  await cells.click({ position: { x: box.width - 4, y: 4 } });
+  await expect(sp.locator('[data-map-set]')).toBeVisible();
+  await gm.fill('10');
+  await gm.blur();
   await expect(sp.locator('[data-map-set]')).toHaveCount(0);
   expect(errors).toEqual([]);
 });

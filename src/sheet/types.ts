@@ -2539,9 +2539,10 @@ export interface SheetSweep2 {
   verdicts: DesignVerdict[][];
   binding: (string | null)[][];
   /** Each cell's limiting check, `[yi][xi]`: the hard check with the smallest finite relative
-   *  margin (limitingCheck), whatever its status, with that margin; null where no hard check gave
-   *  one. What a map shades a cell by, and names under the pointer. */
-  limiting?: ({ id: string; marginPct: number } | null)[][];
+   *  margin (limitingCheck), whatever its status, with that margin; where the range is checked,
+   *  the tighter of that and the worst readable margin at any range end (named `end@check`). Null
+   *  where no hard check gave one. What a map shades a cell by, and names under the pointer. */
+  limiting: ({ id: string; marginPct: number } | null)[][];
   /** Each cell's reads beyond a table (see SheetSweep.outside): empty where every device was read
    *  on its table. A cell with any is infeasible with no check to name (`binding` null). */
   outside: OutsideTable[][][];
