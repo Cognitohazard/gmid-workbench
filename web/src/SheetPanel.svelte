@@ -98,6 +98,7 @@
     VERDICT_WORDS,
     verdictText,
     unloadedDevice,
+    unresolvedDevice,
     describe as describeItem,
     failsBrief,
     tightestBrief,
@@ -796,6 +797,9 @@
         l.some((seg) => seg.ref && itemKey(seg.ref) === itemKey(f) && seg.ref.name === f.name),
       );
     for (const f of v.failed) {
+      // A device with no table to size on is said, with the blocks on it and its fix, in the
+      // verdict's own line (verdictText); its items are not said again.
+      if (unresolvedDevice(f)) continue;
       const list = f.end === undefined ? items : ends.find((e) => e.name === f.end)?.items;
       const item = itemAt(list, f);
       // An item the list does not hold still has its clause: the core's own sentence for it.

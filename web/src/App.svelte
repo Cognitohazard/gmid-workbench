@@ -1450,7 +1450,9 @@
             ? `the designated nominal condition of ${f.device} is claimed by more than one table — remove all but one of them`
             : `the designated nominal condition of ${f.device} is not loaded — choose one`,
       });
-    else if (multi && f.nominalSource === 'none')
+    // A rule that lands on a condition more than one table claims is not a missing designation:
+    // the duplicate-condition finding names it and its fix, and the design is sized there.
+    else if (multi && f.nominalSource === 'none' && !f.ambiguousAt)
       out.push({
         rule: 'nominal-none',
         severity: 'warning',

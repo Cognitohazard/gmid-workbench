@@ -11,6 +11,7 @@ import type { ConditionKey, DeviceTable } from '../types';
 import { groupDevices, runConditions, sweepAtCondition, type CharacterizedDevice } from './index';
 import {
   ALL_CORNERS,
+  baseOf,
   cornersOf,
   selectedConditions,
   selectedRange,
@@ -223,5 +224,40 @@ describe('the corner selection', () => {
       ['', 'S=lo', 'S=hi', 'high-floor'],
       ['', 'S=lo', 'S=hi', 'high-floor'],
     ]);
+  });
+});
+
+describe('a nominal condition more than one table claims', () => {
+  const NOMINAL_ONLY: CornerSelection = { conditions: [], excludeAxes: [], excludeEnds: [] };
+  const at = (corner: string, temp: number, gds = 1): DeviceTable => {
+    const t = generateDemoDevice({});
+    return {
+      ...t,
+      id: { device: 'nmos_twice', condition: { corner, temp } },
+      meta: { ...t.meta, extra: { ...t.meta.extra, gds } },
+    };
+  };
+  const tt = { corner: 'tt', temp: 27 };
+
+  it('is where the nominal design is sized, though no table there is nominal', () => {
+    // Only tt, claimed twice: the rule lands on tt, which no table is nominal at.
+    const [only] = groupDevices([at('tt', 27), at('tt', 27, 2)]);
+    expect(only.nominal).toBeUndefined();
+    expect(only.ambiguousAt).toEqual(tt);
+    expect(baseOf(only, NOMINAL_ONLY)).toEqual(tt);
+    expect(
+      selectionRun(
+        only,
+        { title: 'g', polarity: 'n', params: [], equations: [], checks: [] },
+        NOMINAL_ONLY,
+      ).keys,
+    ).toEqual([tt]);
+    // With ss beside it, the rule still lands on tt.
+    const [beside] = groupDevices([at('tt', 27), at('tt', 27, 2), at('ss', -40)]);
+    expect(beside.ambiguousAt).toEqual(tt);
+    // A device whose rule lands on a condition one table claims has a nominal, and nothing else.
+    const [plain] = groupDevices([at('tt', 27), at('ss', -40)]);
+    expect(plain.nominal).toBeDefined();
+    expect(plain.ambiguousAt).toBeUndefined();
   });
 });
