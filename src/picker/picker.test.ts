@@ -637,7 +637,7 @@ describe('the search', () => {
     expect(c.verdict).toBe('could-not-be-searched');
     // Refused before any point was reported: the engine has no verdict to give on one.
     expect(c.sheetVerdict).toBeUndefined();
-    expect(c.cause).toMatch(/^given vsb = 0\.3 asks for a body bias the table cannot give/);
+    expect(c.cause).toMatch(/^given vsb = 0\.3 V asks for a body bias the table cannot give/);
     expect(c.cause).not.toContain('budget fails by');
     expect(c.bindingCheck).toBeUndefined();
     expect(c.worstMargin).toBeUndefined();

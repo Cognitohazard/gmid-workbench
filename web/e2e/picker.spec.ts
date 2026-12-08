@@ -49,7 +49,7 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
   const own = page.locator('.grid .panel').nth(5);
   await expect(own.locator('.shead strong')).toHaveText('Single NMOS gm/ID sizing');
 
-  await page.locator('header .btn.pick').click();
+  await page.locator('[data-view="picker"]').click();
   const pk = page.locator('aside.picker');
   await expect(pk).toBeVisible();
   // How the search works is behind the help icon: closed until it is clicked.
@@ -106,7 +106,7 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
   // Progressive: rows land while the run is still going (the stop button is still up).
   const rows = pk.locator('tr.row');
   await expect(rows.first()).toBeVisible();
-  await expect(pk.getByRole('button', { name: 'stop' })).toBeVisible();
+  await expect(pk.getByRole('button', { name: 'stop', exact: true })).toBeVisible();
 
   // ...and the run finishes on its own, one candidate per searchable sheet.
   await expect(pk.getByRole('button', { name: /^Search \d+ sheets/ })).toBeVisible({
@@ -209,10 +209,15 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
   // The designer's own sheet panel is untouched — the handoff appends, it never adopts.
   await expect(own.locator('.shead strong')).toHaveText('Single NMOS gm/ID sizing');
 
+  // The hand-off shows the new sheet in the viewer; the picker keeps its results in its own tab.
+  await expect(page.locator('[data-view="viewer"]')).toHaveAttribute('aria-selected', 'true');
+  await page.locator('[data-view="picker"]').click();
+  await expect(rows.first()).toBeVisible();
+
   // Stopping a run keeps what it found and says it stopped.
   await pk.getByRole('button', { name: /^Search \d+ sheets/ }).click();
   await expect(rows.first()).toBeVisible();
-  await pk.getByRole('button', { name: 'stop' }).click();
+  await pk.getByRole('button', { name: 'stop', exact: true }).click();
   await expect(pk.locator('[data-progress]')).toContainText('stopped');
   const stoppedAt = await rows.count();
   await page.waitForTimeout(800);
@@ -226,7 +231,7 @@ test('topology picker: with no spec typed, every sheet is screened at its own va
 }) => {
   await page.goto('/');
   await loadDemo(page);
-  await page.locator('header .btn.pick').click();
+  await page.locator('[data-view="picker"]').click();
   const pk = page.locator('aside.picker');
 
   // A short per-sheet budget: this run is about what the panel SAYS with an empty spec, not
@@ -277,9 +282,9 @@ test('topology picker: a result that rests on an assumption is marked, and its t
     buffer: Buffer.from(csv),
   });
   await confirmImport(page);
-  await expect(page.locator('header .device')).toContainText('27°C (assumed)');
+  await expect(page.locator('[data-device]')).toContainText('27°C (assumed)');
 
-  await page.locator('header .btn.pick').click();
+  await page.locator('[data-view="picker"]').click();
   const pk = page.locator('aside.picker');
   await setPickerBound(page, 'msBudget', '30');
   await pk.getByRole('button', { name: /^Search \d+ sheets/ }).click();
@@ -301,7 +306,7 @@ test('value fields read SI prefixes: M is mega, m is milli, meg is mega, and an 
 }) => {
   await page.goto('/');
   await loadDemo(page);
-  await page.locator('header .btn.pick').click();
+  await page.locator('[data-view="picker"]').click();
   const gbw = page.locator('aside.picker input[data-spec="GBW_target"]'); // a field in Hz
   const commit = async (text: string) => {
     await gbw.fill(text);

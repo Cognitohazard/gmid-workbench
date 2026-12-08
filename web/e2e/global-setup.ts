@@ -93,6 +93,12 @@ export default function globalSetup(): void {
     { ...coarse, id: { ...coarse.id, device: 'family:demo' } },
     'legacy-family-name.mostab.csv',
   );
+  // A table QA finds nothing in, on the coarse grid: the demo device with its output conductance raised at the first
+  // drain voltage, so it falls as the device leaves triode, at every length.
+  writeFixture(
+    { ...leavingTriode(coarse), id: { ...coarse.id, device: 'nmos_clean' } },
+    'demo-clean.mostab.csv',
+  );
   // Three processes for the process switch, every table from the same oracle. demo_a holds
   // nmos_demo at tt and ss and a signed pmos_demo at tt. demo_b holds the same two device names at
   // tt at half the current per unit width, and a second NMOS, nmos_demo_hv, so moving an NMOS
@@ -137,6 +143,19 @@ function cornerCondition(
 ): DeviceTable {
   const scaled = scaleQuantities(t, scale);
   return { ...scaled, id: { device: scaled.id.device, condition: { corner, temp } } };
+}
+
+/** `t` with its gds three times higher at the first vds point than the table says. */
+function leavingTriode(t: DeviceTable): DeviceTable {
+  const d = t.grid.axes.findIndex((a) => a.name === 'vds');
+  const gds = t.grid.quantities.get('gds')!;
+  const stride = t.grid.shape.slice(d + 1).reduce((a, b) => a * b, 1);
+  const out = Float64Array.from(gds, (v, i) =>
+    Math.floor(i / stride) % t.grid.shape[d] === 0 ? 3 * v : v,
+  );
+  const quantities = new Map(t.grid.quantities);
+  quantities.set('gds', out);
+  return { ...t, grid: { ...t.grid, quantities } };
 }
 
 /** Write `t` as a mostab file, declaring the process namespace `pdk` when one is given. */
