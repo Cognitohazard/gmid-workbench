@@ -1217,9 +1217,10 @@
    *  for the row (runDetail) is one click away. */
   const runSummary = (r: ConditionRun): string => {
     if (r.design === 'sized' && loadContext(r.result?.verdict?.verdict))
-      return `${VERDICT_WORDS.undetermined}${loadContext(r.result?.verdict?.verdict)}`;
+      return `${capital(VERDICT_WORDS.undetermined)}${loadContext(r.result?.verdict?.verdict)}`;
+    // A run the engine started reads its centre's own word; one refused before it, not calculated.
     if (r.state === 'not-evaluated' && r.points[0].state !== 'does-not-comply')
-      return POINT_TEXT['not-run'];
+      return r.result ? pointWord(r.points[0]) : POINT_TEXT['not-run'];
     if (r.points[0].error) return pointWord(r.points[0]);
     const b = r.result && (bindingCheck(r.result) ?? limitingCheck(r.result));
     const ends = r.points

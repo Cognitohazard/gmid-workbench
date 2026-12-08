@@ -27,9 +27,18 @@ export interface ItemRef {
 // evaluation's own findings it quotes (`reason` fields, the words another part of the evaluation
 // used for why something did not evaluate).
 
-/** Why a device a block names gives no table here: none of it is loaded at this condition; two
- *  loaded tables claim the condition; or its tables do not sweep the same axes. */
-export type UnresolvedDevice = 'not-loaded' | 'ambiguous' | 'incompatible';
+/** Why a device a block names gives no table here: none of it is loaded; it is loaded, with no
+ *  table at this condition; two loaded tables claim the condition; or its tables do not sweep the
+ *  same axes. */
+export type UnresolvedDevice = 'not-loaded' | 'not-at-condition' | 'ambiguous' | 'incompatible';
+
+/** How the engine says, in a block's message, why its device gives no table. */
+export const UNRESOLVED_WORDS: Record<UnresolvedDevice, string> = {
+  'not-loaded': 'has no table loaded',
+  'not-at-condition': 'has no table loaded at this condition',
+  ambiguous: 'has two tables that claim this condition',
+  incompatible: 'has tables that do not sweep the same axes',
+};
 
 /** A sheet that could not be read: an unknown format, a reference that does not resolve, a field
  *  that is malformed. `message` is the reading code's own sentence (see describe.ts). */

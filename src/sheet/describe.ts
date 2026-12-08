@@ -2655,7 +2655,7 @@ export function verdictText(
  *  one cause whose fix is loading a table (see NotReadData.device). */
 export const unloadedDevice = (f: { readonly cause: Cause }): string | undefined => {
   const d = unresolvedDevice(f);
-  return d?.problem === 'not-loaded' ? d.name : undefined;
+  return d?.problem === 'not-loaded' || d?.problem === 'not-at-condition' ? d.name : undefined;
 };
 
 /** The device a failed block names that gives no table here, and why (NotReadData.device). */
@@ -2667,6 +2667,10 @@ export const unresolvedDevice = (f: {
 /** What a device that gives no table is, and its one fix, as the condition issue says them. */
 const UNRESOLVED_TEXT: Record<UnresolvedDevice, (device: Segment) => [Line, Line]> = {
   'not-loaded': (d) => [t`no table of ${d} is loaded`, t`Load a table of ${d}.`],
+  'not-at-condition': (d) => [
+    t`no table of ${d} is loaded at this condition`,
+    t`Load a table of ${d} at this condition.`,
+  ],
   ambiguous: (d) => [
     t`two tables of the device ${d} claim this condition`,
     t`Remove one of the two tables.`,

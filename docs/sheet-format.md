@@ -812,11 +812,14 @@ README's *Scripting the core*).
 
 Any other string — a free key such as `"pmos"` that runs from a script — names nothing the app
 knows. A block whose device is not loaded, has no table at the condition the design is sized at, has
-two tables that claim that condition, or has tables that do not sweep the same axes, is not sized: the engine sizes the rest of the design, withholds that block and everything
-that reads it, and the design is undetermined, with the block named as the reason — the same
-verdict `runSheet` gives for the sheet with that device missing. The app leads with the device to
-load and the blocks sized on it, and runs the sheet again once that table is loaded. A condition
-the design is only held at is not run at all while one of its devices is missing. The block's
+two tables that claim that condition, or has tables that do not sweep the same axes, is not
+sized: the engine sizes the rest of the design, withholds that block and everything that reads
+it, and says in the verdict which device it is, the blocks sized on it and the one fix (load its
+table, remove one of the two tables, or load tables that sweep the same axes) — the same verdict
+`runSheet` gives with the projecting resolver. Where a table is missing, the app leads with the
+device to load and the blocks sized on it, and runs the sheet again once that table is loaded. A
+condition the design is only held at is not run at all while one of its devices gives no table
+there. The block's
 menu, where it has one (below), shows the binding as *(not loaded)*. Picking a device from the
 menu rewrites the binding in the `family:` form.
 

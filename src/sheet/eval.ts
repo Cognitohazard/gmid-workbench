@@ -105,6 +105,7 @@ import { DEFAULT_SETTINGS, settingsFrom, type Settings } from './settings';
 import {
   hasDesign,
   noSolutionCause,
+  UNRESOLVED_WORDS,
   type Cause,
   type HeldVerdict,
   type Item,
@@ -1574,10 +1575,11 @@ function evalBlocks(
       childTable = resolveDevice?.(block.device);
       if (childTable === undefined) {
         const named = resolveDevice?.nameOf?.(block.device) ?? block.device;
-        notEvaluated(`block "${block.name}": device "${named}" has no table loaded`, {
+        const problem = resolveDevice?.whyNot?.(block.device) ?? 'not-loaded';
+        notEvaluated(`block "${block.name}": device "${named}" ${UNRESOLVED_WORDS[problem]}`, {
           binding: block.device,
           name: named,
-          problem: resolveDevice?.whyNot?.(block.device) ?? 'not-loaded',
+          problem,
         });
         // What the block would publish follows from it: withheld, so what reads it says so rather
         // than reading as a name the sheet does not define.

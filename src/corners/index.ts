@@ -718,10 +718,14 @@ export type DeviceLookup = ((binding: string) => CharacterizedDevice | undefined
  *  never be reading different conditions of the same design. */
 export function projectingResolver(deviceOf: DeviceLookup, key: ConditionKey): DeviceResolver {
   // On the preflight's own grounds (canProjectAt): a device whose tables do not sweep the same
-  // axes, or that two tables claim here, gives no table, and says why.
+  // axes, or that two tables claim here, gives no table, and says why. Asked once per binding.
+  const asked = new Map<string, ConditionIssue | undefined>();
   const issue = (binding: string): ConditionIssue | undefined => {
-    const device = deviceOf(binding);
-    return device ? canProjectAt(device, key) : undefined;
+    if (!asked.has(binding)) {
+      const device = deviceOf(binding);
+      asked.set(binding, device ? canProjectAt(device, key) : undefined);
+    }
+    return asked.get(binding);
   };
   const resolve = (binding: string): DeviceTable | undefined => {
     const device = deviceOf(binding);
@@ -733,11 +737,14 @@ export function projectingResolver(deviceOf: DeviceLookup, key: ConditionKey): D
       ? 'ambiguous'
       : kind === 'incompatible-table'
         ? 'incompatible'
-        : 'not-loaded';
+        : kind === 'absent-condition'
+          ? 'not-at-condition'
+          : 'not-loaded';
   };
-  // A loaded device is said by its own name; one that is not, as the lookup names its binding.
+  // As the lookup names a binding, which knows the device's process; else a loaded device's own
+  // name; else the binding as stored.
   const nameOf = (binding: string): string =>
-    deviceOf(binding)?.device ?? deviceOf.nameOf?.(binding) ?? binding;
+    deviceOf.nameOf?.(binding) ?? deviceOf(binding)?.device ?? binding;
   return Object.assign(resolve, { whyNot, nameOf });
 }
 
