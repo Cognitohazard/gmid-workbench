@@ -58,37 +58,27 @@ export function segmentHitsBox(
 }
 
 /**
- * Lanes for leaders from exits on a plot's top or bottom edge to its right side: for each exit, the
- * nearest height at least 3 px inside the plot where a drop from the exit and a run to the right
- * side keep 2 px clear of every box (labels, and the leaders already routed), or none where no
- * height is clear. On each edge the rightmost exit takes the outermost lane and those to its left
- * nest inside it, so no drop crosses another leader's run. The boxes taken by each leader are
- * added to `boxes`. Canvas pixels; `dpr` is the device pixel ratio.
+ * Lanes in the margin outside a plot's values for leaders from exits on its top or bottom edge to
+ * its right side: for each exit, how far outside its edge its run lies, or none where that edge's
+ * margin has no lane left. Lanes are `step` apart, the first `step` out. On each edge the
+ * rightmost exit takes the lane nearest the plot and those to its left lie further out, so each
+ * leader's run passes beyond the rises of those to its right and no two cross or share a run.
  */
 export function edgeLanes(
-  exits: readonly { x: number; y: number; up: boolean }[],
-  boxes: LabelBox[],
-  plot: { top: number; bottom: number; right: number; dpr: number },
+  exits: readonly { x: number; up: boolean }[],
+  room: { above: number; below: number },
+  step: number,
 ): (number | null)[] {
-  const { top, bottom, right, dpr } = plot;
-  const pad = 2 * dpr;
-  const clear = (b: LabelBox): boolean =>
-    !boxes.some(
-      (o) => b.x0 < o.x1 + pad && o.x0 - pad < b.x1 && b.y0 < o.y1 + pad && o.y0 - pad < b.y1,
-    );
   const out: (number | null)[] = exits.map(() => null);
-  const order = exits.map((_, k) => k).sort((a, b) => exits[b].x - exits[a].x);
-  for (const k of order) {
-    const { x, y, up } = exits[k];
-    for (let off = 3 * dpr; off < bottom - top; off += dpr) {
-      const ly = up ? top + off : bottom - off;
-      const drop = { x0: x, x1: x, y0: Math.min(y, ly), y1: Math.max(y, ly) };
-      const run = { x0: x, x1: right, y0: ly, y1: ly };
-      if (!clear(drop) || !clear(run)) continue;
-      boxes.push(drop, { ...run, y0: ly - dpr, y1: ly + dpr });
-      out[k] = ly;
-      break;
-    }
+  for (const up of [true, false]) {
+    const order = exits
+      .map((e, k) => ({ ...e, k }))
+      .filter((e) => e.up === up)
+      .sort((a, b) => b.x - a.x);
+    order.forEach(({ k }, n) => {
+      const off = (n + 1) * step;
+      if (off <= (up ? room.above : room.below)) out[k] = off;
+    });
   }
   return out;
 }

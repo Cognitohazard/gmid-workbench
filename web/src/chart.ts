@@ -823,7 +823,7 @@ export class ChartAdapter {
     };
     /** Words on a halo of the ground colour, legible over the grid beneath; muted in the smaller
      *  type for a clip. */
-    const words = (text: string, x: number, y: number, small = false): void => {
+    const words = (text: string, x: number, y: number, small = false, color?: string): void => {
       ctx.save();
       if (small) ctx.font = smallFont;
       ctx.textAlign = 'left';
@@ -831,7 +831,7 @@ export class ChartAdapter {
       ctx.setLineDash([]);
       ctx.strokeStyle = this.tok.bg;
       ctx.strokeText(text, x, y);
-      ctx.fillStyle = small ? this.tok.muted : this.tok.ink;
+      ctx.fillStyle = color ?? (small ? this.tok.muted : this.tok.ink);
       ctx.fillText(text, x, y);
       ctx.restore();
     };
@@ -845,6 +845,7 @@ export class ChartAdapter {
       noteY?: number;
       route?: number[];
       box?: number[];
+      ticked?: boolean;
     }[] = [];
 
     // The gutter: set apart by the least movement, each joined to its exit by a leader where it
@@ -853,38 +854,56 @@ export class ChartAdapter {
     const x0 = right + 6 * dpr;
     const maxText = (END_LABEL_MAX_GUTTER - 26) * dpr;
     ctx.textAlign = 'left';
-    // Gutter leaders from an edge exit run in lanes inside the plot (edgeLanes); where no lane is
-    // clear, the leader keeps to the edge, which no label inside the plot reaches.
+    // A leader never runs along a value inside the plot, where it would read as a line. One from
+    // an edge exit to the gutter runs in the margin outside the plotted values, above the top edge
+    // or below the bottom one (edgeLanes); where the margin has no lane left, the line ends in a
+    // short tick where it leaves, and its gutter name says the clip in the line's own colour.
     const fromEdges = gutter.filter((r) => !r.note && r.exitX < right - 1);
     const lanes = edgeLanes(
-      fromEdges.map((r) => ({ x: r.exitX, y: r.exitY, up: r.exitY <= topY + 1 })),
-      boxes,
-      { top: topY, bottom: bottomY, right, dpr },
+      fromEdges.map((r) => ({ x: r.exitX, up: r.exitY <= topY + 1 })),
+      // The margin above the plot, and below it down to the tick labels.
+      { above: topY - dpr, below: (4 + 4 - 1) * dpr },
+      2 * dpr,
     );
-    const routes = new Map<Row, number[]>(
+    const routes = new Map<Row, number[] | null>(
       fromEdges.map((r, k) => {
-        const ly = lanes[k];
-        return [
-          r,
-          ly == null
-            ? [r.exitX, r.exitY, right, r.exitY]
-            : [r.exitX, r.exitY, r.exitX, ly, right, ly],
-        ];
+        const off = lanes[k];
+        if (off == null) return [r, null];
+        const ly = r.exitY <= topY + 1 ? topY - off : bottomY + off;
+        return [r, [r.exitX, r.exitY, r.exitX, ly, right, ly]];
       }),
     );
+    let ticked = false;
     for (const row of gutter) {
       const { i, exitX, exitY, y, clip, note } = row;
       if (note) {
-        words(fitText(ctx, clip ?? '', maxText), x0 + 16 * dpr, y, true);
+        words(
+          fitText(ctx, clip ?? '', maxText),
+          x0 + 16 * dpr,
+          y,
+          true,
+          ticked ? this.colorAt(i) : undefined,
+        );
         const named = placed[placed.length - 1];
         if (named) named.noteY = y / dpr;
         continue;
       }
       const fromEdge = exitX < right - 1;
-      const leader = fromEdge || Math.abs(y - exitY) > 2 * dpr;
-      const route = fromEdge
-        ? [...routes.get(row)!, x0 - 2 * dpr, y]
-        : [right, exitY, x0 - 2 * dpr, y];
+      const lane = fromEdge ? routes.get(row) : undefined;
+      ticked = lane === null;
+      if (ticked) {
+        // The line's end, said by a short tick out through the edge it leaves by.
+        const out = exitY <= topY + 1 ? -1 : 1;
+        ctx.strokeStyle = this.colorAt(i);
+        ctx.lineWidth = (this.widths[i] ?? 1.5) * dpr;
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.moveTo(exitX, exitY);
+        ctx.lineTo(exitX, exitY + out * 5 * dpr);
+        ctx.stroke();
+      }
+      const leader = !ticked && (fromEdge || Math.abs(y - exitY) > 2 * dpr);
+      const route = lane ? [...lane, x0 - 2 * dpr, y] : [right, exitY, x0 - 2 * dpr, y];
       if (leader) leaderTo(i, ...route);
       swatch(i, x0, y);
       ctx.fillStyle = this.tok.ink;
@@ -895,7 +914,8 @@ export class ChartAdapter {
         labelY: y / dpr,
         exitY: exitY / dpr,
         leader,
-        ...(fromEdge ? { route: route.map((v) => Math.round(v / dpr)) } : {}),
+        ...(leader ? { route: route.map((v) => Math.round(v / dpr)) } : {}),
+        ...(ticked ? { ticked: true } : {}),
       });
     }
     for (const { e, at, two } of inside) {
@@ -903,7 +923,8 @@ export class ChartAdapter {
       const ax = e.exitX + 4 * dpr;
       const leader = Math.abs(from - ax) > 2 * dpr || Math.abs(y - e.exitY) > 8 * dpr;
       // A label set left of its exit is joined at its right end, clear of its own words.
-      if (leader) leaderTo(e.i, e.exitX, e.exitY, from < ax ? box.x1 : from, y);
+      const route = [e.exitX, e.exitY, from < ax ? box.x1 : from, y];
+      if (leader) leaderTo(e.i, ...route);
       swatch(e.i, from, y);
       words(two ? this.endText(e.i) : named(e.i, e.clip), from + 16 * dpr, y);
       if (two && e.clip) words(e.clip, from + 16 * dpr, y + gap, true);
@@ -915,9 +936,13 @@ export class ChartAdapter {
         leader,
         clear: !onLine(box),
         box: [box.x0, box.y0, box.x1, box.y1].map((v) => Math.round(v / dpr)),
+        ...(leader ? { route: route.map((v) => Math.round(v / dpr)) } : {}),
       });
     }
     ctx.restore();
+    this.el.dataset.plotBox = JSON.stringify(
+      [bbox.left, topY, right, bottomY].map((v) => Math.round(v / dpr)),
+    );
     this.el.dataset.endLabels = JSON.stringify(
       placed.map((p) => ({
         ...p,

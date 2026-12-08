@@ -31,30 +31,46 @@ describe('pathHitsBox', () => {
 });
 
 describe('edgeLanes', () => {
-  const plot = { top: 0, bottom: 200, right: 300, dpr: 1 };
-  it('steps a leader in from the edge, below a label in its way', () => {
-    const boxes = [{ x0: 100, x1: 200, y0: 1, y1: 12 }];
-    const [ly] = edgeLanes([{ x: 50, y: 0, up: true }], boxes, plot);
-    expect(ly).toBeGreaterThanOrEqual(12 + 2);
+  const room = { above: 7, below: 5 };
+  it('takes the lane nearest the plot for a lone leader, outside its edge', () => {
+    expect(edgeLanes([{ x: 50, up: true }], room, 2)).toEqual([2]);
+    expect(edgeLanes([{ x: 50, up: false }], room, 2)).toEqual([2]);
   });
-  it('takes the edge-most lane where nothing is in the way, at least 3 px inside', () => {
-    expect(edgeLanes([{ x: 50, y: 200, up: false }], [], plot)).toEqual([197]);
+  it('nests two leaders from one edge, the rightmost nearest the plot, sharing no run', () => {
+    expect(
+      edgeLanes(
+        [
+          { x: 100, up: true },
+          { x: 200, up: true },
+        ],
+        room,
+        2,
+      ),
+    ).toEqual([4, 2]);
   });
-  it('nests two leaders from one edge, the rightmost outermost, sharing no run', () => {
-    const [a, b] = edgeLanes(
-      [
-        { x: 100, y: 0, up: true },
-        { x: 200, y: 0, up: true },
-      ],
-      [],
-      plot,
-    );
-    expect(b).toBe(3);
-    expect(a).not.toBeNull();
-    expect(a!).toBeGreaterThan(b! + 2);
+  it('keeps the two edges apart', () => {
+    expect(
+      edgeLanes(
+        [
+          { x: 100, up: true },
+          { x: 200, up: false },
+        ],
+        room,
+        2,
+      ),
+    ).toEqual([2, 2]);
   });
-  it('gives no lane where none is clear', () => {
-    const wall = [{ x0: 0, x1: 300, y0: 1, y1: 199 }];
-    expect(edgeLanes([{ x: 50, y: 0, up: true }], wall, plot)).toEqual([null]);
+  it('gives no lane where the margin is full', () => {
+    expect(
+      edgeLanes(
+        [
+          { x: 100, up: false },
+          { x: 200, up: false },
+          { x: 300, up: false },
+        ],
+        room,
+        2,
+      ),
+    ).toEqual([null, 4, 2]);
   });
 });

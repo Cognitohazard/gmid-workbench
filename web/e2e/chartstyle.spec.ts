@@ -13,6 +13,7 @@ type EndLabel = {
   noteY?: number;
   route?: number[];
   box?: number[];
+  ticked?: boolean;
 };
 
 // The chart style: series take the colour tokens --s1 to --s4 in a fixed order, and the margin
@@ -400,25 +401,41 @@ test('margin chart: a narrow plot still carries two or more x ticks', async ({ p
   const placed = JSON.parse((await chart.getAttribute('data-end-labels')) ?? '[]') as EndLabel[];
   for (const p of placed.filter((p) => p.clear !== undefined))
     expect(p.clear, `${p.name} clears every line`).toBe(true);
-  // A label sent to the gutter from an edge is joined to its exit by a leader that crosses no
-  // label inside the plot.
+  // No leader runs along a value inside the plot, where it would read as a line: a leader may
+  // cross the plot only as a short diagonal from where its line leaves, so no part of one that
+  // lies wholly inside the plot is longer than 40 px.
+  const [pl, pt, pr, pb] = JSON.parse(
+    (await chart.getAttribute('data-plot-box')) ?? '[]',
+  ) as number[];
+  const within = (x: number, y: number): boolean => x >= pl && x <= pr && y > pt + 2 && y < pb - 2;
   const routed = placed.filter((p) => p.route);
   expect(routed.length).toBeGreaterThan(0);
-  // Its run lies inside the plot, off the edge where a clipped line runs, so the two read apart.
-  for (const r of routed)
-    expect(
-      Math.abs(r.route![3] - r.route![1]),
-      `${r.name}'s leader leaves the edge`,
-    ).toBeGreaterThanOrEqual(3);
-  // No two such leaders share a run.
-  for (const a of routed)
-    for (const b of routed)
+  for (const r of routed) {
+    const ps = r.route!;
+    for (let k = 0; k + 3 < ps.length; k += 2)
+      if (within(ps[k], ps[k + 1]) && within(ps[k + 2], ps[k + 3]))
+        expect(
+          Math.hypot(ps[k + 2] - ps[k], ps[k + 3] - ps[k + 1]),
+          `${r.name}'s leader runs inside the plot`,
+        ).toBeLessThanOrEqual(40);
+  }
+  // A label sent to the gutter from an edge is joined to its exit through the margin outside the
+  // plot, or its line ends in a tick there; its leader crosses no label and shares no run.
+  const fromEdge = placed.filter((p) => p.ticked || (p.route && p.route.length === 8));
+  expect(fromEdge.length).toBeGreaterThan(0);
+  const runs = fromEdge.filter((p) => p.route);
+  for (const r of runs) {
+    const ly = r.route![3];
+    expect(ly < pt || ly > pb, `${r.name}'s run lies outside the plot`).toBe(true);
+  }
+  for (const a of runs)
+    for (const b of runs)
       if (a !== b && Math.abs(a.route![3] - b.route![3]) < 2)
         expect(
           Math.max(a.route![2], b.route![2]) >= Math.min(a.route![4], b.route![4]),
           `${a.name} and ${b.name} share a leader run`,
         ).toBe(true);
-  for (const r of routed)
+  for (const r of runs)
     for (const p of placed.filter((p) => p.box)) {
       const [x0, y0, x1, y1] = p.box!;
       const ps = r.route!;
