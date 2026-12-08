@@ -25,6 +25,7 @@
     validateDeviceConditions,
     conditionLabel,
     conditionText,
+    pdkOf,
     deviceUidOf,
     EXAMPLES,
     DERIVED_QUANTITIES,
@@ -89,6 +90,7 @@
     reseatDashboard,
     canPlot,
     deviceKey,
+    tableNames,
     tableConditionText,
     tableUid,
     defaultBias,
@@ -1517,29 +1519,47 @@
     ...otherDeviceNotes,
     ...libraryNotes,
   ]);
-  /** The other loaded tables that carry findings of their own, named on the QA line to read. */
+  /** Every table on the bench by the name the QA strip gives it: device, process and condition,
+   *  no two alike (tableNames). */
+  const qaNames = $derived(tableNames(tables.map((d) => d.table)));
+  /** The other loaded tables that carry findings of their own, each by its name, linked from the
+   *  open list. */
   const qaOthers = $derived(
-    tables.flatMap((t, i) => (i !== activeIdx && t.warnings.length ? [{ i, t }] : [])),
+    tables.flatMap((t, i) =>
+      i !== activeIdx && t.warnings.length ? [{ i, t, name: qaNames[i] }] : [],
+    ),
   );
   /** The most severe finding the summary counts, for its mark: an error never reads as a warning. */
   const qaWorst = $derived(worstSeverity(qaItems));
-  /** Said after the count when every other table is clean; a table with findings is named with
-   *  its count at the right of the line instead. */
-  const qaCleanText = $derived(
-    tables.length > 1 && !qaOthers.length ? ' · the other tables are clean' : '',
+  /** The other tables' findings at the right of the line, in a few words that never wrap the line:
+   *  one other condition of the same device and process by its condition and count, as the mock
+   *  has it ("ff@85: 4 warnings"); else how many other tables have findings. They are named in
+   *  full in the open list. */
+  const qaOthersText = $derived.by(() => {
+    const [o, ...more] = qaOthers;
+    if (!o) return '';
+    const here = active?.table;
+    if (
+      !more.length &&
+      here &&
+      o.t.table.id.device === here.id.device &&
+      pdkOf(o.t.table) === pdkOf(here)
+    )
+      return `${conditionText(o.t.table)}: ${qaCountText(o.t.warnings)}`;
+    return `${qaOthers.length} other ${qaOthers.length === 1 ? 'table' : 'tables'} with findings`;
+  });
+  /** The table read now in full, how many tables were checked, and that the others are clean
+   *  where they are: the open list's last line, so a name a narrow line cuts is read whole. */
+  const qaCheckedText = $derived(
+    `${qaNames[activeIdx] ?? ''} is read now: ${qaCountText(qaItems)} · ${tables.length} ${tables.length === 1 ? 'table' : 'tables'} checked${
+      tables.length > 1 && !qaOthers.length ? ' · the other tables are clean' : ''
+    }`,
   );
+  /** The count on the line, and the detail after it ("(4 lengths)") that a narrow line leaves to
+   *  the open list. */
+  const qaCount = $derived(qaCountText(qaItems).split(/(?= \()/));
   /** The whole summary line, for the toggle's tooltip. */
-  const qaSummary = $derived(
-    device
-      ? `${tables.length} ${tables.length === 1 ? 'table' : 'tables'} checked · ${deviceKey(device)}: ${qaCountText(qaItems)}${qaCleanText}`
-      : '',
-  );
-  /** Another table as the QA line names it: its condition when it is the same device as the
-   *  table read now ("ff@85"), else its device and condition. */
-  const otherTableLabel = (t: DeviceTable): string =>
-    primaryDevice && deviceOf(tableUid(t)) === primaryDevice
-      ? conditionText(t)
-      : `${t.id.device} ${conditionText(t)}`;
+  const qaSummary = $derived(device ? `${qaNames[activeIdx]}: ${qaCountText(qaItems)}` : '');
   /** The QA summary is one line until it is clicked open, whatever it says: the count and the
    *  warning mark say there is something to read, and the list never pushes the bench down on
    *  its own. */
@@ -2240,9 +2260,10 @@
       )}{/if}{/snippet}
   <!-- The QA summary: one line, opened on click to the findings. Where the table came from is
        under "details" beside the viewer's device select. -->
-  <div class="qa sum" class:open={qaOpen} data-qa>
-    <!-- The summary, then each other table with findings, named with its count, at the right;
-         a narrow window wraps the line rather than cutting a count. -->
+  <div class="qa sum" class:open={qaOpen} data-qa data-tables-checked={tables.length}>
+    <!-- One line, as the mock has it: the table read now by device, process and condition, and
+         its count; at the right, in a few words, the other tables with findings. The tables are
+         named in full in the open list, so the line never wraps above the views. -->
     <div class="qarow">
       <button
         type="button"
@@ -2268,24 +2289,24 @@
           >{#if qaWorst}{@render mark(qaWorst)}{:else}✓{/if}</span
         >
         <span class="qasum"
-          >{tables.length}
-          {tables.length === 1 ? 'table' : 'tables'} checked ·
-          <span class="device" data-device>{deviceKey(device)}</span><span class="qac" data-qa-count
-            >: {qaCountText(qaItems)}</span
-          >{qaCleanText}</span
+          ><span class="device" data-device>{qaNames[activeIdx]}</span><span
+            class="qac"
+            data-qa-count>&nbsp;— {qaCount[0]}<span class="qadetail">{qaCount[1] ?? ''}</span></span
+          ></span
         >
         <span class="qahint">{qaOpen ? 'click to close' : 'click to open'}</span>
       </button>
       {#if qaOthers.length}
-        <span class="qaothers">
-          {#each qaOthers as o (o.i)}<button
-              type="button"
-              class="qaother {worstSeverity(o.t.warnings)}"
-              onclick={() => select(o.i)}
-              title={`read ${deviceKey(o.t.table)} now`}
-              data-qa-other>{otherTableLabel(o.t.table)}: {qaCountText(o.t.warnings)}</button
-            >{/each}
-        </span>
+        <button
+          type="button"
+          class="qamore {worstSeverity(qaOthers.flatMap((o) => o.t.warnings))}"
+          aria-expanded={qaOpen}
+          aria-controls="qa-list"
+          onclick={() => (qaOpen = !qaOpen)}
+          data-qa-others
+          ><span class="long">{qaOthersText}</span><span class="short">+{qaOthers.length}</span
+          ></button
+        >
       {/if}
     </div>
     <div id="qa-list" class="qalist" hidden={!qaOpen}>
@@ -2298,6 +2319,20 @@
           title={l.title}
           ><span class="g" aria-hidden="true">{@render mark(l.severity)}</span>{@html l.html}</span
         >{/each}
+      <!-- The other tables with findings, each by its full name, one click from being read; and
+           how many tables were checked. -->
+      {#if qaOthers.length}
+        <span class="qaothers" data-qa-others-list
+          >Other tables:
+          {#each qaOthers as o (o.i)}<button
+              type="button"
+              class="qaother {worstSeverity(o.t.warnings)}"
+              onclick={() => select(o.i)}
+              data-qa-other>{o.name}: {qaCountText(o.t.warnings)}</button
+            >{/each}</span
+        >
+      {/if}
+      <span class="qachecked" data-qa-checked>{qaCheckedText}</span>
     </div>
   </div>
 {/if}
@@ -3019,31 +3054,82 @@
     content: none;
   }
 
-  /* The toggle, then the other tables' counts at the right; wraps rather than cutting. */
+  /* One line: the toggle, then the other tables' findings in a few words at the right. A name
+     too long for a phone is cut at its end; the open list states it whole. */
   .qarow {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: baseline;
     column-gap: var(--s-3);
     padding-right: var(--s-3);
   }
-  .qaothers {
+  .qasum {
     display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: 0 var(--s-3);
-    margin-left: auto;
-    font-size: 0.8125rem;
-  }
-  .qaothers .qaother {
+    min-width: 0;
     white-space: nowrap;
+  }
+  /* The count stays whole; only a name too long for the line gives way, at its end. */
+  .qasum .device {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .qasum .qac {
+    flex: none;
+  }
+  .qamore .short {
+    display: none;
+  }
+  @media (max-width: 600px) {
+    .qamore .long,
+    .qadetail {
+      display: none;
+    }
+    /* A phone's line holds a full name, a condition with its temperature included. */
+    .qa.sum {
+      font-size: 0.8125rem;
+    }
+    .qarow {
+      column-gap: var(--s-2);
+      padding-right: var(--s-2);
+    }
+    .qahead {
+      gap: var(--s-1);
+      padding-inline: var(--s-2) 0;
+    }
+    .qamore .short {
+      display: inline;
+    }
+  }
+  .qamore {
+    margin-left: auto;
+    flex: 0 0 auto;
+    white-space: nowrap;
+    font-size: 0.8125rem;
     color: var(--near);
   }
+  .qamore.error,
   .qaothers .qaother.error {
     color: var(--fail);
   }
+  .qamore.info,
   .qaothers .qaother.info {
     color: var(--muted);
+  }
+  .qachecked {
+    flex-basis: 100%;
+    color: var(--muted);
+  }
+  /* In the open list: the other tables, each by its full name, wrapping between names. */
+  .qaothers {
+    display: flex;
+    flex-basis: 100%;
+    flex-wrap: wrap;
+    gap: 0 var(--s-3);
+    color: var(--muted);
+  }
+  .qaothers .qaother {
+    color: var(--near);
   }
   .qahead {
     display: flex;
@@ -3175,7 +3261,8 @@
     flex: 1 1 auto;
     border-left: 0;
   }
-  .qaother {
+  .qaother,
+  .qamore {
     text-align: left;
     font: inherit;
     background: none;

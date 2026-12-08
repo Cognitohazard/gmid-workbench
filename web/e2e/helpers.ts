@@ -277,11 +277,10 @@ export async function showView(page: Page, view: 'viewer' | 'sizer' | 'sheets' |
   await expect(tab).toHaveAttribute('aria-selected', 'true');
 }
 
-/** The QA summary's count of the tables on the bench, shown in every view. */
+/** The QA strip's count of the tables on the bench, shown in every view (the open list says it
+ *  in words). */
 export const tablesChecked = (page: Page, n: number) =>
-  expect(page.locator('[data-qa-toggle]')).toContainText(
-    `${n} ${n === 1 ? 'table' : 'tables'} checked`,
-  );
+  expect(page.locator('[data-qa]')).toHaveAttribute('data-tables-checked', String(n));
 
 /** Whether an imported sheet is in the library, as Settings > Stored data lists it. */
 export async function expectInLibrary(page: Page, name: string, present = true) {
