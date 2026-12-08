@@ -1,6 +1,19 @@
 import { readFileSync } from 'node:fs';
 import { test, expect, type Page } from '@playwright/test';
-import { strip, confirmImport, pickSheet } from './helpers';
+import {
+  confirmImport,
+  pickSheet,
+  addSheet,
+  conditionChips,
+  conditionChip,
+  designateNominal,
+  selectCondition,
+  openConditions,
+  deviceOption,
+  deviceSelect,
+  showView,
+  qaList,
+} from './helpers';
 
 // The import screen: one row per table with its device and its value in each condition
 // dimension, opened on a batch of new files and reopened on the stored tables. These tests drive
@@ -123,8 +136,8 @@ test('import screen: a header offered as a dimension is prefilled and declared; 
   await expect(qa).toContainText('demo-novdd.csv');
   await expect(qa).toContainText('declares no vdd');
   // It matches no condition that has vdd: the two are two conditions of one device, not one.
-  await expect(page.locator('.devices .dev')).toHaveCount(2);
-  await expect(strip(page)).not.toContainText('device-duplicate-condition');
+  await expect(conditionChips(page)).toHaveCount(2);
+  await expect(page.locator('.qa [data-rule="device-duplicate-condition"]')).toHaveCount(0);
 
   expect(errors).toEqual([]);
 });
@@ -180,8 +193,10 @@ test('import screen: with temperature removed as a dimension, two temperatures o
   // Each keeps the temperature its file declared: the engine reads each at its own.
   expect(tables.map((t) => t.temp).sort()).toEqual([125, 27]);
 
-  await expect(strip(page)).toContainText('device-duplicate-condition');
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await expect(
+    (await qaList(page)).locator('[data-rule="device-duplicate-condition"]').first(),
+  ).toBeVisible();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await expect(sp.locator('[data-blocked="nominal"]')).toBeVisible();
 
@@ -209,7 +224,7 @@ test('import screen: a dimension removed while importing leaves the loaded table
     .toEqual(expect.arrayContaining([{ corner: 'tt' }, { corner: 'ss' }]));
   expect(await stored(page)).toHaveLength(2);
 
-  await page.locator('[data-open-conditions]').click();
+  await openConditions(page);
   await expect(page.locator('th[data-dim="temp"]')).toHaveCount(0);
   await expect(page.locator('[data-import-screen="stored"] tbody tr[data-row]')).toHaveCount(2);
 
@@ -265,10 +280,8 @@ test('import screen: changing a nominal, chosen condition moves the designation 
   await screen.screenshot({ path: `${SCREENS}/import-screen-new.png` });
   await confirmImport(page);
 
-  const chip = (label: string) => page.locator(`.devices .dev[data-variant="${label}"]`);
-  await chip('tt').locator('.dnom').click();
-  await expect(chip('tt').locator('.dnom')).toHaveText('★ nominal');
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await designateNominal(page, 'tt');
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await sp.locator('[data-corner-conditions] [data-mode="chosen"]').click();
   await expect(sp.locator('[data-corner-condition="tt"] input')).toBeChecked();
@@ -276,7 +289,7 @@ test('import screen: changing a nominal, chosen condition moves the designation 
   const oldKey = before.find((t) => t.condition.corner === 'tt')!.key;
 
   // Reopen the screen on the stored tables and give tt's table the corner tt_lv.
-  await page.locator('[data-open-conditions]').click();
+  await openConditions(page);
   const reopened = page.locator('[data-import-screen="stored"]');
   const corners = reopened.locator('input[data-cell="corner"]');
   const values = await corners.evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value));
@@ -286,8 +299,8 @@ test('import screen: changing a nominal, chosen condition moves the designation 
 
   // The same table under the new condition, still nominal; the selection names tt_lv; nothing
   // is unresolved; the old stored record is gone and the new one is there.
-  await expect(chip('tt')).toHaveCount(0);
-  await expect(chip('tt_lv').locator('.dnom')).toHaveText('★ nominal');
+  await expect(conditionChip(page, 'tt')).toHaveCount(0);
+  await expect(conditionChip(page, 'tt_lv')).toHaveAttribute('data-nominal', 'designated');
   await expect(sp.locator('[data-corner-condition="tt_lv"] input')).toBeChecked();
   await expect(sp.locator('[data-corner-condition="tt"]')).toHaveCount(0);
   await expect(page.locator('[data-condition-notes]')).toHaveCount(0);
@@ -308,8 +321,8 @@ test('import screen: reopened on a stored table after a reload, a change is stor
   const [first] = await storedN(page, 1);
 
   await page.reload();
-  await expect(page.locator('.devices .dev')).toHaveCount(1);
-  await page.locator('[data-open-conditions]').click();
+  await expect(conditionChips(page)).toHaveCount(1);
+  await openConditions(page);
   const screen = page.locator('[data-import-screen="stored"]');
   await expect(screen.locator('tr[data-row]')).toHaveCount(1);
   const temp = screen.locator('input[data-cell="temp"]');
@@ -320,7 +333,7 @@ test('import screen: reopened on a stored table after a reload, a change is stor
   await temp.fill('125');
   await screen.locator('[data-import-confirm]').click();
   await expect(screen).toHaveCount(0);
-  await expect(page.locator('.devices .dev[data-variant="tt@125"]')).toBeVisible();
+  await expect(conditionChip(page, 'tt@125')).toBeVisible();
   await expect.poll(async () => (await stored(page)).map((t) => t.key)).not.toContain(first.key);
   const [moved] = await storedN(page, 1);
   expect(moved.condition).toEqual({ corner: 'tt', temp: 125 });
@@ -328,7 +341,7 @@ test('import screen: reopened on a stored table after a reload, a change is stor
 
   // The change is what is stored: a reload brings the table back under its new condition.
   await page.reload();
-  await expect(page.locator('.devices .dev[data-variant="tt@125"]')).toBeVisible();
+  await expect(conditionChip(page, 'tt@125')).toBeVisible();
   await expect(page.locator('[data-qa] [data-temp]')).toHaveText(/125°C/);
 
   expect(errors).toEqual([]);
@@ -365,8 +378,9 @@ test('import screen: a new file is assigned to a device on the bench or to a new
   });
   await confirmImport(page);
 
-  await expect(page.locator('.fam[data-family="nmos_demo"] .dev')).toHaveCount(2);
-  await expect(page.locator('.fam[data-family="nmos_lvt"] .dev')).toHaveCount(1);
+  await expect(deviceOption(page, 'nmos_demo')).toContainText('2 conditions');
+  await expect(deviceOption(page, 'nmos_lvt')).toHaveCount(1);
+  await expect(deviceOption(page, 'nmos_lvt')).not.toContainText('conditions');
   const tables = await storedN(page, 3);
   expect(tables.map((t) => `${t.device}@${t.condition.corner}`).sort()).toEqual([
     'nmos_demo@ss',
@@ -397,12 +411,9 @@ test('import screen: a stored table given another device takes its nominal desig
   await confirmImport(page);
 
   // ss designated the demo device's nominal; a sheet block bound to the demo device by name.
-  const chip = (family: string, label: string) =>
-    page.locator(`.fam[data-family="${family}"] .dev[data-variant^="${label}"]`);
-  await chip('nmos_demo', 'ss').locator('.dnom').click();
-  await expect(chip('nmos_demo', 'ss').locator('.dnom')).toHaveText('★ nominal');
-  await chip('nmos_demo', 'tt').locator('.dname').click();
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await designateNominal(page, 'ss@-40');
+  await selectCondition(page, 'tt');
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, 'NMOS cascode (gain-boosted output)');
   const dsel = sp.locator('.suse', { hasText: 'cs' }).first().locator('.dsel');
@@ -416,7 +427,7 @@ test('import screen: a stored table given another device takes its nominal desig
 
   // Move ss to a new device. Its designation goes with it, the demo device's own designation
   // now names a table it no longer holds and says so, and the block still resolves: tt is left.
-  await page.locator('[data-open-conditions]').click();
+  await openConditions(page);
   const screen = page.locator('[data-import-screen="stored"]');
   const devices = screen.locator('input[data-cell="device"]');
   await expect(devices).toHaveCount(2);
@@ -427,10 +438,11 @@ test('import screen: a stored table given another device takes its nominal desig
   await screen.locator('[data-import-confirm]').click();
   await expect(screen).toHaveCount(0);
 
-  await expect(page.locator('.fam[data-family="nmos_lvt"] .dev')).toHaveCount(1);
-  await expect(
-    page.locator('.fam[data-family="nmos_demo"] [data-nominal-state="unresolved"]'),
-  ).toBeVisible();
+  // The device select is the viewer's.
+  await showView(page, 'viewer');
+  await expect(deviceOption(page, 'nmos_lvt')).toHaveCount(1);
+  await expect(deviceSelect(page)).toHaveValue(/nmos_demo/);
+  await expect((await qaList(page)).locator('[data-rule="nominal-unresolved"]')).toBeVisible();
   const notes = page.locator('[data-condition-notes]');
   await expect(notes).toContainText('device nmos_demo: its designated nominal condition');
   await expect(notes).not.toContainText('block');
@@ -442,17 +454,17 @@ test('import screen: a stored table given another device takes its nominal desig
 
   // Move tt too: the demo device is gone, and the block bound to it is listed with why.
   await notes.locator('button').click();
-  await page.locator('[data-open-conditions]').click();
+  await openConditions(page);
   const corners2 = await screen
     .locator('input[data-cell="corner"]')
     .evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value));
   await screen.locator('input[data-cell="device"]').nth(corners2.indexOf('tt')).fill('nmos_lvt');
   await screen.locator('[data-import-confirm]').click();
   await expect(screen).toHaveCount(0);
-  await expect(page.locator('.fam[data-family="nmos_demo"]')).toHaveCount(0);
-  await expect(page.locator('.fam[data-family="nmos_lvt"] .dev')).toHaveCount(2);
+  await expect(deviceOption(page, 'nmos_demo')).toHaveCount(0);
+  await expect(deviceOption(page, 'nmos_lvt')).toContainText('2 conditions');
   // The new device's own designation stands.
-  await expect(chip('nmos_lvt', 'ss').locator('.dnom')).toHaveText('★ nominal');
+  await expect(conditionChip(page, 'ss@-40')).toHaveAttribute('data-nominal', 'designated');
   await expect(notes).toContainText('block cs is bound to the device nmos_demo');
   await expect(notes).toContainText('bind the block to a device again');
 
