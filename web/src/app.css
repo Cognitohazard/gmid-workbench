@@ -514,6 +514,13 @@ select.sel {
   border-color: var(--ink);
   color: var(--ink);
 }
+/* A loaded device: named, never a control. */
+.chip.dev {
+  border: 1px solid var(--field-edge);
+  color: var(--ink);
+  font-weight: 500;
+  font-family: var(--mono);
+}
 
 /* ---------- Status glyph: ✓ ok, ✗ fail, ≈ on its limit, ? undetermined, – not run */
 .g {

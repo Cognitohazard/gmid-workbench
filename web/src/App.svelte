@@ -1576,6 +1576,13 @@
   const activeProcess = $derived(
     primaryDevice ? processes.find((p) => p.key === processKeyOf(primaryDevice)) : undefined,
   );
+  /** The devices loaded for the active process, by name, for the header's chips: the process is
+   *  named beside them, so the name alone tells them apart. */
+  const processDeviceChips = $derived(
+    devices
+      .filter((d) => activeProcess !== undefined && processKeyOf(d) === activeProcess.key)
+      .map((d) => ({ uid: d.deviceUid, label: d.device })),
+  );
   /** Picks remembered per ordered pair of processes. Stored in this browser, listed under ⚙ with
    *  a delete for each, and removed by "Remove every table". */
   let picks = $state<StoredPicks>(loadJSON(PICKS_KEY, parsePicks, () => ({})));
@@ -1971,6 +1978,14 @@
         switchChanging = false;
       }}
     />
+    <!-- The devices loaded for the process the bench reads, one chip each. They name what is
+         loaded and do nothing on a click: the Device select below picks the one the bench reads. -->
+    <span class="hgrp" role="group" aria-labelledby="devices-label" data-header-devices>
+      <span class="hlab" id="devices-label">Devices</span>
+      {#each processDeviceChips as d (d.uid)}<span class="chip dev" data-device-chip={d.label}
+          >{d.label}</span
+        >{/each}
+    </span>
     <!-- The conditions the active device is characterized at: the one the bench reads is ringed,
          the nominal is starred, and a click reads another. The last chip's menu designates the
          nominal and opens the conditions of every loaded table. -->
