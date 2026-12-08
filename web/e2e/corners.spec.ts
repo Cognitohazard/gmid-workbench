@@ -281,7 +281,7 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   await expect(sp.locator('[data-corner-row="ss@-40"] .ccd')).toContainText('gain-spec');
   // Two badges: feasibility stamped with where it was asked, compliance as a count of points.
   await expect(sp.locator('.feasb')).toHaveText('feasible at tt');
-  await expect(sp.locator('[data-compliance]')).toHaveText('complies at 1 of 2 corners · 1 fail');
+  await expect(sp.locator('[data-compliance]')).toHaveText('Complies at 1 of 2 corners · 1 fail');
   // Every check row says where that check is tightest over the points measured: the gain target
   // is missed where the design is held, at its own operating point.
   await expect(sp.locator('[data-worst-at="gain-spec"]')).toContainText(/^worst -\d+% at ss@-40$/);
@@ -311,7 +311,7 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   // The badge carries the sized design's own verdict, from its items: the run did not complete.
   await expect(sp.locator('.feasb')).toHaveText('undetermined at tt');
   await expect(sp.locator('[data-compliance]')).toHaveText(
-    'complies at 0 of 2 corners · 1 undetermined · 1 not calculated',
+    'Complies at 0 of 2 corners · 1 undetermined · 1 not calculated',
   );
 
   // The design plane and the knob ranking are statements about one point, so they wait for one.
@@ -344,7 +344,7 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   await expect(sp.locator('.scorntab tbody tr')).toHaveCount(2);
   await expect(sp.locator('[data-corner-row="tt"] .cdes')).toHaveText('sized here');
   await expect(sp.locator('[data-corner-row="ss@-40"] .cdes')).toHaveText('sized at tt');
-  await expect(sp.locator('[data-compliance]')).toHaveText('complies at 1 of 2 corners · 1 fail');
+  await expect(sp.locator('[data-compliance]')).toHaveText('Complies at 1 of 2 corners · 1 fail');
   await expect(sp.locator('.sstamp')).toContainText('ss@-40, with the hardware sized at tt');
   // A knob ranking is about a design free to choose its widths, which a held one is not.
   await expect(sp.locator('.sensb')).toBeDisabled();

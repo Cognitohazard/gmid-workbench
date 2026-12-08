@@ -549,14 +549,31 @@ export interface FindingText {
    *  words: a reader that shows this field in its own place shows it instead of that line. */
   readonly fix?: Line;
   readonly fixText?: string;
+  /** The text without the lines that advise a change, where `fix` is given; the whole text where
+   *  it is not. A reader that shows `fix` shows these lines before it. */
+  readonly body: readonly Line[];
+  readonly bodyLines: readonly string[];
 }
 
-const finding = (name: string, segments: readonly Line[], fix?: Line): FindingText => ({
-  name,
-  segments,
-  lines: segments.map(lineText),
-  ...(fix ? { fix, fixText: lineText(fix) } : {}),
-});
+/** The lines of a finding's text that advise a change. A finding that names its fix gives its text
+ *  without them as `body`, so a reader that shows the fix reads the advice once. */
+const ADVICE = new WeakSet<Line>();
+const advice = (l: Line): Line => {
+  ADVICE.add(l);
+  return l;
+};
+
+const finding = (name: string, segments: readonly Line[], fix?: Line): FindingText => {
+  const body = fix ? segments.filter((l) => !ADVICE.has(l)) : segments;
+  return {
+    name,
+    segments,
+    lines: segments.map(lineText),
+    body,
+    bodyLines: body.map(lineText),
+    ...(fix ? { fix, fixText: lineText(fix) } : {}),
+  };
+};
 
 /** The SI prefix of each engineering group a range is quoted in. */
 const SI_PREFIX: Record<number, string> = {
@@ -1018,7 +1035,7 @@ function noSolutionText(
       t`${lhs} does not change with ${U}.`,
       ...relationLine(d),
       t`${lhs} is ${quantityText(d.ends[0].lhs, relationUnit(d))} at both ends and at the middle of the range ${span}.`,
-      t`Change the constraint of ${U} so that it reads ${U}.`,
+      advice(t`Change the constraint of ${U} so that it reads ${U}.`),
     ];
   if (e.kind === 'held-flat')
     return [
@@ -1050,8 +1067,8 @@ function noSolutionText(
             ]),
       );
   } else if (d.range.from === 'table')
-    lines.push(t`Load a table that holds a wider range of lengths.`);
-  else if (d.stage === 'sheet') lines.push(t`Widen the search range of ${U}.`);
+    lines.push(advice(t`Load a table that holds a wider range of lengths.`));
+  else if (d.stage === 'sheet') lines.push(advice(t`Widen the search range of ${U}.`));
   return [...lines, ...setLines(d, ref), ...givenLines(d)];
 }
 
@@ -1179,11 +1196,11 @@ function limitText(d: LimitData, ref?: ItemRef): Line[] {
     ? [
         t`The engine stopped after ${String(d.count)} calculations, because it reached its limit.`,
         t`The last search was for ${unknownName(m)}.`,
-        t`Raise the calculation limit in the solver settings.`,
+        advice(t`Raise the calculation limit in the solver settings.`),
       ]
     : [
         t`The search for ${unknownName(m)} stopped after ${String(d.count)} trial values, because it reached its limit.`,
-        t`Narrow the search range of ${unknownName(m)}.`,
+        advice(t`Narrow the search range of ${unknownName(m)}.`),
         ...setLines({ ...m, set: d.set }, ref),
       ];
 }
@@ -1338,7 +1355,7 @@ function declarationLines(where: string, f: NonNullable<NotReadData['field']>): 
     case 'unknown-name':
       return [
         t`The simplification ${val(f.value)}, declared on ${on}, is not one that the engine knows.`,
-        t`Declare ${SIMPLIFICATION_LIST}.`,
+        advice(t`Declare ${SIMPLIFICATION_LIST}.`),
       ];
     case 'not-evaluated':
       return [
@@ -1348,13 +1365,13 @@ function declarationLines(where: string, f: NonNullable<NotReadData['field']>): 
     case 'not-typed':
       return [
         t`The drain voltage of the simplification declared on ${on} reads ${nm(f.key ?? '')}, which is not typed.`,
-        t`Type it from numbers, constants and typed inputs.`,
+        advice(t`Type it from numbers, constants and typed inputs.`),
       ];
     case 'triode':
       return [
         t`The simplification declared on ${on} puts the drain of ${f.key ? partName(f.key) : t`the device of this sheet`} at its gate voltage.`,
         t`That device is declared in triode.`,
-        t`Type the drain voltage in the simplification.`,
+        advice(t`Type the drain voltage in the simplification.`),
       ];
     case 'syntax':
       return [t`The drain voltage of the simplification declared on ${on} has a syntax error.`];
@@ -1708,7 +1725,7 @@ function cannotEvaluateText(d: CannotEvaluateData, ref?: ItemRef): Line[] {
         sized,
         t`The simplification reads it at a drain voltage equal to its gate voltage.`,
         t`The table holds no sweep of ${andLines(d.name.split(', ').map((a) => [nm(a)]))}, so it holds no such voltage.`,
-        t`Type the drain voltage in the simplification.`,
+        advice(t`Type the drain voltage in the simplification.`),
       ];
     if (d.why === 'no-sweep')
       return [
@@ -1857,7 +1874,7 @@ function outsideTableText(d: OutsideTableData, ref?: ItemRef): Line[] {
     t`${part} asks for a ${w.one} of ${quantityText(d.asked, w.unit)}.`,
     t`The table holds ${w.many} ${spanText(lo, hi, w.unit)}.`,
     ...(d.setBy
-      ? [t`Change ${inBlock(d.setBy, path)}, or load a table that holds this ${w.one}.`]
+      ? [advice(t`Change ${inBlock(d.setBy, path)}, or load a table that holds this ${w.one}.`)]
       : []),
   ];
 }
