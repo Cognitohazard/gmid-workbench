@@ -36,7 +36,7 @@ export type UnresolvedDevice = 'not-loaded' | 'not-at-condition' | 'ambiguous' |
 export const UNRESOLVED_WORDS: Record<UnresolvedDevice, string> = {
   'not-loaded': 'has no table loaded',
   'not-at-condition': 'has no table loaded at this condition',
-  ambiguous: 'has two tables that claim this condition',
+  ambiguous: 'has more than one table that claims this condition',
   incompatible: 'has tables that do not sweep the same axes',
 };
 

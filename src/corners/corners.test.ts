@@ -807,7 +807,7 @@ describe('runCondition', () => {
 
     // Loaded, but with no table here: the verdict says so, and names that condition's fix.
     expect(verdictText(mixed.result!.verdict!).map(lineText)).toEqual([
-      'The verdict is undetermined, because no table of nch_tail is loaded at this condition, and block tailblk is sized on it. Load a table of nch_tail at this condition.',
+      'The verdict is undetermined, because the device nch_tail has no table at this condition, and block tailblk is sized on it. Load a table of nch_tail at this condition.',
     ]);
     // A lookup that names its bindings names the device so, here as in the preflight.
     const named = Object.assign(deviceOf, { nameOf: () => 'nch_tail · pdkA' });
@@ -884,7 +884,7 @@ describe('runCondition', () => {
     expect(mixed.state === 'not-evaluated' && mixed.result?.verdict).toEqual(mixedScript.verdict);
     expect(verdictText(mixedScript.verdict!, [], { lead: false }).map(lineText)).toEqual([
       'No table of tail-binding is loaded, and block tailblk is sized on it. Load a table of tail-binding.',
-      'Two tables of the device nch_tail claim this condition, and block tailblk2 is sized on it. Remove one of the two tables.',
+      'More than one table of the device nch_tail claims this condition, and block tailblk2 is sized on it. Remove all but one of them.',
     ]);
 
     const both = runCondition(twice, primary, sizedAt, noDevices);
@@ -956,7 +956,7 @@ describe('runCondition', () => {
     expect(run.result?.items).toEqual(script.items);
     expect(run.points[0].state).toBe(script.point?.state);
     expect(verdictText(script.verdict!).map(lineText)).toEqual([
-      'The verdict is undetermined, because two tables of the device nch_tail claim this condition, and block tailblk is sized on it. Remove one of the two tables.',
+      'The verdict is undetermined, because more than one table of the device nch_tail claims this condition, and block tailblk is sized on it. Remove all but one of them.',
     ]);
     // A held condition where the child is ambiguous too is still refused, with no result.
     const both = tailDevice(
@@ -977,6 +977,23 @@ describe('runCondition', () => {
     expect(held.state === 'not-evaluated' && held.issues.map((i) => i.kind)).toContain(
       'ambiguous-condition',
     );
+  });
+
+  it('says more than one table, not a count, where three tables of a child claim the condition', () => {
+    const three = tailDevice(retag(dev, 'tt'), retag(dev, 'tt'), retag(dev, 'tt'));
+    const res = runSheet(
+      withTail('tail-binding'),
+      tableAt(primary, key('tt')),
+      projectingResolver(() => three, key('tt')),
+    );
+    expect(verdictText(res.verdict!).map(lineText)).toEqual([
+      'The verdict is undetermined, because more than one table of the device nch_tail claims this condition, and block tailblk is sized on it. Remove all but one of them.',
+    ]);
+    expect(res.warnings.map((w) => w.message)).toContain(
+      'block "tailblk": device "nch_tail" has more than one table that claims this condition',
+    );
+    const run = runCondition(withTail('tail-binding'), primary, key('tt'), () => three);
+    expect(run.result?.verdict).toEqual(res.verdict);
   });
 
   it('sizes around a child device whose tables do not sweep the same axes, as runSheet does', () => {

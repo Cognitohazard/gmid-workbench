@@ -688,9 +688,9 @@ const itemName = (r: ItemRef): Line => {
 
 /** The first letter of a sentence made capital where the engine's own word opens it ("Part in",
  *  "The device"); a name from the sheet keeps the case the sheet writes it in. */
-const upperFirst = (l: Line): Line => {
+export const upperFirst = (l: Line): Line => {
   const [first, ...rest] = l;
-  if (first?.kind !== 'text' || !/^(the|part|block|neither|no|two) /.test(first.text)) return l;
+  if (first?.kind !== 'text' || !/^(the|part|block|neither|no|more) /.test(first.text)) return l;
   return [
     { kind: 'text', text: first.text.charAt(0).toUpperCase() + first.text.slice(1) },
     ...rest,
@@ -2667,19 +2667,37 @@ export const unresolvedDevice = (f: {
 /** What a device that gives no table is, and its one fix, as the condition issue says them. */
 const UNRESOLVED_TEXT: Record<UnresolvedDevice, (device: Segment) => [Line, Line]> = {
   'not-loaded': (d) => [t`no table of ${d} is loaded`, t`Load a table of ${d}.`],
-  'not-at-condition': (d) => [
-    t`no table of ${d} is loaded at this condition`,
-    t`Load a table of ${d} at this condition.`,
-  ],
-  ambiguous: (d) => [
-    t`two tables of the device ${d} claim this condition`,
-    t`Remove one of the two tables.`,
-  ],
-  incompatible: (d) => [
-    t`the tables of the device ${d} do not sweep the same axes`,
-    t`Load tables of ${d} that sweep the same axes.`,
-  ],
+  'not-at-condition': (d) => deviceProblemText('not-at-condition', d, t`this condition`),
+  ambiguous: (d) => deviceProblemText('ambiguous', d, t`this condition`),
+  incompatible: (d) => deviceProblemText('incompatible', d, t`this condition`),
 };
+
+/** What is wrong with a loaded device at a condition (`at`), and its one fix: the one wording the
+ *  verdict (verdictText) and the condition issue (conditionIssueText) both give. Any number of
+ *  tables above one may claim a condition, so the wording counts none. */
+export function deviceProblemText(
+  problem: Exclude<UnresolvedDevice, 'not-loaded'>,
+  device: Segment,
+  at: Line,
+): [what: Line, fix: Line] {
+  switch (problem) {
+    case 'not-at-condition':
+      return [
+        t`the device ${device} has no table at ${at}`,
+        t`Load a table of ${device} at ${at}.`,
+      ];
+    case 'ambiguous':
+      return [
+        t`more than one table of the device ${device} claims ${at}`,
+        t`Remove all but one of them.`,
+      ];
+    case 'incompatible':
+      return [
+        t`the tables of the device ${device} do not sweep the same axes`,
+        t`Load tables of ${device} that sweep the same axes.`,
+      ];
+  }
+}
 
 /** What a held point or range end that was not run is shown: its own word, and why. */
 export const notAskedText = (

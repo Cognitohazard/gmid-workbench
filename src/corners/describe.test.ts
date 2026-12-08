@@ -533,8 +533,8 @@ group('why a condition was not run', () => {
       'Block tailblk names the device family:tail, and no table of family:tail is loaded.',
     );
     expect(issue({ kind: 'ambiguous-condition', device: 'nmos_demo', message: '' })).toEqual([
-      'Two tables of the device nmos_demo claim ss 125 °C, so the engine did not run this condition.',
-      'Remove one of the two tables.',
+      'More than one table of the device nmos_demo claims ss 125 °C, so the engine did not run this condition.',
+      'Remove all but one of them.',
     ]);
     expect(issue({ kind: 'incompatible-table', device: 'nmos_demo', message: '' })).toEqual([
       'The tables of the device nmos_demo do not sweep the same axes, so the engine runs none of its conditions.',

@@ -22,6 +22,8 @@ import {
   lineText,
   nm,
   noDesignClause,
+  deviceProblemText,
+  upperFirst,
   pointedAt,
   quantityText,
   standardProblems,
@@ -588,6 +590,15 @@ export function conditionIssueText(
   // how a reader meets it. Every other device field is the device's own name already.
   const bound = (binding: string): string => (nameBinding ? nameBinding(binding) : binding);
   const said = (lines: Line[]): Said => ({ lines, notes: notesOf(device, [key]) });
+  // A device problem in the words the verdict gives it too (deviceProblemText), then what it did.
+  const problemSaid = (
+    problem: 'not-at-condition' | 'ambiguous' | 'incompatible',
+    name: string,
+    so: Line,
+  ): Said => {
+    const [what, fix] = deviceProblemText(problem, nm(name), where);
+    return said([upperFirst(t`${what}, ${so}.`), fix]);
+  };
   switch (issue.kind) {
     case 'absent-condition':
       return issue.missing === 'device'
@@ -596,20 +607,19 @@ export function conditionIssueText(
             t`So the engine did not run this condition.`,
             t`Load a table of ${nm(bound(issue.device))} at ${where}.`,
           ])
-        : said([
-            t`The device ${nm(issue.device)} has no table at ${where}, so the engine did not run this condition.`,
-            t`Load a table of ${nm(issue.device)} at ${where}.`,
-          ]);
+        : problemSaid(
+            'not-at-condition',
+            issue.device,
+            t`so the engine did not run this condition`,
+          );
     case 'ambiguous-condition':
-      return said([
-        t`Two tables of the device ${nm(issue.device)} claim ${where}, so the engine did not run this condition.`,
-        t`Remove one of the two tables.`,
-      ]);
+      return problemSaid('ambiguous', issue.device, t`so the engine did not run this condition`);
     case 'incompatible-table':
-      return said([
-        t`The tables of the device ${nm(issue.device)} do not sweep the same axes, so the engine runs none of its conditions.`,
-        t`Load tables of ${nm(issue.device)} that sweep the same axes.`,
-      ]);
+      return problemSaid(
+        'incompatible',
+        issue.device,
+        t`so the engine runs none of its conditions`,
+      );
     case 'no-design':
       return issue.reason === 'no-design-at-base'
         ? said([
