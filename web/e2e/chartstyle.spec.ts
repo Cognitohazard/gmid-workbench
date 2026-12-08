@@ -17,6 +17,16 @@ type EndLabel = {
   noteColor?: string;
 };
 
+/** Each line is named once in the gutter: no name stands there twice. */
+function onceInGutter(placed: EndLabel[]): void {
+  const names = placed.filter((p) => !p.box).map((p) => p.name);
+  for (const n of new Set(names))
+    expect(
+      names.filter((m) => m === n),
+      `${n} in the gutter`,
+    ).toHaveLength(1);
+}
+
 /** Every leader to a label inside the plot is a short diagonal from where its line leaves: no
  *  longer than 36 px (37 for rounding), never a line across the data. */
 function shortInside(placed: EndLabel[]): void {
@@ -374,6 +384,7 @@ test('margin chart: the level physical limits are drawn as one line, the others 
     (await sp.locator('.pchart').getAttribute('data-end-labels')) ?? '[]',
   ) as EndLabel[];
   shortInside(placed);
+  onceInGutter(placed);
   expect(placed.length).toBeGreaterThanOrEqual(8);
   for (const p of placed.filter((p) => p.clear !== undefined))
     expect(p.clear, `${p.name} clears every line`).toBe(true);
@@ -385,6 +396,9 @@ test('margin chart: the level physical limits are drawn as one line, the others 
   // Slew rate is clipped at the top of the plot, and its name says so.
   const slew = placed.find((p) => p.name.startsWith('slew rate'))!;
   expect(slew.name).toBe('slew rate, above 100\u00a0%');
+  // Noise comes up from below −100 % and ends at the right edge: it is named once in the gutter,
+  // at its end.
+  expect(placed.filter((p) => !p.box && p.name === 'noise')).toHaveLength(1);
   // Offset comes into view from below −100 %, and is named there too.
   expect(placed.map((p) => p.name)).toContain('offset, below −100\u00a0%');
   // A gutter label keeps its bare name, and its clip is said on the row under it.
@@ -417,6 +431,7 @@ test('margin chart: a narrow plot still carries two or more x ticks', async ({ p
   await expect(chart).toHaveAttribute('data-end-labels', /slew rate/);
   const placed = JSON.parse((await chart.getAttribute('data-end-labels')) ?? '[]') as EndLabel[];
   shortInside(placed);
+  onceInGutter(placed);
   for (const p of placed.filter((p) => p.clear !== undefined))
     expect(p.clear, `${p.name} clears every line`).toBe(true);
   // No leader runs along a value inside the plot, where it would read as a line: a leader may
@@ -563,6 +578,7 @@ test('margin chart: a full margin keeps the leaders of the higher kinds; the res
   await expect(chart).toHaveAttribute('data-end-labels', /"ticked":true/, { timeout: 60_000 });
   const placed = JSON.parse((await chart.getAttribute('data-end-labels')) ?? '[]') as EndLabel[];
   shortInside(placed);
+  onceInGutter(placed);
   const kindOf = (p: EndLabel): number => rank[p.name.split(' ')[0]];
   // Lines sent to the gutter from the top: four keep a leader through the margin, the rest end in
   // a tick, and no line that ticks outranks one that keeps its leader.

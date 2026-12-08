@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   drawnPath,
   edgeLanes,
+  entryFate,
   marginPadding,
   insideLeader,
   nearestClearSpot,
@@ -263,5 +264,22 @@ describe('xTickSpace', () => {
     expect(xTickSpace(800, 70)).toBe(70);
     expect(xTickSpace(800, 30)).toBe(50);
     expect(xTickSpace(120, 90)).toBe(30);
+  });
+});
+
+describe('entryFate', () => {
+  it('never sends an entry to the gutter, so a line is named there once', () => {
+    expect(entryFate('side', false)).toBe('drop');
+    expect(entryFate('gutter', false)).toBe('drop');
+    expect(entryFate(undefined, false)).toBe('drop');
+  });
+  it('names an entry inside the plot where it has room, beside a line named at its end', () => {
+    expect(entryFate('side', true)).toBe('inside');
+    expect(entryFate(undefined, true)).toBe('inside');
+  });
+  it('names a line that crosses an edge at both ends once: at its exit, unless only its entry has room', () => {
+    expect(entryFate('inside', true)).toBe('drop');
+    expect(entryFate('inside', false)).toBe('drop');
+    expect(entryFate('gutter', true)).toBe('replace');
   });
 });

@@ -5,6 +5,8 @@ import uPlot from 'uplot';
 import {
   drawnPath,
   edgeLanes,
+  entryFate,
+  type ExitFate,
   marginPadding,
   insideLeader,
   nearestClearSpot,
@@ -743,7 +745,14 @@ export class ChartAdapter {
     // A line that reaches the right edge is named in the gutter, level with its end; one that leaves
     // through the top or bottom first is named inside the plot, beside the point where it leaves.
     const side: { i: number; exitX: number; exitY: number; y: number; clip?: string }[] = [];
-    const edge: { i: number; exitX: number; exitY: number; up: boolean; clip?: string }[] = [];
+    const edge: {
+      i: number;
+      exitX: number;
+      exitY: number;
+      up: boolean;
+      clip?: string;
+      entry?: boolean;
+    }[] = [];
     /** A line's name, with what its clip says where it leaves through an edge. */
     const named = (i: number, clip?: string): string =>
       clip ? `${this.endText(i)}, ${clip}` : this.endText(i);
@@ -763,6 +772,7 @@ export class ChartAdapter {
           exitY: entry.y,
           up: entry.clip === 'above',
           clip: this.clipNotes![entry.clip],
+          entry: true,
         });
     }
     if (!side.length && !edge.length) return false;
@@ -821,18 +831,40 @@ export class ChartAdapter {
       if (r.clip) gutter.push({ ...r, y: y + 0.01, note: true });
     };
     for (const r of side) toGutter(r);
-    for (const e of edge.sort((a, b) => a.exitX - b.exitX)) {
+    /** The nearest clear spot inside the plot for an edge label, on one row or, with its clip under
+     *  its name, two. */
+    const place = (e: (typeof edge)[number]): { at: Spot; two: boolean } | null => {
       const exit = { x: e.exitX, y: e.exitY };
-      let at = spot(exit, 20 * dpr + ctx.measureText(named(e.i, e.clip)).width, e.up);
-      let two = false;
-      if (!at && e.clip) {
-        const w2 =
-          20 * dpr + Math.max(ctx.measureText(this.endText(e.i)).width, widthIn(e.clip, smallFont));
-        at = spot(exit, w2, e.up, 2);
-        two = !!at;
-      }
-      if (at) inside.push({ e, at, two });
+      const one = spot(exit, 20 * dpr + ctx.measureText(named(e.i, e.clip)).width, e.up);
+      if (one || !e.clip) return one ? { at: one, two: false } : null;
+      const w2 =
+        20 * dpr + Math.max(ctx.measureText(this.endText(e.i)).width, widthIn(e.clip, smallFont));
+      const two = spot(exit, w2, e.up, 2);
+      return two ? { at: two, two: true } : null;
+    };
+    // Each line is named once in the gutter and takes at most one margin lane. Its exit is
+    // placed first; its entry only as entryFate says, inside the plot or not at all.
+    const fate = new Map<number, ExitFate>(side.map((r) => [r.i, 'side']));
+    const exits = edge.filter((e) => !e.entry).sort((a, b) => a.exitX - b.exitX);
+    for (const e of exits) {
+      const p = place(e);
+      if (p) inside.push({ e, ...p });
       else toGutter(e);
+      fate.set(e.i, p ? 'inside' : 'gutter');
+    }
+    for (const e of edge.filter((e) => e.entry).sort((a, b) => a.exitX - b.exitX)) {
+      const exit = fate.get(e.i);
+      if (exit === 'inside') continue;
+      const p = place(e);
+      const f = entryFate(exit, !!p);
+      if (f === 'drop' || !p) continue;
+      inside.push({ e, ...p });
+      // The entry has room inside where the exit had none: the line is named there alone.
+      if (f === 'replace') {
+        const keep = gutter.filter((r) => r.i !== e.i || r.exitX >= right - 1);
+        gutter.length = 0;
+        gutter.push(...keep);
+      }
     }
     // Labels that cannot be set apart inside the plot's height are left to the legend.
     if (gutter.length * gap > bbox.height) {
