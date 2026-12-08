@@ -577,6 +577,28 @@ test('a panel that does not fan L exposes an L bias slider (no silent first-L bi
   await expect(fields.last()).toHaveAttribute('data-bias', 'vds');
 });
 
+test('a bias typed past the sweep reads the end of the table, and the viewer row says so', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await loadDemoNoVsb(page);
+  const note = page.locator('[data-viewbar] [data-bias-note="vds"]');
+  await expect(note).toHaveCount(0);
+
+  // Past the top: the field reads the top of the sweep, and the row names both values.
+  await setBias(page, 'vds', '5');
+  await expect(biasField(page, 'vds')).toHaveValue('1.2');
+  await expect(note).toHaveText(
+    "vds = 5 V is outside the table — clamped to 1.2 V, the table's top",
+  );
+  // Below the bottom: the same, at the other end.
+  await setBias(page, 'vds', '-1');
+  await expect(note).toContainText("the table's bottom");
+  // A value inside the sweep clears it.
+  await setBias(page, 'vds', '800m');
+  await expect(note).toHaveCount(0);
+});
+
 test('columns follow the window: charts shrink back and do not overlap (2 → 1 → 2 columns)', async ({
   page,
 }) => {

@@ -300,7 +300,6 @@ export function canPlot(t: PanelTemplate, resolvable: Set<string>): boolean {
 export interface Tab {
   id: string;
   name: string;
-  cols: number; // CSS-grid column count
   panels: Panel[];
   auto?: boolean; // the canonical Overview tab — located by this marker (not by index) so a device
   // swap re-seeds its auto panels wherever it sits, and never if the user has deleted it.
@@ -536,7 +535,7 @@ export function presetTab(dev: DeviceTable): Tab {
     render: 'chart',
     auto: true, // device-derived; regenerated on a swap (see reseatDashboard)
   }));
-  return { id: uid(), name: 'Overview', cols: 2, panels, auto: true };
+  return { id: uid(), name: 'Overview', panels, auto: true };
 }
 
 /** A fresh dashboard around a device: the canonical tab, swept over VGS. */
@@ -738,11 +737,10 @@ export function sanitizeDashboard(
       if (panel?.render === 'sheet') fromTabs.push(panel);
       else if (panel) panels.push(panel);
     }
-    const cols = tt.cols;
+    // A column count an earlier build stored is not read: the columns follow the window width.
     tabs.push({
       id: str(tt.id, uid()),
       name: str(tt.name, 'Tab'),
-      cols: typeof cols === 'number' && cols >= 1 && cols <= 4 ? Math.floor(cols) : 2,
       panels,
       ...(tt.auto === true ? { auto: true } : {}),
     });

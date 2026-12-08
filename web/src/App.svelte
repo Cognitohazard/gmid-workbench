@@ -725,7 +725,6 @@
     dashboard.tabs.push({
       id: crypto.randomUUID(),
       name: `Tab ${dashboard.tabs.length + 1}`,
-      cols: 2,
       panels: [],
     });
     dashboard.activeTab = dashboard.tabs.length - 1;
@@ -1487,6 +1486,9 @@
   let qaOpen = $derived(qaItems.length > 0);
   let fileInput = $state<HTMLInputElement>();
   let dashMenu = $state<HTMLDetailsElement>();
+  /** A bias typed past the end of the tables' sweep, and the end it reads instead: said beside
+   *  the field while that value stands. */
+  let biasClamps = $state<Record<string, { typed: number; at: number; end: 'top' | 'bottom' }>>({});
   /** Read another device, at the condition the bench reads now when it holds one, else at its
    *  nominal, else its first. */
   function pickDevice(deviceUid: string): void {
@@ -2320,14 +2322,39 @@
           onchange={(e) =>
             commitEng(e.currentTarget, sharedBias[a.name], (v) => {
               if (v == null) return;
-              // The tables hold the bias they were swept over: a value past an end reads that end.
+              // The tables hold the bias they were swept over: a value past an end reads that
+              // end, and the row says so — a clamp is a fallback, never a silent one.
               const at = Math.min(Math.max(v, Math.min(lo, hi)), Math.max(lo, hi));
+              const { [a.name]: was, ...rest } = biasClamps;
+              // Committing the clamped value again (the field already shows it) keeps the note.
+              biasClamps =
+                was && Math.abs(v - was.at) <= 1e-9 * Math.max(1, Math.abs(was.at))
+                  ? { ...rest, [a.name]: { ...was, at } }
+                  : at === v
+                    ? rest
+                    : {
+                        ...rest,
+                        [a.name]: {
+                          typed: v,
+                          at,
+                          end: at === Math.max(lo, hi) ? 'top' : 'bottom',
+                        },
+                      };
               sharedBias[a.name] = at;
               e.currentTarget.value = formatEng(at);
             })}
           aria-label={`${a.name} for every chart`}
         /></label
       >
+    {/each}
+    {#each shownBiasAxes as a (a.name)}
+      {@const c = biasClamps[a.name]}
+      {#if c && sharedBias[a.name] === c.at}
+        <span class="sweepnote" data-bias-note={a.name}
+          >{a.name} = {formatQuantity(c.typed, axisUnit(a.name))} is outside the table — clamped to
+          {formatQuantity(c.at, axisUnit(a.name))}, the table's {c.end}</span
+        >
+      {/if}
     {/each}
     {#if view === 'viewer'}
       <label class="vfld axis"
