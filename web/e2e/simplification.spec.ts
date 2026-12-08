@@ -107,6 +107,9 @@ test('a group that did not settle offers the simplification that separates it, w
   const sp = await fiveT(page, /undetermined/);
   const offer = sp.locator('[data-separate]');
   await expect(offer).toContainText('V_tail · out_share did not settle');
+  await expect(offer).toContainText(
+    'With drain effects ignored and V_DS held at V_GS, they no longer read each other.',
+  );
   await expect(sp.locator('[data-sheet-simplification]')).toHaveValue('none');
 
   await offer.getByRole('button').click();

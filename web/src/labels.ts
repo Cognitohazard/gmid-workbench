@@ -7,7 +7,7 @@ import {
 } from '@gmid/mostab-core';
 
 // The label of a declared simplification has one source, beside the report's sentences that use it.
-export { SIMPLIFICATION_LABEL, simplificationLabel } from '@gmid/mostab-core';
+export { SIMPLIFICATION_LABEL, simplificationLabel, simplificationPhrase } from '@gmid/mostab-core';
 
 // Pretty quantity labels with subscripts, for DISPLAY only (axis labels, table headers)
 // — rendered via Svelte's {@html}. Editor inputs keep the raw keys (you can't type a

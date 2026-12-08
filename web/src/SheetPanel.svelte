@@ -123,6 +123,7 @@
     mathText,
     mathPlain,
     simplificationLabel,
+    simplificationPhrase,
     valueWithUnit,
   } from './labels';
   import SimplifiedReport from './SimplifiedReport.svelte';
@@ -3100,8 +3101,8 @@
       {#each separable as g (g.key)}
         <div class="sgroup" data-separate={g.key}>
           <span
-            >{g.members.join(' · ')} did not settle. With {simplificationLabel('own-gate', true)},
-            they no longer read each other.</span
+            >{g.members.join(' · ')} did not settle. With {simplificationPhrase('own-gate')}, they
+            no longer read each other.</span
           >
           <button type="button" class="btn primary" onclick={declareFromOffer}
             >Declare “{simplificationLabel('own-gate', true)}” on the sheet</button
@@ -4637,9 +4638,11 @@
     align-items: center;
     gap: var(--s-1);
   }
+  /* Wide enough for its longest option, so no form of the label is cut; narrower than that only
+     where the panel itself is. */
   .bsimpl {
     width: auto;
-    max-width: 16rem;
+    max-width: 100%;
     font-size: var(--note);
   }
   .bvds input {
