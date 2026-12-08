@@ -315,7 +315,7 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   );
 
   // The design plane and the knob ranking are statements about one point, so they wait for one.
-  await expect(sp.locator('.sensb')).toBeDisabled();
+  await expect(sp.locator('.sensb')).toHaveAttribute('aria-disabled', 'true');
 
   // One condition is its own question, wherever it is: looking at the ss table alone sizes the
   // design THERE — no table of conditions, the verdict stamped with ss, and the one-point tools
@@ -331,7 +331,7 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
   await expect(sp.locator('[data-badge-stamp]')).toHaveText('sized at ss@-40');
   await expect(sp.locator('[data-compliance]')).toHaveCount(0);
-  await expect(sp.locator('.sensb')).toBeEnabled();
+  await expect(sp.locator('.sensb')).not.toHaveAttribute('aria-disabled', 'true');
 
   // The other way to ask about one corner: hold the nominal design there. It is sized at tt and
   // held at ss — the same two rows several conditions give — and the badge says it is the nominal
@@ -347,7 +347,7 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   await expect(sp.locator('[data-compliance]')).toHaveText('complies at 1 of 2 corners · 1 fail');
   await expect(sp.locator('.sstamp')).toContainText('ss@-40, with the hardware sized at tt');
   // A knob ranking is about a design free to choose its widths, which a held one is not.
-  await expect(sp.locator('.sensb')).toBeDisabled();
+  await expect(sp.locator('.sensb')).toHaveAttribute('aria-disabled', 'true');
   await sp.locator('[data-corner-base]').selectOption({ label: 'ss@-40' });
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
   await expect(sp.locator('[data-badge-stamp]')).toHaveText('sized at ss@-40');

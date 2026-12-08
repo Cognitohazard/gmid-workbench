@@ -242,7 +242,7 @@ test('before the switch: listed in the popover; no device to move to: refused wi
   await expect(pop(page).locator('[data-switch-blocked]')).toContainText(
     'demo_c holds no PMOS, so the active device pmos_demo has nothing to move to',
   );
-  await expect(pop(page).locator('[data-switch-confirm]')).toBeDisabled();
+  await expect(pop(page).locator('[data-switch-confirm]')).toHaveAttribute('aria-disabled', 'true');
 });
 
 test('a block bound to one table stays where it is', async ({ page }) => {

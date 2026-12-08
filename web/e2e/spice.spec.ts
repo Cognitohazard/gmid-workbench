@@ -117,10 +117,15 @@ test('SPICE export: an undetermined design is refused, with the engine’s reaso
   // The quote is the panel's own reason, line for line.
   const quoted = await dlg.locator('[data-spice-reason]').innerText();
   expect(quoted.replace(/\s+/g, ' ').trim()).toBe(reason.replace(/\s+/g, ' ').trim());
+  // A name from the sheet is set apart in the quote, as on the panel: block "in" never reads as
+  // the English word.
+  await expect(
+    dlg.locator('[data-spice-reason] code.name', { hasText: /^in$/ }).first(),
+  ).toBeVisible();
   await expect(dlg.locator('[data-spice-text]')).toHaveCount(0);
   // Copy and Download keep their place, disabled, with the reason they are.
   for (const b of ['[data-spice-copy]', '[data-spice-download]']) {
-    await expect(dlg.locator(b)).toBeDisabled();
+    await expect(dlg.locator(b)).toHaveAttribute('aria-disabled', 'true');
     await expect(dlg.locator(b)).toHaveAttribute('aria-describedby', 'spice-why');
   }
   // As drawn: no option and no line under the buttons; the banner is their reason.

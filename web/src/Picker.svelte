@@ -31,6 +31,7 @@
   import Help from './Help.svelte';
   import { CONTROL_HELP } from './help';
   import { fieldMark, markInvalid, pct } from './eng';
+  import { disabledWhy } from './disabled';
   import {
     SPEC_VIEW,
     conversionText,
@@ -517,19 +518,26 @@
   <!-- The search runs at one named condition. Without a designated nominal there is no such
        condition, and no other one stands in for it. -->
   {#if primary && !nominalTable}
-    <p class="fail" data-blocked="nominal">
-      <b>{primary.device}</b> is loaded at {primary.keys.length}
-      {primary.keys.length === 1 ? 'condition' : 'conditions'} and none is designated nominal, so no sheet
-      can be searched — this search always asks about the nominal condition. Designate one in the devices
-      strip above.
-    </p>
+    <div class="empty-state" data-blocked="nominal">
+      <h3>Nothing to search yet</h3>
+      <p>
+        <b>{primary.device}</b> is loaded at {primary.keys.length}
+        {primary.keys.length === 1 ? 'condition' : 'conditions'} and none is designated nominal. The search
+        always asks about the nominal condition, so designate one in the devices strip above.
+      </p>
+    </div>
   {/if}
 
   <div class="go">
     {#if running}
       <button class="btn pbtn" onclick={cancel}>stop</button>
     {:else}
-      <button class="btn primary pbtn" disabled={!nominalTable} onclick={run}
+      <button
+        class="btn primary pbtn"
+        use:disabledWhy={nominalTable
+          ? null
+          : 'designate a nominal condition first, in the devices strip above'}
+        onclick={run}
         >Search {total} sheets{#if nominalTable}{` at ${conditionLabel(nominalTable)}`}{/if}</button
       >
     {/if}

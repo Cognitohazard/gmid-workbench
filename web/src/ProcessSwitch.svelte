@@ -3,6 +3,7 @@
   // the bench there; where a device has several candidates of its polarity in that process and no
   // remembered pick, this popover asks once (see processswitch.ts for the rule).
   import { tick } from 'svelte';
+  import { disabledWhy } from './disabled';
   import { axisSpan, formatQuantity, type CharacterizedDevice } from '@gmid/mostab-core';
   import {
     POLARITY_WORD,
@@ -239,7 +240,7 @@
         <button
           type="button"
           class="btn primary"
-          disabled={!!blocked}
+          use:disabledWhy={blocked ? { reason: blocked, inline: true } : null}
           data-switch-confirm
           onclick={confirm}>Switch</button
         >

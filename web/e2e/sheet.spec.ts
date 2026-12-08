@@ -1994,7 +1994,10 @@ test('design sheet: a stored panel restored without prose only is evaluated, say
   await expect(sp.locator('[data-restore-lost]')).toContainText('checks[0].note');
   await expect(sp.locator('[data-feasibility]')).toBeVisible();
   // The restored numbers are not offered for copying while the stored copy is kept.
-  await expect(sp.locator('.sexp button', { hasText: 'copy results' })).toBeDisabled();
+  await expect(sp.locator('.sexp button', { hasText: 'copy results' })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
   await expect.poll(storedNote).toBe(42);
 
   expect(errors).toEqual([]);
