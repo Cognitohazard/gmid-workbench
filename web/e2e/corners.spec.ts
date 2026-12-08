@@ -127,12 +127,14 @@ test('device conditions: overlaying the corners is a device control, absent on a
   await expect(page.locator('.devices .dev')).toHaveCount(2);
   await condition(page, 'tt').locator('.dname').click(); // nominal active, ss free to overlay
 
+  // Overlaid curves are named in each chart's own key, under that chart.
   const p0 = page.locator('.grid .panel').first();
-  await expect(p0.locator('.pfoot')).not.toContainText('ss');
+  const ssKey = p0.locator('[data-chart-key] span', { hasText: 'ss' });
+  await expect(ssKey).toHaveCount(0);
   await page.locator('.devices .fov input').check();
-  await expect(p0.locator('.pfoot')).toContainText('ss'); // the corner spread is on every panel
+  await expect(ssKey.first()).toBeVisible(); // the corner spread is on every panel
   await page.locator('.devices .fov input').uncheck();
-  await expect(p0.locator('.pfoot')).not.toContainText('ss');
+  await expect(ssKey).toHaveCount(0);
 
   expect(errors).toEqual([]);
 });
