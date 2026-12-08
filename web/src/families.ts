@@ -38,6 +38,8 @@ export interface Bench {
   /** Which conditions and range points every sheet on the bench asks about (Dashboard.corners). */
   readonly corners: CornerSelection;
   readonly setCorners: (selection: CornerSelection) => void;
+  /** Open the header's Load tables picker: a panel that needs a table offers it where it says so. */
+  readonly openLoad: () => void;
 }
 
 /** The discriminator a composed child's `device` string carries when it names a DEVICE rather

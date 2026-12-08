@@ -218,9 +218,10 @@ test('a value outside the new tables turns amber; a missing polarity leaves bloc
   );
   // The unbound blocks name the counterpart that is not loaded, and the sheet cannot be decided.
   await expect(block(sp, 'ld').locator('.dsel option:checked')).toContainText('not loaded');
-  // The message names that device the way the app names a device, never by its stored key.
+  // The engine's message names that device the way the app names a device, never by its stored
+  // key.
   await expect(
-    sp.getByText(/names device "pmos_demo · demo_c", which is not loaded/).first(),
+    sp.getByText(/block "ldr": device "pmos_demo · demo_c" did not resolve/).first(),
   ).toBeVisible();
   expect(await sp.innerText()).not.toContain('family:');
   // A block's device label is read whole: the box is at least as wide as the name it shows, at
@@ -268,6 +269,41 @@ test('a value outside the new tables turns amber; a missing polarity leaves bloc
   await lin.press('Enter');
   await expect(lin).not.toHaveClass(/\bout\b/);
   await expect(sp.locator('[data-param="L_tail"] input.num')).toHaveClass(/\bout\b/);
+});
+
+test('a block whose device is not loaded: the sheet asks for it, and runs again once it is loaded', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await load(page, ...A, 'proc-c-nmos');
+  const sp = await otaOnPmos(page);
+  await process(page, 'demo_c').click();
+  await expect(banner(page)).toContainText('so ldr, ld are left unbound');
+
+  // The design is sized around the two blocks and is undetermined, as a script reads it; the
+  // badge, the verdict line and the design point say which device to load, and the engine's
+  // reason follows the action.
+  const badge = sp.locator('[data-feasibility]').first();
+  await expect(badge).toHaveAttribute('data-verdict', 'undetermined');
+  await expect(badge).toContainText('load pmos_demo · demo_c');
+  const prompt = sp.locator('[data-load-prompt]');
+  await expect(prompt).toContainText('Load pmos_demo · demo_c: blocks ldr and ld are sized on it.');
+  await expect(sp.locator('[data-verdict-sentence]')).toContainText('Undetermined at tt');
+  await expect(sp.locator('[data-verdict-sentence]')).toContainText('cannot read block ldr');
+  const centre = sp.locator('[data-design-point]').first();
+  await expect(centre).toHaveAttribute('data-verdict', 'undetermined');
+  await expect(centre).toContainText('load pmos_demo · demo_c');
+  await expect(centre.locator('[data-load-short]')).toHaveText('pmos_demo · demo_c: ldr, ld');
+  expect(await sp.innerText()).not.toContain('family:');
+
+  // Its Load tables is the header's: it opens the same picker. Loaded, the sheet runs again.
+  const chooser = page.waitForEvent('filechooser');
+  await prompt.locator('[data-load-missing]').click();
+  await (await chooser).setFiles(`${FIX}/proc-c-pmos.mostab.csv`);
+  await confirmImport(page);
+  await expect(prompt).toHaveCount(0);
+  await expect(badge).not.toContainText('load');
+  await expect(sp.locator('[data-verdict-sentence]')).not.toContainText('cannot read block ldr');
 });
 
 test('before the switch: listed in the popover; no device to move to: refused with why', async ({

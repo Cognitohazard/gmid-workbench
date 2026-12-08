@@ -327,16 +327,16 @@ test('design sheet: a composed child sizes against a chosen loaded device (multi
   await expect(sp2.locator('.pwarn', { hasText: 'nmos_half' })).toHaveCount(0);
   await expect(sp2.locator('.suse', { hasText: 'cs' })).toHaveAttribute('data-verdict', 'feasible');
 
-  // Removing the chosen device leaves the choice set-but-absent: the run is refused before the
-  // engine sees it and says which device is missing — not a design that fails, and never a
-  // silent fallback to the active device. The block still renders its device control, since
-  // that is what the refusal is fixed with.
+  // Removing the chosen device leaves the choice set-but-absent: the design is sized around the
+  // block and is undetermined, as a script reads it, and the panel says which device to load —
+  // not a design that fails, and never a silent fallback to the active device. The block still
+  // renders its device control, since that is the other way to fix it.
   await removeTable(page, 'nmos_half');
-  await expect(sp2.locator('[data-not-evaluated]')).toContainText('nmos_half');
-  await expect(sp2.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'not-calculated');
+  await expect(sp2.locator('[data-load-prompt]')).toContainText('nmos_half');
+  await expect(sp2.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
   await expect(sp2.locator('.suse', { hasText: 'cs' })).toHaveAttribute(
     'data-verdict',
-    'not-calculated',
+    'undetermined',
   );
   await expect(sp2.locator('.suse', { hasText: 'cs' }).locator('.dsel')).toContainText(
     'not loaded',

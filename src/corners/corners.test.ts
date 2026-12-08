@@ -792,7 +792,10 @@ describe('runCondition', () => {
     const mixed = runCondition(doc, primary, key('tt', 27), deviceOf);
     expect(mixed.state).toBe('not-evaluated');
     if (mixed.state !== 'not-evaluated') return;
-    expect(mixed.issues).toHaveLength(1);
+    // The design is still sized, around the block: the engine withholds it and says why, and the
+    // issue names the device to load at this condition.
+    expect(mixed.issues.map((i) => i.kind)).toEqual(['absent-condition', 'runtime-evaluation']);
+    expect(mixed.result?.verdict?.verdict).toBe('undetermined');
     expect(mixed.issues[0]).toMatchObject({
       kind: 'absent-condition',
       device: 'nch_tail',
@@ -803,6 +806,71 @@ describe('runCondition', () => {
 
     // At the condition both are characterized at, the same sheet runs.
     expect(runCondition(doc, primary, key('tt', 85), deviceOf).state).toBe('evaluated');
+  });
+
+  it('sizes a design whose block names a device that is not loaded, as runSheet does', () => {
+    // The design's verdict is one of the four: undetermined, for the engine's own reason, with the
+    // same items and centre as runSheet gives for the same sheet with that device missing. The
+    // run also names the device to load. A held condition has no design of its own to read, so it
+    // is still refused, and reads as not calculated.
+    const doc = withTail('tail-binding');
+    const sizedAt = key('tt', 27);
+    const runs = runConditions(
+      doc,
+      primary,
+      [sizedAt, key('tt', 85)],
+      noDevices,
+      undefined,
+      sizedAt,
+    );
+    const script = runSheet(doc, tableAt(primary, sizedAt), noDevices);
+    expect(script.verdict?.verdict).toBe('undetermined');
+
+    const [sized, held] = runs;
+    expect(sized.design).toBe('sized');
+    expect(sized.state).toBe('not-evaluated');
+    if (sized.state !== 'not-evaluated') return;
+    expect(sized.result?.verdict).toEqual(script.verdict);
+    expect(sized.result?.items).toEqual(script.items);
+    expect(sized.points[0].state).toBe(script.point?.state);
+    expect(sized.points[0].verdict).toEqual(script.verdict);
+    expect(sized.issues[0]).toMatchObject({
+      kind: 'absent-condition',
+      device: 'tail-binding',
+      missing: 'device',
+      block: 'tailblk',
+    });
+    const agg = aggregateConditionRuns(runs);
+    expect(agg.verdict).toEqual(script.verdict);
+
+    expect(held.design).toBe('held');
+    expect(held.state === 'not-evaluated' && held.result).toBeUndefined();
+    expect(held.points[0].state).toBe('not-run');
+
+    // Two blocks naming the one missing device: one issue, naming both blocks.
+    const twice: SheetDoc = {
+      ...doc,
+      blocks: [...doc.blocks!, { ...doc.blocks![0], name: 'tailblk2' }],
+    };
+    // A missing device beside a refusal of another kind is no design sized around a hole: the run
+    // is refused, with no result, and the app makes no load prompt of it.
+    const ambiguous = tailDevice(retag(dev, 'tt'), retag(dev, 'tt'));
+    const mixed = runCondition(
+      { ...twice, blocks: [twice.blocks![0], { ...twice.blocks![1], device: 'two-tables' }] },
+      primary,
+      sizedAt,
+      (b) => (b === 'two-tables' ? ambiguous : undefined),
+    );
+    expect(mixed.state === 'not-evaluated' && mixed.issues.map((i) => i.kind)).toEqual([
+      'absent-condition',
+      'ambiguous-condition',
+    ]);
+    expect(mixed.state === 'not-evaluated' && mixed.result).toBeUndefined();
+
+    const both = runCondition(twice, primary, sizedAt, noDevices);
+    expect(
+      both.state === 'not-evaluated' && both.issues.filter((i) => i.kind === 'absent-condition'),
+    ).toMatchObject([{ block: 'tailblk', blocks: ['tailblk', 'tailblk2'] }]);
   });
 
   it('refuses a child device that is ambiguous at the run’s condition, naming the block', () => {

@@ -353,6 +353,9 @@
     // verdict's "why" (restatedWarnings).
     return [...foldByBlock(rest), ...collapsed];
   });
+  /** "a", "a and b", "a, b and c". */
+  const andWords = (xs: readonly string[]): string =>
+    xs.length < 2 ? (xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
   /** Warnings that say the same thing of several blocks, folded into one line that names every
    *  block: the same rule and the same words once the block's name is taken out. A line that opens
    *  on the block ("block "ld" names no device…") opens on all of them ("blocks "ldr" and "ld":
@@ -370,15 +373,13 @@
       if (quoted && w.message.includes(quoted)) g.names.push(w.location as string);
       groups.set(key, g);
     }
-    const and = (xs: readonly string[]): string =>
-      xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
     return [...groups.values()].map(({ first, names }) => {
       if (names.length < 2) return first;
       const lead = `block "${names[0]}" `;
-      const all = and(names.map((n) => `"${n}"`));
+      const all = andWords(names.map((n) => `"${n}"`));
       return first.startsWith(lead)
         ? `blocks ${all}: each ${first.slice(lead.length)}`
-        : `${first} (the same for ${and(names.slice(1).map((n) => `"${n}"`))})`;
+        : `${first} (the same for ${andWords(names.slice(1).map((n) => `"${n}"`))})`;
     });
   }
 
@@ -615,6 +616,33 @@
   );
   const refKey = $derived(refRun?.key);
   const evaluated = $derived(refRun?.state === 'evaluated');
+  /** Which blocks a missing device sizes, as the load prompt says it. */
+  const blocksWords = (blocks: readonly string[]): string =>
+    `${blocks.length === 1 ? 'block' : 'blocks'} ${andWords(blocks)} ${blocks.length === 1 ? 'is' : 'are'} sized on it`;
+  /** Each device a block of the sized design names that has no table where the design is sized,
+   *  with the blocks sized on it. The engine sized the design around them, so its verdict is
+   *  undetermined for that reason (its own words follow); the panel leads with what to load. */
+  const missingDevices = $derived.by((): { name: string; blocks: readonly string[] }[] => {
+    const sized = runs.find((r) => r.design === 'sized');
+    // Only a run the engine sized around the missing devices: one refused for another reason too
+    // has no design to say this of, and reads as refused.
+    if (holding || sized?.state !== 'not-evaluated' || !sized.result) return [];
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- scratch for one derivation
+    const by = new Map<string, string[]>();
+    for (const i of sized.issues) {
+      if (i.kind !== 'absent-condition' || i.block === undefined) continue;
+      const name =
+        i.missing === 'device'
+          ? describeBinding(i.device)
+          : `${i.device} at ${condLabel(sized.key)}`;
+      by.set(name, [...(by.get(name) ?? []), ...(i.blocks ?? [i.block])]);
+    }
+    return [...by].map(([name, blocks]) => ({ name, blocks }));
+  });
+  /** The missing devices in a few words, for the badge and the design point: "load pmos_demo · demo_c". */
+  const loadWords = $derived(
+    missingDevices.length ? `load ${andWords(missingDevices.map((m) => m.name))}` : '',
+  );
   /** The reference run's numbers. Absent when a condition was refused before the engine ran —
    *  and then NOTHING fabricates one: the panel shows what it could not evaluate instead. */
   const result = $derived<SheetResult | undefined>(refRun?.result);
@@ -915,8 +943,9 @@
         `${condLabel(single)}, with ${hardware}` +
         (heldCentre ? `: ${POINT_TEXT[heldCentre.state]}` : '')
       );
-    // The word of the sized design's verdict (ConditionAggregate.verdict), never another.
-    const verdict = VERDICT_WORDS[agg.verdict?.verdict ?? 'not-calculated'];
+    // The word of the sized design's verdict (ConditionAggregate.verdict), never another — or,
+    // where it is undetermined for want of a device's table, what to load.
+    const verdict = loadWords || VERDICT_WORDS[agg.verdict?.verdict ?? 'not-calculated'];
     if (!agg.base) return verdict;
     if (multi) return `${verdict} at ${condLabel(agg.base)}`;
     return nominalKey && sameCondition(agg.base, nominalKey)
@@ -1076,6 +1105,7 @@
    *  has no answer, with its state, and what binds at the design point. The engine's full text
    *  for the row (runDetail) is one click away. */
   const runSummary = (r: ConditionRun): string => {
+    if (r.design === 'sized' && loadWords) return loadWords;
     if (r.state === 'not-evaluated' && r.points[0].state !== 'does-not-comply')
       return POINT_TEXT['not-run'];
     if (r.points[0].error) return POINT_TEXT[r.points[0].state];
@@ -2989,7 +3019,7 @@
                 : CONTROL_HELP.feasBadge}
             data-feasibility
             data-verdict={v ?? 'not-calculated'}
-            >{look.glyph} {VERDICT_WORDS[v ?? 'not-calculated']}</span
+            >{look.glyph} {loadWords || VERDICT_WORDS[v ?? 'not-calculated']}</span
           >
           {#if !holding && agg.base && nominalKey && !sameCondition(agg.base, nominalKey)}
             <span class="sheldat" data-badge-stamp>sized at {condLabel(agg.base)}</span>
@@ -3157,6 +3187,17 @@
        the core's words (verdictText, describe). Over several conditions it is the sized design's
        verdict and the count of points it complies at, then the tightest check measured. -->
     <div class="sverdict" data-verdict-sentence>
+      {#if !firstRun && missingDevices.length}
+        <!-- A device the design is sized on has no table here: the action leads, then the verdict. -->
+        <p class="slead sload" data-load-prompt>
+          {#each missingDevices as m (m.name)}<span class="sl"
+              ><b class="vw und">Load {m.name}</b>: {blocksWords(m.blocks)}.</span
+            >{/each}
+          <button type="button" class="btn" onclick={bench.openLoad} data-load-missing
+            >Load tables</button
+          >
+        </p>
+      {/if}
       {#if firstRun}
         <p class="slead"><span class="sbusy">{NOT_YET}</span></p>
       {:else if multi}
@@ -3937,9 +3978,12 @@
           <!-- The design point is a corner too: the compliance count includes it, so the list
                does. -->
           <span class="sedge" data-design-point data-verdict={dv}>
-            <span class="vbadge {dlook.cls}">{dlook.glyph} {VERDICT_WORDS[dv]}</span>
+            <span class="vbadge {dlook.cls}">{dlook.glyph} {loadWords || VERDICT_WORDS[dv]}</span>
             {designPointName(res.values)}
-            {#if dline}<i>{@render line(dline)}</i>{:else if dpt?.error}<i>{dpt.error}</i>{/if}
+            {#if missingDevices.length}<i data-load-short
+                >{missingDevices.map((m) => `${m.name}: ${m.blocks.join(', ')}`).join('; ')}</i
+              >{:else if dline}<i>{@render line(dline)}</i>{:else if dpt?.error}<i>{dpt.error}</i
+              >{/if}
           </span>
           {#each res.rangeEnds as e (e.name)}
             {@const lines = rangeEndLines(e)}
@@ -4444,6 +4488,14 @@
   }
   .vw {
     font-weight: 650;
+  }
+  .sload {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: var(--s-2);
+    row-gap: var(--s-1);
+    margin-bottom: var(--s-1);
   }
   .sl + .sl::before {
     content: ' ';
