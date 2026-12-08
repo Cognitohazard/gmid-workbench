@@ -278,6 +278,29 @@ export function formatTick(x: number, sig = 3): string {
   return p.prefix ? `${p.number} ${p.prefix}` : p.number;
 }
 
+/**
+ * The ticks of one linear axis, written in one form: every tick carries the SI prefix of the
+ * largest of them, set off by a space as formatTick sets it, so an axis that crosses a prefix
+ * reads `0.85, 0.9, 1, 1.05` rather than `850 m … 1.05`. A tick that is not finite is null (a
+ * label the axis leaves out). `sig` significant figures, enough for the round values an axis
+ * places its ticks at.
+ */
+export function formatAxisTicks(values: readonly number[], sig = 6): (string | null)[] {
+  const big = Math.max(0, ...values.filter(Number.isFinite).map(Math.abs));
+  // The prefix index in SI_SUFFIXES (5 is none), from the largest tick, held to the table.
+  const k =
+    big > 0
+      ? Math.max(0, Math.min(SI_SUFFIXES.length - 1, Math.floor(Math.log10(big) / 3) + 5))
+      : 5;
+  const f = 10 ** ((k - 5) * 3);
+  const prefix = SI_SUFFIXES[k];
+  return values.map((v) => {
+    if (!Number.isFinite(v)) return null;
+    const n = String(Number((v / f).toPrecision(sig)));
+    return prefix && n !== '0' ? `${n} ${prefix}` : n;
+  });
+}
+
 /** Round a positive value to `sig` significant figures. */
 function roundSig(v: number, sig: number): number {
   if (v === 0) return 0;

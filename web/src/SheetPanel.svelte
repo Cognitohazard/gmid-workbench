@@ -717,13 +717,13 @@
       : Number.isFinite(Number(rhs)) && rhs !== ''
         ? escapeHtml(checkSideText(cfg, r.id, Number(rhs)))
         : qFormula(rhs);
-    return `${escapeHtml(checkLabelOf(cfg, r.id))} ${OP_SYM[c.op] ?? escapeHtml(c.op)} ${limit}`;
+    return `${escapeHtml(checkLabelOf(rr.doc, r.id))} ${OP_SYM[c.op] ?? escapeHtml(c.op)} ${limit}`;
   };
   const checkRelationHtml = (r: CheckResult): string => shortRelation(r) ?? qFormula(r.text);
   /** A named segment as the panel reads it: a check of this sheet by its label. */
   const segLabel = (seg: Line[number]): string =>
     seg.ref?.kind === 'requirement' && !seg.ref.path.length && seg.text === seg.ref.name
-      ? checkLabelOf(cfg, seg.ref.name)
+      ? checkLabelOf(rr.doc, seg.ref.name)
       : seg.text;
   /** Why a verdict is what it is: the core's lines for it, then, for a verdict a failed
    *  requirement decides, that requirement's own text — read at the range end it failed at, where
@@ -1005,8 +1005,8 @@
   const checkIdText = (id: string): string => {
     const at = id.indexOf(RANGE_END_SEP);
     return at < 0
-      ? checkLabelOf(cfg, id)
-      : `${checkLabelOf(cfg, id.slice(at + RANGE_END_SEP.length))} at ${endName(id.slice(0, at))}`;
+      ? checkLabelOf(rr.doc, id)
+      : `${checkLabelOf(rr.doc, id.slice(at + RANGE_END_SEP.length))} at ${endName(id.slice(0, at))}`;
   };
   /** One point's state in words, with why where it has no check outcomes to read. */
   const pointText = (pt: CompliancePoint): string =>
@@ -2213,7 +2213,7 @@
    *  series — consumers read the field, never parse the id's trailing separator. The words are
    *  the reading: the held design's tightest margin at that range end. */
   const seriesLabel = (r: { id: string; rangeEnd?: string }): string =>
-    r.rangeEnd ? `worst margin at ${endName(r.rangeEnd)}` : checkLabelOf(cfg, r.id);
+    r.rangeEnd ? `worst margin at ${endName(r.rangeEnd)}` : checkLabelOf(rr.doc, r.id);
   const CHIP: Record<CheckStatus, string> = { pass: '✓', amber: '≈', fail: '✗', na: '—' };
   /** The glyph class of a check's status (the shared .g looks). */
   const STATUS_GLYPH: Record<CheckStatus, string> = {
@@ -3854,7 +3854,7 @@
                         class="rid rnote"
                         aria-expanded={opened.has(key)}
                         data-note-toggle={r.id}
-                        onclick={() => toggleOpen(key)}>{checkLabelOf(cfg, r.id)}</button
+                        onclick={() => toggleOpen(key)}>{checkLabelOf(rr.doc, r.id)}</button
                       ><span class="m relsub req">{@html checkRelationHtml(r)}</span></td
                     >
                     <td class="m rel"><span class="req">{@html checkRelationHtml(r)}</span></td>
