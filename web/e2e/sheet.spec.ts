@@ -128,7 +128,7 @@ test('device swap preserves the user’s tabs (an authored sheet is not wiped)',
   // verdict there.
   await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-half.mostab.csv');
   await confirmImport(page);
-  await expect(page.locator('header .device')).toContainText('nmos_half');
+  await expect(page.locator('[data-device]')).toContainText('nmos_half');
   await expect(page.locator('.grid .panel')).toHaveCount(6);
   const sp = page.locator('.grid .panel').last();
   await expect(sp.locator('.sheet')).toBeVisible();
@@ -275,7 +275,7 @@ test('design sheet: a composed child sizes against a chosen loaded device (multi
   await confirmImport(page);
   await expect(page.locator('.devices .dev')).toHaveCount(2);
   await page.locator('.devices .dev').first().locator('.dname').click(); // demo active
-  await expect(page.locator('header .device')).toContainText('nmos_demo');
+  await expect(page.locator('[data-device]')).toContainText('nmos_demo');
 
   // Add a composed sheet (the cascode); its child gets a per-child device picker now that >1
   // device is loaded.
@@ -391,8 +391,8 @@ test('design sheet: a table that lacks a sweep the sheet uses refuses the device
   // The demo device characterized body-grounded only: it sweeps the drain voltage and has no
   // body-bias column. The import says what that rules out, as information beside the QA.
   await loadDemoNoVsb(page);
-  await expect(page.locator('.qa .w.info', { hasText: 'no-vsb-sweep' })).toBeVisible();
-  await expect(page.locator('.qa')).not.toContainText('no-vds-sweep');
+  await expect(page.locator('.qa .w.info[data-rule="no-vsb-sweep"]')).toBeVisible();
+  await expect(page.locator('.qa [data-rule="no-vds-sweep"]')).toHaveCount(0);
 
   // A sheet whose device sits with its source at its body does not use the missing sweep: it
   // is sized on this table and gets its verdict.
@@ -667,7 +667,7 @@ test('design sheet: a nested block inherits its parent block’s device, and is 
   await confirmImport(page);
   await expect(page.locator('.devices .dev')).toHaveCount(2);
   await page.locator('.devices .dev').first().locator('.dname').click(); // demo active
-  await expect(page.locator('header .device')).toContainText('nmos_demo');
+  await expect(page.locator('[data-device]')).toContainText('nmos_demo');
 
   // A sub-sheet whose device is a block of its own, and a sheet that includes it by reference.
   const sheetFile = (name: string, doc: object) => ({
@@ -1418,10 +1418,13 @@ test('discoverability: device bar counts from the first import, child picker lab
   await expect(child.locator('.dsel').first()).toBeVisible();
 
   // The active-device label opens a provenance readout with the table's identity.
-  await page.locator('header .device summary').click();
-  await expect(page.locator('header .device .prov')).toBeVisible();
-  await expect(page.locator('header .device .prov')).toContainText('device');
-  await expect(page.locator('header .device .prov')).toContainText('nmos_demo');
+  // The provenance is at the end of the QA list, one click open.
+  const qa = page.locator('[data-qa]');
+  if ((await qa.locator('[data-qa-toggle]').getAttribute('aria-expanded')) !== 'true')
+    await qa.locator('[data-qa-toggle]').click();
+  await expect(qa.locator('[data-provenance]')).toBeVisible();
+  await expect(qa.locator('[data-provenance]')).toContainText('device');
+  await expect(qa.locator('[data-provenance]')).toContainText('nmos_demo');
 });
 
 test('operating range: chips report each range end; an end the solve cannot reach is no answer, with the reason', async ({
