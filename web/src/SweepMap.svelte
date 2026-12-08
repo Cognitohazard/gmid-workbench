@@ -390,7 +390,7 @@
   </div>
   {#if !map.value}
     <div class="legend" data-map-legend>
-      <span data-legend="feasible"
+      <span data-legend="margin"
         ><canvas use:swatch={{ look: { ramp: true }, style: styleVersion }} width="36" height="14"
         ></canvas>margin 0 to +{FULL_MARGIN * 100} %, faint to strong</span
       >
