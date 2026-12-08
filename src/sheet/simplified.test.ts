@@ -112,8 +112,12 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
     expect(s.declared).toEqual([{ name: 'no-channel-length-modulation', vds: 'own-gate', at: [] }]);
     expect(s.values.V_tail).toBeCloseTo(simple ? 0.4442 : 0.4144, 4);
     // Without channel-length modulation the mirror's copy carries exactly its reference's
-    // current, so the mirror current error is zero.
-    expect(s.values.mir_err).toBeCloseTo(0, 9);
+    // current, so the mirror current error is zero. Its search lands within its tolerance of that
+    // root, and the report shows the root as zero; the search item keeps where it landed.
+    expect(s.values.mir_err).toBe(0);
+    const err = s.items.find((i) => i.kind === 'search' && i.name === 'mir_err')!;
+    const landed = err.status === 'ok' && err.attributes?.kind === 'search' && err.attributes.value;
+    expect(landed).toBeCloseTo(0, 9);
     const tail = s.cost!.find((c) => c.name === 'V_tail')!;
     expect(tail.lhs - tail.rhs).toBeCloseTo(simple ? -3.07e-3 : -0.86e-3, 5);
     expect(Math.abs(tail.lhs - tail.rhs)).toBeGreaterThan(tail.tolerance);
@@ -862,6 +866,53 @@ describe('the full circuit held at the simplified values, where its wiring allow
       'At these values the full circuit cannot size part in, and no relation that reads it has a cost.',
     );
     expect(lines).toContain('Part in asks for a drain-source voltage of 1.3\u00a0V.');
+  });
+});
+
+describe('a solved value near zero on the simplified circuit', () => {
+  /** One device, its current solved so that its transconductance is `gm`, over a current range
+   *  wide enough that the search's tolerance is larger than the root. */
+  const current = (gm: string): SheetDoc => ({
+    title: 'a small current',
+    polarity: 'n',
+    simplifications: BARE,
+    params: [
+      {
+        name: 'I',
+        value: 1e-6,
+        min: 1e-12,
+        max: 1e-3,
+        unit: 'A',
+        role: 'choice',
+        designConstraint: { lhs: 'gm', rhs: gm },
+      },
+    ],
+    equations: [{ name: 'inv', expr: '1/I' }],
+    checks: [],
+    givens: { L: '1e-6', gm_id: '12', id: 'I', vds: '0.9' },
+  });
+
+  it('is shown as found where zero lies outside the range searched, and the full circuit starts there', () => {
+    const r = runSheet(current('6e-9'), table, undefined, REFS);
+    const s = r.simplified!;
+    expect(s.outcome).toBe('found');
+    const item = s.items.find((i) => i.kind === 'search' && i.name === 'I')!;
+    const landed =
+      item.status === 'ok' && item.attributes?.kind === 'search' && item.attributes.value;
+    // The root is about 6e-9 / 12, below the search's tolerance of 1e-6 times its range.
+    expect(landed).toBeCloseTo(5e-10, 11);
+    expect(landed).toBeLessThan(1e-6 * (1e-3 - 1e-12));
+    // Zero is no current the range holds, so the report shows the root as found.
+    expect(s.values.I).toBe(landed);
+    expect(simplifiedText(s).lines).toContain('The simplified circuit has I = 501\u00a0pA.');
+    // The full circuit starts from that root and sizes the device there; every relation holds.
+    expect(s.start?.from).toEqual(['I']);
+    expect(s.unread).toBeUndefined();
+    expect(simplifiedText(s).lines).toContain(
+      'At these values the full circuit holds each relation of this sheet to its tolerance.',
+    );
+    expect(r.values.I).toBeCloseTo(5e-10, 11);
+    expect((r.values.inv as number) * (r.values.I as number)).toBeCloseTo(1, 9);
   });
 });
 

@@ -3076,7 +3076,7 @@ function evaluateNode(
     solvesSomething(doc)
       ? simplifiedReport(node)
       : undefined;
-  const start = simple ? simplifiedStart(doc, simple.report) : undefined;
+  const start = simple ? simplifiedStart(doc, simple) : undefined;
   const solving = start ? { ...node, start } : node;
   const solvedRaw = solveNode(solving);
   const simplified = simple ? withFullCircuit(node, simple, solvedRaw, start) : undefined;
@@ -5398,7 +5398,17 @@ const freshBudget = (settings: Settings): SolveBudget => ({
  * was found here, its own searches start from these values (simplifiedStart). What this costs on
  * the full circuit is read once that is solved (withFullCircuit).
  */
-function simplifiedReport(node: NodeRef): { report: SimplifiedReport; raw?: SheetResult } {
+interface Simplified {
+  report: SimplifiedReport;
+  /** The solve of the simplified circuit, where it was searched. */
+  raw?: SheetResult;
+  /** Each of the sheet's own solved params where the simplified circuit found it: the root its
+   *  search landed on, before the report rounds one within its search's tolerance of zero. The
+   *  full circuit starts from these and is held at them; the report shows `report.values`. */
+  values: Record<string, number>;
+}
+
+function simplifiedReport(node: NodeRef): Simplified {
   const { doc, settings } = node;
   const top: NodeRef = {
     doc,
@@ -5442,6 +5452,7 @@ function simplifiedReport(node: NodeRef): { report: SimplifiedReport; raw?: Shee
         together,
         ...(by.length ? { separatedBy: by } : {}),
       },
+      values: {},
     };
   }
   const raw = solveNode({
@@ -5455,19 +5466,25 @@ function simplifiedReport(node: NodeRef): { report: SimplifiedReport; raw?: Shee
       (i.kind === 'search' && !(i.path.length === 0 && refused.includes(i.name))) ||
       i.kind === 'device',
   );
-  // A root its search placed within its tolerance of zero is zero to the search's resolution. A
-  // simplification often makes a relation odd about zero (an ideal mirror's current error), and
-  // the rounding error the root finder lands on is not a value the circuit has.
-  const resolution = (n: string): number => {
+  const values = Object.fromEntries(
+    Object.entries(solvedValuesIn(doc, res)).filter(([n]) => !refused.includes(n)),
+  );
+  // A simplification often makes a relation odd about zero (an ideal mirror's current error), and
+  // the root finder stops within its tolerance of that root, not on it. Where zero lies inside the
+  // range the search covered, a root within the search's own tolerance of zero (the solve
+  // tolerance times the span its search is measured on) is shown as zero. Where zero lies outside
+  // that range, it is no value the param can take, and the root is shown as found. Only the value
+  // shown is rounded: the full circuit starts from, and is held at, the root itself.
+  const shownOf = (n: string, v: number): number => {
     const i = items.find((i) => i.kind === 'search' && !i.path.length && i.name === n);
     const a = i?.status === 'ok' ? i.attributes : undefined;
-    return a?.kind === 'search' ? settings.solveTolRel * (a.range.range[1] - a.range.range[0]) : 0;
+    const p = doc.params.find((q) => q.name === n);
+    if (a?.kind !== 'search' || !p) return v;
+    const [lo, hi] = a.range.range;
+    const tol = settings.solveTolRel * unknownOf(p, node.found?.ranges.get(n)).span;
+    return lo < 0 && 0 < hi && Math.abs(v) < tol ? 0 : v;
   };
-  const values = Object.fromEntries(
-    Object.entries(solvedValuesIn(doc, res))
-      .filter(([n]) => !refused.includes(n))
-      .map(([n, v]) => [n, Math.abs(v) < resolution(n) ? 0 : v]),
-  );
+  const shown = Object.fromEntries(Object.entries(values).map(([n, v]) => [n, shownOf(n, v)]));
   const found = !solveFailedIn(res) && items.every((i) => i.status === 'ok');
   // Read again from the last evaluation, a relation of the sheet's own that no longer holds was
   // moved by a search after its own: the order missed a dependency.
@@ -5489,13 +5506,13 @@ function simplifiedReport(node: NodeRef): { report: SimplifiedReport; raw?: Shee
     declared: [...(top.declared as Map<string, SimplificationRead>).values()],
     outcome: found ? 'found' : changed.length ? 'order-failed' : 'not-found',
     items,
-    values: found ? values : {},
+    values: found ? shown : {},
     order,
     ...(changed.length ? { changed } : {}),
   };
   const units = found ? unitsOfSolved(doc, '', values) : {};
   if (Object.keys(units).length) report.units = units;
-  return { report, raw };
+  return { report, raw, values: found ? values : {} };
 }
 
 /** Where the full circuit's own solved params start: the simplified circuit's values, where it
@@ -5503,13 +5520,12 @@ function simplifiedReport(node: NodeRef): { report: SimplifiedReport; raw?: Shee
  *  nothing declared. A block's params are solved inside the block and start where they always do. */
 function simplifiedStart(
   doc: SheetDoc,
-  report: SimplifiedReport,
+  { report, values }: Simplified,
 ): Record<string, number> | undefined {
   if (report.outcome !== 'found') return undefined;
   const out: Record<string, number> = {};
   for (const p of doc.params)
-    if (engineSolved(p) && Number.isFinite(report.values[p.name]))
-      out[p.name] = report.values[p.name];
+    if (engineSolved(p) && Number.isFinite(values[p.name])) out[p.name] = values[p.name];
   return Object.keys(out).length ? out : undefined;
 }
 
@@ -5522,7 +5538,7 @@ function simplifiedStart(
  */
 function withFullCircuit(
   node: NodeRef,
-  { report, raw }: { report: SimplifiedReport; raw?: SheetResult },
+  { report, raw, values }: Simplified,
   full: SheetResult,
   start: Readonly<Record<string, number>> | undefined,
 ): SimplifiedReport {
@@ -5547,7 +5563,6 @@ function withFullCircuit(
     },
   };
   if (report.outcome !== 'found' || !raw) return withStart;
-  const values = report.values;
   const at = evaluateOnce({ ...node, budget: freshBudget(settings), pinned: values });
   // A device the held evaluation cannot size leaves every relation that reads it without a cost.
   const unread = unsizedIn(at);
