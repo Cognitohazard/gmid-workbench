@@ -19,7 +19,6 @@ import {
 import { DEFAULT_TEMP_C, PHYS, UT, kelvin } from '../constants';
 import { strides } from '../grid';
 import { HEADER_NAMES, unreadHeader, type ReadField } from '../parse';
-import { missingInputNotes } from '../derive/availability';
 import {
   DERIVED_FORMS,
   derivedFallbacks,
@@ -794,16 +793,6 @@ export function validate(table: DeviceTable): QAWarning[] {
     ...unsetFindings(table),
     ...unreadableHeaders(table),
     ...idSign(table),
-    // What each optional column, and each header, the table lacks takes away: said once at
-    // import, rather than discovered as an empty picker entry.
-    ...missingInputNotes(table).map(
-      ({ missing, message }): QAWarning => ({
-        rule: 'missing-input',
-        severity: 'info',
-        message,
-        location: missing,
-      }),
-    ),
   );
   return out;
 }

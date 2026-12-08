@@ -641,7 +641,9 @@
   // (e.g. fT / gm·gds on an import with no CGG / GDS column). Keeps each template's original
   // index so `addFromTemplate` still resolves it in TEMPLATES.
   const templateOptions = $derived.by(() => {
-    const ok = new Set(exprOptions.filter((o) => !('unavailable' in o && o.unavailable)).map((o) => o.value));
+    const ok = new Set(
+      exprOptions.filter((o) => !('unavailable' in o && o.unavailable)).map((o) => o.value),
+    );
     return TEMPLATES.map((t, i) => ({ t, i })).filter(({ t }) => canPlot(t, ok));
   });
 

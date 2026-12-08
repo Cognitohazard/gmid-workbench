@@ -6,7 +6,12 @@
   // from the file's own header when a dimension is added, is declared. Every QA finding on a table
   // is counted on its row and listed in place. Nothing here is stored or sent anywhere: the bench
   // applies the result.
-  import { dimensionName, type ConditionDimension, type DeviceTable } from '@gmid/mostab-core';
+  import {
+    dimensionName,
+    missingInputNotes,
+    type ConditionDimension,
+    type DeviceTable,
+  } from '@gmid/mostab-core';
   import {
     addDimension,
     applyRows,
@@ -314,6 +319,14 @@
                 </td>
               </tr>
             {/if}
+            {@const lacks = missingInputNotes(r.table)}
+            {#if lacks.length && !r.error}
+              <!-- What this table cannot give, said at import: not a QA finding, since a valid
+                   export may leave an optional column out. -->
+              <tr class="lacks" data-lacks={r.name}>
+                <td colspan={cols}>{lacks.map((n) => n.message).join(' · ')}</td>
+              </tr>
+            {/if}
             {#if r.error}
               <tr class="rowerr">
                 <td colspan={cols} data-row-error={r.name} id="rowerr-{i}">
@@ -493,6 +506,10 @@
   }
   .qalist .loc {
     color: var(--faint);
+  }
+  .lacks td {
+    color: var(--muted);
+    font-size: 0.85em;
   }
   .qa-cell .btn.quiet {
     padding: 0 4px;

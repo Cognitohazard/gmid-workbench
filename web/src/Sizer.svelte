@@ -556,7 +556,10 @@
       line('gm/ID', formatEng(r.gm_id)),
       line('ID', `${formatEng(r.id)}A`),
       line('gm', `${formatEng(r.gm)}S`),
-      line('fT', readout('ft', (v) => `${formatEng(v)}Hz`)),
+      line(
+        'fT',
+        readout('ft', (v) => `${formatEng(v)}Hz`),
+      ),
       line('gm/gds', readout('gm_gds', formatEng)),
       ...(noise?.density != null
         ? [line('vn_th', `${formatEng(noise.density)}V/rtHz (noise: ${noiseFrom})`)]

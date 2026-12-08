@@ -29,6 +29,10 @@ async function loadWithoutCgg(page: Page): Promise<void> {
     mimeType: 'text/csv',
     buffer: withoutCgg(),
   });
+  // Import: one line under the table for each missing input, naming what it takes away.
+  await expect(page.locator('[data-lacks]').first()).toContainText(
+    /No cgg column: .*ft.* cannot be drawn or sized/,
+  );
   await confirmImport(page);
   await expect(page.locator('[data-device]')).toContainText('nmos_demo');
 }
@@ -38,11 +42,6 @@ test('a table without cgg says what it costs, at import, in the picker, the char
 }) => {
   await page.goto('/');
   await loadWithoutCgg(page);
-
-  // Import: one line for the missing column, naming what it takes away.
-  await expect(page.locator('.qa [data-rule="missing-input"]').first()).toContainText(
-    /No cgg column: .*ft.* cannot be drawn or sized/,
-  );
 
   // The picker lists fT, not offered, with why.
   const p0 = page.locator('.grid .panel').first();

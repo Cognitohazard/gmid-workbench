@@ -94,16 +94,17 @@ describe('what a table can compute, and what it lacks', () => {
     expect(a.fallback?.missing).toEqual(['gmb']);
   });
 
-  it('says at import what each missing input takes away, once per input', () => {
+  it('says what each missing input takes away, once per input', () => {
     const t = without(['cgg', 'sth', 'sfl', 'gamma'], true);
-    const notes = validate(t).filter((w) => w.rule === 'missing-input');
-    expect(notes.map((n) => n.message)).toEqual(missingInputNotes(t).map((n) => n.message));
-    expect(notes.find((n) => n.location === 'cgg')?.message).toMatch(
+    const notes = missingInputNotes(t);
+    expect(notes.find((n) => n.missing === 'cgg')?.message).toMatch(
       /^No cgg column: ft, .*ft_eff.* cannot be drawn or sized$/,
     );
-    expect(notes.find((n) => n.location === '# W:')?.message).toBe(
+    expect(notes.find((n) => n.missing === '# W:')?.message).toBe(
       'No # W: header: id_w cannot be drawn or sized',
     );
+    // Not a QA finding: a valid export may leave an optional column out.
+    expect(validate(t).some((w) => /cannot be drawn or sized/.test(w.message))).toBe(false);
   });
 });
 
