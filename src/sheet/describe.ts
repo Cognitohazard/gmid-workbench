@@ -495,7 +495,7 @@ export function standardProblems(line: string | Line): string[] {
 }
 
 /** The short name of each cause: one table, so a change of wording is here alone. Two causes share
- *  "no convergence"; their first detail line tells them apart, and the data keep the two kinds. */
+ *  "did not settle"; their first detail line tells them apart, and the data keep the two kinds. */
 export const CAUSE_NAMES: { readonly [C in CauseName]: string } = {
   'not-read': 'sheet not read',
   'not-determined': 'design not determined',
@@ -504,8 +504,8 @@ export const CAUSE_NAMES: { readonly [C in CauseName]: string } = {
   'no-solution': 'no solution (proved)',
   'no-crossing': 'no solution found (not proved)',
   'none-in-range': 'no solution in the stated range',
-  'did-not-settle': 'no convergence',
-  limit: 'no convergence',
+  'did-not-settle': 'did not settle',
+  limit: 'did not settle',
   'statement-false': 'statement is false',
   fails: 'fails',
 };
@@ -2230,7 +2230,7 @@ export function withheldClause(r: WithheldOn): Line {
     case 'none-in-range':
       return t`${n} has no solution in its search range`;
     case 'did-not-settle':
-      return t`${n} did not converge`;
+      return t`${n} did not settle`;
     case 'limit':
       return t`the engine reached its calculation limit`;
     case 'statement-false':
