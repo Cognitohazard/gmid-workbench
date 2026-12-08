@@ -997,6 +997,8 @@ test('design sheet: a sweep reads its param in the unit its field shows', async 
   await expect(sp.locator('.pchart canvas')).toBeVisible({ timeout: 60_000 });
   // The axis and the caption read dB, as the field does, never the ratio's V/V.
   await expect(sp.locator('[data-axis-title="x"]')).toContainText('(dB)');
+  // And it is drawn along that axis: 10 to 100 V/V is 20 to 40 dB.
+  await expect(sp.locator('.pchart')).toHaveAttribute('data-x-range', /^20\.?\d*–40\.?\d*$/);
   const window = sp.locator('[data-sweep-window]');
   await expect(window).toContainText(' dB');
   await expect(window).not.toContainText('V/V');
@@ -1819,9 +1821,10 @@ test('design sheet: the sensitivity readout ranks the knobs that move the bindin
   await expect(rows.first().locator('[data-helps]')).toHaveText(/^[↑↓] (raise|lower)$/);
   await expect(rows.first().locator('[data-margin-step]')).toHaveText(/^[+−]/);
   // The limiting requirement leads the requirement columns, after the Probe column and the knob's
-  // own four.
+  // own three; which way to turn the knob closes the row.
   await expect(sens.locator('thead th').first()).toHaveText('Probe');
-  await expect(sens.locator('thead th').nth(5)).toContainText('headroom');
+  await expect(sens.locator('thead th').nth(4)).toContainText('headroom');
+  await expect(sens.locator('thead th').last()).toHaveText('Helps the limit');
   // Ranked by the size of the limiting margin's change for the step up, largest first.
   const steps = await sens
     .locator('[data-margin-step]')

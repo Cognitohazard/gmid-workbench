@@ -9,6 +9,7 @@
   import {
     RANGE_END_SEP,
     displayConversion,
+    formatAxisTicks,
     formatTick,
     shownUnit,
     type SheetSensitivity,
@@ -146,10 +147,19 @@
       ? (row.error ?? '')
       : (row.error ?? 'at its upper bound: only a step down was taken');
 
-  /** The margin change for one step up, with its sign, in the check's own unit (named in the
-   *  column's head): three significant figures and the prefix, so the column reads one way. */
-  const signedSI = (v: number): string =>
-    !Number.isFinite(v) ? '' : `${v > 0 ? '+' : v < 0 ? '−' : ''}${formatTick(Math.abs(v), 3)}`;
+  /** The margin change for one step up of each probed knob, with its sign, in the check's own unit
+   *  (named in the column's head): three significant figures, and one prefix for the whole column,
+   *  the prefix of its largest value (formatAxisTicks), so the column reads one way. */
+  const marginTexts = $derived.by((): Map<string, string> => {
+    const vals = ranked.probed.map((k) => k.plus);
+    const texts = formatAxisTicks(vals.map(Math.abs), 3);
+    return new Map(
+      ranked.probed.map((k, i) => [
+        k.row.param,
+        texts[i] === null ? '' : `${vals[i] > 0 ? '+' : vals[i] < 0 ? '−' : ''}${texts[i]}`,
+      ]),
+    );
+  });
   const marginUnit = $derived(checkUnit(focus.id));
 
   /** Which way to turn the knob to give the limit more room. */
@@ -189,7 +199,6 @@
         <tr>
           <th class="l probe" title="Which knobs are probed">Probe</th>
           <th class="l">Knob</th>
-          <th class="l">Helps the limit</th>
           <th>Value</th>
           <th>Step</th>
           {#each columns as id, i (id)}
@@ -200,6 +209,7 @@
                 >margin{marginUnit ? ` (${marginUnit})` : ''}, +1 %</th
               >{/if}
           {/each}
+          <th class="l helps">Helps the limit</th>
         </tr>
       </thead>
       <tbody>
@@ -211,7 +221,6 @@
                   >{unitOf(k.row.param)}</span
                 >{/if}</td
             >
-            <td class="l" data-helps>{helps(k.plus, k.minus)}</td>
             <td data-value>{knobValue(k.row.param, k.row.value)}</td>
             <td data-step>{knobStep(k.row.param, k.row.value, k.row.step)}</td>
             {#each columns as id, i (id)}
@@ -226,10 +235,11 @@
                   class:dn={k.plus < 0}
                   title={stepWhy(k.row, k.plus)}
                   data-margin-step={Number.isFinite(k.plus) ? Math.abs(k.plus) : ''}
-                  >{signedSI(k.plus)}</td
+                  >{marginTexts.get(k.row.param)}</td
                 >
               {/if}
             {/each}
+            <td class="l helps" data-helps>{helps(k.plus, k.minus)}</td>
           </tr>
         {/each}
         {#each ranked.blocked as b (b.row.param)}
@@ -333,6 +343,10 @@
   }
   .dn {
     color: var(--fail);
+  }
+  /* Helps the limit closes the row, after the requirement columns. */
+  .helps {
+    padding-left: 0.9rem;
   }
   /* The Probe column: the tick, before the knob's name. */
   .probe {

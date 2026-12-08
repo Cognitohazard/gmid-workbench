@@ -1586,7 +1586,12 @@
   /** The swept param as its field shows it: in its display unit where it has one (a gain ratio
    *  in dB, a slew rate in V/µs). The sweep's values stay in SI; only what is shown converts. */
   const sweptParam = $derived(cfg.params.find((p) => p.name === active));
-  const sweptConv = $derived(displayConversion(sweptParam?.unit, sweptParam?.displayUnit));
+  // A sweep that reaches a value the display unit cannot write (a gain of zero or below has no
+  // dB) is drawn and written in its own unit, as such a field reads.
+  const sweptConv = $derived.by(() => {
+    const c = displayConversion(sweptParam?.unit, sweptParam?.displayUnit);
+    return c && (swept?.x ?? []).every((v) => Number.isFinite(c.to(v))) ? c : undefined;
+  });
   /** The swept parameter's unit as its field shows it: the caption's and the axis title's. */
   const sweptUnit = $derived(sweptConv?.unit ?? swept?.unit ?? '');
   /** A swept value at the place it is drawn along the chart's x axis. */
@@ -1597,7 +1602,7 @@
     !Number.isFinite(v)
       ? '—'
       : sweptConv
-        ? valueText(v, sweptParam?.unit, sweptParam?.displayUnit)
+        ? formatDisplay(v, sweptParam?.unit, sweptParam?.displayUnit, true, true)
         : formatQuantity(v, sweptUnit ? spellUnit(sweptUnit) : undefined);
   /** An axis title: the quantity and, where it has one, its unit in brackets. */
   const axisTitle = (name: string, unit: string): string => (unit ? `${name} (${unit})` : name);
@@ -4117,7 +4122,7 @@
           data-plot-curve={curve.name}
         >
           The curve is <b>{curve.name}</b>{#if curve.unit}&nbsp;in {curve.unit}{/if} against
-          <b>{active}</b>{#if sweptUnit}&nbsp;in {sweptUnit}{/if} at <b>{at}</b>, {swept.design ===
+          <b>{active}</b>{#if sweptUnit}&nbsp;in {spellUnit(sweptUnit)}{/if} at <b>{at}</b>, {swept.design ===
           'held'
             ? `with ${hardware} checked there unchanged`
             : 'with the design re-sized for each value'}. The curve has a gap where it reads a
@@ -4155,6 +4160,9 @@
           class="pchart"
           bind:this={el}
           data-uncalculated={uncalculated.map((u) => `${fmt(u.lo)}–${fmt(u.hi)}`).join(' ')}
+          data-x-range={chartData?.x.length
+            ? `${fmt(chartData.x[0])}–${fmt(chartData.x[chartData.x.length - 1])}`
+            : ''}
         ></div>
         <div class="scx" data-axis-title="x">
           {axisTitle(paramLabelOf(cfg, active), spellUnit(sweptUnit || '1'))}

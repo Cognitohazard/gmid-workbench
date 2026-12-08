@@ -69,6 +69,9 @@ test('sensitivity: the margin column names its unit and reads one way; values ca
   for (const s of steps.filter(Boolean)) expect(s).toMatch(/^[+−][\d.]+( [fpnµmkMG])?$/);
   for (const s of steps.filter(Boolean))
     expect(s.replace(/[^\d]/g, '').replace(/^0+/, '').length).toBeLessThanOrEqual(3);
+  // One prefix for the whole column: the prefix of its largest value.
+  const prefixes = new Set(steps.filter(Boolean).map((s) => s.split(' ')[1] ?? ''));
+  expect(prefixes.size).toBe(1);
   // The knob's value and step read as its field does: the prefix only, the unit by the knob.
   const tail = sens.locator('tr[data-knob="I_tail"]');
   await expect(tail.locator('td[data-value]')).toHaveText('20 µ');

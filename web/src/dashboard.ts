@@ -295,7 +295,7 @@ export const TEMPLATES: readonly PanelTemplate[] = [
 ];
 
 // The gm/ID design set, in preset order — the Overview tab is exactly these (filtered to
-// what the device can compute): the four charts of the design, current density, transit
+// what the device can compute): the four gm/ID design charts, current density, transit
 // frequency, intrinsic gain and V_GS. Derived from TEMPLATES so the menu and the preset agree; a
 // template marked menuOnly (thermal noise; V*, which is 2/(gm/ID), the preset's own x axis) is
 // offered in the menu and left out of the preset.
