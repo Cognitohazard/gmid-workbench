@@ -40,6 +40,7 @@
     unreadFormat,
     formatEng,
     formatSI,
+    withMinus,
     isPureNumberUnit,
     plainNumber,
     formatQuantity,
@@ -1213,7 +1214,7 @@
   /** A condition as the corner table writes it: its corner, then its temperature. */
   const condCell = (key: ConditionKey): string => {
     const parts = Object.entries(key).map(([k, v]) =>
-      k === 'corner' ? String(v) : k === 'temp' ? `${v}°C` : `${k} ${v}`,
+      k === 'corner' ? String(v) : k === 'temp' ? `${withMinus(String(v))}°C` : `${k} ${v}`,
     );
     return parts.length ? parts.join(' · ') : condLabel(key);
   };

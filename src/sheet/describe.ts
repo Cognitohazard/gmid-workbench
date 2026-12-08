@@ -5,16 +5,8 @@
 import type { LevelRefusal, NetlistAbout, OutsideTable, PlacementFault } from '../types';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
 import { amps } from './nodes';
-import { formatQuantity } from '../units';
-import {
-  apartText,
-  marginText,
-  quantityText,
-  rangeText,
-  residualText,
-  sideText,
-  withMinus,
-} from './quantity';
+import { formatQuantity, withMinus } from '../units';
+import { apartText, marginText, quantityText, rangeText, residualText, sideText } from './quantity';
 
 export { marginText, quantityText, rangeText, residualText } from './quantity';
 import {

@@ -274,6 +274,9 @@ describe('parseSI', () => {
     expect(formatQuantity(0.517, undefined, 4, true)).toBe('0.5170');
     expect(formatQuantity(0.37, 'V', 4, true)).toBe('370.0 mV');
     expect(formatQuantity(-2e-9, undefined, 3, true)).toBe('−2.00e-9');
+    expect(plainNumber(12345.6, 4, true)).toBe('12350');
+    expect(formatQuantity(370, 'A', 2, true)).toBe('370 A');
+    expect(formatTick(17.5, 4, true)).toBe('17.50');
   });
 
   it('reads back every formatQuantity output in its unit', () => {

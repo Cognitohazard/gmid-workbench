@@ -555,7 +555,7 @@ test('design sheet: a check reads by its label, in its display unit, and its scr
   // gain in dB, offset in mV, on both sides of the value.
   const gain = sp.locator('.srules tr[data-check="gain-spec"]');
   await expect(gain.locator('[data-note-toggle="gain-spec"]')).toHaveText('gain');
-  await expect(gain.locator('.rnum')).toHaveText(/^-?[\d.]+ dB \/ [\d.]+ dB$/);
+  await expect(gain.locator('.rnum')).toHaveText(/^[-−]?[\d.]+ dB \/ [\d.]+ dB$/);
   const offset = sp.locator('.srules tr[data-check="offset-spec"]');
   await expect(offset.locator('[data-note-toggle="offset-spec"]')).toHaveText('offset');
   await expect(offset.locator('.rnum')).toHaveText(/^[\d.]+ mV \/ [\d.]+ mV$/);

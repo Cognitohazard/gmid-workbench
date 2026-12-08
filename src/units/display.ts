@@ -7,7 +7,16 @@
 //   - a fixed SI prefix on a quotient's denominator: `V/µs` for V/s.
 // Anything else is not a display unit of that quantity, and the value is shown in its own unit.
 
-import { MINUS, formatQuantity, formatTick, isPureNumberUnit, parseSI, plainNumber } from './index';
+import {
+  asciiMinus,
+  formatQuantity,
+  formatTick,
+  isPureNumberUnit,
+  keptFigures,
+  parseSI,
+  plainNumber,
+  withMinus,
+} from './index';
 
 /** SI prefix → power of ten, as a display unit may fix one. */
 const PREFIX_POWER: Readonly<Record<string, number>> = {
@@ -74,8 +83,7 @@ export function displayConversion(
  *  a gain just short of its limit never reads as equal to it. */
 function displayNumber(d: number, unit: string, trailing = false): string {
   const n = unit === 'dB' ? Math.round(d * 100) / 100 : Number(d.toPrecision(4));
-  const t = !trailing ? String(n) : unit === 'dB' ? n.toFixed(2) : d.toPrecision(4);
-  return t.replace('-', MINUS);
+  return withMinus(!trailing ? String(n) : unit === 'dB' ? n.toFixed(2) : keptFigures(n, 4));
 }
 
 /** A unit as a reader writes it: `ohm` → Ω, `sqrt(Hz)` → √Hz, `^2` → ², `deg` → °, `*` → ·, and nothing for a pure
@@ -118,7 +126,8 @@ export function formatDisplay(
     return c && unit !== '1'
       ? `${plainNumber(v, 4, trailing)} ${unit}`
       : plainNumber(v, 4, trailing);
-  if (ratioBare && !c && unit !== undefined && BARE_UNITS.has(unit)) return formatTick(v, 4);
+  if (ratioBare && !c && unit !== undefined && BARE_UNITS.has(unit))
+    return formatTick(v, 4, trailing);
   return formatQuantity(v, spelled && unit !== undefined ? spellUnit(unit) : unit, 4, trailing);
 }
 
@@ -155,7 +164,7 @@ export function parseDisplay(
 ): number {
   const c = displayConversion(unit, display);
   // A unit may be typed as the field shows it (`60°`, `5 nV/√Hz`) or as the sheet writes it.
-  const t = text.trim().replace(/\u2212/g, '-');
+  const t = asciiMinus(text.trim());
   if (!c) return parseSI(unwrite(t, unit), unit);
   // The display unit may also be typed with an ASCII u for µ (`V/us`).
   const suffix = [c.unit, spellUnit(c.unit), c.unit.replace('µ', 'u')].find((u) => t.endsWith(u));
