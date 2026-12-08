@@ -1210,14 +1210,15 @@
     return `${POINT_MARK[at]} ${pointWord(r.points[0])}`;
   };
   /** How many of the row's corners comply — the design point and each range end, the same
-   *  corners the "corners checked" total counts — with the worst outcome's mark. */
-  const rangeCell = (r: ConditionRun): string => {
+   *  corners the "corners checked" total counts — with the worst outcome's mark: the count
+   *  before "corners comply", or '' where the row has no range ends. */
+  const rowCornerCount = (r: ConditionRun): string => {
     if (r.points.length < 2) return '';
     const worst = (['does-not-comply', 'no-answer', 'not-run', 'complies'] as const).find((st) =>
       r.points.some((e) => e.state === st),
     )!;
     const ok = r.points.filter((e) => e.state === 'complies').length;
-    return `${POINT_MARK[worst]} ${ok} of ${r.points.length} corners comply`;
+    return `${POINT_MARK[worst]} ${ok} of ${r.points.length}`;
   };
   /** The range cell's tooltip: each range end of the row, named, with its answer. */
   const rangeTitle = (r: ConditionRun): string =>
@@ -1360,9 +1361,8 @@
    *  the designer left out, so an axis added later counts until it is left out in its turn. */
   const sheetAxes = $derived((rr.doc.operatingAxes ?? []).map((a) => a.param));
   /** The head of the corner table's range column: the operating axes it reads. */
-  const cornerAxesHead = $derived(
-    sheetAxes.length ? `${sheetAxes.join(', ')} corners` : 'Range ends',
-  );
+  const cornerAxesWords = $derived(sheetAxes.join(', '));
+  const cornerAxesHead = $derived(cornerAxesWords ? `${cornerAxesWords} corners` : 'Range ends');
   const sheetEnds = $derived((rr.doc.operatingRange ?? []).map((e) => e.name));
   const toggleOut = (list: readonly string[], name: string): string[] =>
     list.includes(name) ? list.filter((n) => n !== name) : [...list, name];
@@ -3990,7 +3990,7 @@
               <th role={ROLE.columnheader}>Condition</th>
               <th role={ROLE.columnheader}>Sized</th>
               <th role={ROLE.columnheader}>Verdict</th>
-              {#if hasRange}<th role={ROLE.columnheader}>{cornerAxesHead}</th>{/if}
+              {#if hasRange}<th role={ROLE.columnheader} data-range-head>{cornerAxesHead}</th>{/if}
               <th role={ROLE.columnheader}>Detail</th>
             </tr>
           </thead>
@@ -3999,6 +3999,7 @@
               {@const detail = runDetail(r)}
               {@const summary = runSummary(r)}
               {@const notes = rowNotes(r)}
+              {@const count = rowCornerCount(r)}
               <tr
                 role={ROLE.row}
                 class="st-{runClass(r)}"
@@ -4011,7 +4012,9 @@
                 >
                 <td role={ROLE.cell} class="ccl">{centreCell(r)}</td>
                 {#if hasRange}<td role={ROLE.cell} class="ccv" title={rangeTitle(r)}
-                    >{rangeCell(r)}</td
+                    >{#if count}{count}
+                      {#if cornerAxesWords}<span class="caxes">{`${cornerAxesWords} `}</span
+                        >{/if}corners comply{/if}</td
                   >{/if}
                 <td role={ROLE.cell} class="ccd"
                   >{#if notes.length}⚠&nbsp;{/if}{summary}{#if (detail && detail !== summary) || notes.length}
@@ -5741,6 +5744,11 @@
   .scorntab .ccv {
     white-space: nowrap;
   }
+  /* The axes the corners are on: the column head names them wide; narrow, where the head is
+     hidden, the row names them itself. */
+  .scorntab .caxes {
+    display: none;
+  }
   .scorntab tr.st-ok .ccl {
     color: var(--ok);
   }
@@ -5788,6 +5796,13 @@
     .scorntab td {
       border-bottom: 0;
       padding: 0;
+    }
+    /* The axes make the count longer; it wraps inside the line rather than run past the panel. */
+    .scorntab .ccv {
+      white-space: normal;
+    }
+    .scorntab .caxes {
+      display: inline;
     }
     /* An empty cell (a condition not sized) takes no place and no gap in the line. */
     .scorntab td:empty {
