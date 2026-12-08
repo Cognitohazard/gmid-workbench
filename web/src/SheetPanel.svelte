@@ -114,7 +114,7 @@
   } from '@gmid/mostab-core';
   import { untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
-  import { describeBinding, deviceLabel, type Bench } from './families';
+  import { bindingModelName, describeBinding, deviceLabel, type Bench } from './families';
   import { tableUid, verdictLoss, type CornersBefore } from './dashboard';
   import {
     SERIES,
@@ -898,12 +898,18 @@
     'no-answer': '?',
     'not-run': '–',
   };
+  /** A point's state in the verdict words a design at a point reads: compliant, non-compliant,
+   *  undetermined, or not calculated where no verdict was reached. */
   const POINT_TEXT: Record<PointState, string> = {
-    complies: 'complies',
-    'does-not-comply': 'does not comply',
+    complies: VERDICT_WORDS.compliant,
+    'does-not-comply': VERDICT_WORDS['non-compliant'],
     'no-answer': VERDICT_WORDS.undetermined,
     'not-run': VERDICT_WORDS['not-calculated'],
   };
+  /** The word of one point: its own verdict where the engine reached one (a held point with no
+   *  operating point reads so), else its state's. */
+  const pointWord = (pt: CompliancePoint): string =>
+    pt.verdict ? VERDICT_WORDS[pt.verdict.verdict] : POINT_TEXT[pt.state];
   const POINT_CLASS: Record<PointState, string> = {
     complies: 'ok',
     'does-not-comply': 'no',
@@ -939,8 +945,7 @@
   const feasText = $derived.by((): string => {
     if (holding && single)
       return (
-        `${condLabel(single)}, with ${hardware}` +
-        (heldCentre ? `: ${POINT_TEXT[heldCentre.state]}` : '')
+        `${condLabel(single)}, with ${hardware}` + (heldCentre ? `: ${pointWord(heldCentre)}` : '')
       );
     // The word of the sized design's verdict (ConditionAggregate.verdict), never another — or,
     // where it is undetermined for want of a device's table, what to load.
@@ -988,7 +993,7 @@
   const complianceText = $derived.by(() => {
     const { complies, doesNotComply, noAnswer, notRun, total } = agg.compliance;
     const rest = [
-      doesNotComply ? `${doesNotComply} fail` : '',
+      doesNotComply ? `${doesNotComply} ${VERDICT_WORDS['non-compliant']}` : '',
       noAnswer ? `${noAnswer} ${VERDICT_WORDS.undetermined}` : '',
       notRun ? `${notRun} ${VERDICT_WORDS['not-calculated']}` : '',
     ].filter(Boolean);
@@ -1041,7 +1046,7 @@
   };
   /** One point's state in words, with why where it has no check outcomes to read. */
   const pointText = (pt: CompliancePoint): string =>
-    POINT_TEXT[pt.state] + (pt.error ? ` — ${namingRangeEnds(pt.error, endNames)}` : '');
+    pointWord(pt) + (pt.error ? ` — ${namingRangeEnds(pt.error, endNames)}` : '');
   /** The compliance badge's tooltip: what compliance is, then every point that does not comply,
    *  has no answer or was not run, each named where it is. */
   const complianceTitle = $derived(
@@ -1077,7 +1082,7 @@
     const v = r.design === 'sized' ? r.result?.verdict?.verdict : undefined;
     if (r.state === 'evaluated' && v && at !== 'no-answer')
       return `${LOOK[v].glyph} ${VERDICT_WORDS[v]}`;
-    return `${POINT_MARK[at]} ${POINT_TEXT[at]}`;
+    return `${POINT_MARK[at]} ${pointWord(r.points[0])}`;
   };
   /** How many of the row's corners comply — the design point and each range end, the same
    *  corners the "corners checked" total counts — with the worst outcome's mark. */
@@ -1110,7 +1115,7 @@
     if (r.design === 'sized' && loadWords) return loadWords;
     if (r.state === 'not-evaluated' && r.points[0].state !== 'does-not-comply')
       return POINT_TEXT['not-run'];
-    if (r.points[0].error) return POINT_TEXT[r.points[0].state];
+    if (r.points[0].error) return pointWord(r.points[0]);
     const b = r.result && (bindingCheck(r.result) ?? limitingCheck(r.result));
     const ends = r.points
       .map((pt, i) => ({ pt, at: pt.rangeEnd === undefined ? undefined : pointCheck(r, i) }))
@@ -1120,7 +1125,7 @@
       .sort((x, y) => x.at!.marginPct - y.at!.marginPct);
     const end = failing[0] ?? ends[0];
     const endText = end
-      ? `${endName(end.pt.rangeEnd ?? '')}: ${end.at && end.pt.state === 'does-not-comply' ? `${checkIdText(end.at.id)} ${pct(end.at.marginPct)}` : POINT_TEXT[end.pt.state]}`
+      ? `${endName(end.pt.rangeEnd ?? '')}: ${end.at && end.pt.state === 'does-not-comply' ? `${checkIdText(end.at.id)} ${pct(end.at.marginPct)}` : pointWord(end.pt)}`
       : '';
     const centre = b
       ? `${end ? 'with its design values: ' : ''}${checkIdText(b.id)} ${pct(b.marginPct)}`
@@ -1991,7 +1996,7 @@
    *  device where the channel types agree, else a generic nmos / pmos, which a note says. */
   const spiceModel = (d: NetlistDevice): string =>
     d.device
-      ? (bench.deviceOf(d.device)?.device ?? d.device)
+      ? (bench.deviceOf(d.device)?.device ?? bindingModelName(d.device))
       : spiceNamed(d) && primary
         ? primary.device
         : d.polarity === 'p'
@@ -2038,6 +2043,14 @@
         `SPICE reads node names without case, so ${clashes.map((g) => `the wires ${g.join(' and ')}`).join(', and ')} would be one node. Rename one of each in the sheet.`,
       );
     const generic = net.devices.filter((d) => !spiceNamed(d)).map((d) => d.path || 'the sheet');
+    // A device bound to a table that is not loaded is written under its name, and said so.
+    const unloaded = net.devices.flatMap((d) =>
+      d.device && !bench.deviceOf(d.device)
+        ? [
+            `model ${bindingModelName(d.device)} names ${describeBinding(d.device)}, which is not loaded`,
+          ]
+        : [],
+    );
     const failed = (shown?.failed ?? []).flatMap((f) => {
       const item = f.path.length || f.end ? undefined : itemAt(result.items, f);
       const line = item && failsSummary(item);
@@ -2051,6 +2064,7 @@
       ...(failed.length || reasons.length ? { summary: failed[0] ?? reasons.join(' ') } : {}),
       notes: [
         ...failed.slice(1),
+        ...[...new Set(unloaded)],
         ...(generic.length
           ? [
               `written with a generic model name, as no device of its channel type is bound: ${generic.join(', ')}`,

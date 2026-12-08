@@ -296,14 +296,16 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   // Held at ss, the node under the cascode's gate is re-found inside its range and every device
   // reads where it was asked for; the design then misses its gain target there. A verdict,
   // named by the check that fails — not an open question.
-  await expect(sp.locator('[data-corner-row="ss@-40"] .ccl')).toHaveText('✗ does not comply');
+  await expect(sp.locator('[data-corner-row="ss@-40"] .ccl')).toHaveText('✗ non-compliant');
   await expect(sp.locator('[data-corner-row="ss@-40"]')).not.toHaveClass(/st-skip/);
   // The failing check is named by its label, never its scripting id.
   await expect(sp.locator('[data-corner-row="ss@-40"] .ccd')).toContainText('gain');
   await expect(sp.locator('[data-corner-row="ss@-40"] .ccd')).not.toContainText('gain-spec');
   // Two badges: feasibility stamped with where it was asked, compliance as a count of points.
   await expect(sp.locator('.feasb')).toHaveText('feasible at tt');
-  await expect(sp.locator('[data-compliance]')).toHaveText('Complies at 1 of 2 corners · 1 fail');
+  await expect(sp.locator('[data-compliance]')).toHaveText(
+    'Complies at 1 of 2 corners · 1 non-compliant',
+  );
   // Every check row says where that check is tightest over the points measured: the gain target
   // is missed where the design is held, at its own operating point.
   await expect(sp.locator('[data-worst-at="gain-spec"]')).toContainText(/^worst −\d+ % at ss@-40$/);
@@ -321,7 +323,7 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   await child.locator('.dsel').selectOption({ label: 'nch_lvt' });
   await expect(sp.locator('[data-corner-row="ss@-40"]')).toContainText('not calculated');
   await expect(sp.locator('[data-corner-row="ss@-40"]')).toContainText('nch_lvt');
-  await expect(sp.locator('[data-corner-row="ss@-40"]')).not.toContainText('does not comply');
+  await expect(sp.locator('[data-corner-row="ss@-40"]')).not.toContainText('non-compliant');
   // Feasibility is still asked at tt, where the design is sized, and nowhere else. With the
   // child on that device the tt run starts and does not complete — the child states a drain
   // voltage and that table sweeps only length and gate voltage, so the block is refused, and
@@ -366,7 +368,9 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   await expect(sp.locator('.scorntab tbody tr')).toHaveCount(2);
   await expect(sp.locator('[data-corner-row="tt"] .cdes')).toHaveText('sized here');
   await expect(sp.locator('[data-corner-row="ss@-40"] .cdes')).toHaveText('sized at tt');
-  await expect(sp.locator('[data-compliance]')).toHaveText('Complies at 1 of 2 corners · 1 fail');
+  await expect(sp.locator('[data-compliance]')).toHaveText(
+    'Complies at 1 of 2 corners · 1 non-compliant',
+  );
   await expect(sp.locator('.sstamp')).toContainText('ss@-40, with the hardware sized at tt');
   // A knob ranking is about a design free to choose its widths, which a held one is not.
   await expect(sp.locator('.sensb')).toHaveAttribute('aria-disabled', 'true');
@@ -464,7 +468,7 @@ test('sheet panel: the worker is sent the tables a job evaluates, and the outlin
   await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
   await expect(sp.locator('.scorntab tbody tr')).toHaveCount(2);
   await expect(sp.locator('[data-corner-row="tt"] .ccl')).toHaveText('✓ feasible');
-  await expect(sp.locator('[data-corner-row="ss@-40"] .ccl')).toHaveText('✗ does not comply');
+  await expect(sp.locator('[data-corner-row="ss@-40"] .ccl')).toHaveText('✗ non-compliant');
   const all = (await runs()).find((j) => j.keys === 2);
   expect(all?.tables).toEqual(first.outlines);
   expect(all?.outlines).toEqual([]);

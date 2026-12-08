@@ -1507,7 +1507,9 @@ test('operating range: chips report each range end; an end the solve cannot reac
   await expect(sp.locator('.sedges .glabel')).toHaveText('corners');
   // The second question has its own badge, a count of points: the centre and the two ends.
   // On the demo device the design misses its offset target where it is sized and at both ends.
-  await expect(sp.locator('[data-compliance]')).toHaveText('Complies at 0 of 3 corners · 3 fail');
+  await expect(sp.locator('[data-compliance]')).toHaveText(
+    'Complies at 0 of 3 corners · 3 non-compliant',
+  );
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
   await expect(sp.locator('[data-verdict-reason]')).toContainText(
     /offset [\d.]+ mV against at most 10 mV/,
@@ -1552,7 +1554,7 @@ test('operating range: chips report each range end; an end the solve cannot reac
   await expect(chips.nth(0)).toContainText('No value of V_tail makes CM_in equal to CM_dc');
   await expect(chips.nth(0)).not.toContainText('The verdict is');
   await expect(sp.locator('[data-compliance]')).toHaveText(
-    'Complies at 0 of 3 corners · 2 fail · 1 undetermined',
+    'Complies at 0 of 3 corners · 2 non-compliant · 1 undetermined',
   );
 });
 
