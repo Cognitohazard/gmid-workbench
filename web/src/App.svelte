@@ -143,6 +143,7 @@
     UNDECLARED,
   } from './processswitch';
   import { sheetRefIndex } from './sheetlib.svelte';
+  import { disabledWhy } from './disabled';
 
   // The device-level core is the single source of truth. Devices are loaded at runtime by
   // importing a mostab file; the app boots EMPTY (no built-in data) and shows a load prompt
@@ -2501,7 +2502,15 @@
         />
       {/each}
       {#if activeTab.panels.length === 0}
-        <p class="empty">no panels — use <strong>+ panel</strong> above</p>
+        <div class="empty empty-state" data-empty="no-panels">
+          <h3>This tab is empty</h3>
+          <p>Add a chart of the device. Design sheets open in the Sheets view.</p>
+          <div class="acts">
+            <button class="btn primary" onclick={() => addPanel()} data-empty-panel
+              >Add a chart</button
+            >
+          </div>
+        </div>
       {/if}
     </div>
     <!-- The design sheets: one shown at a time, chosen by title; every one stays mounted, so each
@@ -2540,22 +2549,35 @@
           {/each}
         </div>
       {:else}
-        <p class="sheetsempty">
-          No sheets yet — <strong>+ sheet</strong> opens one, and the picker opens the one it finds.
-        </p>
+        <div class="sheetsempty empty-state" data-empty="no-sheets">
+          <h3>No sheets yet</h3>
+          <p>Open a design sheet from the library, or let the picker find one for your spec.</p>
+          <div class="acts">
+            <button class="btn primary" onclick={() => addSheetPanel()} data-empty-open-sheet
+              >Open a sheet</button
+            >
+          </div>
+        </div>
       {/if}
     </div>
   {:else}
+    <!-- The empty bench says what is missing and offers the one action that fills it. -->
     <div class="welcome">
-      <h2>No device loaded</h2>
-      <p>
-        Import a mostab <code>.csv</code> to begin — use <strong>Load tables</strong> above, or drop a
-        file here.
-      </p>
-      <p class="hint">
-        The app ships with no built-in data. Load your team's characterization tables, or generate
-        open-PDK ones (sky130, gf180mcu) with the repository's generator script.
-      </p>
+      <div class="empty-state" data-empty="no-tables">
+        <h2>No tables loaded</h2>
+        <p>
+          Drop mostab <code>.csv</code> files here, or load them from disk. Nothing leaves this machine.
+        </p>
+        <div class="acts">
+          <button class="btn primary" onclick={() => fileInput?.click()} data-empty-load
+            >Load tables</button
+          >
+        </div>
+        <p class="hint">
+          The app ships with no built-in data. Load your team's characterization tables, or generate
+          open-PDK ones (sky130, gf180mcu) with the repository's generator script.
+        </p>
+      </div>
     </div>
   {/if}
   {#if dragging}<div class="drophint">
@@ -2919,8 +2941,8 @@
     flex-direction: column;
   }
   .sheetsempty {
-    padding: var(--s-4) var(--s-3);
-    color: var(--muted);
+    width: min(36rem, calc(100% - 2rem));
+    margin: 2rem auto 0;
   }
   /* A full-width view: the sizer or the picker takes the whole width under the tabs. */
   .pane {
@@ -3020,9 +3042,10 @@
   }
   .empty {
     grid-column: 1 / -1;
-    color: var(--faint);
-    text-align: center;
-    padding: 2rem;
+    align-self: start;
+    justify-self: center;
+    width: min(36rem, 100%);
+    margin-top: 2rem;
   }
   .welcome {
     flex: 1 1 auto;
@@ -3035,14 +3058,12 @@
     color: var(--muted);
     padding: 2rem;
   }
-  .welcome h2 {
-    margin: 0;
-    font-weight: 600;
-    font-size: 1.1rem;
+  .welcome .empty-state {
+    max-width: 36rem;
   }
   .welcome .hint {
-    color: var(--muted);
-    font-size: 0.9em;
+    margin-top: 0.625rem;
+    font: var(--t-note);
   }
   .welcome code {
     font-family: var(--mono);

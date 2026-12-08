@@ -7,6 +7,7 @@
   import { DEFAULT_SETTINGS, SETTING_KEYS, parseSI, type Settings } from '@gmid/mostab-core';
   import { CONTROL_HELP, PICKER_BUDGET_HELP, SOLVER_HELP } from './help';
   import { fieldMark, markInvalid } from './eng';
+  import { disabledWhy } from './disabled';
   import {
     DEFAULT_PICKER_BUDGET,
     PICKER_BUDGET_KEYS,
@@ -99,8 +100,10 @@
       >
       <button
         class="btn quiet reset"
-        disabled={!off}
-        title="put {SOLVER_HELP[k].label} back to {byDefault(k)}"
+        use:disabledWhy={off ? null : { reason: 'already at its default', inline: true }}
+        title={off
+          ? `put ${SOLVER_HELP[k].label} back to ${byDefault(k)}`
+          : 'already at its default'}
         onclick={() => resetSolverSetting(k)}>Reset</button
       >
       <p class="what">{SOLVER_HELP[k].text}</p>
@@ -127,8 +130,10 @@
       >
       <button
         class="btn quiet reset"
-        disabled={!off}
-        title="put {PICKER_BUDGET_HELP[k].label} back to {budgetText(k, DEFAULT_PICKER_BUDGET[k])}"
+        use:disabledWhy={off ? null : { reason: 'already at its default', inline: true }}
+        title={off
+          ? `put ${PICKER_BUDGET_HELP[k].label} back to ${budgetText(k, DEFAULT_PICKER_BUDGET[k])}`
+          : 'already at its default'}
         onclick={() => resetPickerBudget(k)}>Reset</button
       >
       <p class="what">{PICKER_BUDGET_HELP[k].text}</p>
@@ -147,8 +152,11 @@
     >
     <button
       class="btn"
-      disabled={!changed.length && !budgetChanged.length}
+      use:disabledWhy={changed.length || budgetChanged.length
+        ? null
+        : { reason: 'every setting is at its default', inline: true }}
       onclick={resetAll}
+      title={changed.length || budgetChanged.length ? undefined : 'every setting is at its default'}
       data-reset-all>Reset all to defaults</button
     >
   </div>

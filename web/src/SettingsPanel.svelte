@@ -29,6 +29,7 @@
   import { formatQuantity } from '@gmid/mostab-core';
   import SolverSettings from './SolverSettings.svelte';
   import { CONTROL_HELP } from './help';
+  import { disabledWhy } from './disabled';
   import { FONT_RANGE, TEXT_SCALE_RANGE, type Settings, type Theme } from './settings';
   import { KEY_LABELS, storedKeys } from './storage';
   import {
@@ -313,7 +314,9 @@
               <span class="sp"></span>
               <button
                 class="btn"
-                disabled={sheetsHeld}
+                use:disabledWhy={sheetsHeld
+                  ? 'keep the restored layout first (the line above the dashboard): until then the stored copy keeps this sheet'
+                  : null}
                 onclick={() => {
                   onDeleteSheet(s.id);
                   afterDelete();

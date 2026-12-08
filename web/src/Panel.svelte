@@ -34,6 +34,7 @@
   import { axisUnit, qLabel, qPlain, quantityUnit } from './labels';
   import { fieldMark, fieldText, markInvalid } from './eng';
   import { QUANTITY_HELP, CONTROL_HELP } from './help';
+  import { disabledWhy } from './disabled';
   import Help from './Help.svelte';
   import SheetPanel from './SheetPanel.svelte';
   import QuantityPicker from './QuantityPicker.svelte';
@@ -1020,16 +1021,25 @@
           {#if sec.label}<span class="sseclab">{sec.label}</span>{/if}
           {#each sec.values as v (v)}
             {@const k = display.slots.indexOf(v)}
+            {@const blocked =
+              k >= 0
+                ? on <= 1
+                  ? 'the last curve shown stays: a chart draws at least one'
+                  : null
+                : on >= MAX_SLOTS
+                  ? `all ${MAX_SLOTS} curves are in use: hide one to show this`
+                  : null}
             <button
               type="button"
               class="schip"
               class:on={k >= 0}
               aria-pressed={k >= 0}
               data-slot={k >= 0 ? k : undefined}
-              disabled={k >= 0 ? on <= 1 : on >= MAX_SLOTS}
+              use:disabledWhy={{ reason: blocked, inline: true }}
               title={k >= 0
-                ? `drawn in chart ${chartNumber(k, display.slots)}; click to hide`
-                : `click to draw it in chart ${chartNumber(nextSlot(display.slots), display.slots)}`}
+                ? `drawn in chart ${chartNumber(k, display.slots)}${blocked ? ` · ${blocked}` : '; click to hide'}`
+                : (blocked ??
+                  `click to draw it in chart ${chartNumber(nextSlot(display.slots), display.slots)}`)}
               onclick={() => toggleSlot(v)}
               >{@render sw(k >= 0 ? slotLook(k) : undefined)}{formatQuantity(
                 v,
@@ -1364,7 +1374,8 @@
     border-color: var(--ink);
     color: var(--ink);
   }
-  .schip:disabled {
+  .schip:disabled,
+  .schip:global([aria-disabled='true']) {
     cursor: not-allowed;
   }
   .schip:focus-visible {

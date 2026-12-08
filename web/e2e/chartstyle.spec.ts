@@ -100,7 +100,7 @@ test('viewer: a fifth length opens a second chart, and a length keeps its hue wh
   await chip('2 µm').click();
   await chip('350 nm').click();
   await chip('500 nm').click();
-  await expect(chip('180 nm')).toBeDisabled();
+  await expect(chip('180 nm')).toHaveAttribute('aria-disabled', 'true');
   expect(errors).toEqual([]);
 });
 

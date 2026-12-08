@@ -50,7 +50,7 @@ test('settings: every solver setting resets alone, and all reset together', asyn
     const field = row.locator('input');
     const reset = row.getByRole('button', { name: 'Reset' });
     await expect(field).toHaveValue(byDefault);
-    await expect(reset).toBeDisabled();
+    await expect(reset).toHaveAttribute('aria-disabled', 'true');
     await field.fill(value);
     await field.press('Enter');
     await expect(field).toHaveValue(value);
@@ -58,7 +58,7 @@ test('settings: every solver setting resets alone, and all reset together', asyn
     await reset.click();
     await expect(field).toHaveValue(byDefault);
     await expect(row.locator('[data-changed]')).toHaveCount(0);
-    await expect(reset).toBeDisabled();
+    await expect(reset).toHaveAttribute('aria-disabled', 'true');
   }
   // Nothing differs from a default, so nothing is stored.
   expect(await appKeys(page)).not.toContain('gmid.solver');

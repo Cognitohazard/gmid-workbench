@@ -3,6 +3,7 @@
   // the bench there; where a device has several candidates of its polarity in that process and no
   // remembered pick, this popover asks once (see processswitch.ts for the rule).
   import { tick } from 'svelte';
+  import { disabledWhy } from './disabled';
   import { axisSpan, formatQuantity, type CharacterizedDevice } from '@gmid/mostab-core';
   import {
     POLARITY_WORD,
@@ -77,6 +78,9 @@
   );
   const asked = $derived(plan ? plan.rows.some((r) => r.candidates.length > 1) : false);
   const blocked = $derived(plan ? refusal(plan) : undefined);
+  /** The id of the line that says why Switch cannot be used, which is the button's reason. */
+  const switchUid = $props.id();
+  const blockedId = `switch-blocked-${switchUid}`;
   const outside = $derived(plan ? outsideUnder(plan, chosen) : []);
 
   const focusActive = (): void =>
@@ -231,7 +235,7 @@
         </tbody>
       </table>
       {#if blocked}
-        <p class="rng bad" data-switch-blocked>{blocked}</p>
+        <p class="rng bad" id={blockedId} data-switch-blocked>{blocked}</p>
       {/if}
       <div class="foot">
         {#if asked}
@@ -245,7 +249,7 @@
         <button
           type="button"
           class="btn primary"
-          disabled={!!blocked}
+          use:disabledWhy={{ reason: blocked, by: blockedId }}
           data-switch-confirm
           onclick={confirm}>Switch</button
         >
