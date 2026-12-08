@@ -135,7 +135,6 @@
     mathPlain,
     simplificationLabel,
     simplificationPhrase,
-    valueWithUnit,
   } from './labels';
   import SimplifiedReport from './SimplifiedReport.svelte';
   import { CONTROL_HELP, SOLVER_HELP, VERDICT_TITLE, NOT_YET, PARTIAL_VALUES } from './help';
@@ -1544,6 +1543,8 @@
 
   /** The swept parameter's unit — the caption's only use of it. */
   const sweptUnit = $derived(swept?.unit ?? '');
+  /** The swept param as the sheet names it. */
+  const activeLabel = $derived(paramLabelOf(cfg, active));
   /** A value of the swept param, as every reader writes one: with its prefix and unit. */
   const sweptText = (v: number): string =>
     Number.isFinite(v) ? formatQuantity(v, sweptUnit ? spellUnit(sweptUnit) : undefined) : '—';
@@ -1756,13 +1757,13 @@
     if (win.none)
       return [
         held
-          ? `No value of ${active} ${range} keeps ${hardware} ${VERDICT_WORDS.compliant}.`
-          : `No value of ${active} ${range} gives a ${VERDICT_WORDS.feasible} design.`,
+          ? `No value of ${activeLabel} ${range} keeps ${hardware} ${VERDICT_WORDS.compliant}.`
+          : `No value of ${activeLabel} ${range} gives a ${VERDICT_WORDS.feasible} design.`,
       ];
     return [
       held
-        ? `With ${hardware}, the design is ${VERDICT_WORDS.compliant} for ${active} ${spansText(win.windows)}.`
-        : `The sheet is ${VERDICT_WORDS.feasible} for ${active} ${spansText(win.windows)}.`,
+        ? `With ${hardware}, the design is ${VERDICT_WORDS.compliant} for ${activeLabel} ${spansText(win.windows)}.`
+        : `The sheet is ${VERDICT_WORDS.feasible} for ${activeLabel} ${spansText(win.windows)}.`,
       ...win.windows.flatMap(edgeSentences),
     ];
   };
@@ -2343,12 +2344,11 @@
       const p = cfg.params.find((q) => q.name === n);
       if (p) from[n] = p.value;
     }
-    const unit = (n: string) => cfg.params.find((q) => q.name === n)?.unit ?? '';
     const set = { [active]: x, [active2]: y };
     mapSet = {
       from,
       set,
-      to: `${active} = ${valueWithUnit(x, unit(active))}, ${active2} = ${valueWithUnit(y, unit(active2))}`,
+      to: `${paramLabelOf(cfg, active)} = ${paramValueText(active, x)}, ${paramLabelOf(cfg, active2)} = ${paramValueText(active2, y)}`,
     };
     setValues(set);
   }
@@ -4060,7 +4060,7 @@
           data-plot-curve={curve.name}
         >
           The curve is <b>{curve.name}</b>{#if curve.unit}&nbsp;in {curve.unit}{/if} against
-          <b>{active}</b>{#if sweptUnit}&nbsp;in {sweptUnit}{/if} at <b>{at}</b>, {swept.design ===
+          <b>{activeLabel}</b>{#if sweptUnit}&nbsp;in {sweptUnit}{/if} at <b>{at}</b>, {swept.design ===
           'held'
             ? `with ${hardware} checked there unchanged`
             : 'with the design re-sized for each value'}. The curve has a gap where it reads a
@@ -4070,14 +4070,14 @@
         <div class="scap" data-sweep-caption data-sweep-design={swept.design}>
           {#if swept.design === 'held'}
             Each line is one check’s margin at <b>{at}</b> for {hardware}, built once and kept as
-            <b>{active}</b>
+            <b>{activeLabel}</b>
             changes{#if swept.range === 'checked'}; a corner line is that design’s worst margin at
               that corner{/if}.
           {:else}
             Each line is one check’s margin with the design re-sized at <b>{at}</b> for each value
             of
-            <b>{active}</b>{#if swept.range === 'checked'}; a corner line is each design’s worst
-              margin at that corner{/if}.
+            <b>{activeLabel}</b>{#if swept.range === 'checked'}; a corner line is each design’s
+              worst margin at that corner{/if}.
           {/if}
           Above 0 the check passes; requirements are in colour, advisory checks grey and dashed, physical
           limits thin ink; the view is cut at ±{MARGIN_CLIP}%.
@@ -4140,7 +4140,7 @@
       {/if}
     {:else if active && sweeping}
       <!-- The sweep is running in the background; the chart appears here when it is done. -->
-      <p class="feas sbusy" data-sweeping>sweeping {active}…</p>
+      <p class="feas sbusy" data-sweeping>sweeping {activeLabel}…</p>
     {:else if active && sweepKey && sweepRun && !sweepReady}
       <!-- The sweep is a statement about a design, and there is no design here yet. -->
       <p class="feas">

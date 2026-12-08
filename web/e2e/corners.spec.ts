@@ -701,7 +701,7 @@ test('sheet panel: the sweep chart is drawn at one condition — sized there, or
   await sp.locator('.swsel select').first().selectOption('gm_id');
   await expect(caption).toHaveAttribute('data-sweep-design', 'sized');
   await expect(caption).toContainText('with the design re-sized at tt for each value');
-  await expect(sp.locator('.feas')).toContainText('The sheet is feasible for gm_id');
+  await expect(sp.locator('.feas')).toContainText('The sheet is feasible for gm/ID');
 
   // Several conditions: still one chart, at the condition picked beside the sweep — the one the
   // design is sized at until another is picked. No curve per condition, no condition legend.
@@ -713,7 +713,7 @@ test('sheet panel: the sweep chart is drawn at one condition — sized there, or
   await sp.locator('[data-sweep-at]').selectOption({ label: 'ss@-40, sized at tt' });
   await expect(caption).toHaveAttribute('data-sweep-design', 'held', { timeout: 30_000 });
   await expect(caption).toContainText(
-    'margin at ss@-40 for the hardware sized at tt, built once and kept as gm_id changes',
+    'margin at ss@-40 for the hardware sized at tt, built once and kept as gm/ID changes',
   );
   await expect(sp.locator('.feas')).toContainText(
     'With the hardware sized at tt, the design is compliant for',

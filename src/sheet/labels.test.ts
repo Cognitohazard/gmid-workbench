@@ -100,31 +100,38 @@ describe('labels and units of a sheet', () => {
     );
   });
 
-  it('gives every field and check of every shipped sheet a label, nested blocks included', () => {
-    const missing: string[] = [];
+  /** Every shipped sheet — the library's files and the built-in examples — and each sheet a
+   *  block of one holds inline, with where it is. */
+  const shipped = (): { doc: SheetDoc; where: string }[] => {
+    const out: { doc: SheetDoc; where: string }[] = [];
     const walk = (doc: SheetDoc, where: string): void => {
-      for (const p of doc.params) if (!p.label) missing.push(`${where}: param ${p.name}`);
-      for (const c of doc.checks) if (!c.label) missing.push(`${where}: check ${c.id}`);
+      out.push({ doc, where });
       for (const b of doc.blocks ?? []) if (b.doc) walk(b.doc, `${where} › ${b.name}`);
     };
     for (const { file, doc } of loadLibrary()) walk(doc, file);
     for (const doc of EXAMPLES) walk(doc, `example ${doc.title}`);
+    return out;
+  };
+
+  it('gives every field and check of every shipped sheet a label, nested blocks included', () => {
+    const missing = shipped().flatMap(({ doc, where }) => [
+      ...doc.params.filter((p) => !p.label).map((p) => `${where}: param ${p.name}`),
+      ...doc.checks.filter((c) => !c.label).map((c) => `${where}: check ${c.id}`),
+    ]);
     expect(missing).toEqual([]);
   });
 
-  it('shows a noise density and a voltage gain of a shipped sheet in its display unit', () => {
-    const wrong: string[] = [];
-    const walk = (doc: SheetDoc, where: string): void => {
-      for (const p of doc.params) {
-        if (p.role !== 'spec') continue;
-        if (p.unit === 'V/sqrt(Hz)' && p.displayUnit !== 'nV/sqrt(Hz)')
-          wrong.push(`${where}: ${p.name}`);
-        if (p.unit === 'V/V' && p.displayUnit !== 'dB') wrong.push(`${where}: ${p.name}`);
-      }
-      for (const b of doc.blocks ?? []) if (b.doc) walk(b.doc, `${where} › ${b.name}`);
-    };
-    for (const { file, doc } of loadLibrary()) walk(doc, file);
-    for (const doc of EXAMPLES) walk(doc, `example ${doc.title}`);
+  it('shows a spec noise density and a spec voltage gain of a shipped sheet in its display unit', () => {
+    const wrong = shipped().flatMap(({ doc, where }) =>
+      doc.params
+        .filter(
+          (p) =>
+            p.role === 'spec' &&
+            ((p.unit === 'V/sqrt(Hz)' && p.displayUnit !== 'nV/sqrt(Hz)') ||
+              (p.unit === 'V/V' && p.displayUnit !== 'dB')),
+        )
+        .map((p) => `${where}: ${p.name}`),
+    );
     expect(wrong).toEqual([]);
   });
 });

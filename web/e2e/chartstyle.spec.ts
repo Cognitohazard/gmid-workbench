@@ -185,7 +185,7 @@ test('margin chart: a sweep the engine calculates throughout has no hatched span
   const sp = page.locator('.grid .panel').last();
   await sp.locator('.swsel select').first().selectOption('gm_id');
   await expect(sp.locator('.pchart canvas')).toBeVisible({ timeout: 60_000 });
-  await expect(sp.locator('.feas[data-sweep-window]')).toContainText('feasible for gm_id');
+  await expect(sp.locator('.feas[data-sweep-window]')).toContainText('feasible for gm/ID');
   await expect(sp.locator('.pchart')).toHaveAttribute('data-uncalculated', '');
   await expect(sp.locator('[data-uncalculated-note]')).toHaveCount(0);
 });

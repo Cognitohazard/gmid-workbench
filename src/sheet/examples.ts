@@ -32,7 +32,7 @@ const NMOS_GMID_SIZING: SheetDoc = {
       value: 2e-12,
       unit: 'F',
       role: 'spec',
-      note: 'load capacitance',
+      note: 'the capacitance the drain drives: with the GBW target it sets the gm',
     },
     {
       name: 'L',
@@ -71,7 +71,7 @@ const NMOS_GMID_SIZING: SheetDoc = {
     },
     {
       name: 'V_ds',
-      label: 'drain-source voltage',
+      label: 'V_DS',
       value: 0.6,
       unit: 'V',
       role: 'spec',
@@ -207,7 +207,7 @@ const NMOS_NOISE_MATCHING: SheetDoc = {
     },
     {
       name: 'V_ds',
-      label: 'drain-source voltage',
+      label: 'V_DS',
       value: 0.6,
       unit: 'V',
       role: 'spec',
@@ -284,7 +284,7 @@ const COMMON_SOURCE_INPUT: SheetDoc = {
     { name: 'I_bias', label: 'bias current', value: 20e-6, unit: 'A' },
     {
       name: 'V_ds',
-      label: 'drain-source voltage',
+      label: 'V_DS',
       value: 0.3,
       unit: 'V',
       note:
@@ -436,7 +436,7 @@ const NMOS_CASCODE: SheetDoc = {
     },
     {
       id: 'cs-headroom',
-      label: 'headroom of cs',
+      label: 'input headroom',
       kind: 'physical',
       lhs: 'cs__vstar',
       op: '>=',
