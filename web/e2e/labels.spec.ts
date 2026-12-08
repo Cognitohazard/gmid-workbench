@@ -5,10 +5,10 @@
 // the count counts over several conditions.
 
 import { test, expect, type Page } from '@playwright/test';
-import { confirmImport, loadDemo, pickSheet } from './helpers';
+import { addSheet, confirmImport, loadDemo, pickSheet, selectCondition } from './helpers';
 
 async function fiveT(page: Page) {
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, '5T OTA');
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
@@ -84,7 +84,7 @@ test('corners: over several conditions the list names every corner the count cou
     .locator('.load input[type=file]')
     .setInputFiles(['e2e/fixtures/demo.mostab.csv', 'e2e/fixtures/demo-ss.mostab.csv']);
   await confirmImport(page);
-  await page.locator('.devices .dev[data-variant="tt"] .dname').click();
+  await selectCondition(page, 'tt');
   const sp = await fiveT(page);
   await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
   const count = sp.locator('[data-compliance]');

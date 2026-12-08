@@ -543,7 +543,7 @@ test('design sheet: a check reads by its label, in its display unit, and its scr
 }) => {
   await page.goto('/');
   await loadDemo(page);
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, '5T OTA');
 
@@ -641,7 +641,7 @@ test('design sheet: library topologies load from the grouped picker and evaluate
   // A non-compliant verdict names the failed requirement under the badge.
   const badge = sp.locator('.shead [data-feasibility]');
   if ((await badge.getAttribute('data-verdict')) === 'non-compliant')
-    await expect(sp.locator('[data-verdict-reason]')).toContainText('fails');
+    await expect(sp.locator('[data-verdict-reason]')).toContainText(' against ');
 
   expect(errors).toEqual([]);
 });

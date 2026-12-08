@@ -160,7 +160,10 @@ test('an undetermined map cell set as the design says why in the verdict line', 
   await expect(sp.locator('[data-map-set]')).toContainText('Set from the map: gm_id_in = ');
   // The reason is in the verdict line itself, not only under the pointer.
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
-  await expect(sp.locator('[data-verdict-reason]')).toContainText('did not settle', {
-    timeout: 60_000,
-  });
+  // In one sentence naming the pair, without the engine's own "the verdict is" lead.
+  await expect(sp.locator('[data-verdict-reason] .slead')).toContainText(
+    /^Undetermined at tt: V_tail and out_share depend on each other\./,
+    { timeout: 60_000 },
+  );
+  await expect(sp.locator('[data-verdict-reason]')).not.toContainText('The verdict is');
 });
