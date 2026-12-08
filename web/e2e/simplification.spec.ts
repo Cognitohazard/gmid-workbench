@@ -167,7 +167,7 @@ test('an undetermined map cell set as the design says why in the verdict line', 
   );
   // The passes and the last move are the detail, behind "why".
   await expect(sp.locator('[data-verdict-reason] [data-why]')).toContainText(
-    'The engine searched them in turn once, and they still moved.',
+    'The engine searched each of them once, and they still moved.',
   );
   await expect(sp.locator('[data-verdict-reason]')).not.toContainText('The verdict is');
 });
