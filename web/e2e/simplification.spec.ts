@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { confirmImport, pickSheet } from './helpers';
+import { addSheet, confirmImport, pickSheet } from './helpers';
 
 // Declaring a simplification from the sheet panel: the sheet's control after the verdict line, a
 // block's in its row, the engine's reading of each device, the simplified circuit's report in a
@@ -12,7 +12,7 @@ async function fiveT(page: Page, verdict = /feasible|non-compliant/) {
     .locator('.load input[type=file]')
     .setInputFiles(['e2e/fixtures/demo.mostab.csv', 'e2e/fixtures/pmos-demo.mostab.csv']);
   await confirmImport(page);
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, '5T OTA');
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', verdict, {
@@ -160,7 +160,7 @@ test('an undetermined map cell set as the design says why in the verdict line', 
   await expect(sp.locator('[data-map-set]')).toContainText('Set from the map: gm_id_in = ');
   // The reason is in the verdict line itself, not only under the pointer.
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
-  await expect(sp.locator('[data-verdict-reason]')).toContainText('did not converge', {
+  await expect(sp.locator('[data-verdict-reason]')).toContainText('did not settle', {
     timeout: 60_000,
   });
 });

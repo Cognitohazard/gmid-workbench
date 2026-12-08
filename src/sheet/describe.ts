@@ -1093,6 +1093,13 @@ const simplificationWords = (name: string): string =>
     ? `with ${simplificationPhrase('own-gate')}`
     : `with ${name}`;
 
+/** A simplification a fix asks the designer to declare, by the label of its default form ("drain
+ *  effects ignored and V_DS held at V_GS"); a name the engine does not know stays as written. */
+const declareWords = (name: string): string =>
+  SIMPLIFICATION_NAMES.includes(name as SimplificationName)
+    ? simplificationPhrase('own-gate')
+    : name;
+
 /** A sentence's opening words, with the first letter upper case. */
 const upperText = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -2073,7 +2080,7 @@ export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
       const d = c.data;
       const left = undeclared(d.simplifications, d.declared, ref);
       if (left.length)
-        return t`Declare ${left.join(' or ')} on the sheet, so that the engine solves that circuit first.`;
+        return t`Declare ${left.map(declareWords).join(' or ')} on the sheet, so that the engine solves that circuit first.`;
       if (d.why.kind === 'member') return fixOf(d.why.failure, ref);
       if (d.why.kind === 'unevaluable') return unevaluableFix(d.why.at);
       return undefined;
@@ -2146,7 +2153,7 @@ const separateFix = (
   by: readonly string[] | undefined,
 ): Line | undefined =>
   set && set.length > 1 && by?.length
-    ? t`Declare ${by.join(' or ')} on the sheet, so that the engine solves that circuit first.`
+    ? t`Declare ${by.map(declareWords).join(' or ')} on the sheet, so that the engine solves that circuit first.`
     : undefined;
 
 /** Where a relation gives no number at the points a search tried: the fix the items that gave
