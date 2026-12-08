@@ -95,6 +95,7 @@ export type OutsideTableData = OutsideTable & { readonly setBy?: string };
 export interface NotDeterminedData {
   readonly why:
     | 'decision-missing'
+    | 'range-missing'
     | 'decision-twice'
     | 'assumed-level'
     | 'range-outside'

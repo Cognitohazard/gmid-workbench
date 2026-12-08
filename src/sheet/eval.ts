@@ -5021,7 +5021,7 @@ function solveNode(given: NodeRef): SheetResult {
             {
               kind: 'not-determined',
               data: {
-                why: declarationWhy(doc, issue.params),
+                why: issue.range ? 'range-missing' : declarationWhy(doc, issue.params),
                 names: issue.params,
                 message: issue.message,
               },

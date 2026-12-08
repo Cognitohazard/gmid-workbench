@@ -664,7 +664,14 @@ group('the texts a reader sees, by the message standard', () => {
         [{ kind: 'not-read', data: { why, where: '', message: '' } }],
       ]),
       ...(
-        ['decision-missing', 'decision-twice', 'assumed-level', 'range-outside', 'netlist'] as const
+        [
+          'decision-missing',
+          'range-missing',
+          'decision-twice',
+          'assumed-level',
+          'range-outside',
+          'netlist',
+        ] as const
       ).flatMap((why): [Cause][] => [
         [{ kind: 'not-determined', data: { why, names: ['V_a', 'V_b'], message: '' } }],
         [{ kind: 'not-determined', data: { why, names: [], message: '' } }],

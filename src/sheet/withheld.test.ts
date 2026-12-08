@@ -14,6 +14,7 @@ import {
   withParams,
 } from './index';
 import { loadLibrary, table, REFS } from './library.fixtures';
+import { lineText, textOf } from './describe';
 import type { SheetDoc, SheetResult, SheetVar } from './types';
 
 const dev = generateDemoDevice({ vds: { min: 0, max: 1.2, step: 0.3 } });
@@ -355,6 +356,11 @@ describe('a failed top-level search withholds what it did not find', () => {
         'check "c" lhs: "G" has no value: it follows from "x", which has no range to search — give it a finite min < max',
       ]);
     }
+    // Its own item says the same: no range to search, and how to give it one.
+    const own = runSheet(rangeless).items?.find((i) => i.kind === 'sheet' && i.status === 'failed');
+    const said = own?.status === 'failed' ? textOf(own.cause) : undefined;
+    expect(said?.lines).toEqual(['x has no range to search.']);
+    expect(said?.fix && lineText(said.fix)).toBe('Give x a finite min < max.');
     expect(runSheet(rangeless).warnings.find((w) => w.rule === 'sheet-follow-on')?.message).toBe(
       '2 findings follow from a solved param that has no range to search, so it was not ' +
         'searched — "x" (2): give it a finite min < max and these clear with it',

@@ -1447,6 +1447,9 @@ function notDeterminedText(d: NotDeterminedData, ref?: ItemRef): Line[] {
   switch (d.why) {
     case 'decision-missing':
       return [head, ...each((n) => t`No statement sets ${n}.`)];
+    // A solved or held param with no range: in the words of the warnings about what reads it.
+    case 'range-missing':
+      return each((n) => t`${n} has no range to search.`);
     case 'decision-twice':
       return [
         head,
@@ -2265,6 +2268,8 @@ function notDeterminedFix(d: NotDeterminedData): Line | undefined {
       return d.names.length
         ? t`Set ${names} by a typed value, a tie to another device, an equation or a range.`
         : undefined;
+    case 'range-missing':
+      return d.names.length ? t`Give ${names} a finite min < max.` : undefined;
     case 'decision-twice':
       return d.names.length ? t`Keep one statement that sets ${names}.` : undefined;
     case 'assumed-level':
