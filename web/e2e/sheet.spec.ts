@@ -807,7 +807,7 @@ test('design sheet: a nested block inherits its parent block’s device, and is 
   expect(errors).toEqual([]);
 });
 
-test('composed sheet: a signed-PMOS child with its sign param still +1 gets a root-cause hint', async ({
+test("composed sheet: a signed-PMOS child whose sheet types its sign as +1 reads the table's sign", async ({
   page,
 }) => {
   test.slow();
@@ -836,23 +836,23 @@ test('composed sheet: a signed-PMOS child with its sign param still +1 gets a ro
   await expect(sp.locator('[data-range-end][title*="names no device"]')).toHaveCount(0);
 
   // Bind both sides of the mirror load to the signed PMOS table — they share a gate, so they
-  // are read from one table. Only the output side's vds is authored, and ld_sign still reads +1,
-  // so the panel names the ONE root cause instead of a wall of derived n/a warnings. The diode
-  // side has no sign param and gets no hint: its drain follows its own gate.
+  // are read from one table. Only the output side's vds is authored, through ld_sign, which the
+  // sheet types +1: the engine reads it from the table instead, so there is no hint to flip it,
+  // and the field shows the table's sign with where it comes from.
   for (const name of ['ldr', 'ld']) {
     const block = sp.locator('.suse', {
       has: page.locator('.suseh b', { hasText: new RegExp(`^${name}$`) }),
     });
     await block.locator('.dsel').selectOption({ index: 2 });
   }
-  await expect(sp.locator('.pwarn', { hasText: 'set ld_sign = -1' })).toBeVisible();
-  await expect(sp.locator('.pwarn', { hasText: 'ldr_sign' })).toHaveCount(0);
   await expect(inherited).toHaveCount(0); // bound to a p-channel table: nothing to compare
-
-  // Fixing the param clears the hint.
   const sign = sp.locator('.svar[data-param="ld_sign"] .num');
-  await sign.fill('-1');
-  await sign.blur();
+  await expect(sign).toHaveValue('−1');
+  await expect(sign).toHaveAttribute('readonly', '');
+  await expect(sp.locator('[data-selector="ld_sign"]')).toHaveAttribute(
+    'data-selector-from',
+    'table',
+  );
   await expect(sp.locator('.pwarn', { hasText: 'set ld_sign = -1' })).toHaveCount(0);
 });
 

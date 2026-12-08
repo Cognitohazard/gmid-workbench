@@ -433,7 +433,9 @@
       const signedAxis = !!vgs && vgs.values[vgs.values.length - 1] <= 0;
       if (!signedAxis || t.meta.polarity?.device === 'n') continue;
       const sp = rr.doc.params.find((p) => p.name === `${u.name}_sign`);
-      if (sp && sp.value === 1)
+      // A declared axis-sign selector is set from its table by the engine (result.selectors): only
+      // an undeclared sign param is still the author's to flip.
+      if (sp && sp.value === 1 && !selectorOf(sp.name))
         out.push(
           `"${u.name}" is bound to a signed-PMOS table but ${sp.name} = 1 — set ${sp.name} = -1`,
         );
