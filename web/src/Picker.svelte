@@ -502,7 +502,7 @@
   </div>
 
   <div class="ghrow">
-    <h3 class="gh">Specification</h3>
+    <h3>Specification</h3>
     <!-- The labels are the sheets' words; the names a script reads replace them on a click. -->
     <span class="seg"
       ><button
@@ -669,10 +669,14 @@
     align-items: flex-end;
     justify-content: space-between;
     gap: var(--s-2);
+    margin-top: 0.25rem;
+    padding-bottom: 0.125rem;
     border-bottom: 1px solid var(--rule);
   }
-  .ghrow .gh {
-    border-bottom: 0;
+  .ghrow h3 {
+    margin: 0;
+    font: var(--t-head);
+    color: var(--muted);
   }
   .ghrow .seg {
     flex: none;
