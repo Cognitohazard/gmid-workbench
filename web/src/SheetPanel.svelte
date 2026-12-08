@@ -40,6 +40,8 @@
     unreadFormat,
     formatEng,
     formatSI,
+    isPureNumberUnit,
+    plainNumber,
     formatQuantity,
     displayConversion,
     operatingPointOf,
@@ -2346,6 +2348,10 @@
 
   const fmt = (v: number | undefined): string =>
     v == null || !Number.isFinite(v) ? '—' : formatSI(v);
+  /** A provided device quantity, compact as fmt writes it, but a pure number plainly (a prefix
+   *  with no unit after it would read as a unit). */
+  const provideText = (k: string, v: number): string =>
+    QUANTITY_UNIT.get(k) === '' && Number.isFinite(v) ? plainNumber(v, 4) : fmt(v);
   /** A param's value as prose reads it: in its display unit where it has one, with its unit. */
   const paramValueText = (name: string, v: number): string => {
     const p = cfg.params.find((q) => q.name === name);
@@ -2364,7 +2370,7 @@
   // delivered at each held wire, the voltage of each wire, and where each solved value was searched.
   /** A namespace unit as a reader writes it: Ω, √Hz, squares, and a ratio of like units as none. */
   const unitText = (u: string): string =>
-    u === 'V/V' || u === '1'
+    isPureNumberUnit(u)
       ? ''
       : u.replace('ohm', 'Ω').replace('sqrt(Hz)', '√Hz').replace('^2', '²').replace('1/V', 'V⁻¹');
   /** Each quantity's unit, base and derived; a pass-through column has none. */
@@ -3159,7 +3165,7 @@
       {#if c && Object.keys(c.provides).length}
         <div class="prov" title={CONTROL_HELP.provide}>
           {#each Object.entries(c.provides) as [k, v]}<code
-              >{@html qFormula(joinProvide(c.name, k))}={fmt(v)}</code
+              >{@html qFormula(joinProvide(c.name, k))}={provideText(k, v)}</code
             >{/each}
         </div>
       {/if}

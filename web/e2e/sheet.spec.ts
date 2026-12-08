@@ -1177,11 +1177,11 @@ test('design sheet: an imported hold survives import and reload, and its gate bi
   await addSheet(page);
   await pickSheet(page, 'Held node');
   const held = page.locator('.sheet').first().locator('[data-held]');
-  await expect(held).toContainText('holds X + B at 300m');
+  await expect(held).toContainText('holds X + B at 0.3');
 
   await page.reload();
   await expect(page.locator('.sheet').first().locator('[data-held]')).toContainText(
-    'holds X + B at 300m',
+    'holds X + B at 0.3',
   );
 
   expect(errors).toEqual([]);

@@ -5,6 +5,7 @@ import {
   formatEng,
   formatSI,
   formatQuantity,
+  plainNumber,
   formatTick,
   formatAxisTicks,
 } from './index';
@@ -247,6 +248,24 @@ describe('parseSI', () => {
     expect(() => parseSI('1.2.3')).toThrow(/not an SI prefix/);
     expect(() => parseSI('1e307T')).toThrow(/too large/);
     expect(() => parseSI('--1')).toThrow(/not a number/);
+  });
+
+  it('writes a dimensionless value as a plain number, with an exponent only when tiny or huge', () => {
+    expect(formatQuantity(0.517936)).toBe('0.5179');
+    expect(formatQuantity(0.517936, '1')).toBe('0.5179');
+    expect(formatQuantity(12)).toBe('12');
+    expect(formatQuantity(1500)).toBe('1500');
+    expect(formatQuantity(-0.04)).toBe('-0.04');
+    expect(formatQuantity(2.5e-6)).toBe('2.5e-6');
+    expect(formatQuantity(3.2e7)).toBe('3.2e7');
+    expect(formatQuantity(0)).toBe('0');
+    expect(formatQuantity(0.5179, 'V/V')).toBe('0.5179');
+    expect(formatQuantity(0.5179, 'A/A')).toBe('0.5179');
+    // The form is chosen on the rounded number.
+    expect(formatQuantity(999999.7)).toBe('1e6');
+    expect(formatQuantity(-999999.7)).toBe('-1e6');
+    expect(formatQuantity(0.00099996)).toBe('0.001');
+    expect(plainNumber(0.5179, 0)).toBe('0.5');
   });
 
   it('reads back every formatQuantity output in its unit', () => {
