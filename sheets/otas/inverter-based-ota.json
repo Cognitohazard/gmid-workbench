@@ -3,17 +3,27 @@
   "description": "A complementary common-source (inverter) transconductor: an NMOS and a PMOS input device stacked between the rails share the same bias current, and their gates tie together as the input. Because both devices transconduct the input, the composite transconductance is the sum $g_{m,tot} = g_{m,n} + g_{m,p}$ — current reuse buys roughly double the $g_m$ for the same current, so the effective $g_m/I_D$ is $(g_m/I_D)_n + (g_m/I_D)_p$. Gain is $g_{m,tot}/(g_{ds,n} + g_{ds,p})$ and, for the same current, the input-referred thermal density is below a single device's, by $\\sqrt{2}$ where the two transconductances are equal. The two gates are one node and the two sources are the two rails, so the gate-source voltages add up to the supply, $V_{GS,n} + |V_{GS,p}| = V_{DD}$: one inversion level is a choice and the other follows from it. The sheet is drawn that way. The NMOS is sized from the bias current and its $g_m/I_D$, and its gate-source voltage is the input level $V_{in}$; the PMOS carries the same current at the gate-source voltage the supply leaves above $V_{in}$, and its width is whatever that takes. On a process whose two thresholds add up to well under the supply the PMOS is left a large overdrive and sits deep in strong inversion, narrow and with little of the transconductance; on one whose thresholds nearly fill the supply both devices sit in moderate inversion. The cost is supply sensitivity: the bias current and hence $g_m$ depend directly on VDD, so the inverter needs a replica or common-mode bias loop and has poor native PSRR — sim owns the supply rejection. The PMOS device takes a sign param like the mirror-load convention so it can be sized on either an N-style or a signed-PMOS table. The shared input gate is a port: whatever drives the input has to hold it at the level the NMOS sets, and the output is held at $V_{out,dc}$ by the application's feedback. Held fixed and asked about at another process condition, the inverter keeps its supply: each device keeps its width, the PMOS keeps the gate voltage the supply leaves above the input, and a hold on $I_{bias}$, the balance of the two devices' currents, solves the bias current again so the two devices carry one current.",
   "polarity": "n",
   "params": [
-    { "name": "VDD", "value": 1.8, "unit": "V", "role": "spec", "class": "independent" },
-    { "name": "CL", "value": 2e-12, "unit": "F", "role": "spec" },
+    {
+      "name": "VDD",
+      "label": "supply",
+      "value": 1.8,
+      "unit": "V",
+      "role": "spec",
+      "class": "independent"
+    },
+    { "name": "CL", "label": "load capacitance", "value": 2e-12, "unit": "F", "role": "spec" },
     {
       "name": "Av_target",
+      "label": "gain",
       "value": 30,
       "unit": "V/V",
+      "displayUnit": "dB",
       "role": "spec",
       "note": "DC gain target: 30 (about 30 dB) for a complementary single stage, whose two output conductances in parallel set it, the class of a low-power switched-capacitor integrator or a transconductor. An example, to be replaced with the design's own spec"
     },
     {
       "name": "GBW_target",
+      "label": "GBW",
       "value": 20e6,
       "unit": "Hz",
       "role": "spec",
@@ -21,20 +31,25 @@
     },
     {
       "name": "SR_target",
+      "label": "slew rate",
       "value": 8e6,
       "unit": "V/s",
+      "displayUnit": "V/µs",
       "role": "spec",
       "note": "slew-rate target: 8 V/us moves a 0.5 V step in about 60 ns, in keeping with the bandwidth current reuse buys. An example, to be replaced with the design's own spec"
     },
     {
       "name": "vn_target",
+      "label": "input noise",
       "value": 12e-9,
       "unit": "V/sqrt(Hz)",
+      "displayUnit": "nV/sqrt(Hz)",
       "role": "spec",
       "note": "input-referred thermal density budget (the current-reuse benefit should beat a single device)"
     },
     {
       "name": "vos_target",
+      "label": "offset",
       "value": 8e-3,
       "unit": "V",
       "role": "spec",
@@ -42,16 +57,32 @@
     },
     {
       "name": "V_out_dc",
+      "label": "output DC level",
       "value": 0.9,
       "unit": "V",
       "role": "spec",
       "note": "output DC level (mid-supply for symmetric swing); sets both devices' vds. The two devices meet at a high-impedance output that nothing on this sheet holds; the feedback the application closes around the amplifier holds it (a common-mode feedback loop in a pseudo-differential build), and that loop is not on this sheet",
       "class": "independent"
     },
-    { "name": "avt", "value": 5e-9, "unit": "V*m", "role": "spec", "note": "Pelgrom A_VT" },
-    { "name": "abeta", "value": 1e-8, "unit": "m", "role": "spec", "note": "Pelgrom A_beta" },
+    {
+      "name": "avt",
+      "label": "Pelgrom A_VT",
+      "value": 5e-9,
+      "unit": "V*m",
+      "role": "spec",
+      "note": "Pelgrom A_VT"
+    },
+    {
+      "name": "abeta",
+      "label": "Pelgrom A_β",
+      "value": 1e-8,
+      "unit": "m",
+      "role": "spec",
+      "note": "Pelgrom A_beta"
+    },
     {
       "name": "sign_p",
+      "label": "V_DS sign of p (+1 n-style, −1 signed p)",
       "value": 1,
       "unit": "1",
       "role": "spec",
@@ -60,6 +91,7 @@
     },
     {
       "name": "I_bias",
+      "label": "bias current",
       "value": 20e-6,
       "min": 2e-6,
       "max": 200e-6,
@@ -70,6 +102,7 @@
     },
     {
       "name": "gm_id_n",
+      "label": "gm/ID of n",
       "value": 10,
       "min": 6,
       "max": 18,
@@ -77,8 +110,24 @@
       "role": "choice",
       "note": "NMOS inversion — the one inversion level this sheet chooses. It sets the input level, and through it the PMOS: a higher gm/ID here lowers the input level and hands the PMOS more gate-source voltage, pushing it further into strong inversion"
     },
-    { "name": "L_n", "value": 0.5e-6, "min": 0.18e-6, "max": 2e-6, "unit": "m", "role": "choice" },
-    { "name": "L_p", "value": 0.5e-6, "min": 0.18e-6, "max": 2e-6, "unit": "m", "role": "choice" }
+    {
+      "name": "L_n",
+      "label": "L of n",
+      "value": 0.5e-6,
+      "min": 0.18e-6,
+      "max": 2e-6,
+      "unit": "m",
+      "role": "choice"
+    },
+    {
+      "name": "L_p",
+      "label": "L of p",
+      "value": 0.5e-6,
+      "min": 0.18e-6,
+      "max": 2e-6,
+      "unit": "m",
+      "role": "choice"
+    }
   ],
   "blocks": [
     {
@@ -88,10 +137,16 @@
         "description": "The common-source NMOS half of the inverter; its source at ground, drain at the output DC level.",
         "polarity": "n",
         "params": [
-          { "name": "I_d", "value": 20e-6, "unit": "A", "role": "spec" },
-          { "name": "L_d", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gm_id_d", "value": 10, "unit": "1/V", "role": "choice" },
-          { "name": "vds_d", "value": 0.9, "unit": "V", "role": "spec" }
+          { "name": "I_d", "label": "current of d", "value": 20e-6, "unit": "A", "role": "spec" },
+          { "name": "L_d", "label": "L of d", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          {
+            "name": "gm_id_d",
+            "label": "gm/ID of d",
+            "value": 10,
+            "unit": "1/V",
+            "role": "choice"
+          },
+          { "name": "vds_d", "label": "V_DS of d", "value": 0.9, "unit": "V", "role": "spec" }
         ],
         "givens": {
           "L": "L_d",
@@ -104,6 +159,8 @@
         "checks": [
           {
             "id": "feasible-inversion",
+            "label": "gm/ID within the table",
+            "unit": "1/V",
             "kind": "physical",
             "lhs": "gm_id",
             "op": "<=",
@@ -127,16 +184,17 @@
         "description": "The common-source PMOS half of the inverter; its source at VDD, drain at the output DC level. It carries the NMOS's current (current reuse) and its gate is the NMOS's gate, so its gate-source voltage is what the supply leaves above the input level and its width is what carries that current there. Its inversion level is read off the table, not chosen.",
         "polarity": "p",
         "params": [
-          { "name": "I_d", "value": 20e-6, "unit": "A", "role": "spec" },
-          { "name": "L_d", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          { "name": "I_d", "label": "current of d", "value": 20e-6, "unit": "A", "role": "spec" },
+          { "name": "L_d", "label": "L of d", "value": 0.5e-6, "unit": "m", "role": "choice" },
           {
             "name": "vgs_d",
+            "label": "V_GS of d",
             "value": 0.9,
             "unit": "V",
             "role": "spec",
             "note": "the supply down to the shared gate, signed to this table's axis convention"
           },
-          { "name": "vds_d", "value": 0.9, "unit": "V", "role": "spec" }
+          { "name": "vds_d", "label": "V_DS of d", "value": 0.9, "unit": "V", "role": "spec" }
         ],
         "givens": {
           "L": "L_d",
@@ -217,20 +275,50 @@
     }
   ],
   "checks": [
-    { "id": "gain-spec", "kind": "spec", "lhs": "Av", "op": ">=", "rhs": "Av_target" },
-    { "id": "gbw-spec", "kind": "advisory", "lhs": "GBW", "op": ">=", "rhs": "GBW_target" },
-    { "id": "sr-spec", "kind": "spec", "lhs": "SR", "op": ">=", "rhs": "SR_target" },
+    {
+      "id": "gain-spec",
+      "label": "gain",
+      "kind": "spec",
+      "lhs": "Av",
+      "op": ">=",
+      "rhs": "Av_target"
+    },
+    {
+      "id": "gbw-spec",
+      "label": "GBW",
+      "kind": "advisory",
+      "lhs": "GBW",
+      "op": ">=",
+      "rhs": "GBW_target"
+    },
+    {
+      "id": "sr-spec",
+      "label": "slew rate",
+      "kind": "spec",
+      "lhs": "SR",
+      "op": ">=",
+      "rhs": "SR_target"
+    },
     {
       "id": "noise-spec",
+      "label": "noise",
       "kind": "advisory",
       "lhs": "vn_in",
       "op": "<=",
       "rhs": "vn_target",
       "note": "reads each device's thermal noise from the table where the table carries it, and the gamma = 1 estimate where it does not; it stays advisory because a sheet cannot know which table it will be evaluated on, and the simulator owns noise sign-off"
     },
-    { "id": "offset-spec", "kind": "spec", "lhs": "vos", "op": "<=", "rhs": "vos_target" },
+    {
+      "id": "offset-spec",
+      "label": "offset",
+      "kind": "spec",
+      "lhs": "vos",
+      "op": "<=",
+      "rhs": "vos_target"
+    },
     {
       "id": "stacked-headroom",
+      "label": "stacked headroom",
       "kind": "physical",
       "lhs": "VDD",
       "op": ">=",
@@ -239,6 +327,7 @@
     },
     {
       "id": "supply-sensitivity",
+      "label": "supply sensitivity",
       "kind": "advisory",
       "lhs": "gm_id_eff",
       "op": "<=",

@@ -79,6 +79,12 @@ export interface SheetVar {
   unit?: string;
   role?: 'spec' | 'choice';
   note?: string;
+  /** The parameter in the designer's words ("load capacitance", "gain"). The `name` stays the
+   *  scripting name, which expressions read. Display only: the engine never reads it. */
+  label?: string;
+  /** The unit the value is shown and typed in when it is not `unit` (displayConversion): `dB`
+   *  for a gain in V/V, `V/µs` for a slew rate in V/s. The engine still reads `unit`. */
+  displayUnit?: string;
   /**
    * Marks this param as SOLVED FOR the value it must agree with, closing a bias loop the
    * composition DAG cannot express. Children evaluate in document order and can only read
@@ -612,6 +618,14 @@ export interface SheetCheck {
   justification?: string;
   /** One-line physical meaning of the check, for the designer inheriting the sheet. */
   note?: string;
+  /** The check in the designer's words ("gain", "headroom ≥ 0.1 V"). The `id` stays the
+   *  scripting name. Display only. */
+  label?: string;
+  /** The unit both sides are in, where neither side is a parameter or equation that states one
+   *  (checkUnit). Display only. */
+  unit?: string;
+  /** The unit both sides are shown in, when not their own (see SheetVar.displayUnit). */
+  displayUnit?: string;
 }
 
 /**
@@ -1201,12 +1215,14 @@ export const WIRING_DOC_KEYS: readonly string[] = [
 export const WIRING_BLOCK_KEYS: readonly string[] = ['nodes', 'ports'];
 export const WIRING_VAR_KEYS: readonly string[] = ['convention'];
 export const VAR_KEYS: ReadonlySet<string> = new Set<string>([
-  'name', 'value', 'min', 'max', 'unit', 'role', 'note', 'solveFor', 'designConstraint', 'hold', 'class',
+  'name', 'value', 'min', 'max', 'unit', 'role', 'note', 'label', 'displayUnit', 'solveFor',
+  'designConstraint', 'hold', 'class',
   ...WIRING_VAR_KEYS,
 ]); // prettier-ignore
 export const EQUATION_KEYS: ReadonlySet<string> = new Set<string>(['name', 'expr', 'unit', 'note']);
 export const CHECK_KEYS: ReadonlySet<string> = new Set<string>([
-  'id', 'kind', 'lhs', 'op', 'rhs', 'tolPct', 'justification', 'note',
+  'id', 'kind', 'lhs', 'op', 'rhs', 'tolPct', 'justification', 'note', 'label', 'unit',
+  'displayUnit',
 ]); // prettier-ignore
 export const BLOCK_KEYS: ReadonlySet<string> = new Set<string>([
   'name', 'doc', 'ref', 'device', 'params', 'simplifications', ...WIRING_BLOCK_KEYS,
@@ -1321,6 +1337,12 @@ export interface SheetBlockReport {
    *  holds the design), formed as a range end's is (heldVerdictOf). Exactly one of `verdict` and
    *  `heldVerdict` is present on a block that was calculated. */
   heldVerdict?: Verdict<HeldVerdict>;
+  /** How the simplified circuit reads the block's device, on a sheet whose tree declares a
+   *  simplification: the declaration covering it (`read`; null where none does) and whether the
+   *  device is diode-connected as stated, so the declaration leaves it as it is. Present only on a
+   *  run that solved the simplified circuit (SheetResult.simplified), which read each declaration;
+   *  absent on a block with no device of its own. */
+  simplification?: { read: SimplificationRead | null; diode: boolean };
 }
 
 /** What a sheet whose wiring joins its parent's walk evaluated its own held levels and element
@@ -1846,6 +1868,28 @@ export type SimplificationName = 'no-channel-length-modulation';
 /** The simplifications the engine evaluates. A name outside this list is refused by validation,
  *  so a declared simplification is never silently ignored. */
 export const SIMPLIFICATION_NAMES: readonly SimplificationName[] = ['no-channel-length-modulation'];
+
+/** A declaration as the engine reads it: its name, bare or typed, with the typed drain voltage as
+ *  written. */
+export type SimplificationDeclared =
+  | { name: SimplificationName; form: 'bare' }
+  | { name: SimplificationName; form: 'typed'; vds: unknown };
+
+/** The first simplification in a declaration list that the engine evaluates: the one that list
+ *  declares. A name the engine does not evaluate is skipped (validation refuses it); a list that
+ *  is not a list, or names none the engine evaluates, declares nothing. */
+export function firstSimplification(list: unknown): SimplificationDeclared | undefined {
+  if (!Array.isArray(list)) return undefined;
+  for (const s of list) {
+    const obj = typeof s === 'object' && s !== null && !Array.isArray(s);
+    const name = typeof s === 'string' ? s : obj ? (s as { name?: unknown }).name : undefined;
+    if (!SIMPLIFICATION_NAMES.includes(name as SimplificationName)) continue;
+    return typeof s === 'string'
+      ? { name: name as SimplificationName, form: 'bare' }
+      : { name: name as SimplificationName, form: 'typed', vds: (s as { vds?: unknown }).vds };
+  }
+  return undefined;
+}
 
 /** One declared simplification: its name alone, or its name with the drain voltage it reads each
  *  covered device at, an expression of numbers, constants and typed params. */

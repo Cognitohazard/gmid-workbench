@@ -87,7 +87,7 @@ test('one device of each polarity: the switch maps by polarity and switches back
   for (const name of ['ldr', 'ld'])
     await expect(block(sp, name).locator('.dsel option:checked')).toHaveText('pmos_demo · demo_b');
   // Typed values are never changed by a switch.
-  await expect(sp.locator('[data-param="L_in"] input.num')).toHaveValue('500 nm');
+  await expect(sp.locator('[data-param="L_in"] input.num')).toHaveValue('500 n');
 
   await page.locator('[data-switch-back]').click();
   await expect(banner(page)).toHaveCount(0);
@@ -199,7 +199,7 @@ test('a value outside the new tables turns amber; a missing polarity leaves bloc
   for (const p of ['L_in', 'L_tail']) {
     const row = sp.locator(`[data-param="${p}"]`);
     await expect(row.locator('input.num')).toHaveClass(/\bout\b/);
-    await expect(row.locator('input.num')).toHaveValue('500 nm');
+    await expect(row.locator('input.num')).toHaveValue('500 n');
     await expect(row.locator(`.rng.out[data-outside="${p}"]`)).toHaveText(
       "! outside nmos_c's tables: L 1 µm to 4 µm",
     );

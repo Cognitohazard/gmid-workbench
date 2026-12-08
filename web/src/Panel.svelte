@@ -9,10 +9,12 @@
     lookup,
     subsample,
     formatQuantity,
+    quantityLabel,
     parseSI,
     noiseLabel,
     noiseSource,
     readsGamma,
+    linearScaleText,
     tableFallbacks,
     conditionPart,
     type DeviceTable,
@@ -32,7 +34,7 @@
   import { copyText, download } from './export';
   import { viridis, viridisGradient, viridisSpan, LARGE_FAMILY } from './colormap';
   import { axisUnit, qLabel, qPlain, quantityUnit } from './labels';
-  import { fieldMark, fieldText, markInvalid } from './eng';
+  import { fieldMark, valueText, markInvalid } from './eng';
   import { QUANTITY_HELP, CONTROL_HELP } from './help';
   import { disabledWhy } from './disabled';
   import Help from './Help.svelte';
@@ -158,6 +160,20 @@
   // downgraded to linear on non-positive data, so the axis tag must follow this, not the request —
   // otherwise a linear chart could wear a "log" label.
   let effScale = $state({ x: false, y: false });
+  // A log axis asked for and drawn linear says so in the note line, with how many values forced
+  // it, rather than only on the axis title's hover.
+  const scaleNote = $derived.by((): string => {
+    const ov = built.ov;
+    if (!ov) return '';
+    const nonPositive = (vs: ArrayLike<number>[]): number =>
+      vs.reduce((n, v) => n + Array.from(v).filter((x) => Number.isFinite(x) && x <= 0).length, 0);
+    return [
+      xLog && !effScale.x ? linearScaleText('X', nonPositive([ov.x])) : '',
+      yLog && !effScale.y ? linearScaleText('Y', nonPositive(ov.lines)) : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  });
 
   // Primary first, then overlays — `meta.tableIndex` indexes this list.
   const tablesAll = $derived([device, ...overlays]);
@@ -206,8 +222,8 @@
   // owns the condition the whole run is projected to.
 
   // The overlaid family of curves across the primary + any overlay devices, on one shared X
-  // lattice. A degenerate X or bad expression yields no curves and a message; the last good
-  // chart stays. Phase 1 draws overlays only for a DISCRETE (small) family — with overlays and
+  // lattice. A degenerate X or bad expression yields no curves and a message, and the plot area
+  // is cleared. Phase 1 draws overlays only for a DISCRETE (small) family — with overlays and
   // a dense family, fall back to the primary alone and note it; the colorbar/sample machinery
   // below is therefore always single-device.
   const built = $derived.by(() => {
@@ -539,21 +555,8 @@
 
   // The chart's header: what it plots, and the slice of the table it is read at — the device and
   // every bias held fixed — so a screenshot or an exported image carries both.
-  const TITLES: Readonly<Record<string, string>> = {
-    id_w: 'Current density',
-    ft: 'Transit frequency',
-    gm_gds: 'Intrinsic gain',
-    av0: 'Intrinsic gain',
-    vstar: 'Overdrive voltage V*',
-    vnth_m: 'Input-referred thermal noise',
-    vnth: 'Input-referred thermal noise',
-    id: 'Drain current',
-    gm: 'Transconductance',
-    gm_id: 'Transconductance efficiency',
-    vgs: 'Gate–source voltage',
-  };
   const chartTitle = $derived(
-    TITLES[cfg.yExpr] ?? `${qPlain(cfg.yExpr)} against ${qPlain(cfg.xExpr)}`,
+    quantityLabel(cfg.yExpr) ?? `${qPlain(cfg.yExpr)} against ${qPlain(cfg.xExpr)}`,
   );
   /** The slice, as label and value pairs after the device: each bias held fixed. */
   const sliceParts = $derived(
@@ -597,13 +600,17 @@
   };
 
   // Each chart's lifecycle (destroy / create-or-refit / restyle) is hosted by its ChartBox; a null
-  // display (bad expr / degenerate) leaves the last good charts up.
-  // The charts on screen: the display's, or the last good ones while the display has none (a bad
-  // expression or a degenerate axis leaves the last good charts up, as it always has).
+  // The charts on screen: the display's. When the panel reports that nothing can be drawn (a bad
+  // expression, an X that does not vary, a column the table lacks), the plot area is cleared: a
+  // chart left from an earlier configuration under that message would read as a current result.
   type Group = NonNullable<typeof display>['groups'][number];
   let shownGroups = $state.raw<Group[]>([]);
   $effect(() => {
     if (display) shownGroups = display.groups;
+    else if (built.err) {
+      shownGroups = [];
+      cursorAt = null;
+    }
   });
   const onChartCursor = (chart: number, info: CursorInfo | null): void => {
     if (info) cursorAt = { chart, info };
@@ -762,7 +769,7 @@
     }
     markInvalid(el, null);
     const include = values.slice(0, 32);
-    el.value = include.map((v) => fieldText(v, famUnit)).join(', ');
+    el.value = include.map((v) => valueText(v, famUnit)).join(', ');
     onChange({ legend: { ...lg, include } });
   }
 </script>
@@ -873,11 +880,9 @@
 />
 
 <div class="panel" class:many={shownGroups.length > 1}>
-  <div class="ptools">
-    {#if cfg.render === 'sheet'}
-      <span class="grow"></span>
-      <button class="rm" onclick={onRemove} title="remove panel">×</button>
-    {:else}
+  <!-- A sheet's own header carries its close button; the tools row is a chart's. -->
+  <div class="ptools" hidden={cfg.render === 'sheet'}>
+    {#if cfg.render !== 'sheet'}
       {@render axis('y', 'Y')}
       {@render axis('x', 'X')}
       <select
@@ -928,7 +933,7 @@
               placeholder="include e.g. 0.5, 0.7"
               title="family values to always show"
               use:fieldMark={lg.include}
-              value={lg.include.map((v) => fieldText(v, famUnit)).join(', ')}
+              value={lg.include.map((v) => valueText(v, famUnit)).join(', ')}
               onchange={(e) => commitIncludes(e.currentTarget, lg)}
             />
             <span class="of">{built.ov.famValues.length} total</span>
@@ -1002,12 +1007,13 @@
       >
     </div>
   {/if}
-  {#if built.err}<p class="perr" title={built.err}>{built.err}</p>{/if}
+  {#if built.err}<p class="perr" title={built.err}>⚠ {built.err}</p>{/if}
   {#if cfg.render !== 'sheet' && cfg.family && !family}<p class="pnote" data-family-note>
       family {cfg.family}: this device does not sweep it, so one curve is drawn; the panel keeps it
       for a device that does
     </p>{/if}
   {#if built.ov?.warning}<p class="pwarn" title={built.ov.warning}>⚠ {built.ov.warning}</p>{/if}
+  {#if scaleNote}<p class="pwarn" data-scale-note title={scaleNote}>⚠ {scaleNote}</p>{/if}
   {#if built.gated}<p class="pwarn">
       ⚠ overlay hidden — {built.gated} family values exceed {LARGE_FAMILY}; showing the active
       device only
@@ -1088,10 +1094,14 @@
         onSweep={(s) => onChange({ sheetSweep: s })}
         onSweep2={(s) => onChange({ sheetSweep2: s })}
         onDismissCornersBefore={() => onChange({ cornersBefore: undefined })}
+        {onRemove}
         {open}
       />
     {:else}
-      <p class="perr">this panel has no sheet</p>
+      <p class="perr">
+        this panel has no sheet <button class="rm" onclick={onRemove} title="remove panel">×</button
+        >
+      </p>
     {/if}
   {:else if cfg.render === 'chart'}
     <div class="plotwrap">

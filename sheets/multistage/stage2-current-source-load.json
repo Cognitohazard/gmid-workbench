@@ -5,6 +5,7 @@
   "params": [
     {
       "name": "Wx",
+      "label": "width",
       "value": 3e-6,
       "unit": "m",
       "role": "spec",
@@ -12,6 +13,7 @@
     },
     {
       "name": "vgsx",
+      "label": "V_GS",
       "value": 0.61,
       "unit": "V",
       "role": "spec",
@@ -20,6 +22,7 @@
     },
     {
       "name": "Lx",
+      "label": "length",
       "value": 0.5e-6,
       "unit": "m",
       "role": "choice",
@@ -27,6 +30,7 @@
     },
     {
       "name": "vx",
+      "label": "V_DS",
       "value": 0.9,
       "unit": "V",
       "role": "spec",

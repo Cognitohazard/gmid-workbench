@@ -296,7 +296,7 @@ describe('the search', () => {
     expect(c.cause).toBe(
       'the budget admitted no search round — no knob was ever scanned, so no design point ' +
         "other than the sheet's own was tried (the limits were 20 evaluations and 1500 ms); " +
-        'at the last point searched, gain-spec fails by -80.3%',
+        'at the last point searched, gain fails by −80 %: 31.9 dB against at least 46.02 dB',
     );
   });
 
@@ -367,7 +367,7 @@ describe('the search', () => {
     expect(withClock.budgetExhausted).toBe(true);
     expect(withClock.cause).toContain('the search stopped when its budget ran out');
     expect(withClock.cause).toContain('the limits were 200 evaluations and 60 ms');
-    expect(withClock.cause).toContain('at the last point searched, offset-spec fails by');
+    expect(withClock.cause).toContain('at the last point searched, offset fails by');
     // Not "cannot close": the same sheet and the same spec close when the clock is not the
     // thing bounding the search.
     expect(withClock.evals).toBeLessThan(withEvals.evals);
@@ -412,7 +412,7 @@ describe('the search', () => {
     expect(c.verdict).toBe('did-not-close');
     expect(c.budgetExhausted).toBe(false);
     expect(c.cause).toContain('reached its cap of 8 rounds');
-    expect(c.cause).toContain('at the last point searched, gain-spec fails by');
+    expect(c.cause).toContain('at the last point searched, gain fails by');
     // The search got the gain within a few percent of closing without reaching it — a
     // statement about this search, and about nothing else.
     expect(c.bindingCheck?.id).toBe('gain-spec');

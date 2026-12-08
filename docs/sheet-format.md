@@ -134,7 +134,9 @@ Each entry in `params` is a named scalar input:
 | `name` | string | The identifier used in expressions. |
 | `value` | number | The current value (SI units). |
 | `min`, `max` | number, optional | Bound the GUI slider **and** make the parameter sweepable. On a parameter the engine solves (`solveFor`, `designConstraint`, `hold`) they are instead the range it is searched in — required, except on a node's voltage and on a device's length, whose range the engine reads itself (see [A solved parameter with no range](#a-solved-parameter-with-no-range)). |
-| `unit` | string, optional | Display unit. |
+| `unit` | string, optional | The unit the value is in, as the engine reads it (SI). |
+| `label` | string, optional | The parameter in the designer's words (`"load capacitance"`, `"gain"`). Shown in place of `name`, which stays the scripting name expressions read and is shown on demand. Display only. |
+| `displayUnit` | string, optional | The unit the value is shown and typed in when it is not `unit`: `dB` for a gain in `V/V` (20·log10), a fixed prefix (`mV` for `V`), or a fixed prefix on the denominator (`V/µs` for `V/s`). The engine still reads the value in `unit`. Any other spelling is not a display unit of that quantity, and the value is shown in `unit`. Display only. |
 | `role` | `"spec"` \| `"choice"`, optional | Groups the parameter (see below). |
 | `note` | string, optional | A one-line intent/derivation annotation for the next designer. Renders inline math in `$…$` (see [Inline math](#inline-math-in-prose)). |
 | `solveFor` | string, optional | Makes this parameter solved: it names the value the parameter must agree with, closing a bias loop, and the engine searches the parameter between `min` and `max` until the two agree (see [Closing a bias loop](#closing-a-bias-loop-solvefor)). A solved parameter is not sweepable. |
@@ -526,6 +528,9 @@ different units share one axis on a sweep chart.
 | `tolPct` | number, optional | Relative tolerance for `==` only (percent of \|rhs\|). |
 | `note` | string, optional | The check's physical meaning, for the next designer. |
 | `justification` | string, optional | A note explaining a relaxed advisory check. |
+| `label` | string, optional | The check in the designer's words (`"gain"`, `"input headroom"`). Shown in place of `id`, which stays the scripting name and is shown on demand. Display only. |
+| `unit` | string, optional | The unit both sides are in. Needed only where neither side is a parameter or equation that states one; otherwise it is read from that side. Display only. |
+| `displayUnit` | string, optional | The unit both sides are shown in, when not their own (see the parameter field). Where it is absent, a side that is a parameter with a `displayUnit` lends it: a gain checked against a target shown in dB is shown in dB. Display only. |
 
 ### Check kinds
 

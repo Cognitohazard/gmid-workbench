@@ -299,7 +299,7 @@ export const spanText = (o: OutsideValue): string =>
 // --- remembered picks -------------------------------------------------------
 
 /** Where the remembered picks are kept. Listed in Settings › Stored data, deletable there and
- *  from the banner, and removed by "clear all". */
+ *  from the banner, and removed by "Remove every table". */
 export const PICKS_KEY = storedKey(
   'gmid.processPicks',
   'the device picks the process switch remembered',

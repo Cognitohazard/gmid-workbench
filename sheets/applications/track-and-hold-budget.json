@@ -5,6 +5,7 @@
   "params": [
     {
       "name": "vn_kTC_target",
+      "label": "kT/C noise",
       "value": 7e-5,
       "unit": "V",
       "role": "spec",
@@ -12,6 +13,7 @@
     },
     {
       "name": "C_s",
+      "label": "sampling capacitor",
       "value": 1e-12,
       "min": 1e-13,
       "max": 1e-11,
@@ -21,6 +23,7 @@
     },
     {
       "name": "VDD",
+      "label": "supply",
       "value": 1.2,
       "unit": "V",
       "role": "spec",
@@ -28,6 +31,7 @@
     },
     {
       "name": "vds_test",
+      "label": "triode probe V_DS",
       "value": 0.05,
       "unit": "V",
       "role": "spec",
@@ -36,6 +40,7 @@
     },
     {
       "name": "gm_id_on",
+      "label": "gm/ID of the switch",
       "value": 5,
       "min": 3,
       "max": 12,
@@ -45,6 +50,7 @@
     },
     {
       "name": "W_sw",
+      "label": "switch width",
       "value": 5e-6,
       "min": 1e-6,
       "max": 5e-5,
@@ -54,6 +60,7 @@
     },
     {
       "name": "L",
+      "label": "length",
       "value": 1.8e-7,
       "min": 1.8e-7,
       "max": 1e-6,
@@ -63,6 +70,7 @@
     },
     {
       "name": "eps_settle",
+      "label": "settling accuracy",
       "value": 1e-3,
       "unit": "1",
       "role": "spec",
@@ -70,6 +78,7 @@
     },
     {
       "name": "T_track",
+      "label": "track time",
       "value": 5e-9,
       "unit": "s",
       "role": "spec",
@@ -77,6 +86,7 @@
     },
     {
       "name": "qinj_target",
+      "label": "charge injection",
       "value": 5e-3,
       "unit": "V",
       "role": "spec",
@@ -114,6 +124,8 @@
   "checks": [
     {
       "id": "feasible-inversion",
+      "label": "gm/ID within the table",
+      "unit": "1/V",
       "kind": "physical",
       "lhs": "gm_id_on",
       "op": "<=",
@@ -122,6 +134,7 @@
     },
     {
       "id": "ktc-noise",
+      "label": "kT/C noise",
       "kind": "spec",
       "lhs": "C_s",
       "op": ">=",
@@ -130,6 +143,7 @@
     },
     {
       "id": "track-settling",
+      "label": "track settling",
       "kind": "spec",
       "lhs": "T_track",
       "op": ">=",
@@ -138,6 +152,8 @@
     },
     {
       "id": "switch-on",
+      "label": "switch driven at VDD",
+      "unit": "V",
       "kind": "advisory",
       "lhs": "abs(vgs - VDD)",
       "op": "<=",
@@ -146,6 +162,7 @@
     },
     {
       "id": "charge-injection",
+      "label": "charge injection",
       "kind": "advisory",
       "lhs": "dV_qinj",
       "op": "<=",

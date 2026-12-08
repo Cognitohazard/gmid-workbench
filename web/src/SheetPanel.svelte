@@ -85,11 +85,20 @@
     type Item,
     type ItemRef,
     type Line,
-    type FindingText,
     type Verdict,
     VERDICT_WORDS,
     verdictText,
     describe as describeItem,
+    failsBrief,
+    findingLines,
+    checkLabelOf,
+    checkUnitOf,
+    paramLabelOf,
+    checkSideText,
+    formatDisplay,
+    paramLabel,
+    shownUnit,
+    spellUnit,
     hasNumber,
     lineText,
     sizedNetlist,
@@ -98,7 +107,10 @@
     type NetlistDevice,
     type SizedNetlist,
     incompleteText,
-    simplifiedText,
+    SIMPLIFICATION_NAMES,
+    firstSimplification,
+    type SimplificationName,
+    type SheetSimplification,
   } from '@gmid/mostab-core';
   import { untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
@@ -113,7 +125,19 @@
     type LineStyle,
   } from './chart';
   import { chartHost } from './chartHost.svelte';
-  import { axisUnit, qFormula, qLabel, mathText, mathPlain, valueWithUnit } from './labels';
+  import {
+    axisUnit,
+    escapeHtml,
+    declaredWords,
+    qFormula,
+    qLabel,
+    mathText,
+    mathPlain,
+    simplificationLabel,
+    simplificationPhrase,
+    valueWithUnit,
+  } from './labels';
+  import SimplifiedReport from './SimplifiedReport.svelte';
   import { CONTROL_HELP, SOLVER_HELP, VERDICT_TITLE, NOT_YET, PARTIAL_VALUES } from './help';
   import { LOOK, lookOf, type AnyVerdict } from './verdict';
   import DecisionsView from './DecisionsView.svelte';
@@ -122,7 +146,7 @@
   import SpiceExport from './SpiceExport.svelte';
   import PropertiesView from './PropertiesView.svelte';
   import { changedSolverSettings, settingText, solverSettings } from './solver.svelte';
-  import { commitEng, fieldMark, fieldText, pct } from './eng';
+  import { commitEng, fieldMark, fieldText, pct, valueText } from './eng';
   import { sheetMenu, sheetRefIndex, withheldSheet } from './sheetlib.svelte';
   import { copyText, download } from './export';
   import { SheetEvaluator, type Answered, type JobOf } from './sheetEvaluator.svelte';
@@ -145,6 +169,7 @@
     open,
     onSweep2,
     onDismissCornersBefore = () => {},
+    onRemove,
   }: {
     cfg: SheetDoc;
     sweep?: string;
@@ -171,6 +196,8 @@
     open?: { titles: readonly string[]; active: number; onOpen: (i: number) => void };
     onSweep2: (s: string) => void;
     onDismissCornersBefore?: () => void;
+    /** Close the panel: its button ends the header row. */
+    onRemove?: () => void;
   } = $props();
 
   // A document in a format this app does not read is kept as it was stored and shown only as the
@@ -301,7 +328,7 @@
       .map((w) => ({ ...w, message: explainRef(namingRangeEnds(w.message, endNames)) }));
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-reactive grouping scratch, discarded on return
     const byChild = new Map<string, { count: number; first: string }>();
-    const rest: string[] = [];
+    const rest: { message: string; rule: string; location?: string }[] = [];
     for (const w of ws) {
       // A finding the core traces to a block whose outputs were withheld (its `cause`) is not
       // listed: the core's own line (`sheet-follow-on`, below) counts them under the blocks whose
@@ -315,7 +342,7 @@
         const e = byChild.get(child) ?? { count: 0, first: w.message };
         e.count++;
         byChild.set(child, e);
-      } else rest.push(w.message);
+      } else rest.push(w);
     }
     const collapsed = [...byChild].map(([child, e]) =>
       e.count > 1
@@ -324,8 +351,36 @@
     );
     // The count of findings that follow from others (sheet-follow-on) sits with them, behind the
     // verdict's "why" (restatedWarnings).
-    return [...rest, ...collapsed];
+    return [...foldByBlock(rest), ...collapsed];
   });
+  /** Warnings that say the same thing of several blocks, folded into one line that names every
+   *  block: the same rule and the same words once the block's name is taken out. A line that opens
+   *  on the block ("block "ld" names no device…") opens on all of them ("blocks "ldr" and "ld":
+   *  each names no device…"); any other names the others after it. */
+  function foldByBlock(ws: readonly { message: string; rule: string; location?: string }[]) {
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- grouping scratch, discarded on return
+    const groups = new Map<string, { first: string; names: string[] }>();
+    for (const w of ws) {
+      const quoted = w.location !== undefined ? `"${w.location}"` : undefined;
+      const key =
+        quoted && w.message.includes(quoted)
+          ? `${w.rule}|${w.message.split(quoted).join('\u0000')}`
+          : `${w.rule}|${w.message}|${groups.size}`;
+      const g = groups.get(key) ?? { first: w.message, names: [] };
+      if (quoted && w.message.includes(quoted)) g.names.push(w.location as string);
+      groups.set(key, g);
+    }
+    const and = (xs: readonly string[]): string =>
+      xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
+    return [...groups.values()].map(({ first, names }) => {
+      if (names.length < 2) return first;
+      const lead = `block "${names[0]}" `;
+      const all = and(names.map((n) => `"${n}"`));
+      return first.startsWith(lead)
+        ? `blocks ${all}: each ${first.slice(lead.length)}`
+        : `${first} (the same for ${and(names.slice(1).map((n) => `"${n}"`))})`;
+    });
+  }
 
   // The range-end notes are INFO, not warnings: a mirrored current that is different at a
   // range end is the circuit behaving as drawn, not a fault — and an author claiming that range
@@ -648,10 +703,28 @@
   /** Only the first of lines that read the same. */
   const distinct = (lines: readonly Line[]): Line[] =>
     lines.filter((l, k, all) => all.findIndex((m) => lineText(m) === lineText(l)) === k);
-  /** A finding's lines as the panel shows them: where the core names the fix, the text without
-   *  its own advice and then the fix, so the change reads once. */
-  const findingLines = (f: FindingText): readonly Line[] =>
-    f.fix ? [...f.body, f.fix] : f.segments;
+  /** A check whose left side is a formula reads in its short form, its label against its limit
+   *  ("input headroom ≥ 100 mV"); the whole relation opens with its note. A check whose left side
+   *  is a name reads as written. */
+  const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
+  const OP_SYM: Record<string, string> = { '>=': '≥', '<=': '≤', '==': '=' };
+  const shortRelation = (r: CheckResult): string | undefined => {
+    const c = cfg.checks.find((q) => q.id === r.id);
+    if (!c || IDENT.test(c.lhs.trim())) return undefined;
+    const rhs = c.rhs.trim();
+    const limit = IDENT.test(rhs)
+      ? qFormula(rhs)
+      : Number.isFinite(Number(rhs)) && rhs !== ''
+        ? escapeHtml(checkSideText(cfg, r.id, Number(rhs)))
+        : qFormula(rhs);
+    return `${escapeHtml(checkLabelOf(cfg, r.id))} ${OP_SYM[c.op] ?? escapeHtml(c.op)} ${limit}`;
+  };
+  const checkRelationHtml = (r: CheckResult): string => shortRelation(r) ?? qFormula(r.text);
+  /** A named segment as the panel reads it: a check of this sheet by its label. */
+  const segLabel = (seg: Line[number]): string =>
+    seg.ref?.kind === 'requirement' && !seg.ref.path.length && seg.text === seg.ref.name
+      ? checkLabelOf(cfg, seg.ref.name)
+      : seg.text;
   /** Why a verdict is what it is: the core's lines for it, then, for a verdict a failed
    *  requirement decides, that requirement's own text — read at the range end it failed at, where
    *  it failed at one. */
@@ -661,7 +734,8 @@
     ends: readonly RangeEndReport[] = [],
   ): readonly Line[] => {
     if (!v) return [];
-    const lines: Line[] = [...verdictText(v)];
+    // The panel names the verdict itself, in its lead word, so the core's lines come without it.
+    const lines: Line[] = [...verdictText(v, [], { lead: false })];
     /** Whether a line already names this item. */
     const names = (f: ItemRef) =>
       lines.some((l) =>
@@ -670,7 +744,23 @@
     for (const f of v.failed) {
       const list = f.end === undefined ? items : ends.find((e) => e.name === f.end)?.items;
       const item = itemAt(list, f);
-      if (!item) continue;
+      // An item the list does not hold still has its clause: the core's own sentence for it.
+      if (!item) {
+        lines.push(...verdictText({ ...v, held: [], failed: [f] }));
+        continue;
+      }
+      // A requirement of this sheet that fails leads in one line, in its words and its display
+      // unit; the names a script reads open with its row's note.
+      if (
+        !f.path.length &&
+        f.end === undefined &&
+        item.status === 'failed' &&
+        item.cause.kind === 'fails' &&
+        item.kind === 'requirement'
+      ) {
+        lines.push(failsBrief(item.cause.data, item, (x) => checkSideText(cfg, item.name, x)));
+        continue;
+      }
       const text = findingLines(describeItem(item, [], { end: f.end }));
       // An item inside a block is told in full in that block's card. Here it is named once: by
       // the verdict line where that line names it, else by the first line of its own text, whose
@@ -688,9 +778,6 @@
   const partialRun = $derived(
     refRun && refRun.state === 'not-evaluated' && refRun.result ? refRun : undefined,
   );
-  /** How many of the reason's lines are the engine's own sentences naming the verdict
-   *  (verdictText): they lead the reason, so the sentence need not name the verdict itself. */
-  const verdictOwn = $derived(shownVerdict ? verdictText(shownVerdict).length : 0);
   /** The verdict sentence's opening: as many of the reason's first lines as read as one
    *  sentence (about two lines of text); the rest follow under it in the row size. */
   const LEAD_CHARS = 200;
@@ -723,11 +810,6 @@
         return item ? findingLines(describeItem(item)) : [];
       }),
     ),
-  );
-  /** The sheet solved on its simplified circuit, beside the result and never part of it: the
-   *  core's own statements, each saying which circuit it is about. */
-  const simplifiedShown = $derived(
-    result?.simplified ? simplifiedText(result.simplified) : undefined,
   );
   /** An item's own text, as one string: a title for the place that shows the item. */
   const itemTitle = (item: Item | undefined): string | undefined =>
@@ -912,7 +994,7 @@
   const marginWords = (m: number): string => {
     const p = pct(Math.abs(m)).replace('+', '');
     if (p === '—') return m < 0 ? 'misses its limit' : 'clears its limit';
-    if (p === '0%') return m < 0 ? 'misses its limit by under 1%' : 'clears its limit by under 1%';
+    if (p === '0 %') return m < 0 ? 'exactly misses its limit' : 'sits exactly on its limit';
     return m < 0 ? `misses its limit by ${p}` : `clears its limit by ${p}`;
   };
   /** Where a check is tightest, as its column writes it: the condition, and the range end when it
@@ -922,7 +1004,9 @@
   /** A check id as shown: one qualified by a range end (`CM_dc=lo@sr-spec`) names the end. */
   const checkIdText = (id: string): string => {
     const at = id.indexOf(RANGE_END_SEP);
-    return at < 0 ? id : `${id.slice(at + RANGE_END_SEP.length)} at ${endName(id.slice(0, at))}`;
+    return at < 0
+      ? checkLabelOf(cfg, id)
+      : `${checkLabelOf(cfg, id.slice(at + RANGE_END_SEP.length))} at ${endName(id.slice(0, at))}`;
   };
   /** One point's state in words, with why where it has no check outcomes to read. */
   const pointText = (pt: CompliancePoint): string =>
@@ -1135,8 +1219,9 @@
     'no-answer': 'undetermined',
     'not-run': 'not-calculated',
   };
-  /** An operating axis's two ends as values (`VDD at 1.62 V and 1.98 V`): an end typed as a number
-   *  or as a param the engine does not solve reads that value; any other end is quoted as typed. */
+  /** An operating axis's ends and its design value (`VDD at 1.62 V, 1.8 V (design) and 1.98 V`):
+   *  an end typed as a number or as a param the engine does not solve reads that value; any other
+   *  end is quoted as typed. */
   const axisEndsText = (param: string): string => {
     const a = (rr.doc.operatingAxes ?? []).find((x) => x.param === param);
     if (!a) return param;
@@ -1148,7 +1233,12 @@
       const v = Number.isFinite(n) ? n : p && !engineSolved(p) ? p.value : NaN;
       return Number.isFinite(v) ? formatQuantity(v, unit) : text;
     };
-    return `${param} at ${at(a.lo)} and ${at(a.hi)}`;
+    // The design value is a corner too, the one between the ends: named so the values beside the
+    // count are the corners it counts.
+    const own = cfg.params.find((q) => q.name === param);
+    const design = result?.values[param] ?? (own && !engineSolved(own) ? own.value : NaN);
+    const mid = Number.isFinite(design) ? `, ${formatQuantity(design, unit)} (design)` : '';
+    return `${param} at ${at(a.lo)}${mid} and ${at(a.hi)}`;
   };
   // ── The operating range editor. It writes operatingAxes, each end kept as the text typed, and
   // leaves the named ends as they are; the params it offers, the order and the count are the
@@ -1355,7 +1445,7 @@
     p.min !== undefined && p.max !== undefined && p.min > 0 && p.max / p.min >= 10;
   /** The span a parameter's slider covers, as its fields write values. */
   const sweepSpan = (p: SheetVar): string =>
-    `${fieldText(p.min ?? NaN, p.unit)} to ${fieldText(p.max ?? NaN, p.unit)}`;
+    `${valueText(p.min ?? NaN, p.unit, p.displayUnit)} to ${valueText(p.max ?? NaN, p.unit, p.displayUnit)}`;
   // The active sweep param, ignoring a stale selection that no longer names a sweepable var.
   const active = $derived(sweep && sweepable.some((p) => p.name === sweep) ? sweep : '');
   // The chart is drawn at ONE condition: the one asked about, or — with several on the page —
@@ -1454,6 +1544,9 @@
 
   /** The swept parameter's unit — the caption's only use of it. */
   const sweptUnit = $derived(swept?.unit ?? '');
+  /** A value of the swept param, as every reader writes one: with its prefix and unit. */
+  const sweptText = (v: number): string =>
+    Number.isFinite(v) ? formatQuantity(v, sweptUnit ? spellUnit(sweptUnit) : undefined) : '—';
   /** An axis title: the quantity and, where it has one, its unit in brackets. */
   const axisTitle = (name: string, unit: string): string => (unit ? `${name} (${unit})` : name);
 
@@ -1580,7 +1673,7 @@
     return {
       x: swept.x,
       lines: swept.checks.map((r) => r.marginPct.map((m) => (m == null ? null : m * 100))),
-      lineLabels: swept.checks.map(checkLabel),
+      lineLabels: swept.checks.map(seriesLabel),
       ...styled,
       yRange: [-MARGIN_CLIP, MARGIN_CLIP],
     };
@@ -1620,8 +1713,7 @@
     return out;
   };
   /** A window's span, as the caption reads it: "from a to b". */
-  const spanText = (w: SweepWindow): string =>
-    `from ${fmt(w.lo)}${sweptUnit} to ${fmt(w.hi)}${sweptUnit}`;
+  const spanText = (w: SweepWindow): string => `from ${sweptText(w.lo)} to ${sweptText(w.hi)}`;
   /** Spans as a list reads: "from a to b and from c to d". */
   const spansText = (ws: readonly SweepWindow[]): string =>
     ws.length > 1
@@ -1636,13 +1728,13 @@
         ? []
         : [
             ids.length
-              ? `${side} ${fmt(at)}${sweptUnit}, ${ids.join(' and ')} ${ids.length > 1 ? 'fail' : 'fails'}.`
-              : `${side} ${fmt(at)}${sweptUnit}, the engine could not calculate the design.`,
+              ? `${side} ${sweptText(at)}, ${ids.map(checkIdText).join(' and ')} ${ids.length > 1 ? 'fail' : 'fails'}.`
+              : `${side} ${sweptText(at)}, the engine could not calculate the design.`,
           ];
     // An edge past which a device was read beyond its table ends where the table ends, not where a
     // requirement fails (SweepWindow.belowOutside/aboveOutside).
     const tableEnds = (side: 'Below' | 'Above', at: number, r: readonly OutsideTable[]) => [
-      `${side} ${fmt(at)}${sweptUnit}, the table ends: ${r.map(beyondText).join('; ')}.`,
+      `${side} ${sweptText(at)}, the table ends: ${r.map(beyondText).join('; ')}.`,
     ];
     return [
       ...(w.belowOutside?.length
@@ -1660,7 +1752,7 @@
     held: boolean,
     x: readonly number[],
   ): string[] => {
-    const range = `from ${fmt(x[0])}${sweptUnit} to ${fmt(x[x.length - 1])}${sweptUnit}`;
+    const range = `from ${sweptText(x[0])} to ${sweptText(x[x.length - 1])}`;
     if (win.none)
       return [
         held
@@ -1982,11 +2074,16 @@
 
   const fmt = (v: number | undefined): string =>
     v == null || !Number.isFinite(v) ? '—' : formatSI(v);
+  /** A param's value as prose reads it: in its display unit where it has one, with its unit. */
+  const paramValueText = (name: string, v: number): string => {
+    const p = cfg.params.find((q) => q.name === name);
+    return valueText(v, p?.unit, p?.displayUnit);
+  };
   /** One read beyond a device's table, from its record (SizingReport.outside): what was asked and
    *  what the table holds. Decided by the typed field, never from the error's wording. */
   const beyondText = (r: OutsideTable): string =>
-    `${r.quantity} = ${fmt(r.asked)}${axisUnit(r.quantity)} asked — the table holds ` +
-    `${fmt(r.held[0])} … ${fmt(r.held[1])}${axisUnit(r.quantity)}`;
+    `${r.quantity} = ${formatQuantity(r.asked, axisUnit(r.quantity))} asked — the table holds ` +
+    `${formatQuantity(r.held[0], axisUnit(r.quantity))} … ${formatQuantity(r.held[1], axisUnit(r.quantity))}`;
   /** The bias axes a device's givens asked beyond its table, which its bias fields mark. */
   const beyondAxes = (report: SizingReport | undefined): Set<string> =>
     new Set((report?.outside ?? []).map((r) => r.quantity));
@@ -2057,7 +2154,7 @@
 
   const rangeEndSolved = (e: RangeEndReport): string =>
     Object.entries(e.solved)
-      .map(([k, v]) => `${k} ${fmt(v)}`)
+      .map(([k, v]) => `${paramLabelOf(cfg, k)} ${paramValueText(k, v)}`)
       .join(' · ');
   /** What a range-end chip says beside its verdict: where the held design's bias landed, where it
    *  is compliant there; otherwise why, in the core's words — the reason for its verdict, or, at an
@@ -2115,8 +2212,8 @@
   /** One label for a range end's aggregate sweep curve, shared by the legend and the chart
    *  series — consumers read the field, never parse the id's trailing separator. The words are
    *  the reading: the held design's tightest margin at that range end. */
-  const checkLabel = (r: { id: string; rangeEnd?: string }): string =>
-    r.rangeEnd ? `worst margin at ${endName(r.rangeEnd)}` : r.id;
+  const seriesLabel = (r: { id: string; rangeEnd?: string }): string =>
+    r.rangeEnd ? `worst margin at ${endName(r.rangeEnd)}` : checkLabelOf(cfg, r.id);
   const CHIP: Record<CheckStatus, string> = { pass: '✓', amber: '≈', fail: '✗', na: '—' };
   /** The glyph class of a check's status (the shared .g looks). */
   const STATUS_GLYPH: Record<CheckStatus, string> = {
@@ -2166,7 +2263,9 @@
   const biasStr = (b: Record<string, number> | undefined, assumed?: string[]): string =>
     b
       ? Object.entries(b)
-          .map(([k, v]) => `${k} ${formatSI(v)}${axisUnit(k)}${assumed?.includes(k) ? '?' : ''}`)
+          .map(
+            ([k, v]) => `${k} ${formatQuantity(v, axisUnit(k))}${assumed?.includes(k) ? '?' : ''}`,
+          )
           .join(', ')
       : '';
   const biasText = $derived(biasStr(result?.sizing?.bias, result?.sizing?.assumed));
@@ -2257,6 +2356,118 @@
     if (mapUndo) setValues(mapUndo.from);
     mapSet = null;
   }
+
+  // ── Simplification. A declaration changes only where the full circuit's searches start, and adds
+  // the simplified circuit's report; the design is still solved on the full circuit. The sheet's
+  // control offers the bare form; a block entry's offers the typed form too, since one typed drain
+  // voltage is right for one channel type only. How each device is then read is the engine's
+  // (SheetBlockReport.simplification), never worked out here.
+  type Form = 'none' | 'bare' | 'typed';
+  /** The form a declaration list as written takes, as the engine reads it (firstSimplification):
+   *  none, bare, or typed with its drain voltage as written. */
+  function formOf(list: unknown): { form: Form; vds: string } {
+    const s = firstSimplification(list);
+    if (!s) return { form: 'none', vds: '' };
+    return s.form === 'bare'
+      ? { form: 'bare', vds: '' }
+      : { form: 'typed', vds: typeof s.vds === 'string' ? s.vds : '' };
+  }
+  /** A declaration list of one simplification in a form; none for `none`. */
+  function listOf(form: Form, vds: string): SheetSimplification[] | undefined {
+    const name = SIMPLIFICATION_NAMES[0];
+    return form === 'bare' ? [name] : form === 'typed' ? [{ name, vds }] : undefined;
+  }
+  /** The document with the declaration list at a place set; an absent list where none. */
+  function withList(path: number[] | null, list: SheetSimplification[] | undefined): SheetDoc {
+    const put = <T extends { simplifications?: SheetSimplification[] }>(o: T): T => {
+      const { simplifications: _drop, ...rest } = o;
+      return (list ? { ...rest, simplifications: list } : rest) as T;
+    };
+    return path === null ? put(cfg) : updateBlockAt(cfg, path, put);
+  }
+  function setSimplification(path: number[] | null, form: Form, vds = ''): void {
+    onChange(withList(path, listOf(form, vds)));
+  }
+  /** The drain voltage a block's typed form starts at: the one its device was last sized at. */
+  const typedStart = (c: SheetBlockReport | undefined): string => {
+    const v = c?.sizing?.ok ? c.sizing.bias?.vds : undefined;
+    return v !== undefined && Number.isFinite(v) ? String(+v.toPrecision(3)) : '0';
+  };
+  /** How a block's device is read on the simplified circuit, from the engine's field. */
+  function readAs(
+    s: NonNullable<SheetBlockReport['simplification']>,
+    within: string[],
+  ): { cls: string; text: string } {
+    if (s.diode) return { cls: 'dio', text: 'diode-connected: the same on both circuits' };
+    const r = s.read;
+    if (!r) return { cls: 'full', text: 'not simplified: no declaration covers it' };
+    const typed = r.vds !== 'own-gate';
+    // A typed drain voltage that did not evaluate is said so, not shown as a number.
+    const label =
+      typed && !Number.isFinite(r.vds)
+        ? `${simplificationLabel('typed', true)}, whose drain voltage did not evaluate`
+        : simplificationLabel(r.vds, true);
+    if (r.at.join('.') === within.join('.'))
+      return { cls: 'own', text: `simplified · declared on this block, ${label}` };
+    const from = r.at.length ? `from block ${r.at.join('.')}` : 'from the sheet';
+    return { cls: 'sim', text: `simplified · ${from}${typed ? `, ${label}` : ''}` };
+  }
+
+  /** Each group of the sheet's own solved params that did not settle and that a simplification
+   *  the engine names would separate, while the sheet declares none: the members. The engine never
+   *  applies it; the button is the designer's declaration. Only the sheet's own: a declaration
+   *  moves where the top sheet's searches start, and a block's searches start where they always
+   *  do. */
+  const separable = $derived.by(() => {
+    if (formOf(cfg.simplifications).form !== 'none') return [];
+    const out: { key: string; members: string[] }[] = [];
+    for (const i of result?.items ?? []) {
+      if (i.kind !== 'search' || i.status !== 'failed' || i.cause.kind !== 'did-not-settle')
+        continue;
+      if (i.path.length) continue;
+      if (
+        !i.cause.data.simplifications.some((n) =>
+          SIMPLIFICATION_NAMES.includes(n as SimplificationName),
+        )
+      )
+        continue;
+      const members = i.cause.data.members.map((m) => m.unknown);
+      const key = [...members].sort().join(' ');
+      if (!out.some((g) => g.key === key)) out.push({ key, members });
+    }
+    return out;
+  });
+  /** A declaration made from the result's offer: the sheet before it and the sheet it made. Undo
+   *  is offered only while the sheet is still the one it made: any edit since, or another sheet
+   *  opened, retires it. */
+  let declaredHere = $state<{ before: SheetDoc; after: string } | null>(null);
+  const declaredUndo = $derived(
+    declaredHere && JSON.stringify(cfg) === declaredHere.after ? declaredHere : null,
+  );
+  /** Whether the sheet's own solved params still did not settle on the full circuit: after a
+   *  declaration, the outcome the offer did not promise. */
+  const stillUnsettled = $derived(
+    (result?.items ?? []).some(
+      (i) =>
+        i.kind === 'search' &&
+        !i.path.length &&
+        i.status === 'failed' &&
+        i.cause.kind === 'did-not-settle',
+    ),
+  );
+  function declareFromOffer(): void {
+    const after = withList(null, listOf('bare', ''));
+    declaredHere = { before: cfg, after: JSON.stringify(after) };
+    onChange(after);
+  }
+  function undoDeclared(): void {
+    if (declaredUndo) onChange(declaredUndo.before);
+    declaredHere = null;
+  }
+  const sheetForm = $derived(formOf(cfg.simplifications));
+  /** The typed form chosen on the sheet's control, its drain voltage not typed yet. */
+  let sheetTypedPending = $state(false);
+  const sheetTyped = $derived(sheetForm.form === 'typed' || sheetTypedPending);
 </script>
 
 {#snippet paramRow(p: SheetVar)}
@@ -2265,7 +2476,14 @@
   <!-- The field grows to its text, so a long unit (30 nV/sqrt(Hz)) is never cut. -->
   {@const shown = notFound(p)
     ? '—'
-    : fieldText(engineSolved(p) ? (result?.values[p.name] ?? p.value) : p.value, p.unit)}
+    : fieldText(
+        engineSolved(p) ? (result?.values[p.name] ?? p.value) : p.value,
+        p.unit,
+        p.displayUnit,
+      )}
+  <!-- The unit the field is read in: its display unit where it has one, spelled as a reader
+       writes it beside the label (the field keeps the spelling it is typed in). -->
+  {@const unitShown = shownUnit(p.unit, p.displayUnit) || undefined}
   <div class="sfield">
     <div
       class="svar fld"
@@ -2275,19 +2493,22 @@
       data-param={p.name}
       data-item={itemKey({ kind: engineSolved(p) ? 'search' : 'value', path: [], name: p.name })}
     >
-      <!-- The name opens the parameter's note; a parameter without one names its field only. -->
-      {#if p.note}
+      <!-- The parameter in the designer's words, with its unit; the name opens its note and the
+           scripting name expressions read. One without either names its field only. -->
+      {#if p.note || p.label}
         <button
           type="button"
           class="vn"
           aria-expanded={opened.has(key)}
           data-note-toggle={p.name}
           onclick={() => toggleOpen(key)}
-          >{@html qLabel(p.name)}{#if p.unit}<i class="u">{p.unit}</i>{/if}</button
+          >{#if p.label}{p.label}{:else}{@html qLabel(p.name)}{/if}{#if unitShown}<i class="u"
+              >{unitShown}</i
+            >{/if}</button
         >
       {:else}
         <span class="vn"
-          >{@html qLabel(p.name)}{#if p.unit}<i class="u">{p.unit}</i>{/if}</span
+          >{@html qLabel(p.name)}{#if unitShown}<i class="u">{unitShown}</i>{/if}</span
         >
       {/if}
       <!-- A solved param is found, not set: show where the search landed (the authored value is
@@ -2299,7 +2520,7 @@
         type="text"
         inputmode="text"
         spellcheck="false"
-        aria-label="{p.name}{p.unit ? ` (${p.unit})` : ''}"
+        aria-label="{paramLabel(p)}{unitShown ? ` (${unitShown})` : ''}"
         readonly={engineSolved(p)}
         tabindex={engineSolved(p) ? -1 : undefined}
         class:out={!!out}
@@ -2314,6 +2535,7 @@
             (v) => v != null && setParam(p.name, v),
             false,
             p.unit,
+            p.displayUnit,
           )}
       />
       {#if isSweepable(p)}
@@ -2355,15 +2577,17 @@
     {#if isSweepable(p)}
       {#if p.value < p.min || p.value > p.max}
         <span class="rng out vout" data-sweep-outside={p.name}
-          >{p.name} = {fieldText(p.value, p.unit)} lies outside its sweep range {sweepSpan(p)}</span
+          >{paramLabel(p)} = {valueText(p.value, p.unit, p.displayUnit)} lies outside its sweep range
+          {sweepSpan(p)}</span
         >
       {:else}
         <span class="rng ssweep" data-sweep-note={p.name}>sweep {sweepSpan(p)}</span>
       {/if}
     {/if}
-    {#if p.note && opened.has(key)}<p class="snote pnote" data-note={p.name}>
-        {@html mathText(p.note)}
-      </p>{/if}
+    {#if opened.has(key)}<div class="snote pnote" data-note={p.name}>
+        {#if p.note}<p>{@html mathText(p.note)}</p>{/if}
+        <p class="sname">scripting name <code>{p.name}</code></p>
+      </div>{/if}
   </div>
 {/snippet}
 
@@ -2396,12 +2620,15 @@
 
 <!-- One line of an item text: its words as text; names, expressions and values in code font; a
      name that names a row this panel draws, a link to that row. -->
+<!-- A line of the engine's text. A check of this sheet is quoted by its label, as its row names
+     it; the button leads to the row, where its scripting name opens on click. -->
 {#snippet line(l: Line)}
   {#each l as seg, k (k)}{#if seg.kind === 'text'}{seg.text}{:else if seg.ref && linkable.has(itemKey(seg.ref))}<button
         type="button"
         class="iref"
+        class:lab={segLabel(seg) !== seg.text}
         data-ref={itemKey(seg.ref)}
-        onclick={(e) => goToItem(e, seg.ref!)}><code>{seg.text}</code></button
+        onclick={(e) => goToItem(e, seg.ref!)}><code>{segLabel(seg)}</code></button
       >{:else}<code class="eqseg">{seg.text}</code>{/if}{/each}
 {/snippet}
 
@@ -2435,7 +2662,7 @@
         {@const held = report?.bias?.[ax]}
         {#if isLiteral(decl)}
           <label
-            class="bx"
+            class="fld bx"
             class:need={need || beyond}
             title={need
               ? CONTROL_HELP.givensNeeds
@@ -2443,7 +2670,7 @@
                 ? CONTROL_HELP.givensBeyond
                 : CONTROL_HELP.givensBias}
           >
-            <span>{@html qLabel(ax)}</span>
+            <span class="k">{@html qLabel(ax)} <span class="u">V</span></span>
             <input
               class="num"
               type="text"
@@ -2468,7 +2695,7 @@
           </label>
         {:else}
           <span class="bx ro" title={CONTROL_HELP.givensBias}
-            >{@html qLabel(ax)}=<code>{@html qFormula(decl ?? '')}</code></span
+            >{@html qLabel(ax)} = <code>{@html qFormula(decl ?? '')}</code></span
           >
         {/if}
       {/each}
@@ -2579,7 +2806,48 @@
           {/if}
         {/if}
       </span>
-      <span class="bfree" data-slot="block"></span>
+      <span class="bfree" data-slot="block">
+        {#if c?.simplification}
+          {@const ra = readAs(c.simplification, within)}
+          <span class="mk {ra.cls}" data-read-as={ra.cls}>{ra.text}</span>
+        {/if}
+        <!-- The declaration on this block's entry: it covers the block and the blocks below it. -->
+        {#if authored}
+          {@const bf = formOf(authored.simplifications)}
+          <select
+            class="sel bsimpl"
+            aria-label="simplification declared on block {c?.name ?? block?.name}"
+            title={CONTROL_HELP.blockSimplification}
+            data-block-simplification={within.join('.')}
+            value={bf.form}
+            onchange={(e) => {
+              const f = (e.currentTarget as HTMLSelectElement).value as Form;
+              setSimplification(path, f, f === 'typed' ? bf.vds || typedStart(c) : '');
+            }}
+          >
+            <option value="none"
+              >{path.length === 1 ? 'inherit from the sheet' : 'inherit from the parent'}</option
+            >
+            <option value="bare">{simplificationLabel('own-gate', true)}</option>
+            <option value="typed">{simplificationLabel('typed', true)}</option>
+          </select>
+          {#if bf.form === 'typed'}
+            <label class="fld bvds"
+              ><input
+                value={bf.vds}
+                size={Math.max(3, bf.vds.length)}
+                aria-label="drain voltage for block {c?.name ?? block?.name}"
+                onchange={(e) => {
+                  // An empty drain voltage is not a declaration: the field keeps the last one.
+                  const v = e.currentTarget.value.trim();
+                  if (v) setSimplification(path, 'typed', v);
+                  else e.currentTarget.value = bf.vds;
+                }}
+              /><span class="u">V</span></label
+            >
+          {/if}
+        {/if}
+      </span>
     </div>
     <!-- The rest of the block opens from its row: what the device is, why its verdict is what it
          is, the bias it was sized at, its operating point and the values it hands up. -->
@@ -2652,7 +2920,13 @@
   {#if refusal}
     <!-- A document in a format this app does not read: the reason, and the picker that replaces
        it. Nothing else is read from it. -->
-    <div class="shead">{@render picker()}</div>
+    <div class="shead">
+      {@render picker()}{#if onRemove}<button
+          class="rm sclose"
+          onclick={onRemove}
+          title="remove panel">×</button
+        >{/if}
+    </div>
     <p class="perr prefused" data-refused>{refusal}</p>
     {#if verdictLost.length || (unrestored && restoreStored !== undefined)}
       <div class="srestorebar">
@@ -2772,7 +3046,7 @@
               >holds {Object.entries(result.held)
                 .map(
                   ([name, v]) =>
-                    `${cfg.params.find((p) => p.name === name)?.hold ?? name} at ${fmt(v)}`,
+                    `${cfg.params.find((p) => p.name === name)?.hold ?? name} at ${paramValueText(name, v)}`,
                 )
                 .join(' · ')}</span
             >
@@ -2850,17 +3124,21 @@
               >
             </div>
           </details>
+          {#if onRemove}<button class="rm sclose" onclick={onRemove} title="remove panel">×</button
+            >{/if}
         </span>
       </div>
       {#if result?.sizing && !multi}
         <div class="sbindrow">
           {#if result.sizing.ok}
-            <span class="bind"
-              >W={fmt(result.sizing.W)}m · V<sub>GS</sub>={fmt(result.sizing.vgs)}V · I<sub>D</sub
-              >={fmt(result.sizing.id)}A</span
+            <!-- The sized device, as each block's row reads its own. -->
+            <span class="susebind bind" data-sized
+              >W {formatQuantity(result.sizing.W, 'm')} · V<sub>GS</sub>
+              {formatQuantity(result.sizing.vgs, 'V')} · I<sub>D</sub>
+              {formatQuantity(result.sizing.id, 'A')}</span
             >
             {#if biasText}
-              <span class="sbias" title={biasHelp(result.sizing?.assumed)}>@ {biasText}</span>
+              <span class="sbias" title={biasHelp(result.sizing?.assumed)}>at {biasText}</span>
             {/if}
           {/if}
           {@render biasCtl(cfg.givens, result.sizing, [])}
@@ -2894,14 +3172,11 @@
       {:else}
         {@const v = shownVerdict?.verdict}
         {@const [lead, rest] = splitLead(reasonLines)}
-        <!-- Where the engine opens the reason with its own sentence naming the verdict, that
-             sentence carries the word, and the lead does not name the verdict a second time. -->
-        {@const ownsWord = verdictOwn > 0 && lead.length > 0}
+        <!-- The verdict word and the condition lead once; the engine's reason follows. -->
         {#snippet leadLine()}
           <p class="slead">
-            {#if ownsWord}{capital(verdictStamp.trim())}{#if verdictStamp}:{/if}{:else}<b
-                class="vw {wordClass(v)}">{capital(VERDICT_WORDS[v ?? 'not-calculated'])}</b
-              >{verdictStamp}{/if}{#if lead.length}{#if !ownsWord}:{/if}
+            <b class="vw {wordClass(v)}">{capital(VERDICT_WORDS[v ?? 'not-calculated'])}</b
+            >{verdictStamp}{#if lead.length}:
               {#each lead as l, k (k)}<span class="sl">{@render line(l)}</span
                 >{/each}{:else if v === 'feasible' || v === 'compliant'}: every requirement holds.{:else}.{/if}
           </p>
@@ -2936,8 +3211,94 @@
         {/each}
       </div>
     {/if}
-    <!-- Kept free for the sheet's edit controls, which sit after the verdict line. -->
-    <div class="sslot" data-slot="after-verdict"></div>
+    <!-- Kept for the sheet's edit controls, which sit after the verdict line. The simplification
+       control is here because it changes how the verdict was reached; the mark under it shows
+       only while a declaration is in force, and names where it comes from. -->
+    <div class="sslot" data-slot="after-verdict">
+      <div class="ssimpl">
+        <label class="simpl" title={CONTROL_HELP.simplification}>
+          <span class="lab">Simplification</span>
+          <select
+            class="sel"
+            aria-label="Simplification for the whole sheet"
+            data-sheet-simplification
+            value={sheetTyped ? 'typed' : sheetForm.form}
+            onchange={(e) => {
+              const f = (e.currentTarget as HTMLSelectElement).value as Form;
+              // The typed form is declared once its drain voltage is typed: until then the field
+              // waits, and nothing is written.
+              sheetTypedPending = f === 'typed' && sheetForm.form !== 'typed';
+              if (!sheetTypedPending) setSimplification(null, f, sheetForm.vds);
+            }}
+          >
+            <option value="none">none declared</option>
+            <option value="bare">{simplificationLabel('own-gate')}</option>
+            <option value="typed">{simplificationLabel('typed')}</option>
+          </select>
+          {#if sheetTyped}
+            <label class="fld bvds"
+              ><input
+                value={sheetForm.vds}
+                size={Math.max(3, sheetForm.vds.length)}
+                placeholder="V_DS"
+                aria-label="drain voltage for the whole sheet"
+                data-sheet-vds
+                onchange={(e) => {
+                  // An empty drain voltage is not a declaration: the field keeps the last one.
+                  const v = e.currentTarget.value.trim();
+                  if (v) {
+                    sheetTypedPending = false;
+                    setSimplification(null, 'typed', v);
+                  } else e.currentTarget.value = sheetForm.vds;
+                }}
+              /><span class="u">V</span></label
+            >
+          {/if}
+        </label>
+        {#if result?.simplified?.declared.length}
+          <span class="mk sim" data-simplified-mark
+            >simplified circuit · {declaredWords(result.simplified.declared)}</span
+          >
+          <span class="snote"
+            >the design’s values still come from the full circuit; the simplified circuit is
+            reported apart, below the checks</span
+          >
+        {/if}
+      </div>
+      <!-- A group that did not settle, with the simplification the engine names to separate it:
+         the button is the designer's declaration, and Undo takes it back. -->
+      {#each separable as g (g.key)}
+        <div class="sgroup" data-separate={g.key}>
+          <span
+            >{g.members.join(' · ')} did not settle. With {simplificationPhrase('own-gate')}, they
+            no longer read each other.</span
+          >
+          <button type="button" class="btn primary" onclick={declareFromOffer}
+            >Declare “{simplificationLabel('own-gate', true)}” on the sheet</button
+          >
+        </div>
+      {/each}
+      {#if declaredUndo}
+        <div class="banner info sdeclared" data-declared>
+          <p>
+            <b>Declared on the sheet:</b>
+            {simplificationLabel('own-gate', true)}. The full circuit’s searches now start from the
+            simplified circuit’s values, and the simplified circuit is reported apart. The design is
+            still solved on the full circuit.
+            {#if stillUnsettled}
+              <b data-still-unsettled
+                >The full circuit still did not settle after the declaration.</b
+              >
+            {/if}
+          </p>
+          <span class="act"
+            ><button type="button" class="btn" data-declared-undo onclick={undoDeclared}
+              >Undo</button
+            ></span
+          >
+        </div>
+      {/if}
+    </div>
 
     <!-- What went wrong around the sheet: unresolved references, a block bound to a device of the
        other polarity, a wiring finding. Each line says what the verdict is read against. -->
@@ -3099,7 +3460,7 @@
               onchange={(e) => onSweep((e.currentTarget as HTMLSelectElement).value)}
             >
               <option value="">off</option>
-              {#each sweepable as p}<option value={p.name}>{p.name}</option>{/each}
+              {#each sweepable as p}<option value={p.name}>{paramLabel(p)}</option>{/each}
             </select>
           </label>
         {/if}
@@ -3152,7 +3513,7 @@
               onchange={(e) => onSweep2((e.currentTarget as HTMLSelectElement).value)}
             >
               <option value="">off</option>
-              {#each sweepable2 as p}<option value={p.name}>{p.name}</option>{/each}
+              {#each sweepable2 as p}<option value={p.name}>{paramLabel(p)}</option>{/each}
             </select>
           </label>
         {/if}
@@ -3301,11 +3662,8 @@
       </div>
     {/if}
     <!-- The simplified circuit, solved beside the design and reported apart from it. -->
-    {#if simplifiedShown}
-      <div class="sheld" data-simplified>
-        <span class="glabel">{simplifiedShown.name}</span>
-        {#each simplifiedShown.segments as l, k (k)}<p>{@render line(l)}</p>{/each}
-      </div>
+    {#if result?.simplified}
+      <SimplifiedReport report={result.simplified} {result} doc={cfg} />
     {/if}
 
     {#if multi && result && refKey}
@@ -3325,6 +3683,8 @@
         focus={focusCheck}
         params={cfg.params}
         checkText={checkIdText}
+        knobText={(name) => paramLabelOf(cfg, name)}
+        checkUnit={(id) => spellUnit(checkUnitOf(cfg, id) ?? '1')}
         whyText={(why) => namingRangeEnds(why, endNames)}
         at={refKey ? condLabel(refKey) : ''}
       />
@@ -3332,7 +3692,7 @@
       <p class="feas">No hard check reports a finite margin to rank the knobs against.</p>
     {/if}
     {#if sens}
-      <DecisionsView rows={sens} />
+      <DecisionsView rows={sens} doc={cfg} />
     {/if}
     {#if propsShot}
       <PropertiesView view={propsShot.view} />
@@ -3435,7 +3795,9 @@
                       >— {VERDICT_WORDS['not-calculated']}</span
                     >
                   {:else}
-                    <span class="sval">{fmt(res.values[eq.name])}{eq.unit ?? ''}</span>
+                    <span class="sval"
+                      >{formatDisplay(res.values[eq.name], eq.unit, undefined, false, true)}</span
+                    >
                   {/if}</span
                 >
                 {#if eq.note}{@render clamp(`eq:${eq.name}`, mathText(eq.note), 'snote')}{/if}
@@ -3474,6 +3836,7 @@
                     class:advisory={r.kind === 'advisory'}
                     class:hl={shown === 'fail' && r.kind !== 'advisory'}
                     title={checkTitle(r)}
+                    data-check={r.id}
                     data-item={itemKey({ kind: 'requirement', path: [], name: r.id })}
                   >
                     <td class="name"
@@ -3485,21 +3848,26 @@
                           : shown === 'na'
                             ? CONTROL_HELP.checkNa
                             : undefined}>{CHIP[shown]}</span
-                      >{#if note || (r.detail && r.status !== 'na')}<button
-                          type="button"
-                          class="rid rnote"
-                          aria-expanded={opened.has(key)}
-                          data-note-toggle={r.id}
-                          onclick={() => toggleOpen(key)}>{r.id}</button
-                        >{:else}<b class="rid">{r.id}</b>{/if}<span class="m relsub req"
-                        >{@html qFormula(r.text)}</span
-                      ></td
+                      ><!-- The check in the designer's words; it opens its note and its scripting
+                           name. --><button
+                        type="button"
+                        class="rid rnote"
+                        aria-expanded={opened.has(key)}
+                        data-note-toggle={r.id}
+                        onclick={() => toggleOpen(key)}>{checkLabelOf(cfg, r.id)}</button
+                      ><span class="m relsub req">{@html checkRelationHtml(r)}</span></td
                     >
-                    <td class="m rel"><span class="req">{@html qFormula(r.text)}</span></td>
+                    <td class="m rel"><span class="req">{@html checkRelationHtml(r)}</span></td>
                     {#if r.status === 'na'}
                       <td class="m rnum na" colspan="3">— {VERDICT_WORDS['not-calculated']}</td>
                     {:else}
-                      <td class="m rnum">{fmt(r.lhsValue)} / {fmt(r.rhsValue)}</td>
+                      <td class="m rnum"
+                        >{checkSideText(cfg, r.id, r.lhsValue)} / {checkSideText(
+                          cfg,
+                          r.id,
+                          r.rhsValue,
+                        )}</td
+                      >
                       <td class="m rmar" class:neg={r.marginPct < 0}>{pct(r.marginPct)}</td>
                       <td class="rbar"
                         >{@render marginBar(
@@ -3534,6 +3902,10 @@
                         {#if r.detail && r.status !== 'na'}<p class="snote sdetail">
                             {r.detail}
                           </p>{/if}
+                        {#if shortRelation(r)}<p class="snote sname">
+                            relation <code class="m">{@html qFormula(r.text)}</code>
+                          </p>{/if}
+                        <p class="snote sname">scripting name <code>{r.id}</code></p>
                       </td>
                     </tr>
                   {/if}
@@ -3552,7 +3924,9 @@
         {@const dline =
           dpt?.state === 'complies' ? undefined : dpt?.error ? undefined : reasonLines[0]}
         <div class="sedges">
-          <span class="glabel" title={CONTROL_HELP.operatingRange}>corners</span>
+          <span class="glabel" title={CONTROL_HELP.operatingRange}
+            >corners{#if runs.length > 1 && refKey}&nbsp;at {condLabel(refKey)}{/if}</span
+          >
           <!-- The design point is a corner too: the compliance count includes it, so the list
                does. -->
           <span class="sedge" data-design-point data-verdict={dv}>
@@ -3581,6 +3955,31 @@
             </span>
           {/each}
         </div>
+        <!-- Over several conditions the count takes every condition's corners, so the list names
+             them all: each other condition's, grouped under it, in the words of its own run. -->
+        {#if runs.length > 1}
+          {#each runs.filter((r) => !refKey || !sameCondition(r.key, refKey)) as r (conditionKeyId(r.key))}
+            <div class="sedges" data-corners-at={condLabel(r.key)}>
+              <span class="glabel">at {condLabel(r.key)}</span>
+              {#each r.points as pt (pt.rangeEnd ?? '')}
+                {@const w = POINT_WORD[pt.state]}
+                {@const lk = lookOf(w === 'not-calculated' ? undefined : w)}
+                <span
+                  class="sedge"
+                  data-design-point={pt.rangeEnd === undefined ? '' : undefined}
+                  data-range-end={pt.rangeEnd}
+                  data-verdict={w}
+                >
+                  <span class="vbadge {lk.cls}">{lk.glyph} {VERDICT_WORDS[w]}</span>
+                  {pt.rangeEnd !== undefined
+                    ? endName(pt.rangeEnd)
+                    : designPointName(r.result?.values ?? {})}
+                  {#if pt.error}<i>{namingRangeEnds(pt.error, endNames)}</i>{/if}
+                </span>
+              {/each}
+            </div>
+          {/each}
+        {/if}
       {/if}
 
       {#if delivered.length}
@@ -3632,8 +4031,8 @@
       {/if}
       <SweepMap
         map={swept2}
-        xName={active}
-        yName={active2}
+        xName={paramLabelOf(cfg, active)}
+        yName={paramLabelOf(cfg, active2)}
         design={{
           x: cfg.params.find((p) => p.name === active)?.value,
           y: cfg.params.find((p) => p.name === active2)?.value,
@@ -3700,7 +4099,9 @@
           bind:this={el}
           data-uncalculated={uncalculated.map((u) => `${fmt(u.lo)}–${fmt(u.hi)}`).join(' ')}
         ></div>
-        <div class="scx" data-axis-title="x">{axisTitle(active, sweptUnit)}</div>
+        <div class="scx" data-axis-title="x">
+          {axisTitle(paramLabelOf(cfg, active), spellUnit(sweptUnit || '1'))}
+        </div>
       </div>
       <!-- Colour key: every line, in the order the chart strokes them, with its own colour, width
          and dash. The chart labels the requirement lines at their right ends where it is wide
@@ -3714,8 +4115,9 @@
             class="kitem"
             class:req={r.kind === 'spec'}
             data-line-kind={r.kind}
+            data-check={r.rangeEnd ? undefined : r.id}
             data-line-color={lineStyles[i]?.color}
-            ><i style={swatchStyle(lineStyles[i])}></i>{checkLabel(
+            ><i style={swatchStyle(lineStyles[i])}></i>{seriesLabel(
               r,
             )}{#if r.kind === 'advisory'}&nbsp;·&nbsp;adv{/if}</span
           >
@@ -3726,7 +4128,7 @@
           Hatched: {uncalculated
             .map(
               (u) =>
-                `${fmt(u.lo)}${sweptUnit} to ${fmt(u.hi)}${sweptUnit}, ${u.label === 'beyond the table' ? 'where a device is read beyond its table' : 'where the engine could not calculate the design'}`,
+                `${sweptText(u.lo)} to ${sweptText(u.hi)}, ${u.label === 'beyond the table' ? 'where a device is read beyond its table' : 'where the engine could not calculate the design'}`,
             )
             .join('; ')}.
         </p>
@@ -3818,10 +4220,12 @@
     font-size: calc(1.25rem * var(--text-scale));
     line-height: 1.3;
   }
+  /* The picker is as wide as the sheet it shows, so a long title is never cut. */
   .stitle select.rm {
     font: inherit;
     height: var(--h-field);
-    max-width: 11rem;
+    field-sizing: content;
+    max-width: 100%;
   }
   .sgap {
     flex: 1 1 0;
@@ -3838,10 +4242,6 @@
     align-items: center;
     gap: var(--s-1) var(--s-2);
     margin-top: var(--s-1);
-  }
-  .bind {
-    font-family: var(--mono);
-    color: var(--muted);
   }
   .vbadge,
   .feasb,
@@ -4075,6 +4475,10 @@
     color: inherit;
     cursor: pointer;
     text-decoration: underline dotted;
+  }
+  /* A label is words, set in the text face; a scripting name stays in the code face. */
+  .iref.lab code {
+    font-family: inherit;
   }
   :global(.sflash) {
     animation: sflash 1.2s ease-out;
@@ -4427,6 +4831,77 @@
     min-width: 0;
     max-width: 100%;
   }
+  /* The simplification: the sheet's control after the verdict line, a block's in its row. A mark
+     of the simplified circuit is dotted in its own hue, never a status colour. */
+  .ssimpl {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s-1) var(--s-2);
+  }
+  .simpl {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--s-1);
+    padding: 1px 2px 1px var(--s-2);
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+  }
+  .simpl .lab {
+    font-size: var(--note);
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .mk {
+    display: inline-block;
+    padding: 0 var(--s-1);
+    border: 1px solid var(--rule);
+    border-radius: 3px;
+    font-size: var(--note);
+    line-height: 1.5;
+    color: var(--muted);
+  }
+  .ssimpl .mk {
+    margin: 2px 0;
+  }
+  .mk.sim,
+  .mk.own {
+    border: 1.5px dotted var(--sim);
+    color: var(--sim);
+  }
+  .mk.own {
+    background: var(--sim-tint);
+  }
+  .sgroup {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s-1) var(--s-2);
+    margin-top: var(--s-1);
+    padding: var(--s-1) var(--s-2);
+    border-left: 3px solid var(--und);
+    background: var(--und-tint);
+    font-size: var(--row);
+  }
+  .sdeclared {
+    margin-top: var(--s-1);
+  }
+  .bfree {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s-1);
+  }
+  /* Wide enough for its longest option, so no form of the label is cut; narrower than that only
+     where the panel itself is. */
+  .bsimpl {
+    width: auto;
+    max-width: 100%;
+    font-size: var(--note);
+  }
+  .bvds input {
+    width: auto;
+  }
   .bmarks:empty,
   .bfree:empty {
     display: none;
@@ -4504,8 +4979,7 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--s-1) var(--s-2);
-    font-family: var(--mono);
+    gap: var(--s-1) var(--s-3);
     font-size: var(--head);
   }
   .bx {
@@ -4514,11 +4988,8 @@
     gap: var(--s-1);
     color: var(--muted);
   }
-  .bx .num {
-    width: 5rem;
-    height: var(--h-field);
-    font: var(--t-value);
-    font-size: var(--head);
+  .bx .u {
+    color: var(--faint);
   }
   .bx i {
     color: var(--faint);
@@ -4655,13 +5126,43 @@
       width: 2.5rem;
     }
   }
+  /* On a phone-width panel each check is a small block: its name and relation, its value on a line
+     of its own, then its margin beside where it is worst. Nothing runs past the edge. */
   @container (max-width: 28rem) {
+    .srules,
+    .srules tbody {
+      display: block;
+    }
+    .srules tr:not(.grp):not(.rnoterow) {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      column-gap: var(--s-2);
+      padding-block: var(--s-0);
+    }
+    .srules tr.grp,
+    .srules tr.rnoterow {
+      display: block;
+    }
+    .srules tr > td {
+      border-bottom: 0;
+    }
+    .srules tr:not(.grp):not(.rnoterow) {
+      border-bottom: 1px solid var(--rule);
+    }
+    .srules td.name,
+    .srules td.rnum {
+      grid-column: 1 / -1;
+    }
+    .srules td.rnum {
+      text-align: left;
+    }
     .srules td.rbar {
       display: none;
     }
     .srules td.rworst {
       max-width: none;
-      min-width: 5rem;
+      min-width: 0;
+      width: auto;
       white-space: normal;
       line-height: 1.3;
     }

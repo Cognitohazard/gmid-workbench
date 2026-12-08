@@ -4,11 +4,16 @@
   // the row for a 1 % larger knob (SheetSensitivityResult.relPerPct). Every cell is a difference of
   // full evaluations of the design, sized and solved again. A cell with no number is empty and says
   // why under the pointer.
-  import type { SheetSensitivity } from '@gmid/mostab-core';
+  import { paramLabelOf, type SheetDoc, type SheetSensitivity } from '@gmid/mostab-core';
   import { CONTROL_HELP } from './help';
   import { signedRatio } from './labels';
 
-  let { rows }: { rows: SheetSensitivity[] } = $props();
+  let { rows, doc }: { rows: SheetSensitivity[]; doc?: SheetDoc } = $props();
+
+  /** The scripting names, shown in place of the sheet's labels on a click. */
+  let showNames = $state(false);
+  /** A knob as the sheet names it in the designer's words, or by the name a script reads. */
+  const knobName = (name: string): string => (showNames ? name : paramLabelOf(doc, name));
 
   /** The knobs that were probed, and the row names in the order the sheet writes them. */
   // The requirements' own rows are the sensitivity table's (SensitivityView); this view keeps the
@@ -24,15 +29,28 @@
     if (r?.relPerPct !== undefined)
       return {
         text: signed(r.relPerPct),
-        why: `${name} moves ${signed(r.relPerPct)} % for 1 % of ${k.param}.`,
+        why: `${name} moves ${signed(r.relPerPct)} % for 1 % of ${knobName(k.param)}.`,
       };
-    return { text: '', why: r?.why ?? k.error ?? `${name} has no value against ${k.param}.` };
+    return {
+      text: '',
+      why: r?.why ?? k.error ?? `${name} has no value against ${knobName(k.param)}.`,
+    };
   }
 </script>
 
 {#if knobs.length && results.length}
   <div class="sview" data-decisions-view>
-    <span class="glabel" title={CONTROL_HELP.decisionsView}>results by decision</span>
+    <div class="shead">
+      <span class="glabel" title={CONTROL_HELP.decisionsView}>results by decision</span>
+      <span class="seg"
+        ><button
+          type="button"
+          aria-pressed={showNames}
+          data-show-names
+          onclick={() => (showNames = !showNames)}>scripting names</button
+        ></span
+      >
+    </div>
     <p class="scap">
       Each cell gives how many percent a result moves when the decision above it is 1 % larger. The
       design is sized and solved again for every cell.
@@ -42,7 +60,7 @@
         <thead>
           <tr>
             <th></th>
-            {#each knobs as k}<th title={k.error ?? ''}>{k.param}</th>{/each}
+            {#each knobs as k}<th title={k.error}>{knobName(k.param)}</th>{/each}
           </tr>
         </thead>
         <tbody>
@@ -70,6 +88,12 @@
     border: 1px solid var(--rule);
     border-radius: 4px;
     min-width: 0;
+  }
+  .shead {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
   }
   .glabel {
     font-size: calc(0.66rem * var(--text-scale));

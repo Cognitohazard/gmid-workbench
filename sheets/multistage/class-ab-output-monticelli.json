@@ -3,9 +3,17 @@
   "description": "A push-pull class-AB output stage biased the Monticelli way. The NMOS pull-down and PMOS pull-up output devices carry a quiescent current $I_q$ that the class-AB bias branch sets through a translinear loop: the branch's own stacked reference devices fix the sum of the two output devices' gate-source voltages, $V_{GS,n} + |V_{GS,p}|$, and with it the quiescent current, which can then be small (low static power) while the devices still turn fully on under drive. The two gates themselves sit $V_{DD} - (V_{GS,n} + |V_{GS,p}|)$ apart, the voltage the floating control between them holds. The bias branch is not drawn on this sheet, so the two gates are ports; the sheet reports the sum the branch has to produce as vgs_sum and checks nothing against it. Drawn as a block, the branch will derive it. Nothing on this sheet is solved. The swing equations give the rail-to-rail output range set by the two saturation voltages. Raising $I_q$ lowers crossover distortion but wastes static power — the class-AB quiescent/efficiency trade. On the demo NMOS table both output devices size against the same data, so the PMOS sign param stays at +1.",
   "polarity": "n",
   "params": [
-    { "name": "VDD", "value": 1.8, "unit": "V", "role": "spec", "class": "independent" },
+    {
+      "name": "VDD",
+      "label": "supply",
+      "value": 1.8,
+      "unit": "V",
+      "role": "spec",
+      "class": "independent"
+    },
     {
       "name": "V_out",
+      "label": "output level",
       "value": 0.9,
       "min": 0.3,
       "max": 1.5,
@@ -16,6 +24,7 @@
     },
     {
       "name": "swing_target",
+      "label": "output swing",
       "value": 1.0,
       "unit": "V",
       "role": "spec",
@@ -23,6 +32,7 @@
     },
     {
       "name": "I_q",
+      "label": "quiescent current",
       "value": 20e-6,
       "min": 2e-6,
       "max": 200e-6,
@@ -32,6 +42,7 @@
     },
     {
       "name": "gm_id_n",
+      "label": "gm/ID of n",
       "value": 8,
       "min": 4,
       "max": 14,
@@ -41,6 +52,7 @@
     },
     {
       "name": "gm_id_p",
+      "label": "gm/ID of p",
       "value": 8,
       "min": 4,
       "max": 14,
@@ -48,10 +60,27 @@
       "role": "choice",
       "note": "PMOS output-device inversion"
     },
-    { "name": "L_n", "value": 0.5e-6, "min": 0.18e-6, "max": 2e-6, "unit": "m", "role": "choice" },
-    { "name": "L_p", "value": 0.5e-6, "min": 0.18e-6, "max": 2e-6, "unit": "m", "role": "choice" },
+    {
+      "name": "L_n",
+      "label": "L of n",
+      "value": 0.5e-6,
+      "min": 0.18e-6,
+      "max": 2e-6,
+      "unit": "m",
+      "role": "choice"
+    },
+    {
+      "name": "L_p",
+      "label": "L of p",
+      "value": 0.5e-6,
+      "min": 0.18e-6,
+      "max": 2e-6,
+      "unit": "m",
+      "role": "choice"
+    },
     {
       "name": "p_sign",
+      "label": "V_DS sign of p (+1 n-style, −1 signed p)",
       "value": 1,
       "unit": "1",
       "role": "spec",
@@ -67,16 +96,18 @@
         "description": "The NMOS output device at the quiescent current; its vds is the output DC level. Its vgs is one half of the translinear-loop sum.",
         "polarity": "n",
         "params": [
-          { "name": "Ix", "value": 20e-6, "unit": "A", "role": "spec" },
-          { "name": "Lx", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gx", "value": 8, "unit": "1/V", "role": "choice" },
-          { "name": "vx", "value": 0.9, "unit": "V", "role": "spec" }
+          { "name": "Ix", "label": "current", "value": 20e-6, "unit": "A", "role": "spec" },
+          { "name": "Lx", "label": "length", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          { "name": "gx", "label": "gm/ID", "value": 8, "unit": "1/V", "role": "choice" },
+          { "name": "vx", "label": "V_DS", "value": 0.9, "unit": "V", "role": "spec" }
         ],
         "givens": { "L": "Lx", "id": "Ix", "gm_id": "gx", "vds": "vx", "region": "saturation" },
         "equations": [],
         "checks": [
           {
             "id": "feasible-inversion",
+            "label": "gm/ID within the table",
+            "unit": "1/V",
             "kind": "physical",
             "lhs": "gx",
             "op": "<=",
@@ -95,11 +126,12 @@
         "description": "The PMOS output device at the quiescent current; its vds magnitude is the supply minus the output DC. Its vgs is the other half of the translinear-loop sum.",
         "polarity": "p",
         "params": [
-          { "name": "Ix", "value": 20e-6, "unit": "A", "role": "spec" },
-          { "name": "Lx", "value": 0.5e-6, "unit": "m", "role": "choice" },
-          { "name": "gx", "value": 8, "unit": "1/V", "role": "choice" },
+          { "name": "Ix", "label": "current", "value": 20e-6, "unit": "A", "role": "spec" },
+          { "name": "Lx", "label": "length", "value": 0.5e-6, "unit": "m", "role": "choice" },
+          { "name": "gx", "label": "gm/ID", "value": 8, "unit": "1/V", "role": "choice" },
           {
             "name": "vx",
+            "label": "V_DS",
             "value": 0.9,
             "unit": "V",
             "role": "spec",
@@ -111,6 +143,8 @@
         "checks": [
           {
             "id": "feasible-inversion",
+            "label": "gm/ID within the table",
+            "unit": "1/V",
             "kind": "physical",
             "lhs": "gx",
             "op": "<=",
@@ -164,6 +198,7 @@
   "checks": [
     {
       "id": "swing-spec",
+      "label": "output swing",
       "kind": "spec",
       "lhs": "swing",
       "op": ">=",

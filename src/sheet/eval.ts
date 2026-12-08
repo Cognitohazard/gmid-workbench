@@ -65,6 +65,7 @@ import {
   withParams,
   rangePoints,
   SIMPLIFICATION_NAMES,
+  firstSimplification,
   type SimplificationCost,
   type StartRefusal,
   type SimplificationName,
@@ -181,10 +182,7 @@ export const AMBER_BAND = DEFAULT_SETTINGS.nearMiss;
 /** Floor for the relative-margin denominator so a zero bound cannot divide by zero. */
 const TINY = 1e-300;
 
-/** Past this magnitude a relative margin carries no information — it came from the TINY
- *  clamp on a ~0 bound, not from the design. The ONE definition consumers (sweep
- *  aggregation, the UI's percentage formatter) share for "show no ratio here". */
-export const MARGIN_PCT_CAP = 1e4;
+export { MARGIN_PCT_CAP } from './quantity';
 
 /** Swallow diagnostics for a probe that is re-evaluated many times — the caller reports
  *  once, with its own message, instead of once per probe. */
@@ -979,7 +977,8 @@ function runSizing(
   // use at evalBlocks. The notes about fallback forms are a fact about the table, like `noise`, so
   // they are carried beside it on the report instead, once per device rather than once per
   // warning list.
-  const fellBack = new Set(res.fallbacks.map(fallbackMessage));
+  // So are the readout figures it could not compute, which a sheet reads only where it names them.
+  const fellBack = new Set([...res.fallbacks.map(fallbackMessage), ...res.unavailable]);
   for (const m of res.warnings) {
     if (fellBack.has(m)) continue;
     warn({ rule: 'sheet-givens', severity: 'warning', message: m, location: 'givens' });
@@ -2210,21 +2209,16 @@ function declarationIn(
   doc: SheetDoc,
   at: readonly string[],
 ): SimplificationRead | undefined {
-  if (!Array.isArray(list)) return undefined;
-  for (const s of list) {
-    const name = typeof s === 'string' ? s : isPlainObject(s) ? s.name : undefined;
-    if (!SIMPLIFICATION_NAMES.includes(name as SimplificationName)) continue;
-    if (typeof s === 'string') return { name: name as SimplificationName, vds: 'own-gate', at };
-    const values: Record<string, number> = {};
-    for (const p of doc.params) if (Number.isFinite(p.value)) values[p.name] = p.value;
-    const written = (s as { vds?: unknown }).vds;
-    const vds =
-      typeof written === 'string'
-        ? evalFinite(written, values, scalarScope(values), NO_WARN, 'simplification vds')
-        : undefined;
-    return { name: name as SimplificationName, vds: vds ?? NaN, at };
-  }
-  return undefined;
+  const s = firstSimplification(list);
+  if (!s) return undefined;
+  if (s.form === 'bare') return { name: s.name, vds: 'own-gate', at };
+  const values: Record<string, number> = {};
+  for (const p of doc.params) if (Number.isFinite(p.value)) values[p.name] = p.value;
+  const vds =
+    typeof s.vds === 'string'
+      ? evalFinite(s.vds, values, scalarScope(values), NO_WARN, 'simplification vds')
+      : undefined;
+  return { name: s.name, vds: vds ?? NaN, at };
 }
 
 /** The givens of a device as the simplified circuit reads them under `s`: a device that is not
@@ -2243,13 +2237,7 @@ function simplifiedGivens(g: SheetGivens, s: SimplificationRead | undefined): Sh
 /** Whether a document's tree declares a simplification the engine evaluates, on a sheet or on a
  *  block entry. */
 function declaresSimplification(doc: SheetDoc): boolean {
-  const named = (list: unknown): boolean =>
-    Array.isArray(list) &&
-    list.some((s) =>
-      SIMPLIFICATION_NAMES.includes(
-        (typeof s === 'string' ? s : isPlainObject(s) ? s.name : undefined) as SimplificationName,
-      ),
-    );
+  const named = (list: unknown): boolean => firstSimplification(list) !== undefined;
   return (
     named(doc.simplifications) ||
     (doc.blocks ?? []).some(
@@ -2918,7 +2906,11 @@ function evaluateNode(
   // Each block's own list is the run's list under its path, and its verdict is read from it: a
   // design verdict where the run sizes it, the held design's where the run holds the hardware.
   const top = (r: SheetResult): SheetResult => {
-    const blocks = blockLists(doc, r.items, r.blocks, opts.held === true);
+    const blocks = withSimplificationReads(
+      doc,
+      blockLists(doc, r.items, r.blocks, opts.held === true),
+      simplified?.declared,
+    );
     const listed = blocks ? { ...r, blocks } : r;
     const withBlocks = simplified
       ? {
@@ -3718,6 +3710,15 @@ interface SearchedEnds {
  * document's nearer still — the order evaluation reads them in (see childCircuit, evaluateNode).
  */
 function coverageOf(node: NodeRef): Map<string, SimplificationRead | undefined> {
+  return coverageOfTree(node.doc, node.path ?? [], node.circuit ? node.covered : undefined);
+}
+
+/** coverageOf for a document at `at`, covered from above by `top`. */
+function coverageOfTree(
+  root: SheetDoc,
+  at: readonly string[],
+  top: SimplificationRead | undefined,
+): Map<string, SimplificationRead | undefined> {
   const out = new Map<string, SimplificationRead | undefined>();
   const visit = (
     doc: SheetDoc,
@@ -3734,8 +3735,51 @@ function coverageOf(node: NodeRef): Map<string, SimplificationRead | undefined> 
       visit(block.doc, `${path}${block.name}${PATH_SEP}`, here, own);
     }
   };
-  visit(node.doc, '', node.path ?? [], node.circuit ? node.covered : undefined);
+  visit(root, '', at, top);
   return out;
+}
+
+/**
+ * The top result's blocks, each with how the simplified circuit reads its device
+ * (SheetBlockReport.simplification), on a sheet whose tree declares a simplification: the
+ * declaration covering it by the rule evaluation reads them in (coverageOf), and whether it is
+ * diode-connected as stated (simplifiedGivens leaves such a device as it is).
+ */
+function withSimplificationReads(
+  doc: SheetDoc,
+  blocks: SheetBlockReport[] | undefined,
+  declared: readonly SimplificationRead[] | undefined,
+): SheetBlockReport[] | undefined {
+  // Only a run that solved the simplified circuit read the declarations, with the values each
+  // sheet was given there; any other run says nothing of it.
+  if (!blocks || !declared || !declaresSimplification(doc)) return blocks;
+  const coverage = coverageOfTree(doc, [], declarationIn(doc.simplifications, doc, []));
+  // The declaration as the simplified circuit read it, with the values each sheet was given there:
+  // the last one noted at that place, where a sheet's own is noted after its entry's. One that run
+  // never read is left out rather than read from a document's defaults.
+  const asRead = (c: SimplificationRead | undefined): SimplificationRead | null | undefined => {
+    if (!c) return null;
+    const same = declared.filter(
+      (d) => d.name === c.name && d.at.join(PATH_SEP) === c.at.join(PATH_SEP),
+    );
+    return same.length ? same[same.length - 1] : undefined;
+  };
+  const stamp = (d: SheetDoc, list: SheetBlockReport[], path: string): SheetBlockReport[] =>
+    list.map((r) => {
+      const child = (d.blocks ?? []).find((b) => b.name === r.name)?.doc;
+      if (!child) return r;
+      const here = `${path}${r.name}${PATH_SEP}`;
+      const read = asRead(coverage.get(here));
+      const blocks = r.blocks ? stamp(child, r.blocks, here) : undefined;
+      return {
+        ...r,
+        ...(blocks ? { blocks } : {}),
+        ...(child.givens && read !== undefined
+          ? { simplification: { read, diode: child.givens.diode === true } }
+          : {}),
+      };
+    });
+  return stamp(doc, blocks, '');
 }
 
 /** The structure graph a proof walks for a node, on the circuit the node is evaluated on: each

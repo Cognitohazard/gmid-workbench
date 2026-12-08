@@ -292,7 +292,20 @@
     font: var(--t-row);
     line-height: 1.1875rem;
     color: var(--ink);
+  } /* On a phone the switch sits after Load in the header, so its panel opens across the window
+     rather than from the switch, and never past the right edge. */
+  @media (max-width: 600px) {
+    .pop {
+      position: fixed;
+      left: 0.75rem;
+      right: 0.75rem;
+      top: 4.5rem; /* under the two-line header */
+      width: auto;
+      max-height: calc(100dvh - 5.5rem);
+      overflow: auto;
+    }
   }
+
   .pop h4 {
     margin: 0 0 var(--s-0);
     font-size: 0.875rem;

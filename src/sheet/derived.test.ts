@@ -3,6 +3,7 @@
 // each sweepable parameter's ends, and over sheets made to fail in each way a search can.
 
 import { describe, it, expect } from 'vitest';
+import { marginText } from './quantity';
 import { generateDemoDevice } from '../demo';
 import { evaluateSheet, runSheet, withParams } from './index';
 import { resolvedSheet } from './resolve';
@@ -209,9 +210,9 @@ const expectSame = (res: SheetResult): void => {
     if (i.status === 'failed' && i.cause.kind === 'fails' && i.cause.data.text.op !== '==') {
       const { lhs, rhs } = i.cause.data;
       const line = describeItem(i).lines.find((l) => l.startsWith('The margin is'));
-      const shown = Number(/([\d.]+)(k?) %/.exec(line ?? '')?.[1]);
-      const want = (100 * Math.abs(lhs - rhs)) / Math.max(Math.abs(rhs), 1e-30);
-      if (want >= 1e-3 && want < 1e4) expect(shown).toBeCloseTo(Number(want.toPrecision(3)), 6);
+      const shown = /The margin is [+−]([\d.]+) %/.exec(line ?? '')?.[1];
+      const want = Math.abs(lhs - rhs) / Math.max(Math.abs(rhs), 1e-30);
+      if (want >= 1e-5 && want < 1e2) expect(shown).toBe(marginText(want).slice(1, -2));
     }
   // Every withheld item depends on an item of the list that failed, with that item's cause: read
   // on each full list, where a block's own sheet item finds its parent's items.

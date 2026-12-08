@@ -6,9 +6,17 @@ import type { LevelRefusal, NetlistAbout, OutsideTable, PlacementFault } from '.
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
 import { amps } from './nodes';
 import { formatQuantity } from '../units';
-import { apartText, quantityText, rangeText, residualText, sideText, withMinus } from './quantity';
+import {
+  apartText,
+  marginText,
+  quantityText,
+  rangeText,
+  residualText,
+  sideText,
+  withMinus,
+} from './quantity';
 
-export { quantityText, rangeText, residualText } from './quantity';
+export { marginText, quantityText, rangeText, residualText } from './quantity';
 import {
   andList,
   AXES_LOCATION,
@@ -496,7 +504,7 @@ export function standardProblems(line: string | Line): string[] {
 }
 
 /** The short name of each cause: one table, so a change of wording is here alone. Two causes share
- *  "no convergence"; their first detail line tells them apart, and the data keep the two kinds. */
+ *  "did not settle"; their first detail line tells them apart, and the data keep the two kinds. */
 export const CAUSE_NAMES: { readonly [C in CauseName]: string } = {
   'not-read': 'sheet not read',
   'not-determined': 'design not determined',
@@ -505,8 +513,8 @@ export const CAUSE_NAMES: { readonly [C in CauseName]: string } = {
   'no-solution': 'no solution (proved)',
   'no-crossing': 'no solution found (not proved)',
   'none-in-range': 'no solution in the stated range',
-  'did-not-settle': 'no convergence',
-  limit: 'no convergence',
+  'did-not-settle': 'did not settle',
+  limit: 'did not settle',
   'statement-false': 'statement is false',
   fails: 'fails',
 };
@@ -563,6 +571,12 @@ const advice = (l: Line): Line => {
   ADVICE.add(l);
   return l;
 };
+
+/** A finding's lines as a reader shows them: where it names its fix, the text without its own
+ *  advice and then the fix, so the change reads once; else its whole text. The app and a script
+ *  read a finding through this one rule. */
+export const findingLines = (f: FindingText): readonly Line[] =>
+  f.fix ? [...f.body, f.fix] : f.segments;
 
 const finding = (name: string, segments: readonly Line[], fix?: Line): FindingText => {
   const body = fix ? segments.filter((l) => !ADVICE.has(l)) : segments;
@@ -1085,9 +1099,20 @@ const separatingLines = (names: readonly string[]): Line[] =>
 const simplificationLines = (d: DidNotSettleData, ref?: ItemRef): Line[] =>
   separatingLines(undeclared(d.simplifications, d.declared, ref));
 
-/** A simplification as the opening of a sentence names it: "without channel-length modulation". */
+/** A simplification the engine names as one that would separate a set, as the opening of a
+ *  sentence names it, by the label of the form the sheet declares it in: "with drain effects
+ *  ignored and V_DS held at V_GS". */
 const simplificationWords = (name: string): string =>
-  SIMPLIFICATION_WORDS[name as SimplificationName] ?? `with ${name}`;
+  SIMPLIFICATION_NAMES.includes(name as SimplificationName)
+    ? `with ${simplificationPhrase('own-gate')}`
+    : `with ${name}`;
+
+/** A simplification a fix asks the designer to declare, by the label of its default form ("drain
+ *  effects ignored and V_DS held at V_GS"); a name the engine does not know stays as written. */
+const declareWords = (name: string): string =>
+  SIMPLIFICATION_NAMES.includes(name as SimplificationName)
+    ? simplificationPhrase('own-gate')
+    : name;
 
 /** A sentence's opening words, with the first letter upper case. */
 const upperText = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
@@ -1979,10 +2004,18 @@ const REQUIRES: Record<CheckOp, string> = {
 /** The margin as a percentage of the limit; none against a limit of zero, where it would only
  *  repeat the value the line before gives. */
 function marginLine(d: FailsData): Line[] {
-  const sign = d.margin >= 0 ? '+' : '−';
-  return Math.abs(d.rhs) > 0
-    ? [t`The margin is ${sign}${quantityText(Math.abs(d.marginPct) * 100)} %.`]
-    : [];
+  return Math.abs(d.rhs) > 0 ? [t`The margin is ${marginText(d.marginPct)}.`] : [];
+}
+
+/**
+ * A failed check in one line, as a verdict's lead reads it: the check, its value against its
+ * limit, and the margin — "offset 16.17 mV against at most 10 mV, margin −62 %". `side` writes a
+ * value of the check's sides (a reader passes its display unit); the check is a named segment the
+ * reader shows by its label. The full statement (failsText) stays the item's own text.
+ */
+export function failsBrief(d: FailsData, ref: ItemRef, side: (v: number) => string): Line {
+  const margin = Math.abs(d.rhs) > 0 ? t`, margin ${marginText(d.marginPct)}` : t``;
+  return t`${itemName(ref)} ${side(d.lhs)} against ${requires(d.text.op)} ${side(d.rhs)}${margin}`;
 }
 
 function failsText(d: FailsData, ref?: ItemRef): Line[] {
@@ -2021,9 +2054,7 @@ export function failsSummary(item: Item): string | undefined {
     return undefined;
   const d = item.cause.data;
   const left = isName(d.text.lhs) ? nameText(d.text.lhs) : t`the left side`;
-  const sign = d.margin >= 0 ? '+' : '−';
-  const margin =
-    Math.abs(d.rhs) > 0 ? `, margin ${sign}${quantityText(Math.abs(d.marginPct) * 100)} %` : '';
+  const margin = Math.abs(d.rhs) > 0 ? `, margin ${marginText(d.marginPct)}` : '';
   return lineText([
     ...itemName(item),
     ...t`${' fails: '}${left} ${quantityText(d.lhs, d.unit)} against ${requires(d.text.op)} ${quantityText(d.rhs, d.unit)}${margin}`,
@@ -2081,7 +2112,7 @@ export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
       const d = c.data;
       const left = undeclared(d.simplifications, d.declared, ref);
       if (left.length)
-        return t`Declare ${left.join(' or ')} on the sheet, so that the engine solves that circuit first.`;
+        return t`Declare ${left.map(declareWords).join(' or ')} on the sheet, so that the engine solves that circuit first.`;
       if (d.why.kind === 'member') return fixOf(d.why.failure, ref);
       if (d.why.kind === 'unevaluable') return unevaluableFix(d.why.at);
       return undefined;
@@ -2154,7 +2185,7 @@ const separateFix = (
   by: readonly string[] | undefined,
 ): Line | undefined =>
   set && set.length > 1 && by?.length
-    ? t`Declare ${by.join(' or ')} on the sheet, so that the engine solves that circuit first.`
+    ? t`Declare ${by.map(declareWords).join(' or ')} on the sheet, so that the engine solves that circuit first.`
     : undefined;
 
 /** Where a relation gives no number at the points a search tried: the fix the items that gave
@@ -2339,7 +2370,7 @@ export function withheldClause(r: WithheldOn): Line {
     case 'none-in-range':
       return t`${n} has no solution in its search range`;
     case 'did-not-settle':
-      return t`${n} did not converge`;
+      return t`${n} did not settle`;
     case 'limit':
       return t`the engine reached its calculation limit`;
     case 'statement-false':
@@ -2536,8 +2567,14 @@ function heldText(r: ItemRef, a: Extract<Attributes, { kind: 'held' }>): Finding
 }
 
 /** Why a verdict is what it is, where a line says more than its word: for each value the run held
- *  instead of solving, that the verdict is undetermined because of it. */
-export function verdictText(v: Verdict<string>, within: readonly string[] = []): readonly Line[] {
+ *  instead of solving, that the verdict is undetermined because of it. With `lead: false` the
+ *  lines leave out "The verdict is undetermined, because", for a reader that names the verdict
+ *  itself, and leave each failed item to that item's own text. */
+export function verdictText(
+  v: Verdict<string>,
+  within: readonly string[] = [],
+  { lead = true }: { lead?: boolean } = {},
+): readonly Line[] {
   // A block's verdict names what it rests on by its path from the top, as describe does.
   const rooted = <R extends ItemRef>(r: R): R =>
     within.length ? { ...r, path: [...within, ...r.path] } : r;
@@ -2545,19 +2582,31 @@ export function verdictText(v: Verdict<string>, within: readonly string[] = []):
   const lines: Line[] = [];
   if (held.length) {
     const names = andLines(held.map((r) => inBlock(r.name, r.path, r)));
+    const are = held.length > 1 ? 'are' : 'is';
     lines.push(
-      t`The verdict is ${VERDICT_WORDS.undetermined}, because ${names} ${held.length > 1 ? 'are' : 'is'} held and not solved.`,
+      lead
+        ? t`The verdict is ${VERDICT_WORDS.undetermined}, because ${names} ${are} held and not solved.`
+        : t`${names} ${are} held and not solved.`,
     );
   }
   // An undetermined verdict gives one clause for each failed item it rests on: a range end's own
   // item by the end's name.
+  // Without the lead, a reader that names the verdict itself gives a top-level item's own text, so
+  // only an item inside a block (told in full in that block) and a range end's malformed entry
+  // (which has no text of its own) are said here, as a sentence of their own.
   if (v.verdict === 'undetermined')
-    for (const f of v.failed.map(rooted))
-      lines.push(
+    for (const f of v.failed.map(rooted)) {
+      if (!lead && f.end === undefined && !f.path.length) continue;
+      const clause =
         f.end !== undefined
-          ? t`The verdict is ${VERDICT_WORDS.undetermined}, because the entry of range end ${nm(f.end)} is not well formed.`
-          : t`The verdict is ${VERDICT_WORDS.undetermined}, because ${withheldClause({ kind: f.kind, path: f.path, name: f.name, cause: f.cause.kind })}.`,
+          ? t`the entry of range end ${nm(f.end)} is not well formed`
+          : withheldClause({ kind: f.kind, path: f.path, name: f.name, cause: f.cause.kind });
+      lines.push(
+        lead
+          ? t`The verdict is ${VERDICT_WORDS.undetermined}, because ${clause}.`
+          : upperFirst(t`${clause}.`),
       );
+    }
   return distinctLines(lines);
 }
 
@@ -2606,17 +2655,50 @@ export const incompleteMessage = (items: readonly Item[], options: DescribeOptio
 export const SIMPLIFIED_NAME = 'simplified circuit';
 
 /** A simplification as the opening of a sentence about the circuit it gives. */
-const SIMPLIFICATION_WORDS: { readonly [S in SimplificationName]: string } = {
-  'no-channel-length-modulation': 'without channel-length modulation',
-};
 
-/** The simplifications a report reads under, as the opening of a sentence: "Without
- *  channel-length modulation". Always the first words of the sentence it opens. */
+/** The one label of a declared simplification: its name, and as its detail the drain voltage each
+ *  covered transistor that is not diode-connected is held at, its own gate voltage (the bare form)
+ *  or a typed one. Every control, mark, report and sentence that names a declaration reads it from
+ *  here, through simplificationLabel. */
+export const SIMPLIFICATION_LABEL = {
+  name: 'Drain effects ignored',
+  held: 'V_DS held at',
+  gate: 'V_GS',
+  typed: 'a typed value',
+} as const;
+
+/** A declaration by its label: "Drain effects ignored (V_DS held at V_GS)", or for the typed form
+ *  the drain voltage it holds ("… (V_DS held at 0.9 V)"), "a typed value" where none is known yet.
+ *  `lower` starts it lower case, for use inside a sentence. */
+export function simplificationLabel(vds: 'own-gate' | number | 'typed', lower = false): string {
+  const L = SIMPLIFICATION_LABEL;
+  const name = lower ? L.name.charAt(0).toLowerCase() + L.name.slice(1) : L.name;
+  return `${name} (${L.held} ${heldAt(vds)})`;
+}
+
+/** What a declaration holds the drain at, as its label's detail ends: V_GS, a typed voltage in
+ *  volts as it is typed ("0.9 V"), or "a typed value" where none is known yet. */
+const heldAt = (vds: 'own-gate' | number | 'typed'): string =>
+  vds === 'own-gate'
+    ? SIMPLIFICATION_LABEL.gate
+    : typeof vds === 'number' && Number.isFinite(vds)
+      ? `${Number(vds.toPrecision(4))} V`
+      : SIMPLIFICATION_LABEL.typed;
+
+/** A declaration by its label inside an engine sentence, which takes no bracketed aside: "drain
+ *  effects ignored and V_DS held at V_GS". */
+export function simplificationPhrase(vds: 'own-gate' | number | 'typed'): string {
+  const L = SIMPLIFICATION_LABEL;
+  return `${L.name.charAt(0).toLowerCase() + L.name.slice(1)} and ${L.held} ${heldAt(vds)}`;
+}
+
+/** The declarations a report reads under, by the label of each, as a sentence: "The simplified
+ *  circuit has drain effects ignored and V_DS held at V_GS". */
 const underText = (declared: readonly SimplificationRead[]): string => {
-  const words =
-    [...new Set(declared.map((d) => SIMPLIFICATION_WORDS[d.name]))].join(' and ') ||
-    'with the declared simplifications';
-  return words.charAt(0).toUpperCase() + words.slice(1);
+  const words = [...new Set(declared.map((d) => simplificationPhrase(d.vds)))];
+  const all =
+    words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}` : words[0];
+  return `The simplified circuit has ${all}`;
 };
 
 /** Where a declaration reads the devices it covers, as a sentence. */
@@ -2655,11 +2737,12 @@ const pinnedName = (key: string): Line => {
  * is about. Where every solved param was found there: their values, how each declaration reads its
  * devices, that the values are not the design, and each relation of the top sheet that the full
  * circuit holds outside its tolerance at those values. Otherwise: each search or device that failed
- * there, with its own text and its fix. The verdict never reads any of this.
+ * there, with its own text and its fix. The verdict never reads any of this. With `tables`, the
+ * values found and each relation's miss are left to a view that shows them as tables.
  */
-export function simplifiedText(r: SimplifiedReport): FindingText {
-  const under = underText(r.declared);
-  const lines: Line[] = [];
+export function simplifiedText(r: SimplifiedReport, opts: { tables?: boolean } = {}): FindingText {
+  // The report opens by naming each declaration it reads under, by its label.
+  const lines: Line[] = r.declared.length ? [t`${underText(r.declared)}.`] : [];
   const close = t`The full circuit is solved apart from this.`;
   // Where the full circuit's own searches started: from the values found here, or, where this
   // circuit found none to start from, from the middle of each range.
@@ -2704,14 +2787,15 @@ export function simplifiedText(r: SimplifiedReport): FindingText {
     for (const g of r.together ?? [])
       lines.push(t`With the declared simplifications, ${names(g)} still read each other.`);
     if (r.separatedBy?.length)
-      lines.push(t`Declaring ${r.separatedBy.join(' or ')} on the sheet separates them.`);
+      // Each engine-evaluated simplification is the bare form here: the one the sheet can declare.
+      lines.push(t`Declaring ${simplificationPhrase('own-gate')} on the sheet separates them.`);
     lines.push(t`The engine did not search the simplified circuit.`);
     lines.push(...fromMiddle, close);
     return finding(SIMPLIFIED_NAME, unlinked(lines));
   }
   // The sheet's own solved params, searched one at a time in the analysis's order.
   if ((r.order?.length ?? 0) > 1)
-    lines.push(t`${under}, the engine searched ${names(r.order ?? [])} in turn.`);
+    lines.push(t`On the simplified circuit, the engine searched ${names(r.order ?? [])} in turn.`);
   if (r.outcome === 'order-failed') {
     for (const c of r.changed ?? []) {
       const own = r.items.find((i) => i.kind === 'search' && !i.path.length && i.name === c.name);
@@ -2720,7 +2804,7 @@ export function simplifiedText(r: SimplifiedReport): FindingText {
           ? own.cause.data.members.find((m) => m.unknown === c.name)?.relation.field
           : undefined;
       lines.push(
-        t`${under}, ${relationOf(field ?? 'designConstraint')} of ${nm(c.name)} no longer held when read again after the last search.`,
+        t`On the simplified circuit, ${relationOf(field ?? 'designConstraint')} of ${nm(c.name)} no longer held when read again after the last search.`,
       );
     }
     lines.push(t`The simplified solution is not used.`);
@@ -2728,14 +2812,15 @@ export function simplifiedText(r: SimplifiedReport): FindingText {
     return finding(SIMPLIFIED_NAME, unlinked(lines.map(upperFirst)));
   }
   if (r.outcome === 'found') {
-    const values = Object.entries(r.values).map(
+    // A view that shows the values and the cost as tables (`tables`) leaves their sentences out.
+    const values = Object.entries(opts.tables ? {} : r.values).map(
       ([k, v]) => t`${pinnedName(k)} = ${quantityText(v, r.units?.[k])}`,
     );
     // Three values to a line, so a sheet that solves many reads one sentence at a time.
     for (let k = 0; k < values.length; k += 3)
       lines.push(
         k === 0
-          ? t`${under}, the simplified circuit has ${andLines(values.slice(k, k + 3))}.`
+          ? t`The simplified circuit has ${andLines(values.slice(k, k + 3))}.`
           : t`The simplified circuit also has ${andLines(values.slice(k, k + 3))}.`,
       );
     lines.push(...r.declared.map((d) => readAtText(d, r.declared.length > 1)));
@@ -2764,7 +2849,7 @@ export function simplifiedText(r: SimplifiedReport): FindingText {
       lines.push(
         t`At these values the full circuit holds each relation of this sheet to its tolerance.`,
       );
-    for (const c of cost) {
+    for (const c of opts.tables ? [] : cost) {
       const off = c.lhs - c.rhs;
       if (!(Math.abs(off) > c.tolerance)) continue;
       const unit = c.unit ?? quantityUnitOf(c.relation.lhs) ?? quantityUnitOf(c.relation.rhs);
@@ -2778,9 +2863,7 @@ export function simplifiedText(r: SimplifiedReport): FindingText {
   for (const i of r.items) {
     if (i.status !== 'failed') continue;
     const ref = { kind: i.kind, path: i.path, name: i.name };
-    lines.push(
-      t`${under}, ${withheldClause({ ...ref, cause: i.cause.kind })} on the simplified circuit.`,
-    );
+    lines.push(t`${withheldClause({ ...ref, cause: i.cause.kind })} on the simplified circuit.`);
     lines.push(...textOf(i.cause, ref).segments);
     // A proof on this circuit is about this circuit: the full circuit keeps couplings it drops.
     if (i.cause.kind === 'no-solution')
@@ -2793,7 +2876,7 @@ export function simplifiedText(r: SimplifiedReport): FindingText {
       lines.push(t`Type the drain voltage in the simplification.`);
   }
   if (!r.items.some((i) => i.status === 'failed'))
-    lines.push(t`${under}, the engine found no design on the simplified circuit.`);
+    lines.push(t`The engine found no design on the simplified circuit.`);
   lines.push(...fromMiddle, close);
   return finding(SIMPLIFIED_NAME, unlinked(distinctLines(lines.map(upperFirst))));
 }

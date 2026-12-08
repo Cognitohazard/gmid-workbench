@@ -7,13 +7,20 @@ import { CONSTANTS, GAMMA_DEFAULT_LABEL } from './constants';
  */
 export const BASE_QUANTITIES: readonly BaseQuantity[] = [
   // sweep axes
-  { key: 'vgs', unit: 'V', required: true, axis: true },
+  { key: 'vgs', label: 'Gate–source voltage', unit: 'V', required: true, axis: true },
   { key: 'l', unit: 'm', required: false, axis: true },
   { key: 'vds', unit: 'V', required: false, axis: true },
   { key: 'vsb', unit: 'V', required: false, axis: true, defaultBias: 0 }, // body-grounded default
   // required operating-point quantities
-  { key: 'id', unit: 'A', required: true, perWidth: true, magnitude: true },
-  { key: 'gm', unit: 'S', required: true, perWidth: true, magnitude: true },
+  { key: 'id', label: 'Drain current', unit: 'A', required: true, perWidth: true, magnitude: true },
+  {
+    key: 'gm',
+    label: 'Transconductance',
+    unit: 'S',
+    required: true,
+    perWidth: true,
+    magnitude: true,
+  },
   // recommended / optional
   { key: 'gds', unit: 'S', required: false, perWidth: true, magnitude: true },
   { key: 'gmb', unit: 'S', required: false, perWidth: true, magnitude: true },
@@ -123,13 +130,13 @@ const WITHOUT_GMB =
  * result that used one says so.
  */
 export const DERIVED_QUANTITIES: readonly DerivedQuantity[] = [
-  { key: 'gm_id', expr: 'gm/id', unit: '1/V' },
-  { key: 'id_w', expr: 'id/w', unit: 'A/m' },
-  { key: 'gm_gds', expr: 'gm/gds', unit: 'V/V' },
-  { key: 'av0', expr: 'gm/gds', unit: 'V/V' },
+  { key: 'gm_id', label: 'Transconductance efficiency', expr: 'gm/id', unit: '1/V' },
+  { key: 'id_w', label: 'Current density', expr: 'id/w', unit: 'A/m' },
+  { key: 'gm_gds', label: 'Intrinsic gain', expr: 'gm/gds', unit: 'V/V' },
+  { key: 'av0', label: 'Intrinsic gain', expr: 'gm/gds', unit: 'V/V' },
   { key: 'ro', expr: '1/gds', unit: 'ohm' },
-  { key: 'ft', expr: 'gm/(2*pi*cgg)', unit: 'Hz' },
-  { key: 'vstar', expr: '2*id/gm', unit: 'V' }, // = 2 / (gm/id)
+  { key: 'ft', label: 'Transit frequency', expr: 'gm/(2*pi*cgg)', unit: 'Hz' },
+  { key: 'vstar', label: 'Overdrive voltage V*', expr: '2*id/gm', unit: 'V' }, // = 2 / (gm/id)
   { key: 'gm_cgd', expr: 'gm/cgd', unit: 'rad/s' },
   { key: 'cgd_cgg', expr: 'cgd/cgg', unit: '1' },
   { key: 'gmb_gm', expr: 'gmb/gm', unit: '1' },
@@ -140,7 +147,7 @@ export const DERIVED_QUANTITIES: readonly DerivedQuantity[] = [
   // MEASURED (preferred): from the simulator's stored drain-current PSD `sth`; only
   // resolvable when the table actually carries `sth`, so a model is never shown as data.
   { key: 'svth', expr: 'sth/(gm^2)', unit: 'V^2/Hz' }, // input-referred thermal PSD (data)
-  { key: 'vnth', expr: 'sqrt(sth)/gm', unit: 'V/sqrt(Hz)' }, // input-referred thermal density (data)
+  { key: 'vnth', label: 'Input-referred thermal noise', expr: 'sqrt(sth)/gm', unit: 'V/sqrt(Hz)' }, // input-referred thermal density (data)
   // The thermal-noise factor γ read back from the stored PSD. In saturation the channel's noise
   // conductance is g_d0 = gm + gmb, so Sid = 4kTγ·(gm + gmb), solved here for γ at the table's own
   // temperature (T comes from its metadata). It shares its name with the engine constant `gamma`
@@ -176,7 +183,8 @@ export const DERIVED_QUANTITIES: readonly DerivedQuantity[] = [
     fallbacks: [{ without: ['gmb'], expr: '4*k*T*gamma/gm', says: WITHOUT_GMB }],
   },
   {
-    key: 'vnth_m', // input-referred thermal density
+    key: 'vnth_m',
+    label: 'Input-referred thermal noise', // input-referred thermal density
     expr: 'sqrt(4*k*T*gamma*(gm+gmb))/gm',
     unit: 'V/sqrt(Hz)',
     fallbacks: [{ without: ['gmb'], expr: 'sqrt(4*k*T*gamma/gm)', says: WITHOUT_GMB }],
@@ -285,3 +293,12 @@ export const ALIASES: Readonly<Record<string, string>> = {
   vdssat: 'vdsat',
   vbs: 'vsb', // NB: vsb = -vbs (sign handled in canonicalization)
 };
+
+/** What a base or derived quantity is, in words, where the namespace names it: the one source for
+ *  a chart's title. Undefined for a quantity without one. */
+export function quantityLabel(key: string): string | undefined {
+  return (
+    BASE_QUANTITIES.find((q) => q.key === key)?.label ??
+    DERIVED_QUANTITIES.find((q) => q.key === key)?.label
+  );
+}

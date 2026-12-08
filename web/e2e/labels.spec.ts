@@ -1,0 +1,97 @@
+// What the sheet panel reads in the designer's words: a check by its label in the verdict
+// sentence, a check over a formula in its short form, a field without the unit its label carries,
+// warnings that say the same of several blocks folded into one line, the corners checkbox naming
+// every corner it counts, the sensitivity table's units, and the corners list naming every corner
+// the count counts over several conditions.
+
+import { test, expect, type Page } from '@playwright/test';
+import { addSheet, confirmImport, loadDemo, pickSheet, selectCondition } from './helpers';
+
+async function fiveT(page: Page) {
+  await addSheet(page);
+  const sp = page.locator('.grid .panel').last();
+  await pickSheet(sp, '5T OTA');
+  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
+  return sp;
+}
+
+test('sheet panel: checks, fields and warnings read in the designer’s words', async ({ page }) => {
+  await page.goto('/');
+  await loadDemo(page);
+  const sp = await fiveT(page);
+
+  // The verdict sentence quotes the failing check by its label, and links to its row.
+  const quoted = sp.locator('[data-verdict-reason] [data-ref="requirement::offset-spec"]').first();
+  await expect(quoted).toHaveText('offset');
+
+  // A check whose left side is a formula reads as its label against its limit; the whole relation
+  // opens with its note, on a click.
+  const sat = sp.locator('.srules tr:has([data-note-toggle="input-sat-margin"])');
+  await expect(sat.locator('td.rel')).toHaveText('input headroom ≥ 100 mV');
+  await sat.locator('[data-note-toggle="input-sat-margin"]').click();
+  await expect(sp.locator('[data-note="input-sat-margin"]')).toContainText('relation min(');
+  // A check over a name reads as written.
+  await expect(sp.locator('.srules tr:has([data-note-toggle="gain-spec"]) td.rel')).toHaveText(
+    /^Av ≥ Av/,
+  );
+
+  // A field shows its value with the prefix only; its label carries the unit.
+  await expect(sp.locator('.svar[data-param="CL"] .num')).toHaveValue('2 p');
+  await expect(sp.locator('.svar[data-param="CL"]')).toContainText('F');
+
+  // The two blocks the same polarity finding is about are named on one line.
+  const warns = sp.locator('[data-warnings] .pwarn');
+  await expect(warns.filter({ hasText: 'names no device' })).toHaveCount(1);
+  await expect(warns.filter({ hasText: 'names no device' })).toHaveText(
+    /^blocks "ldr" and "ld": each names no device, so it is sized on its parent's table/,
+  );
+
+  // The corners checkbox names each corner it counts: both ends and the design value.
+  await expect(sp.locator('[data-corner-axis="CM_dc"]')).toHaveText(
+    'CM_dc at 1 V, 1.1 V (design) and 1.35 V',
+  );
+});
+
+test('sensitivity: the margin column names its unit and reads one way; values carry no unit', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await loadDemo(page);
+  const sp = await fiveT(page);
+  await sp.getByRole('button', { name: 'sensitivities' }).click();
+  const sens = sp.locator('[data-sensitivity-view]');
+  await expect(sens).toBeVisible({ timeout: 60_000 });
+  // The limiting check is the offset, in volts: the head says so, and every cell is three
+  // significant figures and a prefix.
+  await expect(sens.locator('[data-margin-head]')).toHaveText('margin (V), +1 %');
+  const steps = await sens.locator('td[data-margin-step]').allInnerTexts();
+  expect(steps.length).toBeGreaterThan(0);
+  for (const s of steps.filter(Boolean)) expect(s).toMatch(/^[+−][\d.]+( [fpnµmkMG])?$/);
+  for (const s of steps.filter(Boolean))
+    expect(s.replace(/[^\d]/g, '').replace(/^0+/, '').length).toBeLessThanOrEqual(3);
+  // The knob's value and step read as its field does: the prefix only, the unit by the knob.
+  const tail = sens.locator('tr[data-knob="I_tail"]');
+  await expect(tail.locator('td[data-value]')).toHaveText('20 µ');
+  await expect(tail.locator('td').first()).toContainText('tail current');
+  await expect(tail.locator('td').first()).toContainText('A');
+});
+
+test('corners: over several conditions the list names every corner the count counts', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page
+    .locator('.load input[type=file]')
+    .setInputFiles(['e2e/fixtures/demo.mostab.csv', 'e2e/fixtures/demo-ss.mostab.csv']);
+  await confirmImport(page);
+  await selectCondition(page, 'tt');
+  const sp = await fiveT(page);
+  await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
+  const count = sp.locator('[data-compliance]');
+  await expect(count).toHaveText(/^Complies at \d+ of 6 corners/);
+  // Three at the condition shown, three under the other, each group named by its condition.
+  await expect(sp.locator('.sedge')).toHaveCount(6);
+  await expect(sp.locator('[data-corners-at]')).toHaveCount(1);
+  await expect(sp.locator('[data-corners-at] .sedge[data-design-point]')).toHaveCount(1);
+  await expect(sp.locator('[data-corners-at] .sedge[data-range-end]')).toHaveCount(2);
+});
