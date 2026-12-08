@@ -329,6 +329,7 @@
     vals: readonly number[],
     unit: string,
     conv?: DisplayConversion,
+    room?: (a: string, b: string) => number,
   ): { unit: string; ticks: { at: number; text: string; edge: '' | 'lo' | 'hi' }[] } {
     const n = vals.length;
     const shown = conv ? vals.map(conv.to) : [...vals];
@@ -361,8 +362,7 @@
     const pos = at.map((t) => (span > 0 ? posOf(t) : 0.5));
     const texts = formatAxisTicks(at);
     // Round ticks in a display unit fall unevenly over the cells (dB over cells even in V/V); one
-    // that lands within a tenth of the axis of the tick before it is left out, so labels never
-    // crowd. Even ticks over three or more cells are never that close.
+    // whose label would crowd the label before it, as drawn, is left out.
     const ticks = at
       .map((_, i) => ({
         at: pos[i],
@@ -373,13 +373,28 @@
       .sort((p, q) => p.at - q.at);
     const kept: typeof ticks = [];
     for (const t of ticks)
-      if (!kept.length || t.at - kept[kept.length - 1].at >= 1 / 10) kept.push(t);
+      if (
+        !kept.length ||
+        !room ||
+        t.at - kept[kept.length - 1].at >= room(kept[kept.length - 1].text, t.text)
+      )
+        kept.push(t);
     return { unit: title, ticks: kept };
   }
   // The unit as the sweep chart's title spells it (Ω, √Hz); a pure number has none.
   const titleUnit = (u: string): string => (!u || u === '1' ? '' : spellUnit(u));
-  const xAxis = $derived(axisOf(map.x, titleUnit(map.unitX), convX));
-  const yAxis = $derived(axisOf(map.y, titleUnit(map.unitY), convY));
+  // The plane's drawn size, so tick labels are spaced by the room they take: side by side across
+  // (about 7 px a character at the ticks' size, and a gap), a line apart up.
+  let planeW = $state(0);
+  let planeH = $state(0);
+  const xAxis = $derived(
+    axisOf(map.x, titleUnit(map.unitX), convX, (a, b) =>
+      planeW ? ((a.length + b.length) * 3.5 + 10) / planeW : 1 / 10,
+    ),
+  );
+  const yAxis = $derived(
+    axisOf(map.y, titleUnit(map.unitY), convY, () => (planeH ? 16 / planeH : 1 / 10)),
+  );
 
   /** A legend swatch painted as the map paints that cell. */
   function swatch(
@@ -449,6 +464,8 @@
     <canvas
       class="cells smapc"
       bind:this={canvas}
+      bind:clientWidth={planeW}
+      bind:clientHeight={planeH}
       data-map-verdicts={counts}
       data-map-looks={looks}
       data-design-cell={designCell ? `${designCell.xi},${designCell.yi}` : ''}

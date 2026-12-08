@@ -667,11 +667,18 @@ export class ChartAdapter {
       // In the gutter the name stands alone, and the clip is marked inside the plot, at its corner.
       if (exit.x >= right - 1) side.push({ i, exitX: exit.x, exitY: exit.y, y: exit.y, clip });
       else edge.push({ i, exitX: exit.x, exitY: exit.y, up: exit.y <= topY + 1, clip });
+      // A line that comes into view through the top or bottom is named there too, with its clip.
+      const entry = this.clipNotes ? this.entryOf(self, i) : null;
+      if (entry && entry.x > bbox.left + 1)
+        edge.push({
+          i,
+          exitX: entry.x,
+          exitY: entry.y,
+          up: entry.clip === 'above',
+          clip: this.clipNotes![entry.clip],
+        });
     }
-    // Labels that cannot be set apart inside the plot's height are left to the legend.
     if (!side.length && !edge.length) return false;
-    if (side.length * gap > bbox.height) return false;
-    placeApart(side, gap, topY + gap / 2, bottomY - gap / 2);
     ctx.save();
     ctx.font = font;
     ctx.textBaseline = 'middle';
@@ -681,6 +688,7 @@ export class ChartAdapter {
       labelY: number;
       exitY: number;
       leader: boolean;
+      clear?: boolean;
     }[] = [];
     const leaderTo = (i: number, fx: number, fy: number, tx: number, ty: number): void => {
       ctx.strokeStyle = this.colorAt(i);
@@ -703,60 +711,166 @@ export class ChartAdapter {
       ctx.lineTo(x + 12 * dpr, y);
       ctx.stroke();
     };
-    // The gutter.
+    const muted = (text: string, x: number, y: number): void => {
+      ctx.save();
+      ctx.font = cornerFont;
+      ctx.textAlign = 'left';
+      ctx.lineWidth = 3 * dpr;
+      ctx.setLineDash([]);
+      ctx.strokeStyle = this.tok.bg;
+      ctx.strokeText(text, x, y);
+      ctx.fillStyle = this.tok.muted;
+      ctx.fillText(text, x, y);
+      ctx.restore();
+    };
+    const cornerFont = `${(END_LABEL_FONT_PX - 1.5) * dpr}px system-ui, sans-serif`;
+    const widthIn = (text: string, f: string): number => {
+      ctx.save();
+      ctx.font = f;
+      const w = ctx.measureText(text).width;
+      ctx.restore();
+      return w;
+    };
+
+    // Inside the plot each label sits as near its anchor as it can while clearing every drawn line
+    // and every label already placed: along its edge's first row, else a row inward, joined to its
+    // anchor by a leader whenever it moved. Corner marks are placed first, from the right edge.
+    const left = bbox.left;
+    const paths = this.drawnPaths(self);
+    const boxes: { x0: number; x1: number; y0: number; y1: number }[] = [];
+    const maxRow = Math.max(0, Math.floor(bbox.height / 2 / gap) - 1);
+    const step = 6 * dpr;
+    type Spot = {
+      from: number;
+      row: number;
+      y: number;
+      y0: number;
+      y1: number;
+      hits: number;
+      cost: number;
+    };
+    /** The clearest spot for a label w wide and `lines` rows tall, anchored at ax on an edge; y is
+     *  its first row's middle. */
+    const spot = (ax: number, w: number, up: boolean, lines = 1): Spot | null => {
+      let best: Spot | null = null;
+      const lo = left + 2 * dpr;
+      const hi = right - 2 * dpr - w;
+      if (hi < lo) return null;
+      for (let row = 0; row <= maxRow; row++) {
+        const y = up ? topY + gap / 2 + row * gap : bottomY - gap / 2 - (row + lines - 1) * gap;
+        const y0 = y - gap / 2 + dpr;
+        const y1 = y + (lines - 0.5) * gap - dpr;
+        for (let d = 0; d * step <= bbox.width; d++) {
+          for (const sign of d ? [1, -1] : [1]) {
+            const from = Math.min(hi, Math.max(lo, ax + sign * d * step));
+            const cost = Math.abs(from - ax) / dpr + row * 40;
+            if (best && best.hits === 0 && cost >= best.cost) continue;
+            const box = { x0: from, x1: from + w, y0, y1 };
+            const over = boxes.some(
+              (b) => b.x0 < box.x1 && box.x0 < b.x1 && b.y0 < box.y1 && box.y0 < b.y1,
+            );
+            const hits = (over ? 1000 : 0) + paths.filter((ps) => pathHitsBox(ps, box)).length;
+            if (!best || hits < best.hits || (hits === best.hits && cost < best.cost))
+              best = { from, row, y, y0, y1, hits, cost };
+          }
+        }
+      }
+      return best;
+    };
+    const take = (at: Spot, w: number): void => {
+      boxes.push({ x0: at.from, x1: at.from + w, y0: at.y0, y1: at.y1 });
+    };
+
+    // A gutter line's clip is said once per corner, by a mark just inside the plot.
+    const corners: { up: boolean; clip: string }[] = [];
+    for (const { exitY, clip } of side) {
+      const up = exitY <= topY + 1;
+      if (clip && !corners.some((c) => c.up === up)) corners.push({ up, clip });
+    }
+    for (const { up, clip } of corners) {
+      const w = widthIn(clip, cornerFont) + 6 * dpr;
+      const at = spot(right - 2 * dpr - w, w, up);
+      if (!at) continue;
+      take(at, w);
+      muted(clip, at.from + 3 * dpr, at.y);
+    }
+
+    // Edge labels: on one row, else with the clip under the name on a second; one that clears no
+    // spot inside the plot goes to the gutter, its clip on the row under its name.
+    type Inside = { e: (typeof edge)[number]; at: Spot; two: boolean };
+    const inside: Inside[] = [];
+    type Row = {
+      i: number;
+      exitX: number;
+      exitY: number;
+      y: number;
+      clip?: string;
+      note?: boolean;
+    };
+    const gutter: Row[] = side.map((r) => ({ ...r }));
+    for (const e of edge.sort((a, b) => a.exitX - b.exitX)) {
+      const name = this.endText(e.i);
+      const w1 = 20 * dpr + ctx.measureText(named(e.i, e.clip)).width;
+      let at = spot(e.exitX + 4 * dpr, w1, e.up);
+      let two = false;
+      if (e.clip && (!at || at.hits > 0)) {
+        const w2 = 20 * dpr + Math.max(ctx.measureText(name).width, widthIn(e.clip, cornerFont));
+        const alt = spot(e.exitX + 4 * dpr, w2, e.up, 2);
+        if (alt && (!at || alt.hits < at.hits)) [at, two] = [alt, true];
+      }
+      if (at && at.hits === 0) {
+        take(
+          at,
+          two
+            ? 20 * dpr + Math.max(ctx.measureText(name).width, widthIn(e.clip ?? '', cornerFont))
+            : w1,
+        );
+        inside.push({ e, at, two });
+      } else {
+        gutter.push({ i: e.i, exitX: e.exitX, exitY: e.exitY, y: e.exitY, clip: e.clip });
+        if (e.clip)
+          gutter.push({
+            i: e.i,
+            exitX: e.exitX,
+            exitY: e.exitY,
+            y: e.exitY + 0.01,
+            clip: e.clip,
+            note: true,
+          });
+      }
+    }
+
+    // The gutter: labels set apart by the least movement, each joined to its exit by a leader
+    // where it moved. Labels that cannot be set apart inside the plot's height are left to the
+    // legend.
+    if (gutter.length * gap > bbox.height) {
+      ctx.restore();
+      return false;
+    }
+    placeApart(gutter, gap, topY + gap / 2, bottomY - gap / 2);
     const x0 = right + 6 * dpr;
     const maxText = (END_LABEL_MAX_GUTTER - 26) * dpr;
     ctx.textAlign = 'left';
-    const corners: { up: boolean; clip: string }[] = [];
-    for (const { i, exitY, y, clip } of side) {
-      const leader = Math.abs(y - exitY) > 2 * dpr;
-      if (leader) leaderTo(i, right, exitY, x0 - 2 * dpr, y);
+    for (const { i, exitX, exitY, y, clip, note } of gutter) {
+      if (note) {
+        muted(fitText(ctx, clip ?? '', maxText), x0 + 16 * dpr, y);
+        continue;
+      }
+      const fromEdge = exitX < right - 1;
+      const leader = fromEdge || Math.abs(y - exitY) > 2 * dpr;
+      if (leader) leaderTo(i, fromEdge ? exitX : right, exitY, x0 - 2 * dpr, y);
       swatch(i, x0, y);
       ctx.fillStyle = this.tok.ink;
       ctx.fillText(fitText(ctx, this.endText(i), maxText), x0 + 16 * dpr, y);
-      const up = exitY <= topY + 1;
-      if (clip && !corners.some((c) => c.up === up)) corners.push({ up, clip });
       placed.push({ name: this.endText(i), clip, labelY: y / dpr, exitY: exitY / dpr, leader });
     }
-    // The edges: each label starts just past its line's exit; labels that would overlap along an
-    // edge step inward a row at a time, each joined to its exit by a short leader.
-    const rows: { row: number; from: number; to: number }[][] = [];
-    // A gutter line's clip is said once per corner, just inside the plot where the line leaves, on
-    // the first row of that edge; edge labels step past it as they step past each other.
-    const cornerFont = `${(END_LABEL_FONT_PX - 1.5) * dpr}px system-ui, sans-serif`;
-    for (const { up, clip } of corners) {
-      ctx.save();
-      ctx.font = cornerFont;
-      const w = ctx.measureText(clip).width;
-      const key = up ? 0 : 1;
-      rows[key] ??= [];
-      const taken = rows[key];
-      let row = 0;
-      while (taken.some((t) => t.row === row)) row++;
-      taken.push({ row, from: right - 4 * dpr - w - 6 * dpr, to: right });
-      const cy = up ? topY + gap / 2 + row * gap : bottomY - gap / 2 - row * gap;
-      ctx.textAlign = 'right';
-      ctx.lineWidth = 3 * dpr;
-      ctx.strokeStyle = this.tok.bg;
-      ctx.strokeText(clip, right - 4 * dpr, cy);
-      ctx.fillStyle = this.tok.muted;
-      ctx.fillText(clip, right - 4 * dpr, cy);
-      ctx.restore();
-    }
-    for (const e of edge.sort((a, b) => a.exitX - b.exitX)) {
-      const text = named(e.i, e.clip);
-      const w = 16 * dpr + ctx.measureText(text).width;
-      const from = Math.min(e.exitX + 4 * dpr, right - w);
-      let row = 0;
-      const key = e.up ? 0 : 1;
-      rows[key] ??= [];
-      const taken = rows[key];
-      while (taken.some((t) => t.row === row && t.from < from + w && from < t.to)) row++;
-      taken.push({ row, from, to: from + w + 6 * dpr });
-      const y = e.up ? topY + gap / 2 + row * gap : bottomY - gap / 2 - row * gap;
-      const leader = row > 0;
+
+    for (const { e, at, two } of inside) {
+      const { from, y } = at;
+      const text = two ? this.endText(e.i) : named(e.i, e.clip);
+      const leader = Math.abs(from - (e.exitX + 4 * dpr)) > 2 * dpr || at.row > 0;
       if (leader) leaderTo(e.i, e.exitX, e.exitY, from, y);
-      // A halo in the ground colour keeps the words legible over the lines beneath.
+      // A halo in the ground colour keeps the words legible over the grid beneath.
       swatch(e.i, from, y);
       ctx.lineWidth = 3 * dpr;
       ctx.setLineDash([]);
@@ -764,7 +878,15 @@ export class ChartAdapter {
       ctx.strokeText(text, from + 16 * dpr, y);
       ctx.fillStyle = this.tok.ink;
       ctx.fillText(text, from + 16 * dpr, y);
-      placed.push({ name: text, clip: e.clip, labelY: y / dpr, exitY: e.exitY / dpr, leader });
+      if (two && e.clip) muted(e.clip, from + 16 * dpr, y + gap);
+      placed.push({
+        name: named(e.i, e.clip),
+        clip: e.clip,
+        labelY: y / dpr,
+        exitY: e.exitY / dpr,
+        leader,
+        clear: true,
+      });
     }
     ctx.restore();
     this.el.dataset.clipMarks = JSON.stringify(corners.map((c) => c.clip));
@@ -809,6 +931,62 @@ export class ChartAdapter {
     const t = (edge - a) / (b - a);
     const x = (xs[j] as number) + t * ((xs[j + 1] as number) - (xs[j] as number));
     return { ...at(x, edge), clip: b > hi ? 'above' : 'below' };
+  }
+
+  /**
+   * Where a line first comes into the plot through its top or bottom edge, in canvas pixels, with
+   * the edge it crosses; none for a line whose first drawn value is inside the plot, or that never
+   * comes into it.
+   */
+  private entryOf(
+    self: uPlot,
+    i: number,
+  ): { x: number; y: number; clip: 'above' | 'below' } | null {
+    const xs = self.data[0];
+    const col = self.data[i + 1];
+    const lo = self.scales.y.min as number;
+    const hi = self.scales.y.max as number;
+    let k = 0;
+    while (k < col.length && (col[k] == null || !Number.isFinite(col[k] as number))) k++;
+    if (k >= col.length) return null;
+    const first = col[k] as number;
+    if (first >= lo && first <= hi) return null;
+    let j = k;
+    while (j < col.length && col[j] != null && ((col[j] as number) > hi || (col[j] as number) < lo))
+      j++;
+    if (j >= col.length || col[j] == null || j === 0) return null;
+    const a = col[j - 1] as number;
+    const b = col[j] as number;
+    const edge = a > hi ? hi : lo;
+    const t = (edge - a) / (b - a);
+    const x = (xs[j - 1] as number) + t * ((xs[j] as number) - (xs[j - 1] as number));
+    return {
+      x: self.valToPos(x, 'x', true),
+      y: self.valToPos(edge, 'y', true),
+      clip: a > hi ? 'above' : 'below',
+    };
+  }
+
+  /** Every shown line as drawn, in canvas pixels, one polyline per unbroken run of values. */
+  private drawnPaths(self: uPlot): number[][] {
+    const xs = self.data[0];
+    const out: number[][] = [];
+    for (let s = 1; s < self.series.length; s++) {
+      if (self.series[s].show === false) continue;
+      const col = self.data[s];
+      let run: number[] = [];
+      for (let k = 0; k < col.length; k++) {
+        const v = col[k];
+        if (v == null || !Number.isFinite(v)) {
+          if (run.length >= 4) out.push(run);
+          run = [];
+          continue;
+        }
+        run.push(self.valToPos(xs[k] as number, 'x', true), self.valToPos(v, 'y', true));
+      }
+      if (run.length >= 4) out.push(run);
+    }
+    return out;
   }
 
   private emitCursor(self: uPlot): void {
@@ -956,6 +1134,48 @@ function sameDashes(a: (number[] | null)[], b: (number[] | null)[]): boolean {
       if (x !== y) return false;
     } else if (x.length !== y.length || x.some((v, k) => v !== y[k])) {
       return false;
+    }
+  }
+  return true;
+}
+
+/** Whether a polyline (x, y pairs) crosses or enters a box. */
+export function pathHitsBox(
+  ps: number[],
+  b: { x0: number; x1: number; y0: number; y1: number },
+): boolean {
+  for (let k = 0; k + 3 < ps.length; k += 2)
+    if (segmentHitsBox(ps[k], ps[k + 1], ps[k + 2], ps[k + 3], b)) return true;
+  return false;
+}
+
+/** Whether a segment crosses or enters a box (Liang–Barsky clipping). */
+function segmentHitsBox(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  b: { x0: number; x1: number; y0: number; y1: number },
+): boolean {
+  if (Math.max(x1, x2) < b.x0 || Math.min(x1, x2) > b.x1) return false;
+  if (Math.max(y1, y2) < b.y0 || Math.min(y1, y2) > b.y1) return false;
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  let t0 = 0;
+  let t1 = 1;
+  for (const [p, q] of [
+    [-dx, x1 - b.x0],
+    [dx, b.x1 - x1],
+    [-dy, y1 - b.y0],
+    [dy, b.y1 - y1],
+  ]) {
+    if (p === 0) {
+      if (q < 0) return false;
+    } else {
+      const r = q / p;
+      if (p < 0) t0 = Math.max(t0, r);
+      else t1 = Math.min(t1, r);
+      if (t0 > t1) return false;
     }
   }
   return true;
