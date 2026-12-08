@@ -1947,6 +1947,9 @@ export interface SimplifiedReport {
    *  values are not used. */
   outcome: 'found' | 'not-found' | 'not-separated' | 'order-failed';
   items: Item[];
+  /** Each of the sheet's own solved params, as the simplified circuit found it. A root within its
+   *  search's tolerance of zero, where zero lies inside the range searched, reads 0 here; its
+   *  search item keeps the root itself, which is where the full circuit starts. */
   values: Record<string, number>;
   /** The unit of each value that has one, by the same name. */
   units?: Record<string, string>;
