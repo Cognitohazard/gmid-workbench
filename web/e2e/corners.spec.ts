@@ -382,7 +382,7 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   // Every check row says where that check is tightest over the points measured: the gain target
   // is missed where the design is held, at its own operating point.
   await expect(sp.locator('[data-worst-at="gain-spec"]')).toContainText(
-    /^worst −\d+\u00a0% at ss · −40\u00a0°C$/,
+    /^worst −\d+\u00a0% at ss\u00a0·\u00a0−40\u00a0°C$/,
   );
   // The tightest margin over the set names its check; no hard check sits exactly on its limit
   // here, so the line names none.

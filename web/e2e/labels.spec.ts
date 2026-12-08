@@ -320,7 +320,7 @@ test('a held design that complies with a corner open says its requirements hold 
   // design values, and the open corner is said apart.
   const lead = sp.locator('[data-verdict-sentence] .slead');
   await expect(lead).toContainText(
-    /^Compliant at ss · −40\u00a0°C, with the hardware sized at tt: every requirement holds with its design values\./,
+    /^Compliant at ss\u00a0·\u00a0−40\u00a0°C, with the hardware sized at tt: every requirement holds with its design values\./,
   );
   await expect(lead).not.toContainText('design point');
   await expect(lead.locator('[data-open-corner]')).toHaveText(
