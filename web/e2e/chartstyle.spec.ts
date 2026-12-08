@@ -17,13 +17,14 @@ type EndLabel = {
   noteColor?: string;
 };
 
-/** Each line is named once in the gutter: no name stands there twice. */
-function onceInGutter(placed: EndLabel[]): void {
-  const names = placed.filter((p) => !p.box).map((p) => p.name);
+/** Each line is named once in the chart, inside the plot or in the gutter: no name, its clip
+ *  words aside, stands twice. */
+function onceInChart(placed: EndLabel[]): void {
+  const names = placed.map((p) => p.name.split(',')[0]);
   for (const n of new Set(names))
     expect(
       names.filter((m) => m === n),
-      `${n} in the gutter`,
+      `${n} in the chart`,
     ).toHaveLength(1);
 }
 
@@ -384,7 +385,7 @@ test('margin chart: the level physical limits are drawn as one line, the others 
     (await sp.locator('.pchart').getAttribute('data-end-labels')) ?? '[]',
   ) as EndLabel[];
   shortInside(placed);
-  onceInGutter(placed);
+  onceInChart(placed);
   expect(placed.length).toBeGreaterThanOrEqual(8);
   for (const p of placed.filter((p) => p.clear !== undefined))
     expect(p.clear, `${p.name} clears every line`).toBe(true);
@@ -396,11 +397,15 @@ test('margin chart: the level physical limits are drawn as one line, the others 
   // Slew rate is clipped at the top of the plot, and its name says so.
   const slew = placed.find((p) => p.name.startsWith('slew rate'))!;
   expect(slew.name).toBe('slew rate, above 100\u00a0%');
-  // Noise comes up from below −100 % and ends at the right edge: it is named once in the gutter,
-  // at its end.
-  expect(placed.filter((p) => !p.box && p.name === 'noise')).toHaveLength(1);
-  // Offset comes into view from below −100 %, and is named there too.
-  expect(placed.map((p) => p.name)).toContain('offset, below −100\u00a0%');
+  // Noise and offset come up from below −100 % and end at the right edge: each is named once, at
+  // its end in the gutter, its clip on the row under its name.
+  for (const n of ['noise', 'offset']) {
+    const at = placed.filter((p) => p.name.split(',')[0] === n);
+    expect(at, n).toHaveLength(1);
+    expect(at[0].box, `${n} is named in the gutter`).toBeUndefined();
+    expect(at[0].clip).toBe('below −100\u00a0%');
+    expect(at[0].noteY).toBeDefined();
+  }
   // A gutter label keeps its bare name, and its clip is said on the row under it.
   const gutterClipped = placed.filter((p) => p.clip && !p.name.endsWith(p.clip));
   expect(gutterClipped.length).toBeGreaterThan(0);
@@ -431,7 +436,7 @@ test('margin chart: a narrow plot still carries two or more x ticks', async ({ p
   await expect(chart).toHaveAttribute('data-end-labels', /slew rate/);
   const placed = JSON.parse((await chart.getAttribute('data-end-labels')) ?? '[]') as EndLabel[];
   shortInside(placed);
-  onceInGutter(placed);
+  onceInChart(placed);
   for (const p of placed.filter((p) => p.clear !== undefined))
     expect(p.clear, `${p.name} clears every line`).toBe(true);
   // No leader runs along a value inside the plot, where it would read as a line: a leader may
@@ -578,7 +583,7 @@ test('margin chart: a full margin keeps the leaders of the higher kinds; the res
   await expect(chart).toHaveAttribute('data-end-labels', /"ticked":true/, { timeout: 60_000 });
   const placed = JSON.parse((await chart.getAttribute('data-end-labels')) ?? '[]') as EndLabel[];
   shortInside(placed);
-  onceInGutter(placed);
+  onceInChart(placed);
   const kindOf = (p: EndLabel): number => rank[p.name.split(' ')[0]];
   // Lines sent to the gutter from the top: four keep a leader through the margin, the rest end in
   // a tick, and no line that ticks outranks one that keeps its leader.
@@ -605,4 +610,75 @@ test('margin chart: a full margin keeps the leaders of the higher kinds; the res
   expect((await box())[1]).toBe(top);
   // Each leader keeps 8 px of clear ground above the plot.
   for (const l of led) expect(top - l.route![3], `${l.name}'s run`).toBeGreaterThanOrEqual(8);
+});
+
+test('margin chart: where the names fall back to the key, the key says each clip and the ticks stay', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 400, height: 900 });
+  await page.goto('/');
+  await loadDemo(page);
+  // Eleven checks that leave through the top in turn: more names than the plot and the gutter
+  // hold, so they fall back to the key, all of them.
+  const kinds = [
+    'spec',
+    'advisory',
+    'physical',
+    'spec',
+    'physical',
+    'advisory',
+    'spec',
+    'physical',
+    'advisory',
+    'physical',
+    'spec',
+  ] as const;
+  const checks = kinds.map((kind, k) => ({
+    n: String.fromCharCode(97 + k),
+    kind,
+    g: (30 + 8 * k) * 1e-6,
+  }));
+  await page.locator('.load input[type=file]').setInputFiles({
+    name: 'margin-crowded.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(
+      JSON.stringify({
+        title: 'Margin crowded',
+        polarity: 'n',
+        formatVersion: 2,
+        params: [
+          { name: 'L', value: 5e-7 },
+          { name: 'Ib', value: 1e-5, min: 2e-6, max: 5e-5, unit: 'A' },
+          ...checks.map((c) => ({ name: 'g' + c.n, value: c.g, unit: 'S', role: 'spec' })),
+        ],
+        givens: { L: 'L', id: 'Ib', gm_id: '12', vds: '0.9' },
+        nodes: { d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
+        levels: { out: '0.9' },
+        ports: ['in'],
+        equations: [{ name: 'G', expr: 'gm' }],
+        checks: checks.map((c) => ({
+          id: 'chk_' + c.n,
+          label: `check ${c.n.toUpperCase()}`,
+          kind: c.kind,
+          lhs: 'G',
+          op: '>=',
+          rhs: 'g' + c.n,
+        })),
+      }),
+    ),
+  });
+  await addSheet(page);
+  const sp = page.locator('.grid .panel').last();
+  await pickSheet(sp, 'Margin crowded');
+  await sp.locator('.swsel select').first().selectOption('Ib');
+  const chart = sp.locator('.pchart');
+  // The names fall back to the key, and each clip is still marked where it happens.
+  await expect(chart).toHaveAttribute('data-clip-ticks', /^[1-9]\d*$/, { timeout: 60_000 });
+  await expect(chart).toHaveAttribute('data-end-labels', '');
+  expect(Number(await chart.getAttribute('data-clip-ticks'))).toBe(checks.length);
+  // Every check's key entry says its clip.
+  const items = sp.locator('.skey .kitem[data-check^="chk_"]');
+  await expect(items).toHaveCount(checks.length);
+  for (const item of await items.all())
+    await expect(item.locator('[data-clip]')).toHaveText(/above 100 %/);
 });

@@ -1854,6 +1854,22 @@
   // fall outside the window, so every feasibility edge survives; the data stays true (the chart
   // clips the view, the numbers are not clamped) and the checks table carries exact values.
   const MARGIN_CLIP = 100;
+  /** Where a margin line leaves the window, as its key says it: "above 100 %" or "below −100 %",
+   *  both in the order the line makes them; '' where it stays inside. The chart's end labels say
+   *  the same where they are drawn; the key says it always, so it carries every clip where the
+   *  names fall back to it. */
+  const clipsOf = (pct: readonly (number | null)[]): string => {
+    const above = pct.findIndex((m) => m != null && m * 100 > MARGIN_CLIP);
+    const below = pct.findIndex((m) => m != null && m * 100 < -MARGIN_CLIP);
+    const said = [
+      { at: above, text: `above ${MARGIN_CLIP} %` },
+      { at: below, text: `below −${MARGIN_CLIP} %` },
+    ].filter((c) => c.at >= 0);
+    return said
+      .sort((a, b) => a.at - b.at)
+      .map((c) => c.text)
+      .join(', ');
+  };
   /** One style per drawn line, in the order the chart strokes them; the key reads the same. */
   const lineStyles = $derived.by((): LineStyle[] => {
     if (!swept) return [];
@@ -4554,6 +4570,7 @@
                 <span class="klabel">{g.label}</span>
                 {#each members as { r, i } (i)}
                   {@const flat = levelLine(r.marginPct)}
+                  {@const clips = clipsOf(r.marginPct)}
                   <span
                     class="kitem"
                     class:req={r.kind === 'spec'}
@@ -4564,7 +4581,10 @@
                     title={flat ? `${seriesLabel(r)} does not move with ${active}` : undefined}
                     data-folded={folded.hidden.has(i) ? '' : undefined}
                     >{#if !folded.hidden.has(i)}<i style={swatchStyle(lineStyles[i])}
-                      ></i>{/if}{seriesLabel(r)}{#if flat}&nbsp;·&nbsp;level{/if}</span
+                      ></i>{/if}{seriesLabel(r)}{#if flat}&nbsp;·&nbsp;level{/if}{#if clips}<span
+                        class="kclip"
+                        data-clip={clips}>&nbsp;·&nbsp;{clips}</span
+                      >{/if}</span
                   >
                 {/each}
               </span>
@@ -5907,6 +5927,9 @@
   }
   .kitem {
     white-space: nowrap;
+  }
+  .kclip {
+    color: var(--muted);
   }
   .kitem i {
     flex: none;

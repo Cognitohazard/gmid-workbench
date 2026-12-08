@@ -208,15 +208,22 @@ export type ExitFate = 'side' | 'inside' | 'gutter';
 /**
  * What becomes of the label where a line comes into view through an edge, given where its exit
  * label went (none where the line has no exit label) and whether the entry has a clear spot
- * inside the plot. A line is named once in the gutter and takes at most one margin lane, so an
- * entry never goes to the gutter: it is named inside the plot where it has room (`inside`), and a
- * line that crosses an edge at both ends is named at one of them, its exit unless only its entry
- * has room (`replace`: the entry is named, the exit's gutter label goes). Else `drop`.
+ * inside the plot. A line is named once in the chart, so an entry is named only where its line
+ * has no other name: in place of an exit label that had to go to the gutter (`replace`), or where
+ * there is none (`inside`), and only where it has room inside the plot. Else `drop`: the line is
+ * named at its exit, at its end or inside the plot.
  */
 export function entryFate(
   exit: ExitFate | undefined,
   entryHasRoom: boolean,
 ): 'inside' | 'replace' | 'drop' {
-  if (!entryHasRoom || exit === 'inside') return 'drop';
+  if (!entryHasRoom || exit === 'inside' || exit === 'side') return 'drop';
   return exit === 'gutter' ? 'replace' : 'inside';
+}
+
+/** The clips a line makes, where it comes into view and where it leaves, said once: both where
+ *  they differ, in the order the line makes them. */
+export function joinClips(entry?: string, exit?: string): string | undefined {
+  if (entry && exit && entry !== exit) return `${entry}, ${exit}`;
+  return exit ?? entry;
 }
