@@ -147,7 +147,7 @@ test('at 400 px the QA strip is one line, and the tables it names never read ali
     'nmos_demo · demo_b · tt: 1 note (4 lengths)',
     'pmos_demo · demo_b · tt: 1 note (4 lengths)',
   ]);
-  expect(names[3]).toMatch(/^nmos_demo · demo_a · ss · −40\u00a0°C: 1 note \(4 lengths\)$/);
+  expect(names[3]).toMatch(/^nmos_demo\s·\sdemo_a\s·\sss\s·\s−40\s°C: 1 note \(4 lengths\)$/);
 
   // The longest name on the bench, a condition with its temperature, still takes one line.
   await others.nth(3).click();
@@ -225,7 +225,7 @@ test('between a phone and a desktop the QA strip stays one line, and a long devi
     expect((await qa.locator('.qarow').boundingBox())!.height, `${width} px`).toBeLessThanOrEqual(
       30,
     );
-    await expect(qa.locator('[data-device] .drest')).toHaveText(/sky130A · ss · /);
+    await expect(qa.locator('[data-device] .drest')).toHaveText(/sky130A\s·\sss\s·\s/);
     expect(await whole('[data-device] .drest'), `${width} px`).toBe(true);
     expect(await whole('[data-qa-count]'), `${width} px`).toBe(true);
     // And the name never runs into the count.
@@ -236,10 +236,10 @@ test('between a phone and a desktop the QA strip stays one line, and a long devi
   // The cut name is whole in its title and in the line's accessible name.
   await expect(qa.locator('[data-device]')).toHaveAttribute(
     'title',
-    /^sky130_fd_pr__nfet_01v8_lvt · sky130A · ss · /,
+    /^sky130_fd_pr__nfet_01v8_lvt\s·\ssky130A\s·\sss\s·\s/,
   );
   await expect(qa.locator('[data-qa-toggle]')).toHaveAccessibleName(
-    /sky130_fd_pr__nfet_01v8_lvt\s*· sky130A · ss · /,
+    /sky130_fd_pr__nfet_01v8_lvt\s*·\ssky130A\s·\sss\s·\s/,
   );
   await qa.screenshot({ path: 'e2e/__screens__/qa-strip-400-long-name.png' });
 });
