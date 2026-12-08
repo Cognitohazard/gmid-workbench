@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type { DeviceTable } from '../types';
 import { evaluateSheet, runSheet } from './index';
 import { describe as describeItem } from './describe';
-import { loadLibrary, REFS, table } from './library.fixtures';
+import { loadLibrary, REFS, sheet, table } from './library.fixtures';
 import { analyzeStructure } from './structure';
 import { holdHardware } from './coverage';
 import { structuralDiodes } from './nodes';
@@ -415,6 +415,38 @@ describe('the structure gate', () => {
         ['search', 'y'],
       ]);
     }
+  });
+
+  it('leaves such a param out of the simplified circuit, whose outcome stands without it', () => {
+    // The telescopic OTA solved on its simplified circuit, with and without a solved param whose
+    // relation reads only VDD. The simplified circuit neither searches it nor reports it, so the
+    // full circuit keeps its starting values, and the param is refused once, by the full circuit.
+    const ota = sheet('otas/telescopic-cascode-ota.json');
+    const simplified = { ...ota, simplifications: ['no-channel-length-modulation'] } as SheetDoc;
+    const withZz: SheetDoc = {
+      ...simplified,
+      params: [
+        ...simplified.params,
+        { name: 'zz', value: 0.5, min: 0, max: 1, designConstraint: { lhs: 'VDD', rhs: '2' } },
+      ],
+    };
+    const base = runSheet(simplified, table, undefined, REFS);
+    const res = runSheet(withZz, table, undefined, REFS);
+    expect(base.simplified?.outcome).toBe('found');
+    expect(res.simplified?.outcome).toBe('found');
+    expect(res.simplified?.values).toEqual(base.simplified?.values);
+    expect(res.simplified?.items.some((i) => i.name === 'zz')).toBe(false);
+    expect(res.simplified?.order).toEqual(base.simplified?.order);
+    // zz is refused once, on its own item, by the full circuit; the verdict is the base sheet's.
+    expect(
+      res.items
+        ?.filter((i) => i.name === 'zz')
+        .map((i) => [i.kind, i.status, i.status === 'failed' && i.cause.kind]),
+    ).toEqual([['search', 'failed', 'not-determined']]);
+    expect(res.verdict?.verdict).toBe(base.verdict?.verdict);
+    expect(
+      res.warnings.filter((w) => w.severity === 'error' && w.message.startsWith('param "zz"')),
+    ).toHaveLength(1);
   });
 
   it('takes a pinned param as a value: what reads it is evaluated', () => {

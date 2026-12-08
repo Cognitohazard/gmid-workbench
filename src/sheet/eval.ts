@@ -5104,8 +5104,18 @@ function simplifiedReport(node: NodeRef): { report: SimplifiedReport; raw?: Shee
   };
   const covered = noted(top.declared, declarationIn(doc.simplifications, doc, []), 'sheet:');
   // The sheet's own solved params in the order the structural analysis gives under the
-  // simplification covering the sheet. A group they leave together is not searched here.
-  const sets = searchOrder(doc, covered ? [covered.name] : []);
+  // simplification covering the sheet. A group they leave together is not searched here. A param
+  // whose relation does not read it is refused by the full circuit's solve, once; here it is held
+  // at its value and left out, as no search of it would single anything out.
+  const refused = refusedParams(top);
+  const held = Object.fromEntries(
+    doc.params.flatMap((p) =>
+      refused.includes(p.name) && Number.isFinite(p.value) ? [[p.name, p.value]] : [],
+    ),
+  );
+  const sets = searchOrder(doc, covered ? [covered.name] : [])
+    .map((s) => s.filter((n) => !refused.includes(n)))
+    .filter((s) => s.length);
   const order = sets.flat();
   const together = sets.filter((s) => s.length > 1);
   if (together.length) {
@@ -5124,10 +5134,20 @@ function simplifiedReport(node: NodeRef): { report: SimplifiedReport; raw?: Shee
       },
     };
   }
-  const raw = solveNode({ ...(covered ? { ...top, covered } : top), order: sets });
+  const raw = solveNode({
+    ...(covered ? { ...top, covered } : top),
+    order: sets,
+    ...(Object.keys(held).length ? { pinned: held } : {}),
+  });
   const res = withItems(doc, withHeld(doc, raw));
-  const items = (res.items ?? []).filter((i) => i.kind === 'search' || i.kind === 'device');
-  const values = solvedValuesIn(doc, res);
+  const items = (res.items ?? []).filter(
+    (i) =>
+      (i.kind === 'search' && !(i.path.length === 0 && refused.includes(i.name))) ||
+      i.kind === 'device',
+  );
+  const values = Object.fromEntries(
+    Object.entries(solvedValuesIn(doc, res)).filter(([n]) => !refused.includes(n)),
+  );
   const found = !solveFailedIn(res) && items.every((i) => i.status === 'ok');
   // Read again from the last evaluation, a relation of the sheet's own that no longer holds was
   // moved by a search after its own: the order missed a dependency.
