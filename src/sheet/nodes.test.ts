@@ -691,6 +691,8 @@ describe('the structure gate: a wire the wiring states twice', () => {
     // A term of constants and numbers alone is a constant, however it is spelled.
     expect(twice('23*UT', 'k*T/q*23')).toEqual([]);
     expect(twice('23*UT', '-UT*(-23)')).toEqual([]);
+    // Two spellings whose values differ in the last bit are one value.
+    expect(twice('k*T*2.476/q', '2.476*UT')).toEqual([]);
     // The thermal voltage as it is usually written: a quotient of constants times a param.
     for (const V_in of [0.6, (25 * CONSTANTS.k * 300.15) / CONSTANTS.q])
       expect(twice('V_in', 'n*k*T/q', V_in), `n*k*T/q at ${V_in}`).toEqual([

@@ -1766,9 +1766,9 @@ function symbolsOf(
       !d.equations.some((e) => e.name === name)
     );
   };
-  /** One shared symbol per constant value, at twelve significant figures, so rounding cannot part
-   *  two spellings of one value. */
-  const shared = new Map<string, string>();
+  /** One shared symbol per constant value: two values that agree within a relative 1e-12 are one,
+   *  so rounding cannot part two spellings of the same constant. */
+  const shared: { value: number; symbol: string }[] = [];
   /** The form of a parsed expression. Where numbers are decisions (`literals`), every named
    *  constant is folded to its number. Then the terms made only of named constants and numbers
    *  (`UT`, `10*UT`, `k*T/q*23`, `-UT*(-23)`) are summed and moved to one shared symbol keyed by
@@ -1785,10 +1785,14 @@ function symbolsOf(
       total += t.sign * v;
     }
     if (total === 0 || !Number.isFinite(total)) return p;
-    const key = String(Number(total.toPrecision(12)));
-    let symbol = shared.get(key);
-    if (symbol === undefined) shared.set(key, (symbol = `${CONSTANT_SYMBOL}${shared.size}`));
-    literals.set(`constant ${key}`, symbol);
+    let symbol = shared.find(
+      (c) => Math.abs(c.value - total) <= 1e-12 * Math.max(Math.abs(c.value), Math.abs(total)),
+    )?.symbol;
+    if (symbol === undefined) {
+      symbol = `${CONSTANT_SYMBOL}${shared.length}`;
+      shared.push({ value: total, symbol });
+    }
+    literals.set(`constant ${symbol}`, symbol);
     p = add(
       p,
       new Map([

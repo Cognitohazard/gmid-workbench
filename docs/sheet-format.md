@@ -649,7 +649,7 @@ It reports five problems, each with its fix:
   held as a level and `0.6` given as `vgs` are two, as two typed parameters of one value are; a
   number a parent writes once is one decision wherever the child reads it. A named physical constant (`UT`, `q`, `k`) is no
   decision. A term made only of named constants and numbers (`UT`, `10*UT`, `k*T/q*23`) is a
-  constant however it is spelled: its value, to twelve significant figures, is one symbol wherever
+  constant however it is spelled: its value, to within a relative 1e-12, is one symbol wherever
   it is written, so `23*UT` and `k*T/q*23` cancel, and a number written against it is a decision of
   its own. In a product or a quotient with a parameter (`n*UT`, `n*k*T/q`) a constant is a number,
   and the term a decision through the parameter. `T` and `UT` are the values of the table each
