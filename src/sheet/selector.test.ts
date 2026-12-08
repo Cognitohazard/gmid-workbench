@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { signedMirrorDemo } from '../demo';
-import { REFS, sheet, table, twoWayVgs } from './library.fixtures';
+import { REFS, loadLibrary, sheet, table, twoWayVgs } from './library.fixtures';
 import { evaluateSheet, runSheet } from './index';
 import { describe as describeItem, lineText, verdictText } from './describe';
 import type { DeviceTable } from '../types';
@@ -83,6 +83,29 @@ describe('an axis-sign selector read from its table', () => {
     expect(said?.fix && lineText(said.fix)).toBe(
       'Load a table of part ld whose gate voltages run one way.',
     );
+  });
+});
+
+describe('every library sheet with a selector, its p devices on a signed table', () => {
+  it('gives the same result whatever the sheet types, since the table sets the selector', () => {
+    // The table's sign reaches what is read before the evaluation as well (the wiring's search
+    // ranges), not only the evaluation's own values.
+    const withSelectors = loadLibrary().filter(({ doc }) =>
+      doc.params.some((p) => p.convention === 'axis-sign'),
+    );
+    expect(withSelectors.length).toBeGreaterThan(5);
+    for (const { file, doc } of withSelectors) {
+      const at = (v: number) => {
+        const typed: SheetDoc = {
+          ...doc,
+          params: doc.params.map((p) => (p.convention === 'axis-sign' ? { ...p, value: v } : p)),
+          blocks: doc.blocks?.map((b) => (b.doc?.polarity === 'p' ? { ...b, device: 'p' } : b)),
+        };
+        const res = runSheet(typed, table, (id) => (id === 'p' ? pmos : undefined), REFS);
+        return { verdict: res.verdict?.verdict, values: res.values, ranges: res.ranges };
+      };
+      expect(at(-1), file).toEqual(at(1));
+    }
   });
 });
 

@@ -41,9 +41,9 @@ import {
   joinProvide,
   constraintIssue,
   constrained,
-  andList,
   deviceName,
-  type SelectorDevice,
+  selectorText,
+  signText,
   type SelectorSource,
   drainProblem,
   engineChecks,
@@ -1485,6 +1485,10 @@ const SELECTOR_SOURCES = new WeakMap<
 
 function selectorSourcesOf(node: NodeRef): SelectorSource[] {
   const { doc, table, resolveDevice } = node;
+  // A document the evaluation already set from its tables keeps the sources read from the one the
+  // sheet wrote, so the note still says what the sheet typed.
+  const written = WRITTEN_SOURCES.get(doc);
+  if (written) return written;
   let byTable = SELECTOR_SOURCES.get(doc);
   if (!byTable) SELECTOR_SOURCES.set(doc, (byTable = new WeakMap()));
   let byResolver = byTable.get(table ?? NO_KEY);
@@ -1495,36 +1499,77 @@ function selectorSourcesOf(node: NodeRef): SelectorSource[] {
   return out;
 }
 
-/** A sign as a sentence writes it: +1 or −1. */
-const signText = (v: number): string => (v === 1 ? '+1' : v === -1 ? '−1' : String(v));
+/** The sources each document `withTableSelectors` wrote was read from, by that document. */
+const WRITTEN_SOURCES = new WeakMap<SheetDoc, SelectorSource[]>();
+const TABLE_SELECTED = new WeakMap<SheetDoc, WeakMap<object, WeakMap<object, SheetDoc>>>();
 
-/** The devices of a selector's sentence, by their tables: "blocks ldr and ld, on table p". */
-const onTables = (devices: readonly SelectorDevice[]): string => {
-  const byTable = new Map<string, string[]>();
-  for (const d of devices) byTable.set(d.table, [...(byTable.get(d.table) ?? []), d.device]);
-  return [...byTable]
-    .map(([t, ds]) => `${andList(ds.map(deviceName))} on table ${t}`)
-    .join(' and ');
-};
+/**
+ * `doc` with each axis-sign selector that a table sets (selectorSources) at the table's sign, in
+ * its own params and in every block's sheet below it, each read against the table its devices are
+ * sized on. Everything the evaluation reads of the document before it evaluates (the wiring's
+ * search ranges, the structural analysis) then reads the value the evaluation uses. The same
+ * document where no selector changes; read once per document, table and resolver.
+ */
+function withTableSelectors(
+  doc: SheetDoc,
+  table: DeviceTable | undefined,
+  resolve: DeviceResolver | undefined,
+  depth = 0,
+): SheetDoc {
+  let byTable = TABLE_SELECTED.get(doc);
+  if (!byTable) TABLE_SELECTED.set(doc, (byTable = new WeakMap()));
+  let byResolver = byTable.get(table ?? NO_KEY);
+  if (!byResolver) byTable.set(table ?? NO_KEY, (byResolver = new WeakMap()));
+  const known = byResolver.get(resolve ?? NO_KEY);
+  if (known) return known;
+  const sources = selectorSources(doc, table, resolve);
+  const set = new Map(
+    sources.flatMap((x) =>
+      x.from === 'table' && x.value !== x.declared ? [[x.name, x.value]] : [],
+    ),
+  );
+  const blocks =
+    depth < MAX_BLOCK_DEPTH && Array.isArray(doc.blocks)
+      ? doc.blocks.map((b) =>
+          b?.doc
+            ? withBlockDoc(
+                b,
+                withTableSelectors(
+                  b.doc,
+                  b.device !== undefined ? resolve?.(b.device) : table,
+                  resolve,
+                  depth + 1,
+                ),
+              )
+            : b,
+        )
+      : doc.blocks;
+  const changed = set.size > 0 || (blocks ?? []).some((b, i) => b !== doc.blocks?.[i]);
+  const out: SheetDoc = changed
+    ? {
+        ...doc,
+        params: doc.params.map((p) => (set.has(p.name) ? { ...p, value: set.get(p.name)! } : p)),
+        ...(blocks ? { blocks } : {}),
+      }
+    : doc;
+  if (changed) WRITTEN_SOURCES.set(out, sources);
+  byResolver.set(resolve ?? NO_KEY, out);
+  return out;
+}
+
+/** `b` with its sheet `doc`: the same block where the sheet is unchanged. */
+const withBlockDoc = (b: SheetBlock, doc: SheetDoc): SheetBlock =>
+  b.doc === doc ? b : { ...b, doc };
 
 /** What the result says of each selector whose value a table gives or whose tables disagree: a
  *  note naming the selector, the table and the sign, and an error for a conflict, on the netlist
  *  check's terms so the selector's item carries it. */
 function selectorWarnings(selectors: readonly SelectorSource[]): QAWarning[] {
   return selectors.flatMap((s): QAWarning[] => {
-    if (s.from === 'table') {
-      const typed = s.declared !== s.value ? `; the sheet types ${signText(s.declared)}` : '';
+    if (s.from === 'table')
       return [
-        {
-          rule: 'sheet-selector',
-          severity: 'info',
-          message:
-            `${s.name} is ${signText(s.value)}, the vgs axis sign of the table its devices are ` +
-            `sized on: ${onTables(s.devices)}${typed}`,
-          location: s.name,
-        },
+        { rule: 'sheet-selector', severity: 'info', message: selectorText(s), location: s.name },
       ];
-    }
     if (s.from === 'conflict')
       return [
         {
@@ -3037,7 +3082,9 @@ export function evaluateSheet(
   }
   // A device whose wires put its gate on its drain is diode-connected, and is sized on the
   // diode diagonal like one that says so (see structuralDiodes) — stated before anything sizes.
-  const doc = structuralDiodes(authored);
+  // An axis-sign selector a table sets reads the table's sign in the document itself, so nothing
+  // read before the evaluation sees the typed value (withTableSelectors).
+  const doc = withTableSelectors(structuralDiodes(authored), table, resolveDevice);
   // One list of assumed inputs for the whole question: the caller's, or else the document's own,
   // so the centre and the range ends of one evaluation never read two different lists. The
   // settings are read once here, held to their limits, and every node, solve, range end and

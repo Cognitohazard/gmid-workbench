@@ -227,6 +227,34 @@ export type SelectorSource =
       readonly devices: readonly SelectorDevice[];
     };
 
+/** A sign as a sentence writes it: +1 or −1. */
+export const signText = (v: number): string => (v === 1 ? '+1' : v === -1 ? '−1' : String(v));
+
+/** Where a selector's value comes from, in one sentence that names the selector, the tables and
+ *  the sign: the note the result carries for one a table sets, and what a display shows beside the
+ *  selector's field whatever its source. */
+export function selectorText(s: SelectorSource): string {
+  const byTable = new Map<string, string[]>();
+  for (const d of s.devices) byTable.set(d.table, [...(byTable.get(d.table) ?? []), d.device]);
+  const on = [...byTable]
+    .map(([t, ds]) => `${andList(ds.map(deviceName))} on table ${t}`)
+    .join(' and ');
+  switch (s.from) {
+    case 'table':
+      return (
+        `${s.name} is ${signText(s.value)}, the vgs axis sign of the table its devices are sized ` +
+        `on: ${on}${s.declared !== s.value ? `; the sheet types ${signText(s.declared)}` : ''}`
+      );
+    case 'declared':
+      return s.devices.length
+        ? `${s.name} is ${signText(s.value)} as typed: no table its devices are sized on records a ` +
+            `vgs axis direction (${on})`
+        : `${s.name} is ${signText(s.value)} as typed: no device of the sheet reads it`;
+    case 'conflict':
+      return `${s.name} has no one value: its devices are sized on tables of opposite sign (${on})`;
+  }
+}
+
 /** The values SheetVar.convention may take. */
 export const PARAM_CONVENTIONS: ReadonlySet<string> = new Set(['axis-sign']);
 
