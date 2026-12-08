@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { drawnPath, pathHitsBox, segmentHitsBox } from './labelgeom';
+import { drawnPath, edgeLanes, pathHitsBox, segmentHitsBox } from './labelgeom';
 
 const box = { x0: 10, x1: 20, y0: 10, y1: 20 };
 
@@ -27,5 +27,50 @@ describe('pathHitsBox', () => {
   it('finds a polyline any of whose segments crosses the box', () => {
     expect(pathHitsBox(drawnPath([0, 0, 5, 30, 30, 0]), box)).toBe(true);
     expect(pathHitsBox(drawnPath([0, 0, 30, 0, 30, 30]), box)).toBe(false);
+  });
+});
+
+describe('edgeLanes', () => {
+  const room = { above: 7, below: 5 };
+  it('takes the lane nearest the plot for a lone leader, outside its edge', () => {
+    expect(edgeLanes([{ x: 50, up: true }], room, 2)).toEqual([2]);
+    expect(edgeLanes([{ x: 50, up: false }], room, 2)).toEqual([2]);
+  });
+  it('nests two leaders from one edge, the rightmost nearest the plot, sharing no run', () => {
+    expect(
+      edgeLanes(
+        [
+          { x: 100, up: true },
+          { x: 200, up: true },
+        ],
+        room,
+        2,
+      ),
+    ).toEqual([4, 2]);
+  });
+  it('keeps the two edges apart', () => {
+    expect(
+      edgeLanes(
+        [
+          { x: 100, up: true },
+          { x: 200, up: false },
+        ],
+        room,
+        2,
+      ),
+    ).toEqual([2, 2]);
+  });
+  it('gives no lane where the margin is full', () => {
+    expect(
+      edgeLanes(
+        [
+          { x: 100, up: false },
+          { x: 200, up: false },
+          { x: 300, up: false },
+        ],
+        room,
+        2,
+      ),
+    ).toEqual([null, 4, 2]);
   });
 });
