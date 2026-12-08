@@ -148,6 +148,8 @@ const MARKER_SPACING = 44;
 /** The widest gutter the end labels may take (CSS px); a longer label is cut with an ellipsis. */
 const END_LABEL_MAX_GUTTER = 170;
 const END_LABEL_FONT_PX = 11.5;
+/** uPlot's own top padding: a third of its default axis size (50 px), whatever the axes set. */
+const TOP_PAD = 17;
 /** The most leaders the margin above a chart is grown to hold; past that a line ends in a tick. */
 const MARGIN_LANES = 4;
 
@@ -173,6 +175,7 @@ export class ChartAdapter {
   /** Room the end labels ask for above the plot, in CSS px: clear ground over the top edge and a
    *  lane for each leader that runs in the margin there; 0 when none does. */
   private marginTop = 0;
+  private destroyed = false;
   /** The boxes the span and mark labels take on this paint, in canvas pixels, which the end labels
    *  keep clear of. */
   private reserved: LabelBox[] = [];
@@ -331,12 +334,15 @@ export class ChartAdapter {
   }
 
   destroy(): void {
+    this.destroyed = true;
     this.el.removeEventListener('contextmenu', this.onCtx);
     this.ro.disconnect();
     this.u.destroy();
   }
 
   private build(data: ChartData): uPlot {
+    // A new chart starts at uPlot's own top padding; the margin grows within it as leaders need.
+    this.marginTop = 0;
     // uPlot paints axis labels/ticks/grid on the canvas with its own (light-theme)
     // defaults, ignoring `color-scheme`. Resolve the colour tokens on the container so the
     // chart tracks light/dark like the rest of the UI: tick labels in the muted ink, grid and
@@ -411,8 +417,9 @@ export class ChartAdapter {
           },
           // A narrow linear axis still gets at least two ticks: their spacing is held to a fifth of
           // the plot's width, since round steps can leave a span of up to twice the spacing bare.
-          // It widens to the widest label at the axis's ends, so labels do not touch, but never
-          // past 2.5 a plot width, which keeps the two.
+          // It widens to the widest label at the axis's ends, so labels do not touch, but never past
+          // a quarter of the plot's width: uPlot's round step can be up to twice the spacing asked,
+          // so that still leaves two ticks.
           ...(this.xLog
             ? { splits: logSplits(labelPx), space: 4 }
             : {
@@ -422,7 +429,7 @@ export class ChartAdapter {
                     [lo, hi].map((v) => Number(v.toPrecision(3))),
                   );
                   const label = maxTextWidth(ends, tickFont) + 8;
-                  return Math.max(Math.max(20, Math.min(50, dim / 5)), Math.min(label, dim / 2.5));
+                  return Math.max(20, Math.min(50, dim / 5), Math.min(label, dim / 4));
                 },
               }),
           font: tickFont,
@@ -449,9 +456,8 @@ export class ChartAdapter {
       ...(this.endLabels.some(Boolean)
         ? {
             padding: [
-              // uPlot's own top padding (17 px: a third of its default axis size), or more where
-              // the leaders that run in the margin above the plot need it.
-              () => Math.max(17, this.marginTop),
+              // uPlot's own top padding, or more where the leaders in the margin above need it.
+              () => Math.max(TOP_PAD, this.marginTop),
               (u: uPlot) => this.labelGutter(u) || 8,
               null,
               null,
@@ -901,14 +907,19 @@ export class ChartAdapter {
     // short tick where it leaves, and its gutter name says the clip in the line's own colour.
     const fromEdges = gutter.filter((r) => !r.note && r.exitX < right - 1);
     // Leaders run above the plot with 8 px of clear ground over the top edge, where a clipped
-    // line runs, and 3 px between lanes; the plot's top padding grows to hold up to MARGIN_LANES
-    // of them, once, on the next layout. Past that, and below the plot, where the x axis's ticks
-    // leave no such ground, a line ends in a tick where it leaves: the lowest priority first.
+    // line runs, and 3 px between lanes. uPlot's own top padding holds three; for a fourth (at
+    // most MARGIN_LANES), the padding grows on the next layout, and only grows while this chart
+    // lives, so a layout cannot undo the room it made. Past that, and below the plot, where the x
+    // axis's ticks leave no such ground, a line ends in a tick where it leaves: the lowest
+    // priority first.
     const ups = Math.min(MARGIN_LANES, fromEdges.filter((r) => r.exitY <= topY + 1).length);
     const want = ups ? 8 + 3 * (ups - 1) + 3 : 0;
-    if (want !== this.marginTop) {
+    if (want > Math.max(TOP_PAD, this.marginTop)) {
       this.marginTop = want;
-      queueMicrotask(() => this.u?.setSize({ width: this.u.width, height: this.u.height }));
+      const u = this.u;
+      queueMicrotask(() => {
+        if (!this.destroyed && this.u === u) u.setSize({ width: u.width, height: u.height });
+      });
     }
     const lanes = edgeLanes(
       fromEdges.map((r) => ({
