@@ -1532,6 +1532,9 @@
       ? ` · ${qaOthers.length ? `${qaOthers.length} other ${qaOthers.length === 1 ? 'table has' : 'tables have'} warnings` : 'the other tables are clean'}`
       : '',
   );
+  /** The part of the summary after the count. A flex item drops a leading space, so it starts
+   *  with a no-break one. */
+  const qaTail = $derived((qaCount.fold + qaOthersText).replace(/^ /, '\u00a0'));
   /** The whole summary line, for the tooltip of a line the window cuts short. */
   const qaSummary = $derived(
     device
@@ -2253,8 +2256,7 @@
           >{tables.length}
           {tables.length === 1 ? 'table' : 'tables'} checked ·
           <span class="device" data-device>{deviceKey(device)}</span></span
-        ><span class="qac" data-qa-count>: {qaCount.head}</span><span class="qao"
-          >{qaCount.fold}{qaOthersText}</span
+        ><span class="qac" data-qa-count>: {qaCount.head}</span><span class="qao">{qaTail}</span
         ></span
       >
       <span class="qahint">{qaOpen ? 'click to close' : 'click to open'}</span>
