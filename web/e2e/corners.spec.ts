@@ -20,6 +20,7 @@ import {
   overlayTable,
   qaList,
   storedRows,
+  tablesChecked,
 } from './helpers';
 
 const SCREENS = 'e2e/__screens__';
@@ -268,6 +269,7 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   // has nothing to evaluate at ss.
   await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv', 'sample.mostab.csv');
   await expect(deviceOptions(page)).toHaveCount(2);
+  await tablesChecked(page, 3);
   await selectTable(page, 'nmos_demo', 'tt');
   await expect(page.locator('[data-device]')).toContainText('nmos_demo');
 
@@ -863,7 +865,7 @@ test('a table with no # temp: header reads as an assumed 27 °C wherever it is s
   await expect(conditionChip(page, 'tt@27 °C (assumed)')).toHaveText('tt@27 °C (assumed)');
   await expect(conditionChip(page, 'ss@-40')).toBeVisible();
   const qa = await qaList(page);
-  await expect(qa.locator('[data-rule="nominal-none"]')).toBeAttached();
+  await expect(qa.locator('[data-rule="nominal-none"]')).toBeVisible();
   // ...and says which table it set aside, and why.
   await expect(qa.locator('[data-rule="nominal-passed-over"]')).toContainText(
     'tt@27 °C (assumed) is not chosen as nominal automatically',

@@ -12,6 +12,7 @@ import {
   deviceOption,
   deviceSelect,
   showView,
+  qaList,
 } from './helpers';
 
 // The import screen: one row per table with its device and its value in each condition
@@ -192,7 +193,9 @@ test('import screen: with temperature removed as a dimension, two temperatures o
   // Each keeps the temperature its file declared: the engine reads each at its own.
   expect(tables.map((t) => t.temp).sort()).toEqual([125, 27]);
 
-  await expect(page.locator('.qa [data-rule="device-duplicate-condition"]').first()).toBeAttached();
+  await expect(
+    (await qaList(page)).locator('[data-rule="device-duplicate-condition"]').first(),
+  ).toBeVisible();
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await expect(sp.locator('[data-blocked="nominal"]')).toBeVisible();
@@ -439,7 +442,7 @@ test('import screen: a stored table given another device takes its nominal desig
   await showView(page, 'viewer');
   await expect(deviceOption(page, 'nmos_lvt')).toHaveCount(1);
   await expect(deviceSelect(page)).toHaveValue(/nmos_demo/);
-  await expect(page.locator('.qa [data-rule="nominal-unresolved"]')).toBeAttached();
+  await expect((await qaList(page)).locator('[data-rule="nominal-unresolved"]')).toBeVisible();
   const notes = page.locator('[data-condition-notes]');
   await expect(notes).toContainText('device nmos_demo: its designated nominal condition');
   await expect(notes).not.toContainText('block');

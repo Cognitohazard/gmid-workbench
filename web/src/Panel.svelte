@@ -52,13 +52,15 @@
 
   let ovMenu = $state<HTMLDetailsElement>();
   interface OverlayChoice {
+    key: string;
     label: string;
     on: boolean;
     toggle: () => void;
   }
   interface OverlayGroup {
+    key: string;
     label: string;
-    all?: Omit<OverlayChoice, 'label'>;
+    all?: Omit<OverlayChoice, 'key' | 'label'>;
     items: OverlayChoice[];
   }
 
@@ -854,7 +856,10 @@
 <!-- The overlay menu closes on Escape and on a press outside it, as a menu does. -->
 <svelte:window
   onkeydown={(e) => {
-    if (e.key === 'Escape' && ovMenu) ovMenu.open = false;
+    if (e.key === 'Escape' && ovMenu?.open) {
+      ovMenu.open = false;
+      ovMenu.querySelector('summary')?.focus();
+    }
   }}
   onpointerdown={(e) => {
     if (ovMenu?.open && !(e.target instanceof Node && ovMenu.contains(e.target)))
@@ -928,22 +933,19 @@
       <span class="grow"></span>
       {#if overlayMenu.length > 0}
         <details class="ovmenu" data-overlay-menu bind:this={ovMenu}>
-          <summary
-            class="rm"
-            aria-label="overlay another table…"
-            title="overlay another table: draw other loaded tables against this one"
+          <summary class="rm" aria-label="overlay another table…" title={CONTROL_HELP.overlay}
             >overlay…</summary
           >
           <div class="ovlist">
-            {#each overlayMenu as g (g.label)}
+            {#each overlayMenu as g (g.key)}
               <div class="ovgroup">
                 <span class="ovdev">{g.label}</span>
                 {#if g.all}
-                  <label class="ovitem" data-overlay-all
+                  <label class="ovitem" data-overlay-all title={CONTROL_HELP.cornerOverlay}
                     ><input type="checkbox" checked={g.all.on} onchange={g.all.toggle} /> every condition</label
                   >
                 {/if}
-                {#each g.items as it (it.label)}
+                {#each g.items as it (it.key)}
                   <label class="ovitem" data-overlay-item
                     ><input type="checkbox" checked={it.on} onchange={it.toggle} />
                     {it.label}</label

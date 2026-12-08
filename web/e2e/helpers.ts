@@ -26,14 +26,14 @@ export const conditionChips = (page: Page) =>
  * `tt@27`). The two controls the app offers for it, and no other.
  */
 export async function selectTable(page: Page, device: string, condition?: string) {
-  // The device select is the viewer row's: from another view, pick there and come back.
+  // The device select is the viewer's: from another view, pick there and come back.
   const shown = await page
     .locator('[role="tab"][data-view][aria-selected="true"]')
     .getAttribute('data-view');
-  const away = shown !== 'viewer' && shown !== 'sizer';
+  const away = shown !== 'viewer';
   if (away) await page.locator('[data-view="viewer"]').click();
   const sel = deviceSelect(page);
-  const value = await sel.locator('option', { hasText: device }).first().getAttribute('value');
+  const value = await deviceOption(page, device).getAttribute('value');
   if (value === null) throw new Error(`no device ${device} in the device select`);
   await sel.selectOption(value);
   if (away) await page.locator(`[data-view="${shown}"]`).click();
@@ -262,7 +262,9 @@ export async function openConditions(page: Page) {
 
 /** One device's entry in the device select, by its name; its label counts its conditions. */
 export const deviceOption = (page: Page, name: string) =>
-  deviceOptions(page).filter({ hasText: new RegExp(`^${name}( ·|$)`) });
+  deviceOptions(page).filter({
+    hasText: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}( ·|$)`),
+  });
 
 /** Show one of the app's views: viewer, sizer, sheets or picker. */
 export async function showView(page: Page, view: 'viewer' | 'sizer' | 'sheets' | 'picker') {

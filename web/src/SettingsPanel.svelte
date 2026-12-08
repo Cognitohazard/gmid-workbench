@@ -328,7 +328,7 @@
             <p class="none">No sheet is on the dashboard.</p>
           {/each}
 
-          <h4 class="sh">Sheets you imported</h4>
+          <h4 class="sh" title={CONTROL_HELP.userSheets}>Sheets you imported</h4>
           {#each imported as s (s.name)}
             <div class="row" data-stored-import={s.name}>
               <span class="k v" title={s.doc.title}>{s.name}</span>

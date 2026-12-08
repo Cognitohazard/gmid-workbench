@@ -41,6 +41,7 @@
   import { axisUnit, baseUnit, qLabel } from './labels';
   import { commitEng } from './eng';
   import Panel from './Panel.svelte';
+  import Help from './Help.svelte';
   import Sizer from './Sizer.svelte';
   import Picker from './Picker.svelte';
   import ImportScreen from './ImportScreen.svelte';
@@ -69,7 +70,12 @@
     type TableRow,
   } from './SettingsPanel.svelte';
   import { resetPickerBudgets, resetSolverSettings } from './solver.svelte';
-  import { importSheetJSON, clearUserSheets, userSheets } from './sheetlib.svelte';
+  import {
+    importSheetJSON,
+    clearUserSheets,
+    droppedUserSheets,
+    userSheets,
+  } from './sheetlib.svelte';
   import {
     DEFAULT_CORNERS,
     presetDashboard,
@@ -102,7 +108,6 @@
   import {
     benchDevices,
     bindingOfDevice,
-    deviceLabel,
     provenanceOf,
     deviceOptions,
     deviceLookup,
@@ -1324,25 +1329,28 @@
 
   // What each chart panel's "overlay another table…" menu offers: per device, every condition
   // at once, then each condition on its own; the table the bench reads is never offered.
-  const overlayMenu = $derived(
-    devices
-      .map((f) => {
+  const overlayMenu = $derived.by(() => {
+    const labels = deviceOptions(devices);
+    return devices
+      .map((f, k) => {
         const idx = overlayable(f);
         return {
-          label: deviceLabel(f),
+          key: f.deviceUid,
+          label: labels[k].label,
           all:
             idx.length > 1
               ? { on: deviceOverlaid(f), toggle: () => toggleDeviceOverlay(f) }
               : undefined,
           items: idx.map((i) => ({
+            key: tableUid(tables[i].table),
             label: conditionLabel(tables[i].table),
             on: overlayIdx.includes(i),
             toggle: () => toggleOverlay(i),
           })),
         };
       })
-      .filter((g) => g.items.length > 0),
-  );
+      .filter((g) => g.items.length > 0);
+  });
 
   function onDrop(e: DragEvent): void {
     e.preventDefault();
@@ -1391,9 +1399,9 @@
    *  designation that no longer resolves, no nominal at all, or an automatic one that rests on a
    *  condition no file declared or passed a table over. Said in the QA line, where the chips that
    *  designate it can answer it. */
-  const nominalNotes = $derived.by((): QAWarning[] => {
-    const f = primaryDevice;
-    if (!f) return [];
+  /** What the bench says about a device's nominal condition: unresolved, missing, assumed, or a
+   *  declared table passed over. */
+  function nominalNotesOf(f: CharacterizedDevice): QAWarning[] {
     const multi = f.conditions.length > 1;
     const out: QAWarning[] = [];
     if (f.nominalSource === 'unresolved')
@@ -1426,15 +1434,51 @@
       });
     }
     return out;
-  });
-  /** Everything QA says about what the bench reads now: the active table's own findings, its
-   *  device's findings across conditions, and the bench's findings across devices. The summary
+  }
+  const nominalNotes = $derived(primaryDevice ? nominalNotesOf(primaryDevice) : []);
+  /** The findings about the other loaded devices, across their conditions and about their
+   *  nominal: a sheet bound to one of them reads it even while the bench reads another, so they
+   *  are listed too, each naming its device. */
+  const otherDeviceNotes = $derived(
+    devices
+      .filter((f) => f !== primaryDevice)
+      .flatMap((f) =>
+        [...(deviceQA.get(f.deviceUid) ?? []), ...nominalNotesOf(f)].map((w) =>
+          w.message.includes(f.device) ? w : { ...w, message: `${f.device}: ${w.message}` },
+        ),
+      ),
+  );
+  /** Imported sheets the library could not take in whole: not offered, kept as stored, and said
+   *  here as well as in Settings > Stored data, so a sheet never goes missing without a word. */
+  const libraryNotes = $derived<QAWarning[]>([
+    ...userSheets().flatMap((u) =>
+      u.lost
+        ? [
+            {
+              rule: 'sheet-lost',
+              severity: 'warning' as const,
+              message: `imported sheet ${u.name} is not offered: the stored copy could not be read whole (${u.lost.join(', ')}); it is kept as stored`,
+            },
+          ]
+        : [],
+    ),
+    ...droppedUserSheets().map((d) => ({
+      rule: 'sheet-dropped',
+      severity: 'warning' as const,
+      message: `a stored imported sheet is not in the library: ${d.why}`,
+    })),
+  ]);
+  /** Everything QA says about the bench: the active table's own findings, its device's findings
+   *  across conditions, the bench's findings across devices, the other devices' findings, and the
+   *  imported sheets the library could not take in. The summary
    *  never reads clean while any of them stands. */
   const qaItems = $derived([
     ...warnings,
     ...nominalNotes,
     ...((primaryDevice && deviceQA.get(primaryDevice.deviceUid)) || []),
     ...benchQA,
+    ...otherDeviceNotes,
+    ...libraryNotes,
   ]);
   /** The other loaded tables that carry findings of their own, to open from the list. */
   const qaOthers = $derived(
@@ -1455,6 +1499,11 @@
   }
   /** The Conditions chips' menu is open. */
   let condMenu = $state(false);
+  let condToggle = $state<HTMLButtonElement>();
+  /** A menu opened from the keyboard is used from the keyboard: focus its first action. */
+  function focusFirst(node: HTMLElement): void {
+    node.querySelector<HTMLElement>('button:not([disabled])')?.focus();
+  }
 
   // ── The process switch. The header names the process of the active device; another process is
   // one click away, and the click moves the active device and every block bound by name to a
@@ -1808,8 +1857,13 @@
 <svelte:window
   onkeydown={(e) => {
     if (e.key !== 'Escape') return;
+    // Escape hands focus back to the control that opened the menu.
+    if (condMenu) condToggle?.focus();
     condMenu = false;
-    if (dashMenu) dashMenu.open = false;
+    if (dashMenu?.open) {
+      dashMenu.open = false;
+      dashMenu.querySelector('summary')?.focus();
+    }
   }}
   onpointerdown={(e) => {
     const t = e.target instanceof Element ? e.target : null;
@@ -1856,6 +1910,7 @@
          nominal and opens the conditions of every loaded table. -->
     <span class="hgrp" data-header-conditions>
       <span class="hlab" id="conditions-label">Conditions</span>
+      <Help text={CONTROL_HELP.deviceConditions} />
       {#each primaryDevice.conditions as t (tableUid(t))}
         {@const label = conditionLabel(t)}
         {@const nominal = primaryDevice.nominal === t}
@@ -1883,10 +1938,10 @@
         <button
           type="button"
           class="chip cond more"
-          aria-haspopup="menu"
           aria-expanded={condMenu}
           aria-label="condition actions"
           onclick={() => (condMenu = !condMenu)}
+          bind:this={condToggle}
           data-condition-menu>…</button
         >
         {#if condMenu}
@@ -1894,10 +1949,9 @@
             primaryDevice.nominal !== undefined &&
             tableUid(primaryDevice.nominal) === tableUid(device) &&
             primaryDevice.nominalSource === 'designated'}
-          <span class="cmenu" role="menu">
+          <span class="cmenu" role="group" aria-label="condition actions" use:focusFirst>
             <button
               type="button"
-              role="menuitem"
               onclick={() => {
                 condMenu = false;
                 designate(primaryDevice.deviceUid, tableUid(device));
@@ -1910,7 +1964,6 @@
             >
             <button
               type="button"
-              role="menuitem"
               onclick={() => {
                 condMenu = false;
                 openConditions();
@@ -2162,6 +2215,8 @@
         <dd>
           {device.id.device}{assumedMark(device, 'device', 'no # device:, named after the file')}
         </dd>
+        <dt>from</dt>
+        <dd data-source>{provenanceOf(device) || 'no provenance declared'}</dd>
         {#each Object.entries(conditionOf(device.id)) as [name, value] (name)}
           {#if name === 'temp'}
             <dt>temp</dt>
@@ -2241,7 +2296,11 @@
         <select
           class="sel"
           value={primaryDevice?.deviceUid}
-          onchange={(e) => pickDevice(e.currentTarget.value)}
+          onchange={(e) => {
+            pickDevice(e.currentTarget.value);
+            // A pick that found no table leaves the bench where it was, and the select says so.
+            e.currentTarget.value = primaryDevice?.deviceUid ?? '';
+          }}
           data-device-select
         >
           {#each deviceOptions(devices) as o, i (o.binding)}<option value={devices[i].deviceUid}
@@ -2277,6 +2336,7 @@
           {#each multiAxes as ax}<option value={ax}>{ax}</option>{/each}
         </select>
       </label>
+      <Help text={CONTROL_HELP.sweep} />
       {#if d.sweep !== sweep}<span class="sweepnote" data-sweep-note
           >{d.sweep} is not swept by this device — {sweep} is used, and the layout keeps {d.sweep}</span
         >{/if}
@@ -2545,6 +2605,16 @@
     border-radius: 6px;
     background: var(--bg);
     box-shadow: 0 4px 16px var(--shadow);
+  }
+  /* On a phone the menu spans the window, so it never opens past the right edge. */
+  @media (max-width: 600px) {
+    .cmenu {
+      position: fixed;
+      left: 16px;
+      right: 16px;
+      top: auto;
+      min-width: 0;
+    }
   }
   .cmenu button {
     font: var(--t-row);
