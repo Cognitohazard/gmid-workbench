@@ -1907,11 +1907,22 @@
       lineDash: shown.map((l) => l.dash),
       endLabels: shown.map((l) => l.label),
       spans: uncalculated.map((u) => ({ ...u, lo: shownX(u.lo), hi: shownX(u.hi) })),
+      // A param that is a pure number reads its ticks as its field reads it: a plain number.
+      xPlain: !sweptConv && isPureNumberUnit(swept.unit),
     };
     // Drawn along the axis in the unit the param's field shows.
     const x = swept.x.map(shownX);
     // One named result: its own scale, a gap wherever a sample does not determine it.
-    if (plotted) return curve ? { x, lines: [curve.y], lineLabels: [curve.name], ...styled } : null;
+    if (plotted)
+      return curve
+        ? {
+            x,
+            lines: [curve.y],
+            lineLabels: [curve.name],
+            ...styled,
+            yPlain: isPureNumberUnit(curve.unit),
+          }
+        : null;
     return {
       x,
       lines: swept.checks

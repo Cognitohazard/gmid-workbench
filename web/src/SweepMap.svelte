@@ -10,6 +10,8 @@
     VERDICT_WORDS,
     formatQuantity,
     formatAxisTicks,
+    formatPlainTicks,
+    isPureNumberUnit,
     spellUnit,
     displayConversion,
     formatDisplay,
@@ -329,6 +331,7 @@
     vals: readonly number[],
     unit: string,
     conv: DisplayConversion | undefined,
+    plain: boolean,
     room: (a: { text: string; edge: string }, b: { text: string; edge: string }) => number,
   ): { unit: string; ticks: { at: number; text: string; edge: '' | 'lo' | 'hi' }[] } {
     const n = vals.length;
@@ -360,7 +363,8 @@
         at.push(k * step);
     }
     const pos = at.map((t) => (span > 0 ? posOf(t) : 0.5));
-    const texts = formatAxisTicks(at);
+    // A pure-number axis reads plain numbers, as its values read everywhere else.
+    const texts = plain ? formatPlainTicks(at) : formatAxisTicks(at);
     // Round ticks in a display unit fall unevenly over the cells (dB over cells even in V/V); one
     // whose label would crowd the label before it, as drawn, is left out.
     const ticks = at
@@ -385,7 +389,7 @@
   let planeW = $state(0);
   let planeH = $state(0);
   const xAxis = $derived(
-    axisOf(map.x, titleUnit(map.unitX), convX, (a, b) =>
+    axisOf(map.x, titleUnit(map.unitX), convX, !convX && isPureNumberUnit(map.unitX), (a, b) =>
       planeW
         ? (a.text.length * (a.edge === 'lo' ? 7 : 3.5) +
             b.text.length * (b.edge === 'hi' ? 7 : 3.5) +
@@ -395,7 +399,9 @@
     ),
   );
   const yAxis = $derived(
-    axisOf(map.y, titleUnit(map.unitY), convY, () => (planeH ? 16 / planeH : 1 / 10)),
+    axisOf(map.y, titleUnit(map.unitY), convY, !convY && isPureNumberUnit(map.unitY), () =>
+      planeH ? 16 / planeH : 1 / 10,
+    ),
   );
 
   /** A legend swatch painted as the map paints that cell. */
