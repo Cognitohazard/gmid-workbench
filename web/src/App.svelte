@@ -2969,9 +2969,16 @@
     font-size: 0.75rem;
     color: var(--muted);
   }
+  /* A hanging indent: a finding that wraps continues under its text, so the column of marks
+     stays clear. The indent is the mark's box (app.css .g, 1.2em) and the space after it. */
   .qalist .w {
     display: block;
     flex-basis: 100%;
+    padding-left: calc(1.2em + var(--s-1));
+    text-indent: calc(-1.2em - var(--s-1));
+  }
+  .qalist .w .g {
+    text-indent: 0;
   }
   .qalist .w.none {
     color: var(--muted);
