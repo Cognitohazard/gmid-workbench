@@ -729,7 +729,7 @@ describe('runCondition', () => {
 
   it('names a condition as the table there names it, filled-in fields marked, in every refusal', () => {
     // The primary's tt@27 is a file that declared neither corner nor temperature.
-    const assumed = 'tt@27 °C (corner and temperature assumed)';
+    const assumed = 'tt@27\u00a0°C (corner and temperature assumed)';
     const device = soleDevice([
       retag(dev, 'tt', 27, { filled: ['corner', 'temp'] }),
       retag(dev, 'ss', -40),
@@ -770,7 +770,7 @@ describe('runCondition', () => {
     expect(dup.state).toBe('not-evaluated');
     if (dup.state !== 'not-evaluated') return;
     expect(dup.issues[0].message).toContain(
-      'several loaded tables claim "nmos_demo" at tt@27 °C (assumed)',
+      'several loaded tables claim "nmos_demo" at tt@27\u00a0°C (assumed)',
     );
   });
 
@@ -1099,7 +1099,7 @@ describe('runCondition', () => {
     // currents, and the input level moves to where they agree. The supply is twice the demo's
     // gate voltage at gm/ID = 12 and the output half of it, so both halves are the same device at
     // the design point and the balance sits at V_in = (VDD + 0.04 + 0.02)/2 in closed form.
-    const V0 = 0.567023; // the demo at gm/ID = 12, L = 0.5 µm, body grounded
+    const V0 = 0.567023; // the demo at gm/ID = 12, L = 0.5\u00a0µm, body grounded
     const VDD = 2 * V0;
     const slower = (t: DeviceTable, dv: number): DeviceTable => {
       const axisNames = new Set(t.grid.axes.map((a) => a.name));
@@ -1382,7 +1382,7 @@ describe('runCondition', () => {
     expect(ss.state).toBe('not-evaluated');
     expect(ss.points).toHaveLength(1);
     expect(ss.points[0].state).toBe('no-answer');
-    expect(ss.points[0].error).toMatch(/^id = 20 µA is above what the table holds/);
+    expect(ss.points[0].error).toMatch(/^id = 20\u00a0µA is above what the table holds/);
     expect(ss.points[0].outside?.map((r) => [r.device, r.quantity])).toEqual([['givens', 'id']]);
     expect(aggregateConditionRuns([tt, ss]).compliance).toEqual({
       complies: 1,
@@ -1483,7 +1483,7 @@ describe('runCondition', () => {
 
     expect(ss.state).toBe('not-evaluated');
     expect(ss.points[0].state).toBe('no-answer');
-    expect(ss.points[0].error).toMatch(/^block "pair": given vsb = 0 /);
+    expect(ss.points[0].error).toMatch(/^block "pair": given vsb = 0\u00a0/);
     expect(ss.points[0].error).toMatch(/no vsb sweep/);
     expect(ss.result?.blocks?.[0].feasible).toBe(false);
     expect(aggregateConditionRuns(runs).compliance).toEqual({
@@ -1520,7 +1520,7 @@ describe('runCondition', () => {
       { device: 'givens', quantity: 'vds', asked: 1, held: [0, expect.closeTo(0.8, 12)] },
     ]);
     expect(ss.points[0].error).toMatch(
-      /^vds = 1 V is above what the table holds .*\(vds from 0 V? ?to 800 mV\)/,
+      /^vds = 1\u00a0V is above what the table holds .*\(vds from 0\u00a0V? ?to 800\u00a0mV\)/,
     );
     const agg = aggregateConditionRuns(runs);
     expect(agg.compliance).toEqual({
@@ -2517,11 +2517,11 @@ describe('a condition its file did not declare', () => {
 
   it('is labelled as assumed, never with the default elided as if declared', () => {
     expect(conditionLabel(table())).toBe('tt');
-    expect(conditionLabel(filled(['temp']))).toBe('tt@27 °C (assumed)');
+    expect(conditionLabel(filled(['temp']))).toBe('tt@27\u00a0°C (assumed)');
     expect(conditionLabel(filled(['corner']))).toBe('tt (assumed)');
     expect(conditionLabel(filled(['corner'], { temp: 85 }))).toBe('tt (assumed)@85');
     expect(conditionLabel(filled(['corner', 'temp']))).toBe(
-      'tt@27 °C (corner and temperature assumed)',
+      'tt@27\u00a0°C (corner and temperature assumed)',
     );
     // A device name taken from the file is no part of the condition.
     expect(conditionLabel(filled(['device']))).toBe('tt');
@@ -2531,7 +2531,7 @@ describe('a condition its file did not declare', () => {
 
   it('labels a key by the member of the device that holds it', () => {
     const f = soleDevice([filled(['temp']), table({ corner: 'ss', temp: -40 })]);
-    expect(conditionLabelIn(f, { corner: 'tt', temp: 27 })).toBe('tt@27 °C (assumed)');
+    expect(conditionLabelIn(f, { corner: 'tt', temp: 27 })).toBe('tt@27\u00a0°C (assumed)');
     expect(conditionLabelIn(f, { corner: 'ss', temp: -40 })).toBe('ss@-40');
     expect(conditionLabelIn(f, { corner: 'ff', temp: 27 })).toBe('ff');
     expect(conditionLabelIn(undefined, { corner: 'tt', temp: 27 })).toBe('tt');
@@ -2580,7 +2580,7 @@ describe('a condition its file did not declare', () => {
         table({ corner: 'ss', meta: { W: 2e-5 } }),
       ]),
     );
-    expect(w.find((x) => x.rule === 'device-width')?.message).toContain('tt@27 °C (assumed)');
+    expect(w.find((x) => x.rule === 'device-width')?.message).toContain('tt@27\u00a0°C (assumed)');
   });
 });
 

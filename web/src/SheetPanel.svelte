@@ -43,6 +43,7 @@
     isPureNumberUnit,
     plainNumber,
     formatQuantity,
+    UNIT_SPACE,
     displayConversion,
     operatingPointOf,
     BASE_QUANTITIES,
@@ -1359,7 +1360,9 @@
       'design point',
       ...sheetAxes.flatMap((a) =>
         Number.isFinite(values[a])
-          ? [`${a} = ${formatQuantity(values[a], cfg.params.find((q) => q.name === a)?.unit)}`]
+          ? [
+              `${a}${UNIT_SPACE}=${UNIT_SPACE}${formatQuantity(values[a], cfg.params.find((q) => q.name === a)?.unit)}`,
+            ]
           : [],
       ),
     ].join(', ');
@@ -2627,7 +2630,7 @@
     mapSet = {
       from,
       set,
-      to: `${paramLabelOf(cfg, active)} = ${paramValueText(active, x)}, ${paramLabelOf(cfg, active2)} = ${paramValueText(active2, y)}`,
+      to: `${paramLabelOf(cfg, active)}${UNIT_SPACE}=${UNIT_SPACE}${paramValueText(active, x)}, ${paramLabelOf(cfg, active2)}${UNIT_SPACE}=${UNIT_SPACE}${paramValueText(active2, y)}`,
     };
     setValues(set);
   }
@@ -4313,7 +4316,7 @@
       {#if delivered.length}
         <p class="sdelivered" title={CONTROL_HELP.deliveredCurrent} data-delivered>
           current delivered at each fixed wire: {delivered
-            .map((x) => `${x.wire} ${formatQuantity(x.current, 'A')}`)
+            .map((x) => `${x.wire}${UNIT_SPACE}${formatQuantity(x.current, 'A')}`)
             .join(' · ')}
         </p>
       {/if}

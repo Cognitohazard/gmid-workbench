@@ -137,12 +137,12 @@ describe('formatSI', () => {
 
 describe('formatTick', () => {
   it('sets the SI prefix off from the number by a space, and writes a bare number alone', () => {
-    expect(formatTick(0.01)).toBe('10 m');
-    expect(formatTick(1e8)).toBe('100 M');
+    expect(formatTick(0.01)).toBe('10\u00a0m');
+    expect(formatTick(1e8)).toBe('100\u00a0M');
     expect(formatTick(1)).toBe('1');
     expect(formatTick(0)).toBe('0');
-    expect(formatTick(-2.5e-6)).toBe('-2.5 µ');
-    expect(formatTick(1.23456e9)).toBe('1.23 G');
+    expect(formatTick(-2.5e-6)).toBe('-2.5\u00a0µ');
+    expect(formatTick(1.23456e9)).toBe('1.23\u00a0G');
   });
 });
 
@@ -155,22 +155,39 @@ describe('formatAxisTicks', () => {
       '1',
       '1.05',
     ]);
-    expect(formatAxisTicks([0, 2e-6, 4e-6, 6e-6])).toEqual(['0', '2 µ', '4 µ', '6 µ']);
-    expect(formatAxisTicks([500e-6, 750e-6, 1e-3])).toEqual(['0.5 m', '0.75 m', '1 m']);
-    expect(formatAxisTicks([-20e-3, 0, 20e-3])).toEqual(['-20 m', '0', '20 m']);
+    expect(formatAxisTicks([0, 2e-6, 4e-6, 6e-6])).toEqual([
+      '0',
+      '2\u00a0µ',
+      '4\u00a0µ',
+      '6\u00a0µ',
+    ]);
+    expect(formatAxisTicks([500e-6, 750e-6, 1e-3])).toEqual([
+      '0.5\u00a0m',
+      '0.75\u00a0m',
+      '1\u00a0m',
+    ]);
+    expect(formatAxisTicks([-20e-3, 0, 20e-3])).toEqual(['-20\u00a0m', '0', '20\u00a0m']);
     expect(formatAxisTicks([1, NaN])).toEqual(['1', null]);
-    expect(formatAxisTicks([2.7e-17, 0.2, 0.4])).toEqual(['0', '200 m', '400 m']);
+    expect(formatAxisTicks([2.7e-17, 0.2, 0.4])).toEqual(['0', '200\u00a0m', '400\u00a0m']);
     // A column of measured values keeps its figures: 66.0, not 66.
     expect(formatAxisTicks([194e-6, 66e-6, 0.661e-6], 3, true)).toEqual([
-      '194 µ',
-      '66.0 µ',
-      '0.661 µ',
+      '194\u00a0µ',
+      '66.0\u00a0µ',
+      '0.661\u00a0µ',
     ]);
   });
 });
 
 describe('parseSI', () => {
   const close = (got: number, want: number) => expect(got / want).toBeCloseTo(1, 12);
+
+  it('reads a value as the display writes it, pasted back: the no-break space and the minus sign', () => {
+    close(parseSI('20\u00a0mV', 'V'), 0.02);
+    close(parseSI('\u221220\u00a0mV', 'V'), -0.02);
+    close(parseSI('20 mV', 'V'), 0.02);
+    close(parseSI('\u221220 mV', 'V'), -0.02);
+    close(parseSI(formatQuantity(-0.02, 'V'), 'V'), -0.02);
+  });
 
   it('reads plain numbers and exponents', () => {
     expect(parseSI('1.8')).toBe(1.8);
@@ -243,7 +260,7 @@ describe('parseSI', () => {
     expect(() => parseSI('5 mV')).toThrow(/takes no unit/);
     expect(() => parseSI('5 Hz', '1')).toThrow(/not an SI prefix/); // dimensionless
     expect(() => parseSI('1 k Hz', 'Hz')).toThrow(
-      /space between the prefix and the unit: write 1 kHz/,
+      /space between the prefix and the unit: write 1\u00a0kHz/,
     );
     expect(() => parseSI('1.2.3')).toThrow(/not an SI prefix/);
     expect(() => parseSI('1e307T')).toThrow(/too large/);

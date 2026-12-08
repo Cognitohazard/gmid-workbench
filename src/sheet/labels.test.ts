@@ -50,8 +50,8 @@ describe('labels and units of a sheet', () => {
     expect(paramLabelOf(doc, 'Av_target')).toBe('gain');
     expect(paramLabelOf(doc, 'nope')).toBe('nope');
     expect(checkLabelOf(doc, 'CM_dc=lo@gain-spec')).toBe('gain');
-    expect(checkSideText(doc, 'gain-spec', 15)).toBe('23.52 dB');
-    expect(checkSideText(doc, 'margin', 0.1)).toBe('100 mV');
+    expect(checkSideText(doc, 'gain-spec', 15)).toBe('23.52\u00a0dB');
+    expect(checkSideText(doc, 'margin', 0.1)).toBe('100\u00a0mV');
     expect(checkSideText(doc, 'region', 0.1)).toBe('0.1');
   });
 

@@ -151,9 +151,12 @@ test('sweep and map: the range is asked only when switched on, and the map says 
   await sw.check();
   await expect(sp.locator('[data-range-not-checked]')).toHaveCount(0, { timeout: 30_000 });
   // The legend carries the range ends once the sweep lands.
-  await expect(sp.locator('.skey')).toContainText(/worst margin at GBW_target = [^,]+, CL = /, {
-    timeout: 60_000,
-  });
+  await expect(sp.locator('.skey')).toContainText(
+    /worst margin at GBW_target\u00a0=\u00a0[^,]+, CL\u00a0=\u00a0/,
+    {
+      timeout: 60_000,
+    },
+  );
   // The chart is drawn again for the new answer, not left on the node the old one replaced.
   await expect(sp.locator('.pchart canvas')).toBeVisible();
   await page.setViewportSize({ width: 1280, height: 1400 });

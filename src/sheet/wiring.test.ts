@@ -604,7 +604,9 @@ describe('the current balance at held wires and lone terminals', () => {
     expect(r.nodes!.balance.find((b) => b.wire === 't')).toMatchObject({ held: true });
     const raised = wiring(r).find((w) => w.message.startsWith('wire "t" is held'))!;
     // Currents read with an SI prefix: I = 10 µA.
-    expect(raised.message).toContain('an ideal source supplies 10 µA (m.s 10 µA, tail.d -20 µA;');
+    expect(raised.message).toContain(
+      'an ideal source supplies 10\u00a0µA (m.s 10\u00a0µA, tail.d -20\u00a0µA;',
+    );
     expect(r.nodes!.state).toBe('checked-with-findings');
   });
 
@@ -1983,7 +1985,7 @@ describe('the range a solved wire is searched in is the circuit’s own where th
     r.warnings.filter((w) => w.rule === 'sheet-range' && w.location === loc).map((w) => w.message);
   const errors = (r: SheetResult): string[] =>
     r.warnings.filter((w) => w.severity === 'error').map((w) => w.message);
-  const W = '[0 V, 1.8 V] between "gnd" below and "vdd" above';
+  const W = '[0\u00a0V, 1.8\u00a0V] between "gnd" below and "vdd" above';
 
   it('searches the author’s range first, then the rest of the wiring’s, and says so', () => {
     // The node lands where the gate sits at VG: V_x + vgs(gm/ID 10) + BODY_FACTOR·V_x = 1.2 on
@@ -2003,7 +2005,7 @@ describe('the range a solved wire is searched in is the circuit’s own where th
       },
     ]);
     expect(notes(r)).toEqual([
-      'solved param "V_x" is searched in the author\'s range [0.1 V, 0.8 V], then — where that ' +
+      'solved param "V_x" is searched in the author\'s range [0.1\u00a0V, 0.8\u00a0V], then — where that ' +
         `holds no root the circuit allows — in the range the wiring puts its wire "x" in, ${W}`,
     ]);
     // Where the author's range holds the root, the answer is the one it alone gives, to the last
@@ -2033,7 +2035,7 @@ describe('the range a solved wire is searched in is the circuit’s own where th
     expect(Math.abs(r.values.V_x - free.values.V_x)).toBeLessThan(1e-5);
     expect(r.ranges?.[0].outside).toBe(r.values.V_x);
     expect(notes(r)[0]).toMatch(
-      /— it landed at \d+(\.\d+)? mV, outside the author's range \[0\.1 V, 0\.8 V\]: min\/max pick which root is meant where there are several, and do not bound the answer$/,
+      /— it landed at \d+(\.\d+)?\u00a0mV, outside the author's range \[0\.1\u00a0V, 0\.8\u00a0V\]: min\/max pick which root is meant where there are several, and do not bound the answer$/,
     );
     // The same at a held point: the range end lowers the gate, and the node follows it down.
     const held = runSheet(
@@ -2050,7 +2052,7 @@ describe('the range a solved wire is searched in is the circuit’s own where th
     expect(r.feasible).toBe(true);
     expect(r.ranges?.[0]).toMatchObject({ range: [0, 1.8], from: 'wiring', author: [-0.5, 2.5] });
     expect(notes(r)).toEqual([
-      'solved param "V_x" is searched in the author\'s range [−0.5 V, 2.5 V], then — where that ' +
+      'solved param "V_x" is searched in the author\'s range [−0.5\u00a0V, 2.5\u00a0V], then — where that ' +
         `holds no root the circuit allows — in the range the wiring puts its wire "x" in, ${W}`,
     ]);
     // At VG = 0.4 V the author's range holds a root below ground, where the wiring cannot put the
@@ -2065,8 +2067,8 @@ describe('the range a solved wire is searched in is the circuit’s own where th
   it('refuses an author’s range wholly outside the wiring’s, and searches one touching it', () => {
     const r = runSheet(follower([2, 2.5]), tw);
     const message =
-      'solved param "V_x": its range [2 V, 2.5 V] lies outside the range the wiring puts its wire ' +
-      '"x" in, [0 V, 1.8 V] between "gnd" below and "vdd" above — no level it allows is one the ' +
+      'solved param "V_x": its range [2\u00a0V, 2.5\u00a0V] lies outside the range the wiring puts its wire ' +
+      '"x" in, [0\u00a0V, 1.8\u00a0V] between "gnd" below and "vdd" above — no level it allows is one the ' +
       "circuit can put the wire at. Move min/max inside the wiring's range";
     expect(r.feasible).toBe(false);
     expect(r.solve).toEqual({ kind: 'not-settled', unknowns: ['V_x'], why: 'malformed', message });
@@ -2092,12 +2094,12 @@ describe('the range a solved wire is searched in is the circuit’s own where th
       'point, so the walk places it only once the design is solved';
     expect(r.ranges?.[0]).toMatchObject({ range: [0.6, 0.8], from: 'author', wires: ['x'], why });
     expect(notes(r)).toEqual([
-      `solved param "V_x" is searched in the author's range [0.6 V, 0.8 V]: no range is read from ` +
+      `solved param "V_x" is searched in the author's range [0.6\u00a0V, 0.8\u00a0V]: no range is read from ` +
         `the wiring for its wire "x" — ${why}`,
     ]);
     expect(r.solve).toMatchObject({ kind: 'no-solution', from: 'author', because: 'no-crossing' });
     expect(errors(r)[0]).toContain(
-      `found no solution in [0.6 V, 0.8 V] (the author's range — ${why})`,
+      `found no solution in [0.6\u00a0V, 0.8\u00a0V] (the author's range — ${why})`,
     );
     expect(errors(r)[0]).toContain('Move or widen min/max to bracket one');
     expect(r.point).toMatchObject({ sized: false, state: 'no-answer' });
@@ -2116,8 +2118,8 @@ describe('the range a solved wire is searched in is the circuit’s own where th
     });
     const [message] = errors(r);
     expect(message).toContain(
-      'found no solution in [0 V, 1.8 V] (the range the wiring puts its wire in, between "gnd" ' +
-        'and "vdd", after the author\'s range [−0.5 V, 0.8 V])',
+      'found no solution in [0\u00a0V, 1.8\u00a0V] (the range the wiring puts its wire in, between "gnd" ' +
+        'and "vdd", after the author\'s range [−0.5\u00a0V, 0.8\u00a0V])',
     );
     expect(message).toContain(
       'The circuit can put the wire nowhere else. The engine found no solution there, and this ' +
@@ -2148,7 +2150,7 @@ describe('the range a solved wire is searched in is the circuit’s own where th
     // Held, the follower is sized from its width and its current, and its table shows the gate
     // voltage rising with the node through both its drain and its body: proved, no operating point.
     expect(heldVerdictOf(held.rangeEnds?.[0].items ?? []).verdict).toBe('no-operating-point');
-    expect(held.rangeEnds?.[0].error).toContain('found no solution in [0 V, 1.8 V]');
+    expect(held.rangeEnds?.[0].error).toContain('found no solution in [0\u00a0V, 1.8\u00a0V]');
   });
 
   it('names the last of two failed searches as the solve outcome, whichever failed first', () => {

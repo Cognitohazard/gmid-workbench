@@ -16,6 +16,7 @@ import {
   closeSettings,
   qaList,
   deviceDetails,
+  splitAcrossLines,
 } from './helpers';
 
 const SCREENS = 'e2e/__screens__';
@@ -1031,7 +1032,7 @@ test('design sheet: a sweep reads its param in the unit its field shows', async 
   expect(at[i30]).toBeLessThan(40);
   // A click sets the field to the cell's value, read back in dB.
   await map.locator('.smapc').click({ position: { x: 4, y: 4 } });
-  await expect(sp.locator('[data-map-set]')).toContainText('Av_target = 20');
+  await expect(sp.locator('[data-map-set]')).toContainText('Av_target\u00a0=\u00a020');
 });
 
 test('design sheet: an imported diode connection survives import and reload (not silently stripped)', async ({
@@ -1570,10 +1571,16 @@ test('operating range: chips report each range end; an end the solve cannot reac
   // Each end is named as the corner it is, by the value the axis takes there, never the bare name
   // alone; the two ends read apart.
   await expect(chips.nth(0)).toHaveAttribute('data-range-end', 'CM_dc=lo');
-  await expect(chips.nth(0)).toContainText(/CM_dc = [\d.]+\u00a0m?V/);
-  await expect(chips.nth(1)).toContainText(/CM_dc = [\d.]+\u00a0m?V/);
-  await expect(chips.nth(0)).toHaveAttribute('title', /^corner at CM_dc = [\d.]+\u00a0m?V/);
-  await expect(chips.nth(1)).toHaveAttribute('title', /^corner at CM_dc = [\d.]+\u00a0m?V/);
+  await expect(chips.nth(0)).toContainText(/CM_dc\u00a0=\u00a0[\d.]+\u00a0m?V/);
+  await expect(chips.nth(1)).toContainText(/CM_dc\u00a0=\u00a0[\d.]+\u00a0m?V/);
+  await expect(chips.nth(0)).toHaveAttribute(
+    'title',
+    /^corner at CM_dc\u00a0=\u00a0[\d.]+\u00a0m?V/,
+  );
+  await expect(chips.nth(1)).toHaveAttribute(
+    'title',
+    /^corner at CM_dc\u00a0=\u00a0[\d.]+\u00a0m?V/,
+  );
   const [t0, t1] = await Promise.all([0, 1].map((i) => chips.nth(i).getAttribute('title')));
   expect(t0!.split('\n')[0]).not.toBe(t1!.split('\n')[0]);
 
@@ -1596,7 +1603,7 @@ test('operating range: chips report each range end; an end the solve cannot reac
   // The three failing corners the count names are the three the list shows.
   const dp = sp.locator('.sedge[data-design-point]');
   await expect(dp).toHaveAttribute('data-verdict', 'non-compliant');
-  await expect(dp).toContainText(/design point, CM_dc = [\d.]+\u00a0m?V \S/);
+  await expect(dp).toContainText(/design point, CM_dc\u00a0=\u00a0[\d.]+\u00a0m?V \S/);
   await sp.locator('.swsel select').selectOption('CM_dc');
   // The range ends join the sweep only with its range-points switch on.
   await sp.locator('[data-sweep-range]').check();
@@ -2492,7 +2499,7 @@ test('design sheet: a sweep across the end of the table says where the table end
   await canvas.hover({ position: { x: 3, y: box.height / 2 } });
   await expect(canvas).toHaveAttribute(
     'title',
-    /^VD = [^\n]+: feasible, \S+ limits at [+−-]?\d+ %/,
+    /^VD = [^\n]+: feasible, \S+ limits at [+−-]?\d+\u00a0%/,
   );
 
   expect(errors).toEqual([]);
@@ -2571,26 +2578,12 @@ test('design sheet: each device’s operating point, the current at each held wi
   // enters at vdd leaves at ground. Listed per wire, not added up.
   const delivered = sp.locator('[data-delivered]');
   await expect(delivered).toContainText(
-    /^current delivered at each fixed wire: .*gnd -[\d.]+\u00a0µA.*vdd [\d.]+\u00a0µA/,
+    /^current delivered at each fixed wire: .*gnd\u00a0-[\d.]+\u00a0µA.*vdd\u00a0[\d.]+\u00a0µA/,
   );
-  // On a narrow window each current stays on one line with its unit: no line break falls between
-  // a number and its unit, wherever the readout wraps.
+  // On a narrow window each wire stays on one line with its current, and each current with its
+  // unit: the readout wraps only between the pairs.
   await page.setViewportSize({ width: 400, height: 900 });
-  const split = await delivered.evaluate((el) => {
-    const out: string[] = [];
-    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
-      for (const m of (n.textContent ?? '').matchAll(/-?[\d.]+\s[pnµm]?A/g)) {
-        const r = document.createRange();
-        r.setStart(n, m.index);
-        r.setEnd(n, m.index + m[0].length);
-        const tops = new Set([...r.getClientRects()].map((q) => Math.round(q.top)));
-        if (tops.size > 1) out.push(m[0]);
-      }
-    }
-    return out;
-  });
-  expect(split).toEqual([]);
+  expect(await splitAcrossLines(delivered, /\w+\s[-\u2212]?[\d.]+\s[pnµm]?A/g)).toEqual([]);
   await page.setViewportSize({ width: 1280, height: 720 });
 
   // Every wire's voltage and how it was found: a held wire, or the devices it was reached through.
@@ -2598,7 +2591,7 @@ test('design sheet: each device’s operating point, the current at each held wi
   await wires.locator('summary').click();
   await expect(wires.locator('[data-wire="gnd"]')).toContainText('ground');
   await expect(wires.locator('[data-wire="tail"] .wvia')).toContainText(/^from /);
-  await expect(wires.locator('[data-wire="tail"] .wlevel')).toContainText(/ m?V$/);
+  await expect(wires.locator('[data-wire="tail"] .wlevel')).toContainText(/\u00a0m?V$/);
   await wires.screenshot({ path: `${SCREENS}/wire-voltages.png` });
 
   // A solved value says where it was searched: the tail voltage between the wires around it.

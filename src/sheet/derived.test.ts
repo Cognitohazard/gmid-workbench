@@ -714,9 +714,9 @@ describe('the texts of a search that stopped short, and of a block in its own li
     const res = runSheet(withParams(fd, { CM_dc: 1.3 }), table, undefined, REFS);
     const s = res.items?.find((i) => i.kind === 'search' && i.status === 'failed');
     const lines = s ? describeItem(s).lines : [];
-    expect(lines).toContain('The physical range of wire tail is from 0 V to 0.95 V.');
-    expect(lines).toContain('Above 0.523 V, part in is outside its table.');
-    expect(lines).toContain('CM_in is 0.567 V at the low end and 1.2 V at 0.523 V.');
+    expect(lines).toContain('The physical range of wire tail is from 0\u00a0V to 0.95\u00a0V.');
+    expect(lines).toContain('Above 0.523\u00a0V, part in is outside its table.');
+    expect(lines).toContain('CM_in is 0.567\u00a0V at the low end and 1.2\u00a0V at 0.523\u00a0V.');
     expect(lines.some((l) => /full physical range|the high end|engine searched it/.test(l))).toBe(
       false,
     );
@@ -2048,7 +2048,7 @@ describe('a block read in its own list names its part as its parent does', () =>
     ]);
     const device = block?.items?.find((i) => i.kind === 'device' && !i.path.length);
     expect(describeItem(device as Item, ['n']).lines[0]).toBe(
-      'Part n asks for a drain-source voltage of 1.5 V.',
+      'Part n asks for a drain-source voltage of 1.5\u00a0V.',
     );
   });
 });

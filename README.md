@@ -170,6 +170,8 @@ as `example.mjs` in the repository root and run `node example.mjs`; from anywher
 same file by its path. The package's own entry (`@gmid/mostab-core`, which the web app imports) is
 the TypeScript source, for a bundler or a TypeScript-aware runner; plain Node cannot load it.
 Rebuild after changing anything under `src/`, or the script runs the older code.
+Formatted values and messages join a number to its unit with a no-break space (U+00A0), which
+the JavaScript regex class `\s` matches.
 
 ```js
 import { importMostab, runSheet, sweepSheet } from './dist/index.js';

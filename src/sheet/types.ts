@@ -13,7 +13,7 @@ import { BASE_KEYS, BASE_QUANTITIES, DERIVED_QUANTITIES, SIZING_SCALARS } from '
 import { BINDABLE } from '../device';
 import { additiveCoefficient, createEngine } from '../expr';
 import { CONSTANTS } from '../constants';
-import { formatQuantity } from '../units';
+import { UNIT_SPACE, formatQuantity } from '../units';
 
 /** How a name is spelt: a param, an equation, a wire, an element. */
 export const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -1575,8 +1575,8 @@ export function rangeEndNames(
   const quantity = (param: string, expr: string, resolved: number | undefined): string => {
     const value = valueOf(expr, resolved);
     return value === undefined
-      ? `${param} = ${expr}`
-      : `${param} = ${formatQuantity(value, params.get(param)?.unit)}`;
+      ? `${param}${UNIT_SPACE}=${UNIT_SPACE}${expr}`
+      : `${param}${UNIT_SPACE}=${UNIT_SPACE}${formatQuantity(value, params.get(param)?.unit)}`;
   };
   // A corner is placed by its axes: the end of each axis it takes, in axis order. Its values name
   // it; where a value is not known, or two corners would read the same (an axis whose two ends

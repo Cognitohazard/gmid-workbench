@@ -11,6 +11,7 @@
     formatQuantity,
     quantityLabel,
     parseSI,
+    asciiMinus,
     noiseLabel,
     noiseSource,
     readsGamma,
@@ -625,7 +626,9 @@
   function copyCSV(): void {
     const d = display?.data;
     if (!d) return;
-    const esc = (s: string) => s.replace(/\t/g, ' ');
+    // Data for other tools: a header joins number and unit with an ordinary space, and writes a
+    // negative number with the ASCII hyphen.
+    const esc = (s: string) => asciiMinus(s.replace(/[\t\u00a0]/g, ' '));
     const rows = [[esc(cfg.xExpr || 'x'), ...d.lineLabels.map(esc)].join('\t')];
     for (let i = 0; i < d.x.length; i++)
       rows.push([d.x[i], ...d.lines.map((ln) => ln[i] ?? '')].join('\t'));

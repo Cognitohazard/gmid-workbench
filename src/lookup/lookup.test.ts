@@ -453,7 +453,7 @@ describe('lookup refuses a point it cannot read as asked, and reports a clamp', 
 
   it('a swept axis left out is refused, naming it and its range', () => {
     expect(() => lookup(t, { l: 0.5e-6, vgs: 0.7 })).toThrow(
-      /does not give "vds", which this table sweeps over 16 values from 300 mV to 1\.8 V/,
+      /does not give "vds", which this table sweeps over 16 values from 300\u00a0mV to 1\.8\u00a0V/,
     );
   });
 
@@ -483,7 +483,7 @@ describe('lookup refuses a point it cannot read as asked, and reports a clamp', 
     expect(r.warnings).toHaveLength(1);
     expect(hi).toBe(1.2);
     expect(r.warnings).toEqual([
-      "vgs = 5 V is outside this table's vgs range 0 V to 1.2 V, 3.8 V past the edge; it was read at 1.2 V, the nearest characterized value, so every quantity here describes vgs = 1.2 V, not the value asked for. Ask within the range, or characterize the device further.",
+      "vgs = 5\u00a0V is outside this table's vgs range 0\u00a0V to 1.2\u00a0V, 3.8\u00a0V past the edge; it was read at 1.2\u00a0V, the nearest characterized value, so every quantity here describes vgs = 1.2\u00a0V, not the value asked for. Ask within the range, or characterize the device further.",
     ]);
     expect(r.values.gm_id).toBeCloseTo(
       lookup(t, { l: 0.5e-6, vgs: hi, vds: 0.9 }).values.gm_id,
@@ -497,7 +497,7 @@ describe('lookup refuses a point it cannot read as asked, and reports a clamp', 
     expect(r.clamped).toEqual(['l']);
     expect(r.at.l).toBe(lAx[lAx.length - 1]);
     expect(r.warnings[0]).toMatch(
-      /^l = 50 µm is outside this table's l range 180 nm to 2 µm, 48 µm past the edge; it was read at 2 µm/,
+      /^l = 50\u00a0µm is outside this table's l range 180\u00a0nm to 2\u00a0µm, 48\u00a0µm past the edge; it was read at 2\u00a0µm/,
     );
   });
 

@@ -222,7 +222,7 @@ describe('γ from the table where it carries thermal noise, the default where it
   const dev = generateDemoDevice();
   const measured = scaleQuantities(withoutColumns(dev, ['gamma']), { sth: 2 });
   const bare = withoutColumns(dev, ['gamma', 'sth']);
-  const k4T = 4 * PHYS.k * PHYS.T; // the demo is characterized at 27 °C
+  const k4T = 4 * PHYS.k * PHYS.T; // the demo is characterized at 27\u00a0°C
 
   it('reads γ = sth/(4kT·(gm + gmb)) off a table that carries sth, and every γ-model key follows', () => {
     const gamma = derive(measured, 'gamma');
@@ -397,7 +397,7 @@ describe('an identity field the table did not declare', () => {
       quantity: 'T',
       missing: ['temp'],
       header: '# temp:',
-      form: '27 °C',
+      form: '27\u00a0°C',
     });
     expect(note.unread).toBeUndefined();
     expect(tableFallbacks(filled)).toEqual([
@@ -405,7 +405,7 @@ describe('an identity field the table did not declare', () => {
       note,
     ]);
     expect(fallbackMessage(note)).toMatch(
-      /^T is read as 27 °C because the table has no # temp: header — kT is taken at that temperature/,
+      /^T is read as 27\u00a0°C because the table has no # temp: header — kT is taken at that temperature/,
     );
   });
 
@@ -414,7 +414,7 @@ describe('an identity field the table did not declare', () => {
     const [note] = identityNotes(unread);
     expect(note).toMatchObject({ header: '# temp:', unread: '125C' });
     expect(fallbackMessage(note)).toMatch(
-      /^T is read as 27 °C because its # temp: header reads "125C", which could not be read — /,
+      /^T is read as 27\u00a0°C because its # temp: header reads "125C", which could not be read — /,
     );
   });
 
@@ -422,7 +422,7 @@ describe('an identity field the table did not declare', () => {
     const both = identityNotes({ filled: ['device', 'corner', 'temp'] });
     expect(both.map((n) => [n.quantity, n.form])).toEqual([
       ['corner', 'tt'],
-      ['T', '27 °C'],
+      ['T', '27\u00a0°C'],
     ]);
     expect(fallbackMessage(both[0])).toMatch(
       /^corner is read as tt because the table has no # corner: header — /,
@@ -432,17 +432,17 @@ describe('an identity field the table did not declare', () => {
   it('reads on the noise line as the values assumed, after the column fallbacks', () => {
     const noGmb = withoutColumns(filled, ['gmb']);
     expect(noiseLabel(noiseSource(filled.grid), tableFallbacks(filled))).toBe(
-      'γ from the table · at 27 °C (assumed)',
+      'γ from the table · at 27\u00a0°C (assumed)',
     );
     expect(noiseLabel(noiseSource(noGmb.grid), tableFallbacks(noGmb))).toBe(
-      'γ from the table · no gmb column: svth_m, vnth_m · at 27 °C (assumed)',
+      'γ from the table · no gmb column: svth_m, vnth_m · at 27\u00a0°C (assumed)',
     );
     const noCorner = {
       ...filled,
       meta: { ...filled.meta, filled: ['corner' as const, 'temp' as const] },
     };
     expect(noiseLabel(noiseSource(noCorner.grid), tableFallbacks(noCorner))).toBe(
-      'γ from the table · corner tt (assumed) · at 27 °C (assumed)',
+      'γ from the table · corner tt (assumed) · at 27\u00a0°C (assumed)',
     );
   });
 });

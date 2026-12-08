@@ -22,6 +22,9 @@ const SUFFIX_FACTORS: Readonly<Record<string, number>> = {
 // optional scientific exponent. Examples: 1.8, .5, 1e-7, 2.5E3, -3.
 const NUMBER_BODY = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/;
 
+/** Text with every minus sign as the ASCII hyphen a number parser reads. */
+export const asciiMinus = (s: string): string => s.replace(/\u2212/g, '-');
+
 /**
  * Parse engineering notation into a plain number.
  *
@@ -34,7 +37,7 @@ export function parseEng(s: string): number {
   if (typeof s !== 'string') {
     throw new TypeError(`parseEng: expected string, got ${typeof s}`);
   }
-  const trimmed = s.trim();
+  const trimmed = asciiMinus(s.trim());
   if (trimmed === '') {
     throw new TypeError('parseEng: empty input');
   }
@@ -110,7 +113,7 @@ export function parseSI(s: string, unit?: string): number {
   if (typeof s !== 'string') {
     throw new TypeError(`expected text, got ${typeof s}`);
   }
-  const trimmed = s.trim();
+  const trimmed = asciiMinus(s.trim());
   if (trimmed === '') {
     throw new TypeError('empty: type a number');
   }

@@ -500,6 +500,10 @@ test('export: csv copies the plotted curves, png downloads the chart image', asy
   const tsv = await page.evaluate(() => navigator.clipboard.readText());
   const lines = tsv.split('\n');
   expect(lines[0]).toContain('gm_id');
+  // Data for other tools: a header joins number and unit with an ordinary space and writes no
+  // typographic minus.
+  expect(lines[0]).toContain('L = 180 nm');
+  expect(lines[0]).not.toMatch(/[\u00a0\u2212]/);
   expect(lines[0].split('\t').length).toBeGreaterThan(2); // x + several curves
   expect(lines.length).toBeGreaterThan(10);
   expect(Number.isFinite(parseFloat(lines[1].split('\t')[0]))).toBe(true);
