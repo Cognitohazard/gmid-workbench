@@ -570,13 +570,72 @@ describe('the structure gate: a wire the wiring states twice', () => {
             expect.objectContaining({
               why: 'wiring',
               fix: expect.stringMatching(
-                /^Remove one of .*, or let a constraint solve a value they read\.$/,
+                /^Write one of .* in terms of the others, or let a constraint solve a value they read\.$/,
               ),
             }),
           ],
         },
       },
     });
+  });
+
+  it('names no ground among the statements', () => {
+    for (const f of wiring(runSheet(inverter(), t))) expect(f.relations).not.toContain('gnd');
+  });
+
+  it('reads the design as written, not as a hold rewrites it', () => {
+    // The gate is held at V_in and the device is given vgs = V_in: an identity at the design
+    // point. Where the design is held, its gate voltage comes from the table at the fixed width, so
+    // the same loop reads two statements; the count reads the design as the author wrote it.
+    const doc: SheetDoc = {
+      title: 'cs',
+      polarity: 'n',
+      formatVersion: 2,
+      params: [vparam('VDD', 1.8), vparam('V_in', 0.6), vparam('V_out', 0.9), param('I', 10e-6)],
+      givens: { L: '0.5e-6', vgs: 'V_in', id: 'I', vds: 'V_out' },
+      nodes: { d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
+      levels: { in: 'V_in', out: 'V_out' },
+      equations: [],
+      checks: [],
+      operatingRange: [{ name: 'hi', set: { V_out: '1.0' } }],
+    };
+    const r = runSheet(doc, t);
+    expect(r.structure).toBeUndefined();
+    expect(r.rangeEnds?.map((e) => [e.name, e.state, e.error])).toEqual([
+      ['hi', 'complies', undefined],
+    ]);
+  });
+
+  it('leaves a level that reads an assumed value to the refusal of assumed levels', () => {
+    // The follower's source written from V_out: typed, it states the source wire beside the
+    // device's sized gate-source voltage; classed assumed, it is a guess the refusal of assumed
+    // levels already reports, once.
+    const doc = (cls: Partial<SheetVar>): SheetDoc => ({
+      title: 'follower',
+      polarity: 'n',
+      formatVersion: 2,
+      params: [vparam('VDD', 1.8), vparam('V_in', 1.2), param('V_out', 0.6, cls)],
+      blocks: [
+        block(
+          'm',
+          leaf('n', { L: '1e-6', id: 'I', gm_id: '10', vds: 'vd', vsb: 'vs' }, [
+            ['I', 10e-6],
+            ['vd', 1],
+            ['vs', 0.6],
+          ]),
+          { vd: 'VDD - V_out', vs: 'V_out' },
+          { d: 'vdd', g: 'in', s: 'out', b: 'gnd' },
+        ),
+      ],
+      levels: { vdd: 'VDD', in: 'V_in' },
+      ports: ['out'],
+      equations: [],
+      checks: [],
+    });
+    expect(wiring(runSheet(doc({}), t))).toHaveLength(1);
+    const assumed = runSheet(doc({ unit: 'V', class: 'assumed' }), t);
+    expect(assumed.structure).toBeUndefined();
+    expect(sheetItem(assumed)?.status).toBe('ok');
   });
 
   it('leaves a loop a solve may close to the wiring check, which reads it at the design', () => {

@@ -1811,7 +1811,10 @@ test('design sheet: an imported netlist survives import and reload (still checke
 
   await addSheet(page);
   await pickSheet(page, 'Wired gate');
-  const warn = page.locator('.sheet .pwarn', { hasText: 'wiring' });
+  // The held gate and the device's typed gm/ID set the gate wire twice: the structure gate says so
+  // before evaluation, and the wiring check reports the loop it reads at the design.
+  await expect(page.locator('.sheet .pwarn', { hasText: 'The wiring sets a wire' })).toHaveCount(1);
+  const warn = page.locator('.sheet .pwarn', { hasText: 'the wiring does not close' });
   await expect(warn).toContainText('does not close');
   // The wiring check's verdict sits beside the feasibility badge: one finding, the loop.
   await expect(page.locator('.sheet [data-wiring]')).toHaveText('1 wiring finding');
@@ -1839,8 +1842,8 @@ test('design sheet: an imported netlist survives import and reload (still checke
 
   // And again after a reload, which restores the sheet through the same sanitizer.
   await page.reload();
-  await expect(page.locator('.sheet .pwarn', { hasText: 'wiring' })).toContainText(
-    'does not close',
+  await expect(page.locator('.sheet .pwarn', { hasText: 'the wiring does not close' })).toHaveCount(
+    1,
   );
 
   expect(errors).toEqual([]);

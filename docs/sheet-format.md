@@ -636,14 +636,17 @@ It reports five problems, each with its fix:
   the device, but the voltage does not move with the current;
 - **a wire stated twice**: a loop of the wiring (see [What the check reports](#what-the-check-reports))
   whose statements read only values set before anything is solved: typed values, and equations
-  and device quantities that read no solved parameter. Two of them set one wire, and nothing the
+  and device quantities that read no solved parameter and no parameter classed `assumed` (a level
+  that reads one is refused as an assumed level, in its own words). Two of them set one wire, and nothing the
   engine searches for can make them agree. Each such loop is counted once, by rank over the
   relations written as linear forms; an identity (a diode's gate and drain relations, a mirror
   given its reference's `vgs`) is no loop. A loop that reads a solved parameter, directly or
   through what it determines, may be what that search makes hold, and a relation the count cannot
   read as linear (`abs`, a product of parameters) is not counted; both are left to the wiring
   check, which reads them at the evaluated design. Read at the top of the tree, where the wiring
-  check runs, with each device's signs taken from the table it is sized on, and only where
+  check runs, on the design as written (a held design's givens are the hold's, not the author's,
+  so a range end or another condition is not counted again), with each device's signs taken from
+  the table it is sized on, and only where
   validation refuses nothing in the netlist: a refused level, a short or a misspelt wire is
   reported in its own words, once. The limit: a solved parameter whose relation restates a loop the
   wiring already states (`V_out` solved as `VDD - abs(load__vgs)` beside the diode load that puts

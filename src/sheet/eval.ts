@@ -2082,36 +2082,39 @@ function structureGateOf(node: NodeRef): StructureGate | undefined {
  * document and table.
  */
 function wiringFindings(node: NodeRef): StructureFinding[] {
-  const { doc, table, resolveDevice } = node;
-  if (node.depth !== 0 || node.circuit) return [];
-  const origin = structureOrigin(doc);
-  let byTable = WIRING_FINDINGS.get(origin);
-  if (!byTable) WIRING_FINDINGS.set(origin, (byTable = new WeakMap()));
-  const key = table ?? NO_TABLE;
-  let found = byTable.get(key);
+  const { doc } = node;
+  // A held design's givens are rewritten by the hold (its width fixed, its gate voltage read from
+  // the table), which can turn a loop the author wrote as an identity into one of two statements:
+  // the count reads the design as written, at the design point.
+  if (node.depth !== 0 || node.circuit || node.heldTree) return [];
+  // Keyed by everything the count reads besides the document: the top table, and the resolver that
+  // gives each block's table, whose axes set the signs of its device's relations.
+  const byTable = cachedMap(WIRING_FINDINGS, structureOrigin(doc));
+  const byResolver = cachedMap(byTable, node.table ?? NO_KEY);
+  const key = node.resolveDevice ?? NO_KEY;
+  let found = byResolver.get(key);
   if (!found) {
     // A netlist validation refuses is reported in its own words; it is not counted again here.
-    if (netlistRefused(doc)) {
-      byTable.set(key, []);
-      return [];
-    }
-    const solved = readingSolved(structureOf(doc));
-    const tableAt = (chain: readonly SheetBlock[]): DeviceTable | undefined =>
-      chain.reduce<DeviceTable | undefined>(
-        (t, b) => (b.device !== undefined ? resolveDevice?.(b.device) : t),
-        table,
-      );
-    found = statedTwice(doc, tableAt, (id) => !solved.has(id)).map((s) => ({
-      why: 'wiring' as const,
-      names: s.wires,
-      relations: s.relations,
-    }));
-    byTable.set(key, found);
+    const solved = netlistRefused(doc) ? undefined : readingSolved(structureOf(doc));
+    found = solved
+      ? statedTwice(doc, tablesBelow(node), (id) => !solved.has(id)).map((s) => ({
+          why: 'wiring' as const,
+          names: s.wires,
+          relations: s.relations,
+        }))
+      : [];
+    byResolver.set(key, found);
   }
   return found;
 }
-const WIRING_FINDINGS = new WeakMap<SheetDoc, WeakMap<object, StructureFinding[]>>();
-const NO_TABLE = {};
+const WIRING_FINDINGS = new WeakMap<object, WeakMap<object, WeakMap<object, StructureFinding[]>>>();
+const NO_KEY = {};
+/** The map `outer` holds under `key`, made empty where it holds none. */
+function cachedMap<V>(outer: WeakMap<object, WeakMap<object, V>>, key: object): WeakMap<object, V> {
+  let inner = outer.get(key);
+  if (!inner) outer.set(key, (inner = new WeakMap()));
+  return inner;
+}
 
 /** The structural analysis of a sized document whose names include columns of `table`: each
  *  pass-through column under the name the sizing puts it in scope by (mergeSized), its own or,

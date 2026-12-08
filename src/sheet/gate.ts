@@ -230,12 +230,15 @@ export function structureGate(r: StructureReport, opts: GateOptions = {}): Struc
 }
 
 /**
- * The unknowns of a report that read a solved param, directly or through what determines them: the
- * solved params themselves, and every equation, device quantity and param a relation determines
- * from one of them. Every other unknown is fixed before any search, by typed values alone.
+ * The unknowns of a report that read a solved or assumed param, directly or through what determines
+ * them: those params themselves, and every equation, device quantity and param a relation
+ * determines from one of them. Every other unknown is fixed before any search, by typed values.
  */
 export function readingSolved(r: StructureReport): ReadonlySet<string> {
-  const out = new Set(r.unknowns.filter((u) => u.solved).map((u) => u.id));
+  // A param classed assumed is a typed guess at a value the circuit determines, refused where a
+  // level reads it in its own words: it is counted with the solved ones, as never fixed.
+  const assumed = new Set(r.assumed.map((n) => `p:${n}`));
+  const out = new Set(r.unknowns.filter((u) => u.solved || assumed.has(u.id)).map((u) => u.id));
   for (let grew = true; grew;) {
     grew = false;
     for (const x of r.relations)

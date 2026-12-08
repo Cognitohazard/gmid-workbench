@@ -2195,6 +2195,7 @@ function levelAnchors(
   sym: ReturnType<typeof symbolsOf>,
   names: OpaqueNames,
   unresolved: string[],
+  numeric: 'value' | 'empty' = 'empty',
 ): Anchors {
   const out: Anchors = {
     anchors: [],
@@ -2226,10 +2227,14 @@ function levelAnchors(
         );
         continue;
       }
+      // A level written as a number is a constant: the count before evaluation reads it as one, so
+      // two statements of one value cancel (`numeric: 'value'`).
       const form =
         typeof e === 'string'
           ? names.named(linearForm(sym.srcIn(e, lv.chain)), e, where(`levels.${w}`))
-          : new Map();
+          : numeric === 'value' && typeof e === 'number'
+            ? constPoly(e)
+            : new Map();
       out.anchors.push(
         relation(wire, REF, v, form, {
           kind: RELATION_KINDS.anchor,
@@ -2681,7 +2686,8 @@ export interface StatedTwice {
   /** The wires the loop runs through, by name, gnd included where it is on it. */
   wires: string[];
   /** The statements around the loop, as the wiring check labels them: a held level
-   *  (`levels.out`), a placement's terminal pair (`in.ds`, `givens.gs`), an element by its name. */
+   *  (`levels.out`), a placement's terminal pair (`in.ds`, `givens.gs`), an element by its name.
+   *  Ground, the reference, is none. */
   relations: string[];
 }
 
@@ -2738,7 +2744,7 @@ export function statedTwice(
     const formed = deviceRelations({ ...dev, point }, sym, names);
     if (typeof formed !== 'string') rels.push(...formed);
   }
-  const held = levelAnchors(levels, sym, names, []);
+  const held = levelAnchors(levels, sym, names, [], 'value');
   rels.push(...held.elementRels, ...held.anchors);
   const seeds = new Map<string, number>();
   if (rels.some((r) => r.a === GROUND || r.b === GROUND)) {
@@ -2765,7 +2771,8 @@ export function statedTwice(
     wires: [...new Set(loops[i].cycle.flatMap((r) => [r.a, r.b]))]
       .filter((w) => w !== REF)
       .sort(cmp),
-    relations: loops[i].cycle.map((r) => r.label),
+    // The ground relation is the reference, not a statement of the author's.
+    relations: loops[i].cycle.filter((r) => r.kind !== RELATION_KINDS.ground).map((r) => r.label),
   }));
 }
 

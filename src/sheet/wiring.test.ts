@@ -784,7 +784,7 @@ describe('a wire only gates touch', () => {
         block(
           'b',
           leaf('n', { L: '1e-6', W: 'w', vgs: 'vg', vds: 'vd' }, [
-            ['wd', 1e-6],
+            ['w', 1e-6],
             ['vg', 0.6],
             ['vd', 0.9],
           ]),
