@@ -48,17 +48,23 @@ group('an equation that reads a name no entry declares', () => {
     expect(res.feasible).toBe(true);
     expect(isComplete(res)).toBe(false);
     expect(verdictOf(res.items ?? []).verdict).toBe('undetermined');
+    // The structure gate finds the name before anything is evaluated, and the equation that reads
+    // it fails with that finding.
     expect(res.items?.find((i) => i.name === 'ghost')).toMatchObject({
       status: 'failed',
-      cause: { kind: 'cannot-evaluate', data: { why: 'not-defined', name: 'undeclared_name' } },
+      cause: {
+        kind: 'not-determined',
+        data: { why: 'unresolved', names: ['undeclared_name'] },
+      },
     });
     // The same sheet without it gives a design.
     expect(isComplete(evaluated(soft(ota)))).toBe(true);
   });
 
-  it('leaves a value that reads it with no number, though the withheld record holds none', () => {
+  it('leaves a value that reads it with no number, withheld on the equation that reads the name', () => {
     const res = evaluated(ghost);
-    expect(res.withheld?.ghost_twice).toBeUndefined();
+    // The gate withholds both, under its own cause (the empty string).
+    expect(res.withheld?.ghost_twice).toBe('');
     expect(res.items?.find((i) => i.name === 'ghost_twice')?.status).toBe('withheld');
     expect(givesValue(res, 'ghost_twice')).toBe(false);
     expect(givesValue(res, 'Av')).toBe(true);

@@ -381,18 +381,18 @@ describe('evaluateSheet — closing a bias loop (solveFor)', () => {
   });
 
   it('fails closed when the param names something that never resolves, as not shown', () => {
-    // Three failed points — both ends and the middle — show nothing about the rest of the range,
-    // so this is reported as a solve that did not settle, never as "no solution".
+    // The structure gate finds the name before anything is searched: the param is not determined,
+    // never "no solution", and nothing is searched.
     const res = evaluateSheet(
       solving({ name: 'vstar_est', value: 0.2, min: 0.05, max: 0.6, solveFor: 'no_such_value' }),
       dev,
     );
     expect(res.feasible).toBe(false);
     expect(solveErrors(res)).toEqual([
-      expect.stringMatching(
-        /^solved param "vstar_est" in \[0\.05, 0\.6\] did not settle: nothing of the range could be evaluated: vstar_est - \(no_such_value\) does not evaluate at either end of it or at its middle/,
-      ),
+      'Nothing defines no_such_value, which vstar_est reads. Define no_such_value, change ' +
+        'vstar_est, or evaluate on a table with a column of that name.',
     ]);
+    expect(res.verdict?.verdict).toBe('undetermined');
   });
 
   it('says a relation that does not cross its target in the range found no solution there, and no more', () => {
@@ -436,7 +436,8 @@ describe('evaluateSheet — closing a bias loop (solveFor)', () => {
       endsRead: true,
     });
     expect(none.point).toEqual({ sized: false, state: 'no-answer', error: solveErrors(none)[0] });
-    // Nothing of the range evaluates: not settled, which is not the same answer.
+    // A relation that reads a name nothing defines: not determined, before any search, which is not
+    // the same answer either.
     const blind = evaluateSheet(
       solving({ name: 'vstar_est', value: 0.2, min: 0.05, max: 0.6, solveFor: 'no_such_value' }),
       dev,
@@ -444,7 +445,7 @@ describe('evaluateSheet — closing a bias loop (solveFor)', () => {
     expect(blind.solve).toEqual({
       kind: 'not-settled',
       unknowns: ['vstar_est'],
-      why: 'unevaluable',
+      why: 'malformed',
       message: solveErrors(blind)[0],
     });
     // A sheet with nothing to solve has no outcome to report.
@@ -734,7 +735,10 @@ describe('evaluateSheet — degrades instead of throwing', () => {
     const doc = boundDoc({ equations: [{ name: 'oops', expr: 'no_such_name * 2' }] });
     const res = evaluateSheet(doc, dev);
     expect('oops' in res.values).toBe(false);
-    expect(res.warnings.some((w) => w.rule === 'sheet-undeclared')).toBe(true);
+    // The structure gate says so before the evaluation, naming the name.
+    expect(
+      res.warnings.find((w) => w.rule === 'sheet-structure' && w.severity === 'warning')?.message,
+    ).toMatch(/^Nothing defines no_such_name, which oops reads\./);
   });
 
   it('evaluates without a device: equations that read it go na, param checks still evaluate', () => {
@@ -3674,11 +3678,10 @@ describe('constrained params — a one-unknown search inside the stated range', 
   });
 
   it('names the missing name a relation reads, and does not call it no solution', () => {
-    // x is fitted through b = a + z, so it really does wait on z, and z's relation — failing
-    // closed on a name it cannot place — waits on x: one set. z's relation reads a name nothing
-    // provides: validation has nothing to refuse — a table column could supply it — and the solve
-    // says nothing of the range could be evaluated, naming the name. Inside a set that is the set
-    // not settling.
+    // x is fitted through b = a + z, so it waits on z, and z's relation reads a name nothing
+    // provides. Validation has nothing to refuse, since a table column could supply such a name;
+    // the structure gate, which reads the sheet with its table, finds that none does. Nothing is
+    // searched: z is not determined, and x, which reads it, is withheld with it.
     const doc = pair({ lhs: 'z + nope', rhs: '1' });
     doc.params[1] = {
       name: 'x',
@@ -3691,10 +3694,10 @@ describe('constrained params — a one-unknown search inside the stated range', 
     const res = evaluateSheet(doc, dev);
     expect(res.feasible).toBe(false);
     expect(res.warnings.filter((w) => w.rule === 'sheet-solve').map((w) => w.message)).toEqual([
-      expect.stringMatching(
-        /^solved params "z" in \[0, 10\] and "x" in \[0, 10\] did not settle: solved param "z" in \[0, 10\] did not settle: nothing of the range could be evaluated: z \+ nope - \(1\) does not evaluate at either end of it or at its middle — relation z: "nope" is not defined \(searched with x = 5\)$/,
-      ),
+      'Nothing defines nope, which z reads. Define nope, or change z.',
     ]);
+    expect(res.withheld).toMatchObject({ z: '', x: '' });
+    expect(res.verdict?.verdict).toBe('undetermined');
   });
 
   it('reports a set whose member reads its own param only through another as not settling — never as no solution', () => {

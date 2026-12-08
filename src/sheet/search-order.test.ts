@@ -124,7 +124,8 @@ describe('the full circuit searches in the structural analysis order', () => {
 
   it('orders a param the analysis places in no set by what it reads', () => {
     // Y's relation does not read Y, so Y and X, which both pin X, lie outside the well-determined
-    // part. A reads X, so X is searched before A, not after it: A lands at 3. Y is not found.
+    // part. A reads X, so X is searched before A, not after it: A lands at 3. Y is not found, and
+    // validation refuses its relation in its own words; the structure gate leaves it there.
     const doc: SheetDoc = {
       title: 'leftover',
       polarity: 'n',
@@ -143,6 +144,10 @@ describe('the full circuit searches in the structural analysis order', () => {
     expect(res.values.Y).toBeUndefined();
     expect(res.verdict?.verdict).toBe('undetermined');
     expect(res.verdict?.failed.map((f) => f.name)).toEqual(['Y']);
+    expect(res.structure).toBeUndefined();
+    expect(
+      validateSheet(doc).some((w) => w.severity === 'error' && /does not read Y/.test(w.message)),
+    ).toBe(true);
   });
 
   it('reads a sheet name that is also a constant’s as the sheet’s, and warns of it', () => {

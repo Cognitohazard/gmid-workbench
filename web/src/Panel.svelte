@@ -34,6 +34,7 @@
   import { axisUnit, qLabel, qPlain, quantityUnit } from './labels';
   import { fieldMark, fieldText, markInvalid } from './eng';
   import { QUANTITY_HELP, CONTROL_HELP } from './help';
+  import { disabledWhy } from './disabled';
   import Help from './Help.svelte';
   import SheetPanel from './SheetPanel.svelte';
   import QuantityPicker from './QuantityPicker.svelte';
@@ -50,6 +51,24 @@
   } from './dashboard';
   import { sizeMark } from './sizemark.svelte';
 
+  let ovMenu = $state<HTMLDetailsElement>();
+  interface OverlayChoice {
+    key: string;
+    label: string;
+    /** The condition's key, as the header's chips carry it. */
+    condition?: string;
+    /** Why this entry cannot be changed, when it cannot. */
+    fixed?: string;
+    on: boolean;
+    toggle: () => void;
+  }
+  interface OverlayGroup {
+    key: string;
+    label: string;
+    all?: Omit<OverlayChoice, 'key' | 'label'>;
+    items: OverlayChoice[];
+  }
+
   let {
     device,
     overlays = [],
@@ -63,6 +82,7 @@
     onChange,
     onRemove,
     open,
+    overlayMenu = [],
   }: {
     device: DeviceTable;
     overlays?: DeviceTable[];
@@ -77,6 +97,8 @@
     onRemove: () => void;
     /** A sheet panel's open sheets, passed to its header's picker. */
     open?: { titles: readonly string[]; active: number; onOpen: (i: number) => void };
+    /** The other loaded tables a chart can draw against this one, grouped by device. */
+    overlayMenu?: readonly OverlayGroup[];
   } = $props();
 
   // Axis picker: a dropdown of the quantities this device computes, with a custom-expression
@@ -836,6 +858,20 @@
   {#if QUANTITY_HELP[expr]}<Help text={QUANTITY_HELP[expr]} />{/if}
 {/snippet}
 
+<!-- The overlay menu closes on Escape and on a press outside it, as a menu does. -->
+<svelte:window
+  onkeydown={(e) => {
+    if (e.key === 'Escape' && ovMenu?.open) {
+      ovMenu.open = false;
+      ovMenu.querySelector('summary')?.focus();
+    }
+  }}
+  onpointerdown={(e) => {
+    if (ovMenu?.open && !(e.target instanceof Node && ovMenu.contains(e.target)))
+      ovMenu.open = false;
+  }}
+/>
+
 <div class="panel" class:many={shownGroups.length > 1}>
   <div class="ptools">
     {#if cfg.render === 'sheet'}
@@ -900,6 +936,42 @@
         </span>
       {/if}
       <span class="grow"></span>
+      {#if overlayMenu.length > 0}
+        <details class="ovmenu" data-overlay-menu bind:this={ovMenu}>
+          <summary class="rm" aria-label="overlay another table…" title={CONTROL_HELP.overlay}
+            >overlay…</summary
+          >
+          <div class="ovlist">
+            {#each overlayMenu as g (g.key)}
+              <div class="ovgroup">
+                <span class="ovdev">{g.label}</span>
+                {#if g.all}
+                  <label class="ovitem" data-overlay-all title={CONTROL_HELP.cornerOverlay}
+                    ><input type="checkbox" checked={g.all.on} onchange={g.all.toggle} /> every condition</label
+                  >
+                {/if}
+                {#each g.items as it (it.key)}
+                  <label
+                    class="ovitem"
+                    class:fixed={it.fixed}
+                    data-overlay-item
+                    data-condition={it.condition}
+                    data-overlay-fixed={it.fixed ? '' : undefined}
+                    title={it.fixed}
+                    ><input
+                      type="checkbox"
+                      checked={it.on}
+                      use:disabledWhy={it.fixed ? { reason: it.fixed, inline: true } : null}
+                      onchange={it.toggle}
+                    />
+                    {it.label}</label
+                  >
+                {/each}
+              </div>
+            {/each}
+          </div>
+        </details>
+      {/if}
       {#if cfg.render === 'chart' && display}
         <button
           class="rm csv"
@@ -962,16 +1034,25 @@
           {#if sec.label}<span class="sseclab">{sec.label}</span>{/if}
           {#each sec.values as v (v)}
             {@const k = display.slots.indexOf(v)}
+            {@const blocked =
+              k >= 0
+                ? on <= 1
+                  ? 'the last curve shown stays: a chart draws at least one'
+                  : null
+                : on >= MAX_SLOTS
+                  ? `all ${MAX_SLOTS} curves are in use: hide one to show this`
+                  : null}
             <button
               type="button"
               class="schip"
               class:on={k >= 0}
               aria-pressed={k >= 0}
               data-slot={k >= 0 ? k : undefined}
-              disabled={k >= 0 ? on <= 1 : on >= MAX_SLOTS}
+              use:disabledWhy={{ reason: blocked, inline: true }}
               title={k >= 0
-                ? `drawn in chart ${chartNumber(k, display.slots)}; click to hide`
-                : `click to draw it in chart ${chartNumber(nextSlot(display.slots), display.slots)}`}
+                ? `drawn in chart ${chartNumber(k, display.slots)}${blocked ? ` · ${blocked}` : '; click to hide'}`
+                : (blocked ??
+                  `click to draw it in chart ${chartNumber(nextSlot(display.slots), display.slots)}`)}
               onclick={() => toggleSlot(v)}
               >{@render sw(k >= 0 ? slotLook(k) : undefined)}{formatQuantity(
                 v,
@@ -1133,6 +1214,56 @@
   .fam {
     font: inherit;
   }
+  .ovmenu {
+    position: relative;
+  }
+  .ovmenu > summary {
+    list-style: none;
+  }
+  .ovmenu > summary::-webkit-details-marker {
+    display: none;
+  }
+  .ovlist {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 4px);
+    z-index: 5;
+    min-width: 16rem;
+    max-height: 22rem;
+    overflow: auto;
+    padding: 0.4rem 0.6rem;
+    background: var(--bg);
+    border: 1px solid var(--field-edge);
+    border-radius: 6px;
+    box-shadow: 0 4px 14px var(--shadow);
+  }
+  /* On a phone the list spans the window, so it never opens past the left edge. */
+  @media (max-width: 600px) {
+    .ovlist {
+      position: fixed;
+      left: 16px;
+      right: 16px;
+      top: auto;
+      min-width: 0;
+    }
+  }
+  .ovitem.fixed {
+    color: var(--muted);
+  }
+  .ovgroup + .ovgroup {
+    margin-top: 0.4rem;
+  }
+  .ovdev {
+    display: block;
+    font-weight: 600;
+  }
+  .ovitem {
+    display: flex;
+    gap: 0.35rem;
+    align-items: center;
+    padding-left: 0.5rem;
+    white-space: nowrap;
+  }
   .rm {
     cursor: pointer;
     font: inherit;
@@ -1259,7 +1390,8 @@
     border-color: var(--ink);
     color: var(--ink);
   }
-  .schip:disabled {
+  .schip:disabled,
+  .schip:global([aria-disabled='true']) {
     cursor: not-allowed;
   }
   .schip:focus-visible {

@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { loadDemo, pickSheet } from './helpers';
+import { loadDemo, pickSheet, addSheet } from './helpers';
 
 // The SPICE export: the run on screen written as a netlist with its verdict in the header, offered
 // for copying and download; refused, with the engine's reason quoted, for a design not found.
@@ -21,7 +21,7 @@ test('SPICE export: the 5T OTA is written as a netlist with its verdict, copied 
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/');
   await loadDemo(page);
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, '5T OTA');
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute(
@@ -92,7 +92,7 @@ test('SPICE export: an undetermined design is refused, with the engine’s reaso
   const errors = watchErrors(page);
   await page.goto('/');
   await loadDemo(page);
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, 'SC settling to OTA spec');
   // A drain voltage the demo table does not hold: the design is undetermined.
@@ -117,10 +117,15 @@ test('SPICE export: an undetermined design is refused, with the engine’s reaso
   // The quote is the panel's own reason, line for line.
   const quoted = await dlg.locator('[data-spice-reason]').innerText();
   expect(quoted.replace(/\s+/g, ' ').trim()).toBe(reason.replace(/\s+/g, ' ').trim());
+  // A name from the sheet is set apart in the quote, as on the panel: block "in" never reads as
+  // the English word.
+  await expect(
+    dlg.locator('[data-spice-reason] code.name', { hasText: /^in$/ }).first(),
+  ).toBeVisible();
   await expect(dlg.locator('[data-spice-text]')).toHaveCount(0);
   // Copy and Download keep their place, disabled, with the reason they are.
   for (const b of ['[data-spice-copy]', '[data-spice-download]']) {
-    await expect(dlg.locator(b)).toBeDisabled();
+    await expect(dlg.locator(b)).toHaveAttribute('aria-disabled', 'true');
     await expect(dlg.locator(b)).toHaveAttribute('aria-describedby', 'spice-why');
   }
   // As drawn: no option and no line under the buttons; the banner is their reason.

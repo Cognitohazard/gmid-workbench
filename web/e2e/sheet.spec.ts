@@ -1,6 +1,20 @@
 import { readFileSync } from 'node:fs';
 import { test, expect, type Page } from '@playwright/test';
-import { loadDemo, loadDemoNoVsb, pickSheet, confirmImport } from './helpers';
+import {
+  loadDemo,
+  loadDemoNoVsb,
+  pickSheet,
+  confirmImport,
+  addSheet,
+  dashMenu,
+  tablesChecked,
+  selectTable,
+  removeTable,
+  expectInLibrary,
+  removeFromLibrary,
+  openSettings,
+  closeSettings,
+} from './helpers';
 
 const SCREENS = 'e2e/__screens__';
 
@@ -16,7 +30,7 @@ test('design sheet: add, evaluate to a mix of pass/fail, recompute on edit, pers
   await expect(page.locator('.grid .panel')).toHaveCount(5); // canonical preset
 
   // Add a design sheet → a 6th panel, pre-loaded with the vetted single-device sizing example.
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   await expect(page.locator('.grid .panel')).toHaveCount(6);
   const sp = page.locator('.grid .panel').last();
   await expect(sp.locator('.sheet')).toBeVisible();
@@ -71,7 +85,7 @@ test('design sheet: sweep a parameter into a feasibility curve, persisted', asyn
 
   await page.goto('/');
   await loadDemo(page);
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
 
   // Sweep the efficiency knob → a margin-vs-gm/ID chart and a feasibility-window readout appear.
@@ -95,7 +109,9 @@ test('tab rename: inline edit commits on Enter and persists', async ({ page }) =
   await page.goto('/');
   await loadDemo(page);
 
-  // Double-click the active tab to edit its name in place (inline edit, keyboard-reachable).
+  // Double-click the active tab to edit its name in place (inline edit, keyboard-reachable). The
+  // tabs are in the viewer row's chart menu.
+  await dashMenu(page);
   const tab = page.locator('.tabs .tab').first();
   await expect(tab).toHaveText('Overview');
   await tab.dblclick();
@@ -112,13 +128,14 @@ test('tab rename: inline edit commits on Enter and persists', async ({ page }) =
   // persisted), and the renamed tab restores.
   await page.reload();
   await loadDemo(page);
+  await dashMenu(page);
   await expect(page.locator('.tabs .tab').first()).toHaveText('Bias sweep');
 });
 
 test('device swap preserves the user’s tabs (an authored sheet is not wiped)', async ({ page }) => {
   await page.goto('/');
   await loadDemo(page);
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   await expect(page.locator('.grid .panel')).toHaveCount(6);
 
   // Swap the active device by loading a DIFFERENT device. The user's panels — including the
@@ -170,7 +187,7 @@ test('device swap respects a deleted Overview tab (no canonical panels misplaced
   await expect(page.locator('.grid .panel')).toHaveCount(5);
 
   // Add a user tab, then delete the (active) Overview tab so no auto-marked tab remains.
-  await page.locator('.tab.add').click();
+  await (await dashMenu(page)).locator('.tab.add').click();
   await page.getByRole('tab', { name: 'Overview', exact: true }).click();
   await page.getByRole('button', { name: 'remove tab' }).click();
 
@@ -186,7 +203,7 @@ test('design sheet: switching the example replaces the doc; a removed sheet is g
 }) => {
   await page.goto('/');
   await loadDemo(page);
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
 
   // The example picker offers the vetted sheets and (re)loads one without typing.
@@ -205,7 +222,7 @@ test('design sheet: the noise & matching example evaluates and sweeps to a feasi
 }) => {
   await page.goto('/');
   await loadDemo(page);
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
 
   await pickSheet(sp, 'NMOS noise & matching');
@@ -228,7 +245,7 @@ test('design sheet: a composed cascode shows its block and composes feasibility,
 
   await page.goto('/');
   await loadDemo(page);
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
 
   // Switch to the composed (parent → child) cascode example.
@@ -274,13 +291,13 @@ test('design sheet: a composed child sizes against a chosen loaded device (multi
   // cleanly on it).
   await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-half.mostab.csv');
   await confirmImport(page);
-  await expect(page.locator('.devices .dev')).toHaveCount(2);
-  await page.locator('.devices .dev').first().locator('.dname').click(); // demo active
+  await tablesChecked(page, 2);
+  await selectTable(page, 'nmos_demo'); // demo active
   await expect(page.locator('[data-device]')).toContainText('nmos_demo');
 
   // Add a composed sheet (the cascode); its child gets a per-child device picker now that >1
   // device is loaded.
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, 'NMOS cascode (gain-boosted output)');
   const child = sp.locator('.suse', { hasText: 'cs' });
@@ -304,7 +321,7 @@ test('design sheet: a composed child sizes against a chosen loaded device (multi
   // Both the choice AND the device survive a reload (tables restore from local storage),
   // so the child keeps sizing against the picked table.
   await page.reload();
-  await expect(page.locator('.devices .dev')).toHaveCount(2);
+  await tablesChecked(page, 2);
   const sp2 = page.locator('.grid .panel').last();
   await expect(sp2.locator('.suse', { hasText: 'cs' }).locator('.dsel')).toHaveValue(/nmos_half/);
   await expect(sp2.locator('.pwarn', { hasText: 'nmos_half' })).toHaveCount(0);
@@ -314,7 +331,7 @@ test('design sheet: a composed child sizes against a chosen loaded device (multi
   // engine sees it and says which device is missing — not a design that fails, and never a
   // silent fallback to the active device. The block still renders its device control, since
   // that is what the refusal is fixed with.
-  await page.locator('.devices .dev', { hasText: 'nmos_half' }).locator('.drm').click();
+  await removeTable(page, 'nmos_half');
   await expect(sp2.locator('[data-not-evaluated]')).toContainText('nmos_half');
   await expect(sp2.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'not-calculated');
   await expect(sp2.locator('.suse', { hasText: 'cs' })).toHaveAttribute(
@@ -344,13 +361,13 @@ test('design sheet: two loaded devices sharing a label are each individually sel
   // name (the re-export upgrade path), so a deliberate name collision must be declared on both.
   await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/sample-fab.mostab.csv');
   await confirmImport(page);
-  await expect(page.locator('.devices .dev')).toHaveCount(2); // demo + first import
+  await tablesChecked(page, 2); // demo + first import
   await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/sample-alt.mostab.csv');
   await confirmImport(page);
-  await expect(page.locator('.devices .dev')).toHaveCount(3); // demo + two same-label nch_lvt
-  await page.locator('.devices .dev').first().locator('.dname').click(); // demo active (sizes the parent)
+  await tablesChecked(page, 3); // demo + two same-label nch_lvt
+  await selectTable(page, 'nmos_demo'); // demo active (sizes the parent)
 
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, 'NMOS cascode (gain-boosted output)');
   const dsel = sp.locator('.suse', { hasText: 'cs' }).locator('.dsel');
@@ -397,7 +414,7 @@ test('design sheet: a table that lacks a sweep the sheet uses refuses the device
 
   // A sheet whose device sits with its source at its body does not use the missing sweep: it
   // is sized on this table and gets its verdict.
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, 'Single NMOS gm/ID sizing');
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute(
@@ -432,7 +449,7 @@ test('design sheet: a failing advisory check reads as advisory, distinct from a 
 }) => {
   await page.goto('/');
   await loadDemo(page);
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
 
   // At the default gm/ID = 12 two checks fail with DIFFERENT severities: headroom (a physical
@@ -474,7 +491,7 @@ test('design sheet: a second sweep param renders a 2-D feasibility heatmap, pers
 
   await page.goto('/');
   await loadDemo(page);
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
 
   // First sweep param → the 1-D margin chart.
@@ -510,7 +527,7 @@ test('design sheet: a second sweep param renders a 2-D feasibility heatmap, pers
 test('design sheet: a param note surfaces as a title tooltip', async ({ page }) => {
   await page.goto('/');
   await loadDemo(page);
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
 
   // The CL spec param carries a note; it shows as the param row's title attribute.
@@ -529,7 +546,7 @@ test('design sheet: library topologies load from the grouped picker and evaluate
 
   await page.goto('/');
   await loadDemo(page);
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
 
   // The picker groups examples and the curated library; load a Stages topology by title.
@@ -612,7 +629,7 @@ test('design sheet: a by-reference child resolves live, flattens to a frozen exp
 
   await page.goto('/');
   await loadDemo(page);
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
 
   // The Miller OTA's stage-2 load is included BY REFERENCE from the curated library:
@@ -666,8 +683,8 @@ test('design sheet: a nested block inherits its parent block’s device, and is 
   // current needs twice the width there, so which device a block reads shows in its own numbers.
   await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-half.mostab.csv');
   await confirmImport(page);
-  await expect(page.locator('.devices .dev')).toHaveCount(2);
-  await page.locator('.devices .dev').first().locator('.dname').click(); // demo active
+  await tablesChecked(page, 2);
+  await selectTable(page, 'nmos_demo'); // demo active
   await expect(page.locator('[data-device]')).toContainText('nmos_demo');
 
   // A sub-sheet whose device is a block of its own, and a sheet that includes it by reference.
@@ -718,7 +735,7 @@ test('design sheet: a nested block inherits its parent block’s device, and is 
     }),
   );
 
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, 'Nested outer');
   const st = sp.locator('.suse').first();
@@ -751,7 +768,7 @@ test('design sheet: a nested block inherits its parent block’s device, and is 
 
   // The binding is written into the sheet, so it survives a reload.
   await page.reload();
-  await expect(page.locator('.devices .dlabel').first()).toHaveText('devices (2)');
+  await tablesChecked(page, 2);
   const cs2 = page.locator('.grid .panel').last().locator('.suse .suse');
   await expect(cs2.locator('.dsel')).toHaveValue(/nmos_half/);
   await expect(cs2.locator('.susebind')).toHaveText(onHalf as string);
@@ -767,9 +784,9 @@ test('composed sheet: a signed-PMOS child with its sign param still +1 gets a ro
   await loadDemo(page);
   await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/pmos-demo.mostab.csv');
   await confirmImport(page);
-  await page.locator('.devices .dev').first().locator('.dname').click(); // NMOS active
+  await selectTable(page, 'nmos_demo'); // NMOS active
 
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   // The diode-load stage used to carry this hint; declaring the connection retired its sign
   // param, because the vds = vgs diagonal follows whichever convention the table itself uses.
@@ -844,7 +861,7 @@ test('design sheet: an imported fT given survives import and reload (not silentl
     ),
   });
 
-  await page.locator('button.btn', { hasText: '+ sheet' }).click();
+  await addSheet(page);
   await pickSheet(page, 'Speed spec');
   const sheet = page.locator('.sheet').first();
   await expect(sheet).toContainText('speed');
@@ -897,7 +914,7 @@ test('design sheet: an imported solveFor survives import and reload (not silentl
     ),
   });
 
-  await page.locator('button.btn', { hasText: '+ sheet' }).click();
+  await addSheet(page);
   await pickSheet(page, 'Solved bias loop');
   const sheet = page.locator('.sheet').first();
   await expect(sheet.locator('.srules tr.st-pass')).toHaveCount(1);
@@ -949,7 +966,7 @@ test('design sheet: an imported diode connection survives import and reload (not
     ),
   });
 
-  await page.locator('button.btn', { hasText: '+ sheet' }).click();
+  await addSheet(page);
   await pickSheet(page, 'Diode connection');
   const sheet = page.locator('.sheet').first();
   await expect(sheet.locator('.srules tr.st-pass')).toHaveCount(1);
@@ -1010,7 +1027,7 @@ test('design sheet: a sheet written with the earlier key names still imports and
       }),
     ),
   });
-  await page.locator('button.btn', { hasText: '+ sheet' }).click();
+  await addSheet(page);
   await pickSheet(page, 'Earlier keys');
   const sheet = page.locator('.sheet').first();
   await expect(sheet.locator('.srules tr.st-pass')).toHaveCount(1);
@@ -1074,7 +1091,7 @@ test('design sheet: an imported hold survives import and reload, and its gate bi
     ),
   });
 
-  await page.locator('button.btn', { hasText: '+ sheet' }).click();
+  await addSheet(page);
   await pickSheet(page, 'Held node');
   const held = page.locator('.sheet').first().locator('[data-held]');
   await expect(held).toContainText('holds X + B at 300m');
@@ -1116,7 +1133,7 @@ test('design sheet: an imported design constraint survives import and reload (no
     ),
   });
 
-  await page.locator('button.btn', { hasText: '+ sheet' }).click();
+  await addSheet(page);
   await pickSheet(page, 'Constrained node');
   const sheet = page.locator('.sheet').first();
   await expect(sheet.locator('.srules tr.st-pass')).toHaveCount(1);
@@ -1170,7 +1187,7 @@ test('design sheet: a DC-level class survives import and reload, and the assumpt
     });
   await load('classed-level.json', 'assumed');
 
-  await page.locator('button.btn', { hasText: '+ sheet' }).click();
+  await addSheet(page);
   await pickSheet(page, 'Classed level assumed');
   const sheet = page.locator('.sheet').first();
   // A design sized under an assumed level is not determined by the sheet: the verdict is
@@ -1212,9 +1229,9 @@ test('design sheet: a stored sheet from before DC-input classes is kept, and say
   );
   await page.reload();
   await loadDemo(page);
-  await expect(page.locator('.usheets .dev', { hasText: 'old-sheet' })).toBeVisible();
+  await expectInLibrary(page, 'old-sheet');
 
-  await page.locator('button.btn', { hasText: '+ sheet' }).click();
+  await addSheet(page);
   await pickSheet(page, 'Stored before classes');
   const sheet = page.locator('.sheet').first();
   await expect(sheet.locator('[data-feasibility]')).toHaveAttribute(
@@ -1251,10 +1268,9 @@ test('design sheet: a stored sheet that fails validation is kept, opens with its
   );
   await page.reload();
   await loadDemo(page);
-  const entry = page.locator('.usheets .dev', { hasText: 'dup-check' });
-  await expect(entry).toBeVisible();
+  await expectInLibrary(page, 'dup-check');
 
-  await page.locator('button.btn', { hasText: '+ sheet' }).click();
+  await addSheet(page);
   await pickSheet(page, 'Stored with a duplicate check id');
   const sheet = page.locator('.sheet').first();
   await expect(sheet.locator('.svar[data-param="V_d"]')).toBeVisible();
@@ -1264,8 +1280,7 @@ test('design sheet: a stored sheet that fails validation is kept, opens with its
   );
   await expect(sheet.locator('.sissue').first()).toContainText('duplicate check id "ib-range"');
 
-  await entry.locator('.drm').click();
-  await expect(entry).toHaveCount(0);
+  await removeFromLibrary(page, 'dup-check');
   const stored = await page.evaluate(() => localStorage.getItem('gmid.sheets.v2'));
   expect(JSON.parse(stored ?? '[]')).toEqual([]);
 
@@ -1300,7 +1315,7 @@ test('design sheet: imported sheets join the library — pickable, referenceable
       provides: ['y'],
     }),
   );
-  await expect(page.locator('.usheets .dev', { hasText: 'my-block' })).toBeVisible();
+  await expectInLibrary(page, 'my-block');
 
   // An absurdly large "sheet" is refused before parse/persist (a real sheet is a few
   // KB) — otherwise it would be saved to localStorage and re-hang every future load.
@@ -1310,7 +1325,7 @@ test('design sheet: imported sheets join the library — pickable, referenceable
     buffer: Buffer.from(`{"title":"x","pad":"${'x'.repeat(2_100_000)}"}`),
   });
   await expect(page.locator('.qa.error')).toContainText('refusing to import');
-  await expect(page.locator('.usheets .dev', { hasText: 'huge' })).toHaveCount(0);
+  await expectInLibrary(page, 'huge', false);
 
   // A sheet whose check is malformed (mistyped op) is REJECTED, not imported with the
   // check silently dropped — a dropped check would read feasible without the requirement.
@@ -1324,7 +1339,7 @@ test('design sheet: imported sheets join the library — pickable, referenceable
     }),
   );
   await expect(page.locator('.qa.error')).toContainText('malformed sheet content at checks[0]');
-  await expect(page.locator('.usheets .dev', { hasText: 'bad-check' })).toHaveCount(0);
+  await expectInLibrary(page, 'bad-check', false);
 
   // Same for a malformed FIELD inside a kept entry: a non-string device binding
   // would silently inherit the parent's table — reject, do not repair.
@@ -1341,7 +1356,7 @@ test('design sheet: imported sheets join the library — pickable, referenceable
   await expect(page.locator('.qa.error')).toContainText(
     'malformed sheet content at blocks[0].device',
   );
-  await expect(page.locator('.usheets .dev', { hasText: 'bad-device' })).toHaveCount(0);
+  await expectInLibrary(page, 'bad-device', false);
 
   // A key the core does not know is rejected on the same footing: the sanitizer rebuilds each
   // container field by field, so an unrecognized one is dropped as surely as a malformed one —
@@ -1359,7 +1374,7 @@ test('design sheet: imported sheets join the library — pickable, referenceable
   await expect(page.locator('.qa.error')).toContainText(
     'malformed sheet content at params[0].sweep',
   );
-  await expect(page.locator('.usheets .dev', { hasText: 'unknown-key' })).toHaveCount(0);
+  await expectInLibrary(page, 'unknown-key', false);
 
   await input.setInputFiles(
     asFile('my-top.json', {
@@ -1374,7 +1389,7 @@ test('design sheet: imported sheets join the library — pickable, referenceable
 
   // Both appear in the picker's "Your sheets" group; the top sheet resolves its user ref:
   // the child card carries the badge, the provide flows (y = 2·3 = 6 → z = 7), feasible.
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, 'My top');
   await expect(sp.locator('.shead')).toContainText('My top');
@@ -1386,7 +1401,7 @@ test('design sheet: imported sheets join the library — pickable, referenceable
   // Imported sheets persist across a reload (the runtime stand-in for the sheets/ folder).
   await page.reload();
   await loadDemo(page);
-  await expect(page.locator('.usheets .dev', { hasText: 'my-top' })).toBeVisible();
+  await expectInLibrary(page, 'my-top');
   const sp3 = page.locator('.grid .panel').last();
   await expect(sp3.locator('.suse .refb')).toContainText('my-block');
   await expect(sp3.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'feasible');
@@ -1394,7 +1409,7 @@ test('design sheet: imported sheets join the library — pickable, referenceable
   // Removing the referenced sheet fails closed: the document no longer assembles, so it is not
   // evaluated at all — an error naming the missing ref, never a silent fallback and never a
   // verdict about a design that could not be built.
-  await page.locator('.usheets .dev', { hasText: 'my-block' }).locator('.drm').click();
+  await removeFromLibrary(page, 'my-block');
   await expect(sp3.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'not-calculated');
   await expect(sp3.locator('.pwarn', { hasText: 'my-block' }).first()).toBeVisible();
 
@@ -1406,12 +1421,12 @@ test('discoverability: device bar counts from the first import, child picker lab
 }) => {
   await page.goto('/');
   await loadDemo(page);
-  // The devices bar shows from the FIRST import, with a count — a second import
-  // must read as "accumulates", not "replaces".
-  await expect(page.locator('.devices .dlabel')).toHaveText('devices (1)');
+  // The bench counts its tables from the FIRST import — a second import must read as
+  // "accumulates", not "replaces".
+  await tablesChecked(page, 1);
 
   // A composed sheet's child offers its labeled device picker even with one device loaded.
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, 'NMOS cascode (gain-boosted output)');
   const child = sp.locator('.suse', { hasText: 'cs' });
@@ -1437,7 +1452,7 @@ test('operating range: chips report each range end; an end the solve cannot reac
   test.slow();
   await page.goto('/');
   await loadDemo(page);
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, '5T OTA');
 
@@ -1525,7 +1540,7 @@ test('design sheet: evaluation runs off the page — it stays responsive, says s
 
   await page.goto('/');
   await loadDemo(page);
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, '5T OTA');
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
@@ -1584,12 +1599,12 @@ test('design sheet: picking another sheet of the same title does not show the fi
       checks: [{ id: 'y-max', kind: 'spec', lhs: 'y', op: '<=', rhs: '10' }],
     }),
   );
-  await expect(page.locator('.usheets .dev', { hasText: 'twin-light' })).toBeVisible();
+  await expectInLibrary(page, 'twin-light');
   const folded = JSON.parse(readFileSync('../sheets/otas/folded-cascode-ota.json', 'utf8'));
   await input.setInputFiles(asFile('twin-heavy.json', { ...folded, title: 'Twin' }));
-  await expect(page.locator('.usheets .dev', { hasText: 'twin-heavy' })).toBeVisible();
+  await expectInLibrary(page, 'twin-heavy');
 
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   const sel = sp.locator('.shead select.rm');
   const twins = await sel
@@ -1621,7 +1636,7 @@ test('design sheet: where no worker can be started, the sheet is evaluated on th
 
   await page.goto('/');
   await loadDemo(page);
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute(
     'data-verdict',
@@ -1638,7 +1653,7 @@ test('operating range: a range end that was not run reads as a question nobody a
 }) => {
   await page.goto('/');
   await loadDemo(page);
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, '5T OTA');
   const chips = sp.locator('.sedge[data-range-end]');
@@ -1700,7 +1715,7 @@ test('design sheet: the sensitivity readout ranks the knobs that move the bindin
 
   await page.goto('/');
   await loadDemo(page);
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
 
   // Nothing is computed until asked: every knob costs two full re-evaluations, so the readout
@@ -1794,7 +1809,7 @@ test('design sheet: an imported netlist survives import and reload (still checke
     buffer: Buffer.from(wiredSheet({ d: 'out', g: 'g', s: 'gnd', b: 'gnd' })),
   });
 
-  await page.locator('button.btn', { hasText: '+ sheet' }).click();
+  await addSheet(page);
   await pickSheet(page, 'Wired gate');
   const warn = page.locator('.sheet .pwarn', { hasText: 'wiring' });
   await expect(warn).toContainText('does not close');
@@ -1820,7 +1835,7 @@ test('design sheet: an imported netlist survives import and reload (still checke
   await expect(page.locator('.qa.error')).toContainText(
     'malformed sheet content at blocks[0].nodes',
   );
-  await expect(page.locator('.usheets .dev', { hasText: 'empty-wiring' })).toHaveCount(0);
+  await expectInLibrary(page, 'empty-wiring', false);
 
   // And again after a reload, which restores the sheet through the same sanitizer.
   await page.reload();
@@ -1882,7 +1897,9 @@ test('design sheet: a format this app does not read is refused at import, and a 
   );
   await expect(refusal).toContainText(`block "a": ${sentence} — nothing was imported`);
   await expect(refusal).not.toContainText('malformed');
-  await expect(page.locator('.usheets .dev')).toHaveCount(0);
+  await openSettings(page, 'stored');
+  await expect(page.locator('[data-stored-import]')).toHaveCount(0);
+  await closeSettings(page);
 
   // A copy a later build stored is kept as stored. Its menu entry names its format, not its title,
   // and the panel opened on it shows the refusal and reads nothing else from it.
@@ -1892,8 +1909,8 @@ test('design sheet: a format this app does not read is refused at import, and a 
   );
   await page.reload();
   await loadDemo(page);
-  await expect(page.locator('.usheets .dev', { hasText: 'future' })).toBeVisible();
-  await page.locator('button.btn', { hasText: '+ sheet' }).click();
+  await expectInLibrary(page, 'future');
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await expect(sp.locator('.shead select.rm option', { hasText: sentence })).toHaveCount(1);
   await expect(
@@ -1933,7 +1950,7 @@ test('design sheet: a stored panel restored without a check gives no verdict unt
 
   await page.goto('/');
   await loadDemo(page);
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await expect(sp.locator('.shead strong')).toHaveText('Single NMOS gm/ID sizing');
   // At its defaults the headroom check fails, so the design reads infeasible.
@@ -2006,7 +2023,7 @@ test('design sheet: a stored panel restored without prose only is evaluated, say
 
   await page.goto('/');
   await loadDemo(page);
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   await expect(page.locator('.grid .panel').last().locator('.shead strong')).toHaveText(
     'Single NMOS gm/ID sizing',
   );
@@ -2024,7 +2041,10 @@ test('design sheet: a stored panel restored without prose only is evaluated, say
   await expect(sp.locator('[data-restore-lost]')).toContainText('checks[0].note');
   await expect(sp.locator('[data-feasibility]')).toBeVisible();
   // The restored numbers are not offered for copying while the stored copy is kept.
-  await expect(sp.locator('.sexp button', { hasText: 'copy results' })).toBeDisabled();
+  await expect(sp.locator('.sexp button', { hasText: 'copy results' })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
   await expect.poll(storedNote).toBe(42);
 
   expect(errors).toEqual([]);
@@ -2049,7 +2069,7 @@ test('dashboard: a saved layout the loader cannot read whole is kept, not saved 
   await page.goto('/');
   await loadDemo(page);
   // A panel of the user's own (the canonical ones are regenerated for every device anyway).
-  await page.getByRole('button', { name: '+ panel', exact: true }).click();
+  await (await dashMenu(page)).getByRole('button', { name: '+ panel', exact: true }).click();
   await expect(page.locator('.grid .panel')).toHaveCount(6);
   await expect.poll(async () => (await stored()).count).toBe(6);
   // Its axis written in a shape this build does not read.
@@ -2064,7 +2084,7 @@ test('dashboard: a saved layout the loader cannot read whole is kept, not saved 
   await expect(line).toContainText('tabs[0].panels[5]');
   await expect(page.locator('.grid .panel')).toHaveCount(5);
   // A change on the dashboard is not saved while the stored layout is held.
-  await page.getByRole('button', { name: '+ panel', exact: true }).click();
+  await (await dashMenu(page)).getByRole('button', { name: '+ panel', exact: true }).click();
   await expect(page.locator('.grid .panel')).toHaveCount(6);
   await expect.poll(stored).toEqual({ count: 6, x5: { expr: '' } });
 
@@ -2097,7 +2117,7 @@ test('design sheet: a stored panel whose sheet cannot be read at all opens refus
 
   await page.goto('/');
   await loadDemo(page);
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   await expect(page.locator('.grid .panel').last().locator('.shead strong')).toHaveText(
     'Single NMOS gm/ID sizing',
   );
@@ -2133,7 +2153,7 @@ test('copy results: the pasted numbers carry the verdict and what they rest on',
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/');
   await loadDemo(page);
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   // Its device leaves the body bias to the default, which the result records as assumed.
   await pickSheet(sp, 'Gm-C filter pole');
@@ -2187,7 +2207,7 @@ async function failedSearchPanel(page: Page) {
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify(FAILED_SEARCH)),
   });
-  await page.locator('button.btn', { hasText: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, 'Failed search');
   return sp;
@@ -2209,7 +2229,7 @@ test('design sheet: a solved param whose search fails shows no number, nor does 
     buffer: Buffer.from(JSON.stringify(FAILED_SEARCH)),
   });
 
-  await page.locator('button.btn', { hasText: '+ sheet' }).click();
+  await addSheet(page);
   await pickSheet(page, 'Failed search');
   const sheet = page.locator('.sheet').first();
   // The check that reads nothing withheld is evaluated; the one that reads z is neither pass nor
@@ -2303,8 +2323,8 @@ test('design sheet: a sweep across the end of the table says where the table end
       }),
     ),
   });
-  await expect(page.locator('.usheets .dev', { hasText: 'edge' })).toBeVisible();
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await expectInLibrary(page, 'edge');
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   const sel = sp.locator('.shead select.rm');
   const edge = await sel
@@ -2346,7 +2366,7 @@ test('design sheet: a drain voltage beyond the table is not sized, and says what
 
   await page.goto('/');
   await loadDemo(page);
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await expect(sp.locator('.bind')).toContainText('W=');
 
@@ -2385,7 +2405,7 @@ test('design sheet: each device’s operating point, the current at each held wi
 
   await page.goto('/');
   await loadDemo(page);
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
 
   // A sheet that sizes one device of its own: its full operating point, collapsed until opened.
@@ -2441,7 +2461,7 @@ test('design sheet: a sweep plots a named result of the sheet, as a curve and ac
 
   await page.goto('/');
   await loadDemo(page);
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
 
   // Margins by default; one of the sheet's equations on request, as one curve on its own scale.
@@ -2501,7 +2521,7 @@ test('design sheet: results by decision and by device property, each taken on re
 
   await page.goto('/');
   await loadDemo(page);
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await expect(sp.locator('.bind')).toContainText('W=');
 
@@ -2549,7 +2569,7 @@ test('sheet panel: the verdict sentence leads, checks are grouped, and long text
 
   await page.goto('/');
   await loadDemo(page);
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, '5T OTA');
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
@@ -2662,7 +2682,7 @@ test('design sheet: a value field that cannot be read is marked invalid and keep
 }) => {
   await page.goto('/');
   await loadDemo(page);
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   const cl = sp.locator('.svar[data-param="CL"] .num');
   await expect(cl).toHaveValue('2 pF');

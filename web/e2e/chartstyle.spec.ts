@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { confirmImport, curves, pickSheet } from './helpers';
+import { confirmImport, curves, pickSheet, addSheet } from './helpers';
 
 // The chart style: series take the colour tokens --s1 to --s4 in a fixed order, and the margin
 // chart styles each check line by its kind and hatches the span the engine could not calculate.
@@ -100,7 +100,7 @@ test('viewer: a fifth length opens a second chart, and a length keeps its hue wh
   await chip('2 µm').click();
   await chip('350 nm').click();
   await chip('500 nm').click();
-  await expect(chip('180 nm')).toBeDisabled();
+  await expect(chip('180 nm')).toHaveAttribute('aria-disabled', 'true');
   expect(errors).toEqual([]);
 });
 
@@ -111,7 +111,7 @@ test('margin chart: lines styled by check kind, and the span the engine could no
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.goto('/');
   await loadPair(page);
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, '5T OTA');
   await sp.locator('.swsel select').first().selectOption('CM_dc');
@@ -175,7 +175,7 @@ test('margin chart: a sweep the engine calculates throughout has no hatched span
   await page.goto('/');
   await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo.mostab.csv');
   await confirmImport(page);
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await sp.locator('.swsel select').first().selectOption('gm_id');
   await expect(sp.locator('.pchart canvas')).toBeVisible({ timeout: 60_000 });

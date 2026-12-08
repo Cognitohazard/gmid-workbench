@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { closeSettings, loadDemo, openSettings } from './helpers';
+import { closeSettings, loadDemo, openSettings, addSheet } from './helpers';
 
 // The Sheets view: the one home of the bench's design sheets, shown one at a time.
 
@@ -15,7 +15,7 @@ test('a sheet opens in the sheets view; the viewer holds charts only; one sheet 
 }) => {
   await page.goto('/');
   await loadDemo(page);
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   await expect(sheetsTab(page)).toHaveAttribute('aria-selected', 'true');
   await expect(shown(page).locator('.shead strong')).toHaveText('Single NMOS gm/ID sizing');
   // The viewer's grid has the charts and no sheet.
@@ -24,7 +24,7 @@ test('a sheet opens in the sheets view; the viewer holds charts only; one sheet 
 
   // A second sheet is shown in place of the first, and the select brings either back.
   const select = shown(page).locator('[data-sheet-select]');
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
   await expect(shown(page)).toHaveCount(1);
   await expect(openOptions(page)).toHaveCount(2);
   await expect(shown(page).locator('[data-sheets-open]')).toHaveText('2 open');
@@ -50,8 +50,8 @@ test('a layout stored with sheets in its tabs moves them to the sheets view, los
   await page.goto('/');
   await loadDemo(page);
   // Two sheets, the second edited so it is the designer's own document.
-  await page.getByRole('button', { name: '+ sheet' }).click();
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await addSheet(page);
+  await addSheet(page);
   const vdd = shown(page).locator('.svar').first().locator('input.num');
   await vdd.fill('1.5');
   await vdd.press('Enter');

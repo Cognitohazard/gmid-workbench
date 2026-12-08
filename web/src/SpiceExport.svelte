@@ -7,10 +7,12 @@
   import {
     spiceText,
     VERDICT_WORDS,
+    type Line,
     type SizedNetlist,
     type SpiceTextOptions,
   } from '@gmid/mostab-core';
   import { lookOf, type AnyVerdict } from './verdict';
+  import { disabledWhy } from './disabled';
   import { copyText, download } from './export';
 
   let {
@@ -34,7 +36,7 @@
     options: Omit<SpiceTextOptions, 'operatingPoint'>;
     /** Why no netlist is written, with the engine's reason in the panel's words; undefined when one
      *  is. */
-    refusal: { why: string; reasons: readonly string[] } | undefined;
+    refusal: { why: string; reasons: readonly Line[] } | undefined;
     /** The device whose tables the sheet runs on, for the intro line. */
     table?: string;
     /** Whether a device is written with a generic nmos or pmos model name. */
@@ -62,6 +64,13 @@
 
   let withPoint = $state(false);
   let copied = $state(false);
+  /** Why Copy and Download cannot be used: there is no netlist to copy or save. With a refusal,
+   *  its banner is their reason, read with each of them; otherwise it is said in their tooltip. */
+  const whyNot = $derived(
+    refusal
+      ? { reason: 'no netlist is written for this result', by: 'spice-why' }
+      : { reason: 'the netlist is not written yet', inline: true },
+  );
   const text = $derived(
     !refusal && net ? spiceText(net, { ...options, operatingPoint: withPoint }) : undefined,
   );
@@ -153,7 +162,13 @@
       </div>
       {#if refusal.reasons.length}
         <blockquote class="quote" data-spice-reason>
-          {#each refusal.reasons as r, k (k)}<p>{r}</p>{/each}
+          <!-- A name from the sheet is set apart from the words around it, as on the sheet panel,
+               so a block called "in" never reads as the English word. -->
+          {#each refusal.reasons as r, k (k)}<p>
+              {#each r as seg, j (j)}{#if seg.kind === 'text'}{seg.text}{:else}<code
+                    class:name={seg.kind === 'name'}>{seg.text}</code
+                  >{/if}{/each}
+            </p>{/each}
         </blockquote>
       {/if}
     {:else if text}
@@ -188,15 +203,13 @@
     <span class="act">
       <button
         class="btn"
-        disabled={!text}
-        aria-describedby={refusal ? 'spice-why' : undefined}
+        use:disabledWhy={text ? null : whyNot}
         onclick={() => text && copyText(text, (on) => (copied = on))}
         data-spice-copy>{copied ? 'Copied ✓' : 'Copy'}</button
       >
       <button
         class="btn primary"
-        disabled={!text}
-        aria-describedby={refusal ? 'spice-why' : undefined}
+        use:disabledWhy={text ? null : whyNot}
         onclick={save}
         data-spice-download>Download .sp</button
       >
@@ -288,6 +301,14 @@
   }
   .quote p {
     margin: 0 0 var(--s-1);
+  }
+  .quote code {
+    font: inherit;
+  }
+  /* A name from the sheet, marked as the sheet panel marks one. */
+  .quote code.name {
+    text-decoration: underline dotted;
+    text-underline-offset: 2px;
   }
   .pt {
     display: flex;

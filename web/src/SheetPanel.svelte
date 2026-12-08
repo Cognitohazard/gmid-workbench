@@ -127,6 +127,7 @@
   import { copyText, download } from './export';
   import { SheetEvaluator, type Answered, type JobOf } from './sheetEvaluator.svelte';
   import type { JobKind, JobResults } from './sheetjobs';
+  import { disabledWhy } from './disabled';
   import { outsideValues, spanText as outsideSpan, updateBlockAt } from './processswitch';
 
   let {
@@ -391,6 +392,16 @@
   const condLabel = (key: ConditionKey): string => conditionLabelIn(primary, key);
   /** Every condition the primary device holds, in load order. */
   const conditions = $derived<readonly ConditionKey[]>(primary?.keys ?? []);
+  /** The id of the corner reason line: one per panel, so two panels never share it. */
+  const panelUid = $props.id();
+  const cornerWhyId = `corner-why-${panelUid}`;
+  /** Why the corner choices beyond the sizing condition cannot be used: the device is loaded at
+   *  one condition only. Undefined when there are more. */
+  const oneCondition = $derived(
+    conditions.length === 1 && primary
+      ? `${primary.device} has one condition, ${condLabel(conditions[0])}`
+      : undefined,
+  );
   const nominalKey = $derived(primary?.nominal ? conditionKeyOf(primary.nominal.id) : undefined);
   /** The bench's corner selection: which conditions, operating axes and named range ends every
    *  panel asks about, and where the design is sized. Bench state, never written into the sheet. */
@@ -1228,6 +1239,15 @@
   const focusCheck = $derived(shot?.focus);
   // One condition at a time: a ranking is a statement about the point it was taken at, and
   // there is no such point while several conditions are on screen.
+  /** Why the sensitivity and device-property tools cannot run here, in the order a reader fixes
+   *  it: several conditions on screen, no table answering for the sheet's device, or no result. */
+  const analysisWhy = $derived(
+    !oneSized
+      ? CONTROL_HELP.cornerOneAtATime
+      : refTable === undefined
+        ? 'no table answers for this sheet’s device at this condition'
+        : NOT_YET,
+  );
   const sensReady = $derived(
     oneSized && evaluated && result !== undefined && refTable !== undefined,
   );
@@ -1850,14 +1870,16 @@
     if (!spiceOpen) return undefined;
     const shown = holding ? result?.heldVerdict : result?.verdict;
     const verdict = shown?.verdict;
-    const reasons = reasonOf(shown, result?.items, result?.rangeEnds).map(lineText);
+    // As segments for the dialog's quote, which marks the names in them; as text for the header.
+    const reasonLines = reasonOf(shown, result?.items, result?.rangeEnds);
+    const reasons = reasonLines.map(lineText);
     const refused = (why: string) => ({
       verdict,
       net: undefined,
       options: {},
       table: undefined,
       generic: false,
-      refusal: { why, reasons },
+      refusal: { why, reasons: reasonLines },
     });
     if (spiceBlocked) return refused(spiceBlocked);
     if (evaluator.busy('run'))
@@ -2659,7 +2681,9 @@
          design is promised to work at it was found to comply at, with the ones that failed, the
          ones that could not be answered and the ones never run each counted apart. -->
         {#if firstRun}
-          <span class="sbusy" data-feasibility data-verdict="none">{NOT_YET}</span>
+          <!-- Before the first run the verdict line below says the sheet is not calculated yet;
+               the badge stays empty rather than say it twice. -->
+          <span class="sbusy" data-feasibility data-verdict="none"></span>
         {:else if multi}
           <span
             class="feasb {feasClass}"
@@ -2756,8 +2780,16 @@
         </span>
         <span class="sexp">
           <button
-            title={restoreLost?.length ? CONTROL_HELP.restoreHeld : CONTROL_HELP.copyResults}
-            disabled={!result || !!restoreLost?.length}
+            title={restoreLost?.length
+              ? CONTROL_HELP.restoreHeld
+              : !result
+                ? NOT_YET
+                : CONTROL_HELP.copyResults}
+            use:disabledWhy={restoreLost?.length
+              ? 'the stored sheet could not be restored whole: edit it to copy its results'
+              : !result
+                ? { reason: NOT_YET, inline: true }
+                : null}
             onclick={copyResults}>{copied ? 'copied ✓' : 'copy results'}</button
           >
           <!-- The export menu: the sheet as authored and, when it refers to other sheets, flattened.
@@ -2785,7 +2817,14 @@
               {#if hasRefs}
                 <button
                   role="menuitem"
-                  disabled={flatBlocked || !!restoreLost?.length}
+                  use:disabledWhy={{
+                    reason: restoreLost?.length
+                      ? 'the stored sheet could not be restored whole: edit it to flatten it'
+                      : flatBlocked
+                        ? 'a reference did not resolve, so a flattened copy could not stand alone'
+                        : null,
+                    inline: true,
+                  }}
                   title={restoreLost?.length
                     ? CONTROL_HELP.restoreHeld
                     : flatBlocked
@@ -2799,7 +2838,7 @@
               {/if}
               <button
                 role="menuitem"
-                disabled={!!spiceBlocked}
+                use:disabledWhy={{ reason: spiceBlocked, inline: true }}
                 title={spiceBlocked ?? CONTROL_HELP.exportSpice}
                 onclick={(e) => {
                   const menu = e.currentTarget.closest('details') as HTMLDetailsElement;
@@ -2936,7 +2975,9 @@
 
     <!-- Where the design is checked, and the tools that read it at other points. -->
     <div class="sctl">
-      {#if showCornerCtl}
+      <!-- Shown also when there is no choice to make, so the control never vanishes: with one
+           condition loaded, the choices that need more are disabled and say why. -->
+      {#if showCornerCtl || conditions.length === 1}
         <div class="scorners" data-corners={cornerCount}>
           <span class="glabel" title={CONTROL_HELP.cornerSelection}>Check at</span>
           <span
@@ -2951,6 +2992,9 @@
                 type="button"
                 data-mode={m}
                 aria-pressed={conditionMode === m}
+                use:disabledWhy={oneCondition && m !== 'base'
+                  ? { reason: oneCondition, by: cornerWhyId }
+                  : null}
                 onclick={() => setConditionMode(m)}
                 >{m === 'base'
                   ? 'sizing condition'
@@ -2960,6 +3004,9 @@
               >
             {/each}
           </span>
+          {#if oneCondition}<span class="why-disabled" id={cornerWhyId} data-corner-why
+              >{oneCondition}</span
+            >{/if}
           {#if conditionMode === 'chosen'}
             {#each conditionOptions as c (conditionKeyId(c.key))}
               <label class="ckey" class:absent={c.absent} data-corner-condition={condLabel(c.key)}>
@@ -3024,15 +3071,23 @@
         <button
           class="sensb"
           class:on={sens !== null || sensBusy}
-          disabled={!sensReady && !shot && !sensBusy}
-          title={oneSized ? CONTROL_HELP.sensitivity : CONTROL_HELP.cornerOneAtATime}
+          use:disabledWhy={{
+            reason: !sensReady && !shot && !sensBusy ? analysisWhy : null,
+            inline: true,
+          }}
+          title={!sensReady && !shot && !sensBusy ? analysisWhy : CONTROL_HELP.sensitivity}
           onclick={toggleSens}>{sensBusy ? 'sensitivities…' : 'sensitivities'}</button
         >
         <button
           class="propb"
           class:on={propsShot !== null || propsBusy}
-          disabled={!sensReady && !propsShot && !propsBusy}
-          title={oneSized ? CONTROL_HELP.devicePropertiesButton : CONTROL_HELP.cornerOneAtATime}
+          use:disabledWhy={{
+            reason: !sensReady && !propsShot && !propsBusy ? analysisWhy : null,
+            inline: true,
+          }}
+          title={!sensReady && !propsShot && !propsBusy
+            ? analysisWhy
+            : CONTROL_HELP.devicePropertiesButton}
           data-properties-button
           onclick={toggleProps}>{propsBusy ? 'device properties…' : 'device properties'}</button
         >
@@ -3091,7 +3146,9 @@
             ×
             <select
               value={active2}
-              disabled={!oneSized}
+              use:disabledWhy={oneSized
+                ? null
+                : { reason: CONTROL_HELP.cornerOneAtATime, inline: true }}
               onchange={(e) => onSweep2((e.currentTarget as HTMLSelectElement).value)}
             >
               <option value="">off</option>
@@ -3169,7 +3226,9 @@
       <div class="saxis">
         <button
           data-axis-add
-          disabled={!axisChoices.some((n) => !ownAxes.some((a) => a.param === n))}
+          use:disabledWhy={axisChoices.some((n) => !ownAxes.some((a) => a.param === n))
+            ? null
+            : 'every parameter that can be swept already has an axis'}
           onclick={addAxis}>add axis</button
         >
         {#if axisPlan.cycle}
@@ -3910,7 +3969,11 @@
   }
   .sensb:disabled,
   .propb:disabled,
-  .sexp button:disabled {
+  .sexp button:disabled,
+  .sensb:global([aria-disabled='true']),
+  .propb:global([aria-disabled='true']),
+  .sexp button:global([aria-disabled='true']),
+  .saxis button:global([aria-disabled='true']) {
     color: var(--faint);
     background: var(--sunk);
     border-color: var(--rule);
@@ -3918,6 +3981,7 @@
   }
   .sexp {
     display: inline-flex;
+    flex-wrap: wrap;
     gap: var(--s-1);
   }
   .sexpmenu {

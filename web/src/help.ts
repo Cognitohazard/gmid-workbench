@@ -56,29 +56,23 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
   family: 'The axis fanned into one curve per value (e.g. L). (none) draws a single curve.',
   bias: 'Operating-point value for an axis no visible panel fans. Shared across the dashboard.',
   overlay:
-    'Draw this device on every panel alongside the active one (dashed) — compare corners, or NMOS vs PMOS, on shared gm/ID axes.',
-  active:
-    'Make this the active device: it drives the dashboard, the pickers, the bias sliders, and the sizer.',
+    'Draw other loaded tables on every chart alongside the one the bench reads (dashed) — compare corners, or NMOS vs PMOS, on shared gm/ID axes.',
   template: 'Add a panel pre-set to a canonical plot — no expression typing.',
   // where a loaded table lives: stored in this browser, or held for this session only
-  keepNext:
-    'Ticked: the device tables you import next are kept after a reload — a copy is stored in this browser (IndexedDB), and nothing leaves the machine. Unticked: they are used for this session only — held in memory, never written to browser storage, and gone after a reload. The default is in ⚙; a table’s chip switches it later.',
   newTables:
-    'Whether newly imported device tables are kept after a reload (a copy stored in this browser) or used for this session only (never written to browser storage). Sets the keep box beside the load button each time the page opens; a table’s chip switches it later.',
+    'Whether newly imported device tables are kept after a reload (a copy stored in this browser) or used for this session only (never written to browser storage). Each table can be switched later in the list below.',
   storedTable:
-    'Stored in this browser, so a reload restores it. Click to use it for this session only: the stored copy is deleted now, and the table is gone after a reload.',
+    'Stored in this browser, so a reload restores it. Untick to use it for this session only: the stored copy is deleted now, and the table is gone after a reload.',
   sessionTable:
-    'Session only: held in memory and never written to browser storage — it will be gone after a reload. Click to keep it after a reload, which stores a copy in this browser.',
-  storedList:
-    'What this browser holds: every stored table, with its approximate size and when it was imported. Session-only tables are not listed — nothing of them is stored. Opens Settings at Stored data, where each stored item can be deleted, or everything at once.',
+    'Session only: held in memory and never written to browser storage — it will be gone after a reload. Tick to keep it after a reload, which stores a copy in this browser.',
   // characterized devices: one logical device characterized at several (corner, temperature)
   // conditions
   deviceConditions:
     'One device, characterized at several conditions. Tables group by process namespace (# pdk:), device name and declared polarity — all read from the files, never assigned here. A grouping you disagree with is corrected in the data: add # pdk: to the exports and re-import.',
   cornerOverlay:
-    'Draw every condition of this device alongside the active one, so the corner spread shows on every panel at once.',
+    'Draw every other condition of this device alongside the one the bench reads, so the corner spread shows on every chart at once.',
   nominal:
-    'The condition this bench means by “nominal”. Sheets evaluate there by default and the topology picker always searches there. Marked “auto” when the tt-at-27 °C rule picked it and nothing has been chosen — click to pin that choice, so a later import cannot move it; click a pinned one to release it back to the rule.',
+    'The condition this bench means by “nominal”, starred on its chip. Sheets evaluate there by default and the topology picker always searches there. Marked as chosen by the rule when the tt-at-27 °C rule picked it and nothing has been designated — designate it to pin that choice, so a later import cannot move it; clear a designation to hand the choice back to the rule.',
   cornerSelection:
     'Which corners every sheet on this bench is asked about — one selection, shared by the corner run, the sweep, the map and the sensitivity view, so they never disagree about what a corner is. A corner is a condition, alone or at one point of the sheet’s operating range. Every run fixes ONE condition and evaluates the whole composition there — the primary device and every named block — because a verdict assembled from a fast input pair and a slow tail describes a chip that does not exist. sizing condition only = the condition the design is sized at; chosen conditions = the ones you tick (a condition no longer loaded stays listed, and is answered as not evaluated); all conditions = every condition loaded for this device. With several it is one design: sized at one condition and checked, unchanged, at the others. Untick an operating axis to keep its parameter at its design value at every corner, or a named end to leave it out.',
   cornerBase:
