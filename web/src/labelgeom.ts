@@ -61,25 +61,29 @@ export function segmentHitsBox(
  * Lanes in the margin outside a plot's values for leaders from exits on its top or bottom edge to
  * its right side: for each exit, how far outside its edge its run lies, or none where that edge's
  * margin has no lane left. Lanes are `step` apart, the first `first` out (clear ground between the
- * edge, where a clipped line runs, and the nearest leader). On each edge the
+ * edge, where a clipped line runs, and the nearest leader). Where an edge holds fewer lanes than
+ * exits, those of higher `priority` take them (the further right first among equals); the others
+ * get none. On each edge the
  * rightmost exit takes the lane nearest the plot and those to its left lie further out, so each
  * leader's run passes beyond the rises of those to its right and no two cross or share a run.
  */
 export function edgeLanes(
-  exits: readonly { x: number; up: boolean }[],
+  exits: readonly { x: number; up: boolean; priority?: number }[],
   room: { above: number; below: number },
   step: number,
   first = step,
 ): (number | null)[] {
   const out: (number | null)[] = exits.map(() => null);
   for (const up of [true, false]) {
-    const order = exits
+    const fit = Math.max(0, Math.floor(((up ? room.above : room.below) - first) / step) + 1);
+    const chosen = exits
       .map((e, k) => ({ ...e, k }))
       .filter((e) => e.up === up)
+      .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0) || b.x - a.x)
+      .slice(0, fit)
       .sort((a, b) => b.x - a.x);
-    order.forEach(({ k }, n) => {
-      const off = first + n * step;
-      if (off <= (up ? room.above : room.below)) out[k] = off;
+    chosen.forEach(({ k }, n) => {
+      out[k] = first + n * step;
     });
   }
   return out;

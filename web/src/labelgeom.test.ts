@@ -74,6 +74,20 @@ describe('edgeLanes', () => {
     ).toEqual([11, 8]);
     expect(edgeLanes([{ x: 100, up: false }], { above: 14, below: 7 }, 3, 8)).toEqual([null]);
   });
+  it('gives the lanes to the lines of higher priority where the margin is full', () => {
+    expect(
+      edgeLanes(
+        [
+          { x: 100, up: true, priority: 2 },
+          { x: 200, up: true, priority: 0 },
+          { x: 300, up: true, priority: 1 },
+        ],
+        { above: 11, below: 0 },
+        3,
+        8,
+      ),
+    ).toEqual([11, null, 8]);
+  });
   it('gives no lane where the margin is full', () => {
     expect(
       edgeLanes(

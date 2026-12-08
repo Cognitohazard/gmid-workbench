@@ -22,6 +22,9 @@ export interface ChartData {
   /** Optional per-line stroke colours: a CSS colour (e.g. a colormap gradient) or a colour token
    *  written `var(--name)`, which the chart resolves on its container. Absent ⇒ SERIES cycles. */
   lineColors?: string[];
+  /** Optional per-line priority for a leader where room runs short: a line of higher priority
+   *  keeps its leader, one of lower ends in a tick first. Absent ⇒ all alike. */
+  linePriority?: number[];
   /** Optional per-line stroke width in CSS px; absent ⇒ 1.5. */
   lineWidth?: number[];
   /** Optional per-line marker, drawn about every MARKER_SPACING px along x; null/absent ⇒ none. */
@@ -145,6 +148,8 @@ const MARKER_SPACING = 44;
 /** The widest gutter the end labels may take (CSS px); a longer label is cut with an ellipsis. */
 const END_LABEL_MAX_GUTTER = 170;
 const END_LABEL_FONT_PX = 11.5;
+/** The most leaders the margin above a chart is grown to hold; past that a line ends in a tick. */
+const MARGIN_LANES = 4;
 
 export class ChartAdapter {
   private u: uPlot;
@@ -153,6 +158,7 @@ export class ChartAdapter {
   private colors: string[] = [];
   private dashes: (number[] | null)[] = [];
   private widths: number[] = [];
+  private priority: number[] = [];
   private markers: (Marker | null)[] = [];
   private labelsShown: boolean | null = null;
   private endLabels: readonly boolean[] = [];
@@ -200,6 +206,7 @@ export class ChartAdapter {
     this.colors = data.lineColors ?? [];
     this.dashes = data.lineDash ?? [];
     this.widths = data.lineWidth ?? [];
+    this.priority = data.linePriority ?? [];
     this.markers = data.lineMarker ?? [];
     this.endLabels = data.endLabels ?? [];
     this.spans = data.spans ?? [];
@@ -268,6 +275,7 @@ export class ChartAdapter {
     this.colors = next;
     this.dashes = nextDash;
     this.widths = nextWidth;
+    this.priority = data.linePriority ?? [];
     this.markers = data.lineMarker ?? [];
     this.endLabels = nextLabels;
     this.spans = data.spans ?? [];
@@ -893,18 +901,22 @@ export class ChartAdapter {
     // short tick where it leaves, and its gutter name says the clip in the line's own colour.
     const fromEdges = gutter.filter((r) => !r.note && r.exitX < right - 1);
     // Leaders run above the plot with 8 px of clear ground over the top edge, where a clipped
-    // line runs, and 3 px between lanes; the plot's top padding grows to hold them, once, on the
-    // next layout. Below the plot the x axis's ticks leave no such ground, so a line that leaves
-    // through the bottom ends in a tick there.
-    const ups = fromEdges.filter((r) => r.exitY <= topY + 1).length;
+    // line runs, and 3 px between lanes; the plot's top padding grows to hold up to MARGIN_LANES
+    // of them, once, on the next layout. Past that, and below the plot, where the x axis's ticks
+    // leave no such ground, a line ends in a tick where it leaves: the lowest priority first.
+    const ups = Math.min(MARGIN_LANES, fromEdges.filter((r) => r.exitY <= topY + 1).length);
     const want = ups ? 8 + 3 * (ups - 1) + 3 : 0;
     if (want !== this.marginTop) {
       this.marginTop = want;
       queueMicrotask(() => this.u?.setSize({ width: this.u.width, height: this.u.height }));
     }
     const lanes = edgeLanes(
-      fromEdges.map((r) => ({ x: r.exitX, up: r.exitY <= topY + 1 })),
-      { above: topY - 2 * dpr, below: 0 },
+      fromEdges.map((r) => ({
+        x: r.exitX,
+        up: r.exitY <= topY + 1,
+        priority: this.priority[r.i] ?? 0,
+      })),
+      { above: Math.min(topY - 2 * dpr, (8 + 3 * (MARGIN_LANES - 1)) * dpr), below: 0 },
       3 * dpr,
       8 * dpr,
     );
