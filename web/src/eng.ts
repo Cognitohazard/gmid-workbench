@@ -115,8 +115,14 @@ export function commitEng(
 
 /** A check's relative margin as a signed percentage. Past MARGIN_PCT_CAP the ratio carries no
  *  information (a check whose right-hand side is ~0 gets its margin from the clamp), so it reads
- *  as "no percentage" rather than as a very large number. */
-export const pct = (v: number): string =>
-  Number.isFinite(v) && Math.abs(v) < MARGIN_PCT_CAP
-    ? `${v >= 0 ? '+' : ''}${(v * 100).toFixed(0)}%`
-    : '—';
+ *  as "no percentage" rather than as a very large number. A margin under half a percent takes the
+ *  digits its first significant figure needs, so its sign and size read true (-0.2%, never -0%). */
+export const pct = (v: number): string => {
+  if (!Number.isFinite(v) || Math.abs(v) >= MARGIN_PCT_CAP) return '—';
+  const p = v * 100;
+  const sign = v >= 0 ? '+' : '';
+  if (p === 0 || Math.abs(p) >= 0.5) return `${sign}${p.toFixed(0)}%`;
+  // Below a ten-thousandth of a percent the size is past what the margin can claim; the sign is not.
+  if (Math.abs(p) < 1e-4) return `${v < 0 ? '-' : '+'}<0.0001%`;
+  return `${sign}${p.toFixed(-Math.floor(Math.log10(Math.abs(p))))}%`;
+};

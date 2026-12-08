@@ -85,6 +85,7 @@
     type Item,
     type ItemRef,
     type Line,
+    type FindingText,
     type Verdict,
     VERDICT_WORDS,
     verdictText,
@@ -636,6 +637,10 @@
   /** Only the first of lines that read the same. */
   const distinct = (lines: readonly Line[]): Line[] =>
     lines.filter((l, k, all) => all.findIndex((m) => lineText(m) === lineText(l)) === k);
+  /** A finding's lines as the panel shows them: where the core names the fix, the text without
+   *  its own advice and then the fix, so the change reads once. */
+  const findingLines = (f: FindingText): readonly Line[] =>
+    f.fix ? [...f.body, f.fix] : f.segments;
   /** Why a verdict is what it is: the core's lines for it, then, for a verdict a failed
    *  requirement decides, that requirement's own text — read at the range end it failed at, where
    *  it failed at one. */
@@ -655,7 +660,7 @@
       const list = f.end === undefined ? items : ends.find((e) => e.name === f.end)?.items;
       const item = itemAt(list, f);
       if (!item) continue;
-      const text = describeItem(item, [], { end: f.end }).segments;
+      const text = findingLines(describeItem(item, [], { end: f.end }));
       // An item inside a block is told in full in that block's card. Here it is named once: by
       // the verdict line where that line names it, else by the first line of its own text, whose
       // name links to the card.
@@ -704,7 +709,7 @@
     distinct(
       (shownVerdict?.held ?? []).flatMap((ref) => {
         const item = itemAt(result?.items, ref);
-        return item ? describeItem(item).segments : [];
+        return item ? findingLines(describeItem(item)) : [];
       }),
     ),
   );
@@ -715,7 +720,9 @@
   );
   /** An item's own text, as one string: a title for the place that shows the item. */
   const itemTitle = (item: Item | undefined): string | undefined =>
-    item && item.status !== 'ok' ? describeItem(item).lines.join(' ') : undefined;
+    item && item.status !== 'ok'
+      ? findingLines(describeItem(item)).map(lineText).join(' ')
+      : undefined;
   /** A top-level value of the result by its name: an equation's value, or a solved param's. */
   const valueItem = (name: string): Item | undefined =>
     result?.items?.find(
@@ -849,13 +856,6 @@
   /** Compliance is a question only once there is more than one point to ask it at: several
    *  conditions, or a declared operating range. A lone centre is feasibility under another name. */
   const hasCompliance = $derived(agg.compliance.total > 1);
-  const complianceClass = $derived(
-    agg.compliance.doesNotComply > 0
-      ? 'no'
-      : agg.compliance.complies === agg.compliance.total
-        ? 'ok'
-        : 'skip',
-  );
   /** The verdict sentence over several conditions, after its word: where the design was sized,
    *  and the count of points it complies at. */
   const multiLead = $derived(
@@ -871,7 +871,7 @@
       noAnswer ? `${noAnswer} ${VERDICT_WORDS.undetermined}` : '',
       notRun ? `${notRun} ${VERDICT_WORDS['not-calculated']}` : '',
     ].filter(Boolean);
-    return [`complies at ${complies} of ${total} corners`, ...rest].join(' · ');
+    return [`Complies at ${complies} of ${total} corners`, ...rest].join(' · ');
   });
 
   // ── Range ends, in words. Every place a range end is shown names it the one way the core puts
@@ -1106,6 +1106,24 @@
       .map((a) => `${a} stays at its design value`),
     ...sheetEnds.filter((n) => selection.excludeEnds.includes(n)).map((n) => `${n} is not checked`),
   ]);
+  /** The design point as the corners list names it: with the value each operating axis took in
+   *  the run on screen. */
+  const designPointName = (values: Record<string, number>): string =>
+    [
+      'design point',
+      ...sheetAxes.flatMap((a) =>
+        Number.isFinite(values[a])
+          ? [`${a} = ${formatQuantity(values[a], cfg.params.find((q) => q.name === a)?.unit)}`]
+          : [],
+      ),
+    ].join(', ');
+  /** A point's compliance in the held design's words, as the range ends read. */
+  const POINT_WORD: Record<PointState, AnyVerdict | 'not-calculated'> = {
+    complies: 'compliant',
+    'does-not-comply': 'non-compliant',
+    'no-answer': 'undetermined',
+    'not-run': 'not-calculated',
+  };
   /** An operating axis's two ends as values (`VDD at 1.62 V and 1.98 V`): an end typed as a number
    *  or as a param the engine does not solve reads that value; any other end is quoted as typed. */
   const axisEndsText = (param: string): string => {
@@ -2025,7 +2043,7 @@
   const rangeEndLines = (e: RangeEndReport): readonly Line[] => {
     if (!e.verdict)
       return incompleteText(e.items ?? [], { end: e.name, design: result?.items }).flatMap(
-        (f) => f.segments,
+        findingLines,
       );
     if (e.verdict.verdict === 'compliant') return [];
     return reasonOf(e.verdict, e.items);
@@ -2141,13 +2159,13 @@
     const v = c.verdict ?? c.heldVerdict;
     if (!v) {
       const own = c.items?.find((i) => i.kind === 'sheet' && !i.path.length);
-      return own && own.status !== 'ok' ? describeItem(own, within).segments : [];
+      return own && own.status !== 'ok' ? findingLines(describeItem(own, within)) : [];
     }
     if (v.verdict === 'feasible' || v.verdict === 'compliant') return [];
     const lines: Line[] = [...verdictText(v, within)];
     for (const f of v.failed) {
       const item = itemAt(c.items, f);
-      if (item) lines.push(...describeItem(item, within).segments);
+      if (item) lines.push(...findingLines(describeItem(item, within)));
     }
     return distinct(lines);
   };
@@ -2673,9 +2691,8 @@
           {/if}
         {/if}
         {#if hasCompliance}
-          <span class="compb {complianceClass}" title={complianceTitle} data-compliance
-            >{complianceText}</span
-          >
+          <!-- A count, in a neutral outline: the rows below carry which corners fail. -->
+          <span class="compb" title={complianceTitle} data-compliance>{complianceText}</span>
         {/if}
         <span class="sgap"></span>
         <span class="snotes">
@@ -3389,22 +3406,26 @@
                   {@const note = checkNote.get(r.id)}
                   {@const w = worstByCheck?.get(r.id)}
                   {@const worstFails = w !== undefined && w.marginPct < 0}
+                  <!-- Over several corners the mark follows the worst case: a check that holds
+                       here and fails at another corner reads as failing. -->
+                  {@const shown = worstFails ? 'fail' : r.status}
                   {@const key = `check:${r.id}`}
                   <tr
-                    class="st-{r.status} {g.cls}"
+                    class="st-{shown} {g.cls}"
                     class:advisory={r.kind === 'advisory'}
-                    class:hl={(r.status === 'fail' || worstFails) && r.kind !== 'advisory'}
+                    class:hl={shown === 'fail' && r.kind !== 'advisory'}
                     title={checkTitle(r)}
                     data-item={itemKey({ kind: 'requirement', path: [], name: r.id })}
                   >
                     <td class="name"
                       ><span
-                        class="g {STATUS_GLYPH[r.status]}"
-                        title={r.status === 'amber'
+                        class="g {STATUS_GLYPH[shown]}"
+                        data-mark={shown}
+                        title={shown === 'amber'
                           ? CONTROL_HELP.amber
-                          : r.status === 'na'
+                          : shown === 'na'
                             ? CONTROL_HELP.checkNa
-                            : undefined}>{CHIP[r.status]}</span
+                            : undefined}>{CHIP[shown]}</span
                       >{#if note || (r.detail && r.status !== 'na')}<button
                           type="button"
                           class="rid rnote"
@@ -3465,8 +3486,21 @@
       </div>
 
       {#if res.rangeEnds?.length}
+        <!-- The design point's entry reads the same point the compliance count reads. -->
+        {@const dpt = refRun?.points[0]}
+        {@const dv = dpt ? POINT_WORD[dpt.state] : 'not-calculated'}
+        {@const dlook = lookOf(dv === 'not-calculated' ? undefined : dv)}
+        {@const dline =
+          dpt?.state === 'complies' ? undefined : dpt?.error ? undefined : reasonLines[0]}
         <div class="sedges">
           <span class="glabel" title={CONTROL_HELP.operatingRange}>corners</span>
+          <!-- The design point is a corner too: the compliance count includes it, so the list
+               does. -->
+          <span class="sedge" data-design-point data-verdict={dv}>
+            <span class="vbadge {dlook.cls}">{dlook.glyph} {VERDICT_WORDS[dv]}</span>
+            {designPointName(res.values)}
+            {#if dline}<i>{@render line(dline)}</i>{:else if dpt?.error}<i>{dpt.error}</i>{/if}
+          </span>
           {#each res.rangeEnds as e (e.name)}
             {@const lines = rangeEndLines(e)}
             {@const v = e.verdict?.verdict}
@@ -3779,13 +3813,11 @@
     color: var(--muted);
   }
   .feasb.ok,
-  .compb.ok,
   .wireb.ok,
   .sedge.ok {
     color: var(--ok);
   }
   .feasb.no,
-  .compb.no,
   .sedge.no {
     color: var(--fail);
   }
@@ -3795,7 +3827,6 @@
   }
   /* A point that was not run, or that could not be answered: neither status colour. */
   .sedge.skip,
-  .compb.skip,
   .wireb.skip,
   .feasb.skip {
     color: var(--faint);
