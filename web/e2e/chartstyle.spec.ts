@@ -191,22 +191,21 @@ test('margin chart: lines styled by check kind, and the span the engine could no
   // The key names each check in the sheet's words, a block's by its own sheet's label, even where
   // the block is a reference to a library sheet; no line is named by its internal id.
   await expect(item('gain-spec')).toHaveText('gain');
-  // The bias block's check does not move with the input common mode, and the key says it is level.
-  await expect(item('bias.feasible-inversion')).toHaveText(
-    /^gm\/ID within the table of bias\s·\slevel$/,
-  );
   // The key groups its lines by kind and says how each kind is drawn, so the lines the chart does
   // not label at their ends are named too.
   await expect(key.locator('[data-key-zero]')).toContainText('on its limit');
   await expect(key.locator('[data-key-group="advisory"] .klabel')).toContainText('dashed');
-  await expect(key.locator('[data-key-group="physical"] .klabel')).toContainText('thin ink');
-  expect(await key.locator('[data-key-group="physical"] .kitem').count()).toBeGreaterThan(0);
-  // The level physical limits are drawn as one line, the tightest: the others are named in the key
-  // without a swatch.
-  const level = key.locator('[data-key-group="physical"] .kitem[data-level]');
-  const folded = key.locator('[data-key-group="physical"] .kitem[data-folded]');
-  expect(await folded.count()).toBe(Math.max(0, (await level.count()) - 1));
-  await expect(folded.locator('i')).toHaveCount(0);
+  // The physical limits are one line, and one entry in the key, after the requirements and the
+  // advisory checks: "physical limits (N)".
+  await expect(key.locator('[data-key-group="physical"] .kitem')).toHaveCount(1);
+  await expect(key.locator('[data-key-group="physical"] .kitem')).toHaveText(
+    /^physical limits \(\d+\)/,
+  );
+  await expect(key.locator('[data-line-kind="physical"][data-check]')).toHaveCount(0);
+  const groups = await key
+    .locator('[data-key-group]')
+    .evaluateAll((els) => els.map((e) => e.getAttribute('data-key-group')));
+  expect(groups).toEqual(['spec', 'advisory', 'physical']);
   for (const entry of await key.locator('.kitem[data-check]').all())
     expect(await entry.innerText(), 'a key entry named by its id').not.toContain(
       (await entry.getAttribute('data-check'))!,
@@ -215,23 +214,24 @@ test('margin chart: lines styled by check kind, and the span the engine could no
   expect(await color('offset-spec')).toBe('var(--s3)');
   expect(await color('worst margin at CM_dc\u00a0=\u00a01\u00a0V')).toBe('var(--s4)');
   expect(await color('worst margin at CM_dc\u00a0=\u00a01.35\u00a0V')).toBe('var(--ink)');
-  // Every advisory check is the same grey; a physical limit is ink.
+  // Every advisory check is the same muted ink; the physical limits' line is ink.
   for (const id of ['gbw-spec', 'pm-spec', 'noise-spec', 'input-sat-margin'])
-    expect(await color(id)).toBe('var(--advisory)');
-  expect(await color('cm-not-below')).toBe('var(--ink)');
-  expect(await color('cm-not-above')).toBe('var(--ink)');
-  // The key draws each line's own width and dash.
+    expect(await color(id)).toBe('var(--muted)');
+  const limits = key.locator('[data-key-group="physical"] .kitem');
+  await expect(limits).toHaveAttribute('data-line-color', 'var(--ink)');
+  // The key draws each line's own width and dash: requirements 2 px in colour, advisory checks and
+  // the limits 1.5 px.
   await expect(item('gain-spec').locator('i')).toHaveAttribute(
     'style',
     /border-top: 2px solid var\(--s1\)/,
   );
   await expect(item('gbw-spec').locator('i')).toHaveAttribute(
     'style',
-    /border-top: 1\.5px dashed var\(--advisory\)/,
+    /border-top: 1\.5px dashed var\(--muted\)/,
   );
-  await expect(item('cm-not-below').locator('i')).toHaveAttribute(
+  await expect(limits.locator('i')).toHaveAttribute(
     'style',
-    /border-top: 1px solid var\(--ink\)/,
+    /border-top: 1\.5px solid var\(--ink\)/,
   );
 
   // On the coarse demo pair the design is not calculated at either end of CM_dc's range: both spans
@@ -352,7 +352,7 @@ test('viewer: the png export carries a header band, the axis titles and the char
   expect(h / dpr).toBeGreaterThan(charts.height + 40);
 });
 
-test('margin chart: the level physical limits are drawn as one line, the others named in the key', async ({
+test('margin chart: the physical limits are one line, the tightest of them, with one key entry', async ({
   page,
 }) => {
   await page.goto('/');
@@ -365,17 +365,42 @@ test('margin chart: the level physical limits are drawn as one line, the others 
   await pickSheet(sp, '5T OTA');
   await sp.locator('.swsel select').first().selectOption('I_tail');
   const key = sp.locator('.skey');
-  await expect(key.locator('[data-key-group="physical"] .kitem').first()).toBeVisible({
-    timeout: 60_000,
-  });
-  // Against the tail current the blocks' checks and the input range do not move: many level
-  // limits, one drawn.
-  const level = key.locator('[data-key-group="physical"] .kitem[data-level]');
-  const folded = key.locator('[data-key-group="physical"] .kitem[data-folded]');
-  expect(await level.count()).toBeGreaterThan(2);
-  expect(await folded.count()).toBe((await level.count()) - 1);
-  await expect(folded.locator('i')).toHaveCount(0);
-  await expect(level.filter({ hasNot: page.locator('[data-folded]') }).locator('i')).toHaveCount(1);
+  const entry = key.locator('[data-key-group="physical"] .kitem');
+  await expect(entry).toBeVisible({ timeout: 60_000 });
+  // One entry for every physical limit, and one line drawn for them.
+  await expect(entry).toHaveCount(1);
+  const n = Number(await entry.getAttribute('data-limits'));
+  expect(n).toBeGreaterThan(2);
+  await expect(entry).toContainText(`physical limits (${n})`);
+  const chart = sp.locator('.pchart');
+  await expect(chart).toHaveAttribute('data-strips', /physical limits/);
+  const strips = JSON.parse((await chart.getAttribute('data-strips')) ?? '{}') as {
+    lines: { name: string }[];
+  };
+  expect(strips.lines.filter((l) => l.name === 'physical limits')).toHaveLength(1);
+  // The envelope is drawn first, under the advisory checks, and the requirements last.
+  const kinds = strips.lines.map((l) =>
+    l.name === 'physical limits' ? 0 : ['gain', 'slew rate', 'offset'].includes(l.name) ? 2 : 1,
+  );
+  expect(kinds).toEqual([...kinds].sort((a, b) => a - b));
+  // Hovering the entry draws every limit faintly and names the binding one with its value.
+  await expect(chart).toHaveAttribute('data-limits', '');
+  await entry.hover();
+  await expect(chart).toHaveAttribute('data-limits', /"binding"/);
+  const shown = JSON.parse((await chart.getAttribute('data-limits'))!) as {
+    shown: number;
+    binding: string;
+    value: number;
+  };
+  expect(shown.shown).toBe(n);
+  expect((await entry.getAttribute('title'))!.split(', ')).toContain(shown.binding);
+  expect(Number.isFinite(shown.value)).toBe(true);
+  const tip = chart.locator('.u-limits-tip');
+  await expect(tip).toBeVisible();
+  await expect(tip).toContainText(shown.binding);
+  await page.mouse.move(0, 0);
+  await expect(chart).toHaveAttribute('data-limits', '');
+  await expect(tip).toBeHidden();
 
   // Every drawn line is named where it leaves the plot: each label within a few pixels of its
   // line's exit, or joined to it by a leader, and no label inside the plot crossed by a line.
@@ -394,7 +419,7 @@ test('margin chart: the level physical limits are drawn as one line, the others 
       p.leader || p.ticked || Math.abs(p.labelY - p.exitY) <= 8,
       `${p.name} sits at its exit`,
     ).toBe(true);
-  // Slew rate is clipped at the top of the plot, and its name says so.
+  // Slew rate runs on past 100 % into the strip above, and its name says so.
   const slew = placed.find((p) => p.name.startsWith('slew rate'))!;
   // Wherever slew rate is named, inside the plot or in the gutter (which the fonts decide), its clip
   // is said with it: folded into the name inside the plot, or on the row under it in the gutter.
@@ -465,25 +490,8 @@ test('margin chart: a narrow plot still carries two or more x ticks', async ({ p
           `${r.name}'s leader runs inside the plot`,
         ).toBeLessThanOrEqual(40);
   }
-  // A label sent to the gutter from an edge is joined to its exit through the margin outside the
-  // plot, or its line ends in a tick there; its leader crosses no label and shares no run.
-  const fromEdge = placed.filter((p) => p.ticked || (p.route && p.route.length === 8));
-  expect(fromEdge.length).toBeGreaterThan(0);
-  const runs = fromEdge.filter((p) => p.route);
-  expect(runs.length, 'a leader is routed through the margin').toBeGreaterThan(0);
-  for (const r of runs) {
-    const ly = r.route![3];
-    // Above the plot, with clear ground over the top edge where a clipped line runs.
-    expect(pt - ly, `${r.name}'s run keeps 8 px clear of the plot`).toBeGreaterThanOrEqual(8);
-  }
-  for (const a of runs)
-    for (const b of runs)
-      if (a !== b && Math.abs(a.route![3] - b.route![3]) < 2)
-        expect(
-          Math.max(a.route![2], b.route![2]) >= Math.min(a.route![4], b.route![4]),
-          `${a.name} and ${b.name} share a leader run`,
-        ).toBe(true);
-  for (const r of runs)
+  // No leader to the gutter crosses a label inside the plot.
+  for (const r of routed)
     for (const p of placed.filter((p) => p.box)) {
       const [x0, y0, x1, y1] = p.box!;
       const ps = r.route!;
@@ -493,6 +501,9 @@ test('margin chart: a narrow plot still carries two or more x ticks', async ({ p
           `${r.name}'s leader crosses ${p.name}`,
         ).toBe(false);
     }
+  // Narrow, the plot keeps its least height.
+  const [, top, , bottom] = JSON.parse((await chart.getAttribute('data-plot-box'))!) as number[];
+  expect(bottom - top).toBeGreaterThanOrEqual(319);
 });
 
 test('chart: an axis whose unit is a pure number reads plain numbers, never a prefix', async ({
@@ -528,43 +539,30 @@ test('chart: a custom expression, its unit undeclared, reads plain ticks as its 
   for (const t of ticks) expect(t).toMatch(/^−?(\d+(\.\d+)?|\d(\.\d+)?e−?\d+)$/);
 });
 
-test('margin chart: a full margin keeps the leaders of the higher kinds; the rest end in a tick', async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 400, height: 900 });
-  await page.goto('/');
-  await loadDemo(page);
-  // Eight checks on gm against the tail current, each crossing 100 % in turn near the left: more
-  // lines leaving through the top than short leaders inside the plot and the margin above hold.
-  const kinds = [
-    'spec',
-    'physical',
-    'advisory',
-    'spec',
-    'physical',
-    'advisory',
-    'spec',
-    'physical',
-  ] as const;
-  const word = { spec: 'req', advisory: 'adv', physical: 'phys' } as const;
-  const rank = { req: 2, adv: 1, phys: 0 } as Record<string, number>;
-  const checks = kinds.map((kind, k) => ({
-    n: String.fromCharCode(97 + k),
-    kind,
-    g: (30 + (60 / 8) * k) * 1e-6,
-  }));
-  await page.locator('.load input[type=file]').setInputFiles({
-    name: 'margin-full.json',
+/** A sheet of one device whose checks all read gm against the bias current Ib, each
+ *  `G op g<n>`, for the margin chart's own tests. */
+function gmSheet(
+  title: string,
+  checks: {
+    n: string;
+    kind: 'spec' | 'advisory' | 'physical';
+    label: string;
+    op?: string;
+    g: number;
+  }[],
+) {
+  return {
+    name: `${title.toLowerCase().replace(/ /g, '-')}.json`,
     mimeType: 'application/json',
     buffer: Buffer.from(
       JSON.stringify({
-        title: 'Margin full',
+        title,
         polarity: 'n',
         formatVersion: 2,
         params: [
           { name: 'L', value: 5e-7 },
           { name: 'Ib', value: 1e-5, min: 2e-6, max: 5e-5, unit: 'A' },
-          ...checks.map((c) => ({ name: 'g' + c.n, value: c.g, unit: 'S', role: 'spec' })),
+          ...checks.map((c) => ({ name: 'lim_' + c.n, value: c.g, unit: 'S', role: 'spec' })),
         ],
         givens: { L: 'L', id: 'Ib', gm_id: '12', vds: '0.9' },
         nodes: { d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
@@ -573,50 +571,158 @@ test('margin chart: a full margin keeps the leaders of the higher kinds; the res
         equations: [{ name: 'G', expr: 'gm' }],
         checks: checks.map((c) => ({
           id: 'chk_' + c.n,
-          label: `${word[c.kind]} ${c.n.toUpperCase()}`,
+          label: c.label,
           kind: c.kind,
           lhs: 'G',
-          op: '>=',
-          rhs: 'g' + c.n,
+          op: c.op ?? '>=',
+          rhs: 'lim_' + c.n,
         })),
       }),
     ),
-  });
+  };
+}
+
+type Strips = {
+  cuts: number[];
+  px: number;
+  lines: { name: string; beyond: number; flat: number; crossings: number }[];
+};
+
+test('margin chart: a line past 100 % runs on in its strip, never along the cut, and is named once with its clip', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 400, height: 900 });
+  await page.goto('/');
+  await loadDemo(page);
+  // Eight checks on gm against the tail current, each crossing 100 % in turn near the left.
+  const kinds = [
+    'spec',
+    'physical',
+    'advisory',
+    'spec',
+    'advisory',
+    'spec',
+    'advisory',
+    'spec',
+  ] as const;
+  const checks = kinds.map((kind, k) => ({
+    n: String.fromCharCode(97 + k),
+    kind,
+    label: `${kind === 'spec' ? 'req' : kind === 'advisory' ? 'adv' : 'phys'} ${String.fromCharCode(65 + k)}`,
+    g: (30 + (60 / 8) * k) * 1e-6,
+  }));
+  await page.locator('.load input[type=file]').setInputFiles(gmSheet('Margin full', checks));
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, 'Margin full');
   await sp.locator('.swsel select').first().selectOption('Ib');
   const chart = sp.locator('.pchart');
-  await expect(chart).toHaveAttribute('data-end-labels', /"ticked":true/, { timeout: 60_000 });
-  const placed = JSON.parse((await chart.getAttribute('data-end-labels')) ?? '[]') as EndLabel[];
-  shortInside(placed);
-  onceInChart(placed);
-  const kindOf = (p: EndLabel): number => rank[p.name.split(' ')[0]];
-  // Lines sent to the gutter from the top: four keep a leader through the margin, the rest end in
-  // a tick, and no line that ticks outranks one that keeps its leader.
-  const led = placed.filter((p) => p.route && p.route.length === 8);
-  const ticked = placed.filter((p) => p.ticked);
-  expect(led).toHaveLength(4);
-  expect(ticked.length).toBeGreaterThan(0);
-  for (const t of ticked)
-    for (const l of led)
-      expect(kindOf(t), `${t.name} gives way before ${l.name}`).toBeLessThanOrEqual(kindOf(l));
-  // A line that ticks says its clip under its name in its own colour, not the muted grey.
-  for (const t of ticked) {
-    expect(t.noteY, `${t.name} says its clip`).toBeDefined();
-    expect(t.noteColor).toBeTruthy();
+  await expect(chart).toHaveAttribute('data-strips', /req A/, { timeout: 60_000 });
+  const strips = JSON.parse((await chart.getAttribute('data-strips'))!) as Strips;
+  // Each line crosses the cut and runs on inside its strip: past it, never flat along it.
+  expect(strips.px).toBe(20);
+  expect(strips.lines).toHaveLength(checks.length);
+  for (const l of strips.lines) {
+    expect(l.beyond, `${l.name} runs past the cut`).toBeGreaterThan(0);
+    expect(l.flat, `${l.name} runs flat along the cut`).toBe(0);
   }
-  // The margin above grew past uPlot's own 17 px to hold four lanes, and holds there.
-  const box = async () =>
-    JSON.parse((await chart.getAttribute('data-plot-box')) ?? '[]') as number[];
-  const [, top] = await box();
-  expect(top).toBeGreaterThan(17);
-  await page.evaluate(
-    () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))),
+  // The strip lies inside the plot, 20 px beyond the cut, set apart from the linear range.
+  const [, top, , bottom] = JSON.parse((await chart.getAttribute('data-plot-box'))!) as number[];
+  expect(Math.abs(strips.cuts[0] - top - 20)).toBeLessThanOrEqual(1.5);
+  expect(Math.abs(bottom - strips.cuts[1] - 20)).toBeLessThanOrEqual(1.5);
+  // The y axis is ticked only across the linear range: from −100 to 100.
+  const ticks = JSON.parse((await chart.getAttribute('data-y-ticks'))!) as string[];
+  expect(ticks[0]).toBe('−100');
+  expect(ticks[ticks.length - 1]).toBe('100');
+  // Wherever the names go (inside, in the gutter or to the key), each line is named once, and
+  // says its clip.
+  const placed = JSON.parse((await chart.getAttribute('data-end-labels')) || '[]') as EndLabel[];
+  if (placed.length) {
+    onceInChart(placed);
+    shortInside(placed);
+    for (const p of placed) expect(p.clip, `${p.name} says its clip`).toBe('above 100\u00a0%');
+  }
+  for (const item of await sp.locator('.skey .kitem[data-check^="chk_"]').all())
+    expect(await item.innerText()).toContain('above 100');
+});
+
+test('margin chart: a line wholly past the cut is drawn in its strip with its bound; the limits are one hatched envelope', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 1000 });
+  await page.goto('/');
+  await loadDemo(page);
+  // gm runs from about 24 µS to 600 µS across Ib: "far" passes by at least about +380 % throughout;
+  // "rising" crosses 100 % on the way up; the floor binds at low Ib and the ceiling at high.
+  await page.locator('.load input[type=file]').setInputFiles(
+    gmSheet('Margin strips', [
+      { n: 'a', kind: 'spec', label: 'far', g: 5e-6 },
+      { n: 'b', kind: 'spec', label: 'rising', g: 60e-6 },
+      { n: 'c', kind: 'advisory', label: 'adv', g: 30e-6 },
+      { n: 'd', kind: 'physical', label: 'floor', g: 100e-6 },
+      { n: 'e', kind: 'physical', label: 'ceiling', op: '<=', g: 400e-6 },
+    ]),
   );
-  expect((await box())[1]).toBe(top);
-  // Each leader keeps 8 px of clear ground above the plot.
-  for (const l of led) expect(top - l.route![3], `${l.name}'s run`).toBeGreaterThanOrEqual(8);
+  await addSheet(page);
+  const sp = page.locator('.grid .panel').last();
+  await pickSheet(sp, 'Margin strips');
+  await sp.locator('.swsel select').first().selectOption('Ib');
+  const chart = sp.locator('.pchart');
+  await expect(chart).toHaveAttribute('data-bounds', /far/, { timeout: 60_000 });
+  // "far" lies wholly in the strip above, at full weight, with its smallest margin printed.
+  const strips = JSON.parse((await chart.getAttribute('data-strips'))!) as Strips;
+  const far = strips.lines.find((l) => l.name === 'far')!;
+  expect(far.flat).toBe(0);
+  const bounds = JSON.parse((await chart.getAttribute('data-bounds'))!) as {
+    name: string;
+    text: string;
+    box: number[];
+  }[];
+  expect(bounds).toHaveLength(1);
+  expect(bounds[0].text).toMatch(/^far ≥\u00a0\+\d{3}\u00a0%$/);
+  const [left, top, right, bottom] = JSON.parse(
+    (await chart.getAttribute('data-plot-box'))!,
+  ) as number[];
+  const [x0, y0, x1, y1] = bounds[0].box;
+  expect(x0 >= left - 1 && x1 <= right + 1 && y0 >= top - 1 && y1 <= bottom + 1).toBe(true);
+  // Its key entry still says where it lies.
+  await expect(sp.locator('.skey .kitem[data-check="chk_a"]')).toContainText('above 100');
+  // The plot is a third of its width high, between 320 and 480 px.
+  expect(
+    Math.abs(bottom - top - Math.min(480, Math.max(320, (right - left) / 3))),
+  ).toBeLessThanOrEqual(2);
+  // The two limits are one envelope: one key entry, one line, ticked where the binding one changes,
+  // each segment named once.
+  await expect(sp.locator('.skey [data-key-group="physical"] .kitem')).toHaveText(
+    /^physical limits \(2\)/,
+  );
+  expect(strips.lines.map((l) => l.name)).toEqual(['physical limits', 'adv', 'far', 'rising']);
+  await expect(chart).toHaveAttribute('data-segment-ticks', '1');
+  const segs = JSON.parse((await chart.getAttribute('data-envelope')) || '[]') as {
+    name: string;
+    where: string;
+  }[];
+  const ends = JSON.parse((await chart.getAttribute('data-end-labels')) || '[]') as EndLabel[];
+  if (ends.length) {
+    // The first segment is named by its start, the last at the line's end.
+    expect(segs.map((s) => s.name)).toEqual(['floor']);
+    expect(ends.map((e) => e.name)).toContain('ceiling');
+    onceInChart(ends);
+    shortInside(ends);
+  }
+  // Hovering the envelope itself draws the limits and names the binding one.
+  const plot = sp.locator('.pchart .u-over');
+  await plot.scrollIntoViewIfNeeded();
+  const ob = (await plot.boundingBox())!;
+  await expect(chart).toHaveAttribute('data-limits', '');
+  // Find the envelope under the pointer along its first tenth, where the floor binds.
+  let found = false;
+  for (let y = 0; y < ob.height && !found; y += 3) {
+    await page.mouse.move(ob.x + ob.width * 0.05, ob.y + y);
+    found = /"binding":"floor"/.test((await chart.getAttribute('data-limits')) ?? '');
+  }
+  expect(found, 'hovering the envelope names its binding limit').toBe(true);
+  await expect(chart.locator('.u-limits-tip')).toContainText('floor');
 });
 
 test('margin chart: where the names fall back to the key, the key says each clip and the ticks stay', async ({
@@ -625,25 +731,28 @@ test('margin chart: where the names fall back to the key, the key says each clip
   await page.setViewportSize({ width: 400, height: 900 });
   await page.goto('/');
   await loadDemo(page);
-  // Eleven checks that leave through the top in turn: more names than the plot and the gutter
-  // hold, so they fall back to the key, all of them.
+  // Fourteen checks that cross 100 % in turn: more names, each with its clip under it, than the
+  // gutter holds beside the plot, so they fall back to the key, all of them.
   const kinds = [
     'spec',
     'advisory',
-    'physical',
     'spec',
-    'physical',
     'advisory',
     'spec',
-    'physical',
     'advisory',
-    'physical',
     'spec',
+    'advisory',
+    'spec',
+    'advisory',
+    'spec',
+    'advisory',
+    'spec',
+    'advisory',
   ] as const;
   const checks = kinds.map((kind, k) => ({
     n: String.fromCharCode(97 + k),
     kind,
-    g: (30 + 8 * k) * 1e-6,
+    g: (30 + 6 * k) * 1e-6,
   }));
   await page.locator('.load input[type=file]').setInputFiles({
     name: 'margin-crowded.json',
@@ -656,7 +765,7 @@ test('margin chart: where the names fall back to the key, the key says each clip
         params: [
           { name: 'L', value: 5e-7 },
           { name: 'Ib', value: 1e-5, min: 2e-6, max: 5e-5, unit: 'A' },
-          ...checks.map((c) => ({ name: 'g' + c.n, value: c.g, unit: 'S', role: 'spec' })),
+          ...checks.map((c) => ({ name: 'lim_' + c.n, value: c.g, unit: 'S', role: 'spec' })),
         ],
         givens: { L: 'L', id: 'Ib', gm_id: '12', vds: '0.9' },
         nodes: { d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
@@ -669,7 +778,7 @@ test('margin chart: where the names fall back to the key, the key says each clip
           kind: c.kind,
           lhs: 'G',
           op: '>=',
-          rhs: 'g' + c.n,
+          rhs: 'lim_' + c.n,
         })),
       }),
     ),
@@ -682,11 +791,15 @@ test('margin chart: where the names fall back to the key, the key says each clip
   // The names fall back to the key, and each clip is still marked where it happens.
   await expect(chart).toHaveAttribute('data-clip-ticks', /^[1-9]\d*$/, { timeout: 60_000 });
   await expect(chart).toHaveAttribute('data-end-labels', '');
-  expect(Number(await chart.getAttribute('data-clip-ticks'))).toBe(checks.length);
+  // One tick wherever a line crosses the cut into its strip or back.
+  const strips = JSON.parse((await chart.getAttribute('data-strips'))!) as Strips;
+  const crossings = strips.lines.reduce((n, l) => n + l.crossings, 0);
+  expect(crossings).toBeGreaterThan(0);
+  expect(Number(await chart.getAttribute('data-clip-ticks'))).toBe(crossings);
   // Every check's key entry says its clip.
   const items = sp.locator('.skey .kitem[data-check^="chk_"]');
   await expect(items).toHaveCount(checks.length);
   // One space before the dot, one after: "check A · above 100 %".
   for (const item of await items.all())
-    expect((await item.innerText()).replace(/\u00a0/g, ' ')).toMatch(/^check [A-K] · above 100 %$/);
+    expect((await item.innerText()).replace(/\u00a0/g, ' ')).toMatch(/^check [A-N] · above 100 %$/);
 });
