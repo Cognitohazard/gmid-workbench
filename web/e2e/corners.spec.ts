@@ -862,7 +862,7 @@ test('a table with no # temp: header reads as an assumed 27 °C wherever it is s
   // does not become the nominal condition by default: the device asks for one to be designated.
   await load(page, 'demo-ss-coarse.mostab.csv');
   // The shown name carries the mark.
-  await expect(conditionChip(page, 'tt@27 °C (assumed)')).toHaveText('tt@27 °C (assumed)');
+  await expect(conditionChip(page, 'tt@27 °C (assumed)')).toHaveText('tt · 27°C (assumed)');
   await expect(conditionChip(page, 'ss@-40')).toBeVisible();
   const qa = await qaList(page);
   await expect(qa.locator('[data-rule="nominal-none"]')).toBeVisible();

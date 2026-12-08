@@ -8,6 +8,20 @@ import { formatQuantity, parseSI, MARGIN_PCT_CAP } from '@gmid/mostab-core';
  *  parseSI reads it back. */
 export const fieldText = (v: number, unit?: string): string =>
   unit !== undefined && RATIO_UNITS.has(unit) ? formatQuantity(v) : formatQuantity(v, unit);
+/** A value as a field beside a label carrying its unit shows it: engineering notation with its
+ *  prefix only, as "1.42 G". The unit stays where the prefix alone would read back as another
+ *  value: 1 mm stays "1 mm", because "1 m" is a metre. */
+export const fieldValue = (v: number, unit?: string): string => {
+  const full = fieldText(v, unit);
+  if (!unit || !full.endsWith(unit)) return full;
+  const short = full.slice(0, -unit.length).trimEnd();
+  try {
+    if (parseSI(short, unit) === parseSI(full, unit)) return short;
+  } catch {
+    // not read back: keep the unit
+  }
+  return full;
+};
 /** Units a ratio is read in: its value reads as the number alone, the unit beside the field. */
 const RATIO_UNITS: ReadonlySet<string> = new Set(['1', '1/V', 'V/V']);
 

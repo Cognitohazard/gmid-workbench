@@ -14,7 +14,6 @@
     noiseSource,
     readsGamma,
     unreadHeader,
-    formatEng,
     formatQuantity,
     formatSI,
     validate,
@@ -39,7 +38,7 @@
     type CornerSelection,
   } from '@gmid/mostab-core';
   import { axisUnit, baseUnit, qLabel } from './labels';
-  import { commitEng } from './eng';
+  import { commitEng, fieldValue } from './eng';
   import Panel from './Panel.svelte';
   import Help from './Help.svelte';
   import Sizer from './Sizer.svelte';
@@ -85,6 +84,7 @@
     reseatDashboard,
     canPlot,
     deviceKey,
+    conditionText,
     tableUid,
     defaultBias,
     TEMPLATES,
@@ -1342,7 +1342,8 @@
               : undefined,
           items: idx.map((i) => ({
             key: tableUid(tables[i].table),
-            label: conditionLabel(tables[i].table),
+            label: conditionText(tables[i].table),
+            condition: conditionLabel(tables[i].table),
             on: overlayIdx.includes(i),
             toggle: () => toggleOverlay(i),
           })),
@@ -1933,7 +1934,9 @@
           }}
           data-condition={label}
           data-nominal={nominal ? primaryDevice.nominalSource : undefined}
-          >{#if nominal}<span class="star" aria-label="nominal">★</span>{/if}{label}</button
+          >{#if nominal}<span class="star" aria-label="nominal">★</span>{/if}{conditionText(
+            t,
+          )}</button
         >
       {/each}
       <span class="condmenu">
@@ -1961,8 +1964,8 @@
               title={CONTROL_HELP.nominal}
               data-designate={designated ? 'clear' : 'set'}
               >{designated
-                ? `Clear the designation of ${conditionLabel(device)}: the automatic rule chooses the nominal`
-                : `Make ${conditionLabel(device)} the nominal condition`}</button
+                ? `Clear the designation of ${conditionText(device)}: the automatic rule chooses the nominal`
+                : `Make ${conditionText(device)} the nominal condition`}</button
             >
             <button
               type="button"
@@ -2287,30 +2290,28 @@
   </div>
 {/if}
 <!-- One row of the controls every chart reads, under the tabs of the views that read them: the
-     device, the bias fields, the sweep and the dashboard's own actions. The sizer reads only the
-     bias. It wraps on a narrow window. -->
-{#if dashboard && device && (view === 'viewer' || view === 'sizer')}
+     device, the bias fields, the sweep and the dashboard's own actions. It wraps on a narrow
+     window. The sizer has its own bias fields, which follow the same shared bias. -->
+{#if dashboard && device && view === 'viewer'}
   {@const d = dashboard}
   <div class="viewbar" data-viewbar>
-    {#if view === 'viewer'}
-      <label class="vfld"
-        ><span class="hlab">Device</span>
-        <select
-          class="sel"
-          value={primaryDevice?.deviceUid}
-          onchange={(e) => {
-            pickDevice(e.currentTarget.value);
-            // A pick that found no table leaves the bench where it was, and the select says so.
-            e.currentTarget.value = primaryDevice?.deviceUid ?? '';
-          }}
-          data-device-select
-        >
-          {#each deviceOptions(devices) as o, i (o.binding)}<option value={devices[i].deviceUid}
-              >{o.label}</option
-            >{/each}
-        </select>
-      </label>
-    {/if}
+    <label class="vfld"
+      ><span class="hlab">Device</span>
+      <select
+        class="sel"
+        value={primaryDevice?.deviceUid}
+        onchange={(e) => {
+          pickDevice(e.currentTarget.value);
+          // A pick that found no table leaves the bench where it was, and the select says so.
+          e.currentTarget.value = primaryDevice?.deviceUid ?? '';
+        }}
+        data-device-select
+      >
+        {#each deviceOptions(devices) as o, i (o.binding)}<option value={devices[i].deviceUid}
+            >{o.label}</option
+          >{/each}
+      </select>
+    </label>
     {#each shownBiasAxes as a (a.name)}
       {@const lo = a.values[0]}
       {@const hi = a.values[a.values.length - 1]}
@@ -2318,31 +2319,37 @@
         ><span class="k">{@html qLabel(a.name)} <span class="u">{axisUnit(a.name)}</span></span
         ><input
           class="num"
-          value={formatEng(sharedBias[a.name])}
+          value={fieldValue(sharedBias[a.name], axisUnit(a.name))}
           onchange={(e) =>
-            commitEng(e.currentTarget, sharedBias[a.name], (v) => {
-              if (v == null) return;
-              // The tables hold the bias they were swept over: a value past an end reads that
-              // end, and the row says so — a clamp is a fallback, never a silent one.
-              const at = Math.min(Math.max(v, Math.min(lo, hi)), Math.max(lo, hi));
-              const { [a.name]: was, ...rest } = biasClamps;
-              // Committing the clamped value again (the field already shows it) keeps the note.
-              biasClamps =
-                was && Math.abs(v - was.at) <= 1e-9 * Math.max(1, Math.abs(was.at))
-                  ? { ...rest, [a.name]: { ...was, at } }
-                  : at === v
-                    ? rest
-                    : {
-                        ...rest,
-                        [a.name]: {
-                          typed: v,
-                          at,
-                          end: at === Math.max(lo, hi) ? 'top' : 'bottom',
-                        },
-                      };
-              sharedBias[a.name] = at;
-              e.currentTarget.value = formatEng(at);
-            })}
+            commitEng(
+              e.currentTarget,
+              sharedBias[a.name],
+              (v) => {
+                if (v == null) return;
+                // The tables hold the bias they were swept over: a value past an end reads that
+                // end, and the row says so — a clamp is a fallback, never a silent one.
+                const at = Math.min(Math.max(v, Math.min(lo, hi)), Math.max(lo, hi));
+                const { [a.name]: was, ...rest } = biasClamps;
+                // Committing the clamped value again (the field already shows it) keeps the note.
+                biasClamps =
+                  was && Math.abs(v - was.at) <= 1e-9 * Math.max(1, Math.abs(was.at))
+                    ? { ...rest, [a.name]: { ...was, at } }
+                    : at === v
+                      ? rest
+                      : {
+                          ...rest,
+                          [a.name]: {
+                            typed: v,
+                            at,
+                            end: at === Math.max(lo, hi) ? 'top' : 'bottom',
+                          },
+                        };
+                sharedBias[a.name] = at;
+                e.currentTarget.value = fieldValue(at, axisUnit(a.name));
+              },
+              false,
+              axisUnit(a.name),
+            )}
           aria-label={`${a.name} for every chart`}
         /></label
       >
@@ -2356,75 +2363,72 @@
         >
       {/if}
     {/each}
-    {#if view === 'viewer'}
-      <label class="vfld axis"
-        ><span class="hlab">Sweep</span>
-        <select class="sel" value={sweep} onchange={(e) => (d.sweep = e.currentTarget.value)}>
-          {#each multiAxes as ax}<option value={ax}>{ax}</option>{/each}
-        </select>
-      </label>
-      <Help text={CONTROL_HELP.sweep} />
-      {#if d.sweep !== sweep}<span class="sweepnote" data-sweep-note
-          >{d.sweep} is not swept by this device — {sweep} is used, and the layout keeps {d.sweep}</span
-        >{/if}
-      <span class="grow"></span>
-      <!-- The dashboard's own actions in one menu: its tabs, a panel from a template or blank. -->
-      <details class="dashmenu" data-dash-menu bind:this={dashMenu}>
-        <summary class="btn">{activeTab && d.tabs.length > 1 ? activeTab.name : 'Charts'} ▾</summary
+    <label class="vfld axis"
+      ><span class="hlab">Sweep</span>
+      <select class="sel" value={sweep} onchange={(e) => (d.sweep = e.currentTarget.value)}>
+        {#each multiAxes as ax}<option value={ax}>{ax}</option>{/each}
+      </select>
+    </label>
+    <Help text={CONTROL_HELP.sweep} />
+    {#if d.sweep !== sweep}<span class="sweepnote" data-sweep-note
+        >{d.sweep} is not swept by this device — {sweep} is used, and the layout keeps {d.sweep}</span
+      >{/if}
+    <span class="grow"></span>
+    <!-- The dashboard's own actions in one menu: its tabs, a panel from a template or blank. -->
+    <details class="dashmenu" data-dash-menu bind:this={dashMenu}>
+      <summary class="btn">{activeTab && d.tabs.length > 1 ? activeTab.name : 'Charts'} ▾</summary>
+      <div class="dmenu">
+        <div
+          class="tabs"
+          role="tablist"
+          aria-label="dashboard tabs"
+          tabindex={-1}
+          bind:this={tabsNav}
+          onkeydown={onTabsKey}
         >
-        <div class="dmenu">
-          <div
-            class="tabs"
-            role="tablist"
-            aria-label="dashboard tabs"
-            tabindex={-1}
-            bind:this={tabsNav}
-            onkeydown={onTabsKey}
-          >
-            {#each d.tabs as tab, i}
-              {#if renaming === i}
-                <input
-                  class="tab tabedit"
-                  value={tab.name}
-                  onkeydown={(e) => onRenameKey(e, i)}
-                  onblur={(e) => {
-                    if (renaming === i) endRename(i, (e.currentTarget as HTMLInputElement).value);
-                  }}
-                  use:focusSelect
-                />
-              {:else}
-                <button
-                  class="tab"
-                  class:on={i === d.activeTab}
-                  role="tab"
-                  aria-selected={i === d.activeTab}
-                  tabindex={i === d.activeTab ? 0 : -1}
-                  onclick={() => (d.activeTab = i)}
-                  ondblclick={() => (renaming = i)}
-                  title="double-click or F2 to rename">{tab.name}</button
-                >
-              {/if}
-            {/each}
-            <button class="tab add" onclick={addTab} title="add tab">+</button>
-          </div>
-          <select class="btn tpl" onchange={addFromTemplate} title={CONTROL_HELP.template}>
-            <option value="" selected>+ panel from…</option>
-            {#each templateOptions as { t, i }}<option value={i}>{t.name}</option>{/each}
-          </select>
-          <button
-            class="btn"
-            onclick={() => {
-              addPanel();
-              if (dashMenu) dashMenu.open = false;
-            }}
-            title="add a blank panel">+ panel</button
-          >
-          {#if d.tabs.length > 1}
-            <button class="btn" onclick={() => removeTab(d.activeTab)}>remove tab</button>
-          {/if}
+          {#each d.tabs as tab, i}
+            {#if renaming === i}
+              <input
+                class="tab tabedit"
+                value={tab.name}
+                onkeydown={(e) => onRenameKey(e, i)}
+                onblur={(e) => {
+                  if (renaming === i) endRename(i, (e.currentTarget as HTMLInputElement).value);
+                }}
+                use:focusSelect
+              />
+            {:else}
+              <button
+                class="tab"
+                class:on={i === d.activeTab}
+                role="tab"
+                aria-selected={i === d.activeTab}
+                tabindex={i === d.activeTab ? 0 : -1}
+                onclick={() => (d.activeTab = i)}
+                ondblclick={() => (renaming = i)}
+                title="double-click or F2 to rename">{tab.name}</button
+              >
+            {/if}
+          {/each}
+          <button class="tab add" onclick={addTab} title="add tab">+</button>
         </div>
-      </details>
-    {/if}
+        <select class="btn tpl" onchange={addFromTemplate} title={CONTROL_HELP.template}>
+          <option value="" selected>+ panel from…</option>
+          {#each templateOptions as { t, i }}<option value={i}>{t.name}</option>{/each}
+        </select>
+        <button
+          class="btn"
+          onclick={() => {
+            addPanel();
+            if (dashMenu) dashMenu.open = false;
+          }}
+          title="add a blank panel">+ panel</button
+        >
+        {#if d.tabs.length > 1}
+          <button class="btn" onclick={() => removeTab(d.activeTab)}>remove tab</button>
+        {/if}
+      </div>
+    </details>
   </div>
 {/if}
 

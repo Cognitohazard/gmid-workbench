@@ -54,6 +54,8 @@
   interface OverlayChoice {
     key: string;
     label: string;
+    /** The condition's key, as the header's chips carry it. */
+    condition?: string;
     on: boolean;
     toggle: () => void;
   }
@@ -946,7 +948,7 @@
                   >
                 {/if}
                 {#each g.items as it (it.key)}
-                  <label class="ovitem" data-overlay-item
+                  <label class="ovitem" data-overlay-item data-condition={it.condition}
                     ><input type="checkbox" checked={it.on} onchange={it.toggle} />
                     {it.label}</label
                   >

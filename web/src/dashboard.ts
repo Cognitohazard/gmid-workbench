@@ -113,14 +113,19 @@ export function reduceForSizing(
  *  declare marked `(assumed)` (TableMeta.filled). Human-readable but NOT unique (two
  *  metadata-less or same-corner imports can collide), so it is for DISPLAY only. */
 export function deviceKey(t: DeviceTable): string {
-  const filled = t.meta.filled ?? [];
-  const mark = (field: string, text: string): string =>
-    filled.includes(field) ? `${text} (assumed)` : text;
-  return [
-    mark('device', t.id.device),
-    ...Object.entries(conditionOf(t.id)).map(([name, v]) => mark(name, conditionPart(name, v))),
-  ].join(' · ');
+  return [assumed(t, 'device', t.id.device), conditionText(t)].filter(Boolean).join(' · ');
 }
+
+/** A table's condition as the bench writes it beside the device name ("ss · -40°C"), each part
+ *  the file did not declare marked as assumed. */
+export function conditionText(t: DeviceTable): string {
+  return Object.entries(conditionOf(t.id))
+    .map(([name, v]) => assumed(t, name, conditionPart(name, v)))
+    .join(' · ');
+}
+
+const assumed = (t: DeviceTable, field: string, text: string): string =>
+  (t.meta.filled ?? []).includes(field) ? `${text} (assumed)` : text;
 
 /** A table's identity as its uid spells it. A condition with a text corner and a numeric
  *  temperature spells them exactly as uids did before conditions were records, so a stored table

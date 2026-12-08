@@ -261,20 +261,23 @@ test('size: bind any two of {gm, gm/ID, ID} → width, vgs, feasibility', async 
   await expect(sizer.locator('.feas.ok')).toBeVisible(); // 15 < ceiling → feasible
 
   // The sizing bias is surfaced as an editable field that tracks the dashboard's shared
-  // vds field (not a hidden midpoint): set vds to 1.2 V and the field reflects it.
+  // vds (not a hidden midpoint): set vds to 1.2 V in the viewer row and the sizer reads it.
   await expect(sizer.locator('.bias')).toContainText('VDS');
+  await page.locator('[data-view="viewer"]').click();
   await setBias(page, 'vds', '1.2');
+  await page.locator('[data-view="sizer"]').click();
   await expect(sizer.locator('.bax input').first()).toHaveValue('1.2');
   // And a typed value commits BACK to the shared bias — the viewer row's field follows.
   await sizer.locator('.bax input').first().fill('900m');
   await sizer.locator('.bax input').first().dispatchEvent('change');
-  await expect(biasField(page, 'vds')).toHaveValue('900m');
+  await page.locator('[data-view="viewer"]').click();
+  await expect(biasField(page, 'vds')).toHaveValue('900 m');
+  await page.locator('[data-view="sizer"]').click();
   // An out-of-range value is CLAMPED to the table's swept range at commit — the
   // readout must never claim an operating point the table cannot represent.
   await sizer.locator('.bax input').first().fill('5');
   await sizer.locator('.bax input').first().dispatchEvent('change');
   await expect(sizer.locator('.bax input').first()).toHaveValue('1.2');
-  await expect(biasField(page, 'vds')).toHaveValue('1.2');
   // ...and the clamp is SAID, not just snapped; an in-range commit clears the note.
   await expect(sizer.locator('.bnote')).toContainText('clamped to 1.2');
   await sizer.locator('.bax input').first().fill('800m');

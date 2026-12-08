@@ -12,6 +12,7 @@
     type OutsideValue,
     type Plan,
     type Process,
+    UNDECLARED,
   } from './processswitch';
 
   interface Props {
@@ -115,19 +116,24 @@
 
 <span class="grp" data-process-switch bind:this={grp}>
   <span class="lab" id="process-label">Process</span>
-  <span class="seg" role="group" aria-labelledby="process-label" bind:this={segEl}>
-    {#each processes as p (p.key)}
-      <button
-        type="button"
-        aria-pressed={p.key === active?.key}
-        data-process={p.label}
-        title={p.key === active?.key
-          ? `the bench reads ${p.label}'s tables`
-          : `move the bench and its sheets to ${p.label}: each device goes to one of the same polarity there`}
-        onclick={() => p.key !== active?.key && onpick(p)}>{p.label}</button
-      >
-    {/each}
-  </span>
+  {#if processes.length === 1 && processes[0].label === UNDECLARED}
+    <!-- One bench of tables that declare no process: a status, with nothing to switch to. -->
+    <span class="status" data-process={UNDECLARED}>{UNDECLARED}</span>
+  {:else}
+    <span class="seg" role="group" aria-labelledby="process-label" bind:this={segEl}>
+      {#each processes as p (p.key)}
+        <button
+          type="button"
+          aria-pressed={p.key === active?.key}
+          data-process={p.label}
+          title={p.key === active?.key
+            ? `the bench reads ${p.label}'s tables`
+            : `move the bench and its sheets to ${p.label}: each device goes to one of the same polarity there`}
+          onclick={() => p.key !== active?.key && onpick(p)}>{p.label}</button
+        >
+      {/each}
+    </span>
+  {/if}
   {#if plan}
     <div
       class="pop"
@@ -260,6 +266,10 @@
     color: var(--faint);
     font-weight: 600;
     margin-right: var(--s-0);
+  }
+  .status {
+    font: var(--t-row);
+    color: var(--muted);
   }
   .pop {
     position: absolute;

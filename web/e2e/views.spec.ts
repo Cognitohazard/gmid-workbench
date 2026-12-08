@@ -60,10 +60,11 @@ test('the views are 32 px tabs; the sizer and the picker each take the full widt
   await expect(page.locator('#pane-viewer')).toBeHidden();
   // Full width: the sizer spans the window, not a drawer beside the charts.
   expect((await sizer.boundingBox())!.width).toBeGreaterThan(1200);
-  // Its header names the device beside L, and the bias row above it leaves out the sweep.
+  // Its header names the device beside L. The viewer's row is not shown: the sizer's own Bias
+  // fields are the bias it reads, once.
   await expect(sizer.locator('[data-sizer-device]')).toHaveText('nmos_demo · tt · 27°C');
-  await expect(page.locator('[data-viewbar] .axis')).toHaveCount(0);
-  await expect(page.locator('[data-viewbar] [data-bias]').first()).toBeVisible();
+  await expect(page.locator('[data-viewbar]')).toHaveCount(0);
+  await expect(sizer.locator('.bax input').first()).toBeVisible();
 
   // Arrow keys move between views, and focus follows.
   await page.locator('[data-view="sizer"]').focus();

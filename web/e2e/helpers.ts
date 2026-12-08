@@ -192,7 +192,7 @@ export async function overlayTable(page: Page, device: string, condition?: strin
   if ((await menu.getAttribute('open')) === null) await menu.locator('summary').click();
   const group = menu.locator('.ovgroup', { has: page.locator('.ovdev', { hasText: device }) });
   const item = condition
-    ? group.locator('[data-overlay-item]', { hasText: condition })
+    ? group.locator(`[data-overlay-item][data-condition="${condition}"]`)
     : group.locator('[data-overlay-item]').first();
   await item.locator('input').setChecked(on);
   await menu.locator('summary').click();

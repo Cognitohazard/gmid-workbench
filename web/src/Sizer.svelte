@@ -27,7 +27,7 @@
   import { untrack } from 'svelte';
   import { loadJSON, saveJSON, SIZER_KEY } from './storage';
   import { copyText } from './export';
-  import { fieldMark, fieldText, markInvalid } from './eng';
+  import { fieldMark, fieldText, fieldValue, markInvalid } from './eng';
 
   // The sizer reads only the active device and the dashboard's shared bias; everything
   // below (geometry, noise, matching) is a pure function of those two. App renders this only
@@ -52,20 +52,6 @@
     (r) => (r && typeof r === 'object' ? (r as Record<string, unknown>) : null),
     () => null,
   );
-  /** A value as a sizer field shows it: engineering notation with its prefix only, as "1.42 G",
-   *  since the label beside the field carries the unit. The unit stays where the prefix alone
-   *  would read back as another value: 1 mm stays "1 mm", because "1 m" is a metre. */
-  const fieldValue = (v: number, unit?: string): string => {
-    const full = fieldText(v, unit);
-    if (!unit || !full.endsWith(unit)) return full;
-    const short = full.slice(0, -unit.length).trimEnd();
-    try {
-      if (parseSI(short, unit) === parseSI(full, unit)) return short;
-    } catch {
-      // not read back: keep the unit
-    }
-    return full;
-  };
   // Saved text is restored in the form the field shows. Text saved before the fields read SI
   // prefixes (no `si` mark) was read the SPICE way, where `M` is milli, and is restored in the
   // meaning it had then, so a reload never changes a value.
