@@ -359,7 +359,6 @@
    *  each names no device…"); any other names the others after it. */
   function foldByBlock(ws: readonly { message: string; rule: string; location?: string }[]) {
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- grouping scratch, discarded on return
-    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- grouping scratch, discarded on return
     const groups = new Map<string, { first: string; names: string[] }>();
     for (const w of ws) {
       const quoted = w.location !== undefined ? `"${w.location}"` : undefined;
