@@ -1747,6 +1747,32 @@ function symbolsOf(
       visiting.delete(key);
     }
   };
+  /** `p` with each named constant that is not a term of its own folded to its value: a constant
+   *  times a param is that param scaled, as the evaluation reads it, and only a constant standing
+   *  alone as a term stays the shared symbol (see resolve). */
+  /** Where numbers are decisions (`literals`), a named constant is no decision of the designer's:
+   *  one symbol, the same wherever it is written, so it cancels as a param's name does. */
+  const constantSymbol = (name: string): Poly => {
+    const symbol = `${CONSTANT_SYMBOL}${name}`;
+    literals?.set(`constant ${name}`, symbol);
+    return new Map([[symbol, CONSTANTS[name]]]);
+  };
+  const folded = (p: Poly): Poly => {
+    if (!literals) return p;
+    let out: Poly = new Map();
+    for (const [m, c] of p) {
+      const factors = m.startsWith('[') ? (JSON.parse(m) as string[]) : m === '' ? [] : [m];
+      const rest = factors.filter((f) => !f.startsWith(CONSTANT_SYMBOL));
+      const key =
+        factors.length <= 1 || rest.length === factors.length
+          ? m
+          : rest.length <= 1
+            ? (rest[0] ?? '')
+            : JSON.stringify(rest);
+      out = add(out, new Map([[key, c]]));
+    }
+    return out;
+  };
   /** `p` with its constant term read as a decision of its own, written at `place` (see
    *  statedTwice): one atom per place, so numbers written at two places never cancel. Only where
    *  the reader asked for it (`literals`); else `p` itself. */
@@ -1761,10 +1787,7 @@ function symbolsOf(
     return out;
   };
   const srcIn = (src: string, chain: readonly SheetBlock[], place?: string): Poly =>
-    keyed(
-      normalizeSrc(src, (n) => resolve(n, chain)),
-      place,
-    );
+    keyed(folded(normalizeSrc(src, (n) => resolve(n, chain))), place);
   const resolve = (name: string, chain: readonly SheetBlock[]): Poly | undefined => {
     const d = docAt(chain);
     const pre = providePrefix(chain);
@@ -1788,6 +1811,10 @@ function symbolsOf(
         return resolve(split[1], [...chain, kid]);
       return atomPoly(`sub(${pre}${name})`);
     }
+    // A table scalar that is a physical constant (`UT`, `T`) is the table's value of it, set by the
+    // table and no decision of the designer's: read as the constant is (see below).
+    if (literals && d.givens && DEVICE_NAMES.has(name) && hasConstant(name))
+      return constantSymbol(name);
     if (d.givens && DEVICE_NAMES.has(name)) {
       const given = (d.givens as unknown as Record<string, unknown>)[name];
       if ((AXIS_GIVENS as readonly string[]).includes(name) && typeof given === 'string')
@@ -1795,14 +1822,8 @@ function symbolsOf(
       return atom(`${pre}${name}`, 'd:');
     }
     // Not a name of this sheet: an expression constant, or an unresolved term (see Resolver).
-    if (!Object.prototype.hasOwnProperty.call(CONSTANTS, name))
-      return atomPoly(`unresolved(${pre}${name})`);
-    // Where numbers are decisions (`literals`), a named constant is no decision of the designer's:
-    // one symbol, the same wherever it is written, so it cancels as a param's name does.
-    if (!literals) return undefined;
-    const symbol = `const__${name}`;
-    literals.set(`constant ${name}`, symbol);
-    return new Map([[symbol, CONSTANTS[name]]]);
+    if (!hasConstant(name)) return atomPoly(`unresolved(${pre}${name})`);
+    return literals ? constantSymbol(name) : undefined;
   };
   /** A param's value where `chain` ends: through each override up to the walk's sheet, whose
    *  evaluated values are known; a param nothing overrides below it is its own value. */
@@ -1818,7 +1839,7 @@ function symbolsOf(
     }
     return chain.length ? p.value : (rootValues[name] ?? p.value);
   };
-  return { srcIn, resolve, valueAt, docAt, overrideOf, keyed };
+  return { srcIn, resolve, valueAt, docAt, overrideOf, keyed, folded };
 }
 
 /** Where a parent's override of `name` is written: the block entry at the end of `chain`. */
@@ -1828,6 +1849,13 @@ const overridePlace = (chain: readonly SheetBlock[], name: string): string =>
 /** Where a device's given `key` is written: the givens of the sheet at the end of `chain`. */
 const givenPlace = (chain: readonly SheetBlock[], key: string): string =>
   `given ${levelPath(chain)}${key}`;
+
+/** Whether `name` is a physical constant of the expression scope. */
+const hasConstant = (name: string): boolean =>
+  Object.prototype.hasOwnProperty.call(CONSTANTS, name);
+
+/** The prefix of the shared symbol a named constant is read as where numbers are decisions. */
+const CONSTANT_SYMBOL = 'const__';
 
 /** A block chain as the structural analysis names its level: `''` at the top, `in.` below. */
 const levelPath = (chain: readonly SheetBlock[]): string =>
@@ -2122,7 +2150,11 @@ function axisForm(
     const v = sym.valueAt(root.name, chain);
     if ((v === 1 || v === -1) && v === axis) {
       const inner = normalize(root.inner, (n) => sym.resolve(n, chain));
-      return names.named(linearForm(sym.keyed(scale(inner, v * root.sign), place)), src, where);
+      return names.named(
+        linearForm(sym.keyed(sym.folded(scale(inner, v * root.sign)), place)),
+        src,
+        where,
+      );
     }
   }
   return names.named(linearForm(sym.srcIn(src, chain, place)), src, where);

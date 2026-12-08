@@ -649,7 +649,9 @@ It reports five problems, each with its fix:
   held as a level and `0.6` given as `vgs` are two, as two typed parameters of one value are; a
   number a parent writes once is one decision wherever the child reads it. A named physical constant (`UT`, `q`, `k`) is no
   decision: it is one symbol wherever it is written, so `UT` written at two places cancels, and a
-  number written against it is a decision of its own. One decision written
+  number written against it is a decision of its own. A table's own `UT` or `T`, read on a sheet
+  that sizes a device, is read the same way. A constant in a product with a parameter (`n*UT`)
+  is that parameter scaled, and a decision through the parameter. One decision written
   twice in the same symbols is no loop, since no edit can make it disagree: a diode's gate and
   drain relations, a mirror given its reference's `vgs`, `V_in` both held as a level and given as
   `vgs`. Each such loop is counted once, by rank over the relations written as linear forms. A loop that reads a solved parameter, directly or

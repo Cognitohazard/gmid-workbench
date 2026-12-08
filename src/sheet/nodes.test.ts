@@ -4,6 +4,7 @@
 // (a residual is V_in less the device's own vgs, say), never values pasted from a run.
 
 import { describe, it, expect } from 'vitest';
+import { CONSTANTS } from '../constants';
 import { generateDemoDevice, signedMirrorDemo } from '../demo';
 import {
   NO_ANSWER_NOTE,
@@ -641,19 +642,26 @@ describe('the structure gate: a wire the wiring states twice', () => {
   it('counts each number written at one place as a decision of its own, whatever its value', () => {
     // One device with its gate held and its gate-source voltage given: two decisions about the
     // gate wire unless one is written in terms of the other.
-    const cs = (level: string, vgs: string): SheetDoc => ({
+    const cs = (level: string, vgs: string, V_in = 0.6): SheetDoc => ({
       title: 'cs',
       polarity: 'n',
       formatVersion: 2,
-      params: [vparam('V_in', 0.6), vparam('V_g', 0.6), vparam('V_out', 0.9), param('I', 10e-6)],
+      params: [
+        vparam('V_in', V_in),
+        vparam('V_g', 0.6),
+        vparam('V_out', 0.9),
+        param('I', 10e-6),
+        param('n', 25, { class: 'independent' }),
+        param('x', 0.2, { class: 'independent' }),
+      ],
       givens: { L: '0.5e-6', vgs, id: 'I', vds: 'V_out' },
       nodes: { d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
       levels: { in: level, out: 'V_out' },
       equations: [],
       checks: [],
     });
-    const twice = (level: string, vgs: string) => {
-      const doc = cs(level, vgs);
+    const twice = (level: string, vgs: string, V_in?: number) => {
+      const doc = cs(level, vgs, V_in);
       expect(validateSheet(doc).filter((w) => w.severity === 'error')).toEqual([]);
       return wiring(runSheet(doc, t)).map((f) => f.relations);
     };
@@ -673,6 +681,13 @@ describe('the structure gate: a wire the wiring states twice', () => {
     // number written against it is a decision of its own.
     expect(twice('10*UT', 'UT*10')).toEqual([]);
     expect(twice('10*UT', '0.2585')).toEqual([['levels.in', 'givens.gs']]);
+    // A constant times a param is that param scaled: a typed decision, refused against the held
+    // level whether or not the values agree, and one decision where both read it the same way.
+    for (const V_in of [0.6, 25 * CONSTANTS.UT])
+      expect(twice('V_in', 'n*UT', V_in), `n*UT at ${V_in}`).toEqual([['levels.in', 'givens.gs']]);
+    for (const V_in of [0.6, Math.PI * 0.2])
+      expect(twice('V_in', 'pi*x', V_in), `pi*x at ${V_in}`).toEqual([['levels.in', 'givens.gs']]);
+    expect(twice('n*UT', 'UT*n')).toEqual([]);
   });
 
   it('reads a number a parent writes once as one decision, wherever the child reads it', () => {
