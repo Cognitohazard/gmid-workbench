@@ -1790,8 +1790,16 @@ test('design sheet: the sensitivity readout ranks the knobs that move the bindin
   await expect(off).toContainText('not probed', { timeout: 30_000 });
   await expect(sens.locator('tr[data-knob="gm_id"] [data-margin-step]')).toHaveText(/^[+−]/);
   await sens.locator('[data-probe="L"]').check();
-  await expect(off).toHaveCount(0, { timeout: 30_000 });
-  await expect(sens.locator('tr[data-knob="L"] td.zero').first()).toHaveText('0.00');
+  await expect(sens.locator('tr[data-knob="L"] td.zero').first()).toHaveText('0.00', {
+    timeout: 30_000,
+  });
+  await expect(off).toHaveCount(0);
+  // Closing the readout while a probe is being taken stops it: the table does not come back.
+  await sens.locator('[data-probe="L"]').uncheck();
+  await sp.locator('.sensb').click();
+  await expect(sens).toHaveCount(0);
+  await expect(sp.locator('.sensb')).toHaveText('sensitivities');
+  await expect(sens).toHaveCount(0);
   await page.screenshot({ path: `${SCREENS}/sheet-sensitivity.png`, fullPage: true });
 
   // It is a snapshot of one operating point: moving the design retires it rather than letting a

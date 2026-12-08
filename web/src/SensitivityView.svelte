@@ -36,7 +36,7 @@
     knobs: readonly string[];
     /** The knobs unticked in the Probe column. */
     unprobed: ReadonlySet<string>;
-    /** Whether a probe is being taken. */
+    /** Whether the ticks are held: a probe is being taken, or none can be taken now. */
     busy: boolean;
     /** Tick or untick a knob. */
     onProbe: (name: string, on: boolean) => void;
@@ -119,8 +119,9 @@
         });
     }
     probed.sort((a, b) => b.mag - a.mag);
-    // The unticked knobs the readout has no row for: listed last, not probed.
-    const left = knobs.filter((n) => unprobed.has(n) && !rows.some((r) => r.param === n));
+    // The knobs the readout has no row for, listed last: not probed where unticked, else being
+    // probed (a knob just ticked, while the readout is taken again).
+    const left = knobs.filter((n) => !rows.some((r) => r.param === n));
     return { probed, blocked, left };
   });
 
@@ -239,10 +240,11 @@
           </tr>
         {/each}
         {#each ranked.left as name (name)}
-          <tr class="blocked off" data-knob={name} data-unprobed>
+          {@const off = unprobed.has(name)}
+          <tr class="blocked off" data-knob={name} data-unprobed={off ? '' : undefined}>
             {@render probe(name)}
             <td class="l">{knobText(name)}</td>
-            <td colspan={columns.length + 4} class="l why">not probed</td>
+            <td colspan={columns.length + 4} class="l why">{off ? 'not probed' : 'probing…'}</td>
           </tr>
         {/each}
       </tbody>

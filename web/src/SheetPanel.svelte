@@ -1357,6 +1357,8 @@
   });
   function toggleSens(): void {
     if (shot) {
+      // A re-take may be pending (a knob just ticked or unticked): it stops with the readout.
+      if (sensBusy) stopSens();
       snap = null;
       return;
     }
@@ -1369,11 +1371,17 @@
   /** The knobs the designer has unticked in the Probe column: left out of the probe, and listed
    *  as not probed. Every choice knob is probed until it is unticked. */
   const unprobed = new SvelteSet<string>();
+  // The choice belongs to one sheet: another sheet starts with every knob ticked, even where its
+  // knobs share names.
+  $effect(() => {
+    void cfg.title;
+    untrack(() => unprobed.clear());
+  });
   /** Tick or untick a knob; a readout on screen is taken again with the knobs now ticked. */
   function setProbe(name: string, on: boolean): void {
     if (on) unprobed.delete(name);
     else unprobed.add(name);
-    if (shot || sensBusy) takeSens();
+    if (shot) takeSens();
   }
   function takeSens(): void {
     if (!sensReady || !result || !refTable || !refKey || !primary) return;
@@ -3714,7 +3722,7 @@
         rows={sens}
         knobs={shot ? choiceKnobs(shot.doc).map((p) => p.name) : []}
         {unprobed}
-        busy={sensBusy}
+        busy={sensBusy || !sensReady}
         onProbe={setProbe}
         focus={focusCheck}
         params={cfg.params}
