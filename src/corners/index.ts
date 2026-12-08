@@ -117,6 +117,7 @@ import {
   withValidation,
   withoutRange,
   validateSheet,
+  bindDeclaredPolarity,
 } from '../sheet';
 import { isHardCheck, rangePoints, type CornerKey, type RangePoint } from '../sheet/types';
 import {
@@ -774,6 +775,10 @@ export type ConditionRun =
  *  it that way, and quotes the binding as stored when the lookup does not say. */
 export type DeviceLookup = ((binding: string) => CharacterizedDevice | undefined) & {
   readonly nameOf?: BindingNamer;
+  /** The binding of each loaded device of a channel type in a process (the primary device's,
+   *  pdkOf): what a block that declares its type and names no device is bound by
+   *  (bindDeclaredPolarity). */
+  readonly byPolarity?: (polarity: 'n' | 'p', process: string) => readonly string[];
 };
 
 /** Project every device binding to ONE condition: each binding answers with its device's table
@@ -803,7 +808,11 @@ export function projectingResolver(deviceOf: DeviceLookup, key: ConditionKey): D
   // name; else the binding as stored.
   const nameOf = (binding: string): string =>
     deviceOf.nameOf?.(binding) ?? deviceOf(binding)?.device ?? binding;
-  return Object.assign(resolve, { whyNot, nameOf });
+  return Object.assign(resolve, {
+    whyNot,
+    nameOf,
+    ...(deviceOf.byPolarity ? { byPolarity: deviceOf.byPolarity } : {}),
+  });
 }
 
 /** What a condition's preflight found: the primary device's table at it, and everything that
@@ -885,6 +894,31 @@ interface PreparedRun {
   /** The assumed DC inputs of the resolved tree — a fact about the document, so it is the same
    *  for every condition and attached to each result as `runSheet` attaches it. */
   readonly assumptions: readonly string[];
+}
+
+/** The channel type a device's tables declare (the first that declares one). */
+const channelOf = (d: CharacterizedDevice): 'n' | 'p' | undefined =>
+  d.conditions.find((t) => t.meta.polarity)?.meta.polarity?.device;
+
+/** The document as the engine evaluates it for `primaryDevice` (bindDeclaredPolarity, which
+ *  evaluateSheet applies): its blocks bound or withheld by declared channel type, so a run
+ *  preflights the devices it will size on. */
+function boundForRun(
+  doc: SheetDoc,
+  primaryDevice: CharacterizedDevice,
+  deviceOf: DeviceLookup,
+): SheetDoc {
+  const byPolarity = deviceOf.byPolarity;
+  const first = primaryDevice.conditions[0];
+  if (!byPolarity || !first) return doc;
+  const process = pdkOf(first);
+  return bindDeclaredPolarity(doc, channelOf(primaryDevice), {
+    byPolarity: (p) => byPolarity(p, process),
+    polarityOf: (b) => {
+      const d = deviceOf(b);
+      return d && channelOf(d);
+    },
+  }).doc;
 }
 
 function prepareRun(doc: SheetDoc, refs?: SheetRefIndex): PreparedRun {
@@ -1198,7 +1232,7 @@ function refused(
  *  here. The two differ in which document the engine sees and in how the centre point is read:
  *  a sized design answers for itself, a held one is classified like a range end (heldOutcome). */
 function runPrepared(
-  prepared: PreparedRun,
+  given: PreparedRun,
   primaryDevice: CharacterizedDevice,
   key: ConditionKey,
   deviceOf: DeviceLookup,
@@ -1207,9 +1241,14 @@ function runPrepared(
   operatingPoint = false,
 ): ConditionRun {
   const design = held ? 'held' : 'sized';
+  const prepared = given;
   if (prepared.blockers.length) return refused(prepared, key, design, 'not-run', prepared.blockers);
-
-  const { primary, issues } = preflightBindings(prepared.bindings, primaryDevice, key, deviceOf);
+  // The devices preflighted are the ones the engine will size on: with the blocks it binds by
+  // their declared channel type (boundForRun).
+  const toRun = held?.doc ?? prepared.doc;
+  const runDoc = boundForRun(toRun, primaryDevice, deviceOf);
+  const bindings = runDoc === toRun ? prepared.bindings : namedBindings(runDoc).bindings;
+  const { primary, issues } = preflightBindings(bindings, primaryDevice, key, deviceOf);
   // A device with no single table here, a block's or the sheet's own, does not stop the design
   // from being sized: the engine sizes the rest, withholds what reads that device, and says so in
   // its verdict, so the run answers as runSheet does for the same sheet and tables. The issues

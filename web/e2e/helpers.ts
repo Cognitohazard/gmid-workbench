@@ -71,6 +71,17 @@ export async function loadDemo(page: Page) {
 // bias axis to pin. For a chart test whose subject is the bench's slider row. Under a sheet it
 // is a table that lacks a sweep: a device with its source at its body is sized on it, and one
 // whose source sits above its body is refused.
+/** The demo device and its p-channel twin (the demo's own numbers, declared p), the demo active:
+ *  a library sheet's p-channel blocks are bound to the twin, the one p-channel device loaded, and
+ *  size on the numbers they would read on the demo. */
+export async function loadDemoPair(page: Page) {
+  await page
+    .locator('.load input[type=file]')
+    .setInputFiles(['e2e/fixtures/demo.mostab.csv', 'e2e/fixtures/pmos-twin.mostab.csv']);
+  await confirmImport(page);
+  await expect(page.locator('[data-device]')).toContainText('nmos_demo');
+}
+
 export async function loadDemoNoVsb(page: Page) {
   await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-no-vsb.mostab.csv');
   await confirmImport(page);

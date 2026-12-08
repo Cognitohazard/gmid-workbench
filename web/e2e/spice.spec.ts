@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { loadDemo, pickSheet, addSheet } from './helpers';
+import { loadDemo, loadDemoPair, pickSheet, addSheet } from './helpers';
 
 // The SPICE export: the run on screen written as a netlist with its verdict in the header, offered
 // for copying and download; refused, with the engine's reason quoted, for a design not found.
@@ -20,7 +20,7 @@ test('SPICE export: the 5T OTA is written as a netlist with its verdict, copied 
   const errors = watchErrors(page);
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/');
-  await loadDemo(page);
+  await loadDemoPair(page);
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, '5T OTA');
@@ -73,9 +73,11 @@ test('SPICE export: the 5T OTA is written as a netlist with its verdict, copied 
   ]);
   expect(file.suggestedFilename()).toBe('5t-ota.sp');
 
-  // The header says the p-channel blocks, bound to no p-channel device, carry a generic name.
-  await expect(pre).toContainText('* written with a generic model name');
-  await expect(pre).toContainText('ld');
+  // The p-channel blocks are bound to the one p-channel table loaded and carry its name; no card
+  // is written with a generic model name.
+  expect(ms.find((l) => l.startsWith('Mld '))).toMatch(/ pmos_twin W=/);
+  expect(ms.find((l) => l.startsWith('Mldr '))).toMatch(/ pmos_twin W=/);
+  await expect(pre).not.toContainText('generic model name');
 
   // Tab stays inside the dialog; Escape closes it and gives focus back to the button.
   for (let k = 0; k < 6; k++) await page.keyboard.press('Tab');

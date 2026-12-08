@@ -1016,6 +1016,7 @@ export const FINDING_CAUSES: Readonly<Record<string, FindingRead>> = {
   'sheet-passthrough': 'never-an-error',
   'sheet-pinned': 'never-an-error',
   'sheet-polarity': 'never-an-error',
+  'sheet-polarity-bound': 'never-an-error',
   'sheet-display-unit': 'never-an-error',
   'sheet-provide': 'never-an-error',
   'sheet-provide-coverage': 'never-an-error',

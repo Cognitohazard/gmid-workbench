@@ -100,6 +100,9 @@
     verdictText,
     unloadedDevice,
     unresolvedDevice,
+    type CharacterizedDevice,
+    bindDeclaredPolarity,
+    pdkOf,
     describe as describeItem,
     failsBrief,
     tightestBrief,
@@ -398,9 +401,9 @@
   // The range-end notes are INFO, not warnings: a mirrored current that is different at a
   // range end is the circuit behaving as drawn, not a fault — and an author claiming that range
   // should still see it. So is a device read as n-channel because its sheet declares no polarity:
-  // a default the result rests on, said where it is taken. Their own quiet line, in the core's
-  // words.
-  const INFO_RULES = new Set(['sheet-range', 'sheet-polarity']);
+  // a default the result rests on, said where it is taken; and a block bound to the one device of
+  // its declared channel type. Their own quiet line, in the core's words.
+  const INFO_RULES = new Set(['sheet-range', 'sheet-polarity', 'sheet-polarity-bound']);
   const rangeNotes = $derived(
     allWarn
       .filter((w) => w.severity === 'info' && INFO_RULES.has(w.rule))
@@ -636,6 +639,29 @@
   /** Each device a block of the sized design names that has no table where the design is sized,
    *  with the blocks sized on it. The engine sized the design around them, so its verdict is
    *  undetermined for that reason (its own words follow); the panel leads with what to load. */
+  /** The blocks the core binds by their declared channel type (bindDeclaredPolarity), and the
+   *  ones the loaded devices of the primary's process do not settle: the same call the run makes,
+   *  so the panel names exactly the bindings the result was evaluated with. */
+  const boundBy = (doc: SheetDoc) => {
+    const first = primary?.conditions[0];
+    const byType = bench.deviceOf.byPolarity;
+    if (!primary || !first || !byType) return { doc, bound: [], open: [] };
+    const process = pdkOf(first);
+    const channel = (f: CharacterizedDevice | undefined) =>
+      f?.conditions.find((t) => t.meta.polarity)?.meta.polarity?.device;
+    return bindDeclaredPolarity(doc, channel(primary), {
+      byPolarity: (p) => byType(p, process),
+      polarityOf: (b) => channel(bench.deviceOf(b)),
+      nameOf: describeBinding,
+    });
+  };
+  const polar = $derived(boundBy(rr.doc));
+  /** A block the run on screen bound by its type: named only where that run's result says so. */
+  const boundAt = (path: string) =>
+    result?.warnings.some((w) => w.rule === 'sheet-polarity-bound' && w.location === path)
+      ? polar.bound.find((b) => b.path === path)
+      : undefined;
+  const openAt = (path: string) => polar.open.find((o) => o.path === path);
   const missingDevices = $derived.by((): { name: string; blocks: readonly string[] }[] => {
     const sized = runs.find((r) => r.design === 'sized');
     // Only a run the engine sized around the missing devices: one refused for another reason too
@@ -653,10 +679,25 @@
     }
     return [...by].map(([name, blocks]) => ({ name, blocks }));
   });
-  /** The missing devices in a few words, for the badge and the design point: "load pmos_demo · demo_c". */
-  const loadWords = $derived(
-    missingDevices.length ? `load ${andWords(missingDevices.map((m) => m.name))}` : '',
+  /** The channel types no loaded device of the primary's process has, with the blocks that
+   *  declare them and name no device: the load prompt asks for a table of that type. */
+  const missingTypes = $derived.by(
+    (): { name: string; type: string; blocks: readonly string[] }[] => {
+      if (holding) return [];
+      const none = polar.open.filter((o) => o.candidates.length === 0);
+      return (['n', 'p'] as const).flatMap((t) => {
+        const blocks = none.filter((o) => o.polarity === t).map((o) => o.path);
+        return blocks.length
+          ? [{ name: `a ${t}-channel table`, type: `${t}-channel`, blocks }]
+          : [];
+      });
+    },
   );
+  /** The missing devices in a few words, for the badge and the design point: "load pmos_demo · demo_c". */
+  const loadWords = $derived.by(() => {
+    const names = [...missingDevices, ...missingTypes].map((m) => m.name);
+    return names.length ? `load ${andWords(names)}` : '';
+  });
   /** What the verdict word carries after it while the design is undetermined for want of a table:
    *  ": load pmos_demo · demo_c". A decided verdict reads as it always does; the load prompt is
    *  then the line under it. */
@@ -665,7 +706,7 @@
   /** The verdict as the panel reads it under the load prompt: the blocks the prompt names are
    *  said there once, so their own sentences are not repeated here. */
   const promptedVerdict = <V extends Verdict<AnyVerdict> | undefined>(v: V): V =>
-    v && missingDevices.length
+    v && (missingDevices.length || missingTypes.length)
       ? ({ ...v, failed: v.failed.filter((f) => !unloadedDevice(f)) } as V)
       : v;
   /** The reference run's numbers. Absent when a condition was refused before the engine ran —
@@ -2308,7 +2349,8 @@
     if (!found) return refused(`The design is ${VERDICT_WORDS[verdict ?? 'undetermined']}.`);
     if (result.withheld && Object.keys(result.withheld).length)
       return refused('Part of the design is withheld, so no design was found.');
-    const net: SizedNetlist = sizedNetlist(rrCut, result);
+    // The netlist names each block's device as the run bound it (bindDeclaredPolarity).
+    const net: SizedNetlist = sizedNetlist(boundBy(rrCut).doc, result);
     if (!net.circuit) return refused('This sheet is not a circuit: it names no wiring.');
     const unsized = net.devices.filter((d) => !d.sized).map((d) => d.path || 'the sheet’s device');
     if (unsized.length) return refused(`Not every device is sized: ${unsized.join(', ')}.`);
@@ -3126,15 +3168,33 @@
             onchange={(e) => setBlockDevice(path, (e.currentTarget as HTMLSelectElement).value)}
           >
             <option value=""
-              >{path.length === 1
-                ? `↳ ${primary?.device ?? 'active device'}`
-                : '↳ parent block’s device'}</option
+              >{boundAt(within.join('.'))
+                ? `↳ ${boundAt(within.join('.'))!.name} · the one ${boundAt(within.join('.'))!.polarity}-channel device`
+                : openAt(within.join('.'))
+                  ? openAt(within.join('.'))!.candidates.length
+                    ? `↳ choose a ${openAt(within.join('.'))!.polarity}-channel device`
+                    : `↳ no ${openAt(within.join('.'))!.polarity}-channel device loaded`
+                  : path.length === 1
+                    ? `↳ ${primary?.device ?? 'active device'}`
+                    : '↳ parent block’s device'}</option
             >
             {#if authored.device && !bench.options.some((o) => o.binding === authored.device)}
               <option value={authored.device}>{bindingOption(authored.device)}</option>
             {/if}
             {#each bench.options as o}<option value={o.binding}>{o.label}</option>{/each}
           </select>
+          <!-- Several devices of the type the block declares: one click binds it to one. -->
+          {@const choice = openAt(within.join('.'))}
+          {#if choice && choice.candidates.length > 1}
+            <span class="spick" data-polarity-choice
+              >{choice.polarity}-channel:
+              {#each choice.candidates as b (b)}<button
+                  type="button"
+                  class="btn quiet"
+                  onclick={() => setBlockDevice(path, b)}>{describeBinding(b)}</button
+                >{/each}</span
+            >
+          {/if}
         {/if}
       </span>
       <span class="bval">
@@ -3516,11 +3576,16 @@
        the core's words (verdictText, describe). Over several conditions it is the sized design's
        verdict and the count of points it complies at, then the tightest check measured. -->
     <div class="sverdict" data-verdict-sentence>
-      {#if !firstRun && missingDevices.length}
+      {#if !firstRun && (missingDevices.length || missingTypes.length)}
         <!-- A device the design is sized on has no table here: the action leads, then the verdict. -->
         <p class="slead sload" data-load-prompt>
           {#each missingDevices as m (m.name)}<span class="sl"
               ><b class="vw und">Load {m.name}</b>: {blocksWords(m.blocks)}.</span
+            >{/each}{#each missingTypes as m (m.name)}<span class="sl" data-load-type
+              ><b class="vw und">Load {m.name}</b>: no {m.type} device of this process is loaded, and
+              {m.blocks.length === 1
+                ? `block ${m.blocks[0]} declares`
+                : `blocks ${andWords(m.blocks)} declare`} that type.</span
             >{/each}
           <button type="button" class="btn" onclick={bench.openLoad} data-load-missing
             >Load tables</button
@@ -4363,8 +4428,10 @@
                 res.checks,
               )}{/if}
             {designPointName(res.values)}
-            {#if missingDevices.length}<i data-load-short
-                >· blocks {missingDevices.flatMap((m) => m.blocks).join(', ')}</i
+            {#if missingDevices.length || missingTypes.length}<i data-load-short
+                >· blocks {[...missingDevices, ...missingTypes]
+                  .flatMap((m) => m.blocks)
+                  .join(', ')}</i
               >{:else if dline}<i>{@render line(dline)}</i>{:else if dpt?.error}<i>{dpt.error}</i
               >{/if}
           </span>
@@ -4919,6 +4986,14 @@
   }
   .vw {
     font-weight: 650;
+  }
+  .spick {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--s-1);
+    font: var(--t-note);
+    color: var(--muted);
   }
   .sload {
     display: flex;
