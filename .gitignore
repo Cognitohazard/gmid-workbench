@@ -46,6 +46,7 @@ web/e2e/fixtures/pmos-demo-coarse.mostab.csv
 web/e2e/fixtures/demo-tt-alt.mostab.csv
 web/e2e/fixtures/twice-a.mostab.csv
 web/e2e/fixtures/twice-b.mostab.csv
+web/e2e/fixtures/twice-ss.mostab.csv
 web/e2e/fixtures/legacy-family-name.mostab.csv
 web/e2e/fixtures/demo-six-l.mostab.csv
 web/e2e/fixtures/proc-*.mostab.csv

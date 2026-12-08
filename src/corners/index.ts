@@ -346,6 +346,11 @@ export interface CharacterizedDevice {
    *  member is loaded but more than one table claims its condition (`ambiguous` — remove all
    *  but one of them). Absent unless `nominalSource` is `unresolved`. */
   readonly unresolvedNominal?: 'absent' | 'ambiguous';
+  /** Where the nominal rule (a designation, or the automatic rule) lands on a condition that more
+   *  than one table claims: that condition. No table there is nominal, but a design asked about
+   *  the nominal condition is still sized there, and the engine says which device and its fix
+   *  (see runPrepared), rather than nothing being asked. */
+  readonly ambiguousAt?: ConditionKey;
   /** On an automatic nominal, the dimensions of its condition that its file did not declare
    *  (TableMeta.filled): by default its corner taken as `tt`, its temperature as 27 °C. Set only
    *  when no member of the device declares its condition, because a filled-in condition never
@@ -498,7 +503,12 @@ function designate(
   opts: GroupDevicesOptions | undefined,
 ): Pick<
   CharacterizedDevice,
-  'nominal' | 'nominalSource' | 'unresolvedNominal' | 'nominalAssumed' | 'nominalPassedOver'
+  | 'nominal'
+  | 'nominalSource'
+  | 'unresolvedNominal'
+  | 'nominalAssumed'
+  | 'nominalPassedOver'
+  | 'ambiguousAt'
 > {
   const wanted = opts?.nominalByDevice?.get(deviceUid);
   if (wanted !== undefined) {
@@ -507,7 +517,12 @@ function designate(
     if (!hit)
       return { nominal: undefined, nominalSource: 'unresolved', unresolvedNominal: 'absent' };
     if (duplicates.some((d) => sameCondition(d, conditionKeyOf(hit.id))))
-      return { nominal: undefined, nominalSource: 'unresolved', unresolvedNominal: 'ambiguous' };
+      return {
+        nominal: undefined,
+        nominalSource: 'unresolved',
+        unresolvedNominal: 'ambiguous',
+        ambiguousAt: conditionKeyOf(hit.id),
+      };
     return { nominal: hit, nominalSource: 'designated' };
   }
   if (conditions.length === 1) return autoNominal(conditions[0]);
@@ -520,8 +535,17 @@ function designate(
     : [];
   const passed = setAside.length ? { nominalPassedOver: setAside } : {};
   const near = fills.length ? fillMember(pool, fills) : undefined;
-  return near
-    ? { ...autoNominal(near), ...passed }
+  if (near) return { ...autoNominal(near), ...passed };
+  // The rule asked of each condition once: where it lands on one that more than one table
+  // claims, that is where a nominal design is sized.
+  const once = pool.filter(
+    (t, i) =>
+      pool.findIndex((u) => sameCondition(conditionKeyOf(u.id), conditionKeyOf(t.id))) === i,
+  );
+  const landed = fills.length ? fillMember(once, fills) : once.length === 1 ? once[0] : undefined;
+  const at = landed && conditionKeyOf(landed.id);
+  return at && duplicates.some((d) => sameCondition(d, at))
+    ? { nominal: undefined, nominalSource: 'none', ambiguousAt: at, ...passed }
     : { nominal: undefined, nominalSource: 'none', ...passed };
 }
 
@@ -769,13 +793,7 @@ export function projectingResolver(deviceOf: DeviceLookup, key: ConditionKey): D
   };
   const whyNot = (binding: string): UnresolvedDevice => {
     const kind = issue(binding)?.kind;
-    return kind === 'ambiguous-condition'
-      ? 'ambiguous'
-      : kind === 'incompatible-table'
-        ? 'incompatible'
-        : kind === 'absent-condition'
-          ? 'not-at-condition'
-          : 'not-loaded';
+    return kind ? unresolvedOf(kind) : 'not-loaded';
   };
   // As the lookup names a binding, which knows the device's process; else a loaded device's own
   // name; else the binding as stored.
@@ -1188,15 +1206,14 @@ function runPrepared(
   if (prepared.blockers.length) return refused(prepared, key, design, 'not-run', prepared.blockers);
 
   const { primary, issues } = preflightBindings(prepared.bindings, primaryDevice, key, deviceOf);
-  // A block whose own device has no table here does not stop the design from being sized: the
-  // engine sizes the rest, withholds that block and what reads it, and says so in its verdict, so
-  // the run answers as runSheet does for the same sheet. The issues stay on the run, naming each
-  // device to load. A held condition has no design of its own and is refused as before.
-  const unbound = issues.filter(unboundBlock);
-  const sizedWithout =
-    !held && primary !== undefined && unbound.length > 0 && unbound.length === issues.length;
-  if ((issues.length && !sizedWithout) || primary === undefined)
-    return refused(prepared, key, design, 'not-run', issues);
+  // A device with no single table here, a block's or the sheet's own, does not stop the design
+  // from being sized: the engine sizes the rest, withholds what reads that device, and says so in
+  // its verdict, so the run answers as runSheet does for the same sheet and tables. The issues
+  // stay on the run, naming each device and its fix. A held condition has no design of its own
+  // and is refused as before.
+  const unbound = issues.filter(unresolvable);
+  const sizedWithout = !held && unbound.length > 0 && unbound.length === issues.length;
+  if (issues.length && !sizedWithout) return refused(prepared, key, design, 'not-run', issues);
   // A hold the base run recorded no value for has nothing to be held at (see holdHardware).
   if (held?.unheld.length)
     return refused(prepared, key, design, 'no-answer', [
@@ -1211,7 +1228,28 @@ function runPrepared(
   // validated above, so this is exactly what it would return — an error-free validation neither
   // blocks the verdict nor changes a warning.
   const doc = held?.doc ?? prepared.doc;
-  const resolve = projectingResolver(deviceOf, key);
+  // Where the sheet's own device gives no table, the engine is told why (DeviceResolver.ownDevice).
+  const own =
+    primary === undefined
+      ? issues.find((i) => unresolvable(i) && 'device' in i && i.block === undefined)
+      : undefined;
+  const projected = projectingResolver(deviceOf, key);
+  // The sheet's device named as a block bound to it would name it (the lookup's namer, through
+  // that block's binding), so one device is one clause; else by its own name.
+  const ownName = (): string => {
+    const bound = prepared.bindings.find((b) => deviceOf(b.binding) === primaryDevice);
+    return bound
+      ? (projected.nameOf?.(bound.binding) ?? primaryDevice.device)
+      : primaryDevice.device;
+  };
+  const resolve: DeviceResolver =
+    own && 'device' in own
+      ? Object.assign((b: string) => projected(b), {
+          ...(projected.nameOf ? { nameOf: projected.nameOf } : {}),
+          ...(projected.whyNot ? { whyNot: projected.whyNot } : {}),
+          ownDevice: { name: ownName(), problem: unresolvedOf(own.kind) },
+        })
+      : projected;
   const evaluated = evaluateSheet(doc, primary, resolve, {
     held: held !== undefined,
     assumed: prepared.assumptions,
@@ -1263,7 +1301,9 @@ function runPrepared(
 
   const endsVerdict = heldVerdictOver(points.slice(1).map((point) => ({ key, point })));
   const ends = endsVerdict ? { endsVerdict } : {};
-  if (!completed || unbound.length)
+  // A run that is complete is evaluated even where a device gave no table: the sheet did not read
+  // it (a sheet with no device of its own, sized through its blocks).
+  if (!completed)
     return {
       state: 'not-evaluated',
       key,
@@ -1347,13 +1387,25 @@ function memberFor(
   return tableAt(device, key);
 }
 
-/** A preflight issue about a device a block names, not loaded or with no table at the condition:
- *  the one the engine can size around (runPrepared). */
-const unboundBlock = (i: ConditionIssue): boolean =>
-  (i.kind === 'absent-condition' ||
-    i.kind === 'ambiguous-condition' ||
-    i.kind === 'incompatible-table') &&
-  i.block !== undefined;
+/** A preflight issue the engine can size around (runPrepared): a block's device with no single
+ *  table at the condition (not loaded, none at it, more than one claiming it, or tables that
+ *  disagree), or the sheet's own device where more than one table claims the condition or its
+ *  tables disagree. A sheet asked at a condition its own device has no table at is refused. */
+const unresolvable = (i: ConditionIssue): boolean =>
+  'device' in i &&
+  (i.block !== undefined
+    ? i.kind === 'absent-condition' ||
+      i.kind === 'ambiguous-condition' ||
+      i.kind === 'incompatible-table'
+    : i.kind === 'ambiguous-condition' || i.kind === 'incompatible-table');
+
+/** Why a device gives no table here, from its preflight issue's kind. */
+const unresolvedOf = (kind: ConditionIssue['kind']): UnresolvedDevice =>
+  kind === 'ambiguous-condition'
+    ? 'ambiguous'
+    : kind === 'incompatible-table'
+      ? 'incompatible'
+      : 'not-at-condition';
 
 /** Why an evaluation did not complete, from the result itself (see unfinishedBecause). Each issue
  *  points at the failed items whose number is not there (incompleteOn), whose own text says why. */

@@ -193,6 +193,9 @@ export type DeviceResolver = ((id: string) => DeviceTable | undefined) & {
   /** Why a binding gives no table (see UnresolvedDevice); without it, the device is taken as not
    *  loaded. */
   readonly whyNot?: (binding: string) => UnresolvedDevice;
+  /** Where the caller gives the sheet no table of its own device, why (see UnresolvedDevice): the
+   *  sizing then names that device and the fix, rather than that there is no device. */
+  readonly ownDevice?: { readonly name: string; readonly problem: UnresolvedDevice };
 };
 
 /** A check passing by a smaller relative margin than this reads as a near-miss (amber): the
@@ -841,6 +844,8 @@ function runSizing(
   /** The device is read on its diode diagonal because a declared simplification says so, not
    *  because it is diode-connected (see simplifiedGivens). */
   bySimplification = false,
+  /** Why there is no table, where the caller said (DeviceResolver.ownDevice). */
+  unresolved?: SizingReport['unresolved'],
 ): { report: SizingReport; point: RegionPoint } {
   // Every sizing failure surfaces an error warning AND an ok:false report, so the feasibility
   // aggregate fails closed no matter which path failed (no silent unsized "feasible" design). A
@@ -848,7 +853,7 @@ function runSizing(
   // and says so (`from`, the given's source).
   const fail = (
     error: string,
-    why: Pick<SizingReport, 'needs' | 'outside' | 'unswept' | 'notPositive'> = {},
+    why: Pick<SizingReport, 'needs' | 'outside' | 'unswept' | 'notPositive' | 'unresolved'> = {},
     from?: unknown,
   ): { report: SizingReport; point: RegionPoint } => {
     const cause = from === undefined ? undefined : causeOf(from);
@@ -870,6 +875,7 @@ function runSizing(
       ...(why.outside?.length ? { outside: why.outside } : {}),
       ...(why.unswept?.length ? { unswept: why.unswept } : {}),
       ...(why.notPositive ? { notPositive: why.notPositive } : {}),
+      ...(why.unresolved ? { unresolved: why.unresolved } : {}),
     };
     return { report, point: {} };
   };
@@ -886,7 +892,10 @@ function runSizing(
     return refused;
   };
 
-  if (!table) return fail('no device to size against');
+  if (!table)
+    return unresolved
+      ? fail(`device "${unresolved.name}" ${UNRESOLVED_WORDS[unresolved.problem]}`, { unresolved })
+      : fail('no device to size against');
 
   const supplied = BINDABLE.filter((k) => b[k] !== undefined);
   const problem = bindProblem(supplied);
@@ -2609,6 +2618,7 @@ function evaluateOnce(
             ? { key: node.perturb.key, factor: node.perturb.factor }
             : undefined,
           node.covered?.vds === 'own-gate' && doc.givens.diode !== true,
+          table ? undefined : node.resolveDevice?.ownDevice,
         )
       : undefined;
   const sizing = sized?.report;

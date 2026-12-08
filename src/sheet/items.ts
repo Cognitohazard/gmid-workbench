@@ -701,6 +701,17 @@ const namesIn = (expr: string): string[] => [...namesOf(expr)];
 /** Why a device did not size: read beyond its table, a table that lacks what it needs, or
  *  anything else the sizer said. */
 function deviceCause(s: SizingReport | undefined, doc: SheetDoc): Cause {
+  // No table to size on, for a reason the caller named: the device and its fix, as a block's.
+  if (s?.unresolved)
+    return {
+      kind: 'not-read',
+      data: {
+        why: 'field',
+        where: 'givens',
+        message: s.error ?? '',
+        device: { binding: '', ...s.unresolved },
+      },
+    };
   if (s?.outside?.length) {
     const o = s.outside[0];
     const setBy = typedSetter(doc, o.quantity);
