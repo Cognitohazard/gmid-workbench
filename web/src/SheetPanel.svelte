@@ -1922,6 +1922,14 @@
       lineColors: shown.map((l) => l.color),
       lineWidth: shown.map((l) => l.width),
       lineDash: shown.map((l) => l.dash),
+      // Where a leader must give way, a requirement keeps its leader longest, a physical limit least.
+      ...(plotted
+        ? {}
+        : {
+            linePriority: swept.checks
+              .filter(keep)
+              .map((r) => (r.kind === 'spec' ? 2 : r.kind === 'advisory' ? 1 : 0)),
+          }),
       endLabels: shown.map((l) => l.label),
       spans: uncalculated.map((u) => ({ ...u, lo: shownX(u.lo), hi: shownX(u.hi) })),
       // A param that is a pure number reads its ticks as its field reads it: a plain number.

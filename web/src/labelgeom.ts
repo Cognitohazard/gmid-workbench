@@ -60,25 +60,111 @@ export function segmentHitsBox(
 /**
  * Lanes in the margin outside a plot's values for leaders from exits on its top or bottom edge to
  * its right side: for each exit, how far outside its edge its run lies, or none where that edge's
- * margin has no lane left. Lanes are `step` apart, the first `step` out. On each edge the
+ * margin has no lane left. Lanes are `step` apart, the first `first` out (clear ground between the
+ * edge, where a clipped line runs, and the nearest leader). Where an edge holds fewer lanes than
+ * exits, those of higher `priority` take them (the further right first among equals); the others
+ * get none. On each edge the
  * rightmost exit takes the lane nearest the plot and those to its left lie further out, so each
  * leader's run passes beyond the rises of those to its right and no two cross or share a run.
  */
 export function edgeLanes(
-  exits: readonly { x: number; up: boolean }[],
+  exits: readonly { x: number; up: boolean; priority?: number }[],
   room: { above: number; below: number },
   step: number,
+  first = step,
 ): (number | null)[] {
   const out: (number | null)[] = exits.map(() => null);
   for (const up of [true, false]) {
-    const order = exits
+    const fit = Math.max(0, Math.floor(((up ? room.above : room.below) - first) / step) + 1);
+    const chosen = exits
       .map((e, k) => ({ ...e, k }))
       .filter((e) => e.up === up)
+      .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0) || b.x - a.x)
+      .slice(0, fit)
       .sort((a, b) => b.x - a.x);
-    order.forEach(({ k }, n) => {
-      const off = (n + 1) * step;
-      if (off <= (up ? room.above : room.below)) out[k] = off;
+    chosen.forEach(({ k }, n) => {
+      out[k] = first + n * step;
     });
   }
   return out;
+}
+
+/** A spot a label takes inside a plot: its left end, its row from the edge, its first row's
+ *  middle, and its box; canvas pixels. */
+export type Spot = { from: number; row: number; y: number; box: LabelBox };
+
+/**
+ * The nearest clear spot for a label `w` wide and `lines` rows tall, anchored at `ax` on a plot's
+ * top or bottom edge: along the edge's first row, a step of 6 px at a time either way, else a row
+ * inward (a row costs as much as 40 px along it), down to half the plot's height. A spot is
+ * clear where `blocked` says nothing is in its box (drawn lines, labels already placed, the words
+ * of spans and marks). None where no spot is clear. Canvas pixels; `gap` is a row's height.
+ */
+export function nearestClearSpot(
+  ax: number,
+  w: number,
+  up: boolean,
+  lines: number,
+  plot: { left: number; right: number; top: number; bottom: number; gap: number; dpr: number },
+  blocked: (b: LabelBox) => boolean,
+): Spot | null {
+  const { left, right, top, bottom, gap, dpr } = plot;
+  const maxRow = Math.max(0, Math.floor((bottom - top) / 2 / gap) - 1);
+  const step = 6 * dpr;
+  const lo = left + 2 * dpr;
+  const hi = right - 2 * dpr - w;
+  if (hi < lo) return null;
+  let best: Spot | null = null;
+  let bestCost = Infinity;
+  for (let row = 0; row <= maxRow && row * 40 < bestCost; row++) {
+    const y = up ? top + gap / 2 + row * gap : bottom - gap / 2 - (row + lines - 1) * gap;
+    const tried = new Set<number>();
+    for (let d = 0; ; d++) {
+      const froms = [ax + d * step, ax - d * step].map((f) => Math.min(hi, Math.max(lo, f)));
+      const costs = froms.map((f) => Math.abs(f - ax) / dpr + row * 40);
+      // Done once each side is tried or costs more than the best found.
+      if (froms.every((f, k) => tried.has(f) || costs[k] >= bestCost)) break;
+      for (let k = 0; k < 2; k++) {
+        if (tried.has(froms[k]) || costs[k] >= bestCost) continue;
+        tried.add(froms[k]);
+        const box = {
+          x0: froms[k],
+          x1: froms[k] + w,
+          y0: y - gap / 2 + dpr,
+          y1: y + (lines - 0.5) * gap - dpr,
+        };
+        if (blocked(box)) continue;
+        best = { from: froms[k], row, y, box };
+        bestCost = costs[k];
+      }
+    }
+  }
+  return best;
+}
+
+/**
+ * The top padding for a chart whose margin above holds `leaders` leaders, in CSS px: 8 px of clear
+ * ground over the top edge, 3 px a lane, and 3 px above the last, for at most `most` of them. It
+ * only grows: the larger of what they need and `current`, and never below `base` (uPlot's own),
+ * so a layout that the growth changes cannot shrink it back and set off another.
+ */
+export function marginPadding(
+  leaders: number,
+  current: number,
+  base: number,
+  most: number,
+): number {
+  const n = Math.min(most, leaders);
+  const want = n ? 8 + 3 * (n - 1) + 3 : 0;
+  return want > Math.max(base, current) ? want : current;
+}
+
+/**
+ * The tick spacing a linear x axis asks of uPlot, in CSS px, for a plot `dim` wide whose widest
+ * tick label is `label` wide: a fifth of the plot, between 20 and 50 px, widened to the label so
+ * labels do not touch, and never past a quarter of the plot, however narrow. uPlot's round step is
+ * at most twice the spacing asked, so at least two ticks remain.
+ */
+export function xTickSpace(dim: number, label: number): number {
+  return Math.min(dim / 4, Math.max(20, Math.min(50, dim / 5), label));
 }
