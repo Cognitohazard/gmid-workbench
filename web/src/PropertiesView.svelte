@@ -229,4 +229,8 @@
   tr.refused th {
     color: var(--faint);
   }
+  /* A refused row's one reason reads from the left, under the row's name. */
+  td[data-refused] {
+    text-align: left;
+  }
 </style>
