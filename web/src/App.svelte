@@ -7,6 +7,9 @@
     sameCondition,
     DEFAULT_DIMENSIONS,
     plottableQuantities,
+    quantityAvailability,
+    unavailableText,
+    DERIVED_FORMS,
     importMostab,
     metaScalars,
     tableFallbacks,
@@ -623,6 +626,11 @@
           const noise = k !== 'gamma' && readsGamma(k) ? ` (noise: ${deviceNoise})` : '';
           return { value: k, label: `${k} = ${formula}${lacks}${noise}`, formula };
         }),
+      // What the namespace defines that this table cannot compute: listed, not offered, with the
+      // column or header it lacks, so a missing quantity is never simply absent.
+      ...quantityAvailability(device)
+        .filter((a) => !a.available && DERIVED_FORMS.has(a.key))
+        .map((a) => ({ value: a.key, label: a.key, unavailable: unavailableText(a) })),
     ];
   });
   const defaultFamily = $derived(multiAxes.includes(LENGTH_AXIS) ? LENGTH_AXIS : '');
@@ -633,7 +641,7 @@
   // (e.g. fT / gm·gds on an import with no CGG / GDS column). Keeps each template's original
   // index so `addFromTemplate` still resolves it in TEMPLATES.
   const templateOptions = $derived.by(() => {
-    const ok = new Set(exprOptions.map((o) => o.value));
+    const ok = new Set(exprOptions.filter((o) => !('unavailable' in o && o.unavailable)).map((o) => o.value));
     return TEMPLATES.map((t, i) => ({ t, i })).filter(({ t }) => canPlot(t, ok));
   });
 
@@ -1746,7 +1754,7 @@
     </span>
   {/if}
   <datalist id="exprs">
-    {#each exprOptions as o}
+    {#each exprOptions.filter((o) => !('unavailable' in o && o.unavailable)) as o}
       <option value={o.value} label={o.label}></option>
     {/each}
   </datalist>

@@ -74,7 +74,7 @@ test('panels: canonical grid renders, every picker option computes, hover gives 
   const ySel = p0.locator('.qpick').first();
   await ySel.locator('.qtrigger').click();
   const opts = await ySel
-    .locator('.qopt[data-value]')
+    .locator('.qopt[data-value]:not([disabled])')
     .evaluateAll((els) => els.map((e) => e.getAttribute('data-value')!).filter(Boolean));
   await page.keyboard.press('Escape');
   expect(opts.length).toBeGreaterThan(3);
@@ -976,6 +976,10 @@ test('axis scale: a log request on non-positive data renders linear and drops th
   await p0.locator('.ylabel .axlabel').click();
   await expect(p0.locator('.ylabel .logtag')).toHaveCount(0);
   await expect(p0.locator('canvas')).toBeVisible();
+  // And the note line says why, rather than only the axis title's hover.
+  await expect(p0.locator('[data-scale-note]')).toHaveText(
+    /^Y is drawn on a linear scale: \d+ values are zero or negative$/,
+  );
 
   expect(errors).toEqual([]);
 });

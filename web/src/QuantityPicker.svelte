@@ -11,7 +11,8 @@
     onPick,
   }: {
     value: string;
-    options: { value: string; label: string; formula?: string }[];
+    /** `unavailable`: why this table cannot compute the quantity; listed, disabled, with it. */
+    options: { value: string; label: string; formula?: string; unavailable?: string }[];
     title?: string;
     onPick: (v: string) => void; // receives an option value, or '__custom__' for the escape hatch
   } = $props();
@@ -51,7 +52,7 @@
     }
     if (!menu || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
     e.preventDefault();
-    const items = [...menu.querySelectorAll<HTMLButtonElement>('button')];
+    const items = [...menu.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
     if (items.length === 0) return;
     const i = items.indexOf(document.activeElement as HTMLButtonElement);
     const next =
@@ -112,12 +113,15 @@
             role="option"
             aria-selected={o.value === value}
             data-value={o.value}
-            title={o.label}
+            title={o.unavailable ?? o.label}
             class:sel={o.value === value}
+            disabled={o.unavailable !== undefined}
+            data-unavailable={o.unavailable}
             onclick={() => pick(o.value)}
           >
             <span class="qsym">{@html qLabel(o.value)}</span>
-            {#if o.formula}<span class="qeq">= {@html qFormula(o.formula)}</span>{/if}
+            {#if o.unavailable}<span class="qwhy">{o.unavailable}</span>
+            {:else if o.formula}<span class="qeq">= {@html qFormula(o.formula)}</span>{/if}
           </button>
         </li>
       {/each}
@@ -199,6 +203,15 @@
     background: var(--tint);
     outline: 2px solid var(--focus);
     outline-offset: -2px;
+  }
+  .qopt:disabled {
+    cursor: default;
+    color: var(--muted);
+  }
+  .qopt .qwhy {
+    color: var(--muted);
+    font-size: 0.85em;
+    margin-left: 0.5rem;
   }
   .qopt.sel {
     background: var(--tint);

@@ -18,6 +18,9 @@
     parseSI,
     type DeviceTable,
     type SizeResult,
+    NO_LENGTH_SWEEP,
+    availabilityOf,
+    missingShort,
   } from '@gmid/mostab-core';
   import Help from './Help.svelte';
   import { CONTROL_HELP } from './help';
@@ -184,13 +187,24 @@
   const locked = $derived(typed.length >= 2);
   type FieldState = 'typed' | 'bad' | 'solved' | 'open';
   /** The value the sizer reports for a bindable quantity. */
+  /** Why the table gives no value for a figure, in the short form a readout shows ("no cgg
+   *  column"); undefined where it gives one. */
+  const missingOf = (k: string): string | undefined => {
+    const a = availabilityOf(sizingTable, k);
+    return a && !a.available ? missingShort(a) : undefined;
+  };
+  /** A figure as the readout shows it: its value, or "—" and why the table gives none. */
+  const readout = (k: 'ft' | 'gm_gds', show: (v: number) => string): string => {
+    const v = sizing.result?.quantities[k];
+    return v === undefined ? `— (${missingOf(k) ?? 'not computed'})` : show(v);
+  };
   const solvedOf = (r: SizeResult, k: BindKey): number =>
     k === 'ft' ? r.quantities.ft : k === 'gm_gds' ? r.quantities.gm_gds : r[k];
   const stateOf = (k: BindKey): FieldState =>
     typed.includes(k) ? 'typed' : bind[k].trim() !== '' ? 'bad' : locked ? 'solved' : 'open';
 
   const sizing = $derived.by(() => {
-    if (!lAxis) return { hint: 'this table has no L axis to size against' };
+    if (!lAxis) return { hint: NO_LENGTH_SWEEP };
     const supplied: Record<string, number> = {};
     for (const k of BIND_FIELDS) {
       const v = parseNum(bind[k], BIND_UNIT[k]);
@@ -542,8 +556,8 @@
       line('gm/ID', formatEng(r.gm_id)),
       line('ID', `${formatEng(r.id)}A`),
       line('gm', `${formatEng(r.gm)}S`),
-      line('fT', `${formatEng(r.quantities.ft)}Hz`),
-      line('gm/gds', formatEng(r.quantities.gm_gds)),
+      line('fT', readout('ft', (v) => `${formatEng(v)}Hz`)),
+      line('gm/gds', readout('gm_gds', formatEng)),
       ...(noise?.density != null
         ? [line('vn_th', `${formatEng(noise.density)}V/rtHz (noise: ${noiseFrom})`)]
         : []),
@@ -581,9 +595,11 @@
       {#if st === 'solved'}
         <input
           value={v === undefined ? '' : fieldValue(v, BIND_UNIT[k])}
-          placeholder="—"
+          placeholder={v === undefined && missingOf(k) ? `— (${missingOf(k)})` : '—'}
           readonly
-          title="worked out by the sizer: release one of the two you set to type here"
+          title={v === undefined && missingOf(k)
+            ? `${missingOf(k)}: this table gives no value for it`
+            : 'worked out by the sizer: release one of the two you set to type here'}
         />
       {:else}
         <input

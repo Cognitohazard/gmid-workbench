@@ -13,6 +13,7 @@
     noiseLabel,
     noiseSource,
     readsGamma,
+    linearScaleText,
     tableFallbacks,
     conditionPart,
     type DeviceTable,
@@ -133,6 +134,20 @@
   // downgraded to linear on non-positive data, so the axis tag must follow this, not the request —
   // otherwise a linear chart could wear a "log" label.
   let effScale = $state({ x: false, y: false });
+  // A log axis asked for and drawn linear says so in the note line, with how many values forced
+  // it, rather than only on the axis title's hover.
+  const scaleNote = $derived.by((): string => {
+    const ov = built.ov;
+    if (!ov) return '';
+    const nonPositive = (vs: ArrayLike<number>[]): number =>
+      vs.reduce((n, v) => n + Array.from(v).filter((x) => Number.isFinite(x) && x <= 0).length, 0);
+    return [
+      xLog && !effScale.x ? linearScaleText('X', nonPositive([ov.x])) : '',
+      yLog && !effScale.y ? linearScaleText('Y', nonPositive(ov.lines)) : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  });
 
   // Primary first, then overlays — `meta.tableIndex` indexes this list.
   const tablesAll = $derived([device, ...overlays]);
@@ -934,6 +949,7 @@
       for a device that does
     </p>{/if}
   {#if built.ov?.warning}<p class="pwarn" title={built.ov.warning}>⚠ {built.ov.warning}</p>{/if}
+  {#if scaleNote}<p class="pnote" data-scale-note>{scaleNote}</p>{/if}
   {#if built.gated}<p class="pwarn">
       ⚠ overlay hidden — {built.gated} family values exceed {LARGE_FAMILY}; showing the active
       device only
