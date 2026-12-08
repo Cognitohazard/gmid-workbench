@@ -1048,14 +1048,22 @@ test('corner table at 400 px: every row reads whole inside the panel, its detail
   const rows = sp.locator('.scorntab tbody tr');
   await expect(rows).toHaveCount(2);
 
-  // No cell reaches past the panel's right edge, and the page does not scroll sideways.
+  // No control or cell reaches past the sheet's right edge, the sheet does not scroll sideways,
+  // and neither does the page.
   const overflow = await sp.evaluate((panel) => {
-    const edge = panel.getBoundingClientRect().right;
-    return [...panel.querySelectorAll('.scorntab td')]
-      .map((td) => td.getBoundingClientRect().right - edge)
-      .filter((d) => d > 1);
+    const sheet = panel.querySelector('.sheet') as HTMLElement;
+    const edge = sheet.getBoundingClientRect().right;
+    const past = [...sheet.querySelectorAll('td, th, input, select, button, label, summary')]
+      .filter((el) => (el as HTMLElement).offsetParent !== null)
+      .map((el) => ({
+        what: `${el.tagName.toLowerCase()}.${(el as HTMLElement).className}`,
+        by: Math.round(el.getBoundingClientRect().right - edge),
+      }))
+      .filter((x) => x.by > 1);
+    return { past, scrolls: sheet.scrollWidth > sheet.clientWidth + 1 };
   });
-  expect(overflow).toEqual([]);
+  expect(overflow.past).toEqual([]);
+  expect(overflow.scrolls).toBe(false);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(400);
 
   // The detail is readable: on a line of its own, not squeezed to a word per line or clipped.
@@ -1076,4 +1084,16 @@ test('corner table at 400 px: every row reads whole inside the panel, its detail
     // A row is a few lines, not a column of single words.
     expect((await row.boundingBox())!.height).toBeLessThan(200);
   }
+  // The narrow rows keep their table roles, for a browser that drops a restyled table's own.
+  await expect(sp.locator('.scorntab')).toHaveAttribute('role', 'table');
+  await expect(rows.first()).toHaveAttribute('role', 'row');
+  await expect(rows.first().locator('td').first()).toHaveAttribute('role', 'cell');
+  await expect(sp.locator('.srules')).toHaveAttribute('role', 'table');
+  // An empty cell takes no place in the line.
+  const gaps = await sp.evaluate((panel) =>
+    [...panel.querySelectorAll('.scorntab td')]
+      .filter((td) => td.textContent === '')
+      .map((td) => getComputedStyle(td).display),
+  );
+  for (const d of gaps) expect(d).toBe('none');
 });
