@@ -12,12 +12,10 @@ test('the QA summary is one line that opens and closes on click', async ({ page 
   // The demo table has findings: the summary says so in its one line, and stays closed until it
   // is clicked.
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  // The table by device and condition (the demo declares no process), then its count.
-  await expect(qa.locator('[data-device]')).toHaveText('nmos_demo · tt');
-  await expect(qa.locator('[data-qa-count]')).toHaveText('\u00a0— 1 note (4 lengths)', {
-    useInnerText: true,
-  });
-  await expect(toggle).toContainText('click to open');
+  // The table by device and condition (the demo declares no process), then its count by
+  // severity; how the lengths fold is said in the open list.
+  await expect(qa.locator('[data-device]')).toHaveText('nmos_demo\u00a0· tt');
+  await expect(qa.locator('[data-qa-count]')).toHaveText('\u00a0— 1 note');
   // Its one finding is a note: the closed line carries the note's own mark, not a warning's.
   await expect(qa.locator('[data-qa-mark]')).toHaveAttribute('data-qa-mark', 'info');
   await expect(qa.locator('[data-qa-mark] .ic')).toHaveText('i');
@@ -27,7 +25,9 @@ test('the QA summary is one line that opens and closes on click', async ({ page 
 
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-  await expect(toggle).toContainText('click to close');
+  await expect(qa.locator('[data-qa-checked]')).toHaveText(
+    'nmos_demo · tt is read now: 1 note (4 lengths) · 1 table checked',
+  );
   await expect(qa.locator('.qalist')).toBeVisible();
   // The count matches the list: the four lengths are one folded line.
   await expect(page.locator('[data-qa] .qalist [data-rule]')).toHaveCount(1);
@@ -63,12 +63,12 @@ test('the QA line says the other tables with findings at the right; opened, it n
   await confirmImport(page);
   const qa = page.locator('[data-qa]');
   const toggle = qa.locator('[data-qa-toggle]');
-  await expect(qa).toHaveAttribute('data-tables-checked', '2');
+  await expect(qa.locator('[data-qa-checked]')).toContainText(' · 2 tables checked');
   // The other table is another device: the line says that one other table has findings, at the
   // right, and opens the list.
   const more = qa.locator('[data-qa-others]');
-  await expect(more).toHaveText('1 other table with findings+1');
-  await expect(more.locator('.long')).toHaveText('1 other table with findings');
+  await expect(more.locator('.long')).toHaveText('+1 table');
+  await expect(more).toHaveAccessibleName('1 other table with findings: open the list');
   // Still one closed line: nothing pushes the views down until the reader asks.
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await expect(qa.locator('.qalist')).toBeHidden();
@@ -102,7 +102,7 @@ test('the QA line says the other tables with findings at the right; opened, it n
   // A click on the other table reads it.
   await toggle.click();
   await other.click();
-  await expect(qa.locator('[data-device]')).toHaveText('nmos_demo · tt');
+  await expect(qa.locator('[data-device]')).toHaveText('nmos_demo\u00a0· tt');
 });
 
 test('at 400 px the QA strip is one line, and the tables it names never read alike', async ({
@@ -124,9 +124,11 @@ test('at 400 px the QA strip is one line, and the tables it names never read ali
   const row = qa.locator('.qarow');
   const oneLine = async () => {
     expect((await row.boundingBox())!.height).toBeLessThanOrEqual(30);
-    // Nothing on the line is cut: the name, the count and the others' mark read whole.
+    // Nothing on the line is cut: the device, the process and condition, the count and the
+    // others' mark read whole.
     for (const el of [
-      qa.locator('[data-device]'),
+      qa.locator('[data-device] .dname'),
+      qa.locator('[data-device] .drest'),
       qa.locator('[data-qa-count]'),
       qa.locator('[data-qa-others]'),
     ])
@@ -134,9 +136,9 @@ test('at 400 px the QA strip is one line, and the tables it names never read ali
   };
   // The table read now by device, process and condition, as the mock has it; the others at the
   // right as a count.
-  await expect(qa.locator('[data-device]')).toHaveText('nmos_demo · demo_a · tt');
+  await expect(qa.locator('[data-device]')).toHaveText('nmos_demo\u00a0· demo_a · tt');
   await expect(qa.locator('[data-qa-others]')).toHaveText(/\+4$/);
-  await expect(qa.locator('[data-qa-count]')).toHaveText('\u00a0— 1 note', { useInnerText: true });
+  await expect(qa.locator('[data-qa-count]')).toHaveText('\u00a0— 1 note');
   await oneLine();
 
   // Opened, each other table is named by device, process and condition: no two read alike.
@@ -155,9 +157,62 @@ test('at 400 px the QA strip is one line, and the tables it names never read ali
   // The longest name on the bench, a condition with its temperature, still takes one line.
   await others.nth(3).click();
   await qa.locator('[data-qa-toggle]').click();
-  await expect(qa.locator('[data-device]')).toHaveText('nmos_demo · demo_a · ss · −40\u00a0°C');
+  await expect(qa.locator('[data-device]')).toHaveText(
+    'nmos_demo\u00a0· demo_a · ss · −40\u00a0°C',
+  );
   await oneLine();
   await qa.screenshot({ path: 'e2e/__screens__/qa-strip-400.png' });
+});
+
+test('between a phone and a desktop the QA strip stays one line, and a long device name gives way before what tells the tables apart', async ({
+  page,
+}) => {
+  // Device and process names as long as a real PDK's.
+  const named = (file: string, device: string) => ({
+    name: file,
+    mimeType: 'text/csv',
+    buffer: Buffer.from(
+      readFileSync(`e2e/fixtures/${file}`, 'utf8')
+        .replace(/^# pdk: .*$/m, '# pdk: sky130A')
+        .replace(/^# device: .*$/m, `# device: ${device}`),
+    ),
+  });
+  await page.goto('/');
+  await page
+    .locator('.load input[type=file]')
+    .setInputFiles([
+      named('proc-a-nmos-ss.mostab.csv', 'sky130_fd_pr__nfet_01v8_lvt'),
+      named('proc-a-nmos.mostab.csv', 'sky130_fd_pr__nfet_01v8_lvt'),
+      named('proc-a-pmos.mostab.csv', 'sky130_fd_pr__pfet_01v8_lvt'),
+    ]);
+  await confirmImport(page);
+  const qa = page.locator('[data-qa]');
+  const whole = (sel: string) =>
+    qa.locator(sel).evaluate((e) => e.scrollWidth <= e.clientWidth + 1);
+  for (const width of [1280, 1024, 820, 700]) {
+    await page.setViewportSize({ width, height: 800 });
+    expect((await qa.locator('.qarow').boundingBox())!.height, `${width} px`).toBeLessThanOrEqual(
+      30,
+    );
+    expect(await whole('[data-device] .dname'), `${width} px`).toBe(true);
+    expect(await whole('[data-device] .drest'), `${width} px`).toBe(true);
+  }
+  // Narrower, down to a phone, the line still holds: the device name gives way, never the
+  // process and the condition, nor the count.
+  for (const width of [601, 400]) {
+    await page.setViewportSize({ width, height: 800 });
+    expect((await qa.locator('.qarow').boundingBox())!.height, `${width} px`).toBeLessThanOrEqual(
+      30,
+    );
+    await expect(qa.locator('[data-device] .drest')).toHaveText(/sky130A · ss · /);
+    expect(await whole('[data-device] .drest'), `${width} px`).toBe(true);
+    expect(await whole('[data-qa-count]'), `${width} px`).toBe(true);
+  }
+  // The whole name is read on a click.
+  await qa.locator('[data-qa-toggle]').click();
+  await expect(qa.locator('[data-qa-checked]')).toContainText(
+    'sky130_fd_pr__nfet_01v8_lvt · sky130A · ss · ',
+  );
 });
 
 test('the views are 32 px tabs; the sizer and the picker each take the full width', async ({
@@ -241,11 +296,13 @@ test('the QA summary counts the device’s findings and opens to another table�
   await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-tt-alt.mostab.csv');
   await confirmImport(page);
   const qa = page.locator('[data-qa]');
-  await expect(qa).toHaveAttribute('data-tables-checked', '2');
+  await expect(qa.locator('[data-qa-checked]')).toContainText(' · 2 tables checked');
   await expect(qa.locator('.qalist')).toContainText('2 loaded tables claim "nmos_demo" at tt');
   // The two tables claim the same device and condition, so each name adds its place on the bench:
   // the table read now and the other, one click from being read, never read alike.
-  await expect(qa.locator('[data-device]')).toHaveText('nmos_demo · tt · table 2');
+  await expect(qa.locator('[data-device]')).toHaveText('nmos_demo\u00a0· tt · table 2');
+  // At the right, the other by what tells it from this one: its condition and its place.
+  await expect(qa.locator('[data-qa-others] .long')).toHaveText('tt · table 1: 1 note (4 lengths)');
   const other = qa.locator('[data-qa-other]');
   await expect(other).toHaveCount(1);
   await expect(other).toHaveText('nmos_demo · tt · table 1: 1 note (4 lengths)');
@@ -259,11 +316,11 @@ test('a table QA finds nothing in reads clean, closed, and opens to its provenan
   await confirmImport(page);
   const qa = page.locator('[data-qa]');
   const toggle = qa.locator('[data-qa-toggle]');
-  await expect(qa.locator('[data-device]')).toHaveText('nmos_clean · tt');
-  await expect(qa.locator('[data-qa-count]')).toHaveText('\u00a0— no warnings', {
-    useInnerText: true,
-  });
-  await expect(qa).toHaveAttribute('data-tables-checked', '1');
+  await expect(qa.locator('[data-device]')).toHaveText('nmos_clean\u00a0· tt');
+  await expect(qa.locator('[data-qa-count]')).toHaveText('\u00a0— no warnings');
+  await expect(qa.locator('[data-qa-checked]')).toHaveText(
+    'nmos_clean · tt is read now: no warnings · 1 table checked',
+  );
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await expect(qa.locator('.qalist')).toBeHidden();
   await expect(qa.locator('.g').first()).toHaveText('✓');
@@ -304,9 +361,9 @@ test('closed, the QA summary marks an error as an error, counts each severity, a
   await expect(qa.locator('[data-qa-mark]')).toHaveAttribute('data-qa-mark', 'error');
   await expect(qa.locator('[data-qa-mark]')).toHaveText('✗');
   // Each severity under its own word: the error, the warnings, and the note.
-  await expect(qa.locator('[data-qa-count]')).toHaveText(
-    '\u00a0— 1 error, 2 warnings, 1 note (10 findings across lengths)',
-    { useInnerText: true },
+  await expect(qa.locator('[data-qa-count]')).toHaveText('\u00a0— 1 error, 2 warnings, 1 note');
+  await expect(qa.locator('[data-qa-checked]')).toContainText(
+    '1 error, 2 warnings, 1 note (10 findings across lengths)',
   );
   await expect(toggle).toHaveAccessibleName(/1 error/);
 
@@ -336,7 +393,7 @@ test('closed, the QA summary marks an error as an error, counts each severity, a
   // On a phone the line stays one line, and the count is shown whole; its detail is in the list.
   await page.setViewportSize({ width: 400, height: 800 });
   const count = qa.locator('[data-qa-count]');
-  await expect(count).toHaveText('\u00a0— 1 error, 2 warnings, 1 note', { useInnerText: true });
+  await expect(count).toHaveText('\u00a0— 1 error, 2 warnings, 1 note');
   expect((await qa.locator('.qarow').boundingBox())!.height).toBeLessThanOrEqual(30);
   const c = (await count.boundingBox())!;
   expect(c.x + c.width).toBeLessThanOrEqual(401);

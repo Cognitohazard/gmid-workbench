@@ -124,7 +124,7 @@
     REGISTRY_VERSION,
   } from './families';
   import ProcessSwitch from './ProcessSwitch.svelte';
-  import { qaCountText, qaLines, severityMark, worstSeverity } from './qalines';
+  import { qaCountParts, qaCountText, qaLines, severityMark, worstSeverity } from './qalines';
   import {
     asks,
     bindingFor,
@@ -1522,11 +1522,13 @@
   /** Every table on the bench by the name the QA strip gives it: device, process and condition,
    *  no two alike (tableNames). */
   const qaNames = $derived(tableNames(tables.map((d) => d.table)));
+  const fullName = (p: { device: string; rest: string } | undefined): string =>
+    p ? [p.device, p.rest].filter(Boolean).join(' · ') : '';
   /** The other loaded tables that carry findings of their own, each by its name, linked from the
    *  open list. */
   const qaOthers = $derived(
     tables.flatMap((t, i) =>
-      i !== activeIdx && t.warnings.length ? [{ i, t, name: qaNames[i] }] : [],
+      i !== activeIdx && t.warnings.length ? [{ i, t, name: fullName(qaNames[i]) }] : [],
     ),
   );
   /** The most severe finding the summary counts, for its mark: an error never reads as a warning. */
@@ -1544,22 +1546,34 @@
       here &&
       o.t.table.id.device === here.id.device &&
       pdkOf(o.t.table) === pdkOf(here)
-    )
-      return `${conditionText(o.t.table)}: ${qaCountText(o.t.warnings)}`;
-    return `${qaOthers.length} other ${qaOthers.length === 1 ? 'table' : 'tables'} with findings`;
+    ) {
+      // What tells it from the table read now: its condition, and its place on the bench where
+      // the two claim the same one.
+      const pdk = pdkOf(here);
+      const rest = qaNames[o.i]?.rest ?? '';
+      const own = pdk && rest.startsWith(`${pdk} · `) ? rest.slice(pdk.length + 3) : rest;
+      return `${own}: ${qaCountText(o.t.warnings)}`;
+    }
+    return `+${qaOthers.length} ${qaOthers.length === 1 ? 'table' : 'tables'}`;
   });
+  /** The same, said whole, for the button's accessible name: its short form on a phone is "+4". */
+  const qaOthersLabel = $derived(
+    `${qaOthers.length} other ${qaOthers.length === 1 ? 'table' : 'tables'} with findings: open the list`,
+  );
   /** The table read now in full, how many tables were checked, and that the others are clean
    *  where they are: the open list's last line, so a name a narrow line cuts is read whole. */
   const qaCheckedText = $derived(
-    `${qaNames[activeIdx] ?? ''} is read now: ${qaCountText(qaItems)} · ${tables.length} ${tables.length === 1 ? 'table' : 'tables'} checked${
+    `${fullName(qaNames[activeIdx])} is read now: ${qaCountText(qaItems)} · ${tables.length} ${tables.length === 1 ? 'table' : 'tables'} checked${
       tables.length > 1 && !qaOthers.length ? ' · the other tables are clean' : ''
     }`,
   );
-  /** The count on the line, and the detail after it ("(4 lengths)") that a narrow line leaves to
-   *  the open list. */
-  const qaCount = $derived(qaCountText(qaItems).split(/(?= \()/));
+  /** The count on the line, by severity; how the lengths fold ("(4 lengths)") is said in the open
+   *  list, so the line keeps its room for the table's name. */
+  const qaCount = $derived(qaCountParts(qaItems)[0]);
   /** The whole summary line, for the toggle's tooltip. */
-  const qaSummary = $derived(device ? `${qaNames[activeIdx]}: ${qaCountText(qaItems)}` : '');
+  const qaSummary = $derived(
+    device ? `${fullName(qaNames[activeIdx])}: ${qaCountText(qaItems)}` : '',
+  );
   /** The QA summary is one line until it is clicked open, whatever it says: the count and the
    *  warning mark say there is something to read, and the list never pushes the bench down on
    *  its own. */
@@ -2260,7 +2274,7 @@
       )}{/if}{/snippet}
   <!-- The QA summary: one line, opened on click to the findings. Where the table came from is
        under "details" beside the viewer's device select. -->
-  <div class="qa sum" class:open={qaOpen} data-qa data-tables-checked={tables.length}>
+  <div class="qa sum" class:open={qaOpen} data-qa>
     <!-- One line, as the mock has it: the table read now by device, process and condition, and
          its count; at the right, in a few words, the other tables with findings. The tables are
          named in full in the open list, so the line never wraps above the views. -->
@@ -2289,12 +2303,13 @@
           >{#if qaWorst}{@render mark(qaWorst)}{:else}✓{/if}</span
         >
         <span class="qasum"
-          ><span class="device" data-device>{qaNames[activeIdx]}</span><span
-            class="qac"
-            data-qa-count>&nbsp;— {qaCount[0]}<span class="qadetail">{qaCount[1] ?? ''}</span></span
-          ></span
+          ><span class="device" data-device
+            ><span class="dname">{qaNames[activeIdx]?.device}</span
+            >{#if qaNames[activeIdx]?.rest}<span class="drest"
+                >&nbsp;· {qaNames[activeIdx]?.rest}</span
+              >{/if}</span
+          ><span class="qac" data-qa-count>&nbsp;— {qaCount}</span></span
         >
-        <span class="qahint">{qaOpen ? 'click to close' : 'click to open'}</span>
       </button>
       {#if qaOthers.length}
         <button
@@ -2303,6 +2318,7 @@
           aria-expanded={qaOpen}
           aria-controls="qa-list"
           onclick={() => (qaOpen = !qaOpen)}
+          aria-label={qaOthersLabel}
           data-qa-others
           ><span class="long">{qaOthersText}</span><span class="short">+{qaOthers.length}</span
           ></button
@@ -3005,10 +3021,6 @@
     background: var(--sunk);
     font-family: var(--sans);
   }
-  .qahint {
-    font-size: 0.75rem;
-    color: var(--muted);
-  }
   /* A hanging indent: a finding that wraps continues under its text, so the column of marks
      stays clear. The indent is the mark's box (app.css .g, 1.2em) and the space after it. */
   .qalist .w {
@@ -3068,11 +3080,19 @@
     min-width: 0;
     white-space: nowrap;
   }
-  /* The count stays whole; only a name too long for the line gives way, at its end. */
+  /* The count stays whole, and so do the process and the condition that tell the tables apart;
+     only a device name too long for the line gives way, at its end. */
   .qasum .device {
+    display: flex;
+    min-width: 0;
+  }
+  .qasum .dname {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .qasum .drest {
+    flex: none;
   }
   .qasum .qac {
     flex: none;
@@ -3081,8 +3101,7 @@
     display: none;
   }
   @media (max-width: 600px) {
-    .qamore .long,
-    .qadetail {
+    .qamore .long {
       display: none;
     }
     /* A phone's line holds a full name, a condition with its temperature included. */
@@ -3169,11 +3188,6 @@
   }
   .qahead .g.fail {
     color: var(--fail);
-  }
-  @media (max-width: 600px) {
-    .qahint {
-      display: none;
-    }
   }
   .qalist {
     display: flex;

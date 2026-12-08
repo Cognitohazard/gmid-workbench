@@ -84,7 +84,15 @@ export function qaLines(warnings: readonly QAWarning[]): QALine[] {
  *  Each severity is counted under its own word ("1 error, 3 warnings, 2 notes"), so a closed
  *  summary never reads an error as a warning, or a note as one. */
 export function qaCountText(warnings: readonly QAWarning[]): string {
-  if (!warnings.length) return 'no warnings';
+  const [head, detail] = qaCountParts(warnings);
+  return detail ? `${head} ${detail}` : head;
+}
+
+/** qaCountText in two parts: the count by severity, and the detail that says how the lengths
+ *  fold ("(4 lengths)"), empty where there is none — so a narrow line can keep the count and
+ *  leave the detail to the open list. */
+export function qaCountParts(warnings: readonly QAWarning[]): [string, string] {
+  if (!warnings.length) return ['no warnings', ''];
   const lines = qaLines(warnings);
   const n = lines.length;
   const count = (k: number, one: string, many: string): string =>
@@ -97,10 +105,13 @@ export function qaCountText(warnings: readonly QAWarning[]): string {
   ]
     .filter(Boolean)
     .join(', ');
-  if (n === warnings.length) return head;
-  return n === 1 && lines[0].lengths > 1
-    ? `${head} (${lines[0].lengths} lengths)`
-    : `${head} (${warnings.length} findings across lengths)`;
+  if (n === warnings.length) return [head, ''];
+  return [
+    head,
+    n === 1 && lines[0].lengths > 1
+      ? `(${lines[0].lengths} lengths)`
+      : `(${warnings.length} findings across lengths)`,
+  ];
 }
 
 /** The most severe finding among them, for the summary's mark. */

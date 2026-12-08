@@ -123,19 +123,32 @@ export function deviceKey(t: DeviceTable): string {
  *  condition as a reader reads it — `nmos_demo · demo_a · ss · −40 °C`. A field the file did not
  *  declare is marked as assumed; a process the file does not declare is left out. */
 export function tableName(t: DeviceTable): string {
-  return [assumed(t, 'device', t.id.device), pdkOf(t), conditionText(t)]
-    .filter(Boolean)
-    .join(' · ');
+  const { device, rest } = tableNameParts(t);
+  return [device, rest].filter(Boolean).join(' · ');
+}
+
+/** tableName in two parts: the device, and what follows it (the process and the condition), so a
+ *  line too narrow for both can let the device give way and keep what tells the tables apart. */
+export function tableNameParts(t: DeviceTable): { device: string; rest: string } {
+  return {
+    device: assumed(t, 'device', t.id.device),
+    rest: [pdkOf(t), conditionText(t)].filter(Boolean).join(' · '),
+  };
 }
 
 /** Each table's name (tableName), told apart where two read the same: two tables that claim the
  *  same device, process and condition (a duplicate QA reports) each add their place on the bench,
  *  so no two names on screen read the same. */
-export function tableNames(ts: readonly DeviceTable[]): string[] {
+export function tableNames(ts: readonly DeviceTable[]): { device: string; rest: string }[] {
+  const parts = ts.map(tableNameParts);
   const names = ts.map(tableName);
   const seen = new Map<string, number>();
   for (const n of names) seen.set(n, (seen.get(n) ?? 0) + 1);
-  return names.map((n, i) => ((seen.get(n) ?? 0) > 1 ? `${n} · table ${i + 1}` : n));
+  return parts.map((p, i) =>
+    (seen.get(names[i]) ?? 0) > 1
+      ? { device: p.device, rest: [p.rest, `table ${i + 1}`].filter(Boolean).join(' · ') }
+      : p,
+  );
 }
 
 /** A table's condition as the bench writes it beside the device name ("ss · −40 °C"), each part
