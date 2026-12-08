@@ -2,7 +2,17 @@
 // Svelte only calls create / setData / destroy — so the 60 Hz render + cursor
 // path is framework-free. uPlot's own CSS must be imported or it won't lay out.
 import uPlot from 'uplot';
-import { drawnPath, edgeLanes, pathHitsBox, type DrawnPath, type LabelBox } from './labelgeom';
+import {
+  drawnPath,
+  edgeLanes,
+  marginPadding,
+  nearestClearSpot,
+  pathHitsBox,
+  xTickSpace,
+  type DrawnPath,
+  type LabelBox,
+  type Spot,
+} from './labelgeom';
 import type { AlignedData, Options, Series } from 'uplot';
 import { formatAxisTicks, formatPlainTicks, formatTick, plainNumber } from '@gmid/mostab-core';
 import 'uplot/dist/uPlot.min.css';
@@ -429,7 +439,7 @@ export class ChartAdapter {
                     [lo, hi].map((v) => Number(v.toPrecision(3))),
                   );
                   const label = maxTextWidth(ends, tickFont) + 8;
-                  return Math.max(20, Math.min(50, dim / 5), Math.min(label, dim / 4));
+                  return xTickSpace(dim, label);
                 },
               }),
           font: tickFont,
@@ -514,9 +524,13 @@ export class ChartAdapter {
    *  narrow to spare one beside a plot of END_LABEL_MIN_PLOT. */
   private labelGutter(u: uPlot): number {
     if (!this.endLabels.some(Boolean)) return 0;
-    const g = this.endGutter(
-      this.lastData.lineLabels.map((_, i) => this.endText(i)).filter((_, i) => this.endLabels[i]),
-    );
+    // The gutter holds the names, and a clip's words on the row under a name.
+    const g = this.endGutter([
+      ...this.lastData.lineLabels
+        .map((_, i) => this.endText(i))
+        .filter((_, i) => this.endLabels[i]),
+      ...(this.clipNotes ? [this.clipNotes.above, this.clipNotes.below] : []),
+    ]);
     // The y axis takes about 60 px on the left.
     return u.width - g - 60 >= END_LABEL_MIN_PLOT ? g : 0;
   }
@@ -770,42 +784,13 @@ export class ChartAdapter {
     const onLine = (b: LabelBox): boolean => paths.some((p) => pathHitsBox(p, b));
     const blocked = (b: LabelBox): boolean =>
       boxes.some((o) => o.x0 < b.x1 && b.x0 < o.x1 && o.y0 < b.y1 && b.y0 < o.y1) || onLine(b);
-    const maxRow = Math.max(0, Math.floor(bbox.height / 2 / gap) - 1);
-    const step = 6 * dpr;
-    type Spot = { from: number; row: number; y: number; box: LabelBox };
+    const plot = { left, right, top: topY, bottom: bottomY, gap, dpr };
     /** The nearest clear spot for a label w wide and `lines` rows tall, anchored at ax on an edge
-     *  (y is its first row's middle), or none. */
+     *  (nearestClearSpot); a spot taken is kept clear of the labels after it. */
     const spot = (ax: number, w: number, up: boolean, lines = 1): Spot | null => {
-      const lo = left + 2 * dpr;
-      const hi = right - 2 * dpr - w;
-      if (hi < lo) return null;
-      let best: Spot | null = null;
-      let bestCost = Infinity;
-      for (let row = 0; row <= maxRow && row * 40 < bestCost; row++) {
-        const y = up ? topY + gap / 2 + row * gap : bottomY - gap / 2 - (row + lines - 1) * gap;
-        const tried = new Set<number>();
-        for (let d = 0; ; d++) {
-          const froms = [ax + d * step, ax - d * step].map((f) => Math.min(hi, Math.max(lo, f)));
-          const costs = froms.map((f) => Math.abs(f - ax) / dpr + row * 40);
-          // Done once each side is tried or costs more than the best found.
-          if (froms.every((f, k) => tried.has(f) || costs[k] >= bestCost)) break;
-          for (let k = 0; k < 2; k++) {
-            if (tried.has(froms[k]) || costs[k] >= bestCost) continue;
-            tried.add(froms[k]);
-            const box = {
-              x0: froms[k],
-              x1: froms[k] + w,
-              y0: y - gap / 2 + dpr,
-              y1: y + (lines - 0.5) * gap - dpr,
-            };
-            if (blocked(box)) continue;
-            best = { from: froms[k], row, y, box };
-            bestCost = costs[k];
-          }
-        }
-      }
-      if (best) boxes.push(best.box);
-      return best;
+      const at = nearestClearSpot(ax, w, up, lines, plot, blocked);
+      if (at) boxes.push(at.box);
+      return at;
     };
 
     // Edge labels: on one row, else the clip under the name on a second; one that finds no clear
@@ -893,6 +878,7 @@ export class ChartAdapter {
       route?: number[];
       box?: number[];
       ticked?: boolean;
+      noteColor?: string;
     }[] = [];
 
     // The gutter: set apart by the least movement, each joined to its exit by a leader where it
@@ -912,10 +898,14 @@ export class ChartAdapter {
     // lives, so a layout cannot undo the room it made. Past that, and below the plot, where the x
     // axis's ticks leave no such ground, a line ends in a tick where it leaves: the lowest
     // priority first.
-    const ups = Math.min(MARGIN_LANES, fromEdges.filter((r) => r.exitY <= topY + 1).length);
-    const want = ups ? 8 + 3 * (ups - 1) + 3 : 0;
-    if (want > Math.max(TOP_PAD, this.marginTop)) {
-      this.marginTop = want;
+    const grown = marginPadding(
+      fromEdges.filter((r) => r.exitY <= topY + 1).length,
+      this.marginTop,
+      TOP_PAD,
+      MARGIN_LANES,
+    );
+    if (grown !== this.marginTop) {
+      this.marginTop = grown;
       const u = this.u;
       queueMicrotask(() => {
         if (!this.destroyed && this.u === u) u.setSize({ width: u.width, height: u.height });
@@ -981,7 +971,7 @@ export class ChartAdapter {
         exitY: exitY / dpr,
         leader,
         ...(leader ? { route: route.map((v) => Math.round(v / dpr)) } : {}),
-        ...(ticked ? { ticked: true } : {}),
+        ...(ticked ? { ticked: true, noteColor: this.colorAt(i) } : {}),
       });
     }
     for (const { e, at, two } of inside) {

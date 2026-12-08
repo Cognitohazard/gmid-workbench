@@ -14,6 +14,7 @@ type EndLabel = {
   route?: number[];
   box?: number[];
   ticked?: boolean;
+  noteColor?: string;
 };
 
 // The chart style: series take the colour tokens --s1 to --s4 in a fixed order, and the margin
@@ -480,4 +481,96 @@ test('chart: a custom expression, its unit undeclared, reads plain ticks as its 
   const ticks = JSON.parse((await chart.getAttribute('data-y-ticks')) ?? '[]') as string[];
   expect(ticks.length).toBeGreaterThan(1);
   for (const t of ticks) expect(t).toMatch(/^−?(\d+(\.\d+)?|\d(\.\d+)?e−?\d+)$/);
+});
+
+test('margin chart: a full margin keeps the leaders of the higher kinds; the rest end in a tick', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 400, height: 900 });
+  await page.goto('/');
+  await loadDemo(page);
+  // Eleven checks on gm against the tail current, each crossing 100 % in turn near the left:
+  // more lines leaving through the top than the plot and the margin above it hold.
+  const kinds = [
+    'spec',
+    'advisory',
+    'physical',
+    'spec',
+    'physical',
+    'advisory',
+    'spec',
+    'physical',
+    'advisory',
+    'physical',
+    'spec',
+  ] as const;
+  const word = { spec: 'req', advisory: 'adv', physical: 'phys' } as const;
+  const rank = { req: 2, adv: 1, phys: 0 } as Record<string, number>;
+  const checks = kinds.map((kind, k) => ({
+    n: String.fromCharCode(97 + k),
+    kind,
+    g: (30 + 8 * k) * 1e-6,
+  }));
+  await page.locator('.load input[type=file]').setInputFiles({
+    name: 'margin-full.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(
+      JSON.stringify({
+        title: 'Margin full',
+        polarity: 'n',
+        formatVersion: 2,
+        params: [
+          { name: 'L', value: 5e-7 },
+          { name: 'Ib', value: 1e-5, min: 2e-6, max: 5e-5, unit: 'A' },
+          ...checks.map((c) => ({ name: 'g' + c.n, value: c.g, unit: 'S', role: 'spec' })),
+        ],
+        givens: { L: 'L', id: 'Ib', gm_id: '12', vds: '0.9' },
+        nodes: { d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
+        levels: { out: '0.9' },
+        ports: ['in'],
+        equations: [{ name: 'G', expr: 'gm' }],
+        checks: checks.map((c) => ({
+          id: 'chk_' + c.n,
+          label: `${word[c.kind]} ${c.n.toUpperCase()}`,
+          kind: c.kind,
+          lhs: 'G',
+          op: '>=',
+          rhs: 'g' + c.n,
+        })),
+      }),
+    ),
+  });
+  await addSheet(page);
+  const sp = page.locator('.grid .panel').last();
+  await pickSheet(sp, 'Margin full');
+  await sp.locator('.swsel select').first().selectOption('Ib');
+  const chart = sp.locator('.pchart');
+  await expect(chart).toHaveAttribute('data-end-labels', /"ticked":true/, { timeout: 60_000 });
+  const placed = JSON.parse((await chart.getAttribute('data-end-labels')) ?? '[]') as EndLabel[];
+  const kindOf = (p: EndLabel): number => rank[p.name.split(' ')[0]];
+  // Lines sent to the gutter from the top: four keep a leader through the margin, the rest end in
+  // a tick, and no line that ticks outranks one that keeps its leader.
+  const led = placed.filter((p) => p.route && p.route.length === 8);
+  const ticked = placed.filter((p) => p.ticked);
+  expect(led).toHaveLength(4);
+  expect(ticked.length).toBeGreaterThan(0);
+  for (const t of ticked)
+    for (const l of led)
+      expect(kindOf(t), `${t.name} gives way before ${l.name}`).toBeLessThanOrEqual(kindOf(l));
+  // A line that ticks says its clip under its name in its own colour, not the muted grey.
+  for (const t of ticked) {
+    expect(t.noteY, `${t.name} says its clip`).toBeDefined();
+    expect(t.noteColor).toBeTruthy();
+  }
+  // The margin above grew past uPlot's own 17 px to hold four lanes, and holds there.
+  const box = async () =>
+    JSON.parse((await chart.getAttribute('data-plot-box')) ?? '[]') as number[];
+  const [, top] = await box();
+  expect(top).toBeGreaterThan(17);
+  await page.evaluate(
+    () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))),
+  );
+  expect((await box())[1]).toBe(top);
+  // Each leader keeps 8 px of clear ground above the plot.
+  for (const l of led) expect(top - l.route![3], `${l.name}'s run`).toBeGreaterThanOrEqual(8);
 });
