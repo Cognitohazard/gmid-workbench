@@ -95,7 +95,7 @@ test('Load is a button in the tab order that opens the file chooser', async ({ p
   await expect(load).toBeFocused();
   const chooser = page.waitForEvent('filechooser');
   await page.keyboard.press('Enter');
-  await (await chooser).setFiles('e2e/fixtures/demo.mostab.csv');
+  await (await chooser).setFiles('e2e/fixtures/demo-coarse.mostab.csv');
   await confirmImport(page);
   await expect(page.locator('[data-device]')).toContainText('nmos_demo');
   await expect(page.locator('.load input[type=file]')).toHaveAttribute(

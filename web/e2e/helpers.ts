@@ -87,6 +87,17 @@ export async function storedTables(page: Page, n: number) {
     .toBe(n);
 }
 
+/** The curves a viewer panel draws, by label, across all its charts: each chart names its series
+ *  in its accessible label (the end labels themselves are drawn on the canvas). */
+export async function curves(panel: Locator): Promise<string> {
+  const labels = await panel
+    .locator('.cell[role=figure]')
+    .evaluateAll((els) =>
+      els.map((e) => (e.getAttribute('aria-label') ?? '').replace(/^[^:]*: /, '')),
+    );
+  return labels.join(', ');
+}
+
 /** Open Settings from the ⚙ in the header, at one section. */
 export async function openSettings(
   page: Page,

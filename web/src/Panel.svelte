@@ -8,9 +8,8 @@
     invertX,
     lookup,
     subsample,
-    formatEng,
-    formatSI,
-    parseEng,
+    formatQuantity,
+    parseSI,
     noiseLabel,
     noiseSource,
     readsGamma,
@@ -21,11 +20,19 @@
     type OverlayLine,
   } from '@gmid/mostab-core';
   import type { Bench } from './families';
-  import { SERIES, type ChartData, type CursorInfo } from './chart';
-  import { chartHost } from './chartHost.svelte';
+  import {
+    SERIES,
+    SLOT_DASH,
+    SLOT_MARKER,
+    type ChartData,
+    type CursorInfo,
+    type Marker,
+  } from './chart';
+  import ChartBox from './ChartBox.svelte';
   import { copyText, download } from './export';
-  import { viridis, viridisGradient, LARGE_FAMILY } from './colormap';
-  import { axisUnit, qLabel } from './labels';
+  import { viridis, viridisGradient, viridisSpan, LARGE_FAMILY } from './colormap';
+  import { axisUnit, qLabel, qPlain, quantityUnit } from './labels';
+  import { fieldMark, fieldText, markInvalid } from './eng';
   import { QUANTITY_HELP, CONTROL_HELP } from './help';
   import Help from './Help.svelte';
   import SheetPanel from './SheetPanel.svelte';
@@ -35,8 +42,10 @@
     defaultScale,
     deviceKey,
     GM_ID,
+    MAX_SLOTS,
     UNRESTORED_SHEET,
     type Panel,
+    type LegendConfig,
     type Scale,
   } from './dashboard';
   import { sizeMark } from './sizemark.svelte';
@@ -198,11 +207,101 @@
 
   // Decide how a many-valued family renders: a small family always uses the discrete palette +
   // per-curve legend; a large one defaults to a colormap+colorbar, or the sampled subset chosen.
-  const cbarGradient = viridisGradient();
+  // The part of the colormap whose colours hold 3:1 against this theme's ground (viridisSpan):
+  // read again whenever the theme changes.
+  const span = $derived.by(() => {
+    void styleVersion;
+    return viridisSpan(getComputedStyle(document.documentElement).getPropertyValue('--bg'));
+  });
+  const cbarGradient = $derived(viridisGradient(span));
   function resolveMode(ov: OverlayCurvesXY): 'discrete' | 'colorbar' | 'sample' {
     if (ov.famName === '' || ov.famValues.length <= LARGE_FAMILY) return 'discrete';
     return cfg.legend?.mode === 'sample' ? 'sample' : 'colorbar';
   }
+  interface LineLook {
+    color: string;
+    dash: number[] | null;
+    marker: Marker | null;
+    width: number;
+  }
+  /**
+   * The family values this panel draws, by series slot. The stored slots hold where they name
+   * values this device sweeps (a value it does not sweep leaves its slot empty, so no other value
+   * changes hue); where they name none, every value is drawn in order. Trailing empty slots are
+   * dropped, so a second chart closes when its last value is switched off.
+   */
+  function resolveSlots(values: ArrayLike<number>): (number | null)[] {
+    const have = new Set(Array.from(values));
+    const stored = cfg.slots?.map((v) => (v !== null && have.has(v) ? v : null));
+    const out =
+      stored && stored.some((v) => v !== null)
+        ? stored
+        : Array.from(values).slice(0, SERIES.length);
+    while (out.length && out[out.length - 1] === null) out.pop();
+    return out;
+  }
+  /** Switch one family value on or off. Off empties its slot and leaves every other value where it
+   *  is; on fills the first empty slot, or opens the next one (a fifth value opens a second chart).
+   *  The last value on stays on. */
+  function toggleSlot(v: number): void {
+    const cur = display?.slots;
+    if (!cur) return;
+    // Toggle over the stored slots where they hold, so a value this device does not sweep keeps
+    // its slot for a device that does; otherwise over what is drawn.
+    const stored = cfg.slots;
+    const next =
+      stored && stored.some((x) => x !== null && cur.includes(x)) ? [...stored] : [...cur];
+    const k = next.indexOf(v);
+    if (k >= 0) {
+      if (cur.filter((x) => x !== null).length <= 1) return;
+      next[k] = null;
+    } else {
+      // The first empty slot, else a new one, else the slot of a value this device does not sweep.
+      const empty = next.indexOf(null);
+      const stale = next.findIndex((x) => x !== null && !cur.includes(x));
+      if (empty >= 0) next[empty] = v;
+      else if (next.length < MAX_SLOTS) next.push(v);
+      else if (stale >= 0) next[stale] = v;
+      else return;
+    }
+    onChange({ slots: next });
+  }
+  /** Which chart (1-based, counting only the charts shown) slot `k` sits in once it is on. */
+  function chartNumber(k: number, slots: readonly (number | null)[]): number {
+    const chart = (i: number) => Math.floor(i / SERIES.length);
+    const shown = [...slots.flatMap((v, i) => (v === null ? [] : [chart(i)])), chart(k)];
+    return [...new Set(shown)].sort((a, b) => a - b).indexOf(chart(k)) + 1;
+  }
+  /** The slot a value switched on takes: the first empty one, else the next. */
+  const nextSlot = (slots: readonly (number | null)[]): number => {
+    const e = slots.indexOf(null);
+    return e >= 0 ? e : slots.length;
+  };
+  /** The look of series slot `k`: its hue, dash and marker; the dash gives way to the device's
+   *  where devices are overlaid. */
+  const slotLook = (k: number, dash: number[] | null = null): LineLook => ({
+    color: SERIES[k % SERIES.length],
+    dash: overlaid ? dash : (SLOT_DASH[k % SLOT_DASH.length]?.slice() ?? null),
+    marker: SLOT_MARKER[k % SLOT_MARKER.length],
+    width: 2,
+  });
+  /** One y range over every drawn line, so several charts of one panel read alike. Log axes use
+   *  the positive values only. */
+  function sharedRange(lines: (number | null)[][], log: boolean): [number, number] | undefined {
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const ln of lines)
+      for (const v of ln)
+        if (v != null && Number.isFinite(v) && (!log || v > 0)) {
+          lo = Math.min(lo, v);
+          hi = Math.max(hi, v);
+        }
+    if (!(hi >= lo)) return undefined;
+    if (log) return [10 ** Math.floor(Math.log10(lo)), 10 ** Math.ceil(Math.log10(hi))];
+    const pad = (hi - lo || Math.abs(hi) || 1) * 0.05;
+    return [lo - pad, hi + pad];
+  }
+
   // Produces the drawn lines, their colours (family value → colour on the shared scale), their
   // dashes (device → dash), and the meta behind each drawn line (load-bearing for hover).
   const display = $derived.by(() => {
@@ -223,16 +322,21 @@
         ? subsample(ov.famValues, cfg.legend!.count, cfg.legend!.include)
         : ov.lines.map((_, k) => k);
 
-    const drawnMeta = keep.map((k) => ov.meta[k]);
-    // The four series hues tell at most four family values apart; more than that drawn at once
-    // take the colormap by value, so no two curves share a colour.
+    // A small family is drawn by series slot (see resolveSlots): each value switched on holds a
+    // slot, which fixes its hue, dash and marker and the chart it sits in, four to a chart.
+    const slots = mode === 'discrete' && ov.famName !== '' ? resolveSlots(ov.famValues) : null;
+    const slotOf = new Map<number, number>(
+      (slots ?? []).flatMap((v, k) => (v === null ? [] : [[v, k] as const])),
+    );
+    const drawn = slots ? keep.filter((k) => slotOf.has(ov.meta[k].famValue)) : keep;
+    const drawnMeta = drawn.map((k) => ov.meta[k]);
+    // Beyond a small family, the four series hues tell at most four values apart; more than that
+    // drawn at once take the colormap by value, so no two curves share a colour.
     const hues = new Set(drawnMeta.map((m) => m.famValue)).size <= SERIES.length;
     const colourOf = (m: OverlayLine, pos: number): string => {
       if (mode === 'colorbar' || (!hues && Number.isFinite(m.famValue)))
-        return viridis(nFam <= 1 ? 0.5 : (m.famValue - famMin) / (famMax - famMin || 1));
+        return viridis(nFam <= 1 ? 0.5 : (m.famValue - famMin) / (famMax - famMin || 1), span);
       if (mode === 'sample') return SERIES[pos % SERIES.length]; // single device, sequential
-      // discrete: colour by family-value index so the same value matches across devices, in the
-      // fixed series order s1–s4
       const fi = Number.isFinite(m.famValue) ? (famIndex.get(m.famValue) ?? pos) : pos;
       return SERIES[fi % SERIES.length];
     };
@@ -261,36 +365,106 @@
       const dev = tablesAll[m.tableIndex] ?? device;
       const fam =
         ov.famName !== '' && Number.isFinite(m.famValue)
-          ? `${ov.famName}=${formatSI(m.famValue)}${famUnit}`
+          ? `${qPlain(ov.famName)} = ${formatQuantity(m.famValue, famUnit)}`
           : '';
       if (!overlaid) return fam || dev.id.device;
       const tag = tagOf({ device: dev.id.device, cond: conditionOf(dev.id) });
       return fam ? `${tag} ${fam}` : tag;
     };
 
-    const lineColors = drawnMeta.map((m, p) => colourOf(m, p));
+    /** Each drawn line's look: by its slot where the family is slotted, with the overlay's dash in
+     *  place of the slot's where devices are overlaid (the dash then tells the device). */
+    const styleOf = (m: OverlayLine, pos: number): LineLook => {
+      const k = slotOf.get(m.famValue);
+      if (k === undefined)
+        return { color: colourOf(m, pos), dash: dashFor(m.tableIndex), marker: null, width: 1.5 };
+      return slotLook(k, dashFor(m.tableIndex));
+    };
+    const looks = drawnMeta.map(styleOf);
+    const lineColors = looks.map((l) => l.color);
+    const lines = drawn.map((k) => Array.from(ov.lines[k], (v) => (Number.isFinite(v) ? v : null)));
+    const lineLabels = drawnMeta.map(labelOf);
+    // The sized operating point, marked on every gm/ID-axis chart while the sizer holds a
+    // solution — the tradeoff curves and the bound point stay one picture.
+    const marks =
+      cfg.xExpr === GM_ID && sizeMark.gmId != null ? [{ x: sizeMark.gmId, label: 'sized' }] : [];
     const data: ChartData = {
       x: Array.from(ov.x),
-      lines: keep.map((k) => Array.from(ov.lines[k], (v) => (Number.isFinite(v) ? v : null))),
-      lineLabels: drawnMeta.map(labelOf),
+      lines,
+      lineLabels,
       lineColors,
-      lineDash: drawnMeta.map((m) => dashFor(m.tableIndex)),
+      lineDash: looks.map((l) => l.dash),
       xLog,
       yLog,
-      // The sized operating point, marked on every gm/ID-axis chart while the sizer
-      // holds a solution — the tradeoff curves and the bound point stay one picture.
-      marks:
-        cfg.xExpr === GM_ID && sizeMark.gmId != null ? [{ x: sizeMark.gmId, label: 'sized' }] : [],
+      marks,
     };
-    return { mode, data, lineColors, drawnMeta, famName: ov.famName, famUnit, famMin, famMax };
+    // One chart per four slots; a chart whose slots are all off is not drawn. Several charts
+    // share one y range, so the same value sits at the same height in each.
+    const chartOf = (i: number): number =>
+      slots ? Math.floor((slotOf.get(drawnMeta[i].famValue) ?? 0) / SERIES.length) : 0;
+    const groupIds = [...new Set(drawnMeta.map((_, i) => chartOf(i)))].sort((p, q) => p - q);
+    // Log is decided once for the panel, as the chart would decide it for all its lines together:
+    // only where every line is positive. Several charts then agree, and a shared range never cuts
+    // a line off on an axis that fell back to linear.
+    const panelYLog =
+      yLog && lines.every((ln) => ln.every((v) => v == null || v > 0) && ln.some((v) => v != null));
+    const yRange = groupIds.length > 1 ? sharedRange(lines, panelYLog) : undefined;
+    const groups = groupIds.map((g) => {
+      const idx = drawnMeta.map((_, i) => i).filter((i) => chartOf(i) === g);
+      const gd: ChartData = {
+        x: data.x,
+        lines: idx.map((i) => lines[i]),
+        lineLabels: idx.map((i) => lineLabels[i]),
+        lineColors: idx.map((i) => lineColors[i]),
+        lineDash: idx.map((i) => looks[i].dash),
+        ...(slots
+          ? {
+              lineWidth: idx.map((i) => looks[i].width),
+              lineMarker: idx.map((i) => looks[i].marker),
+              // The primary device's curve of each value carries the value's label.
+              endLabels: idx.map((i) => drawnMeta[i].tableIndex === 0),
+              endLabelText: idx.map((i) => formatQuantity(drawnMeta[i].famValue, famUnit)),
+            }
+          : {}),
+        xLog,
+        yLog: panelYLog,
+        ...(yRange ? { yRange } : {}),
+        marks,
+      };
+      return { idx, data: gd };
+    });
+    return {
+      mode,
+      data,
+      groups,
+      looks,
+      lineColors,
+      drawnMeta,
+      slots,
+      famName: ov.famName,
+      famValues: Array.from(ov.famValues),
+      famUnit,
+      famMin,
+      famMax,
+    };
   });
 
   const seriesKey = $derived(
-    (display?.data.lineLabels ?? []).map((label, i) => ({ label, color: display!.lineColors[i] })),
+    (display?.data.lineLabels ?? []).map((label, i) => ({ label, look: display!.looks[i] })),
   );
 
   let el = $state<HTMLDivElement>();
-  let cursor = $state<CursorInfo | null>(null);
+  // The cursor of the chart under the pointer, with its line indices made the panel's own.
+  let cursorAt = $state<{ chart: number; info: CursorInfo } | null>(null);
+  const cursor = $derived.by((): CursorInfo | null => {
+    const c = cursorAt;
+    const g = c && display?.groups[c.chart];
+    if (!c || !g) return null;
+    return {
+      ...c.info,
+      focusedLine: c.info.focusedLine == null ? null : (g.idx[c.info.focusedLine] ?? null),
+    };
+  });
 
   // Full operating point under the cursor: recover the sweep coordinate (vgs) behind the
   // hovered X value on the focused curve (invertX), then look up the device there — the
@@ -330,7 +504,7 @@
       ).values;
       return {
         label: seriesKey[c.focusedLine]?.label ?? '',
-        color: d.lineColors[c.focusedLine] ?? '',
+        look: d.looks[c.focusedLine],
         q,
       };
     } catch {
@@ -338,17 +512,78 @@
     }
   });
 
-  // Chart lifecycle (destroy / create-or-refit / restyle) — the shared host owns the
-  // ChartAdapter; a null display (bad expr / degenerate) leaves the last good chart up.
-  chartHost({
-    el: () => el,
-    data: () => display?.data,
-    active: () => cfg.render === 'chart',
-    styleVersion: () => styleVersion,
-    onCursor: (info) => (cursor = info),
-    onAxisToggle: (axis) => toggleScale(axis),
-    onScale: (eff) => (effScale = eff),
+  // The chart's header: what it plots, and the slice of the table it is read at — the device and
+  // every bias held fixed — so a screenshot or an exported image carries both.
+  const TITLES: Readonly<Record<string, string>> = {
+    id_w: 'Current density',
+    ft: 'Transit frequency',
+    gm_gds: 'Intrinsic gain',
+    av0: 'Intrinsic gain',
+    vstar: 'Overdrive voltage V*',
+    vnth_m: 'Input-referred thermal noise',
+    vnth: 'Input-referred thermal noise',
+    id: 'Drain current',
+    gm: 'Transconductance',
+    gm_id: 'Transconductance efficiency',
+    vgs: 'Gate–source voltage',
+  };
+  const chartTitle = $derived(
+    TITLES[cfg.yExpr] ?? `${qPlain(cfg.yExpr)} against ${qPlain(cfg.xExpr)}`,
+  );
+  /** The slice, as label and value pairs after the device: each bias held fixed. */
+  const sliceParts = $derived(
+    Object.entries(pinned).map(([k, v]) => ({ k, v: formatQuantity(v, axisUnit(k)) })),
+  );
+  const sliceText = $derived(
+    [
+      device.id.device + (overlaid ? ` + ${overlays.length} overlaid` : ''),
+      ...sliceParts.map((p) => `${qPlain(p.k)} ${p.v}`),
+    ].join(' · '),
+  );
+
+  /** The length switches, grouped by the chart each length is drawn in where there are two,
+   *  then those switched off. */
+  const chipSections = $derived.by((): { label: string; values: number[] }[] => {
+    const d = display;
+    if (!d?.slots) return [];
+    const slots = d.slots;
+    const on = d.famValues.filter((v) => slots.includes(v));
+    const numberOf = (v: number) => chartNumber(slots.indexOf(v), slots);
+    const charts = [...new Set(on.map(numberOf))].sort((a, b) => a - b);
+    if (charts.length <= 1) return [{ label: '', values: d.famValues }];
+    const off = d.famValues.filter((v) => !slots.includes(v));
+    return [
+      ...charts.map((n) => ({
+        label: `chart ${n}`,
+        values: on
+          .filter((v) => numberOf(v) === n)
+          .sort((a, b) => slots.indexOf(a) - slots.indexOf(b)),
+      })),
+      ...(off.length ? [{ label: 'off', values: off }] : []),
+    ];
   });
+
+  // Whether each chart drew its end labels; where it did not, its own key is shown under it.
+  let labelsShown = $state<boolean[]>([]);
+  const onChartLabels = (chart: number, shown: boolean): void => {
+    const next = [...labelsShown];
+    next[chart] = shown;
+    labelsShown = next;
+  };
+
+  // Each chart's lifecycle (destroy / create-or-refit / restyle) is hosted by its ChartBox; a null
+  // display (bad expr / degenerate) leaves the last good charts up.
+  // The charts on screen: the display's, or the last good ones while the display has none (a bad
+  // expression or a degenerate axis leaves the last good charts up, as it always has).
+  type Group = NonNullable<typeof display>['groups'][number];
+  let shownGroups = $state.raw<Group[]>([]);
+  $effect(() => {
+    if (display) shownGroups = display.groups;
+  });
+  const onChartCursor = (chart: number, info: CursorInfo | null): void => {
+    if (info) cursorAt = { chart, info };
+    else if (cursorAt?.chart === chart) cursorAt = null;
+  };
 
   // Get the numbers OUT: the plotted curves as TSV (x plus one column per curve,
   // legend labels as headers) and the rendered canvas as a PNG download. Both act on
@@ -364,32 +599,188 @@
       rows.push([d.x[i], ...d.lines.map((ln) => ln[i] ?? '')].join('\t'));
     copyText(rows.join('\n'), (on) => (csvCopied = on));
   }
+  /** An axis title as plain text, as the page shows it: the quantity, its unit, and the log tag. */
+  const axisText = (expr: string, log: boolean): string => {
+    const u = quantityUnit(expr);
+    return `${qPlain(expr)}${u ? ` (${u})` : ''}${log ? ', log' : ''}`;
+  };
   function savePNG(): void {
-    const canvas = el?.querySelector('canvas');
-    if (!canvas) return;
+    const canvases = Array.from(el?.querySelectorAll('canvas') ?? []);
+    if (!canvases.length || !el) return;
     const name = `${cfg.yExpr || 'chart'}-vs-${cfg.xExpr || 'x'}.png`.replace(/[\\/\s]+/g, '_');
-    download(name, canvas.toDataURL('image/png'));
-  }
-
-  const fmt = (v: number | null | undefined) => (v == null || Number.isNaN(v) ? '—' : formatSI(v));
-  // Parse the "always include" field: comma-separated family values (engineering notation).
-  const parseIncludes = (s: string): number[] =>
-    s
-      .split(',')
-      .map((t) => t.trim())
-      .filter(Boolean)
-      .map((t) => {
-        try {
-          return parseEng(t);
-        } catch {
-          return NaN;
+    // One image that reads on its own: a header band naming what is plotted and the slice it is
+    // read at, the y title in a margin on the left, the charts and each chart's key as they sit in
+    // the panel, and the x title in a band below.
+    const box = el.getBoundingClientRect();
+    const scale = canvases[0].width / (canvases[0].getBoundingClientRect().width || 1);
+    const head = 26;
+    const left = 22;
+    const foot = 22;
+    const out = document.createElement('canvas');
+    out.width = Math.round((box.width + left) * scale);
+    out.height = Math.round((box.height + head + foot) * scale);
+    const ctx = out.getContext('2d');
+    if (!ctx) return;
+    const cs = getComputedStyle(el);
+    const tok = (n: string) => cs.getPropertyValue(n).trim() || cs.color;
+    const at = (r: DOMRect) => ({
+      x: (r.left - box.left + left) * scale,
+      y: (r.top - box.top + head) * scale,
+    });
+    ctx.fillStyle = tok('--bg');
+    ctx.fillRect(0, 0, out.width, out.height);
+    ctx.textBaseline = 'middle';
+    ctx.font = `600 ${13 * scale}px system-ui, sans-serif`;
+    ctx.fillStyle = tok('--ink');
+    ctx.textAlign = 'left';
+    ctx.fillText(chartTitle, 6 * scale, (head / 2) * scale);
+    ctx.font = `${12 * scale}px system-ui, sans-serif`;
+    ctx.fillStyle = tok('--muted');
+    ctx.textAlign = 'right';
+    ctx.fillText(sliceText, out.width - 6 * scale, (head / 2) * scale);
+    // Axis titles, centred on the charts.
+    ctx.fillStyle = tok('--ink');
+    ctx.textAlign = 'center';
+    ctx.fillText(
+      axisText(cfg.xExpr, effScale.x),
+      (left + box.width / 2) * scale,
+      (head + box.height + foot / 2) * scale,
+    );
+    ctx.save();
+    ctx.translate((left / 2) * scale, (head + box.height / 2) * scale);
+    ctx.rotate(-Math.PI / 2);
+    ctx.fillText(axisText(cfg.yExpr, effScale.y), 0, 0);
+    ctx.restore();
+    for (const c of canvases) {
+      const p = at(c.getBoundingClientRect());
+      const r = c.getBoundingClientRect();
+      ctx.drawImage(c, p.x, p.y, r.width * scale, r.height * scale);
+    }
+    // Each chart's key, where it shows one, drawn where it sits: a short stroke in the line's
+    // colour and dash, its marker, and its label.
+    const looks = display?.looks ?? [];
+    el.querySelectorAll<HTMLElement>('.cell').forEach((cell, gi) => {
+      const g = shownGroups[gi];
+      if (!g) return;
+      cell.querySelectorAll<HTMLElement>('[data-chart-key] > span').forEach((item, j) => {
+        const look = looks[g.idx[j]];
+        const label = display?.data.lineLabels[g.idx[j]] ?? '';
+        if (!look) return;
+        const p = at(item.getBoundingClientRect());
+        const h = item.getBoundingClientRect().height * scale;
+        const y = p.y + h / 2;
+        ctx.save();
+        ctx.strokeStyle = resolveColor(look.color, cs);
+        ctx.lineWidth = 2 * scale;
+        ctx.setLineDash((look.dash ?? []).map((d) => d * scale));
+        ctx.beginPath();
+        ctx.moveTo(p.x + 1 * scale, y);
+        ctx.lineTo(p.x + 21 * scale, y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        if (look.marker) {
+          ctx.fillStyle = tok('--bg');
+          ctx.lineWidth = 1.5 * scale;
+          const cx = p.x + 11 * scale;
+          const r = 3 * scale;
+          ctx.beginPath();
+          if (look.marker === 'circle') ctx.arc(cx, y, r, 0, 2 * Math.PI);
+          else if (look.marker === 'square') ctx.rect(cx - r * 0.9, y - r * 0.9, r * 1.8, r * 1.8);
+          else if (look.marker === 'triangle') {
+            ctx.moveTo(cx, y - r * 1.1);
+            ctx.lineTo(cx + r, y + r * 0.8);
+            ctx.lineTo(cx - r, y + r * 0.8);
+            ctx.closePath();
+          } else {
+            ctx.moveTo(cx, y - r * 1.2);
+            ctx.lineTo(cx + r * 1.2, y);
+            ctx.lineTo(cx, y + r * 1.2);
+            ctx.lineTo(cx - r * 1.2, y);
+            ctx.closePath();
+          }
+          ctx.fill();
+          ctx.stroke();
         }
-      })
-      .filter((x) => Number.isFinite(x))
-      .slice(0, 32);
+        ctx.fillStyle = tok('--ink');
+        ctx.font = `${12 * scale}px system-ui, sans-serif`;
+        ctx.textAlign = 'left';
+        ctx.fillText(label, p.x + 26 * scale, y);
+        ctx.restore();
+      });
+    });
+    download(name, out.toDataURL('image/png'));
+  }
+  /** A colour as the canvas takes it: a `var(--name)` token resolved on the panel. */
+  const resolveColor = (c: string, cs: CSSStyleDeclaration): string => {
+    const m = /^var\((--[\w-]+)\)$/.exec(c.trim());
+    return m ? cs.getPropertyValue(m[1]).trim() || cs.color : c;
+  };
+
+  const fmt = (v: number | null | undefined, unit = '') =>
+    v == null || Number.isNaN(v) ? '—' : formatQuantity(v, unit);
+  // The "always include" field: comma-separated family values, read with SI prefixes in the
+  // family's unit. One value that cannot be read refuses the whole list, with the reason, and the
+  // list in force stays.
+  const famUnit = $derived(axisUnit(family) || undefined);
+  function commitIncludes(el: HTMLInputElement, lg: LegendConfig): void {
+    const values: number[] = [];
+    for (const t of el.value
+      .split(',')
+      .map((x) => x.trim())
+      .filter(Boolean)) {
+      try {
+        values.push(parseSI(t, famUnit));
+      } catch (e) {
+        markInvalid(el, `${(e as Error).message}; the list in force stays`);
+        return;
+      }
+    }
+    markInvalid(el, null);
+    const include = values.slice(0, 32);
+    el.value = include.map((v) => fieldText(v, famUnit)).join(', ');
+    onChange({ legend: { ...lg, include } });
+  }
 </script>
 
-{#snippet sw(color: string)}<i class="sw" style:background={color}></i>{/snippet}
+<!-- A series swatch: its colour as a short stroke in its dash, with its marker where it has one. -->
+{#snippet sw(look: LineLook | undefined)}
+  {#if look}<svg class="sw" width="22" height="10" aria-hidden="true"
+      ><line
+        x1="1"
+        x2="21"
+        y1="5"
+        y2="5"
+        stroke={look.color}
+        stroke-width="2"
+        stroke-dasharray={look.dash?.join(' ') ?? ''}
+      />{#if look.marker === 'circle'}<circle
+          cx="11"
+          cy="5"
+          r="3"
+          fill="var(--bg)"
+          stroke={look.color}
+          stroke-width="1.5"
+        />{:else if look.marker === 'square'}<rect
+          x="8.3"
+          y="2.3"
+          width="5.4"
+          height="5.4"
+          fill="var(--bg)"
+          stroke={look.color}
+          stroke-width="1.5"
+        />{:else if look.marker === 'triangle'}<path
+          d="M11 1.6L14.2 7.6H7.8Z"
+          fill="var(--bg)"
+          stroke={look.color}
+          stroke-width="1.5"
+        />{:else if look.marker === 'diamond'}<path
+          d="M11 1.4L14.6 5L11 8.6L7.4 5Z"
+          fill="var(--bg)"
+          stroke={look.color}
+          stroke-width="1.5"
+        />{/if}</svg
+    >{/if}
+{/snippet}
 
 <!-- A clickable axis title that doubles as the linear⇄log toggle. `eff` is the scale the chart
      actually drew (a log request downgrades to linear on non-positive data); `requested` only
@@ -408,7 +799,9 @@
     title="{prefix} scale: {eff ? 'log' : 'linear'}{requested && !eff
       ? ' (log needs positive data)'
       : ''} — click or right-click the axis to toggle"
-    >{@html qLabel(expr)}{#if eff}<span class="logtag"> log</span>{/if}</button
+    >{@html qLabel(expr)}{#if quantityUnit(expr)}&nbsp;({quantityUnit(expr)}){/if}{#if eff}<span
+        class="logtag">, log</span
+      >{/if}</button
   >
 {/snippet}
 
@@ -440,7 +833,7 @@
   {#if QUANTITY_HELP[expr]}<Help text={QUANTITY_HELP[expr]} />{/if}
 {/snippet}
 
-<div class="panel">
+<div class="panel" class:many={shownGroups.length > 1}>
   <div class="ptools">
     {#if cfg.render === 'sheet'}
       <span class="axl">design sheet</span>
@@ -496,14 +889,9 @@
               class="inc"
               placeholder="include e.g. 0.5, 0.7"
               title="family values to always show"
-              value={lg.include.map((v) => formatEng(v)).join(', ')}
-              onchange={(e) =>
-                onChange({
-                  legend: {
-                    ...lg,
-                    include: parseIncludes((e.currentTarget as HTMLInputElement).value),
-                  },
-                })}
+              use:fieldMark={lg.include}
+              value={lg.include.map((v) => fieldText(v, famUnit)).join(', ')}
+              onchange={(e) => commitIncludes(e.currentTarget, lg)}
             />
             <span class="of">{built.ov.famValues.length} total</span>
           {/if}
@@ -530,6 +918,16 @@
     {/if}
   </div>
 
+  {#if cfg.render !== 'sheet'}
+    <div class="phead" data-chart-head>
+      <span class="ptitle">{chartTitle}</span>
+      <span class="pslice"
+        >{device.id
+          .device}{#if overlaid}{` + ${overlays.length} overlaid`}{/if}{#each sliceParts as p (p.k)}&nbsp;·
+          {@html qLabel(p.k)}{` ${p.v}`}{/each}</span
+      >
+    </div>
+  {/if}
   {#if built.err}<p class="perr" title={built.err}>{built.err}</p>{/if}
   {#if cfg.render !== 'sheet' && cfg.family && !family}<p class="pnote" data-family-note>
       family {cfg.family}: this device does not sweep it, so one curve is drawn; the panel keeps it
@@ -551,6 +949,42 @@
           ⚠ {tablesAll[t]?.id.device ?? `table ${t}`}: {note}
         </p>{/if}
     {/each}
+  {/if}
+
+  {#if cfg.render !== 'sheet' && display?.slots && display.famValues.length > 1}
+    {@const on = display.slots.filter((v) => v !== null).length}
+    <div class="pslots" data-slots>
+      <span class="slab">{@html qLabel(display.famName)}</span>
+      {#each chipSections as sec (sec.label)}
+        <span class="ssec" data-chip-section={sec.label || undefined}>
+          {#if sec.label}<span class="sseclab">{sec.label}</span>{/if}
+          {#each sec.values as v (v)}
+            {@const k = display.slots.indexOf(v)}
+            <button
+              type="button"
+              class="schip"
+              class:on={k >= 0}
+              aria-pressed={k >= 0}
+              data-slot={k >= 0 ? k : undefined}
+              disabled={k >= 0 ? on <= 1 : on >= MAX_SLOTS}
+              title={k >= 0
+                ? `drawn in chart ${chartNumber(k, display.slots)}; click to hide`
+                : `click to draw it in chart ${chartNumber(nextSlot(display.slots), display.slots)}`}
+              onclick={() => toggleSlot(v)}
+              >{@render sw(k >= 0 ? slotLook(k) : undefined)}{formatQuantity(
+                v,
+                display.famUnit,
+              )}</button
+            >
+          {/each}
+        </span>
+      {/each}
+      <span class="snote"
+        >{#if on === SERIES.length && display.famValues.length > on}{on} of {SERIES.length} slots used:
+          a fifth {qPlain(display.famName)} opens a second chart{:else}{on} of {display.famValues
+            .length} drawn, four to a chart{/if}</span
+      >
+    </div>
   {/if}
 
   {#if cfg.render === 'sheet'}
@@ -578,12 +1012,40 @@
   {:else if cfg.render === 'chart'}
     <div class="plotwrap">
       <div class="ylabel">{@render axisTitle('y', 'Y', cfg.yExpr, yLog, effScale.y)}</div>
-      <div class="pchart" bind:this={el}></div>
+      <div class="charts" class:two={shownGroups.length > 1} bind:this={el}>
+        {#each shownGroups as g, gi (gi)}
+          <div
+            class="cell"
+            role="figure"
+            aria-label={`${chartTitle}: ${g.idx.map((i) => display?.data.lineLabels[i] ?? '').join(', ')}`}
+            data-end-labels={labelsShown[gi] ? 'shown' : 'hidden'}
+          >
+            <ChartBox
+              data={g.data}
+              active={cfg.render === 'chart'}
+              {styleVersion}
+              onCursor={(info) => onChartCursor(gi, info)}
+              onAxisToggle={(axis) => toggleScale(axis)}
+              onScale={(eff) => gi === 0 && (effScale = eff)}
+              onEndLabels={(shown) => onChartLabels(gi, shown)}
+            />
+            <!-- This chart's own key, where its curves are not labelled at their ends (or where
+                 overlaid devices need their dashes named). -->
+            {#if display?.slots && (!labelsShown[gi] || overlaid)}
+              <div class="ckey" data-chart-key>
+                {#each g.idx as i (i)}<span
+                    >{@render sw(display.looks[i])}{display.data.lineLabels[i]}</span
+                  >{/each}
+              </div>
+            {/if}
+          </div>
+        {/each}
+      </div>
       {#if display && display.mode === 'colorbar'}
         <div class="cbar" aria-hidden="true">
-          <span class="ct">{formatSI(display.famMax)}{display.famUnit}</span>
+          <span class="ct">{fmt(display.famMax, display.famUnit)}</span>
           <div class="cstrip" style:background={cbarGradient}></div>
-          <span class="ct">{formatSI(display.famMin)}{display.famUnit}</span>
+          <span class="ct">{fmt(display.famMin, display.famUnit)}</span>
           <div class="clabel">{@html qLabel(display.famName)}</div>
         </div>
       {/if}
@@ -595,7 +1057,7 @@
         <thead>
           <tr>
             <th>{@html qLabel(cfg.xExpr)}</th>
-            {#each seriesKey as s}<th>{@render sw(s.color)}{s.label}</th>{/each}
+            {#each seriesKey as s}<th>{@render sw(s.look)}{s.label}</th>{/each}
           </tr>
         </thead>
         <tbody>
@@ -612,15 +1074,21 @@
 
   <div class="pfoot">
     {#if opPoint}
-      <strong>{@render sw(opPoint.color)}{opPoint.label}</strong>
-      {#each OP_FIELDS as [label, key, unit]}<span>{label} {fmt(opPoint.q[key])}{unit}</span>{/each}
+      <strong>{@render sw(opPoint.look)}{opPoint.label}</strong>
+      {#each OP_FIELDS as [label, key, unit]}<span>{label} {fmt(opPoint.q[key], unit)}</span>{/each}
     {:else if display && display.mode === 'colorbar'}
       <span class="hint">hover a curve · color = {@html qLabel(display.famName)}</span>
     {:else if cursor}
-      <span class="x">{cfg.xExpr} {fmt(cursor.x)}</span>
-      {#each cursor.perLine as p}<span>{@render sw(p.color)}{fmt(p.value)}</span>{/each}
-    {:else}
-      {#each seriesKey as s}<span>{@render sw(s.color)}{s.label}</span>{/each}
+      <span class="x">{cfg.xExpr} {fmt(cursor.x, quantityUnit(cfg.xExpr))}</span>
+      {#each cursor.perLine as p, i}<span
+          >{@render sw(
+            display?.groups[cursorAt?.chart ?? 0]
+              ? display.looks[display.groups[cursorAt?.chart ?? 0].idx[i]]
+              : undefined,
+          )}{fmt(p.value, quantityUnit(cfg.yExpr))}</span
+        >{/each}
+    {:else if !display?.slots}
+      {#each seriesKey as s}<span class="key">{@render sw(s.look)}{s.label}</span>{/each}
     {/if}
   </div>
 </div>
@@ -725,15 +1193,78 @@
     min-width: 0;
     display: flex;
   }
-  .pchart {
+  /* On a phone-width window the bench is one column and two charts stack (see .charts.two); the
+     panel then takes the height of two charts, so each stays readable. */
+  @media (max-width: 600px) {
+    .panel {
+      min-height: 400px;
+    }
+    .panel.many {
+      min-height: 620px;
+    }
+  }
+  .charts {
     flex: 1 1 auto;
     min-height: 0;
-    /* min-width:0 lets the chart shrink below the uPlot canvas's current width when the column
+    /* min-width:0 lets the charts shrink below the uPlot canvas's current width when the column
        count grows (else a chart sized in 1-col can't shrink back and overflows its neighbor). */
     min-width: 0;
     /* room for the rotated Y-axis label strip; tracks the axis-title font so a larger title
        can't overlap the plot. */
     margin-left: calc(var(--font-axis-title) + 0.5rem);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: minmax(0, 1fr);
+    gap: 0.4rem;
+  }
+  /* A second chart sits beside the first where there is room for both, under it where not. */
+  .charts.two {
+    grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  }
+  /* The switches wrap onto a second line rather than hide any of themselves. */
+  .pslots {
+    flex: none;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.3rem 0.5rem;
+    font-size: calc(0.75rem * var(--text-scale));
+    padding: 0.1rem 0 0.2rem;
+  }
+  .slab {
+    color: var(--muted);
+    font-weight: 600;
+    margin-right: 0.15rem;
+  }
+  .schip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    flex: none;
+    height: 1.3rem;
+    padding: 0 0.45rem;
+    border: 1px solid var(--rule);
+    border-radius: 0.65rem;
+    background: var(--bg);
+    color: var(--muted);
+    font: inherit;
+    font-family: var(--sans);
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .schip.on {
+    border-color: var(--ink);
+    color: var(--ink);
+  }
+  .schip:disabled {
+    cursor: not-allowed;
+  }
+  .schip:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  .snote {
+    color: var(--faint);
   }
   .cbar {
     flex: none;
@@ -793,7 +1324,54 @@
     cursor: pointer;
   }
   .logtag {
-    font-size: 0.8em;
+    color: var(--muted);
+  }
+  .phead {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.1rem 0.6rem;
+    padding: 0.15rem 0 0.1rem;
+    border-bottom: 1px solid var(--rule);
+    margin-bottom: 0.2rem;
+    font-size: calc(0.8rem * var(--text-scale));
+  }
+  .ptitle {
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .pslice {
+    margin-left: auto;
+    color: var(--muted);
+  }
+  .cell {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+  }
+  .ckey {
+    flex: none;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.1rem 0.7rem;
+    font-size: calc(0.75rem * var(--text-scale));
+    color: var(--ink);
+    padding: 0.15rem 0 0 0.2rem;
+  }
+  .ckey span,
+  .key {
+    display: inline-flex;
+    align-items: center;
+    font-family: var(--sans);
+  }
+  .ssec {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.3rem;
+  }
+  .sseclab {
     color: var(--faint);
   }
   .ptable {
@@ -846,9 +1424,8 @@
   }
   .sw {
     display: inline-block;
-    width: 0.65em;
-    height: 0.65em;
-    border-radius: 2px;
+    flex: none;
+    vertical-align: middle;
     margin-right: 0.3em;
   }
 </style>

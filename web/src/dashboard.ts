@@ -239,6 +239,10 @@ export interface Panel {
   xScale?: Scale; // axis scale; absent ⇒ defaultScale(xExpr)
   yScale?: Scale; // axis scale; absent ⇒ defaultScale(yExpr)
   legend?: LegendConfig; // dense-family display; absent ⇒ colorbar
+  // The family values drawn, by series slot: slot k takes hue, dash and marker k mod 4 and sits
+  // in chart ⌊k/4⌋; null is an empty slot, so switching a value off repaints no other. Absent ⇒
+  // every value of a small family, in order.
+  slots?: (number | null)[];
   sheet?: SheetDoc; // render === 'sheet': the authored leaf design-sheet, stored verbatim
   sheetSweep?: string; // render === 'sheet': the param the feasibility view sweeps; '' = card only
   sheetSweep2?: string; // render === 'sheet': the second (×) param; with sheetSweep set ⇒ a 2-D map
@@ -477,6 +481,22 @@ function migratedCorners(befores: CornersBefore[], context: RestoreContext): Cor
 
 const uid = (): string => crypto.randomUUID();
 
+/** The most family values a panel draws at once: two charts of four series. */
+export const MAX_SLOTS = 8;
+
+/** Coerce untrusted saved series slots, or undefined (⇒ every value, in order). */
+function sanitizeSlots(v: unknown): (number | null)[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const seen = new Set<number>();
+  // A value held twice keeps its first slot only, so a slot and its switch can never disagree.
+  const out = v.slice(0, MAX_SLOTS).map((x) => {
+    if (typeof x !== 'number' || !Number.isFinite(x) || seen.has(x)) return null;
+    seen.add(x);
+    return x;
+  });
+  return out.some((x) => x !== null) ? out : undefined;
+}
+
 /** Coerce an untrusted saved legend config, or undefined (⇒ default colorbar). */
 function sanitizeLegend(v: unknown): LegendConfig | undefined {
   if (!v || typeof v !== 'object') return undefined;
@@ -666,6 +686,7 @@ export function sanitizeDashboard(
     if (pp.render !== undefined && !['chart', 'table', 'sheet'].includes(pp.render as string))
       lost?.push(`${at}.render`);
     const legend = sanitizeLegend(pp.legend);
+    const slots = sanitizeSlots(pp.slots);
     const render = pp.render === 'table' ? 'table' : pp.render === 'sheet' ? 'sheet' : 'chart';
     const restored: ReturnType<typeof restoredSheet> = render === 'sheet' ? restoredSheet(pp) : {};
     const { sheet, sheetStored, sheetLost } = restored;
@@ -694,6 +715,7 @@ export function sanitizeDashboard(
       ...(pp.xScale === 'log' || pp.xScale === 'lin' ? { xScale: pp.xScale } : {}),
       ...(pp.yScale === 'log' || pp.yScale === 'lin' ? { yScale: pp.yScale } : {}),
       ...(legend ? { legend } : {}),
+      ...(slots ? { slots } : {}),
       ...(sheet ? { sheet } : {}),
       ...(sheetLost ? { sheetStored, sheetLost } : {}),
       ...(sheetSweep ? { sheetSweep } : {}),

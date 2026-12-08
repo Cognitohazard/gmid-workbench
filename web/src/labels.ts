@@ -1,4 +1,4 @@
-import { BASE_QUANTITIES, PROVIDE_SEP } from '@gmid/mostab-core';
+import { BASE_QUANTITIES, DERIVED_QUANTITIES, PROVIDE_SEP } from '@gmid/mostab-core';
 
 // Pretty quantity labels with subscripts, for DISPLAY only (axis labels, table headers)
 // — rendered via Svelte's {@html}. Editor inputs keep the raw keys (you can't type a
@@ -180,3 +180,30 @@ export const axisUnit = (name: string): string => baseUnit.get(name) ?? '';
  *  sign, in plain decimals: an SI prefix on a ratio would read as a unit (`7.12m` as milli). */
 export const signedRatio = (v: number): string =>
   `${v > 0 ? '+' : ''}${String(Number(v.toPrecision(3)))}`;
+
+/** A namespace unit as a reader writes it: `ohm` → Ω, `^2` → ², `sqrt(Hz)` → √Hz; '' for a pure
+ *  number (`1`). */
+function readUnit(u: string): string {
+  if (u === '1') return '';
+  return u
+    .replace(/\bohm\b/g, 'Ω')
+    .replace(/sqrt\(([^)]*)\)/g, '√$1')
+    .replace(/\^2/g, '²');
+}
+
+const quantityUnits: ReadonlyMap<string, string> = new Map(
+  [...BASE_QUANTITIES, ...DERIVED_QUANTITIES].map((q) => [q.key, readUnit(q.unit)]),
+);
+
+/** The unit of a named quantity, base or derived ('' for a pure number, a custom expression, or a
+ *  name the namespace does not define): what an axis title shows after the name. */
+export const quantityUnit = (name: string): string => quantityUnits.get(name) ?? '';
+
+/** A quantity label as plain text, for a sink that cannot take markup (a canvas label). */
+export const qPlain = (expr: string): string =>
+  qLabel(expr)
+    .replace(/<\/?sub>/g, '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"');
