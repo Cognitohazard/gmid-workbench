@@ -11,7 +11,11 @@ test('the QA summary is one line that opens and closes on click', async ({ page 
   // The demo table has findings, so the summary opens to them.
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   await expect(toggle).toContainText('nmos_demo');
-  await expect(toggle).toContainText('1 table checked 路 nmos_demo 路 tt 路 27掳C: 4 warnings');
+  await expect(toggle).toContainText(
+    '1 table checked 路 nmos_demo 路 tt 路 27掳C: 1 warning (4 lengths)',
+  );
+  // The count matches the list: the four lengths are one folded line.
+  await expect(page.locator('[data-qa] .qalist [data-rule]')).toHaveCount(1);
   await expect(toggle).toContainText('click to close');
   await expect(qa.locator('.qalist')).toBeVisible();
   // The four findings, one per length, read as one line that lists the lengths, quantities
@@ -29,8 +33,8 @@ test('the QA summary is one line that opens and closes on click', async ({ page 
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await expect(toggle).toContainText('click to open');
   await expect(qa.locator('.qalist')).toBeHidden();
-  // Closed, it is one line.
-  expect((await qa.boundingBox())!.height).toBeLessThanOrEqual(28);
+  // Closed, it is one line: the mock's QA row is about 30 px, and two lines would be far taller.
+  expect((await qa.boundingBox())!.height).toBeLessThanOrEqual(30);
 
   // The keyboard opens it again.
   await toggle.focus();
@@ -119,7 +123,7 @@ test('the QA summary counts the device鈥檚 findings and opens to another table鈥
   // The other table's findings are one click away from the list.
   const other = qa.locator('[data-qa-other]');
   await expect(other).toHaveCount(1);
-  await expect(other).toContainText('4 warnings');
+  await expect(other).toContainText('1 warning (4 lengths)');
 });
 
 test('a table QA finds nothing in reads clean, closed, and opens to its provenance', async ({

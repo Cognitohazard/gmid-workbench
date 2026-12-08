@@ -45,6 +45,7 @@ import type {
   SheetResult,
   Verdict,
 } from '../sheet';
+import { quantityText } from '../sheet/quantity';
 import type { Axis, DeviceTable, TableMeta } from '../types';
 import {
   aggregateConditionRuns,
@@ -1156,7 +1157,7 @@ describe('runCondition', () => {
     const gate = tt.result!.held!.V_x;
     expect(notes(ss)).toEqual([
       `the gate of this sheet's own device is kept at its nominal value, ` +
-        `${Number(gate.toPrecision(4))} V (the hold of "V_x", V_x + vgs) — a real bias branch ` +
+        `${quantityText(gate, 'V', 4)} (the hold of "V_x", V_x + vgs) — a real bias branch ` +
         `would move it with the corner or condition, so the figures at this point are approximate`,
     ]);
   });
