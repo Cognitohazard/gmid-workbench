@@ -13,6 +13,7 @@
     noiseLabel,
     noiseSource,
     readsGamma,
+    linearScaleText,
     tableFallbacks,
     conditionPart,
     type DeviceTable,
@@ -158,6 +159,20 @@
   // downgraded to linear on non-positive data, so the axis tag must follow this, not the request —
   // otherwise a linear chart could wear a "log" label.
   let effScale = $state({ x: false, y: false });
+  // A log axis asked for and drawn linear says so in the note line, with how many values forced
+  // it, rather than only on the axis title's hover.
+  const scaleNote = $derived.by((): string => {
+    const ov = built.ov;
+    if (!ov) return '';
+    const nonPositive = (vs: ArrayLike<number>[]): number =>
+      vs.reduce((n, v) => n + Array.from(v).filter((x) => Number.isFinite(x) && x <= 0).length, 0);
+    return [
+      xLog && !effScale.x ? linearScaleText('X', nonPositive([ov.x])) : '',
+      yLog && !effScale.y ? linearScaleText('Y', nonPositive(ov.lines)) : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  });
 
   // Primary first, then overlays — `meta.tableIndex` indexes this list.
   const tablesAll = $derived([device, ...overlays]);
@@ -206,8 +221,8 @@
   // owns the condition the whole run is projected to.
 
   // The overlaid family of curves across the primary + any overlay devices, on one shared X
-  // lattice. A degenerate X or bad expression yields no curves and a message; the last good
-  // chart stays. Phase 1 draws overlays only for a DISCRETE (small) family — with overlays and
+  // lattice. A degenerate X or bad expression yields no curves and a message, and the plot area
+  // is cleared. Phase 1 draws overlays only for a DISCRETE (small) family — with overlays and
   // a dense family, fall back to the primary alone and note it; the colorbar/sample machinery
   // below is therefore always single-device.
   const built = $derived.by(() => {
@@ -597,13 +612,17 @@
   };
 
   // Each chart's lifecycle (destroy / create-or-refit / restyle) is hosted by its ChartBox; a null
-  // display (bad expr / degenerate) leaves the last good charts up.
-  // The charts on screen: the display's, or the last good ones while the display has none (a bad
-  // expression or a degenerate axis leaves the last good charts up, as it always has).
+  // The charts on screen: the display's. When the panel reports that nothing can be drawn (a bad
+  // expression, an X that does not vary, a column the table lacks), the plot area is cleared: a
+  // chart left from an earlier configuration under that message would read as a current result.
   type Group = NonNullable<typeof display>['groups'][number];
   let shownGroups = $state.raw<Group[]>([]);
   $effect(() => {
     if (display) shownGroups = display.groups;
+    else if (built.err) {
+      shownGroups = [];
+      cursorAt = null;
+    }
   });
   const onChartCursor = (chart: number, info: CursorInfo | null): void => {
     if (info) cursorAt = { chart, info };
@@ -1002,12 +1021,13 @@
       >
     </div>
   {/if}
-  {#if built.err}<p class="perr" title={built.err}>{built.err}</p>{/if}
+  {#if built.err}<p class="perr" title={built.err}>⚠ {built.err}</p>{/if}
   {#if cfg.render !== 'sheet' && cfg.family && !family}<p class="pnote" data-family-note>
       family {cfg.family}: this device does not sweep it, so one curve is drawn; the panel keeps it
       for a device that does
     </p>{/if}
   {#if built.ov?.warning}<p class="pwarn" title={built.ov.warning}>⚠ {built.ov.warning}</p>{/if}
+  {#if scaleNote}<p class="pwarn" data-scale-note title={scaleNote}>⚠ {scaleNote}</p>{/if}
   {#if built.gated}<p class="pwarn">
       ⚠ overlay hidden — {built.gated} family values exceed {LARGE_FAMILY}; showing the active
       device only

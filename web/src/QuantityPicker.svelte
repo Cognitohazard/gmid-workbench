@@ -11,7 +11,8 @@
     onPick,
   }: {
     value: string;
-    options: { value: string; label: string; formula?: string }[];
+    /** `unavailable`: why this table cannot compute the quantity; listed, disabled, with it. */
+    options: { value: string; label: string; formula?: string; unavailable?: string }[];
     title?: string;
     onPick: (v: string) => void; // receives an option value, or '__custom__' for the escape hatch
   } = $props();
@@ -51,6 +52,7 @@
     }
     if (!menu || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
     e.preventDefault();
+    // An entry the table cannot compute still takes focus, so its reason is read out with it.
     const items = [...menu.querySelectorAll<HTMLButtonElement>('button')];
     if (items.length === 0) return;
     const i = items.indexOf(document.activeElement as HTMLButtonElement);
@@ -112,12 +114,17 @@
             role="option"
             aria-selected={o.value === value}
             data-value={o.value}
-            title={o.label}
+            title={o.unavailable ?? o.label}
             class:sel={o.value === value}
-            onclick={() => pick(o.value)}
+            aria-disabled={o.unavailable !== undefined}
+            data-unavailable={o.unavailable}
+            onclick={() => {
+              if (o.unavailable === undefined) pick(o.value);
+            }}
           >
             <span class="qsym">{@html qLabel(o.value)}</span>
-            {#if o.formula}<span class="qeq">= {@html qFormula(o.formula)}</span>{/if}
+            {#if o.unavailable}<span class="qwhy">{o.unavailable}</span>
+            {:else if o.formula}<span class="qeq">= {@html qFormula(o.formula)}</span>{/if}
           </button>
         </li>
       {/each}
@@ -192,13 +199,22 @@
     white-space: nowrap;
     cursor: pointer;
   }
-  .qopt:hover {
+  .qopt:hover:not([aria-disabled='true']) {
     background: var(--tint);
   }
   .qopt:focus-visible {
     background: var(--tint);
     outline: 2px solid var(--focus);
     outline-offset: -2px;
+  }
+  .qopt[aria-disabled='true'] {
+    cursor: default;
+    color: var(--muted);
+  }
+  .qopt .qwhy {
+    color: var(--muted);
+    font-size: 0.85em;
+    margin-left: 0.5rem;
   }
   .qopt.sel {
     background: var(--tint);
