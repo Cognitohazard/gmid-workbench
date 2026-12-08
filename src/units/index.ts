@@ -287,16 +287,17 @@ export function formatTick(x: number, sig = 3): string {
  */
 export function formatAxisTicks(values: readonly number[], sig = 6): (string | null)[] {
   const big = Math.max(0, ...values.filter(Number.isFinite).map(Math.abs));
-  // The prefix index in SI_SUFFIXES (5 is none), from the largest tick, held to the table.
+  // The prefix of the largest tick, held to the table; none for an axis of zeros.
   const k =
     big > 0
-      ? Math.max(0, Math.min(SI_SUFFIXES.length - 1, Math.floor(Math.log10(big) / 3) + 5))
-      : 5;
-  const f = 10 ** ((k - 5) * 3);
+      ? Math.max(0, Math.min(SI_SUFFIXES.length - 1, ZERO_INDEX + Math.floor(Math.log10(big) / 3)))
+      : ZERO_INDEX;
+  const f = 10 ** ((k - ZERO_INDEX) * 3);
   const prefix = SI_SUFFIXES[k];
   return values.map((v) => {
     if (!Number.isFinite(v)) return null;
-    const n = String(Number((v / f).toPrecision(sig)));
+    // A tick that is zero but for rounding in the splits reads 0, not an exponent.
+    const n = Math.abs(v) < big * 1e-9 ? '0' : String(Number((v / f).toPrecision(sig)));
     return prefix && n !== '0' ? `${n} ${prefix}` : n;
   });
 }

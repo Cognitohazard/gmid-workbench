@@ -158,6 +158,7 @@ describe('formatAxisTicks', () => {
     expect(formatAxisTicks([500e-6, 750e-6, 1e-3])).toEqual(['0.5 m', '0.75 m', '1 m']);
     expect(formatAxisTicks([-20e-3, 0, 20e-3])).toEqual(['-20 m', '0', '20 m']);
     expect(formatAxisTicks([1, NaN])).toEqual(['1', null]);
+    expect(formatAxisTicks([2.7e-17, 0.2, 0.4])).toEqual(['0', '200 m', '400 m']);
   });
 });
 

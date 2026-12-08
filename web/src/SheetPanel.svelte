@@ -715,7 +715,7 @@
     const limit = IDENT.test(rhs)
       ? qFormula(rhs)
       : Number.isFinite(Number(rhs)) && rhs !== ''
-        ? escapeHtml(checkSideText(cfg, r.id, Number(rhs)))
+        ? escapeHtml(checkSideText(rr.doc, r.id, Number(rhs)))
         : qFormula(rhs);
     return `${escapeHtml(checkLabelOf(rr.doc, r.id))} ${OP_SYM[c.op] ?? escapeHtml(c.op)} ${limit}`;
   };
@@ -758,7 +758,7 @@
         item.cause.kind === 'fails' &&
         item.kind === 'requirement'
       ) {
-        lines.push(failsBrief(item.cause.data, item, (x) => checkSideText(cfg, item.name, x)));
+        lines.push(failsBrief(item.cause.data, item, (x) => checkSideText(rr.doc, item.name, x)));
         continue;
       }
       const text = findingLines(describeItem(item, [], { end: f.end }));
@@ -3684,7 +3684,7 @@
         params={cfg.params}
         checkText={checkIdText}
         knobText={(name) => paramLabelOf(cfg, name)}
-        checkUnit={(id) => spellUnit(checkUnitOf(cfg, id) ?? '1')}
+        checkUnit={(id) => spellUnit(checkUnitOf(rr.doc, id) ?? '1')}
         whyText={(why) => namingRangeEnds(why, endNames)}
         at={refKey ? condLabel(refKey) : ''}
       />
@@ -3862,8 +3862,8 @@
                       <td class="m rnum na" colspan="3">— {VERDICT_WORDS['not-calculated']}</td>
                     {:else}
                       <td class="m rnum"
-                        >{checkSideText(cfg, r.id, r.lhsValue)} / {checkSideText(
-                          cfg,
+                        >{checkSideText(rr.doc, r.id, r.lhsValue)} / {checkSideText(
+                          rr.doc,
                           r.id,
                           r.rhsValue,
                         )}</td

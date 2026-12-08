@@ -145,8 +145,10 @@ test('margin chart: lines styled by check kind, and the span the engine could no
   // the block is a reference to a library sheet; no line is named by its internal id.
   await expect(item('gain-spec')).toHaveText('gain');
   await expect(item('bias.feasible-inversion')).toHaveText('gm/ID within the table of bias');
-  for (const text of await key.locator('.kitem').allInnerTexts())
-    expect(text, 'a key entry named by its id').not.toMatch(/[a-z]\.[a-z]|-spec\b/);
+  for (const entry of await key.locator('.kitem[data-check]').all())
+    expect(await entry.innerText(), 'a key entry named by its id').not.toContain(
+      (await entry.getAttribute('data-check'))!,
+    );
   expect(await color('sr-spec')).toBe('var(--s2)');
   expect(await color('offset-spec')).toBe('var(--s3)');
   expect(await color('worst margin at CM_dc = 1 V')).toBe('var(--s4)');
