@@ -192,7 +192,8 @@ test('design sheet: switching the example replaces the doc; a removed sheet is g
   // The example picker offers the vetted sheets and (re)loads one without typing.
   await pickSheet(sp, 'Single NMOS gm/ID sizing');
   await expect(sp.locator('.srules tr')).not.toHaveCount(0);
-  await expect(sp.locator('.shead select.rm')).toHaveValue(''); // snaps back to the placeholder
+  // The picker snaps back to the sheet shown, the one sheet open.
+  await expect(sp.locator('.shead select.rm')).toHaveValue('open:0');
 
   // Removing the sheet panel drops it.
   await sp.locator('.ptools .rm', { hasText: '×' }).click();
@@ -1899,19 +1900,18 @@ test('design sheet: a stored panel restored without a check gives no verdict unt
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   page.on('pageerror', (e) => errors.push(String(e)));
 
-  type StoredDash = {
-    tabs: {
-      panels: {
-        render: string;
-        sheet?: { checks: { id: string; kind: string; note?: unknown }[] };
-      }[];
-    }[];
+  type StoredPanel = {
+    render: string;
+    sheet?: { checks: { id: string; kind: string; note?: unknown }[] };
   };
+  type StoredDash = { tabs: { panels: StoredPanel[] }[]; sheets?: StoredPanel[] };
   /** The stored sheet panel's checks, as localStorage holds them. */
   const storedChecks = () =>
     page.evaluate(() => {
-      const dash = JSON.parse(localStorage.getItem('gmid.dash.v3') ?? '{"tabs":[]}') as StoredDash;
-      const p = dash.tabs.flatMap((t) => t.panels).find((x) => x.render === 'sheet');
+      const dash = JSON.parse(localStorage.getItem('gmid.dash.v4') ?? '{"tabs":[]}') as StoredDash;
+      const p = [...dash.tabs.flatMap((t) => t.panels), ...(dash.sheets ?? [])].find(
+        (x) => x.render === 'sheet',
+      );
       return (p?.sheet?.checks ?? []).map((c) => `${c.id}:${c.kind}`);
     });
 
@@ -1929,12 +1929,11 @@ test('design sheet: a stored panel restored without a check gives no verdict unt
   // does not read. Restored without that check the design would read feasible, so the panel gives
   // no verdict at all — no badge, no rows — names the check, and saves nothing over the stored copy.
   await page.evaluate(() => {
-    const dash = JSON.parse(localStorage.getItem('gmid.dash.v3') ?? '{}') as StoredDash;
-    for (const tab of dash.tabs)
-      for (const p of tab.panels)
-        if (p.render === 'sheet' && p.sheet)
-          for (const c of p.sheet.checks) if (c.id === 'headroom') c.kind = 'contract';
-    localStorage.setItem('gmid.dash.v3', JSON.stringify(dash));
+    const dash = JSON.parse(localStorage.getItem('gmid.dash.v4') ?? '{}') as StoredDash;
+    for (const p of [...dash.tabs.flatMap((t) => t.panels), ...(dash.sheets ?? [])])
+      if (p.render === 'sheet' && p.sheet)
+        for (const c of p.sheet.checks) if (c.id === 'headroom') c.kind = 'contract';
+    localStorage.setItem('gmid.dash.v4', JSON.stringify(dash));
   });
   await page.reload();
   await loadDemo(page);
@@ -1978,11 +1977,14 @@ test('design sheet: a stored panel restored without prose only is evaluated, say
 
   type StoredDash = {
     tabs: { panels: { render: string; sheet?: { checks: { note?: unknown }[] } }[] }[];
+    sheets?: { render: string; sheet?: { checks: { note?: unknown }[] } }[];
   };
   const storedNote = () =>
     page.evaluate(() => {
-      const dash = JSON.parse(localStorage.getItem('gmid.dash.v3') ?? '{"tabs":[]}') as StoredDash;
-      const p = dash.tabs.flatMap((t) => t.panels).find((x) => x.render === 'sheet');
+      const dash = JSON.parse(localStorage.getItem('gmid.dash.v4') ?? '{"tabs":[]}') as StoredDash;
+      const p = [...dash.tabs.flatMap((t) => t.panels), ...(dash.sheets ?? [])].find(
+        (x) => x.render === 'sheet',
+      );
       return p?.sheet?.checks[0]?.note;
     });
 
@@ -1994,10 +1996,10 @@ test('design sheet: a stored panel restored without prose only is evaluated, say
   );
   // A note this build cannot read (a number where it reads text): prose, which no verdict reads.
   await page.evaluate(() => {
-    const dash = JSON.parse(localStorage.getItem('gmid.dash.v3') ?? '{}') as StoredDash;
-    for (const tab of dash.tabs)
-      for (const p of tab.panels) if (p.render === 'sheet' && p.sheet) p.sheet.checks[0].note = 42;
-    localStorage.setItem('gmid.dash.v3', JSON.stringify(dash));
+    const dash = JSON.parse(localStorage.getItem('gmid.dash.v4') ?? '{}') as StoredDash;
+    for (const p of [...dash.tabs.flatMap((t) => t.panels), ...(dash.sheets ?? [])])
+      if (p.render === 'sheet' && p.sheet) p.sheet.checks[0].note = 42;
+    localStorage.setItem('gmid.dash.v4', JSON.stringify(dash));
   });
   await page.reload();
   await loadDemo(page);
@@ -2023,7 +2025,7 @@ test('dashboard: a saved layout the loader cannot read whole is kept, not saved 
   /** The stored first tab's panel count and its sixth panel's X axis. */
   const stored = () =>
     page.evaluate(() => {
-      const dash = JSON.parse(localStorage.getItem('gmid.dash.v3') ?? '{"tabs":[]}') as StoredDash;
+      const dash = JSON.parse(localStorage.getItem('gmid.dash.v4') ?? '{"tabs":[]}') as StoredDash;
       const panels = dash.tabs[0]?.panels ?? [];
       return { count: panels.length, x5: panels[5]?.xExpr };
     });
@@ -2031,14 +2033,14 @@ test('dashboard: a saved layout the loader cannot read whole is kept, not saved 
   await page.goto('/');
   await loadDemo(page);
   // A panel of the user's own (the canonical ones are regenerated for every device anyway).
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await page.getByRole('button', { name: '+ panel', exact: true }).click();
   await expect(page.locator('.grid .panel')).toHaveCount(6);
   await expect.poll(async () => (await stored()).count).toBe(6);
   // Its axis written in a shape this build does not read.
   await page.evaluate(() => {
-    const dash = JSON.parse(localStorage.getItem('gmid.dash.v3') ?? '{}') as StoredDash;
+    const dash = JSON.parse(localStorage.getItem('gmid.dash.v4') ?? '{}') as StoredDash;
     dash.tabs[0].panels[5].xExpr = { expr: '' };
-    localStorage.setItem('gmid.dash.v3', JSON.stringify(dash));
+    localStorage.setItem('gmid.dash.v4', JSON.stringify(dash));
   });
   await page.reload();
   await loadDemo(page);
@@ -2046,14 +2048,14 @@ test('dashboard: a saved layout the loader cannot read whole is kept, not saved 
   await expect(line).toContainText('tabs[0].panels[5]');
   await expect(page.locator('.grid .panel')).toHaveCount(5);
   // A change on the dashboard is not saved while the stored layout is held.
-  await page.getByRole('button', { name: '+ sheet' }).click();
+  await page.getByRole('button', { name: '+ panel', exact: true }).click();
   await expect(page.locator('.grid .panel')).toHaveCount(6);
   await expect.poll(stored).toEqual({ count: 6, x5: { expr: '' } });
 
   // Keeping the layout saves it as it is now.
   await line.locator('[data-layout-keep]').click();
   await expect(line).toHaveCount(0);
-  await expect.poll(stored).toEqual({ count: 6, x5: '' });
+  await expect.poll(stored).toEqual({ count: 6, x5: 'gm_id' });
 
   expect(errors).toEqual([]);
 });
@@ -2065,11 +2067,16 @@ test('design sheet: a stored panel whose sheet cannot be read at all opens refus
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   page.on('pageerror', (e) => errors.push(String(e)));
 
-  type StoredDash = { tabs: { panels: { render: string; sheet?: unknown }[] }[] };
+  type StoredDash = {
+    tabs: { panels: { render: string; sheet?: unknown }[] }[];
+    sheets?: { render: string; sheet?: unknown }[];
+  };
   const storedSheet = () =>
     page.evaluate(() => {
-      const dash = JSON.parse(localStorage.getItem('gmid.dash.v3') ?? '{"tabs":[]}') as StoredDash;
-      return dash.tabs.flatMap((t) => t.panels).find((x) => x.render === 'sheet')?.sheet;
+      const dash = JSON.parse(localStorage.getItem('gmid.dash.v4') ?? '{"tabs":[]}') as StoredDash;
+      return [...dash.tabs.flatMap((t) => t.panels), ...(dash.sheets ?? [])].find(
+        (x) => x.render === 'sheet',
+      )?.sheet;
     });
 
   await page.goto('/');
@@ -2079,10 +2086,10 @@ test('design sheet: a stored panel whose sheet cannot be read at all opens refus
     'Single NMOS gm/ID sizing',
   );
   await page.evaluate(() => {
-    const dash = JSON.parse(localStorage.getItem('gmid.dash.v3') ?? '{}') as StoredDash;
-    for (const tab of dash.tabs)
-      for (const p of tab.panels) if (p.render === 'sheet') p.sheet = 'not a sheet';
-    localStorage.setItem('gmid.dash.v3', JSON.stringify(dash));
+    const dash = JSON.parse(localStorage.getItem('gmid.dash.v4') ?? '{}') as StoredDash;
+    for (const p of [...dash.tabs.flatMap((t) => t.panels), ...(dash.sheets ?? [])])
+      if (p.render === 'sheet') p.sheet = 'not a sheet';
+    localStorage.setItem('gmid.dash.v4', JSON.stringify(dash));
   });
   await page.reload();
   await loadDemo(page);

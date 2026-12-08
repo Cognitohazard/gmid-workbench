@@ -62,6 +62,7 @@
     styleVersion,
     onChange,
     onRemove,
+    open,
   }: {
     device: DeviceTable;
     overlays?: DeviceTable[];
@@ -74,6 +75,8 @@
     styleVersion: number;
     onChange: (patch: Partial<Panel>) => void;
     onRemove: () => void;
+    /** A sheet panel's open sheets, passed to its header's picker. */
+    open?: { titles: readonly string[]; active: number; onOpen: (i: number) => void };
   } = $props();
 
   // Axis picker: a dropdown of the quantities this device computes, with a custom-expression
@@ -836,7 +839,6 @@
 <div class="panel" class:many={shownGroups.length > 1}>
   <div class="ptools">
     {#if cfg.render === 'sheet'}
-      <span class="axl">design sheet</span>
       <span class="grow"></span>
       <button class="rm" onclick={onRemove} title="remove panel">×</button>
     {:else}
@@ -1005,6 +1007,7 @@
         onSweep={(s) => onChange({ sheetSweep: s })}
         onSweep2={(s) => onChange({ sheetSweep2: s })}
         onDismissCornersBefore={() => onChange({ cornersBefore: undefined })}
+        {open}
       />
     {:else}
       <p class="perr">this panel has no sheet</p>
