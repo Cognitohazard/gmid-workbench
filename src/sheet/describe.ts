@@ -2591,6 +2591,13 @@ function heldText(r: ItemRef, a: Extract<Attributes, { kind: 'held' }>): Finding
   ]);
 }
 
+/** Failed items with every sheet or block the engine cannot read first, the order kept within
+ *  each part. */
+const rootsFirst = <F extends { kind: string; cause: { kind: string } }>(fs: readonly F[]): F[] => {
+  const unread = (f: F): boolean => f.kind === 'sheet' && f.cause.kind === 'not-read';
+  return [...fs.filter(unread), ...fs.filter((f) => !unread(f))];
+};
+
 /** Why a verdict is what it is, where a line says more than its word: for each value the run held
  *  instead of solving, that the verdict is undetermined because of it. With `lead: false` the
  *  lines leave out "The verdict is undetermined, because", for a reader that names the verdict
@@ -2647,7 +2654,7 @@ export function verdictText(
     );
   }
   if (v.verdict === 'undetermined')
-    for (const f of v.failed.map(rooted)) {
+    for (const f of rootsFirst(v.failed).map(rooted)) {
       if (unresolvedDevice(f)) continue;
       if (!lead && f.end === undefined && !f.path.length) continue;
       const clause =

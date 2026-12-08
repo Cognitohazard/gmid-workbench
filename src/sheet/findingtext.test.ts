@@ -374,3 +374,64 @@ describe('the tightest requirement of a design that holds', () => {
     expect(line.some((seg) => seg.ref?.name === 'offset-spec')).toBe(true);
   });
 });
+
+describe('the verdict over a block that cannot be read', () => {
+  const ota = sheet('otas/five-transistor-ota.json');
+  const withBlock = (name: string, change: object) => ({
+    ...ota,
+    blocks: ota.blocks?.map((b) => (b.name === name ? { ...b, ...change } : b)),
+  });
+
+  it('names a block with no sheet before what follows from it', () => {
+    const res = runSheet(
+      withBlock('ldr', { ref: 'nope/missing', doc: undefined }),
+      table,
+      undefined,
+      REFS,
+    );
+    const lines = verdictText(res.verdict!).map(lineText);
+    expect(lines[0]).toBe('The verdict is undetermined, because the engine cannot read block ldr.');
+    expect(lines.length).toBeGreaterThan(1);
+  });
+
+  it('leaves what a block of a name used twice provides to the first of that name', () => {
+    const twice = {
+      ...ota,
+      blocks: [...(ota.blocks ?? []), ota.blocks!.find((b) => b.name === 'tail')!],
+    };
+    const res = runSheet(twice, table, undefined, REFS);
+    expect(res.values.tail__id).toBeDefined();
+    expect(res.withheld?.tail__id).toBeUndefined();
+  });
+
+  it('names the block first, and what reads its outputs waits on it rather than failing', () => {
+    const d = sheet('otas/five-transistor-ota.json');
+    const doc = {
+      ...d,
+      blocks: d.blocks?.map((b) =>
+        b.name === 'ldr' || b.name === 'ld' ? { ...b, device: 'not-loaded' } : b,
+      ),
+    };
+    const res = runSheet(doc, table, undefined, REFS);
+    expect(res.verdict?.verdict).toBe('undetermined');
+    // The roots, and nothing that only follows from them.
+    expect(res.verdict?.failed.map((f) => [f.kind, f.path.join('.'), f.cause.kind])).toEqual([
+      ['sheet', 'ldr', 'not-read'],
+      ['sheet', 'ld', 'not-read'],
+    ]);
+    expect(verdictText(res.verdict!).map(lineText)).toEqual([
+      'The verdict is undetermined, because the engine cannot read block ldr.',
+      'The verdict is undetermined, because the engine cannot read block ld.',
+    ]);
+    // A value that reads the blocks' outputs is withheld on them, never failed on its own.
+    const gm = res.items?.find(
+      (i) => i.kind === 'value' && i.path.length === 0 && i.name === 'gm_pair',
+    );
+    expect(gm).toMatchObject({ status: 'withheld' });
+    if (gm?.status === 'withheld')
+      expect(gm.on.map((o) => [o.kind, o.path.join('.'), o.cause])).toEqual([
+        ['sheet', 'ldr', 'not-read'],
+        ['sheet', 'ld', 'not-read'],
+      ]);
+  });
+});

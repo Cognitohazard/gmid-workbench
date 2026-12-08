@@ -296,17 +296,33 @@ describe('a failed top-level search withholds what it did not find', () => {
       ...doc,
       params: [{ name: 'x', value: 0, designConstraint: { lhs: 'k', rhs: '2' } }, doc.params[1]],
     };
-    for (const res of [runSheet(rangeless), evaluateSheet(rangeless)])
+    for (const res of [runSheet(rangeless), evaluateSheet(rangeless)]) {
       expect(res.warnings.filter((w) => /whose relation does not read/.test(w.message))).toEqual(
         [],
       );
+      // Never searched, so never "did not find" or "did not land": it has no range to search.
+      expect(res.warnings.some((w) => /did not find|did not land/.test(w.message))).toBe(false);
+      expect(
+        res.warnings.filter((w) => w.rule === 'sheet-undeclared').map((w) => w.message),
+      ).toEqual([
+        'equation "G": "Av" has no value: it follows from "x", which has no range to search — give it a finite min < max',
+        'check "c" lhs: "G" has no value: it follows from "x", which has no range to search — give it a finite min < max',
+      ]);
+    }
+    expect(runSheet(rangeless).warnings.find((w) => w.rule === 'sheet-follow-on')?.message).toBe(
+      '2 findings follow from a solved param that has no range to search, so it was not ' +
+        'searched — "x" (2): give it a finite min < max and these clear with it',
+    );
     // Two refused, beside a search that ran and failed: each kept in its own words.
     const warnings = [
       { rule: 'r', severity: 'error' as const, message: 'm', cause: 'x' },
       { rule: 'r', severity: 'error' as const, message: 'm', cause: 'y' },
       { rule: 'r', severity: 'error' as const, message: 'm', cause: 'z' },
     ];
-    expect(followOnSummary(warnings, new Set(['x', 'y', 'z']), new Set(['x', 'y']))?.message).toBe(
+    expect(
+      followOnSummary(warnings, new Set(['x', 'y', 'z']), { x: 'not-read', y: 'not-read' })
+        ?.message,
+    ).toBe(
       '1 finding follows from a solved param whose search did not land — "z" (1): what reads it ' +
         'is withheld until the search lands; 2 findings follow from solved params whose relations ' +
         'do not read them, so they were not searched — "x" (1), "y" (1): write each relation in ' +
