@@ -410,6 +410,14 @@ test('margin chart: a narrow plot still carries two or more x ticks', async ({ p
       Math.abs(r.route![3] - r.route![1]),
       `${r.name}'s leader leaves the edge`,
     ).toBeGreaterThanOrEqual(3);
+  // No two such leaders share a run.
+  for (const a of routed)
+    for (const b of routed)
+      if (a !== b && Math.abs(a.route![3] - b.route![3]) < 2)
+        expect(
+          Math.max(a.route![2], b.route![2]) >= Math.min(a.route![4], b.route![4]),
+          `${a.name} and ${b.name} share a leader run`,
+        ).toBe(true);
   for (const r of routed)
     for (const p of placed.filter((p) => p.box)) {
       const [x0, y0, x1, y1] = p.box!;

@@ -56,3 +56,39 @@ export function segmentHitsBox(
   }
   return true;
 }
+
+/**
+ * Lanes for leaders from exits on a plot's top or bottom edge to its right side: for each exit, the
+ * nearest height at least 3 px inside the plot where a drop from the exit and a run to the right
+ * side keep 2 px clear of every box (labels, and the leaders already routed), or none where no
+ * height is clear. On each edge the rightmost exit takes the outermost lane and those to its left
+ * nest inside it, so no drop crosses another leader's run. The boxes taken by each leader are
+ * added to `boxes`. Canvas pixels; `dpr` is the device pixel ratio.
+ */
+export function edgeLanes(
+  exits: readonly { x: number; y: number; up: boolean }[],
+  boxes: LabelBox[],
+  plot: { top: number; bottom: number; right: number; dpr: number },
+): (number | null)[] {
+  const { top, bottom, right, dpr } = plot;
+  const pad = 2 * dpr;
+  const clear = (b: LabelBox): boolean =>
+    !boxes.some(
+      (o) => b.x0 < o.x1 + pad && o.x0 - pad < b.x1 && b.y0 < o.y1 + pad && o.y0 - pad < b.y1,
+    );
+  const out: (number | null)[] = exits.map(() => null);
+  const order = exits.map((_, k) => k).sort((a, b) => exits[b].x - exits[a].x);
+  for (const k of order) {
+    const { x, y, up } = exits[k];
+    for (let off = 3 * dpr; off < bottom - top; off += dpr) {
+      const ly = up ? top + off : bottom - off;
+      const drop = { x0: x, x1: x, y0: Math.min(y, ly), y1: Math.max(y, ly) };
+      const run = { x0: x, x1: right, y0: ly, y1: ly };
+      if (!clear(drop) || !clear(run)) continue;
+      boxes.push(drop, { ...run, y0: ly - dpr, y1: ly + dpr });
+      out[k] = ly;
+      break;
+    }
+  }
+  return out;
+}

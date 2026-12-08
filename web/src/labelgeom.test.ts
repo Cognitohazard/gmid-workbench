@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { drawnPath, pathHitsBox, segmentHitsBox } from './labelgeom';
+import { drawnPath, edgeLanes, pathHitsBox, segmentHitsBox } from './labelgeom';
 
 const box = { x0: 10, x1: 20, y0: 10, y1: 20 };
 
@@ -27,5 +27,34 @@ describe('pathHitsBox', () => {
   it('finds a polyline any of whose segments crosses the box', () => {
     expect(pathHitsBox(drawnPath([0, 0, 5, 30, 30, 0]), box)).toBe(true);
     expect(pathHitsBox(drawnPath([0, 0, 30, 0, 30, 30]), box)).toBe(false);
+  });
+});
+
+describe('edgeLanes', () => {
+  const plot = { top: 0, bottom: 200, right: 300, dpr: 1 };
+  it('steps a leader in from the edge, below a label in its way', () => {
+    const boxes = [{ x0: 100, x1: 200, y0: 1, y1: 12 }];
+    const [ly] = edgeLanes([{ x: 50, y: 0, up: true }], boxes, plot);
+    expect(ly).toBeGreaterThanOrEqual(12 + 2);
+  });
+  it('takes the edge-most lane where nothing is in the way, at least 3 px inside', () => {
+    expect(edgeLanes([{ x: 50, y: 200, up: false }], [], plot)).toEqual([197]);
+  });
+  it('nests two leaders from one edge, the rightmost outermost, sharing no run', () => {
+    const [a, b] = edgeLanes(
+      [
+        { x: 100, y: 0, up: true },
+        { x: 200, y: 0, up: true },
+      ],
+      [],
+      plot,
+    );
+    expect(b).toBe(3);
+    expect(a).not.toBeNull();
+    expect(a!).toBeGreaterThan(b! + 2);
+  });
+  it('gives no lane where none is clear', () => {
+    const wall = [{ x0: 0, x1: 300, y0: 1, y1: 199 }];
+    expect(edgeLanes([{ x: 50, y: 0, up: true }], wall, plot)).toEqual([null]);
   });
 });

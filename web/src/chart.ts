@@ -2,7 +2,7 @@
 // Svelte only calls create / setData / destroy — so the 60 Hz render + cursor
 // path is framework-free. uPlot's own CSS must be imported or it won't lay out.
 import uPlot from 'uplot';
-import { drawnPath, pathHitsBox, type DrawnPath, type LabelBox } from './labelgeom';
+import { drawnPath, edgeLanes, pathHitsBox, type DrawnPath, type LabelBox } from './labelgeom';
 import type { AlignedData, Options, Series } from 'uplot';
 import { formatAxisTicks, formatPlainTicks, formatTick, plainNumber } from '@gmid/mostab-core';
 import 'uplot/dist/uPlot.min.css';
@@ -848,39 +848,32 @@ export class ChartAdapter {
     }[] = [];
 
     // The gutter: set apart by the least movement, each joined to its exit by a leader where it
-    // moved. A label sent from an edge is joined along that edge to the plot's corner and out to
-    // its name, so its leader crosses no label inside the plot.
+    // moved; one sent from an edge, by its route.
     placeApart(gutter, gap, topY + gap / 2, bottomY - gap / 2);
     const x0 = right + 6 * dpr;
     const maxText = (END_LABEL_MAX_GUTTER - 26) * dpr;
     ctx.textAlign = 'left';
-    /** A gutter leader from an edge exit: in from the edge to the nearest lane, at least 3 px
-     *  inside, where it runs to the plot's right side clear of every label and earlier leader,
-     *  then out to its name. Off the edge itself, it is not taken for a line clipped there. */
-    const edgeRoute = (exitX: number, exitY: number, y: number): number[] => {
-      const up = exitY <= topY + 1;
-      const pad = 2 * dpr;
-      const clear = (x0s: number, y0s: number, x1s: number, y1s: number): boolean =>
-        !boxes.some(
-          (b) =>
-            Math.min(x0s, x1s) < b.x1 + pad &&
-            b.x0 - pad < Math.max(x0s, x1s) &&
-            Math.min(y0s, y1s) < b.y1 + pad &&
-            b.y0 - pad < Math.max(y0s, y1s),
-        );
-      let ly = up ? topY + 3 * dpr : bottomY - 3 * dpr;
-      for (let off = 3 * dpr; off < bbox.height / 2; off += dpr) {
-        const cand = up ? topY + off : bottomY - off;
-        if (clear(exitX, exitY, exitX, cand) && clear(exitX, cand, right, cand)) {
-          ly = cand;
-          break;
-        }
-      }
-      // Later leaders keep off this one's run.
-      boxes.push({ x0: exitX, x1: right, y0: ly - dpr, y1: ly + dpr });
-      return [exitX, exitY, exitX, ly, right, ly, x0 - 2 * dpr, y];
-    };
-    for (const { i, exitX, exitY, y, clip, note } of gutter) {
+    // Gutter leaders from an edge exit run in lanes inside the plot (edgeLanes); where no lane is
+    // clear, the leader keeps to the edge, which no label inside the plot reaches.
+    const fromEdges = gutter.filter((r) => !r.note && r.exitX < right - 1);
+    const lanes = edgeLanes(
+      fromEdges.map((r) => ({ x: r.exitX, y: r.exitY, up: r.exitY <= topY + 1 })),
+      boxes,
+      { top: topY, bottom: bottomY, right, dpr },
+    );
+    const routes = new Map<Row, number[]>(
+      fromEdges.map((r, k) => {
+        const ly = lanes[k];
+        return [
+          r,
+          ly == null
+            ? [r.exitX, r.exitY, right, r.exitY]
+            : [r.exitX, r.exitY, r.exitX, ly, right, ly],
+        ];
+      }),
+    );
+    for (const row of gutter) {
+      const { i, exitX, exitY, y, clip, note } = row;
       if (note) {
         words(fitText(ctx, clip ?? '', maxText), x0 + 16 * dpr, y, true);
         const named = placed[placed.length - 1];
@@ -889,7 +882,9 @@ export class ChartAdapter {
       }
       const fromEdge = exitX < right - 1;
       const leader = fromEdge || Math.abs(y - exitY) > 2 * dpr;
-      const route = fromEdge ? edgeRoute(exitX, exitY, y) : [right, exitY, x0 - 2 * dpr, y];
+      const route = fromEdge
+        ? [...routes.get(row)!, x0 - 2 * dpr, y]
+        : [right, exitY, x0 - 2 * dpr, y];
       if (leader) leaderTo(i, ...route);
       swatch(i, x0, y);
       ctx.fillStyle = this.tok.ink;
