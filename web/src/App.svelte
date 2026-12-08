@@ -1927,7 +1927,7 @@
     <!-- The conditions the active device is characterized at: the one the bench reads is ringed,
          the nominal is starred, and a click reads another. The last chip's menu designates the
          nominal and opens the conditions of every loaded table. -->
-    <span class="hgrp" data-header-conditions>
+    <span class="hgrp" role="group" aria-labelledby="conditions-label" data-header-conditions>
       <span class="hlab" id="conditions-label">Conditions</span>
       <Help text={CONTROL_HELP.deviceConditions} />
       {#each primaryDevice.conditions as t (tableUid(t))}
@@ -2013,7 +2013,8 @@
         class="btn"
         onclick={() => fileInput?.click()}
         title="load mostab .csv characterization tables (several at once — one per corner), or a design-sheet .json"
-        data-load>Load tables</button
+        aria-label="Load tables"
+        data-load>Load<span class="wide"> tables</span></button
       >
       <input
         bind:this={fileInput}
@@ -2618,6 +2619,35 @@
        toolbar items never slide under it. */
     padding: 0.25rem 3rem 0.25rem 0.75rem;
     border-bottom: 1px solid var(--rule);
+  }
+  /* At phone width the header is two lines, as the design draws it: the title, Load and the
+     process on the first (the gear keeps its corner), the condition chips on the second. The
+     labels and their help step aside; each control keeps its name for assistive technology. */
+  @media (max-width: 600px) {
+    header {
+      gap: 0.375rem 0.5rem;
+    }
+    header > .vr,
+    header > .grow,
+    header :global(.lab),
+    .hgrp > .hlab,
+    .hgrp > :global(.help),
+    .wide {
+      display: none;
+    }
+    h1 {
+      order: 0;
+    }
+    .loadgroup {
+      order: 1;
+    }
+    header > :global([data-process-switch]) {
+      order: 2;
+    }
+    .hgrp {
+      order: 3;
+      flex-basis: 100%;
+    }
   }
   h1 {
     font-size: 0.875rem;
