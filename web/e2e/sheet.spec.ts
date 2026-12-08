@@ -15,6 +15,7 @@ import {
   openSettings,
   closeSettings,
   qaList,
+  deviceDetails,
 } from './helpers';
 
 const SCREENS = 'e2e/__screens__';
@@ -1462,13 +1463,11 @@ test('discoverability: device bar counts from the first import, child picker lab
   await expect(child.locator('.dsel').first()).toBeVisible();
 
   // The active-device label opens a provenance readout with the table's identity.
-  // The provenance is at the end of the QA list, one click open.
-  const qa = page.locator('[data-qa]');
-  if ((await qa.locator('[data-qa-toggle]').getAttribute('aria-expanded')) !== 'true')
-    await qa.locator('[data-qa-toggle]').click();
-  await expect(qa.locator('[data-provenance]')).toBeVisible();
-  await expect(qa.locator('[data-provenance]')).toContainText('device');
-  await expect(qa.locator('[data-provenance]')).toContainText('nmos_demo');
+  // The provenance is under "details" beside the viewer's device select, one click open.
+  const details = await deviceDetails(page);
+  await expect(details).toBeVisible();
+  await expect(details).toContainText('device');
+  await expect(details).toContainText('nmos_demo');
 });
 
 test('operating range: chips report each range end; an end the solve cannot reach is no answer, with the reason', async ({

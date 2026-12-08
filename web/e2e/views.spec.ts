@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { test, expect } from '@playwright/test';
-import { confirmImport, loadDemo } from './helpers';
+import { confirmImport, loadDemo, deviceDetails } from './helpers';
 
 // The chrome above the content: the QA summary, the app's view tabs, and Load as a button.
 
@@ -81,9 +81,8 @@ test('the QA summary stays one line when several tables have findings; opened, i
     return r.getBoundingClientRect().x;
   });
   expect(Math.abs(text - left)).toBeLessThan(2);
-  const prov = qa.locator('[data-provenance]');
-  expect(Math.abs((await prov.boundingBox())!.x - left)).toBeLessThan(2);
-  expect((await prov.boundingBox())!.height).toBeLessThanOrEqual(40);
+  // The table's provenance is not in the QA block.
+  await expect(qa.locator('[data-provenance]')).toHaveCount(0);
   // It moves the views down only while it is open.
   expect((await tabs.boundingBox())!.y).toBeGreaterThan(below);
   await toggle.click();
@@ -198,10 +197,15 @@ test('a table QA finds nothing in reads clean, closed, and opens to its provenan
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await expect(qa.locator('.qalist')).toBeHidden();
   await expect(qa.locator('.g').first()).toHaveText('✓');
-  // Open, it lists no finding, only where the table came from.
+  // Open, it says there is no finding; where the table came from is under the viewer's details.
   await toggle.click();
-  await expect(qa.locator('.qalist .w')).toHaveCount(0);
-  await expect(qa.locator('[data-provenance]')).toContainText('nmos_clean');
+  await expect(qa.locator('.qalist [data-rule]')).toHaveCount(0);
+  await expect(qa.locator('[data-qa-none]')).toBeVisible();
+  await expect(qa.locator('[data-provenance]')).toHaveCount(0);
+  // Closed until clicked, beside the device select.
+  await expect(page.locator('[data-device-details]')).not.toHaveAttribute('open');
+  await expect(page.locator('[data-device-details] [data-provenance]')).toBeHidden();
+  await expect(await deviceDetails(page)).toContainText('nmos_clean');
 });
 
 test('closed, the QA summary marks an error as an error, counts each severity, and a phone still shows the count', async ({

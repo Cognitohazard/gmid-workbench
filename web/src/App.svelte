@@ -1547,6 +1547,7 @@
   let qaOpen = $state(false);
   let fileInput = $state<HTMLInputElement>();
   let dashMenu = $state<HTMLDetailsElement>();
+  let devDetails = $state<HTMLDetailsElement>();
   /** A bias typed past the end of the tables' sweep, and the end it reads instead: said beside
    *  the field while that value stands. */
   let biasClamps = $state<Record<string, { typed: number; at: number; end: 'top' | 'bottom' }>>({});
@@ -1927,11 +1928,16 @@
       dashMenu.open = false;
       dashMenu.querySelector('summary')?.focus();
     }
+    if (devDetails?.open) {
+      devDetails.open = false;
+      devDetails.querySelector('summary')?.focus();
+    }
   }}
   onpointerdown={(e) => {
     const t = e.target instanceof Element ? e.target : null;
     if (condMenu && !t?.closest('.condmenu')) condMenu = false;
     if (dashMenu?.open && !(t && dashMenu.contains(t))) dashMenu.open = false;
+    if (devDetails?.open && !(t && devDetails.contains(t))) devDetails.open = false;
   }}
 />
 
@@ -2230,7 +2236,8 @@
   <div class="qa error">not imported — {importError}</div>
 {/if}
 {#if device}
-  <!-- The QA summary: one line, opened on click to the findings and the table's provenance. -->
+  <!-- The QA summary: one line, opened on click to the findings. Where the table came from is
+       under "details" beside the viewer's device select. -->
   {@const n = qaItems.length}
   <div class="qa sum" class:open={qaOpen} data-qa>
     <button
@@ -2239,7 +2246,7 @@
       aria-expanded={qaOpen}
       aria-controls="qa-list"
       onclick={() => (qaOpen = !qaOpen)}
-      title={`${qaSummary} — the active table's QA findings and where it came from`}
+      title={`${qaSummary} — the QA findings of the bench`}
       data-qa-toggle
     >
       <span class="tw" aria-hidden="true">{qaOpen ? '▾' : '▸'}</span>
@@ -2262,6 +2269,9 @@
       <span class="qahint">{qaOpen ? 'click to close' : 'click to open'}</span>
     </button>
     <div id="qa-list" class="qalist" hidden={!qaOpen}>
+      {#if !qaItems.length}<span class="w none" data-qa-none
+          >No findings for the table read now.</span
+        >{/if}
       {#each qaLines(qaItems) as l (l.rule + l.html)}<span
           class="w {l.severity}"
           data-rule={l.rule}
@@ -2276,44 +2286,6 @@
           title="make this the active table"
           data-qa-other>{deviceKey(o.t.table)}: {qaCountText(o.t.warnings)}</button
         >{/each}
-      <!-- Where the active table came from: a field its file did not declare is the importer's
-           default, and says so. -->
-      <dl class="prov" data-provenance>
-        <!-- A field the file did not declare is the importer's default, and says so. -->
-        <dt>device</dt>
-        <dd>
-          {device.id.device}{assumedMark(device, 'device', 'no # device:, named after the file')}
-        </dd>
-        <dt>from</dt>
-        <dd data-source>{provenanceOf(device) || 'no provenance declared'}</dd>
-        {#each Object.entries(conditionOf(device.id)) as [name, value] (name)}
-          {#if name === 'temp'}
-            <dt>temp</dt>
-            <dd data-temp>
-              {value}°C{assumedMark(device, 'temp', tempUnread(device) ?? 'no # temp:')}
-            </dd>
-          {:else}
-            <dt>{name}</dt>
-            <dd>{value}{assumedMark(device, name, `no # ${name}:`)}</dd>
-          {/if}
-        {/each}
-        {#if device.meta.W !== undefined}<dt>char. W</dt>
-          <dd>{formatQuantity(device.meta.W, 'm')}</dd>{/if}
-        {#if device.meta.simulator}<dt>simulator</dt>
-          <dd>{device.meta.simulator}</dd>{/if}
-        {#if device.meta.date}<dt>date</dt>
-          <dd>{device.meta.date}</dd>{/if}
-        {#if device.meta.polarity}<dt>polarity</dt>
-          <dd>{device.meta.polarity.device === 'p' ? 'p-channel' : 'n-channel'}</dd>{/if}
-        <dt>noise</dt>
-        <dd data-noise title={CONTROL_HELP.noiseSource}>
-          {deviceNoise}
-        </dd>
-        {#each Object.entries(device.meta.extra ?? {}) as [k, v]}
-          <dt>{k}</dt>
-          <dd>{v}</dd>
-        {/each}
-      </dl>
     </div>
   </div>
 {/if}
@@ -2376,6 +2348,48 @@
           >{/each}
       </select>
     </label>
+    <!-- Where the table shown came from: its condition, how and when it was characterized, and
+         each field its file did not declare, which is the importer's default and says so. Closed
+         until clicked, so the row stays one line. -->
+    <details class="devdetails" data-device-details bind:this={devDetails}>
+      <summary class="btn" title="where the table shown came from">details</summary>
+      <dl class="prov" data-provenance>
+        <!-- A field the file did not declare is the importer's default, and says so. -->
+        <dt>device</dt>
+        <dd>
+          {device.id.device}{assumedMark(device, 'device', 'no # device:, named after the file')}
+        </dd>
+        <dt>from</dt>
+        <dd data-source>{provenanceOf(device) || 'no provenance declared'}</dd>
+        {#each Object.entries(conditionOf(device.id)) as [name, value] (name)}
+          {#if name === 'temp'}
+            <dt>temp</dt>
+            <dd data-temp>
+              {value}°C{assumedMark(device, 'temp', tempUnread(device) ?? 'no # temp:')}
+            </dd>
+          {:else}
+            <dt>{name}</dt>
+            <dd>{value}{assumedMark(device, name, `no # ${name}:`)}</dd>
+          {/if}
+        {/each}
+        {#if device.meta.W !== undefined}<dt>char. W</dt>
+          <dd>{formatQuantity(device.meta.W, 'm')}</dd>{/if}
+        {#if device.meta.simulator}<dt>simulator</dt>
+          <dd>{device.meta.simulator}</dd>{/if}
+        {#if device.meta.date}<dt>date</dt>
+          <dd>{device.meta.date}</dd>{/if}
+        {#if device.meta.polarity}<dt>polarity</dt>
+          <dd>{device.meta.polarity.device === 'p' ? 'p-channel' : 'n-channel'}</dd>{/if}
+        <dt>noise</dt>
+        <dd data-noise title={CONTROL_HELP.noiseSource}>
+          {deviceNoise}
+        </dd>
+        {#each Object.entries(device.meta.extra ?? {}) as [k, v]}
+          <dt>{k}</dt>
+          <dd>{v}</dd>
+        {/each}
+      </dl>
+    </details>
     {#each shownBiasAxes as a (a.name)}
       {@const lo = a.values[0]}
       {@const hi = a.values[a.values.length - 1]}
@@ -2844,22 +2858,51 @@
   .grow {
     flex: 1 1 auto;
   }
-  /* The active table's provenance, at the end of the open QA list: one wrapping line of name and
-     value pairs, so it reads as a note and not as a table in the block. */
+  /* The table shown's provenance, opened from "details" beside the device select: a small panel
+     of names and values over the charts. */
+  .devdetails {
+    position: relative;
+  }
+  .devdetails > summary {
+    list-style: none;
+  }
+  .devdetails > summary::-webkit-details-marker {
+    display: none;
+  }
   .prov {
-    display: flex;
-    flex-wrap: wrap;
-    flex-basis: 100%;
-    gap: 0 0.3rem;
-    margin: var(--s-1) 0 0;
+    position: absolute;
+    left: 0;
+    top: calc(100% + 4px);
+    z-index: 6;
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 0.15rem 0.7rem;
+    min-width: 16rem;
+    max-width: min(28rem, calc(100vw - 2rem));
+    margin: 0;
+    padding: var(--s-2) var(--s-3);
     font-size: 0.8125rem;
+    background: var(--bg);
+    border: 1px solid var(--field-edge);
+    border-radius: 6px;
+    box-shadow: 0 4px 14px var(--shadow);
   }
   .prov dt {
     color: var(--faint);
   }
   .prov dd {
-    margin: 0 0.6rem 0 0;
+    margin: 0;
     overflow-wrap: anywhere;
+  }
+  @media (max-width: 600px) {
+    .prov {
+      position: fixed;
+      left: 16px;
+      right: 16px;
+      top: auto;
+      min-width: 0;
+      max-width: none;
+    }
   }
   .btn {
     cursor: pointer;
@@ -2919,6 +2962,9 @@
   .qalist .w {
     display: block;
     flex-basis: 100%;
+  }
+  .qalist .w.none {
+    color: var(--muted);
   }
   .qalist .w .g {
     color: var(--near);

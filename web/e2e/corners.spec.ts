@@ -22,6 +22,7 @@ import {
   storedRows,
   tablesChecked,
   overlayChoices,
+  deviceDetails,
 } from './helpers';
 
 const SCREENS = 'e2e/__screens__';
@@ -91,7 +92,7 @@ test('device conditions: two conditions of one device group as one entry, with a
   await expect(conditionChip(page, 'tt')).toHaveAttribute('title', /demo-ekv/);
   await expect(conditionChip(page, 'ss@-40')).toHaveAttribute('title', /demo-ekv/);
   await selectCondition(page, 'ss@-40');
-  await expect(page.locator('[data-provenance]')).toContainText('demo-ekv');
+  await expect(await deviceDetails(page)).toContainText('demo-ekv');
 
   // Pinning the condition the rule had already chosen is still a bench statement, and the chip
   // must stop crediting the rule for it — the two differ only in who chose, which is the whole
@@ -844,12 +845,13 @@ test('a table with no # temp: header reads as an assumed 27 °C wherever it is s
   });
   await confirmImport(page);
 
-  // The header's identity, its provenance and its noise line say the temperature was assumed,
+  // The QA line's identity, the device details and their noise line say the temperature was assumed,
   // and QA says so at import.
   const header = page.locator('[data-qa]');
   await expect(header.locator('[data-device]')).toHaveText('nmos_demo · tt · 27°C (assumed)');
-  await expect(header.locator('[data-temp]')).toContainText('27°C (assumed: no # temp:)');
-  await expect(header.locator('[data-noise]')).toContainText('at 27 °C (assumed)');
+  const details = await deviceDetails(page);
+  await expect(details.locator('[data-temp]')).toContainText('27°C (assumed: no # temp:)');
+  await expect(details.locator('[data-noise]')).toContainText('at 27 °C (assumed)');
   await expect(page.locator('.qa [data-rule="no-temp"]').first()).toBeAttached();
 
   // So does a sizing on it.
