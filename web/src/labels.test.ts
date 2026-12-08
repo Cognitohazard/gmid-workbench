@@ -35,21 +35,28 @@ describe('rowLabels', () => {
     expect(l.get('I_q')?.plain).toBe('Iq');
   });
 
-  it('gives no two rows the same name, falling back to the scripting name', () => {
-    // Two names that would read alike: each then carries its scripting name.
-    const names = ['gm_in', 'gm__in', 'in__gm', 'a__b__vgs', 'vgs_b', 'x', 'X'];
+  it('gives no two rows the same name, and never a scripting name', () => {
+    const names = ['gm_in', 'gm__in', 'in__gm', 'a__b__vgs', 'vgs_b', 'x', 'X', 'y_1', 'y__1'];
     const l = rowLabels(names);
-    const plain = names.map((n) => l.get(n)?.plain);
+    const plain = names.map((n) => l.get(n)?.plain ?? '');
     expect(new Set(plain).size).toBe(names.length);
     expect(l.get('a__b__vgs')?.plain).toBe('VGS of a.b');
+    for (const p of plain) expect(p).not.toMatch(/__/);
   });
 
   it('reads a requirement by its words, and keeps names apart from the words', () => {
-    const words = (n: string) => (n === 'gain-spec' ? 'gain' : n === 'g2' ? 'gain' : undefined);
+    const words = (n: string) =>
+      n === 'gain-spec' || n === 'g2' || n === 'in.gain' ? 'gain' : undefined;
     const l = rowLabels(['gain-spec', 'g2', 'Av', 'x<y'], words);
     expect(l.get('Av')?.plain).toBe('Av');
-    expect(l.get('gain-spec')?.plain).toBe('gain (gain-spec)');
-    expect(l.get('g2')?.plain).toBe('gain (g2)');
+    // Both read 'gain': the role in words, then a number, never the scripting name.
+    expect(l.get('gain-spec')?.plain).toBe('gain (result) 1');
+    expect(l.get('g2')?.plain).toBe('gain (result) 2');
+    const r = rowLabels(['gain-spec', 'in.gain'], words, (n) =>
+      n.includes('.') ? 'check of a block' : 'requirement',
+    );
+    expect(r.get('gain-spec')?.plain).toBe('gain (requirement)');
+    expect(r.get('in.gain')?.plain).toBe('gain (check of a block)');
     expect(l.get('x<y')?.html).toBe('x&lt;y');
   });
 });
