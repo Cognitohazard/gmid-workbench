@@ -270,7 +270,7 @@ test('import screen: changing a nominal, chosen condition moves the designation 
   await expect(chip('tt').locator('.dnom')).toHaveText('★ nominal');
   await page.getByRole('button', { name: '+ sheet' }).click();
   const sp = page.locator('.grid .panel').last();
-  await sp.locator('[data-corner-conditions]').selectOption('chosen');
+  await sp.locator('[data-corner-conditions] [data-mode="chosen"]').click();
   await expect(sp.locator('[data-corner-condition="tt"] input')).toBeChecked();
   const before = await storedN(page, 2);
   const oldKey = before.find((t) => t.condition.corner === 'tt')!.key;

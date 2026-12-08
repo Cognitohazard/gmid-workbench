@@ -100,7 +100,13 @@ test('SPICE export: an undetermined design is refused, with the engine’s reaso
   await vds.fill('1.5');
   await vds.blur();
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
-  const reason = await sp.locator('[data-verdict-reason]').innerText();
+  // The panel's reason, line by line: the lead's lines and those behind its "why" (the lead also
+  // says where the verdict was asked, which the dialog states in its own header).
+  const reason = (
+    await sp
+      .locator('[data-verdict-reason] .sl, [data-verdict-reason] [data-why] > p:not(.snotev)')
+      .allTextContents()
+  ).join(' ');
 
   await sp.locator('.sexpmenu summary').click();
   await sp.locator('[data-spice-open]').click();

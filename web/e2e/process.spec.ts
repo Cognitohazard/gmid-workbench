@@ -282,7 +282,7 @@ test('the chosen conditions keep only those the new process holds, and come back
   await load(page, ...A, 'proc-b-nmos', 'proc-b-pmos');
   await otaOnPmos(page);
   const corners = page.locator('.grid .panel').last().locator('[data-corners]');
-  await corners.locator('[data-corner-conditions]').selectOption('chosen');
+  await corners.locator('[data-corner-conditions] [data-mode="chosen"]').click();
   const ss = corners.locator('[data-corner-condition="ss@-40"] input');
   await ss.check();
   await expect(ss).toBeChecked();
