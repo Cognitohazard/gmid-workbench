@@ -237,15 +237,15 @@ describe('analyzeStructure', () => {
         expect(r.over).toEqual([]);
         expect(r.under).toEqual([]);
         expect(r.sets).toEqual([
-          { params: ['p:V_tail', 'p:out_share'], relations: ['c:V_tail', 'c:out_share'] },
+          { params: ['p:V_tail', 'p:mir_err'], relations: ['c:V_tail', 'c:mir_err'] },
         ]);
         expect(r.depends).toEqual({
-          'c:V_tail': ['p:V_tail', 'p:out_share'],
-          'c:out_share': ['p:V_tail', 'p:out_share'],
+          'c:V_tail': ['p:V_tail', 'p:mir_err'],
+          'c:mir_err': ['p:V_tail', 'p:mir_err'],
         });
         expect(r.pairing).toEqual({
-          'c:V_tail': 'p:V_tail+p:out_share',
-          'c:out_share': 'p:V_tail+p:out_share',
+          'c:V_tail': 'p:V_tail+p:mir_err',
+          'c:mir_err': 'p:V_tail+p:mir_err',
         });
       }
     });
@@ -335,7 +335,7 @@ describe('under an assumption', () => {
         assume: ['no-channel-length-modulation'],
       });
       expect(r.assume).toEqual(['no-channel-length-modulation']);
-      expect(r.sets.map((s) => s.params)).toEqual([['p:out_share'], ['p:V_tail']]);
+      expect(r.sets.map((s) => s.params)).toEqual([['p:mir_err'], ['p:V_tail']]);
       // The pair's gate voltage no longer reads its drain voltage; the body bias it still reads.
       const vgs = relation(r, 't:in.vgs').reads;
       expect(vgs).not.toContain('d:in.vds');
@@ -345,7 +345,7 @@ describe('under an assumption', () => {
 
   it('without body effect nothing changes: the loop runs through the drain voltages', () => {
     expect(chain('otas/five-transistor-ota.json', 'size', ['no-body-effect'])).toEqual([
-      ['p:V_tail', 'p:out_share'],
+      ['p:V_tail', 'p:mir_err'],
     ]);
   });
 
@@ -353,7 +353,7 @@ describe('under an assumption', () => {
     const r = analyzeStructure(five, { refs: REFS, assume: ['ideal-mirrors'] });
     expect(relation(r, 't:tail.id').reads).toEqual(['d:tail.id', 'd:bias.id']);
     expect(relation(r, 't:ld.id').reads).toEqual(['d:ld.id', 'd:ldr.id']);
-    expect(r.sets.map((s) => s.params)).toEqual([['p:out_share'], ['p:V_tail']]);
+    expect(r.sets.map((s) => s.params)).toEqual([['p:mir_err'], ['p:V_tail']]);
   });
 
   it('every loop in the library runs through a mirror drain-voltage error: one assumption makes each a chain', () => {
@@ -467,8 +467,8 @@ const CENSUS: readonly string[] = [
   'otas/degenerated-differential-pair [verify] solved 1; over 0, under 0; loops []; cycles 0; unresolved 0; defaulted 6; order V_tail',
   'otas/differential-pair-tail [size] solved 1; over 0, under 0; loops []; cycles 0; unresolved 0; defaulted 5; order V_tail',
   'otas/differential-pair-tail [verify] solved 1; over 0, under 0; loops []; cycles 0; unresolved 0; defaulted 5; order V_tail',
-  'otas/five-transistor-ota [size] solved 2; over 0, under 0; loops [2]; cycles 0; unresolved 0; defaulted 7; order V_tail+out_share',
-  'otas/five-transistor-ota [verify] solved 2; over 0, under 0; loops [2]; cycles 0; unresolved 0; defaulted 7; order V_tail+out_share',
+  'otas/five-transistor-ota [size] solved 2; over 0, under 0; loops [2]; cycles 0; unresolved 0; defaulted 7; order V_tail+mir_err',
+  'otas/five-transistor-ota [verify] solved 2; over 0, under 0; loops [2]; cycles 0; unresolved 0; defaulted 7; order V_tail+mir_err',
   'otas/folded-cascode-ota [size] solved 7; over 0, under 0; loops [4]; cycles 0; unresolved 0; defaulted 15; order V_fold V_c V_bp V_tail+V_fold_r+V_c_r+out_share',
   'otas/folded-cascode-ota [verify] solved 7; over 0, under 0; loops [6]; cycles 0; unresolved 0; defaulted 15; order V_bp V_tail+V_fold+V_c+V_fold_r+V_c_r+out_share',
   'otas/gain-boosted-cascode-ota [size] solved 3; over 0, under 0; loops []; cycles 0; unresolved 0; defaulted 20; order V_tail V_ar V_br',
@@ -509,8 +509,8 @@ const CENSUS_UNDER: Readonly<
     'multistage/two-stage-miller-ota [verify] solved 2; over 0, under 0; loops []; cycles 0; unresolved 0; defaulted 12; order out_share V_tail',
     'otas/current-mirror-ota [size] solved 3; over 0, under 0; loops []; cycles 0; unresolved 0; defaulted 8; order out_share V_tail V_nmir',
     'otas/current-mirror-ota [verify] solved 3; over 0, under 0; loops []; cycles 0; unresolved 0; defaulted 8; order out_share V_tail V_nmir',
-    'otas/five-transistor-ota [size] solved 2; over 0, under 0; loops []; cycles 0; unresolved 0; defaulted 7; order out_share V_tail',
-    'otas/five-transistor-ota [verify] solved 2; over 0, under 0; loops []; cycles 0; unresolved 0; defaulted 7; order out_share V_tail',
+    'otas/five-transistor-ota [size] solved 2; over 0, under 0; loops []; cycles 0; unresolved 0; defaulted 7; order mir_err V_tail',
+    'otas/five-transistor-ota [verify] solved 2; over 0, under 0; loops []; cycles 0; unresolved 0; defaulted 7; order mir_err V_tail',
     'otas/folded-cascode-ota [size] solved 7; over 0, under 0; loops []; cycles 0; unresolved 0; defaulted 15; order V_fold V_c out_share V_c_r V_fold_r V_tail V_bp',
     'otas/folded-cascode-ota [verify] solved 7; over 0, under 0; loops []; cycles 0; unresolved 0; defaulted 15; order out_share V_fold V_c_r V_fold_r V_tail V_c V_bp',
     'otas/telescopic-cascode-ota [size] solved 6; over 0, under 0; loops []; cycles 0; unresolved 0; defaulted 14; order V_a V_b out_share V_br V_ar V_tail',
@@ -525,8 +525,8 @@ const CENSUS_UNDER: Readonly<
     'multistage/two-stage-miller-ota [verify] solved 2; over 0, under 0; loops []; cycles 0; unresolved 0; defaulted 12; order out_share V_tail',
     'otas/current-mirror-ota [size] solved 3; over 0, under 0; loops []; cycles 0; unresolved 0; defaulted 8; order out_share V_tail V_nmir',
     'otas/current-mirror-ota [verify] solved 3; over 0, under 0; loops []; cycles 0; unresolved 0; defaulted 8; order out_share V_tail V_nmir',
-    'otas/five-transistor-ota [size] solved 2; over 0, under 0; loops []; cycles 0; unresolved 0; defaulted 7; order out_share V_tail',
-    'otas/five-transistor-ota [verify] solved 2; over 0, under 0; loops []; cycles 0; unresolved 0; defaulted 7; order out_share V_tail',
+    'otas/five-transistor-ota [size] solved 2; over 0, under 0; loops []; cycles 0; unresolved 0; defaulted 7; order mir_err V_tail',
+    'otas/five-transistor-ota [verify] solved 2; over 0, under 0; loops []; cycles 0; unresolved 0; defaulted 7; order mir_err V_tail',
     'otas/folded-cascode-ota [size] solved 7; over 0, under 0; loops []; cycles 0; unresolved 0; defaulted 15; order out_share V_tail V_fold V_c V_fold_r V_c_r V_bp',
     'otas/folded-cascode-ota [verify] solved 7; over 0, under 0; loops []; cycles 0; unresolved 0; defaulted 15; order out_share V_tail V_fold V_c V_fold_r V_c_r V_bp',
     'otas/telescopic-cascode-ota [size] solved 6; over 0, under 0; loops []; cycles 0; unresolved 0; defaulted 14; order out_share V_tail V_a V_b V_ar V_br',

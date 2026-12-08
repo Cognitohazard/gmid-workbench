@@ -658,16 +658,16 @@ describe('a member of a set whose search failed where the others were held', () 
     expect(tail?.status).toBe('failed');
     if (tail?.status !== 'failed') return;
     expect(tail.cause.kind).not.toBe('did-not-settle');
-    expect(setOf(tail.cause)?.map((m) => m.unknown)).toEqual(['V_tail', 'out_share']);
-    expect(search('out_share')).toMatchObject({
+    expect(setOf(tail.cause)?.map((m) => m.unknown)).toEqual(['V_tail', 'mir_err']);
+    expect(search('mir_err')).toMatchObject({
       status: 'withheld',
       on: [{ kind: 'search', name: 'V_tail', cause: tail.cause.kind }],
     });
     const lines = describeItem(tail).lines;
-    expect(lines).toContain('V_tail and out_share depend on each other.');
-    expect(
-      lines.some((l) => /^The engine held out_share at .* during this search\.$/.test(l)),
-    ).toBe(true);
+    expect(lines).toContain('V_tail and mir_err depend on each other.');
+    expect(lines.some((l) => /^The engine held mir_err at .* during this search\.$/.test(l))).toBe(
+      true,
+    );
     // Today's fields read it as the set not settling.
     expect(res.solve).toMatchObject({ kind: 'not-settled', why: 'member' });
     expect(res.verdict?.verdict).toBe('undetermined');
