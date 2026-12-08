@@ -27,7 +27,7 @@ test('sheet panel: checks, fields and warnings read in the designer’s words', 
   // A check whose left side is a formula reads as its label against its limit; the whole relation
   // opens with its note, on a click.
   const sat = sp.locator('.srules tr:has([data-note-toggle="input-sat-margin"])');
-  await expect(sat.locator('td.rel')).toHaveText('input headroom ≥ 100 mV');
+  await expect(sat.locator('td.rel')).toHaveText('input headroom ≥ 100\u00a0mV');
   await sat.locator('[data-note-toggle="input-sat-margin"]').click();
   await expect(sp.locator('[data-note="input-sat-margin"]')).toContainText('relation min(');
   // A check over a name reads as written.
@@ -48,7 +48,7 @@ test('sheet panel: checks, fields and warnings read in the designer’s words', 
 
   // The corners checkbox names each corner it counts: both ends and the design value.
   await expect(sp.locator('[data-corner-axis="CM_dc"]')).toHaveText(
-    'CM_dc at 1 V, 1.1 V (design) and 1.35 V',
+    'CM_dc at 1\u00a0V, 1.1\u00a0V (design) and 1.35\u00a0V',
   );
 });
 
@@ -63,10 +63,11 @@ test('sensitivity: the margin column names its unit and reads one way; values ca
   await expect(sens).toBeVisible({ timeout: 60_000 });
   // The limiting check is the offset, in volts: the head says so, and every cell is three
   // significant figures and a prefix.
-  await expect(sens.locator('[data-margin-head]')).toHaveText('margin (V), +1 %');
+  await expect(sens.locator('[data-margin-head]')).toHaveText('margin (V), +1\u00a0%');
   const steps = await sens.locator('td[data-margin-step]').allInnerTexts();
   expect(steps.length).toBeGreaterThan(0);
-  for (const s of steps.filter(Boolean)) expect(s).toMatch(/^(?:[+−][\d.]+( [fpnµmkMG])?|0\.00)$/);
+  for (const s of steps.filter(Boolean))
+    expect(s).toMatch(/^(?:[+−][\d.]+(\u00a0[fpnµmkMG])?|0\.00)$/);
   // Three figures in every cell, trailing zeros kept (+66.0 µ, not +66 µ); a zero reads 0.00.
   const moved = steps.filter((s) => s && s !== '0.00');
   for (const s of moved) expect(s.replace(/[^\d]/g, '').replace(/^0+/, '').length).toBe(3);
@@ -128,14 +129,14 @@ test('a feasible headline names each corner that gave no answer, and why', async
   // The clause names the tightest of the Requirements group — the offset, though a physical limit
   // (the common mode, +10 %) is nearer its own — in the designer's form, the label not opening it.
   await expect(lead).toContainText(
-    /^Feasible at tt: every requirement holds; the tightest is offset, 16\.17 mV against at most 20 mV, margin \+19 %\./,
+    /^Feasible at tt: every requirement holds at the design point; the tightest is offset, 16\.17\u00a0mV against at most 20\u00a0mV, margin \+19\u00a0%\./,
   );
   const tight = lead.locator('[data-tightest]');
   await expect(tight.locator('[data-ref="requirement::offset-spec"]')).toHaveText('offset');
   // The badge stays the verdict where the design was sized; the headline says the open corner.
   await expect(lead.locator('[data-open-corner]')).toHaveCount(1);
   await expect(lead.locator('[data-open-corner]')).toHaveText(
-    'At CM_dc = 1.7 V, the result is undetermined.',
+    'At CM_dc = 1.7\u00a0V, the result is undetermined.',
   );
   // The reason follows as a sentence of its own, in the engine's words.
   await expect(lead.locator('[data-open-reason]')).toHaveText(/^No value of V_tail .+\.$/);

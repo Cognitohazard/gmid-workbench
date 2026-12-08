@@ -32,7 +32,7 @@ test('the QA summary is one line that opens and closes on click', async ({ page 
   const line = qa.locator('.qalist .w[data-rule="no-saturation"]');
   await expect(line).toHaveCount(1);
   await expect(line).toHaveText(
-    'igds never falls along VDS at L = 180 nm, 500 nm, 1 µm, 2 µm: the device may not reach saturation',
+    'igds never falls along VDS at L = 180\u00a0nm, 500\u00a0nm, 1\u00a0µm, 2\u00a0µm: the device may not reach saturation',
   );
   await expect(line.locator('sub').first()).toHaveText('ds');
   await expect(qa.locator('.qalist')).not.toContainText('no-saturation');

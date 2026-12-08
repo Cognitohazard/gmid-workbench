@@ -1134,7 +1134,7 @@
   const marginWords = (m: number): string => {
     const p = pct(Math.abs(m)).replace('+', '');
     if (p === '—') return m < 0 ? 'misses its limit' : 'clears its limit';
-    if (p === '0 %') return m < 0 ? 'exactly misses its limit' : 'sits exactly on its limit';
+    if (p === '0\u00a0%') return m < 0 ? 'exactly misses its limit' : 'sits exactly on its limit';
     return m < 0 ? `misses its limit by ${p}` : `clears its limit by ${p}`;
   };
   /** Where a check is tightest, as its column writes it: the condition, and the range end when it
@@ -1920,7 +1920,7 @@
       ...styled,
       yRange: [-MARGIN_CLIP, MARGIN_CLIP],
       // A margin cut at the edge of the view says so beside its name.
-      clipNotes: { above: `above ${MARGIN_CLIP} %`, below: `below −${MARGIN_CLIP} %` },
+      clipNotes: { above: `above ${MARGIN_CLIP}\u00a0%`, below: `below −${MARGIN_CLIP}\u00a0%` },
     };
   });
   /** The key's groups, by kind (the chart draws its lines in the sheet's order of checks), each
@@ -3486,7 +3486,11 @@
             <b class="vw {wordClass(v)}">{capital(VERDICT_WORDS[v ?? 'not-calculated'])}</b
             >{verdictStamp}{#if lead.length}:
               {#each lead as l, k (k)}<span class="sl">{@render line(l)}</span
-                >{/each}{:else if v === 'feasible' || v === 'compliant'}: every requirement holds{#if v === 'feasible' && tightest};
+                >{/each}{:else if v === 'feasible' || v === 'compliant'}: every requirement holds{!openCorners.length
+                ? ''
+                : v === 'compliant'
+                  ? ' with its design values'
+                  : ' at the design point'}{#if v === 'feasible' && tightest};
                 <span data-tightest>{@render line(tightest)}</span>{/if}.{:else}.{/if}
             {#if v === 'feasible' || v === 'compliant'}{@render openCornerLines()}{/if}
           </p>
@@ -4411,7 +4415,7 @@
               worst margin at that corner{/if}.
           {/if}
           Above 0 the check passes; requirements are in colour, advisory checks grey and dashed, physical
-          limits thin ink; the view is cut at ±{MARGIN_CLIP} %.
+          limits thin ink; the view is cut at ±{MARGIN_CLIP}&nbsp;%.
         </div>
       {/if}
       {#if rangeCount && swept.range !== 'checked'}
@@ -4446,8 +4450,8 @@
             ><i style={swatchStyle(lineStyles[0])}></i>{curve.name}</span
           >{:else}
           <span class="kzero" data-key-zero
-            ><i class="zsw"></i>&nbsp;the band at 0 %: a check on its limit; above it, the check
-            passes</span
+            ><i class="zsw"></i>&nbsp;the band at 0&nbsp;%: a check on its limit; above it, the
+            check passes</span
           >
           {#each KEY_GROUPS as g (g.kind)}
             {@const members = swept.checks

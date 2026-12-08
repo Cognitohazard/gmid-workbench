@@ -131,7 +131,7 @@ test('settings: stored data deletes one table, a sheet, then everything, and non
   const rows = dlg.locator('[data-stored-row][data-stored="stored"]');
   await expect(rows).toHaveCount(2);
   for (const r of await rows.all())
-    await expect(r.locator('[data-stored-size]')).toHaveText(/^[\d.]+ [kMG]?B$/);
+    await expect(r.locator('[data-stored-size]')).toHaveText(/^[\d.]+\u00a0[kMG]?B$/);
   await expect(dlg.locator('[data-stored-sheet]')).toHaveCount(1);
   await expect(dlg.locator('[data-stored-key="gmid.devreg"]')).toBeVisible();
   await expect(dlg.locator('[data-stored-key="gmid.dash.v4"]')).toBeVisible();

@@ -92,6 +92,6 @@ export function typedValue(f: SpecFieldView, text: string): number {
 
 /** The line under a converted field: what was typed, and what the engine receives. */
 export function conversionText(f: SpecFieldView, si: number): string {
-  const engine = f.siUnit === 'V/V' ? `${formatQuantity(si)} V/V` : valueText(si, f.siUnit);
+  const engine = f.siUnit === 'V/V' ? `${formatQuantity(si)}\u00a0V/V` : valueText(si, f.siUnit);
   return `${f.word} ${valueText(si, f.siUnit, f.display)} = ${engine}`;
 }

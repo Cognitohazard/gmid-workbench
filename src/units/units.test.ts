@@ -137,12 +137,12 @@ describe('formatSI', () => {
 
 describe('formatTick', () => {
   it('sets the SI prefix off from the number by a space, and writes a bare number alone', () => {
-    expect(formatTick(0.01)).toBe('10 m');
-    expect(formatTick(1e8)).toBe('100 M');
+    expect(formatTick(0.01)).toBe('10 m');
+    expect(formatTick(1e8)).toBe('100 M');
     expect(formatTick(1)).toBe('1');
     expect(formatTick(0)).toBe('0');
-    expect(formatTick(-2.5e-6)).toBe('-2.5 µ');
-    expect(formatTick(1.23456e9)).toBe('1.23 G');
+    expect(formatTick(-2.5e-6)).toBe('-2.5 µ');
+    expect(formatTick(1.23456e9)).toBe('1.23 G');
   });
 });
 
@@ -155,16 +155,16 @@ describe('formatAxisTicks', () => {
       '1',
       '1.05',
     ]);
-    expect(formatAxisTicks([0, 2e-6, 4e-6, 6e-6])).toEqual(['0', '2 µ', '4 µ', '6 µ']);
-    expect(formatAxisTicks([500e-6, 750e-6, 1e-3])).toEqual(['0.5 m', '0.75 m', '1 m']);
-    expect(formatAxisTicks([-20e-3, 0, 20e-3])).toEqual(['-20 m', '0', '20 m']);
+    expect(formatAxisTicks([0, 2e-6, 4e-6, 6e-6])).toEqual(['0', '2 µ', '4 µ', '6 µ']);
+    expect(formatAxisTicks([500e-6, 750e-6, 1e-3])).toEqual(['0.5 m', '0.75 m', '1 m']);
+    expect(formatAxisTicks([-20e-3, 0, 20e-3])).toEqual(['-20 m', '0', '20 m']);
     expect(formatAxisTicks([1, NaN])).toEqual(['1', null]);
-    expect(formatAxisTicks([2.7e-17, 0.2, 0.4])).toEqual(['0', '200 m', '400 m']);
+    expect(formatAxisTicks([2.7e-17, 0.2, 0.4])).toEqual(['0', '200 m', '400 m']);
     // A column of measured values keeps its figures: 66.0, not 66.
     expect(formatAxisTicks([194e-6, 66e-6, 0.661e-6], 3, true)).toEqual([
-      '194 µ',
-      '66.0 µ',
-      '0.661 µ',
+      '194 µ',
+      '66.0 µ',
+      '0.661 µ',
     ]);
   });
 });
@@ -243,7 +243,7 @@ describe('parseSI', () => {
     expect(() => parseSI('5 mV')).toThrow(/takes no unit/);
     expect(() => parseSI('5 Hz', '1')).toThrow(/not an SI prefix/); // dimensionless
     expect(() => parseSI('1 k Hz', 'Hz')).toThrow(
-      /space between the prefix and the unit: write 1 kHz/,
+      /space between the prefix and the unit: write 1 kHz/,
     );
     expect(() => parseSI('1.2.3')).toThrow(/not an SI prefix/);
     expect(() => parseSI('1e307T')).toThrow(/too large/);

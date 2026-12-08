@@ -769,7 +769,7 @@
     }
     markInvalid(el, null);
     const include = values.slice(0, 32);
-    el.value = include.map((v) => valueText(v, famUnit)).join(', ');
+    el.value = include.map((v) => valueText(v, famUnit).replace(/\u00a0/g, ' ')).join(', ');
     onChange({ legend: { ...lg, include } });
   }
 </script>
@@ -933,7 +933,9 @@
               placeholder="include e.g. 0.5, 0.7"
               title="family values to always show"
               use:fieldMark={lg.include}
-              value={lg.include.map((v) => valueText(v, famUnit)).join(', ')}
+              value={lg.include
+                .map((v) => valueText(v, famUnit).replace(/\u00a0/g, ' '))
+                .join(', ')}
               onchange={(e) => commitIncludes(e.currentTarget, lg)}
             />
             <span class="of">{built.ov.famValues.length} total</span>

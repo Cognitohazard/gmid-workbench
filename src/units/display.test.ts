@@ -3,38 +3,38 @@ import { displayConversion, formatDisplay, parseDisplay, spellUnit } from './dis
 
 describe('display units', () => {
   it('shows a voltage gain in dB and reads it back', () => {
-    expect(formatDisplay(15, 'V/V', 'dB')).toBe('23.52 dB');
+    expect(formatDisplay(15, 'V/V', 'dB')).toBe('23.52 dB');
     expect(parseDisplay('23.5 dB', 'V/V', 'dB')).toBeCloseTo(14.96, 2);
     expect(parseDisplay('20', 'V/V', 'dB')).toBeCloseTo(10, 12);
   });
 
   it('offers dB only for a ratio', () => {
     expect(displayConversion('V', 'dB')).toBeUndefined();
-    expect(formatDisplay(0.5, 'V', 'dB')).toBe('500 mV');
+    expect(formatDisplay(0.5, 'V', 'dB')).toBe('500 mV');
   });
 
   it('fixes a prefix on the unit or on its denominator', () => {
-    expect(formatDisplay(5e6, 'V/s', 'V/µs')).toBe('5 V/µs');
+    expect(formatDisplay(5e6, 'V/s', 'V/µs')).toBe('5 V/µs');
     expect(parseDisplay('5 V/µs', 'V/s', 'V/µs')).toBeCloseTo(5e6, 6);
-    expect(formatDisplay(0.0159, 'V', 'mV')).toBe('15.9 mV');
+    expect(formatDisplay(0.0159, 'V', 'mV')).toBe('15.9 mV');
     expect(parseDisplay('15.9', 'V', 'mV')).toBeCloseTo(0.0159, 12);
   });
 
   it('falls back to engineering notation in the unit itself', () => {
-    expect(formatDisplay(2e-12, 'F', undefined)).toBe('2 pF');
+    expect(formatDisplay(2e-12, 'F', undefined)).toBe('2 pF');
     expect(formatDisplay(12, '1/V', undefined, true)).toBe('12');
     // A pure number is a plain number, never a prefix with no unit after it.
     expect(formatDisplay(0.5179, '1', undefined, true)).toBe('0.5179');
     expect(formatDisplay(0.5179, 'V/V', undefined, true)).toBe('0.5179');
     expect(formatDisplay(0.5179, '1', undefined)).toBe('0.5179');
-    expect(formatDisplay(12, '1/V', undefined)).toBe('12 1/V');
+    expect(formatDisplay(12, '1/V', undefined)).toBe('12 1/V');
     expect(parseDisplay('2 pF', 'F', undefined)).toBeCloseTo(2e-12, 24);
-    expect(formatDisplay(5e6, 'V/s', 'V/h')).toBe('5 MV/s');
+    expect(formatDisplay(5e6, 'V/s', 'V/h')).toBe('5 MV/s');
   });
 
   it('writes a gain that has no dB in its own unit', () => {
-    expect(formatDisplay(0, 'V/V', 'dB')).toBe('0 V/V');
-    expect(formatDisplay(-2, 'V/V', 'dB', true)).toBe('-2 V/V');
+    expect(formatDisplay(0, 'V/V', 'dB')).toBe('0 V/V');
+    expect(formatDisplay(-2, 'V/V', 'dB', true)).toBe('-2 V/V');
   });
 
   it('reads an ASCII u for µ, and a value typed in its own unit', () => {
@@ -67,7 +67,7 @@ describe('display units', () => {
   });
 
   it('reads a noise density in nV/√Hz, a prefix written into the unit', () => {
-    expect(formatDisplay(30e-9, 'V/sqrt(Hz)', 'nV/sqrt(Hz)')).toBe('30 nV/sqrt(Hz)');
+    expect(formatDisplay(30e-9, 'V/sqrt(Hz)', 'nV/sqrt(Hz)')).toBe('30 nV/sqrt(Hz)');
     expect(parseDisplay('30', 'V/sqrt(Hz)', 'nV/sqrt(Hz)')).toBeCloseTo(30e-9, 20);
   });
 });

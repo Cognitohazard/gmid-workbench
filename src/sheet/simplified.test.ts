@@ -130,7 +130,7 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
       'On the simplified circuit, the engine searched out_share and V_tail in turn.',
     );
     expect(lines[2]).toMatch(
-      /^The simplified circuit has V_tail = 0\.4\d\d V and out_share = 0\.5\.$/,
+      /^The simplified circuit has V_tail = 0\.4\d\d V and out_share = 0\.5\.$/,
     );
     expect(lines).toContain(
       'These values are not the design, which is solved on the full circuit.',
@@ -138,7 +138,7 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
     for (const l of simplifiedText(s).segments)
       expect(standardProblems(l), lineText(l)).toEqual([]);
     expect(lines).toContain(
-      `At these values on the full circuit, the constraint of V_tail on this sheet is off by ${simple ? '−3.07 mV' : '−863 µV'}.`,
+      `At these values on the full circuit, the constraint of V_tail on this sheet is off by ${simple ? '−3.07 mV' : '−863 µV'}.`,
     );
     // The names in these statements link to no item: every item of the result is the full
     // circuit's.
@@ -183,7 +183,7 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
       expect(share, name).toBeLessThan(simple ? 0.004 : 0.001);
     }
     expect(simplifiedText(r.simplified!).lines).toContain(
-      'On the simplified circuit, each transistor has its drain at 0.9 V.',
+      'On the simplified circuit, each transistor has its drain at 0.9 V.',
     );
   });
 
@@ -283,7 +283,7 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
     expect(held.simplified).toBeUndefined();
     expect(held.blocks!.some((b) => b.simplification !== undefined)).toBe(false);
     expect(simplifiedText(r.simplified!).lines).toContain(
-      'On the simplified circuit, each transistor in block tail and below has its drain at 0.7 V.',
+      'On the simplified circuit, each transistor in block tail and below has its drain at 0.7 V.',
     );
     // Set from a solved value, the drain voltage would move with the search: refused.
     const moving = validateSheet(withVx('V_tail')).filter((w) => w.rule === 'sheet-simplification');
@@ -314,7 +314,7 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
     );
     expect(lines[1]).toBe('The engine could not calculate V_tail on the simplified circuit.');
     expect(lines).toContain(
-      `At V_tail = 0 V, part in asks for a drain-source voltage of ${simple ? '0.825 V' : '1.42 V'}.`,
+      `At V_tail = 0 V, part in asks for a drain-source voltage of ${simple ? '0.825 V' : '1.42 V'}.`,
     );
     expect(lines).toContain('Type the drain voltage in the simplification.');
     for (const l of simplifiedText(r.simplified!).segments)
@@ -803,13 +803,13 @@ describe('the full circuit held at the simplified values, where its wiring allow
       'On the full circuit, V_tail and V_ar were held at the middle of their ranges until found.',
     );
     expect(lines).toContain(
-      'On the simplified circuit, V_ar is 0.524 V, below wire tail at 0.557 V.',
+      'On the simplified circuit, V_ar is 0.524 V, below wire tail at 0.557 V.',
     );
     expect(lines).toContain(
       "The full circuit's wiring puts it above that wire, so it was held at the middle of its range.",
     );
     expect(lines).not.toContain(
-      'On the simplified circuit, V_a is 0.524 V, below wire tail at 0.557 V.',
+      'On the simplified circuit, V_a is 0.524 V, below wire tail at 0.557 V.',
     );
     for (const l of lines.filter((l) => l.startsWith('On the full circuit,')))
       expect(l).not.toMatch(/\bV_a\b|\bV_b\b/);
@@ -861,7 +861,7 @@ describe('the full circuit held at the simplified values, where its wiring allow
     expect(lines).toContain(
       'At these values the full circuit cannot size part in, and no relation that reads it has a cost.',
     );
-    expect(lines).toContain('Part in asks for a drain-source voltage of 1.3 V.');
+    expect(lines).toContain('Part in asks for a drain-source voltage of 1.3 V.');
   });
 });
 

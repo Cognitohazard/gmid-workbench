@@ -299,7 +299,7 @@
       .map((c) => (c === 'avth' ? 'A<sub>VT</sub>' : 'A<sub>β</sub>'))
       .join(' and ');
     const values = generic
-      .map((c) => (c === 'avth' ? `${AVTH_GENERIC} mV·µm` : `${ABETA_GENERIC} %·µm`))
+      .map((c) => (c === 'avth' ? `${AVTH_GENERIC}\u00a0mV·µm` : `${ABETA_GENERIC}\u00a0%·µm`))
       .join(', ');
     const reads =
       avthFrom === 'generic' ? 'every σ above rests' : 'σ(V<sub>os</sub>) and σ(I)/I above rest';
@@ -367,7 +367,7 @@
         ? 'from the table at the sized point'
         : fcoAuto.from === 'header'
           ? 'from the device (# FCO:)'
-          : 'generic 1 MHz, not from the device',
+          : 'generic 1\u00a0MHz, not from the device',
   );
   const fcoFrom = $derived(`corner ${fcoSource}`);
   /** The note under the f_co field: where its value comes from, or that it is a placeholder. */
@@ -388,7 +388,7 @@
     if (fcoTyped !== null) return undefined;
     if (fcoAuto.from === 'generic')
       return (
-        `f_co is the generic 1 MHz — ${fcoAuto.note ?? 'the table stores no flicker noise (sfl and sth)'} ` +
+        `f_co is the generic 1\u00a0MHz — ${fcoAuto.note ?? 'the table stores no flicker noise (sfl and sth)'} ` +
         `and the device declares no # FCO: header, so the 1/f part of v_n,rms is not this device’s; ` +
         `type its corner to replace it`
       );
@@ -879,7 +879,7 @@
         <dt>σ(V<sub>os</sub>) pair</dt>
         <dd>{formatQuantity(mism.sigmaVos, 'V')}</dd>
         <dt>σ(I)/I</dt>
-        <dd>{`${Number((mism.sigmaIrel * 100).toPrecision(4))} %`}</dd>
+        <dd>{`${Number((mism.sigmaIrel * 100).toPrecision(4))}\u00a0%`}</dd>
       </dl>
       {#if matchNote}
         <ul class="warns" data-match-note><li>{@html matchNote}</li></ul>

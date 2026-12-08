@@ -21,6 +21,7 @@ import {
   storedKeys,
 } from '../lookup';
 import { offHull } from '../grid';
+import { UNIT_SPACE } from '../units';
 import { registerExprFunction } from '../expr';
 import { CONSTANTS, thermalScalars } from '../constants';
 import {
@@ -278,7 +279,7 @@ function atGateVoltage(
   if (offHull(vgsAxis.values, vgs)) {
     outside.push({ device: '', quantity: 'vgs', asked: vgs, held: [lo, hi] });
     warnings.push(
-      `requested vgs ${vgs} V is outside the table's vgs range [${lo}, ${hi}] V at L=${L} m; clamped to the nearest characterized gate voltage`,
+      `requested vgs ${vgs}${UNIT_SPACE}V is outside the table's vgs range [${lo}, ${hi}]${UNIT_SPACE}V at L=${L}${UNIT_SPACE}m; clamped to the nearest characterized gate voltage`,
     );
   }
   return lookup(table, { l: L, vgs: used }, keys).values;
@@ -340,7 +341,7 @@ export function sizeDevice(q: SizeQuery): SizeResult {
     if (offHull(lengths, L)) {
       outside.push({ device: '', quantity: 'l', asked: L, held: [lLo, lHi] });
       warnings.push(
-        `requested L ${L} m is outside the table's L range [${lLo}, ${lHi}] m; clamped to the nearest characterized length`,
+        `requested L ${L}${UNIT_SPACE}m is outside the table's L range [${lLo}, ${lHi}]${UNIT_SPACE}m; clamped to the nearest characterized length`,
       );
     }
   }

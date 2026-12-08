@@ -489,11 +489,11 @@
   <div class="honesty" id="picker-about" hidden={!about} data-about>
     <p>{CONTROL_HELP.picker}</p>
     <p>
-      Each sheet gets a bounded search — {msBudget} ms of wall clock or {evalBudget} evaluations, whichever
-      runs out first (on a small table it is the evaluations; on a full PDK table, the clock). A design
-      type that did not close was not shown to be impossible: it means no closing point was found inside
-      that budget, and a longer budget (Settings, under Solver) or a different starting point may find
-      one.
+      Each sheet gets a bounded search — {msBudget}&nbsp;ms of wall clock or {evalBudget} evaluations,
+      whichever runs out first (on a small table it is the evaluations; on a full PDK table, the clock).
+      A design type that did not close was not shown to be impossible: it means no closing point was found
+      inside that budget, and a longer budget (Settings, under Solver) or a different starting point may
+      find one.
     </p>
     <p>
       Searched: the {total} amplifier and buffer sheets. Application sheets translate a spec into amplifier
@@ -575,11 +575,11 @@
     {/if}
     <span class="prog" data-progress
       >{results.length + unsearched.length} of {total}{elapsed
-        ? ` · ${(elapsed / 1000).toFixed(1)} s`
+        ? ` · ${(elapsed / 1000).toFixed(1)}\u00a0s`
         : ''}{cancelled ? ' · stopped' : ''}</span
     >
     <span class="budget" data-budget
-      >each sheet: {msBudget} ms or {evalBudget} evaluations, from Settings{#if onSettings}
+      >each sheet: {msBudget}&nbsp;ms or {evalBudget} evaluations, from Settings{#if onSettings}
         <button class="btn quiet" onclick={onSettings} data-budget-change>change</button>{/if}</span
     >
   </div>

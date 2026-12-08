@@ -135,7 +135,7 @@
       return {
         text: signedRatio(c.relPerPct),
         zero: isRatioZero(c.relPerPct),
-        why: `${checkText(id)} moves ${signedRatio(c.relPerPct)} % for 1 % of ${knobText(row.param)}.`,
+        why: `${checkText(id)} moves ${signedRatio(c.relPerPct)}\u00a0% for 1\u00a0% of ${knobText(row.param)}.`,
       };
     return { text: '', zero: false, why: c?.why ?? row.error ?? 'no slope was taken' };
   }
@@ -192,7 +192,7 @@
     >Sensitivity{#if at}&nbsp;at {at}{/if}</span
   >
   <p class="cap">
-    Percent change of each checked quantity for a 1 % larger knob. The limiting requirement,
+    Percent change of each checked quantity for a 1&nbsp;% larger knob. The limiting requirement,
     <b>{checkText(focus.id)}</b>, also gives its margin change for that step; rows are ranked by it.
     Untick a knob to leave it out of the probe.
   </p>
@@ -209,7 +209,7 @@
               >{checkText(id)}{i === 0 ? ', %/%' : ''}</th
             >
             {#if i === 0}<th class="lim" data-margin-head
-                >margin{marginUnit ? ` (${marginUnit})` : ''}, +1 %</th
+                >margin{marginUnit ? ` (${marginUnit})` : ''}, +1&nbsp;%</th
               >{/if}
           {/each}
           <th class="l helps">Helps the limit</th>

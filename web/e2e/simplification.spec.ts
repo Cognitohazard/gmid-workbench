@@ -87,7 +87,7 @@ test('a declaration on the sheet reads each device, and the simplified circuit i
   await vds.fill('0.9');
   await vds.press('Enter');
   await expect(sp.locator('[data-simplified-mark]')).toHaveText(
-    'simplified circuit · drain effects ignored (V_DS held at 0.9 V) · declared on the sheet',
+    'simplified circuit · drain effects ignored (V_DS held at 0.9\u00a0V) · declared on the sheet',
     { timeout: 60_000 },
   );
 

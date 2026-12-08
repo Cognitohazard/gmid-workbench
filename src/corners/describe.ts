@@ -50,6 +50,7 @@ import {
   type ConditionRun,
 } from './index';
 import { valueIn } from '../condition';
+import { UNIT_SPACE } from '../units';
 
 /** Sentences, and the notes of the conditions they name (conditionNote), kept apart so a reader
  *  can show each note once. */
@@ -65,7 +66,7 @@ const distinct = (ls: readonly Line[]): Line[] =>
 // --- the condition -------------------------------------------------------------------------
 
 /** A temperature as a reader reads it: the true minus sign, and the unit after a space. */
-const celsius = (temp: number): string => `${String(temp).replace('-', '−')} °C`;
+const celsius = (temp: number): string => `${String(temp).replace('-', '−')}${UNIT_SPACE}°C`;
 
 /** The member of `device` at `key`, whose table's record says what its file declared. */
 const memberAt = (device: CharacterizedDevice | undefined, key: ConditionKey) => {

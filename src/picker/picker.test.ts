@@ -295,8 +295,8 @@ describe('the search', () => {
     // margin has to be labelled as belonging to the last point the search reached.
     expect(c.cause).toBe(
       'the budget admitted no search round — no knob was ever scanned, so no design point ' +
-        "other than the sheet's own was tried (the limits were 20 evaluations and 1500 ms); " +
-        'at the last point searched, gain fails by −80 %: 31.9 dB against at least 46.02 dB',
+        "other than the sheet's own was tried (the limits were 20 evaluations and 1500 ms); " +
+        'at the last point searched, gain fails by −80 %: 31.9 dB against at least 46.02 dB',
     );
   });
 
@@ -311,7 +311,7 @@ describe('the search', () => {
     expect(c.budgetExhausted).toBe(true);
     expect(c.evals).toBe(8); // 1 screening + one 7-point scan, no ranking
     expect(c.cause).toContain('the search stopped when its budget ran out, after 8 evaluations');
-    expect(c.cause).toContain('the limits were 8 evaluations and 1500 ms');
+    expect(c.cause).toContain('the limits were 8 evaluations and 1500 ms');
     // A scan DID happen here, so the no-round wording would be false.
     expect(c.cause).not.toContain('admitted no search round');
   });
@@ -336,7 +336,7 @@ describe('the search', () => {
     expect(c.budget.msBudget).toBe(10);
     expect(c.elapsedMs).toBeGreaterThan(0);
     expect(c.cause).toContain('its budget ran out');
-    expect(c.cause).toContain('the limits were 200 evaluations and 10 ms');
+    expect(c.cause).toContain('the limits were 200 evaluations and 10 ms');
     // The clock stopped it well inside the evaluation cap — the two budgets are independent,
     // and whichever trips first ends the search.
     expect(c.evals).toBeLessThan(c.budget.evalBudget);
@@ -366,7 +366,7 @@ describe('the search', () => {
     expect(withClock.verdict).toBe('did-not-close');
     expect(withClock.budgetExhausted).toBe(true);
     expect(withClock.cause).toContain('the search stopped when its budget ran out');
-    expect(withClock.cause).toContain('the limits were 200 evaluations and 60 ms');
+    expect(withClock.cause).toContain('the limits were 200 evaluations and 60 ms');
     expect(withClock.cause).toContain('at the last point searched, offset fails by');
     // Not "cannot close": the same sheet and the same spec close when the clock is not the
     // thing bounding the search.
@@ -637,7 +637,7 @@ describe('the search', () => {
     expect(c.verdict).toBe('could-not-be-searched');
     // Refused before any point was reported: the engine has no verdict to give on one.
     expect(c.sheetVerdict).toBeUndefined();
-    expect(c.cause).toMatch(/^given vsb = 0\.3 V asks for a body bias the table cannot give/);
+    expect(c.cause).toMatch(/^given vsb = 0\.3 V asks for a body bias the table cannot give/);
     expect(c.cause).not.toContain('budget fails by');
     expect(c.bindingCheck).toBeUndefined();
     expect(c.worstMargin).toBeUndefined();

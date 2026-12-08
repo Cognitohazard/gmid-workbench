@@ -43,6 +43,7 @@ import type {
   TableId,
 } from '../types';
 import { DEFAULT_TEMP_C } from '../constants';
+import { UNIT_SPACE } from '../units';
 
 export type { ConditionDimension, ConditionKey, ConditionValue } from '../types';
 export {
@@ -161,10 +162,10 @@ export function conditionLabel(of: TableId | ConditionKey | DeviceTable): string
   const noTemp = tempV !== undefined && filled.includes('temp');
   let head: string;
   if (corner === undefined)
-    head = tempV === undefined ? '' : `${tempV} °C${noTemp ? ' (assumed)' : ''}`;
+    head = tempV === undefined ? '' : `${tempV}${UNIT_SPACE}°C${noTemp ? ' (assumed)' : ''}`;
   else if (tempV === undefined) head = noCorner ? `${corner} (assumed)` : corner;
   else if (noTemp)
-    head = `${corner}@${tempV} °C (${noCorner ? 'corner and temperature assumed' : 'assumed'})`;
+    head = `${corner}@${tempV}${UNIT_SPACE}°C (${noCorner ? 'corner and temperature assumed' : 'assumed'})`;
   else {
     const shown = noCorner ? `${corner} (assumed)` : corner;
     head = tempV === DEFAULT_TEMP_C ? shown : `${shown}@${tempV}`;

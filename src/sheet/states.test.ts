@@ -396,7 +396,7 @@ group('the text module builds today’s messages from the data', () => {
       note: '',
     };
     expect(rangeSource(r, [0, 1.8], 'V')).toBe(
-      'the range the wiring puts its wire in, between "gnd" and "vdd", after the author\'s range [−0.5 V, 0.8 V]',
+      'the range the wiring puts its wire in, between "gnd" and "vdd", after the author\'s range [−0.5 V, 0.8 V]',
     );
   });
 
@@ -473,9 +473,9 @@ group('the texts a reader sees, by the message standard', () => {
       name: 'no solution found (not proved)',
       lines: [
         'No value of V_tail makes CM_in equal to CM_dc.',
-        'The engine searched the full physical range of wire tail, from 0 V to 0.9 V.',
-        'CM_in is 0.562 V at the low end and 1.64 V at the high end.',
-        'CM_dc is 1.75 V.',
+        'The engine searched the full physical range of wire tail, from 0 V to 0.9 V.',
+        'CM_in is 0.562 V at the low end and 1.64 V at the high end.',
+        'CM_dc is 1.75 V.',
         'This is not a proof.',
         'The engine did not show that CM_in minus CM_dc only rises or only falls.',
         'The engine held out_share at 0.518 during this search.',
@@ -514,7 +514,7 @@ group('the texts a reader sees, by the message standard', () => {
       true,
     );
     const lines = textOf(c).lines;
-    expect(lines).toContain('CM_dc is 1.75 V at both ends.');
+    expect(lines).toContain('CM_dc is 1.75 V at both ends.');
     expect(lines).toContain(
       'The engine did not show that CM_in minus CM_dc only rises or only falls.',
     );
@@ -544,10 +544,10 @@ group('the texts a reader sees, by the message standard', () => {
     expect(textOf(c)).toMatchObject({
       name: 'no solution in the stated range',
       lines: [
-        'No value of V_tail from 0.1 V to 0.5 V makes CM_in equal to CM_dc.',
+        'No value of V_tail from 0.1 V to 0.5 V makes CM_in equal to CM_dc.',
         'This range is the search range on the sheet, and the engine did not search outside it.',
-        'CM_in is 0.6 V at the low end and 1.2 V at the high end.',
-        'CM_dc is 1.75 V.',
+        'CM_in is 0.6 V at the low end and 1.2 V at the high end.',
+        'CM_dc is 1.75 V.',
         'Widen the search range of V_tail.',
       ],
     });
@@ -574,14 +574,14 @@ group('the texts a reader sees, by the message standard', () => {
     ).toMatchObject({
       name: 'outside the table',
       lines: [
-        'Part in asks for a length of 5 µm.',
-        'The table holds lengths from 0.18 µm to 2 µm.',
+        'Part in asks for a length of 5 µm.',
+        'The table holds lengths from 0.18 µm to 2 µm.',
       ],
     });
     expect(textOf(hardFail, { kind: 'requirement', path: [], name: 'gain-spec' }).lines).toEqual([
       'gain-spec fails.',
       'gain is 2, and gain-spec requires at least 1.',
-      'The margin is −100 %.',
+      'The margin is −100 %.',
     ]);
   });
 
@@ -762,7 +762,7 @@ group('the texts a reader sees, by the message standard', () => {
     expect(describe(held)).toMatchObject({
       name: 'held',
       lines: [
-        'V_out is held at 0.6 V.',
+        'V_out is held at 0.6 V.',
         'The engine did not check the constraint of V_out at this value.',
       ],
     });
@@ -788,7 +788,7 @@ group('the texts a reader sees, by the message standard', () => {
     // Against a limit of zero the margin would repeat the value; the line is left out.
     expect(textOf(zero).lines).toEqual([
       'The check fails.',
-      'x is 2 V, and the check requires at most 0 V.',
+      'x is 2 V, and the check requires at most 0 V.',
     ]);
     // A value below zero takes the minus sign, not the hyphen.
     expect(
@@ -817,16 +817,16 @@ group('the message standard, as a test reads it', () => {
   it('takes a full sentence with its subject first', () => {
     expect(
       standardProblems(
-        'The engine searched the full physical range of wire tail, from 0 V to 0.9 V.',
+        'The engine searched the full physical range of wire tail, from 0 V to 0.9 V.',
       ),
     ).toEqual([]);
   });
 
   it('refuses a line that opens with a label and a colon, or runs past 20 words', () => {
     for (const line of [
-      'Searched: 0 V to 0.9 V.',
+      'Searched: 0 V to 0.9 V.',
       'Not proved: the engine did not show it.',
-      'Part in: L = 5 µm.',
+      'Part in: L = 5 µm.',
     ])
       expect(standardProblems(line)).toContain('opens with a label and a colon');
     expect(standardProblems(Array(21).fill('word').join(' '))).toContain('more than 20 words');
@@ -1172,7 +1172,7 @@ group('the texts of the data an item now carries', () => {
     };
     expect(describe(region).lines.slice(0, 2)).toEqual([
       'The region check of the device of this sheet fails.',
-      'The drain-source voltage of the device of this sheet is 0.25 V, and saturation needs at least 0.551 V.',
+      'The drain-source voltage of the device of this sheet is 0.25 V, and saturation needs at least 0.551 V.',
     ]);
     for (const l of describe(region).segments) expect(standardProblems(l)).toEqual([]);
   });
@@ -1204,8 +1204,8 @@ group('the text of a block’s part read beyond its table, in its parent’s lis
       },
     };
     expect(describe(i).lines).toEqual([
-      'Part ref_casc asks for a source-body voltage of 0.937 V.',
-      'The table holds source-body voltages from 0 V to 0.9 V.',
+      'Part ref_casc asks for a source-body voltage of 0.937 V.',
+      'The table holds source-body voltages from 0 V to 0.9 V.',
       'Change vsb_rc in block ref_casc, or load a table that holds this source-body voltage.',
     ]);
     for (const l of describe(i).segments) expect(standardProblems(l)).toEqual([]);
@@ -1438,7 +1438,7 @@ group('the texts the audit of the item data asked for', () => {
     const lines = describe(failed('search', 'x', { kind: 'no-crossing', data: d })).lines;
     // A step of 2 mV in a range of 0.9 V is more than a thousandth of it: its own line, with the
     // digits that tell it from the range end, and no line of the stretch searched to repeat it.
-    expect(lines.some((l) => l.startsWith('Above 0.898 V,'))).toBe(true);
+    expect(lines.some((l) => l.startsWith('Above 0.898 V,'))).toBe(true);
     expect(lines.some((l) => l.startsWith('The engine searched it'))).toBe(false);
     // A step of less than a thousandth of the range reads as the range end, with no line.
     const tiny: NoCrossingData = {
@@ -1451,7 +1451,7 @@ group('the texts the audit of the item data asked for', () => {
     const t2 = describe(failed('search', 'x', { kind: 'no-crossing', data: tiny })).lines;
     expect(t2.some((l) => /^(Above|Below)/.test(l))).toBe(false);
     expect(t2).toContain(
-      'The engine searched the full physical range of wire vdd, from 0 V to 0.9 V.'.replace(
+      'The engine searched the full physical range of wire vdd, from 0 V to 0.9 V.'.replace(
         'wire vdd',
         'x',
       ),
@@ -1512,7 +1512,7 @@ group('the texts that name the value a field holds', () => {
     ];
     cases.push([
       field('tolerance', 'eq', { name: 'tolPct', value: -5, problem: 'not-a-number' }),
-      'The tolerance of check eq is −5 %, and a tolerance must be zero or more.',
+      'The tolerance of check eq is −5 %, and a tolerance must be zero or more.',
     ]);
     for (const [lines, want] of cases) expect(lines).toEqual([want]);
     // The value as the sheet writes it is a segment of its own, set apart from the words.
