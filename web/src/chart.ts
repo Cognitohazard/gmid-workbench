@@ -6,6 +6,7 @@ import {
   drawnPath,
   edgeLanes,
   marginPadding,
+  insideLeader,
   nearestClearSpot,
   pathHitsBox,
   xTickSpace,
@@ -790,8 +791,13 @@ export class ChartAdapter {
     const plot = { left, right, top: topY, bottom: bottomY, gap, dpr };
     /** The nearest clear spot for a label w wide and `lines` rows tall, anchored at ax on an edge
      *  (nearestClearSpot); a spot taken is kept clear of the labels after it. */
-    const spot = (ax: number, w: number, up: boolean, lines = 1): Spot | null => {
-      const at = nearestClearSpot(ax, w, up, lines, plot, blocked, MAX_LEAD * dpr);
+    const spot = (
+      exit: { x: number; y: number },
+      w: number,
+      up: boolean,
+      lines = 1,
+    ): Spot | null => {
+      const at = nearestClearSpot(exit, w, up, lines, plot, blocked, MAX_LEAD * dpr);
       if (at) boxes.push(at.box);
       return at;
     };
@@ -816,13 +822,13 @@ export class ChartAdapter {
     };
     for (const r of side) toGutter(r);
     for (const e of edge.sort((a, b) => a.exitX - b.exitX)) {
-      const ax = e.exitX + 4 * dpr;
-      let at = spot(ax, 20 * dpr + ctx.measureText(named(e.i, e.clip)).width, e.up);
+      const exit = { x: e.exitX, y: e.exitY };
+      let at = spot(exit, 20 * dpr + ctx.measureText(named(e.i, e.clip)).width, e.up);
       let two = false;
       if (!at && e.clip) {
         const w2 =
           20 * dpr + Math.max(ctx.measureText(this.endText(e.i)).width, widthIn(e.clip, smallFont));
-        at = spot(ax, w2, e.up, 2);
+        at = spot(exit, w2, e.up, 2);
         two = !!at;
       }
       if (at) inside.push({ e, at, two });
@@ -979,11 +985,10 @@ export class ChartAdapter {
     }
     for (const { e, at, two } of inside) {
       const { from, y, box } = at;
-      const ax = e.exitX + 4 * dpr;
-      const leader = Math.abs(from - ax) > 2 * dpr || Math.abs(y - e.exitY) > 8 * dpr;
       // A label set left of its exit is joined at its right end, clear of its own words.
-      const route = [e.exitX, e.exitY, from < ax ? box.x1 : from, y];
-      if (leader) leaderTo(e.i, ...route);
+      const route = insideLeader({ x: e.exitX, y: e.exitY }, from, box.x1, y, dpr);
+      const leader = route !== null;
+      if (route) leaderTo(e.i, ...route);
       swatch(e.i, from, y);
       words(two ? this.endText(e.i) : named(e.i, e.clip), from + 16 * dpr, y);
       if (two && e.clip) words(e.clip, from + 16 * dpr, y + gap, true);

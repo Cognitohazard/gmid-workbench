@@ -89,6 +89,24 @@ export function edgeLanes(
   return out;
 }
 
+/**
+ * The leader that joins a label inside a plot to where its line leaves, as x, y pairs: from the
+ * exit to the label's left end at `from`, or to its right end `x1` where it lies left of its
+ * anchor (4 px right of the exit), level with its first row through `y`. None where the label
+ * sits at its exit: within 2 px across of its anchor and 8 px of the exit's height.
+ */
+export function insideLeader(
+  exit: { x: number; y: number },
+  from: number,
+  x1: number,
+  y: number,
+  dpr: number,
+): number[] | null {
+  const ax = exit.x + 4 * dpr;
+  if (Math.abs(from - ax) <= 2 * dpr && Math.abs(y - exit.y) <= 8 * dpr) return null;
+  return [exit.x, exit.y, from < ax ? x1 : from, y];
+}
+
 /** A spot a label takes inside a plot: its left end, its row from the edge, its first row's
  *  middle, and its box; canvas pixels. */
 export type Spot = { from: number; row: number; y: number; box: LabelBox };
@@ -98,12 +116,13 @@ export type Spot = { from: number; row: number; y: number; box: LabelBox };
  * top or bottom edge: along the edge's first row, a step of 6 px at a time either way, else a row
  * inward (a row costs as much as 40 px along it), down to half the plot's height. A spot is
  * clear where `blocked` says nothing is in its box (drawn lines, labels already placed, the words
- * of spans and marks), and whose leader from the exit (4 px left of `ax`, on the edge) is no
- * longer than `maxLead`: inside the plot a leader is only a short diagonal, never a line across the
- * data. None where no spot is clear. Canvas pixels; `gap` is a row's height.
+ * of spans and marks), and whose leader from the line's exit (insideLeader) is no longer than
+ * `maxLead`: inside the plot a leader is only a short diagonal, never a line across the data. The
+ * anchor is 4 px right of the exit. None where no spot is clear. Canvas pixels; `gap` is a row's
+ * height.
  */
 export function nearestClearSpot(
-  ax: number,
+  exit: { x: number; y: number },
   w: number,
   up: boolean,
   lines: number,
@@ -112,14 +131,12 @@ export function nearestClearSpot(
   maxLead = Infinity,
 ): Spot | null {
   const { left, right, top, bottom, gap, dpr } = plot;
-  const exitX = ax - 4 * dpr;
-  const edgeY = up ? top : bottom;
-  /** The leader a label at `from` on the row through `y` would need, as drawn: none where it sits
-   *  at its exit; else to its left end, or to its right end where it lies left of the exit. */
-  const lead = (from: number, y: number, x1: number): number =>
-    Math.abs(from - ax) <= 2 * dpr && Math.abs(y - edgeY) <= 8 * dpr
-      ? 0
-      : Math.hypot((from < ax ? x1 : from) - exitX, y - edgeY);
+  const ax = exit.x + 4 * dpr;
+  /** The length of the leader a label at `from` on the row through `y` is joined by, as drawn. */
+  const lead = (from: number, y: number, x1: number): number => {
+    const r = insideLeader(exit, from, x1, y, dpr);
+    return r ? Math.hypot(r[2] - r[0], r[3] - r[1]) : 0;
+  };
   const maxRow = Math.max(0, Math.floor((bottom - top) / 2 / gap) - 1);
   const step = 6 * dpr;
   const lo = left + 2 * dpr;
@@ -129,6 +146,9 @@ export function nearestClearSpot(
   let bestCost = Infinity;
   for (let row = 0; row <= maxRow && row * 40 < bestCost; row++) {
     const y = up ? top + gap / 2 + row * gap : bottom - gap / 2 - (row + lines - 1) * gap;
+    // Rows step away from the exit: once a row lies further than a leader may reach, so do all
+    // after it.
+    if ((up ? y - exit.y : exit.y - y) > maxLead) break;
     const tried = new Set<number>();
     for (let d = 0; ; d++) {
       const froms = [ax + d * step, ax - d * step].map((f) => Math.min(hi, Math.max(lo, f)));
