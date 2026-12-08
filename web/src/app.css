@@ -208,7 +208,7 @@ body {
   border: 1px solid var(--rule);
   border-radius: var(--r-button);
 }
-:where(button:hover:not(:disabled)) {
+:where(button:hover:not(:disabled, [aria-disabled='true'])) {
   border-color: var(--field-edge);
 }
 input[type='range'],

@@ -387,6 +387,9 @@
   const condLabel = (key: ConditionKey): string => conditionLabelIn(primary, key);
   /** Every condition the primary device holds, in load order. */
   const conditions = $derived<readonly ConditionKey[]>(primary?.keys ?? []);
+  /** The id of the corner reason line: one per panel, so two panels never share it. */
+  const panelUid = $props.id();
+  const cornerWhyId = `corner-why-${panelUid}`;
   /** Why the corner choices beyond the sizing condition cannot be used: the device is loaded at
    *  one condition only. Undefined when there are more. */
   const oneCondition = $derived(
@@ -1214,6 +1217,15 @@
   const focusCheck = $derived(shot?.focus);
   // One condition at a time: a ranking is a statement about the point it was taken at, and
   // there is no such point while several conditions are on screen.
+  /** Why the sensitivity and device-property tools cannot run here, in the order a reader fixes
+   *  it: several conditions on screen, no table answering for the sheet's device, or no result. */
+  const analysisWhy = $derived(
+    !oneSized
+      ? CONTROL_HELP.cornerOneAtATime
+      : refTable === undefined
+        ? 'no table answers for this sheet’s device at this condition'
+        : NOT_YET,
+  );
   const sensReady = $derived(
     oneSized && evaluated && result !== undefined && refTable !== undefined,
   );
@@ -2923,11 +2935,15 @@
         </span>
         <span class="sexp">
           <button
-            title={restoreLost?.length ? CONTROL_HELP.restoreHeld : CONTROL_HELP.copyResults}
+            title={restoreLost?.length
+              ? CONTROL_HELP.restoreHeld
+              : !result
+                ? NOT_YET
+                : CONTROL_HELP.copyResults}
             use:disabledWhy={restoreLost?.length
               ? 'the stored sheet could not be restored whole: edit it to copy its results'
               : !result
-                ? { reason: 'nothing is calculated yet', inline: true }
+                ? { reason: NOT_YET, inline: true }
                 : null}
             onclick={copyResults}>{copied ? 'copied ✓' : 'copy results'}</button
           >
@@ -2956,11 +2972,14 @@
               {#if hasRefs}
                 <button
                   role="menuitem"
-                  use:disabledWhy={restoreLost?.length
-                    ? 'the stored sheet could not be restored whole: edit it to flatten it'
-                    : flatBlocked
-                      ? 'a reference did not resolve, so a flattened copy could not stand alone'
-                      : null}
+                  use:disabledWhy={{
+                    reason: restoreLost?.length
+                      ? 'the stored sheet could not be restored whole: edit it to flatten it'
+                      : flatBlocked
+                        ? 'a reference did not resolve, so a flattened copy could not stand alone'
+                        : null,
+                    inline: true,
+                  }}
                   title={restoreLost?.length
                     ? CONTROL_HELP.restoreHeld
                     : flatBlocked
@@ -2974,7 +2993,7 @@
               {/if}
               <button
                 role="menuitem"
-                use:disabledWhy={spiceBlocked ?? null}
+                use:disabledWhy={{ reason: spiceBlocked, inline: true }}
                 title={spiceBlocked ?? CONTROL_HELP.exportSpice}
                 onclick={(e) => {
                   const menu = e.currentTarget.closest('details') as HTMLDetailsElement;
@@ -3129,7 +3148,7 @@
                 data-mode={m}
                 aria-pressed={conditionMode === m}
                 use:disabledWhy={oneCondition && m !== 'base'
-                  ? { reason: oneCondition, by: 'corner-why' }
+                  ? { reason: oneCondition, by: cornerWhyId }
                   : null}
                 onclick={() => setConditionMode(m)}
                 >{m === 'base'
@@ -3140,7 +3159,7 @@
               >
             {/each}
           </span>
-          {#if oneCondition}<span class="why-disabled" id="corner-why" data-corner-why
+          {#if oneCondition}<span class="why-disabled" id={cornerWhyId} data-corner-why
               >{oneCondition}</span
             >{/if}
           {#if conditionMode === 'chosen'}
@@ -3207,25 +3226,23 @@
         <button
           class="sensb"
           class:on={sens !== null || sensBusy}
-          use:disabledWhy={!sensReady && !shot && !sensBusy
-            ? {
-                reason: oneSized ? 'nothing is calculated yet' : CONTROL_HELP.cornerOneAtATime,
-                inline: true,
-              }
-            : null}
-          title={oneSized ? CONTROL_HELP.sensitivity : CONTROL_HELP.cornerOneAtATime}
+          use:disabledWhy={{
+            reason: !sensReady && !shot && !sensBusy ? analysisWhy : null,
+            inline: true,
+          }}
+          title={!sensReady && !shot && !sensBusy ? analysisWhy : CONTROL_HELP.sensitivity}
           onclick={toggleSens}>{sensBusy ? 'sensitivities…' : 'sensitivities'}</button
         >
         <button
           class="propb"
           class:on={propsShot !== null || propsBusy}
-          use:disabledWhy={!sensReady && !propsShot && !propsBusy
-            ? {
-                reason: oneSized ? 'nothing is calculated yet' : CONTROL_HELP.cornerOneAtATime,
-                inline: true,
-              }
-            : null}
-          title={oneSized ? CONTROL_HELP.devicePropertiesButton : CONTROL_HELP.cornerOneAtATime}
+          use:disabledWhy={{
+            reason: !sensReady && !propsShot && !propsBusy ? analysisWhy : null,
+            inline: true,
+          }}
+          title={!sensReady && !propsShot && !propsBusy
+            ? analysisWhy
+            : CONTROL_HELP.devicePropertiesButton}
           data-properties-button
           onclick={toggleProps}>{propsBusy ? 'device properties…' : 'device properties'}</button
         >

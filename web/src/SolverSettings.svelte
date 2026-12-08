@@ -101,7 +101,9 @@
       <button
         class="btn quiet reset"
         use:disabledWhy={off ? null : { reason: 'already at its default', inline: true }}
-        title="put {SOLVER_HELP[k].label} back to {byDefault(k)}"
+        title={off
+          ? `put ${SOLVER_HELP[k].label} back to ${byDefault(k)}`
+          : 'already at its default'}
         onclick={() => resetSolverSetting(k)}>Reset</button
       >
       <p class="what">{SOLVER_HELP[k].text}</p>
@@ -129,7 +131,9 @@
       <button
         class="btn quiet reset"
         use:disabledWhy={off ? null : { reason: 'already at its default', inline: true }}
-        title="put {PICKER_BUDGET_HELP[k].label} back to {budgetText(k, DEFAULT_PICKER_BUDGET[k])}"
+        title={off
+          ? `put ${PICKER_BUDGET_HELP[k].label} back to ${budgetText(k, DEFAULT_PICKER_BUDGET[k])}`
+          : 'already at its default'}
         onclick={() => resetPickerBudget(k)}>Reset</button
       >
       <p class="what">{PICKER_BUDGET_HELP[k].text}</p>
@@ -152,6 +156,7 @@
         ? null
         : { reason: 'every setting is at its default', inline: true }}
       onclick={resetAll}
+      title={changed.length || budgetChanged.length ? undefined : 'every setting is at its default'}
       data-reset-all>Reset all to defaults</button
     >
   </div>

@@ -2088,7 +2088,12 @@
                    only an informed grouping if what it was grouped from is on screen. -->
               <i class="dprov">{provenanceOf(t) || 'no provenance declared'}</i>
             {/if}
-            <label class="dov" title={CONTROL_HELP.overlay}>
+            <label
+              class="dov"
+              title={i === activeIdx
+                ? 'the active device is always drawn; overlays are the others'
+                : CONTROL_HELP.overlay}
+            >
               <input
                 type="checkbox"
                 checked={overlayIdx.includes(i)}
@@ -2954,11 +2959,12 @@
     gap: 0.15rem;
     color: var(--muted);
   }
+  /* A native checkbox takes no colour from the page: a box that cannot be used is drawn faded,
+     so it never reads as one that can be ticked. */
   .dov input:disabled,
   .dov input:global([aria-disabled='true']) {
-    color: var(--faint);
-    background: var(--sunk);
-    border-color: var(--rule);
+    opacity: 0.4;
+    cursor: not-allowed;
   }
   .dclear,
   .dcond {

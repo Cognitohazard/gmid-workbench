@@ -41,10 +41,12 @@ test('disabled controls: one condition keeps the corner choices in place, focusa
   const all = ctl.locator('[data-mode="all"]');
   const why = sp.locator('[data-corner-why]');
   await expect(why).toHaveText('nmos_demo has one condition, tt');
+  const whyId = await why.getAttribute('id');
+  expect(whyId).toMatch(/^corner-why-/);
   for (const m of ['chosen', 'all']) {
     const b = ctl.locator(`[data-mode="${m}"]`);
     await expect(b).toHaveAttribute('aria-disabled', 'true');
-    await expect(b).toHaveAttribute('aria-describedby', 'corner-why');
+    await expect(b).toHaveAttribute('aria-describedby', whyId!);
   }
   // In the tab order: the keyboard reaches it from the choice before it.
   await ctl.locator('[data-mode="chosen"]').focus();
@@ -77,4 +79,45 @@ test('disabled controls: a reset at its default is focusable and says why in its
   await expect(reset).not.toHaveAttribute('aria-description');
   await reset.click();
   await expect(field).toHaveValue('0.05');
+});
+
+test('disabled controls: a second condition frees the corner choices, and their reason goes with it', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await loadDemo(page);
+  await page.getByRole('button', { name: '+ sheet' }).click();
+  const sp = page.locator('.grid .panel').last();
+  const all = sp.locator('[data-corner-conditions] [data-mode="all"]');
+  await expect(all).toHaveAttribute('aria-disabled', 'true');
+  // A second panel on the same bench has a reason line of its own, never the first one's id.
+  await page.getByRole('button', { name: '+ sheet' }).click();
+  const ids = await page.locator('[data-corner-why]').evaluateAll((es) => es.map((e) => e.id));
+  expect(ids).toHaveLength(2);
+  expect(new Set(ids).size).toBe(2);
+
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-ss.mostab.csv');
+  await page.locator('[data-import-screen="new"] [data-import-confirm]').click();
+  await expect(sp.locator('[data-corner-why]')).toHaveCount(0);
+  await expect(all).not.toHaveAttribute('aria-disabled', 'true');
+  await expect(all).not.toHaveAttribute('aria-describedby');
+  await all.click();
+  await expect(all).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('disabled controls: the active device’s overlay box cannot be ticked, by mouse or key', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await loadDemo(page);
+  const box = page
+    .locator('nav[aria-label="loaded devices"] .dev', { hasText: 'nmos_demo' })
+    .locator('.dov input');
+  await expect(box).toHaveAttribute('aria-disabled', 'true');
+  await expect(box).toHaveAttribute('aria-description', /always drawn/);
+  await box.click({ force: true });
+  await expect(box).not.toBeChecked();
+  await box.focus();
+  await page.keyboard.press('Space');
+  await expect(box).not.toBeChecked();
 });

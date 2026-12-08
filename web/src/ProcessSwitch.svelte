@@ -77,6 +77,9 @@
   );
   const asked = $derived(plan ? plan.rows.some((r) => r.candidates.length > 1) : false);
   const blocked = $derived(plan ? refusal(plan) : undefined);
+  /** The id of the line that says why Switch cannot be used, which is the button's reason. */
+  const switchUid = $props.id();
+  const blockedId = `switch-blocked-${switchUid}`;
   const outside = $derived(plan ? outsideUnder(plan, chosen) : []);
 
   const focusActive = (): void =>
@@ -226,7 +229,7 @@
         </tbody>
       </table>
       {#if blocked}
-        <p class="rng bad" data-switch-blocked>{blocked}</p>
+        <p class="rng bad" id={blockedId} data-switch-blocked>{blocked}</p>
       {/if}
       <div class="foot">
         {#if asked}
@@ -240,7 +243,7 @@
         <button
           type="button"
           class="btn primary"
-          use:disabledWhy={blocked ? { reason: blocked, inline: true } : null}
+          use:disabledWhy={{ reason: blocked, by: blockedId }}
           data-switch-confirm
           onclick={confirm}>Switch</button
         >

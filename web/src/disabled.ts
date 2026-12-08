@@ -7,8 +7,8 @@
 // Usage: <button use:disabledWhy={reason}>…</button>, where `reason` is the reason in words, or
 // null or undefined when the control can be used. `{ reason, inline: true }` gives the reason as
 // the control's description only, for a control in a dense row where a line under each would
-// crowd the row, or whose reason passes in a moment (nothing calculated yet); such a control says
-// it in its own tooltip as well. `{ reason, by: id }` points at a reason line already on the page,
+// crowd the row, or whose reason passes in a moment; such a control must say it in its own tooltip
+// as well, so a mouse user reads it too. `{ reason, by: id }` points at a reason line already on the page,
 // shared by several controls.
 
 export type DisabledReason =
@@ -40,6 +40,9 @@ function block(e: Event): void {
   }
   e.preventDefault();
   e.stopImmediatePropagation();
+  // A touch browser opens a select's picker without a mousedown, so a choice can still land in the
+  // box: put back the value in force, so the box never shows a choice the page did not take.
+  if (el instanceof HTMLSelectElement && el.dataset.held !== undefined) el.value = el.dataset.held;
 }
 
 export function disabledWhy(
@@ -48,31 +51,43 @@ export function disabledWhy(
 ): { update: (v: DisabledReason) => void; destroy: () => void } {
   const id = `why-disabled-${++seq}`;
   let note: HTMLElement | null = null;
+  /** The aria-describedby this action set, so it removes exactly that and nothing else. */
+  let linked: string | null = null;
+
+  const link = (to: string | null): void => {
+    if (linked !== null && el.getAttribute('aria-describedby') === linked)
+      el.removeAttribute('aria-describedby');
+    linked = to;
+    if (to !== null) el.setAttribute('aria-describedby', to);
+  };
+  const dropNote = (): void => {
+    note?.remove();
+    note = null;
+  };
 
   function apply(v: DisabledReason): void {
     const { reason, inline, by } =
       v !== null && typeof v === 'object' ? v : { reason: v, inline: false, by: undefined };
     if (!reason) {
       el.removeAttribute('aria-disabled');
-      const d = el.getAttribute('aria-describedby');
-      if (d === id || (d !== null && d === by)) el.removeAttribute('aria-describedby');
       el.removeAttribute('aria-description');
-      note?.remove();
-      note = null;
+      delete el.dataset.held;
+      link(null);
+      dropNote();
       return;
     }
     el.setAttribute('aria-disabled', 'true');
+    if (el instanceof HTMLSelectElement) el.dataset.held = el.value;
     if (inline) {
-      note?.remove();
-      note = null;
+      dropNote();
+      link(null);
       el.setAttribute('aria-description', reason);
       return;
     }
     el.removeAttribute('aria-description');
     if (by) {
-      note?.remove();
-      note = null;
-      el.setAttribute('aria-describedby', by);
+      dropNote();
+      link(by);
       return;
     }
     if (!note) {
@@ -82,7 +97,7 @@ export function disabledWhy(
       el.after(note);
     }
     note.textContent = reason;
-    el.setAttribute('aria-describedby', id);
+    link(id);
   }
 
   for (const t of EVENTS) el.addEventListener(t, block, { capture: true });
@@ -91,7 +106,7 @@ export function disabledWhy(
     update: apply,
     destroy() {
       for (const t of EVENTS) el.removeEventListener(t, block, { capture: true });
-      note?.remove();
+      dropNote();
     },
   };
 }
