@@ -274,7 +274,7 @@ test('sheet panel: a corner chip says an advisory fails there, and keeps its ver
   // The input headroom is advisory, and it fails only at the top of the common-mode range.
   const chip = sp.locator('.sedge[data-range-end]', { has: page.locator('[data-advisory-fails]') });
   await expect(chip).toHaveCount(1);
-  await expect(chip.locator('[data-advisory-fails]')).toHaveText('· ✗ 1 advisory fails ·');
+  await expect(chip.locator('[data-advisory-fails]')).toHaveText('✗ 1 advisory fails');
   await expect(chip).toContainText('CM_dc = 1.35 V');
   await expect(chip).toHaveAttribute('data-verdict', 'non-compliant');
   await expect(sp.locator('.sedge[data-design-point] [data-advisory-fails]')).toHaveCount(0);

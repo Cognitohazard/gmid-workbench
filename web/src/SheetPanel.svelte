@@ -14,6 +14,7 @@
     conditionKeyOf,
     conditionLabelIn,
     conditionPartText,
+    CONDITION_SEP,
     conditionTextIn,
     sweepable as isSweepable,
     torn,
@@ -1230,7 +1231,7 @@
   /** A condition as the corner table writes it: its corner, then its temperature. */
   const condCell = (key: ConditionKey): string => {
     const parts = Object.entries(key).map(([k, v]) => conditionPartText(k, v));
-    return parts.length ? parts.join(' · ') : condText(key);
+    return parts.length ? parts.join(CONDITION_SEP) : condText(key);
   };
   /** The row's detail in one line, from the run's own records: the range end that fails worst or
    *  has no answer, with its state, and what binds at the design point. The engine's full text
@@ -4313,13 +4314,15 @@
           dpt?.state === 'complies' ? undefined : dpt?.error ? undefined : reasonLines[0]}
         <!-- An advisory never decides a corner's verdict, but one that fails there is said beside
              it, with the advisory check's mark, so "compliant" never hides it. -->
-        {#snippet advisoryFails(checks: readonly CheckResult[], then = '')}
+        <!-- Every corner chip reads one way: its verdict, a "·", then each segment after a "·". -->
+        {#snippet advisoryFails(checks: readonly CheckResult[])}
           {@const n = checks.filter((c) => c.kind === 'advisory' && c.status === 'fail').length}
           {#if n}<span class="advf" data-advisory-fails={n}
-              >· <span class="g">{CHIP.fail}</span>
+              ><span class="g">{CHIP.fail}</span>
               {n}
-              {n === 1 ? 'advisory fails' : 'advisories fail'}{then}</span
-            >{/if}
+              {n === 1 ? 'advisory fails' : 'advisories fail'}</span
+            >
+            ·{/if}
         {/snippet}
         <div class="sedges">
           <span class="glabel" title={CONTROL_HELP.operatingRange}
@@ -4332,10 +4335,11 @@
               >{dlook.glyph}
               {(loadContext(dv) ? capital : String)(VERDICT_WORDS[dv])}{loadContext(dv)}</span
             >
+            ·
             {#if dpt?.state === 'complies' || dpt?.state === 'does-not-comply'}{@render advisoryFails(
                 res.checks,
               )}{/if}
-            · {designPointName(res.values)}
+            {designPointName(res.values)}
             {#if missingDevices.length}<i data-load-short
                 >· blocks {missingDevices.flatMap((m) => m.blocks).join(', ')}</i
               >{:else if dline}<i>{@render line(dline)}</i>{:else if dpt?.error}<i>{dpt.error}</i
@@ -4358,9 +4362,9 @@
                   ? ` ${VERDICT_WORDS[v ?? 'not-calculated']}`
                   : ''}</span
               >
+              ·
               {#if e.state === 'complies' || e.state === 'does-not-comply'}{@render advisoryFails(
                   e.checks,
-                  ' ·',
                 )}{/if}
               {endName(e.name)}{#if rangeEndWarns(e).length || e.assumedSource?.length}&nbsp;⚠{/if}
               {#if v === 'compliant'}<i>{rangeEndSolved(e)}</i>{:else if lines.length}<i
@@ -4385,11 +4389,11 @@
                   data-verdict={w}
                 >
                   <span class="vbadge {lk.cls}">{lk.glyph} {VERDICT_WORDS[w]}</span>
+                  ·
                   {#if pt.state === 'complies' || pt.state === 'does-not-comply'}{@render advisoryFails(
                       (pt.rangeEnd === undefined
                         ? r.result?.checks
                         : r.result?.rangeEnds?.find((e) => e.name === pt.rangeEnd)?.checks) ?? [],
-                      ' ·',
                     )}{/if}
                   {pt.rangeEnd !== undefined
                     ? endName(pt.rangeEnd)
@@ -5807,9 +5811,11 @@
     gap: var(--s-1) var(--s-2);
     margin-top: var(--s-2);
   }
-  /* An advisory that fails at a corner, in the advisory hue: never a status colour. */
+  /* An advisory that fails at a corner, as the checks table marks an advisory row: muted text,
+     never a status colour. The advisory hue itself is too light for text (3.6:1 on the light
+     ground); muted text reads at 4.5:1 or more in both themes. */
   .advf {
-    color: var(--advisory);
+    color: var(--muted);
   }
   /* A corner chip holds its reason in full: it wraps, and is never cut. */
   .sedge {

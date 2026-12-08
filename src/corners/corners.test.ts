@@ -447,7 +447,7 @@ describe('validateFamily', () => {
     expect(w[0].rule).toBe('device-duplicate-condition');
     expect(w[0].severity).toBe('error');
     // The condition and how many tables claim it: what a bench needs to find and remove one.
-    expect(w[0].message).toContain('ss · −40\u00a0°C');
+    expect(w[0].message).toContain('ss\u00a0·\u00a0−40\u00a0°C');
     expect(w[0].message).toMatch(/\b2\b/);
   });
 
@@ -731,7 +731,7 @@ describe('runCondition', () => {
 
   it('names a condition as the table there names it, filled-in fields marked, in every refusal', () => {
     // The primary's tt@27 is a file that declared neither corner nor temperature.
-    const assumed = 'tt · 27\u00a0°C (corner and temperature assumed)';
+    const assumed = 'tt\u00a0·\u00a027\u00a0°C (corner and temperature assumed)';
     const device = soleDevice([
       retag(dev, 'tt', 27, { filled: ['corner', 'temp'] }),
       retag(dev, 'ss', -40),
@@ -772,7 +772,7 @@ describe('runCondition', () => {
     expect(dup.state).toBe('not-evaluated');
     if (dup.state !== 'not-evaluated') return;
     expect(dup.issues[0].message).toContain(
-      'several loaded tables claim "nmos_demo" at tt · 27\u00a0°C (assumed)',
+      'several loaded tables claim "nmos_demo" at tt\u00a0·\u00a027\u00a0°C (assumed)',
     );
   });
 
@@ -2640,9 +2640,9 @@ describe('a condition its file did not declare', () => {
     expect(conditionLabelIn(f, { corner: 'tt', temp: 27 })).toBe('tt@27 °C (assumed)');
     expect(conditionLabelIn(f, { corner: 'ss', temp: -40 })).toBe('ss@-40');
     // A reader reads the same condition with its temperature written as one.
-    expect(conditionTextIn(f, { corner: 'ss', temp: -40 })).toBe('ss · −40\u00a0°C');
+    expect(conditionTextIn(f, { corner: 'ss', temp: -40 })).toBe('ss\u00a0·\u00a0−40\u00a0°C');
     expect(conditionText({ corner: 'tt', temp: 125, vdd: 1.62 })).toBe(
-      'tt · 125\u00a0°C, vdd 1.62',
+      'tt\u00a0·\u00a0125\u00a0°C, vdd\u00a01.62',
     );
     expect(conditionText({ corner: 'tt', temp: 27 })).toBe('tt');
     expect(conditionLabelIn(f, { corner: 'ff', temp: 27 })).toBe('ff');
@@ -2693,7 +2693,7 @@ describe('a condition its file did not declare', () => {
       ]),
     );
     expect(w.find((x) => x.rule === 'device-width')?.message).toContain(
-      'tt · 27\u00a0°C (assumed)',
+      'tt\u00a0·\u00a027\u00a0°C (assumed)',
     );
   });
 });
@@ -2714,7 +2714,7 @@ describe('device QA: conditions that carry different columns', () => {
     expect(w?.message).toContain('the thermal-noise figures fall back');
     expect(w?.message).toContain('tt: γ from the table');
     expect(w?.message).toContain(
-      'ss · −40\u00a0°C: measured · no gmb column: gamma, svth_m, vnth_m',
+      'ss\u00a0·\u00a0−40\u00a0°C: measured · no gmb column: gamma, svth_m, vnth_m',
     );
   });
 });
