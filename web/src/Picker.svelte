@@ -523,7 +523,8 @@
       <p>
         <b>{primary.device}</b> is loaded at {primary.keys.length}
         {primary.keys.length === 1 ? 'condition' : 'conditions'} and none is designated nominal. The search
-        always asks about the nominal condition, so designate one in the devices strip above.
+        always asks about the nominal condition, so designate one: pick it in the header's Conditions
+        chips, then choose “Make … the nominal condition” from their … menu.
       </p>
     </div>
   {/if}
@@ -536,7 +537,7 @@
         class="btn primary pbtn"
         use:disabledWhy={nominalTable
           ? null
-          : 'designate a nominal condition first, in the devices strip above'}
+          : 'designate a nominal condition first, from the Conditions chips in the header'}
         onclick={run}
         >Search {total} sheets{#if nominalTable}{` at ${conditionLabel(nominalTable)}`}{/if}</button
       >

@@ -1,5 +1,13 @@
+import { readFileSync } from 'node:fs';
 import { test, expect } from '@playwright/test';
-import { loadDemo, openSettings, addSheet, dashMenu } from './helpers';
+import {
+  loadDemo,
+  openSettings,
+  addSheet,
+  dashMenu,
+  confirmImport,
+  designateNominal,
+} from './helpers';
 
 // An empty screen says what is missing and offers the action that fills it. A control that
 // cannot be used keeps its place and its label, stays in the tab order, and says why: in a line
@@ -166,4 +174,32 @@ test('disabled controls: a reason given as a description opens when the control 
   await expect(note).toBeVisible();
   await page.keyboard.press('Tab');
   await expect(note).toHaveCount(0);
+});
+
+test('the picker without a nominal names where to designate one, and that is where it is done', async ({
+  page,
+}) => {
+  // Two tables and no typical one: nothing designates a nominal.
+  const ss = readFileSync('e2e/fixtures/demo-ss-coarse.mostab.csv', 'utf8');
+  const ff = ss.replace('# corner: ss', '# corner: ff');
+  await page.goto('/');
+  await page.locator('.load input[type=file]').setInputFiles([
+    { name: 'demo-ss.mostab.csv', mimeType: 'text/csv', buffer: Buffer.from(ss) },
+    { name: 'demo-ff.mostab.csv', mimeType: 'text/csv', buffer: Buffer.from(ff) },
+  ]);
+  await confirmImport(page);
+  await page.locator('[data-view="picker"]').click();
+  const pk = page.locator('aside.picker');
+  const blocked = pk.locator('[data-blocked="nominal"]');
+  await expect(blocked).toContainText("the header's Conditions chips");
+  const go = pk.locator('.go .pbtn');
+  await expect(go).toHaveAttribute('aria-disabled', 'true');
+  const why = await go.getAttribute('aria-describedby');
+  await expect(page.locator(`[id="${why}"]`)).toContainText('Conditions chips in the header');
+
+  // Following the message: the chip, then its menu.
+  await designateNominal(page, 'ss@-40');
+  await expect(blocked).toHaveCount(0);
+  await expect(go).not.toHaveAttribute('aria-disabled', 'true');
+  await expect(go).toContainText('at ss@-40');
 });
