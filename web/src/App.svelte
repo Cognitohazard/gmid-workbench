@@ -2448,24 +2448,6 @@
       hidden={view !== 'sheets'}
     >
       {#if dd.sheets.length}
-        <div class="sheetbar">
-          <label class="hlab sheetpick"
-            >Sheet
-            <select
-              class="sel"
-              value={dd.activeSheet}
-              onchange={(e) => (dd.activeSheet = +e.currentTarget.value)}
-              data-sheet-select
-            >
-              {#each dd.sheets as p, i (p.id)}<option value={i}
-                  >{p.sheet?.title || 'untitled sheet'}</option
-                >{/each}
-            </select>
-          </label>
-          <span class="snote">{dd.sheets.length} open</span>
-        </div>
-      {/if}
-      {#if dd.sheets.length}
         <div class="grid" style:--cols={1}>
           {#each dd.sheets as cfg, i (cfg.id)}
             <div class="sheetslot" hidden={i !== dd.activeSheet}>
@@ -2481,6 +2463,11 @@
                 {styleVersion}
                 onChange={(patch) => changePanel(cfg, patch)}
                 onRemove={() => removeSheet(cfg.id)}
+                open={{
+                  titles: dd.sheets.map((p) => p.sheet?.title || 'untitled sheet'),
+                  active: dd.activeSheet,
+                  onOpen: (k) => (dd.activeSheet = k),
+                }}
               />
             </div>
           {/each}
@@ -2792,25 +2779,8 @@
     display: flex;
     flex-direction: column;
   }
-  .sheetbar {
-    display: flex;
-    gap: var(--s-2);
-    align-items: center;
-    flex-wrap: wrap;
-    padding: var(--s-1) var(--s-3);
-    border-bottom: 1px solid var(--rule);
-  }
-  .sheetpick {
-    display: inline-flex;
-    gap: var(--s-1);
-    align-items: center;
-  }
   .sheetsempty {
     padding: var(--s-4) var(--s-3);
-    color: var(--muted);
-  }
-  .snote {
-    font-size: 0.8125rem;
     color: var(--muted);
   }
   /* A full-width view: the sizer or the picker takes the whole width under the tabs. */

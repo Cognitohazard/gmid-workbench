@@ -192,7 +192,8 @@ test('design sheet: switching the example replaces the doc; a removed sheet is g
   // The example picker offers the vetted sheets and (re)loads one without typing.
   await pickSheet(sp, 'Single NMOS gm/ID sizing');
   await expect(sp.locator('.srules tr')).not.toHaveCount(0);
-  await expect(sp.locator('.shead select.rm')).toHaveValue(''); // snaps back to the placeholder
+  // The picker snaps back to the sheet shown, the one sheet open.
+  await expect(sp.locator('.shead select.rm')).toHaveValue('open:0');
 
   // Removing the sheet panel drops it.
   await sp.locator('.ptools .rm', { hasText: '×' }).click();

@@ -4,6 +4,10 @@ import { closeSettings, loadDemo, openSettings } from './helpers';
 // The Sheets view: the one home of the bench's design sheets, shown one at a time.
 
 const sheetsTab = (page: Page) => page.locator('[data-view="sheets"]');
+const openOptions = (page: Page) =>
+  page.locator(
+    '#pane-sheets .sheetslot:not([hidden]) [data-sheet-select] optgroup[label="Open sheets"] option',
+  );
 const shown = (page: Page) => page.locator('#pane-sheets .sheetslot:not([hidden]) .panel');
 
 test('a sheet opens in the sheets view; the viewer holds charts only; one sheet is shown at a time', async ({
@@ -19,18 +23,18 @@ test('a sheet opens in the sheets view; the viewer holds charts only; one sheet 
   await expect(page.locator('#pane-viewer .sheet')).toHaveCount(0);
 
   // A second sheet is shown in place of the first, and the select brings either back.
-  const select = page.locator('[data-sheet-select]');
+  const select = shown(page).locator('[data-sheet-select]');
   await page.getByRole('button', { name: '+ sheet' }).click();
   await expect(shown(page)).toHaveCount(1);
-  await expect(select.locator('option')).toHaveCount(2);
-  await expect(page.locator('#pane-sheets .sheetbar')).toContainText('2 open');
-  await expect(select).toHaveValue('1');
-  await select.selectOption('0');
+  await expect(openOptions(page)).toHaveCount(2);
+  await expect(shown(page).locator('[data-sheets-open]')).toHaveText('2 open');
+  await expect(select).toHaveValue('open:1');
+  await shown(page).locator('[data-sheet-select]').selectOption('open:0');
   await expect(shown(page)).toHaveCount(1);
 
   // Removing a sheet leaves the other shown.
   await shown(page).locator('button.rm[title="remove panel"]').first().click();
-  await expect(select.locator('option')).toHaveCount(1);
+  await expect(openOptions(page)).toHaveCount(1);
   await expect(shown(page)).toHaveCount(1);
 
   // The view is kept with the layout: a reload opens on the sheets.
@@ -81,14 +85,13 @@ test('a layout stored with sheets in its tabs moves them to the sheets view, los
   await loadDemo(page);
   // It opens on the sheets, in tab order, the edit intact, and nothing in the viewer.
   await expect(sheetsTab(page)).toHaveAttribute('aria-selected', 'true');
-  const select = page.locator('[data-sheet-select]');
-  await expect(select.locator('option')).toHaveCount(3);
+  await expect(openOptions(page)).toHaveCount(3);
   await expect(page.locator('#pane-viewer .sheet')).toHaveCount(0);
   await expect(page.locator('[data-layout-lost]')).toHaveCount(0);
-  await select.selectOption('1');
+  await shown(page).locator('[data-sheet-select]').selectOption('open:1');
   await expect(shown(page).locator('.svar').first().locator('input.num')).toHaveValue(edited);
   // The third is refused with what it lost, as a lossy sheet always is, not dropped.
-  await select.selectOption('2');
+  await shown(page).locator('[data-sheet-select]').selectOption('open:2');
   await expect(shown(page).locator('[data-refused]')).toBeVisible();
 
   // Stored in the new slot and shape: every sheet document as it was stored, in order, the lossy
@@ -110,13 +113,13 @@ test('a layout stored with sheets in its tabs moves them to the sheets view, los
     .toEqual({ inTabs: 0, docs: old.docs, before: old.text });
 
   // Settings > Stored data still lists them, and deletes one; the one shown stays shown.
-  await select.selectOption('1');
+  await shown(page).locator('[data-sheet-select]').selectOption('open:1');
   await openSettings(page, 'stored');
   const rows = page.locator('[data-stored-sheet]');
   await expect(rows).toHaveCount(3);
   await rows.first().getByRole('button').click();
   await expect(rows).toHaveCount(2);
   await closeSettings(page);
-  await expect(select.locator('option')).toHaveCount(2);
+  await expect(openOptions(page)).toHaveCount(2);
   await expect(shown(page).locator('.svar').first().locator('input.num')).toHaveValue(edited);
 });
