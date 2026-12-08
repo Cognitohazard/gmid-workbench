@@ -261,6 +261,25 @@ describe('a failed top-level search withholds what it did not find', () => {
     expect(res.warnings.filter((w) => w.rule === 'sheet-undeclared')).toEqual([]);
   });
 
+  it('reads a pinned param with no range at its pinned value: nothing is searched, so nothing waits', () => {
+    const doc: SheetDoc = {
+      title: 'pinned, no range',
+      polarity: 'n',
+      params: [{ name: 'X', value: 0, designConstraint: { lhs: 'X', rhs: '2' } }],
+      equations: [{ name: 'y', expr: 'X*2' }],
+      checks: [],
+    };
+    const res = evaluateSheet(doc, undefined, undefined, { pinned: { X: 3 } });
+    expect(res.values.X).toBe(3);
+    expect(res.values.y).toBe(6);
+    expect(res.withheld).toBeUndefined();
+    const x = res.items?.find((i) => i.path.length === 0 && i.name === 'X');
+    expect(x?.status === 'failed' ? textOf(x.cause).lines : []).not.toContain(
+      'X has no range to search.',
+    );
+    expect(x?.status).not.toBe('failed');
+  });
+
   it('says an unsearched param read directly was not searched, and why', () => {
     const doc: SheetDoc = {
       title: 'read directly',

@@ -5066,7 +5066,10 @@ function solveNode(given: NodeRef): SheetResult {
   // BEFORE filtering by the engineSolved() shape guard, because the guard rejects a half-written
   // constraint — which would otherwise sail past as "nothing to solve" and freeze the param.
   const foundOf = (p: SheetVar): FoundRange | undefined => node.found?.ranges.get(p.name);
-  const problem = constraintIssue(doc.params, (p) => {
+  // A pinned param takes its value and is not searched: no declaration of it is read, so none can
+  // be a problem (a missing range touches nothing).
+  const unpinned = doc.params.filter((p) => !(p.name in (node.pinned ?? {})));
+  const problem = constraintIssue(unpinned, (p) => {
     const f = foundOf(p);
     return f && 'range' in f ? { ok: true } : f ? { ok: false, why: f.why } : { ok: false };
   });
@@ -5093,7 +5096,7 @@ function solveNode(given: NodeRef): SheetResult {
       ),
     });
   }
-  for (let rest = doc.params, issue = problem; issue;) {
+  for (let rest = unpinned, issue = problem; issue;) {
     for (const n of issue.params) {
       unfound.set(n, n);
       unsearched.set(n, issue.range ? 'no-range' : 'declaration');

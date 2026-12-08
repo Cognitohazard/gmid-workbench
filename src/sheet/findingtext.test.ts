@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { ekvTable } from '../demo/ekv.fixtures';
 import { generateDemoDevice } from '../demo';
 import { REFS, loadLibrary, sheet, table } from './library.fixtures';
-import { runSheet } from './index';
+import { evaluateSheet, runSheet } from './index';
 import { EXAMPLES } from './examples';
 import {
   describe as describeItem,
@@ -19,7 +19,7 @@ import {
 } from './describe';
 import { marginText, quantityText, rangeText, residualText } from './quantity';
 import type { Item } from './states';
-import type { SheetResult } from './types';
+import { MAX_BLOCK_DEPTH, type SheetDoc, type SheetResult } from './types';
 
 /** How an advice line opens: the verbs the finding texts advise a change with. */
 const ADVISES = /^(Change|Load|Widen|Move|Raise|Narrow|Declare|Type|Give|Set|Rewrite) /;
@@ -460,6 +460,77 @@ describe('the verdict over a block that cannot be read', () => {
       on: [{ path: ['cs'] }],
     });
     expect(res.verdict?.failed.map((f) => f.path.join('.'))).toEqual(['cs']);
+  });
+
+  it('withholds a reader on the block, for every reason a block is not evaluated', () => {
+    // One case for each reason evalBlocks withholds a block's outputs on it: the solve must see the
+    // same blocks as not evaluated (someBlockUnread), or the reader is searched on nothing.
+    const child: SheetDoc = {
+      title: 'child',
+      polarity: 'n',
+      params: [],
+      equations: [{ name: 'g', expr: '2' }],
+      checks: [],
+      provides: ['g'],
+    };
+    const parentWith = (block: SheetDoc['blocks']): SheetDoc => ({
+      title: 'parent',
+      polarity: 'n',
+      params: [
+        { name: 's', value: 1, min: 0, max: 10, designConstraint: { lhs: 's*b__g', rhs: '1' } },
+      ],
+      equations: [],
+      checks: [],
+      blocks: block,
+    });
+    /** `doc` nested `depth` blocks down, so its own blocks sit past the limit. */
+    const nested = (doc: SheetDoc, depth: number): SheetDoc =>
+      depth === 0
+        ? doc
+        : nested(
+            {
+              title: `w${depth}`,
+              polarity: 'n',
+              params: [],
+              equations: [],
+              checks: [],
+              blocks: [{ name: 'w', doc }],
+            },
+            depth - 1,
+          );
+    const cases: [string, SheetDoc][] = [
+      ['no sheet', parentWith([{ name: 'b', ref: 'nowhere/missing' }])],
+      [
+        'a format this app does not read',
+        parentWith([{ name: 'b', doc: { ...child, formatVersion: 99 } }]),
+      ],
+      ['nested too deep', nested(parentWith([{ name: 'b', doc: child }]), MAX_BLOCK_DEPTH)],
+      [
+        'a device that does not resolve',
+        parentWith([{ name: 'b', doc: child, device: 'nowhere' }]),
+      ],
+    ];
+    for (const [why, doc] of cases) {
+      // A nested sheet's items are listed at the top under its path.
+      const res = evaluateSheet(doc, table);
+      const items = res.items ?? [];
+      // Never searched on nothing: no search of s reports that it did not settle.
+      expect(
+        res.warnings.filter((w) => w.rule === 'sheet-solve').map((w) => w.message),
+        why,
+      ).toEqual([]);
+      const s = items.find((i) => i.kind === 'search' && i.name === 's');
+      expect(s?.status, why).toBe('withheld');
+      if (s?.status === 'withheld')
+        expect(
+          s.on.map((o) => o.path.at(-1)),
+          why,
+        ).toEqual(['b']);
+      expect(
+        items.filter((i) => i.status === 'failed' && i.cause.kind === 'cannot-evaluate'),
+        why,
+      ).toEqual([]);
+    }
   });
 
   it('leaves what a block of a name used twice provides to the first of that name', () => {
