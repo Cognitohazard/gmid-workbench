@@ -46,9 +46,10 @@ describe.each([
     expect(s.changed?.map((c) => c.name)).toEqual(['V_ar', 'V_br']);
     const text = simplifiedText(s);
     expect(text.lines).toEqual([
-      'Without channel-length modulation, the engine searched V_br, V_ar, V_b, V_a, V_tail and out_share in turn.',
-      'Without channel-length modulation, the constraint of V_ar no longer held when read again after the last search.',
-      'Without channel-length modulation, the constraint of V_br no longer held when read again after the last search.',
+      'The simplified circuit has the drain voltage held at the gate voltage.',
+      'On the simplified circuit, the engine searched V_br, V_ar, V_b, V_a, V_tail and out_share in turn.',
+      'On the simplified circuit, the constraint of V_ar no longer held when read again after the last search.',
+      'On the simplified circuit, the constraint of V_br no longer held when read again after the last search.',
       'The simplified solution is not used.',
       'On the full circuit, each member of a group was held at the middle of its range until found.',
       'The full circuit is solved apart from this.',

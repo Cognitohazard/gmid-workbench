@@ -117,7 +117,7 @@
         values, and how far they miss against the engine’s tolerance for that relation.
       </p>
       <div class="scroll">
-        <table data-simplified-cost>
+        <table class="cost" data-simplified-cost>
           <thead>
             <tr>
               <th class="l">Solves</th>
@@ -136,13 +136,13 @@
               <tr data-cost={c.name}>
                 <td class="l"><code>{c.name}</code></td>
                 <td class="l"><code>{c.relation.lhs} = {c.relation.rhs}</code></td>
-                <td class="l kind">{KIND[c.field]}</td>
-                <td><span class="sv">{q(c.lhs, c.unit)}</span></td>
-                <td><span class="sv">{q(c.rhs, c.unit)}</span></td>
-                <td><span class="sv">{q(miss, c.unit)}</span></td>
+                <td class="l kind wrap">{KIND[c.field]}</td>
+                <td>{q(c.lhs, c.unit)}</td>
+                <td>{q(c.rhs, c.unit)}</td>
+                <td>{q(miss, c.unit)}</td>
                 <td>{q(c.tolerance, c.unit)}</td>
                 <td>
-                  {#if Math.abs(miss) < c.tolerance}within{:else}<span class="sv"
+                  {#if Math.abs(miss) < c.tolerance}within{:else}<span class="approx"
                       >{ratio(miss, c.tolerance)}</span
                     >{/if}
                 </td>
@@ -193,8 +193,6 @@
     font-size: calc(0.72rem * var(--text-scale));
     font-weight: 600;
     color: var(--muted);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
   }
   .lbl:first-child {
     margin-top: 0;
@@ -234,6 +232,22 @@
   }
   .kind {
     font-family: var(--sans);
+  }
+  /* The cost table fits the card: the relation and its kind wrap, the numbers stay on one line. */
+  table.cost {
+    width: 100%;
+  }
+  .cost th,
+  .cost td {
+    padding-left: 0.45rem;
+  }
+  .wrap {
+    white-space: normal;
+  }
+  /* A rounded ratio: approximate, but a reading of the full circuit, so upright. */
+  .approx::before {
+    content: '≈ ';
+    color: var(--muted);
   }
   /* A value of the simplified circuit: italic, muted, approximate. */
   .sv {

@@ -2501,13 +2501,30 @@ const SIMPLIFICATION_WORDS: { readonly [S in SimplificationName]: string } = {
   'no-channel-length-modulation': 'without channel-length modulation',
 };
 
-/** The simplifications a report reads under, as the opening of a sentence: "Without
- *  channel-length modulation". Always the first words of the sentence it opens. */
+/** The one label of a declared simplification, in its bare form (each covered transistor that is
+ *  not diode-connected read with its drain at its own gate voltage) and its typed form (at a typed
+ *  drain voltage). The report of the simplified circuit names a declaration by it, and so does
+ *  every control and mark that declares or shows one. */
+export const SIMPLIFICATION_LABEL = {
+  bare: 'Drain voltage held at the gate voltage',
+  typed: 'Drain voltage held at a typed value',
+} as const;
+
+/** A declaration's label for its form, lower-cased for use inside a sentence. */
+export const simplificationLabelWords = (typed: boolean): string => {
+  const s = SIMPLIFICATION_LABEL[typed ? 'typed' : 'bare'];
+  return s.charAt(0).toLowerCase() + s.slice(1);
+};
+
+/** The declarations a report reads under, by the label of each, as a sentence: "The simplified
+ *  circuit has the drain voltage held at the gate voltage". */
 const underText = (declared: readonly SimplificationRead[]): string => {
-  const words =
-    [...new Set(declared.map((d) => SIMPLIFICATION_WORDS[d.name]))].join(' and ') ||
-    'with the declared simplifications';
-  return words.charAt(0).toUpperCase() + words.slice(1);
+  const words = [
+    ...new Set(declared.map((d) => `the ${simplificationLabelWords(d.vds !== 'own-gate')}`)),
+  ];
+  const all =
+    words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}` : words[0];
+  return `The simplified circuit has ${all}`;
 };
 
 /** Where a declaration reads the devices it covers, as a sentence. */
@@ -2550,8 +2567,8 @@ const pinnedName = (key: string): Line => {
  * values found and each relation's miss are left to a view that shows them as tables.
  */
 export function simplifiedText(r: SimplifiedReport, opts: { tables?: boolean } = {}): FindingText {
-  const under = underText(r.declared);
-  const lines: Line[] = [];
+  // The report opens by naming each declaration it reads under, by its label.
+  const lines: Line[] = r.declared.length ? [t`${underText(r.declared)}.`] : [];
   const close = t`The full circuit is solved apart from this.`;
   // Where the full circuit's own searches started: from the values found here, or, where this
   // circuit found none to start from, from the middle of each range.
@@ -2596,14 +2613,15 @@ export function simplifiedText(r: SimplifiedReport, opts: { tables?: boolean } =
     for (const g of r.together ?? [])
       lines.push(t`With the declared simplifications, ${names(g)} still read each other.`);
     if (r.separatedBy?.length)
-      lines.push(t`Declaring ${r.separatedBy.join(' or ')} on the sheet separates them.`);
+      // Each engine-evaluated simplification is the bare form here: the one the sheet can declare.
+      lines.push(t`Declaring the ${simplificationLabelWords(false)} on the sheet separates them.`);
     lines.push(t`The engine did not search the simplified circuit.`);
     lines.push(...fromMiddle, close);
     return finding(SIMPLIFIED_NAME, unlinked(lines));
   }
   // The sheet's own solved params, searched one at a time in the analysis's order.
   if ((r.order?.length ?? 0) > 1)
-    lines.push(t`${under}, the engine searched ${names(r.order ?? [])} in turn.`);
+    lines.push(t`On the simplified circuit, the engine searched ${names(r.order ?? [])} in turn.`);
   if (r.outcome === 'order-failed') {
     for (const c of r.changed ?? []) {
       const own = r.items.find((i) => i.kind === 'search' && !i.path.length && i.name === c.name);
@@ -2612,7 +2630,7 @@ export function simplifiedText(r: SimplifiedReport, opts: { tables?: boolean } =
           ? own.cause.data.members.find((m) => m.unknown === c.name)?.relation.field
           : undefined;
       lines.push(
-        t`${under}, ${relationOf(field ?? 'designConstraint')} of ${nm(c.name)} no longer held when read again after the last search.`,
+        t`On the simplified circuit, ${relationOf(field ?? 'designConstraint')} of ${nm(c.name)} no longer held when read again after the last search.`,
       );
     }
     lines.push(t`The simplified solution is not used.`);
@@ -2628,7 +2646,7 @@ export function simplifiedText(r: SimplifiedReport, opts: { tables?: boolean } =
     for (let k = 0; k < values.length; k += 3)
       lines.push(
         k === 0
-          ? t`${under}, the simplified circuit has ${andLines(values.slice(k, k + 3))}.`
+          ? t`The simplified circuit has ${andLines(values.slice(k, k + 3))}.`
           : t`The simplified circuit also has ${andLines(values.slice(k, k + 3))}.`,
       );
     lines.push(...r.declared.map((d) => readAtText(d, r.declared.length > 1)));
@@ -2671,9 +2689,7 @@ export function simplifiedText(r: SimplifiedReport, opts: { tables?: boolean } =
   for (const i of r.items) {
     if (i.status !== 'failed') continue;
     const ref = { kind: i.kind, path: i.path, name: i.name };
-    lines.push(
-      t`${under}, ${withheldClause({ ...ref, cause: i.cause.kind })} on the simplified circuit.`,
-    );
+    lines.push(t`${withheldClause({ ...ref, cause: i.cause.kind })} on the simplified circuit.`);
     lines.push(...textOf(i.cause, ref).segments);
     // A proof on this circuit is about this circuit: the full circuit keeps couplings it drops.
     if (i.cause.kind === 'no-solution')
@@ -2686,7 +2702,7 @@ export function simplifiedText(r: SimplifiedReport, opts: { tables?: boolean } =
       lines.push(t`Type the drain voltage in the simplification.`);
   }
   if (!r.items.some((i) => i.status === 'failed'))
-    lines.push(t`${under}, the engine found no design on the simplified circuit.`);
+    lines.push(t`The engine found no design on the simplified circuit.`);
   lines.push(...fromMiddle, close);
   return finding(SIMPLIFIED_NAME, unlinked(distinctLines(lines.map(upperFirst))));
 }

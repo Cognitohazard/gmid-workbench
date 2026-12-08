@@ -50,6 +50,9 @@ test('a declaration on the sheet reads each device, and the simplified circuit i
   );
   // The report: its own title, the values found beside the design's, and what it costs.
   await expect(report).toContainText('Simplified circuit — not the design');
+  await expect(report).toContainText(
+    'The simplified circuit has the drain voltage held at the gate voltage.',
+  );
   await expect(report.locator('[data-simplified-declared]')).toContainText(
     'bias, ldr are diode-connected and the same on both circuits',
   );
@@ -97,6 +100,8 @@ test('a group that did not settle offers the simplification that separates it, w
   await expect(sp.locator('[data-sheet-simplification]')).toHaveValue('bare');
   await expect(sp.locator('[data-declared]')).toContainText('Declared on the sheet:');
   await expect(sp.locator('[data-simplified]')).toBeVisible({ timeout: 60_000 });
+  // With one round the full circuit still does not settle, and the box says so.
+  await expect(sp.locator('[data-still-unsettled]')).toBeVisible({ timeout: 60_000 });
   // Declared, the offer is not made again.
   await expect(offer).toHaveCount(0);
 

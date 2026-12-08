@@ -3,7 +3,12 @@ import {
   DERIVED_QUANTITIES,
   PROVIDE_SEP,
   formatQuantity,
+  simplificationLabelWords as simplificationWords,
 } from '@gmid/mostab-core';
+
+// The label of a declared simplification has one source, beside the report's sentences that use it.
+export { SIMPLIFICATION_LABEL } from '@gmid/mostab-core';
+export { simplificationWords };
 
 // Pretty quantity labels with subscripts, for DISPLAY only (axis labels, table headers)
 // — rendered via Svelte's {@html}. Editor inputs keep the raw keys (you can't type a
@@ -220,20 +225,6 @@ export function valueWithUnit(v: number, unit: string): string {
   if (unit.startsWith('1/')) return `${String(Number(v.toPrecision(4)))} /${unit.slice(2)}`;
   return formatQuantity(v, unit);
 }
-
-/** The one label of a declared simplification, in its bare form (each covered transistor that is
- *  not diode-connected read with its drain at its own gate voltage) and its typed form (at a typed
- *  drain voltage). Every control, mark and report title reads it from here. */
-export const SIMPLIFICATION_LABEL = {
-  bare: 'Drain voltage held at the gate voltage',
-  typed: 'Drain voltage held at a typed value',
-} as const;
-
-/** A simplification's label for its form, lower-cased for use inside a sentence. */
-export const simplificationWords = (typed: boolean): string => {
-  const s = SIMPLIFICATION_LABEL[typed ? 'typed' : 'bare'];
-  return s.charAt(0).toLowerCase() + s.slice(1);
-};
 
 /** Each declaration a simplified circuit was read under, by its label and where it is declared:
  *  "drain voltage held at the gate voltage · declared on the sheet". */

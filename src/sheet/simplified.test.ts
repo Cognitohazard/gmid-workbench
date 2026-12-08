@@ -120,11 +120,12 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
     // The simplified items stay in the report: the result's own list is the full circuit's.
     expect(r.items).toEqual(plain.items);
     const lines = simplifiedText(s).lines;
-    expect(lines[0]).toBe(
-      'Without channel-length modulation, the engine searched out_share and V_tail in turn.',
+    expect(lines[0]).toBe('The simplified circuit has the drain voltage held at the gate voltage.');
+    expect(lines[1]).toBe(
+      'On the simplified circuit, the engine searched out_share and V_tail in turn.',
     );
-    expect(lines[1]).toMatch(
-      /^Without channel-length modulation, the simplified circuit has V_tail = 0\.4\d\d V and out_share = 0\.5\.$/,
+    expect(lines[2]).toMatch(
+      /^The simplified circuit has V_tail = 0\.4\d\d V and out_share = 0\.5\.$/,
     );
     expect(lines).toContain(
       'These values are not the design, which is solved on the full circuit.',
@@ -217,8 +218,8 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
     const r = runSheet({ ...fiveT(), simplifications: BARE }, tableOf(), undefined, REFS);
     const all = simplifiedText(r.simplified!).lines;
     const prose = simplifiedText(r.simplified!, { tables: true }).lines;
-    expect(all.some((l) => l.includes('the simplified circuit has'))).toBe(true);
-    expect(prose.some((l) => l.includes('the simplified circuit has'))).toBe(false);
+    expect(all.some((l) => l.startsWith('The simplified circuit has V_tail'))).toBe(true);
+    expect(prose.some((l) => l.startsWith('The simplified circuit has V_tail'))).toBe(false);
     expect(prose.some((l) => l.includes('is off by'))).toBe(false);
     expect(prose.every((l) => all.includes(l))).toBe(true);
   });
@@ -303,9 +304,8 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
     expect(fullOf(r)).toBe(bare(plain));
     expect(r.simplified!.outcome).toBe('not-found');
     const lines = simplifiedText(r.simplified!).lines;
-    expect(lines[0]).toBe(
-      'Without channel-length modulation, the engine could not calculate V_tail on the simplified circuit.',
-    );
+    expect(lines[0]).toBe('The simplified circuit has the drain voltage held at the gate voltage.');
+    expect(lines[1]).toBe('The engine could not calculate V_tail on the simplified circuit.');
     expect(lines).toContain(
       `At V_tail = 0 V, part in asks for a drain-source voltage of ${simple ? '0.825 V' : '1.42 V'}.`,
     );
@@ -458,9 +458,8 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
     if (simple) expect(ends.map((e) => Number(e.lhs.toFixed(3)))).toEqual([0.567, 1.647]);
     else expect(ends.every((e) => e.stepped !== undefined)).toBe(true);
     const lines = simplifiedText(s).lines;
-    expect(lines[0]).toBe(
-      'Without channel-length modulation, V_tail has no solution on the simplified circuit.',
-    );
+    expect(lines[0]).toBe('The simplified circuit has the drain voltage held at the gate voltage.');
+    expect(lines[1]).toBe('V_tail has no solution on the simplified circuit.');
     expect(lines).toContain('CM_in minus CM_dc only rises with V_tail, so its size only shrinks.');
     expect(lines).toContain('It is below zero at both ends, so no solution exists.');
     expect(lines).toContain(
@@ -660,8 +659,9 @@ describe.each(DEVICES)(
       });
       const lines = simplifiedText(r.simplified!).lines;
       expect(lines).toEqual([
+        'The simplified circuit has the drain voltage held at the gate voltage.',
         'With the declared simplifications, V_tail and out_share still read each other.',
-        'Declaring no-channel-length-modulation on the sheet separates them.',
+        'Declaring the drain voltage held at the gate voltage on the sheet separates them.',
         'The engine did not search the simplified circuit.',
         'On the full circuit, each member of a group was held at the middle of its range until found.',
         'The full circuit is solved apart from this.',

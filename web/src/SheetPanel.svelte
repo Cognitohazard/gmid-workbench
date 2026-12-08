@@ -2320,6 +2320,17 @@
   const declaredUndo = $derived(
     declaredHere && JSON.stringify(cfg) === declaredHere.after ? declaredHere : null,
   );
+  /** Whether the sheet's own solved params still did not settle on the full circuit: after a
+   *  declaration, the outcome the offer did not promise. */
+  const stillUnsettled = $derived(
+    (result?.items ?? []).some(
+      (i) =>
+        i.kind === 'search' &&
+        !i.path.length &&
+        i.status === 'failed' &&
+        i.cause.kind === 'did-not-settle',
+    ),
+  );
   function declareFromOffer(): void {
     const after = withList(null, listOf('bare', ''));
     declaredHere = { before: cfg, after: JSON.stringify(after) };
@@ -3090,6 +3101,11 @@
             {simplificationWords(false)}. The full circuit’s searches now start from the simplified
             circuit’s values, and the simplified circuit is reported apart. The design is still
             solved on the full circuit.
+            {#if stillUnsettled}
+              <b data-still-unsettled
+                >The full circuit still did not settle after the declaration.</b
+              >
+            {/if}
           </p>
           <span class="act"
             ><button type="button" class="btn" data-declared-undo onclick={undoDeclared}
@@ -4575,6 +4591,9 @@
     font-size: var(--note);
     line-height: 1.5;
     color: var(--muted);
+  }
+  .ssimpl .mk {
+    margin: 2px 0;
   }
   .mk.sim,
   .mk.own {
