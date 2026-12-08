@@ -12,7 +12,7 @@
 //
 // Pure; zero DOM.
 
-import type { SheetDoc } from '../sheet';
+import type { BindingNamer, SheetDoc } from '../sheet';
 import {
   andLines,
   describe,
@@ -340,6 +340,8 @@ export interface PointPlace {
   readonly device?: CharacterizedDevice;
   /** The sheet, for the units of what a range end sets. */
   readonly doc?: SheetDoc;
+  /** How a device binding a block names is written (conditionIssueText); as stored without one. */
+  readonly nameBinding?: BindingNamer;
 }
 
 /**
@@ -352,7 +354,7 @@ export interface PointPlace {
  * - A point with no verdict: that the engine did not calculate or run it, and why.
  */
 export function pointText(place: PointPlace): Said {
-  const { run, index, device, doc } = place;
+  const { run, index, device, doc, nameBinding } = place;
   const point: CompliancePoint | undefined = run.points[index];
   const notes = notesOf(device, [run.key]);
   if (!point) return { lines: [], notes: [] };
@@ -364,7 +366,7 @@ export function pointText(place: PointPlace): Said {
     if (!v)
       return said([
         t`The engine did not calculate the design at ${where}.`,
-        ...issueLines(run, device),
+        ...issueLines(run, device, nameBinding),
       ]);
     return said([
       t`The engine sized the design at ${where}.`,
@@ -379,7 +381,7 @@ export function pointText(place: PointPlace): Said {
         ? [
             t`The engine did not calculate the held design at ${where}, because ${noDesignClause()}.`,
           ]
-        : issueLines(run, device),
+        : issueLines(run, device, nameBinding),
     );
   }
 
@@ -576,16 +578,20 @@ export function conditionIssueText(
   key: ConditionKey,
   device?: CharacterizedDevice,
   design?: readonly Item[],
+  nameBinding?: BindingNamer,
 ): Said {
   const where = conditionWords(device, key);
+  // An issue about a device a block NAMES carries the binding the sheet stores; the caller says
+  // how a reader meets it. Every other device field is the device's own name already.
+  const bound = (binding: string): string => (nameBinding ? nameBinding(binding) : binding);
   const said = (lines: Line[]): Said => ({ lines, notes: notesOf(device, [key]) });
   switch (issue.kind) {
     case 'absent-condition':
       return issue.missing === 'device'
         ? said([
-            t`Block ${nm(issue.block ?? '')} names the device ${nm(issue.device)}, and no table of ${nm(issue.device)} is loaded.`,
+            t`Block ${nm(issue.block ?? '')} names the device ${nm(bound(issue.device))}, and no table of ${nm(bound(issue.device))} is loaded.`,
             t`So the engine did not run this condition.`,
-            t`Load a table of ${nm(issue.device)} at ${where}.`,
+            t`Load a table of ${nm(bound(issue.device))} at ${where}.`,
           ])
         : said([
             t`The device ${nm(issue.device)} has no table at ${where}, so the engine did not run this condition.`,
@@ -648,9 +654,15 @@ export function issueFindings(run: ConditionRun): FindingText[] {
 
 /** Every line of why a declined run was not run: the issues with a sentence of their own, then the
  *  items' own text. */
-function issueLines(run: ConditionRun, device?: CharacterizedDevice): Line[] {
+function issueLines(
+  run: ConditionRun,
+  device?: CharacterizedDevice,
+  nameBinding?: BindingNamer,
+): Line[] {
   if (run.state !== 'not-evaluated') return [];
-  const own = run.issues.flatMap((i) => conditionIssueText(i, run.key, device, run.items).lines);
+  const own = run.issues.flatMap(
+    (i) => conditionIssueText(i, run.key, device, run.items, nameBinding).lines,
+  );
   const items = issueFindings(run).flatMap(findingLines);
   return distinct([...own, ...items]);
 }

@@ -164,9 +164,19 @@ import type {
   SheetBlock,
 } from './types';
 
+/** How a caller names a device binding in a sentence: the binding as a sheet stores it, in, and
+ *  the name the caller shows a reader for it, out. A binding is whatever the caller writes into a
+ *  sheet (an app may store an identity key no reader should meet); without a namer, a sentence
+ *  quotes the binding as stored. */
+export type BindingNamer = (binding: string) => string;
+
 /** Resolve a device id to its lookup table (for a block that names its own device).
- *  Absent ⇒ children inherit the parent's table. */
-export type DeviceResolver = (id: string) => DeviceTable | undefined;
+ *  Absent ⇒ children inherit the parent's table. The resolver may also say how to name a binding
+ *  in a sentence (`nameOf`), for the one sentence the engine writes about a binding it could not
+ *  resolve; a plain function is a resolver without one. */
+export type DeviceResolver = ((id: string) => DeviceTable | undefined) & {
+  readonly nameOf?: BindingNamer;
+};
 
 /** A check passing by a smaller relative margin than this reads as a near-miss (amber): the
  *  default of Settings.nearMiss, 5% of the bound. */
@@ -1544,7 +1554,8 @@ function evalBlocks(
     if (block.device !== undefined) {
       childTable = resolveDevice?.(block.device);
       if (childTable === undefined) {
-        notEvaluated(`block "${block.name}": device "${block.device}" did not resolve`);
+        const named = resolveDevice?.nameOf?.(block.device) ?? block.device;
+        notEvaluated(`block "${block.name}": device "${named}" did not resolve`);
         continue;
       }
     }
@@ -1990,6 +2001,9 @@ interface NodeRef {
   found?: FoundNode;
   /** This node's share of EvaluateOptions.pinned and .perturb, its own names unqualified. */
   pinned?: Readonly<Record<string, number>>;
+  /** The node's solved params refused before any search, because each one's relation does not
+   *  read it (refusedParams): what follows from one says so in the refusal's words. */
+  refused?: ReadonlySet<string>;
   perturb?: Readonly<{ device: string; key: string; factor: number }>;
   /** The circuit this node is evaluated on: absent, the full circuit, as the sheet states it;
    *  `simplified`, the same circuit read under the simplifications declared on it and above it
@@ -2339,6 +2353,8 @@ function evaluateOnce(
   const noValue = (n: string): string | undefined => {
     if (!declared(n)) return undefined;
     const from = withheld.get(n);
+    // A refused param was never searched: say the refusal, not that a search did not find it.
+    const refused = from !== undefined && node.refused?.has(from);
     if (from === n && doc.params.some((p) => p.name === n))
       return `"${n}" has no value: the engine did not find it`;
     const origin =
@@ -2346,9 +2362,11 @@ function evaluateOnce(
         ? 'the device of this sheet, which did not size'
         : from === undefined || from === STRUCTURE
           ? undefined
-          : doc.params.some((p) => p.name === from)
-            ? `"${from}", which the engine did not find`
-            : `block "${from}"`;
+          : refused
+            ? `"${from}", whose relation does not read "${from}"`
+            : doc.params.some((p) => p.name === from)
+              ? `"${from}", which the engine did not find`
+              : `block "${from}"`;
     return origin ? `"${n}" has no value: it follows from ${origin}` : `"${n}" has no value`;
   };
   const rollUp = (w: QAWarning): void => void warnings.push(w);
@@ -4006,7 +4024,18 @@ const fieldOf = (u: Unknown): RelationField =>
 
 /** The unit both sides of a relation are in, where its right side is a param with one. */
 const sidesUnit = (doc: SheetDoc, lhs: string, rhs: string): string | undefined =>
-  unitOfSides(doc, lhs, rhs);
+  unitOfSides(doc, lhs, rhs) ?? providedUnit(lhs) ?? providedUnit(rhs);
+
+/** The unit of a side that is a quantity a block provides (`in__id` → the namespace unit of `id`,
+ *  A), where the sheet itself names no unit for it. */
+function providedUnit(side: string): string | undefined {
+  const n = side.trim();
+  const at = n.lastIndexOf(PROVIDE_SEP);
+  if (at <= 0) return undefined;
+  const key = n.slice(at + PROVIDE_SEP.length);
+  const q = [...BASE_QUANTITIES, ...DERIVED_QUANTITIES].find((x) => x.key === key);
+  return q && q.unit !== '1' ? q.unit : undefined;
+}
 
 /** Which range a search's stretch is (SearchData.stage). */
 function stageOf(u: Unknown): SearchData['stage'] {
@@ -4826,9 +4855,13 @@ function solveNode(given: NodeRef): SheetResult {
   // every evaluation of the node; the problems are the first failure the solve reports.
   const refused = refusedParams(given);
   const gate = structureGateOf(given, refused);
+  // Filled below with the params the solve does refuse, which leaves out one pinned or one a
+  // declaration problem already names: what reads a param says it was refused only where it was.
+  const refusedHere = new Set<string>();
+  const base: NodeRef = refused.length ? { ...given, refused: refusedHere } : given;
   const node: NodeRef = gate
     ? {
-        ...given,
+        ...base,
         gated: {
           problems: gate.problems,
           design: gate.params.size > 0,
@@ -4836,7 +4869,7 @@ function solveNode(given: NodeRef): SheetResult {
           device: gate.device,
         },
       }
-    : given;
+    : base;
   // One home for the structural checks (validateSheet raises the same words as errors); checked
   // BEFORE filtering by the engineSolved() shape guard, because the guard rejects a half-written
   // constraint — which would otherwise sail past as "nothing to solve" and freeze the param.
@@ -4901,6 +4934,7 @@ function solveNode(given: NodeRef): SheetResult {
     const p = doc.params.find((q) => q.name === n);
     if (!p || unfound.has(n) || n in (node.pinned ?? {})) continue;
     unfound.set(n, n);
+    refusedHere.add(n);
     failed.push({
       param: n,
       probe: firstProbe(),

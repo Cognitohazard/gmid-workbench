@@ -119,7 +119,7 @@
     REGISTRY_VERSION,
   } from './families';
   import ProcessSwitch from './ProcessSwitch.svelte';
-  import { qaCountText, qaLines } from './qalines';
+  import { qaCountText, qaLines, severityMark, worstSeverity } from './qalines';
   import {
     asks,
     bindingFor,
@@ -1513,13 +1513,36 @@
     ...otherDeviceNotes,
     ...libraryNotes,
   ]);
-  /** The other loaded tables that carry findings of their own, to open from the list. */
+  /** The other loaded tables that carry findings of their own, named on the QA line to read. */
   const qaOthers = $derived(
     tables.flatMap((t, i) => (i !== activeIdx && t.warnings.length ? [{ i, t }] : [])),
   );
-  let qaOpen = $derived(qaItems.length > 0);
+  /** The most severe finding the summary counts, for its mark: an error never reads as a warning. */
+  const qaWorst = $derived(worstSeverity(qaItems));
+  /** Said after the count when every other table is clean; a table with findings is named with
+   *  its count at the right of the line instead. */
+  const qaCleanText = $derived(
+    tables.length > 1 && !qaOthers.length ? ' · the other tables are clean' : '',
+  );
+  /** The whole summary line, for the toggle's tooltip. */
+  const qaSummary = $derived(
+    device
+      ? `${tables.length} ${tables.length === 1 ? 'table' : 'tables'} checked · ${deviceKey(device)}: ${qaCountText(qaItems)}${qaCleanText}`
+      : '',
+  );
+  /** Another table as the QA line names it: its condition when it is the same device as the
+   *  table read now ("ff@85"), else its device and condition. */
+  const otherTableLabel = (t: DeviceTable): string =>
+    primaryDevice && deviceOf(tableUid(t)) === primaryDevice
+      ? conditionLabel(t)
+      : `${t.id.device} ${conditionLabel(t)}`;
+  /** The QA summary is one line until it is clicked open, whatever it says: the count and the
+   *  warning mark say there is something to read, and the list never pushes the bench down on
+   *  its own. */
+  let qaOpen = $state(false);
   let fileInput = $state<HTMLInputElement>();
   let dashMenu = $state<HTMLDetailsElement>();
+  let devDetails = $state<HTMLDetailsElement>();
   /** A bias typed past the end of the tables' sweep, and the end it reads instead: said beside
    *  the field while that value stands. */
   let biasClamps = $state<Record<string, { typed: number; at: number; end: 'top' | 'bottom' }>>({});
@@ -1900,11 +1923,16 @@
       dashMenu.open = false;
       dashMenu.querySelector('summary')?.focus();
     }
+    if (devDetails?.open) {
+      devDetails.open = false;
+      devDetails.querySelector('summary')?.focus();
+    }
   }}
   onpointerdown={(e) => {
     const t = e.target instanceof Element ? e.target : null;
     if (condMenu && !t?.closest('.condmenu')) condMenu = false;
     if (dashMenu?.open && !(t && dashMenu.contains(t))) dashMenu.open = false;
+    if (devDetails?.open && !(t && devDetails.contains(t))) devDetails.open = false;
   }}
 />
 
@@ -2203,85 +2231,65 @@
   <div class="qa error">not imported — {importError}</div>
 {/if}
 {#if device}
-  <!-- The QA summary: one line, opened on click to the findings and the table's provenance. -->
-  {@const n = qaItems.length}
+  <!-- The QA summary: one line, opened on click to the findings. Where the table came from is
+       under "details" beside the viewer's device select. -->
   <div class="qa sum" class:open={qaOpen} data-qa>
-    <button
-      type="button"
-      class="qahead"
-      aria-expanded={qaOpen}
-      aria-controls="qa-list"
-      onclick={() => (qaOpen = !qaOpen)}
-      title="the active table's QA findings and where it came from"
-      data-qa-toggle
-    >
-      <span class="tw" aria-hidden="true">{qaOpen ? '▾' : '▸'}</span>
-      <strong>QA</strong>
-      <span class="g {n ? 'near' : 'ok'}" aria-hidden="true">{n ? '≈' : '✓'}</span>
-      <span class="qat"
-        >{tables.length}
-        {tables.length === 1 ? 'table' : 'tables'} checked ·
-        <span class="device" data-device>{deviceKey(device)}</span>: {qaCountText(
-          qaItems,
-        )}{tables.length > 1
-          ? ` · ${qaOthers.length ? `${qaOthers.length} other ${qaOthers.length === 1 ? 'table has' : 'tables have'} warnings` : 'the other tables are clean'}`
-          : ''}</span
+    <!-- The summary, then each other table with findings, named with its count, at the right;
+         a narrow window wraps the line rather than cutting a count. -->
+    <div class="qarow">
+      <button
+        type="button"
+        class="qahead"
+        aria-expanded={qaOpen}
+        aria-controls="qa-list"
+        onclick={() => (qaOpen = !qaOpen)}
+        title={`${qaSummary} — the QA findings of the table read now`}
+        data-qa-toggle
       >
-      <span class="qahint">{qaOpen ? 'click to close' : 'click to open'}</span>
-    </button>
+        <span class="tw" aria-hidden="true">{qaOpen ? '▾' : '▸'}</span>
+        <strong>QA</strong>
+        <span
+          class="g {qaWorst === 'error'
+            ? 'fail'
+            : qaWorst === 'warning'
+              ? 'near'
+              : qaWorst
+                ? 'note'
+                : 'ok'}"
+          aria-hidden="true"
+          data-qa-mark={qaWorst ?? 'clean'}>{qaWorst ? severityMark(qaWorst) : '✓'}</span
+        >
+        <span class="qasum"
+          >{tables.length}
+          {tables.length === 1 ? 'table' : 'tables'} checked ·
+          <span class="device" data-device>{deviceKey(device)}</span><span class="qac" data-qa-count
+            >: {qaCountText(qaItems)}</span
+          >{qaCleanText}</span
+        >
+        <span class="qahint">{qaOpen ? 'click to close' : 'click to open'}</span>
+      </button>
+      {#if qaOthers.length}
+        <span class="qaothers">
+          {#each qaOthers as o (o.i)}<button
+              type="button"
+              class="qaother {worstSeverity(o.t.warnings)}"
+              onclick={() => select(o.i)}
+              title={`read ${deviceKey(o.t.table)} now`}
+              data-qa-other>{otherTableLabel(o.t.table)}: {qaCountText(o.t.warnings)}</button
+            >{/each}
+        </span>
+      {/if}
+    </div>
     <div id="qa-list" class="qalist" hidden={!qaOpen}>
+      {#if !qaItems.length}<span class="w none" data-qa-none
+          >No findings for the table read now.</span
+        >{/if}
       {#each qaLines(qaItems) as l (l.rule + l.html)}<span
           class="w {l.severity}"
           data-rule={l.rule}
           title={l.title}
-          ><span class="g" aria-hidden="true">{l.severity === 'error' ? '✗' : '≈'}</span
-          >{@html l.html}</span
+          ><span class="g" aria-hidden="true">{severityMark(l.severity)}</span>{@html l.html}</span
         >{/each}
-      {#each qaOthers as o (o.i)}<button
-          type="button"
-          class="w warning qaother"
-          onclick={() => select(o.i)}
-          title="make this the active table"
-          data-qa-other>{deviceKey(o.t.table)}: {qaCountText(o.t.warnings)}</button
-        >{/each}
-      <!-- Where the active table came from: a field its file did not declare is the importer's
-           default, and says so. -->
-      <dl class="prov" data-provenance>
-        <!-- A field the file did not declare is the importer's default, and says so. -->
-        <dt>device</dt>
-        <dd>
-          {device.id.device}{assumedMark(device, 'device', 'no # device:, named after the file')}
-        </dd>
-        <dt>from</dt>
-        <dd data-source>{provenanceOf(device) || 'no provenance declared'}</dd>
-        {#each Object.entries(conditionOf(device.id)) as [name, value] (name)}
-          {#if name === 'temp'}
-            <dt>temp</dt>
-            <dd data-temp>
-              {value}°C{assumedMark(device, 'temp', tempUnread(device) ?? 'no # temp:')}
-            </dd>
-          {:else}
-            <dt>{name}</dt>
-            <dd>{value}{assumedMark(device, name, `no # ${name}:`)}</dd>
-          {/if}
-        {/each}
-        {#if device.meta.W !== undefined}<dt>char. W</dt>
-          <dd>{formatQuantity(device.meta.W, 'm')}</dd>{/if}
-        {#if device.meta.simulator}<dt>simulator</dt>
-          <dd>{device.meta.simulator}</dd>{/if}
-        {#if device.meta.date}<dt>date</dt>
-          <dd>{device.meta.date}</dd>{/if}
-        {#if device.meta.polarity}<dt>polarity</dt>
-          <dd>{device.meta.polarity.device === 'p' ? 'p-channel' : 'n-channel'}</dd>{/if}
-        <dt>noise</dt>
-        <dd data-noise title={CONTROL_HELP.noiseSource}>
-          {deviceNoise}
-        </dd>
-        {#each Object.entries(device.meta.extra ?? {}) as [k, v]}
-          <dt>{k}</dt>
-          <dd>{v}</dd>
-        {/each}
-      </dl>
     </div>
   </div>
 {/if}
@@ -2344,6 +2352,48 @@
           >{/each}
       </select>
     </label>
+    <!-- Where the table shown came from: its condition, how and when it was characterized, and
+         each field its file did not declare, which is the importer's default and says so. Closed
+         until clicked, so the row stays one line. -->
+    <details class="devdetails" data-device-details bind:this={devDetails}>
+      <summary class="btn" title="where the table shown came from">details</summary>
+      <dl class="prov" data-provenance>
+        <!-- A field the file did not declare is the importer's default, and says so. -->
+        <dt>device</dt>
+        <dd>
+          {device.id.device}{assumedMark(device, 'device', 'no # device:, named after the file')}
+        </dd>
+        <dt>from</dt>
+        <dd data-source>{provenanceOf(device) || 'no provenance declared'}</dd>
+        {#each Object.entries(conditionOf(device.id)) as [name, value] (name)}
+          {#if name === 'temp'}
+            <dt>temp</dt>
+            <dd data-temp>
+              {value}°C{assumedMark(device, 'temp', tempUnread(device) ?? 'no # temp:')}
+            </dd>
+          {:else}
+            <dt>{name}</dt>
+            <dd>{value}{assumedMark(device, name, `no # ${name}:`)}</dd>
+          {/if}
+        {/each}
+        {#if device.meta.W !== undefined}<dt>char. W</dt>
+          <dd>{formatQuantity(device.meta.W, 'm')}</dd>{/if}
+        {#if device.meta.simulator}<dt>simulator</dt>
+          <dd>{device.meta.simulator}</dd>{/if}
+        {#if device.meta.date}<dt>date</dt>
+          <dd>{device.meta.date}</dd>{/if}
+        {#if device.meta.polarity}<dt>polarity</dt>
+          <dd>{device.meta.polarity.device === 'p' ? 'p-channel' : 'n-channel'}</dd>{/if}
+        <dt>noise</dt>
+        <dd data-noise title={CONTROL_HELP.noiseSource}>
+          {deviceNoise}
+        </dd>
+        {#each Object.entries(device.meta.extra ?? {}) as [k, v]}
+          <dt>{k}</dt>
+          <dd>{v}</dd>
+        {/each}
+      </dl>
+    </details>
     {#each shownBiasAxes as a (a.name)}
       {@const lo = a.values[0]}
       {@const hi = a.values[a.values.length - 1]}
@@ -2812,13 +2862,34 @@
   .grow {
     flex: 1 1 auto;
   }
-  /* The active table's provenance, at the end of the open QA list. */
+  /* The table shown's provenance, opened from "details" beside the device select: a small panel
+     of names and values over the charts. */
+  .devdetails {
+    position: relative;
+  }
+  .devdetails > summary {
+    list-style: none;
+  }
+  .devdetails > summary::-webkit-details-marker {
+    display: none;
+  }
   .prov {
+    position: absolute;
+    left: 0;
+    top: calc(100% + 4px);
+    z-index: 6;
     display: grid;
     grid-template-columns: max-content minmax(0, 1fr);
     gap: 0.15rem 0.7rem;
-    margin: var(--s-2) 0 0;
+    min-width: 16rem;
+    max-width: min(28rem, calc(100vw - 2rem));
+    margin: 0;
+    padding: var(--s-2) var(--s-3);
     font-size: 0.8125rem;
+    background: var(--bg);
+    border: 1px solid var(--field-edge);
+    border-radius: 6px;
+    box-shadow: 0 4px 14px var(--shadow);
   }
   .prov dt {
     color: var(--faint);
@@ -2826,6 +2897,16 @@
   .prov dd {
     margin: 0;
     overflow-wrap: anywhere;
+  }
+  @media (max-width: 600px) {
+    .prov {
+      position: fixed;
+      left: 16px;
+      right: 16px;
+      top: auto;
+      min-width: 0;
+      max-width: none;
+    }
   }
   .btn {
     cursor: pointer;
@@ -2878,13 +2959,15 @@
     font-family: var(--sans);
   }
   .qahint {
-    margin-left: auto;
     font-size: 0.75rem;
     color: var(--muted);
   }
   .qalist .w {
     display: block;
     flex-basis: 100%;
+  }
+  .qalist .w.none {
+    color: var(--muted);
   }
   .qalist .w .g {
     color: var(--near);
@@ -2893,15 +2976,56 @@
   .qalist .w.error .g {
     color: var(--fail);
   }
+  /* A note's mark: a letter, in its own circle, so a note never reads as a warning by colour. */
+  .qalist .w.info .g,
+  .qahead .g.note {
+    display: inline-grid;
+    place-items: center;
+    width: 1.05em;
+    height: 1.05em;
+    border: 1px solid currentColor;
+    border-radius: 50%;
+    font-size: 0.75em;
+    font-style: italic;
+    font-weight: 600;
+    color: var(--muted);
+  }
   .qa .qalist .w::before {
     content: none;
   }
 
+  /* The toggle, then the other tables' counts at the right; wraps rather than cutting. */
+  .qarow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: var(--s-3);
+    padding-right: var(--s-3);
+  }
+  .qaothers {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0 var(--s-3);
+    margin-left: auto;
+    font-size: 0.8125rem;
+  }
+  .qaothers .qaother {
+    white-space: nowrap;
+    color: var(--near);
+  }
+  .qaothers .qaother.error {
+    color: var(--fail);
+  }
+  .qaothers .qaother.info {
+    color: var(--muted);
+  }
   .qahead {
     display: flex;
+    flex: 0 1 auto;
+    min-width: 0;
     gap: var(--s-2);
     align-items: baseline;
-    width: 100%;
     min-height: 1.625rem;
     box-sizing: border-box;
     padding: var(--s-1) var(--s-3);
@@ -2932,9 +3056,13 @@
     color: var(--muted);
     width: 1em;
   }
-  .qahead .qat {
-    min-width: 0;
-    overflow-wrap: anywhere;
+  .qahead .g.fail {
+    color: var(--fail);
+  }
+  @media (max-width: 600px) {
+    .qahint {
+      display: none;
+    }
   }
   .qalist {
     display: flex;
@@ -3023,6 +3151,7 @@
     border-left: 0;
   }
   .qaother {
+    text-align: left;
     font: inherit;
     background: none;
     border: 0;

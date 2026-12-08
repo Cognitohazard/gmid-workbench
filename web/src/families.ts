@@ -100,11 +100,12 @@ export function deviceLookup(devices: readonly CharacterizedDevice[]): DeviceLoo
       byDevice.set(deviceUidOf(t), f);
     }
   }
-  return (binding: string) =>
+  const lookup = (binding: string): CharacterizedDevice | undefined =>
     byTable.get(binding) ??
     (binding.startsWith(FAMILY_PREFIX)
       ? byDevice.get(binding.slice(FAMILY_PREFIX.length))
       : undefined);
+  return Object.assign(lookup, { nameOf: describeBinding });
 }
 
 /** The device's process namespace as declared, or '' when its tables declare none. */
@@ -152,7 +153,9 @@ export function provenanceOf(t: DeviceTable): string {
 }
 
 /** A stored binding rendered for a human — used where the thing it names is NOT loaded, so
- *  there is no table or device to read a display name off. A `family:` binding carries its device
+ *  there is no table or device to read a display name off. It is also how every device lookup
+ *  this app hands the core names a binding (`nameOf`), so the engine's own messages read
+ *  "pmos_demo · demo_c", never the identity key a sheet stores. A `family:` binding carries its device
  *  name inside its identity; a legacy uid already starts with the table's display label. */
 export function describeBinding(binding: string): string {
   if (!binding.startsWith(FAMILY_PREFIX)) return binding;
@@ -161,18 +164,6 @@ export function describeBinding(binding: string): string {
   const id = deviceIdentityOf(binding.slice(FAMILY_PREFIX.length));
   if (!id?.device) return binding; // not our serialization after all — show it as written
   return id.pdk ? `${id.device} · ${id.pdk}` : id.device;
-}
-
-/**
- * A preflight issue's text with the device it names written the way the app names a device. The
- * core quotes the binding a sheet stores, and a `family:` binding is an identity key no reader
- * should meet ("family:[\"demo_c\",\"pmos_demo\",\"p\"]"); it reads as "pmos_demo · demo_c".
- */
-export function issueText(issue: { readonly message: string; readonly device?: string }): string {
-  const b = issue.device;
-  if (!b?.startsWith(FAMILY_PREFIX)) return issue.message;
-  // The core quotes the binding; the name keeps the quotes, as the block name beside it does.
-  return issue.message.split(`"${b}"`).join(`"${describeBinding(b)}"`);
 }
 
 /** Everything about one device that a projection or a designation display reads: its identity,

@@ -450,6 +450,23 @@ group('the texts a reader sees, by the message standard', () => {
       ...over,
     });
 
+  it('a pair that read each other and did not settle: what happened first, the passes after', () => {
+    const settle = (sweeps: number): string[] =>
+      textOf({
+        kind: 'did-not-settle',
+        data: {
+          members: [tail(), tail({ unknown: 'out_share', unit: '' })],
+          simplifications: [],
+          why: { kind: 'sweeps', sweeps, moved: { name: 'V_tail', by: 0.01 }, moves: [] },
+        },
+      }).lines.slice(0, 2);
+    expect(settle(1)).toEqual([
+      'V_tail and out_share read each other, and the engine could not settle them.',
+      'The engine searched each of them once, and they still moved.',
+    ]);
+    expect(settle(2)[1]).toBe('The engine searched them in turn 2 times, and they still moved.');
+  });
+
   it('a search over the circuit range with no solution found, and no proof', () => {
     const c = noSolutionCause({ ...tail(), ...read([0, 0.562, 1.75], [0.9, 1.64, 1.75]) }, true);
     expect(textOf(c)).toMatchObject({

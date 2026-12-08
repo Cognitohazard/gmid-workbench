@@ -19,6 +19,7 @@
     engineSolved,
     bindingCheck,
     limitingCheck,
+    choiceKnobs,
     rangeEndCheck,
     rangeEndNames,
     rangePoints,
@@ -114,7 +115,7 @@
   } from '@gmid/mostab-core';
   import { untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
-  import { describeBinding, deviceLabel, issueText, type Bench } from './families';
+  import { describeBinding, deviceLabel, type Bench } from './families';
   import { tableUid, verdictLoss, type CornersBefore } from './dashboard';
   import {
     SERIES,
@@ -727,6 +728,9 @@
   /** Why a verdict is what it is: the core's lines for it, then, for a verdict a failed
    *  requirement decides, that requirement's own text — read at the range end it failed at, where
    *  it failed at one. */
+  /** The lines of a reason that are a finding's detail rather than its opening sentence: the
+   *  verdict's lead never reaches into them, so they sit behind its "why" (splitLead). */
+  const DETAIL = new WeakSet<Line>();
   const reasonOf = (
     v: Verdict<AnyVerdict> | undefined,
     items: readonly Item[] | undefined,
@@ -769,6 +773,8 @@
         continue;
       }
       lines.push(...text);
+      // A finding's first line says what happened; the lines after it are its detail.
+      for (const l of text.slice(1)) DETAIL.add(l);
     }
     return distinct(lines);
   };
@@ -778,14 +784,15 @@
     refRun && refRun.state === 'not-evaluated' && refRun.result ? refRun : undefined,
   );
   /** The verdict sentence's opening: as many of the reason's first lines as read as one
-   *  sentence (about two lines of text); the rest follow under it in the row size. */
+   *  sentence (about two lines of text), stopping before a finding's detail; the rest follow
+   *  under it in the row size. */
   const LEAD_CHARS = 200;
   const splitLead = (lines: readonly Line[]): [readonly Line[], readonly Line[]] => {
     let n = 0;
     let i = 0;
     for (; i < lines.length; i++) {
       const len = lineText(lines[i]).length;
-      if (i > 0 && n + len > LEAD_CHARS) break;
+      if (i > 0 && (n + len > LEAD_CHARS || DETAIL.has(lines[i]))) break;
       n += len;
     }
     return [lines.slice(0, i), lines.slice(i)];
@@ -975,6 +982,54 @@
    *  operating point. */
   const pointName = (key: ConditionKey, rangeEnd: string | undefined): string =>
     `${condLabel(key)}, ${rangeEnd === undefined ? 'with its design values' : endName(rangeEnd)}`;
+  /** Why a point gave no answer, as the corner lists say it: at the condition shown a range end
+   *  gives its own first line; elsewhere the point's own reason. */
+  const pointReason = (r: ConditionRun, pt: CompliancePoint): Line | string | undefined => {
+    const here = refKey !== undefined && sameCondition(r.key, refKey);
+    const e = here ? result?.rangeEnds?.find((x) => x.name === pt.rangeEnd) : undefined;
+    const own = e ? rangeEndLines(e)[0] : undefined;
+    return own ?? (pt.error ? namingRangeEnds(pt.error, endNames) : undefined);
+  };
+  /** The corners that gave no answer, with why. A feasible or compliant headline still says them:
+   *  the verdict is the one where the design was sized, and a corner reads on its own terms, but a
+   *  corner left undetermined is not a corner that holds. Points of one condition that share a
+   *  reason are said once, the whole condition named where every point shares it. Holding the
+   *  design at a condition, the headline is about that condition only. */
+  const openCorners = $derived.by(
+    (): { key: string; where: string; why: Line | string | undefined }[] =>
+      runs
+        .filter((r) => !holding || (refKey !== undefined && sameCondition(r.key, refKey)))
+        .flatMap((r) => {
+          // eslint-disable-next-line svelte/prefer-svelte-reactivity -- grouping scratch, discarded on return
+          const groups = new Map<
+            string,
+            { pts: CompliancePoint[]; why: Line | string | undefined }
+          >();
+          for (const pt of r.points.filter((q) => q.state === 'no-answer')) {
+            const why = pointReason(r, pt);
+            const k = why === undefined ? '' : typeof why === 'string' ? why : lineText(why);
+            const g = groups.get(k) ?? { pts: [], why };
+            g.pts.push(pt);
+            groups.set(k, g);
+          }
+          const single = runs.length === 1 || holding;
+          const place = (pt: CompliancePoint): string =>
+            single && pt.rangeEnd !== undefined
+              ? endName(pt.rangeEnd)
+              : pointName(r.key, pt.rangeEnd);
+          return [...groups.entries()].map(([k, g]) => ({
+            key: `${conditionKeyId(r.key)}|${k}`,
+            where:
+              g.pts.length === r.points.length && r.points.length > 1
+                ? condLabel(r.key)
+                : g.pts.map(place).join('; '),
+            why: g.why,
+          }));
+        }),
+  );
+  /** Whether a reason already ends its sentence. */
+  const endsSentence = (why: Line | string): boolean =>
+    (typeof why === 'string' ? why : lineText(why)).trimEnd().endsWith('.');
   /** The hard checks sitting exactly on their limit, each with every point where it sits there.
    *  The tightest-margin line skips a zero, so these are named beside it. */
   const onLimitText = $derived(
@@ -1129,7 +1184,7 @@
    *  not complying. */
   const runDetail = (r: ConditionRun): string => {
     if (r.state === 'not-evaluated' && r.points[0].state !== 'does-not-comply')
-      return r.issues.map((i) => explainRef(namingRangeEnds(issueText(i), endNames))).join(' · ');
+      return r.issues.map((i) => explainRef(namingRangeEnds(i.message, endNames))).join(' · ');
     if (r.points[0].error) return namingRangeEnds(r.points[0].error, endNames);
     const b = r.result && (bindingCheck(r.result) ?? limitingCheck(r.result));
     // The range end the row reports: the one failing worst, else the first without an answer —
@@ -1362,6 +1417,8 @@
   });
   function toggleSens(): void {
     if (shot) {
+      // A re-take may be pending (a knob just ticked or unticked): it stops with the readout.
+      if (sensBusy) stopSens();
       snap = null;
       return;
     }
@@ -1369,16 +1426,53 @@
       stopSens();
       return;
     }
+    takeSens();
+  }
+  /** The knobs the designer has unticked in the Probe column: left out of the probe, and listed
+   *  as not probed. Every choice knob is probed until it is unticked. */
+  const unprobed = new SvelteSet<string>();
+  // The choice belongs to one sheet: another sheet starts with every knob ticked, even where its
+  // knobs share names.
+  $effect(() => {
+    void cfg.title;
+    untrack(() => unprobed.clear());
+  });
+  /** Tick or untick a knob; a readout on screen is taken again with the knobs now ticked. */
+  function setProbe(name: string, on: boolean): void {
+    if (on) unprobed.delete(name);
+    else unprobed.add(name);
+    if (shot) takeSens();
+  }
+  function takeSens(): void {
     if (!sensReady || !result || !refTable || !refKey || !primary) return;
     const focus = binding ?? rangeEndCheck(result) ?? limitingCheck(result);
     // The cut sheet: a range-end check is ranked only at a corner the selection counts.
     const doc = cut;
     const dev = refTable;
+    // The ticked knobs, or every choice knob while none is unticked.
+    const params = unprobed.size
+      ? choiceKnobs(doc)
+          .map((p) => p.name)
+          .filter((n) => !unprobed.has(n))
+      : undefined;
+    if (params && !params.length) {
+      // Nothing to probe: the table lists every knob as not probed.
+      stopSens();
+      snap = { doc, dev, focus, rows: [] };
+      return;
+    }
     sensFor = { doc, dev };
     evaluator.request(
       // Naming the check keeps the probes off the range-end runs unless the check in question
       // lives on one — the difference between 2 and 2*(1 + range ends) evaluations per knob.
-      { kind: 'sens', doc, at: refKey, ...(focus ? { check: focus.id } : {}), settings: solver },
+      {
+        kind: 'sens',
+        doc,
+        at: refKey,
+        ...(focus ? { check: focus.id } : {}),
+        ...(params ? { params } : {}),
+        settings: solver,
+      },
       // The design the readout is about: the snapshot is shown while it is the one on screen.
       { bench, primary, refs, about: { doc, dev, focus } },
       (rows, answered) => {
@@ -2636,6 +2730,18 @@
      name that names a row this panel draws, a link to that row. -->
 <!-- A line of the engine's text. A check of this sheet is quoted by its label, as its row names
      it; the button leads to the row, where its scripting name opens on click. -->
+<!-- Each corner that gave no answer, in the headline of a design that holds where it was sized:
+     where, and why. -->
+{#snippet openCornerLines()}
+  {#each openCorners as c (c.key)}<span class="sl" data-open-corner
+      >At {c.where}, the result is {VERDICT_WORDS.undetermined}.</span
+    >{#if c.why}<span class="sl" data-open-reason
+        >{#if typeof c.why === 'string'}{c.why}{:else}{@render line(
+            c.why,
+          )}{/if}{#if !endsSentence(c.why)}.{/if}</span
+      >{/if}{/each}
+{/snippet}
+
 {#snippet line(l: Line)}
   {#each l as seg, k (k)}{#if seg.kind === 'text'}{seg.text}{:else if seg.ref && linkable.has(itemKey(seg.ref))}<button
         type="button"
@@ -3173,6 +3279,7 @@
         <p class="slead">
           <b class="vw {wordClass(v)}">{capital(VERDICT_WORDS[v ?? 'not-calculated'])}</b
           >{multiLead}.
+          {#if v === 'feasible'}{@render openCornerLines()}{/if}
         </p>
         {#if agg.worst || agg.onLimit.length}
           <p class="scap" title={CONTROL_HELP.compliance} data-worst>
@@ -3195,6 +3302,7 @@
             >{verdictStamp}{#if lead.length}:
               {#each lead as l, k (k)}<span class="sl">{@render line(l)}</span
                 >{/each}{:else if v === 'feasible' || v === 'compliant'}: every requirement holds.{:else}.{/if}
+            {#if v === 'feasible' || v === 'compliant'}{@render openCornerLines()}{/if}
           </p>
           <!-- Everything past the lead — the search steps, a run that did not complete — is one
                click away, so the verdict stays a few lines and the controls follow it. -->
@@ -3223,7 +3331,7 @@
     {#if refRun && refRun.state === 'not-evaluated' && !refRun.result}
       <div class="snotev" data-not-evaluated={condLabel(refRun.key)}>
         {#each refRun.issues as issue}
-          <p class="sissue">{explainRef(issueText(issue))}</p>
+          <p class="sissue">{explainRef(issue.message)}</p>
         {/each}
       </div>
     {/if}
@@ -3677,10 +3785,6 @@
         {#each heldLines as l, k (k)}<p>{@render line(l)}</p>{/each}
       </div>
     {/if}
-    <!-- The simplified circuit, solved beside the design and reported apart from it. -->
-    {#if result?.simplified}
-      <SimplifiedReport report={result.simplified} {result} doc={cfg} />
-    {/if}
 
     {#if multi && result && refKey}
       <p class="scap sstamp">
@@ -3696,6 +3800,10 @@
     {#if sens && focusCheck}
       <SensitivityView
         rows={sens}
+        knobs={shot ? choiceKnobs(shot.doc).map((p) => p.name) : []}
+        {unprobed}
+        busy={sensBusy || !sensReady}
+        onProbe={setProbe}
         focus={focusCheck}
         params={cfg.params}
         checkText={checkIdText}
@@ -4035,6 +4143,11 @@
             </tbody>
           </table>
         </details>
+      {/if}
+      <!-- The simplified circuit, solved beside the design and reported apart from it: a step
+           toward the design, not the design, so its own panel follows all of the design's detail. -->
+      {#if res.simplified}
+        <SimplifiedReport report={res.simplified} result={res} doc={cfg} />
       {/if}
     {/if}
 
@@ -4491,6 +4604,8 @@
     color: inherit;
     cursor: pointer;
     text-decoration: underline dotted;
+    /* Below the descenders, so an underscore in a name (V_tail) stays visible. */
+    text-underline-offset: 0.3em;
   }
   /* A label is words, set in the text face; a scripting name stays in the code face. */
   .iref.lab code {
@@ -5332,15 +5447,15 @@
     gap: var(--s-1) var(--s-2);
     margin-top: var(--s-2);
   }
+  /* A corner chip holds its reason in full: it wraps, and is never cut. */
   .sedge {
+    display: inline-block;
     font-size: var(--head);
     padding: 0 var(--s-2);
     border-radius: var(--r-chip);
     border: 1px solid currentColor;
-    white-space: nowrap;
     max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    overflow-wrap: anywhere;
   }
   .sedge i {
     font-style: normal;

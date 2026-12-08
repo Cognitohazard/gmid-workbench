@@ -14,6 +14,8 @@ import {
   removeFromLibrary,
   openSettings,
   closeSettings,
+  qaList,
+  deviceDetails,
 } from './helpers';
 
 const SCREENS = 'e2e/__screens__';
@@ -409,7 +411,8 @@ test('design sheet: a table that lacks a sweep the sheet uses refuses the device
   // The demo device characterized body-grounded only: it sweeps the drain voltage and has no
   // body-bias column. The import says what that rules out, as information beside the QA.
   await loadDemoNoVsb(page);
-  await expect(page.locator('.qa .w.info[data-rule="no-vsb-sweep"]')).toBeVisible();
+  // The QA summary is one line until opened; opened, the note is there.
+  await expect((await qaList(page)).locator('.w.info[data-rule="no-vsb-sweep"]')).toBeVisible();
   await expect(page.locator('.qa [data-rule="no-vds-sweep"]')).toHaveCount(0);
 
   // A sheet whose device sits with its source at its body does not use the missing sweep: it
@@ -1460,13 +1463,11 @@ test('discoverability: device bar counts from the first import, child picker lab
   await expect(child.locator('.dsel').first()).toBeVisible();
 
   // The active-device label opens a provenance readout with the table's identity.
-  // The provenance is at the end of the QA list, one click open.
-  const qa = page.locator('[data-qa]');
-  if ((await qa.locator('[data-qa-toggle]').getAttribute('aria-expanded')) !== 'true')
-    await qa.locator('[data-qa-toggle]').click();
-  await expect(qa.locator('[data-provenance]')).toBeVisible();
-  await expect(qa.locator('[data-provenance]')).toContainText('device');
-  await expect(qa.locator('[data-provenance]')).toContainText('nmos_demo');
+  // The provenance is under "details" beside the viewer's device select, one click open.
+  const details = await deviceDetails(page);
+  await expect(details).toBeVisible();
+  await expect(details).toContainText('device');
+  await expect(details).toContainText('nmos_demo');
 });
 
 test('operating range: chips report each range end; an end the solve cannot reach is no answer, with the reason', async ({
@@ -1767,8 +1768,10 @@ test('design sheet: the sensitivity readout ranks the knobs that move the bindin
   await expect(rows.first()).toHaveAttribute('data-knob', 'gm_id');
   await expect(rows.first().locator('[data-helps]')).toHaveText(/^[↑↓] (raise|lower)$/);
   await expect(rows.first().locator('[data-margin-step]')).toHaveText(/^[+−]/);
-  // The limiting requirement leads the columns.
-  await expect(sens.locator('thead th').nth(4)).toContainText('headroom');
+  // The limiting requirement leads the requirement columns, after the Probe column and the knob's
+  // own four.
+  await expect(sens.locator('thead th').first()).toHaveText('Probe');
+  await expect(sens.locator('thead th').nth(5)).toContainText('headroom');
   // Ranked by the size of the limiting margin's change for the step up, largest first.
   const steps = await sens
     .locator('[data-margin-step]')
@@ -1778,6 +1781,26 @@ test('design sheet: the sensitivity readout ranks the knobs that move the bindin
   // with a faint zero rather than an empty cell.
   await expect(sens).toHaveClass(/failing/);
   await expect(sens.locator('tr[data-knob="L"] td.zero').first()).toHaveText('0.00');
+
+  // The Probe column chooses the knobs: every knob is ticked, an unticked one keeps its row as
+  // not probed and the probe is taken again without it, and ticking it brings its numbers back.
+  await expect(sens.locator('[data-probe]')).toHaveCount(2);
+  await expect(sens.locator('[data-probe="L"]')).toBeChecked();
+  await sens.locator('[data-probe="L"]').uncheck();
+  const off = sens.locator('tr[data-knob="L"][data-unprobed]');
+  await expect(off).toContainText('not probed', { timeout: 30_000 });
+  await expect(sens.locator('tr[data-knob="gm_id"] [data-margin-step]')).toHaveText(/^[+−]/);
+  await sens.locator('[data-probe="L"]').check();
+  await expect(sens.locator('tr[data-knob="L"] td.zero').first()).toHaveText('0.00', {
+    timeout: 30_000,
+  });
+  await expect(off).toHaveCount(0);
+  // Closing the readout while a probe is being taken stops it: the table does not come back.
+  await sens.locator('[data-probe="L"]').uncheck();
+  await sp.locator('.sensb').click();
+  await expect(sens).toHaveCount(0);
+  await expect(sp.locator('.sensb')).toHaveText('sensitivities');
+  await expect(sens).toHaveCount(0);
   await page.screenshot({ path: `${SCREENS}/sheet-sensitivity.png`, fullPage: true });
 
   // It is a snapshot of one operating point: moving the design retires it rather than letting a
@@ -2586,6 +2609,65 @@ test('design sheet: results by decision and by device property, each taken on re
   await gm.blur();
   await expect(sp.locator('[data-decisions-view]')).toHaveCount(0);
   await expect(sp.locator('[data-properties-view]')).toHaveCount(0);
+
+  expect(errors).toEqual([]);
+});
+
+test('design sheet: an empty decisions cell opens its reason on a click, and a nothing reads 0.00', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  page.on('pageerror', (e) => errors.push(String(e)));
+
+  await page.goto('/');
+  await loadDemo(page);
+  // A sheet with one decision and three results: one that moves with it, one that does not move at
+  // all (its slope is float noise), and one that is zero at the design, which has no relative
+  // change and so no number.
+  await page.locator('.load input[type=file]').setInputFiles({
+    name: 'zero-result.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(
+      JSON.stringify({
+        title: 'Zero result',
+        polarity: 'n',
+        params: [{ name: 'x', value: 2, min: 1, max: 3, role: 'choice' }],
+        equations: [
+          { name: 'y', expr: '2*x' },
+          { name: 'flat', expr: '0.1*x/x + 1' },
+          { name: 'z', expr: 'x - x' },
+        ],
+        checks: [],
+      }),
+    ),
+  });
+  await addSheet(page);
+  const sp = page.locator('.grid .panel').last();
+  await pickSheet(sp, 'Zero result');
+  await sp.getByRole('button', { name: 'sensitivities' }).click();
+  const decisions = sp.locator('[data-decisions-view]');
+  await expect(decisions).toBeVisible();
+
+  // A result that does not move reads a faint 0.00, never float noise such as -6.5e-8.
+  const flat = decisions
+    .locator('tr', { has: page.locator('th', { hasText: /^flat$/ }) })
+    .locator('td');
+  await expect(flat).toHaveText('0.00');
+  await expect(flat).toHaveClass(/\bzero\b/);
+
+  // The empty cell's reason opens on a click, not only under the pointer.
+  const empty = decisions
+    .locator('tr', { has: page.locator('th', { hasText: /^z$/ }) })
+    .locator('[data-empty-cell]');
+  const reason = empty.locator('details p');
+  await expect(reason).toBeHidden();
+  await empty.getByText('why').click();
+  await expect(reason).toBeVisible();
+  await expect(reason).toContainText(/^z is zero at the design/);
+  // And by keyboard: the summary takes focus and toggles.
+  await empty.locator('summary').press('Enter');
+  await expect(reason).toBeHidden();
 
   expect(errors).toEqual([]);
 });

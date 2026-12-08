@@ -13,6 +13,7 @@ import {
   type JobRequest,
   type WorkerReady,
 } from './sheetjobs';
+import { describeBinding } from './families';
 
 const tables = new Map<string, DeviceTable>();
 let refs: SheetRefIndex = new Map();
@@ -46,10 +47,14 @@ self.onmessage = (e: MessageEvent<JobRequest>): void => {
     const primary = devices.get(m.primary);
     if (!primary) throw new Error('sheet worker: the primary device was not sent');
     const bound = new Map(m.bindings);
-    const deviceOf = (binding: string): CharacterizedDevice | undefined => {
-      const uid = bound.get(binding);
-      return uid === undefined ? undefined : devices.get(uid);
-    };
+    // Named the way the page's own lookup names a binding, so a message written here reads the same.
+    const deviceOf = Object.assign(
+      (binding: string): CharacterizedDevice | undefined => {
+        const uid = bound.get(binding);
+        return uid === undefined ? undefined : devices.get(uid);
+      },
+      { nameOf: describeBinding },
+    );
     return runJob(m.job, { primary, deviceOf, refs });
   });
   self.postMessage(reply);

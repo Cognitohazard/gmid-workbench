@@ -13,6 +13,7 @@ import {
   deviceSelect,
   showView,
   qaList,
+  deviceDetails,
 } from './helpers';
 
 // The import screen: one row per table with its device and its value in each condition
@@ -162,9 +163,9 @@ test('import screen: a typed temperature is declared and is the one the engine r
   expect(t.filled).not.toContain('temp');
 
   // The header, the noise source and QA all read 125 °C, none of it assumed.
-  await expect(page.locator('[data-qa] [data-temp]')).toHaveText(/125°C/);
-  await expect(page.locator('[data-qa] [data-temp]')).not.toContainText('assumed');
-  await expect(page.locator('[data-qa] [data-noise]')).not.toContainText('assumed');
+  await expect((await deviceDetails(page)).locator('[data-temp]')).toHaveText(/125°C/);
+  await expect((await deviceDetails(page)).locator('[data-temp]')).not.toContainText('assumed');
+  await expect((await deviceDetails(page)).locator('[data-noise]')).not.toContainText('assumed');
   const qa = page.locator('.qa');
   await expect(qa.locator('[data-rule="no-temp"]')).toHaveCount(0);
   // The demo's weak-inversion gm/ID sits under the 27 °C ceiling and above the 125 °C one.
@@ -259,7 +260,9 @@ test('import screen: without a temperature dimension or header, 27 °C is assume
   expect(t.temp).toBeUndefined();
   expect(t.filled).toContain('temp');
   await expect(page.locator('.qa [data-rule="no-temp"]').first()).toBeAttached();
-  await expect(page.locator('[data-qa] [data-noise]')).toContainText('at 27 °C (assumed)');
+  await expect((await deviceDetails(page)).locator('[data-noise]')).toContainText(
+    'at 27 °C (assumed)',
+  );
 
   expect(errors).toEqual([]);
 });
@@ -342,7 +345,7 @@ test('import screen: reopened on a stored table after a reload, a change is stor
   // The change is what is stored: a reload brings the table back under its new condition.
   await page.reload();
   await expect(conditionChip(page, 'tt@125')).toBeVisible();
-  await expect(page.locator('[data-qa] [data-temp]')).toHaveText(/125°C/);
+  await expect((await deviceDetails(page)).locator('[data-temp]')).toHaveText(/125°C/);
 
   expect(errors).toEqual([]);
 });

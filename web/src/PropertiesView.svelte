@@ -11,7 +11,7 @@
     type PropertySensitivities,
   } from '@gmid/mostab-core';
   import { CONTROL_HELP } from './help';
-  import { signedRatio } from './labels';
+  import { isRatioZero, signedRatio } from './labels';
 
   let { view }: { view: PropertySensitivities } = $props();
 
@@ -72,7 +72,7 @@
       return {
         text: signed(row.relPerPct),
         why: `${what} moves ${signed(row.relPerPct)} % for 1 % of ${of}.`,
-        zero: false,
+        zero: isRatioZero(row.relPerPct),
       };
     return { text: '', why: row?.why ?? `${what} has no value with ${of} moved.`, zero: false };
   }

@@ -260,6 +260,60 @@ describe('a failed top-level search withholds what it did not find', () => {
     expect(res.warnings.filter((w) => w.rule === 'sheet-undeclared')).toEqual([]);
   });
 
+  it("says what follows from a refused param in the refusal's words, not a search's", () => {
+    // x's relation does not read x, so the solve refuses x before any search: what reads x has no
+    // value because x was refused, never because a search for it did not land.
+    const doc: SheetDoc = {
+      title: 'refused',
+      polarity: 'n',
+      params: [
+        { name: 'x', value: 0, min: 0, max: 1, designConstraint: { lhs: 'k', rhs: '2' } },
+        { name: 'k', value: 1 },
+      ],
+      equations: [
+        { name: 'Av', expr: 'x*2' },
+        { name: 'G', expr: 'Av + 1' },
+      ],
+      checks: [{ id: 'c', kind: 'physical', lhs: 'G', op: '>=', rhs: '0' }],
+    };
+    for (const res of [runSheet(doc), evaluateSheet(doc)]) {
+      const said = res.warnings.filter((w) => w.rule === 'sheet-undeclared').map((w) => w.message);
+      expect(said).toEqual([
+        'equation "G": "Av" has no value: it follows from "x", whose relation does not read "x"',
+        'check "c" lhs: "G" has no value: it follows from "x", whose relation does not read "x"',
+      ]);
+      expect(res.warnings.some((w) => /did not find|did not land/.test(w.message))).toBe(false);
+    }
+    expect(runSheet(doc).warnings.find((w) => w.rule === 'sheet-follow-on')?.message).toBe(
+      '2 findings follow from a solved param whose relation does not read it, so it was not ' +
+        'searched — "x" (2): write the relation in terms of the param it solves and these clear with it',
+    );
+    // One the solve does not refuse says nothing of a refusal: pinned, it takes its value, and with
+    // no range its declaration problem is what the solve reports, in its own words.
+    const pinned = evaluateSheet(doc, undefined, undefined, { pinned: { x: 0.5 } });
+    expect(pinned.warnings.some((w) => /whose relation does not read/.test(w.message))).toBe(false);
+    const rangeless: SheetDoc = {
+      ...doc,
+      params: [{ name: 'x', value: 0, designConstraint: { lhs: 'k', rhs: '2' } }, doc.params[1]],
+    };
+    for (const res of [runSheet(rangeless), evaluateSheet(rangeless)])
+      expect(res.warnings.filter((w) => /whose relation does not read/.test(w.message))).toEqual(
+        [],
+      );
+    // Two refused, beside a search that ran and failed: each kept in its own words.
+    const warnings = [
+      { rule: 'r', severity: 'error' as const, message: 'm', cause: 'x' },
+      { rule: 'r', severity: 'error' as const, message: 'm', cause: 'y' },
+      { rule: 'r', severity: 'error' as const, message: 'm', cause: 'z' },
+    ];
+    expect(followOnSummary(warnings, new Set(['x', 'y', 'z']), new Set(['x', 'y']))?.message).toBe(
+      '1 finding follows from a solved param whose search did not land — "z" (1): what reads it ' +
+        'is withheld until the search lands; 2 findings follow from solved params whose relations ' +
+        'do not read them, so they were not searched — "x" (1), "y" (1): write each relation in ' +
+        'terms of the param it solves and these clear with it',
+    );
+  });
+
   it('says what follows from the failed search apart from what follows from a block', () => {
     const res = runSheet(sheet(solved), dev);
     const line = res.warnings.find((w) => w.rule === 'sheet-follow-on');
@@ -270,7 +324,7 @@ describe('a failed top-level search withholds what it did not find', () => {
       followOnSummary([{ rule: 'r', severity: 'error', message: 'm', cause: 'bias' }])?.message,
     ).toBe(
       '1 finding follows from a block whose outputs were withheld — "bias" (1): fix what that ' +
-        'block reports and this goes with it',
+        'block reports and this clears with it',
     );
   });
 });

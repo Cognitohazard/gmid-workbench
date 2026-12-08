@@ -297,3 +297,14 @@ export async function removeFromLibrary(page: Page, name: string) {
   await expect(page.locator(`[data-stored-import="${name}"]`)).toHaveCount(0);
   await closeSettings(page);
 }
+
+/** Where the table the bench reads came from: the viewer row's "details", opened. */
+export async function deviceDetails(page: Page) {
+  const shown = await page
+    .locator('[role="tab"][data-view][aria-selected="true"]')
+    .getAttribute('data-view');
+  if (shown !== 'viewer') await page.locator('[data-view="viewer"]').click();
+  const d = page.locator('[data-device-details]');
+  if ((await d.getAttribute('open')) === null) await d.locator('summary').click();
+  return d.locator('[data-provenance]');
+}

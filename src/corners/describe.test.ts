@@ -515,6 +515,23 @@ group('why a condition was not run', () => {
       'So the engine did not run this condition.',
       'Load a table of nch_tail at ss 125 °C.',
     ]);
+    // The caller says how a binding is written; the binding as stored is the default above.
+    const unbound: ConditionIssue = {
+      kind: 'absent-condition',
+      device: 'family:tail',
+      missing: 'device',
+      block: 'tailblk',
+      message: '',
+    };
+    const named = (b: string) => (b === 'family:tail' ? 'nch_tail · pdk' : b);
+    expect(lines(conditionIssueText(unbound, ss, device, undefined, named))).toEqual([
+      'Block tailblk names the device nch_tail · pdk, and no table of nch_tail · pdk is loaded.',
+      'So the engine did not run this condition.',
+      'Load a table of nch_tail · pdk at ss 125 °C.',
+    ]);
+    expect(issue(unbound)[0]).toBe(
+      'Block tailblk names the device family:tail, and no table of family:tail is loaded.',
+    );
     expect(issue({ kind: 'ambiguous-condition', device: 'nmos_demo', message: '' })).toEqual([
       'Two tables of the device nmos_demo claim ss 125 °C, so the engine did not run this condition.',
       'Remove one of the two tables.',
