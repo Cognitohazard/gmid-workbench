@@ -18,6 +18,7 @@ import {
 } from '../corners';
 import { DEFAULT_TEMP_C, PHYS, UT, kelvin } from '../constants';
 import { strides } from '../grid';
+import { formatQuantity } from '../units';
 import { HEADER_NAMES, unreadHeader, type ReadField } from '../parse';
 import {
   DERIVED_FORMS,
@@ -274,7 +275,7 @@ export function validate(table: DeviceTable): QAWarning[] {
       out.push({
         rule: 'unit-vgs',
         severity: 'error',
-        message: `vgs reaches |${maxAbs}| V — axis is likely in mV, not V`,
+        message: `vgs reaches ${formatQuantity(maxAbs, 'V')} in magnitude — axis is likely in mV, not V`,
         location: 'vgs',
       });
     }
@@ -300,15 +301,14 @@ export function validate(table: DeviceTable): QAWarning[] {
       });
     }
     if (maxStep > VGS_STEP_WARN * (1 + VGS_STEP_TOL)) {
-      // Enough decimals that the step shown is visibly past the limit: a 10.04 mV step at one
-      // decimal would read "10.0 mV exceeds 10 mV".
-      const mV = maxStep * 1e3;
-      let digits = 1;
-      while (digits < 6 && Number(mV.toFixed(digits)) <= VGS_STEP_WARN * 1e3) digits++;
+      // In the prefix that fits the step, with enough figures that it is visibly past the limit:
+      // a 10.04 mV step at three figures would read "10.0 mV exceeds 10 mV".
+      let sig = 3;
+      while (sig < 8 && Number(maxStep.toPrecision(sig)) <= VGS_STEP_WARN) sig++;
       out.push({
         rule: 'vgs-step',
         severity: 'warning',
-        message: `vgs step up to ${mV.toFixed(digits)} mV exceeds 10 mV`,
+        message: `vgs step up to ${formatQuantity(maxStep, 'V', sig)} exceeds 10 mV`,
         location: 'vgs',
       });
     }
@@ -667,7 +667,7 @@ export function validate(table: DeviceTable): QAWarning[] {
         out.push({
           rule: 'gm-consistency',
           severity: 'warning',
-          message: `stored gm differs from d(id)/d(vgs) on ${(worstBadFrac * 100).toFixed(0)}% of a vgs sweep in ${fmtL(lValue)} — gm may be mislabeled, in wrong units, or the vgs grid too coarse`,
+          message: `stored gm differs from d(id)/d(vgs) on ${(worstBadFrac * 100).toFixed(0)} % of a vgs sweep in ${fmtL(lValue)} — gm may be mislabeled, in wrong units, or the vgs grid too coarse`,
           location: `gm @ ${fmtL(lValue)}`,
         });
       }
