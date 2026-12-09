@@ -687,10 +687,7 @@ const itemName = (r: ItemRef): Line => {
  *  "The device"); a name from the sheet keeps the case the sheet writes it in. */
 export const upperFirst = (l: Line): Line => {
   const [first, ...rest] = l;
-  if (
-    first?.kind !== 'text' ||
-    !/^(the|transistor|node|component|block|neither|no|more) /.test(first.text)
-  )
+  if (first?.kind !== 'text' || !/^(the|transistor|block|neither|no|more) /.test(first.text))
     return l;
   return [
     { kind: 'text', text: first.text.charAt(0).toUpperCase() + first.text.slice(1) },

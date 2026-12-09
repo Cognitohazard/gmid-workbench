@@ -306,7 +306,7 @@ wherever the device is read:
   failing check. A 2-D sweep marks each cell the same way.
 - **In a sensitivity**, a probe that reads beyond the table is not used; the entry says so in
   `error` and carries the records in `outside`. Where one side of a central difference is beyond
-  the table, the parameter is differenced on the other side if both of its probes stay on the table. A
+  the table, the choice is differenced on the other side if both of its probes stay on the table. A
   slope is never computed from a probe read at the table's edge.
 - **In a search**, a probe that reads beyond the table has no value. An end of the range that
   does is stepped inward to the nearest point that evaluates, halving until that point is placed

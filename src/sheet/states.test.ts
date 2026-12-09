@@ -1022,7 +1022,7 @@ group('the texts of a finding with no item of its own', () => {
     for (const [about, want] of cases) {
       const i = net(about);
       expect(describe(i).lines[0]).toBe(head);
-      expect.soft(lines(i)).toEqual(want);
+      expect(lines(i)).toEqual(want);
       for (const l of describe(i).segments) expect(standardProblems(l)).toEqual([]);
     }
   });

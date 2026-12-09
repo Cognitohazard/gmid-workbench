@@ -226,7 +226,7 @@ const MIGRATION_HINT =
 /** Why a block key no format reads is refused, and what replaces it: the gate `wiring` of
  *  documents written before the netlist. The same words reach validation and the loader. */
 export const earlierKeyFix = (k: string): string =>
-  `"${k}" is not read in any format — a block's device names the nodes it sits on in "nodes" in ` +
+  `"${k}" is not read in any format — a block's device names the nodes it sits on under "nodes" in ` +
   `format version ${FORMAT_VERSION}; ${MIGRATION_HINT}`;
 
 /** The keys of `keys` an object carries. */
@@ -632,7 +632,7 @@ function blockWiringProblems(ctx: LintContext): void {
   if (doc.nodes !== undefined && doc.nodes !== 'none') {
     if (!doc.givens)
       err(
-        `nodes on a document name the nodes its own device sits on, and this document sizes no ` +
+        `"nodes" on a document names the nodes its own device sits on, and this document sizes no ` +
           `device — connect a child's device from its block instead`,
         'nodes',
       );
@@ -670,7 +670,7 @@ function blockWiringProblems(ctx: LintContext): void {
     if (b.nodes === undefined) continue;
     if (b.doc && !b.doc.givens)
       err(
-        `${who}: nodes name the nodes a child's device sits on, and this child sizes no device`,
+        `${who}: "nodes" names the nodes a child's device sits on, and this child sizes no device`,
         b.name,
       );
     if (b.doc && wiresOwnDevice(b.doc))
@@ -2406,7 +2406,9 @@ function levelAnchors(
         case 'V': {
           out.sourced.add(from).add(to);
           if (known === undefined) {
-            unresolved.push(`${where(`component ${String(e.name)}`)}: its value did not evaluate`);
+            unresolved.push(
+              `${where(`component "${String(e.name)}"`)}: its value did not evaluate`,
+            );
             break;
           }
           const form =

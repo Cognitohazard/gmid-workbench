@@ -4457,7 +4457,7 @@
                   <td class="wname">{group.join(', ')}</td>
                   <td class="wlevel">—</td>
                   <td class="wvia"
-                    >not determined: no node voltage the sheet holds reaches {group.length === 1
+                    >not determined: no node the sheet holds reaches {group.length === 1
                       ? 'it'
                       : 'them'}</td
                   >

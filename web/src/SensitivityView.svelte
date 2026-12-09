@@ -192,7 +192,8 @@
     >Sensitivity{#if at}&nbsp;at {at}{/if}</span
   >
   <p class="cap">
-    Percent change of each checked quantity for a 1&nbsp;% larger choice. The limiting requirement,
+    Percent change of each checked quantity for a 1&nbsp;% larger value of each choice. The limiting
+    requirement,
     <b>{checkText(focus.id)}</b>, also gives its margin change for that step; rows are ranked by it.
     Untick a choice to leave it out of the probe.
   </p>

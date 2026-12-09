@@ -1073,7 +1073,7 @@ describe('the format contract', () => {
 
   it('refuses the earlier gate wiring in either format, as a key it names with the migration', () => {
     const fix =
-      'block "b": "wiring" is not read in any format — a block\'s device names the nodes it sits on in ' +
+      'block "b": "wiring" is not read in any format — a block\'s device names the nodes it sits on under ' +
       '"nodes" in format version 2; a script can draft the nodes from the givens with proposeWiring ' +
       'and write them into a format-version-2 copy with applyWiringProposal (see "Scripting the ' +
       'core" in the README)';
@@ -1209,7 +1209,7 @@ describe('the netlist lints', () => {
     ).toBe(true);
     expect(
       lints(doc([], { nodes: { d: 'x', g: 'x', s: 'gnd', b: 'gnd' } })).some((m) =>
-        m.startsWith('error: nodes on a document name the nodes its own device sits on'),
+        m.startsWith('error: "nodes" on a document names the nodes its own device sits on'),
       ),
     ).toBe(true);
   });
