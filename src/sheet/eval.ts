@@ -213,7 +213,10 @@ export const channelLookup = (
   table: DeviceTable | undefined,
 ): ChannelLookup => ({
   ...(resolve?.byPolarity && table
-    ? { byPolarity: (p: 'n' | 'p') => resolve.byPolarity!(p, processOf(table)) }
+    ? {
+        byPolarity: (p: 'n' | 'p') => resolve.byPolarity!(p, processOf(table)),
+        process: processOf(table),
+      }
     : {}),
   ...(resolve?.nameOf ? { nameOf: resolve.nameOf } : {}),
   polarityOf: (b) => resolve?.(b)?.meta.polarity?.device,
@@ -1650,8 +1653,9 @@ function evalBlocks(
     // A block that declares a channel type no single loaded device of the process has (see
     // bindDeclaredPolarity): not sized on the other type's table, but withheld, with the fix.
     if (block.device === undefined && block.channel) {
-      const { polarity, candidates } = block.channel;
-      const name = `${polarity}-channel device`;
+      const { polarity, candidates, process } = block.channel;
+      // "of this process" only where the tables declare one: else the bench is the whole scope.
+      const name = `${polarity}-channel device${process ? ' of this process' : ''}`;
       const problem = candidates.length ? 'unchosen' : 'no-type';
       notEvaluated(
         `block "${block.name}" declares polarity ${polarity} and names no device: ${UNRESOLVED_WORDS[problem]}`,

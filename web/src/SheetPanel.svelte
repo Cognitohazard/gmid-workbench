@@ -99,6 +99,7 @@
     VERDICT_WORDS,
     verdictText,
     unloadedDevice,
+    PATH_SEP,
     unresolvedDevice,
     type CharacterizedDevice,
     bindDeclaredPolarity,
@@ -401,9 +402,9 @@
   // The range-end notes are INFO, not warnings: a mirrored current that is different at a
   // range end is the circuit behaving as drawn, not a fault — and an author claiming that range
   // should still see it. So is a device read as n-channel because its sheet declares no polarity:
-  // a default the result rests on, said where it is taken; and a block bound to the one device of
-  // its declared channel type. Their own quiet line, in the core's words.
-  const INFO_RULES = new Set(['sheet-range', 'sheet-polarity', 'sheet-polarity-bound']);
+  // a default the result rests on, said where it is taken. Their own quiet line, in the core's
+  // words. The blocks bound by their channel type follow them (boundGroups), one line per device.
+  const INFO_RULES = new Set(['sheet-range', 'sheet-polarity']);
   const rangeNotes = $derived(
     allWarn
       .filter((w) => w.severity === 'info' && INFO_RULES.has(w.rule))
@@ -662,6 +663,58 @@
       ? polar.bound.find((b) => b.path === path)
       : undefined;
   const openAt = (path: string) => polar.open.find((o) => o.path === path);
+  /** The process the bench looked the channel types up in; '' where the tables declare none. */
+  const channelScope = $derived(primary?.conditions[0] ? pdkOf(primary.conditions[0]) : '');
+  /** The blocks the run bound by their type, one entry per device: the note names them together. */
+  const boundGroups = $derived.by(() => {
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- scratch for one derivation
+    const by = new Map<string, { name: string; polarity: string; blocks: string[] }>();
+    for (const b of polar.bound) {
+      if (!boundAt(b.path)) continue;
+      const g = by.get(b.binding) ?? { name: b.name, polarity: b.polarity, blocks: [] };
+      g.blocks.push(b.path);
+      by.set(b.binding, g);
+    }
+    return [...by.values()];
+  });
+  const boundWords = (g: { blocks: readonly string[] }) =>
+    g.blocks.length > 1
+      ? { who: `blocks ${andWords(g.blocks)}`, verb: 'name', decl: 'declare', it: 'they are' }
+      : { who: `block ${g.blocks[0]}`, verb: 'names', decl: 'declares', it: 'it is' };
+  /** The bound note as text, for the copied results and the SPICE header. */
+  const boundNote = (g: (typeof boundGroups)[number]) => {
+    const w = boundWords(g);
+    return `${w.who} ${w.verb} no device and ${w.decl} polarity ${g.polarity}; ${w.it} sized on ${g.name}, the one ${g.polarity}-channel device loaded`;
+  };
+  /** The types several loaded devices have, with the blocks that declare one and name no device:
+   *  the sheet head offers each candidate as one click that binds all of those blocks to it. */
+  const unchosenTypes = $derived.by(() => {
+    if (holding) return [];
+    const several = polar.open.filter((o) => o.candidates.length > 1);
+    return (['n', 'p'] as const).flatMap((t) => {
+      const of = several.filter((o) => o.polarity === t);
+      return of.length
+        ? [{ type: `${t}-channel`, blocks: of.map((o) => o.path), candidates: of[0].candidates }]
+        : [];
+    });
+  });
+  /** Bind each block at a path (block names joined by PATH_SEP) to one device, in one edit. */
+  function bindBlocks(paths: readonly string[], binding: string): void {
+    let doc = cfg;
+    for (const p of paths) {
+      const at: number[] = [];
+      let d: SheetDoc | undefined = cfg;
+      for (const name of p.split(PATH_SEP)) {
+        const j: number = (d?.blocks ?? []).findIndex((b) => b.name === name);
+        if (j < 0) break;
+        at.push(j);
+        d = d!.blocks![j].doc;
+      }
+      if (at.length === p.split(PATH_SEP).length)
+        doc = updateBlockAt(doc, at, (u) => ({ ...u, device: binding }));
+    }
+    onChange(doc);
+  }
   const missingDevices = $derived.by((): { name: string; blocks: readonly string[] }[] => {
     const sized = runs.find((r) => r.design === 'sized');
     // Only a run the engine sized around the missing devices: one refused for another reason too
@@ -706,8 +759,13 @@
   /** The verdict as the panel reads it under the load prompt: the blocks the prompt names are
    *  said there once, so their own sentences are not repeated here. */
   const promptedVerdict = <V extends Verdict<AnyVerdict> | undefined>(v: V): V =>
-    v && (missingDevices.length || missingTypes.length)
-      ? ({ ...v, failed: v.failed.filter((f) => !unloadedDevice(f)) } as V)
+    v && (missingDevices.length || missingTypes.length || unchosenTypes.length)
+      ? ({
+          ...v,
+          failed: v.failed.filter(
+            (f) => !unloadedDevice(f) && unresolvedDevice(f)?.problem !== 'unchosen',
+          ),
+        } as V)
       : v;
   /** The reference run's numbers. Absent when a condition was refused before the engine ran —
    *  and then NOTHING fabricates one: the panel shows what it could not evaluate instead. */
@@ -2391,6 +2449,7 @@
         ...warnLines.map((w) => `warning: ${w}`),
         ...restatedWarnings.map((w) => `warning: ${w}`),
         ...rangeNotes.map((n) => `note: ${n}`),
+        ...boundGroups.map((g) => `note: ${boundNote(g)}`),
       ],
     };
     return {
@@ -2425,6 +2484,7 @@
       ...(unscaled.length ? [`# at w0, not scaled: ${unscaled.join(', ')}`] : []),
       ...warnLines.map((w) => `# warning: ${w}`),
       ...rangeNotes.map((n) => `# note: ${n}`),
+      ...boundGroups.map((g) => `# note: ${boundNote(g)}`),
     ];
     copyText([...head, ...rows].join('\n'), (on) => (copied = on));
   }
@@ -3187,10 +3247,10 @@
           {@const choice = openAt(within.join('.'))}
           {#if choice && choice.candidates.length > 1}
             <span class="spick" data-polarity-choice
-              >{choice.polarity}-channel:
-              {#each choice.candidates as b (b)}<button
+              >{#each choice.candidates as b, k (b)}{k ? ' · ' : ''}<button
                   type="button"
-                  class="btn quiet"
+                  class="spickb"
+                  title="bind block {within.join('.')} to {describeBinding(b)}"
                   onclick={() => setBlockDevice(path, b)}>{describeBinding(b)}</button
                 >{/each}</span
             >
@@ -3576,20 +3636,39 @@
        the core's words (verdictText, describe). Over several conditions it is the sized design's
        verdict and the count of points it complies at, then the tightest check measured. -->
     <div class="sverdict" data-verdict-sentence>
-      {#if !firstRun && (missingDevices.length || missingTypes.length)}
+      {#if !firstRun && (missingDevices.length || missingTypes.length || unchosenTypes.length)}
         <!-- A device the design is sized on has no table here: the action leads, then the verdict. -->
         <p class="slead sload" data-load-prompt>
           {#each missingDevices as m (m.name)}<span class="sl"
               ><b class="vw und">Load {m.name}</b>: {blocksWords(m.blocks)}.</span
             >{/each}{#each missingTypes as m (m.name)}<span class="sl" data-load-type
-              ><b class="vw und">Load {m.name}</b>: no {m.type} device of this process is loaded, and
+              ><b class="vw und">Load {m.name}</b>: no {m.type} device{channelScope
+                ? ' of this process'
+                : ''} is loaded, and
+              {m.blocks.length === 1
+                ? `block ${m.blocks[0]} declares`
+                : `blocks ${andWords(m.blocks)} declare`} that type.</span
+            >{/each}{#each unchosenTypes as m (m.type)}<span class="sl" data-bind-type
+              ><b class="vw und">Bind {m.blocks.length === 1 ? 'it' : 'them'} to one of:</b
+              >{#each m.candidates as b, k (b)}{k ? ',' : ''}
+                <button
+                  type="button"
+                  class="spickb"
+                  data-bind-candidate={b}
+                  title="bind {andWords(m.blocks)} to {describeBinding(b)}"
+                  onclick={() => bindBlocks(m.blocks, b)}>{describeBinding(b)}</button
+                >{/each}. More than one {m.type} device{channelScope ? ' of this process' : ''} is loaded,
+              and
               {m.blocks.length === 1
                 ? `block ${m.blocks[0]} declares`
                 : `blocks ${andWords(m.blocks)} declare`} that type.</span
             >{/each}
-          <button type="button" class="btn" onclick={bench.openLoad} data-load-missing
-            >Load tables</button
-          >
+          {#if missingDevices.length || missingTypes.length}<button
+              type="button"
+              class="btn"
+              onclick={bench.openLoad}
+              data-load-missing>Load tables</button
+            >{/if}
         </p>
       {/if}
       {#if firstRun}
@@ -4704,11 +4783,21 @@
        read as n-channel — and the verdict stands. -->
     <!-- The engine's own notes, one click away: the range-end notes, and the warnings that
          restate a finding the verdict and the rows already tell. -->
-    {#if rangeNotes.length || restatedWarnings.length}
+    {#if rangeNotes.length || restatedWarnings.length || boundGroups.length}
       <details class="swhy snotes-more" data-range-notes>
-        <summary>notes · {rangeNotes.length + restatedWarnings.length}</summary>
+        <summary>notes · {rangeNotes.length + restatedWarnings.length + boundGroups.length}</summary
+        >
         {#each restatedWarnings as w, k (k)}<p class="pwarn">{w}</p>{/each}
         {#each rangeNotes as n, k (k)}<p class="pinfo">{n}</p>{/each}
+        {#each boundGroups as g (g.name)}{@const w = boundWords(g)}
+          <p class="pinfo" data-bound-note>
+            {w.who.split(' ')[0]}
+            {#each g.blocks as b, k (b)}{k ? (k === g.blocks.length - 1 ? ' and ' : ', ') : ''}<code
+                >{b}</code
+              >{/each}
+            {w.verb} no device and {w.decl} polarity {g.polarity}; {w.it} sized on
+            <code>{g.name}</code>, the one {g.polarity}-channel device loaded
+          </p>{/each}
       </details>
     {/if}
   {/if}
@@ -4991,9 +5080,25 @@
     display: inline-flex;
     flex-wrap: wrap;
     align-items: baseline;
-    gap: var(--s-1);
-    font: var(--t-note);
+    column-gap: 0.4ch;
+    white-space: pre;
+    font: var(--t-value);
     color: var(--muted);
+  }
+  /* A candidate device: its name, in the value face, clicked to bind. */
+  .spickb {
+    padding: 0;
+    border: 0;
+    background: none;
+    font: var(--t-value);
+    font-size: inherit;
+    color: var(--accent);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+  }
+  .spickb:hover {
+    text-decoration-thickness: 2px;
   }
   .sload {
     display: flex;
@@ -5361,7 +5466,8 @@
   }
   .bdev {
     display: inline-flex;
-    align-items: center;
+    flex-wrap: wrap;
+    align-items: baseline;
     gap: var(--s-1);
     min-width: 0;
     max-width: 100%;
@@ -5375,6 +5481,7 @@
      whole row is held to it; the full name is then in the box's tooltip and its open list. (A
      browser without field-sizing sizes the box to the longest name, held to the row.) */
   .bdev .dsel {
+    flex: 0 0 auto;
     min-width: 0;
     max-width: 100%;
     field-sizing: content;

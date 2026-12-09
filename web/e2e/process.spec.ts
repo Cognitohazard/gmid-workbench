@@ -430,6 +430,20 @@ test('with several p-channel devices the block asks which, and with none it asks
   await expect(block(sp, 'ldr').locator('.dsel option:checked')).toContainText('pmos_demo_lvt');
   await expect(block(sp, 'ldr').locator('[data-polarity-choice]')).toHaveCount(0);
 
+  // The sheet head offers the same candidates for every block left open: one click binds all.
+  await addSheet(page);
+  const sp3 = page.locator('.grid .panel').last();
+  await pickSheet(sp3, '5T OTA');
+  const head = sp3.locator('[data-load-prompt] [data-bind-type]');
+  await expect(head).toContainText(
+    'Bind them to one of: pmos_demo · demo_a, pmos_demo_lvt · demo_a. More than one p-channel device of this process is loaded, and blocks ldr and ld declare that type.',
+  );
+  await expect(sp3.locator('[data-load-missing]')).toHaveCount(0);
+  await head.locator('[data-bind-candidate]', { hasText: 'pmos_demo_lvt' }).click();
+  for (const name of ['ldr', 'ld'])
+    await expect(block(sp3, name).locator('.dsel option:checked')).toContainText('pmos_demo_lvt');
+  await expect(sp3.locator('[data-bind-type]')).toHaveCount(0);
+
   // None: only the NMOS loaded. The plain load prompt asks for a p-channel table.
   await page.goto('/');
   await openSettings(page, 'stored');

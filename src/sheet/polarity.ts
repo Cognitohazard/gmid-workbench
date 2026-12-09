@@ -16,6 +16,8 @@ export interface ChannelLookup {
   readonly byPolarity?: (polarity: ChannelType) => readonly string[];
   readonly polarityOf: (binding: string) => ChannelType | undefined;
   readonly nameOf?: (binding: string) => string;
+  /** The process byPolarity answers for: '' where the run's table declares none. */
+  readonly process?: string;
 }
 
 /** One block bound by its declared channel type: its path, the binding, and how it is named. */
@@ -77,7 +79,14 @@ export function bindDeclaredPolarity(
           // What is inside it is never evaluated, so nothing below it is bound.
           const names = candidates.map((c) => lookup.nameOf?.(c) ?? c);
           changed = true;
-          return { ...block, channel: { polarity: declared, candidates: names } };
+          return {
+            ...block,
+            channel: {
+              polarity: declared,
+              candidates: names,
+              ...(lookup.process ? { process: lookup.process } : {}),
+            },
+          };
         }
         if (candidates?.length === 1) {
           device = candidates[0];

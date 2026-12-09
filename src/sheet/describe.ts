@@ -2750,11 +2750,11 @@ const UNRESOLVED_TEXT: Record<
   // A block that declares its channel type and names no device: the device is "a p-channel
   // device", which the process holds none of, or several of.
   'no-type': (d) => [
-    t`no ${d} of this process is loaded`,
-    t`Load a ${d.text.replace(/ device$/, '')} table.`,
+    t`no ${d} is loaded`,
+    t`Load a ${d.text.replace(/ device( of this process)?$/, '')} table.`,
   ],
   unchosen: (d, candidates = [], blocks = 1) => [
-    t`more than one ${d} of this process is loaded`,
+    t`more than one ${d} is loaded`,
     t`Bind ${blocks > 1 ? 'them' : 'it'} to one of: ${andLines(candidates.map((c) => [nm(c)]))}.`,
   ],
   'not-at-condition': (d) => deviceProblemText('not-at-condition', d, t`this condition`),

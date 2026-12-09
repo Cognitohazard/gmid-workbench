@@ -51,12 +51,13 @@ test('sheet panel: checks, fields and warnings read in the designer’s words', 
   await expect(sp.locator('.svar[data-param="CL"]')).toContainText('F');
 
   // The two p-channel blocks name no device and are bound to the one p-channel table loaded; the
-  // notes say so of each, and no polarity warning is left.
-  const bound = sp.locator('.pinfo').filter({ hasText: 'the one p-channel device loaded' });
-  await expect(bound).toHaveCount(2);
-  await expect(bound.first()).toHaveText(
-    /^block "ldr" names no device and declares polarity p; it is sized on "pmos_twin"/,
+  // notes say so in one line, and no polarity warning is left.
+  const bound = sp.locator('[data-bound-note]');
+  await expect(bound).toHaveCount(1);
+  await expect(bound).toHaveText(
+    'blocks ldr and ld name no device and declare polarity p; they are sized on pmos_twin, the one p-channel device loaded',
   );
+  await expect(bound.locator('code')).toHaveText(['ldr', 'ld', 'pmos_twin']);
   await expect(
     sp.locator('[data-warnings] .pwarn').filter({ hasText: 'names no device' }),
   ).toHaveCount(0);

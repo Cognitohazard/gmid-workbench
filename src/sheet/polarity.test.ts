@@ -54,7 +54,7 @@ describe('a block that declares its channel type and names no device', () => {
     expect(notes(res.warnings)).toEqual([]);
     expect(mismatches(res.warnings)).toBe(0);
     expect(verdictText(res.verdict!).map(lineText)).toContain(
-      'The verdict is undetermined, because no p-channel device of this process is loaded, and blocks ldr and ld declare that type. Load a p-channel table.',
+      'The verdict is undetermined, because no p-channel device is loaded, and blocks ldr and ld declare that type. Load a p-channel table.',
     );
   });
 
@@ -63,7 +63,7 @@ describe('a block that declares its channel type and names no device', () => {
     expect(res.verdict?.verdict).toBe('undetermined');
     expect(mismatches(res.warnings)).toBe(0);
     expect(verdictText(res.verdict!).map(lineText)).toContain(
-      'The verdict is undetermined, because more than one p-channel device of this process is loaded, and blocks ldr and ld declare that type. Bind them to one of: pch device and pch_lvt device.',
+      'The verdict is undetermined, because more than one p-channel device is loaded, and blocks ldr and ld declare that type. Bind them to one of: pch device and pch_lvt device.',
     );
   });
 
