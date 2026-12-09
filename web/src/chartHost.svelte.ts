@@ -21,7 +21,12 @@ export interface ChartHostOpts {
   onEndLabels?: (shown: boolean) => void;
 }
 
-export function chartHost(o: ChartHostOpts): void {
+/** The live chart, for a panel that drives it beyond its data (e.g. a hover in its own key). */
+export interface ChartHandle {
+  adapter(): ChartAdapter | undefined;
+}
+
+export function chartHost(o: ChartHostOpts): ChartHandle {
   let chart: ChartAdapter | undefined;
   let builtStyle = -1; // the styleVersion the live chart was last built / restyled at
 
@@ -68,4 +73,6 @@ export function chartHost(o: ChartHostOpts): void {
       builtStyle = sv;
     }
   });
+
+  return { adapter: () => chart };
 }

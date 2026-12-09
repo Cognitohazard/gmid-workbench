@@ -10,6 +10,10 @@ import {
   pathHitsBox,
   segmentHitsBox,
   xTickSpace,
+  boxLeader,
+  plotHeight,
+  rangeSplits,
+  spotNear,
   type LabelBox,
 } from './labelgeom';
 
@@ -289,5 +293,52 @@ describe('joinClips', () => {
     expect(joinClips('below −100 %', 'above 100 %')).toBe('below −100 %, above 100 %');
     expect(joinClips('above 100 %', 'above 100 %')).toBe('above 100 %');
     expect(joinClips()).toBeUndefined();
+  });
+});
+
+describe('plotHeight', () => {
+  const a = { ratio: 1 / 3, min: 320, max: 480 };
+  it('is a third of the width, held between 320 and 480 px', () => {
+    expect(plotHeight(1200, a)).toBe(400);
+    expect(plotHeight(300, a)).toBe(320);
+    expect(plotHeight(1600, a)).toBe(480);
+  });
+});
+
+describe('rangeSplits', () => {
+  it('ticks both ends of the range and round steps between, at least 40 px apart', () => {
+    expect(rangeSplits([-100, 100], 280)).toEqual([-100, -50, 0, 50, 100]);
+    const tall = rangeSplits([-100, 100], 440);
+    expect(tall[0]).toBe(-100);
+    expect(tall[tall.length - 1]).toBe(100);
+    expect(440 / (tall.length - 1)).toBeGreaterThanOrEqual(40);
+  });
+});
+
+describe('boxLeader', () => {
+  it('runs from the point to the nearest point of the row, or not at all where the label sits at it', () => {
+    expect(boxLeader({ x: 50, y: 50 }, 60, 100, 70, 1)).toEqual([50, 50, 60, 70]);
+    expect(boxLeader({ x: 80, y: 50 }, 60, 100, 70, 1)).toEqual([80, 50, 80, 70]);
+    expect(boxLeader({ x: 60, y: 69 }, 60, 100, 70, 1)).toBeNull();
+  });
+});
+
+describe('spotNear', () => {
+  const plot = { left: 0, right: 400, top: 0, bottom: 300, gap: 13, dpr: 1 };
+  it('takes the row nearest the point that nothing blocks', () => {
+    const at = { x: 100, y: 150 };
+    const free = spotNear(at, 60, 104, [138, 162], 1, plot, () => false, 36)!;
+    expect(free.row).toBe(0);
+    const above: LabelBox = { x0: 0, x1: 400, y0: 125, y1: 145 };
+    const blocked = (b: LabelBox) => b.y0 < above.y1 && above.y0 < b.y1;
+    const moved = spotNear(at, 60, 104, [138, 162], 1, plot, blocked, 36)!;
+    expect(moved.row).toBe(1);
+    expect(moved.lead).not.toBeNull();
+  });
+  it('finds none where every spot within the leader’s reach is blocked', () => {
+    expect(spotNear({ x: 100, y: 150 }, 60, 104, [138, 162], 1, plot, () => true, 36)).toBeNull();
+  });
+  it('never takes a row that runs out of the plot', () => {
+    expect(spotNear({ x: 100, y: 4 }, 60, 104, [-9], 1, plot, () => false, 36)).toBeNull();
   });
 });

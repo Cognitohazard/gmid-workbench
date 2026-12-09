@@ -12,6 +12,10 @@ import {
   insideLeader,
   nearestClearSpot,
   pathHitsBox,
+  boxLeader,
+  plotHeight,
+  rangeSplits,
+  spotNear,
   xTickSpace,
   type DrawnPath,
   type LabelBox,
@@ -70,6 +74,26 @@ export interface ChartData {
   /** Words for a labelled line that leaves the plot through its top or bottom edge, said at the
    *  clip beside its name (`above 100 %` on a chart cut at ±100 %); absent ⇒ nothing is said. */
   clipNotes?: { above: string; below: string };
+  /** Overflow strips beyond a fixed `yRange`: a strip `px` CSS px tall past each end of it, set off
+   *  by a break mark on the y axis, the range itself kept linear. A line that leaves the range
+   *  crosses its end (the cut) and runs on inside the strip, its distance past the cut drawn on a
+   *  log scale out to the farthest value drawn there; it is never held flat along the cut. A
+   *  labelled line that lies wholly in a strip has its bound printed, in `unit`, where it is
+   *  nearest the cut. Absent ⇒ lines past the range are clipped at its edges. */
+  yStrips?: { px: number; unit: string };
+  /** The plot's height as a share of its width, held between `min` and `max` CSS px. The chart
+   *  then sets its own height and its container takes it; absent ⇒ the container sets it. */
+  plotAspect?: { ratio: number; min: number; max: number };
+  /** A line that is, at each x, the tightest of several (`line`, an index into `lines`), with the
+   *  lines it is made of and, at each sample, which of them binds. Where the binding one changes
+   *  the line takes a small vertical tick and the new segment is named; where it is below 0 the band
+   *  down to 0 is hatched. Hovering the line, or `showLimits`, draws every member faintly, the
+   *  binding one heavier, and names it with its value. */
+  envelope?: {
+    line: number;
+    members: readonly { label: string; values: readonly (number | null)[] }[];
+    binding: readonly (number | null)[];
+  };
 }
 
 export interface ChartSpan {
@@ -110,26 +134,28 @@ export interface LineStyle {
   label: boolean;
 }
 
-/** Stroke widths and the advisory dash of the margin chart's line kinds. */
+/** Stroke widths and the advisory dash of the margin chart's line kinds; `physical` is the one
+ *  line the physical limits are drawn as, the tightest of them. */
 export const LINE = {
   requirement: 2,
   advisory: 1.5,
-  physical: 1,
+  physical: 1.5,
   advisoryDash: [5, 4],
 } as const;
 
 /**
  * One style per check line, by its kind and then its order: requirements take the four series
  * hues in the order they are listed, solid, 2 px, and a fifth or later is ink at the same width;
- * every advisory check is the same grey, dashed, 1.5 px; a physical limit is ink, 1 px. A line's
- * colour depends only on its kind and its place among the lines of that kind, never on its value.
+ * every advisory check is muted ink, dashed, 1.5 px; the physical limits' line is ink, solid,
+ * 1.5 px. A line's colour depends only on its kind and its place among the lines of that kind,
+ * never on its value.
  */
 export function checkLineStyles(kinds: readonly CheckLineKind[]): LineStyle[] {
   let req = 0;
   return kinds.map((k): LineStyle => {
     if (k === 'advisory')
       return {
-        color: 'var(--advisory)',
+        color: 'var(--muted)',
         width: LINE.advisory,
         dash: [...LINE.advisoryDash],
         label: false,
@@ -152,6 +178,7 @@ interface Ink {
   muted: string;
   rule: string;
   bg: string;
+  fail: string;
 }
 
 /** The narrowest plot (CSS px) the end labels may leave beside their gutter; on a narrower chart
@@ -183,7 +210,21 @@ export class ChartAdapter {
   private endLabels: readonly boolean[] = [];
   private spans: readonly ChartSpan[] = [];
   private clipNotes: ChartData['clipNotes'];
-  private tok: Ink = { ink: '', muted: '', rule: '', bg: '' };
+  private tok: Ink = { ink: '', muted: '', rule: '', bg: '', fail: '' };
+  private strips: ChartData['yStrips'];
+  private aspect: ChartData['plotAspect'];
+  private envelope: ChartData['envelope'];
+  /** A strip's height in y units, for the plot's height now: the strip's pixels at the scale of
+   *  the linear range. */
+  private stripS = 0;
+  /** How far past each cut the farthest value drawn lies, as the strip's log scale reads it. */
+  private reach = { up: 1, down: 1 };
+  /** Whether the envelope's members are drawn: its line is focused, or its key entry hovered. */
+  private limitsFocus = false;
+  private limitsKey = false;
+  /** The sample the members were last drawn for, so a cursor move redraws only when it changes. */
+  private limitsAt: number | null = null;
+  private tip: HTMLDivElement | null = null;
   private resolve: (c: string) => string = (c) => c;
   private marks: readonly { x: number; label?: string }[] = [];
   private xLog = false;
@@ -231,6 +272,7 @@ export class ChartAdapter {
     this.endLabels = data.endLabels ?? [];
     this.spans = data.spans ?? [];
     this.clipNotes = data.clipNotes;
+    this.takeShape(data);
     this.plain = { x: !!data.xPlain, y: !!data.yPlain };
     this.marks = data.marks ?? [];
     const eff = effLog(data);
@@ -261,7 +303,10 @@ export class ChartAdapter {
       const r = entries[0].contentRect;
       // skip 0-size (hidden tab / pre-layout) — uPlot.setSize(0,0) breaks its canvas.
       if (r.width > 0 && r.height > 0) {
-        this.u.setSize({ width: Math.round(r.width), height: Math.round(r.height) });
+        const width = Math.round(r.width);
+        // A chart that holds its plot to a share of its width sets its own height from the width.
+        const height = this.aspect ? this.heightFor(width) : Math.round(r.height);
+        if (width !== this.u.width || height !== this.u.height) this.u.setSize({ width, height });
       }
     });
     this.ro.observe(el);
@@ -300,6 +345,9 @@ export class ChartAdapter {
     this.endLabels = nextLabels;
     this.spans = data.spans ?? [];
     this.clipNotes = data.clipNotes;
+    const sameStrips =
+      data.yStrips?.px === this.strips?.px && data.yStrips?.unit === this.strips?.unit;
+    this.takeShape(data);
     // Tick words are made only when a scale moves, so a change of form alone rebuilds.
     const samePlain = this.plain.x === !!data.xPlain && this.plain.y === !!data.yPlain;
     this.plain = { x: !!data.xPlain, y: !!data.yPlain };
@@ -316,9 +364,10 @@ export class ChartAdapter {
       sameScale &&
       sameRange &&
       samePlain &&
+      sameStrips &&
       this.u.series.length - 1 === data.lines.length
     ) {
-      this.u.setData(aligned(data)); // resetScales: true — refit to the new quantity's range
+      this.u.setData(this.aligned(data)); // resetScales: true — refit to the new quantity's range
     } else {
       this.rebuild(data);
     }
@@ -343,6 +392,108 @@ export class ChartAdapter {
     this.u = this.build(data);
     this.ro.unobserve(this.el);
     this.ro.observe(this.el);
+  }
+
+  /** Take the strips, the plot's shape and the envelope from the data, and how far past each cut
+   *  the farthest value drawn lies. */
+  private takeShape(data: ChartData): void {
+    this.strips = data.yRange && !data.yLog ? data.yStrips : undefined;
+    this.aspect = data.plotAspect;
+    this.envelope = data.envelope;
+    if (!this.strips || !data.yRange) return;
+    const [lo, hi] = data.yRange;
+    const w = (hi - lo) / 2;
+    let up = 0;
+    let down = 0;
+    const all = [...data.lines, ...(data.envelope?.members.map((m) => m.values) ?? [])];
+    for (const l of all)
+      for (const v of l) {
+        if (v == null || !Number.isFinite(v)) continue;
+        if (v > hi) up = Math.max(up, v - hi);
+        else if (v < lo) down = Math.max(down, lo - v);
+      }
+    // A line just past a cut lies close to it, not drawn out to the strip's far edge.
+    this.reach = { up: Math.log1p(Math.max(up, w) / w), down: Math.log1p(Math.max(down, w) / w) };
+  }
+
+  /** Where a value is drawn on the y scale: itself inside the range; past a cut, inside its strip,
+   *  at most 85 % of the way across it, on a log scale of the distance past the cut. */
+  private disp(v: number): number {
+    if (!this.strips || !this.yRange) return v;
+    const [lo, hi] = this.yRange;
+    const w = (hi - lo) / 2;
+    const S = 0.85 * this.stripS;
+    if (v > hi) return hi + (S * Math.log1p((v - hi) / w)) / this.reach.up;
+    if (v < lo) return lo - (S * Math.log1p((lo - v) / w)) / this.reach.down;
+    return v;
+  }
+
+  /** The data as uPlot draws it: each value where disp puts it, a non-finite one as a gap. */
+  private aligned(data: ChartData): AlignedData {
+    if (!this.strips) return aligned(data);
+    return [
+      data.x,
+      ...data.lines.map((l) =>
+        l.map((v) => (v == null || !Number.isFinite(v) ? null : this.disp(v))),
+      ),
+    ] as AlignedData;
+  }
+
+  /** A strip's height in y units for a plot `plotH` CSS px tall: the strip's pixels at the scale
+   *  of the linear range, which takes the rest. */
+  private stripUnits(plotH: number): number {
+    if (!this.strips || !this.yRange) return 0;
+    const px = this.strips.px;
+    return (px * (this.yRange[1] - this.yRange[0])) / Math.max(40, plotH - 2 * px);
+  }
+
+  /** The chart's height for a width, where it holds its plot to a share of its width: the plot's
+   *  height, and the axes and padding around it as last laid out. */
+  private heightFor(width: number): number {
+    const a = this.aspect!;
+    const dpr = devicePixelRatio;
+    const u = this.u as uPlot | undefined;
+    const sideW = u && u.bbox.width > 0 ? u.width - u.bbox.width / dpr : 80;
+    const sideH = u && u.bbox.height > 0 ? u.height - u.bbox.height / dpr : 40;
+    return Math.round(plotHeight(width - sideW, a) + sideH);
+  }
+
+  /**
+   * Hold the plot to its share of its width, and the strips to their pixels: where the plot's
+   * height is off, the chart is resized; where a strip's height in y units changed with it, the
+   * data is laid out again. Both on the next tick, after this paint.
+   */
+  private fit(u: uPlot): void {
+    if (!this.aspect && !this.strips) return;
+    const dpr = devicePixelRatio;
+    const plotW = u.bbox.width / dpr;
+    const plotH = u.bbox.height / dpr;
+    if (!(plotW > 0 && plotH > 0)) return;
+    if (this.aspect) {
+      const want = plotHeight(plotW, this.aspect);
+      if (Math.abs(want - plotH) > 1) {
+        const height = Math.round(u.height + want - plotH);
+        queueMicrotask(() => {
+          if (!this.destroyed && this.u === u && u.height !== height)
+            u.setSize({ width: u.width, height });
+        });
+        return;
+      }
+    }
+    const S = this.stripUnits(plotH);
+    if (this.strips && Math.abs(S - this.stripS) > 1e-3 * S) {
+      this.stripS = S;
+      queueMicrotask(() => {
+        if (!this.destroyed && this.u === u) u.setData(this.aligned(this.lastData));
+      });
+    }
+  }
+
+  /** Draw the envelope's members, or stop: what its key entry asks on hover. */
+  showLimits(on: boolean): void {
+    if (this.limitsKey === on) return;
+    this.limitsKey = on;
+    this.u.redraw(false, false);
   }
 
   /** Surface the effective (post-downgrade) log flags to the UI. */
@@ -371,7 +522,19 @@ export class ChartAdapter {
       const m = /^var\((--[\w-]+)\)$/.exec(c.trim());
       return m ? tok(m[1]) : c;
     };
-    this.tok = { ink: tok('--ink'), muted: tok('--muted'), rule: tok('--rule'), bg: tok('--bg') };
+    this.tok = {
+      ink: tok('--ink'),
+      muted: tok('--muted'),
+      rule: tok('--rule'),
+      bg: tok('--bg'),
+      fail: tok('--fail'),
+    };
+    // The plot's first height and strip, from the width alone; fit corrects both once laid out.
+    const width0 = this.el.clientWidth || 800;
+    if (this.strips)
+      this.stripS = this.stripUnits(
+        this.aspect ? plotHeight(width0 - 80, this.aspect) : (this.el.clientHeight || 360) - 40,
+      );
     const rule = this.tok.rule;
     const axis = {
       stroke: this.tok.muted,
@@ -403,16 +566,26 @@ export class ChartAdapter {
           ? formatPlainTicks(splits)
           : formatAxisTicks(splits);
     };
+    const strips = this.strips && data.yRange ? data.yRange : undefined;
     const opts: Options = {
-      width: this.el.clientWidth || 800,
-      height: this.el.clientHeight || 360,
+      width: width0,
+      height: this.aspect
+        ? Math.round(plotHeight(width0 - 80, this.aspect) + 40)
+        : this.el.clientHeight || 360,
       // distr 3 = log10, 1 = linear. effLog downgrades a requested log axis to linear when the
       // data isn't strictly positive, so uPlot never sees a non-positive log range.
       scales: {
         x: { time: false, distr: this.xLog ? 3 : 1 },
         y: {
           distr: this.yLog ? 3 : 1,
-          ...(data.yRange ? { range: [data.yRange[0], data.yRange[1]] as [number, number] } : {}),
+          // With strips, the range and a strip past each end of it.
+          ...(strips
+            ? {
+                range: (): [number, number] => [strips[0] - this.stripS, strips[1] + this.stripS],
+              }
+            : data.yRange
+              ? { range: [data.yRange[0], data.yRange[1]] as [number, number] }
+              : {}),
         },
       },
       legend: { show: false }, // we own the readout/color-key in the app footer
@@ -460,7 +633,17 @@ export class ChartAdapter {
             this.el.dataset.yTicks = JSON.stringify(t.filter((v) => v !== null));
             return t;
           },
-          ...(this.yLog ? { splits: logSplits(labelPx), space: 4 } : {}),
+          ...(this.yLog
+            ? { splits: logSplits(labelPx), space: 4 }
+            : strips
+              ? {
+                  splits: (u: uPlot) =>
+                    rangeSplits(
+                      strips,
+                      u.bbox.height / devicePixelRatio - 2 * (this.strips?.px ?? 0),
+                    ),
+                }
+              : {}),
           font: tickFont,
           // Hug the widest tick label rather than uPlot's fixed 50 px.
           size: (_u: uPlot, values: string[] | null) =>
@@ -496,15 +679,29 @@ export class ChartAdapter {
           (_self: uPlot, idx: number | null, sopts: Series) => {
             const focus = (sopts as { focus?: boolean | null }).focus;
             if (focus != null) this.focusedSeries = focus ? idx : null;
+            // Focusing the envelope draws its members, and leaving it takes them away.
+            const on = this.envelope != null && this.focusedSeries === this.envelope.line + 1;
+            if (on !== this.limitsFocus) {
+              this.limitsFocus = on;
+              _self.redraw(false, false);
+            }
           },
         ],
-        setCursor: [(self: uPlot) => this.emitCursor(self)],
+        setCursor: [
+          (self: uPlot) => {
+            this.emitCursor(self);
+            // The binding member follows the cursor while the members are drawn.
+            if ((this.limitsFocus || this.limitsKey) && self.cursor.idx !== this.limitsAt)
+              self.redraw(false, false);
+          },
+        ],
         // The spans and the zero line sit behind the lines: drawn after the grid, before the series, so
         // a line lying exactly on its limit stays visible.
         drawAxes: [
           (self: uPlot) => {
             this.reserved = [];
             this.drawSpans(self);
+            this.drawHatch(self);
             this.drawZero(self);
           },
         ],
@@ -513,11 +710,17 @@ export class ChartAdapter {
         // updating marks or spans needs no rebuild, just a redraw.
         draw: [
           (self: uPlot) => {
+            this.fit(self);
+            this.publishShape(self);
+            this.drawBreaks(self);
             this.drawMarkers(self);
             this.drawMarks(self);
+            this.drawSegmentTicks(self);
+            this.drawBounds(self);
             const shown = this.drawEndLabels(self);
             // Where the names fall back to the key, each clip is still marked where it happens.
             if (!shown) this.drawClipTicks(self);
+            this.drawLimits(self);
             if (shown !== this.labelsShown) {
               this.labelsShown = shown;
               this.onEndLabels?.(shown);
@@ -526,22 +729,67 @@ export class ChartAdapter {
         ],
       },
     };
-    return new uPlot(opts, aligned(data), this.el);
+    const u = new uPlot(opts, this.aligned(data), this.el);
+    this.tip = null;
+    return u;
   }
 
   /** The end-label gutter this chart takes (CSS px), or 0 where it carries no end labels or is too
    *  narrow to spare one beside a plot of END_LABEL_MIN_PLOT. */
   private labelGutter(u: uPlot): number {
     if (!this.endLabels.some(Boolean)) return 0;
-    // The gutter holds the names, and a clip's words on the row under a name.
-    const g = this.endGutter([
+    // The gutter is sized on the names and a clip's words, the rows every chart needs. It grows
+    // for the rows only some charts add (a line's two clips said together, an envelope's segment
+    // named there with where it starts) only where the plot keeps its room; else those rows are
+    // cut to fit, and never cost the names their gutter.
+    const x = this.lastData.x;
+    const base = this.endGutter([
       ...this.lastData.lineLabels
         .map((_, i) => this.endText(i))
         .filter((_, i) => this.endLabels[i]),
       ...(this.clipNotes ? [this.clipNotes.above, this.clipNotes.below] : []),
     ]);
+    const extra = Math.max(
+      this.endGutter(this.segmentNames()),
+      this.endGutter(
+        [
+          ...(this.clipNotes && this.strips
+            ? [joinClips(this.clipNotes.above, this.clipNotes.below)!]
+            : []),
+          ...(this.envelope ? [`from ${this.xText(x[x.length - 1] ?? 0)}`] : []),
+        ],
+        END_LABEL_FONT_PX - 1.5,
+      ),
+    );
     // The y axis takes about 60 px on the left.
-    return u.width - g - 60 >= END_LABEL_MIN_PLOT ? g : 0;
+    const room = (g: number): boolean => u.width - g - 60 >= END_LABEL_MIN_PLOT;
+    const g = room(Math.max(base, extra)) ? Math.max(base, extra) : room(base) ? base : 0;
+    // How much wider the names could be set and still leave the plot its room (CSS px): published
+    // so a test can hold a narrow chart to keeping its labels in a wider font than its own.
+    this.el.dataset.gutterSpare = g
+      ? String(Math.round(u.width - 60 - END_LABEL_MIN_PLOT - base))
+      : '';
+    this.el.dataset.gutterNames = g ? String(base - 26) : '';
+    return g;
+  }
+
+  /** The names of the envelope's segments that are named before its end, in order. */
+  private segmentNames(): string[] {
+    const env = this.envelope;
+    if (!env) return [];
+    const out: string[] = [];
+    let prev: number | null = null;
+    for (const b of env.binding)
+      if (b != null && b !== prev) {
+        out.push(env.members[b]?.label ?? '');
+        prev = b;
+      }
+    return out.slice(0, -1);
+  }
+
+  /** An x value as its axis writes it. */
+  private xText(x: number): string {
+    return this.plain.x ? plainNumber(x, 3) : formatTick(x, 3);
   }
 
   /** The words of line `i`'s end label. */
@@ -550,8 +798,8 @@ export class ChartAdapter {
   }
 
   /** The width of the end-label gutter: the swatch, the gap and the longest label, capped. */
-  private endGutter(labels: readonly string[]): number {
-    const w = maxTextWidth(labels, `${END_LABEL_FONT_PX}px system-ui, sans-serif`);
+  private endGutter(labels: readonly string[], px = END_LABEL_FONT_PX): number {
+    const w = maxTextWidth(labels, `${px}px system-ui, sans-serif`);
     return Math.min(END_LABEL_MAX_GUTTER, Math.ceil(w) + 26);
   }
 
@@ -573,6 +821,417 @@ export class ChartAdapter {
     ctx.lineTo(self.bbox.left + self.bbox.width, y);
     ctx.stroke();
     ctx.restore();
+  }
+
+  /**
+   * The plot's box (CSS px), and with strips, for each line, how many of its values lie past a cut
+   * (`beyond`), and how many steps between two such values are drawn flat on the cut itself
+   * (`flat`, within half a pixel of it), how many pairs of its values past a cut, 5 points or more
+   * apart, are drawn at one height (`ties`), and how often it crosses a cut: published on the chart's element, so a test can hold the
+   * chart to drawing a line in its strip, never clamped along the cut.
+   */
+  private publishShape(self: uPlot): void {
+    const { bbox } = self;
+    const dpr = devicePixelRatio;
+    this.el.dataset.plotBox = JSON.stringify(
+      [bbox.left, bbox.top, bbox.left + bbox.width, bbox.top + bbox.height].map((v) =>
+        Math.round(v / dpr),
+      ),
+    );
+    this.el.dataset.strips = '';
+    if (!this.strips || !this.yRange) return;
+    const [lo, hi] = this.yRange;
+    const cuts = [hi, lo].map((v) => self.valToPos(v, 'y', true) / dpr);
+    const lines = this.lastData.lines.map((raw, i) => {
+      const col = self.data[i + 1];
+      let beyond = 0;
+      let flat = 0;
+      const past = (k: number): boolean => {
+        const v = raw[k];
+        return v != null && Number.isFinite(v) && (v > hi || v < lo);
+      };
+      const onCut = (k: number): boolean =>
+        cuts.some((c) => Math.abs(self.valToPos(col[k] as number, 'y', true) / dpr - c) < 0.5);
+      for (let k = 0; k < raw.length; k++) {
+        if (!past(k)) continue;
+        beyond++;
+        if (k > 0 && past(k - 1) && onCut(k) && onCut(k - 1)) flat++;
+      }
+      // Two values past the cut at least 5 points apart that are drawn at one height: none where
+      // the strip keeps every value apart.
+      let ties = 0;
+      const ys: { v: number; y: number }[] = [];
+      for (let k = 0; k < raw.length; k++)
+        if (past(k))
+          ys.push({ v: raw[k] as number, y: self.valToPos(col[k] as number, 'y', true) / dpr });
+      for (let a = 0; a < ys.length; a++)
+        for (let b = a + 1; b < ys.length; b++)
+          if (Math.abs(ys[a].v - ys[b].v) >= 5 && Math.abs(ys[a].y - ys[b].y) < 0.01) ties++;
+      return {
+        name: this.lastData.lineLabels[i],
+        beyond,
+        flat,
+        ties,
+        crossings: this.cutCrossings(self, i).length,
+      };
+    });
+    this.el.dataset.strips = JSON.stringify({
+      cuts: cuts.map(Math.round),
+      px: this.strips.px,
+      lines,
+    });
+  }
+
+  /** A break mark on the y axis at each cut: two short parallel strokes across the plot's left
+   *  edge, on a gap of the ground, where the linear range gives way to a strip. */
+  private drawBreaks(self: uPlot): void {
+    if (!this.strips || !this.yRange) return;
+    const { ctx, bbox } = self;
+    const dpr = devicePixelRatio;
+    const x = bbox.left;
+    ctx.save();
+    ctx.setLineDash([]);
+    for (const v of this.yRange) {
+      const y = self.valToPos(v, 'y', true);
+      ctx.fillStyle = this.tok.bg;
+      ctx.fillRect(x - 5 * dpr, y - 2 * dpr, 10 * dpr, 4 * dpr);
+      ctx.strokeStyle = this.tok.muted;
+      ctx.lineWidth = dpr;
+      ctx.beginPath();
+      for (const dy of [-2 * dpr, 2 * dpr]) {
+        ctx.moveTo(x - 5 * dpr, y + dy + 2 * dpr);
+        ctx.lineTo(x + 5 * dpr, y + dy - 2 * dpr);
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  /** The envelope as drawn, in canvas pixels: each sample's x and y, or null in a gap. */
+  private envelopePoints(self: uPlot): ({ x: number; y: number } | null)[] {
+    const env = this.envelope;
+    if (!env) return [];
+    const xs = self.data[0];
+    const col = Array.from(self.data[env.line + 1] ?? [], (v) => v as number | null | undefined);
+    return col.map((v, k) =>
+      v == null || !Number.isFinite(v)
+        ? null
+        : { x: self.valToPos(xs[k] as number, 'x', true), y: self.valToPos(v, 'y', true) },
+    );
+  }
+
+  /** The band between the envelope and 0 wherever the envelope is below 0, hatched across the 45°
+   *  of the spans' hatch in the fail colour, behind the lines: a limit missed reads without colour. */
+  private drawHatch(self: uPlot): void {
+    this.el.dataset.hatched = '';
+    const pts = this.envelopePoints(self);
+    if (!pts.length || this.yLog) return;
+    const ys = self.scales.y;
+    if (ys.min == null || ys.max == null || !(ys.min < 0)) return;
+    const { ctx, bbox } = self;
+    const dpr = devicePixelRatio;
+    const zero = self.valToPos(Math.min(0, ys.max), 'y', true);
+    const bottom = bbox.top + bbox.height;
+    if (!(bottom > zero)) return;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(bbox.left, zero, bbox.width, bottom - zero);
+    ctx.clip();
+    // One region per unbroken run of the envelope, closed along the zero line.
+    ctx.beginPath();
+    let run: { x: number; y: number }[] = [];
+    const close = (): void => {
+      if (run.length >= 2) {
+        ctx.moveTo(run[0].x, zero);
+        for (const p of run) ctx.lineTo(p.x, p.y);
+        ctx.lineTo(run[run.length - 1].x, zero);
+        ctx.closePath();
+      }
+      run = [];
+    };
+    for (const p of pts) {
+      if (p) run.push(p);
+      else close();
+    }
+    close();
+    ctx.clip();
+    // How many of the envelope's values lie below 0, inside the band hatched: published so a test
+    // can hold the chart to hatching where a limit is missed.
+    const raw = this.lastData.lines[this.envelope!.line] ?? [];
+    this.el.dataset.hatched = String(raw.filter((v) => v != null && v < 0).length);
+    ctx.strokeStyle = this.tok.fail;
+    ctx.globalAlpha = 0.7;
+    ctx.lineWidth = dpr;
+    const step = 5 * Math.SQRT2 * dpr;
+    const h = bottom - zero;
+    ctx.beginPath();
+    for (let d = -h; d < bbox.width + h; d += step) {
+      ctx.moveTo(bbox.left + d, zero);
+      ctx.lineTo(bbox.left + d + h, bottom);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /**
+   * The envelope's segments, where the binding member changes, in canvas pixels: each with its
+   * member's name, where it starts (a tick where it follows another, its first point where the
+   * line starts with it), and whether it runs to the line's end. The x it starts at is in the
+   * x axis's own values.
+   */
+  private segmentsOf(
+    self: uPlot,
+  ): { name: string; x: number; y: number; at: number; tick: boolean; last: boolean }[] {
+    const env = this.envelope;
+    if (!env) return [];
+    const pts = this.envelopePoints(self);
+    const xs = self.data[0];
+    const out: { name: string; x: number; y: number; at: number; tick: boolean; last: boolean }[] =
+      [];
+    let prev = -1;
+    for (let k = 0; k < pts.length; k++) {
+      const p = pts[k];
+      const b = env.binding[k];
+      if (!p || b == null) continue;
+      const name = env.members[b]?.label ?? '';
+      if (prev < 0)
+        out.push({ name, x: p.x, y: p.y, at: xs[k] as number, tick: false, last: false });
+      else if (env.binding[prev] !== b) {
+        // Between two neighbouring samples the change is ticked midway; after a gap, where the
+        // line comes back.
+        const q = pts[prev]!;
+        const mid = prev === k - 1;
+        out.push({
+          name,
+          x: mid ? (p.x + q.x) / 2 : p.x,
+          y: mid ? (p.y + q.y) / 2 : p.y,
+          at: mid ? ((xs[k] as number) + (xs[prev] as number)) / 2 : (xs[k] as number),
+          tick: true,
+          last: false,
+        });
+      }
+      prev = k;
+    }
+    if (out.length) out[out.length - 1].last = true;
+    return out;
+  }
+
+  /** A short vertical tick on the envelope wherever its binding member changes. The count is
+   *  published on the chart's element. */
+  private drawSegmentTicks(self: uPlot): void {
+    this.el.dataset.segmentTicks = '';
+    if (!this.envelope) return;
+    const { ctx } = self;
+    const dpr = devicePixelRatio;
+    const ticks = this.segmentsOf(self).filter((s) => s.tick);
+    ctx.save();
+    ctx.setLineDash([]);
+    ctx.strokeStyle = this.colorAt(this.envelope.line);
+    ctx.lineWidth = 1.5 * dpr;
+    ctx.beginPath();
+    for (const t of ticks) {
+      ctx.moveTo(t.x, t.y - 5 * dpr);
+      ctx.lineTo(t.x, t.y + 5 * dpr);
+    }
+    ctx.stroke();
+    ctx.restore();
+    this.el.dataset.segmentTicks = String(ticks.length);
+  }
+
+  /** The bound of a value past a cut, as printed: `≥ +238 %` or `≤ −150 %`. */
+  private boundText(v: number, up: boolean): string {
+    const unit = this.strips?.unit ? `\u00a0${this.strips.unit}` : '';
+    const n = Math.round(Math.abs(v));
+    return `${up ? '≥' : '≤'}\u00a0${v < 0 ? '−' : '+'}${n}${unit}`;
+  }
+
+  /**
+   * Each labelled line that lies wholly in a strip, printed with its bound where
+   * it is nearest the cut: "≥ +238 %", just inside the range by that point, joined to it by a short
+   * leader, its words in ink. The line itself is named once, at its end or in the key, with its
+   * clip. It
+   * takes the nearest spot no line crosses, or that point's own spot where none is clear. The
+   * boxes are kept clear by the labels after them, and published on the chart's element.
+   */
+  private drawBounds(self: uPlot): void {
+    this.el.dataset.bounds = '';
+    if (!this.strips || !this.yRange) return;
+    const [lo, hi] = this.yRange;
+    const { ctx, bbox } = self;
+    const dpr = devicePixelRatio;
+    const gap = 13 * dpr;
+    const xs = self.data[0];
+    const paths = this.drawnPaths(self);
+    const out: { name: string; text: string; box: number[]; clear: boolean }[] = [];
+    ctx.save();
+    ctx.font = `${END_LABEL_FONT_PX * dpr}px system-ui, sans-serif`;
+    ctx.textBaseline = 'middle';
+    for (let i = 0; i < self.series.length - 1; i++) {
+      if (!this.endLabels[i] || self.series[i + 1].show === false) continue;
+      const raw = this.lastData.lines[i] ?? [];
+      const vals = raw
+        .map((v, k) => ({ v, k }))
+        .filter((p): p is { v: number; k: number } => p.v != null && Number.isFinite(p.v));
+      if (!vals.length) continue;
+      const up = vals.every((p) => p.v > hi);
+      if (!up && !vals.every((p) => p.v < lo)) continue;
+      const near = vals.reduce((a, b) => (up ? (b.v < a.v ? b : a) : b.v > a.v ? b : a));
+      const at = {
+        x: self.valToPos(xs[near.k] as number, 'x', true),
+        y: self.valToPos(this.disp(near.v), 'y', true),
+      };
+      // The line is named once, at its end (or in the key); here, in its colour, only its bound.
+      const text = this.boundText(near.v, up);
+      const w = ctx.measureText(text).width + 4 * dpr;
+      const cut = self.valToPos(up ? hi : lo, 'y', true);
+      const rows = [0.5, 1.5].map((r) => cut + (up ? 1 : -1) * (r * gap + 2 * dpr));
+      const boxes = this.reserved;
+      const blocked = (b: LabelBox): boolean =>
+        boxes.some((o) => o.x0 < b.x1 && b.x0 < o.x1 && o.y0 < b.y1 && b.y0 < o.y1) ||
+        paths.some((p) => pathHitsBox(p, b));
+      const plot = {
+        left: bbox.left,
+        right: bbox.left + bbox.width,
+        top: bbox.top,
+        bottom: bbox.top + bbox.height,
+        gap,
+        dpr,
+      };
+      const spot = spotNear(at, w, at.x - w / 2, rows, 1, plot, blocked, MAX_LEAD * dpr);
+      // Printed in any case: where no spot is clear, at the point's own, over the lines.
+      const from = Math.min(plot.right - w, Math.max(plot.left, at.x - w / 2));
+      const y = spot?.y ?? rows[0];
+      const box = spot?.box ?? { x0: from, x1: from + w, y0: y - gap / 2, y1: y + gap / 2 };
+      const lead = spot ? spot.lead : boxLeader(at, box.x0, box.x1, y, dpr);
+      if (lead) {
+        ctx.strokeStyle = this.colorAt(i);
+        ctx.lineWidth = dpr;
+        ctx.setLineDash([2 * dpr, 2 * dpr]);
+        ctx.beginPath();
+        ctx.moveTo(lead[0], lead[1]);
+        ctx.lineTo(lead[2], lead[3]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.lineWidth = 3 * dpr;
+      ctx.strokeStyle = this.tok.bg;
+      ctx.strokeText(text, box.x0 + 2 * dpr, y);
+      ctx.fillStyle = this.tok.ink;
+      ctx.fillText(text, box.x0 + 2 * dpr, y);
+      this.reserved.push(box);
+      out.push({
+        name: this.lastData.lineLabels[i],
+        text,
+        box: [box.x0, box.y0, box.x1, box.y1].map((v) => Math.round(v / dpr)),
+        clear: spot != null,
+      });
+    }
+    ctx.restore();
+    if (out.length) this.el.dataset.bounds = JSON.stringify(out);
+  }
+
+  /**
+   * While the envelope is focused or its key entry hovered: every member faintly, the one that
+   * binds at the cursor (else where the envelope is tightest) heavier, and a tooltip with its name
+   * and value there. What is drawn is published on the chart's element.
+   */
+  private drawLimits(self: uPlot): void {
+    const env = this.envelope;
+    let tip = this.tip;
+    this.el.dataset.limits = '';
+    if (tip) tip.style.display = 'none';
+    if (!env || !(this.limitsFocus || this.limitsKey)) {
+      this.limitsAt = null;
+      return;
+    }
+    const raw = this.lastData.lines[env.line] ?? [];
+    let k = self.cursor.idx ?? null;
+    this.limitsAt = k;
+    if (k == null || raw[k] == null) {
+      // No cursor on the plot: where the envelope is tightest.
+      k = null;
+      for (let j = 0; j < raw.length; j++)
+        if (raw[j] != null && (k == null || (raw[j] as number) < (raw[k] as number))) k = j;
+    }
+    const b = k == null ? null : env.binding[k];
+    const { ctx, bbox } = self;
+    const dpr = devicePixelRatio;
+    const xs = self.data[0];
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(bbox.left, bbox.top, bbox.width, bbox.height);
+    ctx.clip();
+    ctx.setLineDash([]);
+    ctx.strokeStyle = this.tok.ink;
+    const stroke = (m: number): void => {
+      ctx.beginPath();
+      let pen = false;
+      env.members[m].values.forEach((v, j) => {
+        if (v == null || !Number.isFinite(v)) {
+          pen = false;
+          return;
+        }
+        const x = self.valToPos(xs[j] as number, 'x', true);
+        const y = self.valToPos(this.disp(v), 'y', true);
+        if (pen) ctx.lineTo(x, y);
+        else ctx.moveTo(x, y);
+        pen = true;
+      });
+      ctx.stroke();
+    };
+    ctx.globalAlpha = 0.3;
+    ctx.lineWidth = dpr;
+    env.members.forEach((_, m) => m !== b && stroke(m));
+    if (b != null) {
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = 2 * dpr;
+      stroke(b);
+    }
+    ctx.restore();
+    if (b == null || k == null) return;
+    const v = env.members[b].values[k];
+    const name = env.members[b].label;
+    this.el.dataset.limits = JSON.stringify({ shown: env.members.length, binding: name, value: v });
+    if (v == null) return;
+    tip ??= this.makeTip(self);
+    tip.textContent = `${name}: ${this.valueText(v)}`;
+    tip.style.display = 'block';
+    const x = self.valToPos(xs[k] as number, 'x');
+    const y = self.valToPos(this.disp(v), 'y');
+    const w = tip.offsetWidth;
+    const left = x + 10 + w > bbox.width / dpr ? x - 10 - w : x + 10;
+    tip.style.left = `${Math.max(0, left)}px`;
+    tip.style.top = `${Math.max(0, y - 22)}px`;
+  }
+
+  /** The members' tooltip, made on the plot the first time it is wanted: the binding limit's name
+   *  and value, beside it. */
+  private makeTip(u: uPlot): HTMLDivElement {
+    const tip = document.createElement('div');
+    tip.className = 'u-limits-tip';
+    Object.assign(tip.style, {
+      position: 'absolute',
+      pointerEvents: 'none',
+      display: 'none',
+      whiteSpace: 'nowrap',
+      font: `${END_LABEL_FONT_PX}px system-ui, sans-serif`,
+      color: this.tok.ink,
+      background: this.tok.bg,
+      border: `1px solid ${this.tok.rule}`,
+      padding: '1px 5px',
+      zIndex: '2',
+    });
+    u.over.appendChild(tip);
+    this.tip = tip;
+    return tip;
+  }
+
+  /** A y value as the tooltip says it: signed, with the strips' unit where there is one. */
+  private valueText(v: number): string {
+    const unit = this.strips?.unit ? `\u00a0${this.strips.unit}` : '';
+    const a = Math.abs(v);
+    const n = a >= 10 ? Math.round(a).toString() : a.toFixed(1);
+    return `${v < 0 ? '−' : '+'}${n}${unit}`;
   }
 
   /** Each span hatched at 45° in the rule colour, with its label at the top where it fits. */
@@ -735,6 +1394,7 @@ export class ChartAdapter {
    */
   private drawEndLabels(self: uPlot): boolean {
     this.el.dataset.endLabels = '';
+    this.el.dataset.envelope = '';
     if (!this.labelGutter(self)) return false;
     const { ctx, bbox } = self;
     const dpr = devicePixelRatio;
@@ -764,12 +1424,15 @@ export class ChartAdapter {
       const exit = this.exitOf(self, i);
       if (!exit) continue;
       // A line is named once in the chart: every clip it makes, where it comes into view through
-      // an edge and where it leaves, is said with that one name.
-      const entry = this.clipNotes ? this.entryOf(self, i) : null;
-      const clip = joinClips(
-        entry && this.clipNotes ? this.clipNotes[entry.clip] : undefined,
-        exit.clip && this.clipNotes ? this.clipNotes[exit.clip] : undefined,
-      );
+      // an edge and where it leaves, is said with that one name. With strips a line never leaves
+      // the plot; its clips are where it crosses into a strip.
+      const entry = this.clipNotes && !this.strips ? this.entryOf(self, i) : null;
+      const clip = this.strips
+        ? this.stripClips(i)
+        : joinClips(
+            entry && this.clipNotes ? this.clipNotes[entry.clip] : undefined,
+            exit.clip && this.clipNotes ? this.clipNotes[exit.clip] : undefined,
+          );
       if (exit.x >= right - 1) side.push({ i, exitX: exit.x, exitY: exit.y, y: exit.y, clip });
       else edge.push({ i, exitX: exit.x, exitY: exit.y, up: exit.y <= topY + 1, clip });
       // Where the line comes into view through the top or bottom, it may be named there instead
@@ -831,6 +1494,8 @@ export class ChartAdapter {
       y: number;
       clip?: string;
       note?: boolean;
+      /** A segment of the envelope named in the gutter: its words. */
+      seg?: string;
     };
     const gutter: Row[] = [];
     const toGutter = (r: Omit<Row, 'y' | 'note'>): void => {
@@ -872,9 +1537,37 @@ export class ChartAdapter {
       inside.push({ e, ...p });
       // The entry has room inside where the exit had none: the line is named there alone.
       if (f === 'replace') {
-        const keep = gutter.filter((r) => r.i !== e.i || r.exitX >= right - 1);
+        const keep = gutter.filter((r) => r.i !== e.i || r.exitX >= right - 1 || r.seg);
         gutter.length = 0;
         gutter.push(...keep);
+      }
+    }
+    // The envelope's segments, after every line's own name: each named by its tick (or the line's
+    // start) inside the plot, with a short leader, where a spot is clear, else in the gutter with
+    // the x it starts at. The last runs to the line's end and is named there.
+    const segs: { name: string; at: number; where: 'inside' | 'gutter'; box?: number[] }[] = [];
+    const segInside: { name: string; at: Spot & { lead: number[] | null } }[] = [];
+    for (const sg of this.segmentsOf(self)) {
+      if (sg.last) continue;
+      const w = ctx.measureText(sg.name).width + 4 * dpr;
+      const rows = [-0.9, 0.9, -1.9, 1.9].map((r) => sg.y + r * gap);
+      const at = spotNear(sg, w, sg.x + 4 * dpr, rows, 1, plot, blocked, MAX_LEAD * dpr);
+      if (at) {
+        boxes.push(at.box);
+        segInside.push({ name: sg.name, at });
+        segs.push({
+          name: sg.name,
+          at: sg.at,
+          where: 'inside',
+          box: [at.box.x0, at.box.y0, at.box.x1, at.box.y1].map((v) => Math.round(v / dpr)),
+        });
+      } else {
+        const xText = this.xText(sg.at);
+        const y = sg.y + gutter.length * 0.02;
+        const row = { i: this.envelope!.line, exitX: sg.x, exitY: sg.y };
+        gutter.push({ ...row, y, seg: sg.name });
+        gutter.push({ ...row, y: y + 0.01, seg: `from ${xText}`, note: true });
+        segs.push({ name: sg.name, at: sg.at, where: 'gutter' });
       }
     }
     // Labels that cannot be set apart inside the plot's height are left to the legend.
@@ -943,7 +1636,7 @@ export class ChartAdapter {
     // an edge exit to the gutter runs in the margin outside the plotted values, above the top edge
     // or below the bottom one (edgeLanes); where the margin has no lane left, the line ends in a
     // short tick where it leaves, and its gutter name says the clip in the line's own colour.
-    const fromEdges = gutter.filter((r) => !r.note && r.exitX < right - 1);
+    const fromEdges = gutter.filter((r) => !r.note && !r.seg && r.exitX < right - 1);
     // Leaders run above the plot with 8 px of clear ground over the top edge, where a clipped
     // line runs, and 3 px between lanes. uPlot's own top padding holds three; for a fourth (at
     // most MARGIN_LANES), the padding grows on the next layout, and only grows while this chart
@@ -981,17 +1674,36 @@ export class ChartAdapter {
         return [r, [r.exitX, r.exitY, r.exitX, ly, right, ly]];
       }),
     );
+    /** A note's words cut to the gutter, measured in the smaller type it is drawn in. */
+    const fitSmall = (text: string): string => {
+      ctx.save();
+      ctx.font = smallFont;
+      const t = fitText(ctx, text, maxText);
+      ctx.restore();
+      return t;
+    };
     let ticked = false;
     for (const row of gutter) {
       const { i, exitX, exitY, y, clip, note } = row;
+      if (row.seg && note) {
+        words(fitSmall(row.seg), x0 + 16 * dpr, y, true);
+        continue;
+      }
+      if (row.seg) {
+        // A segment named in the gutter: the envelope's tick, then its name; where it starts is on
+        // the row under it.
+        ctx.strokeStyle = this.colorAt(i);
+        ctx.lineWidth = 1.5 * dpr;
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.moveTo(x0 + 6 * dpr, y - 5 * dpr);
+        ctx.lineTo(x0 + 6 * dpr, y + 5 * dpr);
+        ctx.stroke();
+        words(fitText(ctx, row.seg, maxText), x0 + 16 * dpr, y);
+        continue;
+      }
       if (note) {
-        words(
-          fitText(ctx, clip ?? '', maxText),
-          x0 + 16 * dpr,
-          y,
-          true,
-          ticked ? this.colorAt(i) : undefined,
-        );
+        words(fitSmall(clip ?? ''), x0 + 16 * dpr, y, true, ticked ? this.colorAt(i) : undefined);
         const named = placed[placed.length - 1];
         if (named) named.noteY = y / dpr;
         continue;
@@ -1046,10 +1758,12 @@ export class ChartAdapter {
         ...(leader ? { route: route.map((v) => Math.round(v / dpr)) } : {}),
       });
     }
+    for (const { name, at } of segInside) {
+      if (at.lead) leaderTo(this.envelope!.line, ...at.lead);
+      words(name, at.from + 2 * dpr, at.y);
+    }
     ctx.restore();
-    this.el.dataset.plotBox = JSON.stringify(
-      [bbox.left, topY, right, bottomY].map((v) => Math.round(v / dpr)),
-    );
+    if (this.envelope) this.el.dataset.envelope = JSON.stringify(segs);
     this.el.dataset.endLabels = JSON.stringify(
       placed.map((p) => ({
         ...p,
@@ -1077,7 +1791,11 @@ export class ChartAdapter {
     ctx.setLineDash([]);
     for (let i = 0; i < self.series.length - 1; i++) {
       if (!this.endLabels[i] || self.series[i + 1].show === false) continue;
-      for (const at of [this.exitOf(self, i), this.entryOf(self, i)]) {
+      // With strips, a clip is where the line crosses a cut, ticked out into its strip.
+      const ats = this.strips
+        ? this.cutCrossings(self, i)
+        : [this.exitOf(self, i), this.entryOf(self, i)];
+      for (const at of ats) {
         if (!at?.clip || at.x >= right - 1 || at.x <= bbox.left + 1) continue;
         const out = at.clip === 'above' ? -1 : 1;
         ctx.strokeStyle = this.colorAt(i);
@@ -1091,6 +1809,54 @@ export class ChartAdapter {
     }
     ctx.restore();
     this.el.dataset.clipTicks = String(n);
+  }
+
+  /** Where line `i` crosses a cut into or out of a strip, in canvas pixels, with the strip's side. */
+  private cutCrossings(
+    self: uPlot,
+    i: number,
+  ): { x: number; y: number; clip: 'above' | 'below' }[] {
+    if (!this.yRange) return [];
+    const [lo, hi] = this.yRange;
+    const raw = this.lastData.lines[i] ?? [];
+    const col = self.data[i + 1];
+    const xs = self.data[0];
+    const out: { x: number; y: number; clip: 'above' | 'below' }[] = [];
+    for (let k = 1; k < raw.length; k++) {
+      const a = raw[k - 1];
+      const b = raw[k];
+      if (a == null || b == null || !Number.isFinite(a) || !Number.isFinite(b)) continue;
+      for (const [edge, clip] of [
+        [hi, 'above'],
+        [lo, 'below'],
+      ] as const) {
+        if (!((a - edge) * (b - edge) < 0)) continue;
+        const ya = self.valToPos(col[k - 1] as number, 'y', true);
+        const yb = self.valToPos(col[k] as number, 'y', true);
+        const ye = self.valToPos(edge, 'y', true);
+        const xa = self.valToPos(xs[k - 1] as number, 'x', true);
+        const xb = self.valToPos(xs[k] as number, 'x', true);
+        const t = yb === ya ? 0 : (ye - ya) / (yb - ya);
+        out.push({ x: xa + t * (xb - xa), y: ye, clip });
+      }
+    }
+    return out;
+  }
+
+  /** What a line's clips say with strips: the strips it runs into, in the order it first does. */
+  private stripClips(i: number): string | undefined {
+    if (!this.clipNotes || !this.yRange) return undefined;
+    const [lo, hi] = this.yRange;
+    const raw = this.lastData.lines[i] ?? [];
+    const said = [
+      { at: raw.findIndex((v) => v != null && v > hi), text: this.clipNotes.above },
+      { at: raw.findIndex((v) => v != null && v < lo), text: this.clipNotes.below },
+    ].filter((c) => c.at >= 0);
+    if (!said.length) return undefined;
+    return said
+      .sort((a, b) => a.at - b.at)
+      .map((c) => c.text)
+      .join(', ');
   }
 
   /**
@@ -1194,7 +1960,8 @@ export class ChartAdapter {
     const x = self.data[0][idx] as number;
     const perLine = self.series.slice(1).map((s, i) => {
       const di = self.cursor.idxs?.[i + 1] ?? idx;
-      const raw = self.data[i + 1][di];
+      // The value itself, not where a strip draws it.
+      const raw = this.lastData.lines[i]?.[di];
       return {
         label: String(s.label ?? ''),
         value: raw == null ? null : (raw as number),
