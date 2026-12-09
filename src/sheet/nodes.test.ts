@@ -1880,6 +1880,18 @@ describe('the feedback a sheet says holds a wire', () => {
     expect(errs(['out'])).toEqual(['feedback must map each held wire to the port the loop drives']);
   });
 
+  it('refuses two loops on one input, and a loop that drives the wire it holds', () => {
+    expect(errs({ out: 'vinn', vdd: 'vinn' })).toEqual([
+      'feedback: "out" and "vdd" both name vinn — one loop drives an input',
+    ]);
+    const outPort = { ...doc, ports: [...(doc.ports ?? []), 'out'] } as SheetDoc;
+    expect(
+      validateSheet({ ...outPort, feedback: { out: 'out' } } as SheetDoc)
+        .filter((w) => w.severity === 'error' && w.location === 'feedback')
+        .map((w) => w.message),
+    ).toEqual(['feedback "out": the loop drives another port than the wire it holds']);
+  });
+
   it('is a key of the netlist format, refused in the earlier one', () => {
     const { formatVersion: _, ...earlier } = { ...doc, feedback: { out: 'vinn' } };
     expect(

@@ -559,7 +559,9 @@ function processOf(
   if (named.every((n) => n === undefined))
     return { note: `process: the tables declare none (no # pdk: header), ${generic}` };
   if (named.some((n) => n === undefined))
-    return { note: `process: not every table declares one (# pdk:), ${generic}` };
+    return {
+      note: `process: not every device has a loaded table that declares one (# pdk:), ${generic}`,
+    };
   const procs = named.map(spiceProcessOf);
   const unknown = [...new Set(named.filter((_, i) => !procs[i]))];
   if (unknown.length)
@@ -656,15 +658,19 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
   const lines: string[] = [];
   if (proc) {
     const corner = opts.corner;
-    if (corner !== undefined && proc.corners.includes(corner))
+    const known = proc.corners.find((c) => c.toLowerCase() === corner?.toLowerCase());
+    if (known !== undefined)
       lines.push(
         ...comment(
-          `${proc.name} models at the ${corner} corner. The paths are under PDK_ROOT, the ` +
+          `${proc.name} models at the ${known} corner. The paths are under PDK_ROOT, the ` +
             'directory the open PDKs are installed in; ngspice finds them once its sourcepath ' +
-            'names that directory, as this line in .spiceinit does:',
+            (proc.spiceinit.length
+              ? 'names that directory, and reads the library as it needs, as these lines in .spiceinit do:'
+              : 'names that directory, as this line in .spiceinit does:'),
         ),
         '*   set sourcepath = ( /path/to/PDK_ROOT )',
-        ...proc.library(corner),
+        ...proc.spiceinit.map((l) => `*   ${l}`),
+        ...proc.library(known),
       );
     else
       lines.push(
@@ -779,7 +785,9 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
     note(
       `${w} is held at ${formatQuantity(lw, 'V', 6)} by feedback outside the sheet, through ` +
         `${x}: the sheet's assumption. This loop stands for it: it holds ${w} there at DC and ` +
-        `opens at AC, where ${x} is at ground.`,
+        `opens at AC, where ${x} is at ground. A rise at ${w} raises ${x}, so the loop is ` +
+        `negative only where ${x} is the inverting input: if .op leaves ${w} away from its level, ` +
+        `check the input the sheet names.`,
     );
     body.push(
       [unique(`Vloop_${w}`), ref, '0', spiceNumber(lw)],

@@ -20,6 +20,8 @@ export interface SpiceProcess {
   readonly size: (x: number) => string;
   /** The lines that load the models at `corner`, before the cards. */
   readonly library: (corner: string) => string[];
+  /** The lines .spiceinit needs besides `sourcepath` for the library to load. */
+  readonly spiceinit: readonly string[];
 }
 
 /** Six significant figures, as gmid_decks writes a number (`%.6g`). */
@@ -51,11 +53,14 @@ const PROCESSES: readonly {
         '.param mc_pr_switch=0',
         `.include ${ngspiceDir(variant)}/corners/${corner}.spice`,
       ],
+      spiceinit: [],
     }),
   },
   {
     // Lengths and widths in metres, written in microns with the `u` suffix. design.ngspice sets the
-    // switches the corner sections assume are defined, so it is included before the section.
+    // switches the corner sections assume are defined, so it is included before the section. A
+    // sectioned .lib reads its section name only in ngspice's hsa compatibility mode; in another,
+    // such as lt, the name is taken for a file.
     name: 'gf180mcu',
     variants: /^gf180mcu[a-z]$/i,
     nominal: 'gf180mcuD',
@@ -68,6 +73,7 @@ const PROCESSES: readonly {
         `.include ${ngspiceDir(variant)}/design.ngspice`,
         `.lib '${ngspiceDir(variant)}/sm141064.ngspice' ${corner}`,
       ],
+      spiceinit: ['set ngbehavior=hsa'],
     }),
   },
 ];

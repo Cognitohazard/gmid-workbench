@@ -793,6 +793,7 @@ function feedbackProblems(ctx: LintContext): void {
     ctx.err('feedback must map each held wire to the port the loop drives', 'feedback');
     return;
   }
+  const drivenBy = new Map<string, string>();
   for (const [w, input] of Object.entries(fb)) {
     if (!ctx.held.has(w))
       ctx.err(
@@ -806,6 +807,14 @@ function feedbackProblems(ctx: LintContext): void {
           JSON.stringify(input),
         'feedback',
       );
+    else if (input === w)
+      ctx.err(`feedback "${w}": the loop drives another port than the wire it holds`, 'feedback');
+    else if (drivenBy.has(input))
+      ctx.err(
+        `feedback: "${drivenBy.get(input)}" and "${w}" both name ${input} — one loop drives an input`,
+        'feedback',
+      );
+    else drivenBy.set(input, w);
   }
 }
 

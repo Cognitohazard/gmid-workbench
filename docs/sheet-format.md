@@ -1238,7 +1238,15 @@ wire to the port that loop drives:
 The 5T OTA's output is held at `V_out_dc` by feedback through `vinn`: a rise at `out` raises
 `vinn`, which pulls `out` back. The sizing does not read it. The SPICE export writes that loop (see
 [Simulating the wiring](#simulating-the-wiring)), and drives the remaining port at AC. Each key is
-a wire listed in `levels`; each value is one of the sheet's `ports`.
+a wire listed in `levels`; each value is one of the sheet's `ports`, other than the wire itself and
+named by one entry only. An entry that breaks this is refused with the sheet's other wiring, so the
+sheet does not evaluate until it is fixed.
+
+The loop's sign is the sheet's statement: the export makes a rise at the wire raise the port, which
+is negative feedback only where that port is the inverting input. A wrong input shows in the run
+as a wire that `.op` leaves away from its level. The export reads the `feedback` of the sheet it
+writes; a block's own `feedback` describes that block on its own, and the sheet it sits in states
+the loops around itself.
 
 ### The wiring proposal
 
@@ -1321,7 +1329,8 @@ wiring derives, and the sheet's figures by name. It reads the result and nothing
   microns for gf180mcu, the forms the table generator's decks use (`src/sheet/spiceprocess.ts`
   holds them). The model paths are relative to `PDK_ROOT`, the directory the open PDKs are
   installed in; ngspice reads no environment variable in an include, so it finds them through its
-  `sourcepath`, set once in `.spiceinit`: `set sourcepath = ( /path/to/PDK_ROOT )`. A table that
+  `sourcepath`, set once in `.spiceinit`: `set sourcepath = ( /path/to/PDK_ROOT )`; gf180mcu's
+  sectioned library also needs `set ngbehavior=hsa` there, which the netlist says. A table that
   declares no process, or a mix of them, keeps the generic form, one `M` card with `W` and `L` in
   micrometres, and the header says why;
 - the elements as drawn, and a voltage source for each held level and port that the circuit drawn

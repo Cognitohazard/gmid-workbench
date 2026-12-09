@@ -109,6 +109,18 @@ describe('a netlist written in a process’s form', () => {
     }
     expect(text).not.toMatch(/^M/m);
     expect(text).not.toContain('* process:');
+    expect(text).not.toContain('ngbehavior');
+  });
+
+  it('asks gf180mcu’s .spiceinit for the mode its sectioned library needs', () => {
+    const text = spiceText(net, { model, pdk: () => 'gf180mcu', corner: 'typical' });
+    const at = lines(text).indexOf('*   set sourcepath = ( /path/to/PDK_ROOT )');
+    expect(lines(text).slice(at, at + 4)).toEqual([
+      '*   set sourcepath = ( /path/to/PDK_ROOT )',
+      '*   set ngbehavior=hsa',
+      '.include gf180mcuD/libs.tech/ngspice/design.ngspice',
+      ".lib 'gf180mcuD/libs.tech/ngspice/sm141064.ngspice' typical",
+    ]);
   });
 
   it('loads no models at a corner the library does not have, or with none named, and says so', () => {
@@ -118,6 +130,10 @@ describe('a netlist written in a process’s form', () => {
       '* no models are loaded: the gf180mcu library has no corner tt (it loads',
     );
     expect(odd).toMatch(/^XMtail /m);
+    // A corner is matched whatever its case, and written as the library spells it.
+    expect(spiceText(net, { model, pdk: () => 'sky130', corner: 'TT' })).toContain(
+      '.include sky130A/libs.tech/ngspice/corners/tt.spice',
+    );
     const none = spiceText(net, { model, pdk: () => 'gf180mcu' });
     expect(none).not.toMatch(/^\.(lib|include)/m);
     expect(none).toContain('* no models are loaded: the condition names no corner.');
@@ -136,7 +152,7 @@ describe('a netlist written in a process’s form', () => {
     };
     expect(head(() => undefined)).toContain('process: the tables declare none (no # pdk: header)');
     expect(head((d) => (d.polarity === 'p' ? undefined : 'sky130'))).toContain(
-      'process: not every table declares one',
+      'process: not every device has a loaded table that declares one',
     );
     expect(head(() => 'ihp-sg13g2')).toContain(
       'process: the tables declare ihp-sg13g2, which this export does not know how to call',
