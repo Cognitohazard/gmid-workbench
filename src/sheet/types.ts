@@ -1238,8 +1238,8 @@ export interface SheetDoc {
    * The document format. Absent: the earlier format, which knows none of the keys below — a
    * document in it is still read, but a sized device in it is refused until it is migrated, since
    * every device names its wiring (see wiringRefusal; a script drafts the migration with proposeWiring and applyWiringProposal).
-   * `2`: the format with a netlist — `nodes`, `levels`, `elements`, `ports`, `analyses` and a
-   * param's `convention`. Any other number is a format this app does not read: such a document is
+   * `2`: the format with a netlist — `nodes`, `levels`, `elements`, `ports`, `analyses`,
+   * `feedback` and a param's `convention`. Any other number is a format this app does not read: such a document is
    * refused at import, and a stored copy is kept as it was stored and not evaluated. Stated per
    * document; an embedded child that states none is read in the earlier format.
    */
@@ -1267,6 +1267,13 @@ export interface SheetDoc {
   /** Small-signal analyses asked for by name (see SheetAnalysis). */
   analyses?: SheetAnalysis[];
   /**
+   * The held wires a negative-feedback loop outside the sheet holds, each with the port that loop
+   * drives: `{ "out": "vinn" }` says the application holds `out` at its level by driving `vinn`, so
+   * a rise at `out` raises `vinn`. Read by the SPICE export, which writes that loop; the sizing
+   * does not read it.
+   */
+  feedback?: Record<string, string>;
+  /**
    * The simplifications this sheet and every block below it are read under on the simplified
    * circuit (see SimplifiedReport). The sheet is still solved and judged on the full circuit; the
    * simplified circuit is solved beside it and reported apart. A declaration nearer a device wins.
@@ -1291,6 +1298,7 @@ export const WIRING_DOC_KEYS: readonly string[] = [
   'elements',
   'ports',
   'analyses',
+  'feedback',
 ];
 export const WIRING_BLOCK_KEYS: readonly string[] = ['nodes', 'ports'];
 export const WIRING_VAR_KEYS: readonly string[] = ['convention'];

@@ -70,7 +70,6 @@ NOISE_AT = 1e3  # Hz: where the thermal part of the input-referred density is re
 # ac-only, noiseless resistor to node b), or "RCser" (value "Rz/Cc": a noiseless resistor then a
 # capacitor in series from a to b). Node "0" is ground.
 AC_LOADS: dict[str, list[tuple[str, str, str, str]]] = {
-    "otas/five-transistor-ota": [("C", "CL", "out", "0")],
     "otas/current-mirror-ota": [("C", "CL", "out", "0")],
     "otas/folded-cascode-ota": [("C", "CL", "out", "0")],
     "otas/telescopic-cascode-ota": [("C", "CL", "out", "0")],

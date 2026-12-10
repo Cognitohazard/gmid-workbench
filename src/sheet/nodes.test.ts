@@ -1872,3 +1872,47 @@ describe("a device's polarity: compared with the table it inherits, and assumed 
     expect(mismatch[0].message).toContain('declares no polarity and is read as n');
   });
 });
+
+describe('the feedback a sheet says holds a node', () => {
+  const doc = sheet('otas/five-transistor-ota.json');
+  const errs = (feedback: unknown): string[] =>
+    validateSheet({ ...doc, feedback } as SheetDoc)
+      .filter((w) => w.severity === 'error' && w.location === 'feedback')
+      .map((w) => w.message);
+
+  it('accepts a held node and the port the loop drives', () => {
+    expect(doc.feedback).toEqual({ out: 'vinn' });
+    expect(errs({ out: 'vinn' })).toEqual([]);
+  });
+
+  it('refuses a node the sheet does not hold, an input that is not a port, and the wrong shape', () => {
+    expect(errs({ mir: 'vinn' })).toEqual([
+      'feedback: "mir" is not a node this sheet holds — a loop outside the sheet holds a node listed in levels',
+    ]);
+    expect(errs({ out: 'tail' })).toEqual([
+      'feedback "out": the loop drives an input, which is one of this sheet\'s ports, got "tail"',
+    ]);
+    expect(errs(['out'])).toEqual(['feedback must map each held node to the port the loop drives']);
+  });
+
+  it('refuses two loops on one input, and a loop that drives the node it holds', () => {
+    expect(errs({ out: 'vinn', vdd: 'vinn' })).toEqual([
+      'feedback: "out" and "vdd" both name vinn — one loop drives an input',
+    ]);
+    const outPort = { ...doc, ports: [...(doc.ports ?? []), 'out'] } as SheetDoc;
+    expect(
+      validateSheet({ ...outPort, feedback: { out: 'out' } } as SheetDoc)
+        .filter((w) => w.severity === 'error' && w.location === 'feedback')
+        .map((w) => w.message),
+    ).toEqual(['feedback "out": the loop drives another port than the node it holds']);
+  });
+
+  it('is a key of the netlist format, refused in the earlier one', () => {
+    const { formatVersion: _, ...earlier } = { ...doc, feedback: { out: 'vinn' } };
+    expect(
+      validateSheet(earlier as SheetDoc).some(
+        (w) => w.severity === 'error' && w.message.includes('feedback'),
+      ),
+    ).toBe(true);
+  });
+});

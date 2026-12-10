@@ -11,7 +11,14 @@
       "role": "spec",
       "class": "independent"
     },
-    { "name": "CL", "label": "load capacitance", "value": 2e-12, "unit": "F", "role": "spec" },
+    {
+      "name": "CL",
+      "label": "load capacitance",
+      "value": 2e-12,
+      "unit": "F",
+      "role": "spec",
+      "class": "independent"
+    },
     {
       "name": "Av_target",
       "label": "gain",
@@ -688,5 +695,7 @@
   "provides": ["Rout", "cgg_in", "I_q"],
   "formatVersion": 2,
   "levels": { "vdd": "VDD", "out": "V_out_dc" },
-  "ports": ["vinp", "vinn"]
+  "elements": [{ "name": "CL", "kind": "C", "between": ["out", "gnd"], "value": "CL" }],
+  "ports": ["vinp", "vinn"],
+  "feedback": { "out": "vinn" }
 }
