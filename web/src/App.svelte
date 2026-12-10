@@ -140,6 +140,7 @@
     PICKS_KEY,
     processesOf,
     processDeviceChips,
+    switchSummary,
     processKeyOf,
     refusal,
     slotsOf,
@@ -1667,6 +1668,10 @@
     from: Process;
     to: Process;
     lines: string[];
+    /** How many devices moved to a device of the new process. */
+    mapped: number;
+    /** The blocks left unbound, their device having no counterpart in the new process. */
+    unbound: string[];
     remembered: string | undefined;
     /** Some device had several candidates, so there is a mapping to change. */
     asked: boolean;
@@ -1890,6 +1895,10 @@
       from: plan.from,
       to: plan.to,
       lines,
+      mapped: plan.rows.filter((r) => chosen.get(r.source.deviceUid)).length,
+      unbound: plan.rows
+        .filter((r) => !chosen.get(r.source.deviceUid))
+        .flatMap((r) => r.slots.map((s) => s.block)),
       remembered:
         askedRows.length && picks[pair] && (asked ? remember : askedRows.every((r) => r.remembered))
           ? pair
@@ -2154,31 +2163,48 @@
        outside the new tables is named here and marked amber on its field. -->
   <div class="banner info switched" data-switch-banner>
     <span class="g">i</span>
-    <p>
-      Switched to <span class="v">{sw.to.label}</span>. {sw.lines.join('; ')}.
-      {#if sw.stays.length}{sw.stays.join('; ')}.{/if}
-      {#if sw.remembered}Remembered for {sw.from.label} → {sw.to.label}.{/if}
-      {#if outsideNow.length}
-        <b
-          >{outsideNow.length === 1
-            ? 'One typed value lies'
-            : `${outsideNow.length} typed values lie`} outside {sw.to.label}'s tables:</b
-        >
-        {outsideNow
-          .map(
-            (o) =>
-              `${o.param} ${formatQuantity(o.value, o.unit)} in ${o.sheet} (${o.device}: ${spanText(o)})`,
-          )
-          .join('; ')}. Everything that reads {outsideNow.length === 1 ? 'it' : 'them'} is withheld.
-      {:else}
-        No length or bias voltage typed as a param lies outside {sw.to.label}'s tables; a value the
-        sheet reads through an expression is checked when it runs.
-      {/if}
-      {conditionsText(sw.to, primaryDevice)}
-      {#if sw.corners}
-        Dropped {sw.corners.dropped.join(', ')} from the conditions the bench checks.
-      {/if}
-    </p>
+    <!-- One sentence, and the details behind a toggle: each mapping, the stays, the remembered
+         picks, the typed values checked against the new tables and the conditions. -->
+    <div class="swbody">
+      <p data-switch-summary>
+        {switchSummary({
+          to: sw.to.label,
+          mapped: sw.mapped,
+          unbound: sw.unbound,
+          stays: sw.stays.length,
+          outside: outsideNow.length,
+          dropped: sw.corners?.dropped.length ?? 0,
+        })}
+      </p>
+      <details class="swmore" data-switch-details>
+        <summary>details</summary>
+        <p>
+          {sw.lines.join('; ')}.
+          {#if sw.stays.length}{sw.stays.join('; ')}.{/if}
+          {#if sw.remembered}Remembered for {sw.from.label} → {sw.to.label}.{/if}
+          {#if outsideNow.length}
+            <b
+              >{outsideNow.length === 1
+                ? 'One typed value lies'
+                : `${outsideNow.length} typed values lie`} outside {sw.to.label}'s tables:</b
+            >
+            {outsideNow
+              .map(
+                (o) =>
+                  `${o.param} ${formatQuantity(o.value, o.unit)} in ${o.sheet} (${o.device}: ${spanText(o)})`,
+              )
+              .join('; ')}. Everything that reads {outsideNow.length === 1 ? 'it' : 'them'} is withheld.
+          {:else}
+            No length or bias voltage typed as a param lies outside {sw.to.label}'s tables; a value
+            the sheet reads through an expression is checked when it runs.
+          {/if}
+          {conditionsText(sw.to, primaryDevice)}
+          {#if sw.corners}
+            Dropped {sw.corners.dropped.join(', ')} from the conditions the bench checks.
+          {/if}
+        </p>
+      </details>
+    </div>
     <span class="act">
       {#if sw.asked}
         <button class="btn quiet" onclick={changeMapping} data-switch-change>Change mapping</button>
@@ -2927,8 +2953,17 @@
     flex-wrap: wrap;
   }
   /* The sentence takes the width; on a narrow window the actions wrap under it. */
-  .banner.switched p {
+  .swbody {
     flex: 1 1 18rem;
+    min-width: 0;
+  }
+  .swmore > summary {
+    cursor: pointer;
+    color: var(--accent);
+    width: fit-content;
+  }
+  .swmore > p {
+    margin-top: var(--s-1);
   }
   .banner.switched .act {
     flex-wrap: wrap;
