@@ -1037,7 +1037,7 @@ group('the texts of a finding with no item of its own', () => {
       ],
     });
     expect(describe(conflict).lines).toEqual([
-      's has no one value; part a is on nmos_demo at +1 and part b is on pmos_demo at −1.',
+      's has no one value; transistor a is on nmos_demo at +1 and transistor b is on pmos_demo at −1.',
     ]);
     for (const i of [selector, conflict])
       for (const l of describe(i).segments) expect(standardProblems(l)).toEqual([]);
