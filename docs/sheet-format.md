@@ -1354,8 +1354,8 @@ top sheet's ports at the voltages its wiring derives, and the sheet's figures by
   does not drive from both sides (an output between two drains is left to the circuit and named in
   a comment);
 - for each node the sheet's `feedback` names, a loop that holds it at its voltage at DC and opens at
-  AC: the port it names sits at its own level plus a gain of 1000 times the wire's departure from
-  its level, read through a 1 TH inductor and a 1 TF capacitor. A comment says it is the sheet's
+  AC: the port it names sits at its own voltage plus a gain of 1000 times the node's departure from
+  its voltage, read through a 1 TH inductor and a 1 TF capacitor. A comment says it is the sheet's
   assumption. A held node the circuit balances that names no loop is a comment saying the run needs
   one;
 - `AC 1` on the one port left to drive, `.op`, an AC sweep from 1 Hz to 10 GHz, and a control
