@@ -66,6 +66,8 @@
     type SheetDoc,
     type SheetGivens,
     type SheetVar,
+    type SelectorSource,
+    selectorText,
     type SheetCheck,
     type SheetBlock,
     type SheetSweep2,
@@ -433,7 +435,9 @@
       const signedAxis = !!vgs && vgs.values[vgs.values.length - 1] <= 0;
       if (!signedAxis || t.meta.polarity?.device === 'n') continue;
       const sp = rr.doc.params.find((p) => p.name === `${u.name}_sign`);
-      if (sp && sp.value === 1)
+      // A declared axis-sign selector is set from its table by the engine (result.selectors): only
+      // an undeclared sign param is still the author's to flip.
+      if (sp && sp.value === 1 && !selectorOf(sp.name))
         out.push(
           `"${u.name}" is bound to a signed-PMOS table but ${sp.name} = 1 — set ${sp.name} = -1`,
         );
@@ -2851,6 +2855,9 @@
         i.cause.kind === 'did-not-settle',
     ),
   );
+  /** Where the sheet's own axis-sign selector `name` takes its value from, in the result shown. */
+  const selectorOf = (name: string): SelectorSource | undefined =>
+    result?.selectors?.find((x) => x.name === name);
   function declareFromOffer(): void {
     const after = withList(null, listOf('bare', ''));
     declaredHere = { before: cfg, after: JSON.stringify(after) };
@@ -2869,14 +2876,20 @@
 {#snippet paramRow(p: SheetVar)}
   {@const key = `param:${p.name}`}
   {@const out = engineSolved(p) ? undefined : outsideMarks.get(p.name)}
+  <!-- An axis-sign selector a table sets shows the table's sign and takes no typing: the typed
+       value is never what the engine reads, so the field never shows it. -->
+  {@const sel = selectorOf(p.name)}
+  {@const fromTable = sel?.from === 'table'}
+  {@const locked = engineSolved(p) || fromTable}
   <!-- The field grows to its text, so a long unit (30 nV/sqrt(Hz)) is never cut. -->
-  {@const shown = notFound(p)
-    ? '—'
-    : fieldText(
-        engineSolved(p) ? (result?.values[p.name] ?? p.value) : p.value,
-        p.unit,
-        p.displayUnit,
-      )}
+  {@const shown =
+    notFound(p) || sel?.from === 'conflict'
+      ? '—'
+      : fieldText(
+          fromTable ? sel.value : engineSolved(p) ? (result?.values[p.name] ?? p.value) : p.value,
+          p.unit,
+          p.displayUnit,
+        )}
   <!-- The unit the field is read in: its display unit where it has one, spelled as a reader
        writes it beside the label (the field keeps the spelling it is typed in). -->
   {@const unitShown = shownUnit(p.unit, p.displayUnit) || undefined}
@@ -2912,15 +2925,18 @@
            A solve that did not land has nothing to show, so it reads "—". -->
       <input
         class="num"
-        class:solved={engineSolved(p)}
+        class:solved={locked}
         type="text"
         inputmode="text"
         spellcheck="false"
         aria-label="{paramLabel(p)}{unitShown ? ` (${unitShown})` : ''}"
-        readonly={engineSolved(p)}
-        tabindex={engineSolved(p) ? -1 : undefined}
+        readonly={locked}
+        aria-readonly={locked ? 'true' : undefined}
+        aria-describedby={sel ? `${panelUid}-sel-${p.name}` : undefined}
+        class:fromtable={fromTable}
+        tabindex={locked ? -1 : undefined}
         class:out={!!out}
-        title={solvedHelp(p)}
+        title={sel ? selectorText(sel) : solvedHelp(p)}
         use:fieldMark={p.value}
         value={shown}
         style:min-width="{shown.length + 2}ch"
@@ -2969,6 +2985,16 @@
           data-search={p.name}>solved · {searchText(r, p.unit)}</span
         >
       {/if}
+    {/if}
+    {#if sel}
+      <!-- Where the selector's value comes from: the table its devices read, the typed value where
+           no table records a direction, or tables that disagree. -->
+      <span
+        class="rng ssel"
+        id="{panelUid}-sel-{p.name}"
+        data-selector={p.name}
+        data-selector-from={sel.from}>{selectorText(sel)}</span
+      >
     {/if}
     {#if isSweepable(p)}
       {#if p.value < p.min || p.value > p.max}
@@ -5282,6 +5308,12 @@
   .svar .num.solved {
     cursor: default;
   }
+  /* A selector a table sets is a reading, not a field: no edge, a sunken fill. */
+  .svar .num.fromtable {
+    border-color: transparent;
+    background: var(--sunk);
+    cursor: default;
+  }
   /* The slider is not a field: no box around it. */
   .svar .sld {
     flex: 0 1 3.5rem;
@@ -5293,8 +5325,12 @@
     background: none;
   }
   .ssearch,
-  .ssweep {
+  .ssweep,
+  .ssel {
     display: block;
+  }
+  .ssel {
+    white-space: normal;
   }
   .pnote {
     display: block;
