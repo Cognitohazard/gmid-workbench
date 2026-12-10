@@ -738,6 +738,16 @@ export interface SheetBlock {
   doc?: SheetDoc;
   ref?: string;
   device?: string;
+  /** Set for one run by bindDeclaredPolarity, never stored: the block declares a channel type and
+   *  names no device, and the loaded devices of that type in the run's process do not settle which
+   *  it is — none (`candidates` empty) or several (their names). The engine withholds the block
+   *  and says which, with the fix. */
+  channel?: {
+    readonly polarity: 'n' | 'p';
+    readonly candidates: readonly string[];
+    /** The process the candidates were looked up in; absent where none is declared. */
+    readonly process?: string;
+  };
   params?: Record<string, string>;
   /**
    * The wires the child's device sits on, named in THIS sheet's namespace: one placement

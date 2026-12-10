@@ -30,7 +30,16 @@ export interface ItemRef {
 /** Why a device a block names gives no table here: none of it is loaded; it is loaded, with no
  *  table at this condition; two loaded tables claim the condition; or its tables do not sweep the
  *  same axes. */
-export type UnresolvedDevice = 'not-loaded' | 'not-at-condition' | 'ambiguous' | 'incompatible';
+export type UnresolvedDevice =
+  | 'not-loaded'
+  | 'not-at-condition'
+  | 'ambiguous'
+  | 'incompatible'
+  /** A block that declares its channel type and names no device, where no device of that type is
+   *  loaded in the process the run is about (see bindDeclaredPolarity). */
+  | 'no-type'
+  /** The same, where several are: the designer binds it to one (`candidates`). */
+  | 'unchosen';
 
 /** How the engine says, in a block's message, why its device gives no table. */
 export const UNRESOLVED_WORDS: Record<UnresolvedDevice, string> = {
@@ -38,6 +47,8 @@ export const UNRESOLVED_WORDS: Record<UnresolvedDevice, string> = {
   'not-at-condition': 'has no table loaded at this condition',
   ambiguous: 'has more than one table that claims this condition',
   incompatible: 'has tables that do not sweep the same axes',
+  'no-type': 'no device of that type is loaded',
+  unchosen: 'several devices of that type are loaded; bind it to one',
 };
 
 /** A sheet that could not be read: an unknown format, a reference that does not resolve, a field
@@ -55,6 +66,8 @@ export interface NotReadData {
     readonly binding: string;
     readonly name: string;
     readonly problem: UnresolvedDevice;
+    /** For `unchosen`: the devices of the declared type the block could be bound to, by name. */
+    readonly candidates?: readonly string[];
   };
   /** For a finding whose rule the finding table does not list: that rule. */
   readonly rule?: string;

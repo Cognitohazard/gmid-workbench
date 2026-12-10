@@ -394,6 +394,90 @@ test('a block whose device is not loaded, beside a requirement that fails: non-c
   await expect(sized.locator('.ccl')).toHaveText('✗ non-compliant');
 });
 
+test('a library block that declares polarity p is bound to the one p-channel device of the process, and follows a switch', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await load(page, ...A, 'proc-b-nmos', 'proc-b-pmos');
+  // The first table imported is the active one: demo_a's NMOS.
+  await expect(process(page, 'demo_a')).toHaveAttribute('aria-pressed', 'true');
+  await addSheet(page);
+  const sp = page.locator('.grid .panel').last();
+  await pickSheet(sp, '5T OTA');
+  // ldr and ld name no device and declare p: each is sized on demo_a's one p-channel device, and
+  // its device menu says so. Nothing is written into the sheet.
+  for (const name of ['ldr', 'ld'])
+    await expect(block(sp, name).locator('.dsel option:checked')).toHaveText(
+      '↳ pmos_demo · demo_a · the one p-channel device',
+    );
+  await expect(block(sp, 'ldr').locator('.dsel')).toHaveValue('');
+  await expect(sp.locator('.pwarn', { hasText: 'names no device, so it is sized on' })).toHaveCount(
+    0,
+  );
+  // After a switch to demo_b, the same rule binds them to demo_b's one p-channel device.
+  await process(page, 'demo_b').click();
+  if (await pop(page).isVisible()) await pop(page).locator('[data-switch-confirm]').click();
+  for (const name of ['ldr', 'ld'])
+    await expect(block(sp, name).locator('.dsel option:checked')).toHaveText(
+      '↳ pmos_demo · demo_b · the one p-channel device',
+    );
+});
+
+test('with several p-channel devices the block asks which, and with none it asks for a table', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await load(page, 'proc-a-nmos', 'proc-a-pmos', 'proc-a-pmos-lvt');
+  await selectTable(page, 'nmos_demo');
+  await addSheet(page);
+  const sp = page.locator('.grid .panel').last();
+  await pickSheet(sp, '5T OTA');
+  // Two candidates: the block is sized on neither, and says which to pick. One click binds it.
+  await expect(block(sp, 'ldr').locator('.dsel option:checked')).toHaveText(
+    '↳ choose a p-channel device',
+  );
+  const choice = block(sp, 'ldr').locator('[data-polarity-choice]');
+  await expect(choice.locator('button')).toHaveText([
+    'pmos_demo · demo_a',
+    'pmos_demo_lvt · demo_a',
+  ]);
+  await choice.locator('button', { hasText: 'pmos_demo_lvt' }).click();
+  await expect(block(sp, 'ldr').locator('.dsel option:checked')).toContainText('pmos_demo_lvt');
+  await expect(block(sp, 'ldr').locator('[data-polarity-choice]')).toHaveCount(0);
+
+  // The sheet head offers the same candidates for every block left open: one click binds all.
+  await addSheet(page);
+  const sp3 = page.locator('.grid .panel').last();
+  await pickSheet(sp3, '5T OTA');
+  const head = sp3.locator('[data-load-prompt] [data-bind-type]');
+  await expect(head).toContainText(
+    'Bind them to one of: pmos_demo · demo_a, pmos_demo_lvt · demo_a. More than one p-channel device of this process is loaded, and blocks ldr and ld declare that type.',
+  );
+  await expect(sp3.locator('[data-load-missing]')).toHaveCount(0);
+  await head.locator('[data-bind-candidate]', { hasText: 'pmos_demo_lvt' }).click();
+  for (const name of ['ldr', 'ld'])
+    await expect(block(sp3, name).locator('.dsel option:checked')).toContainText('pmos_demo_lvt');
+  await expect(sp3.locator('[data-bind-type]')).toHaveCount(0);
+
+  // None: only the NMOS loaded. The plain load prompt asks for a p-channel table.
+  await page.goto('/');
+  await openSettings(page, 'stored');
+  await page.locator('[data-delete-everything]').click();
+  await page.locator('[data-confirm-delete]').click();
+  await closeSettings(page);
+  await load(page, 'proc-a-nmos');
+  await addSheet(page);
+  const sp2 = page.locator('.grid .panel').last();
+  await pickSheet(sp2, '5T OTA');
+  await expect(sp2.locator('[data-load-prompt]')).toContainText(
+    'Load a p-channel table: no p-channel device of this process is loaded, and blocks ldr and ld declare that type.',
+  );
+  await expect(block(sp2, 'ldr').locator('.dsel option:checked')).toHaveText(
+    '↳ no p-channel device loaded',
+  );
+  await expect(sp2.locator('[data-load-missing]')).toBeVisible();
+});
+
 test('before the switch: listed in the popover; no device to move to: refused with why', async ({
   page,
 }) => {

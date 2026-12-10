@@ -1246,7 +1246,12 @@ function statementFalseText(d: StatementFalseData): Line[] {
 
 function notReadText(d: NotReadData): Line[] {
   // A device with no table to size on: what is wrong with it, as the verdict says it.
-  if (d.device) return [upperFirst(t`${UNRESOLVED_TEXT[d.device.problem](nm(d.device.name))[0]}.`)];
+  if (d.device)
+    return [
+      upperFirst(
+        t`${UNRESOLVED_TEXT[d.device.problem](nm(d.device.name), d.device.candidates)[0]}.`,
+      ),
+    ];
   const where = d.where.replace(/"/g, '');
   const reason =
     d.why === 'format'
@@ -2286,7 +2291,7 @@ const unevaluableFix = (at: UnevaluableAt): Line | undefined => {
 };
 
 function notReadFix(d: NotReadData): Line | undefined {
-  if (d.device) return UNRESOLVED_TEXT[d.device.problem](nm(d.device.name))[1];
+  if (d.device) return UNRESOLVED_TEXT[d.device.problem](nm(d.device.name), d.device.candidates)[1];
   const where = d.where.replace(/"/g, '');
   // A sheet in a format this app does not read: whether a newer app or a damaged file wrote it,
   // the data do not say, so no change is named.
@@ -2693,17 +2698,27 @@ export function verdictText(
   // so in its own list; it names no fix of its own.
   const unresolved = new Map<
     string,
-    { device: string; problem: UnresolvedDevice; blocks: string[] }
+    {
+      device: string;
+      problem: UnresolvedDevice;
+      blocks: string[];
+      candidates?: readonly string[];
+    }
   >();
   for (const f of v.verdict === 'undetermined' ? v.failed.map(rooted) : []) {
     const d = unresolvedDevice(f);
     if (!d) continue;
     const k = `${d.problem}\u0000${d.name}`;
-    const at = unresolved.get(k) ?? { device: d.name, problem: d.problem, blocks: [] };
+    const at = unresolved.get(k) ?? {
+      device: d.name,
+      problem: d.problem,
+      blocks: [] as string[],
+      ...(d.candidates ? { candidates: d.candidates } : {}),
+    };
     at.blocks.push(f.path.join('.'));
     unresolved.set(k, at);
   }
-  for (const { device, problem, blocks } of unresolved.values()) {
+  for (const { device, problem, blocks, candidates } of unresolved.values()) {
     // The sheet's own device has no block path: it is "this sheet", said first.
     const own = blocks.includes('');
     const named = blocks.filter((b) => b !== '');
@@ -2720,11 +2735,18 @@ export function verdictText(
       : named.length > 1
         ? t`${blockWords} are`
         : t`${blockWords} is`;
-    const [why, fix] = UNRESOLVED_TEXT[problem](nm(device));
+    const [why, fix] = UNRESOLVED_TEXT[problem](nm(device), candidates, blocks.length);
+    // A block that declares a type no single loaded device has is not sized on any: it declares it.
+    const typed = problem === 'no-type' || problem === 'unchosen';
+    const rel = typed
+      ? named.length > 1
+        ? t`${blockWords} declare that type`
+        : t`${blockWords} declares that type`
+      : t`${which} sized on it`;
     lines.push(
       lead
-        ? t`The verdict is ${VERDICT_WORDS.undetermined}, because ${why}, and ${which} sized on it. ${fix}`
-        : upperFirst(t`${why}, and ${which} sized on it. ${fix}`),
+        ? t`The verdict is ${VERDICT_WORDS.undetermined}, because ${why}, and ${rel}. ${fix}`
+        : upperFirst(t`${why}, and ${rel}. ${fix}`),
     );
   }
   if (v.verdict === 'undetermined')
@@ -2751,18 +2773,40 @@ export function verdictText(
  *  one cause whose fix is loading a table (see NotReadData.device). */
 export const unloadedDevice = (f: { readonly cause: Cause }): string | undefined => {
   const d = unresolvedDevice(f);
-  return d?.problem === 'not-loaded' || d?.problem === 'not-at-condition' ? d.name : undefined;
+  return d?.problem === 'not-loaded' ||
+    d?.problem === 'not-at-condition' ||
+    d?.problem === 'no-type'
+    ? d.name
+    : undefined;
 };
 
 /** The device a failed block names that gives no table here, and why (NotReadData.device). */
 export const unresolvedDevice = (f: {
   readonly cause: Cause;
-}): { readonly name: string; readonly problem: UnresolvedDevice } | undefined =>
-  f.cause.kind === 'not-read' ? f.cause.data.device : undefined;
+}):
+  | {
+      readonly name: string;
+      readonly problem: UnresolvedDevice;
+      readonly candidates?: readonly string[];
+    }
+  | undefined => (f.cause.kind === 'not-read' ? f.cause.data.device : undefined);
 
 /** What a device that gives no table is, and its one fix, as the condition issue says them. */
-const UNRESOLVED_TEXT: Record<UnresolvedDevice, (device: Segment) => [Line, Line]> = {
+const UNRESOLVED_TEXT: Record<
+  UnresolvedDevice,
+  (device: Segment, candidates?: readonly string[], blocks?: number) => [Line, Line]
+> = {
   'not-loaded': (d) => [t`no table of ${d} is loaded`, t`Load a table of ${d}.`],
+  // A block that declares its channel type and names no device: the device is "a p-channel
+  // device", which the process holds none of, or several of.
+  'no-type': (d) => [
+    t`no ${d} is loaded`,
+    t`Load a ${d.text.replace(/ device( of this process)?$/, '')} table.`,
+  ],
+  unchosen: (d, candidates = [], blocks = 1) => [
+    t`more than one ${d} is loaded`,
+    t`Bind ${blocks > 1 ? 'them' : 'it'} to one of: ${andLines(candidates.map((c) => [nm(c)]))}.`,
+  ],
   'not-at-condition': (d) => deviceProblemText('not-at-condition', d, t`this condition`),
   ambiguous: (d) => deviceProblemText('ambiguous', d, t`this condition`),
   incompatible: (d) => deviceProblemText('incompatible', d, t`this condition`),
@@ -2772,7 +2816,7 @@ const UNRESOLVED_TEXT: Record<UnresolvedDevice, (device: Segment) => [Line, Line
  *  verdict (verdictText) and the condition issue (conditionIssueText) both give. Any number of
  *  tables above one may claim a condition, so the wording counts none. */
 export function deviceProblemText(
-  problem: Exclude<UnresolvedDevice, 'not-loaded'>,
+  problem: 'not-at-condition' | 'ambiguous' | 'incompatible',
   device: Segment,
   at: Line,
 ): [what: Line, fix: Line] {

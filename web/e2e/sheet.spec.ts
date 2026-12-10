@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { test, expect, type Page } from '@playwright/test';
 import {
   loadDemo,
+  loadDemoPair,
   loadDemoNoVsb,
   pickSheet,
   confirmImport,
@@ -547,7 +548,7 @@ test('design sheet: a check reads by its label, in its display unit, and its scr
   page,
 }) => {
   await page.goto('/');
-  await loadDemo(page);
+  await loadDemoPair(page);
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, '5T OTA');
@@ -576,7 +577,7 @@ test('design sheet: library topologies load from the grouped picker and evaluate
   page.on('pageerror', (e) => errors.push(String(e)));
 
   await page.goto('/');
-  await loadDemo(page);
+  await loadDemoPair(page);
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
 
@@ -824,16 +825,17 @@ test("composed sheet: a signed-PMOS child whose sheet types its sign as +1 reads
   // The hint still matters wherever a child's vds is an AUTHORED expression, as here.
   await pickSheet(sp, '5T OTA');
 
-  // Until they are bound, the p-channel load devices are sized on the active NMOS table, which
-  // declares the other polarity: said once, on one line naming both blocks, for the run — the
-  // range-end chips, which re-evaluate the same binding, do not repeat it.
-  const inherited = sp.locator('.pwarn', { hasText: 'names no device, so it is sized on' });
-  // The run with its range ends takes a few seconds on a loaded machine; the line appears with
-  // the result, so give it the run's time.
-  await expect(inherited).toHaveCount(1, { timeout: 30_000 });
-  await expect(inherited).toContainText('blocks "ldr" and "ld": each names no device');
-  await expect(sp.locator('[data-range-end]').first()).toBeVisible();
-  await expect(sp.locator('[data-range-end][title*="names no device"]')).toHaveCount(0);
+  // The p-channel load devices name no device and declare polarity p; the one p-channel device
+  // loaded is the signed PMOS, so both are bound to it for the run, and each block's device menu
+  // says so. They are never sized on the active NMOS table.
+  for (const name of ['ldr', 'ld'])
+    await expect(sp.locator(`.suse[data-block="${name}"] .dsel option:checked`)).toContainText(
+      'the one p-channel device',
+      { timeout: 30_000 },
+    );
+  await expect(sp.locator('.pwarn', { hasText: 'names no device, so it is sized on' })).toHaveCount(
+    0,
+  );
 
   // Bind both sides of the mirror load to the signed PMOS table — they share a gate, so they
   // are read from one table. Only the output side's vds is authored, through ld_sign, which the
@@ -845,7 +847,9 @@ test("composed sheet: a signed-PMOS child whose sheet types its sign as +1 reads
     });
     await block.locator('.dsel').selectOption({ index: 2 });
   }
-  await expect(inherited).toHaveCount(0); // bound to a p-channel table: nothing to compare
+  await expect(sp.locator('.pwarn', { hasText: 'names no device, so it is sized on' })).toHaveCount(
+    0,
+  ); // bound to a p-channel table: nothing to compare
   const sign = sp.locator('.svar[data-param="ld_sign"] .num');
   await expect(sign).toHaveValue('−1');
   await expect(sign).toHaveAttribute('readonly', '');
@@ -1555,7 +1559,7 @@ test('operating range: chips report each range end; an end the solve cannot reac
   // evaluations, so the sweep takes several times as long as the rest of this suite's steps.
   test.slow();
   await page.goto('/');
-  await loadDemo(page);
+  await loadDemoPair(page);
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, '5T OTA');
@@ -1657,7 +1661,7 @@ test('design sheet: evaluation runs off the page — it stays responsive, says s
   page.on('worker', () => (workers += 1));
 
   await page.goto('/');
-  await loadDemo(page);
+  await loadDemoPair(page);
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, '5T OTA');
@@ -1770,7 +1774,7 @@ test('operating range: a range end that was not run reads as a question nobody a
   page,
 }) => {
   await page.goto('/');
-  await loadDemo(page);
+  await loadDemoPair(page);
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, '5T OTA');
@@ -2555,7 +2559,7 @@ test('design sheet: each device’s operating point, the current at each held no
   page.on('pageerror', (e) => errors.push(String(e)));
 
   await page.goto('/');
-  await loadDemo(page);
+  await loadDemoPair(page);
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
 
@@ -2818,6 +2822,10 @@ test('sheet panel: the verdict sentence leads, checks are grouped, and long text
 
   await page.goto('/');
   await loadDemo(page);
+  // The 5T OTA's p-channel loads are bound to the one p-channel device loaded.
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/pmos-twin.mostab.csv');
+  await confirmImport(page);
+  await selectTable(page, 'nmos_demo');
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, '5T OTA');

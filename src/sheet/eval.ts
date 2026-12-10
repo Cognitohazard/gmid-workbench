@@ -9,6 +9,12 @@
 
 import { LookupRangeError, SizingQuantityError } from '../types';
 import type { DeviceTable, OutsideTable, QAWarning, Scope, Value } from '../types';
+import {
+  bindDeclaredPolarity,
+  polarityBindingNote,
+  processOf,
+  type ChannelLookup,
+} from './polarity';
 import { CONSTANTS } from '../constants';
 import { compileExpr, fallbackMessage, metaScalars, noiseSource, tableFallbacks } from '../derive';
 import {
@@ -198,7 +204,25 @@ export type DeviceResolver = ((id: string) => DeviceTable | undefined) & {
   /** Where the caller gives the sheet no table of its own device, why (see UnresolvedDevice): the
    *  sizing then names that device and the fix, rather than that there is no device. */
   readonly ownDevice?: { readonly name: string; readonly problem: UnresolvedDevice };
+  /** The binding of each loaded device of a channel type, of the process the run is about: what a
+   *  block that declares its type and names no device is bound by (bindDeclaredPolarity). */
+  readonly byPolarity?: (polarity: 'n' | 'p', process: string) => readonly string[];
 };
+
+/** A resolver as bindDeclaredPolarity reads it: a binding's type is its table's. */
+export const channelLookup = (
+  resolve: DeviceResolver | undefined,
+  table: DeviceTable | undefined,
+): ChannelLookup => ({
+  ...(resolve?.byPolarity && table
+    ? {
+        byPolarity: (p: 'n' | 'p') => resolve.byPolarity!(p, processOf(table)),
+        process: processOf(table),
+      }
+    : {}),
+  ...(resolve?.nameOf ? { nameOf: resolve.nameOf } : {}),
+  polarityOf: (b) => resolve?.(b)?.meta.polarity?.device,
+});
 
 /** A check passing by a smaller relative margin than this reads as a near-miss (amber): the
  *  default of Settings.nearMiss, 5% of the bound. */
@@ -1758,6 +1782,20 @@ function evalBlocks(
     // A child names its own device id (else it inherits the parent table). A named device that the
     // resolver cannot supply fails closed with a clear, attributed message — rather than the generic
     // "no device to size against" the sizing would otherwise raise.
+    // A block that declares a channel type no single loaded device of the process has (see
+    // bindDeclaredPolarity): not sized on the other type's table, but withheld, with the fix.
+    if (block.device === undefined && block.channel) {
+      const { polarity, candidates, process } = block.channel;
+      // "of this process" only where the tables declare one: else the bench is the whole scope.
+      const name = `${polarity}-channel device${process ? ' of this process' : ''}`;
+      const problem = candidates.length ? 'unchosen' : 'no-type';
+      notEvaluated(
+        `block "${block.name}" declares polarity ${polarity} and names no device: ${UNRESOLVED_WORDS[problem]}`,
+        { binding: '', name, problem, ...(candidates.length ? { candidates } : {}) },
+        true,
+      );
+      continue;
+    }
     let childTable = table;
     if (block.device !== undefined) {
       childTable = resolveDevice?.(block.device);
@@ -1903,8 +1941,15 @@ export function inheritedPolarityWarnings(
 ): QAWarning[] {
   const out: QAWarning[] = [];
   if (depth >= MAX_BLOCK_DEPTH) return out;
+  // Read on the document the engine evaluates: a block bound or withheld by its declared type is
+  // not sized on its parent's table (bindDeclaredPolarity).
+  const bound =
+    depth === 0
+      ? bindDeclaredPolarity(doc, table?.meta.polarity?.device, channelLookup(resolveDevice, table))
+          .doc
+      : doc;
   const seen = new Set<string>();
-  for (const block of doc.blocks ?? []) {
+  for (const block of bound.blocks ?? []) {
     const child = block.doc;
     if (!child || formatOf(child) === 'unknown' || seen.has(block.name)) continue;
     seen.add(block.name);
@@ -1912,7 +1957,7 @@ export function inheritedPolarityWarnings(
     if (block.device !== undefined) {
       childTable = resolveDevice?.(block.device);
       if (childTable === undefined) continue;
-    } else {
+    } else if (!block.channel) {
       const mismatch = inheritedPolarityMismatch(block.name, child, table);
       if (mismatch) out.push(mismatch);
     }
@@ -3111,9 +3156,20 @@ export function evaluateSheet(
   }
   // A device whose wires put its gate on its drain is diode-connected, and is sized on the
   // diode diagonal like one that says so (see structuralDiodes) — stated before anything sizes.
+  // A block that declares its channel type and would inherit a table of the other type is bound
+  // to the one loaded device of its type, or withheld where none or several are, wherever the
+  // resolver says which are loaded (bindDeclaredPolarity). Every evaluation of a sheet passes
+  // here, so the design point, a held condition, a sweep and a sensitivity read the same binding.
+  const polar = bindDeclaredPolarity(
+    structuralDiodes(authored),
+    table?.meta.polarity?.device,
+    channelLookup(resolveDevice, table),
+  );
+  const notes = polar.bound.map(polarityBindingNote);
   // An axis-sign selector a table sets reads the table's sign in the document itself, so nothing
-  // read before the evaluation sees the typed value (withTableSelectors).
-  const doc = withTableSelectors(structuralDiodes(authored), table, resolveDevice);
+  // read before the evaluation sees the typed value (withTableSelectors). A block bound above reads
+  // the sign of the table it is bound to.
+  const doc = withTableSelectors(polar.doc, table, resolveDevice);
   // One list of assumed inputs for the whole question: the caller's, or else the document's own,
   // so the centre and the range ends of one evaluation never read two different lists. The
   // settings are read once here, held to their limits, and every node, solve, range end and
@@ -3126,9 +3182,10 @@ export function evaluateSheet(
   // rangePoints reads only well-formed lists: evaluate never throws, and a malformed doc
   // (operatingRange or operatingAxes as a string or object — validation's problem) degrades to a
   // plain evaluation, not a TypeError.
-  return rangePoints(doc).length
+  const res = rangePoints(doc).length
     ? evaluateWithRange(doc, table, resolveDevice, asked)
     : evaluateNode(doc, table, resolveDevice, 0, asked);
+  return notes.length ? { ...res, warnings: [...res.warnings, ...notes] } : res;
 }
 
 /** How a caller asks evaluateSheet about a document. */

@@ -9,8 +9,10 @@ import {
   addSheet,
   confirmImport,
   loadDemo,
+  loadDemoPair,
   pickSheet,
   selectCondition,
+  selectTable,
   splitAcrossLines,
 } from './helpers';
 
@@ -24,7 +26,7 @@ async function fiveT(page: Page) {
 
 test('sheet panel: checks, fields and warnings read in the designer’s words', async ({ page }) => {
   await page.goto('/');
-  await loadDemo(page);
+  await loadDemoPair(page);
   const sp = await fiveT(page);
 
   // The verdict sentence quotes the failing check by its label, and links to its row.
@@ -48,12 +50,17 @@ test('sheet panel: checks, fields and warnings read in the designer’s words', 
   expect(await sp.locator('.svar[data-param="CL"] .num').inputValue()).not.toMatch(/\u00a0/);
   await expect(sp.locator('.svar[data-param="CL"]')).toContainText('F');
 
-  // The two blocks the same polarity finding is about are named on one line.
-  const warns = sp.locator('[data-warnings] .pwarn');
-  await expect(warns.filter({ hasText: 'names no device' })).toHaveCount(1);
-  await expect(warns.filter({ hasText: 'names no device' })).toHaveText(
-    /^blocks "ldr" and "ld": each names no device, so it is sized on its parent's table/,
+  // The two p-channel blocks name no device and are bound to the one p-channel table loaded; the
+  // notes say so in one line, and no polarity warning is left.
+  const bound = sp.locator('[data-bound-note]');
+  await expect(bound).toHaveCount(1);
+  await expect(bound).toHaveText(
+    'blocks ldr and ld name no device and declare polarity p; they are sized on pmos_twin, the one p-channel device loaded',
   );
+  await expect(bound.locator('code')).toHaveText(['ldr', 'ld', 'pmos_twin']);
+  await expect(
+    sp.locator('[data-warnings] .pwarn').filter({ hasText: 'names no device' }),
+  ).toHaveCount(0);
 
   // The corners checkbox names each corner it counts: both ends and the design value.
   await expect(sp.locator('[data-corner-axis="CM_dc"]')).toHaveText(
@@ -65,7 +72,7 @@ test('sensitivity: the margin column names its unit and reads one way; values ca
   page,
 }) => {
   await page.goto('/');
-  await loadDemo(page);
+  await loadDemoPair(page);
   const sp = await fiveT(page);
   await sp.getByRole('button', { name: 'sensitivities' }).click();
   const sens = sp.locator('[data-sensitivity-view]');
@@ -146,7 +153,12 @@ test('corners: over several conditions the list names every corner the count cou
   await page.goto('/');
   await page
     .locator('.load input[type=file]')
-    .setInputFiles(['e2e/fixtures/demo.mostab.csv', 'e2e/fixtures/demo-ss.mostab.csv']);
+    .setInputFiles([
+      'e2e/fixtures/demo.mostab.csv',
+      'e2e/fixtures/demo-ss.mostab.csv',
+      'e2e/fixtures/pmos-twin.mostab.csv',
+      'e2e/fixtures/pmos-twin-ss.mostab.csv',
+    ]);
   await confirmImport(page);
   await selectCondition(page, 'tt');
   const sp = await fiveT(page);
@@ -163,6 +175,10 @@ test('corners: over several conditions the list names every corner the count cou
 test('a feasible headline names each corner that gave no answer, and why', async ({ page }) => {
   await page.goto('/');
   await loadDemo(page);
+  // The 5T OTA's p-channel loads are bound to the one p-channel device loaded.
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/pmos-twin.mostab.csv');
+  await confirmImport(page);
+  await selectTable(page, 'nmos_demo');
   const sp = await fiveT(page);
   // Relax the offset target so the design holds where it was sized, and claim a common-mode
   // range whose upper end no tail-node position reaches.
@@ -208,7 +224,12 @@ test('over several conditions the feasible headline says each open corner once p
   await page.goto('/');
   await page
     .locator('.load input[type=file]')
-    .setInputFiles(['e2e/fixtures/demo.mostab.csv', 'e2e/fixtures/demo-ss.mostab.csv']);
+    .setInputFiles([
+      'e2e/fixtures/demo.mostab.csv',
+      'e2e/fixtures/demo-ss.mostab.csv',
+      'e2e/fixtures/pmos-twin.mostab.csv',
+      'e2e/fixtures/pmos-twin-ss.mostab.csv',
+    ]);
   await confirmImport(page);
   await selectCondition(page, 'tt');
   const sp = await fiveT(page);
@@ -235,7 +256,7 @@ test('device properties: at 400 px the table scrolls inside its own box and the 
 }) => {
   await page.setViewportSize({ width: 400, height: 900 });
   await page.goto('/');
-  await loadDemo(page);
+  await loadDemoPair(page);
   const sp = await fiveT(page);
   await sp.getByRole('button', { name: 'sensitivities' }).click();
   await expect(sp.locator('[data-sensitivity-view]')).toBeVisible({ timeout: 60_000 });
@@ -269,7 +290,7 @@ test('sheet panel: a corner chip says an advisory fails there, and keeps its ver
   page,
 }) => {
   await page.goto('/');
-  await loadDemo(page);
+  await loadDemoPair(page);
   const sp = await fiveT(page);
   // The input headroom is advisory, and it fails only at the top of the common-mode range.
   const chip = sp.locator('.sedge[data-range-end]', { has: page.locator('[data-advisory-fails]') });
@@ -292,7 +313,12 @@ test('a held design that complies with a corner open says its requirements hold 
   await page.goto('/');
   await page
     .locator('.load input[type=file]')
-    .setInputFiles(['e2e/fixtures/demo.mostab.csv', 'e2e/fixtures/demo-ss.mostab.csv']);
+    .setInputFiles([
+      'e2e/fixtures/demo.mostab.csv',
+      'e2e/fixtures/demo-ss.mostab.csv',
+      'e2e/fixtures/pmos-twin.mostab.csv',
+      'e2e/fixtures/pmos-twin-ss.mostab.csv',
+    ]);
   await confirmImport(page);
   await selectCondition(page, 'tt');
   const sp = await fiveT(page);

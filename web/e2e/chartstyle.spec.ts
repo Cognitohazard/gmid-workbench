@@ -42,13 +42,14 @@ function shortInside(placed: EndLabel[]): void {
 
 // The demo pair on its coarse grid, whose drain voltages start at 0.3 V: the 5T OTA's input pair
 // and tail device fall below that at the two ends of its CM_dc slider, so a sweep across it has
-// spans the engine cannot calculate. On the fine-grid tables the whole sweep is calculated.
-async function loadPair(page: Page) {
+// spans the engine cannot calculate. On the fine-grid tables the whole sweep is calculated. The
+// p-channel table is the demo's numbers declared p, so the sheet's p-channel blocks bind to it.
+async function loadTwinPair(page: Page) {
   await page
     .locator('.load input[type=file]')
     .setInputFiles([
       'e2e/fixtures/demo-coarse.mostab.csv',
-      'e2e/fixtures/pmos-demo-coarse.mostab.csv',
+      'e2e/fixtures/pmos-twin-coarse.mostab.csv',
     ]);
   await confirmImport(page);
 }
@@ -166,7 +167,7 @@ test('margin chart: lines styled by check kind, and the span the engine could no
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.goto('/');
-  await loadPair(page);
+  await loadTwinPair(page);
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, '5T OTA');
@@ -358,7 +359,7 @@ test('margin chart: the physical limits are one line, the tightest of them, with
   await page.goto('/');
   await page
     .locator('.load input[type=file]')
-    .setInputFiles(['e2e/fixtures/demo.mostab.csv', 'e2e/fixtures/pmos-demo.mostab.csv']);
+    .setInputFiles(['e2e/fixtures/demo.mostab.csv', 'e2e/fixtures/pmos-twin.mostab.csv']);
   await confirmImport(page);
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
@@ -461,7 +462,7 @@ test('margin chart: a narrow plot still carries two or more x ticks', async ({ p
   await page.goto('/');
   await page
     .locator('.load input[type=file]')
-    .setInputFiles(['e2e/fixtures/demo.mostab.csv', 'e2e/fixtures/pmos-demo.mostab.csv']);
+    .setInputFiles(['e2e/fixtures/demo.mostab.csv', 'e2e/fixtures/pmos-twin.mostab.csv']);
   await confirmImport(page);
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();

@@ -544,7 +544,13 @@ test('sheet panel: the badge over several conditions holds the verdict word of t
 }) => {
   test.slow();
   await page.goto('/');
-  await load(page, 'demo.mostab.csv', 'demo-ss.mostab.csv');
+  await load(
+    page,
+    'demo.mostab.csv',
+    'demo-ss.mostab.csv',
+    'pmos-twin.mostab.csv',
+    'pmos-twin-ss.mostab.csv',
+  );
   await selectTable(page, 'nmos_demo', 'tt');
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
@@ -1118,7 +1124,12 @@ test('corner table at 400 px: every row reads whole inside the panel, its detail
   await page.goto('/');
   await page
     .locator('.load input[type=file]')
-    .setInputFiles(['e2e/fixtures/demo.mostab.csv', 'e2e/fixtures/demo-ss.mostab.csv']);
+    .setInputFiles([
+      'e2e/fixtures/demo.mostab.csv',
+      'e2e/fixtures/demo-ss.mostab.csv',
+      'e2e/fixtures/pmos-twin.mostab.csv',
+      'e2e/fixtures/pmos-twin-ss.mostab.csv',
+    ]);
   await confirmImport(page);
   await selectCondition(page, 'tt');
   await addSheet(page);

@@ -80,6 +80,17 @@ export default function globalSetup(): void {
   // intrinsic gain therefore halves, which is what makes a per-condition verdict differ from
   // the nominal one instead of merely being labelled differently.
   writeFixture(cornerCondition(demo, 'ss', -40, { gds: 2 }), 'demo-ss.mostab.csv');
+  // A p-channel device with the demo's own numbers, at tt and at ss: a library sheet's p-channel
+  // blocks are bound to it (the one p-channel device loaded) and size on the same numbers the
+  // demo gives, for the tests that read a sheet's verdict rather than a p-channel device.
+  const twin = (t: DeviceTable): DeviceTable => ({
+    ...t,
+    id: { ...t.id, device: 'pmos_twin' },
+    meta: { ...t.meta, polarity: { device: 'p', signedInput: false } },
+  });
+  writeFixture(twin(demo), 'pmos-twin.mostab.csv');
+  writeFixture(twin(cornerCondition(demo, 'ss', -40, { gds: 2 })), 'pmos-twin-ss.mostab.csv');
+  writeFixture(twin(coarse), 'pmos-twin-coarse.mostab.csv');
   // The same corner on the coarse grid, for the tests that load edited copies of it.
   writeFixture(cornerCondition(coarse, 'ss', -40, { gds: 2 }), 'demo-ss-coarse.mostab.csv');
   // A SECOND table claiming the condition demo.mostab.csv already claims, with different data:
@@ -125,6 +136,12 @@ export default function globalSetup(): void {
     'demo_a',
   );
   writeFixture(named(signedMirrorDemo(coarse), 'pmos_demo'), 'proc-a-pmos.mostab.csv', 'demo_a');
+  // A second p-channel device in demo_a, for a choice between two.
+  writeFixture(
+    named(signedMirrorDemo(coarse), 'pmos_demo_lvt'),
+    'proc-a-pmos-lvt.mostab.csv',
+    'demo_a',
+  );
   writeFixture(halfB, 'proc-b-nmos.mostab.csv', 'demo_b');
   writeFixture(named(coarse, 'nmos_demo_hv'), 'proc-b-nmos-hv.mostab.csv', 'demo_b');
   writeFixture(named(signedMirrorDemo(halfB), 'pmos_demo'), 'proc-b-pmos.mostab.csv', 'demo_b');
