@@ -1,6 +1,6 @@
 {
   "title": "Current-mirror OTA",
-  "description": "A current-mirror OTA, also called a symmetrical OTA or a current-amplifier OTA: the input pair drives diode-connected PMOS mirror loads, and each mirror is copied with ratio $K_m$ to an output branch — one side straight to the output, the other down through a bottom NMOS mirror — so the effective output transconductance is $K_m*g_{m,in}$ to first order. This buys bandwidth and slew almost for free — GBW = $K_m*g_{m,in}/(2*\\pi*C_L)$ and SR = $K_m*I_{tail}/C_L$, to the same order — but not DC gain: raising $K_m$ scales both the output transconductance and the output conductance together, so the low-frequency gain is nearly independent of $K_m$. The amplifier is drawn at rest: the feedback the application closes around it holds the output at $V_{out,dc}$, and the two inputs sit apart by whatever offset that takes. The mirrors are stated the way the circuit has them: each output device sits on its diode device's gate at a multiple of that device's width, and its current is read from the table at its own drain voltage. Nothing is trimmed to make a copy exact, so the ratios the equations report are $K_m$ moved by each mirror's drain-voltage error, and the two output devices would not carry the same current if the two sides of the pair did. One current is typed — the tail current, into a diode-connected bias reference — and every other device reads another device's current or takes it through a shared gate: the tail device sits on that reference's gate at that reference's width with the tail node as its drain; the pair's two transistors are one width, and so are the two PMOS diode devices, each side carrying its own share of what the tail delivers. The share is solved by a design constraint so that the currents at the output node balance — the PMOS output device sources exactly what the NMOS one sinks — and the difference between the two pair transistors' gate-source voltages is reported as the systematic offset. The tail node is solved by a second design constraint, so that the input common mode it produces equals $CM_{dc}$. One node is solved besides the tail node and the share: the NMOS diode's, found by a one-unknown search on its level, which sits at that diode's own gate-source voltage at the current the PMOS output device above it delivers there. Every bias gate is drawn, so the only ports are the two input gates, which the application drives. The catch of the topology shows up in noise: to hit a fixed GBW at larger $K_m$ the input pair shrinks ($g_{m,in}$ falls as $1/K_m$), so its input-referred thermal density grows as $\\sqrt{K_m}$. Two mirror nodes carry poles: the PMOS node every branch passes (a full pole), and the bottom NMOS node only the folded branch passes (a pole-zero doublet). Both estimates are shown; settling is sim-owned.",
+  "description": "A current-mirror OTA, also called a symmetrical OTA or a current-amplifier OTA: the input pair drives diode-connected PMOS mirror loads, and each mirror is copied with ratio $K_m$ to an output branch — one side straight to the output, the other down through a bottom NMOS mirror — so the effective output transconductance is $K_m*g_{m,in}$ to first order. This buys bandwidth and slew almost for free — GBW = $K_m*g_{m,in}/(2*\\pi*C_L)$ and SR = $K_m*I_{tail}/C_L$, to the same order — but not DC gain: raising $K_m$ scales both the output transconductance and the output conductance together, so the low-frequency gain is nearly independent of $K_m$. The amplifier is drawn at rest: the feedback the application closes around it holds the output at $V_{out,dc}$, and the two inputs sit apart by whatever offset that takes. The mirrors are stated the way the circuit has them: each output device sits on its diode device's gate at a multiple of that device's width, and its current is read from the table at its own drain voltage. Nothing is trimmed to make a copy exact, so the ratios the equations report are $K_m$ moved by each mirror's drain-voltage error, and the two output devices would not carry the same current if the two sides of the pair did. One current is typed — the tail current, into a diode-connected bias reference — and every other device reads another device's current or takes it through a shared gate: the tail device sits on that reference's gate at that reference's width with the tail node as its drain; the pair's two transistors are one width, and so are the two PMOS diode devices, each side carrying its own share of what the tail delivers. The share is solved by a design constraint so that the currents at the output node balance — the PMOS output device sources exactly what the NMOS one sinks — and the difference between the two pair transistors' gate-source voltages is reported as the systematic offset. The tail node is solved by a second design constraint, so that the input common mode it produces equals $CM_{dc}$. One node is solved besides the tail node and the share: the NMOS diode's, found by a one-unknown search on its voltage, which sits at that diode's own gate-source voltage at the current the PMOS output device above it delivers there. Every bias gate is drawn, so the only ports are the two input gates, which the application drives. The catch of the topology shows up in noise: to hit a fixed GBW at larger $K_m$ the input pair shrinks ($g_{m,in}$ falls as $1/K_m$), so its input-referred thermal density grows as $\\sqrt{K_m}$. Two mirror nodes carry poles: the PMOS node every branch passes (a full pole), and the bottom NMOS node only the folded branch passes (a pole-zero doublet). Both estimates are shown; settling is sim-owned.",
   "polarity": "n",
   "params": [
     {
@@ -57,11 +57,11 @@
     },
     {
       "name": "V_out_dc",
-      "label": "output DC level",
+      "label": "output DC voltage",
       "value": 0.9,
       "unit": "V",
       "role": "spec",
-      "note": "output DC level; sets the vds of the two mirror output devices that meet at the output. They push and pull against each other at a high-impedance output that nothing on this sheet holds; the feedback the application closes around the amplifier holds it here, and the share of the tail current each side of the pair carries is what balances them at this level",
+      "note": "output DC voltage; sets the vds of the two mirror output devices that meet at the output. They push and pull against each other at a high-impedance output that nothing on this sheet holds; the feedback the application closes around the amplifier holds it here, and the share of the tail current each side of the pair carries is what balances them at this voltage",
       "class": "independent"
     },
     {
@@ -244,7 +244,7 @@
             "value": 0.6,
             "unit": "V",
             "role": "spec",
-            "note": "the bias reference's gate voltage — the gate wire the two share"
+            "note": "the bias reference's gate voltage — the gate node the two share"
           },
           { "name": "L_t", "label": "L of t", "value": 0.5e-6, "unit": "m", "role": "choice" },
           {
@@ -620,7 +620,7 @@
             "value": 0.9,
             "unit": "V",
             "role": "spec",
-            "note": "the output level"
+            "note": "the output voltage"
           }
         ],
         "givens": {
@@ -648,7 +648,7 @@
       "name": "CM_in",
       "expr": "V_tail + (in__vgs + in_f__vgs)/2",
       "unit": "V",
-      "note": "the input common mode this bias produces — an OUTPUT here, not a setting: the tail node plus the mean of the two pair transistors' gate-source voltages, the level the two inputs sit about. It rises monotonically with the tail node, so the design constraint that places the tail node from CM_dc is a well-posed one-unknown search"
+      "note": "the input common mode this bias produces — an OUTPUT here, not a setting: the tail node plus the mean of the two pair transistors' gate-source voltages, the voltage the two inputs sit about. It rises monotonically with the tail node, so the design constraint that places the tail node from CM_dc is a well-posed one-unknown search"
     },
     {
       "name": "Ai_p",
@@ -666,7 +666,7 @@
       "name": "Gm_out",
       "expr": "(in__gm*Ai_p + in_f__gm*Ai_n)/2",
       "unit": "S",
-      "note": "output transconductance. Each pair transistor turns half the differential input into current at its own $g_m$, and each half reaches the output through its own mirror path: the output-driving side's through its PMOS mirror, gain Ai_p, the folded side's through both mirrors, gain Ai_n. It is K_m times the input $g_m$ where the two sides sit at the same levels and both paths copy exactly"
+      "note": "output transconductance. Each pair transistor turns half the differential input into current at its own $g_m$, and each half reaches the output through its own mirror path: the output-driving side's through its PMOS mirror, gain Ai_p, the folded side's through both mirrors, gain Ai_n. It is K_m times the input $g_m$ where the two sides sit at the same voltages and both paths copy exactly"
     },
     {
       "name": "Rout",

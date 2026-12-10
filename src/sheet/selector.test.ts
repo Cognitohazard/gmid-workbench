@@ -86,12 +86,12 @@ describe('an axis-sign selector read from its table', () => {
     const said = item ? describeItem(item) : undefined;
     expect(said?.lines).toEqual(
       expect.arrayContaining([
-        'The axis-sign selector ld_sign cannot be read from the table of part ld.',
+        'The axis-sign selector ld_sign cannot be read from the table of transistor ld.',
         'Its gate voltages run both ways.',
       ]),
     );
     expect(said?.fix && lineText(said.fix)).toBe(
-      'Load a table of part ld whose gate voltages run one way.',
+      'Load a table of transistor ld whose gate voltages run one way.',
     );
   });
 });
@@ -186,7 +186,7 @@ describe('a selector whose devices are sized on tables of opposite sign', () => 
     const said = item ? describeItem(item) : undefined;
     // The one problem of its item, it opens the item's text: the verdict's lead.
     expect(said?.lines).toEqual([
-      's has no one value; part a is on nmos_demo at +1 and part b is on pmos_demo at −1.',
+      's has no one value; transistor a is on nmos_demo at +1 and transistor b is on pmos_demo at −1.',
     ]);
     expect(said?.fix && lineText(said.fix)).toBe(
       'Size the devices that read s on tables of one convention, or give each its own selector.',

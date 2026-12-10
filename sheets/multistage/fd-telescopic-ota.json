@@ -1,6 +1,6 @@
 {
   "title": "Fully differential telescopic OTA",
-  "description": "A fully differential telescopic-cascode OTA. Each side stacks an input device, an NMOS cascode, a PMOS cascode, and a PMOS load between the rails, above a tail device shared by the two sides; the cascodes boost the output resistance so a single stage reaches high gain. $A_v = g_{m,in} * R_{out}$, where each side's output resistance is a cascode-boosted branch resistance combined in parallel: looking down, the NMOS cascode multiplies the input device's $r_o$ by about its own gain, $r_{o,cascn}(1 + (g_m + g_{mb})_{cascn} r_{o,in}) + r_{o,in}$; looking up, the PMOS cascode does the same to the load's, $r_{o,cascp}(1 + (g_m + g_{mb})_{cascp} r_{o,load}) + r_{o,load}$. Each cascode's source moves with the current while its body stays on its rail, so it answers through $g_m + g_{mb}$, and its own $r_o$ adds in series. Being fully differential, there is no current-mirror in the signal path and therefore no mirror pole or its attendant pole-zero doublet — a real frequency-response advantage over the single-ended mirror-loaded stage. Common-mode feedback is required to set the output common mode, but the CMFB loop itself is out of this sheet's scope (no loop solving): it appears only as a current line item $I_{cmfb}$ added to the supply budget. The differential output swing is twice the single-ended cascoded headroom. Only the tail's bias reference is programmed, with $I_{tail}$: the tail device shares its gate and width and delivers the programmed current less the mirror's drain-voltage error, and each side carries half of what it delivers, so a design held fixed at another process condition follows its reference instead of carrying a typed current. Entered from the COMMON MODE like its siblings: the tail node is solved by a design constraint so the input common mode it produces, the tail node plus the input devices' gate-source voltage, equals $CM_{dc}$. The cascode gates are bias lines drawn with the branches that set them, each a stacked replica bias with its own programmed current: a diode on the rail whose drop places the node under the cascode, and a device at the cascode's inversion level stacked on it, whose gate is the cascode gate. The nodes under the two cascodes, $V_a$ and $V_b$, are solved under those gates by design constraints, so wherever the design is held they move with the devices, as silicon's do; the knobs that place them are the bias branches' inversion levels. The loads' gate is the common-mode feedback loop's, which this sheet does not draw, so it stays a port. The two inputs are held at $CM_{dc}$ and the two outputs at $V_{out}$, the level the output common-mode loop keeps them at. Every device in the stack declares that it must stay saturated. On the demo NMOS table every device sizes against the same data.",
+  "description": "A fully differential telescopic-cascode OTA. Each side stacks an input device, an NMOS cascode, a PMOS cascode, and a PMOS load between the rails, above a tail device shared by the two sides; the cascodes boost the output resistance so a single stage reaches high gain. $A_v = g_{m,in} * R_{out}$, where each side's output resistance is a cascode-boosted branch resistance combined in parallel: looking down, the NMOS cascode multiplies the input device's $r_o$ by about its own gain, $r_{o,cascn}(1 + (g_m + g_{mb})_{cascn} r_{o,in}) + r_{o,in}$; looking up, the PMOS cascode does the same to the load's, $r_{o,cascp}(1 + (g_m + g_{mb})_{cascp} r_{o,load}) + r_{o,load}$. Each cascode's source moves with the current while its body stays on its rail, so it answers through $g_m + g_{mb}$, and its own $r_o$ adds in series. Being fully differential, there is no current-mirror in the signal path and therefore no mirror pole or its attendant pole-zero doublet — a real frequency-response advantage over the single-ended mirror-loaded stage. Common-mode feedback is required to set the output common mode, but the CMFB loop itself is out of this sheet's scope (no loop solving): it appears only as a current line item $I_{cmfb}$ added to the supply budget. The differential output swing is twice the single-ended cascoded headroom. Only the tail's bias reference is programmed, with $I_{tail}$: the tail device shares its gate and width and delivers the programmed current less the mirror's drain-voltage error, and each side carries half of what it delivers, so a design held fixed at another process condition follows its reference instead of carrying a typed current. Entered from the COMMON MODE like its siblings: the tail node is solved by a design constraint so the input common mode it produces, the tail node plus the input devices' gate-source voltage, equals $CM_{dc}$. The cascode gates are bias lines drawn with the branches that set them, each a stacked replica bias with its own programmed current: a diode on the rail whose drop places the node under the cascode, and a device at the cascode's inversion level stacked on it, whose gate is the cascode gate. The nodes under the two cascodes, $V_a$ and $V_b$, are solved under those gates by design constraints, so wherever the design is held they move with the devices, as silicon's do; the choices that place them are the bias branches' inversion levels. The loads' gate is the common-mode feedback loop's, which this sheet does not draw, so it stays a port. The two inputs are held at $CM_{dc}$ and the two outputs at $V_{out}$, the voltage the output common-mode loop keeps them at. Every device in the stack declares that it must stay saturated. On the demo NMOS table every device sizes against the same data.",
   "polarity": "n",
   "params": [
     {
@@ -239,17 +239,17 @@
       "unit": "V",
       "role": "choice",
       "designConstraint": { "lhs": "V_a + cascn__vgs", "rhs": "cbn__V_c" },
-      "note": "input-device drain / NMOS-cascode source node. Solved, not set: the cascode's gate is the NMOS cascode bias line, so this is the node that hangs the cascode's own gate-source voltage under it, near the bias branch's bottom-diode drop; gm_id_cbn is the knob that moves it. Searched between min and max, inside the range the wiring puts the node in; the stored value is never read"
+      "note": "input-device drain / NMOS-cascode source node. Solved, not set: the cascode's gate is the NMOS cascode bias line, so this is the node that hangs the cascode's own gate-source voltage under it, near the bias branch's bottom-diode drop; gm_id_cbn is the choice that moves it. Searched between min and max, inside the range the wiring puts the node in; the stored value is never read"
     },
     {
       "name": "V_out",
-      "label": "output level",
+      "label": "output voltage",
       "value": 0.95,
       "min": 0.6,
       "max": 1.2,
       "unit": "V",
       "role": "choice",
-      "note": "output common-mode DC level. A common-mode feedback loop, not drawn on this sheet, holds the outputs here; this is that loop's reference",
+      "note": "output common-mode DC voltage. A common-mode feedback loop, not drawn on this sheet, holds the outputs here; this is that loop's reference",
       "class": "independent"
     },
     {
@@ -261,7 +261,7 @@
       "unit": "V",
       "role": "choice",
       "designConstraint": { "lhs": "V_b - abs(cascp__vgs)", "rhs": "cbp__V_c" },
-      "note": "PMOS-cascode source / load-drain node. Solved, not set: the cascode's gate is the PMOS cascode bias line, so this is the node that sits the cascode's own gate-source voltage above it, near one bias-branch top-diode drop below the supply; gm_id_cbp is the knob that moves it. Searched between min and max, inside the range the wiring puts the node in; the stored value is never read"
+      "note": "PMOS-cascode source / load-drain node. Solved, not set: the cascode's gate is the PMOS cascode bias line, so this is the node that sits the cascode's own gate-source voltage above it, near one bias-branch top-diode drop below the supply; gm_id_cbp is the choice that moves it. Searched between min and max, inside the range the wiring puts the node in; the stored value is never read"
     },
     {
       "name": "p_sign",
@@ -327,7 +327,7 @@
             "value": 0.6,
             "unit": "V",
             "role": "spec",
-            "note": "the bias reference's gate voltage — the gate wire the two share"
+            "note": "the bias reference's gate voltage — the gate node the two share"
           },
           {
             "name": "L_t",

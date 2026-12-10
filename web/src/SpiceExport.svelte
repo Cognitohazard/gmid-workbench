@@ -173,7 +173,7 @@
       {/if}
     {:else if text}
       <p class="note" data-spice-intro>
-        {intro} Nodes are the sheet's wires; gnd is written as 0.{generic
+        {intro} The netlist keeps the sheet's node names; gnd is written as 0.{generic
           ? ' Devices bound to no device of their channel type carry a generic nmos or pmos model name, which the netlist notes.'
           : ''} Confirm by simulation.
       </p>
@@ -181,7 +181,7 @@
         <div class="banner warn" data-spice-unleveled>
           <span class="g near" aria-hidden="true">!</span>
           <p>
-            The sheet gives no level to {unleveled.join(', ')}: the netlist leaves {unleveled.length ===
+            The sheet holds no voltage on {unleveled.join(', ')}: the netlist leaves {unleveled.length ===
             1
               ? 'it'
               : 'them'} without a source. Give {unleveled.length === 1 ? 'it' : 'them'} one before simulating.

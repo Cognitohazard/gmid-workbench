@@ -2616,7 +2616,7 @@ function readTemperatureReaders(doc: SheetDoc): string[] {
   for (const [w, v] of Object.entries(isPlainObject(doc.levels) ? doc.levels : {}))
     if (reads(v)) out.push(`levels "${w}"`);
   for (const e of Array.isArray(doc.elements) ? doc.elements : [])
-    if (reads(e?.value)) out.push(`element "${e.name}"`);
+    if (reads(e?.value)) out.push(`component "${e.name}"`);
   for (const p of doc.params) {
     const rel = solvedRelation(p);
     if (rel && (reads(rel.lhs) || reads(rel.rhs))) out.push(`the relation solving "${p.name}"`);
@@ -3554,7 +3554,7 @@ function unknownOf(p: SheetVar, found?: FoundRange): Unknown {
 }
 
 /** A wire's name as a message quotes it. */
-const wireName = (w: string): string => `"${w}"`;
+const wireName = (w: string): string => `node ${w}`;
 
 /** The document at a block path below `doc`, by block name. */
 function docAtPath(doc: SheetDoc, path: readonly string[]): SheetDoc | undefined {
@@ -3628,7 +3628,7 @@ function readWiringRanges(
     if (!sw) return undefined;
     const bound = (side: 'below' | 'above'): { v: number; wire: string } | { why: string } => {
       const ns = sw[side];
-      if (!ns.length) return { why: `no device's channel joins it to a wire ${side} it` };
+      if (!ns.length) return { why: `no device's channel joins it to a node ${side} it` };
       let best: { v: number; wire: string } | undefined;
       for (const n of ns) {
         let v = fixed(n.wire);
@@ -3643,11 +3643,11 @@ function readWiringRanges(
       }
       if (best) return best;
       const many = ns.length > 1;
-      const list = ns.map((n) => `${wireName(n.wire)} (through ${deviceName(n.device)})`);
+      const list = ns.map((n) => `${n.wire} (through ${deviceName(n.device)})`);
       const named = `${list.length > 1 ? `${list.slice(0, -1).join(', ')} and ` : ''}${list[list.length - 1]}`;
       return {
         why:
-          `the ${many ? 'wires' : 'wire'} ${side} it, ${named}, ` +
+          `the ${many ? 'nodes' : 'node'} ${side} it, ${named}, ` +
           `${many ? 'are set by devices and move' : 'is set by a device and moves'} with the ` +
           `operating point, so the walk places ${many ? 'them' : 'it'} only once the design is ` +
           `solved`,
@@ -3663,8 +3663,8 @@ function readWiringRanges(
     if (!(lo.v < hi.v))
       return {
         why:
-          `the wire below it, ${wireName(lo.wire)}, is placed at ${quantityText(lo.v, unitOf(name))}, not ` +
-          `below the wire above it, ${wireName(hi.wire)}, at ${quantityText(hi.v, unitOf(name))}`,
+          `${wireName(lo.wire)}, below it, is placed at ${quantityText(lo.v, unitOf(name))}, not ` +
+          `below ${wireName(hi.wire)}, above it, at ${quantityText(hi.v, unitOf(name))}`,
         wires: sw.wires,
       };
     return { range: [lo.v, hi.v], below: lo.wire, above: hi.wire };
@@ -3699,7 +3699,7 @@ function readWiringRanges(
     for (const n of names)
       if (reads.get(n))
         reads.set(n, {
-          why: 'the ranges of the solved wires around it did not stop widening, so none is read',
+          why: 'the ranges of the solved nodes around it did not stop widening, so none is read',
           wires: (wiring?.wires.get(n) as SolvedWire).wires,
         });
   return reads;
@@ -3781,12 +3781,13 @@ function rangesOfTree(
         wires: sw.wires,
         wiring: { range: r.range, below: r.below, above: r.above },
         note:
-          `it states no range, and is searched in the range the wiring puts its wire ` +
-          `${sw.wires.map(wireName).join(' and ')} in, ${rangeText(...r.range, units.get(atom))} ` +
+          `it states no range, and is searched in the range ` +
+          `${sw.wires.map(wireName).join(' and ')} can take, ${rangeText(...r.range, units.get(atom))} ` +
           `between ${wireName(r.below)} below and ${wireName(r.above)} above`,
       };
     if (r && 'why' in r) return { why: r.why, ...(sw ? { wires: sw.wires } : {}) };
-    if (!lengths) return { why: "it is not the level of any wire, and it sets no device's length" };
+    if (!lengths)
+      return { why: "it is not the voltage of any node, and it sets no device's length" };
     const axes = lengths.map((c) => tableAt(c)?.grid.axes.find((a) => a.name === 'l')?.values);
     if (axes.some((v) => !v || v.length < 2))
       return {
@@ -3970,7 +3971,7 @@ function searchRanges(node: NodeRef, unknowns: Unknown[]): { u: Unknown; message
     const span = (lo: number, hi: number): string => rangeOf(u, lo, hi);
     const r = reads.get(u.p.name);
     if (!r) {
-      const why = wiring ? 'it is not the level of any wire' : 'the sheet names no wiring';
+      const why = wiring ? 'it is not the voltage of any node' : 'the sheet names no wiring';
       u.range = {
         ...u.range,
         why,
@@ -3987,7 +3988,7 @@ function searchRanges(node: NodeRef, unknowns: Unknown[]): { u: Unknown; message
         why: r.why,
         note:
           `${u.what} is searched in the author's range ${span(author[0], author[1])}: no range ` +
-          `is read from the wiring for its wire ${on} — ${r.why}`,
+          `is read from the wiring for ${on} — ${r.why}`,
       };
       continue;
     }
@@ -3996,9 +3997,9 @@ function searchRanges(node: NodeRef, unknowns: Unknown[]): { u: Unknown; message
     const between = `between ${wireName(r.below)} below and ${wireName(r.above)} above`;
     if (author[1] < wlo || author[0] > whi) {
       const message =
-        `${u.what}: its range ${span(author[0], author[1])} lies outside the range the wiring ` +
-        `puts its wire ${on} in, ${span(wlo, whi)} ${between} — no level it allows is one the ` +
-        `circuit can put the wire at. Move min/max inside the wiring's range`;
+        `${u.what}: its range ${span(author[0], author[1])} lies outside the range ` +
+        `${on} can take, ${span(wlo, whi)} ${between} — the circuit cannot put the node at any ` +
+        `voltage that range allows. Move min/max inside the wiring's range`;
       outside.push({ u, message });
       // Not searched: the error says why, and the record carries the same words.
       u.range = { ...u.range, wires: sw.wires, wiring: wiringRange, note: message };
@@ -4014,7 +4015,7 @@ function searchRanges(node: NodeRef, unknowns: Unknown[]): { u: Unknown; message
       wiring: wiringRange,
       note:
         `${u.what} is searched in the author's range ${span(author[0], author[1])}, then — where ` +
-        `that holds no root the circuit allows — in the range the wiring puts its wire ${on} in, ` +
+        `that holds no root the circuit allows — in the range ${on} can take, ` +
         `${span(wlo, whi)} ${between}`,
     };
   }

@@ -303,7 +303,7 @@ describe('tier-3 goldens: differential pair + tail', () => {
   const iHalf = (I_TAIL / 2) * tailRatio;
   const gmIn = 12 * iHalf; // (gm/ID)·id, both supplied in the givens
 
-  it('the tail node carries one current and the tail mirror is one gate wire', () => {
+  it('the tail node carries one current and the tail mirror is one gate node', () => {
     // Kirchhoff at the tail node, to the last bit: the pair is HANDED the tail's current,
     // halved, and only the reference is sized against the programmed number.
     expect(block(res, 'bias').id).toBe(I_TAIL);
@@ -1349,7 +1349,7 @@ const itIsAMirrorOta = (
     expect(relErr(v.in_f__id, iFolded)).toBeLessThan(1e-4);
   });
 
-  it('every other current is handed on, and each mirror is one gate wire', () => {
+  it('every other current is handed on, and each mirror is one gate node', () => {
     // Each PMOS diode is in its pair transistor's branch and the NMOS diode under the second PMOS
     // output device: each is HANDED the current of the device it is in series with, to the last
     // bit, and none of them is sized against the programmed number.

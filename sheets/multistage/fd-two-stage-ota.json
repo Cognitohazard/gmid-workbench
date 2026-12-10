@@ -1,6 +1,6 @@
 {
   "title": "Fully differential two-stage OTA",
-  "description": "The fully differential version of the two-stage Miller OTA: a differential input stage with current-source loads driving a differential common-source second stage, Miller-compensated with $C_c$ on each side. The small-signal frequency plan is the same as the single-ended Miller OTA — GBW = $g_{m1}/(2*\\pi*C_c)$, an RHP zero $z = g_{m2}/C_c$ removed by the $R_z = 1/g_{m2}$ nulling resistor, a second-pole/phase-margin estimate, and a slew rate that is the smaller of what the tail delivers into $C_c$ and what one stage-2 load delivers into $C_L$. Three things genuinely differ in the fully differential form: the stage-1 load is a current source rather than a current mirror, so there is no mirror pole or pole-zero doublet in the signal path (a cleaner frequency response); the differential output swing is twice the single-ended range; and a common-mode feedback loop is needed to set the output common mode, costing supply current. As in the telescopic sheet, the CMFB loop is out of scope (no loop solving) and appears only as the current line item $I_{cmfb}$. The stage-1 output common mode $V_1$ is the node the CMFB loop holds, but it is not a free number: that node is the stage-2 gate, so the loop must hold it exactly one stage-2 $V_{GS}$ from the supply, and the sheet derives it there rather than asking for it. The first-stage current is stated the way the circuit sets it: the bias reference is programmed with $I_1$, the tail device shares that reference's gate and width, and each side of the first stage carries half of what the tail delivers, the stage-1 loads included — their gate is the common-mode feedback loop's to set, and the loop sets it so they carry what the pair hands them, so that gate is a port of this sheet, where the loop would connect. The second stage carries what its load delivers: each stage-2 load is a mirror output of the same reference, on its gate at $K_2$ times its width and at its length, so the stage-2 current is $K_2 I_1$ less that mirror's drain-voltage error, and the second-stage device on each side is handed what its load delivers. The two inputs are held at $CM_{dc}$ and the two outputs at $V_{out2}$, the level the output common-mode loop keeps them at, and the tail node is solved by a design constraint so that the input common mode the pair produces equals $CM_{dc}$. The pole and phase-margin equations are ESTIMATE-grade; the simulator owns stability sign-off. On the demo NMOS table the polarity-inverted devices keep their sign params at +1.",
+  "description": "The fully differential version of the two-stage Miller OTA: a differential input stage with current-source loads driving a differential common-source second stage, Miller-compensated with $C_c$ on each side. The small-signal frequency plan is the same as the single-ended Miller OTA — GBW = $g_{m1}/(2*\\pi*C_c)$, an RHP zero $z = g_{m2}/C_c$ removed by the $R_z = 1/g_{m2}$ nulling resistor, a second-pole/phase-margin estimate, and a slew rate that is the smaller of what the tail delivers into $C_c$ and what one stage-2 load delivers into $C_L$. Three things genuinely differ in the fully differential form: the stage-1 load is a current source rather than a current mirror, so there is no mirror pole or pole-zero doublet in the signal path (a cleaner frequency response); the differential output swing is twice the single-ended range; and a common-mode feedback loop is needed to set the output common mode, costing supply current. As in the telescopic sheet, the CMFB loop is out of scope (no loop solving) and appears only as the current line item $I_{cmfb}$. The stage-1 output common mode $V_1$ is the node the CMFB loop holds, but it is not a free number: that node is the stage-2 gate, so the loop must hold it exactly one stage-2 $V_{GS}$ from the supply, and the sheet derives it there rather than asking for it. The first-stage current is stated the way the circuit sets it: the bias reference is programmed with $I_1$, the tail device shares that reference's gate and width, and each side of the first stage carries half of what the tail delivers, the stage-1 loads included — their gate is the common-mode feedback loop's to set, and the loop sets it so they carry what the pair hands them, so that gate is a port of this sheet, where the loop would connect. The second stage carries what its load delivers: each stage-2 load is a mirror output of the same reference, on its gate at $K_2$ times its width and at its length, so the stage-2 current is $K_2 I_1$ less that mirror's drain-voltage error, and the second-stage device on each side is handed what its load delivers. The two inputs are held at $CM_{dc}$ and the two outputs at $V_{out2}$, the voltage the output common-mode loop keeps them at, and the tail node is solved by a design constraint so that the input common mode the pair produces equals $CM_{dc}$. The pole and phase-margin equations are ESTIMATE-grade; the simulator owns stability sign-off. On the demo NMOS table the polarity-inverted devices keep their sign params at +1.",
   "polarity": "n",
   "params": [
     {
@@ -117,7 +117,7 @@
       "max": 200e-6,
       "unit": "A",
       "role": "choice",
-      "note": "the current the bias reference is programmed to — the one current on this sheet that is typed. The tail device mirrors it 1:1 through the shared gate and delivers it less the mirror's drain-voltage error (the tail node normally sits below the reference's diode drop), and each stage-2 load mirrors it K2:1 at the output level; the slew limits, the bandwidth and the supply current are computed from what is delivered, not from this number",
+      "note": "the current the bias reference is programmed to — the one current on this sheet that is typed. The tail device mirrors it 1:1 through the shared gate and delivers it less the mirror's drain-voltage error (the tail node normally sits below the reference's diode drop), and each stage-2 load mirrors it K2:1 at the output voltage; the slew limits, the bandwidth and the supply current are computed from what is delivered, not from this number",
       "class": "independent"
     },
     {
@@ -209,13 +209,13 @@
     },
     {
       "name": "V_out2",
-      "label": "stage-2 output level",
+      "label": "stage-2 output voltage",
       "value": 0.9,
       "min": 0.6,
       "max": 1.2,
       "unit": "V",
       "role": "choice",
-      "note": "stage-2 output common-mode DC level. A common-mode feedback loop, not drawn on this sheet, holds the outputs here; this is that loop's reference",
+      "note": "stage-2 output common-mode DC voltage. A common-mode feedback loop, not drawn on this sheet, holds the outputs here; this is that loop's reference",
       "class": "independent"
     },
     {
@@ -265,7 +265,7 @@
             "value": 0.6,
             "unit": "V",
             "role": "spec",
-            "note": "the bias reference's gate voltage — the gate wire the two share"
+            "note": "the bias reference's gate voltage — the gate node the two share"
           },
           { "name": "Lx", "label": "length", "value": 0.5e-6, "unit": "m", "role": "choice" },
           {
@@ -289,7 +289,7 @@
       "name": "ld2",
       "doc": {
         "title": "Stage-2 current-source load",
-        "description": "The second-stage current-source load (per side), drawn as a mirror output of the bias reference: on the reference's gate wire at $K_2$ times its width and at its length, with its drain at the output common mode. It is the device that sets the stage-2 current, and that current is read off the table at its own drain voltage rather than typed: $K_2 I_1$, scaled by what the difference between its drain voltage and the reference's diode drop does through its $g_{ds}$. The second-stage device on its side is handed what it delivers, and its output conductance loads the second-stage gain.",
+        "description": "The second-stage current-source load (per side), drawn as a mirror output of the bias reference: on the reference's gate node at $K_2$ times its width and at its length, with its drain at the output common mode. It is the device that sets the stage-2 current, and that current is read off the table at its own drain voltage rather than typed: $K_2 I_1$, scaled by what the difference between its drain voltage and the reference's diode drop does through its $g_{ds}$. The second-stage device on its side is handed what it delivers, and its output conductance loads the second-stage gain.",
         "polarity": "n",
         "params": [
           {
@@ -306,7 +306,7 @@
             "value": 0.61,
             "unit": "V",
             "role": "spec",
-            "note": "the bias reference's gate voltage — the gate wire the two share"
+            "note": "the bias reference's gate voltage — the gate node the two share"
           },
           { "name": "Lx", "label": "length", "value": 0.5e-6, "unit": "m", "role": "choice" },
           {
@@ -315,7 +315,7 @@
             "value": 0.9,
             "unit": "V",
             "role": "spec",
-            "note": "the output level"
+            "note": "the output voltage"
           }
         ],
         "givens": { "L": "Lx", "W": "Wx", "vgs": "vgsx", "vds": "vx", "region": "saturation" },
@@ -333,7 +333,7 @@
       "name": "s2",
       "doc": {
         "title": "Stage-2 common-source device",
-        "description": "The second-stage gain device (per side), carrying what the stage-2 load on its side delivers, at the output common mode; its gm sets the RHP zero, second pole, and nulling resistor. It is sized before the first stage, because its gate-source voltage is what fixes the stage-1 output level the rest of the sheet biases against.",
+        "description": "The second-stage gain device (per side), carrying what the stage-2 load on its side delivers, at the output common mode; its gm sets the RHP zero, second pole, and nulling resistor. It is sized before the first stage, because its gate-source voltage is what fixes the stage-1 output voltage the rest of the sheet biases against.",
         "polarity": "p",
         "params": [
           { "name": "Ix", "label": "current", "value": 60e-6, "unit": "A", "role": "spec" },
@@ -390,7 +390,7 @@
             "value": 0.67,
             "unit": "V",
             "role": "spec",
-            "note": "signed to this table's axis convention. The parent drives it from the supply minus the stage-1 output level, which is the V1 equation's expression written out — a block's overrides are evaluated before the sheet's equations, so the level is restated here rather than referenced"
+            "note": "signed to this table's axis convention. The parent drives it from the supply minus the stage-1 output voltage, which is the V1 equation's expression written out — a block's overrides are evaluated before the sheet's equations, so the voltage is restated here rather than referenced"
           }
         ],
         "givens": { "L": "Lx", "id": "Ix", "gm_id": "gx", "vds": "vx", "region": "saturation" },
@@ -435,7 +435,7 @@
             "value": 0.7,
             "unit": "V",
             "role": "spec",
-            "note": "the drain sits at the stage-1 output level and the source at the tail node, so the parent drives this from the V1 equation's expression written out — a block's overrides are evaluated before the sheet's equations, so the level is restated here rather than referenced"
+            "note": "the drain sits at the stage-1 output voltage and the source at the tail node, so the parent drives this from the V1 equation's expression written out — a block's overrides are evaluated before the sheet's equations, so the voltage is restated here rather than referenced"
           },
           { "name": "vsbx", "label": "V_SB", "value": 0.4, "unit": "V", "role": "spec" }
         ],
@@ -479,7 +479,7 @@
       "name": "V1",
       "expr": "VDD - abs(s2__vgs)",
       "unit": "V",
-      "note": "stage-1 output common-mode DC. Derived, not typed: this node IS the stage-2 gate, so the level is whatever the stage-2 device's own gate-source voltage asks for, one vgs below the supply for a p-type stage-2 (abs() keeps both table conventions working). The common-mode feedback loop is what holds the node there — it commands the level, it does not choose it, and typing a different number here is the classic way to starve stage 2. The netlist puts each stage-1 output on the stage-2 gate of its side, so the wiring check holds the stage-1 drains to this level and reports a loop that misses it"
+      "note": "stage-1 output common-mode DC. Derived, not typed: this node IS the stage-2 gate, so the voltage is whatever the stage-2 device's own gate-source voltage asks for, one vgs below the supply for a p-type stage-2 (abs() keeps both table conventions working). The common-mode feedback loop is what holds the node there — it commands the voltage, it does not choose it, and typing a different number here is the classic way to starve stage 2. The netlist puts each stage-1 output on the stage-2 gate of its side, so the wiring check holds the stage-1 drains to this voltage and reports a loop that misses it"
     },
     {
       "name": "CM_in",
@@ -650,7 +650,7 @@
       "lhs": "V1 - V_tail - in__vdsat",
       "op": ">=",
       "rhs": "0.1",
-      "note": "trips when the tail node is pushed so high the pair runs out of drain-source voltage under the stage-1 output level V1 that the stage-2 gate sets"
+      "note": "trips when the tail node is pushed so high the pair runs out of drain-source voltage under the stage-1 output voltage V1 that the stage-2 gate sets"
     }
   ],
   "provides": ["Rout", "cgg_in", "I_q"],

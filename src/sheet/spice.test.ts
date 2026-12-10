@@ -24,7 +24,7 @@ const run = (path: string): { doc: SheetDoc; res: SheetResult } => {
 };
 
 describe('sizedNetlist', () => {
-  it('lists every device of a composed sheet on the top sheet’s wires, with the sizing’s geometry', () => {
+  it('lists every device of a composed sheet on the top sheet’s nodes, with the sizing’s geometry', () => {
     const { doc, res } = run('otas/five-transistor-ota.json');
     const net = sizedNetlist(doc, res);
     expect(net.circuit).toBe(true);
@@ -77,7 +77,7 @@ describe('sizedNetlist', () => {
     expect(net.wiring?.state).toBe(res.nodes!.state);
   });
 
-  it('names a grandchild’s internal wire behind both block names, and places a list once per member', () => {
+  it('names a grandchild’s internal node behind both block names, and places a list once per member', () => {
     const { doc, res } = run('otas/telescopic-cascode-ota.json');
     const net = sizedNetlist(doc, res);
     const base = net.devices.find((d) => d.path === 'cbn.base')!;
@@ -89,7 +89,7 @@ describe('sizedNetlist', () => {
     expect(inp.placements.map((p) => p.d)).toEqual(['outn', 'outp']);
   });
 
-  it('finds wires whose names differ only in letter case', () => {
+  it('finds nodes whose names differ only in letter case', () => {
     const { doc, res } = run('otas/five-transistor-ota.json');
     const net = sizedNetlist(doc, res);
     expect(spiceNameClashes(net)).toEqual([]);
