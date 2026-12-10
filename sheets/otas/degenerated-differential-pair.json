@@ -1,6 +1,6 @@
 {
   "title": "Degenerated differential pair",
-  "description": "A source-degenerated differential pair: a resistor $R_s$ in each source lifts the linear input range and improves offset at the cost of transconductance. The effective transconductance is $G_m = g_m/(1 + (g_m + g_{mb})*R_s)$; the degeneration factor $n_{deg} = 1 + (g_m + g_{mb})*R_s$ divides GBW and the input offset while the ~1-decade linear range extends to about $V^* + (I_{tail}/2)*R_s$. The two resistors meet at the tail node, and the tail is drawn: a diode-connected bias reference carries the programmed $I_{tail}$, the tail device sits on that reference's gate at that reference's width with the tail node as its drain, and each side of the pair carries half of what the tail delivers there. Entered from the COMMON MODE: the tail node $V_{tail}$ is the one free bias variable, solved by a design constraint so that the produced $CM_{in} = V_s + V_{GS}$ equals $CM_{dc}$. No gate is a port: the two inputs are held at $CM_{dc}$, and the two drains at $V_{out,dc}$, the level the undrawn load sets. The device's source node sits one resistor drop above the tail node, $V_s = V_{tail} + I_D*R_s$ — its FULL elevation above the bulk, tail lift and resistor drop together — and both bias coordinates follow from it ($v_{sb} = V_s$, $v_{ds} = V_{out} - V_s$), so the body effect is charged in full rather than only the resistor's few tens of millivolts. The resistor drop comes out of the tail device's drain-source voltage, so the low end of the common-mode range is where that device leaves saturation, and a check says so. Degeneration also raises each device's output resistance, to $r_o (1 + (g_m + g_{mb}) R_s) + R_s$, and the output resistance and the gain into the estimated load conductance count it.",
+  "description": "A source-degenerated differential pair: a resistor $R_s$ in each source lifts the linear input range and improves offset at the cost of transconductance. The effective transconductance is $G_m = g_m/(1 + (g_m + g_{mb})*R_s)$; the degeneration factor $n_{deg} = 1 + (g_m + g_{mb})*R_s$ divides GBW and the input offset while the ~1-decade linear range extends to about $V^* + (I_{tail}/2)*R_s$. The two resistors meet at the tail node, and the tail is drawn: a diode-connected bias reference carries the programmed $I_{tail}$, the tail device sits on that reference's gate at that reference's width with the tail node as its drain, and each side of the pair carries half of what the tail delivers there. Entered from the COMMON MODE: the tail node $V_{tail}$ is the one free bias variable, solved by a design constraint so that the produced $CM_{in} = V_s + V_{GS}$ equals $CM_{dc}$. No gate is a port: the two inputs are held at $CM_{dc}$, and the two drains at $V_{out,dc}$, the voltage the undrawn load sets. The device's source node sits one resistor drop above the tail node, $V_s = V_{tail} + I_D*R_s$ — its FULL elevation above the bulk, tail lift and resistor drop together — and both bias coordinates follow from it ($v_{sb} = V_s$, $v_{ds} = V_{out} - V_s$), so the body effect is charged in full rather than only the resistor's few tens of millivolts. The resistor drop comes out of the tail device's drain-source voltage, so the low end of the common-mode range is where that device leaves saturation, and a check says so. Degeneration also raises each device's output resistance, to $r_o (1 + (g_m + g_{mb}) R_s) + R_s$, and the output resistance and the gain into the estimated load conductance count it.",
   "polarity": "n",
   "params": [
     {
@@ -102,11 +102,11 @@
     },
     {
       "name": "V_out_dc",
-      "label": "output DC level",
+      "label": "output DC voltage",
       "value": 0.9,
       "unit": "V",
       "role": "spec",
-      "note": "drain DC level; sets the input device vds. Whatever terminates the drains sets it (a mirror diode drop, a resistor drop, a folded-cascode source), and that load is not on this sheet: only its conductance, gds_load_est, is",
+      "note": "drain DC voltage; sets the input device vds. Whatever terminates the drains sets it (a mirror diode drop, a resistor drop, a folded-cascode source), and that load is not on this sheet: only its conductance, gds_load_est, is",
       "class": "independent"
     },
     {
@@ -227,7 +227,7 @@
             "value": 0.6,
             "unit": "V",
             "role": "spec",
-            "note": "the bias reference's gate voltage — the gate wire the two share"
+            "note": "the bias reference's gate voltage — the gate node the two share"
           },
           { "name": "L_t", "label": "L of t", "value": 0.5e-6, "unit": "m", "role": "choice" },
           {
@@ -330,7 +330,7 @@
       "name": "V_s",
       "expr": "V_tail + in__id*R_s",
       "unit": "V",
-      "note": "the input device's source node — its full elevation above the bulk: the tail node plus the drop the device's own current makes across its resistor. It is the device's body bias, and its drain-source voltage is what is left between the drain level and this node"
+      "note": "the input device's source node — its full elevation above the bulk: the tail node plus the drop the device's own current makes across its resistor. It is the device's body bias, and its drain-source voltage is what is left between the drain voltage and this node"
     },
     {
       "name": "CM_in",
@@ -471,7 +471,7 @@
       "lhs": "V_out_dc - V_s - in__vdsat",
       "op": ">=",
       "rhs": "0.1",
-      "note": "trips when the source node is pushed so high the device runs out of drain-source voltage at the drain DC level"
+      "note": "trips when the source node is pushed so high the device runs out of drain-source voltage at the drain DC voltage"
     },
     {
       "id": "cm-not-below",

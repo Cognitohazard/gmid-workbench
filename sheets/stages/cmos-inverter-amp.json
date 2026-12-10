@@ -1,6 +1,6 @@
 {
   "title": "CMOS inverter amplifier",
-  "description": "A CMOS inverter used as an analog amplifier: the input drives both an NMOS and a PMOS gate, and the two devices share one drain current stacked between the rails (current reuse). Because both transconductances act on the same input, the stage transconductance is the sum $g_{m,tot} = g_{m,n} + g_{m,p}$, so the inverter gives roughly twice the $g_m$ of a single device at the same current - the reason it is the workhorse gain cell for low-voltage, power-efficient design. The gain is $g_{m,tot}/(g_{ds,n} + g_{ds,p})$. The two gates are one node and the two sources are the two rails, so the gate-source voltages add up to the supply, $V_{GS,n} + |V_{GS,p}| = V_{DD}$: one shared gate carrying one shared current leaves a single degree of freedom between the two inversion levels, so one is a choice and the other follows from it. The sheet is drawn that way. The NMOS is sized from the bias current and its $g_m/I_D$, and its gate-source voltage is the input level $V_{in}$; the PMOS carries the NMOS's current at the gate-source voltage the supply leaves above $V_{in}$, and its width and inversion level are whatever that takes. An inverting amplifier biased by its own feedback sits at its trip point, where its input and output levels coincide, so an advisory check compares the input level the NMOS sets against the stated output level; bringing the two together is the design work this sheet exists to show. The shared gate is a port: whatever drives the input has to sit at the level the NMOS sets, and the output is held at $V_{out}$ by the feedback that biases the inverter. Where the design is held at another condition, a hold on $I_{bias}$, the balance of the two devices' currents, keeps the supply: the PMOS keeps its width and the gate voltage the supply leaves it, and the shared current is solved again so that the two devices carry one current. Both devices are blocks; pick the PMOS block's device from a p-polarity table and set p_sign to -1 for a signed-PMOS axis.",
+  "description": "A CMOS inverter used as an analog amplifier: the input drives both an NMOS and a PMOS gate, and the two devices share one drain current stacked between the rails (current reuse). Because both transconductances act on the same input, the stage transconductance is the sum $g_{m,tot} = g_{m,n} + g_{m,p}$, so the inverter gives roughly twice the $g_m$ of a single device at the same current - the reason it is the workhorse gain cell for low-voltage, power-efficient design. The gain is $g_{m,tot}/(g_{ds,n} + g_{ds,p})$. The two gates are one node and the two sources are the two rails, so the gate-source voltages add up to the supply, $V_{GS,n} + |V_{GS,p}| = V_{DD}$: one shared gate carrying one shared current leaves a single degree of freedom between the two inversion levels, so one is a choice and the other follows from it. The sheet is drawn that way. The NMOS is sized from the bias current and its $g_m/I_D$, and its gate-source voltage is the input voltage $V_{in}$; the PMOS carries the NMOS's current at the gate-source voltage the supply leaves above $V_{in}$, and its width and inversion level are whatever that takes. An inverting amplifier biased by its own feedback sits at its trip point, where its input and output voltages coincide, so an advisory check compares the input voltage the NMOS sets against the stated output voltage; bringing the two together is the design work this sheet exists to show. The shared gate is a port: whatever drives the input has to sit at the voltage the NMOS sets, and the output is held at $V_{out}$ by the feedback that biases the inverter. Where the design is held at another condition, a hold on $I_{bias}$, the balance of the two devices' currents, keeps the supply: the PMOS keeps its width and the gate voltage the supply leaves it, and the shared current is solved again so that the two devices carry one current. Both devices are blocks; pick the PMOS block's device from a p-polarity table and set p_sign to -1 for a signed-PMOS axis.",
   "polarity": "n",
   "params": [
     {
@@ -13,13 +13,13 @@
     },
     {
       "name": "V_out",
-      "label": "output level",
+      "label": "output voltage",
       "value": 0.9,
       "min": 0.3,
       "max": 1.5,
       "unit": "V",
       "role": "spec",
-      "note": "output DC level; sets both devices' drain-source voltages (ideally near mid-supply). The two drains meet at a high-impedance output that nothing on this sheet holds; the feedback that biases the inverter at its trip point holds it (a resistor from output to input, or an outer loop), and with that self-bias it equals V_in",
+      "note": "output DC voltage; sets both devices' drain-source voltages (ideally near mid-supply). The two drains meet at a high-impedance output that nothing on this sheet holds; the feedback that biases the inverter at its trip point holds it (a resistor from output to input, or an outer loop), and with that self-bias it equals V_in",
       "class": "independent"
     },
     {
@@ -84,7 +84,7 @@
       "max": 18,
       "unit": "1/V",
       "role": "choice",
-      "note": "NMOS inversion — the one inversion level this sheet chooses. It sets the input level, and through it the PMOS: a higher gm/ID here lowers the input level and hands the PMOS more gate-source voltage, pushing it further into strong inversion. The default puts the input level at the mid-supply output level, the trip point, on a sky130 typical-corner table; on a process with lower thresholds the same level lands lower and leaves the PMOS deeper in strong inversion"
+      "note": "NMOS inversion — the one inversion level this sheet chooses. It sets the input voltage, and through it the PMOS: a higher gm/ID here lowers the input voltage and hands the PMOS more gate-source voltage, pushing it further into strong inversion. The default puts the input voltage at the mid-supply output voltage, the trip point, on a sky130 typical-corner table; on a process with lower thresholds the same inversion level puts the input lower and leaves the PMOS deeper in strong inversion"
     },
     {
       "name": "L_n",
@@ -119,7 +119,7 @@
       "name": "n",
       "doc": {
         "title": "NMOS device",
-        "description": "The pull-down device at the shared current, drain at the output. Its current is the one this sheet types, and its inversion level is the one it chooses; its source is at ground, so its gate-source voltage is the input level. Exposes its transconductance, output conductance, saturation voltage, current, gate-source voltage, channel-noise density and width.",
+        "description": "The pull-down device at the shared current, drain at the output. Its current is the one this sheet types, and its inversion level is the one it chooses; its source is at ground, so its gate-source voltage is the input voltage. Exposes its transconductance, output conductance, saturation voltage, current, gate-source voltage, channel-noise density and width.",
         "polarity": "n",
         "params": [
           { "name": "I_d", "label": "current of d", "value": 20e-6, "unit": "A", "role": "spec" },
@@ -160,7 +160,7 @@
       "name": "p",
       "doc": {
         "title": "PMOS device",
-        "description": "The pull-up device at the shared current, source at VDD, drain at the output. It carries the NMOS's current (current reuse) and its gate is the NMOS's gate, so its gate-source voltage is what the supply leaves above the input level and its width is what carries that current there. Its inversion level is read off the table, not chosen. Exposes its transconductance, output conductance, saturation voltage, current, gate-source voltage, inversion level and width.",
+        "description": "The pull-up device at the shared current, source at VDD, drain at the output. It carries the NMOS's current (current reuse) and its gate is the NMOS's gate, so its gate-source voltage is what the supply leaves above the input voltage and its width is what carries that current there. Its inversion level is read off the table, not chosen. Exposes its transconductance, output conductance, saturation voltage, current, gate-source voltage, inversion level and width.",
         "polarity": "p",
         "params": [
           { "name": "I_d", "label": "current of d", "value": 20e-6, "unit": "A", "role": "spec" },
@@ -207,7 +207,7 @@
       "name": "V_in",
       "expr": "n__vgs",
       "unit": "V",
-      "note": "the input level this design sits at — the voltage on the gate the two devices share. The NMOS's source is at ground, so it is the NMOS's gate-source voltage, and the PMOS is sized at what the supply leaves above it. An OUTPUT of the NMOS's sizing, not a setting: whatever drives the input has to sit here"
+      "note": "the input voltage this design sits at — the voltage on the gate the two devices share. The NMOS's source is at ground, so it is the NMOS's gate-source voltage, and the PMOS is sized at what the supply leaves above it. An OUTPUT of the NMOS's sizing, not a setting: whatever drives the input has to sit here"
     },
     {
       "name": "V_in_p",
@@ -274,7 +274,7 @@
       "op": "==",
       "rhs": "V_out",
       "tolPct": 1,
-      "note": "the trip point: an inverting amplifier biased by its own feedback (a resistor from output to input) sits where its input and output levels coincide. The input level is the NMOS's gate-source voltage, set by its inversion level and length, and the output level is stated, so this compares the two, within one percent of the stated output level. Tune gm_id_n or L_n until they agree, or state the output level an outer loop holds instead"
+      "note": "the trip point: an inverting amplifier biased by its own feedback (a resistor from output to input) sits where its input and output voltages coincide. The input voltage is the NMOS's gate-source voltage, set by its inversion level and length, and the output voltage is stated, so this compares the two, within one percent of the stated output voltage. Tune gm_id_n or L_n until they agree, or state the output voltage an outer loop holds instead"
     },
     {
       "id": "input-consistent-p",
@@ -284,7 +284,7 @@
       "op": "==",
       "rhs": "V_in",
       "tolPct": 1,
-      "note": "an assertion on the gate tie: the PMOS's gate, one PMOS gate-source voltage below the supply, is the input level the NMOS sets. The PMOS is handed exactly that gate-source voltage, so this holds wherever it is read there, and trips only where the two are read apart — a PMOS gate-source voltage past the table's edge, clamped to it, or a run that reads the two devices separately. Within one percent of the input level"
+      "note": "an assertion on the gate tie: the PMOS's gate, one PMOS gate-source voltage below the supply, is the input voltage the NMOS sets. The PMOS is handed exactly that gate-source voltage, so this holds wherever it is read there, and trips only where the two are read apart — a PMOS gate-source voltage past the table's edge, clamped to it, or a run that reads the two devices separately. Within one percent of the input voltage"
     },
     {
       "id": "gain-spec",

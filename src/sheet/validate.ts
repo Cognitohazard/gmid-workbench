@@ -266,7 +266,7 @@ function unsettledGates(doc: SheetDoc, top: boolean): QAWarning[] {
       message:
         `${who} is given a gate voltage and a current ("${id}") and no width, so where the design ` +
         `is held it keeps its width and that current, and its gate voltage is read separately ` +
-        `from the wire it was sized on. Say which it is: a series partner on a shared gate gets a ` +
+        `from the node it was sized on. Say which it is: a series partner on a shared gate gets a ` +
         `hold that balances the two currents, on the typed current that sets them ("hold": ` +
         `"<that param> - ${name('id')}", with ${name('id')} available), and is then held on its ` +
         `gate voltage; a mirror copy of a reference gets the reference's width and gate voltage ` +
@@ -1068,8 +1068,8 @@ function refusalText(r: ProvenanceReason | LevelRefusal): string {
     assumed: 'is classed assumed — a typed guess held fixed becomes a fact',
     solved: 'is solved by the engine, so what it sets is derived',
     held:
-      'is the node under a gate that a hold re-solves where the design is held — that wire is ' +
-      'derived; hold the gate wire at the hold expression instead',
+      'is the node under a gate that a hold re-solves where the design is held — that node voltage is ' +
+      'derived; hold the gate node at the hold expression instead',
     unclassified: 'carries no class — say whether it is independent',
   };
   switch (r.reason) {
@@ -1080,7 +1080,7 @@ function refusalText(r: ProvenanceReason | LevelRefusal): string {
     case 'cycle':
       return `its dependencies loop (${r.via.join(' → ')})`;
     case 'device':
-      return `it reads a quantity of ${deviceName(r.device)}, and a level derived from a device is never held`;
+      return `it reads a quantity of ${deviceName(r.device)}, and a node voltage derived from a device is never held`;
     case 'equation':
       return `it reads equation "${r.name}"`;
     case 'solved-relation':
@@ -1249,8 +1249,8 @@ function treeNodesProblems(doc: SheetDoc): QAWarning[] {
             rule: 'sheet-nodes',
             severity: 'error',
             message:
-              `levels "${w}": "${e}" cannot hold the wire — ${verdict.problems.join('; ')}. A held ` +
-              `level is stated by the designer: a number, or params classed independent`,
+              `levels "${w}": "${e}" cannot hold node ${w} — ${verdict.problems.join('; ')}. A node ` +
+              `voltage the sheet holds is stated by the designer: a number, or params classed independent`,
             location: 'levels',
             about: {
               kind: 'netlist',
@@ -1274,11 +1274,11 @@ function treeNodesProblems(doc: SheetDoc): QAWarning[] {
               message:
                 `levels "${w}": "${e}" is the gate voltage the hold on ${verdict.hold} keeps fixed ` +
                 `for ${who}, so it may hold only that device's gate ` +
-                (gates.length > 1 ? 'wires' : 'wire') +
+                (gates.length > 1 ? 'nodes' : 'node') +
                 ' — ' +
                 (gates.length
-                  ? `${who} has its gate${gates.length > 1 ? 's' : ''} on ${quoted(gates)}`
-                  : `${who} names no wires`),
+                  ? `${who} has its gate${gates.length > 1 ? 's' : ''} on ${gates.length > 1 ? 'nodes' : 'node'} ${gates.join(', ')}`
+                  : `${who} names no nodes`),
               location: 'levels',
               about: {
                 kind: 'netlist',
@@ -1300,11 +1300,11 @@ function treeNodesProblems(doc: SheetDoc): QAWarning[] {
           message:
             `${where}: "${expr}" cannot configure it — ${problems.join('; ')}. A configuration reads ` +
             `params classed independent or assumed, and equations of them`,
-          location: where.startsWith('element') ? 'elements' : 'analyses',
+          location: where.startsWith('component') ? 'elements' : 'analyses',
         });
     };
     for (const e of Array.isArray(lv.doc.elements) ? lv.doc.elements : [])
-      config(e?.value, `element "${String(e?.name)}" value`);
+      config(e?.value, `component "${String(e?.name)}" value`);
     for (const a of Array.isArray(lv.doc.analyses) ? lv.doc.analyses : [])
       config(a?.at, `analysis "${String(a?.name)}" at`);
     const segments = level === '' ? [] : level.split(PATH_SEP);
@@ -1361,7 +1361,7 @@ function dcInputProblems(doc: SheetDoc): QAWarning[] {
         `designer states it: a supply, a reference, an input common mode, an applied bias, a ` +
         `probe, an output held by a feedback loop outside the sheet, a voltage across a device ` +
         `whose surroundings are not on the sheet) or "assumed" (this ` +
-        `sheet's own parts determine it, but it types a value for now instead of deriving it)`,
+        `sheet's own components determine it, but it types a value for now instead of deriving it)`,
       location: param,
       symbol: param,
       about: { kind: 'decision', decision: 'missing', names: [param] },
@@ -1781,7 +1781,7 @@ export function validateSheet(
       message: !wiredAsDiode
         ? 'the givens declare both a diode connection and a vds — the connection ties vds to vgs, so a ' +
           'separate vds cannot also hold. Drop one'
-        : 'the wires put the gate on the drain — a diode connection, which ties vds to vgs — and the ' +
+        : 'the nodes put the gate on the drain — a diode connection, which ties vds to vgs — and the ' +
           'givens declare a vds, which cannot also hold. Drop the vds, or move the gate',
       location: 'givens',
     });
@@ -2060,7 +2060,7 @@ function givensProblems(doc: SheetDoc, wiredAsDiode: boolean): QAWarning[] {
           message:
             (doc.givens.diode === true
               ? 'the givens declare a region beside a diode connection'
-              : 'the givens declare a region, and the wires put the gate on the drain — a diode ' +
+              : 'the givens declare a region, and the nodes put the gate on the drain — a diode ' +
                 'connection') +
             ' — the drain is the gate, so whether vds clears vdsat is not a question the design ' +
             'leaves open. Drop region',
@@ -2297,7 +2297,7 @@ function simplificationProblems(doc: SheetDoc): QAWarning[] {
       // The bare form, on each device it covers down to a nearer declaration.
       for (const device of triodeCovered(covers))
         problem(
-          `the simplification "${name}" declared on ${where} reads ${device ? `part "${device}"` : 'the device of this sheet'} at a drain voltage equal to its gate voltage, and its givens declare it in triode — type the drain voltage in the simplification`,
+          `the simplification "${name}" declared on ${where} reads ${device ? `transistor "${device}"` : 'the device of this sheet'} at a drain voltage equal to its gate voltage, and its givens declare it in triode — type the drain voltage in the simplification`,
           { kind: 'entry', field: 'name', value: name, key: device, problem: 'triode' },
         );
     }

@@ -143,7 +143,7 @@ describe('the scale states its own range', () => {
     ]);
   });
 
-  it('refuses, with the reason, a volt-valued param that is no wire at all', () => {
+  it('refuses, with the reason, a volt-valued param that is no node voltage at all', () => {
     const fiveT = sheet('otas/five-transistor-ota.json');
     const doc: SheetDoc = {
       ...fiveT,
@@ -156,7 +156,7 @@ describe('the scale states its own range', () => {
     expect(validateSheet(doc).filter((w) => /"V_e"/.test(w.message))).toEqual([]);
     const r = runSheet(doc, table, undefined, REFS);
     expect(errors(r).join('\n')).toMatch(
-      /no range can be read for "V_e" — it is not the level of any wire, and it sets no device's length/,
+      /no range can be read for "V_e" — it is not the voltage of any node, and it sets no device's length/,
     );
   });
 });

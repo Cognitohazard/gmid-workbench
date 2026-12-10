@@ -807,7 +807,7 @@ test('design sheet: a nested block inherits its parent block’s device, and is 
   expect(errors).toEqual([]);
 });
 
-test('composed sheet: a signed-PMOS child with its sign param still +1 gets a root-cause hint', async ({
+test("composed sheet: a signed-PMOS child whose sheet types its sign as +1 reads the table's sign", async ({
   page,
 }) => {
   test.slow();
@@ -836,23 +836,23 @@ test('composed sheet: a signed-PMOS child with its sign param still +1 gets a ro
   await expect(sp.locator('[data-range-end][title*="names no device"]')).toHaveCount(0);
 
   // Bind both sides of the mirror load to the signed PMOS table — they share a gate, so they
-  // are read from one table. Only the output side's vds is authored, and ld_sign still reads +1,
-  // so the panel names the ONE root cause instead of a wall of derived n/a warnings. The diode
-  // side has no sign param and gets no hint: its drain follows its own gate.
+  // are read from one table. Only the output side's vds is authored, through ld_sign, which the
+  // sheet types +1: the engine reads it from the table instead, so there is no hint to flip it,
+  // and the field shows the table's sign with where it comes from.
   for (const name of ['ldr', 'ld']) {
     const block = sp.locator('.suse', {
       has: page.locator('.suseh b', { hasText: new RegExp(`^${name}$`) }),
     });
     await block.locator('.dsel').selectOption({ index: 2 });
   }
-  await expect(sp.locator('.pwarn', { hasText: 'set ld_sign = -1' })).toBeVisible();
-  await expect(sp.locator('.pwarn', { hasText: 'ldr_sign' })).toHaveCount(0);
   await expect(inherited).toHaveCount(0); // bound to a p-channel table: nothing to compare
-
-  // Fixing the param clears the hint.
   const sign = sp.locator('.svar[data-param="ld_sign"] .num');
-  await sign.fill('-1');
-  await sign.blur();
+  await expect(sign).toHaveValue('−1');
+  await expect(sign).toHaveAttribute('readonly', '');
+  await expect(sp.locator('[data-selector="ld_sign"]')).toHaveAttribute(
+    'data-selector-from',
+    'table',
+  );
   await expect(sp.locator('.pwarn', { hasText: 'set ld_sign = -1' })).toHaveCount(0);
 });
 
@@ -1827,7 +1827,7 @@ test('operating range: a range end that was not run reads as a question nobody a
   await expect(chips.nth(0)).not.toHaveAttribute('data-verdict', 'not-calculated');
 });
 
-test('design sheet: the sensitivity readout ranks the knobs that move the binding check', async ({
+test('design sheet: the sensitivity readout ranks the choices that move the binding check', async ({
   page,
 }) => {
   const errors: string[] = [];
@@ -1957,7 +1957,9 @@ test('design sheet: an imported netlist survives import and reload (still checke
   await pickSheet(page, 'Wired gate');
   // The held gate and the device's typed gm/ID set the gate wire twice: the structure gate says so
   // before evaluation, and the wiring check reports the loop it reads at the design.
-  await expect(page.locator('.sheet .pwarn', { hasText: 'The wiring sets a wire' })).toHaveCount(1);
+  await expect(
+    page.locator('.sheet .pwarn', { hasText: 'The wiring sets a node voltage' }),
+  ).toHaveCount(1);
   const warn = page.locator('.sheet .pwarn', { hasText: 'the wiring does not close' });
   await expect(warn).toContainText('does not close');
   // The wiring check's verdict sits beside the feasibility badge: one finding, the loop.
@@ -2545,7 +2547,7 @@ test('design sheet: a drain voltage beyond the table is not sized, and says what
   expect(errors).toEqual([]);
 });
 
-test('design sheet: each device’s operating point, the current at each held wire, the wire voltages and where each solved value was searched', async ({
+test('design sheet: each device’s operating point, the current at each held node, the node voltages and where each solved value was searched', async ({
   page,
 }) => {
   const errors: string[] = [];
@@ -2579,7 +2581,7 @@ test('design sheet: each device’s operating point, the current at each held wi
   // enters at vdd leaves at ground. Listed per wire, not added up.
   const delivered = sp.locator('[data-delivered]');
   await expect(delivered).toContainText(
-    /^current delivered at each fixed wire: .*gnd\u00a0−[\d.]+\u00a0µA.*vdd\u00a0[\d.]+\u00a0µA/,
+    /^current delivered at each held node: .*gnd\u00a0−[\d.]+\u00a0µA.*vdd\u00a0[\d.]+\u00a0µA/,
   );
   // On a narrow window each wire stays on one line with its current, and each current with its
   // unit: the readout wraps only between the pairs.
@@ -2593,7 +2595,7 @@ test('design sheet: each device’s operating point, the current at each held wi
   await expect(wires.locator('[data-wire="gnd"]')).toContainText('ground');
   await expect(wires.locator('[data-wire="tail"] .wvia')).toContainText(/^from /);
   await expect(wires.locator('[data-wire="tail"] .wlevel')).toContainText(/\u00a0m?V$/);
-  await wires.screenshot({ path: `${SCREENS}/wire-voltages.png` });
+  await wires.screenshot({ path: `${SCREENS}/node-voltages.png` });
 
   // A solved value says where it was searched: the tail voltage between the wires around it.
   const search = sp.locator('[data-search="V_tail"]');
@@ -2736,7 +2738,7 @@ test('design sheet: decisions read two decimals and readable names, and an empty
       JSON.stringify({
         title: 'Zero result',
         polarity: 'n',
-        params: [{ name: 'x', value: 2, min: 1, max: 3, role: 'choice', label: 'the knob' }],
+        params: [{ name: 'x', value: 2, min: 1, max: 3, role: 'choice', label: 'the choice' }],
         equations: [
           { name: 'y', expr: '2*x' },
           { name: 'gm_in', expr: '3 - x' },
@@ -2772,7 +2774,7 @@ test('design sheet: decisions read two decimals and readable names, and an empty
   // Rows and columns are named as the sheet panel names them: a result by its symbol, a decision
   // by its label. A click shows the scripting names.
   await expect(decisions.locator('th[data-result="gm_in"] sub')).toHaveText('m,in');
-  await expect(decisions.locator('th[data-knob="x"]')).toHaveText('the knob');
+  await expect(decisions.locator('th[data-knob="x"]')).toHaveText('the choice');
   await decisions.locator('[data-show-names]').click();
   await expect(decisions.locator('th[data-result="gm_in"]')).toHaveText('gm_in');
   await expect(decisions.locator('th[data-knob="x"]')).toHaveText('x');
@@ -2784,7 +2786,7 @@ test('design sheet: decisions read two decimals and readable names, and an empty
   // The marker says what its reason is for, so it is not a bare "why" to a screen reader.
   await expect(empty.locator('summary')).toHaveAttribute(
     'aria-label',
-    'why is z empty for the knob',
+    'why is z empty for the choice',
   );
   await expect(reason).toBeHidden();
   await empty.getByText('why').click();

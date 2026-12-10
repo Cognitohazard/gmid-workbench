@@ -609,7 +609,7 @@ describe('hold — the solve order is checked on the document a range end really
     );
   });
 
-  it('warns where a parent wires a value into a node its child holds', () => {
+  it('warns where a parent passes a value into a node its child holds', () => {
     // The wired value is honoured at the design point; a range end re-solves the node inside the
     // child, and the parent goes on reading its own number for it.
     const doc: SheetDoc = {
@@ -716,15 +716,15 @@ describe('sheet-dc-inputs — curated reference sheets', () => {
     // drop and the load's output side sits on its diode side's gate, both read off devices that
     // are on the sheet. Nor does the pair's diode-side transistor: its width is its partner's,
     // its current is the rest of what the tail delivers, and its drain is the load's diode node,
-    // one load gate-source voltage below the supply. The share of the tail current the
-    // output-side pair transistor carries is the second solved value: it is searched until that
+    // one load gate-source voltage below the supply. The mirror's current error, which sets what the
+    // output-side pair transistor carries, is the second solved value: it is searched until that
     // transistor takes what the mirror's output side returns, the current law at the output. The
     // programmed tail current is stated too: the netlist draws it as a current source feeding the
     // bias reference, and an element's value reads only what the designer states.
     expect(classes('otas/five-transistor-ota.json')).toEqual({
       independent: ['CM_dc', 'CM_hi', 'CM_lo', 'I_tail', 'VDD', 'V_out_dc'],
       assumed: [],
-      solved: ['V_tail', 'out_share'],
+      solved: ['V_tail', 'mir_err'],
     });
   });
 
@@ -870,7 +870,7 @@ describe('dcInputs and reachedGivens agree on which top-level params reach a dev
     expect(forwardHits(ota, 'VDD')).toEqual(
       expect.arrayContaining(['inr.vds:vds_i', 'in.id:I_side', 'ldr.id:I_side']),
     );
-    expect(forwardHits(ota, 'out_share')).toEqual(
+    expect(forwardHits(ota, 'mir_err')).toEqual(
       expect.arrayContaining(['in.id:I_side', 'ldr.id:I_side']),
     );
     // The diode-side one copies its partner's width, which is hardware this walk holds and so

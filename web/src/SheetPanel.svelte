@@ -66,6 +66,8 @@
     type SheetDoc,
     type SheetGivens,
     type SheetVar,
+    type SelectorSource,
+    selectorText,
     type SheetCheck,
     type SheetBlock,
     type SheetSweep2,
@@ -432,7 +434,9 @@
       const signedAxis = !!vgs && vgs.values[vgs.values.length - 1] <= 0;
       if (!signedAxis || t.meta.polarity?.device === 'n') continue;
       const sp = rr.doc.params.find((p) => p.name === `${u.name}_sign`);
-      if (sp && sp.value === 1)
+      // A declared axis-sign selector is set from its table by the engine (result.selectors): only
+      // an undeclared sign param is still the author's to flip.
+      if (sp && sp.value === 1 && !selectorOf(sp.name))
         out.push(
           `"${u.name}" is bound to a signed-PMOS table but ${sp.name} = 1 — set ${sp.name} = -1`,
         );
@@ -1848,16 +1852,24 @@
       : null,
   );
 
-  // One line per check, margin as a percentage, styled by the check's kind and then its order:
-  // requirements in the four series hues, advisory checks grey and dashed (never gate), physical
-  // limits thin ink. The y = 0 line, in ink, is where a check sits exactly on its limit.
+  // One line per requirement and advisory check, margin as a percentage, styled by the check's kind
+  // and then its order: requirements in the four series hues, 2 px; advisory checks dashed in
+  // muted ink (never gate). The physical limits are one line, at each value the tightest of them.
+  // Drawn bottom to top: that line, the advisory checks, then the requirements, so nothing covers
+  // them. The y = 0 line is the pass line, where a check sits exactly on its limit.
   //
-  // The y window is FIXED at ±MARGIN_CLIP%. Checks like slew rate scale linearly with the swept
-  // current and run to several thousand percent, which auto-scales every check near its boundary
-  // into one flat band at y = 0 — hiding the only thing the chart is for. No zero crossing can
-  // fall outside the window, so every feasibility edge survives; the data stays true (the chart
-  // clips the view, the numbers are not clamped) and the checks table carries exact values.
+  // The y range is linear and FIXED at ±MARGIN_CLIP %. Checks like slew rate scale linearly with
+  // the swept current and run to several thousand percent, which auto-scales every check near its
+  // boundary into one flat band at y = 0 — hiding the only thing the chart is for. Past the range a
+  // line runs on in a strip MARGIN_STRIP px tall beyond the cut, on a compressed scale, so a line
+  // that passes by far is still drawn; the numbers are not clamped and the checks table carries
+  // exact values.
   const MARGIN_CLIP = 100;
+  const MARGIN_STRIP = 20;
+  /** The plot's height: a third of its width, between 320 and 480 px. */
+  const PLOT_ASPECT = { ratio: 1 / 3, min: 320, max: 480 } as const;
+  /** The physical limits' one line: ink, solid, its own width. */
+  const LIMITS_STYLE: LineStyle = { ...checkLineStyles(['physical'])[0], label: true };
   /** Where a margin line leaves the window, as its key says it: "above 100 %" or "below −100 %",
    *  both in the order the line makes them; '' where it stays inside. The chart's end labels say
    *  the same where they are drawn; the key says it always, so it carries every clip where the
@@ -1881,19 +1893,44 @@
     // Every drawn line is named at its end, so each can be matched to its name.
     return checkLineStyles(swept.checks.map((r) => r.kind)).map((l) => ({ ...l, label: true }));
   });
-  /** The physical limits that stay level across the sweep, folded into one drawn line: the
-   *  tightest of them (the smallest margin) is drawn and named; the others are named in the key
-   *  only, since a level line says nothing the tightest does not. By check index. */
-  const folded = $derived.by((): { drawn: number | null; hidden: Set<number> } => {
-    const level = (swept?.checks ?? [])
-      .map((r, i) => ({ r, i }))
-      .filter(({ r }) => r.kind === 'physical' && levelLine(r.marginPct));
-    if (level.length < 2) return { drawn: null, hidden: new Set() };
-    const tight = level.reduce((a, b) => (b.r.marginPct[0]! < a.r.marginPct[0]! ? b : a));
-    return {
-      drawn: tight.i,
-      hidden: new Set(level.filter((l) => l.i !== tight.i).map((l) => l.i)),
-    };
+  /** The physical limits, by check index. */
+  const physical = $derived(
+    (swept?.checks ?? []).flatMap((r, i) => (r.kind === 'physical' ? [i] : [])),
+  );
+  /** The physical limits as one line: at each sample the smallest margin among them (in %) and
+   *  which of them it is (an index into `physical`). Where any of them has no margin, the tightest
+   *  is not known, and the line has a gap. */
+  const limits = $derived.by(
+    (): { values: (number | null)[]; binding: (number | null)[] } | null => {
+      if (!swept || !physical.length) return null;
+      const values: (number | null)[] = [];
+      const binding: (number | null)[] = [];
+      for (let k = 0; k < swept.x.length; k++) {
+        let v: number | null = null;
+        let b: number | null = null;
+        for (let m = 0; m < physical.length; m++) {
+          const x = swept.checks[physical[m]].marginPct[k];
+          if (x == null || !Number.isFinite(x)) {
+            v = b = null;
+            break;
+          }
+          if (v == null || x < v) {
+            v = x;
+            b = m;
+          }
+        }
+        values.push(v == null ? null : v * 100);
+        binding.push(b);
+      }
+      return { values, binding };
+    },
+  );
+  /** What the margin chart draws, bottom to top: the physical limits' one line ('limits'), the
+   *  advisory checks, then the requirements; each check by its index. */
+  const drawnLines = $derived.by((): (number | 'limits')[] => {
+    const of = (kind: SheetCheck['kind']): number[] =>
+      (swept?.checks ?? []).flatMap((r, i) => (r.kind === kind ? [i] : []));
+    return [...(physical.length ? (['limits'] as const) : []), ...of('advisory'), ...of('spec')];
   });
   /** Where along the knob the engine did not calculate the design: each run of samples whose
    *  verdict is undetermined (or absent) and where none of the sheet's requirements has a margin,
@@ -1935,26 +1972,18 @@
   });
   const chartData = $derived.by((): ChartData | null => {
     if (!swept || swept.x.length === 0) return null;
-    // The lines drawn: every one but the level limits folded into the tightest.
-    const keep = (_: unknown, i: number): boolean => plotted !== '' || !folded.hidden.has(i);
-    const shown = lineStyles.filter(keep);
-    const styled = {
-      lineColors: shown.map((l) => l.color),
-      lineWidth: shown.map((l) => l.width),
-      lineDash: shown.map((l) => l.dash),
-      // Where a leader must give way, a requirement keeps its leader longest, a physical limit least.
-      ...(plotted
-        ? {}
-        : {
-            linePriority: swept.checks
-              .filter(keep)
-              .map((r) => (r.kind === 'spec' ? 2 : r.kind === 'advisory' ? 1 : 0)),
-          }),
-      endLabels: shown.map((l) => l.label),
+    const common = {
       spans: uncalculated.map((u) => ({ ...u, lo: shownX(u.lo), hi: shownX(u.hi) })),
       // A param that is a pure number reads its ticks as its field reads it: a plain number.
       xPlain: !sweptConv && isPureNumberUnit(swept.unit),
+      plotAspect: PLOT_ASPECT,
     };
+    const styled = (shown: LineStyle[]) => ({
+      lineColors: shown.map((l) => l.color),
+      lineWidth: shown.map((l) => l.width),
+      lineDash: shown.map((l) => l.dash),
+      endLabels: shown.map((l) => l.label),
+    });
     // Drawn along the axis in the unit the param's field shows.
     const x = swept.x.map(shownX);
     // One named result: its own scale, a gap wherever a sample does not determine it.
@@ -1964,31 +1993,53 @@
             x,
             lines: [curve.y],
             lineLabels: [curve.name],
-            ...styled,
+            ...common,
+            ...styled(lineStyles),
             yPlain: isPureNumberUnit(curve.unit),
           }
         : null;
+    const checks = swept.checks;
+    const env = limits;
+    const pct = (m: readonly (number | null)[]) => m.map((v) => (v == null ? null : v * 100));
+    const name = (m: number | null): string => (m == null ? '' : seriesLabel(checks[physical[m]]));
+    // The limits' line is named at its end by the limit that binds there.
+    const lastBinding = env?.binding.findLast((b) => b != null) ?? null;
     return {
       x,
-      lines: swept.checks
-        .filter(keep)
-        .map((r) => r.marginPct.map((m) => (m == null ? null : m * 100))),
-      lineLabels: swept.checks.filter(keep).map(seriesLabel),
-      ...styled,
+      lines: drawnLines.map((d) => (d === 'limits' ? env!.values : pct(checks[d].marginPct))),
+      lineLabels: drawnLines.map((d) =>
+        d === 'limits' ? 'physical limits' : seriesLabel(checks[d]),
+      ),
+      endLabelText: drawnLines.map((d) =>
+        d === 'limits' ? name(lastBinding) || 'physical limits' : seriesLabel(checks[d]),
+      ),
+      ...common,
+      ...styled(drawnLines.map((d) => (d === 'limits' ? LIMITS_STYLE : lineStyles[d]))),
+      // Where a leader must give way, a requirement keeps its leader longest, the limits least.
+      linePriority: drawnLines.map((d) => (d === 'limits' ? 0 : checks[d].kind === 'spec' ? 2 : 1)),
       yRange: [-MARGIN_CLIP, MARGIN_CLIP],
-      // A margin cut at the edge of the view says so beside its name.
+      yStrips: { px: MARGIN_STRIP, unit: '%' },
+      // A margin past the cut says so beside its name.
       clipNotes: { above: `above ${MARGIN_CLIP}\u00a0%`, below: `below −${MARGIN_CLIP}\u00a0%` },
+      ...(env
+        ? {
+            envelope: {
+              line: 0,
+              members: physical.map((i) => ({
+                label: seriesLabel(checks[i]),
+                values: pct(checks[i].marginPct),
+              })),
+              binding: env.binding,
+            },
+          }
+        : {}),
     };
   });
   /** The key's groups, by kind (the chart draws its lines in the sheet's order of checks), each
    *  saying how its lines are drawn and what they do. */
   const KEY_GROUPS: readonly { kind: SheetCheck['kind']; label: string }[] = [
     { kind: 'spec', label: 'Requirements:' },
-    { kind: 'advisory', label: 'Advisory, dashed grey, never decide the verdict:' },
-    {
-      kind: 'physical',
-      label: 'Physical limits, thin ink; the level ones drawn as one line, the tightest:',
-    },
+    { kind: 'advisory', label: 'Advisory, dashed, never decide the verdict:' },
   ];
   /** Whether a line stays level across the sweep: it has a margin at every sample, and every one
    *  is the same, so the check does not depend on the swept param. */
@@ -2087,7 +2138,7 @@
   // The embedded uPlot chart, owned outside Svelte via the shared host: destroyed on
   // leaving sweep mode, refit in place on data edits, restyled on a theme/font change.
   let el: HTMLDivElement | undefined = $state();
-  chartHost({
+  const sweepChart = chartHost({
     el: () => el,
     data: () => chartData,
     active: () => active !== '' && !twoD,
@@ -2276,6 +2327,9 @@
         : d.polarity === 'p'
           ? 'pmos'
           : 'nmos';
+  /** The table a device is sized on: the device its block is bound to, else the sheet's own. */
+  const spiceTable = (d: NetlistDevice): string | undefined =>
+    d.device ? (bench.deviceOf(d.device)?.device ?? bindingModelName(d.device)) : primary?.device;
   /** The process the table a device is written from declares (its `# pdk:` header): the device
    *  its block is bound to, else the sheet's own; none for a device written under a generic name,
    *  which is not on a table of its own channel type. */
@@ -2320,13 +2374,14 @@
     const clashes = spiceNameClashes(net);
     if (clashes.length)
       return refused(
-        `SPICE reads node names without case, so ${clashes.map((g) => `the wires ${g.join(' and ')}`).join(', and ')} would be one node. Rename one of each in the sheet.`,
+        `SPICE reads node names without case, so ${clashes.map((g) => `nodes ${g.join(' and ')}`).join(', and ')} would be one node. Rename one of each in the sheet.`,
       );
     const generic = net.devices.filter((d) => !spiceNamed(d)).map((d) => d.path || 'the sheet');
     const corner = refKey?.corner;
     const temp = refKey?.temp;
     const options = {
       model: spiceModel,
+      table: spiceTable,
       pdk: spicePdk,
       ...(refKey ? { condition: condLabel(refKey) } : {}),
       ...(typeof corner === 'string' ? { corner } : {}),
@@ -2786,6 +2841,9 @@
         i.cause.kind === 'did-not-settle',
     ),
   );
+  /** Where the sheet's own axis-sign selector `name` takes its value from, in the result shown. */
+  const selectorOf = (name: string): SelectorSource | undefined =>
+    result?.selectors?.find((x) => x.name === name);
   function declareFromOffer(): void {
     const after = withList(null, listOf('bare', ''));
     declaredHere = { before: cfg, after: JSON.stringify(after) };
@@ -2804,14 +2862,20 @@
 {#snippet paramRow(p: SheetVar)}
   {@const key = `param:${p.name}`}
   {@const out = engineSolved(p) ? undefined : outsideMarks.get(p.name)}
+  <!-- An axis-sign selector a table sets shows the table's sign and takes no typing: the typed
+       value is never what the engine reads, so the field never shows it. -->
+  {@const sel = selectorOf(p.name)}
+  {@const fromTable = sel?.from === 'table'}
+  {@const locked = engineSolved(p) || fromTable}
   <!-- The field grows to its text, so a long unit (30 nV/sqrt(Hz)) is never cut. -->
-  {@const shown = notFound(p)
-    ? '—'
-    : fieldText(
-        engineSolved(p) ? (result?.values[p.name] ?? p.value) : p.value,
-        p.unit,
-        p.displayUnit,
-      )}
+  {@const shown =
+    notFound(p) || sel?.from === 'conflict'
+      ? '—'
+      : fieldText(
+          fromTable ? sel.value : engineSolved(p) ? (result?.values[p.name] ?? p.value) : p.value,
+          p.unit,
+          p.displayUnit,
+        )}
   <!-- The unit the field is read in: its display unit where it has one, spelled as a reader
        writes it beside the label (the field keeps the spelling it is typed in). -->
   {@const unitShown = shownUnit(p.unit, p.displayUnit) || undefined}
@@ -2847,15 +2911,18 @@
            A solve that did not land has nothing to show, so it reads "—". -->
       <input
         class="num"
-        class:solved={engineSolved(p)}
+        class:solved={locked}
         type="text"
         inputmode="text"
         spellcheck="false"
         aria-label="{paramLabel(p)}{unitShown ? ` (${unitShown})` : ''}"
-        readonly={engineSolved(p)}
-        tabindex={engineSolved(p) ? -1 : undefined}
+        readonly={locked}
+        aria-readonly={locked ? 'true' : undefined}
+        aria-describedby={sel ? `${panelUid}-sel-${p.name}` : undefined}
+        class:fromtable={fromTable}
+        tabindex={locked ? -1 : undefined}
         class:out={!!out}
-        title={solvedHelp(p)}
+        title={sel ? selectorText(sel) : solvedHelp(p)}
         use:fieldMark={p.value}
         value={shown}
         style:min-width="{shown.length + 2}ch"
@@ -2904,6 +2971,16 @@
           data-search={p.name}>solved · {searchText(r, p.unit)}</span
         >
       {/if}
+    {/if}
+    {#if sel}
+      <!-- Where the selector's value comes from: the table its devices read, the typed value where
+           no table records a direction, or tables that disagree. -->
+      <span
+        class="rng ssel"
+        id="{panelUid}-sel-{p.name}"
+        data-selector={p.name}
+        data-selector-from={sel.from}>{selectorText(sel)}</span
+      >
     {/if}
     {#if isSweepable(p)}
       {#if p.value < p.min || p.value > p.max}
@@ -4063,7 +4140,7 @@
         at={refKey ? condText(refKey) : ''}
       />
     {:else if sens}
-      <p class="feas">No hard check reports a finite margin to rank the knobs against.</p>
+      <p class="feas">No hard check reports a finite margin to rank the choices against.</p>
     {/if}
     {#if sens}
       <DecisionsView rows={sens} doc={cfg} />
@@ -4413,14 +4490,14 @@
 
       {#if delivered.length}
         <p class="sdelivered" title={CONTROL_HELP.deliveredCurrent} data-delivered>
-          current delivered at each fixed wire: {delivered
+          current delivered at each held node: {delivered
             .map((x) => `${x.wire}${UNIT_SPACE}${formatQuantity(x.current, 'A')}`)
             .join(' · ')}
         </p>
       {/if}
       {#if wireRows.length}
         <details class="swires" data-wires>
-          <summary title={CONTROL_HELP.wireLevels}>wire voltages</summary>
+          <summary title={CONTROL_HELP.wireLevels}>node voltages</summary>
           <table>
             <tbody>
               {#each wireRows as [w, l] (w)}
@@ -4439,7 +4516,7 @@
                   <td class="wname">{group.join(', ')}</td>
                   <td class="wlevel">—</td>
                   <td class="wvia"
-                    >not determined: no level the sheet sets reaches {group.length === 1
+                    >not determined: no node the sheet holds reaches {group.length === 1
                       ? 'it'
                       : 'them'}</td
                   >
@@ -4515,8 +4592,9 @@
             <b>{activeLabel}</b>{#if swept.range === 'checked'}; a corner line is each design’s
               worst margin at that corner{/if}.
           {/if}
-          Above 0 the check passes; requirements are in colour, advisory checks grey and dashed, physical
-          limits thin ink; the view is cut at ±{MARGIN_CLIP}&nbsp;%.
+          Above 0 the check passes. Requirements are in colour, advisory checks dashed; the physical limits
+          are one line, the tightest of them, hatched where it is below 0. Past ±{MARGIN_CLIP}&nbsp;%
+          a line runs on in a strip beyond the cut.
         </div>
       {/if}
       {#if rangeCount && swept.range !== 'checked'}
@@ -4551,7 +4629,7 @@
             ><i style={swatchStyle(lineStyles[0])}></i>{curve.name}</span
           >{:else}
           <span class="kzero" data-key-zero
-            ><i class="zsw"></i>&nbsp;the band at 0&nbsp;%: a check on its limit; above it, the
+            ><i class="zsw"></i>&nbsp;the pass line at 0&nbsp;%: a check on its limit; above it, the
             check passes</span
           >
           {#each KEY_GROUPS as g (g.kind)}
@@ -4572,9 +4650,7 @@
                     data-line-color={lineStyles[i]?.color}
                     data-level={flat ? '' : undefined}
                     title={flat ? `${seriesLabel(r)} does not move with ${active}` : undefined}
-                    data-folded={folded.hidden.has(i) ? '' : undefined}
-                    >{#if !folded.hidden.has(i)}<i style={swatchStyle(lineStyles[i])}></i>{/if}<span
-                      class="ktext"
+                    ><i style={swatchStyle(lineStyles[i])}></i><span class="ktext"
                       >{seriesLabel(r)}{#if flat}&nbsp;·&nbsp;level{/if}{#if clips}&nbsp;<span
                           class="kclip"
                           data-clip={clips}>·&nbsp;{clips}</span
@@ -4585,6 +4661,33 @@
               </span>
             {/if}
           {/each}
+          {#if physical.length}
+            {@const clips = limits
+              ? clipsOf(limits.values.map((v) => (v == null ? null : v / 100)))
+              : ''}
+            <!-- The physical limits are one entry, as they are one line. Hovering it (or the line)
+               draws each of them faintly, the binding one heavier, named with its value. -->
+            <span class="kgroup" data-key-group="physical">
+              <button
+                type="button"
+                class="kitem klimits"
+                data-line-kind="physical"
+                data-limits={physical.length}
+                data-line-color={LIMITS_STYLE.color}
+                title={physical.map((i) => seriesLabel(swept.checks[i])).join(', ')}
+                onmouseenter={() => sweepChart.adapter()?.showLimits(true)}
+                onmouseleave={() => sweepChart.adapter()?.showLimits(false)}
+                onfocus={() => sweepChart.adapter()?.showLimits(true)}
+                onblur={() => sweepChart.adapter()?.showLimits(false)}
+                ><i style={swatchStyle(LIMITS_STYLE)}></i><span class="ktext"
+                  >physical limits ({physical.length}){#if clips}&nbsp;<span
+                      class="kclip"
+                      data-clip={clips}>·&nbsp;{clips}</span
+                    >{/if}</span
+                ></button
+              >
+            </span>
+          {/if}
         {/if}
       </div>
       {#if uncalculated.length}
@@ -5191,6 +5294,12 @@
   .svar .num.solved {
     cursor: default;
   }
+  /* A selector a table sets is a reading, not a field: no edge, a sunken fill. */
+  .svar .num.fromtable {
+    border-color: transparent;
+    background: var(--sunk);
+    cursor: default;
+  }
   /* The slider is not a field: no box around it. */
   .svar .sld {
     flex: 0 1 3.5rem;
@@ -5202,8 +5311,12 @@
     background: none;
   }
   .ssearch,
-  .ssweep {
+  .ssweep,
+  .ssel {
     display: block;
+  }
+  .ssel {
+    white-space: normal;
   }
   .pnote {
     display: block;
@@ -5871,10 +5984,10 @@
     gap: 0.1rem 0.2rem;
     min-width: 0;
   }
+  /* The chart sets its own height: its plot a third of its width, between 320 and 480 px. */
   .pchart {
     grid-column: 2;
     grid-row: 1;
-    height: 220px;
     min-width: 0;
   }
   .scy {
@@ -5939,6 +6052,14 @@
   }
   .kclip {
     color: var(--muted);
+  }
+  /* The physical limits' entry is a button only so that it can be hovered and focused. */
+  .klimits {
+    font: inherit;
+    background: none;
+    border: 0;
+    padding: 0;
+    cursor: default;
   }
   .kitem i {
     flex: none;

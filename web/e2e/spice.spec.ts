@@ -38,16 +38,18 @@ test('SPICE export: the 5T OTA is written as a netlist with its verdict, copied 
   const pre = dlg.locator('[data-spice-text]');
   await expect(pre).toContainText('* 5T OTA, sized on characterization tables');
   await expect(pre).toContainText(`* verdict: ${verdict}`);
-  // The header: the title, the condition, the verdict, and why the cards take no process's form
-  // (the demo tables declare none); the intro line spells the count.
+  // The header: the title, the condition, the verdict, the table every block is sized on (the
+  // p-channel blocks, bound to no device, read the sheet's own), and why the cards take no
+  // process's form (the demo tables declare none); the intro line spells the count.
   const head = (await pre.innerText()).split('\n');
-  expect(head.slice(1, 4)).toEqual([
+  expect(head.slice(1, 5)).toEqual([
     '* condition tt',
     `* verdict: ${verdict}`,
+    '* tables: nmos_demo (bias, tail, in, ldr, inr, ld)',
     '* process: the tables declare none (no # pdk: header), so each transistor is a',
   ]);
   // The condition's temperature, then the cards.
-  expect(head.slice(5, 7)).toEqual(['.temp 27', expect.stringMatching(/^Mbias /)]);
+  expect(head.slice(6, 8)).toEqual(['.temp 27', expect.stringMatching(/^Mbias /)]);
   await expect(dlg.locator('[data-spice-intro]')).toContainText(
     'Six transistors on the nmos_demo tables at tt.',
   );

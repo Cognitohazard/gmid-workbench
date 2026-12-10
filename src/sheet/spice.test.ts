@@ -17,6 +17,7 @@ import {
 import { parseEng } from '../units';
 import { REFS, sheet, table } from './library.fixtures';
 import type { SheetDoc, SheetResult } from './types';
+import type { NetlistDevice } from './spice';
 
 const run = (path: string): { doc: SheetDoc; res: SheetResult } => {
   const doc = resolveSheetRefs(sheet(path), REFS).doc;
@@ -24,7 +25,7 @@ const run = (path: string): { doc: SheetDoc; res: SheetResult } => {
 };
 
 describe('sizedNetlist', () => {
-  it('lists every device of a composed sheet on the top sheet’s wires, with the sizing’s geometry', () => {
+  it('lists every device of a composed sheet on the top sheet’s nodes, with the sizing’s geometry', () => {
     const { doc, res } = run('otas/five-transistor-ota.json');
     const net = sizedNetlist(doc, res);
     expect(net.circuit).toBe(true);
@@ -88,7 +89,7 @@ describe('sizedNetlist', () => {
     expect(net.wiring?.state).toBe(res.nodes!.state);
   });
 
-  it('names a grandchild’s internal wire behind both block names, and places a list once per member', () => {
+  it('names a grandchild’s internal node behind both block names, and places a list once per member', () => {
     const { doc, res } = run('otas/telescopic-cascode-ota.json');
     const net = sizedNetlist(doc, res);
     const base = net.devices.find((d) => d.path === 'cbn.base')!;
@@ -100,7 +101,7 @@ describe('sizedNetlist', () => {
     expect(inp.placements.map((p) => p.d)).toEqual(['outn', 'outp']);
   });
 
-  it('finds wires whose names differ only in letter case', () => {
+  it('finds nodes whose names differ only in letter case', () => {
     const { doc, res } = run('otas/five-transistor-ota.json');
     const net = sizedNetlist(doc, res);
     expect(spiceNameClashes(net)).toEqual([]);
@@ -186,16 +187,24 @@ describe('spiceText', () => {
   it('writes the 5T OTA so that every card reads back to the record it was written from', () => {
     const { doc, res } = run('otas/five-transistor-ota.json');
     const net = sizedNetlist(doc, res);
-    const text = spiceText(net, { condition: 'tt' });
-    // The header: the title, the condition, the verdict, and why the cards take no process's form.
-    expect(text.split('\n').slice(0, 5)).toEqual([
+    // The p-channel blocks on a table of their own, as when they are bound to a p device.
+    const tableOf = (d: NetlistDevice): string => (d.polarity === 'p' ? 'pmos_demo' : 'nmos_demo');
+    const text = spiceText(net, { condition: 'tt', table: tableOf });
+    // The header: the title, the condition, the verdict, every table read with the blocks it
+    // sizes, and why the cards take no process's form.
+    expect(text.split('\n').slice(0, 6)).toEqual([
       '* 5T OTA, sized on characterization tables',
       '* condition tt',
       `* verdict: ${net.verdict}`,
+      '* tables: nmos_demo (bias, tail, in, inr); pmos_demo (ldr, ld)',
       '* process: the tables declare none (no # pdk: header), so each transistor is a',
       '*   generic M card and no models are loaded: include the models they name',
     ]);
-    expect(text.split('\n')[5]).toMatch(/^Mbias /);
+    expect(text.split('\n')[6]).toMatch(/^Mbias /);
+    // Every table a device reads is named, one table or several.
+    expect(spiceText(net, { table: () => 'nmos_demo' })).toContain(
+      '* tables: nmos_demo (bias, tail, in, ldr, inr, ld)',
+    );
     expect(text).toMatch(/^[\x20-\x7e\n]*$/);
     expect(
       Math.max(

@@ -1,6 +1,6 @@
 {
   "title": "Degenerated current mirror",
-  "description": "A source-degenerated current mirror: each leg puts a resistor in series with the source. Degeneration does two things. It raises the output resistance by the local-feedback factor $(1 + (g_m + g_{mb})*R_s)$ — the resistor sits in the source, so the source-body generator feeds back through it exactly as $g_m$ does — so the output current holds steadier against the output node voltage. And it improves matching: a threshold mismatch now competes with the IR drop across $R_s$, so its effect on the current divides by $(1 + (g_m + g_{mb})*R_s)$; the threshold generator sits at the gate, so only $g_m$ converts it to a current — but the source lift it causes feeds back through both source-referred generators, so the same $(g_m + g_{mb})$ factor divides it. The price is headroom, the resistor drops $I*R_s$ that the output node must clear on top of the device saturation voltage. Both legs are arranged to drop the same $I_{in}*R_s$ at the target ratio (the K-times output leg uses $R_s/K$), so the two source nodes would sit at one potential if the output leg carried exactly $K*I_{in}$. It does not: the output device sits at a different drain voltage from the diode-connected reference, so it carries a little more or less, and its resistor drops that current times $R_s/K$. So the output device's source is solved, not typed: it is the node at which the device's own current, through $R_s/K$, drops exactly that node voltage. The output device shares the reference's gate wire, so its gate-source voltage is the reference's gate (its diode drop above its own lifted source) less that node, and its source-body bias is the node. That is the degeneration feedback acting on the systematic error itself: a current above target lifts the source, which takes gate-source voltage away and pulls the current back, so the systematic-error equation reads the drain-voltage mismatch divided by roughly the local-feedback factor. The matching-improvement formula is exact only where threshold mismatch dominates; the LUT $g_{ds}$ and Pelgrom spread are the ground truth these equations annotate. Both gates sit on the reference's diode node, so no gate is a port; the output node is held at $V_{out}$, and the supply the reference's ideal source draws from is a port.",
+  "description": "A source-degenerated current mirror: each leg puts a resistor in series with the source. Degeneration does two things. It raises the output resistance by the local-feedback factor $(1 + (g_m + g_{mb})*R_s)$ — the resistor sits in the source, so the source-body generator feeds back through it exactly as $g_m$ does — so the output current holds steadier against the output node voltage. And it improves matching: a threshold mismatch now competes with the IR drop across $R_s$, so its effect on the current divides by $(1 + (g_m + g_{mb})*R_s)$; the threshold generator sits at the gate, so only $g_m$ converts it to a current — but the source lift it causes feeds back through both source-referred generators, so the same $(g_m + g_{mb})$ factor divides it. The price is headroom, the resistor drops $I*R_s$ that the output node must clear on top of the device saturation voltage. Both legs are arranged to drop the same $I_{in}*R_s$ at the target ratio (the K-times output leg uses $R_s/K$), so the two source nodes would sit at one potential if the output leg carried exactly $K*I_{in}$. It does not: the output device sits at a different drain voltage from the diode-connected reference, so it carries a little more or less, and its resistor drops that current times $R_s/K$. So the output device's source is solved, not typed: it is the node at which the device's own current, through $R_s/K$, drops exactly that node voltage. The output device shares the reference's gate node, so its gate-source voltage is the reference's gate (its diode drop above its own lifted source) less that node, and its source-body bias is the node. That is the degeneration feedback acting on the systematic error itself: a current above target lifts the source, which takes gate-source voltage away and pulls the current back, so the systematic-error equation reads the drain-voltage mismatch divided by roughly the local-feedback factor. The matching-improvement formula is exact only where threshold mismatch dominates; the LUT $g_{ds}$ and Pelgrom spread are the ground truth these equations annotate. Both gates sit on the reference's diode node, so no gate is a port; the output node is held at $V_{out}$, and the supply the reference's ideal source draws from is a port.",
   "polarity": "n",
   "params": [
     {
@@ -36,18 +36,18 @@
     },
     {
       "name": "V_out",
-      "label": "output level",
+      "label": "output voltage",
       "value": 0.9,
       "min": 0.05,
       "max": 1.6,
       "unit": "V",
       "role": "spec",
-      "note": "DC level of the node the mirror serves",
+      "note": "DC voltage of the node the mirror serves",
       "class": "independent"
     },
     {
       "name": "k_s",
-      "label": "source level ratio",
+      "label": "source voltage ratio",
       "value": 1,
       "min": 0,
       "max": 2,
@@ -196,7 +196,7 @@
       "name": "V_s",
       "expr": "k_s*V_deg",
       "unit": "V",
-      "note": "the output device's source node, in volts: the solved multiple of the reference leg's drop. It is the output device's body bias, the shared gate less it is its gate-source voltage, and the output level less it is its drain-source voltage. With the multiple solved it is the output device's current times R_s_out"
+      "note": "the output device's source node, in volts: the solved multiple of the reference leg's drop. It is the output device's body bias, the shared gate less it is its gate-source voltage, and the output voltage less it is its drain-source voltage. With the multiple solved it is the output device's current times R_s_out"
     },
     {
       "name": "k_src",

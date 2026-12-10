@@ -100,8 +100,8 @@ describe('the operating point of each device', () => {
   });
 });
 
-describe('the current delivered at each held wire', () => {
-  it('is what the source holding the wire delivers, at a held wire every current leaves or enters', () => {
+describe('the current delivered at each held node', () => {
+  it('is what the source holding the node delivers, at a held node every current leaves or enters', () => {
     const res = runSheet(fiveT, table, undefined, REFS);
     const balance = res.nodes?.balance ?? [];
     const at = (w: string) => balance.find((b) => b.wire === w)!;
@@ -120,7 +120,7 @@ describe('the current delivered at each held wire', () => {
     expect(at('vdd').delivered!).toBeCloseTo(id('tail') + id('bias'), 12);
   });
 
-  it('sums to zero over the held wires of a sheet whose wires all balance', () => {
+  it('sums to zero over the held nodes of a sheet whose nodes all balance', () => {
     // The gain-boosted cascode holds vdd, ground and the booster's output `bo`; every current
     // the sources deliver returns through one of them.
     const doc = loadLibrary().find((s) => s.file === 'otas/gain-boosted-cascode-ota.json')!.doc;

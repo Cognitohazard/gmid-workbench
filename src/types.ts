@@ -220,6 +220,13 @@ export interface NetlistAbout {
   readonly devices?: readonly string[];
   /** For a selector the table contradicts: the param. */
   readonly param?: string;
+  /** For a selector whose devices are sized on tables whose vgs axes run opposite ways: each such
+   *  device, its table, and that table's direction. */
+  readonly tables?: readonly {
+    readonly device: string;
+    readonly table: string;
+    readonly sign: 1 | -1;
+  }[];
   /** For a diode flag the wires contradict: the flag as the givens state it. */
   readonly diodeFlag?: boolean;
   /** For a level the sheet gives a wire that cannot hold it: the level, as written. */

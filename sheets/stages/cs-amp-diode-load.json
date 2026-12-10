@@ -1,6 +1,6 @@
 {
   "title": "CS amp, diode-connected load",
-  "description": "Common-source stage with a diode-connected transistor as the load. The load's low-impedance $\\approx 1/g_m$ sets a gain that is a ratio of transconductances, $A_v = g_{m,in}/(g_{m,load} + g_{ds,in} + g_{ds,load})$, which is well-controlled across process and temperature - the classic teaching load. Both devices are blocks (pick the load's device from a table of the opposite polarity): the input device is sized first, from the bandwidth spec, and the load reads the current it lands on, so the branch current is typed once. Because the load is diode-connected, its drain-source voltage equals its own gate-source voltage, so its givens and its wiring declare the connection and the table is read along that diagonal - there is no drop to estimate, and no polarity knob to set, since the diagonal follows whichever sign convention the table itself uses. The output DC level sits one load $V_{GS}$ below the supply, and it is the one value the sheet solves: the input device's drain sits there, and the load's drop depends on the current the input device sets, so the engine searches for the level at which the two agree. The input gate is a port: the stage that drives it supplies its signal and its DC level, which is the gate-source voltage the sizing lands on.",
+  "description": "Common-source stage with a diode-connected transistor as the load. The load's low-impedance $\\approx 1/g_m$ sets a gain that is a ratio of transconductances, $A_v = g_{m,in}/(g_{m,load} + g_{ds,in} + g_{ds,load})$, which is well-controlled across process and temperature - the classic teaching load. Both devices are blocks (pick the load's device from a table of the opposite polarity): the input device is sized first, from the bandwidth spec, and the load reads the current it lands on, so the branch current is typed once. Because the load is diode-connected, its drain-source voltage equals its own gate-source voltage, so its givens and its wiring declare the connection and the table is read along that diagonal - there is no drop to estimate, and no polarity choice to set, since the diagonal follows whichever sign convention the table itself uses. The output DC voltage sits one load $V_{GS}$ below the supply, and it is the one value the sheet solves: the input device's drain sits there, and the load's drop depends on the current the input device sets, so the engine searches for the voltage at which the two agree. The input gate is a port: the stage that drives it supplies its signal and its DC voltage, which is the gate-source voltage the sizing lands on.",
   "polarity": "n",
   "params": [
     {
@@ -104,14 +104,14 @@
     },
     {
       "name": "V_out",
-      "label": "output level",
+      "label": "output voltage",
       "value": 1.13,
       "min": 0,
       "max": 1.8,
       "unit": "V",
       "role": "choice",
       "solveFor": "VDD - abs(load__vgs)",
-      "note": "output DC level, one diode drop below the supply, and the one value this sheet solves. Solved, not set: the input device's drain-source voltage is this level, the diode load carries the current that device sets, and the load's own gate-source voltage at that current puts the output one drop below the supply. The engine searches for the level at which the two agree; the stored value is never read. The search range is the circuit's: the output lies between its two neighbours, ground and the 1.8 V supply, and where the supply moves the wiring reads the range from the wires themselves (the load's source is on vdd)"
+      "note": "output DC voltage, one diode drop below the supply, and the one value this sheet solves. Solved, not set: the input device's drain-source voltage is this voltage, the diode load carries the current that device sets, and the load's own gate-source voltage at that current puts the output one drop below the supply. The engine searches for the voltage at which the two agree; the stored value is never read. The search range is the circuit's: the output lies between its two neighbours, ground and the 1.8 V supply, and where the supply moves the wiring reads the range from the nodes themselves (the load's source is on vdd)"
     }
   ],
   "blocks": [
@@ -119,7 +119,7 @@
       "name": "in",
       "doc": {
         "title": "Common-source input device",
-        "description": "The input device. Its transconductance is set from the bandwidth spec and its inversion level by the efficiency knob, so the branch current follows from the two, and the diode-connected device in series reads that current. Its drain is the output, one gate-source drop of that device below the supply. It exposes its transconductance, output conductance, drain current, gate capacitance, channel-noise density and width.",
+        "description": "The input device. Its transconductance is set from the bandwidth spec and its inversion level by the efficiency choice, so the branch current follows from the two, and the diode-connected device in series reads that current. Its drain is the output, one gate-source drop of that device below the supply. It exposes its transconductance, output conductance, drain current, gate capacitance, channel-noise density and width.",
         "polarity": "n",
         "params": [
           { "name": "gm_i", "label": "input gm", "value": 1.5708e-4, "unit": "S", "role": "spec" },
@@ -167,7 +167,7 @@
       "name": "load",
       "doc": {
         "title": "Diode-connected load device",
-        "description": "One device diode-connected (gate tied to drain), so its vds equals its vgs. Carries the stage current, exposing its transconductance (which sets the gain and the output level), its output conductance, its gate-source drop and its width.",
+        "description": "One device diode-connected (gate tied to drain), so its vds equals its vgs. Carries the stage current, exposing its transconductance (which sets the gain and the output voltage), its output conductance, its gate-source drop and its width.",
         "polarity": "p",
         "params": [
           {

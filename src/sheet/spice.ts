@@ -387,6 +387,9 @@ export interface SpiceTextOptions {
    *  for a table that declares none. Where every device's table names one process this export
    *  knows, the devices are written in that process's form and its models are loaded. */
   readonly pdk?: (d: NetlistDevice) => string | undefined;
+  /** The table a device is sized on, as the header names it: the device it is bound through,
+   *  else the one the run was given. By default the device id it is bound through, or none. */
+  readonly table?: (d: NetlistDevice) => string | undefined;
   /** The condition the design was sized at, for the header. */
   readonly condition?: string;
   /** That condition's corner: the process library is loaded at it. */
@@ -545,6 +548,19 @@ function currentDirections(net: SizedNetlist): Map<string, Set<number>> {
   return out;
 }
 
+/** The header's line naming every table the netlist's devices are sized on, each with the blocks
+ *  it sizes, in the sheet's block order; a device whose table is not named is listed as such. */
+function tablesRead(net: SizedNetlist, opts: SpiceTextOptions): string {
+  const tableOf = opts.table ?? ((d: NetlistDevice) => d.device);
+  const by = new Map<string, string[]>();
+  for (const d of net.devices) {
+    const t = tableOf(d)?.trim() || 'a table not named';
+    by.set(t, [...(by.get(t) ?? []), d.path || 'the sheet']);
+  }
+  if (!by.size) return 'tables: none, as no device is sized';
+  return `tables: ${[...by].map(([t, ps]) => `${t} (${ps.join(', ')})`).join('; ')}`;
+}
+
 /** The process every sized device's table declares, where the cards can be written in its form;
  *  otherwise what the header says about it. */
 function processOf(
@@ -580,7 +596,8 @@ function processOf(
  * The sized netlist written as an ngspice netlist, for a simulator to confirm in one run. ASCII
  * only.
  *
- * - The header: the title, the condition (where given) and the verdict. Where the devices cannot
+ * - The header: the title, the condition (where given), the verdict, and every table the devices
+ *   are sized on with the blocks each sizes. Where the devices cannot
  *   be written in a process's form, a line says why.
  * - The models: where every sized device's table declares one process this export knows
  *   (spiceprocess.ts), its library at the condition's corner, by paths under PDK_ROOT that ngspice
@@ -599,7 +616,7 @@ function processOf(
  *   balance, current reaches it from both directions, as at an output between an n and a p drain).
  *   A source there would fight the circuit, so the level is a comment instead. A port with no level
  *   is a comment.
- * - A held wire the sheet says feedback outside it holds (`feedback`) is held by a loop that
+ * - A held node the sheet says feedback outside it holds (`feedback`) is held by a loop that
  *   stands for that feedback: the port it names sits at its own level plus a large gain times the
  *   wire's departure from its level, read through an inductor and a capacitor large enough that
  *   the loop is closed at DC and open at any frequency the sweep reaches. A comment says it is the
@@ -624,6 +641,7 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
     ...comment(`${net.title}, sized on characterization tables`),
     ...(opts.condition ? comment(`condition ${opts.condition}`) : []),
     ...comment(`verdict: ${opts.verdict ?? net.verdict}`),
+    ...(net.circuit ? comment(tablesRead(net, opts)) : []),
     ...(processNote ? comment(processNote) : []),
   ];
   if (!net.circuit)
@@ -748,7 +766,7 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
   for (const f of net.feedback)
     if (!loops.includes(f))
       note(
-        `the sheet says feedback through ${f.input} holds ${f.wire}, but ${levelOf(f.wire) === undefined ? f.wire : f.input} has no level, so no loop is written`,
+        `the sheet says feedback through ${f.input} holds ${f.wire}, but ${levelOf(f.wire) === undefined ? f.wire : f.input} has no voltage, so no loop is written`,
       );
   const looped = new Set(loops.flatMap((f) => [f.wire, f.input]));
 
@@ -759,7 +777,7 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
   const source = (w: string, level: number | undefined, what: string, port: boolean): void => {
     if (w === GROUND || sourced.has(w) || looped.has(w)) return;
     sourced.add(w);
-    if (level === undefined) note(`${w} is ${what}, with no level to hold it at`);
+    if (level === undefined) note(`${w} is ${what}, with no voltage to hold it at`);
     else if (driven(w))
       note(
         `${w} is ${what} at ${formatQuantity(level, 'V', 6)}; the circuit balances its current, so no source is written` +
@@ -786,7 +804,7 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
       `${w} is held at ${formatQuantity(lw, 'V', 6)} by feedback outside the sheet, through ` +
         `${x}: the sheet's assumption. This loop stands for it: it holds ${w} there at DC and ` +
         `opens at AC, where ${x} is at ground. A rise at ${w} raises ${x}, so the loop is ` +
-        `negative only where ${x} is the inverting input: if .op leaves ${w} away from its level, ` +
+        `negative only where ${x} is the inverting input: if .op leaves ${w} away from its voltage, ` +
         `check the input the sheet names.`,
     );
     body.push(

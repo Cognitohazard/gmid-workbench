@@ -66,7 +66,7 @@ describe('what the proposal infers, and how sure it is', () => {
     ]);
   });
 
-  it('marks a lone diode, joined to nothing else, certain — and a wire nothing names unknown', () => {
+  it('marks a lone diode, joined to nothing else, certain — and a node nothing names unknown', () => {
     const lone: SheetDoc = { ...doc, givens: { L: '1e-6', id: 'I', gm_id: '8', vds: '0.6' } };
     const p = proposeWiring(lone);
     expect(markOf(p, 'ref', 'd')).toBe('certain');
@@ -95,7 +95,7 @@ describe('what the proposal infers, and how sure it is', () => {
     expect(r.nodes!.findings).toBe(1);
     expect(
       r.warnings.some((w) =>
-        w.message.startsWith(`the currents at wire "${wireOf(p, 'ref', 'd')}" do not balance`),
+        w.message.startsWith(`the currents at node ${wireOf(p, 'ref', 'd')} do not balance`),
       ),
     ).toBe(true);
   });
@@ -295,11 +295,11 @@ describe('the drafts for library sheets', () => {
       ['vdd', 'VDD', 'held'],
     ]);
     expect(p.notes).toContain(
-      'wire "out_dc" is held at V_out_dc, and currents arrive and leave there: the check will report ' +
-        'the current at that wire, as what an ideal source holding it supplies',
+      'node out_dc is held at V_out_dc, and currents arrive and leave there: the check will report ' +
+        'the current at that node, as what an ideal source holding it supplies',
     );
-    expect(p.notes.some((n) => n.startsWith('wire "vdd" is held'))).toBe(false);
-    expect(p.notes.some((n) => n.includes('wire "tail" sits at V_tail, which is derived'))).toBe(
+    expect(p.notes.some((n) => n.startsWith('node vdd is held'))).toBe(false);
+    expect(p.notes.some((n) => n.includes('node tail sits at V_tail, which is derived'))).toBe(
       true,
     );
     expect(p.selectors).toEqual([{ at: '', param: 'ld_sign' }]);
@@ -334,7 +334,7 @@ describe('the drafts for library sheets', () => {
     // out: vds = k_x*ref__vgs is one value but not a bare name or number, so it places nothing.
     expect(markOf(p, 'out', 'd')).toBe('unknown');
     expect(p.notes).toContain(
-      '"out": vds = k_x*ref__vgs is not a difference of two levels, so where its drain and source ' +
+      '"out": vds = k_x*ref__vgs is not a difference of two node voltages, so where its drain and source ' +
         'sit is left for the author',
     );
     expect(p.levels.map((l) => [l.wire, l.expr])).toEqual([['out', 'V_out']]);
@@ -363,7 +363,7 @@ describe('the drafts for library sheets', () => {
     expect(wireOf(p, 'givens', 's')).not.toBe('gnd');
     expect(markOf(p, 'givens', 's')).not.toBe('certain');
     expect(p.notes).toContain(
-      "this sheet's own device: vds = VDD - V_in + vgs_est is not a difference of two levels, so " +
+      "this sheet's own device: vds = VDD - V_in + vgs_est is not a difference of two node voltages, so " +
         'where its drain and source sit is left for the author',
     );
   });
@@ -576,7 +576,7 @@ describe('a sheet that composes sub-sheets of devices', () => {
     checks: [],
   };
 
-  it('drafts the sub-sheet, and maps its node onto the wire the parent writes at the same level', () => {
+  it('drafts the sub-sheet, and maps its node onto the node the parent holds at the same voltage', () => {
     const p = proposeWiring(top);
     // Inside the branch: the two devices stack on its node, and the upper one's drain sits at the
     // supply the branch is handed — a part split out of the device's own vds, read through the

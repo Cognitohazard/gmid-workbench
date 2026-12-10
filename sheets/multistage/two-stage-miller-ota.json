@@ -1,6 +1,6 @@
 {
   "title": "Two-stage Miller OTA",
-  "description": "The classic two-stage Miller operational transconductance amplifier: a differential input stage (input pair + current-mirror load) driving a common-source second stage, with a compensation capacitor $C_c$ bridging the second stage (Miller pole-splitting). $C_c$ is the compensation knob: it sets the dominant pole and hence the unity-gain bandwidth GBW = $g_{m1}/(2*\\pi*C_c)$. The feedforward path through $C_c$ creates a right-half-plane zero $z = g_{m2}/C_c$ that erodes phase; the $R_z = 1/g_{m2}$ nulling resistor removes it. The phase-margin and second-pole equations are ESTIMATE-grade small-signal approximations for sizing intuition — the simulator owns stability sign-off. The first stage is drawn with both of its sides, because they do not sit at the same voltages. On the diode side the mirror device's drain is its own gate, one diode drop below the supply. On the output side the mirror's output device and the pair's output-side device share a drain that is the second stage's gate, so it sits one second-stage $V_{GS}$ below the supply instead. The stage is drawn at rest, as the feedback around the amplifier holds it: the output, and with it the second stage's gate, sits where the loop puts it, and the two inputs sit apart by whatever offset that takes. The currents are stated the way the circuit sets them: the bias reference is programmed with $I_1$, the tail device shares that reference's gate and width, the two input devices are one width and carry what the tail delivers between them, each its own share, and the second stage carries what its load delivers: the load is a second mirror output of the same reference, on its gate at $K_2$ times its width, so the stage-2 current is $K_2 I_1$ less that mirror's drain-voltage error, and the second-stage device is handed it. The mirror's output device is tied to its diode-side partner — the same width at the same gate-source voltage — and its current is read from the table at its own drain voltage. The share is solved, by a design constraint, so that the currents at the stage-1 output balance: the pair's output-side device takes exactly what the mirror's output device returns. Wherever the two levels differ, the two input devices then need different gate-source voltages for their currents, and the systematic-offset equation reports that difference directly. Entered from the COMMON MODE like the 5T: the input pair's tail node is solved by a second design constraint so the produced $CM_{in}$, the tail node plus the mean of the two gate-source voltages, equals $CM_{dc}$, fixing the pair's body bias and both drain-source voltages outright. Every bias gate is drawn — the tail device and the second-stage load on the bias reference's gate, the mirror's output device on its diode side's — so the only ports are the two input gates, which the application drives. On the demo NMOS table every device sizes against the same data, so the sign params stay at +1.",
+  "description": "The classic two-stage Miller operational transconductance amplifier: a differential input stage (input pair + current-mirror load) driving a common-source second stage, with a compensation capacitor $C_c$ bridging the second stage (Miller pole-splitting). $C_c$ is the compensation choice: it sets the dominant pole and hence the unity-gain bandwidth GBW = $g_{m1}/(2*\\pi*C_c)$. The feedforward path through $C_c$ creates a right-half-plane zero $z = g_{m2}/C_c$ that erodes phase; the $R_z = 1/g_{m2}$ nulling resistor removes it. The phase-margin and second-pole equations are ESTIMATE-grade small-signal approximations for sizing intuition — the simulator owns stability sign-off. The first stage is drawn with both of its sides, because they do not sit at the same voltages. On the diode side the mirror device's drain is its own gate, one diode drop below the supply. On the output side the mirror's output device and the pair's output-side device share a drain that is the second stage's gate, so it sits one second-stage $V_{GS}$ below the supply instead. The stage is drawn at rest, as the feedback around the amplifier holds it: the output, and with it the second stage's gate, sits where the loop puts it, and the two inputs sit apart by whatever offset that takes. The currents are stated the way the circuit sets them: the bias reference is programmed with $I_1$, the tail device shares that reference's gate and width, the two input devices are one width and carry what the tail delivers between them, each its own share, and the second stage carries what its load delivers: the load is a second mirror output of the same reference, on its gate at $K_2$ times its width, so the stage-2 current is $K_2 I_1$ less that mirror's drain-voltage error, and the second-stage device is handed it. The mirror's output device is tied to its diode-side partner — the same width at the same gate-source voltage — and its current is read from the table at its own drain voltage. The share is solved, by a design constraint, so that the currents at the stage-1 output balance: the pair's output-side device takes exactly what the mirror's output device returns. Wherever the two voltages differ, the two input devices then need different gate-source voltages for their currents, and the systematic-offset equation reports that difference directly. Entered from the COMMON MODE like the 5T: the input pair's tail node is solved by a second design constraint so the produced $CM_{in}$, the tail node plus the mean of the two gate-source voltages, equals $CM_{dc}$, fixing the pair's body bias and both drain-source voltages outright. Every bias gate is drawn — the tail device and the second-stage load on the bias reference's gate, the mirror's output device on its diode side's — so the only ports are the two input gates, which the application drives. On the demo NMOS table every device sizes against the same data, so the sign params stay at +1.",
   "polarity": "n",
   "params": [
     {
@@ -81,7 +81,7 @@
       "unit": "V",
       "role": "choice",
       "designConstraint": { "lhs": "CM_in", "rhs": "CM_dc" },
-      "note": "the input pair's tail node. Solved rather than set: searched between min and max (the range it is searched in, not slider bounds) until the produced common mode equals CM_dc. Fixes the pair's body bias and both of its drain-source voltages in one stroke, and it is the tail device's drain-source voltage, so it also sets the current the tail delivers. An end of the range where the relation does not evaluate is stepped inward silently, and the searched range is reported only if the search then fails. On a process whose PMOS diode eats most of the rail, the top of the range leaves the diode-side input device almost no drain-source voltage under the mirror diode drop; raising gm_id_ld1 (a smaller diode drop) is the knob that gives it room"
+      "note": "the input pair's tail node. Solved rather than set: searched between min and max (the range it is searched in, not slider bounds) until the produced common mode equals CM_dc. Fixes the pair's body bias and both of its drain-source voltages in one stroke, and it is the tail device's drain-source voltage, so it also sets the current the tail delivers. An end of the range where the relation does not evaluate is stepped inward silently, and the searched range is reported only if the search then fails. On a process whose PMOS diode eats most of the rail, the top of the range leaves the diode-side input device almost no drain-source voltage under the mirror diode drop; raising gm_id_ld1 (a smaller diode drop) is the choice that gives it room"
     },
     {
       "name": "Cc",
@@ -204,13 +204,13 @@
     },
     {
       "name": "V_out2",
-      "label": "stage-2 output level",
+      "label": "stage-2 output voltage",
       "value": 0.9,
       "min": 0.6,
       "max": 1.2,
       "unit": "V",
       "role": "choice",
-      "note": "stage-2 output DC level; sets both stage-2 devices' vds. The stage-2 device and its current-source load meet at a high-impedance output that nothing on this sheet holds; the feedback the application closes around the amplifier holds it here",
+      "note": "stage-2 output DC voltage; sets both stage-2 devices' vds. The stage-2 device and its current-source load meet at a high-impedance output that nothing on this sheet holds; the feedback the application closes around the amplifier holds it here",
       "class": "independent"
     },
     {
@@ -268,7 +268,7 @@
             "value": 0.6,
             "unit": "V",
             "role": "spec",
-            "note": "the bias reference's gate voltage — the gate wire the two share"
+            "note": "the bias reference's gate voltage — the gate node the two share"
           },
           { "name": "Lx", "label": "length", "value": 0.5e-6, "unit": "m", "role": "choice" },
           {
@@ -327,7 +327,7 @@
       "name": "s2",
       "doc": {
         "title": "Stage-2 common-source device",
-        "description": "The second-stage gain device carrying the full stage-2 current — what its load delivers — at the output DC level. Its gm sets the RHP zero, the second pole, and the nulling resistor; its gate capacitance dominates the stage-1 output node cap.",
+        "description": "The second-stage gain device carrying the full stage-2 current — what its load delivers — at the output DC voltage. Its gm sets the RHP zero, the second pole, and the nulling resistor; its gate capacitance dominates the stage-1 output node cap.",
         "polarity": "p",
         "params": [
           { "name": "Ix", "label": "current", "value": 60e-6, "unit": "A", "role": "spec" },
@@ -369,7 +369,7 @@
       "name": "ld1o",
       "doc": {
         "title": "Stage-1 mirror-load device, output side",
-        "description": "The output side of the stage-1 mirror load, on the diode side's gate at the diode side's width. Its drain is the stage-1 output, and that node is the second stage's gate, so this device sits one second-stage $V_{GS}$ below the supply rather than one diode drop. Its current is read off the table at that drain voltage rather than typed: wherever the two levels differ it is not the diode side's current, and the difference is part of the systematic offset the sheet reports. Its output conductance loads the first-stage gain.",
+        "description": "The output side of the stage-1 mirror load, on the diode side's gate at the diode side's width. Its drain is the stage-1 output, and that node is the second stage's gate, so this device sits one second-stage $V_{GS}$ below the supply rather than one diode drop. Its current is read off the table at that drain voltage rather than typed: wherever the two voltages differ it is not the diode side's current, and the difference is part of the systematic offset the sheet reports. Its output conductance loads the first-stage gain.",
         "polarity": "p",
         "params": [
           {
@@ -543,7 +543,7 @@
       "name": "CM_in",
       "expr": "V_tail + (ino__vgs + in__vgs)/2",
       "unit": "V",
-      "note": "the input common mode this bias produces — an OUTPUT here, not a setting: the tail node plus the mean of the two input devices' gate-source voltages, the level the two inputs sit about. It rises monotonically with the tail node, so the design constraint that places the tail node from CM_dc is a well-posed one-unknown search"
+      "note": "the input common mode this bias produces — an OUTPUT here, not a setting: the tail node plus the mean of the two input devices' gate-source voltages, the voltage the two inputs sit about. It rises monotonically with the tail node, so the design constraint that places the tail node from CM_dc is a well-posed one-unknown search"
     },
     {
       "name": "V_mir",
@@ -555,13 +555,13 @@
       "name": "V1",
       "expr": "VDD - abs(s2__vgs)",
       "unit": "V",
-      "note": "stage-1 output DC. Derived, not typed: this node is the second stage's gate, so it sits one second-stage gate-source voltage below the supply (abs() keeps both table conventions working). It is the drain of the mirror's output device and of the pair's output-side device, and it is not the mirror node: the two levels differ by the difference between the second stage's gate-source voltage and the mirror's diode drop"
+      "note": "stage-1 output DC. Derived, not typed: this node is the second stage's gate, so it sits one second-stage gate-source voltage below the supply (abs() keeps both table conventions working). It is the drain of the mirror's output device and of the pair's output-side device, and it is not the mirror node: the two voltages differ by the difference between the second stage's gate-source voltage and the mirror's diode drop"
     },
     {
       "name": "gm1",
       "expr": "(in__gm*ld1o__gm/ld1__gm + ino__gm)/2",
       "unit": "S",
-      "note": "stage-1 transconductance into the stage-1 output node. Each input device turns half the differential input into current: the diode-side half reaches the output through the mirror, whose current gain is its output device's $g_m$ over its diode device's, and the output-side half arrives directly. It is one input device's $g_m$ where the two sides sit at the same levels"
+      "note": "stage-1 transconductance into the stage-1 output node. Each input device turns half the differential input into current: the diode-side half reaches the output through the mirror, whose current gain is its output device's $g_m$ over its diode device's, and the output-side half arrives directly. It is one input device's $g_m$ where the two sides sit at the same voltages"
     },
     {
       "name": "gm2",
@@ -615,7 +615,7 @@
       "name": "Av1",
       "expr": "gm1/(ino__gds + ld1o__gds)",
       "unit": "V/V",
-      "note": "stage-1 gain into the two conductances on the stage-1 output node: the pair's output-side device and the mirror's output device, each read at that node's level"
+      "note": "stage-1 gain into the two conductances on the stage-1 output node: the pair's output-side device and the mirror's output device, each read at that node's voltage"
     },
     {
       "name": "Rout",
@@ -639,7 +639,7 @@
       "name": "vos_sys",
       "expr": "abs(in__vgs - ino__vgs)",
       "unit": "V",
-      "note": "input-referred systematic offset — the difference of the two input devices' gate-source voltages at rest, read directly: the input offset the feedback holding the output, and with it the second stage's gate, has to apply. The mirror's output device sits at the second stage's gate voltage instead of the mirror's diode drop, so it returns a different current than its diode side carries, and the pair's output-side device has to carry that current instead of an even share; its drain sits at that same level instead of at the mirror node, so even at equal currents the two input devices would need different gate-source voltages. It is zero when the second stage's gate-source voltage equals the mirror's diode drop — the classic condition that the second-stage device and the mirror devices run at one current density"
+      "note": "input-referred systematic offset — the difference of the two input devices' gate-source voltages at rest, read directly: the input offset the feedback holding the output, and with it the second stage's gate, has to apply. The mirror's output device sits at the second stage's gate voltage instead of the mirror's diode drop, so it returns a different current than its diode side carries, and the pair's output-side device has to carry that current instead of an even share; its drain sits at that same voltage instead of at the mirror node, so even at equal currents the two input devices would need different gate-source voltages. It is zero when the second stage's gate-source voltage equals the mirror's diode drop — the classic condition that the second-stage device and the mirror devices run at one current density"
     },
     {
       "name": "tail_headroom",
@@ -720,7 +720,7 @@
       "lhs": "min(V_mir - V_tail - in__vdsat, V1 - V_tail - ino__vdsat)",
       "op": ">=",
       "rhs": "0.1",
-      "note": "the pair's two drains sit at different levels — one a mirror diode drop below the supply, the other at the second stage's gate — so this watches whichever device has less room. Trips when the tail node is pushed so high that device runs out of drain-source voltage — lower gm/ID on the mirror or on the second stage spends less of the supply above it"
+      "note": "the pair's two drains sit at different voltages — one a mirror diode drop below the supply, the other at the second stage's gate — so this watches whichever device has less room. Trips when the tail node is pushed so high that device runs out of drain-source voltage — lower gm/ID on the mirror or on the second stage spends less of the supply above it"
     },
     {
       "id": "systematic-offset",
