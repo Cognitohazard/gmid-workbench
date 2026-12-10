@@ -1,6 +1,13 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { test, expect, type Locator } from '@playwright/test';
-import { loadDemo, confirmImport, setPickerBound, closeSettings, addSheet } from './helpers';
+import {
+  loadDemo,
+  loadDemoPair,
+  confirmImport,
+  setPickerBound,
+  closeSettings,
+  addSheet,
+} from './helpers';
 
 const SCREENS = 'e2e/__screens__';
 
@@ -36,7 +43,7 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
   page.on('pageerror', (e) => errors.push(String(e)));
 
   await page.goto('/');
-  await loadDemo(page);
+  await loadDemoPair(page);
   await expect(page.locator('.grid .panel')).toHaveCount(4); // canonical preset
 
   // A sheet panel of the designer's own, to prove the picker never writes into one. Pinned by

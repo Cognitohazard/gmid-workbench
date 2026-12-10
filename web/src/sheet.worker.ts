@@ -53,7 +53,15 @@ self.onmessage = (e: MessageEvent<JobRequest>): void => {
         const uid = bound.get(binding);
         return uid === undefined ? undefined : devices.get(uid);
       },
-      { nameOf: describeBinding },
+      {
+        nameOf: describeBinding,
+        ...(m.byPolarity
+          ? {
+              byPolarity: (t: 'n' | 'p'): readonly string[] =>
+                m.byPolarity!.find(([k]) => k === t)?.[1] ?? [],
+            }
+          : {}),
+      },
     );
     return runJob(m.job, { primary, deviceOf, refs });
   });

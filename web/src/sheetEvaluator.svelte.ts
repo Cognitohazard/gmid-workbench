@@ -16,6 +16,7 @@
 // responsive then, but the answers are the same.
 
 import {
+  pdkOf,
   namedBindings,
   tableAt,
   type CharacterizedDevice,
@@ -357,6 +358,19 @@ export class SheetEvaluator {
       bindings.push([binding, d.deviceUid]);
       devices.set(d.deviceUid, d);
     }
+    // The devices of each channel type in the primary's process, for a block bound by its declared
+    // type (bindDeclaredPolarity). Only one that answers alone can be bound, so only it is sent.
+    const byType = p.bench.deviceOf.byPolarity;
+    const process = p.primary.conditions[0] ? pdkOf(p.primary.conditions[0]) : '';
+    const byPolarity = byType
+      ? (['n', 'p'] as const).map((t): ['n' | 'p', string[]] => [t, [...byType(t, process)]])
+      : undefined;
+    for (const [, list] of byPolarity ?? []) {
+      const d = list.length === 1 ? p.bench.deviceOf(list[0]) : undefined;
+      if (!d) continue;
+      bindings.push([list[0], d.deviceUid]);
+      devices.set(d.deviceUid, d);
+    }
     // The worker keeps only the tables of the devices this sheet reads, so a panel holds a copy
     // of what it evaluates rather than of the whole bench.
     const outlines = [...devices.values()].map((d): DeviceOutline => ({
@@ -400,6 +414,7 @@ export class SheetEvaluator {
       devices: outlines,
       primary: p.primary.deviceUid,
       bindings,
+      ...(byPolarity ? { byPolarity } : {}),
     };
     if (this.#refsSent !== p.refs) {
       req.refs = plainRefs(p.refs);

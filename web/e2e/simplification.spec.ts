@@ -10,7 +10,7 @@ async function fiveT(page: Page, verdict = /feasible|non-compliant/) {
   await page.goto('/');
   await page
     .locator('.load input[type=file]')
-    .setInputFiles(['e2e/fixtures/demo.mostab.csv', 'e2e/fixtures/pmos-demo.mostab.csv']);
+    .setInputFiles(['e2e/fixtures/demo.mostab.csv', 'e2e/fixtures/pmos-twin.mostab.csv']);
   await confirmImport(page);
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();

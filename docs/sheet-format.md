@@ -827,6 +827,18 @@ condition its own device has no table at is not run. The block's
 menu, where it has one (below), shows the binding as *(not loaded)*. Picking a device from the
 menu rewrites the binding in the `family:` form.
 
+**A block that declares its channel type.** A block whose sheet states `"polarity": "p"` (or
+`"n"`), that names no device, and that would inherit a table of the other type, is not sized on
+that table. Where the caller says which devices are loaded — the app does, for the process of the
+sheet's own device; a script does by giving its resolver `byPolarity` — the block is bound for the
+run to the one loaded device of its type, and the result says so (a `sheet-polarity-bound` note;
+in the app, the block's device menu reads "the one p-channel device"). Where none of its type is
+loaded the block is withheld and the verdict asks for a table of that type ("Load a p-channel
+table."); where several are, it is withheld and the verdict names them ("Bind them to one of:
+…"), and the app offers each as a one-click binding. A binding written in the sheet is never
+replaced. A caller that does not say which devices are loaded keeps the older behaviour: the
+block is sized on the table it inherits, with a warning naming it.
+
 **Which blocks the menu can rebind.** Every block whose entry is part of the open sheet has a
 device menu, at any depth, including a block nested inside another embedded block. Left unset, a
 block inherits its parent's device: the active device for a block on the sheet itself, the
@@ -1342,8 +1354,8 @@ top sheet's ports at the voltages its wiring derives, and the sheet's figures by
   does not drive from both sides (an output between two drains is left to the circuit and named in
   a comment);
 - for each node the sheet's `feedback` names, a loop that holds it at its voltage at DC and opens at
-  AC: the port it names sits at its own level plus a gain of 1000 times the wire's departure from
-  its level, read through a 1 TH inductor and a 1 TF capacitor. A comment says it is the sheet's
+  AC: the port it names sits at its own voltage plus a gain of 1000 times the node's departure from
+  its voltage, read through a 1 TH inductor and a 1 TF capacitor. A comment says it is the sheet's
   assumption. A held node the circuit balances that names no loop is a comment saying the run needs
   one;
 - `AC 1` on the one port left to drive, `.op`, an AC sweep from 1 Hz to 10 GHz, and a control

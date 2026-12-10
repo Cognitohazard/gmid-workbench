@@ -118,8 +118,16 @@ export function deviceLookup(devices: readonly CharacterizedDevice[]): DeviceLoo
     (binding.startsWith(FAMILY_PREFIX)
       ? byDevice.get(binding.slice(FAMILY_PREFIX.length))
       : undefined);
-  return Object.assign(lookup, { nameOf: describeBinding });
+  // The devices of one channel type in one process, by the binding this app writes for each: what
+  // the core binds a block that declares its type and names no device by (bindDeclaredPolarity).
+  const byPolarity = (polarity: 'n' | 'p', process: string): string[] =>
+    devices.filter((f) => channelOf(f) === polarity && devicePdk(f) === process).map(deviceBinding);
+  return Object.assign(lookup, { nameOf: describeBinding, byPolarity });
 }
+
+/** The channel type a device's tables declare (the first that declares one). */
+const channelOf = (f: CharacterizedDevice): 'n' | 'p' | undefined =>
+  f.conditions.find((t) => t.meta.polarity)?.meta.polarity?.device;
 
 /** The device's process namespace as declared, or '' when its tables declare none. */
 const devicePdk = (f: CharacterizedDevice): string =>

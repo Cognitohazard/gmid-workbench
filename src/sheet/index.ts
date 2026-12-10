@@ -66,6 +66,7 @@ export * from './load';
 export * from './overrides';
 export * from './labels';
 export * from './eval';
+export * from './polarity';
 // Named rather than `export *`: validate.ts also exports reachedGivens, for a test that holds it
 // and dcInputs to the same reach, and that is not public API.
 export {
@@ -196,6 +197,8 @@ export function runSheet(
   // A document in a format this app does not read is opened with that reason and not evaluated —
   // nor resolved, since its blocks are written in terms this engine does not know.
   if (formatOf(doc) === 'unknown') return evaluateSheet(doc);
+  // A block bound by its declared channel type is bound by evaluateSheet (bindDeclaredPolarity),
+  // which every evaluation passes through, and noted on its result.
   const r = resolvedSheet(doc, refs);
   const pre = [...r.warnings, ...validateSheet(r.doc)];
   const assumptions = dcInputs(r.doc).assumed;

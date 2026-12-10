@@ -213,6 +213,10 @@ export interface JobRequest {
   primary: string;
   /** Each binding string the sheet uses → the device it names on the bench (absent: none). */
   bindings: [string, string][];
+  /** The bench's devices of each channel type in the primary's process, by binding (the lookup's
+   *  byPolarity), for a block bound by its declared type; a device that answers alone is among
+   *  `devices`, and its binding among `bindings`. */
+  byPolarity?: ['n' | 'p', string[]][];
 }
 
 export type JobReply =

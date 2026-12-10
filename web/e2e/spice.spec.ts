@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { loadDemo, pickSheet, addSheet } from './helpers';
+import { loadDemo, loadDemoPair, pickSheet, addSheet } from './helpers';
 
 // The SPICE export: the run on screen written as a netlist with its verdict in the header, offered
 // for copying and download; refused, with the engine's reason quoted, for a design not found.
@@ -20,7 +20,7 @@ test('SPICE export: the 5T OTA is written as a netlist with its verdict, copied 
   const errors = watchErrors(page);
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/');
-  await loadDemo(page);
+  await loadDemoPair(page);
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, '5T OTA');
@@ -38,20 +38,20 @@ test('SPICE export: the 5T OTA is written as a netlist with its verdict, copied 
   const pre = dlg.locator('[data-spice-text]');
   await expect(pre).toContainText('* 5T OTA, sized on characterization tables');
   await expect(pre).toContainText(`* verdict: ${verdict}`);
-  // The header: the title, the condition, the verdict, the table every block is sized on (the
-  // p-channel blocks, bound to no device, read the sheet's own), and why the cards take no
-  // process's form (the demo tables declare none); the intro line spells the count.
+  // The header: the title, the condition, the verdict, the tables the blocks are sized on (the
+  // p-channel blocks read the one p-channel table loaded, which they are bound to), and why the
+  // cards take no process's form (the demo tables declare none); the intro line spells the count.
   const head = (await pre.innerText()).split('\n');
   expect(head.slice(1, 5)).toEqual([
     '* condition tt',
     `* verdict: ${verdict}`,
-    '* tables: nmos_demo (bias, tail, in, ldr, inr, ld)',
+    '* tables: nmos_demo (bias, tail, in, inr); pmos_twin (ldr, ld)',
     '* process: the tables declare none (no # pdk: header), so each transistor is a',
   ]);
   // The condition's temperature, then the cards.
   expect(head.slice(6, 8)).toEqual(['.temp 27', expect.stringMatching(/^Mbias /)]);
   await expect(dlg.locator('[data-spice-intro]')).toContainText(
-    'Six transistors on the nmos_demo tables at tt.',
+    'Six transistors on the nmos_demo and pmos_twin tables at tt.',
   );
   // Six transistors on the sheet's wires, ground as node 0, the bias current and the supply.
   const text = await pre.innerText();
@@ -86,9 +86,11 @@ test('SPICE export: the 5T OTA is written as a netlist with its verdict, copied 
   ]);
   expect(file.suggestedFilename()).toBe('5t-ota.sp');
 
-  // The p-channel blocks, bound to no p-channel device, carry a generic name, which the dialog says.
-  expect(text).toMatch(/^Mld +out +mir +vdd +vdd +pmos /m);
-  await expect(dlg).toContainText('carry a generic nmos or pmos model name');
+  // The p-channel blocks are bound to the one p-channel table loaded and carry its name; no card
+  // is written with a generic model name, and the dialog says none is.
+  expect(text).toMatch(/^Mld +out +mir +vdd +vdd +pmos_twin /m);
+  expect(text).toMatch(/^Mldr +mir +mir +vdd +vdd +pmos_twin /m);
+  await expect(dlg).not.toContainText('generic nmos or pmos model name');
 
   // Tab stays inside the dialog; Escape closes it and gives focus back to the button.
   for (let k = 0; k < 6; k++) await page.keyboard.press('Tab');
