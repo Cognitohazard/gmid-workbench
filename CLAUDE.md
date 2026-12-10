@@ -1,6 +1,6 @@
 # gm/ID Workbench
 
-A browser-based platform for designing analog circuits on device characterization tables. The tables are simulated once per process; after that the design loop needs no simulator, and simulation is kept for final confirmation. A design is written as the designer's equations and decisions over device quantities read from those tables; the engine checks that the design is fully determined before it evaluates it; and designs are composed from smaller designs, so a library of analog blocks can be built on the platform. It grew from, and still contains, a simulator-agnostic gm/ID characterization viewer, an expression and lookup engine, and a transistor-sizing tool. Runs entirely client-side; ships as a hosted static site and as a single self-contained HTML file for offline/air-gapped use.
+A browser-based platform for designing analog circuits on device characterization tables. The tables are simulated once per process. After that, the design loop needs no simulator, and simulation is kept for final confirmation. The designer writes a design as equations and decisions over device quantities read from those tables. The engine checks that the design is fully determined before it evaluates it. Designs are composed from smaller designs, so a library of analog blocks can be built on the platform. The project grew from, and still contains, a simulator-agnostic gm/ID characterization viewer, an expression and lookup engine, and a transistor-sizing tool. It runs entirely in the browser, and it ships as a hosted static site and as a single self-contained HTML file for offline or air-gapped use.
 
 Two packages in one repo:
 - **`@gmid/mostab-core`** (repo root, `src/`) — pure TypeScript numerics. **Zero DOM imports.**
@@ -45,36 +45,38 @@ Before declaring web work done, the bar is: core tests pass, typecheck, `npm run
 
 ## Architecture rules (load-bearing — do not violate)
 
-- **Scope rule.** In scope: anything that is a function of the device lookup tables, read at one point or across a family of curves, plus a few process constants; and what follows algebraically from the connections the sheet declares: a node shared by several devices, Kirchhoff's current law (KCL) at a node, Kirchhoff's voltage law (KVL) around a loop. Writing down those laws and carrying forward what they determine is physics, not solving. Out of scope: solving all the node voltages of a circuit simultaneously, as a circuit simulator does. A small-signal analysis at an operating point already found is one linear solve, with no iteration and no question of convergence, and is in scope. A circuit's static nonlinearity is in scope: fixed hardware evaluated across an input, read from the tables point by point. So is the time one node takes to move, computed as an integral over table values while the other node voltages are held fixed. A transient in which several nodes move together is a simulation and is out of scope.
+- **Scope rule.** The engine reads device behaviour from the lookup tables and from nowhere else. Anything it computes is a function of the tables, read at one point or across a family of curves, plus a few process constants. It may also use the algebra that follows from how the sheet connects the devices. That covers a node shared by several devices, Kirchhoff's current law (KCL) at a node, and Kirchhoff's voltage law (KVL) around a loop. Writing those laws down and carrying forward what they determine is physics, not solving.
 
-  **How the sizing engine stays inside that scope:**
-  - It evaluates expressions the sheet's author wrote and checks rules the author wrote. It may carry the declared connections forward, but only in one bounded pass that does not iterate.
-  - Before it evaluates, it proves from the sheet's structure alone that the sheet determines exactly one design: every unknown is determined by exactly one relation or found by one named search, no relation is left over, and the searches are ordered so that each one reads only values already found.
-  - The designer may leave a decision open (release it) and have it explored. A routine outside the engine, run only when the designer asks for it (called a strategy, such as a sweep), gives that decision a trial value before every evaluation. The engine counts the decision as set, so each evaluation is still of one fully determined design, and the engine never solves for the decision itself.
-  - A relation the engine cannot rearrange into an explicit formula is solved by a one-dimensional search between two bounds that bracket the root (a bracketed inversion), never by iterating from a starting guess.
-  - A node's voltage is searched over its physical range: between the voltages of the nodes around it. A change of sign across that range proves a root exists. The same sign at both ends proves that no design exists only where the relation is monotonic in the unknown: KCL at that one node with the other voltages held, or a relation the table shows to be monotonic across the range. Anywhere else, finding no sign change leaves the outcome undetermined.
-  - A device's length is searched over the lengths its table holds, and a current, ratio or resistance over the range the designer states. Finding no root there shows only that none lies in that range, and the outcome is undetermined.
-  - Each search finds one unknown. Two unknowns that depend on each other are found by a nested search: one is searched for, and at each trial value of it the other is found by its own search. The result says when this was done.
-  - Unknowns that depend on one another in any way beyond a single such pair are first proved on a simplified circuit that the designer has declared (for example, ideal current mirrors, or no channel-length modulation), under which they no longer depend on one another. The engine may name the simplification that would separate them, and never applies one itself. Starting from that simplified design, the full circuit is then settled by repeating those searches a fixed number of rounds. The result says which circuit each of its statements is about, the simplified or the full one, and whether the full circuit settled and was verified, or did not settle and why. Failing to settle never proves that no design exists.
-  - Every verdict is one of four, and no two share a label: feasible (a design was found and every requirement holds); non-compliant (a requirement fails, whatever else is still unknown); infeasible (proved: no design exists); undetermined (with the reason). A held design, one whose sizes are fixed and that is evaluated at another condition (a process corner, or an end of its operating range), reads compliant, non-compliant, no operating point (proved), or undetermined, on the same terms.
-  - Requirements combine by three-valued logic, in which each is true, false or unknown: one that fails decides the verdict; one that could not be evaluated leaves it undetermined unless another fails.
+  The engine does not solve all the node voltages of a circuit at once, as a circuit simulator does. Some analyses stay in scope because they need no such solve. A small-signal analysis at an operating point that is already known is one linear solve, with no iteration and no question of convergence. A circuit's static nonlinearity is fixed hardware evaluated across an input, and the tables give it point by point. The time one node takes to move is an integral over table values while the other nodes stay where they are. A transient in which several nodes move together is a simulation, and it is out of scope.
 
-  Reading device behaviour only from the lookup tables is what keeps the engine within this scope.
-- **Operating point and scale.** A design is an operating point and a scale. The operating point is every voltage, current density, gm/ID and length; physics bounds each of these, so the engine can work out where to search for them. The scale is every current, width, gm, mirror ratio and resistance; it is the designer's choice, so only the designer can say where to search for it.
-- **Degrees of design freedom.** Once the circuit's connections (KCL and KVL) and the tables are accounted for, each transistor has two degrees of design freedom left. The designer settles each one in one of four ways:
-  1. a typed value;
-  2. a tie to another device (for example, the same length as its matched partner);
-  3. an equation that determines it;
-  4. a range with a preference: the designer gives the quantity a range and says which end is preferred. The engine narrows the range to the values that meet every requirement that reads the quantity, across every device that shares it, and picks the value nearest the preferred end. If no value is left, it reports that conflict, naming the requirements that bound it from each side.
+  **The sizing engine follows these rules.**
+  - It evaluates the expressions and checks the rules that the sheet's author wrote. It may carry the declared connections forward, but only in one pass of fixed length that does not iterate.
+  - Before it evaluates anything, it proves from the sheet's structure that the sheet describes exactly one design. Every unknown is determined by exactly one relation or found by one named search. No relation is left over. The searches are ordered so that each one reads only values that are already found.
+  - The designer can leave a decision open and have it explored, for example by sweeping a length. A routine outside the engine, called a strategy, does this, and it runs only when the designer asks. It gives the open decision a trial value before every evaluation. The engine treats the decision as set, so each evaluation is still of one complete design, and the engine never solves for the decision.
+  - When the engine cannot rearrange a relation into an explicit formula, it searches for the unknown in one dimension, between two bounds that bracket the root. It never iterates from a starting guess.
+  - A node's voltage is searched between the voltages of the nodes around it, which is its physical range. If the relation changes sign across that range, a root exists. If the sign is the same at both ends, that proves no design exists only where the relation is monotonic in the unknown. KCL at that one node, with the other voltages held, is monotonic. So is a relation that the table shows to be monotonic across the range. Anywhere else, finding no sign change leaves the outcome undetermined.
+  - A device's length is searched over the lengths its table holds. A current, ratio or resistance is searched over the range the designer gives. Finding no root there shows only that none lies in that range, so the outcome is undetermined.
+  - Each search finds one unknown. When two unknowns depend on each other, the engine searches for one, and at every trial value of it, searches for the other. The result says that it did this.
+  - When unknowns depend on one another in any way beyond a single such pair, the engine first proves the design on a simplified circuit that the designer has declared, such as one with ideal current mirrors or no channel-length modulation. In that circuit the unknowns no longer depend on one another. The engine may suggest the simplification that would separate them, but it never applies one by itself. Starting from the simplified design, it settles the full circuit by repeating the searches a fixed number of times. The result says which circuit each of its statements is about. It also says whether the full circuit settled and was verified, or did not settle and why. A failure to settle never proves that no design exists.
+  - Every verdict is one of four, and each has its own label. Feasible means a design was found and every requirement holds. Non-compliant means a requirement fails, whatever else is still unknown. Infeasible means it is proved that no design exists. Undetermined always comes with its reason. A held design is one whose sizes are fixed, checked at another condition such as a process corner or an end of its operating range. It reads compliant, non-compliant, no operating point (proved) or undetermined, on the same terms.
+  - Requirements combine by three-valued logic, in which each one holds, fails or is unknown. One that fails decides the verdict. One that could not be evaluated leaves the verdict undetermined, unless another one fails.
 
-  Before it evaluates, the engine checks that every degree of freedom is settled, and the design and how the app presents it are organized around these degrees of freedom.
-- **The designer's intuition guides the solver's mechanics.** Where the engine must simplify the
-  circuit, order its searches or prove that a design exists, it uses the moves an analog designer
-  makes by hand, and says which it used: prove the design on a circuit with a stated
-  simplification (ideal mirrors, no channel-length modulation) before settling the full circuit
-  from there; choose one node's voltage and derive what follows from it, rather than solving two
-  nodes together; search first where the designer expects the root. A move a designer would not
-  recognise is not a mechanism to add.
+  Reading devices only from the tables is what keeps the engine inside this scope.
+- **Operating point and scale.** A design has an operating point and a scale. The operating point is every voltage, current density, gm/ID and length. Physics bounds all of these, so the engine can work out where to search for them. The scale is every current, width, gm, mirror ratio and resistance. These are the designer's choice, so only the designer can say where to search for them.
+- **Degrees of design freedom.** Once the circuit's connections (KCL and KVL) and the tables are accounted for, each transistor has two degrees of design freedom left. The designer settles each one in one of four ways.
+  1. Type a value.
+  2. Tie it to another device, for example by giving a transistor the same length as its matched partner.
+  3. Write an equation that determines it.
+  4. Give it a range and say which end is preferred. The engine narrows the range to the values that meet every requirement on that quantity, across every device that shares it. It then picks the value nearest the preferred end. If no value meets every requirement, the engine reports the conflict and names the requirements that limit the range from each side.
+
+  The engine checks that every degree of freedom is settled before it evaluates. The design, and the way the app presents it, are organised around these degrees of freedom.
+- **The designer's intuition guides the solver's mechanics.** When the engine has to simplify a
+  circuit, order its searches or prove that a design exists, it does what an analog designer
+  would do by hand, and it says what it did. It proves the design on a circuit with a stated
+  simplification, such as ideal mirrors or no channel-length modulation, and then settles the
+  full circuit from there. It picks one node's voltage and derives what follows from it, rather
+  than solving two nodes together. It searches first where the designer expects the root. If a
+  designer would not recognise a move, it is not a mechanism to add.
 - **Core is pure and DOM-free.** All numerics live in `src/`, reusable outside the UI. Bulk data is `Float64Array`. Functions are deterministic. The chart system is imperative and lives *outside* Svelte, behind the owned `ChartAdapter`.
 - **Store raw, derive everything.** Tables hold raw simulator outputs only; every figure of merit is derived through the expression engine. Each derived quantity has exactly one definition in `namespace.ts` — add there, don't hand-roll the formula elsewhere.
 - **Fall back, never silently.** When a table lacks a column a definition needs, the next-best
@@ -83,24 +85,24 @@ Before declaring web work done, the bar is: core tests pass, typecheck, `npm run
   lesser form chosen without saying so is a defect, wherever it is.
 - **Withhold what is not determined.** When a sheet has a structural problem, everything the problem does not touch is evaluated and shown. Everything downstream of it is withheld, never shown at a stored or default value. The verdict is undetermined, with the problem and its fix named. The app and a script get the same result.
 - **QA surfaces warnings, never silent fixes.** Data trust is a core differentiator: gm/gds are derivatives, exquisitely sensitive to sweep quality, so bad inputs must be flagged, not quietly repaired. New checks go in `qa/validate()` and should not false-flag valid data (including signed PMOS).
-- **Importing loses nothing.** Unknown columns pass through as normalized (lower-cased) numeric quantity columns; unrecognized `# key: value` metadata scalars are preserved in `meta.extra`, so the imported table holds everything the file held (a strict superset). The required columns are `vgs`, `id`, `gm`.
+- **Importing loses nothing.** Unknown columns pass through as normalized (lower-cased) numeric quantity columns; unrecognized `# key: value` metadata scalars are preserved in `meta.extra`, so the imported table keeps everything the file had. The required columns are `vgs`, `id`, `gm`.
 - **SI units throughout.** Sign convention: `vsb = -vbs`. PMOS exports are accepted signed; the **value columns** (id/gm/gds/…) are canonicalized to magnitudes with polarity recorded, while the swept **axis** columns (e.g. a negative `vgs`) stay signed.
 - **Client-only, no network after load.** Characterization data is NDA-sensitive; the offline single-file build is a first-class release artifact. Never add a runtime network dependency. Data may be stored locally in the browser (IndexedDB/localStorage) so a reload restores the bench — but what is retained must stay visible and deletable in the UI, and nothing ever leaves the machine. The app itself sends nothing. The scripting interface does not restrict what a script or an agent reads; whoever runs it is responsible for where that data goes.
 - **medwatt `.npz` is converted out-of-browser only.** Its `.npz` is a pickled dict; the Python converter refuses to unpickle without `--trust-pickle` (arbitrary-code-execution risk). Keep that guard.
 
 ## Library and test doctrine
 
-- **Library defaults answer to silicon.** The default values of a shipped library sheet are set
-  against the open-PDK tables (real silicon), not against the synthetic test device. A sheet that
-  reads infeasible on silicon is a valid result, not a defect to tune away.
-- **CI catches defects in the engine, not in sheets.** The golden tests, which pin exact
-  expected numbers, run on the synthetic device and check the engine's arithmetic. Whether a
-  library sheet reads feasible on silicon is measured, not enforced.
-- **A range typed on an unknown the engine solves for says where to search, not what is
-  required.** The engine searches that range first, which picks the intended root where there
-  are several; the search then widens to the whole range the circuit allows, and a root found
-  there is reported together with the fact that no root lies inside the typed range.
-  Requirements belong in checks (region declarations, saturation margins).
+- **Library defaults answer to silicon.** The default values in a shipped library sheet are set
+  against the open-PDK tables, not against the synthetic test device. If a sheet reads infeasible
+  on silicon, that is a valid result, not a defect to tune away.
+- **CI catches defects in the engine, not in sheets.** The golden tests pin exact expected
+  numbers. They run on the synthetic device and check the engine's arithmetic. Whether a library
+  sheet reads feasible on silicon is measured, but CI does not enforce it.
+- **A range typed for an unknown that the engine solves is a search range, not a requirement.**
+  The engine searches that range first, which picks the intended root when there are several. If
+  no root is there, the search widens to the whole range the circuit allows. A root found outside
+  the typed range is reported together with the fact that none was inside it. Requirements belong
+  in checks, such as region declarations and saturation margins.
 
 ## Committed-text hygiene
 
@@ -142,13 +144,14 @@ must not change:
   stay readable end to end. That is the size limit — there is no correct number of
   sections. When it stops fitting, cut what has stopped being surprising: a doctrine now
   taken for granted has earned its way out, and the archive for it is the plan docs.
-- **Sequence carries meaning.** Ordered, with a next link. A reader who knew where to
-  click would not need the page.
+- **Sequence carries meaning.** The entries are in order, each with a link to the next. A
+  reader who knew where to click would not need the page.
 - **A view, never a source.** When it disagrees with the code, the code is right.
-- **Monospace is machine-checkable fact; serif is judgement the maintainer may overrule.**
+- **Monospace is fact, serif is judgement.** Text in monospace is fact a machine can check.
+  Text in serif is judgement the maintainer may overrule.
 - **`#calls` is where the maintainer decides.** Only calls about the design, vision and
-  direction of the app go there: the call, and the position currently in force, so their
-  silence is a real answer rather than a default nobody chose. Implementation calls are
+  direction of the app go there. Each one states the call and the position currently in force,
+  so the maintainer's silence is a real answer rather than a default nobody chose. Implementation calls are
   yours to make — when in doubt, take the more proper, honest, best-practice, future-proof
   option — and are recorded in a plan doc or the commit that implements them, never on the
   page. Delete a block when they rule on it — resolved decisions belong in a commit message
@@ -156,7 +159,7 @@ must not change:
 
 **Maintain it at commit-batch time, not per commit** — after the review and the test
 gate, before reporting done. Refresh when the batch changed a doctrine, a contract,
-a headline number, or the known-broken list; a batch of leaf fixes needs no edit. To find
+a headline number, or the known-broken list. A batch of small fixes needs no edit. To find
 out whether you have drifted:
 `git rev-list --count --since="@$(stat -c %Y [.claude/artifacts/project_tour.html])" HEAD`
 prints the commits since the last refresh — a number to judge against what those commits
