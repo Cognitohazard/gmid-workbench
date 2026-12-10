@@ -110,7 +110,7 @@ test('a group that did not settle offers the simplification that separates it, w
   );
   const sp = await fiveT(page, /undetermined/);
   const offer = sp.locator('[data-separate]');
-  await expect(offer).toContainText('V_tail · out_share did not settle');
+  await expect(offer).toContainText('V_tail · mir_err did not settle');
   await expect(offer).toContainText(
     'With drain effects ignored and V_DS held at V_GS, they no longer read each other.',
   );
@@ -168,7 +168,7 @@ test('an undetermined map cell set as the design says why in the verdict line', 
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
   // In one sentence naming the pair, without the engine's own "the verdict is" lead.
   await expect(sp.locator('[data-verdict-reason] .slead')).toHaveText(
-    'Undetermined at tt: V_tail and out_share read each other, and the engine could not settle them.',
+    'Undetermined at tt: V_tail and mir_err read each other, and the engine could not settle them.',
     { timeout: 60_000 },
   );
   // The passes and the last move are the detail, behind "why".

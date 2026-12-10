@@ -638,7 +638,7 @@ describe('evaluateSheet — closing a bias loop (solveFor)', () => {
     // Silently dropping an explicit wiring is the surprise the unmatched-key error guards against.
     const res = evaluateSheet(
       {
-        title: 'wired',
+        title: 'connected',
         polarity: 'n',
         params: [],
         equations: [],
@@ -1269,7 +1269,7 @@ describe('composition — blocks and the scalars they provide', () => {
     expect(res.warnings.some((w) => w.message.includes('block "c":'))).toBe(true);
   });
 
-  it('sweeping the shared knob bounds a feasible window over the whole tree', () => {
+  it('sweeping the shared choice bounds a feasible window over the whole tree', () => {
     const sw = sweepSheet(cascode, 'gm_id', devBias, 13);
     expect(sw.feasible[0]).toBe(false); // gain too low at low gm/ID
     expect(sw.feasible.at(-1)).toBe(false); // headroom gone at high gm/ID
@@ -2703,7 +2703,7 @@ describe('a device is sized only on a table that carries what its givens use', (
         [own, ['pair']],
       ] as const)
         expect(describeItem(item!, within).lines).toEqual([
-          'Part pair cannot be sized.',
+          'Transistor pair cannot be sized.',
           'The table holds no sweep of vsb.',
         ]);
       // The other way round, the sheet's table would refuse it and the pair's own answers.
@@ -5100,7 +5100,7 @@ describe('limitingCheck — the check closest to breaking', () => {
   });
 });
 
-describe('sheetSensitivities — which knob moves which margin', () => {
+describe('sheetSensitivities — which choice moves which margin', () => {
   /** margin = 2a - rhs, so d(margin)/da is exactly 2 and a difference scheme must reproduce it. */
   const linear = (over: Partial<SheetVar> = {}, rhs = '1', extra: Partial<SheetDoc> = {}) => ({
     title: 'lin',
@@ -5134,7 +5134,7 @@ describe('sheetSensitivities — which knob moves which margin', () => {
     expect(s[0].checks[0].dMarginPerUnit).toBeCloseTo(2, 9);
   });
 
-  it('switches to a one-sided difference for a knob sitting on its bound', () => {
+  it('switches to a one-sided difference for a choice sitting on its bound', () => {
     const s = sheetSensitivities(linear({ value: 0.5, min: 0.5 }));
     expect(s[0].step).toBeCloseTo(0.005, 12);
     const r = s[0].checks[0];
@@ -5143,7 +5143,7 @@ describe('sheetSensitivities — which knob moves which margin', () => {
     expect(Number.isNaN(r.deltaMinus)).toBe(true); // no probe below the bound was taken
   });
 
-  it('leans the other way for a knob sitting on its UPPER bound', () => {
+  it('leans the other way for a choice sitting on its UPPER bound', () => {
     const s = sheetSensitivities(linear({ value: 10 })); // max is 10
     expect(s[0].step).toBeCloseTo(0.1, 12);
     const r = s[0].checks[0];
@@ -5270,7 +5270,7 @@ describe('sheetSensitivities — which knob moves which margin', () => {
     expect(asked.every((s) => s.checks.length === 0)).toBe(true);
   });
 
-  it('scales a zero-valued knob from its range, and refuses to invent one without a range', () => {
+  it('scales a zero-valued choice from its range, and refuses to invent one without a range', () => {
     const bounded = sheetSensitivities(linear({ value: 0, min: -1, max: 1 }, '-1'));
     expect(bounded[0].step).toBeCloseTo(0.02, 12); // 1% of the span
     expect(bounded[0].checks[0].dMarginPerUnit).toBeCloseTo(2, 9);
@@ -5775,7 +5775,7 @@ describe('solving a length for a width', () => {
   });
 });
 
-describe('where a swept knob passes', () => {
+describe('where a swept choice passes', () => {
   /** A sheet with one knob, x in [0, 10], and the checks given on y = x. */
   const knob = (checks: SheetDoc['checks'], equations = [{ name: 'y', expr: 'x' }]): SheetDoc =>
     notACircuit({
@@ -5834,7 +5834,7 @@ describe('where a swept knob passes', () => {
     expect(s.windows![0].above).toEqual([]);
   });
 
-  it('is found only when asked for, so a scan of many knobs pays nothing for it', () => {
+  it('is found only when asked for, so a scan of many choices pays nothing for it', () => {
     const doc = knob([{ id: 'floor', kind: 'physical', lhs: 'y', op: '>=', rhs: '2.3' }]);
     expect(sweepSheet(doc, 'x').windows).toBeUndefined();
   });

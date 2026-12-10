@@ -15,6 +15,8 @@ import {
 import type { DeviceTable } from '../types';
 import type { DeviceResolver } from './eval';
 import type { SheetDoc } from './types';
+import { bindDeclaredPolarity } from './polarity';
+import { sizedNetlist, spiceText, type NetlistDevice } from './spice';
 
 const typed = (t: DeviceTable, device: string, p: 'n' | 'p'): DeviceTable => ({
   ...t,
@@ -163,5 +165,32 @@ describe('a block that declares its channel type and names no device', () => {
     const ws = run.result?.warnings ?? [];
     expect(notes(ws)).toEqual(notes(script.warnings));
     expect(run.result?.verdict).toEqual(script.verdict);
+  });
+});
+
+describe('the SPICE export of a sheet whose p-channel blocks were bound by their type', () => {
+  it('names the p-channel table and writes its process, read through the bound device', () => {
+    const inPdk = (t: DeviceTable): DeviceTable => ({ ...t, meta: { ...t.meta, pdk: 'sky130A' } });
+    const tables = { nch: inPdk(nmos), pch: inPdk(pmos) };
+    const resolve = resolver(tables);
+    const res = runSheet(OTA, tables.nch, resolve, REFS);
+    // The netlist is written from the document the run sized: the blocks bound as it bound them.
+    const bound = bindDeclaredPolarity(OTA, 'n', {
+      byPolarity: (p) => resolve.byPolarity!(p, 'sky130A'),
+      polarityOf: (b) => tables[b as keyof typeof tables]?.meta.polarity?.device,
+    });
+    const net = sizedNetlist(bound.doc, res);
+    const byPath = Object.fromEntries(net.devices.map((d) => [d.path, d]));
+    expect(byPath.ldr.device).toBe('pch');
+    expect(byPath.ld.device).toBe('pch');
+    const tableOf = (d: NetlistDevice) => (d.device ? d.device : 'nch');
+    const text = spiceText(net, {
+      model: tableOf,
+      table: tableOf,
+      pdk: (d) => tables[tableOf(d) as keyof typeof tables].meta.pdk,
+    });
+    expect(text).toMatch(/^\* tables: nch \([^)]*\); pch \(ldr, ld\)$/m);
+    expect(text).not.toMatch(/generic M card/);
+    expect(text).toMatch(/sky130/);
   });
 });

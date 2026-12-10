@@ -25,6 +25,7 @@
     validateDeviceConditions,
     conditionLabel,
     conditionText,
+    pdkOf,
     deviceUidOf,
     EXAMPLES,
     DERIVED_QUANTITIES,
@@ -89,6 +90,7 @@
     reseatDashboard,
     canPlot,
     deviceKey,
+    tableNames,
     tableConditionText,
     tableUid,
     defaultBias,
@@ -122,7 +124,7 @@
     REGISTRY_VERSION,
   } from './families';
   import ProcessSwitch from './ProcessSwitch.svelte';
-  import { qaCountText, qaLines, severityMark, worstSeverity } from './qalines';
+  import { qaCountParts, qaCountText, qaLines, severityMark, worstSeverity } from './qalines';
   import {
     asks,
     bindingFor,
@@ -137,6 +139,7 @@
     polarityOf,
     PICKS_KEY,
     processesOf,
+    processDeviceChips,
     processKeyOf,
     refusal,
     slotsOf,
@@ -1519,29 +1522,72 @@
     ...otherDeviceNotes,
     ...libraryNotes,
   ]);
-  /** The other loaded tables that carry findings of their own, named on the QA line to read. */
+  /** Every table on the bench by the name the QA strip gives it: device, process and condition,
+   *  no two alike (tableNames). */
+  const qaNames = $derived(tableNames(tables.map((d) => d.table)));
+  const fullName = (p: { device: string; rest: string } | undefined): string =>
+    p ? [p.device, p.rest].filter(Boolean).join(' · ') : '';
+  /** The other loaded tables that carry findings of their own, each by its name, linked from the
+   *  open list. */
   const qaOthers = $derived(
-    tables.flatMap((t, i) => (i !== activeIdx && t.warnings.length ? [{ i, t }] : [])),
+    tables.flatMap((t, i) =>
+      i !== activeIdx && t.warnings.length ? [{ i, t, name: fullName(qaNames[i]) }] : [],
+    ),
   );
   /** The most severe finding the summary counts, for its mark: an error never reads as a warning. */
   const qaWorst = $derived(worstSeverity(qaItems));
-  /** Said after the count when every other table is clean; a table with findings is named with
-   *  its count at the right of the line instead. */
-  const qaCleanText = $derived(
-    tables.length > 1 && !qaOthers.length ? ' · the other tables are clean' : '',
+  /** The other tables' findings at the right of the line, in a few words that never wrap the line:
+   *  one other condition of the same device and process by its condition and count, as the mock
+   *  has it ("ff@85: 4 warnings"); else how many other tables have findings. They are named in
+   *  full in the open list. */
+  const qaOthersText = $derived.by(() => {
+    const [o, ...more] = qaOthers;
+    if (!o) return '';
+    const here = active?.table;
+    if (
+      !more.length &&
+      here &&
+      o.t.table.id.device === here.id.device &&
+      pdkOf(o.t.table) === pdkOf(here)
+    ) {
+      // What tells it from the table read now: its condition, and its place on the bench where
+      // the two claim the same one.
+      const pdk = pdkOf(here);
+      const rest = qaNames[o.i]?.rest ?? '';
+      const own = pdk && rest.startsWith(`${pdk} · `) ? rest.slice(pdk.length + 3) : rest;
+      return `${own}: ${qaCountText(o.t.warnings)}`;
+    }
+    return `+${qaOthers.length} ${qaOthers.length === 1 ? 'table' : 'tables'}${qaOthersWorse ? ` · ${qaOthersWorse}` : ''}`;
+  });
+  /** A worse finding in another table than any in the table read now (a warning or an error where
+   *  this one has at most a note, an error where it has a warning), counted in words, so the
+   *  closed line never hides it behind a note: "1 warning". Empty where the table read now is
+   *  as bad or worse. */
+  const qaOthersWorse = $derived.by(() => {
+    const rank: Record<Severity, number> = { info: 0, warning: 1, error: 2 };
+    const theirs = worstSeverity(qaOthers.flatMap((o) => o.t.warnings));
+    if (!theirs || theirs === 'info' || (qaWorst && rank[qaWorst] >= rank[theirs])) return '';
+    const n = qaOthers.reduce(
+      (k, o) => k + qaLines(o.t.warnings).filter((l) => l.severity === theirs).length,
+      0,
+    );
+    return `${n} ${theirs}${n === 1 ? '' : 's'}`;
+  });
+  /** The same, said whole, for the button's accessible name: its short form on a phone is "+4". */
+  const qaOthersLabel = $derived(
+    `${qaOthers.length} other ${qaOthers.length === 1 ? 'table' : 'tables'} with findings${qaOthersWorse ? `, ${qaOthersWorse}` : ''}: open the list`,
   );
+  /** How many tables were checked: the open list's last line. */
+  const qaCheckedText = $derived(
+    `${tables.length} ${tables.length === 1 ? 'table' : 'tables'} checked`,
+  );
+  /** The count on the line, by severity; how the lengths fold ("(4 lengths)") is said in the open
+   *  list, so the line keeps its room for the table's name. */
+  const qaCount = $derived(qaCountParts(qaItems)[0]);
   /** The whole summary line, for the toggle's tooltip. */
   const qaSummary = $derived(
-    device
-      ? `${tables.length} ${tables.length === 1 ? 'table' : 'tables'} checked · ${deviceKey(device)}: ${qaCountText(qaItems)}${qaCleanText}`
-      : '',
+    device ? `${fullName(qaNames[activeIdx])}: ${qaCountText(qaItems)}` : '',
   );
-  /** Another table as the QA line names it: its condition when it is the same device as the
-   *  table read now ("ff@85"), else its device and condition. */
-  const otherTableLabel = (t: DeviceTable): string =>
-    primaryDevice && deviceOf(tableUid(t)) === primaryDevice
-      ? conditionText(t)
-      : `${t.id.device} ${conditionText(t)}`;
   /** The QA summary is one line until it is clicked open, whatever it says: the count and the
    *  warning mark say there is something to read, and the list never pushes the bench down on
    *  its own. */
@@ -1578,6 +1624,7 @@
   const activeProcess = $derived(
     primaryDevice ? processes.find((p) => p.key === processKeyOf(primaryDevice)) : undefined,
   );
+  const deviceChips = $derived(processDeviceChips(devices, primaryDevice));
   /** Picks remembered per ordered pair of processes. Stored in this browser, listed under ⚙ with
    *  a delete for each, and removed by "Remove every table". */
   let picks = $state<StoredPicks>(loadJSON(PICKS_KEY, parsePicks, () => ({})));
@@ -1973,76 +2020,88 @@
         switchChanging = false;
       }}
     />
-    <!-- The conditions the active device is characterized at: the one the bench reads is ringed,
+    <!-- The chips of the devices and of the conditions: one line with the rest at a laptop width,
+         the second line of the header at phone width. -->
+    <span class="hchips">
+      <!-- The devices loaded for the process the bench reads, one chip each. They name what is
+         loaded and do nothing on a click: the Device select below picks the one the bench reads. -->
+      <span class="hgrp" role="group" aria-labelledby="devices-label" data-header-devices>
+        <span class="hlab" id="devices-label">Devices</span>
+        {#each deviceChips as d (d.uid)}<span class="chip dev" data-device-chip={d.label}
+            >{d.label}</span
+          >{/each}
+      </span>
+      <!-- The conditions the active device is characterized at: the one the bench reads is ringed,
          the nominal is starred, and a click reads another. The last chip's menu designates the
          nominal and opens the conditions of every loaded table. -->
-    <span class="hgrp" role="group" aria-labelledby="conditions-label" data-header-conditions>
-      <span class="hlab" id="conditions-label">Conditions</span>
-      <Help text={CONTROL_HELP.deviceConditions} />
-      {#each primaryDevice.conditions as t (tableUid(t))}
-        {@const label = conditionLabel(t)}
-        {@const nominal = primaryDevice.nominal === t}
-        {@const reading = tableUid(t) === tableUid(device)}
-        <button
-          type="button"
-          class="chip cond"
-          class:on={reading}
-          aria-pressed={reading}
-          title={`${
-            nominal
-              ? `the nominal condition${primaryDevice.nominalSource === 'designated' ? '' : ', by the automatic rule'}`
-              : 'read the bench at this condition'
-          }${provenanceOf(t) ? ` — from ${provenanceOf(t)}` : ''}`}
-          onclick={() => {
-            const i = indexOfUid.get(tableUid(t));
-            if (i !== undefined && !reading) select(i);
-          }}
-          data-condition={label}
-          data-nominal={nominal ? primaryDevice.nominalSource : undefined}
-          >{#if nominal}<span class="star" aria-label="nominal">★</span>{/if}{tableConditionText(
-            t,
-          )}</button
-        >
-      {/each}
-      <span class="condmenu">
-        <button
-          type="button"
-          class="chip cond more"
-          aria-expanded={condMenu}
-          aria-label="condition actions"
-          onclick={() => (condMenu = !condMenu)}
-          bind:this={condToggle}
-          data-condition-menu>…</button
-        >
-        {#if condMenu}
-          {@const designated =
-            primaryDevice.nominal !== undefined &&
-            tableUid(primaryDevice.nominal) === tableUid(device) &&
-            primaryDevice.nominalSource === 'designated'}
-          <span class="cmenu" role="group" aria-label="condition actions" use:focusFirst>
-            <button
-              type="button"
-              onclick={() => {
-                condMenu = false;
-                designate(primaryDevice.deviceUid, tableUid(device));
-              }}
-              title={CONTROL_HELP.nominal}
-              data-designate={designated ? 'clear' : 'set'}
-              >{designated
-                ? `Clear the designation of ${tableConditionText(device)}: the automatic rule chooses the nominal`
-                : `Make ${tableConditionText(device)} the nominal condition`}</button
-            >
-            <button
-              type="button"
-              onclick={() => {
-                condMenu = false;
-                openConditions();
-              }}
-              title="see and change the device and condition of every loaded table"
-              data-open-conditions>Conditions of every table…</button
-            >
-          </span>
-        {/if}
+      <span class="hgrp" role="group" aria-labelledby="conditions-label" data-header-conditions>
+        <span class="hlab" id="conditions-label">Conditions</span>
+        <Help text={CONTROL_HELP.deviceConditions} />
+        {#each primaryDevice.conditions as t (tableUid(t))}
+          {@const label = conditionLabel(t)}
+          {@const nominal = primaryDevice.nominal === t}
+          {@const reading = tableUid(t) === tableUid(device)}
+          <button
+            type="button"
+            class="chip cond"
+            class:on={reading}
+            aria-pressed={reading}
+            title={`${
+              nominal
+                ? `the nominal condition${primaryDevice.nominalSource === 'designated' ? '' : ', by the automatic rule'}`
+                : 'read the bench at this condition'
+            }${provenanceOf(t) ? ` — from ${provenanceOf(t)}` : ''}`}
+            onclick={() => {
+              const i = indexOfUid.get(tableUid(t));
+              if (i !== undefined && !reading) select(i);
+            }}
+            data-condition={label}
+            data-nominal={nominal ? primaryDevice.nominalSource : undefined}
+            >{#if nominal}<span class="star" aria-label="nominal">★</span>{/if}{tableConditionText(
+              t,
+            )}</button
+          >
+        {/each}
+        <span class="condmenu">
+          <button
+            type="button"
+            class="chip cond more"
+            aria-expanded={condMenu}
+            aria-label="condition actions"
+            onclick={() => (condMenu = !condMenu)}
+            bind:this={condToggle}
+            data-condition-menu>…</button
+          >
+          {#if condMenu}
+            {@const designated =
+              primaryDevice.nominal !== undefined &&
+              tableUid(primaryDevice.nominal) === tableUid(device) &&
+              primaryDevice.nominalSource === 'designated'}
+            <span class="cmenu" role="group" aria-label="condition actions" use:focusFirst>
+              <button
+                type="button"
+                onclick={() => {
+                  condMenu = false;
+                  designate(primaryDevice.deviceUid, tableUid(device));
+                }}
+                title={CONTROL_HELP.nominal}
+                data-designate={designated ? 'clear' : 'set'}
+                >{designated
+                  ? `Clear the designation of ${tableConditionText(device)}: the automatic rule chooses the nominal`
+                  : `Make ${tableConditionText(device)} the nominal condition`}</button
+              >
+              <button
+                type="button"
+                onclick={() => {
+                  condMenu = false;
+                  openConditions();
+                }}
+                title="see and change the device and condition of every loaded table"
+                data-open-conditions>Conditions of every table…</button
+              >
+            </span>
+          {/if}
+        </span>
       </span>
     </span>
   {/if}
@@ -2243,8 +2302,9 @@
   <!-- The QA summary: one line, opened on click to the findings. Where the table came from is
        under "details" beside the viewer's device select. -->
   <div class="qa sum" class:open={qaOpen} data-qa>
-    <!-- The summary, then each other table with findings, named with its count, at the right;
-         a narrow window wraps the line rather than cutting a count. -->
+    <!-- One line, as the mock has it: the table read now by device, process and condition, and
+         its count; at the right, in a few words, the other tables with findings. The tables are
+         named in full in the open list, so the line never wraps above the views. -->
     <div class="qarow">
       <button
         type="button"
@@ -2270,24 +2330,27 @@
           >{#if qaWorst}{@render mark(qaWorst)}{:else}✓{/if}</span
         >
         <span class="qasum"
-          >{tables.length}
-          {tables.length === 1 ? 'table' : 'tables'} checked ·
-          <span class="device" data-device>{deviceKey(device)}</span><span class="qac" data-qa-count
-            >: {qaCountText(qaItems)}</span
-          >{qaCleanText}</span
+          ><span class="device" title={fullName(qaNames[activeIdx])} data-device
+            ><span class="dname">{qaNames[activeIdx]?.device}</span
+            >{#if qaNames[activeIdx]?.rest}<span class="drest"
+                >&nbsp;· {qaNames[activeIdx]?.rest}</span
+              >{/if}</span
+          ><span class="qac" data-qa-count>&nbsp;— {qaCount}</span></span
         >
-        <span class="qahint">{qaOpen ? 'click to close' : 'click to open'}</span>
       </button>
       {#if qaOthers.length}
-        <span class="qaothers">
-          {#each qaOthers as o (o.i)}<button
-              type="button"
-              class="qaother {worstSeverity(o.t.warnings)}"
-              onclick={() => select(o.i)}
-              title={`read ${deviceKey(o.t.table)} now`}
-              data-qa-other>{otherTableLabel(o.t.table)}: {qaCountText(o.t.warnings)}</button
-            >{/each}
-        </span>
+        <button
+          type="button"
+          class="qamore {worstSeverity(qaOthers.flatMap((o) => o.t.warnings))}"
+          aria-expanded={qaOpen}
+          aria-controls="qa-list"
+          onclick={() => (qaOpen = !qaOpen)}
+          aria-label={qaOthersLabel}
+          data-qa-others
+          ><span class="long">{qaOthersText}</span><span class="short"
+            >+{qaOthers.length}{qaOthersWorse ? ` · ${qaOthersWorse}` : ''}</span
+          ></button
+        >
       {/if}
     </div>
     <div id="qa-list" class="qalist" hidden={!qaOpen}>
@@ -2300,6 +2363,20 @@
           title={l.title}
           ><span class="g" aria-hidden="true">{@render mark(l.severity)}</span>{@html l.html}</span
         >{/each}
+      <!-- The other tables with findings, each by its full name, one click from being read; and
+           how many tables were checked. -->
+      {#if qaOthers.length}
+        <span class="qaothers" data-qa-others-list
+          >Other tables:
+          {#each qaOthers as o (o.i)}<button
+              type="button"
+              class="qaother {worstSeverity(o.t.warnings)}"
+              onclick={() => select(o.i)}
+              data-qa-other>{o.name}: {qaCountText(o.t.warnings)}</button
+            >{/each}</span
+        >
+      {/if}
+      <span class="qachecked" data-qa-checked>{qaCheckedText}</span>
     </div>
   </div>
 {/if}
@@ -2700,7 +2777,8 @@
     border-bottom: 1px solid var(--rule);
   }
   /* At phone width the header is two lines, as the design draws it: the title, Load and the
-     process on the first (the gear keeps its corner), the condition chips on the second. The
+     process on the first (the gear keeps its corner), the device and condition chips on the
+     second, wrapping only where they do not fit. The
      labels and their help step aside; each control keeps its name for assistive technology. */
   @media (max-width: 600px) {
     header {
@@ -2720,9 +2798,39 @@
     header > :global([data-process-switch]) {
       order: 2;
     }
-    .hgrp {
+    header .hchips {
       order: 3;
       flex-basis: 100%;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.375rem 0.5rem;
+    }
+  }
+  /* The device and condition chips move as one: where the row cannot hold them, they take the
+     next row whole, and break between their groups only on a row of their own. */
+  .hchips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.625rem;
+    min-width: 0;
+  }
+  /* Above phone width Load keeps the first row beside the ⚙, whatever wraps: it is pinned in the
+     corner, and the right padding reserves its place as it does the ⚙'s. */
+  @media (min-width: 601px) {
+    header {
+      padding-right: calc(3rem + 7.25rem);
+    }
+    .loadgroup {
+      position: absolute;
+      top: 0.3125rem;
+      right: 3rem;
+    }
+    /* The first row is as tall as Load, so a wrapped header's first row centres on it. */
+    h1 {
+      min-height: 1.875rem;
+      display: flex;
+      align-items: center;
     }
   }
   h1 {
@@ -2972,10 +3080,6 @@
     background: var(--sunk);
     font-family: var(--sans);
   }
-  .qahint {
-    font-size: 0.75rem;
-    color: var(--muted);
-  }
   /* A hanging indent: a finding that wraps continues under its text, so the column of marks
      stays clear. The indent is the mark's box (app.css .g, 1.2em) and the space after it. */
   .qalist .w {
@@ -3021,31 +3125,95 @@
     content: none;
   }
 
-  /* The toggle, then the other tables' counts at the right; wraps rather than cutting. */
+  /* One line: the toggle, then the other tables' findings in a few words at the right. A name
+     too long for a phone is cut at its end; the open list states it whole. */
   .qarow {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: baseline;
     column-gap: var(--s-3);
     padding-right: var(--s-3);
   }
-  .qaothers {
+  .qasum {
     display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: 0 var(--s-3);
-    margin-left: auto;
-    font-size: 0.8125rem;
-  }
-  .qaothers .qaother {
+    min-width: 0;
     white-space: nowrap;
+  }
+  /* The count stays whole, and so do the process and the condition that tell the tables apart;
+     only a device name too long for the line gives way, at its end. */
+  /* The table's name in monospace, as the mock and the condition chips set it. */
+  .qasum .device {
+    display: flex;
+    min-width: 0;
+    overflow: hidden;
+    font-family: var(--mono);
+  }
+  .qasum .dname {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .qasum .drest {
+    flex: none;
+  }
+  .qasum .qac {
+    flex: none;
+  }
+  .qamore .short {
+    display: none;
+  }
+  @media (max-width: 600px) {
+    .qamore .long {
+      display: none;
+    }
+    /* A phone's line holds a full name, a condition with its temperature included. */
+    .qa.sum {
+      font-size: 0.8125rem;
+    }
+    .qasum .device {
+      font-size: 0.6875rem;
+    }
+    .qarow {
+      column-gap: var(--s-2);
+      padding-right: var(--s-2);
+    }
+    .qahead {
+      gap: var(--s-1);
+      padding-inline: var(--s-2) 0;
+    }
+    .qamore .short {
+      display: inline;
+    }
+  }
+  .qamore {
+    margin-left: auto;
+    flex: 0 0 auto;
+    white-space: nowrap;
+    font-size: 0.8125rem;
     color: var(--near);
   }
+  .qamore.error,
   .qaothers .qaother.error {
     color: var(--fail);
   }
+  .qamore.info,
   .qaothers .qaother.info {
     color: var(--muted);
+  }
+  .qachecked {
+    flex-basis: 100%;
+    color: var(--muted);
+  }
+  /* In the open list: the other tables, each by its full name, wrapping between names. */
+  .qaothers {
+    display: flex;
+    flex-basis: 100%;
+    flex-wrap: wrap;
+    gap: 0 var(--s-3);
+    color: var(--muted);
+  }
+  .qaothers .qaother {
+    color: var(--near);
   }
   .qahead {
     display: flex;
@@ -3085,11 +3253,6 @@
   }
   .qahead .g.fail {
     color: var(--fail);
-  }
-  @media (max-width: 600px) {
-    .qahint {
-      display: none;
-    }
   }
   .qalist {
     display: flex;
@@ -3177,7 +3340,8 @@
     flex: 1 1 auto;
     border-left: 0;
   }
-  .qaother {
+  .qaother,
+  .qamore {
     text-align: left;
     font: inherit;
     background: none;

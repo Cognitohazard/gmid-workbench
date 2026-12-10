@@ -38,13 +38,20 @@ test('SPICE export: the 5T OTA is written as a netlist with its verdict, copied 
   const pre = dlg.locator('[data-spice-text]');
   await expect(pre).toContainText('* 5T OTA, sized on characterization tables');
   await expect(pre).toContainText(`* verdict: ${verdict}`);
-  // Four header lines before the first card; the intro line spells the count.
+  // The header: the title, the condition, the verdict, the tables the blocks are sized on (the
+  // p-channel blocks read the one p-channel table loaded, which they are bound to), and why the
+  // cards take no process's form (the demo tables declare none); the intro line spells the count.
   const head = (await pre.innerText()).split('\n');
-  expect(head[4]).toMatch(/^Mbias /);
-  if (verdict === 'non-compliant')
-    expect(head[3]).toMatch(/^\* \S+ fails: .* against at most .*, margin -/);
+  expect(head.slice(1, 5)).toEqual([
+    '* condition tt',
+    `* verdict: ${verdict}`,
+    '* tables: nmos_demo (bias, tail, in, inr); pmos_twin (ldr, ld)',
+    '* process: the tables declare none (no # pdk: header), so each transistor is a',
+  ]);
+  // The condition's temperature, then the cards.
+  expect(head.slice(6, 8)).toEqual(['.temp 27', expect.stringMatching(/^Mbias /)]);
   await expect(dlg.locator('[data-spice-intro]')).toContainText(
-    'Six transistors on the nmos_demo tables at tt.',
+    'Six transistors on the nmos_demo and pmos_twin tables at tt.',
   );
   // Six transistors on the sheet's wires, ground as node 0, the bias current and the supply.
   const text = await pre.innerText();
@@ -56,6 +63,12 @@ test('SPICE export: the 5T OTA is written as a netlist with its verdict, copied 
   );
   expect(text).toMatch(/^Iiref +vdd +vbn +\S+$/m);
   expect(text).toMatch(/^Vvdd +vdd +0 +1\.8$/m);
+  expect(text).toMatch(/^CCL +out +0 +2p$/m);
+  // The output is held by the loop the sheet declares, and the other input is driven at AC.
+  expect(text).toMatch(/^Eloop_out +vinn +vinn_dc +out_loop +out_ref +1k$/m);
+  expect(text).toMatch(/^Vvinp +vinp +0 +\S+ +AC +1$/m);
+  expect(text).toMatch(/^\.op\n\.ac dec 20 1 10G\n\.control\n/m);
+  expect(text.trimEnd().endsWith('.end')).toBe(true);
   expect(text).not.toMatch(/operating point/);
 
   // The operating point as comments, on request; no card is added.
@@ -74,10 +87,10 @@ test('SPICE export: the 5T OTA is written as a netlist with its verdict, copied 
   expect(file.suggestedFilename()).toBe('5t-ota.sp');
 
   // The p-channel blocks are bound to the one p-channel table loaded and carry its name; no card
-  // is written with a generic model name.
-  expect(ms.find((l) => l.startsWith('Mld '))).toMatch(/ pmos_twin W=/);
-  expect(ms.find((l) => l.startsWith('Mldr '))).toMatch(/ pmos_twin W=/);
-  await expect(pre).not.toContainText('generic model name');
+  // is written with a generic model name, and the dialog says none is.
+  expect(text).toMatch(/^Mld +out +mir +vdd +vdd +pmos_twin /m);
+  expect(text).toMatch(/^Mldr +mir +mir +vdd +vdd +pmos_twin /m);
+  await expect(dlg).not.toContainText('generic nmos or pmos model name');
 
   // Tab stays inside the dialog; Escape closes it and gives focus back to the button.
   for (let k = 0; k < 6; k++) await page.keyboard.press('Tab');

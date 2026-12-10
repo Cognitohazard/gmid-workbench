@@ -162,19 +162,19 @@ describe('spec application', () => {
     pickTopology({ CL: 1e-12 }, minimal(param), table, undefined, { refs: REFS }).specIgnored[0]
       .reason;
 
-  it('refuses a spec name a sheet declares as an implementation knob', () => {
+  it('refuses a spec name a sheet declares as an implementation choice', () => {
     expect(ignoredReason({ name: 'CL', value: 2e-12, unit: 'F', role: 'choice' })).toContain(
-      'implementation knob',
+      'implementation choice',
     );
   });
 
   // Distinct from the above on purpose: an undeclared role is the sheet saying nothing, and
   // `knobsOf` does not treat it as a knob either — so calling it one would make the two halves
   // of the same candidate contradict each other.
-  it('refuses a spec name whose role the sheet never declared, without calling it a knob', () => {
+  it('refuses a spec name whose role the sheet never declared, without calling it a choice', () => {
     const reason = ignoredReason({ name: 'CL', value: 2e-12, unit: 'F' });
     expect(reason).toContain('declares no role');
-    expect(reason).not.toContain('implementation knob');
+    expect(reason).not.toContain('implementation choice');
   });
 
   it('refuses a spec name the engine solves', () => {
@@ -294,7 +294,7 @@ describe('the search', () => {
     // catch: the stop has to come first, both budget numbers have to be quotable, and the
     // margin has to be labelled as belonging to the last point the search reached.
     expect(c.cause).toBe(
-      'the budget admitted no search round — no knob was ever scanned, so no design point ' +
+      'the budget admitted no search round — no choice was ever scanned, so no design point ' +
         "other than the sheet's own was tried (the limits were 20 evaluations and 1500\u00a0ms); " +
         'at the last point searched, gain fails by −80\u00a0%: 31.9\u00a0dB against at least 46.02\u00a0dB',
     );
@@ -566,7 +566,7 @@ describe('the search', () => {
 
   // A sheet with nothing to turn cannot be searched — but the reason it fails is still the
   // most useful thing anyone can be told about it, so the stop does not displace it.
-  it('keeps the binding check when a sheet has no knobs to search', () => {
+  it('keeps the binding check when a sheet has no choices to search', () => {
     const c = pickTopology(
       {},
       {
@@ -584,7 +584,7 @@ describe('the search', () => {
       { refs: REFS },
     );
     expect(c.verdict).toBe('could-not-be-searched');
-    expect(c.cause).toContain('no adjustable design knobs');
+    expect(c.cause).toContain('no adjustable design choices');
     expect(c.cause).toContain('impossible fails by');
     // Nothing was searched, so there is no "last point searched" to speak of.
     expect(c.cause).not.toContain('at the last point searched');
@@ -655,7 +655,7 @@ describe('the current back-off', () => {
   // survive. On the Miller OTA that factor moves I1 alone: the second stage's load is a mirror
   // output of the same bias reference at K2 = 3 times its width, so the stage-2 current follows
   // I1 down by construction, and the 1:3 between the stages is the circuit's, not the search's.
-  it('scales all current knobs by a single factor', () => {
+  it('scales all current choices by a single factor', () => {
     const c = pick('multistage/two-stage-miller-ota.json', {});
     expect(c.verdict).toBe('closed');
     // What stops the back-off is the stage-1 slew limit: the tail current over Cc against
@@ -701,7 +701,7 @@ describe('the current back-off', () => {
 
   // A sheet whose current is an OUTPUT of the sizing rather than a knob has nothing to back
   // off; that is a no-op, not an error.
-  it('is a no-op on a sheet with no current knob', () => {
+  it('is a no-op on a sheet with no current choice', () => {
     const c = pick('stages/cs-amp-current-source-load.json', {});
     expect(c.verdict).toBe('closed');
     expect(c.knobs).toEqual({});

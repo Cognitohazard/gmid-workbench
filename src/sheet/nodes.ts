@@ -71,8 +71,9 @@ import {
   type SheetElement,
   type SheetGivens,
   type SheetResult,
-  type SizingReport,
   type SheetVar,
+  type SelectorDevice,
+  type SelectorSource,
   type WiringValues,
 } from './types';
 import {
@@ -226,7 +227,7 @@ const MIGRATION_HINT =
 /** Why a block key no format reads is refused, and what replaces it: the gate `wiring` of
  *  documents written before the netlist. The same words reach validation and the loader. */
 export const earlierKeyFix = (k: string): string =>
-  `"${k}" is not read in any format — the wires a block's device sits on are its "nodes" in ` +
+  `"${k}" is not read in any format — a block's device names the nodes it sits on under "nodes" in ` +
   `format version ${FORMAT_VERSION}; ${MIGRATION_HINT}`;
 
 /** The keys of `keys` an object carries. */
@@ -453,6 +454,8 @@ export function carriedDocWiring(o: Record<string, unknown>, lost?: string[]): P
       lost,
     );
   else if (o.analyses !== undefined) lost?.push('analyses');
+  if (isObject(o.feedback)) out.feedback = keptValues(o.feedback, isString, 'feedback', lost);
+  else if (o.feedback !== undefined) lost?.push('feedback');
   return out;
 }
 
@@ -572,7 +575,7 @@ function placementProblems(
     for (const t of TERMINALS) {
       if (p[t] === undefined)
         err(
-          `${at}: nodes names no ${t} — every terminal sits on a wire`,
+          `${at}: nodes names no ${t} — every terminal sits on a node`,
           location,
           placed({ fault: 'no-wire', terminal: t, ...index }),
         );
@@ -586,7 +589,7 @@ function placementProblems(
         placed({ fault: 'intent', value: p.intent, ...index }),
       );
     if (typeof p.d === 'string' && p.d === p.s)
-      err(`${at}: drain and source are both on wire "${p.d}", which shorts the device`, location, {
+      err(`${at}: drain and source are both on node ${p.d}, which shorts the device`, location, {
         problem: 'short',
         wires: [p.d],
         devices: [device],
@@ -594,7 +597,7 @@ function placementProblems(
     if (typeof p.g === 'string' && p.g === p.s && p.intent !== 'off')
       say(
         'warning',
-        `${at}: gate and source are both on wire "${p.g}", which holds vgs at 0 — a device that ` +
+        `${at}: gate and source are both on node ${p.g}, which holds vgs at 0 — a device that ` +
           `is off. Say so with intent: "off" if that is meant`,
         location,
       );
@@ -602,7 +605,7 @@ function placementProblems(
   const diodes = list.filter(isDiodePlacement).length;
   if (diodes && diodes < list.length)
     err(
-      `${who}: some placements put the gate on the drain wire and some do not — one sizing is one ` +
+      `${who}: some placements put the gate on the drain node and some do not — one sizing is one ` +
         `operating point, so a diode-connected device and a device that is not are separate blocks`,
       location,
       placed({ fault: 'mixed-diode' }),
@@ -611,16 +614,16 @@ function placementProblems(
   const diodeFlag: unknown = givens.diode;
   if (diodes === list.length && diodeFlag === false)
     err(
-      `${who}: the nodes put the gate on the drain wire, which is a diode connection, but the ` +
+      `${who}: the nodes put the gate on the drain node, which is a diode connection, but the ` +
         `givens say diode: false — drop the flag, or move the gate`,
       location,
       { problem: 'diode-flag', devices: [device], diodeFlag: false },
     );
   if (diodes === 0 && diodeFlag === true)
     err(
-      `${who}: the givens say diode: true, but the nodes put the gate on wire "${String(list[0]?.g)}" ` +
-        `and the drain on "${String(list[0]?.d)}" — a diode connection is the gate on the drain ` +
-        `wire. Drop the flag, or wire it`,
+      `${who}: the givens say diode: true, but the nodes put the gate on node ${String(list[0]?.g)} ` +
+        `and the drain on node ${String(list[0]?.d)} — a diode connection is the gate on the drain ` +
+        `node. Drop the flag, or connect it as one`,
       location,
       { problem: 'diode-flag', devices: [device], diodeFlag: true },
     );
@@ -632,8 +635,8 @@ function blockWiringProblems(ctx: LintContext): void {
   if (doc.nodes !== undefined && doc.nodes !== 'none') {
     if (!doc.givens)
       err(
-        `nodes on a document name the wires its own device sits on, and this document sizes no ` +
-          `device — wire a child's device from its block instead`,
+        `"nodes" on a document names the nodes its own device sits on, and this document sizes no ` +
+          `device — connect a child's device from its block instead`,
         'nodes',
       );
     placementProblems(ctx, doc.nodes, deviceName('givens'), 'nodes', doc.givens, 'givens');
@@ -645,7 +648,7 @@ function blockWiringProblems(ctx: LintContext): void {
     // goes; one that does not is wired by its block's nodes. Never both.
     if (b.nodes !== undefined && b.ports !== undefined)
       err(
-        `${who}: carries both nodes and ports — nodes wire a child that does not wire itself, ports ` +
+        `${who}: carries both nodes and ports — nodes connect a child that does not connect itself, ports ` +
           `connect one that does; keep the one that fits the child`,
         b.name,
       );
@@ -662,20 +665,20 @@ function blockWiringProblems(ctx: LintContext): void {
       theirs.length
     )
       err(
-        `${who}: the child wires itself and declares ports ${theirs.map((w) => `"${String(w)}"`).join(', ')}, ` +
-          `so its wiring joins this sheet's — map each port in ports, to a wire here or to null for ` +
+        `${who}: the child connects itself and declares ports ${theirs.map((w) => `"${String(w)}"`).join(', ')}, ` +
+          `so its wiring joins this sheet's — map each port in ports, to a node here or to null for ` +
           `one left open`,
         b.name,
       );
     if (b.nodes === undefined) continue;
     if (b.doc && !b.doc.givens)
       err(
-        `${who}: nodes name the wires a child's device sits on, and this child sizes no device`,
+        `${who}: "nodes" names the nodes a child's device sits on, and this child sizes no device`,
         b.name,
       );
     if (b.doc && wiresOwnDevice(b.doc))
       err(
-        `${who}: the child wires its own device (its own nodes), so this block cannot wire it ` +
+        `${who}: the child connects its own device (its own nodes), so this block cannot connect it ` +
           `again — connect the child through its ports instead`,
         b.name,
       );
@@ -688,9 +691,9 @@ function blockWiringProblems(ctx: LintContext): void {
 function elementProblems(ctx: LintContext): void {
   const { err } = ctx;
   for (const [i, e] of listAt(ctx, 'elements', 'elements must be a list').entries()) {
-    const where = `element ${isObject(e) && typeof e.name === 'string' ? `"${e.name}"` : i}`;
+    const where = `component ${isObject(e) && typeof e.name === 'string' ? `"${e.name}"` : i}`;
     if (!isObject(e)) {
-      err(`${where}: an element is an object {name, kind, between, value}`, 'elements');
+      err(`${where}: a component is an object {name, kind, between, value}`, 'elements');
       continue;
     }
     for (const k of Object.keys(e))
@@ -705,7 +708,7 @@ function elementProblems(ctx: LintContext): void {
         'elements',
       );
     if (!Array.isArray(e.between) || e.between.length !== 2)
-      err(`${where}: between must name two wires [from, to]`, 'elements');
+      err(`${where}: between must name two nodes [from, to]`, 'elements');
     else
       for (const w of e.between)
         if (!ctx.badWire(w, where, 'elements')) ctx.touch(w as string, where);
@@ -726,7 +729,7 @@ function elementProblems(ctx: LintContext): void {
  *  or to null. */
 function portProblems(ctx: LintContext): void {
   const { err } = ctx;
-  for (const w of listAt(ctx, 'ports', 'ports must be a list of wires')) {
+  for (const w of listAt(ctx, 'ports', 'ports must be a list of nodes')) {
     if (ctx.badWire(w, 'ports', 'ports')) continue;
     if (ctx.ports.has(w as string)) err(`ports: "${w}" is listed twice`, 'ports');
     ctx.ports.add(w as string);
@@ -736,7 +739,7 @@ function portProblems(ctx: LintContext): void {
     const who = `block "${b.name}"`;
     const map: unknown = b.ports;
     if (!isObject(map)) {
-      err(`${who}: ports must map each of the child's ports to a wire, or to null`, b.name);
+      err(`${who}: ports must map each of the child's ports to a node, or to null`, b.name);
       continue;
     }
     for (const v of Object.values(map))
@@ -752,7 +755,7 @@ function portProblems(ctx: LintContext): void {
     for (const k of theirs)
       if (!Object.prototype.hasOwnProperty.call(map, k))
         err(
-          `${who}: ports does not map the child's port "${k}" — every port is mapped, to a wire or to ` +
+          `${who}: ports does not map the child's port "${k}" — every port is mapped, to a node or to ` +
             `null for one left open`,
           b.name,
         );
@@ -764,7 +767,7 @@ function levelProblems(ctx: LintContext): void {
   const { err } = ctx;
   const levels: unknown = ctx.doc.levels;
   if (levels !== undefined && !isObject(levels))
-    err('levels must map each held wire to an expression', 'levels');
+    err('levels must map each node the sheet holds to an expression', 'levels');
   for (const [w, e] of Object.entries(isObject(levels) ? levels : {})) {
     if (w === GROUND) {
       err(`levels: "${GROUND}" is the reference at 0 and is not listed`, 'levels');
@@ -773,13 +776,46 @@ function levelProblems(ctx: LintContext): void {
     if (ctx.badWire(w, 'levels', 'levels')) continue;
     ctx.held.add(w);
     if (typeof e !== 'string' || !parses(e))
-      err(`levels "${w}": the level must be an expression that parses`, 'levels');
+      err(`levels "${w}": the node voltage must be an expression that parses`, 'levels');
     if (!ctx.touches.has(w) && !ctx.ports.has(w))
       err(
-        `levels holds wire "${w}", which no terminal, element or port of this sheet names`,
+        `levels holds node ${w}, which no terminal, component or port of this sheet names`,
         'levels',
         { problem: 'level-unnamed', wires: [w] },
       );
+  }
+}
+
+/** Feedback: each entry names a node this sheet holds and a port of it, the input the loop drives. */
+function feedbackProblems(ctx: LintContext): void {
+  const fb: unknown = ctx.doc.feedback;
+  if (fb === undefined) return;
+  if (!isObject(fb)) {
+    ctx.err('feedback must map each held node to the port the loop drives', 'feedback');
+    return;
+  }
+  const drivenBy = new Map<string, string>();
+  for (const [w, input] of Object.entries(fb)) {
+    if (!ctx.held.has(w))
+      ctx.err(
+        `feedback: "${w}" is not a node this sheet holds — a loop outside the sheet holds a node ` +
+          `listed in levels`,
+        'feedback',
+      );
+    if (typeof input !== 'string' || !ctx.ports.has(input))
+      ctx.err(
+        `feedback "${w}": the loop drives an input, which is one of this sheet's ports, got ` +
+          JSON.stringify(input),
+        'feedback',
+      );
+    else if (input === w)
+      ctx.err(`feedback "${w}": the loop drives another port than the node it holds`, 'feedback');
+    else if (drivenBy.has(input))
+      ctx.err(
+        `feedback: "${drivenBy.get(input)}" and "${w}" both name ${input} — one loop drives an input`,
+        'feedback',
+      );
+    else drivenBy.set(input, w);
   }
 }
 
@@ -793,7 +829,7 @@ function incidenceProblems(ctx: LintContext): void {
   for (const [w, by] of ctx.touches)
     if (open(w) && by.length < 2)
       ctx.err(
-        `wire "${w}" is named by one terminal only (${by[0].by}) — a wire joins two terminals or ` +
+        `node ${w} is named by one terminal only (${by[0].by}) — a node joins two terminals or ` +
           `more, or is held in levels, or is a port; a misspelt name is the usual cause`,
         'nodes',
         { problem: 'one-terminal', wires: [w] },
@@ -802,8 +838,8 @@ function incidenceProblems(ctx: LintContext): void {
     if (open(w) && by.length > 1 && by.every((t) => t.gate))
       ctx.say(
         'warning',
-        `wire "${w}" is touched only by gates (${by.map((t) => t.by).join(', ')}), so nothing on the ` +
-          `sheet sets its level — hold it in levels, make it a port, or wire the device that drives it`,
+        `node ${w} is touched only by gates (${by.map((t) => t.by).join(', ')}), so nothing on the ` +
+          `sheet sets its voltage — hold it in levels, make it a port, or connect the device that drives it`,
         'nodes',
       );
 }
@@ -813,7 +849,9 @@ function noneExclusivity(ctx: LintContext): void {
   const { doc } = ctx;
   if (doc.nodes !== 'none') return;
   const also = [
-    ...(['levels', 'elements', 'analyses'] as const).filter((k) => doc[k] !== undefined),
+    ...(['levels', 'elements', 'analyses', 'feedback'] as const).filter(
+      (k) => doc[k] !== undefined,
+    ),
     ...ctx.blocks.filter((b) => b?.nodes !== undefined).map((b) => `block "${b.name}" nodes`),
   ];
   if (also.length)
@@ -860,7 +898,7 @@ function analysisProblems(ctx: LintContext): void {
       err(`${where}: name must be an identifier`, 'analyses');
     else if (taken.has(a.name))
       err(
-        `${where}: the name is already a param, equation, device quantity, provided name, constant or element`,
+        `${where}: the name is already a param, equation, device quantity, provided name, constant or component`,
         'analyses',
       );
     else taken.add(a.name);
@@ -868,18 +906,18 @@ function analysisProblems(ctx: LintContext): void {
       if (a[k] === undefined || !shape.required.includes(k)) continue;
       const m = a[k];
       if (!isObject(m) || Object.keys(m).length === 0) {
-        err(`${where}: ${k} maps at least one wire to a number`, 'analyses');
+        err(`${where}: ${k} maps at least one node to a number`, 'analyses');
         continue;
       }
       for (const [w, c] of Object.entries(m)) {
         if (!wires.has(w))
-          err(`${where}: ${k} names wire "${w}", which this sheet does not`, 'analyses');
+          err(`${where}: ${k} names node ${w}, which this sheet does not`, 'analyses');
         if (typeof c !== 'number' || !Number.isFinite(c))
           err(`${where}: ${k}["${w}"] must be a finite number`, 'analyses');
       }
     }
     if (a.kind === 'impedance' && a.node !== undefined && !wires.has(a.node as string))
-      err(`${where}: node "${String(a.node)}" is not a wire of this sheet`, 'analyses');
+      err(`${where}: names node ${String(a.node)}, which this sheet does not`, 'analyses');
     if (a.at !== undefined) {
       const ok =
         typeof a.at === 'number'
@@ -985,8 +1023,8 @@ export function nodesProblems(doc: SheetDoc): QAWarning[] {
       if (wireOk(w)) return false;
       err(
         typeof w === 'string' && w.includes(PROVIDE_SEP)
-          ? `${where}: wire "${w}" contains "${PROVIDE_SEP}", which joins a child's names to its block`
-          : `${where}: a wire is named by an identifier (letters, digits, _), got ${JSON.stringify(w)}`,
+          ? `${where}: node ${w} contains "${PROVIDE_SEP}", which joins a child's names to its block`
+          : `${where}: a node is named by an identifier (letters, digits, _), got ${JSON.stringify(w)}`,
         location,
         {
           problem: 'wire-name',
@@ -1004,6 +1042,7 @@ export function nodesProblems(doc: SheetDoc): QAWarning[] {
   elementProblems(ctx);
   portProblems(ctx);
   levelProblems(ctx);
+  feedbackProblems(ctx);
   incidenceProblems(ctx);
   noneExclusivity(ctx);
   analysisProblems(ctx);
@@ -1098,7 +1137,7 @@ export function wiringRefusal(doc: SheetDoc): QAWarning[] {
       severity: 'error',
       message:
         `this sheet names no wiring for ${unwired.map(deviceName).join(', ')} — every sized device ` +
-        `names the wires it sits on (nodes), or the sheet declares nodes: "none" when it is not a ` +
+        `names the nodes it sits on, or the sheet declares nodes: "none" when it is not a ` +
         `circuit; ${MIGRATION_HINT}` +
         (formatOf(doc) === 'earlier' ? `; wiring needs "formatVersion": ${FORMAT_VERSION}` : ''),
       location: 'nodes',
@@ -1142,7 +1181,7 @@ export function composedWiringProblems(doc: SheetDoc): QAWarning[] {
     const many = unmapped.length > 1;
     const connect = unmapped.length
       ? `: connect it through the block's ports, mapping its ${many ? 'ports' : 'port'} ` +
-        `${unmapped.map((w) => `"${w}"`).join(', ')} to ${many ? 'wires' : 'a wire'} here ` +
+        `${unmapped.map((w) => `"${w}"`).join(', ')} to ${many ? 'nodes' : 'a node'} here ` +
         `(or to null for one left open)`
       : b.ports === undefined
         ? `: connect it through the block's ports (an empty map, {}, where it declares none)`
@@ -1672,10 +1711,11 @@ export function dofOf(
 /** What a reader is told about the closure error, in these words wherever it is reported. */
 export const CLOSURE_NOTE =
   'The closure error is the largest residual of a loop in this canonical basis of the relations, ' +
-  'and nothing more: it is not an uncertainty on any level. A loop that uses k chords can sum to ' +
-  'k times the tolerance, so inside a block that closes, a level read along another path, or two ' +
-  'held wires compared along a path through several chords, can differ by more than the ' +
-  'tolerance; each derived level is reported with the path it was derived along.';
+  'and nothing more: it is not an uncertainty on any node voltage. A loop that uses k chords can ' +
+  'sum to k times the tolerance, so inside a block that closes, a node voltage read along another ' +
+  'path, or two node voltages the sheet holds compared along a path through several chords, can ' +
+  'differ by more than the tolerance; each derived node voltage is reported with the path it was ' +
+  'derived along.';
 
 /** A voltage as the messages quote one: to four significant figures, with an SI prefix below a
  *  tenth of a volt. */
@@ -1984,6 +2024,10 @@ function selectorProblems(
     const pt = dev.point;
     if (!pt) continue;
     const seen = new Set<string>();
+    // A table that records its direction sets the selector itself (selectorSources), and tables
+    // that disagree are a conflict raised where the value is set: the check holds a selector only
+    // to a table that records none, where the typed value is what the engine reads.
+    if (pt.axis !== undefined) continue;
     for (const r of selectorReads(root, dev.chain, dev.givens)) {
       const v = sym.valueAt(r.name, r.chain);
       if (v === pt.axis || seen.has(r.name)) continue;
@@ -2007,45 +2051,51 @@ function selectorProblems(
 }
 
 /**
- * The declared axis-sign selectors held to the tables of the devices that were refused for reading
- * beyond them (SizingReport.outside) — each device of `doc`'s tree, its own included, read through
- * the table direction its refusal records (SizingReport.vgsAxis). Such a device has no operating
- * point, so no walk reads it; a selector of the wrong sign is the likeliest reason a gate voltage
- * lands past the table at all, and is named as it would be on a sized device. Empty on a document
- * in the earlier format, which declares no selectors.
+ * The axis-sign selectors `doc` declares, each with where its value comes from: the vgs axis
+ * direction of the tables of the devices that read it (its own device on `table`, a block's on the
+ * table its binding resolves to, else its parent's), as the engine reads a table scalar such as
+ * T or w. A selector no device reads keeps its typed value. Empty on a document in the earlier
+ * format, which declares no selectors.
  */
-export function selectorsBeyondTable(doc: SheetDoc, res: SheetResult): QAWarning[] {
-  if (formatOf(doc) !== 2) return [];
-  const devices: {
-    name: string;
-    givens: SheetGivens;
-    point: { axis: 1 | -1 };
-    chain: SheetBlock[];
-  }[] = [];
-  const refusedAxis = (s: SizingReport | undefined): 1 | -1 | undefined =>
-    s?.outside?.length ? s.vgsAxis : undefined;
-  // Every device of the tree, whatever wiring each sheet states: a sheet that declares
-  // `nodes: "none"` still holds its selectors to its devices' tables.
-  const visit = (
-    d: SheetDoc,
-    r: { sizing?: SizingReport; blocks?: readonly SheetBlockReport[] } | undefined,
-    chain: SheetBlock[],
-  ): void => {
-    const axis = refusedAxis(r?.sizing);
-    if (d.givens && axis !== undefined)
-      devices.push({
-        name: chain.map((b) => b.name).join(PATH_SEP) || 'givens',
-        givens: d.givens,
-        point: { axis },
-        chain,
-      });
-    if (chain.length >= MAX_BLOCK_DEPTH) return;
-    (Array.isArray(d.blocks) ? d.blocks : []).forEach((b, i) => {
-      if (b?.doc) visit(b.doc, r?.blocks?.[i], [...chain, b]);
-    });
+export function selectorSources(
+  doc: SheetDoc,
+  table: DeviceTable | undefined,
+  resolve: ((id: string) => DeviceTable | undefined) | undefined,
+  depth = 0,
+): SelectorSource[] {
+  const declared = doc.params.filter((p) => isSelector(doc, p));
+  if (!declared.length) return [];
+  const reading = new Map<string, SelectorDevice[]>(declared.map((p) => [p.name, []]));
+  const visit = (d: SheetDoc, chain: SheetBlock[], t: DeviceTable | undefined): void => {
+    if (d.givens && t) {
+      const device = chain.map((b) => b.name).join(PATH_SEP) || 'givens';
+      for (const r of selectorReads(doc, chain, d.givens)) {
+        const list = r.chain.length === 0 ? reading.get(r.name) : undefined;
+        if (list && !list.some((x) => x.device === device))
+          list.push({ device, table: t.id.device, sign: axisDirection(t, 'vgs') });
+      }
+    }
+    // Only the blocks the evaluation sizes (evalBlocks): one named once, whose sheet it reads,
+    // within the nesting limit, and whose binding resolves.
+    if (depth + chain.length >= MAX_BLOCK_DEPTH) return;
+    const seen = new Set<string>();
+    for (const b of Array.isArray(d.blocks) ? d.blocks : []) {
+      if (!b?.doc || !b.name?.trim() || seen.has(b.name) || formatOf(b.doc) === 'unknown') continue;
+      seen.add(b.name);
+      const bt = b.device !== undefined ? resolve?.(b.device) : t;
+      if (bt) visit(b.doc, [...chain, b], bt);
+    }
   };
-  visit(doc, res, []);
-  return devices.length ? selectorProblems(devices, doc, symbolsOf(doc, res.values)) : [];
+  visit(doc, [], table);
+  return declared.map((p): SelectorSource => {
+    const devices = reading.get(p.name) ?? [];
+    const signs = new Set(devices.flatMap((x) => (x.sign === undefined ? [] : [x.sign])));
+    if (signs.size > 1) return { name: p.name, from: 'conflict', declared: p.value, devices };
+    const [sign] = signs;
+    return sign === undefined
+      ? { name: p.name, from: 'declared', value: p.value, devices }
+      : { name: p.name, from: 'table', value: sign, declared: p.value, devices };
+  });
 }
 
 /** The levels of one walk: its own sheet and, recursively, every sheet whose wiring joins it.
@@ -2370,7 +2420,7 @@ function levelAnchors(
       const v = lv.report?.wiringValues?.levels[w];
       if (v === undefined) {
         unresolved.push(
-          `${where(`levels "${w}"`)}: its level did not evaluate, so the wire is not held`,
+          `${where(`levels "${w}"`)}: its voltage did not evaluate, so the node is not held`,
         );
         continue;
       }
@@ -2405,7 +2455,9 @@ function levelAnchors(
         case 'V': {
           out.sourced.add(from).add(to);
           if (known === undefined) {
-            unresolved.push(`${where(`element "${String(e.name)}"`)}: its value did not evaluate`);
+            unresolved.push(
+              `${where(`component "${String(e.name)}"`)}: its value did not evaluate`,
+            );
             break;
           }
           const form =
@@ -2490,8 +2542,8 @@ function closureWarnings(
     messages.push(
       `the wiring does not close around ${blk.relations.map((r) => r.label).join(', ')}: closure error ` +
         `${volts(blk.closureError)} against a tolerance of ${volts(tol)}. ${claims.join(' ')}${held} ` +
-        `The netlist and the sizing describe the same wires, so one of these statements is not the ` +
-        `circuit: give a device on a shared gate wire the other's vgs, solve the node with a ` +
+        `The netlist and the sizing describe the same nodes, so one of these statements is not the ` +
+        `circuit: give a device on a shared gate node the other's vgs, solve the node with a ` +
         `designConstraint or solveFor, or keep the relation as an explicit check`,
     );
   }
@@ -2543,7 +2595,7 @@ function currentBalance(
         for (const w of [el.from, el.to])
           unknownAt.set(
             w,
-            `resistor ${el.name} has an end with no trusted level, so its current is unknown`,
+            `resistor ${el.name} has an end with no trusted voltage, so its current is unknown`,
           );
     }
     branch(el.from, el.name, current === undefined ? undefined : -current);
@@ -2567,7 +2619,7 @@ function currentBalance(
     if (held.ownPorts.has(w)) continue;
     if (list.some((b) => b.current === undefined)) {
       const why = unknownAt.get(w);
-      if (why) notes.push(`Wire "${w}" is not balanced: ${why}.`);
+      if (why) notes.push(`Node ${w} is not balanced: ${why}.`);
       continue;
     }
     const branches = list
@@ -2596,8 +2648,8 @@ function currentBalance(
     const share = `${percentText((100 * Math.abs(residual)) / largest)} of the largest; reported past ${percentText(100 * tolRel)}`;
     if (!isHeld)
       messages.push(
-        `the currents at wire "${w}" do not balance: ${listed} sum to ${amps(residual)} ` +
-          `flowing into the wire (${share}) — a current with nowhere to go, or one current given to ` +
+        `the currents at node ${w} do not balance: ${listed} sum to ${amps(residual)} ` +
+          `flowing into the node (${share}) — a current with nowhere to go, or one current given to ` +
           `two devices`,
       );
     // A held wire where currents arrive and leave — an output the application holds — hides an
@@ -2606,9 +2658,9 @@ function currentBalance(
     // reported above and not raised.
     else if (!held.sourced.has(w) && mixed)
       messages.push(
-        `wire "${w}" is held, and the currents its devices meet there do not balance: an ideal source ` +
+        `node ${w} is held, and the currents its devices meet there do not balance: an ideal source ` +
           `supplies ${amps(-residual)} (${listed}; ${share}) — the source holding ` +
-          `the wire makes up a current the devices do not agree on`,
+          `the node makes up a current the devices do not agree on`,
       );
   }
   return { balance, messages, notes };
@@ -2638,7 +2690,7 @@ function placementRule(
       placements.push({
         device: dev.name,
         shared: false,
-        reason: `placement ${lost} has a terminal on a wire with no trusted level, so the placements cannot be shown to share one operating point`,
+        reason: `placement ${lost} has a terminal on a node with no trusted voltage, so the placements cannot be shown to share one operating point`,
       });
       continue;
     }
@@ -2731,10 +2783,10 @@ export function nodesCheck(
   for (const group of walk.floating) {
     if (group.some((w) => held.openPorts.has(w))) continue;
     raise(
-      `${group.length > 1 ? `wires ${group.map((w) => `"${w}"`).join(', ')} float` : `wire "${group[0]}" floats`}: ` +
-        `no held wire (gnd, or one in levels) reaches ${group.length > 1 ? 'them' : 'it'}, so ` +
-        `${group.length > 1 ? 'their levels are' : 'its level is'} one missing statement — hold one in ` +
-        `levels, or connect ${group.length > 1 ? 'them' : 'it'} to a held wire`,
+      `${group.length > 1 ? `nodes ${group.join(', ')} float` : `node ${group[0]} floats`}: ` +
+        `no node the sheet holds (gnd, or one in levels) reaches ${group.length > 1 ? 'them' : 'it'}, so ` +
+        `${group.length > 1 ? 'their voltages are' : 'its voltage is'} one missing statement — hold one in ` +
+        `levels, or connect ${group.length > 1 ? 'them' : 'it'} to a node the sheet holds`,
     );
   }
   for (const u of unresolved) raise(`a relation is not formed — ${u}`);
@@ -2751,7 +2803,7 @@ export function nodesCheck(
       `The wiring states ${dof.proven} constraint${dof.proven > 1 ? 's' : ''} beyond the sizing ` +
         `(over-determined by ${dof.proven}, counted from the linear equations alone)` +
         `${dof.constraints.every((c) => c.satisfied) ? ', each holding at this design point' : ''}. ` +
-        `Each is resolved by giving a device on a shared gate wire the other's vgs, by solving the ` +
+        `Each is resolved by giving a device on a shared gate node the other's vgs, by solving the ` +
         `node with a designConstraint or solveFor, or by keeping it as an explicit check.`,
     );
   if (dof.bound > dof.proven)

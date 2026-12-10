@@ -21,7 +21,7 @@ const NMOS_GMID_SIZING: SheetDoc = {
   title: 'Single NMOS gm/ID sizing',
   description:
     'Sizes one NMOS for a bandwidth spec: $g_m$ is fixed from GBW into $C_L$, $g_m/I_D$ is ' +
-    'the efficiency knob, and $I_D/W$ falls out of the lookup. Change the spec params freely; ' +
+    'the efficiency choice, and $I_D/W$ falls out of the lookup. Change the spec params freely; ' +
     'tune the choice params ($g_m/I_D$, $L$) and watch the headroom/noise trade.',
   polarity: 'n',
   params: [
@@ -51,7 +51,7 @@ const NMOS_GMID_SIZING: SheetDoc = {
       max: 18,
       unit: '1/V',
       role: 'choice',
-      note: 'inversion-level knob: high = efficient/slow, low = fast/thirsty',
+      note: 'inversion-level choice: high = efficient/slow, low = fast/thirsty',
     },
     {
       name: 'vstar_floor',
@@ -289,7 +289,7 @@ const COMMON_SOURCE_INPUT: SheetDoc = {
       unit: 'V',
       note:
         'drain bias, stated: on its own this block has nothing above it to set the drain. A ' +
-        'parent that stacks a device on it wires its own node in',
+        'parent that stacks a device on it connects its own node in',
       class: 'independent',
     },
   ],
@@ -355,7 +355,7 @@ const NMOS_CASCODE: SheetDoc = {
       max: 18,
       unit: '1/V',
       role: 'choice',
-      note: 'shared efficiency knob',
+      note: 'shared efficiency choice',
     },
     { name: 'CL', label: 'load capacitance', value: 2e-12, unit: 'F', role: 'spec' },
     { name: 'GBW_target', label: 'GBW', value: 10e6, unit: 'Hz', role: 'spec' },
@@ -378,11 +378,11 @@ const NMOS_CASCODE: SheetDoc = {
     },
     {
       name: 'V_out',
-      label: 'output level',
+      label: 'output voltage',
       value: 1.2,
       unit: 'V',
       role: 'spec',
-      note: 'output DC level, stated: whatever loads the cascode sets it, and that is not on this sheet',
+      note: 'output DC voltage, stated: whatever loads the cascode sets it, and that is not on this sheet',
       class: 'independent',
     },
     {

@@ -1,6 +1,6 @@
 {
   "title": "SC settling to OTA spec",
-  "description": "The classic switched-capacitor settling flow (Murmann): it turns a settling-time and error budget into the open-loop OTA requirements a downstream amplifier sheet must meet, then sizes one input device so the flow ends in silicon. The dynamic settling error sets the number of time constants; the clock period (half of it available for settling) sets the maximum closed-loop time constant; from those come the required unity-gain frequency GBW_req, the required DC gain $A_{req}$ (from the static error), and the required slew rate SR_req (from the large-signal step). GBW_req, $A_{req}$, and SR_req are published as the sheet's provides, for a downstream OTA sheet to adopt as its GBW_target, $A_{v,target}$, and SR_target. Assumes a single-pole closed loop and a feedback factor $\\beta$ (typically $C_f/(C_s+C_f)$); the slew/linear-settling boundary and phase margin are sim-owned. The sheet declares that it is not a circuit: the input device's drain voltage is stated rather than wired, so the sheet has no ports and nothing is solved.",
+  "description": "The classic switched-capacitor settling flow (Murmann): it turns a settling-time and error budget into the open-loop OTA requirements a downstream amplifier sheet must meet, then sizes one input device so the flow ends in silicon. The dynamic settling error sets the number of time constants; the clock period (half of it available for settling) sets the maximum closed-loop time constant; from those come the required unity-gain frequency GBW_req, the required DC gain $A_{req}$ (from the static error), and the required slew rate SR_req (from the large-signal step). GBW_req, $A_{req}$, and SR_req are published as the sheet's provides, for a downstream OTA sheet to adopt as its GBW_target, $A_{v,target}$, and SR_target. Assumes a single-pole closed loop and a feedback factor $\\beta$ (typically $C_f/(C_s+C_f)$); the slew/linear-settling boundary and phase margin are sim-owned. The sheet declares that it is not a circuit: the input device's drain voltage is stated rather than connected, so the sheet has no ports and nothing is solved.",
   "polarity": "n",
   "params": [
     {
@@ -85,7 +85,7 @@
       "max": 18,
       "unit": "1/V",
       "role": "choice",
-      "note": "input-pair inversion knob: high = efficient/slow, low = fast/thirsty"
+      "note": "input-pair inversion choice: high = efficient/slow, low = fast/thirsty"
     },
     {
       "name": "L_in",
@@ -102,7 +102,7 @@
       "value": 0.9,
       "unit": "V",
       "role": "spec",
-      "note": "input device drain bias, signed to the table axis. Stated by the designer: the OTA this device sits in is not on this sheet (a downstream amplifier sheet designs it), so nothing here sets its drain or source level",
+      "note": "input device drain bias, signed to the table axis. Stated by the designer: the OTA this device sits in is not on this sheet (a downstream amplifier sheet designs it), so nothing here sets its drain or source voltage",
       "class": "independent"
     },
     {
@@ -121,7 +121,7 @@
       "name": "in",
       "doc": {
         "title": "SC input device",
-        "description": "One input device sized so the OTA's open-loop unity-gain frequency equals GBW_req into the effective load. gm is fixed by the settling flow; gm/ID is the efficiency knob.",
+        "description": "One input device sized so the OTA's open-loop unity-gain frequency equals GBW_req into the effective load. gm is fixed by the settling flow; gm/ID is the efficiency choice.",
         "polarity": "n",
         "params": [
           { "name": "GBW_c", "label": "GBW", "value": 1e8, "unit": "Hz", "role": "spec" },

@@ -138,7 +138,7 @@ describe.each(DEVICES)('a search forced to fail, on %s', (_, tableOf) => {
       },
     });
     expect(expectStandard(c)).toContain(
-      'The engine has no rule for how the width of part in moves with V_tail.',
+      'The engine has no rule for how the width of transistor in moves with V_tail.',
     );
     // On the full circuit the tail node is settled together with the output share.
     const full = searchCause(r.items, 'V_tail');

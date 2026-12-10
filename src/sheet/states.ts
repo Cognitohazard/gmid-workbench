@@ -816,9 +816,28 @@ export const hasDesign = (items: readonly Item[]): boolean =>
   items.every((i) => !HARDWARE.has(i.kind) || i.status === 'ok');
 
 const failedItems = (items: readonly Item[]): (ItemRef & { cause: Cause })[] =>
-  items.flatMap((i) =>
-    i.status === 'failed' ? [{ kind: i.kind, path: i.path, name: i.name, cause: i.cause }] : [],
+  rootsFirst(
+    items.flatMap((i) =>
+      i.status === 'failed' ? [{ kind: i.kind, path: i.path, name: i.name, cause: i.cause }] : [],
+    ),
   );
+
+/** How far ahead a failed item comes in a verdict: anything the engine cannot read, then
+ *  an axis-sign selector its table contradicts, then the rest. What else failed may only follow
+ *  from those two (a search a contradicted selector put past its table), so a reader starts from
+ *  the cause and its fix. */
+const rootRank = (f: { kind: string; cause: Cause }): number =>
+  f.cause.kind === 'not-read'
+    ? 0
+    : f.cause.kind === 'not-determined' &&
+        f.cause.data.why === 'netlist' &&
+        (f.cause.data.netlist ?? []).some((n) => n.problem === 'selector')
+      ? 1
+      : 2;
+
+/** Failed items with the roots first (rootRank), the order kept within each rank. */
+export const rootsFirst = <F extends { kind: string; cause: Cause }>(fs: readonly F[]): F[] =>
+  [0, 1, 2].flatMap((r) => fs.filter((f) => rootRank(f) === r));
 
 /**
  * The verdict of one result, by four rules, the first that applies, after one rule ahead of them:

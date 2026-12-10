@@ -1,6 +1,6 @@
 {
   "title": "CS amp, current-source load",
-  "description": "Common-source stage with a current-source load: the canonical $g_m/I_D$ first sheet. $g_m$ is fixed from the bandwidth spec (with an explicit over-design factor) and $g_m/I_D$ is the efficiency knob. Both devices are blocks: the input device is sized first, from the bandwidth spec, and the load reads the current it lands on, so the branch current is typed once and the load's output conductance and noise enter the gain and noise budgets honestly. The load's gate is a port, deliberately: the stage is sized from its bandwidth specification, which fixes the branch current, and a mirror bias drawn there would make that current follow the data and turn the specification into a check. The input gate is a port as well: the stage that drives it supplies its signal and its DC level. The output is held at $V_{out}$, the level the application's feedback keeps it at, and nothing is solved. Pick the load block's device from a table of the opposite polarity (set load_sign to -1 for a signed-PMOS table).",
+  "description": "Common-source stage with a current-source load: the canonical $g_m/I_D$ first sheet. $g_m$ is fixed from the bandwidth spec (with an explicit over-design factor) and $g_m/I_D$ is the efficiency choice. Both devices are blocks: the input device is sized first, from the bandwidth spec, and the load reads the current it lands on, so the branch current is typed once and the load's output conductance and noise enter the gain and noise budgets honestly. The load's gate is a port, deliberately: the stage is sized from its bandwidth specification, which fixes the branch current, and a mirror bias drawn there would make that current follow the data and turn the specification into a check. The input gate is a port as well: the stage that drives it supplies its signal and its DC voltage. The output is held at $V_{out}$, the voltage the application's feedback keeps it at, and nothing is solved. Pick the load block's device from a table of the opposite polarity (set load_sign to -1 for a signed-PMOS table).",
   "polarity": "n",
   "params": [
     {
@@ -13,13 +13,13 @@
     },
     {
       "name": "V_out",
-      "label": "output level",
+      "label": "output voltage",
       "value": 0.9,
       "min": 0.2,
       "max": 1.6,
       "unit": "V",
       "role": "spec",
-      "note": "output DC level; sets both devices' operating vds. The input device and the current-source load meet at a high-impedance output that nothing on this sheet holds; the feedback the application closes around the stage holds it here",
+      "note": "output DC voltage; sets both devices' operating vds. The input device and the current-source load meet at a high-impedance output that nothing on this sheet holds; the feedback the application closes around the stage holds it here",
       "class": "independent"
     },
     {
@@ -129,7 +129,7 @@
       "name": "in",
       "doc": {
         "title": "Common-source input device",
-        "description": "The input device. Its transconductance is set from the bandwidth spec and its inversion level by the efficiency knob, so the branch current follows from the two, and the current-source device in series reads that current. It exposes its transconductance, output conductance, drain current, gate capacitance, channel-noise density and width.",
+        "description": "The input device. Its transconductance is set from the bandwidth spec and its inversion level by the efficiency choice, so the branch current follows from the two, and the current-source device in series reads that current. It exposes its transconductance, output conductance, drain current, gate capacitance, channel-noise density and width.",
         "polarity": "n",
         "params": [
           { "name": "gm_i", "label": "input gm", "value": 1.5708e-4, "unit": "S", "role": "spec" },

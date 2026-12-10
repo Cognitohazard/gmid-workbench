@@ -48,7 +48,7 @@ import type {
   Verdict,
   WithheldOn,
 } from './states';
-import { verdictOf } from './states';
+import { rootsFirst, verdictOf } from './states';
 import { incompleteOn } from './states';
 import type { StructureFinding, StructureProblem } from './gate';
 import type { ProofReason } from './proof';
@@ -57,7 +57,7 @@ import type { TableCheckRecord } from './tablecheck';
 // ── Numbers, units and names as a message quotes them ────────────────────────────────────────
 
 /** A wire's name as a message quotes it. */
-export const wireName = (w: string): string => `"${w}"`;
+export const wireName = (w: string): string => `node ${w}`;
 
 const valueOf = (d: { unit?: string }, x: number): string => quantityText(x, d.unit);
 const rangeOf = (d: { unit?: string }, lo: number, hi: number): string => rangeText(lo, hi, d.unit);
@@ -132,7 +132,7 @@ export function rangeSource(
     a && (a[0] !== w.range[0] || a[1] !== w.range[1])
       ? `, after the author's range ${rangeText(a[0], a[1], unit)}`
       : '';
-  return `the range the wiring puts its wire in, ${between}${first}`;
+  return `the range its node can take, ${between}${first}`;
 }
 
 /** What a search that found no crossing in its stretch tells the author: a range of the author's
@@ -151,9 +151,9 @@ export function noCrossingAdvice(from: SolveRange['from'], endsRead: boolean): s
       `this table`
     );
   return endsRead
-    ? `The circuit can put the wire nowhere else. The engine found no solution there, and this is ` +
+    ? `The circuit allows the node no other voltage. The engine found no solution there, and this is ` +
         `not a proof that none exists`
-    : `The circuit can put the wire nowhere else, but an end of the search read a device beyond ` +
+    : `The circuit allows the node no other voltage, but an end of the search read a device beyond ` +
         `its table, had a device refused, or was stepped in past a stretch that does not evaluate ` +
         `— so this is not shown to be the design's failure`;
 }
@@ -238,7 +238,7 @@ function noSolutionMessage(
 /** What a proved search tells the author: the circuit can put the wire nowhere else, and the
  *  relation only moves one way across that range. */
 const provedAdvice = (d: SearchData & NoSolutionRead): string =>
-  `The circuit can put the wire nowhere else, and across it ${lineText(monotonicText(d))} without reaching zero, so no solution ` +
+  `The circuit allows the node no other voltage, and across that range ${lineText(monotonicText(d))} without reaching zero, so no solution ` +
   `exists`;
 
 /** The message of searches that did not settle. */
@@ -662,7 +662,7 @@ export const nameText = (n: string): Line => {
   if (parts.length < 2 || parts.some((p) => !p)) return [nm(n.trim())];
   const last = parts.pop() as string;
   const where = parts.join('.');
-  if (DEVICE_KEYS.has(last)) return t`${deviceQuantity(last)} of part ${nm(where)}`;
+  if (DEVICE_KEYS.has(last)) return t`${deviceQuantity(last)} of transistor ${nm(where)}`;
   return t`${nm(last)} of block ${nm(where)}`;
 };
 
@@ -671,7 +671,7 @@ export const nameText = (n: string): Line => {
 const partName = (device: string): Line =>
   device === '' || device === 'givens'
     ? t`the device of this sheet`
-    : t`part ${nm(device, { kind: 'device', path: device.split('.'), name: 'givens' })}`;
+    : t`transistor ${nm(device, { kind: 'device', path: device.split('.'), name: 'givens' })}`;
 
 /** Any item as the subject of a sentence names it. */
 const itemName = (r: ItemRef): Line => {
@@ -683,11 +683,12 @@ const itemName = (r: ItemRef): Line => {
   return inBlock(r.name, r.path, { kind: r.kind, path: r.path, name: r.name });
 };
 
-/** The first letter of a sentence made capital where the engine's own word opens it ("Part in",
+/** The first letter of a sentence made capital where the engine's own word opens it ("Transistor in",
  *  "The device"); a name from the sheet keeps the case the sheet writes it in. */
 export const upperFirst = (l: Line): Line => {
   const [first, ...rest] = l;
-  if (first?.kind !== 'text' || !/^(the|part|block|neither|no|more) /.test(first.text)) return l;
+  if (first?.kind !== 'text' || !/^(the|transistor|block|neither|no|more) /.test(first.text))
+    return l;
   return [
     { kind: 'text', text: first.text.charAt(0).toUpperCase() + first.text.slice(1) },
     ...rest,
@@ -790,7 +791,7 @@ function rangeGiven(d: SearchData): { span: [number, number]; what: Line } {
     return {
       span: [w[0], w[1]],
       what: wire
-        ? t`the physical range of wire ${nm(wire)}`
+        ? t`the range node ${nm(wire)} can take`
         : t`the physical range of ${unknownName(d)}`,
     };
   if (d.stage === 'table')
@@ -808,7 +809,7 @@ function searchedLines(d: SearchData & NoSolutionRead): Line[] {
     return [
       d.stage === 'physical' && d.range.wiring
         ? d.range.wires?.[0]
-          ? t`The engine searched the full physical range of wire ${nm(d.range.wires[0])}, ${range}.`
+          ? t`The engine searched ${range}, the whole range node ${nm(d.range.wires[0])} can take.`
           : t`The engine searched the full physical range of ${unknownName(d)}, ${range}.`
         : t`The engine searched ${what}, ${range}.`,
     ];
@@ -1476,7 +1477,8 @@ function notDeterminedText(d: NotDeterminedData, ref?: ItemRef): Line[] {
       return [
         head,
         ...each(
-          (n) => t`${n} is an assumed level, and the engine runs no condition on an assumed level.`,
+          (n) =>
+            t`${n} is an assumed voltage, and the engine runs no condition on an assumed voltage.`,
         ),
       ];
     case 'range-outside':
@@ -1485,9 +1487,12 @@ function notDeterminedText(d: NotDeterminedData, ref?: ItemRef): Line[] {
         ...(d.ranges?.length
           ? d.ranges.flatMap((r) => [
               t`The search range of ${nm(r.name)} is ${spanText(r.search[0], r.search[1], r.unit)}.`,
-              t`Its wires permit ${spanText(r.wires[0], r.wires[1], r.unit)}.`,
+              t`The nodes around it permit ${spanText(r.wires[0], r.wires[1], r.unit)}.`,
             ])
-          : each((n) => t`The search range of ${n} lies outside the range that its wires permit.`)),
+          : each(
+              (n) =>
+                t`The search range of ${n} lies outside the range that the nodes around it permit.`,
+            )),
       ];
     case 'loop':
       return [
@@ -1517,6 +1522,10 @@ function notDeterminedText(d: NotDeterminedData, ref?: ItemRef): Line[] {
     case 'wiring':
       return [head, ...(d.structure ?? []).flatMap(structureLines)];
     case 'netlist':
+      // A selector its tables contradict, alone, opens with what is wrong rather than the
+      // sheet's general sentence; its fix follows separately.
+      if (d.netlist?.length === 1 && d.netlist[0].problem === 'selector')
+        return selectorLead(d.netlist[0], ref?.path ?? []);
       // Each finding of the netlist check gives its own lines, in the order raised.
       if (d.netlist?.length)
         return [head, ...distinctLines(d.netlist.flatMap((n) => netlistLines(n, ref?.path ?? [])))];
@@ -1596,7 +1605,7 @@ function structureLines(p: StructureFinding): Line[] {
           ? t`${names} are defined in terms of each other.`
           : t`${names} is defined in terms of itself.`;
       case 'wiring':
-        return t`The wiring sets a wire on the loop through ${names} twice.`;
+        return t`The wiring sets a node voltage on the loop through ${names} twice.`;
     }
   })();
   // The loop's statements, on a line of their own: what closes it, and why no search can help.
@@ -1623,50 +1632,108 @@ function netlistLines(n: NetlistAbout, at: readonly string[] = []): Line[] {
   const part = parts[0] ?? t`a device`;
   switch (n.problem) {
     case 'short':
-      return [t`${part} has its drain and its source on wire ${wire}, which shorts it.`];
+      return [t`${part} has its drain and its source on node ${wire}, which shorts it.`];
     case 'wire-name':
       return [
-        t`The wire name ${wire} is not valid.`,
-        t`A wire name is an identifier of letters, digits and underscores.`,
+        t`The node name ${wire} is not valid.`,
+        t`A node name is an identifier of letters, digits and underscores.`,
       ];
     case 'one-terminal':
       return [
-        t`Only one terminal names wire ${wire}.`,
-        t`A wire joins two terminals or more, or the sheet gives it a level, or it is a port.`,
+        t`Only one terminal names node ${wire}.`,
+        t`A node joins two terminals or more, or the sheet holds its voltage, or it is a port.`,
       ];
     case 'level-unnamed':
       return [
-        t`The sheet gives wire ${wire} a level, but no terminal, element or port names ${wire}.`,
+        t`The sheet holds the voltage of node ${wire}, but no terminal, component or port names ${wire}.`,
       ];
     case 'unwired':
-      return [t`The sheet names no wires for ${andLines(parts)}.`];
+      return [t`The sheet names no nodes for ${andLines(parts)}.`];
     case 'diode-flag':
       return n.diodeFlag === false
-        ? [t`The wires of ${part} put its gate on its drain, but its diode flag is off.`]
+        ? [t`The nodes of ${part} put its gate on its drain, but its diode flag is off.`]
         : n.diodeFlag === true
-          ? [t`The diode flag of ${part} is on, but its wires do not put its gate on its drain.`]
-          : [t`The wires of ${part} and its diode flag disagree.`];
+          ? [t`The diode flag of ${part} is on, but its nodes do not put its gate on its drain.`]
+          : [t`The nodes of ${part} and its diode flag disagree.`];
     case 'placement':
       return n.placement
         ? placementLines(n.placement, part)
         : [t`The wiring of ${part} is not well formed.`];
     case 'level-refused':
       return n.refused?.length
-        ? [t`The level ${ex(n.level ?? '')} cannot hold wire ${wire}.`, ...refusedLines(n.refused)]
+        ? [t`Node ${wire} cannot be held at ${ex(n.level ?? '')}.`, ...refusedLines(n.refused)]
         : [
-            t`The sheet gives wire ${wire} the level ${ex(n.level ?? '')}, but a level can read only numbers, specs and knobs.`,
+            t`The sheet holds node ${wire} at ${ex(n.level ?? '')}, but a node voltage can read only numbers, specs and choices.`,
           ];
     case 'level-gate':
       return [
-        t`Wire ${wire} cannot be held at ${ex(n.level ?? '')}, because that level holds only the gate of ${part}.`,
+        t`Node ${wire} cannot be held at ${ex(n.level ?? '')}, because that value holds only the gate of ${part}.`,
       ];
     case 'other':
       return n.where
         ? [t`The netlist check reports a problem at ${nm(n.where.replace(/"/g, ''))}.`]
         : [t`The netlist check reports a problem in the wiring of the sheet.`];
     case 'selector':
-      return [t`The axis-sign selector ${nm(n.param ?? '')} does not match the table of ${part}.`];
+      // Devices on tables of opposite sign: no one value is right for both.
+      if (n.tables && new Set(n.tables.map((x) => x.sign)).size > 1)
+        return [
+          t`The axis-sign selector ${nm(n.param ?? '')} is read by devices on tables of opposite sign.`,
+          ...n.tables.map((x) =>
+            upperFirst(
+              t`${partName(x.device === 'givens' ? at.join('.') : [...at, x.device].join('.'))} is sized on table ${nm(x.table)}, whose sign is ${x.sign === 1 ? '+1' : '−1'}.`,
+            ),
+          ),
+        ];
+      // A table that records no direction: the typed value stands, and no sign is right for it.
+      return [
+        t`The axis-sign selector ${nm(n.param ?? '')} cannot be read from the table of ${part}.`,
+        t`Its gate voltages run both ways.`,
+      ];
   }
+}
+
+/** A verdict's clause for a selector its tables contradict: that its devices' tables run opposite
+ *  ways, or that its table runs both ways. Undefined for any other cause. */
+function selectorClause(c: Cause): Line | undefined {
+  if (c.kind !== 'not-determined' || c.data.why !== 'netlist') return undefined;
+  const n = c.data.netlist?.find((x) => x.problem === 'selector');
+  if (!n) return undefined;
+  const s = nm(n.param ?? '');
+  return n.tables && new Set(n.tables.map((x) => x.sign)).size > 1
+    ? t`the devices that read the axis-sign selector ${s} are sized on tables of opposite sign`
+    : t`the axis-sign selector ${s} cannot be read from its table`;
+}
+
+/** A selector its tables contradict, as the one problem of an item: what is wrong, in one line. */
+function selectorLead(n: NetlistAbout, at: readonly string[]): Line[] {
+  const s = nm(n.param ?? '');
+  const part = (device: string): Line =>
+    partName(device === 'givens' ? at.join('.') : [...at, device].join('.'));
+  if (n.tables && new Set(n.tables.map((x) => x.sign)).size > 1)
+    return [
+      t`${s} has no one value; ${andLines(
+        n.tables.map((x) => [
+          ...part(x.device),
+          ...t` is on ${nm(x.table)} at ${x.sign === 1 ? '+1' : '−1'}`,
+        ]),
+      )}.`,
+    ];
+  return [
+    t`The axis-sign selector ${s} cannot be read from the table of ${part(n.devices?.[0] ?? 'givens')}.`,
+    t`Its gate voltages run both ways.`,
+  ];
+}
+
+/** The change that resolves one finding of the netlist check about a selector. */
+function selectorFix(n: NetlistAbout, at: readonly string[] = []): Line | undefined {
+  if (n.problem !== 'selector') return undefined;
+  const s = nm(n.param ?? '');
+  if (n.tables && new Set(n.tables.map((x) => x.sign)).size > 1)
+    return t`Size the devices that read ${s} on tables of one convention, or give each its own selector.`;
+  const device = n.devices?.[0];
+  if (device === undefined) return undefined;
+  const part = partName(device === 'givens' ? at.join('.') : [...at, device].join('.'));
+  return t`Load a table of ${part} whose gate voltages run one way.`;
 }
 
 /** Why a level cannot hold a wire, from its data: one line for each reason, then what to do. A
@@ -1677,7 +1744,7 @@ function refusedLines(rs: readonly LevelRefusal[]): Line[] {
   const onlyHeld = rs.every((r) => r.reason === 'class' && r.cls === 'held' && r.device);
   return onlyHeld
     ? lines
-    : [...lines, t`Write the level as a number, or from values marked independent.`];
+    : [...lines, t`Write the node voltage as a number, or from values marked independent.`];
 }
 
 /** One reason a level cannot hold a wire, as the clause after "because". */
@@ -1715,23 +1782,23 @@ function refusalLines(r: LevelRefusal): Line[] {
       switch (r.cls) {
         case 'assumed':
           return [
-            t`${nm(r.name)} is marked assumed, and a level that holds a wire cannot read an assumed value.`,
+            t`${nm(r.name)} is marked assumed, and a node voltage the sheet holds cannot read an assumed value.`,
           ];
         case 'solved':
           return [
-            t`The level reads ${nm(r.name)}, which the engine solves, so the level is derived.`,
+            t`The node voltage reads ${nm(r.name)}, which the engine solves, so it is derived.`,
           ];
         case 'held':
           return [
-            t`The level reads ${nm(r.name)}, which the engine calculates again where the design is held, so the level is derived.`,
+            t`The node voltage reads ${nm(r.name)}, which the engine calculates again where the design is held, so it is derived.`,
             // A hold that balances currents keeps no gate: no wire to hold instead.
             ...(r.device !== undefined
-              ? [t`Hold the gate wire of ${partName(r.device)} at the expression of its hold.`]
+              ? [t`Hold the gate node of ${partName(r.device)} at the expression of its hold.`]
               : []),
           ];
         case 'unclassified':
           return [
-            t`${nm(r.name)} has no mark, and a level that holds a wire reads only values marked independent.`,
+            t`${nm(r.name)} has no mark, and a node voltage the sheet holds reads only values marked independent.`,
           ];
       }
       break;
@@ -1741,18 +1808,22 @@ function refusalLines(r: LevelRefusal): Line[] {
       const names = andLines(r.via.map((v) => [nm(v)]));
       return [
         r.via.length > 2
-          ? t`${names} read each other in a loop, so the level never gives a number.`
-          : t`${names} read each other, so the level never gives a number.`,
+          ? t`${names} read each other in a loop, so the node voltage never gives a number.`
+          : t`${names} read each other, so the node voltage never gives a number.`,
       ];
     }
     case 'device':
       return [
-        t`The level reads a quantity of ${partName(r.device)}, and a level derived from a device is never held.`,
+        t`The node voltage reads a quantity of ${partName(r.device)}, and a node voltage derived from a device is never held.`,
       ];
     case 'equation':
-      return [t`The level reads equation ${nm(r.name)}, and a level cannot read an equation.`];
+      return [
+        t`The node voltage reads equation ${nm(r.name)}, and a node voltage cannot read an equation.`,
+      ];
     case 'analysis':
-      return [t`The level reads analysis ${nm(r.name)}, and a level cannot read an analysis.`];
+      return [
+        t`The node voltage reads analysis ${nm(r.name)}, and a node voltage cannot read an analysis.`,
+      ];
   }
 }
 
@@ -1768,18 +1839,18 @@ function placementLines(f: PlacementFault, part: Line): Line[] {
       return [
         t`The wiring of ${part} is not well formed.`,
         f.none
-          ? t`A part's wiring is one placement of drain, gate, source and body wires, a list of placements, or none.`
-          : t`A part's wiring is one placement of drain, gate, source and body wires, or a list of placements.`,
+          ? t`A transistor's wiring is one placement of drain, gate, source and body nodes, a list of placements, or none.`
+          : t`A transistor's wiring is one placement of drain, gate, source and body nodes, or a list of placements.`,
       ];
     case 'unknown-key':
       return [
         t`${which(f.index)} names ${nm(f.key)}, which a placement does not have.`,
-        t`A placement names only the drain, gate, source and body wires.`,
+        t`A placement names only the drain, gate, source and body nodes.`,
       ];
     case 'no-wire':
       return [
-        t`${which(f.index)} names no wire for the ${TERMINAL_WORD[f.terminal]}.`,
-        t`Each terminal needs a wire.`,
+        t`${which(f.index)} names no node for the ${TERMINAL_WORD[f.terminal]}.`,
+        t`Each terminal needs a node.`,
       ];
     case 'intent':
       return [
@@ -1788,7 +1859,7 @@ function placementLines(f: PlacementFault, part: Line): Line[] {
       ];
     case 'mixed-diode':
       return [
-        t`Some placements of ${part} put the gate on the drain wire and some do not.`,
+        t`Some placements of ${part} put the gate on the drain node and some do not.`,
         t`Put the diode-connected placements and the others in separate blocks.`,
       ];
   }
@@ -2076,23 +2147,6 @@ function failsText(d: FailsData, ref?: ItemRef): Line[] {
   ];
 }
 
-/**
- * A failed requirement in one line, for a place that has room for one (a netlist's header): the
- * check, its value against the limit, and the margin — "offset-spec fails: vos 15.9 mV against at
- * most 10 mV, margin −59.3 %". Undefined for an item that is not a requirement that fails.
- */
-export function failsSummary(item: Item): string | undefined {
-  if (item.kind !== 'requirement' || item.status !== 'failed' || item.cause.kind !== 'fails')
-    return undefined;
-  const d = item.cause.data;
-  const left = isName(d.text.lhs) ? nameText(d.text.lhs) : t`the left side`;
-  const margin = Math.abs(d.rhs) > 0 ? `, margin ${marginText(d.marginPct)}` : '';
-  return lineText([
-    ...itemName(item),
-    ...t`${' fails: '}${left} ${quantityText(d.lhs, d.unit)} against ${requires(d.text.op)} ${quantityText(d.rhs, d.unit)}${margin}`,
-  ]);
-}
-
 /** Every text a reader sees for one finding, from its kind and data alone, and the item it is
  *  about where the caller has it. */
 export function textOf(f: Finding, ref?: ItemRef): FindingText {
@@ -2161,7 +2215,7 @@ export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
     case 'not-read':
       return notReadFix(c.data);
     case 'not-determined':
-      return notDeterminedFix(c.data);
+      return notDeterminedFix(c.data, ref?.path ?? []);
     case 'outside-table':
       return outsideFix(c.data, ref);
     case 'cannot-evaluate':
@@ -2274,7 +2328,7 @@ function notReadFix(d: NotReadData): Line | undefined {
   return undefined;
 }
 
-function notDeterminedFix(d: NotDeterminedData): Line | undefined {
+function notDeterminedFix(d: NotDeterminedData, at: readonly string[] = []): Line | undefined {
   const names = andLines(d.names.map((n) => [nm(n)]));
   switch (d.why) {
     case 'decision-missing':
@@ -2295,9 +2349,11 @@ function notDeterminedFix(d: NotDeterminedData): Line | undefined {
         ? t`Move the search range of ${nm(r.name)} inside ${spanText(r.wires[0], r.wires[1], r.unit)}.`
         : undefined;
     }
+    // A selector is the one netlist finding whose data name its change.
+    case 'netlist':
+      return d.netlist?.length === 1 ? selectorFix(d.netlist[0], at) : undefined;
     case 'loop':
     case 'operating-range':
-    case 'netlist':
       return undefined;
     // The structure gate: one problem names its own change; several name no single one.
     case 'over':
@@ -2456,7 +2512,7 @@ export function designReason(on: readonly WithheldOn[], design: readonly Item[])
   if (items.some((i) => i.status === 'failed' && !determined(i))) return noDesignClause(design);
   if (items.some((i) => determined(i) && !assumed(i)))
     return t`the statements of the sheet do not determine one design`;
-  if (items.some(assumed)) return t`the design point rests on an assumed level`;
+  if (items.some(assumed)) return t`the design point rests on an assumed voltage`;
   return undefined;
 }
 
@@ -2480,11 +2536,11 @@ export function designLine(i: Item): Line {
   const ref = { kind: i.kind, path: i.path, name: i.name };
   if (i.status === 'failed' && i.cause.kind === 'not-determined') {
     if (i.cause.data.why === 'assumed-level')
-      return t`At the design point, ${itemName(ref)} is an assumed level.`;
+      return t`At the design point, ${itemName(ref)} is an assumed voltage.`;
     // A level that cannot hold a wire: the level and wire, with its reason, or how many it has.
     const [first] = i.cause.data.netlist ?? [];
     if (first?.problem === 'level-refused' && first.refused?.length) {
-      const head = t`the level ${ex(first.level ?? '')} cannot hold wire ${nm(first.wires?.[0] ?? '')}`;
+      const head = t`node ${nm(first.wires?.[0] ?? '')} cannot be held at ${ex(first.level ?? '')}`;
       return first.refused.length > 1
         ? t`At the design point, ${head}, for ${String(first.refused.length)} reasons.`
         : t`At the design point, ${head}, because ${refusalClause(first.refused[0])}.`;
@@ -2609,13 +2665,6 @@ function heldText(r: ItemRef, a: Extract<Attributes, { kind: 'held' }>): Finding
   ]);
 }
 
-/** Failed items with every sheet or block the engine cannot read first, the order kept within
- *  each part. */
-const rootsFirst = <F extends { kind: string; cause: { kind: string } }>(fs: readonly F[]): F[] => {
-  const unread = (f: F): boolean => f.kind === 'sheet' && f.cause.kind === 'not-read';
-  return [...fs.filter(unread), ...fs.filter((f) => !unread(f))];
-};
-
 /** Why a verdict is what it is, where a line says more than its word: for each value the run held
  *  instead of solving, that the verdict is undetermined because of it. With `lead: false` the
  *  lines leave out "The verdict is undetermined, because", for a reader that names the verdict
@@ -2709,7 +2758,8 @@ export function verdictText(
           ? t`the entry of range end ${nm(f.end)} is not well formed`
           : f.cause.kind === 'not-determined' && f.cause.data.why === 'range-missing'
             ? t`${andLines(f.cause.data.names.map((n) => [nm(n)]))} ${f.cause.data.names.length > 1 ? 'have' : 'has'} no range to search`
-            : withheldClause({ kind: f.kind, path: f.path, name: f.name, cause: f.cause.kind });
+            : (selectorClause(f.cause) ??
+              withheldClause({ kind: f.kind, path: f.path, name: f.name, cause: f.cause.kind }));
       lines.push(
         lead
           ? t`The verdict is ${VERDICT_WORDS.undetermined}, because ${clause}.`
@@ -2963,8 +3013,8 @@ export function simplifiedText(r: SimplifiedReport, opts: { tables?: boolean } =
   if (!st?.unsized?.length)
     for (const f of (st?.refused ?? []).filter((f) => st?.grouped.includes(f.name)))
       fromMiddle.push(
-        t`On the simplified circuit, ${nm(f.name)} is ${quantityText(f.value, f.unit)}, ${f.side} wire ${nm(f.wire)} at ${quantityText(f.at, f.unit)}.`,
-        t`The full circuit's wiring puts it ${f.side === 'below' ? 'above' : 'below'} that wire, so it was held at the middle of its range.`,
+        t`On the simplified circuit, ${nm(f.name)} is ${quantityText(f.value, f.unit)}, ${f.side} node ${nm(f.wire)} at ${quantityText(f.at, f.unit)}.`,
+        t`The full circuit's wiring puts it ${f.side === 'below' ? 'above' : 'below'} that node, so it was held at the middle of its range.`,
       );
   if (r.outcome === 'not-separated') {
     for (const g of r.together ?? [])

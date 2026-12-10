@@ -1,6 +1,6 @@
 {
   "title": "Cascode current mirror",
-  "description": "A K:1 cascode current mirror. Four unit devices: the bottom reference (diode-connected), the reference-branch cascode (diode-connected, stacked on it), the output mirror device, and the output cascode. The cascodes hold the two mirror devices at nearly the same drain voltage, so the channel-length-modulation ($\\lambda$) mismatch between them is small and the systematic ratio error with it. That matched bias is the whole point of cascoding a mirror: unlike the simple mirror, the output current barely moves with the output node voltage. The cost is output compliance: with the cascode gates riding the diode stack, the output cascode's source sits about a full $V_{GS}$ up, so the output must clear roughly $V_{GS} + V_{dsat}$ — a threshold more than the two stacked $V_{dsat}$ a wide-swing bias achieves, and the reason the wide-swing variant exists. Both output devices are unit-device multiples: K times the width of the matching reference device. The output mirror device shares the reference device's gate wire and its ground, so it sits at the reference device's $V_{GS}$, and its current is read off the table at its own drain voltage. The output cascode is in series with it and carries that same current. Its gate is the top of the reference stack, and its source — the node between the two output devices — is solved: it sits where the voltage left between the top of the reference stack and the node is exactly the gate-source voltage the cascode needs to carry that current. That node equals the reference device's diode drop only where the output sits level with the top of the reference stack; elsewhere it settles a few to a few tens of millivolts away, and the systematic-error equation reports what that costs. The two reference devices are diode-connected, so their drops are read off the table rather than estimated, and the output devices are biased from what the reference actually sits at. The sheet's own device is the output cascode; the other three are blocks. Every gate sits on one of the two diode nodes of the reference stack, so no gate is a port. Random matching is the Pelgrom spread of the bottom mirror pair; the cascodes only pass the current and so do not set the ratio.",
+  "description": "A K:1 cascode current mirror. Four unit devices: the bottom reference (diode-connected), the reference-branch cascode (diode-connected, stacked on it), the output mirror device, and the output cascode. The cascodes hold the two mirror devices at nearly the same drain voltage, so the channel-length-modulation ($\\lambda$) mismatch between them is small and the systematic ratio error with it. That matched bias is the whole point of cascoding a mirror: unlike the simple mirror, the output current barely moves with the output node voltage. The cost is output compliance: with the cascode gates riding the diode stack, the output cascode's source sits about a full $V_{GS}$ up, so the output must clear roughly $V_{GS} + V_{dsat}$ — a threshold more than the two stacked $V_{dsat}$ a wide-swing bias achieves, and the reason the wide-swing variant exists. Both output devices are unit-device multiples: K times the width of the matching reference device. The output mirror device shares the reference device's gate node and its ground, so it sits at the reference device's $V_{GS}$, and its current is read off the table at its own drain voltage. The output cascode is in series with it and carries that same current. Its gate is the top of the reference stack, and its source — the node between the two output devices — is solved: it sits where the voltage left between the top of the reference stack and the node is exactly the gate-source voltage the cascode needs to carry that current. That node equals the reference device's diode drop only where the output sits level with the top of the reference stack; elsewhere it settles a few to a few tens of millivolts away, and the systematic-error equation reports what that costs. The two reference devices are diode-connected, so their drops are read off the table rather than estimated, and the output devices are biased from what the reference actually sits at. The sheet's own device is the output cascode; the other three are blocks. Every gate sits on one of the two diode nodes of the reference stack, so no gate is a port. Random matching is the Pelgrom spread of the bottom mirror pair; the cascodes only pass the current and so do not set the ratio.",
   "polarity": "n",
   "params": [
     {
@@ -33,13 +33,13 @@
     },
     {
       "name": "V_out",
-      "label": "output level",
+      "label": "output voltage",
       "value": 1.1,
       "min": 0.05,
       "max": 1.6,
       "unit": "V",
       "role": "spec",
-      "note": "DC level of the node the mirror serves, which is the output cascode's drain; it has to clear the node under the cascode plus the cascode's saturation voltage, which the compliance check holds it to",
+      "note": "DC voltage of the node the mirror serves, which is the output cascode's drain; it has to clear the node under the cascode plus the cascode's saturation voltage, which the compliance check holds it to",
       "class": "independent"
     },
     {
@@ -255,7 +255,7 @@
             "value": 0.7,
             "unit": "V",
             "role": "spec",
-            "note": "the reference device's gate voltage — the gate wire the two share"
+            "note": "the reference device's gate voltage — the gate node the two share"
           },
           { "name": "L_o", "label": "L of o", "value": 1e-6, "unit": "m", "role": "choice" },
           {
@@ -307,7 +307,7 @@
       "name": "sys_err",
       "expr": "(I_out - I_target)/I_target",
       "unit": "1",
-      "note": "lambda mismatch between the two mirror devices: the reference device sits at its own diode drop and the output mirror device at the solved node. The two agree where the output is level with the top of the reference stack. Elsewhere the cascode takes up nearly all of the difference between the two levels, the node moves by the millivolts that are left, and the error is those millivolts through the mirror device's gds"
+      "note": "lambda mismatch between the two mirror devices: the reference device sits at its own diode drop and the output mirror device at the solved node. The two agree where the output is level with the top of the reference stack. Elsewhere the cascode takes up nearly all of the difference between the two voltages, the node moves by the millivolts that are left, and the error is those millivolts through the mirror device's gds"
     },
     {
       "name": "v_in_ref",
@@ -319,7 +319,7 @@
       "name": "V_x",
       "expr": "k_x*ref__vgs",
       "unit": "V",
-      "note": "the node between the two output devices, in volts: the solved multiple of the reference device's diode drop. It is the output mirror device's drain voltage and the output cascode's body bias, and what is left of the output level above it is the cascode's drain-source voltage. With the multiple solved it is the top of the reference stack less the output cascode's gate-source voltage"
+      "note": "the node between the two output devices, in volts: the solved multiple of the reference device's diode drop. It is the output mirror device's drain voltage and the output cascode's body bias, and what is left of the output voltage above it is the cascode's drain-source voltage. With the multiple solved it is the top of the reference stack less the output cascode's gate-source voltage"
     },
     {
       "name": "k_casc",
@@ -356,7 +356,7 @@
       "lhs": "gm_id_c",
       "op": "<=",
       "rhs": "ceiling",
-      "note": "the cascode inversion level against the ceiling of the data the output cascode is read from. The output cascode is given a width and a current, so its own level is an outcome; the two reference devices, which are sized for an inversion level, carry the same check on their own data"
+      "note": "the cascode inversion level against the ceiling of the data the output cascode is read from. The output cascode is given a width and a current, so its own voltage is an outcome; the two reference devices, which are sized for an inversion level, carry the same check on their own data"
     },
     {
       "id": "compliance",

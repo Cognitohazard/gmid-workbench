@@ -624,7 +624,7 @@ group('the aggregate from real runs', () => {
     expect(held.points[0].verdict?.verdict).toBe('undetermined');
     expect(lines(pointText({ run: held, index: 1, device: skewed, doc }))).toEqual([
       'At ff\u00a0·\u00a0−40\u00a0°C, range end CM_dc=lo sets CM_dc to 1\u00a0V.',
-      'The held design is undetermined there, because part cbn is outside its table and part cbp is outside its table.',
+      'The held design is undetermined there, because transistor cbn is outside its table and transistor cbp is outside its table.',
     ]);
   });
 
@@ -682,11 +682,11 @@ group('the aggregate from real runs', () => {
       const said = search.status === 'failed' ? textOf(search.cause, search).lines : [];
       expect(said.slice(1, 8)).toEqual([
         'The constraint of V_tail gives no number at any value that the engine tried.',
-        'At V_tail = 0\u00a0V, part in asks for a gm/ID of 60\u00a0S/A.',
+        'At V_tail = 0\u00a0V, transistor in asks for a gm/ID of 60\u00a0S/A.',
         'The table holds values of gm/ID from 2.6\u00a0S/A to 29.7\u00a0S/A.',
-        'At V_tail = 0.45\u00a0V, part in asks for a gm/ID of 60\u00a0S/A.',
+        'At V_tail = 0.45\u00a0V, transistor in asks for a gm/ID of 60\u00a0S/A.',
         'The table holds values of gm/ID from 2.9\u00a0S/A to 29.7\u00a0S/A.',
-        'At V_tail = 0.9\u00a0V, part in asks for a gm/ID of 60\u00a0S/A.',
+        'At V_tail = 0.9\u00a0V, transistor in asks for a gm/ID of 60\u00a0S/A.',
         'The table holds values of gm/ID from 3.4\u00a0S/A to 29.7\u00a0S/A.',
       ]);
     });

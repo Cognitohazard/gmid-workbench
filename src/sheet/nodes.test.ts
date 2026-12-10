@@ -23,7 +23,7 @@ import {
   type WalkRelation,
 } from './nodes';
 import { holdHardware } from './coverage';
-import { REFS, sheet, table as libraryTable } from './library.fixtures';
+import { REFS, sheet, table as libraryTable, twoWayVgs } from './library.fixtures';
 import {
   configEligibility,
   dcInputs,
@@ -87,8 +87,8 @@ const verdict = (rels: WalkRelation[], s: Map<string, number>) => {
   };
 };
 
-describe('the DC walk: blocks, a canonical basis, reported levels', () => {
-  it('reads three held wires claiming one wire at 0, 1 and 2 as one block that does not close, in every order', () => {
+describe('the DC walk: blocks, a canonical basis, reported voltages', () => {
+  it('reads three held nodes claiming one node at 0, 1 and 2 as one block that does not close, in every order', () => {
     // p, q, r held at 0, 1, 2; x tied to each by V(x) - V(.) = 0. Sorted keys: (ref,p) (ref,q)
     // (ref,r) (p,x) (q,x) (r,x). The tree grows from p, the first seed: ref at 0 through (ref,p),
     // x at 0 through (p,x), then q at 1 and r at 2 through their levels. The chords are (q,x) and
@@ -114,7 +114,7 @@ describe('the DC walk: blocks, a canonical basis, reported levels', () => {
       expect(verdict(order, seeds({ r: 2, q: 1, p: 0 }))).toEqual(first);
   });
 
-  it('keeps held wires at their authored levels and trusts a wire beyond them through a bridge (a, b, c)', () => {
+  it('keeps held nodes at their authored voltages and trusts a node beyond them through a bridge (a, b, c)', () => {
     // Held a = 1, b = 0; a - b = 0.5; c - a = 0.25. Blocks: {ref, a, b} and the bridge {a, c}. From
     // a: ref at -1 (V(a) - V(ref) = 1), b at -0.5 through a - b = 0.5; the chord (ref, b) reads
     // phi(ref) - phi(b) - 0 = -1 + 0.5 = -0.5, so the closure error is 0.5 V. The bridge has no
@@ -155,7 +155,7 @@ describe('the DC walk: blocks, a canonical basis, reported levels', () => {
       expect(verdict(order, seeds({ x: 0 }))).toEqual(closed);
   });
 
-  it('reports a held wire at its authored level, and enters the next block from it there', () => {
+  it('reports a held node at its authored voltage, and enters the next block from it there', () => {
     // a and b both held at 0, a - b = 7.5 mV: closes (residual 7.5 mV), and b's local potential is
     // -7.5 mV. The bridge c - b = 0.1 starts from b's REPORTED level, 0, so c is at 0.1 V.
     const rels = [
@@ -170,7 +170,7 @@ describe('the DC walk: blocks, a canonical basis, reported levels', () => {
     expect(w.levels.get('c')?.level).toBeCloseTo(0.1, 12);
   });
 
-  it('trusts a wire beyond a block that closes and taints one beyond a block that does not', () => {
+  it('trusts a node beyond a block that closes and taints one beyond a block that does not', () => {
     // p and q held, x tied to both, d hung off x by d - x = 0.2. With p = q = 0 the block closes
     // and d sits at 0.2; with q = 1 it does not, and both x and d are left without a value.
     const rels = (q: number): WalkRelation[] => [
@@ -187,13 +187,13 @@ describe('the DC walk: blocks, a canonical basis, reported levels', () => {
     expect(bad.tainted).toEqual(['d', 'x']);
   });
 
-  it('reports a group no held wire reaches as one floating degree of freedom', () => {
+  it('reports a group no held node reaches as one floating degree of freedom', () => {
     const w = dcWalk([held('a', 1), tie('u', 'v', 0.3, 'uv')], seeds({ a: 1 }));
     expect(w.floating).toEqual([['u', 'v']]);
     expect(w.levels.has('u')).toBe(false);
   });
 
-  it('reads a relation from a wire to itself as a loop of one: g == s states vgs = 0', () => {
+  it('reads a relation from a node to itself as a loop of one: g == s states vgs = 0', () => {
     // V(g) - V(g) = 0.5: residual 0 - 0.5. Within 10 mV of zero it closes.
     const off = dcWalk([held('g', 0), tie('g', 'g', 0.5, 'gs', { m__vgs: 1 })], seeds({ g: 0 }));
     const loop = off.blocks.find((b) => b.relations[0].label === 'gs')!;
@@ -394,7 +394,7 @@ describe('the inverter with a held input: both gate claims, and the rank count',
     });
   });
 
-  it('gives the same warnings and report in every order its blocks and levels are written in', () => {
+  it('gives the same warnings and report in every order its blocks and node voltages are written in', () => {
     // The p device is given the n device's current as a number, so neither block reads the other
     // and both orders size the same design.
     const doc = inverter();
@@ -410,9 +410,9 @@ describe('the inverter with a held input: both gate claims, and the rank count',
     expect(b.nodes).toEqual(a.nodes);
   });
 
-  it('refuses a declared selector whose value is not the table axis direction, wherever an axis reads it', () => {
-    const refused = (d: SheetDoc): boolean =>
-      runSheet(d, t).warnings.some(
+  it('takes a declared selector from its table, and holds a typed one to a table that records no direction', () => {
+    const refused = (d: SheetDoc, table = t): boolean =>
+      runSheet(d, table).warnings.some(
         (w) =>
           w.rule === 'sheet-nodes' &&
           w.severity === 'error' &&
@@ -422,16 +422,24 @@ describe('the inverter with a held input: both gate claims, and the rank count',
       ...d,
       params: d.params.map((p) => (p.name === 'p_sign' ? { ...p, value: -1 } : p)),
     });
-    expect(refused(flipped(inverter()))).toBe(true);
-    expect(runSheet(flipped(inverter()), t).feasible).toBe(false);
-    // Read outside the root product it is not normalized, and is still held to the table.
-    expect(refused(flipped(inverter({ ldSel: 'p_sign*VDD - p_sign*V_out' })))).toBe(true);
-    expect(refused(inverter())).toBe(false);
+    // The table's vgs axis runs positive, so p_sign is +1 whatever the sheet types.
+    const r = runSheet(flipped(inverter()), t);
+    expect(r.values.p_sign).toBe(1);
+    expect(refused(flipped(inverter()))).toBe(false);
+    expect(r.warnings.find((w) => w.rule === 'sheet-selector')?.message).toMatch(
+      /^p_sign is \+1, the vgs axis sign of the table its devices are sized on: .*; the sheet types −1$/,
+    );
+    // On a table that records no direction the typed value stands, and the check holds it to the
+    // table wherever an axis reads it, even outside the root product: no sign is right there.
+    const twoWay = twoWayVgs(t);
+    expect(refused(inverter(), twoWay)).toBe(true);
+    expect(runSheet(inverter(), twoWay).feasible).toBe(false);
+    expect(refused(inverter({ ldSel: 'p_sign*VDD - p_sign*V_out' }), twoWay)).toBe(true);
   });
 });
 
 describe('the current balance', () => {
-  it('sums the currents flowing INTO a wire nothing holds: an n drain draws its current out, a p drain returns it', () => {
+  it('sums the currents flowing INTO a node nothing holds: an n drain draws its current out, a p drain returns it', () => {
     // On the output wire: the n device's drain carries I_n out of the wire, the p device's drain
     // carries I_p into it. With the p device given 1.5 times the n device's current, the residual
     // is I_p - I_n = +0.5 I_n — positive, more current arriving than leaving.
@@ -444,11 +452,11 @@ describe('the current balance', () => {
       { terminal: 'p.d', current: idOf(r, 'p') },
     ]);
     expect(
-      nodesWarnings(r).some((w) => w.message.includes('the currents at wire "out" do not balance')),
+      nodesWarnings(r).some((w) => w.message.includes('the currents at node out do not balance')),
     ).toBe(true);
   });
 
-  it('reports a wire whose currents agree, and raises nothing for it', () => {
+  it('reports a node whose currents agree, and raises nothing for it', () => {
     const r = runSheet(inverter(), t);
     expect(r.nodes!.balance.find((b) => b.wire === 'out')!.residual).toBeCloseTo(0, 18);
     expect(nodesWarnings(r).some((w) => w.message.includes('do not balance'))).toBe(false);
@@ -520,13 +528,13 @@ describe('the source follower: a held gate, a held drain, a derived source', () 
   });
 });
 
-describe('the structure gate: a wire the wiring states twice', () => {
+describe('the structure gate: a node the wiring states twice', () => {
   /** The gate's findings on the wiring, as the result carries them. */
   const wiring = (r: SheetResult) => (r.structure ?? []).filter((f) => f.why === 'wiring');
   /** The sheet's own item. */
   const sheetItem = (r: SheetResult) => r.items?.find((i) => i.kind === 'sheet' && !i.path.length);
 
-  it('refuses the inverter before evaluation: the held input and each sized gate set one wire', () => {
+  it('refuses the inverter before evaluation: the held input and each sized gate set one node', () => {
     // Every value the two loops read is set before anything is solved: V_in and VDD are typed and
     // each device is sized at its own typed current and gm/ID, so nothing can make them agree.
     const r = runSheet(inverter(), t);
@@ -607,7 +615,7 @@ describe('the structure gate: a wire the wiring states twice', () => {
     ]);
   });
 
-  it('leaves a level that reads an assumed value to the refusal of assumed levels', () => {
+  it('leaves a node voltage that reads an assumed value to the refusal of assumed voltages', () => {
     // The follower's source written from V_out: typed, it states the source wire beside the
     // device's sized gate-source voltage; classed assumed, it is a guess the refusal of assumed
     // levels already reports, once.
@@ -700,7 +708,7 @@ describe('the structure gate: a wire the wiring states twice', () => {
       ]);
   });
 
-  it('reads a table scalar as the value of the table each level is evaluated on', () => {
+  it('reads a table scalar as the value of the table each node voltage is evaluated on', () => {
     // The parent holds a at 10*UT on its own table; the block's device is given vgs = 10*UT on a
     // table of its own. At one temperature the two are one value; at another they are two.
     const hot = { ...t, meta: { ...t.meta, temp: 85 } };
@@ -794,7 +802,7 @@ describe('the structure gate: a wire the wiring states twice', () => {
   });
 });
 
-describe('a structural diode: the gate on the drain wire', () => {
+describe('a structural diode: the gate on the drain node', () => {
   const diodeGivens: SheetGivens = { L: '0.5e-6', id: 'I', gm_id: '10' };
   const own = (extra: Partial<SheetDoc> = {}, givens: Partial<SheetGivens> = {}): SheetDoc => ({
     title: 'diode',
@@ -822,7 +830,7 @@ describe('a structural diode: the gate on the drain wire', () => {
     expect(runSheet(wired(), t).nodes!.dof).toMatchObject({ proven: 0, bound: 0 });
   });
 
-  it('refuses a flag the wires contradict, either way, and a vds beside the connection', () => {
+  it('refuses a flag the nodes contradict, either way, and a vds beside the connection', () => {
     const errs = (d: SheetDoc): string[] =>
       validateSheet(d)
         .filter((w) => w.severity === 'error')
@@ -837,11 +845,11 @@ describe('a structural diode: the gate on the drain wire', () => {
       ),
     ).toBe(true);
     expect(
-      errs(wired({ vds: '0.6' })).some((m) => m.includes('the wires put the gate on the drain')),
+      errs(wired({ vds: '0.6' })).some((m) => m.includes('the nodes put the gate on the drain')),
     ).toBe(true);
   });
 
-  it('wires a child as a diode from the parent block, and sizes it there', () => {
+  it('connects a child as a diode from the parent block, and sizes it there', () => {
     const parent = (nodes: DeviceNodes, flag?: boolean): SheetDoc => ({
       title: 'parent',
       polarity: 'n',
@@ -864,7 +872,7 @@ describe('a structural diode: the gate on the drain wire', () => {
     expect(viaWires.blocks![0].sizing!.vgs).toBe(viaFlag.blocks![0].sizing!.vgs);
   });
 
-  it('round-trips: the legacy flag stays a flag, the wires stay wires, and no flag is written into the document', () => {
+  it('round-trips: the legacy flag stays a flag, the nodes stay nodes, and no flag is written into the document', () => {
     // The flag on a sheet that declares it is not a circuit: the one place it still stands alone.
     const legacy = own({ formatVersion: 2, nodes: 'none' }, { diode: true });
     expect(JSON.parse(JSON.stringify(legacy))).toEqual(legacy);
@@ -983,7 +991,7 @@ describe('placements of one sizing', () => {
     expect(r.nodes!.placements).toEqual([{ device: 'm', shared: true }]);
   });
 
-  it('disqualifies two placements whose drains are held apart: the loop does not close, so no level is trusted', () => {
+  it('disqualifies two placements whose drains are held apart: the loop does not close, so no voltage is trusted', () => {
     // Both drains state one vds from one source, and are held 0.3 V apart: the walk cannot close,
     // the shared source is tainted, and the placements cannot be shown to share an operating point.
     const doc = withEstimate(
@@ -994,7 +1002,7 @@ describe('placements of one sizing', () => {
     );
     const r = runSheet(doc, t);
     expect(r.nodes!.placements[0]).toMatchObject({ device: 'm', shared: false });
-    expect(r.nodes!.placements[0].reason).toContain('no trusted level');
+    expect(r.nodes!.placements[0].reason).toContain('no trusted voltage');
     expect(nodesWarnings(r).some((w) => w.message.startsWith('the wiring does not close'))).toBe(
       true,
     );
@@ -1044,7 +1052,7 @@ describe('placements of one sizing', () => {
       nodesProblems(doc).some(
         (w) =>
           w.severity === 'error' &&
-          w.message.includes('some placements put the gate on the drain wire'),
+          w.message.includes('some placements put the gate on the drain node'),
       ),
     ).toBe(true);
   });
@@ -1073,7 +1081,7 @@ describe('the format contract', () => {
 
   it('refuses the earlier gate wiring in either format, as a key it names with the migration', () => {
     const fix =
-      'block "b": "wiring" is not read in any format — the wires a block\'s device sits on are its ' +
+      'block "b": "wiring" is not read in any format — a block\'s device names the nodes it sits on under ' +
       '"nodes" in format version 2; a script can draft the nodes from the givens with proposeWiring ' +
       'and write them into a format-version-2 copy with applyWiringProposal (see "Scripting the ' +
       'core" in the README)';
@@ -1118,7 +1126,7 @@ describe('the netlist lints', () => {
   const lints = (d: SheetDoc): string[] =>
     nodesProblems(d).map((w) => `${w.severity}: ${w.message}`);
 
-  it('names a missing terminal, an unknown key, a misspelt wire and the flattening separator', () => {
+  it('names a missing terminal, an unknown key, a misspelt node and the flattening separator', () => {
     const msgs = lints(
       doc([
         block('a', dev, {}, { d: 'x', g: 'y', s: 'gnd' } as unknown as DeviceNodes),
@@ -1126,21 +1134,21 @@ describe('the netlist lints', () => {
         block('c', dev, {}, { d: '9x', g: 'a__b', s: 'gnd', b: 'gnd' }),
       ]),
     );
-    expect(msgs).toContain('error: block "a": nodes names no b — every terminal sits on a wire');
+    expect(msgs).toContain('error: block "a": nodes names no b — every terminal sits on a node');
     expect(msgs).toContain(
       'error: block "b": nodes has unknown key "q" — a placement names d, g, s and b',
     );
     expect(msgs).toContain(
-      'error: block "c": a wire is named by an identifier (letters, digits, _), got "9x"',
+      'error: block "c": a node is named by an identifier (letters, digits, _), got "9x"',
     );
     expect(msgs).toContain(
-      'error: block "c": wire "a__b" contains "__", which joins a child\'s names to its block',
+      'error: block "c": node a__b contains "__", which joins a child\'s names to its block',
     );
   });
 
   it('refuses a short, warns on a gate on its own source unless it is declared off', () => {
     expect(lints(doc([block('a', dev, {}, { d: 'x', g: 'y', s: 'x', b: 'gnd' })]))).toContain(
-      'error: block "a": drain and source are both on wire "x", which shorts the device',
+      'error: block "a": drain and source are both on node x, which shorts the device',
     );
     const off = (intent?: 'off') =>
       lints(
@@ -1150,19 +1158,19 @@ describe('the netlist lints', () => {
         ]),
       );
     expect(
-      off().some((m) => m.startsWith('warning: block "a": gate and source are both on wire "s"')),
+      off().some((m) => m.startsWith('warning: block "a": gate and source are both on node s')),
     ).toBe(true);
-    expect(off('off').some((m) => m.includes('gate and source are both on wire'))).toBe(false);
+    expect(off('off').some((m) => m.includes('gate and source are both on node'))).toBe(false);
   });
 
-  it('refuses a wire one terminal names, unless it is held or a port', () => {
+  it('refuses a node one terminal names, unless it is held or a port', () => {
     const lone = doc([
       block('a', dev, {}, { d: 'x', g: 'lone', s: 'gnd', b: 'gnd' }),
       block('b', dev, {}, { d: 'x', g: 'g2', s: 'gnd', b: 'gnd' }),
     ]);
     expect(
       lints(lone).some((m) =>
-        m.startsWith('error: wire "lone" is named by one terminal only (block "a" g)'),
+        m.startsWith('error: node lone is named by one terminal only (block "a" g)'),
       ),
     ).toBe(true);
     const ok = { ...lone, levels: { lone: 'VDD', g2: 'VDD' } };
@@ -1171,14 +1179,14 @@ describe('the netlist lints', () => {
     expect(lints(ported).some((m) => m.includes('named by one terminal only'))).toBe(false);
   });
 
-  it('refuses gnd in levels and a level on a wire nothing names', () => {
+  it('refuses gnd in levels and a voltage on a node nothing names', () => {
     const d = doc([block('a', dev, {}, { d: 'x', g: 'x', s: 'gnd', b: 'gnd' })], {
       levels: { gnd: '0', nowhere: 'VDD' },
     });
     const msgs = lints(d);
     expect(msgs).toContain('error: levels: "gnd" is the reference at 0 and is not listed');
     expect(msgs).toContain(
-      'error: levels holds wire "nowhere", which no terminal, element or port of this sheet names',
+      'error: levels holds node nowhere, which no terminal, component or port of this sheet names',
     );
   });
 
@@ -1196,7 +1204,7 @@ describe('the netlist lints', () => {
     ).toBe(true);
   });
 
-  it('refuses a block that wires a child already wiring itself, and nodes on a document that sizes nothing', () => {
+  it('refuses a block that connects a child already connecting itself, and nodes on a document that sizes nothing', () => {
     const self: SheetDoc = {
       ...dev,
       formatVersion: 2,
@@ -1204,12 +1212,12 @@ describe('the netlist lints', () => {
     };
     expect(
       lints(doc([block('a', self, {}, { d: 'x', g: 'x', s: 'gnd', b: 'gnd' })])).some((m) =>
-        m.includes('the child wires its own device'),
+        m.includes('the child connects its own device'),
       ),
     ).toBe(true);
     expect(
       lints(doc([], { nodes: { d: 'x', g: 'x', s: 'gnd', b: 'gnd' } })).some((m) =>
-        m.startsWith('error: nodes on a document name the wires its own device sits on'),
+        m.startsWith('error: "nodes" on a document names the nodes its own device sits on'),
       ),
     ).toBe(true);
   });
@@ -1243,7 +1251,7 @@ describe('the netlist lints', () => {
     const msgs = lints(d);
     expect(msgs.some((m) => m.includes('analysis "VDD": the name is already a param'))).toBe(true);
     expect(
-      msgs.some((m) => m.includes('analysis "z": node "nowhere" is not a wire of this sheet')),
+      msgs.some((m) => m.includes('analysis "z": names node nowhere, which this sheet does not')),
     ).toBe(true);
     expect(msgs.some((m) => m.includes('analysis "z": at must be a positive frequency'))).toBe(
       true,
@@ -1312,7 +1320,7 @@ describe('the mandatory wiring rule', () => {
     );
   });
 
-  it('counts a child wired by its block as wired, and names the ones that are not', () => {
+  it('counts a child its block connects as connected, and names the ones that are not', () => {
     const parent: SheetDoc = {
       title: 'p',
       polarity: 'n',
@@ -1344,7 +1352,7 @@ describe('levels eligibility and the provenance of one expression', () => {
     ...extra,
   });
 
-  it('refuses a solved, an assumed, an unclassified and an equation-valued level, each by name', () => {
+  it('refuses a solved, an assumed, an unclassified and an equation-valued node voltage, each by name', () => {
     const doc = base(
       [
         vparam('VDD', 1.8),
@@ -1377,7 +1385,7 @@ describe('levels eligibility and the provenance of one expression', () => {
     expect(levelEligibility(doc, '', '1.8')).toEqual({ kind: 'held' });
   });
 
-  it('tells VDD from a device quantity a parent wires in, although dcInputs reads the same roots', () => {
+  it('tells VDD from a device quantity a parent connects in, although dcInputs reads the same roots', () => {
     // A producer sized at VDD publishes its vgs; a child's `bias` param is wired to VDD in one
     // document and to producer__vgs in the other. Both rest on VDD alone, but the second crosses a
     // device on the way, which no held level may.
@@ -1398,7 +1406,7 @@ describe('levels eligibility and the provenance of one expression', () => {
     expect(levelEligibility(a, 'c', 'bias').kind).toBe('held');
   });
 
-  it('finds an independent input that only a level reads', () => {
+  it('finds an independent input that only a held node voltage reads', () => {
     const doc = base([vparam('V_ref', 0.6)]);
     expect(exprProvenance(doc, '', 'V_ref').roots.independent).toEqual(['V_ref']);
   });
@@ -1445,7 +1453,7 @@ describe('levels eligibility and the provenance of one expression', () => {
     );
   });
 
-  it('refuses a configuration or an element value that reads an analysis, directly or through an equation', () => {
+  it('refuses a configuration or a component value that reads an analysis, directly or through an equation', () => {
     const doc = base([param('f', 1e3, { class: 'independent' })], {
       equations: [{ name: 'f2', expr: 'G * 2' }],
       analyses: [{ name: 'G', kind: 'gain', in: { a: 1 }, out: { b: 1 }, at: 'f' }],
@@ -1460,7 +1468,7 @@ describe('levels eligibility and the provenance of one expression', () => {
     expect(configEligibility(ok, '', 'w')).toEqual([]);
   });
 
-  it('raises a refused level as a validation error, attributed to the block it is written in', () => {
+  it('raises a refused node voltage as a validation error, attributed to the block it is written in', () => {
     const inner: SheetDoc = {
       ...leaf('n', { L: '1e-6', id: '1e-5', gm_id: '10', vds: 'vd' }, [['vd', 0.6]]),
       formatVersion: 2,
@@ -1469,17 +1477,17 @@ describe('levels eligibility and the provenance of one expression', () => {
       levels: { x: 'bias' },
     };
     const parent = base([], { blocks: [block('c', inner, {})] });
-    const w = validateSheet(parent).find((x) => x.message.includes('cannot hold the wire'));
-    expect(w?.message.startsWith('block "c": levels "x": "bias" cannot hold the wire')).toBe(true);
+    const w = validateSheet(parent).find((x) => x.message.includes('cannot hold node x'));
+    expect(w?.message.startsWith('block "c": levels "x": "bias" cannot hold node x')).toBe(true);
   });
 });
 
 describe('what the check raises, counted once', () => {
   it('counts a selector the table contradicts once, though several axes read it', () => {
-    // p_sign is read by the p device's vgs and vds; the table's axis is +1, the selector -1.
+    // p_sign is read by the p device's vgs and vds; the table records no direction, so the typed
+    // value stands and is held to it.
     const doc = inverter({ pFactor: '1' });
-    doc.params = doc.params.map((p) => (p.name === 'p_sign' ? { ...p, value: -1 } : p));
-    const r = evaluateSheet(doc, t);
+    const r = evaluateSheet(doc, twoWayVgs(t));
     const raised = nodesWarnings(r);
     expect(
       raised.filter((w) => w.message.includes('"p_sign" is an axis-sign selector')),
@@ -1499,7 +1507,7 @@ describe('what the check raises, counted once', () => {
     expect(r.nodes!.state).toBe('checked-with-findings');
   });
 
-  it('raises a group of wires no held wire reaches', () => {
+  it('raises a group of nodes no held node reaches', () => {
     // Two devices stacked on wires p, q, r: no gnd, no level, no port.
     const doc: SheetDoc = {
       title: 'float',
@@ -1528,9 +1536,7 @@ describe('what the check raises, counted once', () => {
     };
     const r = evaluateSheet(doc, t);
     expect(r.nodes!.floating).toEqual([['p', 'q', 'r']]);
-    expect(nodesWarnings(r).some((w) => w.message.startsWith('wires "p", "q", "r" float'))).toBe(
-      true,
-    );
+    expect(nodesWarnings(r).some((w) => w.message.startsWith('nodes p, q, r float'))).toBe(true);
   });
 
   it('does not walk a run with no answer: a device that did not size leaves no design to check', () => {
@@ -1564,8 +1570,7 @@ describe('a selector is held to its table wherever it is read', () => {
     const doc = inverter();
     delete doc.levels;
     doc.blocks = doc.blocks!.map(({ nodes: _n, ...b }) => b);
-    doc.params = doc.params.map((p) => (p.name === 'p_sign' ? { ...p, value: -1 } : p));
-    const r = runSheet(doc, t);
+    const r = runSheet(doc, twoWayVgs(t));
     expect(r.nodes).toBeUndefined();
     expect(
       r.warnings.some(
@@ -1575,9 +1580,10 @@ describe('a selector is held to its table wherever it is read', () => {
     expect(r.feasible).toBe(false);
   });
 
-  it("through a parent's override of a child's own selector", () => {
-    // The child declares s and multiplies its drain voltage by it; the parent sets s to -1 on an
-    // N-style table. Read from the child's embedded value (+1) it would pass.
+  it("sets a child's own selector from its table, whatever the parent's override says", () => {
+    // The child declares s and multiplies its drain voltage by it; the parent sets s to -1. On an
+    // N-style table the child reads +1; on one that records no direction the parent's value
+    // stands and is held to the table.
     // A selector is a key of format version 2: the child says so, and its block wires it.
     const child: SheetDoc = {
       ...leaf('p', { L: '0.5e-6', id: '1e-5', gm_id: '10', vds: 's*(1.8 - 0.9)' }, [['I', 1e-5]]),
@@ -1594,17 +1600,26 @@ describe('a selector is held to its table wherever it is read', () => {
       equations: [],
       checks: [],
     };
+    const said = (table: typeof t) =>
+      evaluateSheet(doc, table).warnings.some((w) =>
+        w.message.includes('"s" is an axis-sign selector'),
+      );
+    expect(said(t)).toBe(false);
     expect(
       evaluateSheet(doc, t).warnings.some((w) =>
+        /block "p": s is \+1, the vgs axis sign/.test(w.message),
+      ),
+    ).toBe(true);
+    // Set to +1, the child's device sizes on a table that records no direction, and is held to it.
+    const plus = {
+      ...doc,
+      blocks: [block('p', child, { s: '1' }, { d: 'o', g: 'g', s: 'gnd', b: 'gnd' })],
+    };
+    expect(
+      evaluateSheet(plus, twoWayVgs(t)).warnings.some((w) =>
         w.message.includes('"s" is an axis-sign selector'),
       ),
     ).toBe(true);
-    expect(
-      evaluateSheet(
-        { ...doc, blocks: [block('p', child, {}, { d: 'o', g: 'g', s: 'gnd', b: 'gnd' })] },
-        t,
-      ).warnings.some((w) => w.message.includes('axis-sign selector')),
-    ).toBe(false);
   });
 
   it('is read on either side of the product: (E)*p_sign and V_x*p_sign normalize like p_sign*(E)', () => {
@@ -1619,7 +1634,7 @@ describe('a selector is held to its table wherever it is read', () => {
   });
 });
 
-describe('a region beside a diode connection stated by the wires', () => {
+describe('a region beside a diode connection stated by the nodes', () => {
   it('is refused, as beside diode: true', () => {
     const doc: SheetDoc = {
       title: 'd',
@@ -1636,14 +1651,14 @@ describe('a region beside a diode connection stated by the wires', () => {
         (w) =>
           w.severity === 'error' &&
           w.message.startsWith(
-            'the givens declare a region, and the wires put the gate on the drain',
+            'the givens declare a region, and the nodes put the gate on the drain',
           ),
       ),
     ).toBe(true);
   });
 });
 
-describe('which wire a solved param is the level of, and the wires it sits between', () => {
+describe('which node a solved param is the voltage of, and the nodes it sits between', () => {
   const demo = generateDemoDevice({ vds: { min: 0, max: 1.8, step: 0.1 } });
   // A p device from the supply down to `x`, its drain-source voltage `VDD - V_x` (a magnitude on
   // the N-style demo table), and an n device from `x` down to ground whose drain-source voltage is
@@ -1693,7 +1708,7 @@ describe('which wire a solved param is the level of, and the wires it sits betwe
     ],
   };
 
-  it("reads the param's wire through a p device's direction, and its neighbours by polarity", () => {
+  it("reads the param's node through a p device's direction, and its neighbours by polarity", () => {
     const read = solvedWiring(doc, () => demo, ['V_x', 'V_y'])!;
     expect(read.wires.get('V_x')).toEqual({
       wires: ['x'],
@@ -1855,5 +1870,49 @@ describe("a device's polarity: compared with the table it inherits, and assumed 
     const mismatch = polarityFindings(r).filter((w) => w.severity === 'warning');
     expect(mismatch.map((w) => w.location)).toEqual(['n']);
     expect(mismatch[0].message).toContain('declares no polarity and is read as n');
+  });
+});
+
+describe('the feedback a sheet says holds a node', () => {
+  const doc = sheet('otas/five-transistor-ota.json');
+  const errs = (feedback: unknown): string[] =>
+    validateSheet({ ...doc, feedback } as SheetDoc)
+      .filter((w) => w.severity === 'error' && w.location === 'feedback')
+      .map((w) => w.message);
+
+  it('accepts a held node and the port the loop drives', () => {
+    expect(doc.feedback).toEqual({ out: 'vinn' });
+    expect(errs({ out: 'vinn' })).toEqual([]);
+  });
+
+  it('refuses a node the sheet does not hold, an input that is not a port, and the wrong shape', () => {
+    expect(errs({ mir: 'vinn' })).toEqual([
+      'feedback: "mir" is not a node this sheet holds — a loop outside the sheet holds a node listed in levels',
+    ]);
+    expect(errs({ out: 'tail' })).toEqual([
+      'feedback "out": the loop drives an input, which is one of this sheet\'s ports, got "tail"',
+    ]);
+    expect(errs(['out'])).toEqual(['feedback must map each held node to the port the loop drives']);
+  });
+
+  it('refuses two loops on one input, and a loop that drives the node it holds', () => {
+    expect(errs({ out: 'vinn', vdd: 'vinn' })).toEqual([
+      'feedback: "out" and "vdd" both name vinn — one loop drives an input',
+    ]);
+    const outPort = { ...doc, ports: [...(doc.ports ?? []), 'out'] } as SheetDoc;
+    expect(
+      validateSheet({ ...outPort, feedback: { out: 'out' } } as SheetDoc)
+        .filter((w) => w.severity === 'error' && w.location === 'feedback')
+        .map((w) => w.message),
+    ).toEqual(['feedback "out": the loop drives another port than the node it holds']);
+  });
+
+  it('is a key of the netlist format, refused in the earlier one', () => {
+    const { formatVersion: _, ...earlier } = { ...doc, feedback: { out: 'vinn' } };
+    expect(
+      validateSheet(earlier as SheetDoc).some(
+        (w) => w.severity === 'error' && w.message.includes('feedback'),
+      ),
+    ).toBe(true);
   });
 });

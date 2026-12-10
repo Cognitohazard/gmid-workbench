@@ -17,6 +17,7 @@ import {
 import { parseEng } from '../units';
 import { REFS, sheet, table } from './library.fixtures';
 import type { SheetDoc, SheetResult } from './types';
+import type { NetlistDevice } from './spice';
 
 const run = (path: string): { doc: SheetDoc; res: SheetResult } => {
   const doc = resolveSheetRefs(sheet(path), REFS).doc;
@@ -24,7 +25,7 @@ const run = (path: string): { doc: SheetDoc; res: SheetResult } => {
 };
 
 describe('sizedNetlist', () => {
-  it('lists every device of a composed sheet on the top sheet’s wires, with the sizing’s geometry', () => {
+  it('lists every device of a composed sheet on the top sheet’s nodes, with the sizing’s geometry', () => {
     const { doc, res } = run('otas/five-transistor-ota.json');
     const net = sizedNetlist(doc, res);
     expect(net.circuit).toBe(true);
@@ -39,8 +40,17 @@ describe('sizedNetlist', () => {
     expect(tail.point.id).toBe(tailReport.id);
     expect(tail.point.vds).toBe(tailReport.bias?.vds);
     expect(net.devices.find((d) => d.path === 'ld')!.polarity).toBe('p');
-    // The child's element, prefixed so it is unique across the tree, at the value the run gave it.
+    // The sheet's own load capacitance, then the child's element, prefixed so it is unique across
+    // the tree, each at the value the run gave it.
     expect(net.elements).toEqual([
+      {
+        name: 'CL',
+        kind: 'C',
+        between: ['out', 'gnd'],
+        value: res.values.CL,
+        expr: 'CL',
+        sheet: '',
+      },
       {
         name: 'bias__iref',
         kind: 'I',
@@ -65,6 +75,8 @@ describe('sizedNetlist', () => {
     ]);
     expect(net.wires.tail).toEqual({ level: res.nodes!.levels.tail.level, held: false });
     expect(net.wires.out.held).toBe(true);
+    // The feedback the sheet says holds its output, through the inverting input.
+    expect(net.feedback).toEqual([{ wire: 'out', input: 'vinn' }]);
     const fig = (n: string) => net.figures.find((f) => f.name === n);
     expect(fig('Av')).toEqual({
       name: 'Av',
@@ -77,7 +89,7 @@ describe('sizedNetlist', () => {
     expect(net.wiring?.state).toBe(res.nodes!.state);
   });
 
-  it('names a grandchild’s internal wire behind both block names, and places a list once per member', () => {
+  it('names a grandchild’s internal node behind both block names, and places a list once per member', () => {
     const { doc, res } = run('otas/telescopic-cascode-ota.json');
     const net = sizedNetlist(doc, res);
     const base = net.devices.find((d) => d.path === 'cbn.base')!;
@@ -89,7 +101,7 @@ describe('sizedNetlist', () => {
     expect(inp.placements.map((p) => p.d)).toEqual(['outn', 'outp']);
   });
 
-  it('finds wires whose names differ only in letter case', () => {
+  it('finds nodes whose names differ only in letter case', () => {
     const { doc, res } = run('otas/five-transistor-ota.json');
     const net = sizedNetlist(doc, res);
     expect(spiceNameClashes(net)).toEqual([]);
@@ -149,10 +161,12 @@ describe('the header of a sized netlist', () => {
 });
 
 /** The cards of a SPICE text: every line that is not a comment, split into fields. */
+/** The cards: every line before the analyses that is not a comment or a dot line. */
 const cards = (text: string): string[][] =>
   text
+    .slice(0, text.indexOf('\n.op\n'))
     .split('\n')
-    .filter((l) => l.trim() !== '' && !l.startsWith('*'))
+    .filter((l) => l.trim() !== '' && !l.startsWith('*') && !l.startsWith('.'))
     .map((l) => l.trim().split(/\s+/));
 /** A SPICE value read back: the suffix ladder parseEng reads, `key=` stripped. */
 const valueOf = (field: string): number => parseEng(field.replace(/^[A-Za-z]+=/, ''));
@@ -173,23 +187,24 @@ describe('spiceText', () => {
   it('writes the 5T OTA so that every card reads back to the record it was written from', () => {
     const { doc, res } = run('otas/five-transistor-ota.json');
     const net = sizedNetlist(doc, res);
-    const text = spiceText(net, {
-      condition: 'tt',
-      // A reader's text joins a value to its unit with a no-break space; the netlist writes a space.
-      summary:
-        'offset-spec fails: vos 15.9\u00a0mV against at most 10\u00a0mV, margin −59.3\u00a0%',
-      notes: ['rests on: something the document did not state'],
-    });
-    // Four header lines before the first card, in ASCII; the notes after the cards.
-    expect(text.split('\n').slice(0, 5)).toEqual([
+    // The p-channel blocks on a table of their own, as when they are bound to a p device.
+    const tableOf = (d: NetlistDevice): string => (d.polarity === 'p' ? 'pmos_demo' : 'nmos_demo');
+    const text = spiceText(net, { condition: 'tt', table: tableOf });
+    // The header: the title, the condition, the verdict, every table read with the blocks it
+    // sizes, and why the cards take no process's form.
+    expect(text.split('\n').slice(0, 6)).toEqual([
       '* 5T OTA, sized on characterization tables',
       '* condition tt',
       `* verdict: ${net.verdict}`,
-      '* offset-spec fails: vos 15.9 mV against at most 10 mV, margin -59.3 %',
-      text.split('\n')[4],
+      '* tables: nmos_demo (bias, tail, in, inr); pmos_demo (ldr, ld)',
+      '* process: the tables declare none (no # pdk: header), so each transistor is a',
+      '*   generic M card and no models are loaded: include the models they name',
     ]);
-    expect(text.split('\n')[4]).toMatch(/^Mbias /);
-    expect(text.indexOf('* rests on:')).toBeGreaterThan(text.lastIndexOf('\nV'));
+    expect(text.split('\n')[6]).toMatch(/^Mbias /);
+    // Every table a device reads is named, one table or several.
+    expect(spiceText(net, { table: () => 'nmos_demo' })).toContain(
+      '* tables: nmos_demo (bias, tail, in, ldr, inr, ld)',
+    );
     expect(text).toMatch(/^[\x20-\x7e\n]*$/);
     expect(
       Math.max(
@@ -209,6 +224,7 @@ describe('spiceText', () => {
     expect(new Set(mLines.map((l) => l.indexOf(' W=')))).toHaveProperty('size', 1);
     expect(mLines.every((l) => / W=[\d.]+u +L=[\d.]+u$/.test(l))).toBe(true);
     expect(text).toMatch(/^Iiref +vdd +vbn +20u$/m);
+    expect(text).toMatch(/^CCL +out +0 +2p$/m);
     const cs = cards(text);
 
     // One M card per placement of each device, with its nodes, model, W and L.
@@ -230,22 +246,84 @@ describe('spiceText', () => {
       expect(close(valueOf(c[3]), el.value!)).toBe(true);
     }
 
-    // The supply and the input ports are held at their levels; the output, which the two drains
-    // drive from both sides, is left to the circuit and said in a comment.
+    // The supply is held at its level, and the non-inverting input at its level, driven at AC.
     const v = (w: string) => cs.find((c) => c[0] === `V${w}`);
     expect(close(valueOf(v('vdd')![3]), net.levels.find((l) => l.wire === 'vdd')!.value!)).toBe(
       true,
     );
-    for (const p of net.ports) {
-      expect(v(p.wire)!.slice(1, 3)).toEqual([p.wire, '0']);
-      expect(close(valueOf(v(p.wire)![3]), p.level!)).toBe(true);
-    }
+    const vinp = net.ports.find((p) => p.wire === 'vinp')!;
+    expect(v('vinp')!.slice(1, 3)).toEqual(['vinp', '0']);
+    expect(close(valueOf(v('vinp')![3]), vinp.level!)).toBe(true);
+    expect(v('vinp')!.slice(4)).toEqual(['AC', '1']);
+
+    // The output has no source: the loop the sheet declares holds it, through vinn, which sits at
+    // its own level plus the loop's correction, read through a filter that is open at AC.
     expect(v('out')).toBeUndefined();
+    const vinn = net.ports.find((p) => p.wire === 'vinn')!;
+    const loop = (name: string) => cs.find((c) => c[0] === name)!;
+    expect(loop('Vloop_out').slice(1, 3)).toEqual(['out_ref', '0']);
+    expect(close(valueOf(loop('Vloop_out')[3]), res.values.V_out_dc)).toBe(true);
+    expect(loop('Lloop_out')).toEqual(['Lloop_out', 'out', 'out_loop', '1T']);
+    expect(loop('Cloop_out')).toEqual(['Cloop_out', 'out_loop', '0', '1T']);
+    expect(loop('Vvinn').slice(1, 3)).toEqual(['vinn_dc', '0']);
+    expect(close(valueOf(loop('Vvinn')[3]), vinn.level!)).toBe(true);
+    expect(loop('Eloop_out')).toEqual([
+      'Eloop_out',
+      'vinn',
+      'vinn_dc',
+      'out_loop',
+      'out_ref',
+      '1k',
+    ]);
     expect(text).toMatch(
-      /^\* out is held by the sheet \(V_out_dc\) at 900 mV; the circuit balances its$/m,
+      /^\* out is held at 900 mV by feedback outside the sheet, through vinn: the sheet's$/m,
     );
-    // Nothing else: every card is a device, an element or a source.
-    expect(cs).toHaveLength(ms.length + net.elements.length + 1 + net.ports.length);
+    // Nothing else: every card is a device, an element, a source or the loop.
+    expect(cs).toHaveLength(ms.length + net.elements.length + 2 + 5);
+
+    // The analyses: the operating point and an AC sweep, run once in batch, with the loop's gain
+    // and unity-gain frequency measured at the output it holds.
+    expect(text.slice(text.indexOf('\n.op\n') + 1)).toBe(
+      [
+        '.op',
+        '.ac dec 20 1 10G',
+        '.control',
+        'run',
+        'setplot op1',
+        'print all',
+        'setplot ac1',
+        'meas ac av_db find vdb(out) at=1',
+        'meas ac f_unity when vdb(out)=0',
+        'quit',
+        '.endc',
+        '.end',
+        '',
+      ].join('\n'),
+    );
+  });
+
+  it('says a held output needs a loop where the sheet names none, and drives no input it cannot pick', () => {
+    const { doc, res } = run('otas/five-transistor-ota.json');
+    const net = { ...sizedNetlist(doc, res), feedback: [] };
+    const text = spiceText(net);
+    const cs = cards(text);
+    expect(cs.find((c) => c[0] === 'Vout')).toBeUndefined();
+    expect(cs.some((c) => c[0].includes('loop'))).toBe(false);
+    expect(text).toContain(
+      '* out is held by the sheet (V_out_dc) at 900 mV; the circuit balances its\n' +
+        '*   current, so no source is written. Where feedback outside the sheet holds it,\n' +
+        '*   the run needs that loop, and the sheet does not say which input closes it\n' +
+        '*   (feedback)',
+    );
+    // Both inputs are held at their levels, and neither is driven at AC.
+    expect(cs.filter((c) => c[0] === 'Vvinp' || c[0] === 'Vvinn').map((c) => c.length)).toEqual([
+      4, 4,
+    ]);
+    expect(text).toContain(
+      '* no AC source is written: the sheet does not say which of its ports (vinp,\n' +
+        '*   vinn) is the input; add AC 1 to the source that drives it',
+    );
+    expect(text).not.toContain('meas ac');
   });
 
   it('holds a supply a resistor hangs from, and a single drain’s port, with a source', () => {
@@ -258,14 +336,13 @@ describe('spiceText', () => {
     expect(cards(spiceText(sizedNetlist(m.doc, m.res))).find((c) => c[0] === 'Vout')).toBeTruthy();
   });
 
-  it('names every card once, without case, and writes the run’s errors in the header', () => {
+  it('names every card once, without case', () => {
     const { doc, res } = run('otas/five-transistor-ota.json');
     const net = sizedNetlist(doc, res);
     // An element whose card name a held wire's source would take.
     const clash = {
       ...net,
       elements: [...net.elements, { ...net.elements[0], name: 'VDD', kind: 'V' as const }],
-      errors: ['a made-up error'],
     };
     const text = spiceText(clash);
     const names = cards(text).map((c) => c[0].toLowerCase());
@@ -273,7 +350,6 @@ describe('spiceText', () => {
     // The element is written first and keeps its name; the supply's source takes a suffix.
     expect(names).toContain('vvdd');
     expect(names).toContain('vvdd_2');
-    expect(text).toContain('* error: a made-up error');
   });
 
   it('writes the operating point as comments only when asked, at the record’s values', () => {
@@ -296,15 +372,12 @@ describe('spiceText', () => {
     expect(cards(text)).toEqual(cards(spiceText(net)));
   });
 
-  it('names each device by the model it is given, and keeps every note a comment', () => {
+  it('names each device by the model it is given', () => {
     const { doc, res } = run('otas/five-transistor-ota.json');
     const net = sizedNetlist(doc, res);
     const text = spiceText(net, {
       model: (d) => (d.polarity === 'p' ? 'pmos_demo' : 'nmos_demo'),
-      notes: ['offset fails\nMbogus 1 2 3 4 nmos W=1u L=1u'],
     });
-    expect(text).toContain('* offset fails\n* Mbogus 1 2 3 4');
-    expect(cards(text).filter((c) => c[0] === 'Mbogus')).toEqual([]);
     expect(cards(text).find((c) => c[0] === 'Mld')![5]).toBe('pmos_demo');
   });
 

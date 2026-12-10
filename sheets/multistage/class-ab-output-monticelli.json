@@ -13,13 +13,13 @@
     },
     {
       "name": "V_out",
-      "label": "output level",
+      "label": "output voltage",
       "value": 0.9,
       "min": 0.3,
       "max": 1.5,
       "unit": "V",
       "role": "spec",
-      "note": "quiescent output DC level; sets each output device's vds. The pull-up and pull-down drains meet at a high-impedance output that nothing on this sheet holds; the feedback of the amplifier this stage terminates holds it here",
+      "note": "quiescent output DC voltage; sets each output device's vds. The pull-up and pull-down drains meet at a high-impedance output that nothing on this sheet holds; the feedback of the amplifier this stage terminates holds it here",
       "class": "independent"
     },
     {
@@ -93,7 +93,7 @@
       "name": "mn",
       "doc": {
         "title": "NMOS pull-down output device",
-        "description": "The NMOS output device at the quiescent current; its vds is the output DC level. Its vgs is one half of the translinear-loop sum.",
+        "description": "The NMOS output device at the quiescent current; its vds is the output DC voltage. Its vgs is one half of the translinear-loop sum.",
         "polarity": "n",
         "params": [
           { "name": "Ix", "label": "current", "value": 20e-6, "unit": "A", "role": "spec" },

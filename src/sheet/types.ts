@@ -197,6 +197,74 @@ export interface SheetVar {
   convention?: 'axis-sign';
 }
 
+/** One device that reads a declared axis-sign selector: its name as the walk gives it, the table it
+ *  is sized on, and that table's vgs axis direction (undefined where the table records none). */
+export interface SelectorDevice {
+  readonly device: string;
+  readonly table: string;
+  readonly sign: 1 | -1 | undefined;
+}
+
+/**
+ * Where each axis-sign selector a sheet declares takes its value from (SheetResult.selectors):
+ *  - `table`: every device that reads it is sized on a table whose vgs axis runs one way, and the
+ *    selector is that direction, whatever the sheet types;
+ *  - `declared`: no device that reads it is sized on a table that records a direction, so the typed
+ *    value stands, and the check still holds it to each table;
+ *  - `conflict`: its devices' tables run opposite ways, so no one value is right for all of them.
+ */
+export type SelectorSource =
+  | {
+      readonly name: string;
+      readonly from: 'table';
+      readonly value: 1 | -1;
+      readonly declared: number;
+      readonly devices: readonly SelectorDevice[];
+    }
+  | {
+      readonly name: string;
+      readonly from: 'declared';
+      readonly value: number;
+      readonly devices: readonly SelectorDevice[];
+    }
+  | {
+      readonly name: string;
+      readonly from: 'conflict';
+      readonly declared: number;
+      readonly devices: readonly SelectorDevice[];
+    };
+
+/** A sign as a sentence writes it: +1 or −1. */
+export const signText = (v: number): string => (v === 1 ? '+1' : v === -1 ? '−1' : String(v));
+
+/** Where a selector's value comes from, in one sentence that names the selector, the tables and
+ *  the sign: the note the result carries for one a table sets, and what a display shows beside the
+ *  selector's field whatever its source. */
+export function selectorText(s: SelectorSource): string {
+  const byTable = new Map<string, string[]>();
+  for (const d of s.devices) byTable.set(d.table, [...(byTable.get(d.table) ?? []), d.device]);
+  const on = [...byTable]
+    .map(([t, ds]) => `${andList(ds.map(deviceName))} on table ${t}`)
+    .join(' and ');
+  switch (s.from) {
+    case 'table':
+      return (
+        `${s.name} is ${signText(s.value)}, the vgs axis sign of the table its devices are sized ` +
+        `on: ${on}${s.declared !== s.value ? `; the sheet types ${signText(s.declared)}` : ''}`
+      );
+    case 'declared': {
+      const both = s.devices.filter((d) => d.sign === undefined);
+      return both.length
+        ? `${s.name} keeps its typed value ${signText(s.value)}: the vgs axis of ${both
+            .map((d) => `table ${d.table}, which ${deviceName(d.device)} is sized on,`)
+            .join(' and ')} runs both ways, so its sign cannot be read`
+        : `${s.name} is ${signText(s.value)} as typed: no device of the sheet reads it`;
+    }
+    case 'conflict':
+      return `${s.name} has no one value: its devices are sized on tables of opposite sign (${on})`;
+  }
+}
+
 /** The values SheetVar.convention may take. */
 export const PARAM_CONVENTIONS: ReadonlySet<string> = new Set(['axis-sign']);
 
@@ -1180,8 +1248,8 @@ export interface SheetDoc {
    * The document format. Absent: the earlier format, which knows none of the keys below — a
    * document in it is still read, but a sized device in it is refused until it is migrated, since
    * every device names its wiring (see wiringRefusal; a script drafts the migration with proposeWiring and applyWiringProposal).
-   * `2`: the format with a netlist — `nodes`, `levels`, `elements`, `ports`, `analyses` and a
-   * param's `convention`. Any other number is a format this app does not read: such a document is
+   * `2`: the format with a netlist — `nodes`, `levels`, `elements`, `ports`, `analyses`,
+   * `feedback` and a param's `convention`. Any other number is a format this app does not read: such a document is
    * refused at import, and a stored copy is kept as it was stored and not evaluated. Stated per
    * document; an embedded child that states none is read in the earlier format.
    */
@@ -1209,6 +1277,13 @@ export interface SheetDoc {
   /** Small-signal analyses asked for by name (see SheetAnalysis). */
   analyses?: SheetAnalysis[];
   /**
+   * The held wires a negative-feedback loop outside the sheet holds, each with the port that loop
+   * drives: `{ "out": "vinn" }` says the application holds `out` at its level by driving `vinn`, so
+   * a rise at `out` raises `vinn`. Read by the SPICE export, which writes that loop; the sizing
+   * does not read it.
+   */
+  feedback?: Record<string, string>;
+  /**
    * The simplifications this sheet and every block below it are read under on the simplified
    * circuit (see SimplifiedReport). The sheet is still solved and judged on the full circuit; the
    * simplified circuit is solved beside it and reported apart. A declaration nearer a device wins.
@@ -1233,6 +1308,7 @@ export const WIRING_DOC_KEYS: readonly string[] = [
   'elements',
   'ports',
   'analyses',
+  'feedback',
 ];
 export const WIRING_BLOCK_KEYS: readonly string[] = ['nodes', 'ports'];
 export const WIRING_VAR_KEYS: readonly string[] = ['convention'];
@@ -1736,11 +1812,6 @@ export interface SizingReport {
    *  is not sized, everything that reads it is withheld with the device as its cause, and the
    *  point it belongs to has no answer (see outsideIn). */
   outside?: OutsideTable[];
-  /** On a sizing refused for a read beyond its table (`outside`): the direction of that table's vgs
-   *  axis, +1 where it holds no negative value and -1 where it holds no positive one (absent where
-   *  it spans both). The device has no operating point for the wiring check to read, and a
-   *  declared axis-sign selector its bias axes read is still held to this (selectorsBeyondTable). */
-  vgsAxis?: 1 | -1;
   /** Axes the givens use and the table does not sweep (`vds`, `vsb`, `l`) — present only on a
    *  failed sizing, and what marks it as REFUSED: the table cannot answer for this device at
    *  all, which no knob, search range or re-bias changes (see refusedIn). `error` says why. */
@@ -1848,6 +1919,10 @@ export interface SheetResult {
    *  What follows from one says why it was not searched, never that a search did not find it.
    *  Absent where every solved param was searched. */
   unsearched?: Record<string, Unsearched>;
+  /** Each axis-sign selector this sheet declares, with where its value comes from: the axis
+   *  direction of the tables its devices read, the typed value where none records one, or a
+   *  conflict between tables of opposite sign (SelectorSource). Absent where it declares none. */
+  selectors?: SelectorSource[];
   /** The problems the structure gate found at this sheet's own level, where it found any (see
    *  StructureProblem in gate.ts): what each withholds is in `withheld` under the gate's cause, the
    *  empty string. Absent where the sheet's statements determine one design. */
@@ -1957,6 +2032,9 @@ export interface SimplifiedReport {
    *  values are not used. */
   outcome: 'found' | 'not-found' | 'not-separated' | 'order-failed';
   items: Item[];
+  /** Each of the sheet's own solved params, as the simplified circuit found it. A root within its
+   *  search's tolerance of zero, where zero lies inside the range searched, reads 0 here; its
+   *  search item keeps the root itself, which is where the full circuit starts. */
   values: Record<string, number>;
   /** The unit of each value that has one, by the same name. */
   units?: Record<string, string>;

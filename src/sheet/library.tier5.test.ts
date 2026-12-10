@@ -100,7 +100,7 @@ describe('tier5 goldens: Gm-C filter pole', () => {
   const vnth_m = vnthM(gm);
   const vn_int = Math.sqrt(vnth_m ** 2 * (1e7 - 1 + 8e6 * Math.log(1e7 / 1)));
 
-  it('pins gm from the cutoff spec and V* from the inversion knob', () => {
+  it('pins gm from the cutoff spec and V* from the inversion choice', () => {
     expect(res.sizing?.ok).toBe(true);
     expect(relErr(res.values.gm, gm)).toBeLessThan(1e-9);
     expect(relErr(res.values.gm_id, 12)).toBeLessThan(1e-9);

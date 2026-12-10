@@ -1,4 +1,5 @@
-// Geometry for setting chart labels clear of the lines drawn: canvas-pixel boxes and polylines.
+// Geometry for setting chart labels clear of the lines drawn (canvas-pixel boxes and polylines),
+// and for the shape of a plot and its ticks.
 
 /** A box a label takes, in canvas pixels. */
 export type LabelBox = { x0: number; x1: number; y0: number; y1: number };
@@ -175,6 +176,68 @@ export function nearestClearSpot(
 }
 
 /**
+ * The leader from a point inside a plot to a label on the row through `y` whose box runs from `x0`
+ * to `x1`: to the nearest point of that row's middle line, as x, y pairs. None where the label
+ * sits at the point, within 3 px of it.
+ */
+export function boxLeader(
+  at: { x: number; y: number },
+  x0: number,
+  x1: number,
+  y: number,
+  dpr: number,
+): number[] | null {
+  const x = Math.min(x1, Math.max(x0, at.x));
+  return Math.hypot(x - at.x, y - at.y) <= 3 * dpr ? null : [at.x, at.y, x, y];
+}
+
+/**
+ * The nearest clear spot for a label `w` wide and `lines` rows tall to a point inside a plot, `at`:
+ * on one of `rows` (each the middle of a first row), its left end stepped 6 px at a time either
+ * way from `start`. A spot is clear where it lies inside the plot, `blocked` says nothing is in its
+ * box, and its leader from the point (boxLeader) is no longer than `maxLead`: inside the plot a
+ * leader is only a short diagonal, never a line across the data. The spot of the shortest leader,
+ * with that leader; none where no spot is clear. Canvas pixels; `gap` is a row's height.
+ */
+export function spotNear(
+  at: { x: number; y: number },
+  w: number,
+  start: number,
+  rows: readonly number[],
+  lines: number,
+  plot: { left: number; right: number; top: number; bottom: number; gap: number; dpr: number },
+  blocked: (b: LabelBox) => boolean,
+  maxLead: number,
+): (Spot & { lead: number[] | null }) | null {
+  const { left, right, top, bottom, gap, dpr } = plot;
+  const step = 6 * dpr;
+  const lo = left + 2 * dpr;
+  const hi = right - 2 * dpr - w;
+  if (hi < lo) return null;
+  let best: (Spot & { lead: number[] | null }) | null = null;
+  let bestLen = Infinity;
+  rows.forEach((y, row) => {
+    const box0 = { y0: y - gap / 2 + dpr, y1: y + (lines - 0.5) * gap - dpr };
+    if (box0.y0 < top || box0.y1 > bottom) return;
+    const tried = new Set<number>();
+    for (let d = 0; d * step <= maxLead + w; d++)
+      for (const f of [start + d * step, start - d * step]) {
+        const from = Math.min(hi, Math.max(lo, f));
+        if (tried.has(from)) continue;
+        tried.add(from);
+        const lead = boxLeader(at, from, from + w, y, dpr);
+        const len = lead ? Math.hypot(lead[2] - lead[0], lead[3] - lead[1]) : 0;
+        if (len > maxLead || len >= bestLen) continue;
+        const box = { x0: from, x1: from + w, ...box0 };
+        if (blocked(box)) continue;
+        best = { from, row, y, box, lead };
+        bestLen = len;
+      }
+  });
+  return best;
+}
+
+/**
  * The top padding for a chart whose margin above holds `leaders` leaders, in CSS px: 8 px of clear
  * ground over the top edge, 3 px a lane, and 3 px above the last, for at most `most` of them. It
  * only grows: the larger of what they need and `current`, and never below `base` (uPlot's own),
@@ -226,4 +289,27 @@ export function entryFate(
 export function joinClips(entry?: string, exit?: string): string | undefined {
   if (entry && exit && entry !== exit) return `${entry}, ${exit}`;
   return exit ?? entry;
+}
+
+/** A plot's height for its width, as a share of it held between bounds (CSS px). */
+export function plotHeight(width: number, a: { ratio: number; min: number; max: number }): number {
+  return Math.min(a.max, Math.max(a.min, width * a.ratio));
+}
+
+/**
+ * The y ticks of a linear range with strips beyond it, for a plot `plotH` CSS px tall: both ends
+ * of the range and round steps between them, at least 40 px apart; none in the strips.
+ */
+export function rangeSplits(range: readonly [number, number], plotH: number): number[] {
+  const [lo, hi] = range;
+  const most = Math.max(1, Math.floor(plotH / 40));
+  const span = hi - lo;
+  const e = 10 ** Math.floor(Math.log10(span / most));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * e).find((s) => span / s <= most) ?? span;
+  const out: number[] = [];
+  for (let v = Math.ceil(lo / step) * step; v <= hi + step * 1e-9; v += step)
+    out.push(Math.abs(v) < step * 1e-9 ? 0 : v);
+  if (out[0] !== lo) out.unshift(lo);
+  if (out[out.length - 1] !== hi) out.push(hi);
+  return out;
 }

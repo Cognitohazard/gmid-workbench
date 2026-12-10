@@ -307,7 +307,7 @@ describe('tier4 goldens: Two-stage Miller OTA', () => {
   // R_LD is the output side's, so gm1 = I_o·(11.73 + 12)/2.
   const gm1 = (iOut * (gmIdDemo(VGS_GMID12_L05 + delta) + 12)) / 2;
 
-  it('one current is typed, the pair is one width, and each mirror is one gate wire', () => {
+  it('one current is typed, the pair is one width, and each mirror is one gate node', () => {
     // The programmed current goes into the bias reference and nowhere else: both sides of the
     // first stage are handed a share of what the tail delivers, and the second stage is handed what
     // its load delivers.
@@ -610,7 +610,7 @@ describe('tier4 goldens: Two-stage OTA, cascode compensation', () => {
   const gmCasco =
     gmIdDemo(vgsForCurrentRatio(VGS_GMID10_L05, (R_LD * (VA05 + 0.25)) / (VA05 + V_1 - vX))) * iOut;
 
-  it('one current is typed, into the bias reference, and every tie is one gate wire', () => {
+  it('one current is typed, into the bias reference, and every tie is one gate node', () => {
     // The programmed current goes into the bias reference and nowhere else; the mirror's diode
     // device and the cascode and input device under it carry the diode side's share of what the
     // tail delivers, the output-side input device the rest, and the second stage what its load
@@ -1314,7 +1314,7 @@ describe('tier4 goldens: Fully differential two-stage OTA', () => {
   const i2 = stage2Current(VGS_GMID10_L05);
   const gm2 = 12 * i2;
 
-  it('one current is typed, the tail is one gate wire, and each stage-2 load is a third device on it', () => {
+  it('one current is typed, the tail is one gate node, and each stage-2 load is a third device on it', () => {
     // The programmed current goes into the bias reference and nowhere else: the stage-1 load and
     // the input device under it are HANDED half of what the tail delivers, to the last bit, and
     // each second-stage device is handed what its load delivers.
