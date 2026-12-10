@@ -48,7 +48,7 @@ import type {
   Verdict,
   WithheldOn,
 } from './states';
-import { verdictOf } from './states';
+import { rootsFirst, verdictOf } from './states';
 import { incompleteOn } from './states';
 import type { StructureFinding, StructureProblem } from './gate';
 import type { ProofReason } from './proof';
@@ -1517,6 +1517,10 @@ function notDeterminedText(d: NotDeterminedData, ref?: ItemRef): Line[] {
     case 'wiring':
       return [head, ...(d.structure ?? []).flatMap(structureLines)];
     case 'netlist':
+      // A selector its tables contradict, alone, opens with what is wrong rather than the
+      // sheet's general sentence; its fix follows separately.
+      if (d.netlist?.length === 1 && d.netlist[0].problem === 'selector')
+        return selectorLead(d.netlist[0], ref?.path ?? []);
       // Each finding of the netlist check gives its own lines, in the order raised.
       if (d.netlist?.length)
         return [head, ...distinctLines(d.netlist.flatMap((n) => netlistLines(n, ref?.path ?? [])))];
@@ -1665,8 +1669,66 @@ function netlistLines(n: NetlistAbout, at: readonly string[] = []): Line[] {
         ? [t`The netlist check reports a problem at ${nm(n.where.replace(/"/g, ''))}.`]
         : [t`The netlist check reports a problem in the wiring of the sheet.`];
     case 'selector':
-      return [t`The axis-sign selector ${nm(n.param ?? '')} does not match the table of ${part}.`];
+      // Devices on tables of opposite sign: no one value is right for both.
+      if (n.tables && new Set(n.tables.map((x) => x.sign)).size > 1)
+        return [
+          t`The axis-sign selector ${nm(n.param ?? '')} is read by devices on tables of opposite sign.`,
+          ...n.tables.map((x) =>
+            upperFirst(
+              t`${partName(x.device === 'givens' ? at.join('.') : [...at, x.device].join('.'))} is sized on table ${nm(x.table)}, whose sign is ${x.sign === 1 ? '+1' : '−1'}.`,
+            ),
+          ),
+        ];
+      // A table that records no direction: the typed value stands, and no sign is right for it.
+      return [
+        t`The axis-sign selector ${nm(n.param ?? '')} cannot be read from the table of ${part}.`,
+        t`Its gate voltages run both ways.`,
+      ];
   }
+}
+
+/** A verdict's clause for a selector its tables contradict: that its devices' tables run opposite
+ *  ways, or that its table runs both ways. Undefined for any other cause. */
+function selectorClause(c: Cause): Line | undefined {
+  if (c.kind !== 'not-determined' || c.data.why !== 'netlist') return undefined;
+  const n = c.data.netlist?.find((x) => x.problem === 'selector');
+  if (!n) return undefined;
+  const s = nm(n.param ?? '');
+  return n.tables && new Set(n.tables.map((x) => x.sign)).size > 1
+    ? t`the devices that read the axis-sign selector ${s} are sized on tables of opposite sign`
+    : t`the axis-sign selector ${s} cannot be read from its table`;
+}
+
+/** A selector its tables contradict, as the one problem of an item: what is wrong, in one line. */
+function selectorLead(n: NetlistAbout, at: readonly string[]): Line[] {
+  const s = nm(n.param ?? '');
+  const part = (device: string): Line =>
+    partName(device === 'givens' ? at.join('.') : [...at, device].join('.'));
+  if (n.tables && new Set(n.tables.map((x) => x.sign)).size > 1)
+    return [
+      t`${s} has no one value; ${andLines(
+        n.tables.map((x) => [
+          ...part(x.device),
+          ...t` is on ${nm(x.table)} at ${x.sign === 1 ? '+1' : '−1'}`,
+        ]),
+      )}.`,
+    ];
+  return [
+    t`The axis-sign selector ${s} cannot be read from the table of ${part(n.devices?.[0] ?? 'givens')}.`,
+    t`Its gate voltages run both ways.`,
+  ];
+}
+
+/** The change that resolves one finding of the netlist check about a selector. */
+function selectorFix(n: NetlistAbout, at: readonly string[] = []): Line | undefined {
+  if (n.problem !== 'selector') return undefined;
+  const s = nm(n.param ?? '');
+  if (n.tables && new Set(n.tables.map((x) => x.sign)).size > 1)
+    return t`Size the devices that read ${s} on tables of one convention, or give each its own selector.`;
+  const device = n.devices?.[0];
+  if (device === undefined) return undefined;
+  const part = partName(device === 'givens' ? at.join('.') : [...at, device].join('.'));
+  return t`Load a table of ${part} whose gate voltages run one way.`;
 }
 
 /** Why a level cannot hold a wire, from its data: one line for each reason, then what to do. A
@@ -2165,7 +2227,7 @@ export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
     case 'not-read':
       return notReadFix(c.data);
     case 'not-determined':
-      return notDeterminedFix(c.data);
+      return notDeterminedFix(c.data, ref?.path ?? []);
     case 'outside-table':
       return outsideFix(c.data, ref);
     case 'cannot-evaluate':
@@ -2278,7 +2340,7 @@ function notReadFix(d: NotReadData): Line | undefined {
   return undefined;
 }
 
-function notDeterminedFix(d: NotDeterminedData): Line | undefined {
+function notDeterminedFix(d: NotDeterminedData, at: readonly string[] = []): Line | undefined {
   const names = andLines(d.names.map((n) => [nm(n)]));
   switch (d.why) {
     case 'decision-missing':
@@ -2299,9 +2361,11 @@ function notDeterminedFix(d: NotDeterminedData): Line | undefined {
         ? t`Move the search range of ${nm(r.name)} inside ${spanText(r.wires[0], r.wires[1], r.unit)}.`
         : undefined;
     }
+    // A selector is the one netlist finding whose data name its change.
+    case 'netlist':
+      return d.netlist?.length === 1 ? selectorFix(d.netlist[0], at) : undefined;
     case 'loop':
     case 'operating-range':
-    case 'netlist':
       return undefined;
     // The structure gate: one problem names its own change; several name no single one.
     case 'over':
@@ -2613,13 +2677,6 @@ function heldText(r: ItemRef, a: Extract<Attributes, { kind: 'held' }>): Finding
   ]);
 }
 
-/** Failed items with every sheet or block the engine cannot read first, the order kept within
- *  each part. */
-const rootsFirst = <F extends { kind: string; cause: { kind: string } }>(fs: readonly F[]): F[] => {
-  const unread = (f: F): boolean => f.kind === 'sheet' && f.cause.kind === 'not-read';
-  return [...fs.filter(unread), ...fs.filter((f) => !unread(f))];
-};
-
 /** Why a verdict is what it is, where a line says more than its word: for each value the run held
  *  instead of solving, that the verdict is undetermined because of it. With `lead: false` the
  *  lines leave out "The verdict is undetermined, because", for a reader that names the verdict
@@ -2696,7 +2753,8 @@ export function verdictText(
           ? t`the entry of range end ${nm(f.end)} is not well formed`
           : f.cause.kind === 'not-determined' && f.cause.data.why === 'range-missing'
             ? t`${andLines(f.cause.data.names.map((n) => [nm(n)]))} ${f.cause.data.names.length > 1 ? 'have' : 'has'} no range to search`
-            : withheldClause({ kind: f.kind, path: f.path, name: f.name, cause: f.cause.kind });
+            : (selectorClause(f.cause) ??
+              withheldClause({ kind: f.kind, path: f.path, name: f.name, cause: f.cause.kind }));
       lines.push(
         lead
           ? t`The verdict is ${VERDICT_WORDS.undetermined}, because ${clause}.`

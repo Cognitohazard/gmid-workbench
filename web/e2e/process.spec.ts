@@ -60,6 +60,15 @@ test('the header names the process and conditions of the active device', async (
   const conds = page.locator('[data-header-conditions] [data-condition]');
   await expect(conds).toHaveText(['★tt · 27 °C', 'ss · −40 °C']);
   await expect(page.locator('[data-header-conditions] .chip.on')).toHaveText('★tt · 27 °C');
+  // The devices loaded for that process, one chip each; the other process's are not named. A
+  // chip names a device and is no control: a click leaves the bench where it was.
+  const devs = page.locator('[data-header-devices] [data-device-chip]');
+  await expect(devs).toHaveText(['nmos_demo', 'pmos_demo']);
+  const before = await page.locator('[data-device-select]').inputValue();
+  await devs.last().click();
+  await expect(page.locator('[data-device-select]')).toHaveValue(before);
+  await expect(devs.last()).not.toHaveAttribute('role');
+  await expect(devs.last()).not.toHaveAttribute('tabindex');
 });
 
 test('one device of each polarity: the switch maps by polarity and switches back', async ({
@@ -127,6 +136,12 @@ test('several candidates: asked once, remembered, listed in Settings and deletab
   await expect(banner(page)).toContainText('NMOS nmos_demo → nmos_demo_hv (your pick of 2');
   await expect(banner(page)).toContainText('Remembered for demo_a → demo_b');
   await expect(page.locator('[data-device]')).toContainText('nmos_demo_hv');
+  // The header's device chips follow the process: demo_b's three devices, not demo_a's two.
+  await expect(page.locator('[data-header-devices] [data-device-chip]')).toHaveText([
+    'nmos_demo',
+    'nmos_demo_hv',
+    'pmos_demo',
+  ]);
 
   // The remembered pick is stored data: it is listed in Settings, and survives a reload.
   const listed = page.locator('[data-remembered-pair="demo_a → demo_b"]');

@@ -1126,7 +1126,7 @@ describe('exemplar goldens: 5T OTA', () => {
   //   pair, output side   18.965 µA × 0.517658       =  9.817 µA
   //   pair, diode side    18.965 µA × 0.482342       =  9.148 µA   (also the load's diode side)
   const rL = (va + (1.8 - 0.9)) / (va + VGS_GMID8_L05);
-  const share = rL / (1 + rL);
+  const mirErr = (rL - 1) / (rL + 1);
   /** The resting state for an output level `vOut`, from the closed forms above. */
   const atRest = (vOut: number) => {
     const rLoad = (va + (1.8 - vOut)) / (va + VGS_GMID8_L05);
@@ -1186,18 +1186,18 @@ describe('exemplar goldens: 5T OTA', () => {
     // solve's tolerance: the current law at the output, which the feedback holding the output
     // enforces in the circuit.
     expect(relErr(res.values.in__id, res.values.ld__id)).toBeLessThan(1e-6);
-    const constraint = doc.params.find((p) => p.name === 'out_share')?.designConstraint;
+    const constraint = doc.params.find((p) => p.name === 'mir_err')?.designConstraint;
     expect(constraint).toEqual({ lhs: 'in__id', rhs: 'ld__id' });
-    // The share is the load mirror's ratio, rL/(1 + rL), compared as its distance from one half,
-    // 0.017658 — the part the drains decide.
-    expect(relErr(res.values.out_share - 0.5, share - 0.5)).toBeLessThan(1e-2);
+    // The mirror's current error is its ratio's, (rL − 1)/(rL + 1) = 0.035316 — the part the
+    // drains decide.
+    expect(relErr(res.values.mir_err, mirErr)).toBeLessThan(1e-2);
     expect(relErr(res.values.in__id, iOut)).toBeLessThan(1e-3);
     expect(relErr(res.values.inr__id, iDiode)).toBeLessThan(1e-3);
-    // The stored value is never read: from 0.3 or from 0.7 the split lands exactly where it does
-    // from one half.
-    for (const stored of [0.3, 0.7]) {
-      const from = runSheet(withParams(doc, { out_share: stored }), table, undefined, REFS);
-      expect(from.values.out_share).toBe(res.values.out_share);
+    // The stored value is never read: from -0.4 or from 0.4 the error lands exactly where it does
+    // from zero.
+    for (const stored of [-0.4, 0.4]) {
+      const from = runSheet(withParams(doc, { mir_err: stored }), table, undefined, REFS);
+      expect(from.values.mir_err).toBe(res.values.mir_err);
       expect(from.values.in__W).toBe(res.values.in__W);
     }
   });
@@ -1265,9 +1265,7 @@ describe('exemplar goldens: 5T OTA', () => {
       REFS,
     );
     expect(Math.abs(level.values.vos_sys)).toBeLessThan(1e-2 * res.values.vos_sys);
-    expect(Math.abs(level.values.out_share - 0.5)).toBeLessThan(
-      1e-2 * Math.abs(res.values.out_share - 0.5),
-    );
+    expect(Math.abs(level.values.mir_err)).toBeLessThan(1e-2 * Math.abs(res.values.mir_err));
     // Past that level both differences change sign together, so they still add, the output side
     // takes the smaller share, and the diode-side transistor needs the larger gate-source voltage.
     // At 1.3 V the output is 0.168 V above the diode node; the model gives
@@ -1275,9 +1273,9 @@ describe('exemplar goldens: 5T OTA', () => {
     // and the offset is 9.0 mV the other way.
     const above = runSheet(withParams(doc, { V_out_dc: 1.3 }), table, undefined, REFS);
     const restAbove = atRest(1.3);
-    expect(above.values.out_share).toBeLessThan(0.5);
+    expect(above.values.mir_err).toBeLessThan(0);
     expect(
-      relErr(above.values.out_share - 0.5, restAbove.rLoad / (1 + restAbove.rLoad) - 0.5),
+      relErr(above.values.mir_err, (restAbove.rLoad - 1) / (restAbove.rLoad + 1)),
     ).toBeLessThan(1e-2);
     expect(above.values.inr__vgs).toBeGreaterThan(above.values.in__vgs);
     expect(relErr(above.values.vos_sys, restAbove.delta)).toBeLessThan(3e-3);
@@ -1417,12 +1415,14 @@ describe('exemplar goldens: 5T OTA', () => {
     for (const row of ['CM_in', 'gm_pair', 'vn_in', 'vos', 'cgg_in', 'vos_sys'])
       expect([row, reads(row, 'inr'), reads(row, 'in')]).toEqual([row, true, true]);
     // Through the pair's transconductance: the one row for it, and neither transistor's own gm.
-    for (const row of ['Av', 'GBW', 'vn_in'])
+    for (const row of ['Av', 'vn_in'])
       expect([
         row,
         names(row).includes('gm_pair'),
         names(row).some((n) => /^inr?__gm$/.test(n)),
       ]).toEqual([row, true, false]);
+    // GBW reaches it through the gain, times the output pole.
+    expect([...names('GBW')].sort()).toEqual(['Av', 'p_out']);
     // About the output node: the output-side transistor and the mirror's output device only.
     expect([...names('Rout')].sort()).toEqual(['in__gds', 'ld__gds']);
     // The offset is the two gate-source voltages and nothing else.
@@ -1465,8 +1465,15 @@ describe('exemplar goldens: 5T OTA', () => {
   it('the mirror-node pole is the diode side gm over both mirror gates', () => {
     // gm_ldr = 8 × the 9.148 µA the diode side carries; the two mirror devices are one width
     // and one length, so the node carries twice one gate's W·L·Cox.
-    const fPole = (8 * iDiode) / (2 * Math.PI * 2 * cggOf(res.values.ldr__W, L));
-    expect(relErr(res.values.f_pole, fPole)).toBeLessThan(1e-3);
+    const pMir = (8 * iDiode) / (2 * Math.PI * 2 * cggOf(res.values.ldr__W, L));
+    expect(relErr(res.values.p_mir, pMir)).toBeLessThan(1e-3);
+    expect(res.values.z_mir).toBe(2 * res.values.p_mir);
+  });
+
+  it('the output pole is R_out against the load, and GBW is the gain times it', () => {
+    const v = res.values;
+    expect(relErr(v.p_out, 1 / (2 * Math.PI * v.Rout * 2e-12))).toBeLessThan(1e-12);
+    expect(relErr(v.GBW, v.gm_pair / (2 * Math.PI * 2e-12))).toBeLessThan(1e-12);
   });
 
   it('the design constraint lands the common mode exactly where the spec asked', () => {
@@ -1504,16 +1511,19 @@ describe('exemplar goldens: 5T OTA', () => {
     expect(ids).not.toContain('cm-hi-reach');
   });
 
-  it('PM pays the mirror node as a pole-zero DOUBLET, not a lone pole', () => {
-    // A structure golden: the doublet's zero (at twice the pole) must be OBSERVABLE, so
-    // deleting it cannot pass. Reconstructed from the sheet's own GBW/f_pole to isolate the
-    // PM algebra — the value goldens above own the underlying quantities.
+  it('PM pays the output pole and the mirror node as a pole-zero DOUBLET, not a lone pole', () => {
+    // A structure golden: the output pole's own phase and the doublet's zero (at twice the
+    // mirror pole) must both be OBSERVABLE, so deleting either cannot pass. Reconstructed from
+    // the sheet's own GBW and poles to isolate the PM algebra — the value goldens above own the
+    // underlying quantities.
     const v = res.values;
-    const doublet =
-      90 - ((Math.atan(v.GBW / v.f_pole) - Math.atan(v.GBW / (2 * v.f_pole))) * 180) / Math.PI;
+    const lag = (f: number): number => (Math.atan(v.GBW / f) * 180) / Math.PI;
+    const doublet = 180 - (lag(v.p_out) + lag(v.p_mir) - lag(2 * v.p_mir));
     expect(relErr(v.PM, doublet)).toBeLessThan(1e-9);
-    const lonePole = 90 - (Math.atan(v.GBW / v.f_pole) * 180) / Math.PI;
+    const lonePole = 180 - (lag(v.p_out) + lag(v.p_mir));
     expect(v.PM - lonePole).toBeGreaterThan(1e-4);
+    const flatOutputPole = 90 - (lag(v.p_mir) - lag(2 * v.p_mir));
+    expect(Math.abs(v.PM - flatOutputPole)).toBeGreaterThan(1e-4);
   });
 
   it('held at another condition, the tail follows its reference and the output node still balances', () => {
@@ -1556,15 +1566,15 @@ describe('exemplar goldens: 5T OTA', () => {
 
     // The split is solved again there, on the held widths: the output node balances to the
     // solve's tolerance, the pair's two currents add up to what the tail delivers, and the load's
-    // diode side carries its own pair transistor's. The share is the load mirror's ratio read at
+    // diode side carries its own pair transistor's. The mirror's error is its ratio's, read at
     // this condition: the diode side, at its held width and half the current density, sits at a
     // higher gate-source voltage, so the output side's drain is relatively closer to it.
     expect(relErr(h.values.in__id, h.values.ld__id)).toBeLessThan(1e-6);
     expect(relErr(h.values.in__id + h.values.inr__id, h.values.tail__id)).toBeLessThan(1e-12);
     expect(relErr(block(h, 'ldr').id, h.values.inr__id)).toBeLessThan(1e-12);
     const rHeld = (va + (1.8 - 0.9)) / (va + Math.abs(block(h, 'ldr').vgs));
-    expect(relErr(h.values.out_share - 0.5, rHeld / (1 + rHeld) - 0.5)).toBeLessThan(1e-2);
-    expect(Math.abs(h.values.out_share - 0.5)).toBeLessThan(Math.abs(s.values.out_share - 0.5));
+    expect(relErr(h.values.mir_err, (rHeld - 1) / (rHeld + 1))).toBeLessThan(1e-2);
+    expect(Math.abs(h.values.mir_err)).toBeLessThan(Math.abs(s.values.mir_err));
     expect(h.values.tail__id).toBeLessThan(s.values.tail__id);
     const ratio = (va + h.values.V_tail) / (va + block(h, 'bias').vgs);
     expect(relErr(1 - h.values.tail__id / I_TAIL, 1 - ratio)).toBeLessThan(1e-2);

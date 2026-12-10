@@ -48,6 +48,24 @@ export const processKeyOf = (f: CharacterizedDevice): string =>
 export const polarityOf = (f: CharacterizedDevice): DevicePolarity =>
   deviceIdentityOf(f.deviceUid)?.polarity ?? 'unknown';
 
+/** The devices loaded for the process of `active`, as the header's chips name them: by name, the
+ *  process being named beside them. Two devices of one process can share a name and differ in
+ *  polarity; those two add it (`lvt · n`, `lvt · p`). */
+export function processDeviceChips(
+  devices: readonly CharacterizedDevice[],
+  active: CharacterizedDevice | undefined,
+): { uid: string; label: string }[] {
+  if (!active) return [];
+  const here = processKeyOf(active);
+  const inProcess = devices.filter((d) => processKeyOf(d) === here);
+  const shared = (d: CharacterizedDevice): boolean =>
+    inProcess.some((o) => o !== d && o.device === d.device);
+  return inProcess.map((d) => ({
+    uid: d.deviceUid,
+    label: shared(d) ? `${d.device} · ${polarityOf(d)}` : d.device,
+  }));
+}
+
 export const POLARITY_WORD: Readonly<Record<DevicePolarity, string>> = {
   n: 'NMOS',
   p: 'PMOS',

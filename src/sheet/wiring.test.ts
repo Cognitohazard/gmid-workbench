@@ -26,6 +26,7 @@ import {
   loadLibrary,
   sheet as librarySheet,
   table as libraryTable,
+  twoWayVgs,
 } from './library.fixtures';
 import { aggregateConditionRuns, groupDevices, runConditions } from '../corners';
 import { heldVerdictOf } from './states';
@@ -1149,8 +1150,9 @@ describe('edges the tests above leave open', () => {
   });
 
   it("reads a selector's value as the walk's own sheet was evaluated, through a parent's override", () => {
-    // A parent sets its wired child's selector to -1 on an N-style table; the child's wiring joins
-    // the parent's walk, and its p_sign is -1 there, whatever the child's document says.
+    // A parent sets its wired child's selector; the child's wiring joins the parent's walk. On a
+    // table that records no direction the parent's value stands there and is held to the table;
+    // on an N-style table the table's +1 is read, whatever the parent sets.
     const child: SheetDoc = {
       title: 'child',
       polarity: 'n',
@@ -1181,11 +1183,12 @@ describe('edges the tests above leave open', () => {
       checks: [],
       blocks: [{ name: 'c', doc: child, params: { p_sign: sel }, ports: { o: null, g: null } }],
     });
-    const refused = (d: SheetDoc): boolean =>
-      evaluateSheet(d, t).warnings.some((w) =>
+    const refused = (d: SheetDoc, table = t): boolean =>
+      evaluateSheet(d, table).warnings.some((w) =>
         w.message.includes('"p_sign" is an axis-sign selector'),
       );
-    expect(refused(parent('-1'))).toBe(true);
+    expect(refused(parent('1'), twoWayVgs(t))).toBe(true);
+    expect(refused(parent('-1'))).toBe(false);
     expect(refused(parent('1'))).toBe(false);
   });
 
@@ -1216,9 +1219,9 @@ describe('edges the tests above leave open', () => {
     expect(wiring(r).some((w) => w.message.includes('float'))).toBe(false);
   });
 
-  it('names a selector the table contradicts, whose device it puts beyond its table', () => {
-    // p_sign = -1 on an N-style table: the p device's stated drain voltage is then negative, past
-    // what the table holds.
+  it('sets a selector typed against its table to the table, so its device is sized and walked', () => {
+    // p_sign = -1 on an N-style table would put the p device's stated drain voltage past what the
+    // table holds; the table's own direction (+1) is read instead.
     const doc: SheetDoc = {
       title: 'inv',
       polarity: 'n',
@@ -1253,13 +1256,12 @@ describe('edges the tests above leave open', () => {
       equations: [],
       checks: [],
     };
-    // The contradicted selector puts the p device's drain voltage past its table, so the device
-    // is not sized and nothing is walked or counted: the selector is named instead.
     const r = evaluateSheet(doc, t);
-    expect(r.nodes!.state).toBe('not-evaluated');
-    expect(
-      r.warnings.filter((w) => w.message.includes('"p_sign" is an axis-sign selector')),
-    ).toHaveLength(1);
+    expect(r.values.p_sign).toBe(1);
+    expect(r.nodes!.state).not.toBe('not-evaluated');
+    expect(r.warnings.some((w) => w.message.includes('"p_sign" is an axis-sign selector'))).toBe(
+      false,
+    );
   });
 });
 
@@ -1661,22 +1663,30 @@ describe('a child result read back from its tree is walked as the settled tree h
 });
 
 describe('a selector on a sheet that is not a circuit', () => {
-  it('is held to its table: the rail-to-rail input stage at p_sign = -1 on an N-style table', () => {
+  it('takes its value from the table: the rail-to-rail input stage reads p_sign = +1 on an N-style table', () => {
     const base = librarySheet('multistage/rail-to-rail-input-stage.json');
     expect(base.nodes).toBe('none');
-    const at = (v: number) =>
+    const at = (v: number, table = t) =>
       runSheet(
         { ...base, params: base.params.map((p) => (p.name === 'p_sign' ? { ...p, value: v } : p)) },
-        t,
+        table,
       );
     const selectorErrors = (r: SheetResult) =>
       r.warnings.filter(
         (w) => w.severity === 'error' && w.message.includes('"p_sign" is an axis-sign selector'),
       );
     expect(selectorErrors(at(1))).toEqual([]);
+    // Typed -1, it still reads +1 from the table, and the result says so.
     const flipped = at(-1);
-    expect(selectorErrors(flipped)).toHaveLength(1);
-    expect(flipped.feasible).toBe(false);
+    expect(selectorErrors(flipped)).toEqual([]);
+    expect(flipped.values.p_sign).toBe(1);
+    expect(flipped.selectors).toMatchObject([
+      { name: 'p_sign', from: 'table', value: 1, declared: -1 },
+    ]);
+    // On a table that records no direction the typed value stands, and is held to the table.
+    const unread = at(1, twoWayVgs(t));
+    expect(selectorErrors(unread)).toHaveLength(1);
+    expect(unread.feasible).toBe(false);
   });
 });
 

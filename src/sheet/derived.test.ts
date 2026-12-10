@@ -31,7 +31,7 @@ import {
   type SheetDoc,
   type SheetResult,
 } from './types';
-import { loadLibrary, namedEnds, sheet, table, REFS } from './library.fixtures';
+import { loadLibrary, namedEnds, sheet, table, twoWayVgs, REFS } from './library.fixtures';
 import { ekvTable } from '../demo/ekv.fixtures';
 import type { DeviceTable } from '../types';
 
@@ -446,8 +446,9 @@ describe('today’s fields equal what the items give', () => {
       evaluateSheet(doc([], { blocks: [{ name: 'c', ref: 'no/such' }] }), dev),
     'a block report that copies its child': () =>
       evaluateSheet(forced['a block whose search fails'], dev),
+    // A table that records no vgs direction: the typed selector stands, and the check holds it.
     'a netlist finding at the top of a walked design': () =>
-      evaluateSheet(own(-1, '0.6', 's*0'), wideDev),
+      evaluateSheet(own(-1, '0.6', 's*0'), twoWayVgs(wideDev)),
     'a netlist finding in a block': () =>
       evaluateSheet(
         {
@@ -455,10 +456,8 @@ describe('today’s fields equal what the items give', () => {
           givens: undefined,
           blocks: [{ name: 'c', doc: own(-1, '0.6', 's*0') }],
         },
-        wideDev,
+        twoWayVgs(wideDev),
       ),
-    'a selector held to a device read beyond its table, on a design not walked': () =>
-      evaluateSheet(own(-1, 's*0.6', '0'), wideDev),
     'a device read beyond its table in a held run': () =>
       evaluateSheet(
         own(1, 'VD', '0', { operatingRange: [{ name: 'hi', set: { VD: '1.3' } }] }),
@@ -658,16 +657,16 @@ describe('a member of a set whose search failed where the others were held', () 
     expect(tail?.status).toBe('failed');
     if (tail?.status !== 'failed') return;
     expect(tail.cause.kind).not.toBe('did-not-settle');
-    expect(setOf(tail.cause)?.map((m) => m.unknown)).toEqual(['V_tail', 'out_share']);
-    expect(search('out_share')).toMatchObject({
+    expect(setOf(tail.cause)?.map((m) => m.unknown)).toEqual(['V_tail', 'mir_err']);
+    expect(search('mir_err')).toMatchObject({
       status: 'withheld',
       on: [{ kind: 'search', name: 'V_tail', cause: tail.cause.kind }],
     });
     const lines = describeItem(tail).lines;
-    expect(lines).toContain('V_tail and out_share depend on each other.');
-    expect(
-      lines.some((l) => /^The engine held out_share at .* during this search\.$/.test(l)),
-    ).toBe(true);
+    expect(lines).toContain('V_tail and mir_err depend on each other.');
+    expect(lines.some((l) => /^The engine held mir_err at .* during this search\.$/.test(l))).toBe(
+      true,
+    );
     // Today's fields read it as the set not settling.
     expect(res.solve).toMatchObject({ kind: 'not-settled', why: 'member' });
     expect(res.verdict?.verdict).toBe('undetermined');
@@ -908,7 +907,7 @@ describe('a finding with no item of its own', () => {
   });
 
   it('puts a netlist finding on the device or selector it names, else on the sheet with its nodes', () => {
-    const selector = evaluateSheet(own(-1, '0.6', 's*0'), wideDev);
+    const selector = evaluateSheet(own(-1, '0.6', 's*0'), twoWayVgs(wideDev));
     expect(selector.items?.find((i) => i.name === 's')).toMatchObject({
       kind: 'value',
       status: 'failed',

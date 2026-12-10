@@ -42,6 +42,9 @@ import {
   constraintIssue,
   constrained,
   deviceName,
+  selectorText,
+  signText,
+  type SelectorSource,
   drainProblem,
   engineChecks,
   prefixBlockPath,
@@ -141,7 +144,6 @@ import {
   withStatements,
 } from './items';
 import {
-  axisDirection,
   blockWires,
   flattened,
   formatOf,
@@ -153,7 +155,7 @@ import {
   statedTwice,
   structuralDiodes,
   unwalkedReport,
-  selectorsBeyondTable,
+  selectorSources,
   withNodes,
   withoutWalk,
   type SolvedWire,
@@ -887,8 +889,6 @@ function runSizing(
     const refused = fail(outside.map(outsideTableMessage).join('; '), {
       outside: outside.map((r) => ({ ...r, device: OWN_DEVICE })),
     });
-    const axis = table ? axisDirection(table, 'vgs') : undefined;
-    if (axis !== undefined) refused.report.vgsAxis = axis;
     return refused;
   };
 
@@ -1484,6 +1484,138 @@ function providesOf(parent: SheetDoc, block: SheetBlock): string[] {
   };
   visit(parent);
   return [...found];
+}
+
+/** The selectors of a node, read once for each document, table and resolver (selectorSources). */
+const SELECTOR_SOURCES = new WeakMap<
+  SheetDoc,
+  WeakMap<object, WeakMap<object, SelectorSource[]>>
+>();
+
+function selectorSourcesOf(node: NodeRef): SelectorSource[] {
+  const { doc, table, resolveDevice } = node;
+  // A document the evaluation already set from its tables keeps the sources read from the one the
+  // sheet wrote, so the note still says what the sheet typed.
+  const written = WRITTEN_SOURCES.get(doc);
+  if (written) return written;
+  let byTable = SELECTOR_SOURCES.get(doc);
+  if (!byTable) SELECTOR_SOURCES.set(doc, (byTable = new WeakMap()));
+  let byResolver = byTable.get(table ?? NO_KEY);
+  if (!byResolver) byTable.set(table ?? NO_KEY, (byResolver = new WeakMap()));
+  let out = byResolver.get(resolveDevice ?? NO_KEY);
+  if (!out)
+    byResolver.set(
+      resolveDevice ?? NO_KEY,
+      (out = selectorSources(doc, table, resolveDevice, node.depth)),
+    );
+  return out;
+}
+
+/** The sources each document `withTableSelectors` wrote was read from, by that document. */
+const WRITTEN_SOURCES = new WeakMap<SheetDoc, SelectorSource[]>();
+const TABLE_SELECTED = new WeakMap<SheetDoc, WeakMap<object, WeakMap<object, SheetDoc>>>();
+
+/**
+ * `doc` with each axis-sign selector that a table sets (selectorSources) at the table's sign, in
+ * its own params and in every block's sheet below it, each read against the table its devices are
+ * sized on. Everything the evaluation reads of the document before it evaluates (the wiring's
+ * search ranges, the structural analysis) then reads the value the evaluation uses. The same
+ * document where no selector changes; read once per document, table and resolver.
+ */
+function withTableSelectors(
+  doc: SheetDoc,
+  table: DeviceTable | undefined,
+  resolve: DeviceResolver | undefined,
+  depth = 0,
+): SheetDoc {
+  let byTable = TABLE_SELECTED.get(doc);
+  if (!byTable) TABLE_SELECTED.set(doc, (byTable = new WeakMap()));
+  let byResolver = byTable.get(table ?? NO_KEY);
+  if (!byResolver) byTable.set(table ?? NO_KEY, (byResolver = new WeakMap()));
+  const known = byResolver.get(resolve ?? NO_KEY);
+  if (known) return known;
+  const sources = selectorSources(doc, table, resolve, depth);
+  const set = new Map(
+    sources.flatMap((x) =>
+      x.from === 'table' && x.value !== x.declared ? [[x.name, x.value]] : [],
+    ),
+  );
+  const blocks =
+    depth < MAX_BLOCK_DEPTH && Array.isArray(doc.blocks)
+      ? doc.blocks.map((b) =>
+          b?.doc && (b.device === undefined || resolve?.(b.device))
+            ? withBlockDoc(
+                b,
+                withTableSelectors(
+                  b.doc,
+                  b.device !== undefined ? resolve?.(b.device) : table,
+                  resolve,
+                  depth + 1,
+                ),
+              )
+            : b,
+        )
+      : doc.blocks;
+  const changed = set.size > 0 || (blocks ?? []).some((b, i) => b !== doc.blocks?.[i]);
+  const out: SheetDoc = changed
+    ? {
+        ...doc,
+        params: doc.params.map((p) => (set.has(p.name) ? { ...p, value: set.get(p.name)! } : p)),
+        ...(blocks ? { blocks } : {}),
+      }
+    : doc;
+  if (changed) WRITTEN_SOURCES.set(out, sources);
+  byResolver.set(resolve ?? NO_KEY, out);
+  return out;
+}
+
+/** `b` with its sheet `doc`: the same block where the sheet is unchanged. */
+const withBlockDoc = (b: SheetBlock, doc: SheetDoc): SheetBlock =>
+  b.doc === doc ? b : { ...b, doc };
+
+/** What the result says of each selector whose value a table gives or whose tables disagree: a
+ *  note naming the selector, the table and the sign, and an error for a conflict, on the netlist
+ *  check's terms so the selector's item carries it. */
+function selectorWarnings(selectors: readonly SelectorSource[]): QAWarning[] {
+  return selectors.flatMap((s): QAWarning[] => {
+    if (s.from === 'table')
+      return [
+        { rule: 'sheet-selector', severity: 'info', message: selectorText(s), location: s.name },
+      ];
+    // The typed value stands because a table its devices read records no direction: said, so a
+    // device the typed sign puts past its table points back to it.
+    if (s.from === 'declared' && s.devices.some((d) => d.sign === undefined))
+      return [
+        { rule: 'sheet-selector', severity: 'warning', message: selectorText(s), location: s.name },
+      ];
+    if (s.from === 'conflict')
+      return [
+        {
+          rule: 'sheet-nodes',
+          severity: 'error',
+          message:
+            `param "${s.name}" is an axis-sign selector, and the devices that read it are sized on ` +
+            `tables whose vgs axes run opposite ways: ${s.devices
+              .filter((d) => d.sign !== undefined)
+              .map(
+                (d) =>
+                  `${deviceName(d.device)} on table ${d.table} (${signText(d.sign as number)})`,
+              )
+              .join(', ')} — size them on tables of one convention, or give each its own selector`,
+          location: 'nodes',
+          about: {
+            kind: 'netlist',
+            problem: 'selector',
+            devices: s.devices.map((d) => d.device),
+            param: s.name,
+            tables: s.devices.flatMap((d) =>
+              d.sign === undefined ? [] : [{ device: d.device, table: d.table, sign: d.sign }],
+            ),
+          },
+        },
+      ];
+    return [];
+  });
 }
 
 /** `rec[key]` where `rec` holds `key` itself, never what a plain object inherits: a param named
@@ -2567,9 +2699,11 @@ function evaluateOnce(
           ? undefined
           : why !== undefined
             ? `"${from}", ${UNSEARCHED_CLAUSE[why](from)}`
-            : doc.params.some((p) => p.name === from)
-              ? `"${from}", which the engine did not find`
-              : `block "${from}"`;
+            : selectors.some((x) => x.name === from && x.from === 'conflict')
+              ? `"${from}", an axis-sign selector whose tables run opposite ways`
+              : doc.params.some((p) => p.name === from)
+                ? `"${from}", which the engine did not find`
+                : `block "${from}"`;
     return origin ? `"${n}" has no value: it follows from ${origin}` : `"${n}" has no value`;
   };
   const rollUp = (w: QAWarning): void => void warnings.push(w);
@@ -2589,6 +2723,20 @@ function evaluateOnce(
     const v = ownOf(solved, p.name) ?? ownOf(node.pinned, p.name) ?? p.value;
     if (Number.isFinite(v)) values[p.name] = v;
   }
+  // 1b. A declared axis-sign selector is a fact about a table, not a decision: it takes the axis
+  //     direction of the tables its devices read, as T, UT and w are read from the table, and the
+  //     result says so (selectorWarnings). Where none records a direction the typed value stands.
+  const selectors = selectorSourcesOf(node);
+  for (const s of selectors) {
+    if (s.from === 'table') values[s.name] = s.value;
+    // Tables that disagree leave it no value: what reads it is withheld on its own item, never
+    // evaluated at the typed value the engine just said is wrong for one of them.
+    if (s.from === 'conflict') {
+      delete values[s.name];
+      withheld.set(s.name, s.name);
+    }
+  }
+  for (const w of selectorWarnings(selectors)) warn(w);
   const scope = scalarScope(values); // closes over the mutated `values`
 
   // 2. Compose children FIRST, so the parent can reference their provided scalars
@@ -2728,6 +2876,7 @@ function evaluateOnce(
     warnings,
     ...(blocks ? { blocks } : {}),
     ...(withheld.size ? { withheld: Object.fromEntries(withheld) } : {}),
+    ...(selectors.length ? { selectors } : {}),
     ...(node.unsearched?.size ? { unsearched: Object.fromEntries(node.unsearched) } : {}),
     ...(node.gated ? { structure: node.gated.problems } : {}),
   };
@@ -2962,7 +3111,9 @@ export function evaluateSheet(
   }
   // A device whose wires put its gate on its drain is diode-connected, and is sized on the
   // diode diagonal like one that says so (see structuralDiodes) — stated before anything sizes.
-  const doc = structuralDiodes(authored);
+  // An axis-sign selector a table sets reads the table's sign in the document itself, so nothing
+  // read before the evaluation sees the typed value (withTableSelectors).
+  const doc = withTableSelectors(structuralDiodes(authored), table, resolveDevice);
   // One list of assumed inputs for the whole question: the caller's, or else the document's own,
   // so the centre and the range ends of one evaluation never read two different lists. The
   // settings are read once here, held to their limits, and every node, solve, range end and
@@ -3086,7 +3237,7 @@ function evaluateNode(
     solvesSomething(doc)
       ? simplifiedReport(node)
       : undefined;
-  const start = simple ? simplifiedStart(doc, simple.report) : undefined;
+  const start = simple ? simplifiedStart(doc, simple) : undefined;
   const solving = start ? { ...node, start } : node;
   const solvedRaw = solveNode(solving);
   const simplified = simple ? withFullCircuit(node, simple, solvedRaw, start) : undefined;
@@ -3131,27 +3282,8 @@ function evaluateNode(
   const point = pointOutcome(res, opts.held === true, opts.assumed);
   const keepPoint = opts.operatingPoint === true;
   if (!point.sized) {
-    // No walk, but a declared axis-sign selector is still held to the table of a device that was
-    // refused for reading beyond it: the wrong sign is the likeliest reason it did (see
-    // selectorsBeyondTable).
     const unwalked = withoutWalk(doc, finishWiring(res, false, settings, keepPoint));
-    const selectors = selectorsBeyondTable(doc, res);
-    if (!selectors.length) return top(withItems(doc, { ...unwalked, point }, opts.assumed));
-    return top(
-      withItems(
-        doc,
-        {
-          ...unwalked,
-          warnings: [...unwalked.warnings, ...selectors],
-          feasible: false,
-          ...(unwalked.nodes
-            ? { nodes: { ...unwalked.nodes, findings: unwalked.nodes.findings + selectors.length } }
-            : {}),
-          point,
-        },
-        opts.assumed,
-      ),
-    );
+    return top(withItems(doc, { ...unwalked, point }, opts.assumed));
   }
   const out = withNodes(
     doc,
@@ -5409,7 +5541,17 @@ const freshBudget = (settings: Settings): SolveBudget => ({
  * was found here, its own searches start from these values (simplifiedStart). What this costs on
  * the full circuit is read once that is solved (withFullCircuit).
  */
-function simplifiedReport(node: NodeRef): { report: SimplifiedReport; raw?: SheetResult } {
+interface Simplified {
+  report: SimplifiedReport;
+  /** The solve of the simplified circuit, where it was searched. */
+  raw?: SheetResult;
+  /** Each of the sheet's own solved params where the simplified circuit found it: the root its
+   *  search landed on, before the report rounds one within its search's tolerance of zero. The
+   *  full circuit starts from these and is held at them; the report shows `report.values`. */
+  values: Record<string, number>;
+}
+
+function simplifiedReport(node: NodeRef): Simplified {
   const { doc, settings } = node;
   const top: NodeRef = {
     doc,
@@ -5453,6 +5595,7 @@ function simplifiedReport(node: NodeRef): { report: SimplifiedReport; raw?: Shee
         together,
         ...(by.length ? { separatedBy: by } : {}),
       },
+      values: {},
     };
   }
   const raw = solveNode({
@@ -5469,6 +5612,22 @@ function simplifiedReport(node: NodeRef): { report: SimplifiedReport; raw?: Shee
   const values = Object.fromEntries(
     Object.entries(solvedValuesIn(doc, res)).filter(([n]) => !refused.includes(n)),
   );
+  // A simplification often makes a relation odd about zero (an ideal mirror's current error), and
+  // the root finder stops within its tolerance of that root, not on it. Where zero lies inside the
+  // range the search covered, a root within the search's own tolerance of zero (the solve
+  // tolerance times the span its search is measured on) is shown as zero. Where zero lies outside
+  // that range, it is no value the param can take, and the root is shown as found. Only the value
+  // shown is rounded: the full circuit starts from, and is held at, the root itself.
+  const shownOf = (n: string, v: number): number => {
+    const i = items.find((i) => i.kind === 'search' && !i.path.length && i.name === n);
+    const a = i?.status === 'ok' ? i.attributes : undefined;
+    const p = doc.params.find((q) => q.name === n);
+    if (a?.kind !== 'search' || !p) return v;
+    const [lo, hi] = a.range.range;
+    const tol = settings.solveTolRel * unknownOf(p, node.found?.ranges.get(n)).span;
+    return lo < 0 && 0 < hi && Math.abs(v) < tol ? 0 : v;
+  };
+  const shown = Object.fromEntries(Object.entries(values).map(([n, v]) => [n, shownOf(n, v)]));
   const found = !solveFailedIn(res) && items.every((i) => i.status === 'ok');
   // Read again from the last evaluation, a relation of the sheet's own that no longer holds was
   // moved by a search after its own: the order missed a dependency.
@@ -5490,13 +5649,13 @@ function simplifiedReport(node: NodeRef): { report: SimplifiedReport; raw?: Shee
     declared: [...(top.declared as Map<string, SimplificationRead>).values()],
     outcome: found ? 'found' : changed.length ? 'order-failed' : 'not-found',
     items,
-    values: found ? values : {},
+    values: found ? shown : {},
     order,
     ...(changed.length ? { changed } : {}),
   };
   const units = found ? unitsOfSolved(doc, '', values) : {};
   if (Object.keys(units).length) report.units = units;
-  return { report, raw };
+  return { report, raw, values: found ? values : {} };
 }
 
 /** Where the full circuit's own solved params start: the simplified circuit's values, where it
@@ -5504,13 +5663,12 @@ function simplifiedReport(node: NodeRef): { report: SimplifiedReport; raw?: Shee
  *  nothing declared. A block's params are solved inside the block and start where they always do. */
 function simplifiedStart(
   doc: SheetDoc,
-  report: SimplifiedReport,
+  { report, values }: Simplified,
 ): Record<string, number> | undefined {
   if (report.outcome !== 'found') return undefined;
   const out: Record<string, number> = {};
   for (const p of doc.params)
-    if (engineSolved(p) && Number.isFinite(report.values[p.name]))
-      out[p.name] = report.values[p.name];
+    if (engineSolved(p) && Number.isFinite(values[p.name])) out[p.name] = values[p.name];
   return Object.keys(out).length ? out : undefined;
 }
 
@@ -5523,7 +5681,7 @@ function simplifiedStart(
  */
 function withFullCircuit(
   node: NodeRef,
-  { report, raw }: { report: SimplifiedReport; raw?: SheetResult },
+  { report, raw, values }: Simplified,
   full: SheetResult,
   start: Readonly<Record<string, number>> | undefined,
 ): SimplifiedReport {
@@ -5548,7 +5706,6 @@ function withFullCircuit(
     },
   };
   if (report.outcome !== 'found' || !raw) return withStart;
-  const values = report.values;
   const at = evaluateOnce({ ...node, budget: freshBudget(settings), pinned: values });
   // A device the held evaluation cannot size leaves every relation that reads it without a cost.
   const unread = unsizedIn(at);
