@@ -51,7 +51,7 @@ Web work is done only when all of these are true:
 - `parse/` → `import/` — parses mostab CSV. Each import goes through one function, `importMostab`.
 - `grid/` — dense N-dimensional grid on `Float64Array`, with slices and multilinear interpolation
 - `expr/` — a small expression engine on top of jsep. `derive/` — derived quantities, calculated with `expr/`
-- `lookup/` — forward and inverse (gm/ID → vgs) operating-point lookup
+- `lookup/` — forward lookup of an operating point, and inverse lookup from gm/ID to vgs
 - `device/` — sizing from any two given quantities, mismatch (Pelgrom), and thermal and integrated noise
 - `qa/` — checks of data quality, and the sign canonicalization for PMOS
 - `series/` — prepares families of curves for charts. `demo/` — synthetic EKV device. `units/` — engineering notation
@@ -67,13 +67,13 @@ Web work is done only when all of these are true:
   **The sizing engine obeys these rules:**
   - The engine evaluates the expressions that the author of the sheet wrote, and it checks the rules that the author wrote. It can carry the declared connections forward, but only in one pass of fixed length, with no iteration.
   - Before the engine evaluates a sheet, it proves from the structure of the sheet that the sheet describes exactly one design. Exactly one relation sets each unknown, or one named search finds it. No relation is left over. The engine puts the searches in an order in which each search reads only values that are already known.
-  - The designer can leave a decision open and let a routine outside the engine explore it, for example with a sweep of a length. This routine is called a strategy, and it runs only when the designer asks for it. Before each evaluation, the strategy gives the open decision a trial value. The engine counts the decision as set, so each evaluation is of one complete design. The engine never solves for the decision.
+  - The designer can leave a decision open and let a routine outside the engine explore it, for example with a sweep of a length. This routine is called a strategy, and it runs only when the designer asks for it. Each time before the engine evaluates the sheet, the strategy gives the open decision a trial value. The engine counts the decision as set, so it always evaluates one complete design. The engine never solves for the decision.
   - The engine evaluates each expression in the direction that the author wrote it. Sometimes a value depends on itself through the tables, for example in a bias loop. The author then marks the value as solved and gives the relation that it must satisfy. The engine searches for that value in one dimension, between two bounds that bracket the root. It never iterates from a first guess.
   - The engine searches for a node voltage in its physical range, which is between the voltages of the nodes around it. If the relation changes sign across that range, a root exists. If the sign is the same at the two ends, this proves that no design exists only when the relation is monotonic in the unknown. KCL at that one node, with the other voltages held, is monotonic. A relation that the table shows to be monotonic across the range is also monotonic. In all other cases, if the engine finds no sign change, the result is undetermined.
   - The engine searches for the length of a device across the lengths in its table. It searches for a current, a ratio or a resistance across the range that the designer gives. If it finds no root there, this shows only that no root is in that range, so the result is undetermined.
-  - Each search finds one unknown. When two unknowns depend on each other, the engine searches for one of them. At each trial value of that unknown, it searches for the other. The result tells that the engine did this.
+  - Each search finds one unknown. When two unknowns depend on each other, the engine searches for one of them. At each trial value of that unknown, it searches for the other. The result says that it did this.
   - Sometimes more than two unknowns depend on one another. Then the engine first proves the design on a simplified circuit that the designer declared. Examples are a circuit with ideal current mirrors and a circuit with no channel-length modulation. In that circuit, the unknowns do not depend on one another. The engine can suggest a simplification that separates them, but it never applies one itself.
-  - From the simplified design, the engine solves the full circuit with a fixed number of repeated searches. The result tells which circuit each statement is about: the simplified circuit or the full circuit. It also tells if the full circuit settled and the engine verified it, or why the full circuit did not settle. If the full circuit does not settle, this never proves that no design exists.
+  - From the simplified design, the engine solves the full circuit with a fixed number of repeated searches. The result says which circuit each statement is about: the simplified circuit or the full circuit. It also says if the full circuit settled and the engine verified it, or why the full circuit did not settle. If the full circuit does not settle, this never proves that no design exists.
   - Each verdict is one of four, and each verdict has its own label:
     - Feasible means that the engine found a design and that each requirement is satisfied.
     - Non-compliant means that a requirement fails, whatever is still unknown.
@@ -102,22 +102,22 @@ Web work is done only when all of these are true:
 
 - **The core is pure and has no DOM.** All numerics are in `src/`, and code outside the user interface can use them. Bulk data uses `Float64Array`. Functions are deterministic. The chart system is imperative. It is outside Svelte, behind the `ChartAdapter` that the project owns.
 - **Store raw data, and derive everything else.** The tables contain only the raw outputs of the simulator. The expression engine derives each figure of merit. Each derived quantity has exactly one definition, in `namespace.ts`. Add new definitions there, and do not write the formula again in a different file.
-- **Fall back, but never silently.** Sometimes a table does not have a column that a definition needs. Then the engine uses the next-best definition, and the result tells this. The warning names the quantity, the column that the table does not have, and the form that the engine used. The warning goes to the sizing report, the sheet result and the panel. If the engine uses a lesser form and does not tell this, that is a defect, wherever it occurs.
+- **Fall back, but never silently.** Sometimes a table does not have a column that a definition needs. Then the engine uses the next-best definition, and the result says so. The warning names the quantity, the column that the table does not have, and the form that the engine used. The warning goes to the sizing report, the sheet result and the panel. If the engine uses a lesser form and does not tell this, that is a defect, wherever it occurs.
 - **Withhold what is not determined.** Sometimes a sheet has a structural problem. The engine then evaluates and shows everything that the problem does not touch. It withholds everything that depends on the problem, and it never shows a stored or default value in its place. The verdict is undetermined, and the result names the problem and its fix. The app and a script get the same result.
-- **QA shows warnings, and never repairs data silently.** Users must be able to trust their data. gm and gds are derivatives, so they are very sensitive to the quality of the sweep. Thus the app must flag bad input data, and it must not repair it silently. Put new checks in `qa/validate()`. A check must not flag valid data, and this includes signed PMOS data.
-- **Import loses nothing.** Unknown columns go through as numeric quantity columns, with their names in lower case. Unknown `# key: value` metadata scalars stay in `meta.extra`. Thus the imported table keeps everything that the file had. The required columns are `vgs`, `id` and `gm`.
+- **QA shows warnings, and never repairs data silently.** Users must be able to trust their data. gm and gds are derivatives, so they are very sensitive to the quality of the sweep. The app flags bad input data so that the user sees it, and it never repairs the data silently. Put new checks in `qa/validate()`. A check must not flag valid data, and this includes signed PMOS data.
+- **Import loses nothing.** Unknown columns go through as numeric quantity columns, with their names in lower case. Unknown `# key: value` metadata scalars stay in `meta.extra`, so the imported table keeps everything that the file had. The required columns are `vgs`, `id` and `gm`.
 - **Use SI units everywhere.** The sign convention is `vsb = -vbs`. The app accepts PMOS exports with signs. It changes the **value columns** (id, gm, gds, …) to magnitudes, and it records the polarity. The swept **axis** columns, for example a negative `vgs`, keep their signs.
 - **The app runs only in the client, with no network after it loads.** Characterization data is often under a non-disclosure agreement (NDA). The offline build in one file is a primary release artifact. Never add a network dependency at run time.
 
   The app can store data locally in the browser (IndexedDB or localStorage), so that a reload restores the bench. The user interface must show all stored data, and the user must be able to delete it. No data ever leaves the machine, and the app itself sends nothing. The interface for scripts does not limit what a script or an agent reads. The person who runs a script is responsible for where its data goes.
 
-- **Convert medwatt `.npz` files only outside the browser.** A medwatt `.npz` file is a pickled Python dict. A pickled file can run arbitrary code when Python loads it. Thus the Python converter does not load a file without `--trust-pickle`. Keep that guard.
+- **Convert medwatt `.npz` files only outside the browser.** A medwatt `.npz` file is a pickled Python dict. A pickled file can run arbitrary code when Python loads it, so the Python converter loads a file only when you give `--trust-pickle`. Keep that guard.
 
 ## Library and test doctrine
 
 - **Set library defaults against silicon.** Set the default values of a shipped library sheet against the open-PDK tables, not against the synthetic test device. If a sheet reads infeasible on silicon, that is a valid result. It is not a defect to tune away.
 - **CI finds defects in the engine, not in sheets.** The golden tests pin exact expected numbers. They run on the synthetic device and check the arithmetic of the engine. The project measures if a library sheet is feasible on silicon, but CI does not enforce it.
-- **A typed range for a solved unknown is a search range, not a requirement.** The engine searches that range first, so it finds the intended root when there are several roots. If no root is in that range, the search continues across the full range that the circuit allows. If the engine finds a root outside the typed range, it reports the root. It also tells that no root was in the typed range. Put requirements in checks, for example region declarations and saturation margins.
+- **A typed range for a solved unknown is a search range, not a requirement.** The engine searches that range first, so it finds the intended root when there are several roots. If no root is in that range, the search continues across the full range that the circuit allows. If the engine finds a root outside the typed range, it reports the root. It also says that no root was in the typed range. Put requirements in checks, for example region declarations and saturation margins.
 
 ## Writing for a reader with no context
 
@@ -128,6 +128,17 @@ Write each document, comment, commit message and message to another agent for a 
 - Do not argue against an objection that the reader does not have.
 - Give the meaning first. Give a project term after its meaning, or not at all. Use the standard terms of the field without explanation.
 - Make each statement stand alone. Do not refer to "the above", to "such a case", or to a ruling or conversation that the reader has not read.
+
+Make the text sound like a person who explains the work to a colleague:
+
+- Write full sentences that follow from one another. Do not put a list of fragments after a colon or a dash. A reference list, such as a list of commands or files, can use short fragments.
+- Join a claim to its reason with "because" or "so". The reader then knows why a rule exists and can apply it to a new case.
+- Use plain verbs, such as runs, checks and reports. Do not change a verb into a noun, as in "performs the evaluation of".
+- Give an example or a number when a general statement leaves the reader to guess.
+- Write "you" when you tell the reader what to do.
+- Say plainly, in one sentence, what is not known or not tested.
+- Use a list only for parallel items, and explain in paragraphs. A bold lead-in names the topic or states the point in plain words. It is never a slogan.
+- Do not put arrows, slashes, plus signs or "vs" in prose. Standard terms such as gm/ID keep their slash.
 - Follow the writing rules of ASD-STE100 Simplified Technical English. Each sentence has 25 words or fewer and one idea. Use simple tenses and the active voice. Use a colon only before a vertical list.
 
 ## Committed-text hygiene
@@ -153,11 +164,11 @@ The layout of the tour will change, because it is a live document. It has four t
 
 These things must not change:
 
-- **Decisions, not code.** Each entry is a question that a reader who comes back to the project does not know to ask. An example is "why does the code never call the kill-all function of the dependency?" A paragraph answers it, and a path shows where to look. Readers can read the code, but they cannot read the reasons.
-- **Short enough to read at one time.** A reader must be able to read the tour from start to end at one time, because that is how the questions come up. That is the size limit, and there is no correct number of sections. When the tour becomes too long, remove what is no longer a surprise. A doctrine that everyone now accepts can leave the tour, and the plan docs keep it as the archive.
-- **Sequence carries meaning.** The entries are in order, and each entry has a link to the next one. A reader who knew where to click does not need the page.
-- **A view, never a source.** When the tour and the code disagree, the code is correct.
-- **Monospace is fact, serif is judgement.** Text in monospace is fact that a machine can check. Text in serif is judgement that the maintainer can overrule.
+- **Each entry explains a decision.** Each entry is a question that a reader who comes back to the project does not know to ask. An example is "why does the code never call the kill-all function of the dependency?" A paragraph answers it, and a path shows where to look. Readers can read the code, but they cannot read the reasons.
+- **The tour is short enough to read at one time.** A reader must be able to read the tour from start to end at one time, because that is how the questions come up. That is the size limit, and there is no correct number of sections. When the tour becomes too long, remove what is no longer a surprise. A doctrine that everyone now accepts can leave the tour, and the plan docs keep it as the archive.
+- **The entries are in order.** Each entry has a link to the next one. A new reader does not know where to click, so the order leads them through the decisions.
+- **The code is correct when the tour disagrees with it.** Fix the tour, not the code.
+- **The font shows what the maintainer can overrule.** Text in monospace is a fact that a machine can check. Text in serif is a judgement, and the maintainer can overrule it.
 - **`#calls` is where the maintainer decides.** Put only calls about the design, vision and direction of the app there. Each call states the decision and the position that applies now. The position in force applies until the maintainer rules on the call. When the maintainer rules on a call, delete its block, and record the decision in a commit message or a plan doc. Refer to that section by its `#calls` anchor, never by its number.
 - **Implementation calls are yours.** When in doubt, select the more correct, honest and future-proof option that follows best practice. Record an implementation call in a plan doc or in the commit that implements it, never on the page.
 
