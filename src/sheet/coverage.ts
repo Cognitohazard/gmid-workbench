@@ -146,7 +146,7 @@ export function withNominalRange(
  *  that rests on it is declined rather than given. One wording, for a range end and for another
  *  process condition alike. */
 export const assumedLevelRefusal = (assumed: readonly string[]): string =>
-  `the design is sized under assumed ${assumed.length === 1 ? 'level' : 'levels'} ` +
+  `the design is sized under assumed ${assumed.length === 1 ? 'voltage' : 'voltages'} ` +
   `${assumed.join(', ')} — a typed value held fixed says nothing about the hardware. Derive ` +
   `it, or class it independent if nothing on the sheet sets it`;
 

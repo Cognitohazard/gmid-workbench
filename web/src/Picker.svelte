@@ -502,7 +502,7 @@
     </p>
     <p>
       The search moves the author's design choices only. The input common mode (CM_dc) is a spec the
-      engine solves around, not a knob: when a common-mode check binds, the first thing a designer
+      engine solves around, not a choice: when a common-mode check binds, the first thing a designer
       would move is out of the search's reach, and yours to change in the sheet.
     </p>
   </div>

@@ -86,11 +86,11 @@
     },
     {
       "name": "V_out_dc",
-      "label": "output DC level",
+      "label": "output DC voltage",
       "value": 0.9,
       "unit": "V",
       "role": "spec",
-      "note": "output DC level; sets the mirror output device's vds and the top of the output-side pair transistor's vds. That transistor's drain and the mirror output device's drain meet at a high-impedance output that nothing on this sheet holds; the feedback the application closes around the amplifier holds it here. Wherever that is not one diode drop below the supply, the two sides of the load mirror carry different currents and so do the two transistors of the pair, and the systematic-offset equation reports what that costs",
+      "note": "output DC voltage; sets the mirror output device's vds and the top of the output-side pair transistor's vds. That transistor's drain and the mirror output device's drain meet at a high-impedance output that nothing on this sheet holds; the feedback the application closes around the amplifier holds it here. Wherever that is not one diode drop below the supply, the two sides of the load mirror carry different currents and so do the two transistors of the pair, and the systematic-offset equation reports what that costs",
       "class": "independent"
     },
     {
@@ -246,7 +246,7 @@
             "value": 0.6,
             "unit": "V",
             "role": "spec",
-            "note": "the bias reference's gate voltage — the gate wire the two share"
+            "note": "the bias reference's gate voltage — the gate node the two share"
           },
           { "name": "L_t", "label": "L of t", "value": 0.5e-6, "unit": "m", "role": "choice" },
           {
@@ -281,7 +281,7 @@
       "name": "in",
       "doc": {
         "title": "Input-pair device, output side",
-        "description": "The pair transistor whose drain is the output, sized at half of what the tail delivers plus half the mirror's current error. The pair's two transistors share a gate drive and a source but not a drain, so the tail current does not split evenly between them, and this is the one whose $g_{ds}$ loads the output. Both of its bias coordinates come from the tail node directly: the source sits at $V_{tail}$, so that is its body bias, and its drain-source voltage is what is left between the output level and that source. It publishes its width, which its partner on the diode side copies, and its gate-source voltage, which differs from its partner's by the input offset that holds the output where it is.",
+        "description": "The pair transistor whose drain is the output, sized at half of what the tail delivers plus half the mirror's current error. The pair's two transistors share a gate drive and a source but not a drain, so the tail current does not split evenly between them, and this is the one whose $g_{ds}$ loads the output. Both of its bias coordinates come from the tail node directly: the source sits at $V_{tail}$, so that is its body bias, and its drain-source voltage is what is left between the output voltage and that source. It publishes its width, which its partner on the diode side copies, and its gate-source voltage, which differs from its partner's by the input offset that holds the output where it is.",
         "polarity": "n",
         "params": [
           {
@@ -443,7 +443,7 @@
       "name": "ld",
       "doc": {
         "title": "Mirror-load device, output side",
-        "description": "The output side of the mirror load, on the diode side's gate at the diode side's width. The output node and the supply set its drain, so the input common mode reaches it only through the small change in tail current that its diode side passes on, and its $g_{ds}$ is all but fixed once the output level is chosen. Its current is read off the table at that drain voltage rather than typed: wherever the output does not sit one diode drop below the supply it differs from the diode side's, and that difference is the mirror's part of the systematic offset the sheet reports.",
+        "description": "The output side of the mirror load, on the diode side's gate at the diode side's width. The output node and the supply set its drain, so the input common mode reaches it only through the small change in tail current that its diode side passes on, and its $g_{ds}$ is all but fixed once the output voltage is chosen. Its current is read off the table at that drain voltage rather than typed: wherever the output does not sit one diode drop below the supply it differs from the diode side's, and that difference is the mirror's part of the systematic offset the sheet reports.",
         "polarity": "p",
         "params": [
           {
@@ -497,13 +497,13 @@
       "name": "CM_in",
       "expr": "V_tail + (in__vgs + inr__vgs)/2",
       "unit": "V",
-      "note": "the input common mode this bias produces — an OUTPUT here, not a setting: the tail node plus the mean of the two pair transistors' gate-source voltages, the level the two inputs sit about. It rises monotonically with the tail node — which is why the design constraint that places the tail node from $CM_{dc}$ is a well-posed one-unknown search"
+      "note": "the input common mode this bias produces — an OUTPUT here, not a setting: the tail node plus the mean of the two pair transistors' gate-source voltages, the voltage the two inputs sit about. It rises monotonically with the tail node — which is why the design constraint that places the tail node from $CM_{dc}$ is a well-posed one-unknown search"
     },
     {
       "name": "gm_pair",
       "expr": "(inr__gm*ld__gm/ldr__gm + in__gm)/2",
       "unit": "S",
-      "note": "the pair's transconductance into the output node. Each pair transistor turns half the differential input into current: the diode-side half reaches the output through the mirror load, whose current gain is its output device's $g_m$ over its diode device's, and the output-side half arrives directly. It is either transistor's own $g_m$ where the two sides sit at the same levels"
+      "note": "the pair's transconductance into the output node. Each pair transistor turns half the differential input into current: the diode-side half reaches the output through the mirror load, whose current gain is its output device's $g_m$ over its diode device's, and the output-side half arrives directly. It is either transistor's own $g_m$ where the two sides sit at the same voltages"
     },
     {
       "name": "Rout",
@@ -673,7 +673,7 @@
       "lhs": "min(VDD - abs(ldr__vgs) - V_tail - inr__vdsat, V_out_dc - V_tail - in__vdsat)",
       "op": ">=",
       "rhs": "0.1",
-      "justification": "the pair's two drains sit at different levels — one a diode drop below the supply, the other at the output — so each transistor is held against its own saturation voltage and this watches whichever has less to spare. As the common mode rises the diode-side transistor is the one that runs out, and its saturation declaration — not this margin and not the gain — is what ends the usable range; this margin warns 0.1 V before it does",
+      "justification": "the pair's two drains sit at different voltages — one a diode drop below the supply, the other at the output — so each transistor is held against its own saturation voltage and this watches whichever has less to spare. As the common mode rises the diode-side transistor is the one that runs out, and its saturation declaration — not this margin and not the gain — is what ends the usable range; this margin warns 0.1 V before it does",
       "note": "trips when the tail node is pushed so high the pair runs out of drain-source voltage — lower V_tail, or spend less diode drop (higher gm_id_ld)"
     }
   ],

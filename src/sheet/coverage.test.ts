@@ -394,7 +394,7 @@ describe('a gate on a shared node keeps its supply where the design is held', ()
     expect(base.held).toEqual({ I_bias: 0 });
   });
 
-  it('keeps the gate on its wire, balances the currents, and reports the input level', () => {
+  it('keeps the gate on its node, balances the currents, and reports the input voltage', () => {
     const { held, res } = heldRun(inverter('I_bias - p__id'));
     expect(res.feasible).toBe(true);
     expect(res.warnings.filter((w) => w.severity !== 'info')).toEqual([]);
@@ -1052,7 +1052,7 @@ describe('range-end runs re-bias the design instead of re-sizing it', () => {
     );
   });
 
-  it('holds a node inside a child at the value its parent wired in', () => {
+  it('holds a node inside a child at the value its parent passes in', () => {
     // The hold lives in the child, on its own source node, with 0.2 V as the embedded default;
     // the parent wires 0.25 V in. What is held is the gate at the WIRED node, so the range end
     // moves the node by the same law as before, starting from 0.25 V.
@@ -1549,7 +1549,7 @@ describe('no answer — a range end the data or the sheet cannot speak for', () 
     const fenced = evaluateSheet(doc('assumed'), dev);
     expect(fenced.feasible).toBe(true);
     expect(fenced.rangeEnds![0].state).toBe('no-answer');
-    expect(fenced.rangeEnds![0].error).toMatch(/sized under assumed level V_d/);
+    expect(fenced.rangeEnds![0].error).toMatch(/sized under assumed voltage V_d/);
     expect(fenced.rangeEnds![0].checks).toEqual([]);
     expect(fenced.complies).toBe(false);
     // The same sheet with the voltage classed as an outside input is asked, and answers.

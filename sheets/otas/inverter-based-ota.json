@@ -1,6 +1,6 @@
 {
   "title": "Inverter-based OTA",
-  "description": "A complementary common-source (inverter) transconductor: an NMOS and a PMOS input device stacked between the rails share the same bias current, and their gates tie together as the input. Because both devices transconduct the input, the composite transconductance is the sum $g_{m,tot} = g_{m,n} + g_{m,p}$ — current reuse buys roughly double the $g_m$ for the same current, so the effective $g_m/I_D$ is $(g_m/I_D)_n + (g_m/I_D)_p$. Gain is $g_{m,tot}/(g_{ds,n} + g_{ds,p})$ and, for the same current, the input-referred thermal density is below a single device's, by $\\sqrt{2}$ where the two transconductances are equal. The two gates are one node and the two sources are the two rails, so the gate-source voltages add up to the supply, $V_{GS,n} + |V_{GS,p}| = V_{DD}$: one inversion level is a choice and the other follows from it. The sheet is drawn that way. The NMOS is sized from the bias current and its $g_m/I_D$, and its gate-source voltage is the input level $V_{in}$; the PMOS carries the same current at the gate-source voltage the supply leaves above $V_{in}$, and its width is whatever that takes. On a process whose two thresholds add up to well under the supply the PMOS is left a large overdrive and sits deep in strong inversion, narrow and with little of the transconductance; on one whose thresholds nearly fill the supply both devices sit in moderate inversion. The cost is supply sensitivity: the bias current and hence $g_m$ depend directly on VDD, so the inverter needs a replica or common-mode bias loop and has poor native PSRR — sim owns the supply rejection. The PMOS device takes a sign param like the mirror-load convention so it can be sized on either an N-style or a signed-PMOS table. The shared input gate is a port: whatever drives the input has to hold it at the level the NMOS sets, and the output is held at $V_{out,dc}$ by the application's feedback. Held fixed and asked about at another process condition, the inverter keeps its supply: each device keeps its width, the PMOS keeps the gate voltage the supply leaves above the input, and a hold on $I_{bias}$, the balance of the two devices' currents, solves the bias current again so the two devices carry one current.",
+  "description": "A complementary common-source (inverter) transconductor: an NMOS and a PMOS input device stacked between the rails share the same bias current, and their gates tie together as the input. Because both devices transconduct the input, the composite transconductance is the sum $g_{m,tot} = g_{m,n} + g_{m,p}$ — current reuse buys roughly double the $g_m$ for the same current, so the effective $g_m/I_D$ is $(g_m/I_D)_n + (g_m/I_D)_p$. Gain is $g_{m,tot}/(g_{ds,n} + g_{ds,p})$ and, for the same current, the input-referred thermal density is below a single device's, by $\\sqrt{2}$ where the two transconductances are equal. The two gates are one node and the two sources are the two rails, so the gate-source voltages add up to the supply, $V_{GS,n} + |V_{GS,p}| = V_{DD}$: one inversion level is a choice and the other follows from it. The sheet is drawn that way. The NMOS is sized from the bias current and its $g_m/I_D$, and its gate-source voltage is the input voltage $V_{in}$; the PMOS carries the same current at the gate-source voltage the supply leaves above $V_{in}$, and its width is whatever that takes. On a process whose two thresholds add up to well under the supply the PMOS is left a large overdrive and sits deep in strong inversion, narrow and with little of the transconductance; on one whose thresholds nearly fill the supply both devices sit in moderate inversion. The cost is supply sensitivity: the bias current and hence $g_m$ depend directly on VDD, so the inverter needs a replica or common-mode bias loop and has poor native PSRR — sim owns the supply rejection. The PMOS device takes a sign param like the mirror-load convention so it can be sized on either an N-style or a signed-PMOS table. The shared input gate is a port: whatever drives the input has to hold it at the voltage the NMOS sets, and the output is held at $V_{out,dc}$ by the application's feedback. Held fixed and asked about at another process condition, the inverter keeps its supply: each device keeps its width, the PMOS keeps the gate voltage the supply leaves above the input, and a hold on $I_{bias}$, the balance of the two devices' currents, solves the bias current again so the two devices carry one current.",
   "polarity": "n",
   "params": [
     {
@@ -57,11 +57,11 @@
     },
     {
       "name": "V_out_dc",
-      "label": "output DC level",
+      "label": "output DC voltage",
       "value": 0.9,
       "unit": "V",
       "role": "spec",
-      "note": "output DC level (mid-supply for symmetric swing); sets both devices' vds. The two devices meet at a high-impedance output that nothing on this sheet holds; the feedback the application closes around the amplifier holds it (a common-mode feedback loop in a pseudo-differential build), and that loop is not on this sheet",
+      "note": "output DC voltage (mid-supply for symmetric swing); sets both devices' vds. The two devices meet at a high-impedance output that nothing on this sheet holds; the feedback the application closes around the amplifier holds it (a common-mode feedback loop in a pseudo-differential build), and that loop is not on this sheet",
       "class": "independent"
     },
     {
@@ -108,7 +108,7 @@
       "max": 18,
       "unit": "1/V",
       "role": "choice",
-      "note": "NMOS inversion — the one inversion level this sheet chooses. It sets the input level, and through it the PMOS: a higher gm/ID here lowers the input level and hands the PMOS more gate-source voltage, pushing it further into strong inversion"
+      "note": "NMOS inversion — the one inversion level this sheet chooses. It sets the input voltage, and through it the PMOS: a higher gm/ID here lowers the input voltage and hands the PMOS more gate-source voltage, pushing it further into strong inversion"
     },
     {
       "name": "L_n",
@@ -134,7 +134,7 @@
       "name": "n",
       "doc": {
         "title": "NMOS input device",
-        "description": "The common-source NMOS half of the inverter; its source at ground, drain at the output DC level.",
+        "description": "The common-source NMOS half of the inverter; its source at ground, drain at the output DC voltage.",
         "polarity": "n",
         "params": [
           { "name": "I_d", "label": "current of d", "value": 20e-6, "unit": "A", "role": "spec" },
@@ -181,7 +181,7 @@
       "name": "p",
       "doc": {
         "title": "PMOS input device",
-        "description": "The common-source PMOS half of the inverter; its source at VDD, drain at the output DC level. It carries the NMOS's current (current reuse) and its gate is the NMOS's gate, so its gate-source voltage is what the supply leaves above the input level and its width is what carries that current there. Its inversion level is read off the table, not chosen.",
+        "description": "The common-source PMOS half of the inverter; its source at VDD, drain at the output DC voltage. It carries the NMOS's current (current reuse) and its gate is the NMOS's gate, so its gate-source voltage is what the supply leaves above the input voltage and its width is what carries that current there. Its inversion level is read off the table, not chosen.",
         "polarity": "p",
         "params": [
           { "name": "I_d", "label": "current of d", "value": 20e-6, "unit": "A", "role": "spec" },
@@ -221,7 +221,7 @@
       "name": "V_in",
       "expr": "n__vgs",
       "unit": "V",
-      "note": "the input level this design sits at — the voltage on the gate the two devices share. The NMOS's source is at ground, so it is the NMOS's gate-source voltage, and the PMOS is sized at what the supply leaves above it. An OUTPUT of the NMOS's sizing, not a setting: whatever drives the input has to sit here"
+      "note": "the input voltage this design sits at — the voltage on the gate the two devices share. The NMOS's source is at ground, so it is the NMOS's gate-source voltage, and the PMOS is sized at what the supply leaves above it. An OUTPUT of the NMOS's sizing, not a setting: whatever drives the input has to sit here"
     },
     {
       "name": "gm_tot",

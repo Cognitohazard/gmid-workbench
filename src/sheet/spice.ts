@@ -627,7 +627,7 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
   const source = (w: string, level: number | undefined, what: string): void => {
     if (w === GROUND || sourced.has(w)) return;
     sourced.add(w);
-    if (level === undefined) note(`${w} is ${what}, with no level to hold it at`);
+    if (level === undefined) note(`${w} is ${what}, with no voltage to hold it at`);
     else if (driven(w))
       note(
         `${w} is ${what} at ${formatQuantity(level, 'V', 6)}; the circuit balances its current, so no source is written`,

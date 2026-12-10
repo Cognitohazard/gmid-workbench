@@ -499,7 +499,7 @@ function applySpec(
     } else if (p.role !== 'spec') {
       ignored.push({
         name: field.name,
-        reason: `"${field.name}" is an implementation knob on this sheet, not a stated requirement`,
+        reason: `"${field.name}" is an implementation choice on this sheet, not a stated requirement`,
       });
     } else if (engineSolved(p)) {
       ignored.push({
@@ -673,7 +673,7 @@ function repair(
       res,
       stopped: scanned
         ? `the search stopped when its budget ran out, after ${meter.evals} evaluations (${limits})`
-        : `the budget admitted no search round — no knob was ever scanned, so no design point ` +
+        : `the budget admitted no search round — no choice was ever scanned, so no design point ` +
           `other than the sheet's own was tried (${limits})`,
     };
   };
@@ -684,7 +684,7 @@ function repair(
       return {
         doc,
         res,
-        stopped: 'the search ran out of knobs — every one was scanned without gain',
+        stopped: 'the search ran out of choices — every one was scanned without gain',
       };
     }
     let candidates: readonly Knob[] = knobs;
@@ -1017,7 +1017,7 @@ export function pickTopology(
     verdict = 'could-not-be-searched';
   } else if (knobsOf(start).length === 0) {
     verdict = 'could-not-be-searched';
-    stopNote = 'this sheet has no adjustable design knobs with a finite range';
+    stopNote = 'this sheet has no adjustable design choices with a finite range';
   } else {
     const out = repair(start, res0, table, resolveDevice, refs, settings, meter);
     doc = out.doc;
