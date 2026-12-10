@@ -493,6 +493,7 @@ describe('carrying the netlist through a loader', () => {
     elements: [{ name: 'R1', kind: 'R', between: ['o', 'vdd'], value: 1e3 }],
     ports: ['o'],
     analyses: [{ name: 'G', kind: 'gain', in: { i: 1 }, out: { o: 1 }, at: 1e3 }],
+    feedback: { o: 'i' },
   };
 
   it('keeps every netlist key as written', () => {
@@ -504,11 +505,11 @@ describe('carrying the netlist through a loader', () => {
   it('records a piece it cannot carry instead of dropping it silently', () => {
     const lost: string[] = [];
     const out = carriedDocWiring(
-      { nodes: { d: 'o', g: 'i', s: 'gnd', b: 'gnd', x: 1 }, levels: [] },
+      { nodes: { d: 'o', g: 'i', s: 'gnd', b: 'gnd', x: 1 }, levels: [], feedback: { o: 2 } },
       lost,
     );
     expect(out.nodes).toEqual({ d: 'o', g: 'i', s: 'gnd', b: 'gnd' });
-    expect(lost).toEqual(['nodes.x', 'levels']);
+    expect(lost).toEqual(['nodes.x', 'levels', 'feedback.o']);
     const blockLost: string[] = [];
     expect(
       carriedBlockWiring(

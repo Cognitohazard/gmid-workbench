@@ -108,11 +108,13 @@ group('an equation that reads a name no entry declares', () => {
 });
 
 group('a design that rests on an assumed level', () => {
-  // The output level classed assumed, and no longer held as the level of its wire.
+  // The output level classed assumed, and no longer held as the level of its wire, so no loop
+  // holds it either.
   const { out: _out, ...levels } = (ota as unknown as { levels: Record<string, string> }).levels;
   const assumed = soft({
     ...ota,
     levels,
+    feedback: undefined,
     params: ota.params.map((p) => (p.name === 'V_out_dc' ? { ...p, class: 'assumed' } : p)),
   } as SheetDoc);
 

@@ -174,7 +174,7 @@
     {:else if text}
       <p class="note" data-spice-intro>
         {intro} The netlist keeps the sheet's node names; gnd is written as 0.{generic
-          ? ' Devices bound to no device of their channel type carry a generic nmos or pmos model name, which the netlist notes.'
+          ? ' Devices bound to no device of their channel type carry a generic nmos or pmos model name.'
           : ''} Confirm by simulation.
       </p>
       {#if unleveled.length}

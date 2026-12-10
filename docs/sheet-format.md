@@ -102,6 +102,7 @@ A sheet is one JSON object (the GUI edits and persists it verbatim). Its fields:
 | `nodes` | object, list, or `"none"`, optional | The nodes the sheet's own device sits on, or `"none"` for a sheet that is not a circuit (see [Wiring](#wiring-nodes-levels)). |
 | `levels` | object, optional | The nodes the sheet holds, each at the voltage an expression gives it (see [Node voltages the sheet holds](#node-voltages-the-sheet-holds-levels)). |
 | `elements`, `ports`, `analyses` | optional | Components other than transistors (resistors, capacitors, ideal sources), the nodes a parent may connect, and small-signal analyses: accepted and shape-checked, not yet read (see [Components, ports and analyses](#components-ports-and-analyses)). |
+| `feedback` | object, optional | The held nodes a feedback loop outside the sheet holds, each with the port that loop drives (see [Feedback outside the sheet](#feedback-outside-the-sheet-feedback)). Read by the SPICE export. |
 
 Evaluation runs in one pass: seed the params, compose any children, size the device, evaluate
 the equations in order, then run the checks. Everything a check or an equation can reference —
@@ -963,7 +964,7 @@ where its own `min` and `max` hold no root the circuit allows (see
 | `formatVersion` | read as |
 |-|-|
 | absent | the earlier format. It is read, but it can name no nodes, so a sized device in it is refused with the migration message (see [Every sheet names its wiring](#every-sheet-names-its-wiring)); a diode is `diode: true`; every key of format 2 is refused by name, with the fix — add `"formatVersion": 2`; and `wiring` is not read |
-| `2` | the format with a netlist: `nodes`, `levels`, `elements`, `ports`, `analyses`, and a param's `convention` |
+| `2` | the format with a netlist: `nodes`, `levels`, `elements`, `ports`, `analyses`, `feedback`, and a param's `convention` |
 | any other value | a format this app does not read. Importing it is refused — the document, or a sheet with a child embedded in that format — with a message naming its version, the versions this app reads, and the block of a child. A copy already stored is kept exactly as it was stored — not rebuilt key by key, which would drop what the newer format added — and opens with that message, not evaluated |
 
 The version belongs to a document. An embedded child states its own, and one that states none is
@@ -1226,6 +1227,31 @@ is never reported as floating, and a port of the sheet the check runs on is not 
 (small-signal gain, impedance and noise asked for by name) are accepted and shape-checked, and not
 yet evaluated.
 
+### Feedback outside the sheet (`feedback`)
+
+A node the sheet holds may be held by negative feedback the application closes around the sheet,
+not by a source: an amplifier's output drawn at rest. `feedback` says so, mapping each such held
+node to the port that loop drives:
+
+```json
+"levels": { "vdd": "VDD", "out": "V_out_dc" },
+"ports": ["vinp", "vinn"],
+"feedback": { "out": "vinn" }
+```
+
+The 5T OTA's output is held at `V_out_dc` by feedback through `vinn`: a rise at `out` raises
+`vinn`, which pulls `out` back. The sizing does not read it. The SPICE export writes that loop (see
+[Simulating the wiring](#simulating-the-wiring)), and drives the remaining port at AC. Each key is
+a node listed in `levels`; each value is one of the sheet's `ports`, other than the node itself and
+named by one entry only. An entry that breaks this is refused with the sheet's other wiring, so the
+sheet does not evaluate until it is fixed.
+
+The loop's sign is the sheet's statement: the export makes a rise at the node raise the port, which
+is negative feedback only where that port is the inverting input. A wrong input shows in the run
+as a node that `.op` leaves away from its voltage. The export reads the `feedback` of the sheet it
+writes; a block's own `feedback` describes that block on its own, and the sheet it sits in states
+the loops around itself.
+
 ### The wiring proposal
 
 Writing the netlist for a sheet that predates it starts from a draft, made by three functions of the
@@ -1298,17 +1324,39 @@ imported from there by a script) reads an evaluated sheet back as a sized netlis
 device with its width, length and channel type on the nodes its placements name, through every
 port map, every resistor, capacitor and source at its value, every node voltage the sheet holds, the
 top sheet's ports at the voltages its wiring derives, and the sheet's figures by name. It reads the result and nothing else.
-`spiceText(netlist, options)` writes that record as SPICE netlist text: the verdict in a header
-comment, one `M` card per placement of each sized device with its `W` and `L`, the resistors,
-capacitors and sources as drawn, and a voltage source for each held node and port that the circuit drawn does not drive from
-both sides (an output between two drains is left to the circuit and named in a comment). Each
-device's operating point can be added as comments. The app's export dialog writes it for a design
+`spiceText(netlist, options)` writes that record as an ngspice netlist that runs as written:
+
+- a header comment with the verdict and the condition;
+- where every sized device's table declares one process in its `# pdk:` header (`sky130` or
+  `gf180mcu`, or a variant such as `sky130B`), that process's model library at the condition's
+  corner and the condition's temperature, and each placement as the process calls its devices: an
+  `X` subcircuit instance with `L`, `W` and `nf=1`, in bare microns for sky130 and in `u`-suffixed
+  microns for gf180mcu, the forms the table generator's decks use (`src/sheet/spiceprocess.ts`
+  holds them). The model paths are relative to `PDK_ROOT`, the directory the open PDKs are
+  installed in; ngspice reads no environment variable in an include, so it finds them through its
+  `sourcepath`, set once in `.spiceinit`: `set sourcepath = ( /path/to/PDK_ROOT )`; gf180mcu's
+  sectioned library also needs `set ngbehavior=hsa` there, which the netlist says. A table that
+  declares no process, or a mix of them, keeps the generic form, one `M` card with `W` and `L` in
+  micrometres, and the header says why;
+- the resistors, capacitors and sources as drawn, and a voltage source for each held node and port that the circuit drawn
+  does not drive from both sides (an output between two drains is left to the circuit and named in
+  a comment);
+- for each node the sheet's `feedback` names, a loop that holds it at its voltage at DC and opens at
+  AC: the port it names sits at its own level plus a gain of 1000 times the wire's departure from
+  its level, read through a 1 TH inductor and a 1 TF capacitor. A comment says it is the sheet's
+  assumption. A held node the circuit balances that names no loop is a comment saying the run needs
+  one;
+- `AC 1` on the one port left to drive, `.op`, an AC sweep from 1 Hz to 10 GHz, and a control
+  block that runs them, prints the operating point and, with a loop, the gain at 1 Hz and the
+  unity-gain frequency at the node it holds, then quits.
+
+Each device's operating point can be added as comments. The app's export dialog writes it for a design
 the engine found and refuses it, quoting the engine's reason, for one it did not. The tools
 in `tools/verify` turn the netlist of every library sheet into an ngspice deck that drives nothing
 but the supplies, the inputs and the nodes the sheet leaves to the application, run it, and
-compare the sheet's figures with the simulation. The load and compensation capacitors a sheet's
-bandwidth figures read are params rather than drawn capacitors, so the deck writer adds them from
-the params. "Re-verifying the library from its wiring" in [tools/verify](../tools/verify/README.md)
+compare the sheet's figures with the simulation. Most load and compensation capacitors a sheet's
+bandwidth figures read are params rather than drawn capacitors, so the deck writer adds those from
+the params; the 5T OTA draws its load as a capacitor. "Re-verifying the library from its wiring" in [tools/verify](../tools/verify/README.md)
 states the deck conventions, the bands and the last results.
 
 ## Closing a bias loop (`solveFor`)

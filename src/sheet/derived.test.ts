@@ -1533,6 +1533,7 @@ describe('a range end that is not calculated, in the design point’s terms', ()
     const doc = {
       ...ota,
       levels,
+      feedback: undefined,
       params: ota.params.map((p) => (p.name === 'V_out_dc' ? { ...p, class: 'assumed' } : p)),
     } as SheetDoc;
     const res = runSheet(doc, table, undefined, REFS);
