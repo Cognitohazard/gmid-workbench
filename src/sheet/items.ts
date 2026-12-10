@@ -66,6 +66,9 @@ export const structureCause = (
  *  block's sheet. */
 function refOfCause(res: SheetResult, cause: string): ItemRef {
   if (cause === STRUCTURE) return { kind: 'sheet', path: [], name: '' };
+  // An axis-sign selector whose tables disagree: its own item carries the conflict.
+  if (res.selectors?.some((x) => x.name === cause && x.from === 'conflict'))
+    return { kind: 'value', path: [], name: cause };
   return unfoundIn(res).has(cause)
     ? { kind: 'search', path: [], name: cause }
     : { kind: 'sheet', path: cause.split('.'), name: '' };
@@ -1015,6 +1018,7 @@ export const FINDING_CAUSES: Readonly<Record<string, FindingRead>> = {
   'sheet-noise-form': 'never-an-error',
   'sheet-passthrough': 'never-an-error',
   'sheet-pinned': 'never-an-error',
+  'sheet-selector': 'never-an-error',
   'sheet-polarity': 'never-an-error',
   'sheet-display-unit': 'never-an-error',
   'sheet-provide': 'never-an-error',

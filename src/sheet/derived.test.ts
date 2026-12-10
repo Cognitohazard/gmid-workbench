@@ -31,7 +31,7 @@ import {
   type SheetDoc,
   type SheetResult,
 } from './types';
-import { loadLibrary, namedEnds, sheet, table, REFS } from './library.fixtures';
+import { loadLibrary, namedEnds, sheet, table, twoWayVgs, REFS } from './library.fixtures';
 import { ekvTable } from '../demo/ekv.fixtures';
 import type { DeviceTable } from '../types';
 
@@ -446,8 +446,9 @@ describe('today’s fields equal what the items give', () => {
       evaluateSheet(doc([], { blocks: [{ name: 'c', ref: 'no/such' }] }), dev),
     'a block report that copies its child': () =>
       evaluateSheet(forced['a block whose search fails'], dev),
+    // A table that records no vgs direction: the typed selector stands, and the check holds it.
     'a netlist finding at the top of a walked design': () =>
-      evaluateSheet(own(-1, '0.6', 's*0'), wideDev),
+      evaluateSheet(own(-1, '0.6', 's*0'), twoWayVgs(wideDev)),
     'a netlist finding in a block': () =>
       evaluateSheet(
         {
@@ -455,10 +456,8 @@ describe('today’s fields equal what the items give', () => {
           givens: undefined,
           blocks: [{ name: 'c', doc: own(-1, '0.6', 's*0') }],
         },
-        wideDev,
+        twoWayVgs(wideDev),
       ),
-    'a selector held to a device read beyond its table, on a design not walked': () =>
-      evaluateSheet(own(-1, 's*0.6', '0'), wideDev),
     'a device read beyond its table in a held run': () =>
       evaluateSheet(
         own(1, 'VD', '0', { operatingRange: [{ name: 'hi', set: { VD: '1.3' } }] }),
@@ -908,7 +907,7 @@ describe('a finding with no item of its own', () => {
   });
 
   it('puts a netlist finding on the device or selector it names, else on the sheet with its wires', () => {
-    const selector = evaluateSheet(own(-1, '0.6', 's*0'), wideDev);
+    const selector = evaluateSheet(own(-1, '0.6', 's*0'), twoWayVgs(wideDev));
     expect(selector.items?.find((i) => i.name === 's')).toMatchObject({
       kind: 'value',
       status: 'failed',

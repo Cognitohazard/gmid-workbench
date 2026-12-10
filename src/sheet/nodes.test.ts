@@ -23,7 +23,7 @@ import {
   type WalkRelation,
 } from './nodes';
 import { holdHardware } from './coverage';
-import { REFS, sheet, table as libraryTable } from './library.fixtures';
+import { REFS, sheet, table as libraryTable, twoWayVgs } from './library.fixtures';
 import {
   configEligibility,
   dcInputs,
@@ -410,9 +410,9 @@ describe('the inverter with a held input: both gate claims, and the rank count',
     expect(b.nodes).toEqual(a.nodes);
   });
 
-  it('refuses a declared selector whose value is not the table axis direction, wherever an axis reads it', () => {
-    const refused = (d: SheetDoc): boolean =>
-      runSheet(d, t).warnings.some(
+  it('takes a declared selector from its table, and holds a typed one to a table that records no direction', () => {
+    const refused = (d: SheetDoc, table = t): boolean =>
+      runSheet(d, table).warnings.some(
         (w) =>
           w.rule === 'sheet-nodes' &&
           w.severity === 'error' &&
@@ -422,11 +422,19 @@ describe('the inverter with a held input: both gate claims, and the rank count',
       ...d,
       params: d.params.map((p) => (p.name === 'p_sign' ? { ...p, value: -1 } : p)),
     });
-    expect(refused(flipped(inverter()))).toBe(true);
-    expect(runSheet(flipped(inverter()), t).feasible).toBe(false);
-    // Read outside the root product it is not normalized, and is still held to the table.
-    expect(refused(flipped(inverter({ ldSel: 'p_sign*VDD - p_sign*V_out' })))).toBe(true);
-    expect(refused(inverter())).toBe(false);
+    // The table's vgs axis runs positive, so p_sign is +1 whatever the sheet types.
+    const r = runSheet(flipped(inverter()), t);
+    expect(r.values.p_sign).toBe(1);
+    expect(refused(flipped(inverter()))).toBe(false);
+    expect(r.warnings.find((w) => w.rule === 'sheet-selector')?.message).toMatch(
+      /^p_sign is \+1, the vgs axis sign of the table its devices are sized on: .*; the sheet types −1$/,
+    );
+    // On a table that records no direction the typed value stands, and the check holds it to the
+    // table wherever an axis reads it, even outside the root product: no sign is right there.
+    const twoWay = twoWayVgs(t);
+    expect(refused(inverter(), twoWay)).toBe(true);
+    expect(runSheet(inverter(), twoWay).feasible).toBe(false);
+    expect(refused(inverter({ ldSel: 'p_sign*VDD - p_sign*V_out' }), twoWay)).toBe(true);
   });
 });
 
@@ -1476,10 +1484,10 @@ describe('levels eligibility and the provenance of one expression', () => {
 
 describe('what the check raises, counted once', () => {
   it('counts a selector the table contradicts once, though several axes read it', () => {
-    // p_sign is read by the p device's vgs and vds; the table's axis is +1, the selector -1.
+    // p_sign is read by the p device's vgs and vds; the table records no direction, so the typed
+    // value stands and is held to it.
     const doc = inverter({ pFactor: '1' });
-    doc.params = doc.params.map((p) => (p.name === 'p_sign' ? { ...p, value: -1 } : p));
-    const r = evaluateSheet(doc, t);
+    const r = evaluateSheet(doc, twoWayVgs(t));
     const raised = nodesWarnings(r);
     expect(
       raised.filter((w) => w.message.includes('"p_sign" is an axis-sign selector')),
@@ -1564,8 +1572,7 @@ describe('a selector is held to its table wherever it is read', () => {
     const doc = inverter();
     delete doc.levels;
     doc.blocks = doc.blocks!.map(({ nodes: _n, ...b }) => b);
-    doc.params = doc.params.map((p) => (p.name === 'p_sign' ? { ...p, value: -1 } : p));
-    const r = runSheet(doc, t);
+    const r = runSheet(doc, twoWayVgs(t));
     expect(r.nodes).toBeUndefined();
     expect(
       r.warnings.some(
@@ -1575,9 +1582,10 @@ describe('a selector is held to its table wherever it is read', () => {
     expect(r.feasible).toBe(false);
   });
 
-  it("through a parent's override of a child's own selector", () => {
-    // The child declares s and multiplies its drain voltage by it; the parent sets s to -1 on an
-    // N-style table. Read from the child's embedded value (+1) it would pass.
+  it("sets a child's own selector from its table, whatever the parent's override says", () => {
+    // The child declares s and multiplies its drain voltage by it; the parent sets s to -1. On an
+    // N-style table the child reads +1; on one that records no direction the parent's value
+    // stands and is held to the table.
     // A selector is a key of format version 2: the child says so, and its block wires it.
     const child: SheetDoc = {
       ...leaf('p', { L: '0.5e-6', id: '1e-5', gm_id: '10', vds: 's*(1.8 - 0.9)' }, [['I', 1e-5]]),
@@ -1594,17 +1602,26 @@ describe('a selector is held to its table wherever it is read', () => {
       equations: [],
       checks: [],
     };
+    const said = (table: typeof t) =>
+      evaluateSheet(doc, table).warnings.some((w) =>
+        w.message.includes('"s" is an axis-sign selector'),
+      );
+    expect(said(t)).toBe(false);
     expect(
       evaluateSheet(doc, t).warnings.some((w) =>
+        /block "p": s is \+1, the vgs axis sign/.test(w.message),
+      ),
+    ).toBe(true);
+    // Set to +1, the child's device sizes on a table that records no direction, and is held to it.
+    const plus = {
+      ...doc,
+      blocks: [block('p', child, { s: '1' }, { d: 'o', g: 'g', s: 'gnd', b: 'gnd' })],
+    };
+    expect(
+      evaluateSheet(plus, twoWayVgs(t)).warnings.some((w) =>
         w.message.includes('"s" is an axis-sign selector'),
       ),
     ).toBe(true);
-    expect(
-      evaluateSheet(
-        { ...doc, blocks: [block('p', child, {}, { d: 'o', g: 'g', s: 'gnd', b: 'gnd' })] },
-        t,
-      ).warnings.some((w) => w.message.includes('axis-sign selector')),
-    ).toBe(false);
   });
 
   it('is read on either side of the product: (E)*p_sign and V_x*p_sign normalize like p_sign*(E)', () => {

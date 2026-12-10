@@ -12,6 +12,7 @@ import { GAMMA_DEFAULT, PHYS, UT } from '../constants';
 import { buildSheetRefIndex, type SheetRefEntry, type SheetRefIndex } from './resolve';
 import { gdsOf } from './library.math';
 import { isHardCheck, type SheetDoc, type SheetResult, type SizingReport } from './types';
+import type { DeviceTable } from '../types';
 
 export { VA_PER_L, BODY_FACTOR };
 // The demo model's closed forms live in library.math.ts, which has no import-time work; they
@@ -235,3 +236,21 @@ export const namedEnds = (doc: SheetDoc): SheetDoc => {
     ],
   };
 };
+
+/**
+ * `dev` with a vgs axis that records no direction: the gate voltage nearest zero moved just past it,
+ * so the axis holds values of both signs and no axis-sign selector can be read from it. The table
+ * a selector falls back to its typed value on, and that the check holds the typed value to.
+ */
+export function twoWayVgs(dev: DeviceTable): DeviceTable {
+  const axes = dev.grid.axes.map((a) => {
+    if (a.name !== 'vgs') return a;
+    const values = Float64Array.from(a.values);
+    const n = values.length;
+    // The end nearest zero crosses it by half a step, so the axis stays ascending.
+    if (values[0] >= 0) values[0] = -Math.abs(values[1] - values[0]) / 2;
+    else values[n - 1] = Math.abs(values[n - 1] - values[n - 2]) / 2;
+    return { ...a, values };
+  });
+  return { ...dev, grid: { ...dev.grid, axes } };
+}
