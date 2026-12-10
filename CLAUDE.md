@@ -2,7 +2,7 @@
 
 gm/ID Workbench is a browser platform for the design of analog circuits from device characterization tables. A simulator makes the tables one time for each process. After that, the design loop needs no simulator, and the designer uses simulation only for the final confirmation. The designer writes a design as equations and decisions about device quantities from those tables. Before the engine evaluates a design, it checks that the design is fully determined. A design can contain smaller designs, so you can build a library of analog blocks on the platform.
 
-The project started as three tools, and it still contains them. They are a gm/ID characterization viewer for data from any simulator, an expression and lookup engine, and a transistor-sizing tool. The app runs fully in the browser. It ships as a hosted static site and as one self-contained HTML file for offline or air-gapped use.
+The app also contains a gm/ID characterization viewer for data from any simulator, an expression and lookup engine, and a transistor-sizing tool. The app runs fully in the browser. It ships as a hosted static site and as one self-contained HTML file for offline or air-gapped use.
 
 The repository has two packages:
 
@@ -60,9 +60,7 @@ Web work is done only when all of these are true:
 
 ## Architecture rules (do not break these)
 
-Other parts of the project depend on these rules.
-
-- **Scope rule.** The engine gets device behaviour only from the lookup tables. Each value that it calculates is a function of the tables at one point or across a family of curves, plus some process constants. The engine can also use the algebra that follows from how the sheet connects the devices. This includes a node that several devices share, Kirchhoff's current law (KCL) at a node, and Kirchhoff's voltage law (KVL) around a loop. When the engine writes these laws and uses their results, this is physics, not a solution of the circuit.
+- **Scope rule.** The engine gets device behaviour only from the lookup tables. Each value that it calculates is a function of the tables at one point or across a family of curves, plus some process constants. The engine can also use the algebra that follows from how the sheet connects the devices. This includes a node that several devices share, Kirchhoff's current law (KCL) at a node, and Kirchhoff's voltage law (KVL) around a loop.
 
   The engine does not solve all the node voltages of a circuit at the same time, as a circuit simulator does. Some analyses stay in scope because they need no such solution. A small-signal analysis at a known operating point is one linear solve, with no iteration and no question of convergence. A static nonlinearity is fixed hardware that the engine evaluates across an input, and the tables give it point by point. The time that one node needs to move is an integral over table values while the other nodes stay at their voltages. A transient in which several nodes move together is a simulation, and it is out of scope.
 
@@ -74,14 +72,14 @@ Other parts of the project depend on these rules.
   - The engine searches for a node voltage in its physical range, which is between the voltages of the nodes around it. If the relation changes sign across that range, a root exists. If the sign is the same at the two ends, this proves that no design exists only when the relation is monotonic in the unknown. KCL at that one node, with the other voltages held, is monotonic. A relation that the table shows to be monotonic across the range is also monotonic. In all other cases, if the engine finds no sign change, the result is undetermined.
   - The engine searches for the length of a device across the lengths in its table. It searches for a current, a ratio or a resistance across the range that the designer gives. If it finds no root there, this shows only that no root is in that range, so the result is undetermined.
   - Each search finds one unknown. When two unknowns depend on each other, the engine searches for one of them. At each trial value of that unknown, it searches for the other. The result tells that the engine did this.
-  - Sometimes the unknowns depend on one another in a larger group than one such pair. Then the engine first proves the design on a simplified circuit that the designer declared. Examples are a circuit with ideal current mirrors and a circuit with no channel-length modulation. In that circuit, the unknowns do not depend on one another. The engine can suggest a simplification that separates them, but it never applies one itself.
+  - Sometimes more than two unknowns depend on one another. Then the engine first proves the design on a simplified circuit that the designer declared. Examples are a circuit with ideal current mirrors and a circuit with no channel-length modulation. In that circuit, the unknowns do not depend on one another. The engine can suggest a simplification that separates them, but it never applies one itself.
   - From the simplified design, the engine solves the full circuit with a fixed number of repeated searches. The result tells which circuit each statement is about: the simplified circuit or the full circuit. It also tells if the full circuit settled and the engine verified it, or why the full circuit did not settle. If the full circuit does not settle, this never proves that no design exists.
   - Each verdict is one of four, and each verdict has its own label:
     - Feasible means that the engine found a design and that each requirement is satisfied.
     - Non-compliant means that a requirement fails, whatever is still unknown.
     - Infeasible means that the engine proved that no design exists.
     - Undetermined means that the engine found no design and did not prove that none exists. The result gives the reason.
-  - A held design is a design with fixed sizes. The engine checks it at a different condition, for example at a process corner or at an end of its operating range. Its verdict is compliant, non-compliant, no operating point (proved) or undetermined, with the same meanings.
+  - A held design is a design with fixed sizes. The engine checks it at a different condition, for example at a process corner or at an end of its operating range. Its verdict is compliant, non-compliant, no operating point (proved) or undetermined. Compliant means that each requirement is satisfied at that condition.
   - Requirements combine by three-valued logic, in which each requirement is satisfied, fails or is unknown. If one requirement fails, it decides the verdict. If the engine cannot evaluate a requirement, the verdict is undetermined, unless a different requirement fails.
 
   The lookup tables keep the engine in this scope, because the engine reads device behaviour from no other source.
@@ -106,7 +104,7 @@ Other parts of the project depend on these rules.
 - **Store raw data, and derive everything else.** The tables contain only the raw outputs of the simulator. The expression engine derives each figure of merit. Each derived quantity has exactly one definition, in `namespace.ts`. Add new definitions there, and do not write the formula again in a different file.
 - **Fall back, but never silently.** Sometimes a table does not have a column that a definition needs. Then the engine uses the next-best definition, and the result tells this. The warning names the quantity, the column that the table does not have, and the form that the engine used. The warning goes to the sizing report, the sheet result and the panel. If the engine uses a lesser form and does not tell this, that is a defect, wherever it occurs.
 - **Withhold what is not determined.** Sometimes a sheet has a structural problem. The engine then evaluates and shows everything that the problem does not touch. It withholds everything that depends on the problem, and it never shows a stored or default value in its place. The verdict is undetermined, and the result names the problem and its fix. The app and a script get the same result.
-- **QA shows warnings, and never repairs data silently.** Users must be able to trust their data, and this is a main strength of the project. gm and gds are derivatives, so they are very sensitive to the quality of the sweep. Thus the app must flag bad input data, and it must not repair it silently. Put new checks in `qa/validate()`. A check must not flag valid data, and this includes signed PMOS data.
+- **QA shows warnings, and never repairs data silently.** Users must be able to trust their data. gm and gds are derivatives, so they are very sensitive to the quality of the sweep. Thus the app must flag bad input data, and it must not repair it silently. Put new checks in `qa/validate()`. A check must not flag valid data, and this includes signed PMOS data.
 - **Import loses nothing.** Unknown columns go through as numeric quantity columns, with their names in lower case. Unknown `# key: value` metadata scalars stay in `meta.extra`. Thus the imported table keeps everything that the file had. The required columns are `vgs`, `id` and `gm`.
 - **Use SI units everywhere.** The sign convention is `vsb = -vbs`. The app accepts PMOS exports with signs. It changes the **value columns** (id, gm, gds, …) to magnitudes, and it records the polarity. The swept **axis** columns, for example a negative `vgs`, keep their signs.
 - **The app runs only in the client, with no network after it loads.** Characterization data is often under a non-disclosure agreement (NDA). The offline build in one file is a primary release artifact. Never add a network dependency at run time.
@@ -120,6 +118,17 @@ Other parts of the project depend on these rules.
 - **Set library defaults against silicon.** Set the default values of a shipped library sheet against the open-PDK tables, not against the synthetic test device. If a sheet reads infeasible on silicon, that is a valid result. It is not a defect to tune away.
 - **CI finds defects in the engine, not in sheets.** The golden tests pin exact expected numbers. They run on the synthetic device and check the arithmetic of the engine. The project measures if a library sheet is feasible on silicon, but CI does not enforce it.
 - **A typed range for a solved unknown is a search range, not a requirement.** The engine searches that range first, so it finds the intended root when there are several roots. If no root is in that range, the search continues across the full range that the circuit allows. If the engine finds a root outside the typed range, it reports the root. It also tells that no root was in the typed range. Put requirements in checks, for example region declarations and saturation margins.
+
+## Writing for a reader with no context
+
+Write each document, comment, commit message and message to another agent for a capable reader who knows the field but not this project or its history. Each sentence must give that reader something that they need and do not already know.
+
+- State what is true now. Do not compare it with an earlier version, ruling or wording, because the reader never saw them. A ruling keeps its date, but it states its content without the history behind it.
+- State what happens. Write a negative only when it forbids an action that a contributor could plausibly take, or corrects a belief that the reader could plausibly hold.
+- Do not argue against an objection that the reader does not have.
+- Give the meaning first. Give a project term after its meaning, or not at all. Use the standard terms of the field without explanation.
+- Make each statement stand alone. Do not refer to "the above", to "such a case", or to a ruling or conversation that the reader has not read.
+- Follow the writing rules of ASD-STE100 Simplified Technical English. Each sentence has 25 words or fewer and one idea. Use simple tenses and the active voice. Use a colon only before a vertical list.
 
 ## Committed-text hygiene
 
@@ -140,7 +149,7 @@ The names of competitors or libraries are correct when they identify real artifa
 
 The maintainer reads this project through a guided tour of its _decisions_. The source of the tour is `[.claude/artifacts/project_tour.html]`. The tour is a private page, and its address is in `[.claude/artifacts/project_tour.url]`. Git ignores that file, but this file is public. To publish the tour again, give that address as `url` to the Artifact tool, so that the page keeps its address. If you publish without the address, the tool makes a new URL, and the page that the maintainer has open no longer gets updates.
 
-The layout of the tour will change, because it is a live document, not a template. On 2026-10-22 it had three tabs. They were the tour (the entries, in order), the calls, and the changelog (the state of the bench, the batch log and the rulings). Put batch lines, gate chips and notes about the measured state on the changelog tab, never at the top of the tour. A link to an anchor in a tab opens that tab.
+The layout of the tour will change, because it is a live document. It has four tabs. They are the tour (the entries, in order), the calls, the changelog (the state of the bench, the batch log and the rulings) and the roadmap. Put batch lines, gate chips and notes about the measured state on the changelog tab, never at the top of the tour. A link to an anchor in a tab opens that tab.
 
 These things must not change:
 
@@ -149,7 +158,7 @@ These things must not change:
 - **Sequence carries meaning.** The entries are in order, and each entry has a link to the next one. A reader who knew where to click does not need the page.
 - **A view, never a source.** When the tour and the code disagree, the code is correct.
 - **Monospace is fact, serif is judgement.** Text in monospace is fact that a machine can check. Text in serif is judgement that the maintainer can overrule.
-- **`#calls` is where the maintainer decides.** Put only calls about the design, vision and direction of the app there. Each call states the decision and the position that applies now. Thus, if the maintainer says nothing, that is a real answer, not a default that nobody chose. When the maintainer rules on a call, delete its block, and record the decision in a commit message or a plan doc. Refer to that section by its `#calls` anchor, never by its number.
+- **`#calls` is where the maintainer decides.** Put only calls about the design, vision and direction of the app there. Each call states the decision and the position that applies now. The position in force applies until the maintainer rules on the call. When the maintainer rules on a call, delete its block, and record the decision in a commit message or a plan doc. Refer to that section by its `#calls` anchor, never by its number.
 - **Implementation calls are yours.** When in doubt, select the more correct, honest and future-proof option that follows best practice. Record an implementation call in a plan doc or in the commit that implements it, never on the page.
 
 **Update the tour when you finish a batch of commits, not after each commit.** Do it after the review and the test gate, and before you report that the work is done. Update it when the batch changed a doctrine, a contract, a headline number or the list of known faults. A batch of small fixes needs no update. To see if the tour is out of date, run this command:
