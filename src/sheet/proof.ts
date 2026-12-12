@@ -58,12 +58,15 @@ export type ProofReason =
    *  the proof over the pair failed at `step`: the engine read no physical range for the inner
    *  member (`range`), the inner member was found outside that range (`outside`), a corner of the
    *  two ranges does not read the design (`corner`), the evaluations ran out before every corner
-   *  was read (`budget`), or the walk did not show how the two
-   *  relations move with the two members (`walk`). */
+   *  was read (`budget`), the inner relation was not shown to move one way along the diagonal
+   *  opposite the outer one's (`across`), or not shown to move strictly one way in the inner
+   *  member at the outer end the proof reads (`edge`). `why` is the walk's own reason, where the
+   *  walk gave one. */
   | {
       readonly kind: 'nested';
       readonly inner: string;
-      readonly step: 'range' | 'outside' | 'corner' | 'budget' | 'walk';
+      readonly step: 'range' | 'outside' | 'corner' | 'budget' | 'across' | 'edge';
+      readonly why?: ProofReason;
     };
 
 /** A relation's direction in its unknown, as a failed search records it: shown rising or falling,

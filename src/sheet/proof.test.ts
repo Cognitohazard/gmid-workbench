@@ -776,10 +776,24 @@ describe('a pair of node voltages found by a search inside a search', () => {
     const c = searchCause(r.items, 'V_a');
     expect(c).toMatchObject({
       kind: 'no-crossing',
-      data: { direction: { shown: false, reason: { kind: 'nested', inner: 'V_b', step: 'walk' } } },
+      data: {
+        direction: {
+          shown: false,
+          reason: {
+            kind: 'nested',
+            inner: 'V_b',
+            step: 'across',
+            why: { kind: 'sign', expr: 'V_a - 0.45' },
+          },
+        },
+      },
     });
-    expect(expectStandard(c)).toContain(
-      'The engine did not show how the relations of V_a and V_b move with the two of them.',
+    const lines = expectStandard(c);
+    expect(lines).toContain(
+      'The engine did not show which way the relation of V_b moves across the physical ranges of V_a and V_b.',
+    );
+    expect(lines).toContain(
+      'The engine needs the sign of V_a - 0.45, and it is not the same at both ends.',
     );
   });
 });

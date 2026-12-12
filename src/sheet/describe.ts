@@ -1035,24 +1035,40 @@ function proofReasonLines(d: SearchData, r: ProofReason): Line[] {
       ];
     case 'nested': {
       const I = nameText(r.inner);
-      return r.step === 'range'
-        ? [
+      switch (r.step) {
+        case 'range':
+          return [
             t`${I} is not the voltage of a node, so the engine has no physical range for it.`,
             t`The engine cannot show that no value of ${I} outside its search range solves the pair.`,
-          ]
-        : r.step === 'outside'
-          ? [t`The engine found ${I} outside its physical range.`]
-          : r.step === 'budget'
+          ];
+        case 'outside':
+          return [t`The engine found ${I} outside its physical range.`];
+        case 'budget':
+          return [
+            t`The engine reached its calculation limit before it read every corner of the physical ranges of ${U} and ${I}.`,
+          ];
+        case 'corner':
+          return [
+            t`At a corner of the physical ranges of ${U} and ${I}, a device is outside its table or not sized.`,
+          ];
+        case 'across':
+          // The walk of the inner relation as the outer member rises and the inner one moves the
+          // opposite way: its reason is about the outer member.
+          return [
+            t`The engine did not show which way the relation of ${I} moves across the physical ranges of ${U} and ${I}.`,
+            ...(r.why ? proofReasonLines(d, r.why) : []),
+          ];
+        case 'edge':
+          // The walk of the inner relation in the inner member alone: its reason is about it.
+          return r.why
             ? [
-                t`The engine reached its calculation limit before it read every corner of the physical ranges of ${U} and ${I}.`,
+                t`The engine did not show that the relation of ${I} only rises or only falls with ${I}.`,
+                ...proofReasonLines({ ...d, unknown: r.inner }, r.why),
               ]
-            : r.step === 'corner'
-              ? [
-                  t`At a corner of the physical ranges of ${U} and ${I}, a device is outside its table or not sized.`,
-                ]
-              : [
-                  t`The engine did not show how the relations of ${U} and ${I} move with the two of them.`,
-                ];
+            : [
+                t`The engine did not show that the relation of ${I} moves strictly with ${I}, so the value of ${I} it found may not be the only one.`,
+              ];
+      }
     }
   }
 }
@@ -1064,6 +1080,11 @@ const nestedLines = (d: SearchData): Line[] =>
     ? [
         t`${unknownName(d)} and ${nameText(d.nested.inner)} depend on each other.`,
         t`At each value of ${unknownName(d)} that the engine tried, it searched for ${nameText(d.nested.inner)}.`,
+        ...(d.nested.swapped
+          ? [
+              t`The engine also searched the pair with ${nameText(d.nested.inner)} outside and ${unknownName(d)} inside, and found nothing that way either.`,
+            ]
+          : []),
       ]
     : [];
 

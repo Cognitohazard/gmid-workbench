@@ -4079,6 +4079,39 @@ describe('solved params — what the search guarantees', () => {
     }
   });
 
+  it('names the member that was outside where the pair was found with the roles swapped', () => {
+    // Neither is a node voltage nor in volts, so s goes outside first. V's relation has a root only
+    // for s from 0.52 to 0.66, and the first probes of s miss it, so s's search finds nothing. With
+    // V outside, s is found at every probe.
+    const P = (name: string, min: number, max: number, lhs: string, rhs: string): SheetVar => ({
+      name,
+      value: 0,
+      min,
+      max,
+      designConstraint: { lhs, rhs },
+    });
+    const res = evaluateSheet(
+      {
+        title: 'pair',
+        polarity: 'n',
+        params: [
+          P('s', 0, 1, 's', '0.6 + 0.01*V'),
+          P('V', 0.1, 0.8, 'V + 0.5*(s - 0.5)*10', '0.9'),
+        ],
+        equations: [],
+        checks: [],
+      },
+      dev,
+    );
+    expect(res.feasible).toBe(true);
+    const items = (res.items ?? []).filter((i) => i.kind === 'search');
+    for (const i of items)
+      expect(i).toMatchObject({ attributes: { nested: { outer: 'V', inner: 's' } } });
+    expect(describeItem(items[0]).lines).toContain(
+      'At each value of V that it tried, it searched for s.',
+    );
+  });
+
   it('says where and why the inner search of a pair found nothing, and never calls it no solution', () => {
     // B = A + 20 lies above B's range for every A, so the search for B finds nothing at each trial
     // value of A, and A's relation gives no number there. With the roles swapped, A = B - 20 lies
@@ -4121,6 +4154,7 @@ describe('solved params — what the search guarantees', () => {
     expect(a && describeItem(a).lines).toEqual(
       expect.arrayContaining([
         'At each value of A that the engine tried, it searched for B.',
+        'The engine also searched the pair with B outside and A inside, and found nothing that way either.',
         'At A = 0, 5 and 10, no value of B from 0 to 10 makes the left side equal to the right side.',
       ]),
     );
