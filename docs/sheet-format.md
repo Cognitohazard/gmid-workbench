@@ -1468,9 +1468,12 @@ floor: the core is SI throughout, so a solved parameter is as likely to be a cap
 The architecture finds every unknown by a one-unknown search inside a range the author states —
 and, for a node voltage, inside the range the wiring puts that node in, after the author's (see
 [The range a node voltage is searched in](#the-range-a-node-voltage-is-searched-in)) — and never solves a node set. What keeps that boundary is the search rule itself, not a count of
-solved parameters: parameters that read each other are settled only by repeating their searches a
-fixed number of times (six sweeps by default, below), and a set still moving after them is
-reported, not iterated further. Nested solves also share one evaluation budget for the whole
+solved parameters. Two parameters that read each other are found by a search inside a search: at
+each trial value of one, a bracketed search finds the other (see
+[A pair found by a search inside a search](#a-pair-found-by-a-search-inside-a-search)). Three or
+more that read each other are settled only by repeating their searches a fixed number of times
+(six sweeps by default, below), and a set still moving after them is reported, not iterated
+further. Nested solves also share one evaluation budget for the whole
 composed tree (10 000 evaluations of any document in it, by default), since a parent's every probe
 re-solves each child and the cost would otherwise multiply with depth; a solve that runs out of it
 says so, and says that it was not shown to be unsolvable.
@@ -1490,7 +1493,7 @@ sheet panel marks its header whenever any differs from its default.
 | setting | default | limits | what it decides |
 |-|-|-|-|
 | `solveTolRel` | `1e-6` | `1e-12`–`1e-2` | How close a solved parameter must land to its root, as a fraction of its stated range (its `min`–`max` span, wherever the root is found). |
-| `solveSweeps` | `6` | `1`–`20` | How many sweeps a set of solved parameters that read each other gets before the solve reports that they did not settle. |
+| `solveSweeps` | `6` | `1`–`20` | How many sweeps a set of three or more solved parameters that read each other gets before the solve reports that they did not settle. A pair is found by a search inside a search and takes no sweeps. For example, the cascode-compensated two-stage OTA's tail node, output split and cascode node form one set, which settles in two sweeps on the demo device. |
 | `solveEvaluations` | `10000` | `100`–`1000000` | How many evaluations one composed tree may spend on its searches before it stops and says the budget ran out. |
 | `inwardSteps` | `50` | `0`–`100` | The most times a search halves its way in from an end of its range where the relation does not evaluate; it stops sooner once the point found is within the search's tolerance (about twenty halvings at the default). |
 | `kclTolRel` | `1e-3` | `0`–`1` | How large a node's current sum may be, as a fraction of the largest current there, before the wiring check raises it. |
@@ -1516,8 +1519,9 @@ Every sample is solved **independently**, from its stated ranges alone; a sample
 from its neighbour's answer. That optimisation is tempting and wrong: a relation with more than one
 root in its range would land wherever the neighbour led it, so the sweep would be hysteretic, and a
 cell could report a different verdict than the same parameters evaluated on their own. The honest
-version costs real time: a 41-point common-mode sweep of the library's 5T OTA, which settles two
-solved parameters that depend on each other and asks both range ends at every sample, takes about
+version costs real time: a 41-point common-mode sweep of the library's 5T OTA, which finds two
+solved parameters that depend on each other by a search inside a search and asks both range ends
+at every sample, takes about
 13 s on the demo table, run synchronously. Each declared bias axis adds a table slice per
 evaluation, so much of that is the cost of not assuming.
 
@@ -1690,7 +1694,7 @@ error that names the parameter and the range:
 |-|-|-|
 | settled and verified | the bracket closed to 10⁻⁶ of the stated span; the relation at the accepted point — the end of the final bracket where it reads nearer zero — reads within its tolerance by the slope just outside the bracket: on that point's side, and on the other side too where that one is missing or too shallow, the steeper kept, so a kink beside the root is not taken for a step; where one side lies beyond an end of the range, the bracket is halved up to four more times first, which brings a kink's reading within tolerance and leaves a step's at its height; and every solved parameter's relation, read from the evaluation that is returned, is within its tolerance. An end of the range whose relation reads within its tolerance of zero, by the slope there, is the root, so a root on an end is not lost to a rounding error on the wrong side | none |
 | no solution found in its range | `lhs − rhs` does not change sign across the searched range, and neither end reads within its tolerance of zero — none, or an even number, of roots there; the bracket closes on a step — on both sides of it the relation barely moves, so the slope there leaves no room for the step's height (a table edge or a fold); the relation reads the same at both ends and the middle, so it does not appear to depend on the parameter | `solved param "V_tail" found no solution in [0.1, 0.55] V (the author's range inside the wiring's [0, 1.191] V between "gnd" and "mirp"): …` |
-| did not settle | nothing of the range could be evaluated — both ends and the middle fail, which shows nothing about the stretch between them; the sign changes across a stretch inside the bracket where the points tried do not evaluate, even after stepping round it, so the crossing could not be followed; a member of a set still found nothing when searched again, or the set still moves after six sweeps (below); a relation read from the final evaluation is out of tolerance; the shared evaluation budget ran out first, here or in a child it reads (the parameter was not shown to be unsolvable); the probe backstop of 200 per search was hit | `solved params "V_tail" in [0.15, 0.8] V and "out_share" in [0.01, 0.99] did not settle in 6 sweeps: …` |
+| did not settle | nothing of the range could be evaluated — both ends and the middle fail, which shows nothing about the stretch between them; the sign changes across a stretch inside the bracket where the points tried do not evaluate, even after stepping round it, so the crossing could not be followed; a member of a set of three or more still found nothing when searched again, or the set still moves after six sweeps (below); a relation read from the final evaluation is out of tolerance; the shared evaluation budget ran out first, here or in a child it reads (the parameter was not shown to be unsolvable); the probe backstop of 200 per search was hit | `solved params "V_tail" in [0.1 V, 0.5 V], "out_share" in [0.01, 0.99] and "V_casco" in [0.1 V, 0.7 V] did not settle in 6 sweeps: …` |
 
 The outcome is also on the result as data, beside the message: `solve` on the sheet's result and
 on each block's report, for that sheet's own solved parameters — `{ kind: "settled" }`,
@@ -1852,14 +1856,44 @@ order that holds fixed a value that moves, and the check after the last search, 
 relation again, finds it: the parameter is not found and the verdict is undetermined, never
 feasible. That check reads every parameter that landed even where another search failed.
 
-A set of several — parameters that read each other, like the 5T's tail node and the share of the
-tail current its output-side pair transistor carries — is settled by **sweeps**. Each sweep
+#### A pair found by a search inside a search
+
+Two solved parameters that read each other are found as one pair. The engine searches one of them,
+the outer member, with the bracketed search of one unknown. At each trial value of the outer
+member, it searches for the inner member with its own bracketed search, and then reads the outer
+relation where the inner member landed. A node voltage goes outside, then a parameter in volts,
+then the first in the search order, because a designer selects the voltage of one node and
+calculates what follows from it. If that order finds nothing and proves nothing, the engine
+searches the pair once more with the roles swapped. The inner relation can have a root over part
+of the outer range only, and the first probes can all miss it.
+
+A sign change of the outer relation, with the inner member found at both ends, shows that a root
+exists. The same sign at both ends proves that the pair has no solution only where the engine
+shows, from the four corners of the two physical ranges, that the outer relation moves one way
+with the inner member solved. That needs a physical range for both members, so a pair whose inner
+member is a ratio or a current is never proved. Where the inner search finds nothing at a trial
+value, the outer relation gives no number there, and the finding names that value and the inner
+search's cause. That is never read as no solution.
+
+Each search item of a pair found this way carries `nested: { outer, inner }` in its attributes, and
+its finding says that the engine found the two by a search inside a search. A pair that fails
+fails on its outer member, and the inner member waits on it. On the 5T OTA with its common mode
+set above what the pair can reach, the message is:
+
+`solved param "V_tail" found no solution in [0 V, 0.9 V] (the range its node can take, between node gnd and node out, after the author's range [0.15 V, 0.8 V]): CM_in - (CM_dc) does not change sign across it (−1.19 V at 0 V, −0.109 V at 0.9 V) — none, or an even number, of roots there. The circuit allows the node no other voltage. The engine found no solution there, and this is not a proof that none exists. mir_err is not the voltage of a node, so the engine has no physical range for it. The engine cannot show that no value of mir_err outside its search range solves the pair.`
+
+The finding also says that the engine searched for `mir_err` at each value of `V_tail` it tried,
+and that the swapped order, with `mir_err` outside, found nothing either.
+
+#### A set of three or more, settled by sweeps
+
+A set of three or more parameters that read each other, like the cascode-compensated two-stage
+OTA's tail node, output split and cascode node, is settled by **sweeps**. Each sweep
 searches every member in turn, in document order, the others at their current values. The set has
 settled when every member's relation, read from the sweep's last evaluation — where every member
 sits at the value it landed on — is within its tolerance: each member within 10⁻⁶ of the span of
-its range of its root, by its slope, given where the others ended up. The library's pairs settle in
-one sweep at the design point and in two or three where the hardware is held; the 5T on a low-
-threshold table, held at 125 °C and asked at the top of its common-mode range, takes four. The
+its range of its root, by its slope, given where the others ended up. On the demo device, the
+library's sets of three or more settle in two or three sweeps from the middle of each range. The
 number of sweeps is a cap stated before the solve starts — six by default (`solveSweeps`, see
 [Solver settings](#solver-settings)) — never "until it converges": a set still moving after six
 depends on itself too strongly for repeated one-unknown searches, and the solve says so — `did not
@@ -1873,14 +1907,16 @@ others wherever they happened to stand. On the first sweep, where members it rea
 the middle of their ranges, it is put back at the end of that sweep's order and searched again once
 others have landed, and again after that while something new has landed since it was last put
 back; each putting back needs a new landing, so this ends. So the member a document lists first is
-not judged at values only its partners' starting points gave it, and the library's pairs and the
-three-member sets tried settle at the same answer in any order. A member that still finds nothing
+not judged at values only its partners' starting points gave it, and the three-member sets tried
+settle at the same answer in any order. A member that still finds nothing
 when nothing more can land says nothing about the set either, so it is reported as the set not
 settling, with the member's own reason inside the message, never as that member having no
 solution. A budget that ran out is never put back: nothing the others do gives it back. Each member is searched with its own relation,
 and a relation that reads its parameter only through another member — one the parameter does not
 move while the others stand still — cannot be searched at all: pair each parameter with a relation
 it moves.
+
+#### Solved parameters of a child
 
 A child solves its own parameters inside every probe of its parent, which is exact, so a parent's
 design constraint over a child's is solved even when the child's relation reads the parent's
