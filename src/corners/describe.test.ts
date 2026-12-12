@@ -680,8 +680,10 @@ group('the aggregate from real runs', () => {
       )!;
       expect(search.status).toBe('failed');
       const said = search.status === 'failed' ? textOf(search.cause, search).lines : [];
-      expect(said.slice(1, 8)).toEqual([
+      expect(said.slice(1, 10)).toEqual([
         'The constraint of V_tail gives no number at any value that the engine tried.',
+        'V_tail and mir_err depend on each other.',
+        'At each value of V_tail that the engine tried, it searched for mir_err.',
         'At V_tail = 0\u00a0V, transistor in asks for a gm/ID of 60\u00a0S/A.',
         'The table holds values of gm/ID from 2.6\u00a0S/A to 29.7\u00a0S/A.',
         'At V_tail = 0.45\u00a0V, transistor in asks for a gm/ID of 60\u00a0S/A.',

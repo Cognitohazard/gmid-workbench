@@ -53,7 +53,17 @@ export type ProofReason =
   /** The search runs inside a block, whose inputs its parent may still be finding. */
   | { readonly kind: 'block' }
   /** The engine kept no record of the two ends this search read. */
-  | { readonly kind: 'no-record' };
+  | { readonly kind: 'no-record' }
+  /** The search is the outer one of a pair, with `inner` found at each of its trial values, and
+   *  the proof over the pair failed at `step`: the engine read no physical range for the inner
+   *  member (`range`), the inner member was found outside that range (`outside`), a corner of the
+   *  two ranges does not read the design (`corner`), or the walk did not show how the two
+   *  relations move with the two members (`walk`). */
+  | {
+      readonly kind: 'nested';
+      readonly inner: string;
+      readonly step: 'range' | 'outside' | 'corner' | 'walk';
+    };
 
 /** A relation's direction in its unknown, as a failed search records it: shown rising or falling,
  *  with every table check it rests on, or not shown with one reason. */
@@ -65,6 +75,9 @@ export type ProofDirection =
       readonly checks: readonly TableCheckRecord[];
       /** The sheet also declares a simplification, and this proof is about its full circuit. */
       readonly fullCircuit?: true;
+      /** The search is the outer one of a pair: the proof covers every value of `inner` that
+       *  solves its own relation (see the nested proof in eval.ts). */
+      readonly nested?: { readonly inner: string };
     }
   | { readonly shown: false; readonly reason: ProofReason };
 
@@ -85,6 +98,9 @@ export interface WalkInput {
   readonly unknown: string;
   /** The level at `path` (`''`, `in.`), or undefined where an end does not hold it. */
   readonly level: (path: string) => ProofLevel | undefined;
+  /** Other solved params of the node that move between the two ends, by graph id, each with the
+   *  way it moves as the unknown rises. Every other solved param is held where it was found. */
+  readonly moving?: ReadonlyMap<string, Shown>;
 }
 
 export interface WalkResult {
@@ -157,6 +173,8 @@ export function walkRelation(inp: WalkInput): WalkResult {
       // A param no relation determines is one the engine solves: the node's own is held where it
       // was found; a block's is found by the block's own search at every evaluation.
       if (u?.solved && u.level === '') {
+        const moves = inp.moving?.get(id);
+        if (moves) return moves;
         earlier.add(name);
         return CONSTANT;
       }
