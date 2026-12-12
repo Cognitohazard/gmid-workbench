@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { evaluateSheet, runSheet } from './index';
 import { REFS, sheet, table } from './library.fixtures';
 import { ekvTable } from '../demo/ekv.fixtures';
-import { causeMessage, standardProblems, textOf } from './describe';
+import { causeMessage, describe as describeItem, standardProblems, textOf } from './describe';
 import { holdHardware } from './coverage';
 import { analyzeStructure } from './structure';
 import { verdictOf, type Cause, type Item } from './states';
@@ -635,5 +635,165 @@ describe('a proof that rests on another node found first', () => {
     });
     expect(r.verdict?.verdict).toBe('infeasible');
     expectStandard(c);
+  });
+});
+
+/** Two source followers, each over its own current sink, so their sources `a` and `b` are node
+ *  voltages that the wiring ranges from 0 V to VDD. The constraints couple the two levels
+ *  algebraically: V_a + 0.5*V_b = `ca` and V_b = `cb`. */
+function twoNodes(ca: string, cb: string): SheetDoc {
+  const follower: SheetDoc = {
+    title: 'Follower',
+    formatVersion: 2,
+    polarity: 'n',
+    params: [
+      { name: 'W_f', class: 'independent', value: 1e-5, unit: 'm', role: 'spec' },
+      { name: 'L_f', class: 'independent', value: 5e-7, unit: 'm', role: 'spec' },
+      { name: 'I_f', class: 'independent', value: 2e-5, unit: 'A', role: 'spec' },
+      { name: 'vds_f', class: 'independent', value: 0.3, unit: 'V', role: 'spec' },
+      { name: 'vsb_f', class: 'independent', value: 0.3, unit: 'V', role: 'spec' },
+    ],
+    givens: { L: 'L_f', W: 'W_f', id: 'I_f', vds: 'vds_f', vsb: 'vsb_f', region: 'saturation' },
+    equations: [],
+    checks: [],
+    provides: ['vgs'],
+  } as unknown as SheetDoc;
+  return {
+    title: 'Two nodes',
+    formatVersion: 2,
+    polarity: 'n',
+    params: [
+      { name: 'VDD', class: 'independent', value: 0.9, unit: 'V', role: 'spec' },
+      { name: 'V_g', class: 'independent', value: 0.9, unit: 'V', role: 'spec' },
+      { name: 'V_bias', class: 'independent', value: 0.7, unit: 'V', role: 'spec' },
+      { name: 'I_b', class: 'independent', value: 2e-5, unit: 'A', role: 'spec' },
+      { name: 'W_m', class: 'independent', value: 1e-5, unit: 'm', role: 'spec' },
+      { name: 'L_m', class: 'independent', value: 5e-7, unit: 'm', role: 'spec' },
+      {
+        name: 'V_a',
+        value: 0.3,
+        unit: 'V',
+        role: 'choice',
+        designConstraint: { lhs: 'V_a + 0.5*V_b', rhs: ca },
+      },
+      {
+        name: 'V_b',
+        value: 0.3,
+        unit: 'V',
+        role: 'choice',
+        designConstraint: { lhs: 'V_b', rhs: cb },
+      },
+    ],
+    givens: { L: 'L_m', W: 'W_m', id: 'I_b', vds: 'VDD - V_a', vsb: 'V_a', region: 'saturation' },
+    equations: [],
+    checks: [],
+    blocks: [
+      {
+        name: 'sa',
+        doc: sink,
+        params: { vgs_k: 'V_bias', vds_k: 'V_a' },
+        nodes: { d: 'a', g: 'vb', s: 'gnd', b: 'gnd' },
+      },
+      {
+        name: 'fb',
+        doc: follower,
+        params: { W_f: 'W_m', L_f: 'L_m', I_f: 'I_b', vds_f: 'VDD - V_b', vsb_f: 'V_b' },
+        nodes: { d: 'vdd', g: 'in', s: 'b', b: 'gnd' },
+      },
+      {
+        name: 'sb',
+        doc: sink,
+        params: { vgs_k: 'V_bias', vds_k: 'V_b' },
+        nodes: { d: 'b', g: 'vb', s: 'gnd', b: 'gnd' },
+      },
+    ],
+    nodes: { d: 'vdd', g: 'in', s: 'a', b: 'gnd' },
+    levels: { vdd: 'VDD', in: 'V_g', vb: 'V_bias' },
+  } as unknown as SheetDoc;
+}
+
+describe('a pair of node voltages found by a search inside a search', () => {
+  it('lands on the root, and both items say how they were found', () => {
+    // V_b = 0.1 + 0.2*V_a, so V_a + 0.05 + 0.1*V_a = 0.6 gives V_a = 0.5 and V_b = 0.2.
+    const r = runSheet(twoNodes('0.6', '0.1 + 0.2*V_a'), table);
+    expect(r.values.V_a).toBeCloseTo(0.5, 6);
+    expect(r.values.V_b).toBeCloseTo(0.2, 6);
+    const items = (r.items ?? []).filter((i) => i.kind === 'search');
+    for (const i of items)
+      expect(i).toMatchObject({
+        status: 'ok',
+        attributes: { kind: 'search', nested: { outer: 'V_a', inner: 'V_b' } },
+      });
+    expect(describeItem(items[0]).lines).toEqual([
+      'V_a and V_b depend on each other.',
+      'The engine found them by a search inside a search.',
+      'At each value of V_a that it tried, it searched for V_b.',
+    ]);
+  });
+
+  it('proves there is none where both relations move one way across the corners of the two ranges', () => {
+    // V_a + 0.5*V_b is at most 1.35 V across the two ranges, below 3 V, and the walk shows it: the
+    // outer relation rises along the diagonal where both rise, the inner one moves one way along
+    // the other diagonal, and it rises strictly in V_b at the high end of V_a.
+    for (const [rhs, side] of [
+      ['3', 'below'],
+      ['-1', 'above'],
+    ]) {
+      const r = runSheet(twoNodes(rhs, '0.1 + 0.2*V_a'), table);
+      expect(r.verdict?.verdict, rhs).toBe('infeasible');
+      const c = searchCause(r.items, 'V_a');
+      expect(c, rhs).toMatchObject({
+        kind: 'no-solution',
+        data: {
+          stage: 'physical',
+          nested: { inner: 'V_b' },
+          direction: { shown: true, way: 'rising', nested: { inner: 'V_b' } },
+        },
+      });
+      const lines = expectStandard(c);
+      expect(lines).toContain(`It is ${side} zero at both ends, so no solution exists.`);
+      expect(lines).toContain('This holds for every value of V_b that solves its own relation.');
+      expect(lines).toContain('At each value of V_a that the engine tried, it searched for V_b.');
+    }
+  });
+
+  it('is not a proof where the two members move the outer relation opposite ways', () => {
+    // V_a + 0.5*V_b - (V_b - 3) has no root either, but V_b moves it down as V_a moves it up, and
+    // V_b rises with V_a: nothing shows which way it moves along the pair.
+    const r = runSheet(twoNodes('V_b - 3', '0.1 + 0.2*V_a'), table);
+    expect(r.verdict?.verdict).toBe('undetermined');
+    expect(searchCause(r.items, 'V_a')).toMatchObject({
+      kind: 'no-crossing',
+      data: { notProof: 'not-monotonic', direction: { shown: false, reason: { kind: 'opposed' } } },
+    });
+  });
+
+  it('is not a proof where the inner relation is not shown to move one way', () => {
+    // V_b = 0.3 + 0.2*(V_a - 0.45)^2 falls and then rises with V_a, so the inner relation moves
+    // one way along neither diagonal of the two ranges, and the outer search says so.
+    const r = runSheet(twoNodes('3', '0.3 + 0.2*(V_a - 0.45)^2'), table);
+    expect(r.verdict?.verdict).toBe('undetermined');
+    const c = searchCause(r.items, 'V_a');
+    expect(c).toMatchObject({
+      kind: 'no-crossing',
+      data: {
+        direction: {
+          shown: false,
+          reason: {
+            kind: 'nested',
+            inner: 'V_b',
+            step: 'across',
+            why: { kind: 'sign', expr: 'V_a - 0.45' },
+          },
+        },
+      },
+    });
+    const lines = expectStandard(c);
+    expect(lines).toContain(
+      'The engine did not show which way the relation of V_b moves across the physical ranges of V_a and V_b.',
+    );
+    expect(lines).toContain(
+      'The engine needs the sign of V_a - 0.45, and it is not the same at both ends.',
+    );
   });
 });

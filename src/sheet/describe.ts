@@ -1033,8 +1033,60 @@ function proofReasonLines(d: SearchData, r: ProofReason): Line[] {
       return [
         t`The engine kept no record of the ends of this search, so it did not check its direction.`,
       ];
+    case 'nested': {
+      const I = nameText(r.inner);
+      switch (r.step) {
+        case 'range':
+          return [
+            t`${I} is not the voltage of a node, so the engine has no physical range for it.`,
+            t`The engine cannot show that no value of ${I} outside its search range solves the pair.`,
+          ];
+        case 'outside':
+          return [t`The engine found ${I} outside its physical range.`];
+        case 'budget':
+          return [
+            t`The engine reached its calculation limit before it read every corner of the physical ranges of ${U} and ${I}.`,
+          ];
+        case 'corner':
+          return [
+            t`At a corner of the physical ranges of ${U} and ${I}, a device is outside its table or not sized.`,
+          ];
+        case 'across':
+          // The walk of the inner relation as the outer member rises and the inner one moves the
+          // opposite way: its reason is about the outer member.
+          return [
+            t`The engine did not show which way the relation of ${I} moves across the physical ranges of ${U} and ${I}.`,
+            ...(r.why ? proofReasonLines(d, r.why) : []),
+          ];
+        case 'edge':
+          // The walk of the inner relation in the inner member alone: its reason is about it.
+          return r.why
+            ? [
+                t`The engine did not show that the relation of ${I} only rises or only falls with ${I}.`,
+                ...proofReasonLines({ ...d, unknown: r.inner }, r.why),
+              ]
+            : [
+                t`The engine did not show that the relation of ${I} moves strictly with ${I}, so the value of ${I} it found may not be the only one.`,
+              ];
+      }
+    }
   }
 }
+
+/** For the outer search of a pair: that the engine searched for the inner member at each trial
+ *  value of this one. */
+const nestedLines = (d: SearchData): Line[] =>
+  d.nested
+    ? [
+        t`${unknownName(d)} and ${nameText(d.nested.inner)} depend on each other.`,
+        t`At each value of ${unknownName(d)} that the engine tried, it searched for ${nameText(d.nested.inner)}.`,
+        ...(d.nested.swapped
+          ? [
+              t`The engine also searched the pair with ${nameText(d.nested.inner)} outside and ${unknownName(d)} inside, and found nothing that way either.`,
+            ]
+          : []),
+      ]
+    : [];
 
 function noSolutionText(
   c: Extract<Cause, { kind: 'no-solution' | 'no-crossing' | 'none-in-range' }>,
@@ -1068,6 +1120,10 @@ function noSolutionText(
       t`It is ${provedSide(d)} zero at both ends, so no solution exists.`,
     );
     if (d.direction?.shown) {
+      if (d.direction.nested)
+        lines.push(
+          t`This holds for every value of ${nameText(d.direction.nested.inner)} that solves its own relation.`,
+        );
       lines.push(...d.direction.checks.map(checkLine));
       if (d.direction.fullCircuit) lines.push(t`This proof is about the full circuit.`);
     }
@@ -1084,7 +1140,7 @@ function noSolutionText(
   } else if (d.range.from === 'table')
     lines.push(advice(t`Load a table that holds a wider range of lengths.`));
   else if (d.stage === 'sheet') lines.push(advice(t`Widen the search range of ${U}.`));
-  return [...lines, ...setLines(d, ref), ...givenLines(d)];
+  return [...lines, ...setLines(d, ref), ...givenLines(d), ...nestedLines(d)];
 }
 
 /** The simplifications that would separate a set, and where to declare one. None is applied. */
@@ -1197,6 +1253,7 @@ function unevaluableLines(m: SearchData, at: UnevaluableAt): Line[] {
       t`The engine searched ${unknownName(m)} ${span}.`,
       ...relationLine(m),
       t`${relationName(m)} gives no number at any value that the engine tried.`,
+      ...nestedLines(m),
       ...stoppedBy(m, at.points),
     ];
   if (at.where === 'one-point')
@@ -1204,11 +1261,13 @@ function unevaluableLines(m: SearchData, at: UnevaluableAt): Line[] {
       t`${relationName(m)} gives a number only at ${unknownName(m)} = ${quantityText(at.end.x, m.unit)}.`,
       ...relationLine(m),
       t`The engine searched ${unknownName(m)} ${span}.`,
+      ...nestedLines(m),
     ];
   return [
     t`${lhs} crosses ${rhs} between ${quantityText(at.between[0], m.unit)} and ${quantityText(at.between[1], m.unit)}.`,
     ...relationLine(m),
     t`${relationName(m)} gives no number at the values that the engine tried there.`,
+    ...nestedLines(m),
     ...stoppedBy(m, at.points),
   ];
 }
@@ -1225,10 +1284,12 @@ function limitText(d: LimitData, ref?: ItemRef): Line[] {
     ? [
         t`The engine stopped after ${String(d.count)} calculations, because it reached its limit.`,
         t`The last search was for ${unknownName(m)}.`,
+        ...nestedLines(m),
         advice(t`Raise the calculation limit in the solver settings.`),
       ]
     : [
         t`The search for ${unknownName(m)} stopped after ${String(d.count)} trial values, because it reached its limit.`,
+        ...nestedLines(m),
         advice(t`Narrow the search range of ${unknownName(m)}.`),
         ...setLines({ ...m, set: d.set }, ref),
       ];
@@ -2613,7 +2674,11 @@ export function describe(
   { end, design, list }: DescribeOptions = {},
 ): FindingText {
   if (item.status === 'ok')
-    return item.attributes?.kind === 'held' ? heldText(item, item.attributes) : finding('', []);
+    return item.attributes?.kind === 'held'
+      ? heldText(item, item.attributes)
+      : item.attributes?.kind === 'search' && item.attributes.nested
+        ? nestedText(item, item.attributes.nested)
+        : finding('', []);
   // A range end the engine does not calculate: the design point gives no design, and its items say
   // why.
   if (
@@ -2655,6 +2720,18 @@ export function describe(
 
 /** What an item the run held at a given value instead of solving reads. */
 export const HELD_NAME = 'held';
+
+/** What a solved param found in a pair by a search inside a search reads. */
+export const NESTED_NAME = 'nested search';
+
+function nestedText(r: ItemRef, pair: { outer: string; inner: string }): FindingText {
+  const named = (n: string): Line => inBlock(n, r.path, { kind: 'search', path: r.path, name: n });
+  return finding(NESTED_NAME, [
+    t`${named(pair.outer)} and ${named(pair.inner)} depend on each other.`,
+    t`The engine found them by a search inside a search.`,
+    t`At each value of ${named(pair.outer)} that it tried, it searched for ${named(pair.inner)}.`,
+  ]);
+}
 
 function heldText(r: ItemRef, a: Extract<Attributes, { kind: 'held' }>): FindingText {
   const n = inBlock(r.name, r.path, { kind: r.kind, path: r.path, name: r.name });

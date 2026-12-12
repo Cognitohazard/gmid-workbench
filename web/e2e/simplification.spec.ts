@@ -5,8 +5,8 @@ import { addSheet, confirmImport, pickSheet } from './helpers';
 // block's in its row, the engine's reading of each device, the simplified circuit's report in a
 // place of its own, and the declaration a group that did not settle offers, undone in one click.
 
-/** The 5T OTA on the demo device and its p-channel twin, once its verdict is in. */
-async function fiveT(page: Page, verdict = /feasible|non-compliant/) {
+/** A library sheet on the demo device and its p-channel twin, once its verdict is in. */
+async function onSheet(page: Page, verdict = /feasible|non-compliant/, name = '5T OTA') {
   await page.goto('/');
   await page
     .locator('.load input[type=file]')
@@ -14,19 +14,23 @@ async function fiveT(page: Page, verdict = /feasible|non-compliant/) {
   await confirmImport(page);
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, '5T OTA');
+  await pickSheet(sp, name);
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', verdict, {
     timeout: 60_000,
   });
   return sp;
 }
 
+/** The library's two-stage OTA with cascode compensation, whose tail node, output split and
+ *  cascode node form a group of three. */
+const CASCODE_COMP = 'Two-stage OTA, cascode compensation';
+
 test('a declaration on the sheet reads each device, and the simplified circuit is reported apart', async ({
   page,
 }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(String(e)));
-  const sp = await fiveT(page);
+  const sp = await onSheet(page);
   await expect(sp.locator('[data-simplified]')).toHaveCount(0);
   await expect(sp.locator('[data-read-as]')).toHaveCount(0);
 
@@ -103,14 +107,15 @@ test('a declaration on the sheet reads each device, and the simplified circuit i
 test('a group that did not settle offers the simplification that separates it, with undo', async ({
   page,
 }) => {
-  // Constructed: one round for linked unknowns, where the 5T OTA needs two, so its group does not
-  // settle and the engine names the simplification that would separate it.
+  // Constructed: one round for linked unknowns, where the cascode-compensated two-stage OTA's group
+  // of three needs two, so the group does not settle and the engine names the simplification that
+  // would separate it. A pair is a search inside a search, which takes no rounds.
   await page.addInitScript(() =>
     localStorage.setItem('gmid.solver', JSON.stringify({ solveSweeps: 1 })),
   );
-  const sp = await fiveT(page, /undetermined/);
+  const sp = await onSheet(page, /undetermined/, CASCODE_COMP);
   const offer = sp.locator('[data-separate]');
-  await expect(offer).toContainText('V_tail · mir_err did not settle');
+  await expect(offer).toContainText('V_tail · out_share · V_casco did not settle');
   await expect(offer).toContainText(
     'With drain effects ignored and V_DS held at V_GS, they no longer read each other.',
   );
@@ -153,7 +158,7 @@ test('an undetermined map cell set as the design says why in the verdict line', 
   await page.addInitScript(() =>
     localStorage.setItem('gmid.solver', JSON.stringify({ solveSweeps: 1 })),
   );
-  const sp = await fiveT(page, /undetermined/);
+  const sp = await onSheet(page, /undetermined/, CASCODE_COMP);
   await sp.locator('.swsel select').selectOption('gm_id_in');
   await sp.locator('.swsel2 select').selectOption('L_in');
   const cells = sp.locator('[data-sweep-map] .smapc');
@@ -168,7 +173,7 @@ test('an undetermined map cell set as the design says why in the verdict line', 
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
   // In one sentence naming the pair, without the engine's own "the verdict is" lead.
   await expect(sp.locator('[data-verdict-reason] .slead')).toHaveText(
-    'Undetermined at tt: V_tail and mir_err read each other, and the engine could not settle them.',
+    'Undetermined at tt: V_tail, out_share and V_casco read each other, and the engine could not settle them.',
     { timeout: 60_000 },
   );
   // The passes and the last move are the detail, behind "why".

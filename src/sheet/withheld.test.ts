@@ -111,9 +111,10 @@ describe('a failed top-level search withholds what it did not find', () => {
     expect(apart(res)?.provides).toEqual(apart(ref)?.provides);
   });
 
-  it('withholds every member of a set that did not settle, and keeps an unknown found before it', () => {
+  it('withholds both members of a pair that was not found, and keeps an unknown found before it', () => {
     // c is found first (2c = 3); a and b read each other with no common answer in their ranges,
-    // and a reads c. e reads only c, f reads a member.
+    // and a reads c. e reads only c, f reads a member. The pair is searched with b inside a: a's
+    // search finds no crossing, and b, which it searched at each probe, waits on it.
     const doc: SheetDoc = {
       title: 'set',
       polarity: 'n',
@@ -132,13 +133,11 @@ describe('a failed top-level search withholds what it did not find', () => {
       ],
     };
     const res = evaluateSheet(doc, dev);
-    expect(res.solve).toMatchObject({ kind: 'not-settled' });
-    expect(res.solve?.kind === 'not-settled' && [...res.solve.unknowns].sort()).toEqual(['a', 'b']);
+    expect(res.solve).toMatchObject({ kind: 'no-solution', unknown: 'a', because: 'no-crossing' });
     expect(res.values.a).toBeUndefined();
     expect(res.values.b).toBeUndefined();
     expect(res.values.f).toBeUndefined();
-    expect(res.withheld).toMatchObject({ a: 'a', b: 'b' });
-    expect(['a', 'b']).toContain(res.withheld?.f);
+    expect(res.withheld).toMatchObject({ a: 'a', b: 'a', f: 'a' });
     expect(check(res, 'fc')?.status).toBe('na');
     // c landed before the set failed: it, and what reads only it, stay.
     expect(res.values.c).toBeCloseTo(1.5, 6);
@@ -243,21 +242,22 @@ describe('a failed top-level search withholds what it did not find', () => {
   });
 
   it('never says a solved param that was not found is not defined', () => {
-    // A and B read each other through TT too strongly to settle: neither is found. TT reads B, and
-    // has no value because B has none; B is a param of the sheet, defined all along.
+    // A and B read each other through TT, and B = A + 20 lies outside B's range for every A, so
+    // neither is found. TT reads B, and has no value because B has none; B is a param of the
+    // sheet, defined all along.
     const doc: SheetDoc = {
       title: 'not settled',
       polarity: 'n',
       params: [
         { name: 'A', value: 0, min: 0, max: 10, designConstraint: { lhs: 'A + TT', rhs: '5' } },
-        { name: 'B', value: 0, min: 0, max: 10, designConstraint: { lhs: 'B - A', rhs: '-2' } },
+        { name: 'B', value: 0, min: 0, max: 10, designConstraint: { lhs: 'B - A', rhs: '20' } },
       ],
       equations: [{ name: 'TT', expr: 'B/2' }],
       checks: [],
     };
     const res = evaluateSheet(doc, dev);
     expect(res.solve?.kind).toBe('not-settled');
-    expect(res.withheld).toMatchObject({ A: 'A', B: 'B', TT: 'B' });
+    expect(res.withheld).toMatchObject({ A: 'A', B: 'A', TT: 'A' });
     expect(res.warnings.filter((w) => w.rule === 'sheet-undeclared')).toEqual([]);
   });
 
@@ -325,7 +325,7 @@ describe('a failed top-level search withholds what it did not find', () => {
       ]);
   });
 
-  it('keeps a set found together as one beside a param that was not searched', () => {
+  it('keeps a pair found together as one beside a param that was not searched', () => {
     const doc: SheetDoc = {
       title: 'set beside a refused param',
       polarity: 'n',
@@ -342,11 +342,12 @@ describe('a failed top-level search withholds what it did not find', () => {
       Object.fromEntries(
         (res.items ?? []).flatMap((i) =>
           i.kind === 'search' && i.status === 'ok' && i.attributes?.kind === 'search'
-            ? [[i.name, i.attributes.settledInSet]]
+            ? [[i.name, i.attributes.nested]]
             : [],
         ),
       );
-    expect(inSet(evaluateSheet(doc))).toEqual({ A: true, B: true });
+    const pair = { outer: 'A', inner: 'B' };
+    expect(inSet(evaluateSheet(doc))).toEqual({ A: pair, B: pair });
   });
 
   it("says what follows from a refused param in the refusal's words, not a search's", () => {
@@ -606,9 +607,10 @@ describe('a block whose own search fails withholds in its own report', () => {
 });
 
 describe('the verdict after a failure comes from the failure', () => {
-  it('gives no answer for a set of several unknowns that did not settle, its device withheld', () => {
+  it('gives no answer for a pair of unknowns that was not found, its device withheld', () => {
     // a and b read each other with no common answer; the device's current reads a, so the result
-    // after withholding has no device that could have been refused or read off its table.
+    // after withholding has no device that could have been refused or read off its table. The
+    // outer search of the pair finds no crossing, which proves nothing.
     const doc: SheetDoc = {
       title: 'set',
       polarity: 'n',
@@ -623,7 +625,7 @@ describe('the verdict after a failure comes from the failure', () => {
       operatingRange: [{ name: 'lo', set: { L: '0.6e-6' } }],
     };
     const res = evaluateSheet(doc, dev);
-    expect(res.solve).toMatchObject({ kind: 'not-settled' });
+    expect(res.solve).toMatchObject({ kind: 'no-solution', unknown: 'a', endsRead: false });
     expect(res.sizing?.ok).toBe(false);
     expect(res.point).toMatchObject({ sized: false, state: 'no-answer' });
     expect(heldOutcome(res).state).toBe('no-answer');

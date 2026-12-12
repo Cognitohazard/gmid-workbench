@@ -2049,8 +2049,8 @@ export interface SimplifiedReport {
   separatedBy?: SimplificationName[];
   /** How the full circuit's own solved params started: from the simplified circuit's values
    *  (`from`), where it found every one, else from the middle of each range (`middle`); whether the
-   *  full circuit then found them all (`settled`), and the most repetitions a group of them took
-   *  (absent where none reads another). */
+   *  full circuit then found them all (`settled`), and the most repetitions a group of more than
+   *  two took (absent where there is none). */
   start?: {
     from: string[];
     middle: string[];
@@ -2064,8 +2064,9 @@ export interface SimplifiedReport {
      *  beyond its table where that is why. Where any is named, every param started from the
      *  middle of its range. */
     unsized?: { device: string; outside?: OutsideTable }[];
-    /** The params of `from` and `middle` that are members of a group, searched while the others
-     *  of their group are held; a param searched alone reads no held value of its own. */
+    /** The params of `from` and `middle` that are members of a group of more than two, searched
+     *  while the others of their group are held. A param searched alone, and a member of a pair
+     *  (a search inside a search), reads no held value of its own. */
     grouped: string[];
   };
   /** Each device the cost evaluation could not size, by its path (empty for the sheet's own), with
