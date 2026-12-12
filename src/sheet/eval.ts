@@ -101,8 +101,8 @@ import {
   type StructureGate,
   type StructureFinding,
 } from './gate';
-import { relationDirection, type ProofDirection, type ProofLevel } from './proof';
-import { shownWay } from './direction';
+import { relationDirection, type ProofDirection, type ProofLevel, type ProofReason } from './proof';
+import { shownWay, type Shown } from './direction';
 import {
   dcInputs,
   openRanges,
@@ -4239,18 +4239,31 @@ function proofLevel(
 
 /** The direction of `u`'s relation across the stretch its last search read (see walkRelation), and
  *  the params of the node it reads that were found before it. */
-function walkedRelation(
+const walkedRelation = (
   ctx: SolveContext,
   rec: SearchedEnds,
-): { direction: ProofDirection; earlier: readonly string[] } {
+): ReturnType<typeof relationDirection> => walkBetween(ctx, rec.u, rec.u, rec.lo.res, rec.hi.res);
+
+/** The direction of `of`'s relation as `by` rises from the evaluation `lo` to the evaluation `hi`
+ *  (see walkRelation), with `moving` saying how other solved params of the node move meanwhile, and
+ *  the params of the node it reads that are held. */
+function walkBetween(
+  ctx: SolveContext,
+  of: Unknown,
+  by: Unknown,
+  lo: SheetResult,
+  hi: SheetResult,
+  moving?: ReadonlyMap<string, Shown>,
+): ReturnType<typeof relationDirection> {
   const graph = proofGraph(ctx);
   const coverage = ctx.circuit ? coverageOf(ctx) : undefined;
   return relationDirection({
     relations: graph.relations,
     unknowns: graph.unknowns,
-    relation: `c:${rec.u.p.name}`,
-    unknown: `p:${rec.u.p.name}`,
-    level: (path) => proofLevel(ctx, coverage, rec.lo.res, rec.hi.res, path),
+    relation: `c:${of.p.name}`,
+    unknown: `p:${by.p.name}`,
+    level: (path) => proofLevel(ctx, coverage, lo, hi, path),
+    ...(moving ? { moving } : {}),
   });
 }
 
@@ -4325,9 +4338,12 @@ function nestedProofOf(
   inner: Unknown,
   stage: SearchData['stage'],
 ): ProofDirection {
-  const not = (step: 'range' | 'outside' | 'corner' | 'budget' | 'walk'): ProofDirection => ({
+  const not = (
+    step: 'range' | 'outside' | 'corner' | 'budget' | 'across' | 'edge',
+    why?: ProofReason,
+  ): ProofDirection => ({
     shown: false,
-    reason: { kind: 'nested', inner: inner.p.name, step },
+    reason: { kind: 'nested', inner: inner.p.name, step, ...(why ? { why } : {}) },
   });
   if (u.held || inner.held) return { shown: false, reason: { kind: 'held' } };
   if (ctx.depth > 0) return { shown: false, reason: { kind: 'block' } };
@@ -4353,8 +4369,6 @@ function nestedProofOf(
   const c10 = c01 && corner(ohi, ilo);
   const c11 = c10 && corner(ohi, ihi);
   if (!c00 || !c01 || !c10 || !c11) return not(ctx.budget.left <= 0 ? 'budget' : 'corner');
-  const graph = proofGraph(ctx);
-  const coverage = ctx.circuit ? coverageOf(ctx) : undefined;
   const walk = (
     of: Unknown,
     by: Unknown,
@@ -4362,14 +4376,14 @@ function nestedProofOf(
     b: SheetResult,
     innerWay?: 'rising' | 'falling',
   ): ReturnType<typeof relationDirection> =>
-    relationDirection({
-      relations: graph.relations,
-      unknowns: graph.unknowns,
-      relation: `c:${of.p.name}`,
-      unknown: `p:${by.p.name}`,
-      level: (path) => proofLevel(ctx, coverage, a, b, path),
-      ...(innerWay ? { moving: new Map([[`p:${inner.p.name}`, shownWay(innerWay, true)]]) } : {}),
-    });
+    walkBetween(
+      ctx,
+      of,
+      by,
+      a,
+      b,
+      innerWay ? new Map([[`p:${inner.p.name}`, shownWay(innerWay, true)]]) : undefined,
+    );
   const g = rec.lo.g as number;
   const pair = new Set([u.p.name, inner.p.name]);
   /** The proof with the outer relation walked along the diagonal where the inner member moves
@@ -4379,12 +4393,13 @@ function nestedProofOf(
     const outer = walk(u, u, up ? c00 : c01, up ? c11 : c10, way);
     if (!outer.direction.shown) return outer.direction;
     const across = walk(inner, u, up ? c01 : c00, up ? c10 : c11, up ? 'falling' : 'rising');
-    if (!across.direction.shown) return not('walk');
+    if (!across.direction.shown) return not('across', across.direction.reason);
     // The end where the outer relation is nearest zero: the low end where it moves away from zero
     // as the outer member rises, the high end where it moves toward zero.
     const low = g > 0 === (outer.direction.way === 'rising');
     const edge = walk(inner, inner, low ? c00 : c10, low ? c01 : c11);
-    if (!edge.direction.shown || !edge.direction.strict) return not('walk');
+    if (!edge.direction.shown) return not('edge', edge.direction.reason);
+    if (!edge.direction.strict) return not('edge');
     const earlier = [...outer.earlier, ...across.earlier, ...edge.earlier].filter(
       (n) => !pair.has(n),
     );
@@ -5395,7 +5410,7 @@ const NESTED_INNER = new WeakMap<SheetResult, { x: number; slope: number }>();
 /**
  * Which member of a pair is searched outside, and which inside at each of its trial values. A
  * designer selects the voltage of one node and calculates what follows from it, so a member that
- * is a wire's level goes outside, then a member in volts. Between two of a kind, the first in the
+ * is a node voltage goes outside, then a member in volts. Between two of a kind, the first in the
  * search order goes outside.
  */
 function pairRoles(set: readonly Unknown[]): { outer: Unknown; inner: Unknown } {
@@ -5430,7 +5445,31 @@ function nestedPair(
   const first = nestedSearch(ctx, roles, slope, found);
   if (first.ok || first.cause.kind === 'no-solution' || outOfBudget(first.failure)) return first;
   const second = nestedSearch(ctx, { outer: roles.inner, inner: roles.outer }, slope, found);
-  return second.ok || second.cause.kind === 'no-solution' ? second : first;
+  if (second.ok || second.cause.kind === 'no-solution') return second;
+  return { ok: false, res: first.res, ...failOn(swapTried(first.cause)) };
+}
+
+/** A failed outer search of a pair, marked as one whose pair was also searched with the roles
+ *  swapped, which found nothing either (SearchData.nested). */
+function swapTried(c: Cause): Cause {
+  const marked = (d: SearchData): SearchData =>
+    d.nested ? { ...d, nested: { ...d.nested, swapped: true } } : d;
+  switch (c.kind) {
+    case 'no-solution':
+      return { ...c, data: { ...c.data, ...marked(c.data) } };
+    case 'no-crossing':
+      return { ...c, data: { ...c.data, ...marked(c.data) } };
+    case 'none-in-range':
+      return { ...c, data: { ...c.data, ...marked(c.data) } };
+    case 'cannot-evaluate': {
+      const u = c.data.unevaluable;
+      return u ? { ...c, data: { ...c.data, unevaluable: { ...u, member: marked(u.member) } } } : c;
+    }
+    case 'limit':
+      return { ...c, data: { ...c.data, members: c.data.members.map(marked) } };
+    default:
+      return c;
+  }
 }
 
 /** One order of nestedPair: the outer member searched, the inner one at each of its probes. */

@@ -274,8 +274,9 @@ export interface SearchData {
    *  noSolutionCause). Absent where the engine did not look. */
   readonly direction?: ProofDirection;
   /** For the outer member of a pair found by a search inside a search: the inner member, which the
-   *  engine searched for at each trial value of this one. */
-  readonly nested?: { readonly inner: string };
+   *  engine searched for at each trial value of this one, and whether the engine also searched the
+   *  pair with the roles swapped (`swapped`), which found nothing either. */
+  readonly nested?: { readonly inner: string; readonly swapped?: true };
 }
 
 /** What a search that found no solution read: the two ends of the stretch it searched, and how it

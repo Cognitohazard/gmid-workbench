@@ -31,8 +31,8 @@ export interface Settings {
    * relation, read from the sweep's last evaluation, is within its tolerance. On the synthetic
    * device, the library's larger sets settle in two or three sweeps from the middle of each
    * range: each relation reads the other unknowns only through weak second-order effects, so
-   * every sweep shrinks what is left by orders of magnitude. Six leaves a margin without changing
-   * what the number means.
+   * every sweep shrinks what is left by orders of magnitude. No measurement supports the cap of
+   * six for a set of three or more, because the earlier evidence came from pairs.
    *
    * It is a CAP stated before the solve starts, never "until it converges", because that is the
    * line the scope rule draws: a set still moving after this many sweeps depends on itself
