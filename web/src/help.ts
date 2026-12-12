@@ -228,7 +228,7 @@ export const SOLVER_HELP: Readonly<
   solveSweeps: {
     label: 'rounds for linked unknowns',
     unit: '',
-    text: 'How many rounds of one-at-a-time searches a group of solved values that depend on each other gets before the sheet reports that they did not settle.',
+    text: 'How many rounds of one-at-a-time searches a group of three or more solved values that depend on each other gets before the sheet reports that they did not settle. A pair is found by a search inside a search, which takes no rounds.',
   },
   solveEvaluations: {
     label: 'evaluation budget',

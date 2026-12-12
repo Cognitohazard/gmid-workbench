@@ -528,10 +528,11 @@ describe.each(DEVICES)(
      *  group on the full circuit: its params are searched one at a time, and nothing repeats. */
     const REPETITIONS: Record<string, number | undefined> = {
       'multistage/fd-telescopic-ota.json': undefined,
-      'multistage/two-stage-miller-ota.json': 2,
+      // A pair is a search inside a search, which repeats nothing.
+      'multistage/two-stage-miller-ota.json': undefined,
       'multistage/two-stage-cascode-comp-ota.json': 2,
-      'otas/five-transistor-ota.json': 2,
-      'otas/current-mirror-ota.json': 2,
+      'otas/five-transistor-ota.json': undefined,
+      'otas/current-mirror-ota.json': undefined,
       'otas/folded-cascode-ota.json': 3,
       'otas/telescopic-cascode-ota.json': 3,
     };
@@ -614,27 +615,33 @@ describe.each(DEVICES)(
       if (tail.status !== 'failed' || tail.cause.kind !== 'no-crossing') return;
       expect(tail.cause.data.set).toBeUndefined();
       expect(Number(tail.cause.data.ends[1].lhs.toFixed(3))).toBe(simple ? 1.647 : 1.731);
-      // Not found here, so the full circuit starts every search from the middle.
+      // Not found here, so the full circuit starts every search from the middle. The pair is a
+      // search inside a search, which holds neither member while it searches the other.
       expect(s.start).toEqual({
         from: [],
         middle: ['V_tail', 'mir_err'],
         settled: false,
-        grouped: ['V_tail', 'mir_err'],
+        grouped: [],
       });
-      expect(simplifiedText(s).lines).toContain(
-        'On the full circuit, each member of a group was held at the middle of its range until found.',
+      expect(simplifiedText(s).lines.filter((l) => l.startsWith('On the full circuit'))).toEqual(
+        [],
       );
     });
 
     it('names the simplification that would separate a group that does not settle, and applies none', () => {
-      const doc = withValues(fiveT(), { CM_dc: 1.75 });
+      const doc = withValues(sheet('otas/telescopic-cascode-ota.json'), { CM_dc: 1.75 });
       const r = runSheet(doc, tableOf(), undefined, REFS);
       expect(r.simplified).toBeUndefined();
       expect(r.verdict?.verdict).toBe('undetermined');
       const tail = r.items!.find((i) => i.kind === 'search' && i.name === 'V_tail')!;
       expect(tail.status === 'failed' && tail.cause.kind).toBe('no-crossing');
       if (tail.status !== 'failed' || tail.cause.kind !== 'no-crossing') return;
-      expect(tail.cause.data.set?.map((m) => m.unknown)).toEqual(['V_tail', 'mir_err']);
+      expect(tail.cause.data.set?.map((m) => m.unknown)).toEqual([
+        'V_tail',
+        'V_ar',
+        'V_br',
+        'out_share',
+      ]);
       expect(tail.cause.data.separatedBy).toEqual(['no-channel-length-modulation']);
       const lines = describeItem(tail).lines;
       expect(lines).toContain(
@@ -668,8 +675,7 @@ describe.each(DEVICES)(
           from: [],
           middle: ['V_tail', 'mir_err'],
           settled: true,
-          repetitions: 2,
-          grouped: ['V_tail', 'mir_err'],
+          grouped: [],
         },
       });
       const lines = simplifiedText(r.simplified!).lines;
@@ -678,7 +684,6 @@ describe.each(DEVICES)(
         'With the declared simplifications, V_tail and mir_err still read each other.',
         'Declaring drain effects ignored and V_DS held at V_GS on the sheet separates them.',
         'The engine did not search the simplified circuit.',
-        'On the full circuit, each member of a group was held at the middle of its range until found.',
         'The full circuit is solved apart from this.',
       ]);
       for (const l of simplifiedText(r.simplified!).segments)
@@ -746,7 +751,8 @@ describe.each(DEVICES)(
         // Both circuits have a solution; the full one decides, as it does with nothing declared.
         expect(r.values.V_tail).toBeCloseTo(0.866, 3);
         expect(r.verdict?.verdict).toBe('non-compliant');
-        expect(lines).toContain('The full circuit settled in 2 repetitions.');
+        // The pair is a search inside a search, which repeats nothing.
+        expect(lines.filter((l) => /repetition/.test(l))).toEqual([]);
       } else {
         // The simplified circuit has a tail node; the full circuit has none found. Both are said,
         // each about its own circuit, and the verdict is the full circuit's.
@@ -842,16 +848,25 @@ describe('the full circuit held at the simplified values, where its wiring allow
   });
 
   it('names only members of a group in the start sentences', () => {
-    const r = set('otas/current-mirror-ota.json', {}, true);
+    const r = set('otas/telescopic-cascode-ota.json', {}, true);
     const st = r.simplified!.start!;
-    // V_nmir is searched alone: it is in the data, but no sentence says it was held.
-    expect([...st.from, ...st.middle]).toContain('V_nmir');
-    expect(st.grouped).toEqual(['V_tail', 'out_share']);
+    // V_a and V_b are searched alone: they are in the data, but no sentence says they were held.
+    expect([...st.from, ...st.middle]).toEqual(expect.arrayContaining(['V_a', 'V_b']));
+    expect(st.grouped).toEqual(['V_tail', 'V_ar', 'V_br', 'out_share']);
     const held = simplifiedText(r.simplified!).lines.filter((l) =>
       l.startsWith('On the full circuit,'),
     );
     expect(held.length).toBeGreaterThan(0);
-    for (const l of held) expect(l).not.toMatch(/\bV_nmir\b/);
+    for (const l of held) expect(l).not.toMatch(/\bV_a\b|\bV_b\b/);
+  });
+
+  it('names no member of a pair in the start sentences, since a pair holds neither member', () => {
+    const r = set('otas/current-mirror-ota.json', {}, true);
+    expect(r.simplified!.start!.grouped).toEqual([]);
+    const held = simplifiedText(r.simplified!).lines.filter((l) =>
+      l.startsWith('On the full circuit,'),
+    );
+    expect(held).toEqual([]);
   });
 
   it('claims no relation holds where the held evaluation cannot size a device', () => {

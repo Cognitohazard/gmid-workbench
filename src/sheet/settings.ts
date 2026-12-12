@@ -25,16 +25,14 @@ export interface Settings {
    */
   readonly solveTolRel: number;
   /**
-   * How many sweeps a set of solved params that depend on each other gets. One sweep searches
-   * each member in turn, with the others at their current values; the set has settled when every
-   * member's relation, read from the sweep's last evaluation, is within its tolerance. The
-   * library's dependent pairs — a tail node and the split of the pair standing on it, in the 5T
-   * and the two-stage Miller OTA — settle in one sweep at the design point and in two or three
-   * where the hardware is held: each relation reads the other unknown only through a weak
-   * second-order effect, so every sweep shrinks what is left by orders of magnitude. The most any
-   * library case needs is four: the 5T on sky130's low-threshold device, held at 125 C and asked
-   * at the top of its common-mode range. Six leaves that case a margin without changing what the
-   * number means.
+   * How many sweeps a set of more than two solved params that depend on each other gets. A pair
+   * is found by a search inside a search and takes no sweeps. One sweep searches each member in
+   * turn, with the others at their current values; the set has settled when every member's
+   * relation, read from the sweep's last evaluation, is within its tolerance. On the synthetic
+   * device, the library's larger sets settle in two or three sweeps from the middle of each
+   * range: each relation reads the other unknowns only through weak second-order effects, so
+   * every sweep shrinks what is left by orders of magnitude. No measurement supports the cap of
+   * six for a set of three or more, because the earlier evidence came from pairs.
    *
    * It is a CAP stated before the solve starts, never "until it converges", because that is the
    * line the scope rule draws: a set still moving after this many sweeps depends on itself

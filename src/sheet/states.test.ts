@@ -308,40 +308,41 @@ group('the text module builds today’s messages from the data', () => {
   });
 
   it('a member of a set that found nothing where the others stood', () => {
+    // A set of three is settled by sweeps. a = b + 6 finds nothing with b at the middle of its
+    // range, is searched again once b and c have landed at 6, and finds nothing there either.
     const res = evaluateSheet(
       doc([
-        { name: 'a', value: 0, min: 0, max: 10, designConstraint: { lhs: 'a', rhs: 'b + 1' } },
-        { name: 'b', value: 0, min: 0, max: 10, designConstraint: { lhs: 'b', rhs: 'a + 1' } },
+        { name: 'a', value: 0, min: 0, max: 10, designConstraint: { lhs: 'a', rhs: 'b + 6' } },
+        { name: 'b', value: 0, min: 0, max: 10, designConstraint: { lhs: 'b', rhs: 'c + 1' } },
+        { name: 'c', value: 0, min: 0, max: 10, designConstraint: { lhs: 'c', rhs: 'a + 1' } },
       ]),
       dev,
     );
-    const a = search({
-      unknown: 'a',
-      relation: {
-        lhs: 'a',
-        rhs: 'b + 1',
-        field: 'designConstraint',
-        reads: { lhs: ['a'], rhs: ['b'] },
-      },
-    });
-    const b = search({
-      unknown: 'b',
-      relation: {
-        lhs: 'b',
-        rhs: 'a + 1',
-        field: 'designConstraint',
-        reads: { lhs: ['b'], rhs: ['a'] },
-      },
-      given: [{ name: 'a', value: 10 }],
-    });
+    const member = (unknown: string, rhs: string, reads: string) =>
+      search({
+        unknown,
+        relation: {
+          lhs: unknown,
+          rhs,
+          field: 'designConstraint',
+          reads: { lhs: [unknown], rhs: [reads] },
+        },
+      });
+    const a = {
+      ...member('a', 'b + 6', 'b'),
+      given: [
+        { name: 'b', value: 6 },
+        { name: 'c', value: 6 },
+      ],
+    };
     const c: Cause = {
       kind: 'did-not-settle',
       data: {
-        members: [a, b],
+        members: [member('a', 'b + 6', 'b'), member('b', 'c + 1', 'c'), member('c', 'a + 1', 'a')],
         simplifications: [],
         why: {
           kind: 'member',
-          failure: noSolutionCause({ ...b, ...read([0, 0, 11], [10, 10, 11]) }, true),
+          failure: noSolutionCause({ ...a, ...read([0, 0, 12], [10, 10, 12]) }, true),
         },
       },
     };

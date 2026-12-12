@@ -101,7 +101,8 @@ import {
   type StructureGate,
   type StructureFinding,
 } from './gate';
-import { relationDirection, type ProofDirection, type ProofLevel } from './proof';
+import { relationDirection, type ProofDirection, type ProofLevel, type ProofReason } from './proof';
+import { shownWay, type Shown } from './direction';
 import {
   dcInputs,
   openRanges,
@@ -133,7 +134,13 @@ import {
   type WithheldOn,
   withSet,
 } from './states';
-import { outsideMessage, outsideTableMessage, stepsOf, structureMessage } from './describe';
+import {
+  causeMessage,
+  outsideMessage,
+  outsideTableMessage,
+  stepsOf,
+  structureMessage,
+} from './describe';
 import { quantityText, rangeText, sideText } from './quantity';
 import { failOn, solveFailureOf } from './derived';
 import {
@@ -3301,6 +3308,7 @@ function evaluateNode(
   const solvedRun = withSettledInSet(
     withItems(doc, withHeld(doc, solvedRaw)),
     SEARCHED_TOGETHER.get(solving),
+    NESTED_PAIRS.get(solving),
   );
   // A solved param held at a given value is named on the result: its relation was not read.
   const held = doc.params
@@ -4231,18 +4239,31 @@ function proofLevel(
 
 /** The direction of `u`'s relation across the stretch its last search read (see walkRelation), and
  *  the params of the node it reads that were found before it. */
-function walkedRelation(
+const walkedRelation = (
   ctx: SolveContext,
   rec: SearchedEnds,
-): { direction: ProofDirection; earlier: readonly string[] } {
+): ReturnType<typeof relationDirection> => walkBetween(ctx, rec.u, rec.u, rec.lo.res, rec.hi.res);
+
+/** The direction of `of`'s relation as `by` rises from the evaluation `lo` to the evaluation `hi`
+ *  (see walkRelation), with `moving` saying how other solved params of the node move meanwhile, and
+ *  the params of the node it reads that are held. */
+function walkBetween(
+  ctx: SolveContext,
+  of: Unknown,
+  by: Unknown,
+  lo: SheetResult,
+  hi: SheetResult,
+  moving?: ReadonlyMap<string, Shown>,
+): ReturnType<typeof relationDirection> {
   const graph = proofGraph(ctx);
   const coverage = ctx.circuit ? coverageOf(ctx) : undefined;
   return relationDirection({
     relations: graph.relations,
     unknowns: graph.unknowns,
-    relation: `c:${rec.u.p.name}`,
-    unknown: `p:${rec.u.p.name}`,
-    level: (path) => proofLevel(ctx, coverage, rec.lo.res, rec.hi.res, path),
+    relation: `c:${of.p.name}`,
+    unknown: `p:${by.p.name}`,
+    level: (path) => proofLevel(ctx, coverage, lo, hi, path),
+    ...(moving ? { moving } : {}),
   });
 }
 
@@ -4299,8 +4320,114 @@ function oneRoot(ctx: SolveContext, name: string, seen: Set<string>): boolean {
   return earlier.every((e) => oneRoot(ctx, e, next));
 }
 
-function searchStaged(ctx: SolveContext, u: Unknown, also: readonly Unknown[]): Found {
-  const over = (lo: number, hi: number): Found => search(ctx, { ...u, lo, hi }, also);
+/**
+ * Whether the outer search of a pair (see nestedPair), with no crossing and both ends read, proves
+ * that the pair has no solution. It holds where the outer relation, with the inner member solved at
+ * each value of the outer one, is shown to move one way. The engine shows that from the four corners
+ * of the two physical ranges, outer by inner, with the direction walk of proof.ts:
+ *  - the outer relation is monotonic in both members, rising along one diagonal of the corners;
+ *  - the inner relation is monotonic in both members, rising along the other diagonal;
+ *  - the inner relation is strictly monotonic in the inner member at the outer end where the outer
+ *    relation is nearest zero, so the inner root found there is the only one.
+ * Under these, a point where both relations read zero would make the inner relation flat at that
+ * end, which the third condition rules out. Every other condition is proofOf's.
+ */
+function nestedProofOf(
+  ctx: SolveContext,
+  u: Unknown,
+  inner: Unknown,
+  stage: SearchData['stage'],
+): ProofDirection {
+  const not = (
+    step: 'range' | 'outside' | 'corner' | 'budget' | 'across' | 'edge',
+    why?: ProofReason,
+  ): ProofDirection => ({
+    shown: false,
+    reason: { kind: 'nested', inner: inner.p.name, step, ...(why ? { why } : {}) },
+  });
+  if (u.held || inner.held) return { shown: false, reason: { kind: 'held' } };
+  if (ctx.depth > 0) return { shown: false, reason: { kind: 'block' } };
+  if (stage !== 'physical' || u.range.from !== 'wiring')
+    return { shown: false, reason: { kind: 'range' } };
+  const rec = ctx.searchedEnds?.get(u.p.name);
+  if (!rec) return { shown: false, reason: { kind: 'no-record' } };
+  const w = inner.range.wiring?.range;
+  const roots = [rec.lo.inner, rec.hi.inner].map((i) => (i && 'x' in i ? i.x : NaN));
+  if (inner.range.from !== 'wiring' || !w) return not('range');
+  if (!roots.every((y) => y >= w[0] && y <= w[1])) return not('outside');
+  const [olo, ohi] = [rec.lo.x, rec.hi.x];
+  const [ilo, ihi] = w;
+  // The four corners, each one evaluation with both members typed in; one that does not read the
+  // design (a device beyond its table, or refused) leaves the box unread.
+  const corner = (xo: number, xi: number): SheetResult | undefined => {
+    if (ctx.budget.left <= 0) return undefined;
+    const r = evaluateOnce(ctx, { ...ctx.at, [u.p.name]: xo, [inner.p.name]: xi }, ctx.unfound);
+    return outsideIn(r).length || refusedIn(r).length ? undefined : r;
+  };
+  const c00 = corner(olo, ilo);
+  const c01 = c00 && corner(olo, ihi);
+  const c10 = c01 && corner(ohi, ilo);
+  const c11 = c10 && corner(ohi, ihi);
+  if (!c00 || !c01 || !c10 || !c11) return not(ctx.budget.left <= 0 ? 'budget' : 'corner');
+  const walk = (
+    of: Unknown,
+    by: Unknown,
+    a: SheetResult,
+    b: SheetResult,
+    innerWay?: 'rising' | 'falling',
+  ): ReturnType<typeof relationDirection> =>
+    walkBetween(
+      ctx,
+      of,
+      by,
+      a,
+      b,
+      innerWay ? new Map([[`p:${inner.p.name}`, shownWay(innerWay, true)]]) : undefined,
+    );
+  const g = rec.lo.g as number;
+  const pair = new Set([u.p.name, inner.p.name]);
+  /** The proof with the outer relation walked along the diagonal where the inner member moves
+   *  `way` as the outer one rises, or why it fails. */
+  const along = (way: 'rising' | 'falling'): ProofDirection => {
+    const up = way === 'rising';
+    const outer = walk(u, u, up ? c00 : c01, up ? c11 : c10, way);
+    if (!outer.direction.shown) return outer.direction;
+    const across = walk(inner, u, up ? c01 : c00, up ? c10 : c11, up ? 'falling' : 'rising');
+    if (!across.direction.shown) return not('across', across.direction.reason);
+    // The end where the outer relation is nearest zero: the low end where it moves away from zero
+    // as the outer member rises, the high end where it moves toward zero.
+    const low = g > 0 === (outer.direction.way === 'rising');
+    const edge = walk(inner, inner, low ? c00 : c10, low ? c01 : c11);
+    if (!edge.direction.shown) return not('edge', edge.direction.reason);
+    if (!edge.direction.strict) return not('edge');
+    const earlier = [...outer.earlier, ...across.earlier, ...edge.earlier].filter(
+      (n) => !pair.has(n),
+    );
+    const blocked = earlier.find((n) => !oneRoot(ctx, n, new Set(pair)));
+    if (blocked !== undefined) return { shown: false, reason: { kind: 'earlier', name: blocked } };
+    return {
+      ...outer.direction,
+      checks: [...outer.direction.checks, ...across.direction.checks, ...edge.direction.checks],
+      nested: { inner: inner.p.name },
+      ...(!ctx.circuit && declaresSimplification(ctx.doc) ? { fullCircuit: true as const } : {}),
+    };
+  };
+  // The diagonal the inner member moved along between the two ends first; its reason is the one
+  // reported where neither diagonal gives a proof.
+  const first = roots[1] >= roots[0] ? 'rising' : 'falling';
+  const tried = along(first);
+  if (tried.shown) return tried;
+  const other = along(first === 'rising' ? 'falling' : 'rising');
+  return other.shown ? other : tried;
+}
+
+function searchStaged(
+  ctx: SolveContext,
+  u: Unknown,
+  also: readonly Unknown[],
+  nest?: Unknown,
+): Found {
+  const over = (lo: number, hi: number): Found => search(ctx, { ...u, lo, hi }, also, nest);
   const first = over(u.lo, u.hi);
   if (u.range.from !== 'wiring' || !u.range.author) return first;
   const [wlo, whi] = u.range.range;
@@ -4503,6 +4630,9 @@ interface Probe {
   lhs?: number;
   rhs?: number;
   why?: string;
+  /** For the outer search of a pair (see nestedPair): the inner member where its search at this
+   *  probe landed, with the slope it read there, or its search's failure. */
+  inner?: { x: number; slope: number } | { name: string; failure: Cause };
 }
 
 /** How a solve ended. `ok` only for an answer that was reached; every failure carries the last
@@ -4549,8 +4679,8 @@ const outOfBudget = (f: SolveFailure): boolean => f.kind === 'not-settled' && f.
  * of a set searched together; a message says where they stood, because an answer about this
  * unknown is an answer at those values.
  */
-function search(ctx: SolveContext, u: Unknown, also: readonly Unknown[]): Found {
-  const s = searcher(ctx, u, also);
+function search(ctx: SolveContext, u: Unknown, also: readonly Unknown[], nest?: Unknown): Found {
+  const s = searcher(ctx, u, also, nest);
   const { tol } = s;
 
   const found = ends(s);
@@ -4606,7 +4736,11 @@ function search(ctx: SolveContext, u: Unknown, also: readonly Unknown[]): Found 
       noSolutionCause(
         { ...data, ends: stretch, ended: { kind: 'sign' } },
         endsRead,
-        endsRead ? proofOf(ctx, u, also, data.stage) : undefined,
+        endsRead
+          ? nest
+            ? nestedProofOf(ctx, u, nest, data.stage)
+            : proofOf(ctx, u, also, data.stage)
+          : undefined,
       ),
       hi,
     );
@@ -4747,7 +4881,12 @@ interface Step {
   failed?: { ref: ItemRef; cause: Cause };
 }
 
-function searcher(ctx: SolveContext, u: Unknown, also: readonly Unknown[]): Searcher {
+function searcher(
+  ctx: SolveContext,
+  u: Unknown,
+  also: readonly Unknown[],
+  nest?: Unknown,
+): Searcher {
   const name = u.p.name;
   const { solveTolRel, inwardSteps, solveEvaluations } = ctx.settings;
   const tol = solveTolRel * u.span;
@@ -4760,10 +4899,14 @@ function searcher(ctx: SolveContext, u: Unknown, also: readonly Unknown[]): Sear
     last ??= evaluateOnce(ctx, ctx.at, ctx.unfound);
     return { ok: false, res: at?.res ?? last, ...failOn(cause) };
   };
-  const data = (): SearchData => searchDataOf(ctx, u, also);
+  const data = (): SearchData => ({
+    ...searchDataOf(ctx, u, also),
+    ...(nest ? { nested: { inner: nest.p.name } } : {}),
+  });
   const probe = (x: number): Probe | undefined => {
     if (ctx.budget.left <= 0) return undefined;
     probes++;
+    if (nest) return nestedProbe(x);
     const res = evaluateOnce(ctx, { ...ctx.at, [name]: x }, ctx.unfound);
     last = res;
     const { lhs, rhs } = relationSides(u, res);
@@ -4774,6 +4917,26 @@ function searcher(ctx: SolveContext, u: Unknown, also: readonly Unknown[]): Sear
     if (g === undefined && ctx.budget.left <= 0) return undefined;
     return g === undefined ? { x, res, why: whyNot(u, res) } : { x, res, g, lhs, rhs };
   };
+  /** A probe of the outer search of a pair: the inner member searched for with this one at `x`,
+   *  and this relation read where it landed. Where the inner search finds nothing, this relation
+   *  gives no number at `x`, and the probe carries the inner search's failure as the reason. */
+  function nestedProbe(x: number): Probe | undefined {
+    const inner = nest as Unknown;
+    const found = searchStaged({ ...ctx, at: { ...ctx.at, [name]: x } }, inner, [u]);
+    last = found.res;
+    if (!found.ok) {
+      if (outOfBudget(found.failure) || ctx.budget.left <= 0) return undefined;
+      const failure = { name: inner.p.name, failure: found.cause };
+      return { x, res: found.res, why: causeMessage(found.cause), inner: failure };
+    }
+    const { lhs, rhs } = relationSides(u, found.res);
+    const g = lhs === undefined || rhs === undefined ? undefined : lhs - rhs;
+    const at = { x: found.x, slope: found.slope };
+    NESTED_INNER.set(found.res, at);
+    return g === undefined
+      ? { x, res: found.res, why: whyNot(u, found.res), inner: at }
+      : { x, res: found.res, g, lhs, rhs, inner: at };
+  }
   return {
     u,
     doc: ctx.doc,
@@ -4841,8 +5004,24 @@ function failedAt(doc: SheetDoc, res: SheetResult): { ref: ItemRef; cause: Cause
 const unevaluablePoint = (doc: SheetDoc, p: Probe): UnevaluablePoint => ({
   x: p.x,
   reason: p.why ?? '',
-  failed: failedAt(doc, p.res),
+  failed: stoppedAt(doc, p),
 });
+
+/** What stopped a probe that gave no number (failedAt). For the outer search of a pair whose inner
+ *  search found nothing at the probe: the inner member's search item, with that search's cause. The
+ *  probe's evaluation is the inner search's last trial, so an item that failed there says nothing
+ *  about the outer relation. The exception is an inner search whose relation gave no number, which
+ *  the items of its evaluation explain. */
+function stoppedAt(doc: SheetDoc, p: Probe): { ref: ItemRef; cause: Cause }[] {
+  return innerStopped(p) ?? failedAt(doc, p.res);
+}
+
+/** The inner search's failure at a probe of a pair's outer search (see stoppedAt), as the item
+ *  that stopped the probe; undefined where it found the inner member, or gave no number. */
+const innerStopped = (p: Probe): { ref: ItemRef; cause: Cause }[] | undefined =>
+  p.inner && 'failure' in p.inner && p.inner.failure.kind !== 'cannot-evaluate'
+    ? [{ ref: { kind: 'search', path: [], name: p.inner.name }, cause: p.inner.failure }]
+    : undefined;
 
 /** The two ends a search brackets between: the ends of the stated range, each stepped inward to
  *  the nearest point that evaluates where the relation does not evaluate there, with what each
@@ -4863,9 +5042,11 @@ function ends(
   /** Why an end was stepped in: the words of the point that failed, and the read beyond a table
    *  there, where there was one. */
   const stepOf = (why: string, bad: Probe): Step => {
+    const [inner] = innerStopped(bad) ?? [];
+    if (inner) return { reason: why, failed: inner };
     const outside = outsideIn(bad.res)[0];
     if (outside) return { reason: why, outside };
-    const [failed] = failedAt(s.doc, bad.res);
+    const [failed] = stoppedAt(s.doc, bad);
     return { reason: why, ...(failed ? { failed } : {}) };
   };
   if (lo.g === undefined || hi.g === undefined) {
@@ -5222,6 +5403,98 @@ function settle(
   };
 }
 
+/** Where the inner member of a pair landed, by the evaluation of the outer search's probe that
+ *  found it there (see nestedPair). */
+const NESTED_INNER = new WeakMap<SheetResult, { x: number; slope: number }>();
+
+/**
+ * Which member of a pair is searched outside, and which inside at each of its trial values. A
+ * designer selects the voltage of one node and calculates what follows from it, so a member that
+ * is a node voltage goes outside, then a member in volts. Between two of a kind, the first in the
+ * search order goes outside.
+ */
+function pairRoles(set: readonly Unknown[]): { outer: Unknown; inner: Unknown } {
+  const rank = (u: Unknown): number => (u.range.wires?.length ? 0 : u.p.unit === 'V' ? 1 : 2);
+  const [outer, inner] = rank(set[1]) < rank(set[0]) ? [set[1], set[0]] : [set[0], set[1]];
+  return { outer, inner };
+}
+
+/**
+ * Find a pair of solved params that read each other by a search inside a search. The outer member
+ * (pairRoles) is found by the bracketed search of one unknown (searchStaged). At each of its trial
+ * values, the inner member is found by its own bracketed search, and the outer relation is read
+ * where the inner one landed. A sign change of the outer relation across its range, with the inner
+ * member found at both ends, shows that a root exists. Where the inner search finds nothing at a
+ * trial value, the outer relation gives no number there, and the failure names that value and the
+ * inner search's cause. It is never read as no solution. The same sign at both ends proves that no
+ * solution exists only as nestedProofOf allows.
+ *
+ * The inner relation can have a root only across part of the outer range, and the first probes can
+ * all miss it. So where the first order finds nothing and proves nothing, the pair is searched once
+ * more with the roles swapped. Where both orders fail, the first order's failure is reported,
+ * unless the second proves that no solution exists. `found` records the roles of a pair that was
+ * found.
+ */
+function nestedPair(
+  ctx: SolveContext,
+  set: readonly Unknown[],
+  slope: Record<string, number>,
+  found: Map<string, PairNames>,
+): Outcome {
+  const roles = pairRoles(set);
+  const first = nestedSearch(ctx, roles, slope, found);
+  if (first.ok || first.cause.kind === 'no-solution' || outOfBudget(first.failure)) return first;
+  const second = nestedSearch(ctx, { outer: roles.inner, inner: roles.outer }, slope, found);
+  if (second.ok || second.cause.kind === 'no-solution') return second;
+  return { ok: false, res: first.res, ...failOn(swapTried(first.cause)) };
+}
+
+/** A failed outer search of a pair, marked as one whose pair was also searched with the roles
+ *  swapped, which found nothing either (SearchData.nested). */
+function swapTried(c: Cause): Cause {
+  const marked = (d: SearchData): SearchData =>
+    d.nested ? { ...d, nested: { ...d.nested, swapped: true } } : d;
+  switch (c.kind) {
+    case 'no-solution':
+      return { ...c, data: { ...c.data, ...marked(c.data) } };
+    case 'no-crossing':
+      return { ...c, data: { ...c.data, ...marked(c.data) } };
+    case 'none-in-range':
+      return { ...c, data: { ...c.data, ...marked(c.data) } };
+    case 'cannot-evaluate': {
+      const u = c.data.unevaluable;
+      return u ? { ...c, data: { ...c.data, unevaluable: { ...u, member: marked(u.member) } } } : c;
+    }
+    case 'limit':
+      return { ...c, data: { ...c.data, members: c.data.members.map(marked) } };
+    default:
+      return c;
+  }
+}
+
+/** One order of nestedPair: the outer member searched, the inner one at each of its probes. */
+function nestedSearch(
+  ctx: SolveContext,
+  { outer, inner }: { outer: Unknown; inner: Unknown },
+  slope: Record<string, number>,
+  pairs: Map<string, PairNames>,
+): Outcome {
+  const found = searchStaged(ctx, outer, [], inner);
+  if (!found.ok) return found;
+  const landed = NESTED_INNER.get(found.res);
+  if (!landed) throw new Error(`nested search: no inner root recorded for "${outer.p.name}"`);
+  ctx.at[outer.p.name] = found.x;
+  ctx.at[inner.p.name] = landed.x;
+  ctx.seeded?.delete(outer.p.name);
+  ctx.seeded?.delete(inner.p.name);
+  slope[outer.p.name] = found.slope;
+  slope[inner.p.name] = landed.slope;
+  const names = { outer: outer.p.name, inner: inner.p.name };
+  pairs.set(outer.p.name, names);
+  pairs.set(inner.p.name, names);
+  return { ok: true, res: found.res };
+}
+
 /**
  * Resolve one node's solved params — every param carrying a `designConstraint` (a `hold` becomes
  * one where the hardware is held) or a `solveFor`. Each has a relation that must read zero and a
@@ -5234,8 +5507,9 @@ function settle(
  * The node's solved params are grouped by the structural analysis (searchOrder) into sets that
  * read each other, in the order their relations read each other: a device is read one quantity at
  * a time, so a relation that reads a device's gate voltage does not thereby read its current. A
- * set of one is one search, with every earlier set held at the values it landed on; a set of
- * several is settled by a fixed number of sweeps (settle).
+ * set of one is one search, with every earlier set held at the values it landed on; a set of two
+ * is a search inside a search (nestedPair); a larger set is settled by a fixed number of sweeps
+ * (settle).
  * A child's solved params are no unknowns of this node: the child solves them inside every probe
  * of this one, which is exact.
  *
@@ -5438,7 +5712,9 @@ function solveNode(given: NodeRef): SheetResult {
   ]
     .map((names) => names.filter((n) => byName.has(n) || unfound.has(n)))
     .filter((names) => names.length);
-  SEARCHED_TOGETHER.set(given, new Set(plan.filter((names) => names.length > 1).flat()));
+  SEARCHED_TOGETHER.set(given, new Set(plan.filter((names) => names.length > 2).flat()));
+  const pairs = new Map<string, PairNames>();
+  NESTED_PAIRS.set(given, pairs);
   const slope: Record<string, number> = {};
   let sweeps = 0;
   let last: SheetResult | undefined;
@@ -5477,6 +5753,8 @@ function solveNode(given: NodeRef): SheetResult {
         slope[set[0].p.name] = found.slope;
       }
       outcome = found;
+    } else if (set.length === 2) {
+      outcome = nestedPair(ctx, set, slope, pairs);
     } else {
       outcome = settle(ctx, set, slope);
       if (outcome.ok) sweeps = Math.max(sweeps, outcome.sweeps ?? 0);
@@ -5555,26 +5833,44 @@ function solveNode(given: NodeRef): SheetResult {
  *  read it: what a relation's tolerance is taken from (tolOf). */
 const SOLVE_SLOPES = new WeakMap<SheetResult, Readonly<Record<string, number>>>();
 
-/** The node's own solved params its solve searched in a set of several, by the node it solved. */
+/** The node's own solved params its solve settled in a set of more than two, by the node it
+ *  solved. */
 const SEARCHED_TOGETHER = new WeakMap<NodeRef, ReadonlySet<string>>();
 
-/** Each search item of the node's own that was found in a set of several, marked so. */
+/** The node's own solved params its solve found as a pair by a search inside a search, each with
+ *  the pair's outer and inner member, by the node it solved. */
+const NESTED_PAIRS = new WeakMap<NodeRef, ReadonlyMap<string, PairNames>>();
+
+/** A pair's outer and inner member, by name. */
+interface PairNames {
+  readonly outer: string;
+  readonly inner: string;
+}
+
+/** Each search item of the node's own that was found in a set of several, marked with how: settled
+ *  in a set by repetition, or found in a pair by a search inside a search. */
 function withSettledInSet(
   res: SheetResult,
   together: ReadonlySet<string> | undefined,
+  nested: ReadonlyMap<string, PairNames> | undefined,
 ): SheetResult {
-  if (!together?.size || !res.items) return res;
+  if ((!together?.size && !nested?.size) || !res.items) return res;
   return {
     ...res,
-    items: res.items.map((i) =>
-      i.kind === 'search' &&
-      i.path.length === 0 &&
-      i.status === 'ok' &&
-      i.attributes?.kind === 'search' &&
-      together.has(i.name)
+    items: res.items.map((i) => {
+      if (
+        i.kind !== 'search' ||
+        i.path.length !== 0 ||
+        i.status !== 'ok' ||
+        i.attributes?.kind !== 'search'
+      )
+        return i;
+      const pair = nested?.get(i.name);
+      if (pair) return { ...i, attributes: { ...i.attributes, nested: pair } };
+      return together?.has(i.name)
         ? { ...i, attributes: { ...i.attributes, settledInSet: true } }
-        : i,
-    ),
+        : i;
+    }),
   };
 }
 
@@ -5756,8 +6052,10 @@ function withFullCircuit(
       ...(repetitions !== undefined ? { repetitions } : {}),
       ...(read?.refused.length ? { refused: read.refused } : {}),
       ...(read?.unsized ? { unsized: read.unsized } : {}),
+      // A pair is a search inside a search, which starts from neither member's value: only a
+      // member of a larger set is held while another is searched.
       grouped: searchOrder(doc)
-        .filter((set) => set.length > 1)
+        .filter((set) => set.length > 2)
         .flat()
         .filter((n) => own.includes(n)),
     },
