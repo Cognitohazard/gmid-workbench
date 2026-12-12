@@ -102,8 +102,15 @@ const attempt = <T>(run: (s: IDBObjectStore) => IDBRequest<T>): Promise<boolean>
 export function putTable(uid: string, table: DeviceTable, importedAt?: number): Promise<boolean> {
   const record: StoredRecord =
     importedAt === undefined ? { v: 1, table } : { v: 1, table, importedAt };
-  return attempt((s) => s.put(record, uid));
+  savesRunning++;
+  return attempt((s) => s.put(record, uid)).finally(() => savesRunning--);
 }
+
+// Saves asked for that have not yet committed or failed. A page that closes while one runs loses
+// that table, so the page asks before it unloads.
+let savesRunning = 0;
+/** True while a table's save to the store has not yet finished. */
+export const savesPending = (): boolean => savesRunning > 0;
 
 /** Delete one stored table; resolves false when the delete did not commit. */
 export function deleteTable(uid: string): Promise<boolean> {
@@ -130,13 +137,13 @@ function unwrap(raw: unknown): { table: DeviceTable; importedAt?: number } {
 }
 
 /**
- * Every stored table WITH the key it is stored under; [] when storage is empty or
- * unavailable. The key matters: it is the uid of the algorithm that stored the
+ * Every stored table WITH the key it is stored under; [] when storage is empty, and null when it
+ * is unavailable, so a caller never reads an unreadable store as an empty one. The key matters: it is the uid of the algorithm that stored the
  * record, and deletion must target it — a uid recomputed by a newer algorithm can
  * differ, and deleting by the recomputed value would strand the record invisibly.
  */
 export async function loadTables(): Promise<
-  { key: string; table: DeviceTable; importedAt?: number }[]
+  { key: string; table: DeviceTable; importedAt?: number }[] | null
 > {
   try {
     const db = await open();
@@ -150,7 +157,7 @@ export async function loadTables(): Promise<
       db.close();
     }
   } catch {
-    return [];
+    return null;
   }
 }
 

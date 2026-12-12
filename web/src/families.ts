@@ -227,6 +227,9 @@ export interface Registry {
   /** The bench's condition dimensions, as the import screen last left them; absent until the
    *  designer changes them, when the defaults (corner and temperature) apply. */
   dimensions?: ConditionDimension[];
+  /** Table uid → the device name it shows, for each table in `order`, so a table whose save did
+   *  not finish before the page closed can be named on the next start. */
+  names: Record<string, string>;
 }
 
 export const REGISTRY_VERSION = 2;
@@ -240,12 +243,17 @@ export function parseRegistry(raw: unknown): Registry | null {
   const nom = o.nominalByFamily;
   if (nom && typeof nom === 'object' && !Array.isArray(nom))
     for (const [k, v] of Object.entries(nom)) if (typeof v === 'string') nominalByFamily[k] = v;
+  const names: Record<string, string> = {};
+  const nm = o.names;
+  if (nm && typeof nm === 'object' && !Array.isArray(nm))
+    for (const [k, v] of Object.entries(nm)) if (typeof v === 'string') names[k] = v;
   const active = o.active;
   const dimensions = parseDimensions(o.dimensions);
   return {
     order: order as string[],
     active: typeof active === 'number' && Number.isFinite(active) ? Math.trunc(active) : 0,
     nominalByFamily,
+    names,
     ...(dimensions ? { dimensions } : {}),
   };
 }

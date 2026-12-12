@@ -218,3 +218,42 @@ test('retention: a table stored before import dates were recorded restores and s
   await expect(bare.locator('[data-stored-size]')).toHaveText('96\u00a0B');
   await expect(bare.locator('[data-stored-date]')).toHaveText('import date not recorded');
 });
+
+test('retention: a reload while a save runs asks first, and the next start names the table it lost', async ({
+  page,
+}) => {
+  // Hold every table save open while the flag is set: the put never reaches the store, so the
+  // save stays running. The flag lives on the window, so the reloaded page saves normally.
+  await page.addInitScript(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args: Parameters<typeof put>) {
+      if ((window as { holdSaves?: boolean }).holdSaves) return {} as IDBRequest<IDBValidKey>;
+      return put.apply(this, args);
+    };
+  });
+  await page.goto('/');
+  await page.evaluate(() => ((window as { holdSaves?: boolean }).holdSaves = true));
+  await loadDemo(page);
+
+  // The browser asks before it leaves the page; the user leaves anyway.
+  const asked: string[] = [];
+  page.on('dialog', (d) => {
+    asked.push(d.type());
+    void d.accept();
+  });
+  await page.reload();
+  expect(asked).toEqual(['beforeunload']);
+
+  // The table never reached the store: it is named, and it is not on the bench.
+  const note = page.locator('[data-store-unsaved]');
+  await expect(note).toContainText('nmos_demo');
+  await expect(note).toContainText('did not finish');
+  await expect(note).toContainText('Load the file again');
+  expect(await storedKeys(page)).toEqual([]);
+  await expect(page.locator('[data-device]')).toHaveCount(0);
+
+  // Loading the file again stores it, and the note goes.
+  await loadDemo(page);
+  await expect(note).toHaveCount(0);
+  await expect.poll(() => storedKeys(page)).toHaveLength(1);
+});

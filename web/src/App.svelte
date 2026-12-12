@@ -107,6 +107,7 @@
     deleteTable,
     loadTables,
     putTable,
+    savesPending,
     saneTable,
     tableBytes,
     withRecordedFill,
@@ -208,6 +209,7 @@
         active: Math.max(0, kept.indexOf(tables[activeIdx])),
         nominalByFamily,
         dimensions,
+        names: Object.fromEntries(kept.map((d) => [tableUid(d.table), deviceKey(d.table)])),
       });
     }
   });
@@ -301,7 +303,8 @@
   // Position of a table in `tables` — the header and the menus show devices and conditions, but
   // select/overlay/remove still address the flat list.
   const indexOfUid = $derived(new Map(tables.map((d, i) => [tableUid(d.table), i])));
-  void loadTables().then((stored) => {
+  void loadTables().then((held) => {
+    const stored = held ?? [];
     const pos = new Map(bootReg?.order.map((u, i) => [u, i]) ?? []);
     // Records whose stored key is not what the current algorithm computes. The registry names
     // tables by uid in TWO places now (the order, and every designation), so a re-key that
@@ -373,6 +376,15 @@
       }
     }
     storeSkipped = skipped;
+    // A table the registry lists as stored but the store does not hold: its save had not finished
+    // when the page closed. It is named, never shown as present. Unknowable when the store could
+    // not be read at all, so nothing is said then.
+    if (held && bootReg) {
+      const found = new Set([...have, ...held.flatMap((r) => [r.key, tableUid(r.table)])]);
+      storeUnsaved = bootReg.order
+        .filter((u) => !found.has(u))
+        .map((uid) => ({ uid, name: bootReg.names[uid] ?? uid }));
+    }
     // In the same breath as the tables themselves: the save effect fires as soon as `tables`
     // changes below, and it would persist designations that still name the pre-migration uids.
     // A designation whose table did NOT come back is left exactly as it was — it reads as an
@@ -392,6 +404,16 @@
    *  retained is out of sight. */
   type StoreSkip = { key: string; name: string; why: string; importedAt?: number };
   let storeSkipped = $state<StoreSkip[]>([]);
+  /** Tables the last session recorded as stored whose save had not finished when it closed. */
+  let storeUnsaved = $state<{ uid: string; name: string }[]>([]);
+  // A save still running is lost if the page closes now, so the browser asks first.
+  $effect(() => {
+    const ask = (e: BeforeUnloadEvent): void => {
+      if (savesPending()) e.preventDefault();
+    };
+    window.addEventListener('beforeunload', ask);
+    return () => window.removeEventListener('beforeunload', ask);
+  });
   function deleteSkipped(): void {
     for (const s of storeSkipped) void deleteTable(s.key);
     storeSkipped = [];
@@ -543,6 +565,8 @@
     return op.then((ok) => {
       // A record under this key that could not be restored has just been replaced or deleted.
       if (ok) storeSkipped = storeSkipped.filter((s) => s.key !== uid);
+      // A table loaded again and stored is no longer missing.
+      if (ok && stored) storeUnsaved = storeUnsaved.filter((t) => t.uid !== uid);
       if (ok || lastRetention.get(uid) !== seq || (!stored && !hadCopy)) return ok;
       const live = tables.find((x) => tableUid(x.table) === uid);
       if (!live) return ok;
@@ -1264,6 +1288,7 @@
     importError = null;
     storeSkipped = [];
     storeFailed = [];
+    storeUnsaved = [];
   }
 
   // ── Settings: one panel from the ⚙, with Stored data listing everything this browser keeps.
@@ -2226,6 +2251,17 @@
     {storeSkipped.map((s) => `${s.name} (${s.why})`).join(', ')}. The stored
     {storeSkipped.length === 1 ? 'copy is kept as it is' : 'copies are kept as they are'} —
     <button class="btn" onclick={deleteSkipped} data-store-delete>delete</button>
+  </div>
+{/if}
+{#if storeUnsaved.length}
+  <!-- A table recorded as stored that the store does not hold: its save did not finish. -->
+  <div class="qa warning" data-store-unsaved>
+    the save of {storeUnsaved.map((t) => t.name).join(', ')} did not finish before the page closed, so
+    {storeUnsaved.length === 1 ? 'it is' : 'they are'} not on the bench. Load the
+    {storeUnsaved.length === 1 ? 'file' : 'files'} again to keep {storeUnsaved.length === 1
+      ? 'it'
+      : 'them'}.
+    <button class="btn" onclick={() => (storeUnsaved = [])}>dismiss</button>
   </div>
 {/if}
 {#if storeFailed.length}
