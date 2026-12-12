@@ -4325,7 +4325,7 @@ function nestedProofOf(
   inner: Unknown,
   stage: SearchData['stage'],
 ): ProofDirection {
-  const not = (step: 'range' | 'outside' | 'corner' | 'walk'): ProofDirection => ({
+  const not = (step: 'range' | 'outside' | 'corner' | 'budget' | 'walk'): ProofDirection => ({
     shown: false,
     reason: { kind: 'nested', inner: inner.p.name, step },
   });
@@ -4352,7 +4352,7 @@ function nestedProofOf(
   const c01 = c00 && corner(olo, ihi);
   const c10 = c01 && corner(ohi, ilo);
   const c11 = c10 && corner(ohi, ihi);
-  if (!c00 || !c01 || !c10 || !c11) return not('corner');
+  if (!c00 || !c01 || !c10 || !c11) return not(ctx.budget.left <= 0 ? 'budget' : 'corner');
   const graph = proofGraph(ctx);
   const coverage = ctx.circuit ? coverageOf(ctx) : undefined;
   const walk = (
@@ -4993,14 +4993,20 @@ const unevaluablePoint = (doc: SheetDoc, p: Probe): UnevaluablePoint => ({
 });
 
 /** What stopped a probe that gave no number (failedAt). For the outer search of a pair whose inner
- *  search found nothing at the probe, where no item of the evaluation failed: the inner member's
- *  search item, with that search's cause. */
+ *  search found nothing at the probe: the inner member's search item, with that search's cause. The
+ *  probe's evaluation is the inner search's last trial, so an item that failed there says nothing
+ *  about the outer relation. The exception is an inner search whose relation gave no number, which
+ *  the items of its evaluation explain. */
 function stoppedAt(doc: SheetDoc, p: Probe): { ref: ItemRef; cause: Cause }[] {
-  const failed = failedAt(doc, p.res);
-  return !failed.length && p.inner && 'failure' in p.inner
-    ? [{ ref: { kind: 'search', path: [], name: p.inner.name }, cause: p.inner.failure }]
-    : failed;
+  return innerStopped(p) ?? failedAt(doc, p.res);
 }
+
+/** The inner search's failure at a probe of a pair's outer search (see stoppedAt), as the item
+ *  that stopped the probe; undefined where it found the inner member, or gave no number. */
+const innerStopped = (p: Probe): { ref: ItemRef; cause: Cause }[] | undefined =>
+  p.inner && 'failure' in p.inner && p.inner.failure.kind !== 'cannot-evaluate'
+    ? [{ ref: { kind: 'search', path: [], name: p.inner.name }, cause: p.inner.failure }]
+    : undefined;
 
 /** The two ends a search brackets between: the ends of the stated range, each stepped inward to
  *  the nearest point that evaluates where the relation does not evaluate there, with what each
@@ -5021,6 +5027,8 @@ function ends(
   /** Why an end was stepped in: the words of the point that failed, and the read beyond a table
    *  there, where there was one. */
   const stepOf = (why: string, bad: Probe): Step => {
+    const [inner] = innerStopped(bad) ?? [];
+    if (inner) return { reason: why, failed: inner };
     const outside = outsideIn(bad.res)[0];
     if (outside) return { reason: why, outside };
     const [failed] = stoppedAt(s.doc, bad);

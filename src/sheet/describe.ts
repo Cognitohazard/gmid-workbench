@@ -1042,13 +1042,17 @@ function proofReasonLines(d: SearchData, r: ProofReason): Line[] {
           ]
         : r.step === 'outside'
           ? [t`The engine found ${I} outside its physical range.`]
-          : r.step === 'corner'
+          : r.step === 'budget'
             ? [
-                t`At a corner of the physical ranges of ${U} and ${I}, a device is outside its table or not sized.`,
+                t`The engine reached its calculation limit before it read every corner of the physical ranges of ${U} and ${I}.`,
               ]
-            : [
-                t`The engine did not show how the relations of ${U} and ${I} move with the two of them.`,
-              ];
+            : r.step === 'corner'
+              ? [
+                  t`At a corner of the physical ranges of ${U} and ${I}, a device is outside its table or not sized.`,
+                ]
+              : [
+                  t`The engine did not show how the relations of ${U} and ${I} move with the two of them.`,
+                ];
     }
   }
 }

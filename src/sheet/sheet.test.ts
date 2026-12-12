@@ -4130,6 +4130,33 @@ describe('solved params — what the search guarantees', () => {
     });
   });
 
+  it('names the inner search, not an equation that fails at its last trial value, as what stopped the outer one', () => {
+    // TT = sqrt(5 - B) gives no number at the high end of B's range, where the inner search ends.
+    // A's relation does not read TT: what stops A is that no B solves B's relation.
+    const res = evaluateSheet(
+      {
+        title: 'pair',
+        polarity: 'n',
+        params: [
+          { name: 'A', value: 0, min: 0, max: 10, designConstraint: { lhs: 'A + B/2', rhs: '5' } },
+          { name: 'B', value: 0, min: 0, max: 10, designConstraint: { lhs: 'B - A', rhs: '20' } },
+        ],
+        equations: [{ name: 'TT', expr: 'sqrt(5 - B)' }],
+        checks: [],
+      },
+      dev,
+    );
+    const a = res.items?.find((i) => i.kind === 'search' && i.name === 'A');
+    const at =
+      a?.status === 'failed' && a.cause.kind === 'cannot-evaluate'
+        ? a.cause.data.unevaluable?.at
+        : undefined;
+    const points = at?.where === 'nowhere' ? at.points : [];
+    expect(points).toHaveLength(3);
+    for (const p of points) expect(p.failed.map((f) => f.ref.name)).toEqual(['B']);
+    expect(a && describeItem(a).lines.join(' ')).not.toMatch(/TT/);
+  });
+
   it('takes a root that sits on an end of the range, a rounding error to the wrong side, as the root', () => {
     // x + 0.2 - 0.3 reads 5.6e-17 at x = 0.1, the same sign as at the other end: the sign test
     // alone calls that no solution. Within its tolerance of zero by the slope there, it is the root.
