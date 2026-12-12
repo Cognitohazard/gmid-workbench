@@ -9,15 +9,7 @@ import { evaluateSheet, runSheet, withParams } from './index';
 import { resolvedSheet } from './resolve';
 import { levelEligibility, setReads } from './validate';
 import { legacyFeasible, legacyPointState } from './derived';
-import {
-  causeFits,
-  heldVerdictOf,
-  isComplete,
-  setOf,
-  verdictOf,
-  type Cause,
-  type Item,
-} from './states';
+import { causeFits, heldVerdictOf, isComplete, setOf, verdictOf, type Item } from './states';
 import { describe as describeItem, standardProblems, VERDICT_WORDS, verdictText } from './describe';
 import { FINDING_CAUSES } from './items';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -647,42 +639,50 @@ describe('a block that is not evaluated', () => {
   });
 });
 
-describe('a member of a set whose search failed where the others were held', () => {
-  it('fails with its own cause and its set, and the others of the set wait on it', () => {
+describe('a pair found by a search inside a search, with no solution in its range', () => {
+  it('fails on the outer member with its own cause, says how it searched, and the inner member waits on it', () => {
     const d = withParams(namedEnds(sheet('otas/five-transistor-ota.json')), { CM_dc: 1.75 });
     const res = runSheet(d, table, undefined, REFS);
     const search = (n: string): Item | undefined =>
       res.items?.find((i) => i.kind === 'search' && i.path.length === 0 && i.name === n);
     const tail = search('V_tail');
     expect(tail?.status).toBe('failed');
-    if (tail?.status !== 'failed') return;
-    expect(tail.cause.kind).not.toBe('did-not-settle');
-    expect(setOf(tail.cause)?.map((m) => m.unknown)).toEqual(['V_tail', 'mir_err']);
+    if (tail?.status !== 'failed' || tail.cause.kind !== 'no-crossing') {
+      expect(tail).toMatchObject({ cause: { kind: 'no-crossing' } });
+      return;
+    }
+    expect(setOf(tail.cause)).toBeUndefined();
+    expect(tail.cause.data.nested).toEqual({ inner: 'mir_err' });
     expect(search('mir_err')).toMatchObject({
       status: 'withheld',
-      on: [{ kind: 'search', name: 'V_tail', cause: tail.cause.kind }],
+      on: [{ kind: 'search', name: 'V_tail', cause: 'no-crossing' }],
     });
     const lines = describeItem(tail).lines;
     expect(lines).toContain('V_tail and mir_err depend on each other.');
-    expect(lines.some((l) => /^The engine held mir_err at .* during this search\.$/.test(l))).toBe(
-      true,
+    expect(lines).toContain(
+      'At each value of V_tail that the engine tried, it searched for mir_err.',
     );
-    // Today's fields read it as the set not settling.
-    expect(res.solve).toMatchObject({ kind: 'not-settled', why: 'member' });
+    expect(res.solve).toMatchObject({ kind: 'no-solution', unknown: 'V_tail' });
     expect(res.verdict?.verdict).toBe('undetermined');
     expectSame(res);
   });
 
-  it('is never read as proof that the design has none', () => {
+  it('is not a proof where the inner member has no physical range', () => {
+    // mir_err is a current ratio, not a node voltage, so the engine searched only its range on the
+    // sheet. A root of the pair outside that range is not ruled out.
     const d = withParams(namedEnds(sheet('otas/five-transistor-ota.json')), { CM_dc: 1.75 });
     const res = runSheet(d, table, undefined, REFS);
     const tail = res.items?.find((i) => i.name === 'V_tail' && i.status === 'failed');
-    if (tail?.status !== 'failed' || tail.cause.kind !== 'no-crossing') return;
-    const proved: Cause = {
-      kind: 'no-solution',
-      data: { ...tail.cause.data, shown: 'monotonic' },
-    };
-    expect(verdictOf([{ ...tail, cause: proved }]).verdict).toBe('undetermined');
+    expect(tail).toMatchObject({
+      cause: {
+        kind: 'no-crossing',
+        data: {
+          notProof: 'not-monotonic',
+          direction: { shown: false, reason: { kind: 'nested', inner: 'mir_err', step: 'range' } },
+        },
+      },
+    });
+    expect(verdictOf(tail ? [tail] : []).verdict).toBe('undetermined');
   });
 });
 

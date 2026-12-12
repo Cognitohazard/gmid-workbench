@@ -14,20 +14,32 @@ import { analyzeStructure, searchOrder } from './structure';
 import type { Item } from './states';
 import { engineSolved, holds, type SheetDoc } from './types';
 
-/** How the engine found each of the sheet's own solved params that it found: in a set of several
- *  (true) or by one search of its own (false). */
-const settled = (items: readonly Item[] | undefined): Record<string, boolean> =>
+/** How the engine found each of the sheet's own solved params that it found: by one search of its
+ *  own, in a pair by a search inside a search, or in a larger set settled by repetition. */
+type FoundBy = 'alone' | 'nested' | 'set';
+const settled = (items: readonly Item[] | undefined): Record<string, FoundBy> =>
   Object.fromEntries(
     (items ?? []).flatMap((i) =>
       i.kind === 'search' && !i.path.length && i.status === 'ok' && i.attributes?.kind === 'search'
-        ? [[i.name, i.attributes.settledInSet]]
+        ? [
+            [
+              i.name,
+              i.attributes.nested ? 'nested' : i.attributes.settledInSet ? 'set' : 'alone',
+            ] as const,
+          ]
         : [],
     ),
   );
 
-/** What `settled` reads for those of `names` the sets say: in a set of several or not. */
-const expected = (sets: string[][], names: readonly string[]): Record<string, boolean> =>
-  Object.fromEntries(names.map((n) => [n, sets.some((s) => s.length > 1 && s.includes(n))]));
+/** What `settled` reads for those of `names` the sets say: a pair is nested, a larger set settled
+ *  by repetition, and anything else searched alone. */
+const expected = (sets: string[][], names: readonly string[]): Record<string, FoundBy> =>
+  Object.fromEntries(
+    names.map((n) => {
+      const size = sets.find((s) => s.includes(n))?.length ?? 1;
+      return [n, size === 2 ? 'nested' : size > 2 ? 'set' : 'alone'];
+    }),
+  );
 
 /** The document the engine evaluates at the design point: resolved, diodes read from the wires. */
 const evaluated = (doc: SheetDoc): SheetDoc => structuralDiodes(resolvedSheet(doc, REFS).doc);

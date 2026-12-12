@@ -2787,9 +2787,18 @@
   // The read-only field's tooltip: which mechanism owns the number, or that there is none.
   const solvedHelp = (p: SheetVar): string | undefined => {
     if (notFound(p)) return itemTitle(valueItem(p.name)) ?? CONTROL_HELP.constraintNotMet;
-    if (torn(p)) return CONTROL_HELP.solvedParam;
-    if (!isConstrained(p)) return undefined;
-    return CONTROL_HELP.constrainedParam;
+    // A param found in a pair by a search inside a search says so, in the core's words.
+    const item = valueItem(p.name);
+    const how =
+      item?.status === 'ok' && item.attributes?.kind === 'search' && item.attributes.nested
+        ? findingLines(describeItem(item)).map(lineText).join(' ')
+        : '';
+    const own = torn(p)
+      ? CONTROL_HELP.solvedParam
+      : isConstrained(p)
+        ? CONTROL_HELP.constrainedParam
+        : undefined;
+    return how ? (own ? `${own}\n\n${how}` : how) : own;
   };
 
   // Params group by role when ANY carries one (spec = the requirement, choice = the design knobs);

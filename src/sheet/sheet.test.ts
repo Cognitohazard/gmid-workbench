@@ -3601,47 +3601,68 @@ describe('constrained params — a one-unknown search inside the stated range', 
     expect(Math.abs(res.values.y - (2 + 0.01 * x))).toBeLessThanOrEqual(1e-5);
   });
 
-  it('reports a pair too strongly dependent to settle, naming both and the last move', () => {
-    // x - (c*x - s*y + 1) and y - (s*x + c*y + 1), with c = 0.9 cos 0.9 and s = 0.9 sin 0.9, have
-    // one answer — x = (1 - c - s)/((1 - c)^2 + s^2), y = (1 - c + s)/((1 - c)^2 + s^2) — but each
-    // one-unknown search moves its own unknown by s/(1 - c), about 1.6 times the other's last move,
-    // so the sweeps grow instead of settling. Outcome 3: the members did not settle, never a
-    // value presented as an answer. (The substitution solver this engine replaced converged this
-    // pair; repeating one-unknown searches a fixed number of times does not, and says so.)
-    const C = 0.9 * Math.cos(0.9);
-    const S = 0.9 * Math.sin(0.9);
-    const doc: SheetDoc = {
-      title: 'rotating',
-      polarity: 'n',
-      params: [
-        { name: 'x', value: 3, min: -1000, max: 1000, unit: 'V', solveFor: 'fx' },
-        { name: 'y', value: -2, min: -1000, max: 1000, unit: 'V', solveFor: 'fy' },
-      ],
-      equations: [
-        { name: 'fx', expr: `${C}*x - ${S}*y + 1` },
-        { name: 'fy', expr: `${S}*x + ${C}*y + 1` },
-      ],
-      checks: [],
-    };
-    const res = evaluateSheet(doc, dev);
+  /** x - (c*x - s*y + 1) and y - (s*x + c*y + 1), with c = 0.9 cos 0.9 and s = 0.9 sin 0.9, and
+   *  where `z` is set, a third param z = 1 + 0.001*y that y reads by 0.001*z. Each one-unknown
+   *  search moves its own unknown by s/(1 - c), about 1.6 times the other's last move, so repeated
+   *  sweeps grow instead of settling. */
+  const C = 0.9 * Math.cos(0.9);
+  const S = 0.9 * Math.sin(0.9);
+  const rotating = (z: boolean): SheetDoc => ({
+    title: 'rotating',
+    polarity: 'n',
+    params: [
+      { name: 'x', value: 3, min: -1000, max: 1000, unit: 'V', solveFor: 'fx' },
+      { name: 'y', value: -2, min: -1000, max: 1000, unit: 'V', solveFor: 'fy' },
+      ...(z ? [{ name: 'z', value: 0, min: -1000, max: 1000, unit: 'V', solveFor: 'fz' }] : []),
+    ],
+    equations: [
+      { name: 'fx', expr: `${C}*x - ${S}*y + 1` },
+      { name: 'fy', expr: `${S}*x + ${C}*y + 1${z ? ' + 0.001*z' : ''}` },
+      ...(z ? [{ name: 'fz', expr: '1 + 0.001*y' }] : []),
+    ],
+    checks: [],
+  });
+
+  it('finds a pair that repeated sweeps cannot settle by a search inside a search, and says so', () => {
+    // The pair has one answer, x = (1 - c - s)/((1 - c)^2 + s^2) and y = (1 - c + s)/((1 - c)^2 +
+    // s^2). For each x, y's relation has one root, and x's relation read there is linear in x, so
+    // the outer search brackets it. Each relation holds to its tolerance, 1e-6 of its 2 kV range.
+    const res = evaluateSheet(rotating(false), dev);
+    expect(res.warnings.filter((w) => w.rule === 'sheet-solve')).toEqual([]);
+    expect(res.feasible).toBe(true);
+    const det = (1 - C) ** 2 + S ** 2;
+    const [x, y] = [(1 - C - S) / det, (1 - C + S) / det];
+    const tol = SOLVE_TOL_REL * 2000;
+    expect(Math.abs(res.values.x - (C * res.values.x - S * res.values.y + 1))).toBeLessThan(tol);
+    expect(Math.abs(res.values.y - (S * res.values.x + C * res.values.y + 1))).toBeLessThan(tol);
+    expect(Math.abs(res.values.x - x)).toBeLessThan(10 * tol);
+    expect(Math.abs(res.values.y - y)).toBeLessThan(10 * tol);
+    // Both search items carry the pair: x outside, y inside, as the document lists them.
+    const nested = res.items
+      ?.filter((i) => i.kind === 'search')
+      .map((i) => (i.status === 'ok' && i.attributes?.kind === 'search' ? i.attributes : i));
+    expect(nested).toEqual([
+      expect.objectContaining({ settledInSet: false, nested: { outer: 'x', inner: 'y' } }),
+      expect.objectContaining({ settledInSet: false, nested: { outer: 'x', inner: 'y' } }),
+    ]);
+  });
+
+  it('reports a set of three too strongly dependent to settle, naming them and the last move', () => {
+    // A set of more than two is settled by repeated sweeps. These grow instead of settling.
+    // Outcome 3: the members did not settle, never a value presented as an answer.
+    const res = evaluateSheet(rotating(true), dev);
     expect(res.feasible).toBe(false);
     const solve = res.warnings.filter((w) => w.rule === 'sheet-solve').map((w) => w.message);
+    const range = `\\[−1\u00a0kV, 1\u00a0kV\\]`;
     expect(solve).toEqual([
       expect.stringMatching(
         new RegExp(
-          `^solved params "x" in \\[−1\u00a0kV, 1\u00a0kV\\] and "y" in \\[−1\u00a0kV, 1\u00a0kV\\] did not ` +
+          `^solved params "x" in ${range}, "y" in ${range} and "z" in ${range} did not ` +
             `settle in ${SOLVE_SWEEPS} sweeps: in the last one ` +
-            `[xy] still moved by \\S+\u00a0V — they depend on each other too strongly`,
+            `[xyz] still moved by \\S+\u00a0V — they depend on each other too strongly`,
         ),
       ),
     ]);
-    // The answer exists, inside both ranges; it is the method that did not reach it, which is what
-    // the message says — so this is outcome 3, never "no solution".
-    const det = (1 - C) ** 2 + S ** 2;
-    const [x, y] = [(1 - C - S) / det, (1 - C + S) / det];
-    expect([Math.abs(x) < 1000, Math.abs(y) < 1000]).toEqual([true, true]);
-    expect(Math.abs(x - (C * x - S * y + 1))).toBeLessThan(1e-12);
-    expect(Math.abs(y - (S * x + C * y + 1))).toBeLessThan(1e-12);
   });
 
   /** A parent's design constraint over a child's: P + c__Q = 1 above, Q = A/2 below, A wired by the
@@ -3729,15 +3750,11 @@ describe('constrained params — a one-unknown search inside the stated range', 
     expect(res.verdict?.verdict).toBe('undetermined');
   });
 
-  it('reports a set whose member reads its own param only through another as not settling — never as no solution', () => {
-    // The pair x = 4, e = 8 exists, and the solver this one replaced found it by solving e inside
-    // every probe of x. Here each member is searched with its own relation: x is constrained by
-    // y = T, but y = fe - x + 1 = 0.5*e + 1 does not move with x while e stands still — it reads x
-    // only through e. So x's search, with e at the middle of its range, finds a relation that
-    // does not depend on x. Where x was searched depended on where e happened to stand, so the
-    // outcome is the SET not settling (with x's reason, and e's value, inside it), not x having
-    // no solution. Pairing x with e's relation and e with x's would settle it; the pairing is the
-    // author's.
+  it('finds a pair whose member reads its own param only through the other, by solving the other at each probe', () => {
+    // x is constrained by y = T, but y = fe - x + 1 = 0.5*e + 1 does not move with x while e
+    // stands still: it reads x only through e. A search of x with e held finds a relation that
+    // does not depend on x. The pair is searched as a search inside a search: e = 2x at each probe
+    // of x, so y = x + 1 = 5 gives x = 4 and e = 8.
     const doc: SheetDoc = {
       title: 'both',
       polarity: 'n',
@@ -3753,12 +3770,10 @@ describe('constrained params — a one-unknown search inside the stated range', 
       checks: [],
     };
     const res = evaluateSheet(doc, dev);
-    expect(res.feasible).toBe(false);
-    expect(res.warnings.filter((w) => w.rule === 'sheet-solve').map((w) => w.message)).toEqual([
-      expect.stringMatching(
-        /^solved params "x" in \[0, 10\] and "e" in \[0, 20\] did not settle: solved param "x" is not determined by its relation: y - \(T\) reads 1 at both ends of \[0, 10\] and at its middle — it does not appear to depend on x, so no value of it is singled out \(searched with e = 10\)$/,
-      ),
-    ]);
+    expect(res.warnings.filter((w) => w.rule === 'sheet-solve')).toEqual([]);
+    expect(res.feasible).toBe(true);
+    expect(res.values.x).toBeCloseTo(4, 5);
+    expect(res.values.e).toBeCloseTo(8, 5);
   });
 });
 
@@ -4030,11 +4045,11 @@ describe('solved params — what the search guarantees', () => {
       }
   });
 
-  it('reports a member that finds nothing inside a set as the set not settling, in either document order', () => {
+  it('finds a pair whose inner member has a root over part of the outer range only, in either document order', () => {
     // a = 2b - 1.5 and b = 0.8 + 0.1a have one answer inside both ranges (a = 0.125, b = 0.8125).
-    // With a listed first, a is searched with b at the middle of its range and finds no root; with
-    // b first, the sweeps contract by 0.2 each and run out. Neither says a has no solution: both
-    // are the set not settling, because where a was searched depended on where b stood.
+    // With b outside, a's relation has a root only for b from 0.75 to 1: the low end of b's range
+    // gives no number, and the search steps in from it to where a is found. With a outside, b is
+    // found at every probe. Both orders land on the answer.
     const a = {
       name: 'a',
       value: 0,
@@ -4057,15 +4072,62 @@ describe('solved params — what the search guarantees', () => {
         { title: 'pair', polarity: 'n', params, equations: [], checks: [] },
         dev,
       );
-      expect(res.feasible).toBe(false);
-      const solve = res.warnings.filter((w) => w.rule === 'sheet-solve').map((w) => w.message);
-      expect(solve).toHaveLength(1);
-      expect(solve[0]).toMatch(
-        new RegExp(
-          `^solved params "${params[0].name}" in \\[0, 1\\] and "${params[1].name}" in \\[0, 1\\] did not settle`,
-        ),
-      );
+      expect(res.warnings.filter((w) => w.rule === 'sheet-solve')).toEqual([]);
+      expect(res.feasible).toBe(true);
+      expect(Math.abs(res.values.a - 0.125)).toBeLessThan(1e-5);
+      expect(Math.abs(res.values.b - 0.8125)).toBeLessThan(1e-5);
     }
+  });
+
+  it('says where and why the inner search of a pair found nothing, and never calls it no solution', () => {
+    // B = A + 20 lies above B's range for every A, so the search for B finds nothing at each trial
+    // value of A, and A's relation gives no number there. With the roles swapped, A = B - 20 lies
+    // below A's range for every B. The first order's failure is reported.
+    const res = evaluateSheet(
+      {
+        title: 'pair',
+        polarity: 'n',
+        params: [
+          { name: 'A', value: 0, min: 0, max: 10, designConstraint: { lhs: 'A + B/2', rhs: '5' } },
+          { name: 'B', value: 0, min: 0, max: 10, designConstraint: { lhs: 'B - A', rhs: '20' } },
+        ],
+        equations: [],
+        checks: [],
+      },
+      dev,
+    );
+    expect(res.verdict?.verdict).toBe('undetermined');
+    const a = res.items?.find((i) => i.kind === 'search' && i.name === 'A');
+    expect(a).toMatchObject({
+      status: 'failed',
+      cause: {
+        kind: 'cannot-evaluate',
+        data: { unevaluable: { member: { nested: { inner: 'B' } }, at: { where: 'nowhere' } } },
+      },
+    });
+    const at =
+      a?.status === 'failed' && a.cause.kind === 'cannot-evaluate'
+        ? a.cause.data.unevaluable?.at
+        : undefined;
+    const points = at?.where === 'nowhere' ? at.points : [];
+    expect(points.map((p) => p.x)).toEqual([0, 5, 10]);
+    for (const p of points)
+      expect(p.failed).toEqual([
+        {
+          ref: { kind: 'search', path: [], name: 'B' },
+          cause: expect.objectContaining({ kind: 'none-in-range' }),
+        },
+      ]);
+    expect(a && describeItem(a).lines).toEqual(
+      expect.arrayContaining([
+        'At each value of A that the engine tried, it searched for B.',
+        'At A = 0, 5 and 10, no value of B from 0 to 10 makes the left side equal to the right side.',
+      ]),
+    );
+    expect(res.items?.find((i) => i.kind === 'search' && i.name === 'B')).toMatchObject({
+      status: 'withheld',
+      on: [{ kind: 'search', name: 'A', cause: 'cannot-evaluate' }],
+    });
   });
 
   it('takes a root that sits on an end of the range, a rounding error to the wrong side, as the root', () => {

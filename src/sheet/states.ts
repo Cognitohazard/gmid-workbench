@@ -273,6 +273,9 @@ export interface SearchData {
    *  stretch, shown with the table checks it rests on, or not shown with the first reason (see
    *  noSolutionCause). Absent where the engine did not look. */
   readonly direction?: ProofDirection;
+  /** For the outer member of a pair found by a search inside a search: the inner member, which the
+   *  engine searched for at each trial value of this one. */
+  readonly nested?: { readonly inner: string };
 }
 
 /** What a search that found no solution read: the two ends of the stretch it searched, and how it
@@ -524,6 +527,9 @@ export type Attributes =
       /** Found in a set of several solved params that read each other, settled by repetition;
        *  false where it was found by one search of its own. */
       readonly settledInSet: boolean;
+      /** Found as one of a pair of solved params that read each other, by a search inside a
+       *  search: at each trial value of `outer`, the engine searched for `inner`. */
+      readonly nested?: { readonly outer: string; readonly inner: string };
     }
   | {
       readonly kind: 'requirement';

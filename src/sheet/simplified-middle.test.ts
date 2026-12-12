@@ -28,10 +28,11 @@ describe.each([
   const REPETITIONS: Record<string, number | undefined> = {
     // Its params are searched one at a time on the full circuit: no group, nothing repeated.
     'multistage/fd-telescopic-ota.json': undefined,
-    'multistage/two-stage-miller-ota.json': 2,
+    // A pair is a search inside a search, which repeats nothing.
+    'multistage/two-stage-miller-ota.json': undefined,
     'multistage/two-stage-cascode-comp-ota.json': 2,
-    'otas/five-transistor-ota.json': 2,
-    'otas/current-mirror-ota.json': 2,
+    'otas/five-transistor-ota.json': undefined,
+    'otas/current-mirror-ota.json': undefined,
     'otas/folded-cascode-ota.json': 3,
     'otas/telescopic-cascode-ota.json': 3,
   };
