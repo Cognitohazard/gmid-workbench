@@ -57,12 +57,13 @@ export type ProofReason =
   /** The search is the outer one of a pair, with `inner` found at each of its trial values, and
    *  the proof over the pair failed at `step`: the engine read no physical range for the inner
    *  member (`range`), the inner member was found outside that range (`outside`), a corner of the
-   *  two ranges does not read the design (`corner`), or the walk did not show how the two
+   *  two ranges does not read the design (`corner`), the evaluations ran out before every corner
+   *  was read (`budget`), or the walk did not show how the two
    *  relations move with the two members (`walk`). */
   | {
       readonly kind: 'nested';
       readonly inner: string;
-      readonly step: 'range' | 'outside' | 'corner' | 'walk';
+      readonly step: 'range' | 'outside' | 'corner' | 'budget' | 'walk';
     };
 
 /** A relation's direction in its unknown, as a failed search records it: shown rising or falling,
