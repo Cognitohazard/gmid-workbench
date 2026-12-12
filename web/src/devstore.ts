@@ -138,9 +138,10 @@ function unwrap(raw: unknown): { table: DeviceTable; importedAt?: number } {
 
 /**
  * Every stored table WITH the key it is stored under; [] when storage is empty, and null when it
- * is unavailable, so a caller never reads an unreadable store as an empty one. The key matters: it is the uid of the algorithm that stored the
- * record, and deletion must target it — a uid recomputed by a newer algorithm can
- * differ, and deleting by the recomputed value would strand the record invisibly.
+ * is unavailable, so a caller never reads an unreadable store as an empty one. The key matters:
+ * it is the uid of the algorithm that stored the record, and deletion must target it — a uid
+ * recomputed by a newer algorithm can differ, and deleting by the recomputed value would strand
+ * the record invisibly.
  */
 export async function loadTables(): Promise<
   { key: string; table: DeviceTable; importedAt?: number }[] | null

@@ -257,3 +257,32 @@ test('retention: a reload while a save runs asks first, and the next start names
   await expect(note).toHaveCount(0);
   await expect.poll(() => storedKeys(page)).toHaveLength(1);
 });
+
+test('retention: an unreadable record beside a stored table does not stop the restore', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await loadDemo(page);
+  await expect.poll(() => storedKeys(page)).toHaveLength(1);
+  // A record with no table in it, under a key the registry does not list.
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        const req = indexedDB.open('gmid', 1);
+        req.onsuccess = () => {
+          const tx = req.result.transaction('tables', 'readwrite');
+          tx.objectStore('tables').put({ v: 1, table: {} }, 'unreadable');
+          tx.oncomplete = () => {
+            req.result.close();
+            resolve();
+          };
+          tx.onerror = () => reject(tx.error);
+        };
+        req.onerror = () => reject(req.error);
+      }),
+  );
+  await page.reload();
+  await expect(page.locator('[data-device]')).toContainText('nmos_demo');
+  await expect(page.locator('[data-store-skipped]')).toBeVisible();
+  await expect(page.locator('[data-store-unsaved]')).toHaveCount(0);
+});

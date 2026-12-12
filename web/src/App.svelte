@@ -318,6 +318,10 @@
     const have = new Set(tables.map((d) => tableUid(d.table)));
     const restored: { item: Loaded; rank: number }[] = [];
     const skipped: StoreSkip[] = [];
+    // Every key the store holds, and the uid of each readable record under it: a registry entry
+    // matched by neither is a table whose save did not finish.
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-reactive scratch, discarded below
+    const found = new Set(have);
     /** A record that cannot come back is kept as stored and said, never dropped unseen. */
     const skip = (key: string, raw: unknown, why: string, importedAt?: number): void => {
       const device = (raw as { id?: { device?: unknown } } | undefined)?.id?.device;
@@ -329,6 +333,7 @@
       });
     };
     for (const { key, table: raw, importedAt } of stored) {
+      found.add(key);
       try {
         // Trust nothing: a corrupt/stale record is not rendered — and the bench says so, in the
         // line under the header and in Stored data.
@@ -339,6 +344,7 @@
         // A table stored before the importer recorded what it filled in says what it can.
         const dt = withRecordedFill(raw);
         const uid = tableUid(dt);
+        found.add(uid);
         if (have.has(uid)) {
           // A fresh import superseded this record; drop a stale-keyed copy. Both spellings are
           // in hand here, so the migration map records them: a designation naming the old key
@@ -380,10 +386,9 @@
     // when the page closed. It is named, never shown as present. Unknowable when the store could
     // not be read at all, so nothing is said then.
     if (held && bootReg) {
-      const found = new Set([...have, ...held.flatMap((r) => [r.key, tableUid(r.table)])]);
       storeUnsaved = bootReg.order
         .filter((u) => !found.has(u))
-        .map((uid) => ({ uid, name: bootReg.names[uid] ?? uid }));
+        .map((uid) => ({ uid, name: bootReg.names?.[uid] ?? uid }));
     }
     // In the same breath as the tables themselves: the save effect fires as soon as `tables`
     // changes below, and it would persist designations that still name the pre-migration uids.
@@ -409,7 +414,10 @@
   // A save still running is lost if the page closes now, so the browser asks first.
   $effect(() => {
     const ask = (e: BeforeUnloadEvent): void => {
-      if (savesPending()) e.preventDefault();
+      if (!savesPending()) return;
+      e.preventDefault();
+      // Older browsers show the prompt only when this is set.
+      e.returnValue = '';
     };
     window.addEventListener('beforeunload', ask);
     return () => window.removeEventListener('beforeunload', ask);

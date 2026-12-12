@@ -229,7 +229,7 @@ export interface Registry {
   dimensions?: ConditionDimension[];
   /** Table uid → the device name it shows, for each table in `order`, so a table whose save did
    *  not finish before the page closed can be named on the next start. */
-  names: Record<string, string>;
+  names?: Record<string, string>;
 }
 
 export const REGISTRY_VERSION = 2;
