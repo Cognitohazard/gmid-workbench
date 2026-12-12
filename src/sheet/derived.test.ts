@@ -652,7 +652,8 @@ describe('a pair found by a search inside a search, with no solution in its rang
       return;
     }
     expect(setOf(tail.cause)).toBeUndefined();
-    expect(tail.cause.data.nested).toEqual({ inner: 'mir_err' });
+    // The swapped order, mir_err outside, found nothing either.
+    expect(tail.cause.data.nested).toEqual({ inner: 'mir_err', swapped: true });
     expect(search('mir_err')).toMatchObject({
       status: 'withheld',
       on: [{ kind: 'search', name: 'V_tail', cause: 'no-crossing' }],
