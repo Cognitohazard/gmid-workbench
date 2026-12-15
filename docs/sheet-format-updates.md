@@ -1,19 +1,12 @@
 # Updating a sheet or a script for the current format
 
-This page is for a sheet file or a Node script that was written for an earlier version of the sheet format or of the core. [docs/sheet-format.md](sheet-format.md) specifies the current format, and [Scripting the core](../README.md#scripting-the-core) shows how to run the core from Node. The examples on this page use `refs`, an index of the sheet library that `buildSheetRefIndex` makes, as the README shows.
+This page tells you what to change in a sheet file or a Node script that was written for an earlier format. [docs/sheet-format.md](sheet-format.md) specifies the current format. [Scripting the core](../README.md#scripting-the-core) shows how to run the core from Node. The examples on this page use `refs`, an index of the sheet library that `buildSheetRefIndex` makes.
 
-## Updating a sheet written for an earlier format
+## Add the wiring to a sheet without a format version
 
-The sheet format is still changing, and a sheet written for an earlier version is updated by its
-author: the list below says what each change asks for. A sheet saved before the format carried
-wiring (no `formatVersion`) is still read, but a transistor in it is refused until the sheet names
-the nodes it sits on, and a solved param with no range is refused until it states one. Running it
-lists exactly what is missing, ahead of anything that follows from it.
+The engine still reads a sheet that has no `formatVersion`. It refuses each transistor in that sheet until the sheet names the nodes of the transistor. It also refuses each solved param that has no range. When you run the sheet, the result lists each missing item first, before anything that depends on it.
 
-The core drafts the wiring from the givens — a draft to correct, since the earlier format never
-said which node a terminal sits on: only a diode connection is certain, and every other join is
-inferred from two terminals written at the same voltage. Resolve a sheet that includes others by
-reference first, so the draft covers its children:
+The core can draft the wiring from the givens of the sheet. Treat the draft as a starting point that you correct. Only a diode connection is certain. The core infers each other connection from two terminals that the sheet writes at the same voltage. If the sheet includes other sheets by reference, resolve it first, so that the draft covers the children too.
 
 ```js
 import {
@@ -23,71 +16,40 @@ import {
   resolvedSheet,
 } from './dist/index.js';
 
-const tree = resolvedSheet(oldSheet, refs).doc;
+const tree = resolvedSheet(oldSheet, refs).doc; // oldSheet is the sheet that you update
 const proposal = proposeWiring(tree);
 console.log(formatWiringProposal(proposal)); // each node marked certain, inferred or unknown
 const copy = applyWiringProposal(tree, proposal); // format version 2; the input is untouched
 ```
 
-The copy holds every child inline; to keep a child in its own file, write each block's `doc` back
-to the file its `ref` names.
+The copy holds each child inline. To keep a child in its own file, write the `doc` of each block back to the file that its `ref` names.
 
-## Breaking changes for core callers
+## What a sheet must state
 
-Since the sheet format reference of October 11, a script that builds or runs sheets
-needs to know:
+**Give each solved param a range.** The engine searches each `solveFor`, `designConstraint` and `hold` param between its `min` and `max`. It never uses the stored value as a starting point. A node voltage or a device length can leave out the range, because the wiring or the table gives one. Any other solved param, such as a current or a ratio, needs a range. The engine names each param that has none in one message, and `solve.unknowns` lists them.
 
-- **A solved param is searched in a range.** Every `solveFor`, `designConstraint` and `hold` param
-  is searched between `min` and `max`; the stored value is never read as a starting point. A node's
-  voltage or a device's length may leave them out and is searched in the range its wiring or its
-  table gives it; any other param — a current, a ratio — without a range is refused, and all such
-  params on a sheet are named in one message (`solve.unknowns` lists them).
-- **A sheet names its wiring.** Format version 2 (`"formatVersion": 2`) carries `nodes`, `levels`,
-  `elements` and `ports`. A sized device names the nodes it sits on, or the sheet declares
-  `"nodes": "none"`; a sheet in the earlier format with a sized device is refused. A block's
-  earlier gate `wiring` is read by no format.
-- **A parent of a child with its own wiring states wiring too.** A sheet that composes a child
-  stating its own wiring maps every port the child declares through the block's `ports` (an empty
-  map for none).
-- **A solved node voltage is searched where its wiring allows.** The author's range first, then
-  the range the wiring puts the node in; a solved node voltage with no crossing anywhere there
-  makes a range end `no-answer`: finding none is not shown to be no solution.
-- **A held design keeps a device's gate only when the sheet says so.** A device given a gate voltage
-  and a current and no width is held at its width and current unless a `hold` balances its current;
-  validation warns (`sheet-held-current`) where nothing says which, except for a diode connection.
-- **Library sheets changed shape.** Bias references and cascode bias branches are drawn as child
-  sheets, and `provides` nothing read were dropped: a sheet that includes a library sheet by
-  reference and reads one of its outputs should check the name still exists.
-- **Table columns reach sheets.** A column the namespace does not name is read by its name; one
-  that collides with a name the sheet uses is read as `table__<column>`, with a warning.
-- **Derived figures moved.** Body effect counts in the thermal-noise floor, and cascode output
-  resistance, margins, noise and capacitance formulas were corrected against simulation. Sizing and
-  operating points are unchanged; figures derived from them may differ.
-- **A block whose inputs failed is not evaluated.** When a block's override does not resolve, the
-  block reports no sizing and no checks instead of a design sized on its own defaults. A finding
-  that follows from a block whose outputs were withheld carries that block's path as `cause`, and a
-  `sheet-follow-on` info line leads the list. A finding that validation and evaluation state in the
-  same words is reported once.
-- **A failed search leaves no number.** When a solve fails, the solved params it did not find, and
-  everything that reads them, are absent from `values` and listed in `withheld` with the param each
-  traces back to; a check that reads one is `na`, and a block's report does the same for its own
-  search. A script that read a failed search's last trial value from `values` now reads
-  `undefined`. The params that read nothing not found are still searched, and what the failure
-  does not touch is evaluated as before.
-- **A device read beyond its table is not sized.** Where a sheet asks a device's table for a bias,
-  length, gate voltage, or a gm/ID or current it does not hold, the device is not sized and the point
-  has no answer — never feasible, never `does-not-comply`. `SizingReport.clamped` and
-  `SizeResult.clamped` (axis names) are replaced by `outside`, a list of records
-  `{ device, quantity, asked, held: [lo, hi] }`; `clampedIn` is replaced by `outsideIn`, which returns
-  those records. A range end, a process condition's compliance point, a sweep sample and a
-  sensitivity entry carry the same records as `outside`. A held device whose current would need a gate
-  voltage past its table is now `no-answer` where it was `does-not-comply`.
-- **A lookup returns what it read and where.** `lookup`, `lookupByQuantity` and `lookupByGmId`
-  return `{ values, at, clamped, warnings }` instead of the bare quantities: read `r.values.gm_id`
-  where a script read `r.gm_id` (which is now `undefined`). The point must name the table's axes
-  exactly (`l`, not `L`) and every swept axis; a script that left `vds` out, or wrote an axis in
-  capitals, now gets a `LookupError` instead of a reading at the table's first node. A coordinate
-  off the table is still read at the edge, and now `clamped` and `warnings` say so.
-- **The loader is in the core.** `sanitizeSheet` moved from the web app to the core; a check with
-  no id is named `check-<n>` by default.
+**Write the sheet in format version 2.** Set `"formatVersion": 2`, and give the wiring in `nodes`, `levels`, `elements` and `ports`. Each sized device names its nodes. A sheet that is not a circuit declares `"nodes": "none"`. The engine reads no gate `wiring` key on a block, in any format.
 
+**Map the ports of each child that has wiring.** A parent that includes such a child maps each port of the child through the block's `ports`. Use an empty map for a child with no ports.
+
+**Say how a held device keeps its gate.** A device can have a gate voltage and a current but no width. Where the design is held, the engine keeps its width and current, unless a `hold` balances its current. Validation gives the warning `sheet-held-current` when the sheet does not say which, except for a diode connection.
+
+**Check the outputs that you read from a library sheet.** The library draws bias references and cascode bias branches as child sheets. It also has no `provides` entries that nothing reads. If your sheet reads an output of a library sheet by reference, check that the name exists.
+
+## What a script reads
+
+**A solved node voltage is searched where the wiring allows.** The engine searches the author's range first. Then it searches the range that the wiring gives the node. If it finds no sign change in either range, a range end is `no-answer`. This result does not prove that no solution exists.
+
+**A table column that the namespace does not name reaches the sheet.** The sheet reads it by its own name. If that name is already in use on the sheet, the sheet reads it as `table__<column>`, and the result gives a warning.
+
+**Derived figures follow the current formulas.** The thermal-noise floor includes the body effect. The formulas for cascode output resistance, margins, noise and capacitance agree with simulation. Sizing and operating points do not depend on these formulas, but figures derived from them can differ from an earlier run.
+
+**A block with failed inputs is not evaluated.** If an override of a block does not resolve, the block reports no sizing and no checks. A finding that follows from a withheld block carries the path of that block as `cause`. An info line `sheet-follow-on` comes first in the list. A finding that validation and evaluation give in the same words appears once.
+
+**A failed search leaves no number.** Read `withheld` to find each solved param that a failed search did not find. Each such param, and each value that reads it, is missing from `values`. A script that reads one from `values` gets `undefined`. A check that reads one is `na`, and the report of a block does the same for its own search. The engine still searches each param that does not depend on the failure, and it evaluates everything that the failure does not touch.
+
+**A device read beyond its table is not sized.** Suppose a sheet asks a table for a bias, a length, a gate voltage, a gm/ID or a current outside the table. The device is then not sized, and the point has no answer. Read `outside` on `SizingReport` and `SizeResult`. It is a list of records `{ device, quantity, asked, held: [lo, hi] }`. Call `outsideIn` to collect these records. A range end, the compliance point of a process condition, a sweep sample and a sensitivity entry carry the same records as `outside`. A held device that needs a gate voltage outside its table to carry its current is `no-answer`.
+
+**Read a lookup result through `values`.** `lookup`, `lookupByQuantity` and `lookupByGmId` return `{ values, at, clamped, warnings }`. Read `r.values.gm_id`, because `r.gm_id` is `undefined`. Name each swept axis of the table in the point, in lower case, for example `l`. A missing axis or an axis name in capitals gives a `LookupError`. A coordinate outside the table is read at the edge, and `clamped` and `warnings` report it.
+
+**Load a sheet file with `sanitizeSheet` from the core.** It brings earlier key names up to date. It names a check that has no id `check-<n>` by default.
