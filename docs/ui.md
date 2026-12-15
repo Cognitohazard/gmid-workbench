@@ -1,247 +1,349 @@
 # User interface guide
 
-This guide lists the decisions that govern the user interface of the web app in `web/`. Each rule
-names the component or the class in `web/src/app.css` that carries it, so you can check the rule
-against the code.
+This guide states the decisions that shape the screens of the web app in `web/`, and the reason for
+each decision. Read it before you change what the app shows. If your change makes a new decision,
+add the decision here in the same pull request, so the guide stays the complete list.
 
-## Purpose and process
+The design review of a change to the user interface compares its screenshots with this guide and
+with the design mock for the change. `CONTRIBUTING.md` gives the steps of that review. Each rule here
+names the file or the CSS class that carries it, so you can check the rule against the code.
 
-Every change to the user interface follows this guide. The design review of a UI change checks the
-screenshots against this guide and against the mock, as `CONTRIBUTING.md` describes. A change that
-makes a new UI decision updates this guide in the same pull request, so the guide stays the one list
-of decisions.
+## What the app shows
 
-The tokens in `web/src/app.css` are the only source of colours, type sizes and spacing. This guide
-names the tokens and never repeats their values, so a change to a token needs no change here. A
-component never writes a literal colour, because the dark theme and the text contrast live only in
-the tokens. Muted text uses the `--muted` and `--faint` inks, never an opacity, so its contrast is
-known.
+The top of the window has three rows, and the selected view fills the space under them. The first
+row is the header. It shows the title, the process and the Load button. It also shows one chip for each loaded device and each loaded condition, and a gear that opens the settings. A condition is a process
+corner at one temperature, for example slow-slow at −40 °C. The second row is one line that counts
+the problems that the data-quality checks found in the loaded tables. The third row holds the tabs
+of the views.
+
+The app has three views. The Viewer shows charts of the loaded tables. The Sizer sizes one
+transistor from any two quantities that you give. The Sheets view shows one sheet. A sheet is a
+design that the designer writes as equations and choices, and the engine evaluates it from the
+tables.
+
+The sheet panel starts with the verdict. The four verdicts are feasible, non-compliant, infeasible and undetermined. `CLAUDE.md` defines each one. Under the verdict, the panel shows the
+checks, the corners, the margin chart and the node voltages. Three more tables show how the results
+move when one value changes.
+
+## The motivations behind the decisions
+
+Each rule in this guide follows from one of the motivations below. When you meet a case that no rule
+covers, decide it from these motivations. Most of them come from the architecture rules in
+`CLAUDE.md`, and each one names its source.
+
+1. **The designer must be able to trust every number on the screen.** A designer sizes real circuits
+   from these numbers. A wrong number that looks correct is therefore the worst fault that the app
+   can have. This comes from three rules in `CLAUDE.md`. The engine falls back but never silently, it withholds what is not determined, and it never repairs data silently. So the screen never shows a stored or default number in place of a result. It also marks each lesser form of a definition that the engine used.
+
+2. **A verdict is a claim with an exact meaning.** Infeasible means that the engine proved that no
+   design exists. Undetermined means only that the engine found no design. A designer acts
+   differently on each, so the screen must keep them apart. This comes from the four verdicts in
+   `CLAUDE.md`. So each verdict has its own glyph, word and look, and the simplified circuit never
+   looks like the design.
+
+3. **The designer works at the speed of one click.** The engine evaluates a sheet in a moment, so a
+   designer changes a value and reads the result many times an hour. The screen must give the answer
+   at a glance and keep the explanation one click away. So each number sits beside the thing it
+   describes, each row stays one line, and a value against its limits shows as a picture.
+
+4. **Nothing is hidden from the designer.** Characterization data is often under a non-disclosure
+   agreement, so the designer must see what the app stores. The designer must also see what the app
+   cannot do and why. This comes from the rule in `CLAUDE.md` that the app runs only in the client.
+   So stored data is always visible, and a control that you cannot use stays in place with its reason. A missing column says what it costs.
+
+5. **The designer's entries belong to the designer.** The app never changes a value that the
+   designer typed. A value that the app guessed never looks like a value that the designer declared.
+   So a process switch leaves typed values alone, and a refused entry keeps the old value in force. A
+   value that the importer filled in shows in grey.
+
+6. **The app works offline, from one file.** The offline build is one HTML file that holds
+   everything, for machines with no network. This comes from the same rule in `CLAUDE.md`. So the app
+   uses the fonts of the operating system and loads nothing while it runs.
+
+7. **Every designer can read and reach everything.** Some designers cannot tell colours apart. Some
+   use only a keyboard, and some use a tablet. So colour is never the only sign of a state, and each
+   reason opens on a click or a key, never only on hover. Each screen also works at 400 px wide.
+
+8. **Each text is written for a reader with no context.** A message says what happened and what to
+   change, in words that an analog designer knows. This comes from the writing rules in `CLAUDE.md`.
 
 ## Principles
 
-- **Each number sits beside its field.** A value shows in its own row or field, with its unit and
-  its reason, so the reader never looks for its name in another place.
-- **One pattern shows a value against what is allowed.** That pattern is a window with markers. The
-  window is the allowed range, and the markers are the value and the limits that close the range.
-  Today the margin bar of the checks table (`.bar`) and the margin chart show margins this way, and
-  other findings are still sentences. Findings move to the window pattern one family of messages at a
-  time.
-- **The sentence of a finding appears on demand.** It opens from a `why` disclosure (`.swhy`,
-  `.cwhy`, `Why.svelte`), so a row stays one line. The reason for an undetermined result stays in
-  words, because no marker can say why a search found no root.
-- **Colour shows state, and only state.** `--ok` is feasible or compliant, `--fail` is
-  non-compliant, `--und` is undetermined, and `--near` is a value on its limit or a fallback.
-  Infeasible takes no status colour, because it is a proof and not a failed margin. Each state also
-  has a glyph and a word (`.g`, `verdict.ts`), so colour is never the only sign.
-- **Series hues name lines.** `--s1` to `--s4` tell chart lines apart and never carry a state.
-- **The simplified circuit never appears as the design.** It has its own colour, `--sim` with
-  `--sim-tint`, and no status colour. Its values never enter a field, a check, a verdict or an export,
-  because they are a step toward the design.
-- **Withheld values say why.** A value that depends on a structural problem reads "not calculated"
-  with its reason. It never shows a stored or default number.
+These rules apply to every screen.
 
-## Values and type
+**Put each number beside the thing that it describes.** A value shows in its own row or field, with
+its unit. You then never look for its name in a different place.
 
-- **Two families.** Words use `--sans`. Every value, unit and expression uses `--mono`. The operating
-  system ships both faces, so the offline build carries no font file.
-- **Six sizes.** The type scale runs from `--t-title`, for sheet and screen titles, to `--t-note`, for
-  search ranges and axis titles. Rows, labels and buttons use `--t-row`, and values use `--t-value`.
-  Heads and chip text use `--t-head`, and the verdict sentence uses `--t-verdict`.
-- **Zoom and spacing.** `--font-ui` scales the whole interface, and `--text-scale` scales only the
-  panel text. Spacing uses `--s-0` to `--s-6`, and fixed heights use the `--h-` tokens.
-- **One formatter.** Every value goes through `formatQuantity` and `formatDisplay` in `src/units/`,
-  which `valueText` and `fieldText` in `web/src/eng.ts` wrap. It writes four significant figures and
-  an SI prefix joined to the unit, as in `750 mV` or `3.168 MHz`.
-- **Number and unit together.** A no-break space (`UNIT_SPACE`) joins a number to its unit, so a line
-  never breaks between `20` and `mV`. A field uses an ordinary space, because its text is typed and
-  copied.
-- **True minus.** A negative number shown to a reader uses the minus sign `U+2212` (`MINUS`). A
-  netlist or an export writes the ASCII hyphen, because a machine reads it.
-- **Plain unitless values.** A pure number, with no unit or with `1`, `V/V` or `A/A`, reads `0.5179`
-  and never `517.9 m`. A prefix with no unit after it reads as a unit. A pure number takes an exponent
-  only below 0.001 or from a million up, as in `2.5e-6`.
-- **Display units and fields.** A gain with a display unit reads `23.52 dB`. A field whose label
-  carries the unit shows the number with its prefix only, as `30 n`. A field reads `M` and `meg` as
-  mega and `m` as milli.
-- **Axis ticks.** Every tick of a linear axis takes the prefix of its largest tick, as in `0.85`,
-  `0.9`, `1`. The axis title carries the quantity and the unit. A log axis keeps a prefix on each
-  tick, as `10 m`.
-- **Relative changes.** The decisions and property tables write a change with two decimals, its sign
-  and the true minus (`signedRatio` in `labels.ts`). A change that is zero at two decimals reads a
-  faint `0.00` with no sign, so rounding noise never shows.
-- **Conditions.** A condition reads `ss · −40 °C`, from `conditionText` in `src/corners/index.ts`.
-  The stored key keeps the spelling of the file, so only the display changes.
-- **Names.** A quantity or a check is named by its label in the designer's words, with its unit.
-  Table quantities are typeset (`qLabel` in `labels.ts`). The scripting name opens only on a click, so
-  keyboard and touch reach it.
-- **Sentence case.** Headings, group heads, buttons and count chips use sentence case, as in
-  `Load tables` and `Search`.
+**Show a value against its limits as a window with markers.** The window is a bar, and its span is
+the allowed range. Markers show the value and the limits. The margin bar of the checks table (`.bar`)
+and the margin chart use this pattern. Use it for each new display of a value against limits, so the
+designer learns one picture.
+
+**Keep the explanation one click away.** A row stays one line. The sentence that explains the row
+opens from a `why` button (`Why.svelte`, `.swhy`, `.cwhy`). The reason for an undetermined result is
+always a sentence, because no picture can say why a search found no root.
+
+**Use colour only for a state.** `--ok` marks a feasible or compliant result. `--fail` marks a
+non-compliant result, and `--und` marks an undetermined result. `--near` marks a value at its limit,
+or a result that used a lesser form of a definition. Infeasible has no status colour, because it is a
+proof about the whole design and not one requirement that failed. Each state also has its own glyph
+and word (`.g`, `verdict.ts`), so colour is never the only sign. The chart colours `--s1` to `--s4`
+only tell lines apart, and they never mark a state.
+
+**Show the simplified circuit as a step toward the design, never as the design.** The designer can
+declare a simplified circuit, for example a circuit with no channel-length modulation. The engine
+solves that circuit first and then starts the full circuit from its result. The values of the
+simplified circuit have their own colour (`--sim`, `--sim-tint`) and no status colour. They never
+enter a field, a check, a verdict or an export.
+
+**Say why a value is missing.** If a value depends on a structural problem in the sheet, the engine
+does not calculate it. The screen then shows "not calculated" and the reason. It never shows a stored
+or default number in that place.
+
+**Use the tokens, never a literal value.** The tokens in `web/src/app.css` are the only source of
+colours, type sizes and spacing. A component never writes a literal colour, because the dark theme
+and the text contrast exist only in the tokens. Muted text uses the `--muted` and `--faint` colours
+and not an opacity, so its contrast is known. This guide names the tokens and does not repeat their
+values, so a change to a token needs no change here.
+
+## Numbers and text
+
+The app uses two font families. Words use `--sans`, and each value, unit and expression uses
+`--mono`. Both fonts come with the operating system, so the offline file holds no font.
+
+The type scale has six sizes. `--t-title` is for the titles of sheets and screens, and `--t-note` is
+for search ranges and axis titles. Rows, labels and buttons use `--t-row`, and values use
+`--t-value`. Group headings and the text of chips use `--t-head`, and the verdict sentence uses
+`--t-verdict`. The setting `--font-ui` scales the whole interface, and `--text-scale` scales only the
+text of the panels. Spacing uses `--s-0` to `--s-6`, and fixed heights use the `--h-` tokens.
+
+Each value goes through one formatter, so the same quantity always reads the same way. The formatter
+is `formatQuantity` and `formatDisplay` in `src/units/`, and `valueText` and `fieldText` in
+`web/src/eng.ts` call it. It obeys these rules:
+
+- A value has four significant figures and an SI prefix on its unit, for example `750 mV` or
+  `3.168 MHz`.
+- A no-break space (`UNIT_SPACE`) joins a number to its unit, so a line never breaks between `20`
+  and `mV`. A field uses an ordinary space, because you type and copy its text.
+- A negative number on the screen uses the true minus sign U+2212 (`MINUS`). A netlist or an export
+  uses the ASCII hyphen, because a program reads it.
+- A pure number has no prefix, so it reads `0.5179` and not `517.9 m`. A prefix with no unit after it
+  looks like a unit. A value in `V/V` or `A/A` is a pure number.
+- A pure number uses an exponent only below 0.001 or from one million up, for example `2.5e-6`.
+- A gain with a display unit reads `23.52 dB`.
+- A field whose label gives the unit shows the number with its prefix only, for example `30 n`. In a
+  field, `M` and `meg` mean mega, and `m` means milli.
+- On a linear axis, each tick uses the prefix of the largest tick, for example `0.85`, `0.9` and `1`.
+  The axis title gives the quantity and the unit. On a log axis, each tick has its own prefix, for
+  example `10 m`.
+- A relative change has two decimals, a sign and the true minus (`signedRatio` in `labels.ts`). A
+  change that rounds to zero reads a faint `0.00` with no sign, so rounding noise never looks like an
+  effect.
+- A condition reads `ss · −40 °C` (`conditionText` in `src/corners/index.ts`). The stored key keeps
+  the spelling of the file, so only the display changes.
+
+The screen names a quantity or a check by its label in the words of the designer, with its unit. The
+names of table quantities are typeset, for example with a subscript (`qLabel` in `labels.ts`). The
+scripting name of a quantity opens on a click, so you can reach it with a keyboard or a touch.
+Headings, group headings, buttons and count chips use sentence case, for example `Load tables`.
 
 ## Components
 
-### Verdict and checks
+### The verdict and the checks
 
-- The verdict sentence comes first in the sheet panel (`.sverdict` in `SheetPanel.svelte`). It gives
-  the verdict word, where the engine asked, and why, in the core's words.
-- A feasible headline names only the tightest requirement, with its value, limit and margin. It
-  never names a physical limit, and a check label never opens the sentence.
-- The headline names each undetermined corner with its reason, because an open corner leaves
-  compliance unknown. Lines past the first sit behind `why`, so the controls follow the verdict.
-- The badge beside the title (`.vbadge`) takes its look from `verdict.ts`. The looks `.v-ok`,
-  `.v-fail`, `.v-proved`, `.v-open` and `.v-none` differ by glyph, border and fill.
-- Infeasible reads ⊘ in an ink ring (`.v-proved`). Undetermined reads ? with a grey dashed border
-  (`.v-open`), because it is an open question and not a warning.
-- The checks table (`table.ct`) groups rows as requirements, advisory checks and physical limits, and
-  the left edge marks the kind. Each row shows its margin as a bar (`.bar`) and a signed percentage.
+The verdict sentence is the first line of the sheet panel (`.sverdict` in `SheetPanel.svelte`). It
+gives the verdict, the condition where the engine checked the design, and the reason in the words of
+the engine. It starts with the verdict and never with the label of a check. For a feasible design,
+the sentence names only the tightest requirement, with its value, its limit and its margin. It never
+names a physical limit there.
+
+If a corner is undetermined, the sentence names the corner and gives its reason, because one open
+corner leaves the result unknown. Only the first line shows. The other lines open from `why`, so the
+controls stay close under the verdict.
+
+The badge beside the sheet title (`.vbadge`) gets its look from `verdict.ts`. The five looks are
+`.v-ok`, `.v-fail`, `.v-proved`, `.v-open` and `.v-none`. They differ in glyph, border and fill, so
+you can tell them apart without colour. Infeasible shows ⊘ in a ring of ink (`.v-proved`).
+Undetermined shows ? with a grey dashed border (`.v-open`), because it is an open question and not a
+warning.
+
+The checks table (`table.ct`) puts its rows in three groups, which are requirements, advisory checks and physical limits. A requirement decides the verdict, and an advisory check does not. The colour of the left
+edge shows the group. Each row shows its margin as a bar (`.bar`) and as a signed percentage.
 
 ### Corners
 
-- A corner chip (`.sedge`) reads its verdict look, a `·`, then the corner's name and detail. The
-  design point is in the list, because the compliance count includes it.
-- The compliance count is a neutral outline chip (`.compb`), because the corner rows say which
-  corners fail.
-- The corner table (`.scorntab`) has one row per condition. It scrolls sideways in its own box
-  (`.sscroll`), and in a narrow panel each row puts its detail underneath.
-- A table declares its ARIA roles (`ROLE` in `SheetPanel.svelte`), so a restyled table stays a table
-  to a screen reader.
-- `Check at` is a segmented control. With one condition loaded, the other options stay in place,
-  disabled, with their reason under them.
-- Each sweep and map has a box to also check the corners. It is off by default, because it
-  multiplies the work, and the chart then says that it did not check them.
+A corner is a condition at which the engine checks the held design. The design keeps its sizes, and
+the engine evaluates it with the tables of that condition. Each condition has a chip (`.sedge`) with
+its verdict glyph, a dot, and the name of the condition. The condition where the design is sized is
+one of the chips, because the count of compliant conditions includes it. That count is a chip with a
+neutral outline (`.compb`) and no status colour, because the rows already show which corners fail.
 
-### Margin chart
+The corner table (`.scorntab`) has one row for each condition. It scrolls sideways in its own box
+(`.sscroll`). In a narrow panel, each row puts its detail on a second line. Each table declares its
+ARIA roles (`ROLE` in `SheetPanel.svelte`), so a screen reader still reads a restyled table as a
+table.
 
-- The margin chart in the sheet panel has a linear axis fixed at −100 % to 100 %. So one large margin
-  never squeezes the others flat.
-- Past each end, a line runs on in a 20 px strip beyond an axis break, and the key names the clip, as
-  `above 100 %`. The plot is a third of its width tall, between 320 and 480 px (`PLOT_ASPECT`).
-- A line's style follows its kind and its order in the sheet, never its value (`checkLineStyles` in
-  `chart.ts`). Requirements take `--s1` to `--s4`, a fifth is ink, and advisory checks are muted and
-  dashed.
-- The physical limits are one ink line, the tightest of them. A hover on it draws each limit faintly.
-- Each line is named once, at its end or inside the plot. An inside label has a leader of 36 px at
-  most (`MAX_LEAD`), and a crowded chart falls back to the key.
-- Leaders run in lanes above the plot. Where room runs short, a requirement keeps its leader first,
-  and the other lines end in a tick.
-- A span that the engine did not calculate is hatched and labelled, so a gap never reads as a margin.
+The `Check at` control selects the conditions at which the panel checks the design. Its three options
+are the sizing condition, the conditions that you choose, and all conditions. It is a segmented
+control. If only one condition is loaded, the other options stay in place but disabled, with their
+reason under them.
+
+Each sweep and each map has a box that adds the corners to the check. It is off by default, because
+it multiplies the work. When the box is off, the chart says that it did not check the corners.
+
+### The margin chart
+
+The margin chart in the sheet panel shows the margin of each check across a sweep. The axis is linear
+and fixed from −100 % to 100 %, so one large margin never flattens the others. A line that leaves
+this range continues in a narrow strip past a break in the axis. The key then says so, for example
+`above 100 %`. The height of the plot follows its width (`PLOT_ASPECT`).
+
+The look of a line comes from its group and its order in the sheet, never from its value
+(`checkLineStyles` in `chart.ts`). Requirements use `--s1` to `--s4`, and a fifth requirement uses
+ink. Advisory checks are muted and dashed. The physical limits show as one ink line, which is the
+tightest of them at each point. A hover on that line draws each physical limit faintly.
+
+Each line has one label, at its end or inside the plot. A label inside the plot has a short leader
+line (`MAX_LEAD`). If the chart is too crowded, the key names the lines. Leader lines run in lanes
+above the plot. When room is short, requirements keep their leader lines first, and the other lines
+end in a tick mark. A span that the engine did not calculate is hatched and labelled, so a gap never
+looks like a margin.
 
 ### Viewer charts
 
-- A viewer chart holds four series at most (`Panel.svelte`). Each slot has a hue, a dash and a marker
-  (`SERIES`, `SLOT_DASH`, `SLOT_MARKER`), so series read apart without colour.
-- A fifth series opens a second chart. A length keeps its slot, and so its look, while it is shown.
-- End labels name the lines where they fit, and a key under the chart names them where they do not.
+A chart in the Viewer holds four series at most (`Panel.svelte`). Each of the four places has its
+own colour, dash and marker (`SERIES`, `SLOT_DASH`, `SLOT_MARKER`). You can therefore tell the series
+apart without colour. A fifth series opens a second chart. A channel length keeps its place, and so
+its look, while it stays on the screen. Labels at the ends of the lines name the lines where they
+fit. Where they do not fit, a key under the chart names them.
 
-### QA strip
+### The data-quality line
 
-- The QA summary (`.qa.sum` in `App.svelte`) is one line under the header. It opens only on a click
-  or a key, so the views start right under it.
-- The closed line names the table read now in `--mono`, with the full name in its tooltip, and its
-  count. Only a long device name gives way, never the count.
-- Each severity is counted under its own word, as in `1 error, 2 warnings, 1 note`. An error reads ✗,
-  a warning ≈ and a note a circled i, in one centred column (`qalines.ts`).
-- At the right, a few words name the other tables with findings. Opened, each finding is one
-  sentence, with the rule's code in its tooltip.
-- The provenance of the table sits under `details` beside the viewer's device select.
-- A missing column is not a QA finding, so a clean table still reads clean. The import screen, the
-  quantity picker, the sizer and the chart notes say what quantity it costs.
+The second row of the window summarizes the data-quality checks (`.qa.sum` in `App.svelte`). It is
+one line, and it opens only on a click or a key, so the views start right under it. The closed line
+names the table on the screen in `--mono`, with the full name in its tooltip. It also gives the
+counts of the problems. If the line is too short, the device name gets shorter, but the counts never
+do.
+
+Each severity has its own count and word, for example `1 error, 2 warnings, 1 note`. An error shows
+✗, a warning shows ≈, and a note shows a circled i. The three signs line up in one centred column
+(`qalines.ts`). At the right end, a few words name the other tables that have problems. When the
+line is open, each problem is one sentence, and its tooltip gives the code of its rule. The source of
+each table is in a `details` element beside the device selector of the Viewer.
+
+A missing column is not a data-quality problem, so a table with fewer columns can still read clean.
+The import screen, the quantity picker, the Sizer and the chart notes say which quantities the
+missing column costs.
 
 ### Header chips
 
-- A loaded device is a static chip (`.chip.dev`), filled and without an edge. It names what is loaded
-  and does nothing on a click.
-- A condition chip (`.chip.cond`) is a button. The nominal condition is starred, and the condition
-  read now is ringed (`.chip.cond.on`). The last chip opens a menu for the nominal condition.
-- The gear shows a dot while the browser keeps any data, so stored data is never hidden.
+A device chip (`.chip.dev`) is filled and has no border. It names a loaded device, and it does
+nothing on a click. A condition chip (`.chip.cond`) is a button that selects the condition on the
+screen. A star marks the nominal condition, and a ring marks the condition on the screen
+(`.chip.cond.on`). The last chip opens a menu that sets the nominal condition. The gear shows a dot
+while the browser stores any data, so stored data is never hidden.
 
-### Fields and controls
+### Fields and buttons
 
-- A typed value is a box with a visible edge (`.fld`). A changed value is tinted until it is saved
-  (`.changed`), and a solved one is dashed and read-only (`.solved`).
-- A value outside the tables is amber, and the note under it names the range of the tables
-  (`.fld.out`, `.rng.out`).
-- A refused entry turns the field red and keeps the value in force. The reason stays under the field
-  until the next commit (`markInvalid` in `eng.ts`).
-- A control that cannot be used stays in place, labelled and in the tab order (`disabled.ts`). Its
-  reason shows in one line under it (`.why-disabled`), or opens on a click in a dense row.
-- A segmented control (`.seg`) is used only where every option fits in one row and the user switches
-  often.
-- A screen has one primary button (`.btn.primary`). Undo, dismiss and other secondary actions are
-  quiet buttons (`.btn.quiet`).
+A field for a typed value has a visible border (`.fld`). A changed value has a tint until you save
+it (`.changed`). A value that the engine solved has a dashed border, and you cannot edit it
+(`.solved`). A value outside the range of the tables is amber, and the note under it gives that range
+(`.fld.out`, `.rng.out`). If the app refuses an entry, the field turns red, and the old value stays in
+force. The reason stays under the field until your next entry (`markInvalid` in `eng.ts`).
+
+A control that you cannot use stays in its place, with its label, and stays in the tab order
+(`disabled.ts`). Its reason shows in one line under it (`.why-disabled`). In a dense row, the reason
+opens on a click. Use a segmented control (`.seg`) only when all its options fit in one row and the
+designer changes the option often. A screen has one primary button (`.btn.primary`). Undo, dismiss
+and the other secondary actions are quiet buttons (`.btn.quiet`).
 
 ### Tables of results
 
-- The property table (`PropertiesView.svelte`) groups its rows as results and as requirements and
-  checks. Two rows that read alike name their roles in words.
-- The decisions table (`DecisionsView.svelte`) names each result and each choice by its label, or by
-  its symbol where it has none.
-- An empty cell has a `why` marker that opens its reason in place (`Why.svelte`), by click, key or
-  touch.
-- The sensitivity table (`SensitivityView.svelte`) leads with its Probe column. A row that is not
-  probed stays, faint, so you can tick it again.
-- A table wider than its panel scrolls sideways in its own box, so the page never scrolls sideways.
+Three tables show how the results of a sheet move when one value grows by 1 %. Each cell gives the
+relative change of its row.
+
+- `DecisionsView.svelte` moves each choice of the designer and evaluates the whole design again. It
+  names each result and each choice by its label, or by its symbol if it has no label.
+- `PropertiesView.svelte` moves each small-signal property of each device and holds the design. It
+  reads only the formulas. One group of rows holds the results, and the other holds the requirements and checks. If two
+  rows read alike, each one names its role in words.
+- `SensitivityView.svelte` ranks the choices by how far a step moves the margin of the tightest
+  requirement. Its first column, Probe, selects the rows. A row that you clear stays on the screen,
+  faint, so you can select it again.
+
+If a cell has no number, a `why` marker opens its reason in place (`Why.svelte`). It opens on a click,
+a key or a touch. A table wider than its panel scrolls sideways in its own box, so the page never
+scrolls sideways.
 
 ### Banners and prompts
 
-- A banner (`.banner`) sits at the top of the panel that it is about. `info` says what the app just
-  did, `warn` a fallback, `err` a withheld result and `ok` a success.
-- The process switch banner (`App.svelte`) says what the switch did, with Change mapping, Forget and
-  Switch back. A switch never changes a typed value, and it turns amber a field outside the new
-  tables.
-- When a device of the design has no table, the verdict line opens with the action. A bold `Load`
-  names the device, and a Load tables button follows (`data-load-prompt`).
-- With several devices of the declared type, the prompt asks you to bind the blocks to one of them.
+A banner (`.banner`) sits at the top of the panel that it concerns. Its kind shows what it reports:
 
-### Simplified circuit
+- `info` says what the app just did.
+- `warn` reports a lesser form of a definition that the engine used.
+- `err` reports a result that the engine withheld.
+- `ok` reports a success.
 
-- The control that declares a simplification sits right after the verdict line. The report names the
-  declaration by the same label, from one constant in the core.
-- The simplified report (`SimplifiedReport.svelte`) is its own panel below the checks and the node
-  voltages, with a dotted `--sim` edge on a hatched ground.
-- Only the values of the simplified circuit are italic and marked ≈. The readings of the full circuit
-  stay upright.
-- The deviation check will report in this panel how far each unknown moves on the full circuit,
-  against the margins. It will also name each node that loses its only setting relation. It is
-  agreed and not built yet.
+When you switch to a different process, a banner says what the switch did (`App.svelte`). It offers three actions, which are Change mapping, Forget and Switch back. A switch never changes a typed value. A field
+whose value is outside the tables of the new process turns amber.
 
-### Export, empty states, import and settings
+If a device of the design has no loaded table, the verdict line starts with the action. A bold
+`Load` names the device, and a Load tables button follows (`data-load-prompt`). If several loaded
+devices have the declared type, the prompt asks you to choose one of them.
 
-- The SPICE export refuses an infeasible, undetermined or withheld design and quotes the engine's
-  reason (`SpiceExport.svelte`). Copy and Download stay focusable, and the refusal is their reason.
-- An empty state (`.empty-state`) says what is missing and offers the one action that fills it. The
-  empty bench, an empty tab, the Sheets view and the picker use it.
-- The empty bench offers only Load tables, with no button for a demo device.
-- The import screen (`ImportScreen.svelte`) asks for the device and the condition of each table.
-  Process corner and temperature are defaults, not fixed fields.
-- A value that the importer filled in shows in grey until you type over it, so a guess never reads as
-  a declaration.
-- Settings (`SettingsPanel.svelte`) lists each stored item with its size and its own delete. Delete
-  everything asks in place and puts the focus on Cancel.
+### The simplified circuit
+
+The control that declares a simplification sits right after the verdict line. The report gives the
+declaration the same label, from one constant in the core. The simplified report
+(`SimplifiedReport.svelte`) is its own panel, under the checks and the node voltages. It has a dotted
+`--sim` border on a hatched background. Only the values of the simplified circuit are italic and
+marked ≈. The values of the full circuit stay upright.
+
+### Export, empty screens, import and settings
+
+The SPICE export refuses a design that is infeasible, undetermined or withheld. It then quotes the
+reason that the engine gave (`SpiceExport.svelte`). The Copy and Download buttons stay focusable, and
+the refusal shows as their reason.
+
+An empty screen (`.empty-state`) says what is missing and offers the one action that fills it. The
+empty bench, an empty tab, the Sheets view and the quantity picker use it. The empty bench is the app
+with no tables loaded, and it offers only Load tables. It has no button that loads a demo device.
+
+The import screen (`ImportScreen.svelte`) asks for the device and the condition of each table. The
+process corner and the temperature have defaults, and you can change them. A value that the importer
+filled in shows in grey until you type over it, so a guess never looks like a declaration.
+
+The settings panel (`SettingsPanel.svelte`) lists each stored item with its size and its own delete
+button. The button that deletes everything asks for confirmation in place, and it puts the focus on
+Cancel.
 
 ## Layout
 
-- The interface is designed and reviewed at 1280 and 400 px, in the light and the dark theme. The dark
-  theme keeps the same layout, and no hue changes its role.
-- Three rows sit above the views, the header, the QA summary and the view tabs. Each view takes the
-  full width under them.
-- At 1280 px the header is one row of `--h-header` height. It holds the title, the process, the
-  device and condition chips, Load and the gear.
-- Above 600 px, Load and the gear keep the first row. Between about 800 and 1070 px, the device and
-  condition chips move to a second row together.
-- At 600 px and below, the header takes two rows. The title, Load and the process are on the first,
-  and the chips are on the second.
-- At that width the header labels step aside and keep their accessible names. A menu spans the
-  window, so it never opens past the right edge.
-- A panel lays itself out by its own width with container queries. One panel sits full width in one
-  view and beside charts in another, and the sizer takes two columns from 40 rem.
-- Sheets have their own view, with one sheet shown at a time, chosen by title. The viewer holds charts
-  only.
+Each screen is designed and reviewed at two widths, 1280 px and 400 px, in the light theme and the
+dark theme. The dark theme keeps the same layout, and no colour changes its role.
+
+At 1280 px, the header is one row of height `--h-header`. Between about 800 px and 1070 px, the
+device chips and the condition chips move together to a second row. Above 600 px, Load and the gear
+stay on the first row. At 600 px and below, the header has two rows. The first row holds the title,
+Load and the process, and the second row holds the chips. At that width, the header labels hide but
+keep their accessible names. A menu then spans the window, so it never opens past the right edge.
+
+Each panel sets its layout from its own width, with container queries. The same panel can sit at full width in one view and beside charts in another. For example, the Sizer uses two columns from
+a width of 40 rem. The Sheets view shows one sheet at a time, which you select by its title. The
+Viewer holds only charts.
 
 ## Words
 
-Text that a person reads uses the words node, node voltage, component, transistor and choice for the
-parts of a design. The keys of the sheet format stay in code, in scripting names and in the file.
+Text on the screen uses the words of an analog designer. These words name the parts of a design:
+
+- A node is a point where the terminals of components meet. A node voltage is the voltage of a node.
+- A component is a transistor, a resistor, a capacitor or a source in a sheet.
+- A choice is a value that the designer picks, for example a bias current, a gm/ID or a channel
+  length.
+
+The sheet file and the scripting names keep the keys of the sheet format, also where the screen uses
+a different word.
 
 Write each label, message and note by the rules in "Writing for a reader with no context" in
-`CLAUDE.md`. A message states what happened and what to change, in full sentences. A verdict word
-keeps its defined meaning.
+`CLAUDE.md`. A message says what happened and what to change, in full sentences. A verdict word always
+has the meaning that `CLAUDE.md` gives it.
