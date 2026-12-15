@@ -34,7 +34,7 @@ to the file its `ref` names.
 
 ## Breaking changes for core callers
 
-Since the sheet format reference of October 11 (38029f9), a script that builds or runs sheets
+Since the sheet format reference of October 11, a script that builds or runs sheets
 needs to know:
 
 - **A solved param is searched in a range.** Every `solveFor`, `designConstraint` and `hold` param

@@ -8,7 +8,7 @@ gm/ID Workbench is a browser tool for the design of analog circuits from transis
 
 - Plots gm/ID design charts from the tables of any simulator. You can plot any derived quantity or your own expression over a family of curves, for example `gm/gds` against `gm/ID` at each length.
 - Reads a device at an operating point, or finds the gate-source voltage that gives a target gm/ID.
-- Sizes a transistor from any two requirements, for example gm/ID and the drain current, or `fT` and gm, at a length you choose.
+- Sizes a transistor from any two requirements, for example gm/ID and the drain current, or `fT` and gm, at a length you choose. If a target is out of reach at that length, the sizer lists the lengths that reach it.
 - Evaluates design sheets. A sheet holds your specifications, your design choices, your equations and the checks that the design must pass.
 - Checks one sized design at each process corner and temperature that you load, and at each end of its operating range.
 - Composes designs from smaller designs. The library has 45 sheets, from current mirrors and bias references to two-stage and folded-cascode OTAs and comparators.
@@ -21,7 +21,7 @@ gm/ID Workbench is a browser tool for the design of analog circuits from transis
 
 **The tables are the device model.** A simulator writes the tables once for each process. The engine reads device behaviour only from those tables, so its accuracy is the accuracy of the simulator that made them. No hand-fitted model sits between your equations and the data, and you decide what each equation includes.
 
-**A design is a forward evaluation.** After the tables exist, the design loop needs no simulator. The engine evaluates your equations in the order that you wrote them. It never solves all the node voltages of the circuit at the same time. When you change a value, the engine evaluates the whole design again. A library amplifier takes between about 40 ms and about 1.3 s in Node on the demo device.
+**A design is a forward evaluation.** After the tables exist, the design loop needs no simulator. The engine evaluates your equations in the order that you wrote them. It never solves all the node voltages of the circuit at the same time. When you change a value, the engine evaluates the whole design again. A library amplifier takes from a few milliseconds to about a second.
 
 **No result depends on a first guess.** Sometimes a value depends on itself through the tables, for example the tail node of a differential pair. You then mark that value as solved and give the relation that it must satisfy. The engine finds it with a bracketed search over its physical range, or over a range that you state. Two values that depend on each other are found with a search inside a search. Three or more are settled by a fixed number of repeated searches, and the result says if they did not settle.
 
@@ -78,7 +78,7 @@ uv run --with numpy python3 tools/medwatt2mostab.py --trust-pickle table.npz -o 
 
 The conversion runs outside the browser only. A `.npz` file of this kind holds a pickled Python dict, and Python can run arbitrary code when it loads one. The converter therefore refuses to run without `--trust-pickle`. Give that flag only for a file that you made or trust.
 
-The converter writes a corner and a temperature only when the file states them, or when you give them (`--corner ss --temp -40`). If neither is stated, the app reads the table as `tt` at 27 °C and says so wherever it uses the table. A stated temperature above 200 is read as kelvin and converted. The converter keeps each other single value from `device_parameters` as a `# key: value` line. It names on the console each entry that it cannot keep. The converter has a self-test:
+The converter writes a corner and a temperature only when the file states them, or when you give them (`--corner ss --temp -40`). If neither is stated, the app reads the table as `tt` at 27 °C and says so wherever it uses the table. A stated temperature above 200 is read as kelvin and converted, and one that is not a number is written as stated for the app to report. The converter keeps each other single value from `device_parameters` as a `# key: value` line. It names on the console each entry that it cannot keep. The converter has a self-test:
 
 ```sh
 uv run --with numpy python3 tools/test_medwatt2mostab.py
@@ -97,13 +97,13 @@ The repository does not include the tables, because they are large and the scrip
 
 ### Model limits
 
-**A table is characterized at one width.** Sizing scales the table per micrometre of width, so it does not capture width effects such as model bins and narrow-width threshold shifts. On sky130, one finger 26 times as wide as the characterized device conducts up to 1.87 times the predicted current in moderate inversion. As 26 fingers of the characterized width, the same device agrees with the table within 0.2 %. Build a sized width as fingers of the characterization width, and the sizer gives the number of fingers. The SPICE export writes each device as one finger of its full width, so change it to fingers for the closest match. [tools/verify/README.md](tools/verify/README.md) has the simulation cross-checks.
+**A table is characterized at one width**, which its `# W:` line states. Sizing scales the table per micrometre of width, so it does not capture width effects such as model bins and narrow-width threshold shifts. On sky130, one finger 26 times as wide as the characterized device conducts up to 1.87 times the predicted current in moderate inversion. As 26 fingers of the characterized width, the same device agrees with the table within 0.2 %. Build a sized width as fingers of the characterization width, and the sizer gives the number of fingers. The SPICE export writes each device as one finger of its full width, so change it to fingers for the closest match. [tools/verify/README.md](tools/verify/README.md) has the simulation cross-checks.
 
 **Thermal noise is read from the table where the table stores it.** The tables that `gen_gmid.py` writes store each device's drain noise. With them, the five-transistor OTA reads 28.39 nV/√Hz against 28.24 nV/√Hz in simulation. A table without stored noise gets γ = 1.0, which understates a device that is noisier. For example, the sky130 NMOS in that OTA has an effective γ of about 1.6. Each result says which form it used. Flicker noise can dominate far above the audio band, so treat thermal noise from the tables as a floor.
 
 ## SPICE export
 
-The **SPICE** button of a sheet writes the evaluated design as an ngspice netlist. The export writes a netlist only for a design that the engine found, and it states the verdict in the header. For any other result, it gives the engine's reason. When each table declares sky130 or gf180mcu in its `# pdk:` header, the netlist loads that process's models at the corner and temperature of the design. Otherwise, it writes generic `M` cards. The netlist holds the sized devices and the components and sources that the sheet draws. It adds a loop for each node that feedback outside the sheet holds. It runs an operating point and an AC sweep, and prints the results. [Simulating the wiring](docs/sheet-format.md#simulating-the-wiring) gives the details.
+The **SPICE netlist…** button of a sheet writes the evaluated design as an ngspice netlist. The export writes a netlist only for a design that the engine found, and it states the verdict in the header. For any other result, it gives the engine's reason. When each table declares sky130 or gf180mcu in its `# pdk:` header, the netlist loads that process's models at the corner and temperature of the design. Otherwise, it writes generic `M` cards. The netlist holds the sized devices and the components and sources that the sheet draws. It adds a loop for each node that feedback outside the sheet holds. It runs an operating point and an AC sweep, and prints the results. [Simulating the wiring](docs/sheet-format.md#simulating-the-wiring) gives the details.
 
 ## Scripting the core
 
@@ -114,7 +114,7 @@ npm ci
 npm run build      # writes dist/index.js and its type declarations
 ```
 
-Plain Node 20 or later can then import `dist/index.js`. Save the examples below as `example.mjs` in the repository root, and run `node example.mjs`. They read two tables, `nch_1v8__tt__27C.mostab.csv` and `pch_1v8__tt__27C.mostab.csv`, so use your own file names. The package entry, `@gmid/mostab-core`, is the TypeScript source for a bundler, and plain Node cannot load it. Build again after you change a file under `src/`.
+Plain Node 20 or later can then import `dist/index.js`. Save the examples below as `example.mjs` in the repository root, and run `node example.mjs`. From another directory, import `dist/index.js` by its path. They read two tables, `nch_1v8__tt__27C.mostab.csv` and `pch_1v8__tt__27C.mostab.csv`, so use your own file names. The package entry, `@gmid/mostab-core`, is the TypeScript source for a bundler, and plain Node cannot load it. Build again after you change a file under `src/`.
 
 **Run a sheet on one table.** `runSheet` returns the verdict, the values and the checks. `sweepSheet` evaluates the sheet across the range of one choice, so you see where the design is feasible.
 
@@ -176,22 +176,25 @@ const op = lookupByGmId(atBias, 12, 0.5e-6);
 console.log(op.values.vgs, op.clamped);
 ```
 
-**Run a library sheet that includes other sheets.** A child by reference names a library path in its `ref`, so you pass an index of the library as the fourth argument. `sanitizeSheet` loads a sheet file the way the app does. It brings earlier key names up to date and lists in its third argument each piece that it could not keep. The resolver, the third argument, maps a block's `device` to a table. Its `byPolarity` lists the loaded devices of each channel type, so a PMOS block that names no device is bound to the one PMOS table. `withOverrides` sets a param by its path, for example `bias.L_ref` for a param of the child `bias`, and never changes the child's own file.
+**Run a library sheet that includes other sheets.** A child by reference names a library path in its `ref`, so you pass an index of the library as the fourth argument. `sanitizeSheet` loads a sheet file the way the app does. It brings earlier key names up to date and lists in its third argument each piece that it could not keep. The resolver, the third argument, maps a block's `device` to a table. Its `byPolarity` lists the loaded devices of each channel type, so a PMOS block that names no device is bound to the one PMOS table. `flattenSheetDoc` writes a copy with every reference inline. `withOverrides` sets a param by its path, for example `bias.L_ref` for a param of the child `bias`, and never changes the child's own file.
 
 ```js
 import { buildSheetRefIndex, sanitizeSheet, sizedNetlist, spiceText, withOverrides } from './dist/index.js';
 import { readdirSync } from 'node:fs';
 
+const lost = []; // each piece of a sheet file that the loader could not keep
 const library = readdirSync('sheets').flatMap((group) =>
   readdirSync(`sheets/${group}`).map((file) => ({
     path: `${group}/${file.replace(/\.json$/, '')}`,
-    doc: sanitizeSheet(JSON.parse(readFileSync(`sheets/${group}/${file}`, 'utf8')), 0, []),
+    doc: sanitizeSheet(JSON.parse(readFileSync(`sheets/${group}/${file}`, 'utf8')), 0, lost),
   })),
 );
 const refs = buildSheetRefIndex(library);
 const ota = library.find((e) => e.path === 'otas/five-transistor-ota').doc;
 
-const pmos = importMostab(readFileSync('pch_1v8__tt__27C.mostab.csv', 'utf8')).dataset.tables[0];
+const pres = importMostab(readFileSync('pch_1v8__tt__27C.mostab.csv', 'utf8'));
+if (!pres.ok) throw new Error(pres.errors.map((e) => e.message).join('; '));
+const pmos = pres.dataset.tables[0];
 const tables = [table, pmos];
 const byName = new Map(tables.map((t) => [t.id.device, t]));
 const resolve = Object.assign((key) => byName.get(key), {
