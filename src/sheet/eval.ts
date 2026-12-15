@@ -4372,11 +4372,13 @@ function proofRead(
  *
  * The box is the searched range by the bracket of each param, and each bracket holds its exact
  * root. The engine reads two opposite corners of the box and walks the relation along that
- * diagonal, with each param rising or falling as the unknown rises. Where the walk shows one way,
- * the relation is monotonic over the whole box, so its least and greatest values are at those two
- * corners. The same sign there as at the ends of the search proves no root at any value the
- * brackets allow. Each choice of the params' directions is a diagonal: the engine tries each until
- * a walk shows one way, at most 2^LANDED_MAX of them and two evaluations each.
+ * diagonal, with each param rising or falling as the unknown rises. The proof rests on one
+ * condition, which is that the relation is monotonic in each param across its bracket. A walk that
+ * shows one way along the diagonal shows the relation monotonic over the whole box. Its least and
+ * greatest values are then at those two corners. The same sign there as at the ends of the search
+ * proves no root at any value the brackets allow. Where no walk shows one way, the result is
+ * undetermined. Each choice of the params' directions is one diagonal. The engine tries each until
+ * a walk shows one way, at most 2^LANDED_MAX of them, with two evaluations each.
  */
 function acrossBrackets(
   ctx: SolveContext,
@@ -4414,8 +4416,10 @@ function acrossBrackets(
     }
     const ga = relationAt(u, a);
     const gb = relationAt(u, b);
-    if (ga === undefined || gb === undefined || Math.sign(ga) !== sign || Math.sign(gb) !== sign)
-      return notLanded(first, 'tolerance');
+    // A corner where the relation gives no number shows no sign change.
+    if (ga === undefined || gb === undefined)
+      return notLanded(first, ctx.budget.left <= 0 ? 'budget' : 'corner');
+    if (Math.sign(ga) !== sign || Math.sign(gb) !== sign) return notLanded(first, 'tolerance');
     return { ...direction, checks: [...direction.checks, ...walk.direction.checks] };
   }
   return notLanded(first, 'walk', why);
@@ -4542,9 +4546,11 @@ function nestedProofOf(
   const proof = tried.shown ? tried : along(first === 'rising' ? 'falling' : 'rising');
   if (!proof.shown) return tried;
   // The outer search read its relation at each end where the inner search landed, off the inner
-  // root by up to that search's tolerance. The outer relation moves one way in the inner member
-  // across the box, so at the inner root it lies between its values at the two ends of the inner
-  // bracket. It must read the same sign at both, at both ends of the outer range.
+  // root by up to that search's tolerance. The condition this check rests on is that the outer
+  // relation is monotonic in the inner member across the bracket. The outer diagonal walk shows it
+  // monotonic over the whole box, and the bracket must lie inside the box. So at the inner root the
+  // relation lies between its values at the two ends of the bracket. It must read the same sign at
+  // both, at both ends of the outer range.
   for (const end of [rec.lo, rec.hi]) {
     const at = end.inner && 'bracket' in end.inner ? end.inner.bracket : undefined;
     if (!at) return notLanded(inner.p.name, 'end');
@@ -4553,8 +4559,9 @@ function nestedProofOf(
       const r = proofRead(ctx, { ...ctx.at, [u.p.name]: end.x, [inner.p.name]: y });
       if (typeof r === 'string') return notLanded(inner.p.name, r);
       const gy = relationAt(u, r);
-      if (gy === undefined || Math.sign(gy) !== Math.sign(g))
-        return notLanded(inner.p.name, 'tolerance');
+      if (gy === undefined)
+        return notLanded(inner.p.name, ctx.budget.left <= 0 ? 'budget' : 'corner');
+      if (Math.sign(gy) !== Math.sign(g)) return notLanded(inner.p.name, 'tolerance');
     }
   }
   return proof;
