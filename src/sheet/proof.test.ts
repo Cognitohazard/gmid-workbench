@@ -9,6 +9,7 @@ import { ekvTable } from '../demo/ekv.fixtures';
 import { causeMessage, describe as describeItem, standardProblems, textOf } from './describe';
 import { holdHardware } from './coverage';
 import { analyzeStructure } from './structure';
+import { walkRelation, type WalkInput } from './proof';
 import { verdictOf, type Cause, type Item } from './states';
 import { withColumns } from '../demo';
 import { CONSTANTS } from '../constants';
@@ -847,5 +848,50 @@ describe('a proof that reads a value another search landed on', () => {
   it('still proves a single search with no root where the bracket keeps the sign', () => {
     const r = runSheet(twoNodes('868.33297569993164', '2', 'V_a + 10000*V_b', 'exp(8*V_b)'), table);
     expect(r.verdict?.verdict).toBe('infeasible');
+  });
+});
+
+describe('the walk across more than two evaluations', () => {
+  // x + k, with k a typed value that the graph reads as a constant. The two ends read k = 1, and a
+  // third evaluation inside the stretch reads k = 2, so something the graph does not see moves k.
+  const input = (more: number[]): WalkInput => ({
+    relations: [
+      {
+        id: 'c:x',
+        kind: 'constraint',
+        level: '',
+        about: 'x',
+        determines: null,
+        reads: ['p:x', 'p:k'],
+        expr: 'x + k',
+        binds: { x: 'p:x', k: 'p:k' },
+      },
+      { id: 'v:k', kind: 'value', level: '', about: 'k', determines: 'p:k', reads: ['p:k'] },
+    ],
+    unknowns: [
+      { id: 'p:x', kind: 'param', level: '', name: 'x', solved: true },
+      { id: 'p:k', kind: 'param', level: '', name: 'k' },
+    ],
+    relation: 'c:x',
+    unknown: 'p:x',
+    level: () => ({
+      values: [
+        { x: 0, k: 1 },
+        { x: 1, k: 1 },
+      ],
+      sizing: [undefined, undefined],
+      more: more.map((k) => ({ values: { x: 0.5, k }, sizing: undefined })),
+    }),
+  });
+
+  it('follows a constant that reads the same at every evaluation', () => {
+    expect(walkRelation(input([1])).direction).toMatchObject({ shown: true, way: 'rising' });
+  });
+
+  it('does not follow a constant that differs at another evaluation', () => {
+    expect(walkRelation(input([2])).direction).toEqual({
+      shown: false,
+      reason: { kind: 'unknown-name', name: 'k' },
+    });
   });
 });

@@ -4378,7 +4378,7 @@ function proofRead(
  * greatest values are then at those two corners. The same sign there as at the ends of the search
  * proves no root at any value the brackets allow. Where no walk shows one way, the result is
  * undetermined. Each choice of the params' directions is one diagonal. The engine tries each until
- * a walk shows one way, at most 2^LANDED_MAX of them, with two evaluations each.
+ * a walk shows one way, at most 2^LANDED_MAX of them, with four evaluations each.
  */
 function acrossBrackets(
   ctx: SolveContext,
@@ -4396,20 +4396,30 @@ function acrossBrackets(
   let why: ProofReason | undefined;
   for (let k = 0; k < 1 << members.length; k++) {
     const up = members.map((_, i) => ((k >> i) & 1) === 0);
-    // A param that rises with the unknown is at the low end of its bracket at the low corner.
-    const corner = (high: boolean): SheetResult | 'budget' | 'corner' => {
+    // A param that rises with the unknown is at the low end of its bracket at the low corner. The
+    // two corners off that diagonal put every param at its other end. The walk reads them too, so
+    // a value that it takes for a constant must read the same at all four corners.
+    const corner = (high: boolean, flip = false): SheetResult | 'budget' | 'corner' => {
       const at: Record<string, number> = { ...ctx.at, [u.p.name]: high ? rec.hi.x : rec.lo.x };
-      members.forEach((m, i) => (at[m.name] = m.at[up[i] === high ? 1 : 0]));
+      members.forEach((m, i) => (at[m.name] = m.at[(up[i] === high) !== flip ? 1 : 0]));
       return proofRead(ctx, at);
     };
-    const a = corner(false);
-    if (typeof a === 'string') return notLanded(first, a);
-    const b = corner(true);
-    if (typeof b === 'string') return notLanded(first, b);
+    const read: SheetResult[] = [];
+    for (const [high, flip] of [
+      [false, false],
+      [true, false],
+      [false, true],
+      [true, true],
+    ]) {
+      const r = corner(high, flip);
+      if (typeof r === 'string') return notLanded(first, r);
+      read.push(r);
+    }
+    const [a, b] = read;
     const moving = new Map(
       members.map((m, i) => [`p:${m.name}`, shownWay(up[i] ? 'rising' : 'falling', true)]),
     );
-    const walk = walkBetween(ctx, u, u, a, b, moving, [rec.lo.res, rec.hi.res]);
+    const walk = walkBetween(ctx, u, u, a, b, moving, [...read.slice(2), rec.lo.res, rec.hi.res]);
     if (!walk.direction.shown) {
       why ??= walk.direction.reason;
       continue;
