@@ -39,6 +39,8 @@ Web work is done only when all of these are true:
 - The whole e2e suite passes.
 - The offline build succeeds.
 
+A UI change follows `docs/ui.md`, the list of the decisions about the user interface. A new UI decision updates that file in the same pull request.
+
 `CONTRIBUTING.md` gives the steps that bring a change to `main`. These steps include the local checks, the review, the CI tiers and the integration batches. Follow them.
 
 ## Layout
