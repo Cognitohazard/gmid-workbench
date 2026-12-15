@@ -1267,8 +1267,8 @@ the loops around itself.
 ### The wiring proposal
 
 Writing the netlist for a sheet that predates it starts from a draft, made by three functions of the
-core that a script calls — the app has no control for them (see "Scripting the core" in the
-README). `proposeWiring(doc)` reads the sheet's givens, overrides and holds and drafts each device's
+core that a script calls — the app has no control for them (see
+[Updating a sheet or a script for the current format](sheet-format-updates.md)). `proposeWiring(doc)` reads the sheet's givens, overrides and holds and drafts each device's
 four nodes and the node voltages the sheet holds; `formatWiringProposal` prints the draft for an author to read, and
 `applyWiringProposal` writes it into a format-version-2 copy — the input is untouched — which the
 author confirms or corrects and then imports. The draft is read from the givens alone; a block's
@@ -2568,6 +2568,5 @@ bandwidth without ever blocking feasibility. Sweeping `gm_id` traces every check
 shows the feasible window between the headroom floor (at high `gm/ID`) and the point where the
 device runs out of inversion ceiling.
 
-For a composed example — a cascode that stacks a child common-source input device and carries
-its provided drain current — and for evaluating any of these sheets from Node, see
+For evaluating any of these sheets from Node, a composed library sheet included, see
 [Scripting the core](../README.md#scripting-the-core).

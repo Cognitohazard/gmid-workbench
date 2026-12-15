@@ -1060,7 +1060,7 @@ describe('the loader: restore, save, reload', () => {
       'block "b": "wiring" is not read in any format — a block\'s device names the nodes it sits on under ' +
         '"nodes" in format version 2; a script can draft the nodes from the givens with ' +
         'proposeWiring and write them into a format-version-2 copy with applyWiringProposal (see ' +
-        '"Scripting the core" in the README)',
+        'docs/sheet-format-updates.md)',
     );
   });
 

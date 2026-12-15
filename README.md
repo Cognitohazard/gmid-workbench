@@ -1,177 +1,122 @@
-# gm/ID Workbench (Work In Progress)
+# gm/ID Workbench
 
-A browser-based platform for designing analog circuits on device characterization tables. The tables are simulated once per process; after that the design loop needs no simulator, and simulation is kept for final confirmation. It runs entirely client-side and ships in two forms: a hosted static site, and a single self-contained HTML file for offline or air-gapped use.
+> **Work in progress.** The sheet format and the scripting interface still change between versions.
 
-You load transistor characterization tables (DC sweeps of `id`, `gm`, `gds`, … over a `L × VDS × VSB × VGS` operating grid, exported from any simulator). The workbench turns them into gm/ID design charts, operating-point lookups and sized devices, and evaluates design sheets on them: circuits written as equations and decisions over the table quantities, checked for being fully determined and composed from smaller sheets.
+gm/ID Workbench is a browser tool for the design of analog circuits from transistor characterization tables. You write a design as equations over device quantities, and the tool evaluates it against the tables of your process.
 
-## Capabilities
+## Functionalities
 
-- **Family-of-curves charts** — sweep one bias axis, fan another (typically `L`) into a
-  curve family, and plot any derived quantity: `gm/ID`, `fT`, intrinsic gain `gm/gds`,
-  current density `ID/W`, `V*`, combined figures of merit, and any custom expression
-  over the table quantities and physical constants.
-- **Forward and inverse lookup** — read any quantity at an operating point, or invert
-  (e.g. gm/ID → `VGS`) on the interpolated grid.
-- **Bind-any-2 sizing** — enter any two of {gm/ID, `fT`, gm/g<sub>ds</sub>} × {`ID`,
-  `gm`, `W`} at a chosen `L`; everything else — the width, `VGS`, the remaining
-  figures of merit, and feasibility — is solved from the table. Binding `fT` or
-  intrinsic gain means stating the spec you actually have ("good to 5 GHz", "40 dB")
-  instead of hand-iterating gm/ID toward it; a target out of reach at that length
-  reports the lengths that do reach it.
-- **Design sheets** — author variables, equations, and pass/fail checks with
-  margins; sweep a variable to chart every check's margin and see where the design
-  is feasible. Sheets compose: a block can be sized against a different loaded device,
-  embedded inline or included **by reference** from the sheet library (with a flatten
-  export for a frozen, self-contained copy). The authoring model is documented in
-  [docs/sheet-format.md](docs/sheet-format.md).
-- **Topology picker** — type the spec you have (supply, load, gain, gain-bandwidth, slew,
-  noise, offset, common-mode range) and every amplifier and buffer sheet in the library is
-  searched against it on the loaded device: which design-types close, at what quiescent
-  current, with which choices, and what binds each one. Results carry their own
-  disclosures — how much of your spec each sheet could use, whether the search ran out of
-  budget rather than the design failing, and whether a reported current is really the author's
-  slider floor. Picking a result opens it as a new design sheet with the values found.
-- **Noise and mismatch** — input-referred thermal noise, 4kTγ·(gm + gmb) referred through gm
-  (from the table's stored noise when it carries it, else a γ = 1.0 estimate, and the result
-  says which, and says so too when a table without `gmb` leaves the body-effect term out),
-  1/f noise and the flicker corner,
-  integrated RMS noise over a band, and a Pelgrom mismatch budget on the sized geometry.
-- **Data-trust QA** — gm and gds are derivatives and are exquisitely sensitive to sweep
-  quality, so imports are validated (grid completeness, vgs step size, monotonicity,
-  unit sanity, polarity conventions) and problems are surfaced as warnings — never
-  silently repaired.
+- Plots gm/ID design charts from the tables of any simulator. You can plot any derived quantity or your own expression over a family of curves, for example `gm/gds` against `gm/ID` at each length.
+- Reads a device at an operating point, or finds the gate-source voltage that gives a target gm/ID.
+- Sizes a transistor from any two requirements, for example gm/ID and the drain current, or `fT` and gm, at a length you choose.
+- Evaluates design sheets. A sheet holds your specifications, your design choices, your equations and the checks that the design must pass.
+- Checks one sized design at each process corner and temperature that you load, and at each end of its operating range.
+- Composes designs from smaller designs. The library has 45 sheets, from current mirrors and bias references to two-stage and folded-cascode OTAs and comparators.
+- Searches the library for amplifier topologies that meet a specification that you type, on the device that you loaded.
+- Writes a sized design as a SPICE netlist that ngspice runs as written, for a final confirmation in simulation.
+- Calculates thermal and flicker noise, integrated noise over a band, and Pelgrom mismatch on the sized geometry.
+- Checks the quality of each imported table, and shows each problem as a warning.
 
-## Layout
+## Why it works this way
 
-Two packages in one repository:
+**The tables are the device model.** A simulator writes the tables once for each process. The engine reads device behaviour only from those tables, so its accuracy is the accuracy of the simulator that made them. No hand-fitted model sits between your equations and the data, and you decide what each equation includes.
 
-| Package             | Where             | What                                                                                                                                                                   |
-| ------------------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@gmid/mostab-core` | repo root, `src/` | Pure TypeScript numerics: mostab parsing/import, N-D grid interpolation, expression engine, derived quantities, lookup, sizing, noise, mismatch, QA. Zero DOM imports. |
-| `gmid-web`          | `web/`            | Svelte 5 + uPlot UI that consumes the core via `file:..`.                                                                                                              |
+**A design is a forward evaluation.** After the tables exist, the design loop needs no simulator. The engine evaluates your equations in the order that you wrote them. It never solves all the node voltages of the circuit at the same time. When you change a value, the engine evaluates the whole design again. A library amplifier takes between about 40 ms and about 1.3 s in Node on the demo device.
 
-## Quickstart
+**No result depends on a first guess.** Sometimes a value depends on itself through the tables, for example the tail node of a differential pair. You then mark that value as solved and give the relation that it must satisfy. The engine finds it with a bracketed search over its physical range, or over a range that you state. Two values that depend on each other are found with a search inside a search. Three or more are settled by a fixed number of repeated searches, and the result says if they did not settle.
 
-Core (run from the repo root):
+**The engine proves that the design is fully determined before it evaluates it.** Each unknown must be set by exactly one relation or found by one named search, and no relation may be left over. Each number in the result therefore traces back to a decision that you made. If a part of the sheet has a problem, the engine withholds everything that depends on it and names the problem and its fix.
+
+**A verdict is a proof.** Feasible means that the engine found a design that meets each requirement. Non-compliant means that a requirement fails. Infeasible means that the engine proved that no design exists. Undetermined means that the engine found no design and did not prove that none exists, and the result gives the reason.
+
+**One design is checked everywhere it must work.** The engine sizes the design once, at the nominal condition. At each other corner, temperature and end of the operating range, it holds the widths and lengths fixed and finds the operating point again. Compliance is reported apart from feasibility, so a failure at one corner does not hide the nominal result.
+
+**Designs are built from smaller designs.** A sheet can include other sheets, embedded or by reference to the library, so you can build a library of analog blocks. A simulator then confirms only the final design, through the SPICE export.
+
+**People and scripts get the same answer.** The app and a Node script call the same engine. An engineer in the browser and a code agent with a script therefore get the same verdict for a sheet.
+
+**Your data stays on your machine.** Characterization data is often under a non-disclosure agreement. The app runs fully in the browser and makes no network request after the page loads. It ships as one self-contained HTML file that you can open offline, or put on any static web server.
+
+[docs/sheet-format.md](docs/sheet-format.md) gives the full rules of the engine.
+
+## Quick start
+
+You need Node 20 or later. Build the app from the repository root:
 
 ```sh
 npm ci
-npm test           # Vitest — the numeric/golden suite
-npm run typecheck  # tsc --noEmit
-npm run build      # dist/index.js: one ES module plain Node imports, with type declarations
-```
-
-Web (run from `web/`; run `npm ci` at the repo root first — `gmid-web` links the core
-via `file:..`, and the core's dependencies resolve from the root `node_modules`):
-
-```sh
+cd web
 npm ci
-npm run dev        # Vite dev server
-npm run check      # svelte-check
-npx playwright install chromium   # one-time: the e2e browser
-npm run test:e2e   # Playwright (auto-starts the dev server)
-npm run build      # single-file offline build -> dist/index.html, fully inlined
+npm run build      # writes web/dist/index.html, with everything inline
 ```
 
-The offline build produces one self-contained `index.html` with everything inlined —
-copy it anywhere and open it in a browser; no server or network access is needed.
+Open `web/dist/index.html` in a browser. You can copy the file to another machine, because it needs no server and no network.
+
+**The app starts empty, so you load your own tables.** Drag mostab CSV files onto the app, or use **Load tables**. Load one file for each device, corner and temperature. You can make tables in three ways:
+
+- Generate them from the sky130 or gf180mcu open PDK with `tools/gen_gmid.py` (see [Tables from an open PDK](#tables-from-an-open-pdk)).
+- Convert a medwatt or mosplot `.npz` file with `tools/medwatt2mostab.py` (see [Converting a medwatt or mosplot file](#converting-a-medwatt-or-mosplot-file)).
+- Write an exporter for your own simulator from [docs/mostab-format.md](docs/mostab-format.md).
+
+**Then open a view.** The app has four views. **Viewer** plots the tables. **Sizer** sizes one transistor from two requirements. **Sheets** opens a design sheet from the library or from a file. **Picker** searches the library for a topology that meets your specification.
 
 ## Loading data
 
-The app boots empty. Data comes in as **mostab CSV** files — drag-and-drop them onto
-the app or use **Load tables**. The format is a plain UTF-8 CSV with a `# key: value`
-metadata block; it is specified in [docs/mostab-format.md](docs/mostab-format.md),
-which includes everything needed to write an exporter for your own simulator.
+A mostab file is a UTF-8 CSV file with a block of `# key: value` metadata lines before the header. The required columns are `vgs`, `id` and `gm`. All other columns are optional, for example the axes `l`, `vds` and `vsb`, `gds`, the capacitances and the noise densities. The importer keeps each column that it does not know, with its name in lower case.
 
-Required columns are `vgs`, `id`, `gm`; everything else (axes `l`, `vds`, `vsb`;
-`gds`, capacitances, noise PSDs, and any unknown columns) is optional and carried
-through. One table per (device, corner, temperature).
+**The importer checks each table and repairs nothing.** gm and gds are derivatives, so they are very sensitive to the quality of the sweep. The importer checks the grid, the `vgs` step, monotonicity, units and signs, and it shows each problem as a warning. A PMOS table can have signed values. The importer changes the value columns to magnitudes, records the polarity, and keeps the signs of the swept axes.
 
-Any accepted table plots. What else it can be used for depends on the sweeps it
-carries: a design sheet sizes a device only from a table that can answer for the
-bias the device states, and refuses the device otherwise. Every device on a sheet
-states its drain voltage, so a design sheet always needs drain-voltage data: a `vds`
-sweep, or a table taken at exactly the stated value. A source above the body needs a
-`vsb` sweep in the same way, and a diode connection needs a `vds` sweep. A table
-with no `vds` column still plots and sizes a single device. The format document
-sets out [what each use needs](docs/mostab-format.md#what-each-use-needs).
+**A design sheet needs a table that covers the bias that it asks for.** Each device on a sheet states its drain voltage, so a sheet needs a `vds` sweep, or a table taken at that exact voltage. A source above the body needs a `vsb` sweep. A table with no `vds` column still plots and sizes a single device. [What each use needs](docs/mostab-format.md#what-each-use-needs) gives the full list.
 
-### Converting a medwatt / mosplot `.npz`
+### Converting a medwatt or mosplot file
 
-`tools/medwatt2mostab.py` converts a medwatt/mosplot `.npz` lookup table to mostab CSV,
-one file per transistor model:
+`tools/medwatt2mostab.py` converts a medwatt or mosplot `.npz` lookup table to mostab CSV, with one file for each transistor model:
 
 ```sh
 uv run --with numpy python3 tools/medwatt2mostab.py --trust-pickle table.npz -o out/
 ```
 
-The conversion happens out-of-browser only: the `.npz` is a pickled dict, and
-unpickling can execute arbitrary code, so the converter refuses to run without
-`--trust-pickle` — pass it only for a file you produced or trust. A process corner or
-temperature is written only when the table's `device_parameters` state one or you do
-(`--corner ss --temp -40`); left out, the app reads the table as `tt` at 27 °C and says,
-wherever the table is used, that both were assumed. A stated temperature above 200 is
-read as kelvin and converted, and one that is not a number is written as stated, for the
-app to report. Every other single-valued entry of `device_parameters` is carried through as a
-`# key: value` line, as stated; an entry that is not a single value, or whose key cannot be a
-header key, is named on the console instead, as is a listed parameter the model's entry does not
-hold. A self-test is included:
+The conversion runs outside the browser only. A `.npz` file of this kind holds a pickled Python dict, and Python can run arbitrary code when it loads one. The converter therefore refuses to run without `--trust-pickle`. Give that flag only for a file that you made or trust.
+
+The converter writes a corner and a temperature only when the file states them, or when you give them (`--corner ss --temp -40`). If neither is stated, the app reads the table as `tt` at 27 °C and says so wherever it uses the table. A stated temperature above 200 is read as kelvin and converted. The converter keeps each other single value from `device_parameters` as a `# key: value` line. It names on the console each entry that it cannot keep. The converter has a self-test:
 
 ```sh
 uv run --with numpy python3 tools/test_medwatt2mostab.py
 ```
 
-### Generating tables from an open PDK
+### Tables from an open PDK
 
-`tools/gen_gmid.py` is a standalone recipe (plain `ngspice -b`, no extra tooling) that
-generates a full characterization matrix — 11 devices × 3 process corners × 3
-temperatures — from the SkyWater sky130 and GlobalFoundries gf180mcu open PDKs:
+`tools/gen_gmid.py` generates tables from the SkyWater sky130 and GlobalFoundries gf180mcu open PDKs. It needs only Python, ngspice and a copy of the PDK. It runs plain `ngspice -b` and writes 11 devices at 3 process corners and 3 temperatures, which is 99 tables:
 
 ```sh
 PDK_ROOT=/path/to/pdks python3 tools/gen_gmid.py sky130 --out data/pdk
 PDK_ROOT=/path/to/pdks python3 tools/gen_gmid.py gf180  --out data/pdk
 ```
 
-It needs only Python, ngspice, and a fetched PDK. See
-[data/pdk/PROVENANCE.md](data/pdk/PROVENANCE.md) for the exact PDK builds, device
-list, and reproduction details.
+The repository does not include the tables, because they are large and the script makes them again. [data/pdk/PROVENANCE.md](data/pdk/PROVENANCE.md) gives the PDK builds, the device list and the grid of each table.
 
-### Model limits worth knowing
+### Model limits
 
-A table is characterized at **one width** (`# W:` in the metadata), and sizing scales
-it per-µm. Width effects — model bins, narrow-width V<sub>th</sub> shifts — are not
-captured, and they are not small: on sky130, a single-finger device 25× the
-characterization width conducts up to 1.9× more per µm in moderate inversion.
-Realized as **fingers of the characterization width** the table tracks simulation to
-a fraction of a percent, so treat a sized W as "N fingers of W<sub>char</sub>" (the
-sizer suggests the finger count). Cross-check decks and measured numbers live in
-[tools/verify/](tools/verify/README.md). The thermal-noise density reads the
-table's own drain noise (`sth`) where the table carries it — the tables the
-generator produces do, and the five-transistor OTA then reads about 28 nV/√Hz
-against its simulated 28.24 — and falls back to γ = 1.0 where it does not, which
-understates a device that runs
-hotter (in simulation sky130's NMOS sits at about γ = 1.6 at gm/ID 12 once its body effect is
-separated out); every result says which it used. It is thermal noise only, and flicker can dominate far past the
-audio band — treat table-derived noise as a floor, not a budget.
+**A table is characterized at one width.** Sizing scales the table per micrometre of width, so it does not capture width effects such as model bins and narrow-width threshold shifts. On sky130, one finger 26 times as wide as the characterized device conducts up to 1.87 times the predicted current in moderate inversion. As 26 fingers of the characterized width, the same device agrees with the table within 0.2 %. Build a sized width as fingers of the characterization width, and the sizer gives the number of fingers. The SPICE export writes each device as one finger of its full width, so change it to fingers for the closest match. [tools/verify/README.md](tools/verify/README.md) has the simulation cross-checks.
+
+**Thermal noise is read from the table where the table stores it.** The tables that `gen_gmid.py` writes store each device's drain noise. With them, the five-transistor OTA reads 28.39 nV/√Hz against 28.24 nV/√Hz in simulation. A table without stored noise gets γ = 1.0, which understates a device that is noisier. For example, the sky130 NMOS in that OTA has an effective γ of about 1.6. Each result says which form it used. Flicker noise can dominate far above the audio band, so treat thermal noise from the tables as a floor.
+
+## SPICE export
+
+The **SPICE** button of a sheet writes the evaluated design as an ngspice netlist. The export writes a netlist only for a design that the engine found, and it states the verdict in the header. For any other result, it gives the engine's reason. When each table declares sky130 or gf180mcu in its `# pdk:` header, the netlist loads that process's models at the corner and temperature of the design. Otherwise, it writes generic `M` cards. The netlist holds the sized devices and the components and sources that the sheet draws. It adds a loop for each node that feedback outside the sheet holds. It runs an operating point and an AC sweep, and prints the results. [Simulating the wiring](docs/sheet-format.md#simulating-the-wiring) gives the details.
 
 ## Scripting the core
 
-The core (`@gmid/mostab-core`) is a pure library — you can import tables, size devices, and
-run design sheets from Node without the UI. Build it once, from the repository root; nothing
-here needs the network after `npm ci`:
+The core package, `@gmid/mostab-core`, is a pure TypeScript library with no DOM. A Node script can import tables, size devices, run design sheets and write netlists with it, and it gets the same results as the app. Build it once from the repository root:
 
 ```sh
 npm ci
-npm run build    # writes dist/index.js (one ES module) and its type declarations
+npm run build      # writes dist/index.js and its type declarations
 ```
 
-Plain Node (20 or later) then runs a script that imports `dist/index.js`. Save the example below
-as `example.mjs` in the repository root and run `node example.mjs`; from anywhere else, import the
-same file by its path. The package's own entry (`@gmid/mostab-core`, which the web app imports) is
-the TypeScript source, for a bundler or a TypeScript-aware runner; plain Node cannot load it.
-Rebuild after changing anything under `src/`, or the script runs the older code.
-Formatted values and messages join a number to its unit with a no-break space (U+00A0), which
-the JavaScript regex class `\s` matches.
+Plain Node 20 or later can then import `dist/index.js`. Save the examples below as `example.mjs` in the repository root, and run `node example.mjs`. They read two tables, `nch_1v8__tt__27C.mostab.csv` and `pch_1v8__tt__27C.mostab.csv`, so use your own file names. The package entry, `@gmid/mostab-core`, is the TypeScript source for a bundler, and plain Node cannot load it. Build again after you change a file under `src/`.
+
+**Run a sheet on one table.** `runSheet` returns the verdict, the values and the checks. `sweepSheet` evaluates the sheet across the range of one choice, so you see where the design is feasible.
 
 ```js
 import { importMostab, runSheet, sweepSheet } from './dist/index.js';
@@ -192,197 +137,125 @@ const sheet = {
     { name: 'CL', value: 2e-12, unit: 'F', role: 'spec' },
     { name: 'gm_id', value: 12, min: 6, max: 18, unit: '1/V', role: 'choice' },
     { name: 'L', value: 0.5e-6, unit: 'm', role: 'choice' },
+    { name: 'V_out', value: 0.9, unit: 'V', role: 'spec', class: 'independent' },
   ],
-  givens: { L: 'L', gm: '2*pi*GBW_target*CL', gm_id: 'gm_id', vds: '0.9' },
-  // The nodes the device sits on, the node whose voltage is stated, and the node left open
-  // for whatever drives the gate. A sheet that is not a circuit declares `nodes: 'none'`.
+  givens: { L: 'L', gm: '2*pi*GBW_target*CL', gm_id: 'gm_id', vds: 'V_out' },
+  // The nodes of the device, the node voltage that the sheet holds, and the node left open for
+  // the circuit that drives the gate. A sheet that is not a circuit declares `nodes: 'none'`.
+  // The drain voltage and the held node read the same param, so the sheet states it once.
   nodes: { d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
-  levels: { out: '0.9' },
+  levels: { out: 'V_out' },
   ports: ['in'],
   equations: [{ name: 'GBW', expr: 'gm/(2*pi*(cgg + CL))', unit: 'Hz' }],
   checks: [{ id: 'inversion', kind: 'physical', lhs: 'gm_id', op: '<=', rhs: 'ceiling' }],
 };
 
 const out = runSheet(sheet, table);
-// The verdict: feasible, non-compliant, infeasible or undetermined, with the failed items it rests
-// on. `feasible` is still written beside it.
-console.log(out.verdict.verdict, out.feasible, out.values.W, out.checks);
+// feasible, non-compliant, infeasible or undetermined, with the failed items that it rests on.
+console.log(out.verdict.verdict, out.values.W, out.checks);
 
-// Trace the gm_id choice across its [min, max] to map the feasibility region.
+// The gm_id choice across its range [min, max].
 const sweep = sweepSheet(sheet, 'gm_id', table);
 ```
 
-A forward lookup reads the table at a point and says what it read. The point names every axis
-the table sweeps, by the table's own lower-case names (`l`, `vgs`, `vds`, `vsb`; the table lists
-them in `table.grid.axes`): a key that names no axis, or a swept axis left out, is refused with a
-`LookupError` that names it and lists the axes. A coordinate outside an axis's range is read at
-the nearest edge and reported, never silently:
+**Read a table at a point.** `lookup` returns the quantities, the coordinate that it read on each axis, and a list of the axes that it clamped. The point must name each swept axis by the table's own lower-case name (`l`, `vgs`, `vds`, `vsb`), and `table.grid.axes` lists them. A key that names no axis, or a swept axis that is missing, gives a `LookupError`. A coordinate outside the table is read at the nearest edge, and the result reports it.
 
 ```js
 import { fixTable, lookup, lookupByGmId } from './dist/index.js';
 
 const r = lookup(table, { l: 0.5e-6, vgs: 0.7, vds: 0.9, vsb: 0 });
 console.log(r.values.gm_id, r.values.ft); // the quantities, by name
-console.log(r.at); // the coordinate each axis was read at
+console.log(r.at); // the coordinate that each axis was read at
 console.log(r.clamped, r.warnings); // [] and [] unless a coordinate was off the table
 
-// Inverse: the vgs that gives gm/ID = 12 at L = 0.5 µm. The slice must leave only vgs swept, so
-// fix the other axes first. fixTable does NOT yet check what it is given: a key that names no
-// axis is ignored and a value off the table is read at the edge, both without a word, so give it
-// the table's own axis names and values inside their ranges.
+// The vgs that gives gm/ID = 12 at L = 0.5 µm. Fix the other axes first, so that only vgs and l
+// stay swept. fixTable does not check its input: it ignores a key that names no axis and reads a
+// value off the table at the edge, so give it the table's axis names and values in range.
 const atBias = fixTable(table, { vds: 0.9, vsb: 0 });
 const op = lookupByGmId(atBias, 12, 0.5e-6);
 console.log(op.values.vgs, op.clamped);
 ```
 
-A composed sheet's block names its device by a resolver key (the block's `device`); pass a
-resolver — `(id) => DeviceTable | undefined` — as the third argument to map those keys to
-tables. In a script you choose the key, so long as each child's `device` matches; the app reads
-only the forms it writes itself (see "Naming a block's device" in the sheet format), so a sheet
-meant to open there should use those. A child included **by reference** (the block's `ref`) needs a
-sheet library to resolve against — build an index and pass it fourth; `flattenSheetDoc`
-inlines every reference into a self-contained document:
+**Run a library sheet that includes other sheets.** A child by reference names a library path in its `ref`, so you pass an index of the library as the fourth argument. `sanitizeSheet` loads a sheet file the way the app does. It brings earlier key names up to date and lists in its third argument each piece that it could not keep. The resolver, the third argument, maps a block's `device` to a table. Its `byPolarity` lists the loaded devices of each channel type, so a PMOS block that names no device is bound to the one PMOS table. `withOverrides` sets a param by its path, for example `bias.L_ref` for a param of the child `bias`, and never changes the child's own file.
 
 ```js
-const byKey = new Map(res.dataset.tables.map((t) => [t.id.device, t]));
-const refs = buildSheetRefIndex([{ path: 'blocks/cs-load', doc: loadSheet }]);
-runSheet(sheet, table, (id) => byKey.get(id), refs);
-```
+import { buildSheetRefIndex, sanitizeSheet, sizedNetlist, spiceText, withOverrides } from './dist/index.js';
+import { readdirSync } from 'node:fs';
 
-To vary a param of a composed sheet — a child's included — set it by its path with
-`withOverrides`, which writes a child's value as an override on the block that composes it, so
-the child's own file is never rewritten:
+const library = readdirSync('sheets').flatMap((group) =>
+  readdirSync(`sheets/${group}`).map((file) => ({
+    path: `${group}/${file.replace(/\.json$/, '')}`,
+    doc: sanitizeSheet(JSON.parse(readFileSync(`sheets/${group}/${file}`, 'utf8')), 0, []),
+  })),
+);
+const refs = buildSheetRefIndex(library);
+const ota = library.find((e) => e.path === 'otas/five-transistor-ota').doc;
 
-```js
-import { withOverrides } from './dist/index.js';
+const pmos = importMostab(readFileSync('pch_1v8__tt__27C.mostab.csv', 'utf8')).dataset.tables[0];
+const tables = [table, pmos];
+const byName = new Map(tables.map((t) => [t.id.device, t]));
+const resolve = Object.assign((key) => byName.get(key), {
+  byPolarity: (p) => tables.filter((t) => t.meta.polarity?.device === p).map((t) => t.id.device),
+});
 
-for (const L of [2e-6, 4e-6, 6e-6]) {
-  const res = runSheet(withOverrides(sheet, { 'bias.L_MB5': L }, refs), table, resolve, refs);
-  console.log(L, res.verdict.verdict, res.feasible);
+const base = runSheet(ota, table, resolve, refs);
+console.log(base.verdict.verdict, base.values.vos);
+
+// The input pair and the mirror at three lengths: a longer device has less random offset.
+for (const L of [0.5e-6, 1e-6, 2e-6]) {
+  const r = runSheet(withOverrides(ota, { L_in: L, L_ld: L }, refs), table, resolve, refs);
+  console.log(L, r.verdict.verdict, r.values.vos);
 }
+
+// The sized design as an ngspice netlist.
+console.log(spiceText(sizedNetlist(ota, base)));
 ```
 
-A sheet read from a file goes through the loader the app uses before anything else reads it:
-`sanitizeSheet(JSON.parse(text), 0, lost)` brings earlier key spellings up to the current ones at
-every level of a composed tree, and lists in `lost` every piece it could not carry over rather than
-dropping it unsaid.
+In a script, a block's `device` is any key that your resolver knows. The app reads only the forms that it writes, so a sheet that you open in the app must use those forms. [Naming a block's device](docs/sheet-format.md#naming-a-blocks-device) describes them. A formatted value joins a number to its unit with a no-break space (U+00A0), and the JavaScript regex class `\s` matches it.
 
-### Updating a sheet written for an earlier format
+[docs/sheet-format.md](docs/sheet-format.md) specifies the sheet format. [docs/sheet-format-updates.md](docs/sheet-format-updates.md) tells you how to update a sheet or a script that was written for an earlier format.
 
-The sheet format is still changing, and a sheet written for an earlier version is updated by its
-author: the list below says what each change asks for. A sheet saved before the format carried
-wiring (no `formatVersion`) is still read, but a transistor in it is refused until the sheet names
-the nodes it sits on, and a solved param with no range is refused until it states one. Running it
-lists exactly what is missing, ahead of anything that follows from it.
+## Stored data and privacy
 
-The core drafts the wiring from the givens — a draft to correct, since the earlier format never
-said which node a terminal sits on: only a diode connection is certain, and every other join is
-inferred from two terminals written at the same voltage. Resolve a sheet that includes others by
-reference first, so the draft covers its children:
+The app makes no network request after the page loads, and it collects no telemetry. Your tables never leave the browser.
 
-```js
-import {
-  applyWiringProposal,
-  formatWiringProposal,
-  proposeWiring,
-  resolvedSheet,
-} from './dist/index.js';
+**The app keeps your bench in the browser.** It stores loaded tables in IndexedDB, so a reload restores them. The ⚙ button opens **Stored data**, which lists each stored table with its size and import date. There, you can choose if new tables are kept after a reload or held for this session only, and change it for each table. **Delete** removes one table, **Remove every table** removes all of them, and **Delete everything stored** also removes the layout, the imported sheets and the settings. Sometimes the save of a table does not finish before the page closes. The app then says so after the reload, and asks you to load the file again. On a shared machine, delete the stored data before you leave.
 
-const tree = resolvedSheet(oldSheet, refs).doc;
-const proposal = proposeWiring(tree);
-console.log(formatWiringProposal(proposal)); // each node marked certain, inferred or unknown
-const copy = applyWiringProposal(tree, proposal); // format version 2; the input is untouched
+## Development
+
+The repository has two packages. `@gmid/mostab-core`, in `src/` at the root, holds all the numerics in pure TypeScript. `gmid-web`, in `web/`, is the Svelte 5 and uPlot interface, and it uses the core through `file:..`.
+
+Core, from the repository root:
+
+```sh
+npm ci
+npm test           # Vitest: the numeric and golden tests
+npm run typecheck  # tsc --noEmit
+npm run lint       # ESLint
+npm run format:check
+npm run build      # dist/index.js for plain Node
 ```
 
-The copy holds every child inline; to keep a child in its own file, write each block's `doc` back
-to the file its `ref` names.
+Web, from `web/`, after `npm ci` at the root:
 
-### Breaking changes for core callers
+```sh
+npm ci
+npm run dev        # Vite dev server
+npm run check      # svelte-check
+npx playwright install chromium   # once, for the browser tests
+npm run test:e2e   # Playwright; it starts the dev server
+npm run build      # the offline build, web/dist/index.html
+```
 
-Since the sheet format reference of October 11 (38029f9), a script that builds or runs sheets
-needs to know:
+## Contributing
 
-- **A solved param is searched in a range.** Every `solveFor`, `designConstraint` and `hold` param
-  is searched between `min` and `max`; the stored value is never read as a starting point. A node's
-  voltage or a device's length may leave them out and is searched in the range its wiring or its
-  table gives it; any other param — a current, a ratio — without a range is refused, and all such
-  params on a sheet are named in one message (`solve.unknowns` lists them).
-- **A sheet names its wiring.** Format version 2 (`"formatVersion": 2`) carries `nodes`, `levels`,
-  `elements` and `ports`. A sized device names the nodes it sits on, or the sheet declares
-  `"nodes": "none"`; a sheet in the earlier format with a sized device is refused. A block's
-  earlier gate `wiring` is read by no format.
-- **A parent of a child with its own wiring states wiring too.** A sheet that composes a child
-  stating its own wiring maps every port the child declares through the block's `ports` (an empty
-  map for none).
-- **A solved node voltage is searched where its wiring allows.** The author's range first, then
-  the range the wiring puts the node in; a solved node voltage with no crossing anywhere there
-  makes a range end `no-answer`: finding none is not shown to be no solution.
-- **A held design keeps a device's gate only when the sheet says so.** A device given a gate voltage
-  and a current and no width is held at its width and current unless a `hold` balances its current;
-  validation warns (`sheet-held-current`) where nothing says which, except for a diode connection.
-- **Library sheets changed shape.** Bias references and cascode bias branches are drawn as child
-  sheets, and `provides` nothing read were dropped: a sheet that includes a library sheet by
-  reference and reads one of its outputs should check the name still exists.
-- **Table columns reach sheets.** A column the namespace does not name is read by its name; one
-  that collides with a name the sheet uses is read as `table__<column>`, with a warning.
-- **Derived figures moved.** Body effect counts in the thermal-noise floor, and cascode output
-  resistance, margins, noise and capacitance formulas were corrected against simulation. Sizing and
-  operating points are unchanged; figures derived from them may differ.
-- **A block whose inputs failed is not evaluated.** When a block's override does not resolve, the
-  block reports no sizing and no checks instead of a design sized on its own defaults. A finding
-  that follows from a block whose outputs were withheld carries that block's path as `cause`, and a
-  `sheet-follow-on` info line leads the list. A finding that validation and evaluation state in the
-  same words is reported once.
-- **A failed search leaves no number.** When a solve fails, the solved params it did not find, and
-  everything that reads them, are absent from `values` and listed in `withheld` with the param each
-  traces back to; a check that reads one is `na`, and a block's report does the same for its own
-  search. A script that read a failed search's last trial value from `values` now reads
-  `undefined`. The params that read nothing not found are still searched, and what the failure
-  does not touch is evaluated as before.
-- **A device read beyond its table is not sized.** Where a sheet asks a device's table for a bias,
-  length, gate voltage, or a gm/ID or current it does not hold, the device is not sized and the point
-  has no answer — never feasible, never `does-not-comply`. `SizingReport.clamped` and
-  `SizeResult.clamped` (axis names) are replaced by `outside`, a list of records
-  `{ device, quantity, asked, held: [lo, hi] }`; `clampedIn` is replaced by `outsideIn`, which returns
-  those records. A range end, a process condition's compliance point, a sweep sample and a
-  sensitivity entry carry the same records as `outside`. A held device whose current would need a gate
-  voltage past its table is now `no-answer` where it was `does-not-comply`.
-- **A lookup returns what it read and where.** `lookup`, `lookupByQuantity` and `lookupByGmId`
-  return `{ values, at, clamped, warnings }` instead of the bare quantities: read `r.values.gm_id`
-  where a script read `r.gm_id` (which is now `undefined`). The point must name the table's axes
-  exactly (`l`, not `L`) and every swept axis; a script that left `vds` out, or wrote an axis in
-  capitals, now gets a `LookupError` instead of a reading at the table's first node. A coordinate
-  off the table is still read at the edge, and now `clamped` and `warnings` say so.
-- **The loader is in the core.** `sanitizeSheet` moved from the web app to the core; a check with
-  no id is named `check-<n>` by default.
-
-See [docs/sheet-format.md](docs/sheet-format.md) for the full design-sheet model.
-
-## Dataset licensing
-
-The generated open-PDK tables are **derived data** (simulated DC sweeps of the PDK
-compact models, not the model files) and are distributed under **Apache-2.0**, the
-license of both source PDKs — see [data/pdk/PROVENANCE.md](data/pdk/PROVENANCE.md)
-and `data/pdk/Apache-2.0.txt`. They are simulated, not measured, and are not a
-substitute for foundry characterization data.
-
-## Privacy
-
-Characterization data is often NDA-sensitive, so the workbench is strictly
-client-only: after the page loads, it makes no network requests and collects no
-telemetry. Your tables never leave the browser. The single-file offline build exists
-precisely so the tool can run on air-gapped machines.
-
-Loaded tables are kept locally in the browser (IndexedDB) so a reload restores your
-bench. To use a table for this session only, untick **keep after reload** beside the
-load button before importing (or make that the default under ⚙): the table is held in
-memory, never written to browser storage, and gone after a reload — and a table's
-chip switches it either way later. What is retained is always visible in the devices
-strip: each chip says whether it is stored, the **stored** list gives every stored
-table's size and import date, the × on a chip deletes that table's stored copy and
-**clear all** wipes everything. On a shared machine, clear before you walk away.
+- [CONTRIBUTING.md](CONTRIBUTING.md) gives the checks and the review that bring a change to `main`.
+- [docs/sheet-format.md](docs/sheet-format.md) specifies design sheets and the rules of the engine.
+- [docs/mostab-format.md](docs/mostab-format.md) specifies the table format and how to write an exporter.
+- [tools/verify/README.md](tools/verify/README.md) compares the library sheets with ngspice simulations.
 
 ## License
 
-The application and library code are licensed under the [GNU General Public License v3.0](LICENSE).
-The bundled/generated PDK datasets are Apache-2.0 as described above.
+The application and the library are licensed under the [GNU General Public License v3.0](LICENSE).
+
+The tables that `tools/gen_gmid.py` generates are derived data. They are simulated DC sweeps of the PDK models, not the model files. They are distributed under Apache-2.0, the license of both source PDKs, as [data/pdk/PROVENANCE.md](data/pdk/PROVENANCE.md) and `data/pdk/Apache-2.0.txt` describe. They are simulated, not measured, so they do not replace foundry characterization data.

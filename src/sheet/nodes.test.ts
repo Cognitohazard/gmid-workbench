@@ -1083,8 +1083,8 @@ describe('the format contract', () => {
     const fix =
       'block "b": "wiring" is not read in any format — a block\'s device names the nodes it sits on under ' +
       '"nodes" in format version 2; a script can draft the nodes from the givens with proposeWiring ' +
-      'and write them into a format-version-2 copy with applyWiringProposal (see "Scripting the ' +
-      'core" in the README)';
+      'and write them into a format-version-2 copy with applyWiringProposal (see ' +
+      'docs/sheet-format-updates.md)';
     for (const version of [{}, { formatVersion: 2 }]) {
       const doc = {
         ...plainDoc,

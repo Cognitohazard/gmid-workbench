@@ -222,7 +222,7 @@ export function unreadFormatIn(raw: unknown, path = '', depth = 0): string | und
  *  ask for it, since the app itself has no control that does it. */
 const MIGRATION_HINT =
   'a script can draft the nodes from the givens with proposeWiring and write them into a ' +
-  'format-version-2 copy with applyWiringProposal (see "Scripting the core" in the README)';
+  'format-version-2 copy with applyWiringProposal (see docs/sheet-format-updates.md)';
 
 /** Why a block key no format reads is refused, and what replaces it: the gate `wiring` of
  *  documents written before the netlist. The same words reach validation and the loader. */
