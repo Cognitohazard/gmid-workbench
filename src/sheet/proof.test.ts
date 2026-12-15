@@ -640,8 +640,8 @@ describe('a proof that rests on another node found first', () => {
 
 /** Two source followers, each over its own current sink, so their sources `a` and `b` are node
  *  voltages that the wiring ranges from 0 V to VDD. The constraints couple the two levels
- *  algebraically: V_a + 0.5*V_b = `ca` and V_b = `cb`. */
-function twoNodes(ca: string, cb: string): SheetDoc {
+ *  algebraically: `la` = `ca` and `lb` = `cb`, by default V_a + 0.5*V_b = `ca` and V_b = `cb`. */
+function twoNodes(ca: string, cb: string, la = 'V_a + 0.5*V_b', lb = 'V_b'): SheetDoc {
   const follower: SheetDoc = {
     title: 'Follower',
     formatVersion: 2,
@@ -674,14 +674,14 @@ function twoNodes(ca: string, cb: string): SheetDoc {
         value: 0.3,
         unit: 'V',
         role: 'choice',
-        designConstraint: { lhs: 'V_a + 0.5*V_b', rhs: ca },
+        designConstraint: { lhs: la, rhs: ca },
       },
       {
         name: 'V_b',
         value: 0.3,
         unit: 'V',
         role: 'choice',
-        designConstraint: { lhs: 'V_b', rhs: cb },
+        designConstraint: { lhs: lb, rhs: cb },
       },
     ],
     givens: { L: 'L_m', W: 'W_m', id: 'I_b', vds: 'VDD - V_a', vsb: 'V_a', region: 'saturation' },
@@ -795,5 +795,57 @@ describe('a pair of node voltages found by a search inside a search', () => {
     expect(lines).toContain(
       'The engine needs the sign of V_a - 0.45, and it is not the same at both ends.',
     );
+  });
+});
+
+describe('a proof that reads a value another search landed on', () => {
+  // exp(8*V_b) = 2 + 1e-9*V_a puts V_b near 86.6 mV. The search lands V_b within its tolerance of
+  // that root, and the outer relation multiplies the error by `k`. Each constant puts the exact root
+  // inside the range: V_a = 0.9 V - 5 µV for k = 100, and V_a = 0.899 V for k = 10000.
+  it.each([
+    ['100', '9.5643347626242851'],
+    ['10000', '867.33297626180661'],
+  ])('reads the outer relation across the inner bracket of a pair, at %s V/V', (k, rhs) => {
+    const r = runSheet(twoNodes(rhs, '2 + 1e-9*V_a', `V_a + ${k}*V_b`, 'exp(8*V_b)'), table);
+    expect(r.verdict?.verdict).not.toBe('infeasible');
+    const c = searchCause(r.items, 'V_a');
+    expect(c).toMatchObject({
+      kind: 'no-crossing',
+      data: {
+        notProof: 'not-monotonic',
+        direction: { shown: false, reason: { kind: 'landed', name: 'V_b', why: 'tolerance' } },
+      },
+    });
+    expect(expectStandard(c)).toContain(
+      'Within that tolerance the relation changes sign, so the engine could not exclude a root.',
+    );
+  });
+
+  it('reads the relation across the bracket of a param found before it', () => {
+    // exp(8*V_b) = 2 is found alone, before V_a. V_a + 10000*V_b reads it, and the exact root is at
+    // V_a = 0.899 V.
+    const r = runSheet(twoNodes('867.33297569993164', '2', 'V_a + 10000*V_b', 'exp(8*V_b)'), table);
+    expect(r.items?.find((i) => i.kind === 'search' && i.name === 'V_b')?.status).toBe('ok');
+    expect(r.verdict?.verdict).not.toBe('infeasible');
+    expect(searchCause(r.items, 'V_a')).toMatchObject({
+      kind: 'no-crossing',
+      data: {
+        direction: { shown: false, reason: { kind: 'landed', name: 'V_b', why: 'tolerance' } },
+      },
+    });
+  });
+
+  it('still proves a pair with no root where the inner bracket keeps the sign', () => {
+    // The same pair with its constant 1 V higher has no root, and the bracket ends say so.
+    const r = runSheet(
+      twoNodes('868.33297626180661', '2 + 1e-9*V_a', 'V_a + 10000*V_b', 'exp(8*V_b)'),
+      table,
+    );
+    expect(r.verdict?.verdict).toBe('infeasible');
+  });
+
+  it('still proves a single search with no root where the bracket keeps the sign', () => {
+    const r = runSheet(twoNodes('868.33297569993164', '2', 'V_a + 10000*V_b', 'exp(8*V_b)'), table);
+    expect(r.verdict?.verdict).toBe('infeasible');
   });
 });

@@ -4211,6 +4211,7 @@ function proofLevel(
   lo: SheetResult,
   hi: SheetResult,
   path: string,
+  others: readonly SheetResult[] = [],
 ): ProofLevel | undefined {
   const names = path.split(PATH_SEP).filter(Boolean);
   const down = (res: SheetResult) => {
@@ -4228,10 +4229,15 @@ function proofLevel(
   const a = down(lo);
   const b = down(hi);
   if (!a || !b) return undefined;
+  const more = others.map(down);
+  if (more.some((m) => !m)) return undefined;
   const cover = coverage?.get(path);
   return {
     values: [a.r.values, b.r.values],
     sizing: [a.r.sizing, b.r.sizing],
+    ...(more.length
+      ? { more: more.map((m) => ({ values: m!.r.values, sizing: m!.r.sizing })) }
+      : {}),
     ...(a.table ? { table: a.table } : {}),
     ...(a.doc.givens ? { givens: simplifiedGivens(a.doc.givens, cover) } : {}),
   };
@@ -4246,7 +4252,8 @@ const walkedRelation = (
 
 /** The direction of `of`'s relation as `by` rises from the evaluation `lo` to the evaluation `hi`
  *  (see walkRelation), with `moving` saying how other solved params of the node move meanwhile, and
- *  the params of the node it reads that are held. */
+ *  the params of the node it reads that are held. `more` are other evaluations inside the stretch,
+ *  where a value the walk takes for a constant must read the same as at its ends. */
 function walkBetween(
   ctx: SolveContext,
   of: Unknown,
@@ -4254,6 +4261,7 @@ function walkBetween(
   lo: SheetResult,
   hi: SheetResult,
   moving?: ReadonlyMap<string, Shown>,
+  more: readonly SheetResult[] = [],
 ): ReturnType<typeof relationDirection> {
   const graph = proofGraph(ctx);
   const coverage = ctx.circuit ? coverageOf(ctx) : undefined;
@@ -4262,7 +4270,7 @@ function walkBetween(
     unknowns: graph.unknowns,
     relation: `c:${of.p.name}`,
     unknown: `p:${by.p.name}`,
-    level: (path) => proofLevel(ctx, coverage, lo, hi, path),
+    level: (path) => proofLevel(ctx, coverage, lo, hi, path, more),
     ...(moving ? { moving } : {}),
   });
 }
@@ -4298,11 +4306,119 @@ function proofOf(
   if (!direction.shown) return direction;
   const blocked = earlier.find((name) => !oneRoot(ctx, name, new Set([u.p.name])));
   if (blocked !== undefined) return { shown: false, reason: { kind: 'earlier', name: blocked } };
+  const across = acrossBrackets(ctx, u, rec, direction, earlier);
+  if (!across.shown) return across;
   // A sheet that declares a simplification is also solved on its simplified circuit: a proof made
   // here, on the full circuit, says which circuit it is about.
   return !ctx.circuit && declaresSimplification(ctx.doc)
-    ? { ...direction, fullCircuit: true }
-    : direction;
+    ? { ...across, fullCircuit: true }
+    : across;
+}
+
+/** A proof that fails on a param it reads where another search landed (the `landed` reason). */
+const notLanded = (
+  name: string,
+  why: Extract<ProofReason, { kind: 'landed' }>['why'],
+  walk?: ProofReason,
+): ProofDirection => ({
+  shown: false,
+  reason: { kind: 'landed', name, why, ...(walk ? { walk } : {}) },
+});
+
+/** The most params read where they landed whose brackets a proof reads the corners of: each one
+ *  more doubles the diagonals it may try. */
+const LANDED_MAX = 3;
+
+/**
+ * The params of the node that a proof reads where a search of each alone landed, each with the
+ * bracket its search closed on, or why one cannot be read across its bracket. A param whose root
+ * the search hit exactly is left out, because it is the root. A param whose own relation reads
+ * other params found before it is refused: their tolerance moves its root by an amount that its
+ * bracket does not cover.
+ */
+function landedBrackets(
+  ctx: SolveContext,
+  names: readonly string[],
+): { name: string; at: Bracket }[] | ProofDirection {
+  const out: { name: string; at: Bracket }[] = [];
+  for (const name of names) {
+    const rec = ctx.searchedEnds?.get(name);
+    if (!ctx.brackets?.has(name) || !rec || walkedRelation(ctx, rec).earlier.length)
+      return notLanded(name, 'chain');
+    const at = ctx.brackets.get(name);
+    if (!at) return notLanded(name, 'end');
+    if (at[0] !== at[1]) out.push({ name, at });
+  }
+  return out;
+}
+
+/** The node evaluated at `at` for a proof, or why it gives nothing to read: the budget ran out, or
+ *  a device is read beyond its table or refused. */
+function proofRead(
+  ctx: SolveContext,
+  at: Record<string, number>,
+): SheetResult | 'budget' | 'corner' {
+  if (ctx.budget.left <= 0) return 'budget';
+  const r = evaluateOnce(ctx, at, ctx.unfound);
+  return outsideIn(r).length || refusedIn(r).length ? 'corner' : r;
+}
+
+/**
+ * The proof of a single search, `direction`, made sound over the brackets of the params it reads
+ * where they landed (`earlier`). The search read its relation with each such param where its
+ * search landed, which is off its exact root by up to that search's tolerance. The relation's
+ * sensitivity to the param multiplies that error, so near an end of the range the sign the search
+ * read may not be the sign at the exact root.
+ *
+ * The box is the searched range by the bracket of each param, and each bracket holds its exact
+ * root. The engine reads two opposite corners of the box and walks the relation along that
+ * diagonal, with each param rising or falling as the unknown rises. Where the walk shows one way,
+ * the relation is monotonic over the whole box, so its least and greatest values are at those two
+ * corners. The same sign there as at the ends of the search proves no root at any value the
+ * brackets allow. Each choice of the params' directions is a diagonal: the engine tries each until
+ * a walk shows one way, at most 2^LANDED_MAX of them and two evaluations each.
+ */
+function acrossBrackets(
+  ctx: SolveContext,
+  u: Unknown,
+  rec: SearchedEnds,
+  direction: Extract<ProofDirection, { shown: true }>,
+  earlier: readonly string[],
+): ProofDirection {
+  const members = landedBrackets(ctx, earlier);
+  if (!Array.isArray(members)) return members;
+  if (!members.length) return direction;
+  const first = members[0].name;
+  if (members.length > LANDED_MAX) return notLanded(first, 'many');
+  const sign = Math.sign(rec.lo.g as number);
+  let why: ProofReason | undefined;
+  for (let k = 0; k < 1 << members.length; k++) {
+    const up = members.map((_, i) => ((k >> i) & 1) === 0);
+    // A param that rises with the unknown is at the low end of its bracket at the low corner.
+    const corner = (high: boolean): SheetResult | 'budget' | 'corner' => {
+      const at: Record<string, number> = { ...ctx.at, [u.p.name]: high ? rec.hi.x : rec.lo.x };
+      members.forEach((m, i) => (at[m.name] = m.at[up[i] === high ? 1 : 0]));
+      return proofRead(ctx, at);
+    };
+    const a = corner(false);
+    if (typeof a === 'string') return notLanded(first, a);
+    const b = corner(true);
+    if (typeof b === 'string') return notLanded(first, b);
+    const moving = new Map(
+      members.map((m, i) => [`p:${m.name}`, shownWay(up[i] ? 'rising' : 'falling', true)]),
+    );
+    const walk = walkBetween(ctx, u, u, a, b, moving, [rec.lo.res, rec.hi.res]);
+    if (!walk.direction.shown) {
+      why ??= walk.direction.reason;
+      continue;
+    }
+    const ga = relationAt(u, a);
+    const gb = relationAt(u, b);
+    if (ga === undefined || gb === undefined || Math.sign(ga) !== sign || Math.sign(gb) !== sign)
+      return notLanded(first, 'tolerance');
+    return { ...direction, checks: [...direction.checks, ...walk.direction.checks] };
+  }
+  return notLanded(first, 'walk', why);
 }
 
 /** Whether a param of the node, found before the search that reads it, is shown to have only one
@@ -4360,15 +4476,16 @@ function nestedProofOf(
   // The four corners, each one evaluation with both members typed in; one that does not read the
   // design (a device beyond its table, or refused) leaves the box unread.
   const corner = (xo: number, xi: number): SheetResult | undefined => {
-    if (ctx.budget.left <= 0) return undefined;
-    const r = evaluateOnce(ctx, { ...ctx.at, [u.p.name]: xo, [inner.p.name]: xi }, ctx.unfound);
-    return outsideIn(r).length || refusedIn(r).length ? undefined : r;
+    const r = proofRead(ctx, { ...ctx.at, [u.p.name]: xo, [inner.p.name]: xi });
+    return typeof r === 'string' ? undefined : r;
   };
   const c00 = corner(olo, ilo);
   const c01 = c00 && corner(olo, ihi);
   const c10 = c01 && corner(ohi, ilo);
   const c11 = c10 && corner(ohi, ihi);
   if (!c00 || !c01 || !c10 || !c11) return not(ctx.budget.left <= 0 ? 'budget' : 'corner');
+  // A walk along a diagonal, where both members move, also reads the other two corners: a value it
+  // takes for a constant must read the same at all four.
   const walk = (
     of: Unknown,
     by: Unknown,
@@ -4383,6 +4500,7 @@ function nestedProofOf(
       a,
       b,
       innerWay ? new Map([[`p:${inner.p.name}`, shownWay(innerWay, true)]]) : undefined,
+      innerWay ? [c00, c01, c10, c11].filter((c) => c !== a && c !== b) : [],
     );
   const g = rec.lo.g as number;
   const pair = new Set([u.p.name, inner.p.name]);
@@ -4405,6 +4523,11 @@ function nestedProofOf(
     );
     const blocked = earlier.find((n) => !oneRoot(ctx, n, new Set(pair)));
     if (blocked !== undefined) return { shown: false, reason: { kind: 'earlier', name: blocked } };
+    // A param outside the pair that a search landed on is read where it landed by every corner;
+    // the proof does not read the corners again across its bracket.
+    const held = landedBrackets(ctx, earlier);
+    if (!Array.isArray(held)) return held;
+    if (held.length) return notLanded(held[0].name, 'pair');
     return {
       ...outer.direction,
       checks: [...outer.direction.checks, ...across.direction.checks, ...edge.direction.checks],
@@ -4416,9 +4539,25 @@ function nestedProofOf(
   // reported where neither diagonal gives a proof.
   const first = roots[1] >= roots[0] ? 'rising' : 'falling';
   const tried = along(first);
-  if (tried.shown) return tried;
-  const other = along(first === 'rising' ? 'falling' : 'rising');
-  return other.shown ? other : tried;
+  const proof = tried.shown ? tried : along(first === 'rising' ? 'falling' : 'rising');
+  if (!proof.shown) return tried;
+  // The outer search read its relation at each end where the inner search landed, off the inner
+  // root by up to that search's tolerance. The outer relation moves one way in the inner member
+  // across the box, so at the inner root it lies between its values at the two ends of the inner
+  // bracket. It must read the same sign at both, at both ends of the outer range.
+  for (const end of [rec.lo, rec.hi]) {
+    const at = end.inner && 'bracket' in end.inner ? end.inner.bracket : undefined;
+    if (!at) return notLanded(inner.p.name, 'end');
+    if (at[0] < ilo || at[1] > ihi) return not('outside');
+    for (const y of at[0] === at[1] ? [] : at) {
+      const r = proofRead(ctx, { ...ctx.at, [u.p.name]: end.x, [inner.p.name]: y });
+      if (typeof r === 'string') return notLanded(inner.p.name, r);
+      const gy = relationAt(u, r);
+      if (gy === undefined || Math.sign(gy) !== Math.sign(g))
+        return notLanded(inner.p.name, 'tolerance');
+    }
+  }
+  return proof;
 }
 
 function searchStaged(
@@ -4506,6 +4645,11 @@ type SolveContext = NodeRef & {
   /** The two ends each search of this node read, by its param's name, kept so that a later
    *  search's proof can ask whether a param it reads has only one root (see proofOf). */
   searchedEnds?: Map<string, SearchedEnds>;
+  /** The bracket each param of the node that a search of it alone landed on was found in, by its
+   *  name; undefined for one taken at an end of its range by its tolerance (see Bracket). A proof
+   *  that reads the param reads its relation across that bracket. A member of a pair or a group has
+   *  no entry: its bracket is about its root at the others' landed values. */
+  brackets?: Map<string, Bracket | undefined>;
   /** The params still at the simplified circuit's value they started from (NodeRef.start): none
    *  has landed on this circuit yet. */
   seeded?: Set<string>;
@@ -4621,6 +4765,14 @@ function whyNot(u: Unknown, res: SheetResult): string {
   return said[0] ?? `${sideText(u.lhs)} - (${sideText(u.rhs)}) does not resolve to a finite number`;
 }
 
+/** Where a search landed: the value, the relation's slope there, and the bracket around the root
+ *  where the search closed one. */
+interface Landed {
+  x: number;
+  slope: number;
+  bracket?: Bracket;
+}
+
 /** One probe: the node evaluated with the unknown at `x`, and its relation there or why not. */
 interface Probe {
   x: number;
@@ -4632,7 +4784,7 @@ interface Probe {
   why?: string;
   /** For the outer search of a pair (see nestedPair): the inner member where its search at this
    *  probe landed, with the slope it read there, or its search's failure. */
-  inner?: { x: number; slope: number } | { name: string; failure: Cause };
+  inner?: Landed | { name: string; failure: Cause };
 }
 
 /** How a solve ended. `ok` only for an answer that was reached; every failure carries the last
@@ -4645,8 +4797,13 @@ type Outcome =
  *  the root — what converts the param's tolerance into the relation's units wherever the relation
  *  is read again (see holdsAt). */
 type Found =
-  | { ok: true; res: SheetResult; x: number; slope: number }
+  | { ok: true; res: SheetResult; x: number; slope: number; bracket?: Bracket }
   | { ok: false; res: SheetResult; failure: SolveFailure; cause: Cause };
+
+/** The last stretch a search closed on: its two ends read the relation with opposite signs, or are
+ *  one point where it reads exactly zero, so the exact root lies inside it wherever the relation is
+ *  continuous. A root taken at an end of the range by its tolerance alone has none. */
+type Bracket = readonly [number, number];
 
 /** The budget ran out: nothing the other members of a set do can give it back, so a retry would
  *  only fail the same way. */
@@ -4699,7 +4856,7 @@ function search(ctx: SolveContext, u: Unknown, also: readonly Unknown[], nest?: 
   // the relation evaluates at that end alone, which shows nothing about the rest of the range.
   if (lo.x === hi.x)
     return gLo === 0
-      ? { ok: true, res: lo.res, x: lo.x, slope: 0 }
+      ? { ok: true, res: lo.res, x: lo.x, slope: 0, bracket: [lo.x, lo.x] }
       : s.fail(
           unevaluableCause(
             s.data(),
@@ -4717,7 +4874,8 @@ function search(ctx: SolveContext, u: Unknown, also: readonly Unknown[], nest?: 
   const atEnd = (end: Probe, other: Probe): Found | null | undefined => {
     const slope = s.slopeAt(end, other.x);
     if (slope === null) return null;
-    if (end.g === 0) return { ok: true, res: end.res, x: end.x, slope: slope ?? 0 };
+    if (end.g === 0)
+      return { ok: true, res: end.res, x: end.x, slope: slope ?? 0, bracket: [end.x, end.x] };
     return slope !== undefined && Math.abs(end.g as number) <= slope * tol
       ? { ok: true, res: end.res, x: end.x, slope }
       : undefined;
@@ -4780,7 +4938,13 @@ function search(ctx: SolveContext, u: Unknown, also: readonly Unknown[], nest?: 
       // be judged against wherever it is read again.
       const slope = s.slopeAt(b, c.x);
       if (slope === null) return s.exhausted();
-      return { ok: true, res: b.res, x: b.x, slope: slope ?? Math.abs((fc - fb) / (c.x - b.x)) };
+      return {
+        ok: true,
+        res: b.res,
+        x: b.x,
+        slope: slope ?? Math.abs((fc - fb) / (c.x - b.x)),
+        bracket: [b.x, b.x],
+      };
     }
     if (Math.abs(xm) <= tol1) {
       const closed = acceptClosed(s, lo, hi, stretch, b, c, narrowed < NARROW_STEPS);
@@ -4931,7 +5095,11 @@ function searcher(
     }
     const { lhs, rhs } = relationSides(u, found.res);
     const g = lhs === undefined || rhs === undefined ? undefined : lhs - rhs;
-    const at = { x: found.x, slope: found.slope };
+    const at: Landed = {
+      x: found.x,
+      slope: found.slope,
+      ...(found.bracket ? { bracket: found.bracket } : {}),
+    };
     NESTED_INNER.set(found.res, at);
     return g === undefined
       ? { x, res: found.res, why: whyNot(u, found.res), inner: at }
@@ -5202,7 +5370,7 @@ function acceptClosed(
       ),
       b,
     );
-  return { ok: true, res: b.res, x: b.x, slope };
+  return { ok: true, res: b.res, x: b.x, slope, bracket: [Math.min(b.x, c.x), Math.max(b.x, c.x)] };
 }
 
 /**
@@ -5405,7 +5573,7 @@ function settle(
 
 /** Where the inner member of a pair landed, by the evaluation of the outer search's probe that
  *  found it there (see nestedPair). */
-const NESTED_INNER = new WeakMap<SheetResult, { x: number; slope: number }>();
+const NESTED_INNER = new WeakMap<SheetResult, Landed>();
 
 /**
  * Which member of a pair is searched outside, and which inside at each of its trial values. A
@@ -5701,6 +5869,7 @@ function solveNode(given: NodeRef): SheetResult {
     at,
     unfound,
     searchedEnds: new Map(),
+    brackets: new Map(),
     ...(seeded.size ? { seeded } : {}),
   };
   const byName = new Map(unknowns.map((u) => [u.p.name, u]));
@@ -5749,6 +5918,7 @@ function solveNode(given: NodeRef): SheetResult {
       const found = searchStaged(ctx, set[0], []);
       if (found.ok) {
         at[set[0].p.name] = found.x;
+        ctx.brackets?.set(set[0].p.name, found.bracket);
         seeded.delete(set[0].p.name);
         slope[set[0].p.name] = found.slope;
       }
