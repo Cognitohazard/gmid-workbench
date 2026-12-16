@@ -164,6 +164,9 @@ test('viewer: a fifth length opens a second chart, and a length keeps its hue wh
 test('margin chart: lines styled by check kind, and the span the engine could not calculate is hatched', async ({
   page,
 }) => {
+  // The sweep below also checks each design at the ends of the operating range. It takes about
+  // 23 s of the default 30 s, so a slower runner overruns it; the waits in this test allow 60 s.
+  test.slow();
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.goto('/');

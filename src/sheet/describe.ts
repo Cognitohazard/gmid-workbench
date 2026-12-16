@@ -1021,6 +1021,49 @@ function proofReasonLines(d: SearchData, r: ProofReason): Line[] {
           ];
     case 'earlier':
       return [t`The relation reads ${nm(r.name)}, which is not shown to have only one solution.`];
+    case 'landed': {
+      const N = nm(r.name);
+      switch (r.why) {
+        case 'tolerance':
+          return [
+            t`The relation reads ${N}, which the engine found within its search tolerance.`,
+            t`Within that tolerance the relation changes sign, so the engine could not exclude a root.`,
+          ];
+        case 'end':
+          return [
+            t`The relation reads ${N}, which the engine took at an end of its range by its tolerance.`,
+            t`The engine has no bracket around that root, so it could not exclude a root of the relation.`,
+          ];
+        case 'chain':
+          return [
+            t`The relation reads ${N}, whose own search read other values that the engine found.`,
+            t`The engine does not bound how far their search tolerance moves ${N}.`,
+          ];
+        case 'corner':
+          return [
+            t`At a value of ${N} within its search tolerance, a device is outside its table or not sized.`,
+          ];
+        case 'budget':
+          return [
+            t`The engine reached its calculation limit before it read ${N} at both ends of its search tolerance.`,
+          ];
+        case 'walk':
+          return [
+            t`The engine did not show which way the relation moves as ${U} and ${N} move within their ranges.`,
+            ...(r.walk ? proofReasonLines(d, r.walk) : []),
+          ];
+        case 'many':
+          return [
+            t`The relation reads ${N} and other values that the engine found, more than it checks at their search tolerance.`,
+          ];
+        case 'pair':
+          return [
+            t`The relation reads ${N}, which the engine found within its search tolerance.`,
+            t`The proof over a pair reads ${N} only where the engine found it, so it could not exclude a root.`,
+          ];
+      }
+      break;
+    }
     case 'block-search':
       return [t`The relation reads ${nm(r.name)}, which its block finds by a search of its own.`];
     case 'cycle':
