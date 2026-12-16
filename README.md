@@ -2,7 +2,7 @@
 
 > **Work in progress.** The sheet format and the scripting interface still change between versions.
 
-gm/ID Workbench is a browser tool for the design of analog circuits from transistor characterization tables. It supports a design workflow that sits between hand analysis and simulation.
+With gm/ID Workbench, you design an analog circuit with your own hand-analysis equations, and the engine evaluates them on simulated transistor tables. The design is then as accurate as the simulation and as easy to explain as hand analysis.
 
 ## The design workflow
 
@@ -12,11 +12,13 @@ gm/ID Workbench is a browser tool for the design of analog circuits from transis
 
 **The design loop needs no simulator.** A simulator writes the tables once for each process. After that, a design is a forward evaluation of explicit equations and table lookups. It needs no simultaneous solve of the circuit. When you change a value, the engine evaluates the whole design again in a few milliseconds to about a second.
 
-**A result never depends on a starting point.** Sometimes a value depends on itself through the tables, for example the tail node of a differential pair. You then mark that value as solved and give the relation that it must satisfy. The engine finds it with a bracketed search over its physical range, or over a range that you give. It never starts from a guess, so the same inputs always give the same design. Two values that depend on each other are found with a search inside a search.
+**Some values are found by a search, never from a guess.** Some values depend on themselves through the tables. An example is the tail node of a differential pair. `V_tail` equals the input common mode `V_cm` less the `vgs` of the input pair. The table gives that `vgs` at the `vsb` of the pair, and `vsb` is `V_tail` itself, because of the body effect. `V_tail` is then on both sides of its equation, and no explicit formula gives it. The sheet marks such a value as solved and states the relation that it must satisfy.
+
+A solver that starts from a guess, as SPICE does, can land on a different operating point when the guess changes. It can also fail to converge, and that failure says nothing about whether a solution exists. The engine instead searches between two bounds that bracket the root, for example ground and `V_cm` for `V_tail`. A sign change between them proves that a root exists, and the same inputs always give the same root. When the relation keeps one sign and is monotonic across the range, the search proves that no solution exists. That proof is what lets the engine report a design as infeasible.
 
 **Each number traces back to a decision of the designer.** Before the engine evaluates a design, it proves from the structure of the sheet that the design is fully determined. Each degree of freedom must be set exactly once, by a value, a relation or a named search. If a part of the sheet has a problem, the engine withholds everything that depends on it. The result then names the problem and its fix.
 
-**A verdict is a proof.** Feasible means that the engine found a design that meets each requirement. Non-compliant means that a requirement fails. Infeasible means that the engine proved that no design exists. Undetermined means that the engine found no design and did not prove that none exists, and the result gives the reason.
+**Each verdict says exactly what the engine showed.** Feasible means that the engine found a design that meets each requirement. Non-compliant means that a requirement fails. Infeasible means that the engine proved that no design exists. Undetermined means that the engine found no design and did not prove that none exists, and the result gives the reason.
 
 **One sized design is checked everywhere it must work.** The engine sizes the design once, at the nominal condition. At each other process corner, temperature and end of the operating range, it holds the widths and lengths fixed and finds the operating point again. The result shows, for each check, the condition where its margin is smallest.
 
@@ -30,13 +32,13 @@ A choice given as a range with a preferred end, with the window that all require
 
 ## What the app does
 
-- Plots gm/ID design charts from the tables of any simulator, with any derived quantity or your own expression.
-- Reads a device at an operating point, and sizes a transistor from any two requirements at a length you choose.
-- Evaluates design sheets, and sweeps a choice to show where the design is feasible.
-- Searches the library of 45 sheets for an amplifier topology that meets a specification that you type.
-- Writes a sized design as a SPICE netlist that ngspice runs as written.
-- Calculates thermal and flicker noise and Pelgrom mismatch on the sized geometry.
-- Checks the quality of each imported table, and shows each problem as a warning.
+- The viewer plots gm/ID design charts from the tables of any simulator, with any derived quantity or your own expression.
+- The sizer reads a device at an operating point, and sizes a transistor from any two requirements at a length you choose.
+- The sheet panel evaluates a design sheet, and a sweep of one choice shows where the design is feasible.
+- The picker searches the library of 45 sheets for an amplifier topology that meets a specification that you type.
+- The SPICE export writes a sized design as a netlist that ngspice runs as written.
+- The noise and matching figures give thermal and flicker noise and Pelgrom mismatch on the sized geometry.
+- The importer checks the quality of each table, and it shows each problem as a warning.
 
 ## Quick start
 
