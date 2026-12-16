@@ -4,7 +4,7 @@
 
 With gm/ID Workbench, you design an analog circuit with your own hand-analysis equations, and the engine evaluates them on simulated transistor tables. The design is then as accurate as the simulation and as easy to explain as hand analysis.
 
-Because no simulator runs in the loop, a change to a spec, a design choice or the process sizes the whole design again. For example, load the tables of two processes, such as sky130 and gf180mcu, and open a design. One click on the other process in the header sizes the design again on that process's tables. The result gives the worst-case margin of each spec across the loaded corners. The first switch to a process with several devices of one channel type asks once which device to use. On the synthetic demo device in Node, one evaluation of the five-transistor OTA takes about 0.5 s, and one of the folded-cascode OTA about 1.5 s.
+Because no simulator runs in the loop, a change to a spec, a design choice or the process sizes the whole design again. For example, load the tables of two processes, such as sky130 and gf180mcu, and open a design. One click on the other process in the header sizes the design again on that process's tables. The result gives the worst-case margin of each spec across the loaded corners. The first switch to a process with several devices of one channel type asks once which device to use. On the synthetic demo device in Node, one evaluation of the five-transistor OTA takes about 0.5 s. One evaluation of the folded-cascode OTA takes about 1.5 s.
 
 ## The design workflow
 
@@ -12,7 +12,7 @@ Because no simulator runs in the loop, a change to a spec, a design choice or th
 
 **You write the design as your own equations.** The equations read device quantities, such as gm/ID, `fT`, `gds` and the capacitances, that the tables give at each operating point. No device model stands between your equations and the data, so each quantity is as accurate as the simulator that made the tables. You decide what each equation includes, because you know the constraints of your circuit. You can leave out a term on purpose, and the engine evaluates exactly what you wrote.
 
-**The design loop needs no simulator.** A simulator writes the tables once for each process. After that, a design is a forward evaluation of explicit equations and table lookups. It needs no simultaneous solve of the circuit. When you change a value, the engine evaluates the whole design again, which takes from a few milliseconds to about a second for the library sheets.
+**The design loop needs no simulator.** A simulator writes the tables once for each process. After that, a design is a forward evaluation of explicit equations and table lookups. It needs no simultaneous solve of the circuit. When you change a value, the engine evaluates the whole design again. For the library sheets, this takes from a few milliseconds to about a second.
 
 **The engine finds a bias point that depends on itself with a bracketed search.** Some node voltages depend on themselves through the tables. An example is the tail node of a differential pair. `V_tail` equals the input common mode `V_cm` less the `vgs` of the input pair. The table gives that `vgs` at the `vsb` of the pair, and `vsb` is `V_tail` itself, because of the body effect. `V_tail` is then on both sides of its equation, and no explicit formula gives it. The sheet marks such a value as solved and states the relation that it must satisfy.
 
@@ -24,7 +24,7 @@ A solver that starts from a guess, as SPICE does, can land on a different operat
 
 **The engine sizes at the nominal corner and verifies the fixed sizes at the other corners.** It verifies the same W and L at each process corner and temperature that you load. It also verifies them at each end of the operating range, such as the supply limits or the input common-mode range. At each point, the engine finds the operating point again. The result gives the worst-case margin of each spec and the corner where it occurs.
 
-**Designs are hierarchical.** A sheet can include other sheets as building blocks, so you can build a library of analog blocks and reuse it. For example, a differential pair and a current mirror are building blocks of an op amp, and an op amp is a building block of a larger design. A design moves to a new spec when you change its values, and to a new process when it reads that process's tables. A simulator only confirms the final design, and the SPICE export writes its netlist.
+**Designs are hierarchical.** A sheet can include other sheets as building blocks, so you can build a library of analog blocks and reuse it. For example, a differential pair and a current mirror are building blocks of an op amp. The op amp is in turn a building block of a larger design. A design moves to a new spec when you change its values, and to a new process when it reads that process's tables. A simulator only confirms the final design, and the SPICE export writes its netlist.
 
 **Engineers and code agents use the same engine.** The app and a Node script call the same core, so they give the same answer for the same sheet.
 
