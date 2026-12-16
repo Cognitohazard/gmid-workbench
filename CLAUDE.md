@@ -136,6 +136,7 @@ Make the text sound like a person who explains the work to a colleague:
 - Write full sentences that follow from one another. Do not put a list of fragments after a colon or a dash. A reference list, such as a list of commands or files, can use short fragments.
 - Join a claim to its reason with "because" or "so". The reader then knows why a rule exists and can apply it to a new case.
 - Use plain verbs, such as runs, checks and reports. Do not change a verb into a noun, as in "performs the evaluation of".
+- Do not write about the app, the engine or the project as if it were a person. It has no wishes, knowledge, habits or feelings, so do not write "the engine wants", "the app knows" or "why it works this way". A heading names its topic in plain technical words, for example "Design principles".
 - Give an example or a number when a general statement leaves the reader to guess.
 - Write "you" when you tell the reader what to do.
 - Say plainly, in one sentence, what is not known or not tested.
