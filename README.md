@@ -2,42 +2,41 @@
 
 > **Work in progress.** The sheet format and the scripting interface still change between versions.
 
-gm/ID Workbench is a browser tool for the design of analog circuits from transistor characterization tables. You write a design as equations over device quantities, and the tool evaluates it against the tables of your process.
+gm/ID Workbench is a browser tool for the design of analog circuits from transistor characterization tables. It supports a design workflow that sits between hand analysis and simulation.
 
-## Functionalities
+## The design workflow
 
-- Plots gm/ID design charts from the tables of any simulator. You can plot any derived quantity or your own expression over a family of curves, for example `gm/gds` against `gm/ID` at each length.
-- Reads a device at an operating point, or finds the gate-source voltage that gives a target gm/ID.
-- Sizes a transistor from any two requirements, for example gm/ID and the drain current, or `fT` and gm, at a length you choose. If a target is out of reach at that length, the sizer lists the lengths that reach it.
-- Evaluates design sheets. A sheet holds your specifications, your design choices, your equations and the checks that the design must pass.
-- Checks one sized design at each process corner and temperature that you load, and at each end of its operating range.
-- Composes designs from smaller designs. The library has 45 sheets, from current mirrors and bias references to two-stage and folded-cascode OTAs and comparators.
-- Searches the library for amplifier topologies that meet a specification that you type, on the device that you loaded.
-- Writes a sized design as a SPICE netlist that ngspice runs as written, for a final confirmation in simulation.
-- Calculates thermal and flicker noise, integrated noise over a band, and Pelgrom mismatch on the sized geometry.
-- Checks the quality of each imported table, and shows each problem as a warning.
+**Hand analysis and simulation each have a limit.** Hand analysis gives insight, because each result is an equation that shows its causes. Its square-law and similar device models do not describe modern short-channel transistors well. A simulator is accurate, but each iteration is slow, and it shows numbers without their reasons. gm/ID design reads device behaviour from simulated tables, so it keeps the accuracy of the simulator and the insight of equations.
 
-## Why it works this way
+**You write the design as your own equations.** The equations read device quantities, such as gm/ID, `fT`, `gds` and the capacitances, that the tables give at each operating point. No device model stands between your equations and the data, so each quantity is as accurate as the simulator that made the tables. You decide what each equation includes, because you know the constraints of your circuit. You can leave out a term on purpose, and the engine evaluates exactly what you wrote.
 
-**The tables are the device model.** A simulator writes the tables once for each process. The engine reads device behaviour only from those tables, so its accuracy is the accuracy of the simulator that made them. No hand-fitted model sits between your equations and the data, and you decide what each equation includes.
+**The design loop needs no simulator.** A simulator writes the tables once for each process. After that, a design is a forward evaluation of explicit equations and table lookups. It needs no simultaneous solve of the circuit. When you change a value, the engine evaluates the whole design again in a few milliseconds to about a second.
 
-**A design is a forward evaluation.** After the tables exist, the design loop needs no simulator. The engine evaluates your equations in the order that you wrote them. It never solves all the node voltages of the circuit at the same time. When you change a value, the engine evaluates the whole design again. A library amplifier takes from a few milliseconds to about a second.
+**A result never depends on a starting point.** Sometimes a value depends on itself through the tables, for example the tail node of a differential pair. You then mark that value as solved and give the relation that it must satisfy. The engine finds it with a bracketed search over its physical range, or over a range that you give. It never starts from a guess, so the same inputs always give the same design. Two values that depend on each other are found with a search inside a search.
 
-**No result depends on a first guess.** Sometimes a value depends on itself through the tables, for example the tail node of a differential pair. You then mark that value as solved and give the relation that it must satisfy. The engine finds it with a bracketed search over its physical range, or over a range that you state. Two values that depend on each other are found with a search inside a search. Three or more are settled by a fixed number of repeated searches, and the result says if they did not settle.
-
-**The engine proves that the design is fully determined before it evaluates it.** Each unknown must be set by exactly one relation or found by one named search, and no relation may be left over. Each number in the result therefore traces back to a decision that you made. If a part of the sheet has a problem, the engine withholds everything that depends on it and names the problem and its fix.
+**Each number traces back to a decision of the designer.** Before the engine evaluates a design, it proves from the structure of the sheet that the design is fully determined. Each degree of freedom must be set exactly once, by a value, a relation or a named search. If a part of the sheet has a problem, the engine withholds everything that depends on it. The result then names the problem and its fix.
 
 **A verdict is a proof.** Feasible means that the engine found a design that meets each requirement. Non-compliant means that a requirement fails. Infeasible means that the engine proved that no design exists. Undetermined means that the engine found no design and did not prove that none exists, and the result gives the reason.
 
-**One design is checked everywhere it must work.** The engine sizes the design once, at the nominal condition. At each other corner, temperature and end of the operating range, it holds the widths and lengths fixed and finds the operating point again. Compliance is reported apart from feasibility, so a failure at one corner does not hide the nominal result.
+**One sized design is checked everywhere it must work.** The engine sizes the design once, at the nominal condition. At each other process corner, temperature and end of the operating range, it holds the widths and lengths fixed and finds the operating point again. The result shows, for each check, the condition where its margin is smallest.
 
-**Designs are built from smaller designs.** A sheet can include other sheets, embedded or by reference to the library, so you can build a library of analog blocks. A simulator then confirms only the final design, through the SPICE export.
+**Designs are built from smaller designs.** A sheet can include other sheets, so you can build a library of analog blocks and reuse it. A design moves to a new specification when you change its values, and to a new process when it reads that process's tables. A simulator only confirms the final design, and the SPICE export writes the netlist for it.
 
-**People and scripts get the same answer.** The app and a Node script call the same engine. An engineer in the browser and a code agent with a script therefore get the same verdict for a sheet.
+**Engineers and code agents use the same engine.** The app and a Node script call the same core, so they give the same answer for the same sheet.
 
 **Your data stays on your machine.** Characterization data is often under a non-disclosure agreement. The app runs fully in the browser and makes no network request after the page loads. It ships as one self-contained HTML file that you can open offline, or put on any static web server.
 
-[docs/sheet-format.md](docs/sheet-format.md) gives the full rules of the engine.
+A choice given as a range with a preferred end, with the window that all requirements allow, is not built yet. [docs/sheet-format.md](docs/sheet-format.md) gives the full rules of the engine.
+
+## What the app does
+
+- Plots gm/ID design charts from the tables of any simulator, with any derived quantity or your own expression.
+- Reads a device at an operating point, and sizes a transistor from any two requirements at a length you choose.
+- Evaluates design sheets, and sweeps a choice to show where the design is feasible.
+- Searches the library of 45 sheets for an amplifier topology that meets a specification that you type.
+- Writes a sized design as a SPICE netlist that ngspice runs as written.
+- Calculates thermal and flicker noise and Pelgrom mismatch on the sized geometry.
+- Checks the quality of each imported table, and shows each problem as a warning.
 
 ## Quick start
 
