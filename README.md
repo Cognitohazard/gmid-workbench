@@ -30,7 +30,7 @@ A solver that starts from a guess, as SPICE does, can land on a different operat
 
 **Your data stays on your machine.** Characterization data is often under a non-disclosure agreement. The app runs fully in the browser and makes no network request after the page loads. It ships as one self-contained HTML file that you can open offline, or put on any static web server.
 
-Two features are not built yet. One is a choice given as a range with a preferred end, with the window that all requirements allow. The other is a search of the open choices for the best value of a target, with a proved upper limit on that value. [docs/sheet-format.md](docs/sheet-format.md) gives the full rules of the engine.
+Two features are not built yet. One is a choice given as a range with a preferred end, with the window that all requirements allow. The other is a search of the open choices for the best value of a target, with a proved upper limit on that value. [docs/engine.md](docs/engine.md) follows one evaluation from start to end. [docs/sheet-format.md](docs/sheet-format.md) gives the full rules of the engine.
 
 ## What the app does
 
