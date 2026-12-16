@@ -4,7 +4,7 @@
 
 With gm/ID Workbench, you design an analog circuit with your own hand-analysis equations, and the engine evaluates them on simulated transistor tables. The design is then as accurate as the simulation and as easy to explain as hand analysis.
 
-Because no simulator runs in the loop, a change to a spec, a design choice or the process sizes the whole design again. For example, load the tables of two processes, such as sky130 and gf180mcu, and open a design. One click on the other process in the header sizes the design again on that process's tables. The result gives the worst-case margin of each spec across the loaded corners. The first switch to a process with several devices of one channel type asks once which device to use. On the synthetic demo device in Node, one evaluation of the five-transistor OTA takes about 0.5 s. One evaluation of the folded-cascode OTA takes about 1.5 s.
+Because no simulator runs in the loop, a change to a spec, a design choice or the process sizes the whole design again. For example, load the tables of two processes, such as sky130 and gf180mcu, and open a design. One click on the other process in the header sizes the design again on that process's tables. The result gives the worst-case margin of each spec across the loaded corners.  On the synthetic demo device in Node, one evaluation of the five-transistor OTA takes about 0.5 s. One evaluation of the folded-cascode OTA takes about 1.5 s.
 
 ## The design workflow
 
@@ -16,13 +16,13 @@ Because no simulator runs in the loop, a change to a spec, a design choice or th
 
 **The engine finds a bias point that depends on itself with a bracketed search.** Some node voltages depend on themselves through the tables. An example is the tail node of a differential pair. `V_tail` equals the input common mode `V_cm` less the `vgs` of the input pair. The table gives that `vgs` at the bias point of the pair, and that bias point depends on `V_tail` for two reasons. The first is the body effect, because the `vsb` of the pair is `V_tail` itself. The second is the drain voltage of the pair, because its `vds` is the drain voltage less `V_tail`. `V_tail` is then on both sides of its equation, and no explicit formula gives it. The sheet marks such a value as solved and states the relation that it must satisfy.
 
-A solver that starts from a guess follows the local slope of the relation, so it can jump, cycle or stall. Table data makes this worse, because interpolation puts kinks in the slopes. A device that leaves saturation also changes its slope sharply. A bracketed search needs only a continuous relation and a sign change between two bounds, for example ground and `V_cm` for `V_tail`. Once it has a bracket, it closes on the root. If the relation jumps or cannot be evaluated inside the bracket, the result says so.
+A solver that starts from a guess follows the local slope of the relation, so it can jump, cycle or stall. Table data makes this worse, because interpolation puts kinks in the slopes. A device that leaves saturation also changes its slope sharply. A bracketed search needs only a continuous relation and a sign change between two bounds, for example ground and `V_cm` for `V_tail`. Once it has a bracket, it closes on the root. 
 
 A failed solve from a guess also cannot tell "no solution" from "bad guess". A bracketed search always ends in one of three ways. It finds the root. Or it proves that no root exists, because the relation is monotonic across the range. Or it reports undetermined, with the reason. That is why the engine can report a design as infeasible.
 
 A guess must also lie close enough to the solution for the solver to converge. How close depends on the process and the corner, because the threshold voltage, the supply and the device curves all change. A guess that works on one process or corner can therefore fail on another. A design that converges at the typical corner can fail at a slow corner or at a supply limit. The engine's bracket for a node voltage comes from the voltages of its neighbouring nodes. Its bracket for a length comes from the lengths in the table. These brackets need no change when you move the design to another process or check another corner.
 
-For a current, a ratio or a resistance, you give the range. The search works on a linear scale, and it stops when the interval is a millionth of the range. A wider range therefore costs no more steps, but it resolves small values more coarsely. Keep a range for a current within a few decades, so the low end is still resolved well.
+For a current, a ratio or a resistance, you give the range.
 
 A guess is not a design decision. It says nothing about the circuit, but it can change the result. A proof that the sheet is fully determined would then mean little, and a number could not be traced to your decisions. In this engine, every start comes from the sheet. A set of three or more linked unknowns starts from the solution of the simplified circuit, or from the middle of each range.
 
@@ -115,7 +115,7 @@ The tables are large, and the script makes them again. The repository therefore 
 
 ### Model limits
 
-**A table is characterized at one width**, which its `# W:` line states. Sizing scales the table per micrometre of width, so it does not capture width effects such as model bins and narrow-width threshold shifts. On sky130, one finger 26 times as wide as the characterized device conducts up to 1.87 times the predicted current in moderate inversion. As 26 fingers of the characterized width, the same device agrees with the table within 0.2 %. Build a sized width as fingers of the characterization width, and the sizer gives the number of fingers. The SPICE export writes each device as one finger of its full width. For the closest match, change each device to fingers. [tools/verify/README.md](tools/verify/README.md) has the simulation cross-checks.
+**A table is characterized at one width**, which its `# W:` line states. Sizing scales the table per micrometre of width, so it does not capture width effects such as model bins and narrow-width threshold shifts. On sky130, one finger 26 times as wide as the characterized device conducts up to 1.87 times the predicted current in moderate inversion. As 26 fingers of the characterized width, the same device agrees with the table within 0.2 %. Build a sized width as fingers of the characterization width, and the sizer gives the number of fingers.  [tools/verify/README.md](tools/verify/README.md) has the simulation cross-checks.
 
 **Thermal noise is read from the table where the table stores it.** The tables that `gen_gmid.py` writes store each device's drain noise. With them, the five-transistor OTA reads 28.39 nV/√Hz against 28.24 nV/√Hz in simulation. A table without stored noise gets γ = 1.0, which understates a device that is noisier. For example, the sky130 NMOS in that OTA has an effective γ of about 1.6. Each result says which form it used. Flicker noise can dominate far above the audio band, so treat thermal noise from the tables as a floor.
 
@@ -187,8 +187,7 @@ console.log(r.at); // the coordinate that each axis was read at
 console.log(r.clamped, r.warnings); // [] and [] unless a coordinate was off the table
 
 // The vgs that gives gm/ID = 12 at L = 0.5 µm. Fix the other axes first, so that only vgs and l
-// stay swept. fixTable does not check its input: it ignores a key that names no axis and reads a
-// value off the table at the edge, so give it the table's axis names and values in range.
+// stay swept.
 const atBias = fixTable(table, { vds: 0.9, vsb: 0 });
 const op = lookupByGmId(atBias, 12, 0.5e-6);
 console.log(op.values.vgs, op.clamped);

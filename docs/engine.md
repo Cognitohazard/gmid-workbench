@@ -46,7 +46,7 @@ If you type a range for a node voltage, the engine searches your range first. Th
 
 A search can end in three ways, and each one says something different:
 
-- The relation changes sign across the range. A root exists there, and the search closes on it. This is the normal case.
+- The relation changes sign across the range. A root exists there, and the search closes on it. This is the normal case. If the relation jumps inside the bracket, or a stretch of it cannot be evaluated, the result says so instead.
 - The relation keeps one sign across the whole physical range of a node voltage. The engine also shows that the relation moves one way across that range. Then no root exists, and the search reports "no solution (proved)". To show the direction, the engine follows the relation back to the unknown, rule by rule. It uses the direction of each expression, and it checks in the table that each device quantity moves one way.
 - The relation keeps one sign, but the engine cannot show that it moves one way, or the range is one that you typed. Then the search found no root and proved nothing. The result is undetermined, and it gives the reason.
 
