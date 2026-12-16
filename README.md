@@ -4,15 +4,17 @@
 
 With gm/ID Workbench, you design an analog circuit with your own hand-analysis equations, and the engine evaluates them on simulated transistor tables. The design is then as accurate as the simulation and as easy to explain as hand analysis.
 
+Because no simulator runs in the loop, a change to a spec, a design choice or the process sizes the whole design again. For example, load the tables of two processes, such as sky130 and gf180mcu, and open a design. One click on the other process in the header sizes the design again on that process's tables. The result gives the worst-case margin of each spec across the loaded corners. The first switch to a process with several devices of one channel type asks once which device to use. On the synthetic demo device in Node, one evaluation of the five-transistor OTA takes about 0.5 s, and one of the folded-cascode OTA about 1.5 s.
+
 ## The design workflow
 
 **Hand analysis and simulation each have a limit.** Hand analysis gives insight, because each result is an equation that shows its causes. Its square-law and similar device models do not describe modern short-channel transistors well. A simulator is accurate, but each iteration is slow, and it shows numbers without their reasons. gm/ID design reads device behaviour from simulated tables, so it keeps the accuracy of the simulator and the insight of equations.
 
 **You write the design as your own equations.** The equations read device quantities, such as gm/ID, `fT`, `gds` and the capacitances, that the tables give at each operating point. No device model stands between your equations and the data, so each quantity is as accurate as the simulator that made the tables. You decide what each equation includes, because you know the constraints of your circuit. You can leave out a term on purpose, and the engine evaluates exactly what you wrote.
 
-**The design loop needs no simulator.** A simulator writes the tables once for each process. After that, a design is a forward evaluation of explicit equations and table lookups. It needs no simultaneous solve of the circuit. When you change a value, the engine evaluates the whole design again in a few milliseconds to about a second.
+**The design loop needs no simulator.** A simulator writes the tables once for each process. After that, a design is a forward evaluation of explicit equations and table lookups. It needs no simultaneous solve of the circuit. When you change a value, the engine evaluates the whole design again, which takes from a few milliseconds to about a second for the library sheets.
 
-**A bias point that depends on itself is found by a bracketed search.** Some node voltages depend on themselves through the tables. An example is the tail node of a differential pair. `V_tail` equals the input common mode `V_cm` less the `vgs` of the input pair. The table gives that `vgs` at the `vsb` of the pair, and `vsb` is `V_tail` itself, because of the body effect. `V_tail` is then on both sides of its equation, and no explicit formula gives it. The sheet marks such a value as solved and states the relation that it must satisfy.
+**The engine finds a bias point that depends on itself with a bracketed search.** Some node voltages depend on themselves through the tables. An example is the tail node of a differential pair. `V_tail` equals the input common mode `V_cm` less the `vgs` of the input pair. The table gives that `vgs` at the `vsb` of the pair, and `vsb` is `V_tail` itself, because of the body effect. `V_tail` is then on both sides of its equation, and no explicit formula gives it. The sheet marks such a value as solved and states the relation that it must satisfy.
 
 A solver that starts from a guess, as SPICE does, can land on a different operating point when the guess changes. It can also fail to converge, and that failure says nothing about whether a solution exists. The engine instead searches between two bounds that bracket the root, for example ground and `V_cm` for `V_tail`. A sign change between them proves that a root exists, and the same inputs always give the same root. When the relation keeps one sign and is monotonic across the range, the search proves that no solution exists. That proof is what lets the engine report a design as infeasible.
 
@@ -22,13 +24,13 @@ A solver that starts from a guess, as SPICE does, can land on a different operat
 
 **The engine sizes at the nominal corner and verifies the fixed sizes at the other corners.** It verifies the same W and L at each process corner and temperature that you load. It also verifies them at each end of the operating range, such as the supply limits or the input common-mode range. At each point, the engine finds the operating point again. The result gives the worst-case margin of each spec and the corner where it occurs.
 
-**Designs are hierarchical.** A sheet can include other sheets as subcircuits, so you can build a library of analog blocks and reuse it. A design moves to a new spec when you change its values, and to a new process when it reads that process's tables. A simulator only confirms the final design, and the SPICE export writes its netlist.
+**Designs are hierarchical.** A sheet can include other sheets as building blocks, so you can build a library of analog blocks and reuse it. For example, a differential pair and a current mirror are building blocks of an op amp, and an op amp is a building block of a larger design. A design moves to a new spec when you change its values, and to a new process when it reads that process's tables. A simulator only confirms the final design, and the SPICE export writes its netlist.
 
 **Engineers and code agents use the same engine.** The app and a Node script call the same core, so they give the same answer for the same sheet.
 
 **Your data stays on your machine.** Characterization data is often under a non-disclosure agreement. The app runs fully in the browser and makes no network request after the page loads. It ships as one self-contained HTML file that you can open offline, or put on any static web server.
 
-A choice given as a range with a preferred end, with the window that all requirements allow, is not built yet. [docs/sheet-format.md](docs/sheet-format.md) gives the full rules of the engine.
+Two features are not built yet. One is a choice given as a range with a preferred end, with the window that all requirements allow. The other is a search of the open choices for the best value of a target, with a proved upper limit on that value. [docs/sheet-format.md](docs/sheet-format.md) gives the full rules of the engine.
 
 ## What the app does
 
