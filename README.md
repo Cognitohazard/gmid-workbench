@@ -20,6 +20,10 @@ A solver that starts from a guess follows the local slope of the relation, so it
 
 A failed solve from a guess also cannot tell "no solution" from "bad guess". A bracketed search always ends in one of three ways. It finds the root. Or it proves that no root exists, because the relation is monotonic across the range. Or it reports undetermined, with the reason. That is why the engine can report a design as infeasible.
 
+A guess must also lie close enough to the solution for the solver to converge. How close depends on the process and the corner, because the threshold voltage, the supply and the device curves all change. A guess that works on one process or corner can therefore fail on another. A design that converges at the typical corner can fail at a slow corner or at a supply limit. The engine's bracket for a node voltage comes from the voltages of its neighbouring nodes. Its bracket for a length comes from the lengths in the table. These brackets need no change when you move the design to another process or check another corner.
+
+For a current, a ratio or a resistance, you give the range. The search works on a linear scale, and it stops when the interval is a millionth of the range. A wider range therefore costs no more steps, but it resolves small values more coarsely. Keep a range for a current within a few decades, so the low end is still resolved well.
+
 A guess is not a design decision. It says nothing about the circuit, but it can change the result. A proof that the sheet is fully determined would then mean little, and a number could not be traced to your decisions. In this engine, every start comes from the sheet. A set of three or more linked unknowns starts from the solution of the simplified circuit, or from the middle of each range.
 
 Two further effects of a guess are minor:
