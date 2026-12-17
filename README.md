@@ -4,7 +4,7 @@
 
 With gm/ID Workbench, you design an analog circuit with your own hand-analysis equations, and the engine evaluates them on simulated transistor tables. The design is then as accurate as the simulation and as easy to explain as hand analysis.
 
-With no simulator in the loop, a new spec, a different gm/ID or a move to another process gives you a new design in about a second. It comes back sized to meet every spec at every corner, across process, temperature and supply, and it shows where the margin is tightest.
+With no simulator in the loop, a new spec, a different gm/ID or a move to another process gives you a new design in one click. It comes back sized to meet every spec at every corner, across process, temperature and supply, and it shows where the margin is tightest.
 
 ## The design workflow
 
