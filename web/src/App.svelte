@@ -3454,6 +3454,9 @@
     gap: 0.5rem;
     padding: 0.5rem;
     overflow: auto;
+    /* The containing block of anything absolutely placed inside a panel, such as a visually
+       hidden word, so that it scrolls with the panels and cannot make the page taller. */
+    position: relative;
   }
   /* A phone-width window has room for one panel across; the column count returns above it. */
   @media (max-width: 600px) {
