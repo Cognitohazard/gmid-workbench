@@ -311,7 +311,7 @@ wherever the device is read:
   slope is never computed from a probe read at the table's edge.
 - **In a search**, a probe that reads beyond the table has no value. An end of the range that
   does is stepped inward to the nearest point that evaluates, halving until that point is placed
-  to within the search's tolerance (`solveTolRel` of the range; `inwardSteps` caps the count). A root found
+  to within the search's tolerance there (see [Solver settings](#solver-settings); `inwardSteps` caps the count). A root found
   on the table is a valid answer; finding no crossing in what is left proves nothing about the
   stretch stepped past, so the search is no answer (`endsRead: false`), never a failure of the
   design.
@@ -572,7 +572,7 @@ by construction. First, a check that tests the very quantity the givens fixed: b
 `gm = 2*pi*GBW_target*CL` and then write `GBW_target*CL*2*pi <= gm`, and the two sides are
 algebraically identical, landing within floating-point rounding of the boundary. Second, a check
 evaluated AT a claimed range end: the design constraint's solve lands `CM_in` within its landing
-tolerance (10⁻⁶ of its stated range's span, stretched by the relation's slope — microvolts on a
+tolerance (at most 10⁻⁶ of its stated range's span, stretched by the relation's slope — microvolts on a
 volt-scale node) of the very value `cm-not-below` compares it against. Without the snap either verdict would
 coin-flip; with it, both read as a deterministic `amber`. The threshold sits two orders below the
 ~0.1% the sizer resolves between grid nodes, so a check "failing" by less than the data can
@@ -1459,9 +1459,17 @@ its own:
 | a param solves for itself through an equation, or its relation reads the same everywhere | infeasible, `sheet-solve` error: the same value at both ends of the range and at its middle — the relation does not depend on the param, so no value of it is singled out |
 | the parameter also carries `designConstraint` | validation error — one relation per parameter |
 
-The search's tolerance is relative to the stated range, never to the value, and has no absolute
-floor: the core is SI throughout, so a solved parameter is as likely to be a capacitance near
-`1e-15` as a voltage near 1, and the range scales the tolerance to whichever it is.
+The search's tolerance has no absolute floor, because the core is SI throughout. A solved
+parameter is as likely to be a capacitance near `1e-15` as a voltage near 1, so the tolerance
+scales with the parameter. Where the range stays clear of zero, the tolerance is 10⁻⁶ of the
+root's own value, and never more than 10⁻⁶ of the span of the range. A current searched from
+1 nA to 1 mA thus resolves a root at 5 nA to about 5 fA. A range that reaches zero has no
+smallest magnitude to measure against, so its tolerance is 10⁻⁶ of its span wherever the root
+lies. That range is usually a node voltage, and a microvolt resolves it. A relation also reads
+within its tolerance when it is within its own floating-point rounding of zero, 4 units in the
+last place of its larger side. So a parameter that is a small term beside a much larger one, such
+as 5 fA added to 2 mA, resolves only as finely as that rounding allows. The tolerance applies to
+each relation, so in a pair a small value that reads a large one carries the large one's error.
 
 ### Scope: a few named loops, not a circuit solver
 
@@ -1492,10 +1500,10 @@ sheet panel marks its header whenever any differs from its default.
 
 | setting | default | limits | what it decides |
 |-|-|-|-|
-| `solveTolRel` | `1e-6` | `1e-12`–`1e-2` | How close a solved parameter must land to its root, as a fraction of its stated range (its `min`–`max` span, wherever the root is found). |
+| `solveTolRel` | `1e-6` | `1e-12`–`1e-2` | How close a solved parameter must land to its root, as a fraction of the root's value. It is never more than this fraction of the span of the range. Where the range reaches zero, it is this fraction of the span wherever the root lies. |
 | `solveSweeps` | `6` | `1`–`20` | How many sweeps a set of three or more solved parameters that read each other gets before the solve reports that they did not settle. A pair is found by a search inside a search and takes no sweeps. For example, the cascode-compensated two-stage OTA's tail node, output split and cascode node form one set, which settles in two sweeps on the demo device. |
 | `solveEvaluations` | `10000` | `100`–`1000000` | How many evaluations one composed tree may spend on its searches before it stops and says the budget ran out. |
-| `inwardSteps` | `50` | `0`–`100` | The most times a search halves its way in from an end of its range where the relation does not evaluate; it stops sooner once the point found is within the search's tolerance (about twenty halvings at the default). |
+| `inwardSteps` | `50` | `0`–`100` | The most times a search halves its way in from an end of its range where the relation does not evaluate. It stops sooner once the point found is within the search's tolerance there: about twenty halvings at the default, and about forty for a point near the low end of a range of six decades. |
 | `kclTolRel` | `1e-3` | `0`–`1` | How large a node's current sum may be, as a fraction of the largest current there, before the wiring check raises it. |
 | `closureTol` | `0.01` V | `0`–`1` V | How far apart two statements of one voltage may be — around a loop, or between two placements of one sizing — before the wiring check says they disagree. |
 | `nearMiss` | `0.05` | `0`–`1` | The relative margin below which a passing check reads `amber`. |
@@ -1678,8 +1686,10 @@ A parameter that is no node's voltage — a share, a current, a gate-source volt
 range by nature, and no note. A failure's message names its range's source the same way, in the
 parenthesis after the range.
 
-**The tolerance is in the parameter's terms.** A parameter is settled when it is within 10⁻⁶ of
-the span of its stated range of its root. Where the relation is read again — every member of a set
+**The tolerance is in the parameter's terms.** A parameter is settled when it is within its
+tolerance of its root: 10⁻⁶ of the root's value, or of the span of its range where that is
+smaller or the range reaches zero (see `solveTolRel` in [Solver settings](#solver-settings)).
+Where the relation is read again — every member of a set
 at the end of a sweep, every solved parameter at the final check — it must read no more than its
 slope at the root times that tolerance, which is the same statement converted into the relation's
 units by the slope the search read. A tolerance in the relation's own units would be loose exactly
@@ -1692,7 +1702,7 @@ error that names the parameter and the range:
 
 | outcome | when | the message |
 |-|-|-|
-| settled and verified | the bracket closed to 10⁻⁶ of the stated span; the relation at the accepted point — the end of the final bracket where it reads nearer zero — reads within its tolerance by the slope just outside the bracket: on that point's side, and on the other side too where that one is missing or too shallow, the steeper kept, so a kink beside the root is not taken for a step; where one side lies beyond an end of the range, the bracket is halved up to four more times first, which brings a kink's reading within tolerance and leaves a step's at its height; and every solved parameter's relation, read from the evaluation that is returned, is within its tolerance. An end of the range whose relation reads within its tolerance of zero, by the slope there, is the root, so a root on an end is not lost to a rounding error on the wrong side | none |
+| settled and verified | the bracket closed to the parameter's tolerance; the relation at the accepted point — the end of the final bracket where it reads nearer zero — reads within its tolerance by the slope just outside the bracket: on that point's side, and on the other side too where that one is missing or too shallow, the steeper kept, so a kink beside the root is not taken for a step; where one side lies beyond an end of the range, the bracket is halved up to four more times first, which brings a kink's reading within tolerance and leaves a step's at its height; and every solved parameter's relation, read from the evaluation that is returned, is within its tolerance. An end of the range whose relation reads within its tolerance of zero, by the slope there, is the root, so a root on an end is not lost to a rounding error on the wrong side | none |
 | no solution found in its range | `lhs − rhs` does not change sign across the searched range, and neither end reads within its tolerance of zero — none, or an even number, of roots there; the bracket closes on a step — on both sides of it the relation barely moves, so the slope there leaves no room for the step's height (a table edge or a fold); the relation reads the same at both ends and the middle, so it does not appear to depend on the parameter | `solved param "V_tail" found no solution in [0.1, 0.55] V (the author's range inside the wiring's [0, 1.191] V between "gnd" and "mirp"): …` |
 | did not settle | nothing of the range could be evaluated — both ends and the middle fail, which shows nothing about the stretch between them; the sign changes across a stretch inside the bracket where the points tried do not evaluate, even after stepping round it, so the crossing could not be followed; a member of a set of three or more still found nothing when searched again, or the set still moves after six sweeps (below); a relation read from the final evaluation is out of tolerance; the shared evaluation budget ran out first, here or in a child it reads (the parameter was not shown to be unsolvable); the probe backstop of 200 per search was hit | `solved params "V_tail" in [0.1 V, 0.5 V], "out_share" in [0.01, 0.99] and "V_casco" in [0.1 V, 0.7 V] did not settle in 6 sweeps: …` |
 
@@ -1891,8 +1901,8 @@ A set of three or more parameters that read each other, like the cascode-compens
 OTA's tail node, output split and cascode node, is settled by **sweeps**. Each sweep
 searches every member in turn, in document order, the others at their current values. The set has
 settled when every member's relation, read from the sweep's last evaluation — where every member
-sits at the value it landed on — is within its tolerance: each member within 10⁻⁶ of the span of
-its range of its root, by its slope, given where the others ended up. On the demo device, the
+sits at the value it landed on — is within its tolerance: each member within its tolerance of
+its root, by its slope, given where the others ended up. On the demo device, the
 library's sets of three or more settle in two or three sweeps from the middle of each range. The
 number of sweeps is a cap stated before the solve starts — six by default (`solveSweeps`, see
 [Solver settings](#solver-settings)) — never "until it converges": a set still moving after six

@@ -13,15 +13,20 @@
  */
 export interface Settings {
   /**
-   * How close a solved param must be to its root, relative to the param's STATED range — not to
-   * its value, which never closes a relative test when the root sits at 0. 1e-6 resolves a
-   * volt-scale node to a microvolt. It is one tolerance, in the param's own terms, everywhere it
-   * is used: the search's bracket closes to it, and "the relation reads within tolerance" means
-   * the relation reads no more than its local slope times it — the param is within this fraction
-   * of the span of its root. Measuring in the param's terms rather than the relation's is what
-   * keeps a steep relation honest: an exponential reads a large number a hair off its root, and a
-   * small one on a flat stretch far from it. The search's interpolation steps converge faster
-   * than halving near the root, so these last digits cost a probe or two, not one probe each.
+   * How close a solved param must be to its root, as a fraction of the root's own value. A range
+   * that stays clear of zero, such as a current from 1 nA to 1 mA, resolves a root anywhere in it
+   * to this fraction of the root: 5 fA for a root at 5 nA. The tolerance is never coarser than
+   * this fraction of the span of the range. A range that reaches zero, which a node voltage
+   * usually does, has no smallest magnitude to measure against, so its tolerance is this
+   * fraction of its span: 1e-6 resolves a volt-scale node to a microvolt.
+   *
+   * It is one tolerance, in the param's own terms, everywhere it is used. The search's bracket
+   * closes to it, and "the relation reads within tolerance" means that the relation reads no
+   * more than its local slope times it. Measuring in the param's terms rather than the
+   * relation's keeps a steep relation honest, because an exponential reads a large number a hair
+   * off its root, and a small one on a flat stretch far from it. The search's interpolation
+   * steps converge faster than halving near the root, so these last digits cost a probe or two,
+   * not one probe each.
    */
   readonly solveTolRel: number;
   /**
@@ -56,9 +61,11 @@ export interface Settings {
    * toward a point where it does. Such an end says the circuit has no operating point there, not
    * that the search failed, so the search moves to the nearest point that evaluates and searches
    * what is left. It halves until that point is placed to within the search's own tolerance
-   * (`solveTolRel` of the range), as finely as a root would be — about twenty halvings at the
-   * default tolerance. This is only a cap on that count; the default never binds at a tolerance
-   * down to 1e-12.
+   * there (see `solveTolRel`), as finely as a root would be. That is about twenty halvings at the
+   * default tolerance, and about forty for a point near the low end of a range of six decades.
+   * This is only a cap on that count. At the default tolerance it binds only for a point more
+   * than about nine decades below the span of its range, and fewer at a finer tolerance. Where it
+   * binds, the point is placed less finely, and the search goes on from there.
    */
   readonly inwardSteps: number;
   /**

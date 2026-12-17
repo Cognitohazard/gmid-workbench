@@ -356,7 +356,7 @@ export type UnevaluableAt =
  *  - `member`: a member of a set failed where the others stood (`failure`: its own cause);
  *  - `sweeps`: the set still moved after `sweeps` sweeps, the last by `moved`;
  *  - `verification`: read from the final evaluation, the relations of `off` were outside their
- *    tolerance (`tolRel` of each one's range, by its slope).
+ *    tolerance (`tolRel` of each one's range, or of its value where `ofValue`, by its slope).
  */
 export interface DidNotSettleData {
   readonly members: readonly SearchData[];
@@ -383,6 +383,8 @@ export interface DidNotSettleData {
           readonly lhs?: number;
           readonly rhs?: number;
           readonly tolerance: number;
+          /** The tolerance is `tolRel` of the param's value, which is smaller than its range. */
+          readonly ofValue?: true;
         }[];
       };
 }

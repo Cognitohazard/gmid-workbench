@@ -886,7 +886,7 @@ describe('the full circuit held at the simplified values, where its wiring allow
 
 describe('a solved value near zero on the simplified circuit', () => {
   /** One device, its current solved so that its transconductance is `gm`, over a current range
-   *  wide enough that the search's tolerance is larger than the root. */
+   *  wide enough that 1e-6 of its span (1 nA) is larger than the root. */
   const current = (gm: string): SheetDoc => ({
     title: 'a small current',
     polarity: 'n',
@@ -914,12 +914,13 @@ describe('a solved value near zero on the simplified circuit', () => {
     const item = s.items.find((i) => i.kind === 'search' && i.name === 'I')!;
     const landed =
       item.status === 'ok' && item.attributes?.kind === 'search' && item.attributes.value;
-    // The root is about 6e-9 / 12, below the search's tolerance of 1e-6 times its range.
-    expect(landed).toBeCloseTo(5e-10, 11);
+    // The root is 6e-9 / 12 = 500 pA, below 1e-6 of the span of the range. The range stays clear
+    // of zero, so the search resolves the root to 1e-6 of its own value.
+    expect(Math.abs((landed as number) / 5e-10 - 1)).toBeLessThanOrEqual(1e-6);
     expect(landed).toBeLessThan(1e-6 * (1e-3 - 1e-12));
     // Zero is no current the range holds, so the report shows the root as found.
     expect(s.values.I).toBe(landed);
-    expect(simplifiedText(s).lines).toContain('The simplified circuit has I = 501\u00a0pA.');
+    expect(simplifiedText(s).lines).toContain('The simplified circuit has I = 500\u00a0pA.');
     // The full circuit starts from that root and sizes the device there; every relation holds.
     expect(s.start?.from).toEqual(['I']);
     expect(s.unread).toBeUndefined();
