@@ -298,6 +298,14 @@ above the plot. When room is short, requirements keep their leader lines first, 
 end in a tick mark. The chart hatches and labels each span that the engine did not calculate, so a
 gap never looks like a margin.
 
+### The map
+
+The map in the sheet panel shows one design for each pair of values of two parameters
+(`SweepMap.svelte`). Its fill is one hue, from light to dark, for the margin of the limiting
+requirement. An undetermined cell is plain grey. A map of one named result takes its colours from
+the colormap. A hover names the cell. A click writes the two values of the cell into the sheet, and
+a line under the map then offers to undo that change.
+
 ### Viewer charts
 
 When a chart in the Viewer shows a few series, it holds four at most (`Panel.svelte`). Each of the
@@ -305,6 +313,10 @@ four places has its own colour, dash and marker (`SERIES`, `SLOT_DASH`, `SLOT_MA
 tell the series apart without colour. A fifth series opens a second chart. A channel length keeps
 its place, and so its look, while it stays on the screen. When a chart shows a dense family of
 curves, it takes their colours from the viridis colormap (`colourOf` in `Panel.svelte`).
+
+The colormap uses only the stretch whose colours hold a contrast of 3:1 against the ground of the
+theme (`viridisSpan` in `colormap.ts`). On a light ground, it stops before its light yellow end. On
+a dark ground, it starts after its dark purple end. The map uses the same stretch.
 
 Labels at the ends of the lines name the lines where they fit. Where they do not fit, a key under
 the chart names them.
@@ -323,6 +335,11 @@ Each severity has its own count and word, for example `1 error, 2 warnings, 1 no
 At the right end, a few words name the other tables that have problems. When the line is open, each
 problem is one sentence, and its tooltip gives the code of its rule. The source of each table is in
 a `details` element beside the device selector of the Viewer.
+
+The open list puts errors first, then warnings, then notes. A problem that repeats at several
+lengths is one sentence that lists the lengths (`qaLines` in `qalines.ts`). After the list, a
+button for each other table gives its name and its counts. A click on that button selects the
+table. The last line gives the number of tables that the checks read.
 
 A missing column is not a data-quality problem, so a table with fewer columns can still read clean.
 The import screen, the quantity picker, the Sizer and the chart notes say which quantities the
@@ -350,6 +367,21 @@ A control that you cannot use stays in its place, with its label, and stays in t
 opens on a click. Use a segmented control (`.seg`) only when all its options fit in one row and the
 designer changes the option often. Give a screen one primary button (`.btn.primary`). Use a quiet
 button (`.btn.quiet`) for undo, dismiss and the other secondary actions.
+
+The focus ring shows only for keyboard focus (`:focus-visible` in `app.css`). It is a 2 px line in
+`--focus`, 2 px outside the control. In a segmented control, the ring sits inside the button, so the
+edge of the group does not show twice.
+
+The description of a sheet and the note of a value show on one line until you open them. A click or
+a key opens each one, and each one keeps its own state (the `clamp` snippet in `SheetPanel.svelte`).
+
+In the Sizer, a line under the fields names the quantities that you set (`Sizer.svelte`). Each other
+quantity shows in a solved field. To type in a solved field, you first clear one of your two
+quantities.
+
+In the Picker, a display unit can change the number that the engine receives. A line under that
+field then shows both numbers, for example `gain 32 dB = 39.81 V/V` (`conversionText` in
+`pickerSpec.ts`).
 
 ### Tables of results
 
@@ -380,6 +412,16 @@ reports:
 - `err` reports an action that failed, that the app refused, or that cannot be undone. Examples are
   a failed import, a refused SPICE export and the confirmation before you delete everything.
 
+A switch to a different process moves each device to a device of the same polarity in that process
+(`processswitch.ts`). The match uses the polarity, because device names differ between processes.
+If the new process has one candidate, the switch takes it. If it has several, a popover asks you to
+pick one, and it can remember the pick for that ordered pair of processes. The popover also lists
+each typed value that lies outside the new tables. With no candidate, a block moves to the device of
+the same name in the new process. That device is not loaded, so the sheet reads undetermined and
+names the block. If the new process has no candidate for the active device, the popover disables
+the switch and gives the reason. A block bound to one table, or to a device of a third process,
+stays as it is.
+
 When you switch to a different process, a banner says what the switch did (`App.svelte`). Switch
 back returns to the earlier process. Change mapping asks again which device of the new process takes
 the place of each device. Forget clears the mapping that the app remembered for this pair of
@@ -398,6 +440,14 @@ declaration the same label, from one constant in the core. The simplified report
 dotted `--sim` border, and its heading has the `--sim-tint` ground. Only the values of the
 simplified circuit are italic and marked ≈. The values of the full circuit stay upright.
 
+The control offers two forms. One holds the drain voltage of each transistor at its gate voltage,
+and the other holds it at a voltage that you type. The sheet has the control, and so does each
+block, which covers that block and the blocks below it. Sometimes a group of searches does not
+settle, and the simplification would separate them. The panel then names the group and offers a
+button that declares the simplification on the sheet. The engine never declares a simplification
+itself. After the declaration, an `info` banner says what changed and offers Undo. Undo stays only
+until the next change to the sheet.
+
 ### Export, empty screens, import and settings
 
 The SPICE export refuses a design that is infeasible, undetermined or withheld. It then quotes the
@@ -410,11 +460,15 @@ with no tables loaded, and it offers only Load tables.
 
 The import screen (`ImportScreen.svelte`) asks for the device and the condition of each table. The
 process corner and the temperature have defaults, and you can change them. A value that the importer
-filled in shows in grey until you type over it, so a guess never looks like a declaration.
+filled in shows in grey until you type over it, so a guess never looks like a declaration. The
+screen has one column for each dimension of the condition. You can add a dimension, for example a
+supply voltage, and you can remove one. The screen opens on new files before they join the bench,
+and it opens again on the tables that the bench holds.
 
-The settings panel (`SettingsPanel.svelte`) lists each stored item with its size and its own delete
-button. The button that deletes everything asks for confirmation in place, and it puts the focus on
-Cancel.
+The settings panel (`SettingsPanel.svelte`) has four sections. They are Stored data, Solver,
+Appearance and Export. Stored data lists each stored item with its size and its own delete button.
+The button that deletes everything asks for confirmation in place, and it puts the focus on Cancel.
+Appearance sets the theme to follow the system, or to light or dark.
 
 ## Layout
 
@@ -438,3 +492,23 @@ Text on the screen uses the words of an analog designer. The sheet file and the 
 the keys of the sheet format, also where the screen uses a different word. A verdict word always has
 the meaning that `CLAUDE.md` gives it. Write each label, message and note by the rules in "Writing
 for a reader with no context" in `CLAUDE.md`.
+
+The text of an item with a problem has a heading, detail lines and a fix (`describe` in
+`src/sheet/describe.ts`). The heading is the short name of the cause, for example `outside the
+table`, `no solution (proved)` or `did not settle`. An item that depends on a failed item has the
+heading `not calculated`. The fix comes last.
+
+Each detail line keeps the message standard that `standardProblems` checks. The tests read every
+text of the library through it. A detail line has 20 words or fewer. It has no label with a colon,
+no raw exponent and no number with more than four significant digits. It has no quotation mark, no
+aside in brackets and no dash clause. It has no name in the code spelling and no word of the code,
+for example `lhs` or `param`. A range reads `from 0.2 V to 0.9 V`, with the same unit at both ends.
+
+The fix is one sentence that starts with a verb and names what to change. An example is
+`Widen the search range of V_x.` A check that fails has no fix, because the designer chooses which
+requirement or decision to change. A proof that no solution exists has no fix, because no change to
+the search finds one.
+
+The simplification reads `Drain effects ignored`, with the detail `V_DS held at V_GS`. In its
+typed form, the detail gives the voltage that you typed, for example `V_DS held at 0.9 V`
+(`SIMPLIFICATION_LABEL` in `src/sheet/describe.ts`).

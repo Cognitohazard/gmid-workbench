@@ -163,7 +163,9 @@ The names of competitors or libraries are correct when they identify real artifa
 
 The maintainer reads this project through a guided tour of its _decisions_. The source of the tour is `[.claude/artifacts/project_tour.html]`. The tour is a private page, and its address is in `[.claude/artifacts/project_tour.url]`. Git ignores that file, but this file is public. To publish the tour again, give that address as `url` to the Artifact tool, so that the page keeps its address. If you publish without the address, the tool makes a new URL, and the page that the maintainer has open no longer gets updates.
 
-The layout of the tour will change, because it is a live document. It has four tabs. They are the tour (the entries, in order), the calls, the changelog (the state of the bench, the batch log and the rulings) and the roadmap. Put batch lines, gate chips and notes about the measured state on the changelog tab, never at the top of the tour. A link to an anchor in a tab opens that tab.
+The layout of the tour will change, because it is a live document. It has two tabs. They are the tour (the entries, in order) and the changelog (the state of the bench and the batch log). Put batch lines, gate chips and notes about the measured state on the changelog tab, never at the top of the tour. A link to an anchor in a tab opens that tab.
+
+The calls, the rulings and the roadmap are on the direction page. The direction page is a private document, and its address is in `[.claude/artifacts/direction.url]`. Git ignores that file too. The maintainer decides each call on the direction page.
 
 These things must not change:
 
@@ -172,8 +174,8 @@ These things must not change:
 - **The entries are in order.** Each entry has a link to the next one. A new reader does not know where to click, so the order leads them through the decisions.
 - **The code is correct when the tour disagrees with it.** Fix the tour, not the code.
 - **The font shows what the maintainer can overrule.** Text in monospace is a fact that a machine can check. Text in serif is a judgement, and the maintainer can overrule it.
-- **`#calls` is where the maintainer decides.** Put only calls about the design, vision and direction of the app there. Each call states the decision and the position that applies now. The position in force applies until the maintainer rules on the call. When the maintainer rules on a call, delete its block, and record the decision in a commit message or a plan doc. Refer to that section by its `#calls` anchor, never by its number.
-- **Implementation calls are yours.** When in doubt, select the more correct, honest and future-proof option that follows best practice. Record an implementation call in a plan doc or in the commit that implements it, never on the page.
+- **The calls on the direction page are where the maintainer decides.** Put only calls about the design, vision and direction of the app there. Each call states the decision and the position that applies now. The position in force applies until the maintainer rules on the call. When the maintainer rules on a call, delete its block, and record the ruling with the rulings on the direction page. Refer to the section of calls by its heading, never by its number.
+- **Implementation calls are yours.** When in doubt, select the more correct, honest and future-proof option that follows best practice. Record an implementation call in a plan doc or in the commit that implements it, never on the tour or the direction page.
 
 **Update the tour when you finish a batch of commits, not after each commit.** Do it after the review and the test gate, and before you report that the work is done. Update it when the batch changed a doctrine, a contract, a headline number or the list of known faults. A batch of small fixes needs no update. To see if the tour is out of date, run this command:
 
