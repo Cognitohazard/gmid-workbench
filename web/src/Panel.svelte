@@ -12,7 +12,6 @@
     quantityLabel,
     parseSI,
     asciiMinus,
-    noiseLabel,
     noiseSource,
     readsGamma,
     linearScaleText,
@@ -22,6 +21,7 @@
     type OverlayCurvesXY,
     type OverlayLine,
   } from '@gmid/mostab-core';
+  import { markedNoiseLabel } from './approx';
   import type { Bench } from './families';
   import {
     SERIES,
@@ -185,7 +185,7 @@
     if (cfg.render === 'sheet' || !(readsGamma(cfg.yExpr) || readsGamma(cfg.xExpr))) return '';
     const per = tablesAll.map((t) => ({
       device: deviceKey(t),
-      label: noiseLabel(noiseSource(t.grid), tableFallbacks(t)),
+      label: markedNoiseLabel(noiseSource(t.grid), tableFallbacks(t)),
     }));
     return per.every((p) => p.label === per[0].label)
       ? `noise: ${per[0].label}`
@@ -1016,15 +1016,15 @@
       >
     </div>
   {/if}
-  {#if built.err}<p class="perr" title={built.err}>⚠ {built.err}</p>{/if}
+  {#if built.err}<p class="perr v-none" title={built.err}>— not calculated: {built.err}</p>{/if}
   {#if cfg.render !== 'sheet' && cfg.family && !family}<p class="pnote" data-family-note>
       family {cfg.family}: this device does not sweep it, so one curve is drawn; the panel keeps it
       for a device that does
     </p>{/if}
-  {#if built.ov?.warning}<p class="pwarn" title={built.ov.warning}>⚠ {built.ov.warning}</p>{/if}
-  {#if scaleNote}<p class="pwarn" data-scale-note title={scaleNote}>⚠ {scaleNote}</p>{/if}
+  {#if built.ov?.warning}<p class="pwarn" title={built.ov.warning}>! {built.ov.warning}</p>{/if}
+  {#if scaleNote}<p class="pwarn" data-scale-note title={scaleNote}>! {scaleNote}</p>{/if}
   {#if built.gated}<p class="pwarn">
-      ⚠ overlay hidden — {built.gated} family values exceed {LARGE_FAMILY}; showing the active
+      ! overlay hidden — {built.gated} family values exceed {LARGE_FAMILY}; showing the active
       device only
     </p>{/if}
   <!-- Per-table failures (e.g. one overlay degenerate) — only while others still draw; a fully
@@ -1035,7 +1035,7 @@
   {#if display}
     {#each built.ov?.notes ?? [] as note, t}
       {#if note}<p class="pwarn" title={note}>
-          ⚠ {tablesAll[t]?.id.device ?? `table ${t}`}: {note}
+          ! {tablesAll[t]?.id.device ?? `table ${t}`}: {note}
         </p>{/if}
     {/each}
   {/if}
@@ -1302,6 +1302,12 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  /* A chart that cannot be drawn is a value that was not calculated: the faint italic of .v-none,
+     not the warning colour. */
+  .perr.v-none {
+    color: var(--faint);
+    font-style: italic;
   }
   .pnote {
     margin: 0.15rem 0 0;

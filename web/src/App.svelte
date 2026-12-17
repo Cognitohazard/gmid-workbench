@@ -13,7 +13,6 @@
     importMostab,
     metaScalars,
     tableFallbacks,
-    noiseLabel,
     noiseSource,
     readsGamma,
     unreadHeader,
@@ -43,6 +42,7 @@
     type SheetDoc,
     type CornerSelection,
   } from '@gmid/mostab-core';
+  import { APPROX, markedNoiseLabel } from './approx';
   import { axisUnit, baseUnit, qLabel } from './labels';
   import { commitEng, fieldText } from './eng';
   import Panel from './Panel.svelte';
@@ -650,8 +650,10 @@
   // (a noise figure without a gmb column), and the 27 °C it is read at when it declares no
   // temperature: the picker shows the form it plots, and the device panel's noise line names them.
   const deviceFallbacks = $derived(device ? tableFallbacks(device) : []);
-  /** Where this device's thermal-noise figures come from, after "noise: " (noiseLabel). */
-  const deviceNoise = $derived(device ? noiseLabel(noiseSource(device.grid), deviceFallbacks) : '');
+  /** Where this device's thermal-noise figures come from, after "noise: " (markedNoiseLabel). */
+  const deviceNoise = $derived(
+    device ? markedNoiseLabel(noiseSource(device.grid), deviceFallbacks) : '',
+  );
 
   // Picker for panel X/Y: every quantity THIS device resolves along the sweep,
   // including derived ones the width scalar unlocks (id/w).
@@ -676,7 +678,9 @@
           // A γ-model figure is the table's own noise or the estimate, by the table: said here,
           // where it is picked, as on the chart it opens.
           const noise = k !== 'gamma' && readsGamma(k) ? ` (noise: ${deviceNoise})` : '';
-          return { value: k, label: `${k} = ${formula}${lacks}${noise}`, formula };
+          // A form that a missing column forced is a lesser form, so its label starts with ≈.
+          const mark = f ? APPROX : '';
+          return { value: k, label: `${mark}${k} = ${formula}${lacks}${noise}`, formula };
         }),
       // What the namespace defines that this table cannot compute: listed, not offered, with the
       // column or header it lacks, so a missing quantity is never simply absent.
@@ -3440,7 +3444,7 @@
     position: relative;
   }
   .main.dragging {
-    outline: 2px dashed var(--accent);
+    outline: 2px solid var(--accent);
     outline-offset: -4px;
   }
   .grid {

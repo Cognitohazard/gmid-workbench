@@ -71,7 +71,9 @@ test('a table without cgg says what it costs, at import, in the picker, the char
   const yCustom = p0.locator('.ex').first();
   await yCustom.fill('ft');
   await yCustom.blur();
-  await expect(p0.locator('.perr')).toHaveText('⚠ ft needs the cgg column, which this table lacks');
+  await expect(p0.locator('.perr')).toHaveText(
+    '— not calculated: ft needs the cgg column, which this table lacks',
+  );
   await expect(p0.locator('canvas')).toHaveCount(0);
 
   // An X that does not vary along the sweep draws nothing, and nothing is left on screen.

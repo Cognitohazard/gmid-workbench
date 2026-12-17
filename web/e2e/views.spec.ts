@@ -402,8 +402,8 @@ test('closed, the QA summary marks an error as an error, counts each severity, a
     .evaluateAll((ws) => ws.map((w) => [w.classList[1], w.querySelector('.g')?.textContent]));
   expect(marks).toEqual([
     ['error', '✗'],
-    ['warning', '≈'],
-    ['warning', '≈'],
+    ['warning', '!'],
+    ['warning', '!'],
     ['info', 'i'],
   ]);
   // The marks share one column: each centred at the same place, whatever its glyph.
