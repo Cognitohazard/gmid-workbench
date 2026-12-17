@@ -663,7 +663,7 @@ test('margin chart: a line past 100 % runs on in its strip, never along the cut,
     expect(await item.innerText()).toContain('above 100');
 });
 
-test('margin chart: a line wholly past the cut is drawn in its strip with its bound; the limits are one hatched envelope', async ({
+test('margin chart: a line wholly past the cut is drawn in its strip with its bound; the limits are one envelope, dotted below 0', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1280, height: 1000 });
@@ -716,8 +716,8 @@ test('margin chart: a line wholly past the cut is drawn in its strip with its bo
   );
   expect(strips.lines.map((l) => l.name)).toEqual(['physical limits', 'adv', 'far', 'rising']);
   await expect(chart).toHaveAttribute('data-segment-ticks', '1');
-  // The floor binds below 0 at low Ib: the band down to 0 is hatched there.
-  expect(Number(await chart.getAttribute('data-hatched'))).toBeGreaterThan(0);
+  // The floor binds below 0 at low Ib: the band down to 0 is dotted there.
+  expect(Number(await chart.getAttribute('data-below'))).toBeGreaterThan(0);
   const segs = JSON.parse((await chart.getAttribute('data-envelope')) || '[]') as {
     name: string;
     where: string;

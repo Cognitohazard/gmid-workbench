@@ -76,11 +76,11 @@
   const toggleQA = (i: number): void => {
     qaOpen = qaOpen.includes(i) ? qaOpen.filter((k) => k !== i) : [...qaOpen, i];
   };
-  const GLYPH = { ok: '✓', near: '≈', fail: '✗' } as const;
+  const GLYPH = { ok: '✓', near: '!', fail: '✗' } as const;
   /** An item's glyph by severity: a note is marked as information, not as a limit reached. */
   const ITEM = {
     error: ['fail', '✗'],
-    warning: ['near', '≈'],
+    warning: ['near', '!'],
     info: ['und', 'i'],
   } as const;
   const files = $derived(new Set(rows.map((r) => r.name)).size + failed.length);
