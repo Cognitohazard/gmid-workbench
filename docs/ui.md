@@ -121,6 +121,17 @@ and the text contrast exist only in the tokens. Muted text uses the `--muted` an
 and not an opacity, so its contrast is known. This guide names the tokens and does not repeat their
 values, so a change to a token needs no change here.
 
+**Hold the contrast that each mark needs.** Text holds a contrast of 4.5:1 against its ground, and
+a field edge or a chart mark holds 3:1. So faint ink and the advisory colour are two tokens.
+`--faint` carries text. `--advisory` marks only the dashed edge and the margin bar of an advisory
+check, because its contrast is too low for text. Each token holds its ratio against `--bg` in both
+themes.
+
+The series colours `--s1` to `--s4` also stay apart for a reader with a colour-vision deficiency,
+with one exception. In the dark theme, the blue `--s1` and the magenta `--s4` are close for
+deuteranopia, at about ΔE 6. This is allowed, because each line also has its own label, and each
+series of the Viewer also has its own dash and marker.
+
 ## Design language
 
 The app draws every screen with a small set of marks. Each mark has one meaning on every screen, so a
@@ -179,8 +190,9 @@ with its meaning, in the same pull request.
 The app uses two font families. Words use `--sans`, and each value, unit and expression uses
 `--mono`. Both fonts come with the operating system, so the offline file holds no font.
 
-The type scale has six tokens. `--t-title` is for the titles of sheets and screens, and `--t-note`
-is for small notes such as search ranges. Rows, labels and buttons use `--t-row`, and values use
+The type scale has six tokens. `--t-title` is for the titles of sheets and screens. `--t-note` is
+the smallest size of the scale, at 11.5 px. Only secondary notes use it, for example a search range
+or the reason under a disabled control. Rows, labels and buttons use `--t-row`, and values use
 `--t-value`. Group headings and the text of chips use `--t-head`, and the verdict sentence uses
 `--t-verdict`. Chart axis titles use `--font-axis-title`. The setting `--font-ui` scales the whole
 interface, and `--text-scale` scales only the text of the panels. Spacing uses `--s-0` to `--s-6`,
@@ -275,8 +287,11 @@ segmented control. If you load only one condition, the other options stay in pla
 with their reason under them.
 
 Each sweep and each map has a box that also checks each design at each corner of the operating
-range. It is off by default, because it multiplies the number of evaluations. When the box is off,
-the chart says that those quantities stay at their design values.
+range. It is off by default, because it multiplies the number of evaluations. Its label gives that
+cost before you tick it. With two corners, the sweep box reads `3 times the evaluations`. The map
+box reads `1323 evaluations instead of 441`, because a map has 21 by 21 cells (`SWEEP2_POINTS` in
+`src/sheet/index.ts`). When the box is off, the chart says that those quantities stay at their
+design values.
 
 ### The margin chart
 
@@ -292,19 +307,23 @@ tightest of them at each point. Where that line is below 0, dots in the `--fail`
 band down to 0. A hover on that line, or the keyboard focus on its entry in the key, draws each
 physical limit faintly.
 
-Each line has one label, at its end or inside the plot. A label inside the plot has a short leader
-line (`MAX_LEAD`). If the chart is too crowded, the key names the lines. Leader lines run in lanes
-above the plot. When room is short, requirements keep their leader lines first, and the other lines
-end in a tick mark. The chart hatches and labels each span that the engine did not calculate, so a
-gap never looks like a margin.
+Each line has one label, at its end or inside the plot. The words of a label are ink, and a short
+swatch beside them carries the colour and the dash of the line. Some series colours are below the
+4.5:1 that text needs, so a label never takes them (`drawEndLabels` in `chart.ts`). A label inside
+the plot has a short leader line (`MAX_LEAD`). If the chart is too crowded, the key names the
+lines. Leader lines run in lanes above the plot. When room is short, requirements keep their leader
+lines first, and the other lines end in a tick mark. The chart hatches and labels each span that
+the engine did not calculate, so a gap never looks like a margin.
 
 ### The map
 
 The map in the sheet panel shows one design for each pair of values of two parameters
 (`SweepMap.svelte`). Its fill is one hue, from light to dark, for the margin of the limiting
 requirement. An undetermined cell is plain grey. A map of one named result takes its colours from
-the colormap. A hover names the cell. A click writes the two values of the cell into the sheet, and
-a line under the map then offers to undo that change.
+the colormap. A hover names the cell. An ink outline marks the cell nearest the design as set, and
+the key under the map names that outline (`designCell`). No cell has the outline when the design
+lies outside the plane. A click writes the two values of the cell into the sheet, and a line under
+the map then offers to undo that change.
 
 ### Viewer charts
 
@@ -318,8 +337,8 @@ The colormap uses only the stretch whose colours hold a contrast of 3:1 against 
 theme (`viridisSpan` in `colormap.ts`). On a light ground, it stops before its light yellow end. On
 a dark ground, it starts after its dark purple end. The map uses the same stretch.
 
-Labels at the ends of the lines name the lines where they fit. Where they do not fit, a key under
-the chart names them.
+Labels at the ends of the lines name the lines where they fit. Each label is ink with a swatch, as
+on the margin chart. Where they do not fit, a key under the chart names them.
 
 ### The data-quality line
 
@@ -329,17 +348,32 @@ names the table on the screen in `--mono`, with the full name in its tooltip. It
 counts of the problems. If the line is too short, the device name gets shorter, but the counts never
 do.
 
+A clean table reads ✓ and `no warnings`. The closed line gives only the counts. A problem that
+repeats at several lengths counts once. The tooltip of the line says how the lengths fold, for
+example `1 warning (4 lengths)` or `2 warnings (10 findings across lengths)` (`qaCountParts` in
+`qalines.ts`).
+
 Each severity has its own count and word, for example `1 error, 2 warnings, 1 note`. An error shows
 ✗, a warning shows !, and a note shows a circled i. The three signs line up in one centred column
 (the `mark` snippet and `.ic` in `App.svelte`, with the signs from `severityMark` in `qalines.ts`).
-At the right end, a few words name the other tables that have problems. When the line is open, each
-problem is one sentence, and its tooltip gives the code of its rule. The source of each table is in
-a `details` element beside the device selector of the Viewer.
+At the right end, a few words name the other tables that have problems. The line never wraps. At
+600 px and below, those words shorten to the count of other tables and any worse count, as in
+`+4 · 1 error` (`.qamore`).
+
+When the line is open, each problem is one sentence, and its tooltip gives the code of its rule.
+Each number in a finding has its unit after a no-break space, as everywhere in the app (`validate`
+in `src/qa/index.ts`). Examples are `vgs reaches 1.2 kV in magnitude` and `on 100 % of a vgs sweep`.
 
 The open list puts errors first, then warnings, then notes. A problem that repeats at several
 lengths is one sentence that lists the lengths (`qaLines` in `qalines.ts`). After the list, a
 button for each other table gives its name and its counts. A click on that button selects the
 table. The last line gives the number of tables that the checks read.
+
+The source of each table is in a `details` element beside the device selector of the Viewer. It
+lists the device, the source and each value of the condition. Where the file gives them, it also
+lists the width of the characterization, the simulator, the date, the polarity and each other
+metadata field. It always says where the thermal-noise figures come from. A field that the importer
+filled in is marked as assumed, with the reason (`assumedMark` in `App.svelte`).
 
 A missing column is not a data-quality problem, so a table with fewer columns can still read clean.
 The import screen, the quantity picker, the Sizer and the chart notes say which quantities the
@@ -400,6 +434,20 @@ relative change of its row.
 If a cell has no number, a `why` marker opens its reason in place (`Why.svelte`). It opens on a
 click, a key or a touch. A table wider than its panel scrolls sideways in its own box, so the page
 never scrolls sideways.
+
+### The Picker
+
+The Picker has one primary button, which names its count and its condition, for example
+`Search 24 sheets at tt` (`Picker.svelte`). Until you designate a nominal condition, the button is
+disabled and gives that reason. A line beside it gives the bounds of each search, for example
+`each sheet: 1500 ms or 200 evaluations, from Settings`. A button on that line opens those settings.
+
+By default, the results put the best margin first. Feasible sheets come first, then non-compliant
+sheets, each group in order of margin. Infeasible and undetermined sheets follow in order of title,
+because they have no margin that describes the design (`rankCandidates` in `src/picker/index.ts`).
+You can also sort by current. Feasible sheets then come first, and each group is in order of
+quiescent current. A sheet that reads fewer than two of your fields, or none when you give one,
+answers a different question. So it goes in a separate table, and it is not ranked.
 
 ### Banners and prompts
 
@@ -470,10 +518,22 @@ Appearance and Export. Stored data lists each stored item with its size and its 
 The button that deletes everything asks for confirmation in place, and it puts the focus on Cancel.
 Appearance sets the theme to follow the system, or to light or dark.
 
+The Solver section lists the seven settings of the engine and the two bounds of the Picker, each
+with its default (`SolverSettings.svelte`). The browser stores only a value that differs from its
+default, so a bench at its defaults stores nothing (`solver.svelte.ts`). Each setting has its own
+Reset button, and one more button resets them all. The settings of the engine are counts and
+tolerances, never a time, so a sheet gives the same result on every machine. The Picker also stops
+the search of each sheet after a time that you set, so its results can depend on the machine. No
+setting chooses a search strategy.
+
 ## Layout
 
 The design review checks each screen at the widths and in the themes that `CONTRIBUTING.md` gives.
 The dark theme keeps the same layout, and no colour changes its role.
+
+At 1280 by 720 px and the default font size, the rows above the views take about 100 px. The header
+is 40 px high (`--h-header`), the data-quality line 26 px and the tabs 32 px (`.qahead` and
+`.apptabs` in `App.svelte`). So most of the window goes to the views.
 
 At 1280 px, the header is one row of height `--h-header`. When the first row cannot hold the device
 chips and the condition chips, they move together to a second row. Above 600 px, Load and the gear
@@ -504,10 +564,49 @@ no raw exponent and no number with more than four significant digits. It has no 
 aside in brackets and no dash clause. It has no name in the code spelling and no word of the code,
 for example `lhs` or `param`. A range reads `from 0.2 V to 0.9 V`, with the same unit at both ends.
 
+`standardProblems` rejects each of these words of the code. A message uses other words in their
+place:
+
+- `lhs` and `rhs` become the left side and the right side, or the name of each side.
+- `givens` becomes the device of this sheet.
+- `param` becomes the name of the value alone.
+- `override` becomes the value that the parent sheet gives.
+- `probe` becomes a trial value.
+- `clamp` becomes outside the table.
+- `crossing` becomes no solution found.
+- `finite` becomes gives no number.
+- `resolve` becomes gives a number.
+- `bracket` becomes the search range.
+
+A message keeps a word of the code that is also a word of the designer, for example node, held,
+sweep, range end and tolerance.
+
+A message also follows these rules, and the tests do not check them:
+
+- It uses no metaphor, such as walk, land, fold or starve, because a metaphor can mean different
+  things to different readers.
+- It has no courtesy word, such as please, and no filler, such as simply or just.
+- It does not guess. When a test is only a rule of thumb, the sentence says so, for example
+  `A unit error can cause this.`
+- It makes a positive statement where one exists, for example
+  `The table holds lengths from 0.18 µm to 2 µm.`
+- It writes a name from the sheet as the sheet writes it, in code font, for example `V_tail` (`nm`
+  in `src/sheet/describe.ts`).
+- It gives the value of the quantity that the designer wrote, for example
+  `CM_in is 562 mV at the low end`. It never gives an internal difference such as `CM_in - (CM_dc)`.
+- It gives a margin as a signed percentage, for example `The margin is −18 %.` (`marginText`).
+- It names a table axis in plain words, for example `a length of 5 µm` or `drain-source voltages`
+  (`QUANTITY_WORDS` in `describe.ts`). A quantity with no plain words keeps its symbol.
+
 The fix is one sentence that starts with a verb and names what to change. An example is
 `Widen the search range of V_x.` A check that fails has no fix, because the designer chooses which
 requirement or decision to change. A proof that no solution exists has no fix, because no change to
 the search finds one.
+
+A fix never proposes a value that the engine has not confirmed. It names the quantity and the
+direction of the change instead, as `Widen` does in the example. A number in a fix comes from the
+data of the cause (`fixOf` in `src/sheet/describe.ts`). An example is the end of the table that a
+new table must reach past.
 
 The simplification reads `Drain effects ignored`, with the detail `V_DS held at V_GS`. In its
 typed form, the detail gives the voltage that you typed, for example `V_DS held at 0.9 V`

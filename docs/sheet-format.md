@@ -725,6 +725,49 @@ report asks for it), a name a given or a block's override reads that does not re
 is not sized, or the block is not evaluated), and a device that depends on its own operating point
 (validation's `sheet-dc-inputs`).
 
+## Items, statuses and causes
+
+The result of one evaluation carries a list of items (`items`), and the verdict is read from that
+list. An item is the sheet itself, a value, a device, a search or a requirement (`ItemKind` in
+`src/sheet/states.ts`). A value is a parameter or an equation, a search is one solved parameter, and
+a requirement is a check. The sheet is always the first item, so a sheet that the engine cannot read
+still has an item for the problem.
+
+Each item has one of three statuses:
+
+- `ok` means that the item has its number, or that the requirement holds.
+- `failed` means that the item has exactly one cause, from the closed list below.
+- `withheld` means that the item depends on items that failed. It names those items, nearest first,
+  and the screen shows it as `not calculated`.
+
+A range end or a held condition that the engine did not run reads `not run`, with the reason. It has
+no item status, because the engine asked it nothing (`NOT_ASKED_NAME` in `src/sheet/describe.ts`).
+
+The causes form a closed list of eleven (`CAUSES` in `states.ts`). Each cause has a key in the data
+and a short name, which is the heading of the item on the screen (`CAUSE_NAMES` in `describe.ts`).
+A cause occurs only on the kinds of item that the table gives (`OCCURS_ON`).
+
+| Key | Heading | Items | Meaning |
+|-|-|-|-|
+| `not-read` | sheet not read | any | The engine cannot read the sheet or one entry. Examples are a format that it does not read, a reference that the library does not hold, a field that is not valid and a device with no table. |
+| `not-determined` | design not determined | sheet, value, device, search | The statements do not determine one design, for example a decision is missing or made twice, or the design rests on a value classed `assumed`. A finding of the structure gate or the wiring check also has this cause. |
+| `outside-table` | outside the table | device | The device is asked for a point that its table does not hold. |
+| `cannot-evaluate` | cannot be calculated | any | An expression gives no number. For example, it reads a name that nothing defines, has a syntax error, needs a column or a sweep that the table lacks, or gives no finite value. |
+| `no-solution` | no solution (proved) | search | The search read the whole physical range of a node voltage, found no sign change, and showed that the relation moves one way there. |
+| `no-crossing` | no solution found (not proved) | search | The search found no solution, and it did not prove that none exists. |
+| `none-in-range` | no solution in the stated range | search | The search read the whole range that the sheet states, or the lengths that the table holds, and found no solution there. |
+| `did-not-settle` | did not settle | search | Solved parameters that depend on each other did not settle, for example because they still moved after the fixed number of sweeps. |
+| `limit` | did not settle | search | The engine reached its calculation limit, or one search used all the trial values that it may take. |
+| `statement-false` | statement is false | search | A `hold` does not hold where the design is sized. It gives no number, or its current balance does not read zero. |
+| `fails` | fails | requirement | A check does not hold. Only a hard check that fails decides the verdict. |
+
+Two causes share the heading `did not settle`. Their first detail line tells them apart, and the
+data keep the two keys, so a script can also tell them apart.
+
+Only `no-solution` can make a design infeasible, and only `fails` on a hard check can make it
+non-compliant (`verdictOf` in `states.ts`). A search that fails as one member of a set proves
+nothing, because the engine held the other members where they stood.
+
 ## The width contract
 
 Every quantity the sheet reports describes the **sized** device, not the characterization-width
@@ -1350,6 +1393,28 @@ confirm (see [The wiring proposal](#the-wiring-proposal)). A block's earlier `wi
 any format. An earlier-format child composed into a
 format-version-2 sheet is not refused: the block that composes it names its device's nodes.
 
+### Circuit sheets and equation-only sheets
+
+A sheet either has a netlist or has none. A sheet that names the nodes of each sized device has a
+netlist, and it is a **circuit sheet**. The engine checks that netlist after sizing, and it takes
+the physical range of a solved node voltage from it. A sheet that declares `"nodes": "none"` has no
+netlist, and it is an **equation-only sheet**. On it, the givens alone state the voltages of each
+device that the sheet sizes.
+
+An equation-only sheet cannot prove that no design exists. A proof needs the whole range that a
+node voltage can take, and only a netlist gives that range. So each search on an equation-only sheet
+runs in a range that the sheet states, or across the lengths that a table holds. If the search finds
+no solution, its cause is `none-in-range` or `no-crossing`, and the verdict is undetermined. The
+sheet never reads infeasible (`noSolutionCause` in `src/sheet/states.ts`).
+
+Equation-only sheets exist because a static netlist contradicts a node that moves. At a moving node,
+the static currents do not balance, and that imbalance is what moves the node. A check of the static
+netlist reports the imbalance as an error. Switched, clocked and regenerating circuits all have such
+nodes. Examples in the library are the sampling switch, the StrongARM comparator and the
+switched-capacitor settling sheet. Their files are `sheets/stages/sampling-switch.json`,
+`sheets/applications/strongarm-comparator.json` and
+`sheets/applications/sc-settling-to-ota-spec.json`.
+
 ### Simulating the wiring
 
 A sheet's wiring is a netlist a simulator can run. `sizedNetlist(doc, result)` (in `src/sheet/spice.ts`,
@@ -1619,6 +1684,18 @@ Change `V_B3_set` and the length is found again, with the width where the layout
 [A solved parameter with no range](#a-solved-parameter-with-no-range)). Either way, a drop that needs
 a length past the longest finds no solution, and says so with the relation read at both ends — not a
 width that has quietly drifted from `W_diode`.
+
+### Three ranges
+
+Three ranges bound a value that a sheet reads, and each has its own name. The interval that the
+author types as the `min` and `max` of a solved parameter is its **search range**. The interval that
+the circuit allows a solved node voltage, between the nodes around it, is its **physical range**.
+What the data covers is the **table range**. It is the set of values that the table of a device
+holds on each axis, for example lengths from 0.18 µm to 2 µm.
+
+The result names the range that each search used, as `author`, `wiring` or `table` (`from` in
+`SolveRange`). The engine never sizes a device on data outside its table range, as
+[A read beyond the table](#a-read-beyond-the-table) describes.
 
 ### The range a node voltage is searched in
 
