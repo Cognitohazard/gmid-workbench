@@ -4,7 +4,7 @@
 
 With gm/ID Workbench, you design an analog circuit with your own hand-analysis equations, and the engine evaluates them on simulated transistor tables. The design is then as accurate as the simulation and as easy to explain as hand analysis.
 
-Because no simulator runs in the loop, a change to a spec, a design choice or the process sizes the whole design again. For example, load the tables of two processes, such as sky130 and gf180mcu, and open a design. One click on the other process in the header sizes the design again on that process's tables. The result gives the worst-case margin of each spec across the loaded corners.  On the synthetic demo device in Node, one evaluation of the five-transistor OTA takes about 0.5 s. One evaluation of the folded-cascode OTA takes about 1.5 s.
+No simulator runs in the loop, so a change to a spec, a design choice or the process sizes the whole design again in about a second. One click moves a design to another process, and the result shows the worst-case margin of each spec at every corner.
 
 ## The design workflow
 
