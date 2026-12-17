@@ -53,25 +53,46 @@ points is therefore a count, not a word — "complies at 5 of 9 points · 1 fail
 not run" — so it always says what happened to the points that did not comply.
 
 **Process corners add points; they do not add a third question.** The same sheet can be
-evaluated at any (corner, temperature) condition its device tables are loaded for. Which
-conditions to evaluate is a property of the viewer's bench (which tables are loaded, which one
-is designated nominal), **never of this document**: nothing corner-related appears in the sheet
-JSON, and a sheet file is portable across benches with different corner sets.
+evaluated at any condition its device tables are loaded for. Which conditions to evaluate is a
+property of the viewer's bench (which tables are loaded, which one is designated nominal), **never
+of this document**: nothing corner-related appears in the sheet JSON, and a sheet file is portable
+across benches with different corner sets.
+
+**A condition is a set of named values.** Each table declares its condition. The default names are
+`corner` and `temp`, and you can add a name on the import screen, for example a supply voltage. The
+engine trims each name and each text value and changes it to lower case, so `TT` and `tt` are one
+corner (`conditionKeyOf` in `src/condition.ts`). Two tables are at the same condition only when they
+have the same names and the same value under each name (`sameCondition`). So a table that has no
+value for a name never matches a table that has one. At a condition, each device of the sheet reads
+only its own table at that condition. If a device has no table there, the engine does not run the
+condition. No table of a different condition takes its place (`preflightCondition` in
+`src/corners/index.ts`).
+
+**One selection sets the corners of a bench.** A corner is a condition, alone or at one point of the
+operating range. The selection names the conditions, the operating axes and the named range ends
+that count (`CornerSelection` in `src/corners/selection.ts`). It also names the base condition,
+where the engine sizes the design. By default, the base is the nominal condition of the device. The
+corner run, the sweep, the map and the sensitivity view read the same selection, so they agree on
+the corners. An axis that you leave out keeps its parameter at its design value at every corner. For
+example, two of four axes give 4 corners in place of 16. A named range end that you leave out is not
+evaluated. A selected condition that no loaded table holds stays in the selection, and the run
+reports it as not evaluated. A new bench selects the base condition alone, at every point of the
+operating range.
 
 **One design across the conditions.** A set of conditions is asked about one design, not one
-design per corner. The design is sized once — at the device's nominal condition, or at the only
-condition asked about when the bench designates none — and that run answers feasibility. Every
-other condition is then asked about that same hardware: the widths and lengths that run
+design per corner. The design is sized once — at the base condition of the selection, or at
+the only condition asked about when the bench designates none — and that run answers feasibility.
+Every other condition is then asked about that same hardware: the widths and lengths that run
 produced, the currents the sheet authors, and the gate biases its held nodes needed, with only
 the operating point re-settled on that condition's tables. This is the same fixed-hardware
 reading a range end uses (see [What "the same design" means at a range
 end](#what-the-same-design-means-at-a-range-end)), applied across corners. A design re-sized at
-each corner would report on a different chip each time; one is built. The nominal condition is
+each corner would report on a different chip each time; one is built. The base condition is
 always part of the answer, whether or not it was asked for, because the design is sized there.
 
 The operating range describes the **application** — the input voltages and loads the circuit is
 promised to work across — and the application does not move with the silicon. A range end
-written as an expression (`V_out - 0.2`) is therefore resolved once, against the nominal run,
+written as an expression (`VDD - 0.45`) is therefore resolved once, against the base run,
 and every condition is asked about that same number.
 
 Three things leave a condition's points without a verdict: several conditions with no nominal
@@ -2117,12 +2138,15 @@ estimate the ends from the evaluated point. `operatingRange` checks them directl
 ]
 ```
 
-Each range end re-evaluates the WHOLE sheet once more with the named params' values overridden
-— each `set` expression is evaluated against the base result, so it may reference params, equations,
-or provided scalars. It is a compliance point, so the run is not free to build a new design
-there: every device in the tree is held at the width and length the base run sized it to, and
-what re-settles is the bias. That re-settling is the machinery the engine already has — the
-solves run again over their full stated ranges, `vds` subtractions re-evaluate
+Each range end re-evaluates the WHOLE sheet once more with the named params' values overridden.
+A `set` expression reads only numbers, constants and the typed params of the same sheet, because
+the designer defines a range end by numbers. An equation, a value that a block provides, a device
+quantity and a param that the engine solves, constrains or holds are not typed values. An
+expression that reads one of them is a `sheet-range` error, which names it and says to type the
+value (`setReads` in `src/sheet/validate.ts`). It is a compliance point, so the run is not free
+to build a new design there: every device in the tree is held at the width and length the base
+run sized it to, and what re-settles is the bias. That re-settling is the machinery the engine
+already has — the solves run again over their full stated ranges, `vds` subtractions re-evaluate
 against the moved nodes, each transformed device's `vgs` — or, for a device held on its gate
 voltage, its current — comes back out of the lookup at its held width — with its own children and
 its own solver budget. Both tree-key separators are reserved:
@@ -2161,7 +2185,8 @@ value it took there, in axis order. A named end's name may therefore not contain
 - Where an axis's low end lies above its high end at a corner, that corner claims no range and is
   `no-answer`; the other corners still run.
 - A design value outside its own axis is a warning, not an error: every corner still runs.
-- Any validation error in the axes withholds every corner; the design point keeps its own verdict.
+- Any validation error in the axes withholds every corner. The design point keeps its own results,
+  and the sheet reads as it does for a validation error about one range end (see below).
 
 A sweep reports whether its samples were asked at these points (`range`: `checked` or
 `not-checked`); unchecked, each sample is the design point alone. A two-parameter map does the same,
@@ -2201,11 +2226,13 @@ and checked, each cell carries its own corner results (`rangeEnds`).
     sit at a gate voltage nobody characterized;
   - the design rests on a voltage classed `assumed`. Then every range end is declined without
     being evaluated.
-- `not-run` — the question was never asked, because the base run produced no design to hold:
-  it raised an error-severity warning — givens that did not size, a solve that never landed. The
-  distinction from a failure is load-bearing rather than cosmetic: a solve that fails found no
-  design, and what it did not find is withheld from the result (see the solve outcomes above), so
-  there is no hardware to hold.
+- `not-run` — the question was never asked, because the base run produced no design to hold.
+  The base run has a design when every device, search and sheet item is `ok` at every depth
+  (`hasDesign` in `src/sheet/states.ts`). A search that `pinned` holds at a given value counts as
+  `ok`, and each range end holds it at that value too. A value with no number, or a requirement
+  that fails, leaves the hardware in place, so the ends still run. A search that fails found no
+  design, and the result withholds what it did not find (see the solve outcomes above). So there is
+  no hardware to hold.
 
 A check FAILURE at the centre does not stop the range ends being run — a design that misses a
 spec is still a design, and whether it holds across its claimed range is still a real question.
@@ -2213,16 +2240,25 @@ The result's `complies` is true when every range end reports `complies`, false w
 not — one with no answer included — and absent when the ends were not run because there was no
 design to hold. None of this moves `feasible`.
 
+A validation error about one range end is a problem of the sheet, not an outcome at that end. That
+end is not calculated, and its own list carries the finding. The other ends keep their results
+(`runSheet` in `src/sheet/index.ts`). The verdict of the sheet then reads undetermined and names
+that end, unless a requirement fails or the design is infeasible (`sheetVerdictOf` in
+`src/sheet/states.ts`). `feasible` is false, as it is for every validation error. A validation
+error about the operating axes applies to every corner in the same way. A validation error about
+the sheet as a whole leaves every end not calculated.
+
 What the range ends do and do not establish: they are the **endpoints**, exactly. The interior
 follows only where the outcome is monotone toward the ends — true of the saturation mechanisms
 that end a CM range, not a theorem about arbitrary checks — so the sweep remains the authority on
 the full landscape. Costs and semantics to know:
 
 - Cost is `(1 + range-end count)` full evaluations wherever the sheet is evaluated with its
-  range — the sheet's own run and each sample of a one-parameter sweep — except where the base
+  range — the sheet's own run and each sample of a checked sweep or map — except where the base
   run did not stand, which costs one. A 21-point sweep of a sheet with a design constraint goes
-  from ~0.6 s to ~1.8 s with two ends. The two-parameter feasibility map and the topology picker
-  answer feasibility only, so they never evaluate a range end.
+  from ~0.6 s to ~1.8 s with two ends. A sweep or a map evaluates the range ends only when you
+  give `range: 'checked'`, because the default is `not-checked`. The topology picker answers
+  feasibility only, so it never evaluates a range end.
 - A composed child's `operatingRange` is **not evaluated** (validation warns): in composition the
   parent typically drives the child's spec params, which would make the child's own range
   claim a fiction. Re-declare the claim on the parent if it should be asked there.
