@@ -269,7 +269,7 @@ function didNotSettleMessage(d: DidNotSettleData): string {
           return (
             `${sideText(m.relation.lhs)} - (${sideText(m.relation.rhs)}) ${g === undefined ? 'does not evaluate' : `reads ${residualText(g, relationUnit(m))}`}` +
             ` against a tolerance of ${residualText(o.tolerance, relationUnit(m))} (its slope there times ` +
-            `${quantityText(why.tolRel * 1e6)} ppm of its range)`
+            `${quantityText(why.tolRel * 1e6)} ppm of its ${o.ofValue ? 'value' : 'range'})`
           );
         })
         .join('; ') +

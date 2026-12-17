@@ -249,8 +249,8 @@ const NO_WARN = (): void => {};
  * check ON its own boundary by construction: a spec set by its own givens (given
  * gm = 2π·GBW·CL, then check GBW >= GBW_target) lands within floating-point rounding, and
  * a range end lands CM_in within the constraint's landing tolerance of the very range end
- * the check compares it against (Settings.solveTolRel x the stated range's span, stretched by the
- * relation's slope — microvolts on a volt-scale node, ~1e-6 relative). Without the snap
+ * the check compares it against (at most Settings.solveTolRel x the stated range's span, stretched
+ * by the relation's slope — microvolts on a volt-scale node, ~1e-6 relative). Without the snap
  * either verdict is a coin flip. 1e-5 covers the constraint case with margin while staying two
  * orders below the ~0.1% the sizer resolves between grid nodes — a check "failing" by
  * less than the data can distinguish is not failing, it is sitting on the boundary,
@@ -2935,8 +2935,8 @@ function evaluateOnce(
   return out;
 }
 
-/** How close a solved param must be to its root, as a fraction of its stated range: the default
- *  of Settings.solveTolRel, which says why. */
+/** How close a solved param must be to its root, as a fraction of its value or of its stated
+ *  range (see tolAt): the default of Settings.solveTolRel, which says why. */
 export const SOLVE_TOL_REL = DEFAULT_SETTINGS.solveTolRel;
 
 /** The least a held expression may move across its range, as a fraction of what its own param's
@@ -3591,8 +3591,12 @@ interface Unknown {
   /** The stretch one search runs over: the author's range, or a stage's (see searchStaged). */
   lo: number;
   hi: number;
-  /** The author's span, which the tolerance is a fraction of (Settings.solveTolRel). */
+  /** The span of the range: the tolerance is never coarser than Settings.solveTolRel of it (see
+   *  tolAt). */
   span: number;
+  /** The smallest magnitude the param takes in its range, which the tolerance is never finer
+   *  than a fraction of: the span where the range reaches zero (see tolAt). */
+  least: number;
   /** Where the param may be searched, and where that came from (see searchRanges). */
   range: SolveRange;
 }
@@ -3615,8 +3619,40 @@ function unknownOf(p: SheetVar, found?: FoundRange): Unknown {
           note: `${what} is searched in the author's range`,
         };
   const [lo, hi] = range.range;
-  return { p, lhs, rhs, held, what, lo, hi, span: hi - lo, range };
+  const span = hi - lo;
+  const least = lo > 0 || hi < 0 ? Math.min(Math.abs(lo), Math.abs(hi)) : span;
+  return { p, lhs, rhs, held, what, lo, hi, span, least, range };
 }
+
+/**
+ * How close a solved param at `x` must be to its root, in the param's own units: `tolRel`
+ * (Settings.solveTolRel) of `|x|`, so a root resolves to the same number of digits wherever it
+ * sits in a range that stays clear of zero. A current searched from 1 nA to 1 mA resolves a root
+ * at 5 nA to about 5 fA.
+ *
+ * Two limits hold it. It is never coarser than `tolRel` of the span of the range, because that
+ * fraction is all a root of the size of the range needs. It is never finer than `tolRel` of the
+ * smallest magnitude in the range (Unknown.least). A range that reaches zero has no such
+ * magnitude, so its tolerance is `tolRel` of its span wherever the root lies. That range is
+ * usually a node voltage, which a microvolt resolves, and the engine treats two biases within a
+ * nanovolt as one (HULL_SNAP_V).
+ */
+function tolAt(u: Unknown, x: number, tolRel: number): number {
+  return tolRel * Math.min(u.span, Math.max(Math.abs(x), u.least));
+}
+
+/** How far a relation may read from zero through its own rounding alone: a few units in the last
+ *  place of its larger side. A param that is a small term beside a much larger one, such as a
+ *  5 fA share of a 2 mA sum, can move less than that across its own tolerance. Its slope then
+ *  reads zero, and without this allowance a crossing one unit wide would read as a step. */
+const ROUNDING_ULPS = 4;
+const roundingOf = (lhs: number | undefined, rhs: number | undefined): number =>
+  ROUNDING_ULPS * Number.EPSILON * Math.max(Math.abs(lhs ?? 0), Math.abs(rhs ?? 0));
+
+/** The band a relation must read within at `p` for the param there to be within its tolerance
+ *  `tol` of the root: the slope times that tolerance, widened by the relation's rounding. */
+const bandAt = (p: Probe, slope: number, tol: number): number =>
+  slope * tol + roundingOf(p.lhs, p.rhs);
 
 /** A wire's name as a message quotes it. */
 const wireName = (w: string): string => `node ${w}`;
@@ -4833,7 +4869,7 @@ const outOfBudget = (f: SolveFailure): boolean => f.kind === 'not-settled' && f.
  * the first probe to the last and the answer is a function of the range and the relation alone.
  *
  * Every way it can end is one of the three outcomes a solve reports:
- *  - a root reached: the bracket closed to Settings.solveTolRel of the stated span, and the
+ *  - a root reached: the bracket closed to the param's tolerance at its best point (tolAt), and the
  *    relation at the accepted point reads within its tolerance by the slope just outside the
  *    bracket (a jump fails this: beside a step the relation barely moves, so the slope there
  *    leaves no room for the step's height); or an end of the range reads within its tolerance of
@@ -4893,7 +4929,7 @@ function search(ctx: SolveContext, u: Unknown, also: readonly Unknown[], nest?: 
     if (slope === null) return null;
     if (end.g === 0)
       return { ok: true, res: end.res, x: end.x, slope: slope ?? 0, bracket: [end.x, end.x] };
-    return slope !== undefined && Math.abs(end.g as number) <= slope * tol
+    return slope !== undefined && Math.abs(end.g as number) <= bandAt(end, slope, tol(end.x))
       ? { ok: true, res: end.res, x: end.x, slope }
       : undefined;
   };
@@ -4948,7 +4984,7 @@ function search(ctx: SolveContext, u: Unknown, also: readonly Unknown[], nest?: 
     const fa = a.g as number;
     const fb = b.g as number;
     const fc = c.g as number;
-    const tol1 = 2 * Number.EPSILON * Math.abs(b.x) + 0.5 * tol;
+    const tol1 = 2 * Number.EPSILON * Math.abs(b.x) + 0.5 * tol(b.x);
     const xm = 0.5 * (c.x - b.x);
     if (fb === 0) {
       // An exact root needs no tolerance argument; the slope is still read, for the relation to
@@ -5032,7 +5068,8 @@ interface Searcher {
   /** The document the search is of. */
   doc: SheetDoc;
   name: string;
-  tol: number;
+  /** The unknown's tolerance at `x`, in its own units (tolAt). */
+  tol(x: number): number;
   /** The node evaluated with the unknown at `x`; undefined when the budget ran out. */
   probe(x: number): Probe | undefined;
   /** How many probes the search has taken. */
@@ -5070,7 +5107,7 @@ function searcher(
 ): Searcher {
   const name = u.p.name;
   const { solveTolRel, inwardSteps, solveEvaluations } = ctx.settings;
-  const tol = solveTolRel * u.span;
+  const tol = (x: number): number => tolAt(u, x, solveTolRel);
   let probes = 0;
   let last: SheetResult | undefined;
   /** A failed search, carrying `at` — the evaluation that shows why — or else the last one. */
@@ -5131,9 +5168,10 @@ function searcher(
     probes: () => probes,
     inward(bad, good) {
       // Each midpoint becomes the new `good` when it evaluates and the new `bad` when it does not,
-      // until the two are no further apart than the search's own tolerance: the edge of what
-      // evaluates is then placed as finely as a root would be. `inwardSteps` only caps the count.
-      for (let k = 0; k < inwardSteps && Math.abs(bad.x - good.x) > tol; k++) {
+      // until the two are no further apart than the search's own tolerance there: the edge of
+      // what evaluates is then placed as finely as a root would be. `inwardSteps` only caps the
+      // count.
+      for (let k = 0; k < inwardSteps && Math.abs(bad.x - good.x) > tol(good.x); k++) {
         const m = probe((bad.x + good.x) / 2);
         if (!m) return undefined;
         if (m.g === undefined) bad = m;
@@ -5143,7 +5181,7 @@ function searcher(
     },
     slopeAt(p, toward) {
       // The local slope a tolerance in the param's terms is converted with.
-      const step = Math.sign(toward - p.x) * tol;
+      const step = Math.sign(toward - p.x) * tol(p.x);
       const q = probe(p.x + step);
       if (!q) return null;
       return q.g === undefined ? undefined : Math.abs((q.g - (p.g as number)) / step);
@@ -5341,7 +5379,7 @@ function acceptClosed(
   c: Probe,
   narrow: boolean,
 ): Found | { a: Probe; b: Probe; c: Probe } {
-  const { tol } = s;
+  const tol = s.tol(b.x);
   const fb = b.g as number;
   const fc = c.g as number;
   const across = Math.abs((fc - fb) / (c.x - b.x));
@@ -5359,7 +5397,7 @@ function acceptClosed(
   if (sb === null) return s.exhausted();
   let slope = sb === undefined ? across : Math.min(across, sb);
   let sc: number | undefined = 0;
-  if (sb === undefined || !(Math.abs(fb) <= slope * tol)) {
+  if (sb === undefined || !(Math.abs(fb) <= bandAt(b, slope, tol))) {
     const read = outside(c, b);
     if (read === null) return s.exhausted();
     sc = read;
@@ -5370,18 +5408,22 @@ function acceptClosed(
   // the other, which may be the shallow side of a kink. Halving the bracket a few more times
   // tells the two apart: beside a kink the relation shrinks with the bracket until the root is
   // within tolerance, while a step keeps it at the step's height.
-  if (!(Math.abs(fb) <= slope * tol) && (sb === undefined || sc === undefined) && narrow) {
+  if (
+    !(Math.abs(fb) <= bandAt(b, slope, tol)) &&
+    (sb === undefined || sc === undefined) &&
+    narrow
+  ) {
     const m = s.probe((b.x + c.x) / 2);
     if (!m) return s.exhausted();
     if (m.g !== undefined) return { a: b, b: m, c: m.g === 0 || m.g > 0 === fc > 0 ? b : c };
   }
-  if (!(Math.abs(fb) <= slope * tol))
+  if (!(Math.abs(fb) <= bandAt(b, slope, tol)))
     return s.fail(
       noSolutionCause(
         {
           ...s.data(),
           ends: stretch,
-          ended: { kind: 'step', at: s.endOf(b), band: slope * tol },
+          ended: { kind: 'step', at: s.endOf(b), band: bandAt(b, slope, tol) },
         },
         false,
       ),
@@ -5442,11 +5484,20 @@ function stepAround(
   );
 }
 
-/** An unknown's tolerance in its relation's units: its slope at the root times `tolRel`
- *  (Settings.solveTolRel) of its range. A relation read within it puts the param within that
- *  fraction of the span of its root, by the slope its last search read. */
-const tolOf = (u: Unknown, slope: Record<string, number>, tolRel: number): number =>
-  slope[u.p.name] * tolRel * u.span;
+/** An unknown's tolerance in its relation's units, where the evaluation `res` puts it: its slope
+ *  at the root times its own tolerance there (tolAt), widened by the relation's rounding
+ *  (roundingOf). A relation read within it puts the param within that tolerance of its root, by
+ *  the slope its last search read. */
+function tolOf(
+  u: Unknown,
+  res: SheetResult,
+  slope: Record<string, number>,
+  tolRel: number,
+): number {
+  const { lhs, rhs } = relationSides(u, res);
+  const x = res.values[u.p.name] ?? u.span;
+  return slope[u.p.name] * tolAt(u, x, tolRel) + roundingOf(lhs, rhs);
+}
 
 /** Whether an unknown's relation, read from an evaluation, is within its tolerance (tolOf) — the
  *  test a settled set and a verified node both apply. */
@@ -5457,7 +5508,7 @@ function holdsAt(
   tolRel: number,
 ): boolean {
   const g = relationAt(u, res);
-  return g !== undefined && Math.abs(g) <= tolOf(u, slope, tolRel);
+  return g !== undefined && Math.abs(g) <= tolOf(u, res, slope, tolRel);
 }
 
 /**
@@ -5469,7 +5520,7 @@ function holdsAt(
  *
  * The set has settled when every member's relation, read from the sweep's last evaluation — where
  * every member sits at the value it landed on — is within its tolerance: each member is within
- * Settings.solveTolRel of the span of its root, by its slope, given where the others ended up. That
+ * its own tolerance of its root (tolAt), by its slope, given where the others ended up. That
  * evaluation then IS a simultaneous answer, and a confirming sweep would only land every search
  * where it already is.
  *
@@ -5704,8 +5755,8 @@ function nestedSearch(
  * stored value is a display default and nothing more.
  *
  * Outcome 1 — settled — is reported only after VERIFICATION: every solved param's relation, read
- * from the evaluation that is returned, within its tolerance — each param within
- * Settings.solveTolRel of the span of its root, by the slope its search read. That evaluation is
+ * from the evaluation that is returned, within its tolerance — each param within its own
+ * tolerance of its root (tolAt), by the slope its search read. That evaluation is
  * the last accepted probe of the last set, which was evaluated with every solved param at its final
  * value, so no extra evaluation is needed to read it; a relation a missed dependency left behind
  * would show here.
@@ -5969,11 +6020,15 @@ function solveNode(given: NodeRef): SheetResult {
           tolRel: solveTolRel,
           off: off.map((u) => {
             const { lhs, rhs } = relationSides(u, res);
+            const x = res.values[u.p.name];
             return {
               name: u.p.name,
               ...(lhs !== undefined ? { lhs } : {}),
               ...(rhs !== undefined ? { rhs } : {}),
-              tolerance: tolOf(u, slope, solveTolRel),
+              tolerance: tolOf(u, res, slope, solveTolRel),
+              ...(x !== undefined && u.least <= Math.abs(x) && Math.abs(x) < u.span
+                ? { ofValue: true as const }
+                : {}),
             };
           }),
         },
@@ -5989,7 +6044,7 @@ function solveNode(given: NodeRef): SheetResult {
     const off = unknowns.filter((u) => {
       if (unfound.has(u.p.name)) return false;
       const g = relationAt(u, check);
-      return g !== undefined && Math.abs(g) > tolOf(u, slope, solveTolRel);
+      return g !== undefined && Math.abs(g) > tolOf(u, check, slope, solveTolRel);
     });
     if (off.length) {
       failed.push(verification(off, check));
@@ -6154,17 +6209,17 @@ function simplifiedReport(node: NodeRef): Simplified {
   );
   // A simplification often makes a relation odd about zero (an ideal mirror's current error), and
   // the root finder stops within its tolerance of that root, not on it. Where zero lies inside the
-  // range the search covered, a root within the search's own tolerance of zero (the solve
-  // tolerance times the span its search is measured on) is shown as zero. Where zero lies outside
-  // that range, it is no value the param can take, and the root is shown as found. Only the value
-  // shown is rounded: the full circuit starts from, and is held at, the root itself.
+  // range the search covered, a root within the search's own tolerance at zero (tolAt) is shown
+  // as zero. Where zero lies outside that range, it is no value the param can take, and the root
+  // is shown as found. Only the value shown is rounded: the full circuit starts from, and is held
+  // at, the root itself.
   const shownOf = (n: string, v: number): number => {
     const i = items.find((i) => i.kind === 'search' && !i.path.length && i.name === n);
     const a = i?.status === 'ok' ? i.attributes : undefined;
     const p = doc.params.find((q) => q.name === n);
     if (a?.kind !== 'search' || !p) return v;
     const [lo, hi] = a.range.range;
-    const tol = settings.solveTolRel * unknownOf(p, node.found?.ranges.get(n)).span;
+    const tol = tolAt(unknownOf(p, node.found?.ranges.get(n)), 0, settings.solveTolRel);
     return lo < 0 && 0 < hi && Math.abs(v) < tol ? 0 : v;
   };
   const shown = Object.fromEntries(Object.entries(values).map(([n, v]) => [n, shownOf(n, v)]));
@@ -6266,7 +6321,7 @@ function withFullCircuit(
       lhs,
       rhs,
       ...(unit !== undefined ? { unit } : {}),
-      tolerance: tolOf(u, slope, settings.solveTolRel),
+      tolerance: tolOf(u, at, slope, settings.solveTolRel),
     });
   }
   return {

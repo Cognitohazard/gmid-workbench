@@ -3816,6 +3816,37 @@ describe('solved params — what the search guarantees', () => {
     expect(Math.abs(res.values.x - root)).toBeLessThanOrEqual(SOLVE_TOL_REL * 4);
   });
 
+  it("resolves a small current in a wide range to its own precision, not the range's", () => {
+    // A current searched from 1 nA to 1 mA with its root at 5 nA. A tolerance of 1e-6 of the span
+    // is 1 nA, a fifth of the root. A range clear of zero is resolved relative to the root, so
+    // each form of the relation lands within 1e-6 of 5 nA, curved or straight.
+    const root = 5e-9;
+    const forms: [string, (x: number) => number][] = [
+      ['x^2', (x) => x * x],
+      ['sqrt(x)', Math.sqrt],
+      ['log(x)', Math.log],
+      ['1e3*x + 1e9*x^2', (x) => 1e3 * x + 1e9 * x * x],
+    ];
+    for (const [expr, f] of forms) {
+      const res = evaluateSheet(one(expr, f(root), 1e-9, 1e-3), dev);
+      expect([expr, res.warnings.filter((w) => w.rule === 'sheet-solve')]).toEqual([expr, []]);
+      expect(Math.abs(res.values.x / root - 1), expr).toBeLessThanOrEqual(SOLVE_TOL_REL);
+    }
+  });
+
+  it('accepts a root that its relation resolves only to its own rounding', () => {
+    // x is 100 fA added to 2 mA, so a step of 1e-6 of x moves the relation by less than one unit
+    // in the last place. Its slope there reads zero. A crossing a few units wide is still the
+    // root, read within the relation's rounding, and never a step that proves no solution.
+    const r = 1e-13;
+    for (let k = -8; k <= 8; k++) {
+      const T = (2e-3 + r) * 1.1 * (1 + k * 1.3e-16);
+      const res = evaluateSheet(one('(2e-3 + x)*1.1', T, 1e-15, 1e-3), dev);
+      expect([k, res.warnings.filter((w) => w.rule === 'sheet-solve')]).toEqual([k, []]);
+      expect([k, res.feasible]).toEqual([k, true]);
+    }
+  });
+
   it('does not read the stored value of a constrained param either', () => {
     // A design constraint is searched from its range alone: any stored value, in the range or
     // outside it, gives the same number to the last bit.
