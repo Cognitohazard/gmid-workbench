@@ -121,6 +121,59 @@ and the text contrast exist only in the tokens. Muted text uses the `--muted` an
 and not an opacity, so its contrast is known. This guide names the tokens and does not repeat their
 values, so a change to a token needs no change here.
 
+## Design language
+
+The app draws every screen with a small set of marks. Each mark has one meaning on every screen, so a
+designer who learns a mark once can read it anywhere. Each mark below names the motivation that it
+serves. When a new screen needs a look, take it from these marks. If no mark fits, add a mark here
+with its meaning, in the same pull request.
+
+1. **The weight of the ink shows how much a value holds.** Full ink is a value that the engine
+   calculated or that the designer typed. Muted ink is context, for example a unit, a search range or
+   a group heading. Faint italic marks a place where no value exists, and the words "not calculated"
+   and the reason stand there (`.v-none`). So a missing value never looks like a small value. This
+   serves motivations 1 and 4.
+
+2. **The edge of a box shows who sets the value.** A solid edge with a heavier bottom edge is a
+   field that you type into (`.fld`). A value that the engine found sits on the sunk ground with no
+   edge, because you cannot type there (`.fld.solved`). A field has the same edge whoever filled in
+   its value, so a value that the importer filled in never looks like a value that you declared.
+   This serves motivation 5.
+
+3. **A dashed line means that a thing is open or does not decide.** An undetermined verdict
+   (`.v-open`), a point that the engine did not run, an advisory check and an empty screen with no
+   data all use a dashed line. A dashed line never marks a failure, because an open question is not a
+   warning. Inside a chart of the Viewer, a dash pattern only tells series apart. This serves
+   motivation 2.
+
+4. **Hatching means that no number exists in that place, and dots mark a failure.** The margin chart
+   hatches each span that the engine did not calculate, so a gap never looks like a margin. On a
+   map, a cross-hatch marks a proof that no design exists, so that cell holds no design. Dots in the
+   `--fail` colour mark a non-compliant cell on a map, and the band below 0 under the physical
+   limits on the margin chart. This serves motivation 1.
+
+5. **A dotted edge and the ≈ sign mark an approximation.** The values of a simplified circuit have a
+   dotted edge in the `--sim` colour, and they are italic and marked ≈. A line that states a lesser
+   form of a definition starts with ≈, for example the noise line `≈ estimated, γ = 1.0`
+   (`approx.ts`). A dotted underline under a word is a different mark. It means that a click on the
+   word explains it. This serves motivations 1 and 2.
+
+6. **Each glyph has one meaning.** ✓ marks a feasible design or a compliant held design, ✗ a
+   non-compliant one, ⊘ a proof that no design exists, ? an undetermined result and — a result that
+   the engine did not calculate (`verdict.ts`). ≈ marks an approximation. ! marks a value at or past
+   a limit, and a warning, for example of the data-quality checks. A circled i marks a note. A glyph
+   always comes with its word, so a glyph is never the only sign. This serves motivations 2 and 7.
+
+7. **Colour adds meaning only through a token with one role.** The four status colours mark a state,
+   as "Use the status colours only for a state" says. `--accent` marks only what you can act on and
+   the focus, which includes the row that a click on its name brings into view. `--sim` marks only
+   the simplified circuit. The series colours `--s1` to `--s4` only tell lines apart. A component
+   that needs a new role adds a token with that role. This serves motivation 7.
+
+8. **The screen moves only to show that work runs.** A busy line pulses while the engine works
+   (`.sbusy`), and nothing else moves. Under the setting for reduced motion, the busy line stays
+   still. This serves motivation 3, because motion pulls the eye away from the numbers.
+
 ## Numbers and text
 
 The app uses two font families. Words use `--sans`, and each value, unit and expression uses
@@ -235,8 +288,9 @@ example `above 100 %`. The height of the plot follows its width (`PLOT_ASPECT`).
 The look of a line comes from its group and its order in the sheet, never from its value
 (`checkLineStyles` in `chart.ts`). Requirements use `--s1` to `--s4`, and a fifth requirement uses
 ink. Advisory checks are muted and dashed. The physical limits show as one ink line, which is the
-tightest of them at each point. A hover on that line, or the keyboard focus on its entry in the key,
-draws each physical limit faintly.
+tightest of them at each point. Where that line is below 0, dots in the `--fail` colour fill the
+band down to 0. A hover on that line, or the keyboard focus on its entry in the key, draws each
+physical limit faintly.
 
 Each line has one label, at its end or inside the plot. A label inside the plot has a short leader
 line (`MAX_LEAD`). If the chart is too crowded, the key names the lines. Leader lines run in lanes
@@ -264,7 +318,7 @@ counts of the problems. If the line is too short, the device name gets shorter, 
 do.
 
 Each severity has its own count and word, for example `1 error, 2 warnings, 1 note`. An error shows
-✗, a warning shows ≈, and a note shows a circled i. The three signs line up in one centred column
+✗, a warning shows !, and a note shows a circled i. The three signs line up in one centred column
 (the `mark` snippet and `.ic` in `App.svelte`, with the signs from `severityMark` in `qalines.ts`).
 At the right end, a few words name the other tables that have problems. When the line is open, each
 problem is one sentence, and its tooltip gives the code of its rule. The source of each table is in
@@ -285,11 +339,11 @@ while the browser stores any data, so stored data is never hidden.
 ### Fields and buttons
 
 A field for a typed value has a visible border (`.fld`). A changed value has a tint until you save
-it (`.changed`). A value that the engine solved has a dashed border, and you cannot edit it
-(`.solved`). A value outside the range of the tables takes the `--near` colour, and the note under
-it gives that range (`.fld.out`, `.rng.out`). If the app refuses an entry, the field turns red, and
-the old value stays in force. The reason stays under the field until your next entry (`markInvalid`
-in `eng.ts`).
+it (`.changed`). A value that the engine solved sits on the sunk ground with no border, and you
+cannot edit it (`.solved`). A value outside the range of the tables takes the `--near` colour, and
+the note under it gives that range (`.fld.out`, `.rng.out`). If the app refuses an entry, the field
+turns red, and the old value stays in force. The reason stays under the field until your next entry
+(`markInvalid` in `eng.ts`).
 
 A control that you cannot use stays in its place, with its label, and stays in the tab order
 (`disabled.ts`). Its reason shows in one line under it (`.why-disabled`). In a dense row, the reason
@@ -341,8 +395,8 @@ devices have the declared type, the prompt asks you to choose one of them.
 The control that declares a simplification sits right after the verdict line. The report gives the
 declaration the same label, from one constant in the core. The simplified report
 (`SimplifiedReport.svelte`) is its own panel, under the checks and the node voltages. It has a
-dotted `--sim` border on a hatched background. Only the values of the simplified circuit are italic
-and marked ≈. The values of the full circuit stay upright.
+dotted `--sim` border, and its heading has the `--sim-tint` ground. Only the values of the
+simplified circuit are italic and marked ≈. The values of the full circuit stay upright.
 
 ### Export, empty screens, import and settings
 

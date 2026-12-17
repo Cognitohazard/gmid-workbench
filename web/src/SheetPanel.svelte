@@ -52,7 +52,6 @@
     BASE_QUANTITIES,
     DERIVED_QUANTITIES,
     fallbackSentences,
-    noiseLabel,
     noiseSourcesIn,
     runCaveats,
     devicesIn,
@@ -130,6 +129,7 @@
     type SimplificationName,
     type SheetSimplification,
   } from '@gmid/mostab-core';
+  import { markedNoiseLabel } from './approx';
   import { untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import { bindingModelName, describeBinding, deviceLabel, type Bench } from './families';
@@ -779,12 +779,12 @@
   /** The sized devices of the reference run, with where each one's noise figures come from. */
   const noiseDevices = $derived(result ? noiseSourcesIn(result) : []);
   /** Where the sized devices' thermal-noise figures come from, in one line — each device's source
-   *  and the figures its table made fall back (noiseLabel): the label alone when every device
+   *  and the figures its table made fall back (markedNoiseLabel): the label alone when every device
    *  agrees, else each label with the devices that carry it. Empty with nothing sized. */
   const noiseLine = (sized: ReturnType<typeof noiseSourcesIn>): string => {
     const devices = sized.map((d) => ({
       device: d.device,
-      label: noiseLabel(d.source, d.fallbacks),
+      label: markedNoiseLabel(d.source, d.fallbacks),
     }));
     const labels = devices.map((d) => d.label).filter((l, i, all) => all.indexOf(l) === i);
     if (labels.length <= 1) return labels.join('');
@@ -805,7 +805,7 @@
     const line = noiseLine(sized);
     if (!line || line === noiseText) return [];
     return [
-      `⚠ noise at ${condText(r.key)}: ${line}`,
+      `≈ noise at ${condText(r.key)}: ${line}`,
       ...fallbackSentences(sized.flatMap((d) => d.fallbacks)),
     ];
   };
@@ -1039,7 +1039,8 @@
     if (!row) return;
     const fold = row.closest('details');
     if (fold && !fold.open) fold.open = true;
-    row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    // An instant jump: the busy line is the only thing on screen that moves.
+    row.scrollIntoView({ block: 'center' });
     row.classList.remove('sflash');
     void row.offsetWidth;
     row.classList.add('sflash');
@@ -1373,7 +1374,7 @@
   const assumedSourceNotes = (paths: readonly string[] | undefined): string[] =>
     paths?.length
       ? [
-          `⚠ the current of ${paths.map(deviceName).join(', ')} is taken as an ideal source: ` +
+          `≈ the current of ${paths.map(deviceName).join(', ')} is taken as an ideal source: ` +
             `${paths.length === 1 ? 'its sizing inputs name' : 'their sizing inputs name'} neither a width nor ` +
             `a current, so nothing on the sheet says where the current comes from — state one ` +
             `to model the real source`,
@@ -1388,7 +1389,7 @@
       ? [
           ...(r.result?.warnings ?? [])
             .filter((w) => w.rule === 'sheet-held-gate')
-            .map((w) => `⚠ ${w.message}`),
+            .map((w) => `≈ ${w.message}`),
           ...assumedSourceNotes(r.state === 'evaluated' ? r.assumedSource : undefined),
           ...rowNoiseNotes(r),
         ]
@@ -2666,13 +2667,23 @@
    *  the chip must show why the point has no answer. */
   const rangeEndWarns = (e: RangeEndReport): QAWarning[] =>
     e.warnings.filter((w) => w.severity !== 'info');
+  /** A diagnostic's mark: ≈ for a gate held at its nominal value, which makes the figures
+   *  approximate, and ! for any other warning. */
+  const warnMark = (w: QAWarning): string => (w.rule === 'sheet-held-gate' ? '≈' : '!');
+  /** A range-end chip's mark: ! when the run carries a warning, else ≈ when its figures are
+   *  approximate (a held gate, or a current held as an ideal source), else none. */
+  const rangeEndMark = (e: RangeEndReport): string => {
+    const warns = rangeEndWarns(e);
+    if (warns.some((w) => warnMark(w) === '!')) return '!';
+    return warns.length || e.assumedSource?.length ? '≈' : '';
+  };
   // The tooltip carries WHICH point was checked (the resolved overrides), the authored note,
   // any run diagnostics, and — whenever the held design does not comply there — the full detail, because
   // the chip clamps long solver messages with an ellipsis. The concept-level help lives on the
   // group label.
   const rangeEndTitle = (e: RangeEndReport, lines: readonly Line[]): string => {
     const warns = rangeEndWarns(e)
-      .map((w) => `⚠ ${namingRangeEnds(w.message, endNames)}`)
+      .map((w) => `${warnMark(w)} ${namingRangeEnds(w.message, endNames)}`)
       .join('\n');
     // The name the sheet gives the end comes first: it is how a warning or an export refers to it.
     const at = e.corner
@@ -2693,7 +2704,7 @@
    *  the reading: the held design's tightest margin at that range end. */
   const seriesLabel = (r: { id: string; rangeEnd?: string }): string =>
     r.rangeEnd ? `worst margin at ${endName(r.rangeEnd)}` : checkLabelOf(rr.doc, r.id);
-  const CHIP: Record<CheckStatus, string> = { pass: '✓', amber: '≈', fail: '✗', na: '—' };
+  const CHIP: Record<CheckStatus, string> = { pass: '✓', amber: '!', fail: '✗', na: '—' };
   /** The table roles, stated on the checks and corner tables' elements. A narrow panel lays those
    *  tables out as blocks and flex rows, and a browser that then drops the elements' own table
    *  semantics keeps these. They are written as expressions, not literals, because the
@@ -4246,7 +4257,7 @@
                         >{/if}corners comply{/if}</td
                   >{/if}
                 <td role={ROLE.cell} class="ccd"
-                  >{#if notes.length}⚠&nbsp;{/if}{summary}{#if (detail && detail !== summary) || notes.length}
+                  >{#if notes.length}≈&nbsp;{/if}{summary}{#if (detail && detail !== summary) || notes.length}
                     <details class="swhy cwhy">
                       <summary>why</summary>
                       {#each [detail, ...notes].filter(Boolean) as d, k (k)}<p>{d}</p>{/each}
@@ -4604,7 +4615,7 @@
               {#if e.state === 'complies' || e.state === 'does-not-comply'}{@render advisoryFails(
                   e.checks,
                 )}{/if}
-              {endName(e.name)}{#if rangeEndWarns(e).length || e.assumedSource?.length}&nbsp;⚠{/if}
+              {endName(e.name)}{#if rangeEndMark(e)}&nbsp;{rangeEndMark(e)}{/if}
               {#if v === 'compliant'}<i>{rangeEndSolved(e)}</i>{:else if lines.length}<i
                   >{@render line(v ? lines[0] : unnamedEnd(lowerLead(lines[0]), e.name))}</i
                 >{/if}
@@ -4749,7 +4760,7 @@
               worst margin at that corner{/if}.
           {/if}
           Above 0 the check passes. Requirements are in colour, advisory checks dashed; the physical limits
-          are one line, the tightest of them, hatched where it is below 0. Past ±{MARGIN_CLIP}&nbsp;%
+          are one line, the tightest of them, dotted where it is below 0. Past ±{MARGIN_CLIP}&nbsp;%
           a line runs on in a strip beyond the cut.
         </div>
       {/if}
@@ -5053,7 +5064,7 @@
     font-size: var(--head);
     padding: 0 var(--s-1);
     border-radius: var(--r-button);
-    border: 1px dashed currentColor;
+    border: 1px solid currentColor;
     color: var(--muted);
   }
   .scond {
@@ -5247,11 +5258,12 @@
   .iref.lab code {
     font-family: inherit;
   }
+  /* The row found holds the tint for a moment and then drops it in one step, with no fade, because
+     only the busy line moves. The accent tint, not --tint: a flashed row can hold status green,
+     which does not hold 4.5:1 on --tint. */
   :global(.sflash) {
-    animation: sflash 1.2s ease-out;
+    animation: sflash 1.2s step-end;
   }
-  /* The accent tint, not --tint: a flashed row can hold status green, which does not hold 4.5:1
-     on --tint. */
   @keyframes sflash {
     from {
       background: var(--accent-tint);
@@ -5343,7 +5355,7 @@
   /* What a stored bench ran before its panels shared one selection, and what it runs now. */
   .smigrated {
     margin: 0;
-    border: 1px dashed var(--field-edge);
+    border: 1px solid var(--field-edge);
     border-radius: var(--r-panel);
     padding: var(--s-1) var(--s-2);
   }
@@ -5746,7 +5758,6 @@
     white-space: nowrap;
   }
   .refb.pinned {
-    border-style: dashed;
     color: var(--faint);
   }
   /* nested children: indented under a rail so the hierarchy is visible at a glance */
@@ -5755,7 +5766,7 @@
     flex-direction: column;
     margin-top: var(--s-1);
     padding-left: var(--s-3);
-    border-left: 1px dashed var(--rule);
+    border-left: 1px solid var(--rule);
   }
   .prov {
     display: flex;

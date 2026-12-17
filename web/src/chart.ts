@@ -24,6 +24,7 @@ import {
 import type { AlignedData, Options, Series } from 'uplot';
 import { formatAxisTicks, formatPlainTicks, formatTick, plainNumber } from '@gmid/mostab-core';
 import 'uplot/dist/uPlot.min.css';
+import { drawPattern } from './verdict';
 
 export interface ChartData {
   /** Shared X lattice. */
@@ -66,7 +67,7 @@ export interface ChartData {
    *  otherwise flatten every other curve against the axis. Keeps the DATA true — the caller
    *  hands over real values and states the window, rather than pre-clamping the numbers. */
   yRange?: readonly [number, number];
-  /** Vertical reference marks (e.g. the sized gm/ID); drawn as dashed rules with a label. */
+  /** Vertical reference marks (e.g. the sized gm/ID); drawn as solid muted rules with a label. */
   marks?: readonly { x: number; label?: string }[];
   /** Spans of X the chart must not be read across (e.g. where the engine could not calculate the
    *  design): hatched behind the lines, with a label where it fits. */
@@ -87,7 +88,7 @@ export interface ChartData {
   /** A line that is, at each x, the tightest of several (`line`, an index into `lines`), with the
    *  lines it is made of and, at each sample, which of them binds. Where the binding one changes
    *  the line takes a small vertical tick and the new segment is named; where it is below 0 the band
-   *  down to 0 is hatched. Hovering the line, or `showLimits`, draws every member faintly, the
+   *  down to 0 is dotted. Hovering the line, or `showLimits`, draws every member faintly, the
    *  binding one heavier, and names it with its value. */
   envelope?: {
     line: number;
@@ -701,7 +702,7 @@ export class ChartAdapter {
           (self: uPlot) => {
             this.reserved = [];
             this.drawSpans(self);
-            this.drawHatch(self);
+            this.drawBelow(self);
             this.drawZero(self);
           },
         ],
@@ -920,10 +921,11 @@ export class ChartAdapter {
     );
   }
 
-  /** The band between the envelope and 0 wherever the envelope is below 0, hatched across the 45°
-   *  of the spans' hatch in the fail colour, behind the lines: a limit missed reads without colour. */
-  private drawHatch(self: uPlot): void {
-    this.el.dataset.hatched = '';
+  /** The band between the envelope and 0 wherever the envelope is below 0, dotted in the fail
+   *  colour behind the lines, as a map dots a non-compliant cell: a limit missed reads without
+   *  colour, and stays apart from the hatch of a span that was not calculated. */
+  private drawBelow(self: uPlot): void {
+    this.el.dataset.below = '';
     const pts = this.envelopePoints(self);
     if (!pts.length || this.yLog) return;
     const ys = self.scales.y;
@@ -955,21 +957,21 @@ export class ChartAdapter {
     }
     close();
     ctx.clip();
-    // How many of the envelope's values lie below 0, inside the band hatched: published so a test
-    // can hold the chart to hatching where a limit is missed.
+    // How many of the envelope's values lie below 0, inside the dotted band: published so a test
+    // can hold the chart to marking where a limit is missed.
     const raw = this.lastData.lines[this.envelope!.line] ?? [];
-    this.el.dataset.hatched = String(raw.filter((v) => v != null && v < 0).length);
-    ctx.strokeStyle = this.tok.fail;
-    ctx.globalAlpha = 0.7;
-    ctx.lineWidth = dpr;
-    const step = 5 * Math.SQRT2 * dpr;
-    const h = bottom - zero;
-    ctx.beginPath();
-    for (let d = -h; d < bbox.width + h; d += step) {
-      ctx.moveTo(bbox.left + d, zero);
-      ctx.lineTo(bbox.left + d + h, bottom);
-    }
-    ctx.stroke();
+    this.el.dataset.below = String(raw.filter((v) => v != null && v < 0).length);
+    drawPattern(
+      ctx,
+      'dots',
+      bbox.left,
+      zero,
+      bbox.width,
+      bottom - zero,
+      this.tok.fail,
+      4 * dpr,
+      1.5 * dpr,
+    );
     ctx.restore();
   }
 
@@ -1106,7 +1108,6 @@ export class ChartAdapter {
       if (lead) {
         ctx.strokeStyle = this.colorAt(i);
         ctx.lineWidth = dpr;
-        ctx.setLineDash([2 * dpr, 2 * dpr]);
         ctx.beginPath();
         ctx.moveTo(lead[0], lead[1]);
         ctx.lineTo(lead[2], lead[3]);
@@ -1347,9 +1348,9 @@ export class ChartAdapter {
     const { ctx } = self;
     const scale = self.scales.x;
     ctx.save();
-    ctx.strokeStyle = this.tok.ink;
+    // A solid muted rule: inside a chart a dash pattern only tells series apart.
+    ctx.strokeStyle = this.tok.muted;
     ctx.fillStyle = this.tok.muted;
-    ctx.setLineDash([3 * devicePixelRatio, 3 * devicePixelRatio]);
     ctx.lineWidth = devicePixelRatio;
     ctx.font = `${END_LABEL_FONT_PX * devicePixelRatio}px system-ui, sans-serif`;
     ctx.textAlign = 'left';
@@ -1581,7 +1582,6 @@ export class ChartAdapter {
       ctx.strokeStyle = this.colorAt(i);
       ctx.globalAlpha = 0.7;
       ctx.lineWidth = dpr;
-      ctx.setLineDash([2 * dpr, 2 * dpr]);
       ctx.beginPath();
       ctx.moveTo(pts[0], pts[1]);
       for (let k = 2; k + 1 < pts.length; k += 2) ctx.lineTo(pts[k], pts[k + 1]);

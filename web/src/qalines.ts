@@ -123,5 +123,5 @@ export function worstSeverity(warnings: readonly QAWarning[]): Severity | undefi
 
 /** The mark a finding of this severity carries, so the severity never rests on colour alone. */
 export function severityMark(sev: Severity): string {
-  return sev === 'error' ? '✗' : sev === 'warning' ? '≈' : 'i';
+  return sev === 'error' ? '✗' : sev === 'warning' ? '!' : 'i';
 }

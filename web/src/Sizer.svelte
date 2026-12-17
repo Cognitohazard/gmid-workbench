@@ -10,7 +10,6 @@
     thermalNoise,
     integratedNoise,
     tableFallbacks,
-    noiseLabel,
     noiseSource,
     formatEng,
     formatQuantity,
@@ -22,6 +21,7 @@
     availabilityOf,
     missingShort,
   } from '@gmid/mostab-core';
+  import { markedNoiseLabel } from './approx';
   import Help from './Help.svelte';
   import { CONTROL_HELP } from './help';
   import { axisUnit, markNames, qLabel, unavailableNames } from './labels';
@@ -419,7 +419,7 @@
   // whether a missing column (gmb) made the noise figures fall back to a lesser form, or a missing
   // # temp: header left kT at the 27 °C default.
   const noiseFrom = $derived(
-    noiseLabel(noiseSource(sizingTable.grid), tableFallbacks(sizingTable)),
+    markedNoiseLabel(noiseSource(sizingTable.grid), tableFallbacks(sizingTable)),
   );
   // Input-referred thermal-noise density (at the sized gm) and the total integrated
   // RMS over the band share the thermal floor, so compute it once. rms is null on an
@@ -569,7 +569,7 @@
   }
 </script>
 
-<!-- One bindable quantity: typed (accent-tinted), worked out by the sizer (dashed and sunk, read-only while
+<!-- One bindable quantity: typed (accent-tinted), worked out by the sizer (sunk with no edge, read-only while
      a pair is in force), open for typing, or not a number (red, with why). -->
 {#snippet bindField(k: BindKey)}
   {@const st = stateOf(k)}

@@ -313,7 +313,7 @@ input[type='radio'] {
 
 /* ---------- Field: typed, changed, solved, outside the tables, invalid. A typed value is a box
    with a visible edge and a heavier bottom edge; a changed one is tinted until saved; a solved
-   one is dashed on the sunk ground and read-only; one outside the active tables is amber and
+   one sits on the sunk ground with no edge and is read-only; one outside the active tables is amber and
    names the range the tables hold (in .rng.out); an invalid one, not a number, is red and says
    why (in .rng.bad). */
 .fld {
@@ -403,7 +403,7 @@ input[aria-invalid='true'] {
   background: var(--near-tint);
 }
 .fld.solved input {
-  border: 1px dashed var(--field-edge);
+  border-color: transparent;
   background: var(--sunk);
   color: var(--muted);
 }
@@ -518,7 +518,7 @@ select.sel {
   color: var(--ink);
 }
 
-/* ---------- Status glyph: ✓ ok, ✗ fail, ≈ on its limit, ? undetermined, – not run */
+/* ---------- Status glyph: ✓ ok, ✗ fail, ! at or past its limit, ? undetermined, – not run */
 .g {
   font-family: var(--mono);
   font-weight: 700;

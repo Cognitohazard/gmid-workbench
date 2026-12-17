@@ -638,6 +638,11 @@ test('design sheet: library topologies load from the grouped picker and evaluate
   // Six blocks: the bias reference and the tail device that mirrors it, the two transistors of
   // the input pair, and the two sides of the mirror load.
   await expect(sp.locator('.suse')).toHaveCount(6);
+  // Only the panel box scrolls: the hidden verdict word on each block row never makes the page
+  // taller than the window.
+  expect(
+    await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight),
+  ).toBe(true);
   await expect(sp.locator('.srules tr').first()).toBeVisible();
   // Each composed block explains itself: the author's description of what the device IS in the
   // topology, typeset (the 5T's blocks all carry $V_{GS}$-style math in that prose).
