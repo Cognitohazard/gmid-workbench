@@ -223,7 +223,7 @@ export const SOLVER_HELP: Readonly<
   solveTolRel: {
     label: 'solve tolerance',
     unit: '',
-    text: 'How close a solved value must land to its answer, as a fraction of its stated min–max range.',
+    text: 'How close a solved value must land to its answer, as a fraction of the answer. It is never more than this fraction of the stated min–max range. Where the range reaches zero, as a node voltage usually does, it is this fraction of the range.',
   },
   solveSweeps: {
     label: 'rounds for linked unknowns',
