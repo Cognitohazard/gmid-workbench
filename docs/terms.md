@@ -150,7 +150,7 @@ side. The engine finds the parameter by a search in one dimension. The sheet fil
 
 The design point is the point where the engine sizes the design, at the design values of the
 parameters and at the base condition. See
-[Corners](ui.md#corners).
+[Two questions: feasibility, and compliance](sheet-format.md#two-questions-feasibility-and-compliance).
 
 ## Design sheet
 
