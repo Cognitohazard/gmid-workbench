@@ -3235,6 +3235,18 @@
       >{/if}{/each}
 {/snippet}
 
+<!-- Where a check is tightest over every point measured; a check not calculated gives its
+     reason instead. -->
+{#snippet worstText(
+  r: CheckResult,
+  w: { marginPct: number; key: ConditionKey; rangeEnd?: string } | undefined,
+)}
+  {#if w}worst {pct(w.marginPct)} at {worstAt(
+      w.key,
+      w.rangeEnd,
+    )}{:else if r.status === 'na' && r.detail}{r.detail}{:else if worstByCheck}—{/if}
+{/snippet}
+
 {#snippet line(l: Line)}
   {#each l as seg, k (k)}{#if seg.kind === 'text'}{seg.text}{:else if seg.ref && linkable.has(itemKey(seg.ref))}<button
         type="button"
@@ -4294,13 +4306,13 @@
               >
             </div>
             <div class="sscroll">
-              <table class="srules ct" class:worsted={worstByCheck !== null} role={ROLE.table}>
+              <table class="srules ct" role={ROLE.table}>
                 <tbody role={ROLE.rowgroup}>
                   {#each CHECK_GROUPS as g (g.kind)}
                     {@const rows = res.checks.filter((r) => r.kind === g.kind)}
                     {#if rows.length}
                       <tr class="grp" role={ROLE.row}
-                        ><td role={ROLE.cell} colspan="6" title={CONTROL_HELP.checkKind}
+                        ><td role={ROLE.cell} colspan="4" title={CONTROL_HELP.checkKind}
                           >{g.label}</td
                         ></tr
                       >
@@ -4337,10 +4349,7 @@
                               aria-expanded={opened.has(key)}
                               data-note-toggle={r.id}
                               onclick={() => toggleOpen(key)}>{checkLabelOf(rr.doc, r.id)}</button
-                            ><span class="m relsub req">{@html checkRelationHtml(r)}</span></td
-                          >
-                          <td role={ROLE.cell} class="m rel"
-                            ><span class="req">{@html checkRelationHtml(r)}</span></td
+                            ></td
                           >
                           {#if r.status === 'na'}
                             <td role={ROLE.cell} class="m rnum na" colspan="3"
@@ -4364,29 +4373,29 @@
                               )}</td
                             >
                           {/if}
-                          <!-- Where this check is tightest over every point measured, in one line; a
-                             check not calculated gives its reason here instead. -->
-                          {#if worstByCheck}
-                            <td
-                              role={ROLE.cell}
-                              class="rworst"
-                              class:neg={worstFails}
-                              title={CONTROL_HELP.worstAt}
-                              data-worst-at={r.id}
-                              >{#if w}worst {pct(w.marginPct)} at {worstAt(
-                                  w.key,
-                                  w.rangeEnd,
-                                )}{:else if r.status === 'na' && r.detail}{r.detail}{:else}—{/if}</td
-                            >
-                          {:else}
-                            <td role={ROLE.cell} class="rworst"
-                              >{#if r.status === 'na' && r.detail}{r.detail}{/if}</td
-                            >
-                          {/if}
+                        </tr>
+                        <!-- The row keeps its name, value, margin and bar on one line. The relation
+                           and the point where the check is tightest follow whole on this line. -->
+                        <tr
+                          class="rsubrow {g.cls}"
+                          class:advisory={r.kind === 'advisory'}
+                          class:hl={shown === 'fail' && r.kind !== 'advisory'}
+                          role={ROLE.row}
+                          data-check-sub={r.id}
+                        >
+                          <td role={ROLE.cell} class="name rsub" colspan="4"
+                            ><span class="m req rrel">{@html checkRelationHtml(r)}</span
+                            >{#if worstByCheck || (r.status === 'na' && r.detail)}<span
+                                class="rsworst"
+                                class:neg={worstFails}
+                                title={worstByCheck ? CONTROL_HELP.worstAt : undefined}
+                                data-worst-at={r.id}>{@render worstText(r, w)}</span
+                              >{/if}</td
+                          >
                         </tr>
                         {#if opened.has(key)}
                           <tr class="rnoterow" role={ROLE.row} data-note={r.id}>
-                            <td role={ROLE.cell} colspan="6">
+                            <td role={ROLE.cell} colspan="4">
                               {#if note}<p class="snote">{@html mathText(note)}</p>{/if}
                               {#if r.detail && r.status !== 'na'}<p class="snote sdetail">
                                   {r.detail}
@@ -5269,6 +5278,12 @@
   .sresult {
     container-type: inline-size;
   }
+  /* A column is the only scroll box for what it holds: its tables and groups never shrink into
+     a box of their own. */
+  .sdesign > *,
+  .sresult > * {
+    flex-shrink: 0;
+  }
   /* The block at the top of the sheet: the head row, the verdict sentence and the tabs. */
   .stop {
     position: sticky;
@@ -5496,6 +5511,18 @@
   }
   .sexppop button {
     text-align: left;
+  }
+  /* On a phone the menu spans the sheet's top block, so it never opens past the window's edge. */
+  @media (max-width: 600px) {
+    .sexpmenu {
+      position: static;
+    }
+    .sexppop {
+      top: auto;
+      left: 0;
+      right: 0;
+      margin-top: 3px;
+    }
   }
 
   /* ---------- The verdict sentence: first, at 16/23, the verdict word in its status colour */
@@ -5784,9 +5811,18 @@
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }
+  /* In a grid of several columns each field puts its name on a line above its box, so a row of
+     fields reads the same whatever the length of each name. In one column the name stands left of
+     its box. */
+  .svars .vn {
+    flex-basis: 100%;
+  }
   @container (max-width: 30rem) {
     .svars {
       grid-template-columns: minmax(0, 1fr);
+    }
+    .svars .vn {
+      flex-basis: auto;
     }
   }
   .sfield {
@@ -6205,11 +6241,6 @@
   .rid {
     font-weight: 400;
   }
-  .srules td.rel {
-    text-align: left;
-    color: var(--muted);
-    font-size: var(--head);
-  }
   .srules td.na {
     text-align: left;
     color: var(--muted);
@@ -6218,71 +6249,55 @@
   .rmar.neg {
     color: var(--fail);
   }
-  /* Where the check is tightest, in one line of the text face; red where it fails there. */
-  .srules td.rworst {
+  /* Each check keeps its name, value, margin and bar on one line. Its relation and the point
+     where it is tightest follow whole on a second line, red where it fails there. */
+  .srules td.name {
     width: 100%;
-    max-width: 0;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+  }
+  .srules tr:has(+ tr.rsubrow) > td {
+    border-bottom: 0;
+  }
+  .srules td.rsub {
+    white-space: normal;
+    line-height: 1.3;
+    padding-block: 0 var(--s-0);
+    font-size: var(--head);
     color: var(--muted);
   }
-  .srules td.rworst.neg {
+  .rsworst::before {
+    content: ' · ';
+  }
+  .rsworst.neg {
     color: var(--fail);
   }
-  /* On a narrow panel the relation moves under the check's name, so the value, margin and
-     worst stay in view; the worst wraps rather than running off the edge. */
-  .relsub {
-    display: none;
-  }
   @container (max-width: 40rem) {
-    .srules td.rel {
-      display: none;
-    }
-    .srules td.name {
-      white-space: normal;
-      min-width: 7rem;
-      padding-block: var(--s-0);
-    }
-    .srules .rid {
-      white-space: nowrap;
-    }
-    .relsub {
-      display: block;
-      font-size: var(--head);
-      line-height: 1.3;
-      color: var(--muted);
-      overflow-wrap: anywhere;
-    }
     .srules td.rbar .bar {
       width: 2.5rem;
     }
   }
-  /* On a phone-width panel each check is a small block: its name and relation, its value on a line
-     of its own, then its margin beside where it is worst. Nothing runs past the edge. */
+  /* On a phone-width column the value and the margin of a check take a line of their own under
+     its name. Nothing runs past the edge. */
   @container (max-width: 28rem) {
     .srules,
     .srules tbody {
       display: block;
     }
-    .srules tr:not(.grp):not(.rnoterow) {
+    .srules tr:not(.grp):not(.rnoterow):not(.rsubrow) {
       display: grid;
       grid-template-columns: auto minmax(0, 1fr);
       column-gap: var(--s-2);
-      padding-block: var(--s-0);
+      padding-top: var(--s-0);
     }
     .srules tr.grp,
-    .srules tr.rnoterow {
+    .srules tr.rnoterow,
+    .srules tr.rsubrow {
       display: block;
     }
-    .srules tr > td {
-      border-bottom: 0;
-    }
-    .srules tr:not(.grp):not(.rnoterow) {
+    .srules tr.rsubrow > td {
+      display: block;
       border-bottom: 1px solid var(--rule);
     }
-    .srules td.name,
-    .srules td.rnum {
+    .srules td.name {
       grid-column: 1 / -1;
     }
     .srules td.rnum {
@@ -6290,13 +6305,6 @@
     }
     .srules td.rbar {
       display: none;
-    }
-    .srules td.rworst {
-      max-width: none;
-      min-width: 0;
-      width: auto;
-      white-space: normal;
-      line-height: 1.3;
     }
   }
   /* A check's name opens its note, in a row of its own under it. */
