@@ -1852,6 +1852,59 @@ test('operating range: a range end that was not run reads as a question nobody a
   await expect(chips.nth(0)).not.toHaveAttribute('data-verdict', 'not-calculated');
 });
 
+test('design sheet: an undetermined verdict withholds the sensitivity readout, and says why', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  page.on('pageerror', (e) => errors.push(String(e)));
+
+  await page.goto('/');
+  await loadDemo(page);
+  // The drain voltage is a typed guess classed assumed, so the design rests on it and the verdict
+  // is undetermined, though every value is evaluated.
+  await page.locator('.load input[type=file]').setInputFiles({
+    name: 'assumed.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(
+      JSON.stringify({
+        title: 'Gain at an assumed drain',
+        formatVersion: 2,
+        nodes: 'none',
+        polarity: 'n',
+        params: [
+          { name: 'L', value: 5e-7, min: 1.8e-7, max: 2e-6, unit: 'm', role: 'choice' },
+          { name: 'gm_id', value: 12, min: 6, max: 18, unit: '1/V', role: 'choice' },
+          { name: 'V_d', value: 0.5, unit: 'V', class: 'assumed' },
+        ],
+        givens: { L: 'L', gm_id: 'gm_id', id: '2e-5', vds: 'V_d' },
+        equations: [{ name: 'A', expr: 'gm_gds' }],
+        checks: [{ id: 'gain', kind: 'spec', lhs: 'A', op: '>=', rhs: '10' }],
+      }),
+    ),
+  });
+  await addSheet(page);
+  const sp = page.locator('.grid .panel').last();
+  await pickSheet(sp, 'Gain at an assumed drain');
+  await expect(sp.locator('[data-feasibility]').first()).toHaveAttribute(
+    'data-verdict',
+    'undetermined',
+  );
+
+  // Both tools say why they do not run, and a click takes no ranking.
+  await sheetTab(sp, 'sensitivity');
+  const why =
+    'The verdict is undetermined, so no design stands to measure here. The lines under the verdict say why, and what to change.';
+  for (const b of ['.sensb', '.propb']) {
+    await expect(sp.locator(b)).toHaveAttribute('aria-disabled', 'true');
+    await expect(sp.locator(b)).toHaveAttribute('title', why);
+  }
+  await sp.locator('.sensb').click({ force: true });
+  await expect(sp.locator('[data-sensitivity-view]')).toHaveCount(0);
+  await page.screenshot({ path: `${SCREENS}/sheet-sensitivity-undetermined.png`, fullPage: true });
+  expect(errors).toEqual([]);
+});
+
 test('design sheet: the sensitivity readout ranks the choices that move the binding check', async ({
   page,
 }) => {

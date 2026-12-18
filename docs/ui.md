@@ -504,6 +504,10 @@ relative change of its row.
   requirement. Its first column, Probe, selects the rows. A row that you clear stays on the screen,
   faint, so you can select it again.
 
+The ranking and the device-property table run only on a design whose verdict is decided. When the
+verdict is undetermined, no design stands to step around, so both buttons stay in place, cannot be
+used, and give that reason (`analysisUndetermined` in `help.ts`).
+
 The Sensitivity view also gives, for the tightest requirement, the change of its margin for one step
 up of each choice. Its head gives the unit, as in `margin (V), +1 %`. The whole column uses one SI
 prefix, the prefix of its largest value, so the column reads one way. Each cell has three

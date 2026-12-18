@@ -1627,17 +1627,23 @@
   const focusCheck = $derived(shot?.focus);
   // One condition at a time: a ranking is a statement about the point it was taken at, and
   // there is no such point while several conditions are on screen.
+  /** An undetermined verdict gives no design to step around: a ranking taken there would describe
+   *  values the engine did not determine. */
+  const noDecision = $derived(shownVerdict?.verdict === 'undetermined');
   /** Why the sensitivity and device-property tools cannot run here, in the order a reader fixes
-   *  it: several conditions on screen, no table answering for the sheet's device, or no result. */
+   *  it: several conditions on screen, no table answering for the sheet's device, no result, or a
+   *  result whose verdict is undetermined. */
   const analysisWhy = $derived(
     !oneSized
       ? CONTROL_HELP.cornerOneAtATime
       : refTable === undefined
         ? 'no table answers for this sheet’s device at this condition'
-        : NOT_YET,
+        : noDecision
+          ? CONTROL_HELP.analysisUndetermined
+          : NOT_YET,
   );
   const sensReady = $derived(
-    oneSized && evaluated && result !== undefined && refTable !== undefined,
+    oneSized && evaluated && result !== undefined && refTable !== undefined && !noDecision,
   );
   /** The design being probed. It is set only while the request is pending, so it is also the
    *  busy state. */
