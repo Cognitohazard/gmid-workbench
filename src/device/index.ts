@@ -285,6 +285,16 @@ function atGateVoltage(
   return lookup(table, { l: L, vgs: used }, keys).values;
 }
 
+/**
+ * The number of parallel copies that realize a sized width `W` from a table characterized at
+ * width `W0`. It is W/W0 rounded to the nearest whole number, and at least 1. A table scales its
+ * values by width as such copies do. A single wide device does not: on sky130 one 10 µm finger
+ * carries up to 1.8 times the current that the 1 µm table predicts.
+ */
+export function widthCopies(W: number, W0: number): number {
+  return Math.max(1, Math.round(W / W0));
+}
+
 /** The figures a sizing's readout shows beside the operating point, besides the bound ones. */
 export const SIZER_READOUT = ['ft', 'gm_gds'] as const;
 

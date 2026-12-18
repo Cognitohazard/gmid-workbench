@@ -15,6 +15,7 @@ import {
   spiceText,
 } from './spice';
 import { parseEng } from '../units';
+import { widthCopies } from '../device';
 import { REFS, sheet, table } from './library.fixtures';
 import type { SheetDoc, SheetResult } from './types';
 import type { NetlistDevice } from './spice';
@@ -200,7 +201,8 @@ describe('spiceText', () => {
       '* process: the tables declare none (no # pdk: header), so each transistor is a',
       '*   generic M card and no models are loaded: include the models they name',
     ]);
-    expect(text.split('\n')[6]).toMatch(/^Mbias /);
+    expect(text.split('\n')[6]).toMatch(/^\* widths: /);
+    expect(text.split('\n').find((l) => !l.startsWith('*'))).toMatch(/^Mbias /);
     // Every table a device reads is named, one table or several.
     expect(spiceText(net, { table: () => 'nmos_demo' })).toContain(
       '* tables: nmos_demo (bias, tail, in, ldr, inr, ld)',
@@ -222,7 +224,7 @@ describe('spiceText', () => {
     ).toEqual(doc.blocks!.map((b) => `M${b.name}`));
     const mLines = text.split('\n').filter((l) => l.startsWith('M'));
     expect(new Set(mLines.map((l) => l.indexOf(' W=')))).toHaveProperty('size', 1);
-    expect(mLines.every((l) => / W=[\d.]+u +L=[\d.]+u$/.test(l))).toBe(true);
+    expect(mLines.every((l) => / W=[\d.]+u +L=[\d.]+u +m=\d+$/.test(l))).toBe(true);
     expect(text).toMatch(/^Iiref +vdd +vbn +20u$/m);
     expect(text).toMatch(/^CCL +out +0 +2p$/m);
     const cs = cards(text);
@@ -235,7 +237,10 @@ describe('spiceText', () => {
         const c = ms.find((m) => m[0] === spiceInstance(d, i))!;
         expect(c.slice(1, 5)).toEqual([p.d, p.g, p.s, p.b].map(spiceNode));
         expect(c[5]).toBe(d.polarity === 'p' ? 'pmos' : 'nmos');
-        expect(close(valueOf(c[6]), d.W!)).toBe(true);
+        // m copies of the sized width over m, so the total is the sized width.
+        const m = widthCopies(d.W!, d.W0!);
+        expect(valueOf(c[8])).toBe(m);
+        expect(close(valueOf(c[6]) * m, d.W!)).toBe(true);
         expect(close(valueOf(c[7]), d.L!)).toBe(true);
       });
 
