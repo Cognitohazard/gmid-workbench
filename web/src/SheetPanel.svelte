@@ -2790,9 +2790,29 @@
   const biasHelp = (assumed: string[] | undefined): string =>
     CONTROL_HELP.givensBias + (assumed?.length ? `\n\n${CONTROL_HELP.givensAssumed}` : '');
 
+  /** The held design's verdict at the one condition asked, as its row in the corner table reads
+   *  it: the centre's own verdict, else the word of its state. */
+  const POINT_VERDICT: Record<PointState, AnyVerdict | undefined> = {
+    complies: 'compliant',
+    'does-not-comply': 'non-compliant',
+    'no-answer': 'undetermined',
+    'not-run': undefined,
+  };
+  const heldRow = $derived(
+    heldCentre ? (heldCentre.verdict?.verdict ?? POINT_VERDICT[heldCentre.state]) : undefined,
+  );
+  /** Where the design is held, a block whose own requirements hold reads the row's verdict when
+   *  the row does not comply, because the held hardware complies only as a whole. */
+  const takesRow = (c: SheetBlockReport | undefined): boolean =>
+    c?.heldVerdict?.verdict === 'compliant' && heldRow !== undefined && heldRow !== 'compliant';
+  /** A block's verdict as its card shows it. */
+  const cardVerdict = (c: SheetBlockReport | undefined): AnyVerdict | undefined =>
+    takesRow(c) ? heldRow : (c?.verdict ?? c?.heldVerdict)?.verdict;
+
   /** Why a block's verdict is what it is, in the core's words, read in the block's own list; for a
    *  block that was not calculated, its own sheet item's text. */
   const blockLines = (c: SheetBlockReport, within: readonly string[]): readonly Line[] => {
+    if (takesRow(c)) return [[{ kind: 'text', text: CONTROL_HELP.blockTakesRow }]];
     // A block in a sized run carries a design verdict, one where the hardware is held a held
     // verdict; a block that was not calculated carries neither.
     const v = c.verdict ?? c.heldVerdict;
@@ -3361,7 +3381,7 @@
        calculated, and says why in its own item's words. It still renders — its device control is
        how a refusal is fixed. -->
   {@const within = [...names, c?.name ?? block?.name ?? '']}
-  {@const bv = (c?.verdict ?? c?.heldVerdict)?.verdict}
+  {@const bv = cardVerdict(c)}
   {@const look = lookOf(bv)}
   {@const why = c ? blockLines(c, within) : []}
   {@const bkey = `block:${within.join('.')}`}

@@ -330,6 +330,12 @@ there, so each row names its own axes, as in `✗ 0 of 3 CM_dc corners comply` (
 table declares its ARIA roles (`ROLE` in `SheetPanel.svelte`), so a screen reader still reads a
 restyled table as a table.
 
+When you check the design at one condition and it is sized at another, the block cards show that
+held design. A block card never reads compliant while the corner row does not. A block whose own
+requirements hold then shows the verdict of the row, and its card says why (`cardVerdict` in
+`SheetPanel.svelte`). The held hardware complies only as a whole, so a block cannot comply by
+itself.
+
 The `Check at` control selects the conditions at which the panel checks the design. Its three
 options are the sizing condition, the conditions that you choose, and all conditions. It is a
 segmented control. If you load only one condition, the other options stay in place but disabled,
