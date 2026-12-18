@@ -45,7 +45,7 @@ describe('a param declared twice', () => {
 
   it('withholds a block whose own params declare a name twice, and says why', () => {
     const beta = sheet('mirrors-bias/beta-multiplier-bias.json');
-    const m1 = beta.blocks![0].doc!;
+    const m1 = beta.blocks!.find((b) => b.name === 'm1')!.doc!;
     m1.params.push({ ...m1.params[1], value: 2e-6 });
     const res = runSheet(beta, table, undefined, REFS);
     expect(res.verdict?.verdict).toBe('undetermined');

@@ -1,6 +1,6 @@
 {
   "title": "Beta-multiplier bias",
-  "description": "The constant-$g_m$ (beta-multiplier) self-biased reference. In the full circuit a top PMOS current mirror forces equal currents down two legs; the bottom devices are a diode-connected small device and a K-times-wider device with a source resistor $R_{bias}$. Because both carry the same current but the wide device runs at a lower current density, the wide device needs less gate-source voltage, and the difference is dropped across $R_{bias}$. Setting that up makes the reference's transconductance depend only on the resistor and the ratio, not on the current or the process: the square-law hand identity is $g_m = (2/R_{bias})*(1 - 1/\\sqrt{K_{bm}})$. This sheet draws the bottom pair and its resistor, not the top mirror. The wide device is given the diode device's current, the equality the top mirror enforces; its drain is held at $V_{dm2}$, the voltage the top mirror would set; and the diode device's node, the gate node both bottom devices share, is a port, because the current the top mirror delivers into it arrives from outside the sheet. Like a Widlar, the loop is a fixed point with one unknown, and the sheet solves it: you pick the resistor, the ratio and the diode device's inversion level, and the engine searches $I_{bias}$ between its min and max for the current at which the gate-source difference equals $I_{bias}*R_{bias}$. It is one named unknown searched in a stated range, not a nodal solve; the fixed-point check reports the identity the search makes hold, and the search range starts above zero, so it finds the operating state and never the zero-current one. The $g_m$ identity is an advisory check, an estimate, because it comes from the square-law model while the lookup $g_m$ is the truth; it shows how far the classic formula is off at this inversion level. The circuit has a second, zero-current stable state, so a startup subcircuit is required in practice; it is a simulation-only concern and is not sized here. The resistor-side device's source sits $I_{bias}*R_{bias}$ above ground, declared as its $V_{SB}$.",
+  "description": "The constant-$g_m$ (beta-multiplier) self-biased reference. Two legs hang from a p-channel current mirror. The left leg is a diode-connected small n-channel device. The right leg is a K-times-wider n-channel device with a source resistor $R_{bias}$. The diode device of the mirror is on the right leg, and the output device of the mirror feeds the left leg. So the mirror sets the current of the small device from the current of the wide device. Because the wide device runs at a lower current density, it needs less gate-source voltage, and the difference is dropped across $R_{bias}$. This makes the reference's transconductance depend only on the resistor and the ratio, not on the current or the process. The square-law hand identity is $g_m = (2/R_{bias})*(1 - 1/\\sqrt{K_{bm}})$. The sheet draws both mirror devices, so the mirror error from channel-length modulation enters the loop. The output device sees a different $V_{DS}$ from the diode device, so the two legs carry different currents. The engine solves two unknowns. It searches $I_{bias}$, the current of the right leg, between its min and max. It finds the current at which the gate-source difference equals $I_{bias}*R_{bias}$. At each trial current, it also searches the mirror error, the fraction by which the left-leg current exceeds the right-leg current. It finds the error at which the mirror output current equals the small-device current. This is KCL at the shared gate node. The fixed-point check reports the identity that the first search makes hold. The search range starts above zero, so the search finds the operating state and never the zero-current state. The $g_m$ identity is an advisory check, because it comes from the square-law model and the lookup $g_m$ is the true value. It shows how far the classic formula is off at this inversion level. The circuit has a second, zero-current stable state, so a real circuit needs a startup subcircuit. Only simulation can check startup, so this sheet does not size it. The source of the resistor-side device sits $I_{bias}*R_{bias}$ above ground, declared as its $V_{SB}$. Its drain sits one mirror $V_{GS}$ below the supply. Bind the mirror blocks to a p-channel table, and set mp_sign to -1 for a signed-PMOS table.",
   "polarity": "n",
   "params": [
     {
@@ -12,7 +12,7 @@
       "unit": "A",
       "role": "choice",
       "solveFor": "delta_vgs/R_bias",
-      "note": "loop current in each leg, set by the resistor and the ratio: the current at which the gate-source step from the diode device to the resistor-side device equals the drop that current develops across R_bias. Solved, not set: the engine searches for it between min and max, so the stored value is never read"
+      "note": "current of the resistor leg, set by the resistor and the ratio: the current at which the gate-source step from the diode device to the resistor-side device equals the drop that current develops across R_bias. Solved, not set: the engine searches for it between min and max, so the stored value is never read"
     },
     {
       "name": "K_bm",
@@ -36,14 +36,11 @@
       "class": "independent"
     },
     {
-      "name": "V_dm2",
-      "label": "resistor-side drain voltage",
-      "value": 0.9,
-      "min": 0.05,
-      "max": 1.6,
+      "name": "VDD",
+      "label": "supply",
+      "value": 1.8,
       "unit": "V",
       "role": "spec",
-      "note": "drain DC voltage of the resistor-side device (set by the top mirror). Stated by the designer: the top current mirror that sets it is not on this sheet",
       "class": "independent"
     },
     {
@@ -64,14 +61,117 @@
       "unit": "1/V",
       "role": "choice",
       "note": "diode-device inversion"
+    },
+    {
+      "name": "L_p",
+      "label": "length of the mirror",
+      "value": 1e-6,
+      "min": 0.18e-6,
+      "max": 2e-6,
+      "unit": "m",
+      "role": "choice"
+    },
+    {
+      "name": "gm_id_p",
+      "label": "gm/ID of the mirror",
+      "value": 8,
+      "min": 4,
+      "max": 14,
+      "unit": "1/V",
+      "role": "choice",
+      "note": "inversion of the p-channel mirror devices"
+    },
+    {
+      "name": "mir_err",
+      "label": "mirror current error",
+      "value": 0,
+      "min": -0.5,
+      "max": 0.5,
+      "unit": "1",
+      "role": "choice",
+      "designConstraint": {
+        "lhs": "m1__id",
+        "rhs": "mpm__id"
+      },
+      "note": "How much more current the left leg carries than the resistor leg, as a fraction of the resistor-leg current. It is solved, not set, so the engine never reads the stored value. The output device of the mirror feeds the diode device. So the engine searches for the error at which the two currents are equal, which is KCL at the gate node. The error is zero for an ideal mirror. Channel-length modulation makes it positive here, because the output device sees a larger V_DS than the diode device of the mirror."
+    },
+    {
+      "name": "mp_sign",
+      "label": "V_DS sign of mpm (+1 n-style, −1 signed p)",
+      "value": 1,
+      "unit": "1",
+      "role": "spec",
+      "convention": "axis-sign",
+      "note": "vds sign convention of the mirror's table: +1 for an N-style axis, -1 for a signed-PMOS axis. Read both mirror devices from the same table: the gate voltage they share is passed in that table's convention"
     }
   ],
   "blocks": [
     {
+      "name": "mpd",
+      "doc": {
+        "title": "Mirror diode device",
+        "description": "The diode-connected side of the p-channel mirror, carrying the resistor leg's current. Its gate-source voltage sets the gate of the mirror's output device, and the resistor-side device's drain sits that far below the supply.",
+        "polarity": "p",
+        "params": [
+          {
+            "name": "I_d",
+            "label": "current of d",
+            "value": 10e-6,
+            "unit": "A",
+            "role": "spec"
+          },
+          {
+            "name": "L_d",
+            "label": "L of d",
+            "value": 1e-6,
+            "unit": "m",
+            "role": "choice"
+          },
+          {
+            "name": "gm_id_d",
+            "label": "gm/ID of d",
+            "value": 8,
+            "unit": "1/V",
+            "role": "choice"
+          }
+        ],
+        "givens": {
+          "L": "L_d",
+          "id": "I_d",
+          "gm_id": "gm_id_d",
+          "diode": true
+        },
+        "equations": [],
+        "checks": [
+          {
+            "id": "feasible-inversion",
+            "label": "gm/ID within the table",
+            "unit": "1/V",
+            "kind": "physical",
+            "lhs": "gm_id_d",
+            "op": "<=",
+            "rhs": "ceiling"
+          }
+        ],
+        "provides": ["W", "vgs", "id"]
+      },
+      "params": {
+        "I_d": "I_bias",
+        "L_d": "L_p",
+        "gm_id_d": "gm_id_p"
+      },
+      "nodes": {
+        "d": "dm2",
+        "g": "dm2",
+        "s": "vdd",
+        "b": "vdd"
+      }
+    },
+    {
       "name": "m1",
       "doc": {
         "title": "Diode device (small)",
-        "description": "The diode-connected side of the bottom pair, carrying the loop current. Its transconductance is the one the constant-$g_m$ identity predicts, and its gate-source voltage is the voltage of the gate node the two bottom devices share; the wide device's gate-source voltage sits below it by the resistor drop.",
+        "description": "The diode-connected side of the bottom pair, fed by the mirror's output device. Its transconductance is the one the constant-$g_m$ identity predicts, and its gate-source voltage is the voltage of the gate node the two bottom devices share; the wide device's gate-source voltage sits below it by the resistor drop.",
         "polarity": "n",
         "params": [
           { "name": "I1", "label": "current of 1", "value": 10e-6, "unit": "A", "role": "spec" },
@@ -94,22 +194,88 @@
         "provides": ["gm", "vgs", "W", "id"]
       },
       "params": {
-        "I1": "I_bias",
+        "I1": "mpd__id*(1 + mir_err)",
         "L1": "L",
         "gm_id_1": "gm_id_bm"
       },
       "nodes": { "d": "ngate", "g": "ngate", "s": "gnd", "b": "gnd" }
+    },
+    {
+      "name": "mpm",
+      "doc": {
+        "title": "Mirror output device",
+        "description": "The output side of the p-channel mirror: the diode device's width and gate-source voltage, with its drain at the gate node of the bottom pair. Its current is read from the table at its own V_DS, so it carries the mirror's error.",
+        "polarity": "p",
+        "params": [
+          {
+            "name": "W_m",
+            "label": "W of m",
+            "value": 1e-6,
+            "unit": "m",
+            "role": "spec"
+          },
+          {
+            "name": "vgs_m",
+            "label": "V_GS of m",
+            "value": 0.7,
+            "unit": "V",
+            "role": "spec"
+          },
+          {
+            "name": "L_m",
+            "label": "L of m",
+            "value": 1e-6,
+            "unit": "m",
+            "role": "choice"
+          },
+          {
+            "name": "vds_m",
+            "label": "V_DS of m",
+            "value": 1.1,
+            "unit": "V",
+            "role": "spec"
+          }
+        ],
+        "givens": {
+          "L": "L_m",
+          "W": "W_m",
+          "vgs": "vgs_m",
+          "vds": "vds_m",
+          "region": "saturation"
+        },
+        "equations": [],
+        "checks": [],
+        "provides": ["id"]
+      },
+      "params": {
+        "W_m": "mpd__W",
+        "vgs_m": "mpd__vgs",
+        "L_m": "L_p",
+        "vds_m": "mp_sign*(VDD - m1__vgs)"
+      },
+      "nodes": {
+        "d": "ngate",
+        "g": "dm2",
+        "s": "vdd",
+        "b": "vdd"
+      }
     }
   ],
   "givens": {
     "L": "L",
     "W": "K_bm*m1__W",
-    "id": "m1__id",
-    "vds": "V_dm2 - I_bias*R_bias",
+    "id": "mpd__id",
+    "vds": "VDD - abs(mpd__vgs) - I_bias*R_bias",
     "vsb": "I_bias*R_bias",
     "region": "saturation"
   },
   "equations": [
+    {
+      "name": "V_dm2",
+      "expr": "VDD - abs(mpd__vgs)",
+      "unit": "V",
+      "note": "drain voltage of the resistor-side device: one mirror gate-source voltage below the supply"
+    },
     {
       "name": "gm_target",
       "expr": "(2/R_bias)*(1 - 1/sqrt(K_bm))",
@@ -164,7 +330,8 @@
   "provides": ["gm_target"],
   "formatVersion": 2,
   "nodes": { "d": "dm2", "g": "ngate", "s": "src", "b": "gnd" },
-  "levels": { "dm2": "V_dm2" },
-  "elements": [{ "name": "rbias", "kind": "R", "between": ["src", "gnd"], "value": "R_bias" }],
-  "ports": ["ngate"]
+  "levels": {
+    "vdd": "VDD"
+  },
+  "elements": [{ "name": "rbias", "kind": "R", "between": ["src", "gnd"], "value": "R_bias" }]
 }
