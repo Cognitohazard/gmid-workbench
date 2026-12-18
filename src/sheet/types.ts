@@ -1781,6 +1781,9 @@ export interface SizingReport {
    *  bias moves needs the geometry, and re-evaluating the authored L expression at the new
    *  bias is exactly what "fixed" forbids. */
   L: number;
+  /** The characterization width [m] of the table it was sized on (`# W:`), which W scales. Present
+   *  on a sizing that succeeded. */
+  W0?: number;
   vgs: number;
   id: number;
   /** The operating-point coordinates the table was sliced at before sizing (per bias

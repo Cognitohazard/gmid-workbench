@@ -20,6 +20,7 @@
     NO_LENGTH_SWEEP,
     availabilityOf,
     missingShort,
+    widthCopies,
   } from '@gmid/mostab-core';
   import { markedNoiseLabel } from './approx';
   import Help from './Help.svelte';
@@ -499,7 +500,7 @@
     const r = sizing.result;
     const wc = device.meta.W;
     if (!r || wc === undefined || r.W / wc < 1.5) return null;
-    const nf = Math.round(r.W / wc);
+    const nf = widthCopies(r.W, wc);
     const pct = ((nf * wc) / r.W - 1) * 100;
     return { nf, wc, W: nf * wc, pctText: `${pct >= 0 ? '+' : '−'}${Math.abs(pct).toFixed(1)}%` };
   });

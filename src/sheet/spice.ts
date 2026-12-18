@@ -17,6 +17,7 @@
 // arithmetic: every number in the text is one the record holds.
 
 import { compileExpr } from '../derive';
+import { widthCopies } from '../device';
 import { scalarScope } from '../expr';
 import { formatEng, formatQuantity } from '../units';
 import { blockWires, flattened, formatOf, placementsOf } from './nodes';
@@ -52,6 +53,8 @@ export interface NetlistDevice {
   /** Width and length [m]: one placement's, so a list of placements is that many copies. */
   W?: number;
   L?: number;
+  /** The characterization width [m] of the table it was sized on, which W scales. */
+  W0?: number;
   /** Its four wires per placement, in the top sheet's namespace. */
   placements: DeviceNodes[];
   /** The operating point the sizing states for one placement: drain current (a magnitude) and
@@ -226,6 +229,7 @@ export function sizedNetlist(doc: SheetDoc, res: SheetResult): SizedNetlist {
       ...(device !== undefined ? { device } : {}),
       sized: ok,
       ...(ok ? { W: sizing.W, L: sizing.L } : {}),
+      ...(ok && sizing.W0 !== undefined ? { W0: sizing.W0 } : {}),
       placements,
       point: ok
         ? {
@@ -561,6 +565,28 @@ function tablesRead(net: SizedNetlist, opts: SpiceTextOptions): string {
   return `tables: ${[...by].map(([t, ps]) => `${t} (${ps.join(', ')})`).join('; ')}`;
 }
 
+/** The header's lines saying how each transistor's width is written: as copies in parallel of the
+ *  width its table was characterized at, and the rule where the sized width is not a whole
+ *  multiple of it; a device whose table width is not known is named as one device of its width. */
+function widthNote(net: SizedNetlist): string[] {
+  const sized = net.devices.filter((d) => d.sized && d.W !== undefined);
+  if (!sized.length) return [];
+  const unknown = sized.filter((d) => d.W0 === undefined).map((d) => d.path || 'the sheet');
+  return [
+    ...comment(
+      'widths: each transistor is m copies in parallel (m=). The table (# W:) scales by width ' +
+        'as such copies do. m is the sized width over the table width, rounded and at least 1. ' +
+        'Each copy is the sized width over m.',
+    ),
+    ...(unknown.length
+      ? comment(
+          `the table width of ${unknown.join(', ')} is not known, so each is one device of its ` +
+            'full width, which can carry more current than its table predicts',
+        )
+      : []),
+  ];
+}
+
 /** The process every sized device's table declares, where the cards can be written in its form;
  *  otherwise what the header says about it. */
 function processOf(
@@ -606,7 +632,9 @@ function processOf(
  * - Each sized device, in the order the sheet draws it, is one card per placement: drain, gate,
  *   source and body nodes and its model; in the process's form (an `X` subcircuit instance, `L`,
  *   `W` and `nf=1` in the process's units), otherwise an `M` card with `W` and `L` in micrometres.
- *   A device that did not size is a comment saying why.
+ *   Each card ends in `m`, the number of copies in parallel that make its width (widthCopies), so
+ *   each copy is close to the width its table was characterized at, and a header line states
+ *   the rule. A device that did not size is a comment saying why.
  * - Each element is a card of its kind (`I`, `V`, `R`, `C`) named by its own name; an `I` or `V`
  *   is written between its wires in the record's order, which is SPICE's (current from the first
  *   node through the source to the second; V(first) − V(second) = value).
@@ -643,6 +671,7 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
     ...comment(`verdict: ${opts.verdict ?? net.verdict}`),
     ...(net.circuit ? comment(tablesRead(net, opts)) : []),
     ...(processNote ? comment(processNote) : []),
+    ...(net.circuit ? widthNote(net) : []),
   ];
   if (!net.circuit)
     return (
@@ -710,16 +739,20 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
       note(`${inst(0)} is not sized${d.error ? `: ${d.error}` : ''}`);
       continue;
     }
+    // Copies of the table's width in parallel, as the table scales; one device of the full width
+    // where the table's width is not known, which the note under the header says.
+    const m = d.W0 !== undefined ? widthCopies(d.W, d.W0) : 1;
     d.placements.forEach((p, i) => {
       const at = [p.d, p.g, p.s, p.b].map(spiceNode) as [string, string, string, string];
       const card = proc
-        ? spiceProcessCard(proc, spiceInstance(d, i), at, model(d), d.W!, d.L!)
+        ? spiceProcessCard(proc, spiceInstance(d, i), at, model(d), d.W! / m, d.L!, m)
         : [
             spiceInstance(d, i),
             ...at,
             model(d),
-            `W=${spiceMicrons(d.W!)}`,
+            `W=${spiceMicrons(d.W! / m)}`,
             `L=${spiceMicrons(d.L!)}`,
+            `m=${m}`,
           ];
       card[0] = unique(card[0]);
       body.push(card);
