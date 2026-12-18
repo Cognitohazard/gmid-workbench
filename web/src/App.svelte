@@ -150,6 +150,8 @@
     refusal,
     slotsOf,
     spanText,
+    stayText,
+    uniqueConditions,
     updateBlockAt,
     type Picks,
     type Plan,
@@ -1713,7 +1715,7 @@
     corners: { before: CornerSelection; dropped: string[] } | undefined;
     activeBefore: string;
     /** The active condition, when the device the bench moved to holds no match for it. */
-    unmatched: string | undefined;
+    unmatched: { at: string; two: boolean } | undefined;
     stays: string[];
     /** The picks this switch was made with, conditions included, offered again by "change
      *  mapping". */
@@ -1790,15 +1792,11 @@
       plan.rows.some((r) => r.source.deviceUid === f.deviceUid) ? chosen.get(f.deviceUid) : f;
     const target = activeTarget(plan, chosen);
     const at = benchKey();
-    const key = target && at ? matchCondition(at, target, conditions) : undefined;
+    const shown = target && at ? shownOn(target, at, conditions).table : undefined;
+    const key = shown && conditionKeyOf(shown.id);
     return {
       target,
-      tableFor: (b) =>
-        b === undefined
-          ? target && key
-            ? tableAt(target, key)
-            : undefined
-          : readTable(b, key, move),
+      tableFor: (b) => (b === undefined ? shown : readTable(b, key, move)),
     };
   }
   function outsideUnder(
@@ -1824,6 +1822,18 @@
     return target.keys.length === 1
       ? `${to.label} holds ${target.device} at ${which} only.`
       : `${to.label} holds ${target.device} at ${target.keys.length} conditions (${which}).`;
+  }
+  /** The table the bench shows on `target` after a switch from the condition `at`: the one at
+   *  its match, else the device's nominal, with the reason the match was not taken. */
+  function shownOn(
+    target: CharacterizedDevice,
+    at: ConditionKey,
+    conditions: Picks,
+  ): { table: DeviceTable | undefined; missed: 'none' | 'two' | undefined } {
+    const m = matchCondition(at, target, conditions);
+    const landed = landing(target, m);
+    if (landed) return { table: landed, missed: undefined };
+    return { table: target.nominal ?? target.conditions[0], missed: m ? 'two' : 'none' };
   }
   /** The bench's conditions that have no match on `target` under `conditions`, as text. */
   function unmatchedOn(
@@ -1879,7 +1889,13 @@
       ]),
     );
     const lost = fresh.rows.some((r) => r.candidates.length > 1 && !chosen.get(r.source.deviceUid));
-    if (lost || refusal(fresh)) return void (switchPlan = fresh);
+    // A condition the bench reads now that was not answered (the selection changed while the
+    // popover was open) is asked, never taken as no match.
+    const unanswered = conditionAsks(fresh.keys, activeTarget(fresh, chosen)).some(
+      (a) => !Object.hasOwn(conditions, conditionPickKey(a.dimension, a.value)),
+    );
+    if (lost || unanswered || refusal(fresh))
+      return void (switchPlan = { ...fresh, remembered: { ...fresh.remembered, ...conditions } });
     applySwitch(fresh, chosen, conditions, remember, true);
   }
 
@@ -1941,10 +1957,7 @@
         const { base: _was, ...rest } = sel;
         dashboard.corners = {
           ...rest,
-          conditions:
-            sel.conditions === 'all'
-              ? 'all'
-              : moved.filter((k, i) => moved.findIndex((o) => sameCondition(o, k)) === i),
+          conditions: sel.conditions === 'all' ? 'all' : uniqueConditions(moved),
           ...(base ? { base } : {}),
         };
         corners = { before: $state.snapshot(sel) as CornerSelection, dropped };
@@ -2002,10 +2015,10 @@
     }
     const activeBefore = tableUid(device);
     switchPlan = null;
-    // The active table moves to the matching condition. With no match the bench shows the
-    // device's nominal, and the banner says that the active condition had no match.
-    const landed = target && landing(target, match(key));
-    const shown = landed ?? target?.nominal ?? target?.conditions[0];
+    // The active table moves to the matching condition. With no match, or two tables there, the
+    // bench shows the device's nominal, and the banner says why.
+    const landed = target && shownOn(target, key, conditions);
+    const shown = landed?.table;
     if (shown) {
       const i = indexOfUid.get(tableUid(shown));
       if (i !== undefined) select(i);
@@ -2023,8 +2036,8 @@
       writes,
       corners,
       activeBefore,
-      unmatched: target && !landed ? conditionText(key) : undefined,
-      stays: plan.stays.map((s) => `${s.slot.block} stays on ${s.on}`),
+      unmatched: landed?.missed && { at: conditionText(key), two: landed.missed === 'two' },
+      stays: plan.stays.map(stayText),
       chosen: {
         ...Object.fromEntries(
           plan.rows.flatMap((r) => {
@@ -2291,9 +2304,7 @@
     <span class="g">i</span>
     <p>
       Switched to <span class="v">{sw.to.label}</span>. {sw.lines.join('; ')}.
-      {#if sw.stays.length}{sw.stays.join('; ')}, so {sw.stays.length === 1
-          ? 'its sheet warns'
-          : 'their sheets warn'} that the design mixes processes.{/if}
+      {#if sw.stays.length}{sw.stays.join('; ')}.{/if}
       {#if sw.remembered}Remembered for {sw.from.label} → {sw.to.label}.{/if}
       {#if outsideNow.length}
         <b
@@ -2314,7 +2325,10 @@
       {conditionsText(sw.to, primaryDevice)}
       {#if sw.unmatched}
         <b data-switch-unmatched
-          >{sw.to.label} holds no match for the active condition, {sw.unmatched}, so the bench shows {primaryDevice?.device}
+          >{sw.unmatched.two
+            ? `${sw.to.label} holds two tables of ${primaryDevice?.device} at the active condition, ${sw.unmatched.at},`
+            : `${sw.to.label} holds no match for the active condition, ${sw.unmatched.at},`} so the bench
+          shows {primaryDevice?.device}
           at {device ? conditionText(conditionKeyOf(device.id)) : ''}.</b
         >
       {/if}

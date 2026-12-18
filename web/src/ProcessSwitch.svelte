@@ -15,6 +15,7 @@
     polarityOf,
     refusal,
     spanText,
+    stayText,
     type OutsideValue,
     type Picks,
     type Plan,
@@ -268,10 +269,7 @@
           {#if plan.stays.length}
             <tr>
               <td class="pol">Stays</td>
-              <td data-switch-stays
-                >{plan.stays.map((s) => `${s.slot.block} (on ${s.on})`).join(', ')}: the sheet warns
-                that the design mixes processes</td
-              >
+              <td data-switch-stays>{plan.stays.map(stayText).join('; ')}</td>
             </tr>
           {/if}
           <tr>

@@ -105,6 +105,14 @@ describe('conditionAsks', () => {
     ]);
   });
 
+  it('offers a value that matches one key, though another key with it has no match', () => {
+    const target = held('b', 'n1', 'n', [typ27]);
+    const asked = conditionAsks([tt27, { corner: 'tt', temp: 125 }], target);
+    expect(asked).toEqual([{ dimension: 'corner', value: 'tt', options: ['typical'] }]);
+    const picks = { [conditionPickKey('corner', 'tt')]: 'typical' };
+    expect(matchCondition({ corner: 'tt', temp: 125 }, target, picks)).toBeUndefined();
+  });
+
   it('asks nothing when a name is held, or when no rename can match a number', () => {
     expect(conditionAsks([tt27], held('b', 'n1', 'n', [tt27]))).toEqual([]);
     expect(conditionAsks([ss40], held('b', 'n1', 'n', [tt27]))).toEqual([]);
@@ -163,7 +171,16 @@ describe('planSwitch', () => {
       {},
       [tt27],
     );
-    expect(plan.stays.map((s) => [s.slot.block, s.on])).toEqual([['ld', 'demo_c']]);
+    expect(plan.stays.map((s) => [s.slot.block, s.on, s.warns])).toEqual([['ld', 'demo_c', true]]);
+  });
+
+  it('does not claim a warning for a device whose tables declare no process', () => {
+    const blank = held('', 'pmos_demo', 'p', [tt27]);
+    const lookup = Object.assign((x: string) => (x === 'family:blank' ? blank : undefined), {});
+    const plan = planSwitch([a, b, blank], lookup, a, [slot('ld', 'family:blank')], from, to, {}, [
+      tt27,
+    ]);
+    expect(plan.stays.map((s) => s.warns)).toEqual([false]);
   });
 
   it('asks about a condition the target does not name, until a pick is remembered', () => {
@@ -172,7 +189,7 @@ describe('planSwitch', () => {
     expect(asks(planSwitch([a, d], deviceOf, a, [], from, toD, {}, [tt27]))).toBe(true);
     const kept = { [conditionPickKey('corner', 'tt')]: 'typical' };
     expect(asks(planSwitch([a, d], deviceOf, a, [], from, toD, kept, [tt27]))).toBe(false);
-    expect(pickText(conditionPickKey('corner', 'tt'), 'typical')).toBe('tt → typical');
-    expect(pickText(conditionPickKey('corner', 'tt'), '')).toBe('tt → no match');
+    expect(pickText(conditionPickKey('corner', 'tt'), 'typical')).toBe('corner tt → typical');
+    expect(pickText(conditionPickKey('corner', 'tt'), '')).toBe('corner tt → no match');
   });
 });
