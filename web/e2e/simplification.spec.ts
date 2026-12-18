@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { addSheet, confirmImport, pickSheet } from './helpers';
+import { addSheet, confirmImport, pickSheet, sheetTab } from './helpers';
 
 // Declaring a simplification from the sheet panel: the sheet's control after the verdict line, a
 // block's in its row, the engine's reading of each device, the simplified circuit's report in a
@@ -159,6 +159,7 @@ test('an undetermined map cell set as the design says why in the verdict line', 
     localStorage.setItem('gmid.solver', JSON.stringify({ solveSweeps: 1 })),
   );
   const sp = await onSheet(page, /undetermined/, CASCODE_COMP);
+  await sheetTab(sp, 'sweep');
   await sp.locator('.swsel select').selectOption('gm_id_in');
   await sp.locator('.swsel2 select').selectOption('L_in');
   const cells = sp.locator('[data-sweep-map] .smapc');

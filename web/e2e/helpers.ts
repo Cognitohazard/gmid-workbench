@@ -104,6 +104,30 @@ export async function pickSheet(panel: Locator, title: string) {
   await sel.selectOption(value);
 }
 
+// Open one tab of a sheet panel. The Design tab is open when a sheet loads, so a test opens the
+// Sweep, Sensitivity or Details tab before it reads what that tab holds.
+export async function sheetTab(
+  panel: Locator,
+  tab: 'design' | 'sweep' | 'sensitivity' | 'details',
+) {
+  const button = panel.locator(`[data-sheet-tab="${tab}"]`);
+  await button.click();
+  await expect(button).toHaveAttribute('aria-selected', 'true');
+}
+
+// Below a panel width of 64 rem, the Design tab shows one column at a time. Show the design
+// column or the result column.
+export async function sheetSide(panel: Locator, side: 'design' | 'result') {
+  await panel.locator(`[data-side-switch] [data-side="${side}"]`).click();
+  await expect(panel.locator('[data-column="' + side + '"]')).toBeVisible();
+}
+
+// Open the Export menu of a sheet panel and click Copy results.
+export async function copyResults(panel: Locator) {
+  await panel.locator('[data-export-menu] > summary').click();
+  await panel.locator('[data-copy-results]').click();
+}
+
 // Drive the custom quantity dropdown (QuantityPicker): open it, then click the option whose
 // data-value matches (use '__custom__' for the "ƒx custom…" escape hatch).
 export async function pickQuantity(picker: Locator, value: string) {

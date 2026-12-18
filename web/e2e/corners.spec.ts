@@ -23,6 +23,8 @@ import {
   tablesChecked,
   overlayChoices,
   deviceDetails,
+  sheetTab,
+  sheetSide,
 } from './helpers';
 
 const SCREENS = 'e2e/__screens__';
@@ -867,6 +869,7 @@ test('sheet panel: the sweep chart is drawn at one condition — sized there, or
   const caption = sp.locator('[data-sweep-caption]');
 
   // At the nominal condition the design is re-sized there for each value.
+  await sheetTab(sp, 'sweep');
   await sp.locator('.swsel select').first().selectOption('gm_id');
   await expect(caption).toHaveAttribute('data-sweep-design', 'sized');
   await expect(caption).toContainText('with the design re-sized at tt for each value');
@@ -874,7 +877,9 @@ test('sheet panel: the sweep chart is drawn at one condition — sized there, or
 
   // Several conditions: still one chart, at the condition picked beside the sweep — the one the
   // design is sized at until another is picked. No curve per condition, no condition legend.
+  await sheetTab(sp, 'design');
   await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
+  await sheetTab(sp, 'sweep');
   await expect(sp.locator('[data-sweep-at]')).toHaveValue(/tt/);
   await expect(caption).toHaveAttribute('data-sweep-design', 'sized');
   await expect(sp.locator('.skey')).not.toContainText('ss · −40 °C');
@@ -890,17 +895,21 @@ test('sheet panel: the sweep chart is drawn at one condition — sized there, or
 
   // One corner asked about alone and sized there: the chart re-sizes there too. Sized at the
   // nominal and held there, it is the held chart.
+  await sheetTab(sp, 'design');
   await sp.locator('[data-corner-conditions] [data-mode="chosen"]').click();
   await sp.locator('[data-corner-condition="ss@-40"] input').check();
   await sp.locator('[data-corner-condition="tt"] input').uncheck();
   await sp.locator('[data-corner-base]').selectOption({ label: 'ss · −40 °C' });
   await expect(sp.locator('[data-badge-stamp]')).toHaveText('sized at ss · −40 °C');
+  await sheetTab(sp, 'sweep');
   await expect(caption).toHaveAttribute('data-sweep-design', 'sized', { timeout: 30_000 });
   await expect(caption).toContainText('with the design re-sized at ss · −40 °C for each value');
+  await sheetTab(sp, 'design');
   await sp.locator('[data-corner-base]').selectOption({ index: 0 });
   await expect(sp.locator('[data-badge-stamp]')).toHaveText(
     'ss · −40 °C, with the hardware sized at tt',
   );
+  await sheetTab(sp, 'sweep');
   await expect(caption).toHaveAttribute('data-sweep-design', 'held', { timeout: 30_000 });
   await expect(caption).toContainText('margin at ss · −40 °C for the hardware sized at tt');
 
@@ -915,6 +924,7 @@ test('sheet panel: the sweep chart is drawn at one condition — sized there, or
     'ss · −40 °C, with the hardware sized at tt',
   );
 
+  await sheetTab(sp2, 'sweep');
   await expect(sp2.locator('[data-sweep-caption]')).toHaveAttribute('data-sweep-design', 'held', {
     timeout: 30_000,
   });
@@ -1136,6 +1146,7 @@ test('corner table at 400 px: every row reads whole inside the panel, its detail
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, '5T OTA');
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
+  await sheetSide(sp, 'result');
   await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
   const rows = sp.locator('.scorntab tbody tr');
   await expect(rows).toHaveCount(2);
@@ -1197,8 +1208,9 @@ test('corner table at 400 px: every row reads whole inside the panel, its detail
   expect(await count.innerText()).toBe(`${mark} ${ok} of ${of} ${head} comply`);
   expect(Number(of)).toBeGreaterThan(1);
   await expect(rows.first().locator('.ccond')).toHaveText(/\s·\s27\s°C$/);
-  // Wide, the heading names them and the row does not repeat it.
-  await page.setViewportSize({ width: 1280, height: 900 });
+  // Wide, the heading names them and the row does not repeat it. The table reads the width of
+  // the result column, which is wide enough for the table's columns at 1920 px.
+  await page.setViewportSize({ width: 1920, height: 900 });
   await expect
     .poll(() =>
       sp.locator('.scorntab [data-range-head]').evaluate((th) => th.getBoundingClientRect().width),

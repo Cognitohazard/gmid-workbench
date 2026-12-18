@@ -43,6 +43,7 @@
     type CornerSelection,
   } from '@gmid/mostab-core';
   import { APPROX, markedNoiseLabel } from './approx';
+  import { arrowStep } from './tabkeys';
   import { axisUnit, baseUnit, qLabel } from './labels';
   import { commitEng, fieldText } from './eng';
   import Panel from './Panel.svelte';
@@ -826,13 +827,6 @@
   // Tablist keyboard model: the arrows move the active tab (focus follows), F2 renames it. Only
   // the tab buttons drive this — the add-tab and panel controls beside them in the Charts menu are
   // reached with Tab as usual.
-  /** A tab strip's arrow keys: the index the arrow moves to, wrapping, or `undefined` for any other
-   *  key. */
-  function arrowStep(e: KeyboardEvent, i: number, n: number): number | undefined {
-    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return undefined;
-    e.preventDefault();
-    return (i + (e.key === 'ArrowRight' ? 1 : -1) + n) % n;
-  }
   function focusTab(i: number): void {
     tabsNav?.querySelectorAll<HTMLElement>('[role="tab"]')[i]?.focus();
   }
@@ -2744,7 +2738,7 @@
       hidden={view !== 'sheets'}
     >
       {#if dd.sheets.length}
-        <div class="grid">
+        <div class="grid sheetsgrid">
           {#each dd.sheets as cfg, i (cfg.id)}
             <div class="sheetslot" hidden={i !== dd.activeSheet}>
               <Panel
@@ -3362,6 +3356,24 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
+  }
+  /* The Sheets view holds one sheet across its full width, and the sheet scrolls in its own box.
+     The slot is a size container, so the sheet's result column can be as tall as the box. */
+  .grid.sheetsgrid {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .sheetslot {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    container-type: size;
+  }
+  .sheetslot > :global(.panel) {
+    flex: 1 1 auto;
+    min-height: 0;
   }
   .sheetsempty {
     width: min(36rem, calc(100% - 2rem));

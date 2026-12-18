@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { loadDemo, addSheet } from './helpers';
+import { loadDemo, addSheet, sheetTab } from './helpers';
 
 // The sheet panel's 2-D map: one hue for the margin, a texture for each verdict that is not a
 // margin, the design as set outlined, and a click that sets the design to a cell, undone in one
@@ -14,6 +14,7 @@ test('map: names each cell under the pointer, outlines the design, and a click s
   await loadDemo(page);
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
+  await sheetTab(sp, 'sweep');
   await sp.locator('.swsel select').selectOption('gm_id');
   await sp.locator('.swsel2 select').selectOption('L');
   const map = sp.locator('[data-sweep-map]');
@@ -41,7 +42,7 @@ test('map: names each cell under the pointer, outlines the design, and a click s
   await expect(cells).toHaveAttribute('title', /^gm\/ID = [^,]+, length = [^:]+: \S/);
 
   // A click writes the cell's two values into the sheet; the outline follows, and undo takes the
-  // two values back.
+  // two values back. The fields are read in the Design tab, which the map leaves closed.
   const gm = sp.locator('.svar[data-param="gm_id"] .num');
   const len = sp.locator('.svar[data-param="L"] .num');
   const gmBefore = await gm.inputValue();
@@ -58,8 +59,11 @@ test('map: names each cell under the pointer, outlines the design, and a click s
   // An edit after a click retires the undo rather than letting it overwrite the edit.
   await cells.click({ position: { x: box.width - 4, y: 4 } });
   await expect(sp.locator('[data-map-set]')).toBeVisible();
+  await sheetTab(sp, 'design');
   await gm.fill('10');
   await gm.blur();
+  await sheetTab(sp, 'sweep');
+  await expect(cells).toBeVisible();
   await expect(sp.locator('[data-map-set]')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
