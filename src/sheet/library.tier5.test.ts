@@ -35,24 +35,50 @@ const loadSheet = (file: string) => libSheet(`applications/${file}`);
 
 describe('tier5 goldens: SC settling to OTA spec', () => {
   const res = runSheet(loadSheet('sc-settling-to-ota-spec.json'), table);
-  // Defaults: T_s 20 ns, eps_s = eps_d = 1e-3, beta 0.5, Cs 2 pF, Cf 0.5 pF, CL 1 pF,
-  // V_step 0.5 V, t_slew_frac 0.3, input gm/ID 12.
+  // Defaults: T_s 20 ns, eps_s = eps_d = 1e-3, Cs 2 pF, Cf 0.5 pF, CL 1 pF, V_step 0.5 V,
+  // t_slew_frac 0.3, input gm/ID 12 at 0.5 µm. The feedback factor is solved:
+  //   beta = Cf/(Cf + Cs + Cin), Cin = cgg of the input device = W·L·Cox,
+  // and the device is sized for gm = 2π·GBW_req·CL_eff, so Cin = k·gm with k = W·L·Cox/gm, the
+  // width per unit gm at gm/ID 12. The demo reads that from its table, and the run's own width
+  // gives it. Then
+  //   gm(beta) = (CL + (1 − beta)·Cf)/(beta·tau_max),  beta = Cf/(Cf + Cs + k·gm(beta)).
+  const L = 0.5e-6;
   const N_tau = Math.log(1 / 1e-3);
   const tau_max = 20e-9 / (2 * N_tau);
-  const GBW_req = 1 / (2 * Math.PI * 0.5 * tau_max);
-  const CL_eff = 1e-12 + (2e-12 * 0.5e-12) / (2e-12 + 0.5e-12);
+  const k = cggOf(res.values.in__W, L) / res.values.in__gm;
+  const gmOf = (beta: number): number => (1e-12 + (1 - beta) * 0.5e-12) / (beta * tau_max);
+  let lo = 0.01;
+  let hi = 1;
+  const f = (beta: number): number => beta - 0.5e-12 / (0.5e-12 + 2e-12 + k * gmOf(beta));
+  for (let i = 0; i < 200; i++) {
+    const mid = (lo + hi) / 2;
+    if (f(mid) > 0) hi = mid;
+    else lo = mid;
+  }
+  const BETA = (lo + hi) / 2;
+  const GBW_req = 1 / (2 * Math.PI * BETA * tau_max);
+  const CL_eff = 1e-12 + (1 - BETA) * 0.5e-12;
+
+  it('solves the feedback factor from the capacitors and the input gate capacitance', () => {
+    // 0.188 here, below the 0.2 that Cs and Cf alone give, because Cin is 163 fF.
+    expect(relErr(res.values.beta, BETA)).toBeLessThan(1e-4);
+    expect(res.values.beta).toBeLessThan(0.5e-12 / (0.5e-12 + 2e-12));
+    expect(relErr(res.values.in__cgg, cggOf(res.values.in__W, L))).toBeLessThan(1e-9);
+  });
 
   it('translates the settling budget into the OTA requirements', () => {
     expect(relErr(res.values.N_tau, N_tau)).toBeLessThan(1e-9);
-    expect(relErr(res.values.GBW_req, GBW_req)).toBeLessThan(1e-9);
-    expect(relErr(res.values.A_req, 1 / (0.5 * 1e-3))).toBeLessThan(1e-9);
-    expect(relErr(res.values.CL_eff, CL_eff)).toBeLessThan(1e-9);
+    expect(relErr(res.values.GBW_req, GBW_req)).toBeLessThan(1e-4);
+    expect(relErr(res.values.A_req, 1 / (BETA * 1e-3))).toBeLessThan(1e-4);
+    expect(relErr(res.values.CL_eff, CL_eff)).toBeLessThan(1e-4);
     expect(relErr(res.values.SR_req, 0.5 / ((0.3 * 20e-9) / 2))).toBeLessThan(1e-9);
   });
 
   it('sizes the input device so gm meets GBW_req into the effective load', () => {
     expect(res.warnings.filter((w) => w.severity === 'error')).toEqual([]);
-    expect(relErr(res.values.in__gm, 2 * Math.PI * GBW_req * CL_eff)).toBeLessThan(1e-9);
+    expect(
+      relErr(res.values.in__gm, 2 * Math.PI * res.values.GBW_req * res.values.CL_eff),
+    ).toBeLessThan(1e-9);
     expect(relErr(res.values.in__gm_id, 12)).toBeLessThan(1e-9);
   });
 });

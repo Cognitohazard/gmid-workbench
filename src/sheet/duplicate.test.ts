@@ -40,7 +40,7 @@ describe('a param declared twice', () => {
       'withheld',
     );
     // What does not read the param is still evaluated.
-    expect(res.values.A_req).toBeCloseTo(2000, 6);
+    expect(res.values.SR_req).toBeCloseTo(0.5 / ((0.3 * 20e-9) / 2), 0);
   });
 
   it('withholds a block whose own params declare a name twice, and says why', () => {
