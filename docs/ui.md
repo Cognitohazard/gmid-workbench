@@ -149,7 +149,8 @@ with its meaning, in the same pull request.
    field that you type into (`.fld`). A value that the engine found sits on the sunk ground with no
    edge, because you cannot type there (`.fld.solved`). A field has the same edge whoever filled in
    its value, so a value that the importer filled in never looks like a value that you declared.
-   This serves motivation 5.
+   In the light theme, the ground is a pale grey-blue (`--bg`), and a field stays white
+   (`--field`), so a field stands out from the ground. This serves motivation 5.
 
 3. **A dashed line means that a thing is open or does not decide.** An undetermined verdict
    (`.v-open`), a point that the engine did not run, an advisory check and an empty screen with no
@@ -177,7 +178,9 @@ with its meaning, in the same pull request.
 
 7. **Colour adds meaning only through a token with one role.** The four status colours mark a state,
    as "Use the status colours only for a state" says. `--accent` marks only what you can act on and
-   the focus, which includes the row that a click on its name brings into view. `--sim` marks only
+   the focus, which includes the row that a click on its name brings into view. That row holds
+   `--accent-tint` for 1.2 s and then drops it in one step (`.sflash` in `SheetPanel.svelte`). On
+   that tint, each status colour in the row keeps the 4.5:1 that text needs. `--sim` marks only
    the simplified circuit. The series colours `--s1` to `--s4` only tell lines apart. A component
    that needs a new role adds a token with that role. This serves motivation 7.
 
@@ -221,7 +224,14 @@ is `formatQuantity` and `formatDisplay` in `src/units/`, and `valueText` and `fi
   change that rounds to zero reads a faint `0.00` with no sign, so rounding noise never looks like
   an effect.
 - A condition reads `ss · −40 °C` (`conditionText` in `src/corners/index.ts`). The stored key keeps
-  the spelling of the file, so only the display changes.
+  the spelling of the file, so only the display changes. No-break spaces join the corner, the dot
+  and the temperature, and they join the temperature to its unit (`CONDITION_SEP` in
+  `src/condition.ts`). A further dimension joins its name to its value the same way, as in
+  `vdd 1.8`. A comma and an ordinary space come before that dimension, so a line can break there.
+- A name stays on one line with its value. No-break spaces join the name, the equals sign and the
+  value, as in `CM_dc = 1.7 V` (`rangeEndNames` in `src/sheet/types.ts`). The name of the design
+  point and the line that undoes a click on the map follow the same rule. So does the current
+  delivered at a held node, as in `vdd 38.96 µA`.
 
 The screen names a quantity or a check by its label in the words of the designer, with its unit. The
 names of table quantities are typeset, for example with a subscript (`qLabel` in `labels.ts`). The
@@ -276,10 +286,18 @@ verdict word, a dot and the name of the point. The count of compliant points inc
 point. That count is a chip with a neutral outline (`.compb`) and no status colour, because the
 chips already show which points fail.
 
+An advisory check never changes the verdict of a corner. If one fails at a corner, the chip says so
+after its verdict, as in `✓ compliant · ✗ 1 advisory fails` (`advisoryFails` in
+`SheetPanel.svelte`). Those words are in muted ink, as an advisory row is, because they decide
+nothing. When the panel checks several corners, the checks table gives the worst margin of each
+check across them. An advisory check that fails at any corner then shows a grey ✗, and its worst
+margin is red. Its row gets no failure tint, because it does not decide the verdict.
+
 The corner table (`.scorntab`) has one row for each condition. It scrolls sideways in its own box
-(`.sscroll`). In a narrow panel, each row puts its detail on a second line. Each table declares its
-ARIA roles (`ROLE` in `SheetPanel.svelte`), so a screen reader still reads a restyled table as a
-table.
+(`.sscroll`). In a narrow panel, each row puts its detail on a second line. The column heads hide
+there, so each row names its own axes, as in `✗ 0 of 3 CM_dc corners comply` (`.caxes`). Each
+table declares its ARIA roles (`ROLE` in `SheetPanel.svelte`), so a screen reader still reads a
+restyled table as a table.
 
 The `Check at` control selects the conditions at which the panel checks the design. Its three
 options are the sizing condition, the conditions that you choose, and all conditions. It is a
@@ -340,6 +358,18 @@ a dark ground, it starts after its dark purple end. The map uses the same stretc
 Labels at the ends of the lines name the lines where they fit. Each label is ink with a swatch, as
 on the margin chart. Where they do not fit, a key under the chart names them.
 
+Each chart panel has an `overlay…` menu (`Panel.svelte`). It lists each condition of each loaded
+device, and a device with several conditions also has a box for all of them. Each table that you
+tick is drawn dashed on every chart, and the table that the bench reads stays solid. The key and
+the labels then name the condition or the device of each line. With an overlay, a chart whose
+family has more than eight curves (`LARGE_FAMILY`) draws only the table that the bench reads. A
+note on the chart then says why.
+
+A row of controls above the charts shows only in the Viewer (`.viewbar` in `App.svelte`). It holds
+the device selector, the source details, the bias fields, the sweep and a Charts menu with the tabs
+and the panels. The Sizer has no such row, because its own bias fields set the bias that the sizing
+reads. Both sets of fields change the same shared bias.
+
 ### The data-quality line
 
 The second row of the window summarizes the data-quality checks (`.qa.sum` in `App.svelte`). It is
@@ -384,8 +414,10 @@ missing column costs.
 A device chip (`.chip.dev`) is filled and has no border. It names a loaded device, and it does
 nothing on a click. A condition chip (`.chip.cond`) is a button that selects the condition on the
 screen. A star marks the nominal condition, and a ring marks the condition on the screen
-(`.chip.cond.on`). The last chip opens a menu that sets the nominal condition. The gear shows a dot
-while the browser stores any data, so stored data is never hidden.
+(`.chip.cond.on`). The last chip, `…`, opens a menu with two actions. One makes the condition on
+the screen the nominal condition, or clears that choice. The other, `Conditions of every table…`,
+opens the import screen on every loaded table. The gear shows a dot while the browser stores any
+data, so stored data is never hidden.
 
 ### Fields and buttons
 
@@ -409,9 +441,19 @@ edge of the group does not show twice.
 The description of a sheet and the note of a value show on one line until you open them. A click or
 a key opens each one, and each one keeps its own state (the `clamp` snippet in `SheetPanel.svelte`).
 
-In the Sizer, a line under the fields names the quantities that you set (`Sizer.svelte`). Each other
+In the Sizer, a line under the fields names the quantities that you set (`Sizer.svelte`). The two
+quantities that you type keep the accent tint and the accent edge of `.fld.changed`. Each other
 quantity shows in a solved field. To type in a solved field, you first clear one of your two
 quantities.
+
+A sheet can declare a parameter as an axis-sign selector (`"convention": "axis-sign"`). The value
+is the sign of the vgs axis of the table that its devices are sized on, whatever the sheet types.
+The field then shows that sign on the sunk ground with no edge, and you cannot type there
+(`.fromtable` in `SheetPanel.svelte`). A line under the field names the selector, each table and
+its sign (`selectorText` in `src/sheet/types.ts`). If no table of its devices records a direction,
+the typed value stands, and the line says why. If its devices are sized on tables of opposite sign,
+no one value is right. The field then shows `—`, the line names both tables, and the verdict is
+undetermined.
 
 In the Picker, a display unit can change the number that the engine receives. A line under that
 field then shows both numbers, for example `gain 32 dB = 39.81 V/V` (`conversionText` in
@@ -430,6 +472,13 @@ relative change of its row.
 - `SensitivityView.svelte` ranks the choices by how far a step moves the margin of the tightest
   requirement. Its first column, Probe, selects the rows. A row that you clear stays on the screen,
   faint, so you can select it again.
+
+The Sensitivity view also gives, for the tightest requirement, the change of its margin for one step
+up of each choice. Its head gives the unit, as in `margin (V), +1 %`. The whole column uses one SI
+prefix, the prefix of its largest value, so the column reads one way. Each cell has three
+significant figures, as in `+66.0 µ` and `+0.661 µ` under `+194 µ` (`marginTexts` in
+`SensitivityView.svelte`). A value elsewhere in the app has four. A change that rounds to zero in
+that prefix reads `0.00` with no sign.
 
 If a cell has no number, a `why` marker opens its reason in place (`Why.svelte`). It opens on a
 click, a key or a touch. A table wider than its panel scrolls sideways in its own box, so the page
@@ -477,8 +526,18 @@ processes. Each action appears only when it applies. A switch never changes a ty
 whose value is outside the tables of the new process takes the `--near` colour.
 
 If a device of the design has no loaded table, the verdict line starts with the action. A bold
-`Load` names the device, and a Load tables button follows (`data-load-prompt`). If several loaded
-devices have the declared type, the prompt asks you to choose one of them.
+`Load` names the device, and a Load tables button follows (`data-load-prompt`).
+
+A block can declare its channel type and name no device. Where the tables declare a process, the
+bench counts only the devices of the active process. If exactly one loaded device has that type, the
+engine sizes the block on it (`bindDeclaredPolarity` in `src/sheet/polarity.ts`). The notes of the
+sheet then name each such block and its device. The device selector of the block reads, for
+example, `↳ pch · the one p-channel device`. If no loaded device has that type, the verdict line
+starts with `Load a p-channel table` or its n-channel form. If several loaded devices have that
+type, the verdict is undetermined. The verdict line then starts with a bold `Bind them to one of:`
+and a button for each device. One click binds every block that declares the type and names no
+device (`bindBlocks` in `SheetPanel.svelte`). The same buttons stand beside the device selector of
+each such block, for that block alone. A binding that you wrote is never replaced.
 
 ### The simplified circuit
 
@@ -502,6 +561,14 @@ The SPICE export refuses a design that is infeasible, undetermined or withheld. 
 reason that the engine gave (`SpiceExport.svelte`). The Copy and Download buttons stay focusable,
 and the refusal shows as their reason.
 
+The netlist keeps the node names of the sheet, and it writes gnd as `0` (`spiceText` in
+`src/sheet/spice.ts`). The circuit can balance the current of a held node itself, as at an output
+between an n-channel drain and a p-channel drain. That node then gets a comment with its level in
+place of a source, because a source there would fight the circuit. The file holds ASCII only, and
+each comment wraps at 80 columns, because a simulator reads the file. A box adds the operating
+point of each transistor as comments under its card. Download saves the file under the title of
+the sheet, with the extension `.sp`.
+
 An empty screen (`.empty-state`) says what is missing and offers the one action that fills it. The
 empty bench, an empty tab, the Sheets view and the Picker view use it. The empty bench is the app
 with no tables loaded, and it offers only Load tables.
@@ -512,6 +579,16 @@ filled in shows in grey until you type over it, so a guess never looks like a de
 screen has one column for each dimension of the condition. You can add a dimension, for example a
 supply voltage, and you can remove one. The screen opens on new files before they join the bench,
 and it opens again on the tables that the bench holds.
+
+The rows are grouped by the process that their file declares. Each row shows the file, the
+process, the device, the polarity and the value in each dimension. It ends with a count of the
+data-quality findings, as in `3 warnings, 1 error among them` (`qaSummary` in `importscreen.ts`).
+A click on the count lists the findings under the row, each with the code of its rule. A clean
+table reads ✓ and `no warnings`. The importer names a table after its file when the file gives no
+device name. If you clear the device name of a row, Confirm refuses that row with the reason
+`a table needs a device name` (`withDevice` in `src/condition.ts`). Each field of the row is then
+marked invalid, and the reason stands under the row. The bench applies no row while any row is
+refused.
 
 The settings panel (`SettingsPanel.svelte`) has four sections. They are Stored data, Solver,
 Appearance and Export. Stored data lists each stored item with its size and its own delete button.
@@ -545,6 +622,11 @@ Each panel sets its layout from its own width, with container queries. The width
 with the window, the grid and the font settings. For example, the Sizer uses two columns from a
 width of 40 rem. The Sheets view shows one sheet at a time, which you select by its title. The
 Viewer holds only charts.
+
+A layout that the browser stored can hold sheets in its tabs. On load, those sheets move to the
+Sheets view in the order of the tabs (`sanitizeDashboard` in `dashboard.ts`). They come after the
+sheets that the view already lists. If the layout stored no view, the app then opens on the Sheets
+view.
 
 ## Words
 
