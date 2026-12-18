@@ -374,6 +374,10 @@ the key under the map names that outline (`designCell`). No cell has the outline
 lies outside the plane. A click writes the two values of the cell into the sheet, and a line under
 the map then offers to undo that change.
 
+The caption under the map names each requirement that fails in a decided cell. An undetermined cell
+has no requirement known to fail, so it names none. When the plane has undetermined cells and no
+decided cell fails, the caption says both.
+
 ### Viewer charts
 
 When a chart in the Viewer shows a few series, it holds four at most (`Panel.svelte`). Each of the

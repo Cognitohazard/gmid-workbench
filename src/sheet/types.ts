@@ -2810,6 +2810,8 @@ export interface SheetSweep2 {
   rangeEnds?: RangeEndReport[][][];
   /** Each cell's verdict, `[yi][xi]`: the verdict a run of the sheet at those values reads. */
   verdicts: DesignVerdict[][];
+  /** Each cell's failing hard check whose margin may be read (bindingCheck), `[yi][xi]`; null in a
+   *  feasible or undetermined cell, and where no such check fails. */
   binding: (string | null)[][];
   /** Each cell's limiting check, `[yi][xi]`: the hard check with the smallest finite relative
    *  margin (limitingCheck), whatever its status, with that margin; where the range is checked,

@@ -20,7 +20,6 @@
     torn,
     constrained as isConstrained,
     engineSolved,
-    bindingCheck,
     limitingCheck,
     choiceKnobs,
     tightestRequirement,
@@ -34,6 +33,7 @@
     selectedRange,
     namingRangeEnds,
     pointCheck,
+    pointBinding,
     worstPointByCheck,
     RANGE_END_SEP,
     DEFAULT_SETTINGS,
@@ -1358,7 +1358,8 @@
     if (r.state === 'not-evaluated' && r.points[0].state !== 'does-not-comply')
       return r.result ? pointWord(r.points[0]) : POINT_TEXT['not-run'];
     if (r.points[0].error) return pointWord(r.points[0]);
-    const b = r.result && (bindingCheck(r.result) ?? limitingCheck(r.result));
+    // Read as the checks table reads a margin: only where the centre was measured (pointCheck).
+    const b = pointCheck(r, 0);
     const ends = r.points
       .map((pt, i) => ({ pt, at: pt.rangeEnd === undefined ? undefined : pointCheck(r, i) }))
       .filter(({ pt }) => pt.rangeEnd !== undefined && pt.state !== 'complies');
@@ -1408,7 +1409,8 @@
     if (r.state === 'not-evaluated' && r.points[0].state !== 'does-not-comply')
       return r.issues.map((i) => explainRef(namingRangeEnds(i.message, endNames))).join(' · ');
     if (r.points[0].error) return namingRangeEnds(r.points[0].error, endNames);
-    const b = r.result && (bindingCheck(r.result) ?? limitingCheck(r.result));
+    // Read as the checks table reads a margin: only where the centre was measured (pointCheck).
+    const b = pointCheck(r, 0);
     // The range end the row reports: the one failing worst, else the first without an answer —
     // said with its own margin, so a number beside a corner's name is that corner's.
     const ends = r.points
@@ -1571,7 +1573,9 @@
   // "infeasible" alone names no cause, and the offending check is often a child's — not in the
   // table below at all. Core owns the definition, so the badge and the 2-D map's per-cell cause
   // can never disagree about which check binds.
-  const binding = $derived(result ? bindingCheck(result) : undefined);
+  // Read only where the run's centre was measured, as the checks table reads a margin: its verdict
+  // decided, its run complete, and the requirement's own margin readable (pointBinding).
+  const binding = $derived(refRun ? pointBinding(refRun, 0) : undefined);
   /** The requirement a design that holds is closest to breaking: the tightest of the Requirements
    *  group (a physical limit or advisory check is not a requirement), its value against its limit
    *  and its margin, quoted from that check's own result. Only the sheet's own: where a block's

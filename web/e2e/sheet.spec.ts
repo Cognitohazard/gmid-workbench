@@ -2498,9 +2498,10 @@ test('design sheet: a run whose own search failed is still swept and mapped, eac
   // Beyond a goal of 3 the search finds no root: those cells have no answer, so they read
   // undetermined, never as a failed requirement; below it every requirement holds.
   await expect(map).toHaveAttribute('data-map-verdicts', /^feasible:\d+ undetermined:\d+$/);
-  // The caption and the legend say the same as the cells: no cell fails a requirement.
+  // The caption and the legend say the same as the cells: no decided cell fails a requirement,
+  // and an undetermined cell names none.
   await expect(sp.locator('[data-map-caption]')).toHaveText(
-    'No hard requirement fails on this plane.',
+    'No hard requirement fails where this plane is decided. A cell that reads undetermined names no requirement.',
   );
   await expect(sp.locator('[data-map-legend] [data-legend]')).toHaveText([
     /margin 0 to \+60\u00a0%, faint to strong$/,
