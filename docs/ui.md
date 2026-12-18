@@ -27,7 +27,7 @@ The sheet panel starts with the verdict. The four verdicts are feasible, non-com
 and undetermined, and `CLAUDE.md` defines each one. The engine can also check a held design, which
 is a design with fixed sizes, at a different condition. That check gives its own verdict, for
 example compliant when each requirement holds at that condition. Under the verdict, four tabs divide
-the panel. The Design tab has two columns. The design column holds the decisions that you make, and
+the panel. The Design tab has two columns. The design column holds the choices, and
 the result column holds the checks and the corners. The Sweep tab holds the margin chart and the
 map. The Sensitivity tab holds three tables that show how the results move when one value changes.
 The Details tab holds the values, the node voltages, the operating points and the notes.
@@ -251,6 +251,10 @@ each of them can decide the verdict (`isHardCheck` in `src/sheet/types.ts`). An 
 decides the verdict. The colour of the left edge shows the group. Each row shows its margin as a
 signed percentage and as a bar (`.bar`). The bar grows from a zero mark, and it stops at −100 % and
 at 100 %.
+
+The main line of a check row has four cells: the name, the value and the limit, the margin and the
+bar. A second line under it gives the relation and the worst condition in full. Text in a check row
+never ends in an ellipsis, because a cut relation hides the number that the row checks.
 
 The verdict sentence is the line under the head row of the sheet panel (`.sverdict` in
 `SheetPanel.svelte`). It gives the verdict, the condition where the engine checked the design, and

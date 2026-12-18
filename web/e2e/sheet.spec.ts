@@ -1643,13 +1643,12 @@ test('operating range: chips report each range end; an end the solve cannot reac
   // An advisory check that holds at the design point and fails at a range end reads by its worst
   // case: the failing mark, still grey as advisory, and its worst margin in red.
   await sheetTab(sp, 'design');
-  const sat = sp.locator('.srules tr:has([data-worst-at="input-sat-margin"])');
+  const sat = sp.locator('.srules tr[data-check="input-sat-margin"]');
   await expect(sat).toHaveClass(/advisory/);
   await expect(sat.locator('.rmar')).toHaveText(/^\+/);
-  await expect(sat.locator('[data-worst-at="input-sat-margin"]')).toHaveText(
-    /^worst −\d+\u00a0% at /,
-  );
-  await expect(sat.locator('[data-worst-at="input-sat-margin"]')).toHaveClass(/neg/);
+  const satWorst = sp.locator('[data-check-sub="input-sat-margin"] [data-worst-at]');
+  await expect(satWorst).toHaveText(/^worst −\d+\u00a0% at /);
+  await expect(satWorst).toHaveClass(/neg/);
   await expect(sat.locator('.g')).toHaveAttribute('data-mark', 'fail');
   await expect(sat.locator('.g')).toHaveText('✗');
 
