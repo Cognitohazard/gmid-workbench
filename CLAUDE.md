@@ -58,6 +58,8 @@ A UI change follows `docs/ui.md`, the list of the decisions about the user inter
 - `qa/` — checks of data quality, and the sign canonicalization for PMOS
 - `series/` — prepares families of curves for charts. `demo/` — synthetic EKV device. `units/` — engineering notation
 
+`docs/terms.md` gives the meaning of each project term, with its word on the screen and its key in the sheet file.
+
 `web/src/` has `App.svelte`, the main layout of the app, and `chart.ts`, the uPlot `ChartAdapter` that the project owns.
 
 ## Architecture rules (do not break these)

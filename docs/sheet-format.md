@@ -58,7 +58,7 @@ property of the viewer's bench (which tables are loaded, which one is designated
 of this document**: nothing corner-related appears in the sheet JSON, and a sheet file is portable
 across benches with different corner sets.
 
-**A condition is a set of named values.** Each table declares its condition. The default names are
+**Conditions.** Each table declares its [condition](terms.md#condition). The default names are
 `corner` and `temp`, and you can add a name on the import screen, for example a supply voltage. The
 engine trims each name and each text value and changes it to lower case, so `TT` and `tt` are one
 corner (`conditionKeyOf` in `src/condition.ts`). Two tables are at the same condition only when they
@@ -68,14 +68,14 @@ only its own table at that condition. If a device has no table there, the engine
 condition. No table of a different condition takes its place (`preflightCondition` in
 `src/corners/index.ts`).
 
-**One selection sets the corners of a bench.** A corner is a condition, alone or at one point of the
-operating range. The selection names the conditions, the operating axes and the named range ends
-that count (`CornerSelection` in `src/corners/selection.ts`). It also names the base condition,
-where the engine sizes the design. By default, the base is the nominal condition of the device. The
-corner run, the sweep, the map and the sensitivity view read the same selection, so they agree on
-the corners. An axis that you leave out keeps its parameter at its design value at every corner. For
-example, two of four axes give 4 corners in place of 16. A named range end that you leave out is not
-evaluated. A selected condition that no loaded table holds stays in the selection, and the run
+**One selection sets the [corners](terms.md#corner) of a [bench](terms.md#bench).** The [corner
+selection](terms.md#corner-selection) names the conditions, the operating axes and the named range
+ends that count (`CornerSelection` in `src/corners/selection.ts`). It also names the [base
+condition](terms.md#base-condition). By default, the base is the nominal condition of the device.
+The corner run, the sweep, the map and the sensitivity view read the same selection, so they agree
+on the corners. An axis that you leave out keeps its parameter at its design value at every corner.
+For example, two of four axes give 4 corners in place of 16. A named range end that you leave out is
+not evaluated. A selected condition that no loaded table holds stays in the selection, and the run
 reports it as not evaluated. A new bench selects the base condition alone, at every point of the
 operating range.
 
@@ -163,7 +163,7 @@ Each entry in `params` is a named scalar input:
 | `note` | string, optional | A one-line intent/derivation annotation for the next designer. Renders inline math in `$…$` (see [Inline math](#inline-math-in-prose)). |
 | `solveFor` | string, optional | Makes this parameter solved: it names the value the parameter must agree with, closing a bias loop, and the engine searches the parameter between `min` and `max` until the two agree (see [Closing a bias loop](#closing-a-bias-loop-solvefor)). A solved parameter is not sweepable. |
 | `hold` | string, optional | Names the quantity that stays fixed where the design is held, and makes this parameter the one re-solved to keep it there. For a node voltage that hangs under a transistor's gate it is the gate voltage, written as the node plus the device's gate-source voltage (see [A node under a gate](#a-node-under-a-gate-hold)); for a current the design point types, it is the balance of the currents that current sets (see [A current the design point chooses](#a-current-the-design-point-chooses)). The parameter stays an ordinary, sweepable input at the design point. |
-| `class` | `"independent"` \| `"assumed"`, optional | What kind of DC sizing input this voltage is. `independent`: nothing on the sheet determines it, so the designer states it (a supply, a ground reference, an input common mode, an applied bias, a characterization probe, an output voltage that a feedback loop outside the sheet holds, a voltage across a device whose surrounding circuit is not on the sheet). `assumed`: the sheet's own circuit determines it, but the sheet types a value for now instead of deriving it (an internal stack node, a guessed gate-source drop). An assumed voltage is not a permanent state: it marks a value the sheet still has to derive, and deriving it removes the assumption. Required on every param with unit exactly `V` that a device's bias axes or givens are built from, anywhere in the tree — including params a range end's `set` expressions name — and the `sheet-dc-inputs` rule refuses one without it. The same rule refuses a device whose sizing depends on its own operating point with no `designConstraint` or `solveFor` on the loop. A voltage typed as a literal in an expression is not a param and carries no class. The param that carries a `designConstraint` or `solveFor` is *solved*, and one that carries `hold` is *held*; those classes are derived and never written. Assumed inputs that reach a device are listed with the result of a sheet run. |
+| `class` | `"independent"` \| `"assumed"`, optional | What kind of DC sizing input this voltage is. `independent`: nothing on the sheet determines it, so the designer states it (a supply, a ground reference, an input common mode, an applied bias, a characterization probe, an output voltage that a feedback loop outside the sheet holds, a voltage across a device whose surrounding circuit is not on the sheet). `assumed`: the sheet's own circuit determines it, but the sheet types a value for now instead of deriving it (an internal stack node, a guessed gate-source drop). An assumed voltage is not a permanent state: it marks a value the sheet still has to derive, and deriving it removes the assumption. Required on every param with unit exactly `V` that a device's bias axes or givens are built from, anywhere in the tree — including params a range end's `set` expressions name — and the `sheet-dc-inputs` rule refuses one without it. The same rule refuses a device whose sizing depends on its own operating point with no `designConstraint` or `solveFor` on the loop. A voltage typed as a literal in an expression is not a param and carries no class. The param that carries a `designConstraint` or `solveFor` is [solved](terms.md#solved-parameter), and one that carries `hold` is held (see [Hold](terms.md#hold)); those classes are derived and never written. Assumed inputs that reach a device are listed with the result of a sheet run. |
 
 The `role` separates *what the sheet is for* from *how it gets there*:
 
@@ -727,11 +727,9 @@ is not sized, or the block is not evaluated), and a device that depends on its o
 
 ## Items, statuses and causes
 
-The result of one evaluation carries a list of items (`items`), and the verdict is read from that
-list. An item is the sheet itself, a value, a device, a search or a requirement (`ItemKind` in
-`src/sheet/states.ts`). A value is a parameter or an equation, a search is one solved parameter, and
-a requirement is a check. The sheet is always the first item, so a sheet that the engine cannot read
-still has an item for the problem.
+The result of one evaluation carries a list of [items](terms.md#item) (`items`), and the verdict is
+read from that list. The kinds of item are in `ItemKind` in `src/sheet/states.ts`. The sheet is
+always the first item, so a sheet that the engine cannot read still has an item for the problem.
 
 Each item has one of three statuses:
 
@@ -917,10 +915,9 @@ binding is part of the sheet that includes it).
 
 ### References
 
-Instead of embedding a child, a block may point at a sheet in the **library** — the curated
-sheets bundled with the app plus any sheet you have imported (a `.json` loaded through the
-same control as a CSV table; imported sheets persist across reloads and appear in the picker
-under *Your sheets*):
+Instead of embedding a child, a block may point at a sheet in the [library](terms.md#library).
+You import a sheet as a `.json` file through the same control as a CSV table. Imported sheets
+persist across reloads and appear in the picker under *Your sheets*:
 
 ```json
 { "name": "ld2", "ref": "multistage/stage2-current-source-load",
@@ -1062,7 +1059,8 @@ that message and an import that carries one is refused saying what to write inst
 
 ### Naming the nodes (`nodes`)
 
-A device sits on four nodes, named in one **placement** — drain, gate, source and body:
+A [placement](terms.md#placement) names the four nodes of a device: drain `d`, gate `g`, source `s`
+and body `b`.
 
 ```json
 "nodes": { "d": "out", "g": "in", "s": "gnd", "b": "gnd" }
@@ -1185,19 +1183,20 @@ propagates what they determine in one pass; it never solves for a value that wou
   block a spanning tree is grown from the block's first held node (by name), taking relations in a
   fixed canonical order — the two nodes, the kind, then the device and terminal pair — so the
   verdict never depends on the order anything was written in. Each relation the tree leaves out
-  closes a loop, and its **residual** is that loop's misfit, in volts.
+  closes a loop, which has a [residual](terms.md#residual).
 - **Closes, or does not.** A block closes when every residual is within 10 mV (the loop-closure
   tolerance, see [Solver settings](#solver-settings)) — the resolution bias plans are written to.
-  Its **closure error** is its largest residual. That is all the
-  closure error is: the largest misfit of a loop in this canonical basis. It is not an uncertainty
+  Its [closure error](terms.md#closure-error) is the largest misfit of a loop in this canonical
+  basis. It is not an uncertainty
   on any node voltage. A path through several loops can add their misfits, so inside a block that
   closes, a voltage read along another path can differ by more than 10 mV; each derived voltage is
   reported
   with the relations it was derived along.
 - **Node voltages.** A held node is always reported at the voltage it is held at. Every other node
   is derived from the first held node (by name) that reaches it through blocks that close. A node a
-  held node reaches only through a block that does not close is **tainted** and given no value; a
-  group of nodes no held node reaches at all **floats** — one missing statement.
+  held node reaches only through a block that does not close is [tainted](terms.md#tainted-node)
+  and given no value. A group of nodes that no held node reaches is a
+  [floating](terms.md#floating-node) group.
 - **Currents.** At every node a drain or source terminal sits on, the check sums the currents
   flowing into the node — an n device draws its current in at the drain and returns it at the
   source, a p device the other way, and a resistor or source as below — and reports the signed
@@ -1395,11 +1394,10 @@ format-version-2 sheet is not refused: the block that composes it names its devi
 
 ### Circuit sheets and equation-only sheets
 
-A sheet either has a netlist or has none. A sheet that names the nodes of each sized device has a
-netlist, and it is a **circuit sheet**. The engine checks that netlist after sizing, and it takes
-the physical range of a solved node voltage from it. A sheet that declares `"nodes": "none"` has no
-netlist, and it is an **equation-only sheet**. On it, the givens alone state the voltages of each
-device that the sheet sizes.
+A sheet either has a netlist or has none. A sheet that names the nodes of each sized device is a
+[circuit sheet](terms.md#circuit-sheet). The engine checks that netlist after sizing, and it takes
+the physical range of a solved node voltage from it. A sheet that declares `"nodes": "none"` is an
+[equation-only sheet](terms.md#equation-only-sheet).
 
 An equation-only sheet cannot prove that no design exists. A proof needs the whole range that a
 node voltage can take, and only a netlist gives that range. So each search on an equation-only sheet
@@ -1687,11 +1685,9 @@ width that has quietly drifted from `W_diode`.
 
 ### Three ranges
 
-Three ranges bound a value that a sheet reads, and each has its own name. The interval that the
-author types as the `min` and `max` of a solved parameter is its **search range**. The interval that
-the circuit allows a solved node voltage, between the nodes around it, is its **physical range**.
-What the data covers is the **table range**. It is the set of values that the table of a device
-holds on each axis, for example lengths from 0.18 µm to 2 µm.
+Three ranges bound a value that a sheet reads. They are the [search range](terms.md#search-range),
+the [physical range](terms.md#physical-range) and the [table range](terms.md#table-range). For
+example, a table range of lengths can be from 0.18 µm to 2 µm.
 
 The result names the range that each search used, as `author`, `wiring` or `table` (`from` in
 `SolveRange`). The engine never sizes a device on data outside its table range, as
@@ -2034,11 +2030,11 @@ point rather than steering by the numbers a failed solve left behind.
 
 ### A declared simplification (`simplifications`)
 
-A sheet is always solved and judged on its **full circuit**: the circuit as the sheet states it.
-Every verdict, check and reported number is about it. A sheet may also declare the simplifications
-a designer would make by hand, and is then solved a second time on its **simplified circuit**: the
-same circuit read under those simplifications. The engine never applies a simplification the sheet
-does not declare.
+A sheet is always solved and judged on its [full circuit](terms.md#full-circuit). Every verdict,
+check and reported number is about it. A sheet may also declare
+[simplifications](terms.md#simplification), and is then solved a second time on its [simplified
+circuit](terms.md#simplified-circuit). The engine never applies a simplification the sheet does not
+declare.
 
 ```json
 "simplifications": ["no-channel-length-modulation"]

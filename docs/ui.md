@@ -14,9 +14,9 @@ it, so you can check the rule against the code.
 The top of the window has three rows, and the selected view fills the space under them. The first
 row is the header. It shows the title, the selected process, the Load button and a gear that opens
 the settings. It also shows one chip for each loaded device of the selected process, and one chip
-for each loaded condition of the selected device. A condition is a process corner at one
-temperature, for example slow-slow at −40 °C. The second row is one line that counts the problems
-that the data-quality checks found in the loaded tables. The third row holds the tabs of the views.
+for each loaded [condition](terms.md#condition) of the selected device, for example slow-slow at −40
+°C. The second row is one line that counts the problems that the data-quality checks found in the
+loaded tables. The third row holds the tabs of the views.
 
 The app has four views. The Viewer shows charts of the loaded tables. The Sizer sizes one transistor
 from any two quantities that you give. The Sheets view shows one sheet. A sheet is a design that the
@@ -307,16 +307,15 @@ Each tab label shows the state of its tab after a dot, for example "Sweep · inp
 
 ### Corners
 
-In the sheet panel, a corner is a condition, alone or at one point of the operating range of the
-sheet (`help.ts`). The operating range has one axis for each parameter that the design must work
-across, for example a supply voltage. Each axis has a low end and a high end. At a corner, the
-design keeps its sizes, and the engine checks it with the tables and values of that corner.
+In the sheet panel, each [corner](terms.md#corner) of the sheet is checked (`help.ts`). The
+operating range has one axis for each parameter that the design must work across, for example a
+supply voltage. Each axis has a low end and a high end. At a corner, the design keeps its sizes, and
+the engine checks it with the tables and values of that corner.
 
-The chips of the operating range (`.sedge`) show the design point and each end of the operating
-range. The design point is where the engine sizes the design. Each chip shows the verdict glyph, the
-verdict word, a dot and the name of the point. The count of compliant points includes the design
-point. That count is a chip with a neutral outline (`.compb`) and no status colour, because the
-chips already show which points fail.
+The chips of the operating range (`.sedge`) show the [design point](terms.md#design-point) and each
+end of the operating range. Each chip shows the verdict glyph, the verdict word, a dot and the name
+of the point. The count of compliant points includes the design point. That count is a chip with a
+neutral outline (`.compb`) and no status colour, because the chips already show which points fail.
 
 An advisory check never changes the verdict of a corner. If one fails at a corner, the chip says so
 after its verdict, as in `✓ compliant · ✗ 1 advisory fails` (`advisoryFails` in
@@ -675,9 +674,10 @@ view.
 ## Words
 
 Text on the screen uses the words of an analog designer. The sheet file and the scripting names keep
-the keys of the sheet format, also where the screen uses a different word. A verdict word always has
-the meaning that `CLAUDE.md` gives it. Write each label, message and note by the rules in "Writing
-for a reader with no context" in `CLAUDE.md`.
+the keys of the sheet format, also where the screen uses a different word. [Terms](terms.md) gives
+the meaning of each project term, with its word on the screen and its key in the sheet file. A
+verdict word always has the meaning that `CLAUDE.md` gives it. Write each label, message and note by
+the rules in "Writing for a reader with no context" in `CLAUDE.md`.
 
 The text of an item with a problem has a heading, detail lines and a fix (`describe` in
 `src/sheet/describe.ts`). The heading is the short name of the cause, for example `outside the
@@ -734,6 +734,6 @@ direction of the change instead, as `Widen` does in the example. A number in a f
 data of the cause (`fixOf` in `src/sheet/describe.ts`). An example is the end of the table that a
 new table must reach past.
 
-The simplification reads `Drain effects ignored`, with the detail `V_DS held at V_GS`. In its
-typed form, the detail gives the voltage that you typed, for example `V_DS held at 0.9 V`
-(`SIMPLIFICATION_LABEL` in `src/sheet/describe.ts`).
+Every control, mark, report and sentence takes the words of a declared simplification from one
+constant, `SIMPLIFICATION_LABEL` in `src/sheet/describe.ts`. The entry
+[Simplification](terms.md#simplification) gives those words.
