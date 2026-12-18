@@ -14,6 +14,7 @@ import {
   selectCondition,
   selectTable,
   splitAcrossLines,
+  sheetTab,
 } from './helpers';
 
 async function fiveT(page: Page) {
@@ -74,6 +75,7 @@ test('sensitivity: the margin column names its unit and reads one way; values ca
   await page.goto('/');
   await loadDemoPair(page);
   const sp = await fiveT(page);
+  await sheetTab(sp, 'sensitivity');
   await sp.getByRole('button', { name: 'sensitivities' }).click();
   const sens = sp.locator('[data-sensitivity-view]');
   await expect(sens).toBeVisible({ timeout: 60_000 });
@@ -258,6 +260,7 @@ test('device properties: at 400 px the table scrolls inside its own box and the 
   await page.goto('/');
   await loadDemoPair(page);
   const sp = await fiveT(page);
+  await sheetTab(sp, 'sensitivity');
   await sp.getByRole('button', { name: 'sensitivities' }).click();
   await expect(sp.locator('[data-sensitivity-view]')).toBeVisible({ timeout: 60_000 });
   await sp.locator('[data-properties-button]').click();

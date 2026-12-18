@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { confirmImport, addSheet, selectCondition, conditionChips } from './helpers';
+import { confirmImport, addSheet, selectCondition, conditionChips, sheetTab } from './helpers';
 
 // The bench's corner selection and the operating-range editor: what the designer types is what is
 // stored, the chips name each corner from the report, the sweep and the map ask the range only
@@ -142,6 +142,7 @@ test('sweep and map: the range is asked only when switched on, and the map says 
   const { sp } = await sheetWithAxes(page);
 
   // The sweep: off by default, and the chart says the range is not checked.
+  await sheetTab(sp, 'sweep');
   await sp.locator('.swsel select').first().selectOption('gm_id');
   const sw = sp.locator('[data-sweep-range]');
   await expect(sw).not.toBeChecked();

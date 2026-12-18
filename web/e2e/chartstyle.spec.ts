@@ -1,6 +1,14 @@
 import { test, expect, type Page } from '@playwright/test';
 import { segmentHitsBox } from '../src/labelgeom';
-import { confirmImport, curves, loadDemo, pickQuantity, pickSheet, addSheet } from './helpers';
+import {
+  confirmImport,
+  curves,
+  loadDemo,
+  pickQuantity,
+  pickSheet,
+  addSheet,
+  sheetTab,
+} from './helpers';
 
 /** A label as the chart publishes it (data-end-labels); clear is set for one inside the plot. */
 type EndLabel = {
@@ -174,6 +182,7 @@ test('margin chart: lines styled by check kind, and the span the engine could no
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, '5T OTA');
+  await sheetTab(sp, 'sweep');
   await sp.locator('.swsel select').first().selectOption('CM_dc');
   // Check each design at the ends of the operating range too, so the range ends' curves join.
   await sp.locator('[data-sweep-range]').check();
@@ -266,6 +275,7 @@ test('margin chart: a sweep the engine calculates throughout has no hatched span
   await confirmImport(page);
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
+  await sheetTab(sp, 'sweep');
   await sp.locator('.swsel select').first().selectOption('gm_id');
   await expect(sp.locator('.pchart canvas')).toBeVisible({ timeout: 60_000 });
   await expect(sp.locator('.feas[data-sweep-window]')).toContainText('feasible for gm/ID');
@@ -367,6 +377,7 @@ test('margin chart: the physical limits are one line, the tightest of them, with
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, '5T OTA');
+  await sheetTab(sp, 'sweep');
   await sp.locator('.swsel select').first().selectOption('I_tail');
   const key = sp.locator('.skey');
   const entry = key.locator('[data-key-group="physical"] .kitem');
@@ -470,6 +481,7 @@ test('margin chart: a narrow plot still carries two or more x ticks', async ({ p
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, '5T OTA');
+  await sheetTab(sp, 'sweep');
   await sp.locator('.swsel select').first().selectOption('I_tail');
   // The tail-current sweep is drawn: its key is up.
   await expect(sp.locator('.skey .kitem').first()).toBeVisible({ timeout: 60_000 });
@@ -630,6 +642,7 @@ test('margin chart: a line past 100 % runs on in its strip, never along the cut,
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, 'Margin full');
+  await sheetTab(sp, 'sweep');
   await sp.locator('.swsel select').first().selectOption('Ib');
   const chart = sp.locator('.pchart');
   await expect(chart).toHaveAttribute('data-strips', /req A/, { timeout: 60_000 });
@@ -683,6 +696,7 @@ test('margin chart: a line wholly past the cut is drawn in its strip with its bo
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, 'Margin strips');
+  await sheetTab(sp, 'sweep');
   await sp.locator('.swsel select').first().selectOption('Ib');
   const chart = sp.locator('.pchart');
   await expect(chart).toHaveAttribute('data-bounds', /far/, { timeout: 60_000 });
@@ -806,6 +820,7 @@ test('margin chart: where the names fall back to the key, the key says each clip
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, 'Margin crowded');
+  await sheetTab(sp, 'sweep');
   await sp.locator('.swsel select').first().selectOption('Ib');
   const chart = sp.locator('.pchart');
   // The names fall back to the key, and each clip is still marked where it happens.
