@@ -675,9 +675,10 @@ view.
 ## Words
 
 Text on the screen uses the words of an analog designer. The sheet file and the scripting names keep
-the keys of the sheet format, also where the screen uses a different word. A verdict word always has
-the meaning that `CLAUDE.md` gives it. Write each label, message and note by the rules in "Writing
-for a reader with no context" in `CLAUDE.md`.
+the keys of the sheet format, also where the screen uses a different word. [Terms](terms.md) gives
+the meaning of each project term, with its word on the screen and its key in the sheet file. A
+verdict word always has the meaning that `CLAUDE.md` gives it. Write each label, message and note by
+the rules in "Writing for a reader with no context" in `CLAUDE.md`.
 
 The text of an item with a problem has a heading, detail lines and a fix (`describe` in
 `src/sheet/describe.ts`). The heading is the short name of the cause, for example `outside the
@@ -734,6 +735,6 @@ direction of the change instead, as `Widen` does in the example. A number in a f
 data of the cause (`fixOf` in `src/sheet/describe.ts`). An example is the end of the table that a
 new table must reach past.
 
-The simplification reads `Drain effects ignored`, with the detail `V_DS held at V_GS`. In its
-typed form, the detail gives the voltage that you typed, for example `V_DS held at 0.9 V`
-(`SIMPLIFICATION_LABEL` in `src/sheet/describe.ts`).
+Every control, mark, report and sentence takes the words of a declared simplification from one
+constant, `SIMPLIFICATION_LABEL` in `src/sheet/describe.ts`. The entry
+[Simplification](terms.md#simplification) gives those words.
