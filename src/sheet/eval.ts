@@ -1975,6 +1975,44 @@ export function inheritedPolarityWarnings(
 }
 
 /**
+ * One warning for each block bound to a device of a process other than the one the sheet's own
+ * device declares. One chip is made in one process, so a design that reads two describes no chip.
+ * The design is still evaluated, because the tables are valid, and the warning names the block and
+ * its fix. A table that declares no process (`# pdk:`) is compared with nothing.
+ */
+export function mixedProcessWarnings(
+  doc: SheetDoc,
+  table: DeviceTable | undefined,
+  resolveDevice?: DeviceResolver,
+): QAWarning[] {
+  const own = table ? processOf(table) : '';
+  const out: QAWarning[] = [];
+  if (!own || !resolveDevice) return out;
+  const walk = (d: SheetDoc, prefix: string, depth: number): void => {
+    if (depth >= MAX_BLOCK_DEPTH) return;
+    for (const block of d.blocks ?? []) {
+      if (!block.doc) continue;
+      const path = prefix + block.name;
+      const t = block.device === undefined ? undefined : resolveDevice(block.device);
+      const other = t ? processOf(t) : '';
+      if (t && other && other.toLowerCase() !== own.toLowerCase())
+        out.push({
+          rule: 'sheet-mixed-process',
+          severity: 'warning',
+          message:
+            `block "${path}" reads ${t.id.device} of process ${other}, and the sheet's device ` +
+            `is of process ${own}, so the design mixes two processes; bind the block to a ` +
+            `device of ${own}`,
+          location: path,
+        });
+      walk(block.doc, path + PATH_SEP, depth + 1);
+    }
+  };
+  walk(doc, '', 0);
+  return out;
+}
+
+/**
  * A child that names no device is sized on its parent's table. Where that table declares a channel
  * type and the child's document states the other one — or states none and is read as n (see
  * SheetDoc.polarity) — the child is sized on the wrong kind of device: said, with the remedy. A

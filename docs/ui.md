@@ -547,8 +547,21 @@ pick one, and it can remember the pick for that ordered pair of processes. The p
 each typed value that lies outside the new tables. With no candidate, a block moves to the device of
 the same name in the new process. That device is not loaded, so the sheet reads undetermined and
 names the block. If the new process has no candidate for the active device, the popover disables
-the switch and gives the reason. A block bound to one table, or to a device of a third process,
-stays as it is.
+the switch and gives the reason. A block bound to one table moves with the device of that table,
+because the engine reads the device at the condition of each run. A block bound to a device of a
+third process stays. Where both processes are declared, its sheet warns that the design mixes
+processes.
+
+The switch also moves each condition that the bench reads to the same condition of the new device.
+These are the condition of the active table and each condition of the corner selection. A
+condition matches when each of its dimensions matches, and a number such as a temperature matches
+only itself. A text value such as a corner name can differ between processes, for example tt and
+typical. When the new process does not name it, the popover asks which value matches, or whether
+none matches, and Switch stays disabled until you answer. The switch remembers the answer for that ordered pair of
+processes, with the device picks. A condition with no match leaves the corner selection, and the
+banner names it. A block whose device has no table at a condition makes that condition
+undetermined, and the result names the block. If the active condition has no match, or two tables
+of the new device claim it, the banner says so and names the table that the bench shows instead.
 
 When you switch to a different process, a banner says what the switch did (`App.svelte`). Switch
 back returns to the earlier process. Change mapping asks again which device of the new process takes
