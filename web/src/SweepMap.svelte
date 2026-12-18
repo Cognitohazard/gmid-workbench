@@ -532,6 +532,9 @@
         The requirement that fails on this plane is {failing[0]}.
       {:else if failing.length}
         The requirements that fail on this plane are {failing.join(' and ')}.
+      {:else if map.verdicts.some((row) => row.includes('undetermined'))}
+        No hard requirement fails where this plane is decided. A cell that reads {VERDICT_WORDS.undetermined}
+        names no requirement.
       {:else}
         No hard requirement fails on this plane.
       {/if}

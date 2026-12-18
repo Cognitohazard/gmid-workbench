@@ -20,7 +20,6 @@
     torn,
     constrained as isConstrained,
     engineSolved,
-    bindingCheck,
     limitingCheck,
     choiceKnobs,
     tightestRequirement,
@@ -34,6 +33,7 @@
     selectedRange,
     namingRangeEnds,
     pointCheck,
+    pointBinding,
     worstPointByCheck,
     RANGE_END_SEP,
     DEFAULT_SETTINGS,
@@ -1358,7 +1358,8 @@
     if (r.state === 'not-evaluated' && r.points[0].state !== 'does-not-comply')
       return r.result ? pointWord(r.points[0]) : POINT_TEXT['not-run'];
     if (r.points[0].error) return pointWord(r.points[0]);
-    const b = r.result && (bindingCheck(r.result) ?? limitingCheck(r.result));
+    // Read as the checks table reads a margin: only where the centre was measured (pointCheck).
+    const b = pointCheck(r, 0);
     const ends = r.points
       .map((pt, i) => ({ pt, at: pt.rangeEnd === undefined ? undefined : pointCheck(r, i) }))
       .filter(({ pt }) => pt.rangeEnd !== undefined && pt.state !== 'complies');
@@ -1408,7 +1409,8 @@
     if (r.state === 'not-evaluated' && r.points[0].state !== 'does-not-comply')
       return r.issues.map((i) => explainRef(namingRangeEnds(i.message, endNames))).join(' · ');
     if (r.points[0].error) return namingRangeEnds(r.points[0].error, endNames);
-    const b = r.result && (bindingCheck(r.result) ?? limitingCheck(r.result));
+    // Read as the checks table reads a margin: only where the centre was measured (pointCheck).
+    const b = pointCheck(r, 0);
     // The range end the row reports: the one failing worst, else the first without an answer —
     // said with its own margin, so a number beside a corner's name is that corner's.
     const ends = r.points
@@ -1571,7 +1573,9 @@
   // "infeasible" alone names no cause, and the offending check is often a child's — not in the
   // table below at all. Core owns the definition, so the badge and the 2-D map's per-cell cause
   // can never disagree about which check binds.
-  const binding = $derived(result ? bindingCheck(result) : undefined);
+  // Read only where the run's centre was measured, as the checks table reads a margin: its verdict
+  // decided, its run complete, and the requirement's own margin readable (pointBinding).
+  const binding = $derived(refRun ? pointBinding(refRun, 0) : undefined);
   /** The requirement a design that holds is closest to breaking: the tightest of the Requirements
    *  group (a physical limit or advisory check is not a requirement), its value against its limit
    *  and its margin, quoted from that check's own result. Only the sheet's own: where a block's
@@ -1627,17 +1631,23 @@
   const focusCheck = $derived(shot?.focus);
   // One condition at a time: a ranking is a statement about the point it was taken at, and
   // there is no such point while several conditions are on screen.
+  /** An undetermined verdict gives no design to step around: a ranking taken there would describe
+   *  values the engine did not determine. */
+  const noDecision = $derived(shownVerdict?.verdict === 'undetermined');
   /** Why the sensitivity and device-property tools cannot run here, in the order a reader fixes
-   *  it: several conditions on screen, no table answering for the sheet's device, or no result. */
+   *  it: several conditions on screen, no table answering for the sheet's device, no result, or a
+   *  result whose verdict is undetermined. */
   const analysisWhy = $derived(
     !oneSized
       ? CONTROL_HELP.cornerOneAtATime
       : refTable === undefined
         ? 'no table answers for this sheet’s device at this condition'
-        : NOT_YET,
+        : noDecision
+          ? CONTROL_HELP.analysisUndetermined
+          : NOT_YET,
   );
   const sensReady = $derived(
-    oneSized && evaluated && result !== undefined && refTable !== undefined,
+    oneSized && evaluated && result !== undefined && refTable !== undefined && !noDecision,
   );
   /** The design being probed. It is set only while the request is pending, so it is also the
    *  busy state. */
@@ -2780,9 +2790,29 @@
   const biasHelp = (assumed: string[] | undefined): string =>
     CONTROL_HELP.givensBias + (assumed?.length ? `\n\n${CONTROL_HELP.givensAssumed}` : '');
 
+  /** The held design's verdict at the one condition asked, as its row in the corner table reads
+   *  it: the centre's own verdict, else the word of its state. */
+  const POINT_VERDICT: Record<PointState, AnyVerdict | undefined> = {
+    complies: 'compliant',
+    'does-not-comply': 'non-compliant',
+    'no-answer': 'undetermined',
+    'not-run': undefined,
+  };
+  const heldRow = $derived(
+    heldCentre ? (heldCentre.verdict?.verdict ?? POINT_VERDICT[heldCentre.state]) : undefined,
+  );
+  /** Where the design is held, a block whose own requirements hold reads the row's verdict when
+   *  the row does not comply, because the held hardware complies only as a whole. */
+  const takesRow = (c: SheetBlockReport | undefined): boolean =>
+    c?.heldVerdict?.verdict === 'compliant' && heldRow !== undefined && heldRow !== 'compliant';
+  /** A block's verdict as its card shows it. */
+  const cardVerdict = (c: SheetBlockReport | undefined): AnyVerdict | undefined =>
+    takesRow(c) ? heldRow : (c?.verdict ?? c?.heldVerdict)?.verdict;
+
   /** Why a block's verdict is what it is, in the core's words, read in the block's own list; for a
    *  block that was not calculated, its own sheet item's text. */
   const blockLines = (c: SheetBlockReport, within: readonly string[]): readonly Line[] => {
+    if (takesRow(c)) return [[{ kind: 'text', text: CONTROL_HELP.blockTakesRow }]];
     // A block in a sized run carries a design verdict, one where the hardware is held a held
     // verdict; a block that was not calculated carries neither.
     const v = c.verdict ?? c.heldVerdict;
@@ -3351,7 +3381,7 @@
        calculated, and says why in its own item's words. It still renders — its device control is
        how a refusal is fixed. -->
   {@const within = [...names, c?.name ?? block?.name ?? '']}
-  {@const bv = (c?.verdict ?? c?.heldVerdict)?.verdict}
+  {@const bv = cardVerdict(c)}
   {@const look = lookOf(bv)}
   {@const why = c ? blockLines(c, within) : []}
   {@const bkey = `block:${within.join('.')}`}

@@ -65,6 +65,7 @@ import {
   sweepAtCondition,
   worstPointByCheck,
   pointCheck,
+  pointBinding,
   tableAt,
   conditionKeyId,
   conditionKeyOf,
@@ -2488,6 +2489,14 @@ describe('worstPointByCheck — where each check is tightest', () => {
     expect(pointCheck(run, 2)).toEqual({ id: 'e', marginPct: 0.2 });
     // A point that was not measured has no check to report.
     expect(pointCheck(ran('ss', 'held', 'no-answer', -0.9, [], 'off-hull'), 0)).toBeUndefined();
+  });
+
+  it('pointBinding names only a failing check, and only where the point was measured', () => {
+    const run = ran('ss', 'held', 'complies', 0.12, [end('lo', 'does-not-comply', -0.1)]);
+    expect(pointBinding(run, 0)).toBeUndefined();
+    expect(pointBinding(run, 1)).toEqual({ id: 'e', marginPct: -0.1 });
+    // A failing check of a point with no answer is not read.
+    expect(pointBinding(ran('ss', 'held', 'no-answer', -0.9, [], 'off-hull'), 0)).toBeUndefined();
   });
 
   it('lists every check that has a margin, gating or not, a block’s by its path', () => {

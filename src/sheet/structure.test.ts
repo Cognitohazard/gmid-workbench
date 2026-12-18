@@ -356,7 +356,7 @@ describe('under an assumption', () => {
     expect(r.sets.map((s) => s.params)).toEqual([['p:mir_err'], ['p:V_tail']]);
   });
 
-  it('every loop in the library runs through a mirror drain-voltage error: one assumption makes each a chain', () => {
+  it('every loop in the library but the self-bias pair runs through a mirror drain-voltage error: one assumption makes each a chain', () => {
     const looped = [
       'otas/five-transistor-ota.json',
       'multistage/two-stage-miller-ota.json',
@@ -366,6 +366,10 @@ describe('under an assumption', () => {
       'otas/folded-cascode-ota.json',
       'multistage/fd-telescopic-ota.json',
     ];
+    // The beta multiplier's loop is the self-bias loop itself: the loop current sets the width of
+    // the diode device through the mirror error, and the mirror error reads the loop current. No
+    // simplification separates the two, so it is a pair, searched one inside the other.
+    const pairs = ['mirrors-bias/beta-multiplier-bias.json'];
     // The list is the library's: a sheet that comes to loop joins it, or this fails.
     expect(
       loadLibrary()
@@ -376,7 +380,10 @@ describe('under an assumption', () => {
         )
         .map(({ file }) => file)
         .sort(),
-    ).toEqual([...looped].sort());
+    ).toEqual([...looped, ...pairs].sort());
+    for (const file of pairs)
+      for (const mode of ['size', 'verify'] as const)
+        expect(chain(file, mode, ['ideal-mirrors']).map((s) => s.length)).toEqual([2]);
     for (const file of looped)
       for (const mode of ['size', 'verify'] as const) {
         expect(
@@ -411,14 +418,14 @@ const CENSUS: readonly string[] = [
   'applications/ldo-pass-device-error-amp [verify] solved 0; over 0, under 0; loops []; cycles 0; unresolved 0; defaulted 3; order',
   'applications/preamp-latch-comparator [size] solved 0; over 0, under 0; loops []; cycles 0; unresolved 0; defaulted 4; order',
   'applications/preamp-latch-comparator [verify] solved 0; over 0, under 0; loops []; cycles 0; unresolved 0; defaulted 4; order',
-  'applications/sc-settling-to-ota-spec [size] solved 0; over 0, under 0; loops []; cycles 0; unresolved 0; defaulted 3; order',
-  'applications/sc-settling-to-ota-spec [verify] solved 0; over 0, under 0; loops []; cycles 0; unresolved 0; defaulted 3; order',
+  'applications/sc-settling-to-ota-spec [size] solved 1; over 0, under 0; loops []; cycles 0; unresolved 0; defaulted 3; order beta',
+  'applications/sc-settling-to-ota-spec [verify] solved 1; over 0, under 0; loops []; cycles 0; unresolved 0; defaulted 3; order beta',
   'applications/strongarm-comparator [size] solved 0; over 0, under 0; loops []; cycles 0; unresolved 0; defaulted 3; order',
   'applications/strongarm-comparator [verify] solved 0; over 0, under 0; loops []; cycles 0; unresolved 0; defaulted 3; order',
   'applications/track-and-hold-budget [size] solved 0; over 0, under 0; loops []; cycles 0; unresolved 0; defaulted 4; order',
   'applications/track-and-hold-budget [verify] solved 0; over 0, under 0; loops []; cycles 0; unresolved 0; defaulted 4; order',
-  'mirrors-bias/beta-multiplier-bias [size] solved 1; over 0, under 0; loops []; cycles 0; unresolved 0; defaulted 4; order I_bias',
-  'mirrors-bias/beta-multiplier-bias [verify] solved 1; over 0, under 0; loops []; cycles 0; unresolved 0; defaulted 4; order I_bias',
+  'mirrors-bias/beta-multiplier-bias [size] solved 2; over 0, under 0; loops [2]; cycles 0; unresolved 0; defaulted 6; order I_bias+mir_err',
+  'mirrors-bias/beta-multiplier-bias [verify] solved 2; over 0, under 0; loops [2]; cycles 0; unresolved 0; defaulted 6; order I_bias+mir_err',
   'mirrors-bias/cascode-current-mirror [size] solved 1; over 0, under 0; loops []; cycles 0; unresolved 0; defaulted 5; order k_x',
   'mirrors-bias/cascode-current-mirror [verify] solved 1; over 0, under 0; loops []; cycles 0; unresolved 0; defaulted 5; order k_x',
   'mirrors-bias/degenerated-current-mirror [size] solved 1; over 0, under 0; loops []; cycles 0; unresolved 0; defaulted 4; order k_s',

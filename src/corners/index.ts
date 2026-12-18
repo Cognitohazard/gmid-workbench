@@ -1792,6 +1792,19 @@ export function pointCheck(
   return c && { id: c.id, marginPct: clampMargin(c.marginPct) };
 }
 
+/**
+ * The check that breaks one point of a run: its worst failing hard check, read where pointCheck
+ * reads one, so `undefined` where the point was not measured or no hard check fails there.
+ */
+export function pointBinding(
+  run: ConditionRun,
+  index: number,
+): { id: string; marginPct: number } | undefined {
+  const m = measuredPoints([run]).find((p) => p.point === run.points[index]);
+  const c = m && bindingCheck(m.at);
+  return c && { id: c.id, marginPct: clampMargin(c.marginPct) };
+}
+
 /** Where one check comes closest to failing, or fails worst, over every measured point. */
 export interface CheckWorstPoint {
   /** The check's tree key: its id on the sheet itself, `block.id` for a block's check. */
