@@ -57,7 +57,8 @@ rule for it, the motivation is a decision of this guide.
 3. **The designer must be able to read the answer at a glance.** The design loop runs from the
    tables with no simulator, so a designer changes a value and reads the result again and again.
    This comes from the opening of `CLAUDE.md`. So each number sits beside the thing that it
-   describes, and each row stays one line. The explanation of a row is one click away.
+   describes. Each row has one main line with its name, its value and its state. A second line can
+   give detail in full, and the explanation of a row is one click away.
 
 4. **Nothing is hidden from the designer.** Characterization data is often under a non-disclosure
    agreement, so the designer must see what the app stores. The designer must also see what the app
@@ -90,9 +91,11 @@ These rules apply to every screen.
 **Put each number beside the thing that it describes.** A value shows in its own row or field, with
 its unit. You then never look for its name in a different place.
 
-**Keep the explanation one click away.** A row stays one line. The sentence that explains the row
-opens from a `why` button (`Why.svelte`, `.swhy`, `.cwhy`). The reason for an undetermined result is
-always a sentence, because no picture can say why a search found no root.
+**Keep the explanation one click away.** A row has one main line, which holds its name, its value
+and its state. A second line can give the detail that you act on, for example the worst condition of
+a check. No line cuts its text with an ellipsis. The sentence that explains the row opens from a
+`why` button (`Why.svelte`, `.swhy`, `.cwhy`). The reason for an undetermined result is always a
+sentence, because no picture can say why a search found no root.
 
 **Use the status colours only for a state.** Each of the four status colours marks one kind of
 state:
