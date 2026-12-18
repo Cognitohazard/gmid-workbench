@@ -11,7 +11,8 @@ import {
 // The process switch in the header. Every table here is the synthetic demo device, declared under
 // three process namespaces by global-setup: demo_a (nmos_demo at tt and ss, a signed pmos_demo),
 // demo_b (nmos_demo and pmos_demo at half the current, and a second NMOS, nmos_demo_hv), and
-// demo_c (one NMOS, nmos_c, characterized only from 1 µm to 4 µm, and no PMOS).
+// demo_c (one NMOS, nmos_c, characterized only from 1 µm to 4 µm, and no PMOS). demo_d holds
+// nmos_demo at typical and slow and pmos_demo at typical: its corners have other names.
 
 const FIX = 'e2e/fixtures';
 const A = ['proc-a-nmos', 'proc-a-nmos-ss', 'proc-a-pmos'];
@@ -502,14 +503,16 @@ test('before the switch: listed in the popover; no device to move to: refused wi
   await expect(pop(page).locator('[data-switch-confirm]')).toHaveAttribute('aria-disabled', 'true');
 });
 
-test('a block bound to one table stays where it is', async ({ page }) => {
+test('a block bound to one table moves with its device, and switches back to that table', async ({
+  page,
+}) => {
   await page.goto('/');
   await load(page, ...A, 'proc-b-nmos', 'proc-b-pmos');
   await addSheet(page);
   await pickSheet(page.locator('.grid .panel').last(), '5T OTA');
   // A document written before bindings named devices stores the raw table uid: patch the saved
   // layout to that shape for the ld block (index 5).
-  const pinned = await page.evaluate(() => {
+  const uid = await page.evaluate(() => {
     const reg = JSON.parse(localStorage.getItem('gmid.devreg') ?? '{}') as { order?: string[] };
     const uid = (reg.order ?? []).find((u) => u.startsWith('pmos_demo'));
     if (!uid) return null;
@@ -522,14 +525,141 @@ test('a block bound to one table stays where it is', async ({ page }) => {
     localStorage.setItem('gmid.dash.v4', JSON.stringify(dash));
     return uid;
   });
-  expect(pinned).toBeTruthy();
+  expect(uid).toBeTruthy();
   await page.reload();
   const sp = page.locator('.grid .panel').last();
   const before = await block(sp, 'ld').locator('.dsel').inputValue();
 
   await process(page, 'demo_b').click();
-  await expect(banner(page)).toContainText('ld stays (pinned to a table of demo_a)');
+  await expect(banner(page)).toContainText('PMOS pmos_demo → pmos_demo (the only PMOS; 1 block)');
+  await expect(banner(page)).not.toContainText('stays');
+  await expect(block(sp, 'ld').locator('.dsel option:checked')).toHaveText('pmos_demo · demo_b');
+  await expect(sp.getByText('mixes two processes')).toHaveCount(0);
+
+  await page.locator('[data-switch-back]').click();
   expect(await block(sp, 'ld').locator('.dsel').inputValue()).toBe(before);
+});
+
+test('a block bound to a device of a third process stays, and its sheet warns', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await load(page, ...A, 'proc-b-nmos', 'proc-b-pmos', 'proc-c-pmos');
+  await addSheet(page);
+  const sp = page.locator('.grid .panel').last();
+  await pickSheet(sp, '5T OTA');
+  const sel = block(sp, 'ld').locator('.dsel');
+  const value = await sel
+    .locator('option')
+    .evaluateAll((os) =>
+      os.map((o) => (o as HTMLOptionElement).value).find((v) => v.includes('"demo_c","pmos_demo"')),
+    );
+  await sel.selectOption(value!);
+  // Already on demo_a the design reads two processes, and the result says so.
+  await expect(sp.getByText(/block "ld" reads pmos_demo of process demo_c/).first()).toBeVisible();
+
+  await process(page, 'demo_b').click();
+  await expect(banner(page)).toContainText(
+    'ld stays on demo_c, so its sheet warns that the design mixes processes',
+  );
+  await expect(sel.locator('option:checked')).toHaveText('pmos_demo · demo_c');
+  await expect(
+    sp
+      .getByText(/the sheet's device is of process demo_b, so the design mixes two processes/)
+      .first(),
+  ).toBeVisible();
+});
+
+test('a corner the new process names differently is matched by the pick, remembered', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await load(page, ...A, 'proc-d-nmos', 'proc-d-nmos-slow', 'proc-d-pmos');
+  await otaOnPmos(page);
+  const corners = page.locator('.grid .panel').last().locator('[data-corners]');
+  await corners.locator('[data-corner-conditions] [data-mode="chosen"]').click();
+  await corners.locator('[data-corner-condition="ss@-40"] input').check();
+
+  // demo_d names neither tt nor ss, so the switch asks, and matches nothing until a pick is made.
+  await process(page, 'demo_d').click();
+  await expect(pop(page)).toBeVisible();
+  const tt = pop(page).locator('[data-switch-condition="tt"]');
+  const ss = pop(page).locator('[data-switch-condition="ss"]');
+  await expect(tt).toContainText('pick one');
+  // A pick renames text only, so each corner is offered the one at its own temperature.
+  await expect(tt.locator('label.opt')).toHaveText([
+    'typical',
+    'no match: the conditions with tt leave the selection',
+  ]);
+  await expect(ss.locator('[data-switch-match]')).toHaveCount(2);
+  await expect(ss.locator('[data-switch-match="slow"]')).toHaveCount(1);
+  await expect(pop(page).locator('[data-switch-confirm]')).toHaveAttribute('aria-disabled', 'true');
+  await expect(pop(page).locator('[data-switch-blocked]')).toContainText(
+    'Pick a match for corner tt, corner ss, or no match.',
+  );
+  await tt.locator('[data-switch-match="typical"]').check();
+  await ss.locator('[data-switch-match="slow"]').check();
+  await expect(pop(page).locator('[data-switch-conditions]')).not.toContainText('no match');
+  await pop(page).locator('[data-switch-confirm]').click();
+
+  // The active table and the chosen conditions move to their matches.
+  await expect(banner(page)).toContainText('corner tt → typical (your pick)');
+  await expect(banner(page)).toContainText('corner ss → slow (your pick)');
+  await expect(banner(page)).toContainText('Remembered for demo_a → demo_d');
+  await expect(page.locator('[data-header-conditions] .chip.on')).toHaveText('typical · 27 °C');
+  await expect(corners.locator('[data-corner-condition="slow@-40"] input')).toBeChecked();
+  await expect(banner(page)).not.toContainText('Dropped');
+  // demo_d holds pmos_demo at typical only: at slow the loads read no table, so that condition is
+  // not evaluated, and the panel names the block whose device lacks it.
+  const sp = page.locator('.grid .panel').last();
+  await expect(
+    sp.getByText(/block "ldr": "pmos_demo" is not characterized at slow/).first(),
+  ).toBeAttached();
+
+  // The pick is stored data, and the next switch takes it without a question.
+  await openSettings(page, 'stored');
+  await expect(page.locator('[data-remembered-pair="demo_a → demo_d"]')).toContainText(
+    'tt → typical',
+  );
+  await closeSettings(page);
+  await page.locator('[data-switch-back]').click();
+  await expect(corners.locator('[data-corner-condition="ss@-40"] input')).toBeChecked();
+  await process(page, 'demo_d').click();
+  await expect(pop(page)).toHaveCount(0);
+  await expect(banner(page)).toContainText('corner tt → typical (remembered pick)');
+});
+
+test('a condition with no match leaves the selection, and the banner names it', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await load(page, ...A, 'proc-d-nmos', 'proc-d-nmos-slow', 'proc-d-pmos');
+  await otaOnPmos(page);
+  const corners = page.locator('.grid .panel').last().locator('[data-corners]');
+  await corners.locator('[data-corner-conditions] [data-mode="chosen"]').click();
+  await corners.locator('[data-corner-condition="ss@-40"] input').check();
+  // The bench reads ss: with no match for it, the active table cannot follow.
+  await page.locator('[data-header-conditions] [data-condition]', { hasText: 'ss' }).click();
+
+  await process(page, 'demo_d').click();
+  const pick = (v: string, m: string) =>
+    pop(page).locator(`[data-switch-condition="${v}"] [data-switch-match="${m}"]`);
+  await pick('tt', 'typical').check();
+  await pick('ss', 'none').check();
+  await expect(pop(page).locator('[data-switch-conditions]')).toContainText(
+    'ss · −40 °C has no match there.',
+  );
+  await pop(page).locator('[data-switch-remember]').uncheck();
+  await pop(page).locator('[data-switch-confirm]').click();
+  await expect(banner(page)).toContainText('corner ss → no match (your pick)');
+  await expect(banner(page).locator('[data-switch-unmatched]')).toContainText(
+    'demo_d holds no match for the active condition, ss · −40 °C, so the bench shows nmos_demo at typical.',
+  );
+  await expect(banner(page)).toContainText(
+    'Dropped ss · −40 °C from the conditions the bench checks',
+  );
+  await expect(corners.locator('[data-corner-condition="ss@-40"]')).toHaveCount(0);
+  await expect(corners.locator('[data-corner-condition="slow@-40"] input')).not.toBeChecked();
 });
 
 test('the chosen conditions keep only those the new process holds, and come back', async ({

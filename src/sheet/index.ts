@@ -37,7 +37,13 @@ import type {
 import { dcInputs, validateSheet } from './validate';
 import { lineText, verdictText } from './describe';
 import { formatOf } from './nodes';
-import { evaluateSheet, inheritedPolarityWarnings, withVerdict, type DeviceResolver } from './eval';
+import {
+  evaluateSheet,
+  inheritedPolarityWarnings,
+  mixedProcessWarnings,
+  withVerdict,
+  type DeviceResolver,
+} from './eval';
 import {
   aboutTheSheet,
   blockLists,
@@ -209,7 +215,11 @@ export function runSheet(
   });
   // A block sized on a table of the other polarity is a fact of the document and its binding,
   // said once for the run rather than by every evaluation inside it (see inheritedPolarityWarnings).
-  const bound = inheritedPolarityWarnings(r.doc, table, resolveDevice);
+  // So is a block bound to a device of another process (mixedProcessWarnings).
+  const bound = [
+    ...inheritedPolarityWarnings(r.doc, table, resolveDevice),
+    ...mixedProcessWarnings(r.doc, table, resolveDevice),
+  ];
   // What validation found is on the items too, each on the entry it names: a finding about one
   // range end on the sheet item of that end's own list, which an end that was not run has too.
   // A finding about the operating axes is about every corner they span.

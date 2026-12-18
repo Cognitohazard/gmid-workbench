@@ -105,6 +105,7 @@ import {
   dcInputs,
   evaluateSheet,
   inheritedPolarityWarnings,
+  mixedProcessWarnings,
   limitingCheck,
   namedBindings,
   outsideIn,
@@ -1300,8 +1301,12 @@ function runPrepared(
     ...(operatingPoint ? { operatingPoint: true } : {}),
   });
   // As runSheet does: a block sized on a table of the other polarity is said once for this run,
-  // with the tables this condition binds (see inheritedPolarityWarnings).
-  const bound = inheritedPolarityWarnings(doc, primary, resolve);
+  // with the tables this condition binds (see inheritedPolarityWarnings); so is a block bound to a
+  // device of another process (mixedProcessWarnings).
+  const bound = [
+    ...inheritedPolarityWarnings(doc, primary, resolve),
+    ...mixedProcessWarnings(doc, primary, resolve),
+  ];
   const result: SheetResult = {
     ...withValidation([...prepared.warnings, ...bound], evaluated),
     assumptions: [...prepared.assumptions],
