@@ -429,10 +429,16 @@ simulator's own:
   (gm 1.71×), and up to 1.87× across a gate sweep — worst in moderate inversion, at
   gm/ID 18.5 — falling to 0.99× at VGS = 1.8 V. Realized as 26 fingers of 0.991 µm the
   same width tracks the table to 0.2 % on id and 0.1 % on gm, and stays within 0.25 %
-  of the copies across the sweep. **Realize table-derived W as N fingers of the
-  characterization width.** A multi-finger instance needs `.option wnflag=1` (as the
-  deck sets) or the `ngbehavior=hsa` compatibility mode: ngspice-42 otherwise picks the
-  model bin from the total width and stops with `u0 … is not positive`.
+  of the copies across the sweep. **Realize table-derived W as m copies in parallel of
+  W/m**, where m is W over the characterization width, rounded to a whole number and at
+  least 1. The Sizer and the SPICE export write this form (`m=` on each card). At a whole
+  multiple it is the characterized device itself, and it needs no simulator option. A
+  multi-finger instance (`nf` above 1) tracks the table as well, but needs
+  `.option wnflag=1` (as the deck sets) or the `ngbehavior=hsa` compatibility mode:
+  ngspice-42 otherwise picks the model bin from the total width and stops with
+  `u0 … is not positive`. At a width that is not a whole multiple, each copy is a little
+  wider or narrower than the table width. On sky130 at L = 0.15 µm that costs up to
+  2.4 % of drain current below threshold, at 7.3 µm.
 - **A current-biased circuit absorbs most of what is left.** Replacing the fractional
   multipliers in the OTA decks with whole fingers nearest 1 µm (`W=2.5031 nf=3`,
   `W=1.7808 nf=2`, `W=2.5797 nf=3`, plus `.option wnflag=1`) leaves every current, gm,
