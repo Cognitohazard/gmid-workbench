@@ -1,9 +1,12 @@
 # Contributing
 
+The project does not accept pull requests from outside contributors. This document sets how the
+maintainer's own changes reach `main`, whether the maintainer or a coding agent writes them.
+
 This document sets how a change reaches `main`: what an author checks before asking for review,
 which reviews a change needs, what continuous integration (CI) runs, and how reviewed changes are
-integrated in batches. It applies to every contributor, human or automated. Where it and an older
-note disagree, this document is right.
+integrated in batches. It applies to every author of a change, human or automated. Where it and an
+older note disagree, this document is right.
 
 The goal is simple: `main` is always green on the full test suite, every change on it has been
 reviewed, and the cost of running the full suite is paid once per batch rather than once per
