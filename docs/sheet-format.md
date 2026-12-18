@@ -649,7 +649,7 @@ every name an expression reads must resolve. The analysis is the one that orders
 point, at each range end and other condition (on the design as it is held there), and in each block,
 where the block is evaluated.
 
-It reports five problems, each with its fix:
+It reports six problems, each with its fix:
 
 - **a name nothing defines**: a name an equation or a solved relation reads that is no parameter,
   equation or block output of the sheet, no quantity of its device, no column of the table the
@@ -657,6 +657,9 @@ It reports five problems, each with its fix:
 - **a loop of definitions**: equations that are defined in terms of each other, which no forward
   evaluation computes;
 - **a relation left over**: more relations pin a set of solved parameters than the set has;
+- **a parameter declared twice**: two entries of one `params` list have the same `name`. The
+  engine does not choose one of the values, so the parameter and everything that reads it are
+  withheld. The finding gives the position of each entry in the list;
 - **a parameter nothing determines**: a solved parameter whose relation does not move with it. The
   analysis reads a device one quantity at a time, so it finds this where validation, which reads a
   device whole, does not: with gm/ID given, a current solved against the gate-source voltage reads

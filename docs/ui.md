@@ -330,6 +330,12 @@ there, so each row names its own axes, as in `✗ 0 of 3 CM_dc corners comply` (
 table declares its ARIA roles (`ROLE` in `SheetPanel.svelte`), so a screen reader still reads a
 restyled table as a table.
 
+When you check the design at one condition and it is sized at another, the block cards show that
+held design. A block card never reads compliant while the corner row does not. A block whose own
+requirements hold then shows the verdict of the row, and its card says why (`cardVerdict` in
+`SheetPanel.svelte`). The held hardware complies only as a whole, so a block cannot comply by
+itself.
+
 The `Check at` control selects the conditions at which the panel checks the design. Its three
 options are the sizing condition, the conditions that you choose, and all conditions. It is a
 segmented control. If you load only one condition, the other options stay in place but disabled,
@@ -373,6 +379,10 @@ the colormap. A hover names the cell. An ink outline marks the cell nearest the 
 the key under the map names that outline (`designCell`). No cell has the outline when the design
 lies outside the plane. A click writes the two values of the cell into the sheet, and a line under
 the map then offers to undo that change.
+
+The caption under the map names each requirement that fails in a decided cell. An undetermined cell
+has no requirement known to fail, so it names none. When the plane has undetermined cells and no
+decided cell fails, the caption says both.
 
 ### Viewer charts
 
@@ -503,6 +513,10 @@ relative change of its row.
 - `SensitivityView.svelte` ranks the choices by how far a step moves the margin of the tightest
   requirement. Its first column, Probe, selects the rows. A row that you clear stays on the screen,
   faint, so you can select it again.
+
+The ranking and the device-property table run only on a design whose verdict is decided. When the
+verdict is undetermined, no design stands to step around, so both buttons stay in place, cannot be
+used, and give that reason (`analysisUndetermined` in `help.ts`).
 
 The Sensitivity view also gives, for the tightest requirement, the change of its margin for one step
 up of each choice. Its head gives the unit, as in `margin (V), +1 %`. The whole column uses one SI
