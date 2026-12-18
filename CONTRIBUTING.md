@@ -51,6 +51,12 @@ at 1280 px and 400 px wide, each beside the mock it implements. Screenshots use 
 device or open-PDK tables only; characterization data from a foundry never appears in a screenshot,
 a test or a commit.
 
+Put the screenshots of one pull request on one private review page. Each round of fixes replaces
+the screenshots on that page, and the page keeps its address. To keep the address, publish the page
+again with that address. Do not publish a screenshot as a page of its own. The pull request is
+public, so it does not link the review page. The author gives the address to the design reviewer
+and the integrator.
+
 ### The light lane
 
 A change to the user interface alone takes the light lane. It touches only `web/src/` and the
@@ -89,7 +95,9 @@ Every pull request is reviewed before it is integrated.
   found. A claim the reviewer disproves is corrected in the description, not only in the code.
 - **Design review, for changes to the user interface.** The design reviewer compares the
   screenshots with the mocks for layout, appearance and wording. A difference is accepted only when
-  it follows the principle of the mock; otherwise it is a must-fix.
+  it follows the principle of the mock; otherwise it is a must-fix. The design reviewer can take
+  more screenshots from the head of the branch. These screenshots stay with the reviewer and are not
+  published.
 
 A pull request is **ready to integrate** when its reviews have no open must-fix, the quick tier is
 green on its head, and its description reports the local runs of section 1.
@@ -144,6 +152,9 @@ time. A high-risk change may be integrated first or alone, so that a failure poi
     without it, and the pull request returns to its author with the failure;
   - a failure of the infrastructure (the runner, the network, a service the change does not touch)
     allows one re-run of the failed jobs. A second failure is treated as real.
+
+**Review pages.** When a pull request lands, or its author drops it, the integrator deletes its
+review page (section 1). The page stays only when the maintainer asks to keep it.
 
 ## 5. `main` stays green
 
