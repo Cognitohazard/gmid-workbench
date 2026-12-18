@@ -26,9 +26,11 @@ searches the library of sheets for a circuit that meets your specification.
 The sheet panel starts with the verdict. The four verdicts are feasible, non-compliant, infeasible
 and undetermined, and `CLAUDE.md` defines each one. The engine can also check a held design, which
 is a design with fixed sizes, at a different condition. That check gives its own verdict, for
-example compliant when each requirement holds at that condition. Under the verdict, the panel shows
-the checks, the corners, the margin chart and the node voltages. Three more tables show how the
-results move when one value changes.
+example compliant when each requirement holds at that condition. Under the verdict, four tabs divide
+the panel. The Design tab has two columns. The design column holds the choices, and
+the result column holds the checks and the corners. The Sweep tab holds the margin chart and the
+map. The Sensitivity tab holds three tables that show how the results move when one value changes.
+The Details tab holds the values, the node voltages, the operating points and the notes.
 
 ## The motivations behind the decisions
 
@@ -55,7 +57,8 @@ rule for it, the motivation is a decision of this guide.
 3. **The designer must be able to read the answer at a glance.** The design loop runs from the
    tables with no simulator, so a designer changes a value and reads the result again and again.
    This comes from the opening of `CLAUDE.md`. So each number sits beside the thing that it
-   describes, and each row stays one line. The explanation of a row is one click away.
+   describes. Each row has one main line with its name, its value and its state. A second line can
+   give detail in full, and the explanation of a row is one click away.
 
 4. **Nothing is hidden from the designer.** Characterization data is often under a non-disclosure
    agreement, so the designer must see what the app stores. The designer must also see what the app
@@ -88,9 +91,11 @@ These rules apply to every screen.
 **Put each number beside the thing that it describes.** A value shows in its own row or field, with
 its unit. You then never look for its name in a different place.
 
-**Keep the explanation one click away.** A row stays one line. The sentence that explains the row
-opens from a `why` button (`Why.svelte`, `.swhy`, `.cwhy`). The reason for an undetermined result is
-always a sentence, because no picture can say why a search found no root.
+**Keep the explanation one click away.** A row has one main line, which holds its name, its value
+and its state. A second line can give the detail that you act on, for example the worst condition of
+a check. No line cuts its text with an ellipsis. The sentence that explains the row opens from a
+`why` button (`Why.svelte`, `.swhy`, `.cwhy`). The reason for an undetermined result is always a
+sentence, because no picture can say why a search found no root.
 
 **Use the status colours only for a state.** Each of the four status colours marks one kind of
 state:
@@ -250,12 +255,16 @@ decides the verdict. The colour of the left edge shows the group. Each row shows
 signed percentage and as a bar (`.bar`). The bar grows from a zero mark, and it stops at −100 % and
 at 100 %.
 
-The verdict sentence is the first line of the sheet panel (`.sverdict` in `SheetPanel.svelte`). It
-gives the verdict, the condition where the engine checked the design, and the reason in the words of
-the engine. It starts with the verdict and never with the label of a check. For a feasible design,
-the sentence names the tightest requirement, with its value, its limit and its margin. That
-requirement tells you how much room the design has left. The sentence does not name a physical limit
-there.
+The main line of a check row has four cells: the name, the value and the limit, the margin and the
+bar. A second line under it gives the relation and the worst condition in full. Text in a check row
+never ends in an ellipsis, because a cut relation hides the number that the row checks.
+
+The verdict sentence is the line under the head row of the sheet panel (`.sverdict` in
+`SheetPanel.svelte`). It gives the verdict, the condition where the engine checked the design, and
+the reason in the words of the engine. It starts with the verdict and never with the label of a
+check. For a feasible design, the sentence names the tightest requirement, with its value, its limit
+and its margin. That requirement tells you how much room the design has left. The sentence does not
+name a physical limit there.
 
 If a corner is undetermined, the sentence names the corner and gives its reason, because one open
 corner leaves the result unknown. Only the first line shows. The other lines open from `why`, so the
@@ -272,6 +281,29 @@ can tell them apart without colour:
 - `.v-open` shows ? with a grey dashed border for an undetermined result, because the result is an
   open question and not a warning.
 - `.v-none` shows — for a result that the engine did not calculate.
+
+### The sheet panel
+
+The head row holds the sheet selector, the title, the verdict badge, the count of compliant corners,
+the Export menu and Close. The verdict sentence comes next, and the tabs follow it. These three stay
+at the top of the sheet's scroll box, so the verdict is in view in every tab, at every width and at
+any scroll. The warnings and the prompts for missing tables come under the tabs, above the content
+of each tab.
+
+Four tabs divide the rest of the panel:
+
+- Design holds the design column and the result column. The design column has the choices first,
+  then the targets, the spec, the simplification, the operating range and the composed blocks. The
+  result column has the condition controls, the checks, the corners, the wiring line, the noise
+  source and the current that each held node delivers.
+- Sweep holds the sweep control, the margin chart and the map in two dimensions.
+- Sensitivity holds the ranking first, then the results by choice and the results by device
+  property.
+- Details holds the values, the node voltages, the operating point of each device, the notes and the
+  description.
+
+Each tab label shows the state of its tab after a dot, for example "Sweep · input CM" or
+"Details · 6 notes". So you can see what a hidden tab holds without opening it.
 
 ### Corners
 
@@ -541,9 +573,9 @@ each such block, for that block alone. A binding that you wrote is never replace
 
 ### The simplified circuit
 
-The control that declares a simplification sits right after the verdict line. The report gives the
-declaration the same label, from one constant in the core. The simplified report
-(`SimplifiedReport.svelte`) is its own panel, under the checks and the node voltages. It has a
+The control that declares a simplification sits in the design column, after the spec. The report
+gives the declaration the same label, from one constant in the core. The simplified report
+(`SimplifiedReport.svelte`) is its own panel in the result column, under the checks. It has a
 dotted `--sim` border, and its heading has the `--sim-tint` ground. Only the values of the
 simplified circuit are italic and marked ≈. The values of the full circuit stay upright.
 
@@ -556,6 +588,10 @@ itself. After the declaration, an `info` banner says what changed and offers Und
 until the next change to the sheet.
 
 ### Export, empty screens, import and settings
+
+Copy results and the SPICE export share one Export menu in the head row of the sheet panel
+(`[data-export-menu]`), because both take the result out of the app. Below a panel width of 64 rem,
+the menu is labelled More.
 
 The SPICE export refuses a design that is infeasible, undetermined or withheld. It then quotes the
 reason that the engine gave (`SpiceExport.svelte`). The Copy and Download buttons stay focusable,
@@ -618,10 +654,18 @@ stay on the first row. At 600 px and below, the header has two rows. The first r
 Load and the process, and the second row holds the chips. At that width, the header labels hide but
 keep their accessible names. A menu then spans the window, so it never opens past the right edge.
 
-Each panel sets its layout from its own width, with container queries. The width of a panel changes
+Each panel sets its layout from its own width, with container queries. In the sheet panel, each
+column of the Design tab is a container of its own, so a table in the result column takes its
+narrow form when the column is narrow. The width of a panel changes
 with the window, the grid and the font settings. For example, the Sizer uses two columns from a
-width of 40 rem. The Sheets view shows one sheet at a time, which you select by its title. The
-Viewer holds only charts.
+width of 40 rem. The Viewer holds only charts.
+
+The Sheets view shows one sheet at a time, which you select by its title. The sheet has its own
+scroll box, so the page itself never scrolls and the tabs of the views stay in place. From a sheet
+panel width of 64 rem, the Design tab shows the design column and the result column side by side.
+The result column is sticky under the tabs. When the result is taller than the window, the result column scrolls by
+itself, so the checks stay beside the choices that you change. Below 64 rem, a Design and Result
+switch under the tabs shows one column at a time.
 
 A layout that the browser stored can hold sheets in its tabs. On load, those sheets move to the
 Sheets view in the order of the tabs (`sanitizeDashboard` in `dashboard.ts`). They come after the

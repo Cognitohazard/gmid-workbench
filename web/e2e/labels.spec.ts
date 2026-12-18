@@ -14,6 +14,7 @@ import {
   selectCondition,
   selectTable,
   splitAcrossLines,
+  sheetTab,
 } from './helpers';
 
 async function fiveT(page: Page) {
@@ -36,13 +37,13 @@ test('sheet panel: checks, fields and warnings read in the designer’s words', 
   // A check whose left side is a formula reads as its label against its limit; the whole relation
   // opens with its note, on a click.
   const sat = sp.locator('.srules tr:has([data-note-toggle="input-sat-margin"])');
-  await expect(sat.locator('td.rel')).toHaveText('input headroom ≥ 100\u00a0mV');
+  await expect(sp.locator('[data-check-sub="input-sat-margin"] .rrel')).toHaveText(
+    'input headroom ≥ 100\u00a0mV',
+  );
   await sat.locator('[data-note-toggle="input-sat-margin"]').click();
   await expect(sp.locator('[data-note="input-sat-margin"]')).toContainText('relation min(');
   // A check over a name reads as written.
-  await expect(sp.locator('.srules tr:has([data-note-toggle="gain-spec"]) td.rel')).toHaveText(
-    /^Av ≥ Av/,
-  );
+  await expect(sp.locator('[data-check-sub="gain-spec"] .rrel')).toHaveText(/^Av ≥ Av/);
 
   // A field shows its value with the prefix only; its label carries the unit.
   await expect(sp.locator('.svar[data-param="CL"] .num')).toHaveValue('2 p');
@@ -74,6 +75,7 @@ test('sensitivity: the margin column names its unit and reads one way; values ca
   await page.goto('/');
   await loadDemoPair(page);
   const sp = await fiveT(page);
+  await sheetTab(sp, 'sensitivity');
   await sp.getByRole('button', { name: 'sensitivities' }).click();
   const sens = sp.locator('[data-sensitivity-view]');
   await expect(sens).toBeVisible({ timeout: 60_000 });
@@ -258,6 +260,7 @@ test('device properties: at 400 px the table scrolls inside its own box and the 
   await page.goto('/');
   await loadDemoPair(page);
   const sp = await fiveT(page);
+  await sheetTab(sp, 'sensitivity');
   await sp.getByRole('button', { name: 'sensitivities' }).click();
   await expect(sp.locator('[data-sensitivity-view]')).toBeVisible({ timeout: 60_000 });
   await sp.locator('[data-properties-button]').click();
