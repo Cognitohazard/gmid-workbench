@@ -560,7 +560,7 @@ test('a block bound to a device of a third process stays, and its sheet warns', 
 
   await process(page, 'demo_b').click();
   await expect(banner(page)).toContainText(
-    'ld stays on demo_c, so its sheet warns that the design mixes processes',
+    'ld stays on demo_c, and its sheet warns that the design mixes processes',
   );
   await expect(sel.locator('option:checked')).toHaveText('pmos_demo · demo_c');
   await expect(
