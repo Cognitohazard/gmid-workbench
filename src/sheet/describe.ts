@@ -1624,6 +1624,7 @@ function notDeterminedText(d: NotDeterminedData, ref?: ItemRef): Line[] {
     case 'cycle':
     case 'unresolved':
     case 'wiring':
+    case 'duplicate':
       return [head, ...(d.structure ?? []).flatMap(structureLines)];
     case 'netlist':
       // A selector its tables contradict, alone, opens with what is wrong rather than the
@@ -1683,6 +1684,10 @@ function structureFix(f: StructureFinding): Line {
       return f.relations.length > 2
         ? t`Remove one of ${names(f.relations, 'and')}, or write one of them in terms of the others.`
         : t`Remove ${names(f.relations, 'or')}, or write one of them in terms of the other.`;
+    case 'duplicate':
+      return (f.places?.length ?? 0) > 2
+        ? t`Keep one declaration of ${names(f.names, 'and')}, and remove or rename the others.`
+        : t`Keep one declaration of ${names(f.names, 'and')}, and remove or rename the other.`;
   }
 }
 
@@ -1710,6 +1715,11 @@ function structureLines(p: StructureFinding): Line[] {
           : t`${names} is defined in terms of itself.`;
       case 'wiring':
         return t`The wiring sets a node voltage on the loop through ${names} twice.`;
+      case 'duplicate': {
+        const at = p.places ?? [];
+        const count = at.length === 2 ? 'twice' : `${at.length} times`;
+        return t`The params list declares ${names} ${count}, at positions ${andList(at.map(String))}, so no one value is the value of ${names}.`;
+      }
     }
   })();
   // The loop's statements, on a line of their own: what closes it, and why no search can help.
@@ -2465,6 +2475,7 @@ function notDeterminedFix(d: NotDeterminedData, at: readonly string[] = []): Lin
     case 'cycle':
     case 'unresolved':
     case 'wiring':
+    case 'duplicate':
       return d.structure?.length === 1 ? structureFix(d.structure[0]) : undefined;
   }
 }

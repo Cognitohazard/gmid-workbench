@@ -96,6 +96,7 @@ import {
 } from './structure';
 import {
   STRUCTURE,
+  duplicateParams,
   readingSolved,
   structureGate,
   type StructureGate,
@@ -2327,8 +2328,10 @@ function structureGateOf(node: NodeRef, refused: readonly string[]): StructureGa
       unresolved: report.unresolved.filter((q) => !docless.some((pre) => q.startsWith(pre))),
     };
   const wiring = wiringFindings(node);
+  const duplicates = duplicateParams(doc.params);
   // The common case, every library sheet: nothing to find.
   if (
+    !duplicates.length &&
     !report.unresolved.length &&
     !report.cycles.length &&
     !report.over.length &&
@@ -2343,6 +2346,7 @@ function structureGateOf(node: NodeRef, refused: readonly string[]): StructureGa
     // A param a run pins is no unknown of that run: it takes its value as a typed one does.
     pinned: Object.keys(node.pinned ?? {}),
     refused,
+    duplicates,
   });
   const problems = [...gate.problems, ...wiring];
   return problems.length ? { ...gate, problems } : undefined;
@@ -5812,7 +5816,7 @@ function solveNode(given: NodeRef): SheetResult {
       ...failOn(
         structureCause(
           gate.problems,
-          doc.params.filter((p) => gate.params.has(p.name)).map((p) => p.name),
+          [...new Set(doc.params.map((p) => p.name))].filter((n) => gate.params.has(n)),
         ),
       ),
     });
