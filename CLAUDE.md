@@ -58,9 +58,22 @@ A UI change follows `docs/ui.md`, the list of the decisions about the user inter
 - `qa/` — checks of data quality, and the sign canonicalization for PMOS
 - `series/` — prepares families of curves for charts. `demo/` — synthetic EKV device. `units/` — engineering notation
 
-`docs/terms.md` gives the meaning of each project term, with its word on the screen and its key in the sheet file.
-
 `web/src/` has `App.svelte`, the main layout of the app, and `chart.ts`, the uPlot `ChartAdapter` that the project owns.
+
+## Where each kind of fact is written
+
+Each kind of fact is written in one file. Other files link to that file and do not repeat the fact, because a copy can drift from the original. When you add a fact, put it in the file for its kind:
+
+- `README.md` — the vision and the planned tool, for a circuit designer
+- `CLAUDE.md` — the architecture rules and the writing rules
+- `CONTRIBUTING.md` — the checks, the reviews and the CI runs that bring a change to `main`
+- `docs/sheet-format.md` — how to write each key of a sheet, and what the engine does with it
+- `docs/terms.md` — the meaning of each project term, with its word on the screen and its key in the sheet file
+- `docs/ui.md` — the decisions about the user interface, the design language and the rules for text on the screen
+- `docs/mostab-format.md` — the CSV format of the device tables
+- `src/namespace.ts` — the one definition of each derived quantity
+
+The calls, the rulings, the roadmap and the known faults are on the private direction page. The reasons for each decision are on the private tour. Neither page is in the repository, so a committed file never repeats what they hold.
 
 ## Architecture rules (do not break these)
 
