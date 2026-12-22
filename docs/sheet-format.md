@@ -325,7 +325,8 @@ wherever the device is read:
 - **In a sweep**, a sample with a read beyond the table carries its records (`outside[i]`); the
   margins that read the device are `null` there, the sample is never part of a passing window, and a
   window that ends at such a sample says so (`belowOutside` / `aboveOutside`) instead of naming a
-  failing check. A 2-D sweep marks each cell the same way.
+  failing check. A 2-D sweep marks each cell the same way. The sample's `stops` entry names the
+  device as the cause.
 - **In a sensitivity**, a probe that reads beyond the table is not used; the entry says so in
   `error` and carries the records in `outside`. Where one side of a central difference is beyond
   the table, the choice is differenced on the other side if both of its probes stay on the table. A
@@ -2591,14 +2592,23 @@ check holds (on a corner-check sweep, where the sized design complies). An edge 
 samples is located by halving the gap between them eight times — a ten-thousandth of the range at
 the default 41 samples — and is the last passing value found, so a window never claims a value
 that fails. Each edge inside the range names the hard checks that fail just past it (`below`,
-`above`); an empty list there means the design stops standing rather than failing a check — a
-device that will not size, a solve that does not land. A spec written as an inequality is the
+`above`). An empty list there means that the engine has no design just past the edge, and
+`belowStop` or `aboveStop` holds the cause, for example a device outside its table or a search
+that found no solution. A spec written as an inequality is the
 author's to place inside its window: `p_2X >= floor` leaves `I_REF` a window whose lower edge is the
 current that puts the pole on its floor, and the parameter is set inside it, rounded the way the design
 needs. Pinning costs a few evaluations per edge, feasibility only, so a caller that scans many
 parameters — the topology picker — leaves it off; the sheet panel asks for it on the parameter it
 charts. A
 stretch narrower than the sample spacing between two failing samples is not seen.
+
+**Why a sample has no design.** For each sample of a sweep and each cell of a map, `stops` holds the
+failed items that leave it with no design. It is null where the sample has one. `stopClause`,
+`stopLines` and `stopFix` write an entry as text, for example "the engine found no solution for
+V_tail". In a corner check, `unsized` marks a sample whose design has no size at `base`, so the
+engine checked nothing at `key`. `failing` lists the hard checks that fail at each sample of a
+one-parameter sweep. The curve of a named result holds the item that each of its gaps waits on in
+`on`, and so does the value of a map. `gapGroups` counts the samples of each reason.
 
 A margin says how much room a check has but not which choice moves it, so the core also exports
 `sheetSensitivities(doc, table?, resolveDevice?, opts?)`: it re-evaluates the whole sheet a

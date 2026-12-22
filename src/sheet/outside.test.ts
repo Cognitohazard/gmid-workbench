@@ -8,7 +8,7 @@
 import { describe, it, expect } from 'vitest';
 import { generateDemoDevice } from '../demo';
 import { ekvTable } from '../demo/ekv.fixtures';
-import { outsideMessage } from './describe';
+import { gapGroups, lineText, outsideMessage, stopClause, stopFix, stopLines } from './describe';
 import { runSheet, sheetSensitivities, sweepSheet, withParams } from './index';
 import { sheet, REFS, table as demoTable } from './library.fixtures';
 import { outsideIn, type SheetDoc } from './types';
@@ -144,6 +144,29 @@ describe('a sweep across the edge of the table', () => {
     expect(last.above).toEqual([]);
     expect(last.aboveOutside?.map((r) => r.quantity)).toEqual(['vds']);
     expect(last.aboveOutside![0].asked).toBeGreaterThan(1.2);
+    expect(lineText(stopClause(last.aboveStop!)!)).toBe(
+      'the device of this sheet is outside its table',
+    );
+    // The fix names the drain voltage just past the edge.
+    const fix = lineText(stopFix(last.aboveStop!)!);
+    expect(fix).toMatch(
+      /^Change VD, or load a table .* that holds a drain-source voltage above 1\.2\sV\.$/,
+    );
+    expect(stopLines(last.aboveStop!).map(lineText)).toContain(fix);
+  });
+
+  it('gives each sample without a design its cause, and each other sample its failing checks', () => {
+    sw.x.forEach((x, i) => {
+      const run = runSheet(withParams(device(), { VD: x }), dev);
+      const none = run.verdict!.verdict === 'undetermined' || run.verdict!.verdict === 'infeasible';
+      expect(sw.stops[i], `at ${x}`).toEqual(none ? { failed: run.verdict!.failed } : null);
+      expect(sw.failing[i], `at ${x}`).toEqual(
+        run.checks.filter((c) => c.kind !== 'advisory' && c.status === 'fail').map((c) => c.id),
+      );
+    });
+    expect(gapGroups(sw.stops.map((stop) => ({ stop }))).map((g) => g.count)).toEqual([
+      sw.stops.filter((s) => s).length,
+    ]);
   });
 });
 

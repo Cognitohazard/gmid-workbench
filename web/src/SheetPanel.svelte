@@ -72,7 +72,6 @@
     type SheetBlock,
     type SheetSweep2,
     type PropertySensitivities,
-    OWN_DEVICE,
     type SweepWindow,
     type SheetSensitivity,
     type SheetBlockReport,
@@ -81,7 +80,6 @@
     type PointState,
     type QAWarning,
     type SizingReport,
-    type OutsideTable,
     type CheckResult,
     type CheckStatus,
     type SheetResult,
@@ -161,6 +159,7 @@
     mathPlain,
     simplificationLabel,
     simplificationPhrase,
+    valueWithUnit,
   } from './labels';
   import SimplifiedReport from './SimplifiedReport.svelte';
   import { CONTROL_HELP, SOLVER_HELP, VERDICT_TITLE, NOT_YET, PARTIAL_VALUES } from './help';
@@ -171,6 +170,13 @@
   import SpiceExport from './SpiceExport.svelte';
   import PropertiesView from './PropertiesView.svelte';
   import { changedSolverSettings, settingText, solverSettings } from './solver.svelte';
+  import {
+    gapSentences,
+    hatchedSentences,
+    whyLines,
+    windowSentences,
+    type Sentence,
+  } from './sweepwords';
   import { commitEng, fieldMark, fieldText, pct, valueText } from './eng';
   import { sheetMenu, sheetRefIndex, withheldSheet } from './sheetlib.svelte';
   import { copyText, download } from './export';
@@ -1917,7 +1923,7 @@
       ? '—'
       : sweptConv
         ? formatDisplay(v, sweptParam?.unit, sweptParam?.displayUnit, true, true)
-        : formatQuantity(v, sweptUnit ? spellUnit(sweptUnit) : undefined);
+        : valueWithUnit(v, spellUnit(sweptUnit));
   /** An axis title: the quantity and, where it has one, its unit in brackets. */
   const axisTitle = (name: string, unit: string): string => (unit ? `${name} (${unit})` : name);
 
@@ -2062,14 +2068,14 @@
    *  check the problem does not touch (a block sized apart from it) keeps its line across the
    *  hatch, as the engine keeps its value. A run where a device is read beyond its table is named
    *  so, the words the window sentence uses for it. */
-  const uncalculated = $derived.by((): ChartSpan[] => {
+  const uncalculated = $derived.by((): (ChartSpan & { from: number; to: number })[] => {
     if (!swept || swept.x.length === 0) return [];
     const x = swept.x;
     const reqs = swept.checks.filter((c) => c.kind === 'spec' && !c.rangeEnd);
     const off = swept.verdicts.map(
       (v, k) => (v == null || v === 'undetermined') && reqs.every((c) => c.marginPct[k] == null),
     );
-    const out: ChartSpan[] = [];
+    const out: (ChartSpan & { from: number; to: number })[] = [];
     for (let i = 0; i < x.length; i++) {
       if (!off[i]) continue;
       let j = i;
@@ -2088,7 +2094,14 @@
           beyond ||= (w.belowOutside?.length ?? 0) > 0;
         }
       }
-      if (hi > lo) out.push({ lo, hi, label: beyond ? 'beyond the table' : 'not calculated' });
+      if (hi > lo)
+        out.push({
+          lo,
+          hi,
+          from: i,
+          to: j,
+          label: beyond ? 'beyond the table' : 'not calculated',
+        });
       i = j;
     }
     return out;
@@ -2096,7 +2109,11 @@
   const chartData = $derived.by((): ChartData | null => {
     if (!swept || swept.x.length === 0) return null;
     const common = {
-      spans: uncalculated.map((u) => ({ ...u, lo: shownX(u.lo), hi: shownX(u.hi) })),
+      spans: uncalculated.map((u) => ({
+        lo: shownX(u.lo),
+        hi: shownX(u.hi),
+        ...(u.label ? { label: u.label } : {}),
+      })),
       // A param that is a pure number reads its ticks as its field reads it: a plain number.
       xPlain: !sweptConv && isPureNumberUnit(swept.unit),
       plotAspect: PLOT_ASPECT,
@@ -2179,17 +2196,17 @@
   // — or, on a held sweep, where the sized design complies at its own operating point.
   // The core pins each window's edges between samples and names the checks that close them
   // (SheetSweep.windows), which the panel's sweeps always ask for.
-  const feasWindow = $derived.by(() => {
+  const sweepWindows = $derived.by((): readonly SweepWindow[] | null => {
     if (!swept || swept.x.length === 0) return null;
     // A sweep that carries no pinned windows still says where its samples pass, to the spacing:
     // where the sample's verdict is feasible, or compliant for a sized design.
-    const windows =
+    return (
       swept.windows ??
       sampledWindows(
         swept.x,
         swept.verdicts.map((v) => v === 'feasible' || v === 'compliant'),
-      );
-    return windows.length ? { none: false as const, windows } : { none: true as const };
+      )
+    );
   });
   /** Each run of passing samples as a window, its edges at the samples themselves. */
   const sampledWindows = (x: readonly number[], ok: readonly boolean[]): SweepWindow[] => {
@@ -2203,60 +2220,27 @@
     }
     return out;
   };
-  /** A window's span, as the caption reads it: "from a to b". */
-  const spanText = (w: SweepWindow): string => `from ${sweptText(w.lo)} to ${sweptText(w.hi)}`;
-  /** Spans as a list reads: "from a to b and from c to d". */
-  const spansText = (ws: readonly SweepWindow[]): string =>
-    ws.length > 1
-      ? `${ws.slice(0, -1).map(spanText).join(', ')} and ${spanText(ws[ws.length - 1])}`
-      : spanText(ws[0]);
-  /** What happens just past each edge of a window that lies inside the range, one sentence for
-   *  each: the requirements that fail there, that the table ends there, or that the engine could
-   *  not calculate the design there. */
-  const edgeSentences = (w: SweepWindow): string[] => {
-    const past = (side: 'Below' | 'Above', at: number, ids: readonly string[] | undefined) =>
-      ids === undefined
-        ? []
-        : [
-            ids.length
-              ? `${side} ${sweptText(at)}, ${ids.map(checkIdText).join(' and ')} ${ids.length > 1 ? 'fail' : 'fails'}.`
-              : `${side} ${sweptText(at)}, the engine could not calculate the design.`,
-          ];
-    // An edge past which a device was read beyond its table ends where the table ends, not where a
-    // requirement fails (SweepWindow.belowOutside/aboveOutside).
-    const tableEnds = (side: 'Below' | 'Above', at: number, r: readonly OutsideTable[]) => [
-      `${side} ${sweptText(at)}, the table ends: ${r.map(beyondText).join('; ')}.`,
-    ];
-    return [
-      ...(w.belowOutside?.length
-        ? tableEnds('Below', w.lo, w.belowOutside)
-        : past('Below', w.lo, w.below)),
-      ...(w.aboveOutside?.length
-        ? tableEnds('Above', w.hi, w.aboveOutside)
-        : past('Above', w.hi, w.above)),
-    ];
-  };
-  /** The sentence under a 1-D sweep: where the sheet is feasible, or the sized design compliant,
-   *  and what closes each window. */
-  const windowSentences = (
-    win: { none: true } | { none: false; windows: readonly SweepWindow[] },
-    held: boolean,
-    x: readonly number[],
-  ): string[] => {
-    const range = `from ${sweptText(x[0])} to ${sweptText(x[x.length - 1])}`;
-    if (win.none)
-      return [
-        held
-          ? `No value of ${activeLabel} ${range} keeps ${hardware} ${VERDICT_WORDS.compliant}.`
-          : `No value of ${activeLabel} ${range} gives a ${VERDICT_WORDS.feasible} design.`,
-      ];
-    return [
-      held
-        ? `With ${hardware}, the design is ${VERDICT_WORDS.compliant} for ${activeLabel} ${spansText(win.windows)}.`
-        : `The sheet is ${VERDICT_WORDS.feasible} for ${activeLabel} ${spansText(win.windows)}.`,
-      ...win.windows.flatMap(edgeSentences),
-    ];
-  };
+  /** How the sentences under the chart name what the sweep holds. */
+  const sweepNames = $derived({
+    param: activeLabel,
+    value: sweptText,
+    check: checkIdText,
+    hardware,
+    sizedAt: swept ? condText(swept.base) : '',
+  });
+  const windowNote = $derived(
+    swept && sweepWindows ? windowSentences(swept, sweepWindows, uncalculated, sweepNames) : [],
+  );
+  const hatchedNote = $derived(
+    swept ? hatchedSentences(swept, sweepWindows ?? [], uncalculated, sweepNames) : [],
+  );
+  const gapNote = $derived(
+    swept && curve ? gapSentences(swept, curve, sweepWindows ?? [], uncalculated, sweepNames) : [],
+  );
+  /** Why there is no design to sweep at the chart's condition, as its corner says it. */
+  const noSweepLines = $derived(
+    sweepRun && !sweepReady && sweepRun.points[0] ? pointLines(sweepRun, sweepRun.points[0]) : [],
+  );
 
   // The embedded uPlot chart, owned outside Svelte via the shared host: destroyed on
   // leaving sweep mode, refit in place on data edits, restyled on a theme/font change.
@@ -2581,11 +2565,6 @@
     const p = cfg.params.find((q) => q.name === name);
     return valueText(v, p?.unit, p?.displayUnit, trailing);
   };
-  /** One read beyond a device's table, from its record (SizingReport.outside): what was asked and
-   *  what the table holds. Decided by the typed field, never from the error's wording. */
-  const beyondText = (r: OutsideTable): string =>
-    `${r.quantity} = ${formatQuantity(r.asked, axisUnit(r.quantity))} asked — the table holds ` +
-    `${formatQuantity(r.held[0], axisUnit(r.quantity))} … ${formatQuantity(r.held[1], axisUnit(r.quantity))}`;
   /** The bias axes a device's givens asked beyond its table, which its bias fields mark. */
   const beyondAxes = (report: SizingReport | undefined): Set<string> =>
     new Set((report?.outside ?? []).map((r) => r.quantity));
@@ -3296,6 +3275,18 @@
         data-ref={itemKey(seg.ref)}
         onclick={(e) => goToItem(e, seg.ref!)}><code>{segLabel(seg)}</code></button
       >{:else}<code class="eqseg">{seg.text}</code>{/if}{/each}
+{/snippet}
+
+<!-- Sentences of a sweep in a row, each reason followed by its item's own text one click away. -->
+{#snippet sentences(list: readonly Sentence[])}
+  {#each list as s, k (k)}{@const why = whyLines(s)}{k
+      ? ' '
+      : ''}{s.text}{#if s.clause}{@render line(s.clause)}.{/if}{why.length
+      ? ' '
+      : ''}{#if why.length}<details class="swhy cwhy stopwhy" data-stop-why>
+        <summary>why</summary>
+        {#each why as l, i (i)}<p>{@render line(l)}</p>{/each}
+      </details>{/if}{/each}
 {/snippet}
 
 <!-- A sized device's full operating point, collapsed: every table quantity at its point. -->
@@ -4815,9 +4806,9 @@
               y: cfg.params.find((p) => p.name === active2)?.value,
             }}
             {styleVersion}
-            beyond={(r) => `${r.device === OWN_DEVICE ? '' : `"${r.device}": `}${beyondText(r)}`}
             checkText={checkIdText}
             onSet={setFromMap}
+            {sentences}
             xParam={cfg.params.find((p) => p.name === active) ?? {}}
             yParam={cfg.params.find((p) => p.name === active2) ?? {}}
           />
@@ -4842,8 +4833,7 @@
               <b>{activeLabel}</b>{#if sweptUnit}&nbsp;in {spellUnit(sweptUnit)}{/if} at
               <b>{at}</b>, {swept.design === 'checked'
                 ? `with ${hardware} checked there unchanged`
-                : 'with the design re-sized for each value'}. The curve has a gap where it reads a
-              device that is read beyond its table, or a value the solve did not find.
+                : 'with the design re-sized for each value'}. {@render sentences(gapNote)}
             </div>
           {:else}
             <div class="scap" data-sweep-caption data-sweep-design={swept.design}>
@@ -4958,30 +4948,20 @@
               {/if}
             {/if}
           </div>
-          {#if uncalculated.length}
-            <p class="feas" data-uncalculated-note>
-              Hatched: {uncalculated
-                .map(
-                  (u) =>
-                    `${sweptText(u.lo)} to ${sweptText(u.hi)}, ${u.label === 'beyond the table' ? 'where a device is read beyond its table' : 'where the engine could not calculate the design'}`,
-                )
-                .join('; ')}.
-            </p>
+          {#if windowNote.length}
+            <div class="feas" data-sweep-window>{@render sentences(windowNote)}</div>
           {/if}
-          {#if feasWindow}
-            <p class="feas" data-sweep-window>
-              {windowSentences(feasWindow, swept.design === 'checked', swept.x).join(' ')}
-            </p>
+          {#if hatchedNote.length}
+            <div class="feas" data-uncalculated-note>{@render sentences(hatchedNote)}</div>
           {/if}
         {:else if active && sweeping}
           <!-- The sweep is running in the background; the chart appears here when it is done. -->
           <p class="feas sbusy" data-sweeping>sweeping {activeLabel}…</p>
         {:else if active && sweepKey && sweepRun && !sweepReady}
           <!-- The sweep is a statement about a design, and there is no design here yet. -->
-          <p class="feas">
-            There is no design to sweep at {condText(sweepKey)}, because {sweepBase
-              ? `${hardware} could not be checked there`
-              : 'the engine did not run this condition'}.
+          <p class="feas" data-no-sweep>
+            There is no design to sweep at {condText(sweepKey)}.
+            {#each noSweepLines as l, k (k)}{k ? ' ' : ''}{@render line(l)}{/each}
           </p>
         {/if}
       {/if}
@@ -6658,9 +6638,16 @@
     width: 0.9rem;
     height: 0;
   }
+  /* The text behind a sentence's "why" is set in from the sentences, so the next one reads apart. */
+  .stopwhy[open] {
+    margin-bottom: var(--s-1);
+  }
+  .stopwhy p {
+    padding-left: var(--s-4);
+  }
   .feas {
     margin: 0;
-    font-family: var(--mono);
+    font-family: var(--sans);
     font-size: calc(0.78rem * var(--text-scale));
     color: var(--muted);
   }

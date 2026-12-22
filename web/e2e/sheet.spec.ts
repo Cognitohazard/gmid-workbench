@@ -2503,10 +2503,19 @@ test('design sheet: a run whose own search failed is still swept and mapped, eac
   // Beyond a goal of 3 the search finds no root: those cells have no answer, so they read
   // undetermined, never as a failed requirement; below it every requirement holds.
   await expect(map).toHaveAttribute('data-map-verdicts', /^feasible:\d+ undetermined:\d+$/);
-  // The caption and the legend say the same as the cells: no decided cell fails a requirement,
-  // and an undetermined cell names none.
-  await expect(sp.locator('[data-map-caption]')).toHaveText(
-    'No hard requirement fails where this plane is decided. A cell that reads undetermined names no requirement.',
+  // The caption and the legend say the same as the cells: no cell with a design fails a
+  // requirement, and the others are counted with their reason.
+  const caption = sp.locator('[data-map-caption]');
+  await expect(caption).toHaveText(
+    /^No hard requirement fails in a cell that has a design\. In \d+ of the 441 cells, x has no solution in its search range\. why/,
+  );
+  // "why" opens the text of one of those cells, which it names, with the fix.
+  await caption.locator('[data-stop-why] summary').click();
+  await expect(caption.locator('[data-stop-why] p').first()).toHaveText(
+    /^This is the reason at goal\s=\s\S+ and Ib\s=\s.+\.$/,
+  );
+  await expect(caption.locator('[data-stop-why] p').last()).toHaveText(
+    'Widen the search range of x.',
   );
   await expect(sp.locator('[data-map-legend] [data-legend]')).toHaveText([
     /margin 0 to \+60\u00a0%, faint to strong$/,
@@ -2515,12 +2524,12 @@ test('design sheet: a run whose own search failed is still swept and mapped, eac
     /undetermined$/,
     /the design as set$/,
   ]);
-  // Under the pointer, an undetermined cell says why, in the words the verdict itself gives.
+  // Under the pointer, an undetermined cell says why and what to change.
   const box = (await map.boundingBox())!;
   await map.hover({ position: { x: box.width - 3, y: box.height / 2 } });
   await expect(map).toHaveAttribute(
     'title',
-    /: undetermined\nThe verdict is undetermined, because /,
+    /: undetermined\nx has no solution in its search range\.\nWiden the search range of x\.$/i,
   );
 });
 
@@ -2577,7 +2586,14 @@ test('design sheet: a sweep across the end of the table says where the table end
   await sheetTab(sp, 'sweep');
   await sp.locator('.swsel select').selectOption('VD');
   await expect(sp.locator('.pchart canvas')).toBeVisible();
-  await expect(sp.locator('[data-sweep-window]')).toContainText('the table ends');
+  const ends = sp.locator('[data-sweep-window]');
+  await expect(ends).toContainText(
+    'Above 1.2\u00a0V, the device of this sheet is outside its table.',
+  );
+  await ends.locator('[data-stop-why] summary').click();
+  await expect(ends).toContainText(
+    'The table holds drain-source voltages from 0\u00a0V to 1.2\u00a0V.',
+  );
 
   // On the map, the cells past the table's end have no answer, and say why under the pointer.
   await sp.locator('.swsel2 select').selectOption('gm_id');
@@ -2586,8 +2602,11 @@ test('design sheet: a sweep across the end of the table says where the table end
   await expect(sp.locator('[data-map-legend]')).toContainText('undetermined');
   const box = (await canvas.boundingBox())!;
   await canvas.hover({ position: { x: box.width - 3, y: box.height / 2 } });
-  // The cell's place and verdict, then its read beyond the table.
-  await expect(canvas).toHaveAttribute('title', /^VD = [^\n]+: undetermined\n(?:[^\n]+\n)?vds = /);
+  // The cell's place and verdict, then its reason and what to change.
+  await expect(canvas).toHaveAttribute(
+    'title',
+    /^VD = [^\n]+: undetermined\nThe device of this sheet is outside its table\.\nChange VD, or load a table /,
+  );
   await canvas.hover({ position: { x: 3, y: box.height / 2 } });
   await expect(canvas).toHaveAttribute(
     'title',

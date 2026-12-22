@@ -5,6 +5,7 @@ import {
   formatQuantity,
   isPureNumberUnit,
   plainNumber,
+  UNIT_SPACE,
   spellUnit,
   quantityAvailability,
   simplificationLabel,
@@ -330,7 +331,7 @@ export function rowLabels(
  *  `1/V` (an SI prefix on a reciprocal reads wrongly, so its number is written plainly), else as
  *  formatQuantity writes it — `500 nm`, `20 µA`. */
 export function valueWithUnit(v: number, unit: string): string {
-  if (unit.startsWith('1/')) return `${plainNumber(v, 4)} /${unit.slice(2)}`;
+  if (unit.startsWith('1/')) return `${plainNumber(v, 4)}${UNIT_SPACE}/${unit.slice(2)}`;
   return formatQuantity(v, unit);
 }
 

@@ -11,8 +11,10 @@ import type {
   SizedVerdict,
   Item,
   RelationField,
+  SampleStop,
   UnresolvedDevice,
   Verdict,
+  WithheldOn,
 } from './states';
 import type { StructureFinding } from './gate';
 import { compileExpr, metaScalars, type FallbackNote, type NoiseSource } from '../derive';
@@ -2581,6 +2583,10 @@ export interface SweepWindow {
    *  table. */
   belowOutside?: OutsideTable[];
   aboveOutside?: OutsideTable[];
+  /** Where the stretch ends because the next value gives no design: why, just past the lower or the
+   *  upper edge (see SampleStop). */
+  belowStop?: SampleStop;
+  aboveStop?: SampleStop;
 }
 
 /**
@@ -2620,6 +2626,10 @@ export interface SheetSweep {
    *  not answer for — its device is not sized, the margins that read it are null, and it is never
    *  part of a passing stretch. */
   outside: OutsideTable[][];
+  /** Why each sample has no design to measure, parallel to `x`; null where it has one. */
+  stops: (SampleStop | null)[];
+  /** The hard checks that fail at each sample, by tree path, parallel to `x`. */
+  failing: string[][];
   /** Each named result of the sheet across the sweep (namedResults: its equations, its solved
    *  values, then the values its blocks provide), parallel to `x` (see SweepCurve). A value a block
    *  provides joins from the first sample that holds it, a gap at every sample before. */
@@ -2636,6 +2646,9 @@ export interface SweepCurve {
   name: string;
   unit: string;
   y: (number | null)[];
+  /** What leaves each sample without a value, parallel to `y`: the item that the result waits on, or
+   *  its own item. Null where the sample has a value, and where no item says why. */
+  on: (WithheldOn | null)[];
 }
 
 /**
@@ -2670,17 +2683,21 @@ export interface SheetSweep2 {
    *  the tighter of that and the worst readable margin at any range end (named `end@check`). Null
    *  where no hard check gave one. What a map shades a cell by, and names under the pointer. */
   limiting: ({ id: string; marginPct: number } | null)[][];
-  /** Why each undetermined cell is undetermined, `[yi][xi]`, in the words the verdict of a single
-   *  run gives (verdictText); null for a cell with another verdict, or one whose verdict rests on
-   *  nothing a sentence names (a read beyond a table is in `outside`). */
-  reasons: (string | null)[][];
+  /** Why each cell has no design to measure, `[yi][xi]`; null where it has one. */
+  stops: (SampleStop | null)[][];
   /** Each cell's reads beyond a table (see SheetSweep.outside): empty where every device was read
    *  on its table. A cell with any is infeasible with no check to name (`binding` null). */
   outside: OutsideTable[][][];
   /** The one named result asked for (Sweep2Options.value), at each cell, `[yi][xi]`, null where
    *  the cell does not determine it (see SweepCurve). Absent where none was asked for, or where
    *  no cell names it (then `valueNotNamed` says so). */
-  value?: { name: string; unit: string; z: (number | null)[][] };
+  value?: {
+    name: string;
+    unit: string;
+    z: (number | null)[][];
+    /** What leaves each cell without a value, `[yi][xi]` (see SweepCurve.on). */
+    on: (WithheldOn | null)[][];
+  };
   /** The name asked for (Sweep2Options.value) where no cell of the map has it among its named
    *  results (namedResults), with a sentence that says so. */
   valueNotNamed?: { name: string; message: string };

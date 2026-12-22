@@ -593,6 +593,36 @@ function readerOf(
   };
 }
 
+/** What leaves a named result of a run without a value: the item it waits on, or its own item where
+ *  that failed. For a value that a block provides (`bias__vgs`, or `bias__in__vgs` from a block
+ *  inside it), its item in the block, else the device or the sheet item of the innermost block that
+ *  has one without an answer. Undefined where no item says why. */
+export function noValueOn(items: readonly Item[], name: string): WithheldOn | undefined {
+  const parts = name.split(PROVIDE_SEP);
+  // The sheet that holds the name, then each block on the way in to the one that calculates it.
+  const levels = parts.map((_, k) => {
+    const path = parts.slice(0, k).join('.');
+    return {
+      inside: items.filter((i) => i.path.join('.') === path),
+      own: parts.slice(k).join(PROVIDE_SEP),
+    };
+  });
+  const first = (test: (i: Item, own: string) => boolean, of = levels): Item | undefined =>
+    of.flatMap((l) => l.inside.filter((i) => test(i, l.own)))[0];
+  const open = (kind: Item['kind']) => (i: Item) => i.kind === kind && i.status !== 'ok';
+  const item =
+    first((i, own) => i.name === own && i.kind !== 'requirement') ??
+    levels
+      .slice(1)
+      .reverse()
+      .map((l) => first(open('device'), [l]) ?? first(open('sheet'), [l]))
+      .find((i) => i);
+  if (item?.status === 'withheld') return item.on[0];
+  return item?.status === 'failed'
+    ? { kind: item.kind, path: item.path, name: item.name, cause: item.cause.kind }
+    : undefined;
+}
+
 /** The list with each of this sheet's withheld items, and each of its blocks' own sheet items,
  *  pointing at the item its withheld name traces back to, once every item and finding is in the
  *  list: a search, the device, or an item of a block. A block's other items were pointed when its
