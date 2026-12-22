@@ -36,6 +36,7 @@ import type {
   NotReadData,
   OutsideTableData,
   NoSolutionRead,
+  SampleStop,
   SearchData,
   SearchEnd,
   SearchStep,
@@ -2969,6 +2970,61 @@ export function rowReason(item: Item, list?: readonly Item[]): string {
   return [lead, ...rest].join(' ');
 }
 
+/** A failed item as a clause, after "because" or a place: "the engine found no solution for V_tail". */
+const failedClause = (f: ItemRef & { readonly cause: Cause; readonly end?: string }): Line =>
+  f.end !== undefined
+    ? t`the entry of range end ${nm(f.end)} is not well formed`
+    : f.cause.kind === 'not-determined' && f.cause.data.why === 'range-missing'
+      ? t`${andLines(f.cause.data.names.map((n) => [nm(n)]))}${f.path.length ? t` in block ${blockSegment(f.path)}` : ''} ${f.cause.data.names.length > 1 ? 'have' : 'has'} no range to search`
+      : (selectorClause(f.cause) ??
+        withheldClause({ kind: f.kind, path: f.path, name: f.name, cause: f.cause.kind }));
+
+/** The failed items that say why a sample has no design (SampleStop), the cause of the others first:
+ *  a hold that waits on another of them says nothing of its own. */
+const stopRoots = (s: SampleStop): SampleStop['failed'] =>
+  rootsFirst(s.failed).filter((f) => !holdWaitsOn(f, s.failed));
+
+/** Why a sample of a sweep or a cell of a map has no design to measure, as a clause after a place or
+ *  "because": the first item that failed. Undefined where the sample names none. */
+export function stopClause(s: SampleStop): Line | undefined {
+  const [f] = stopRoots(s);
+  if (!f) return undefined;
+  const d = unresolvedDevice(f);
+  return d ? UNRESOLVED_TEXT[d.problem](nm(d.name), d.candidates)[0] : failedClause(f);
+}
+
+/** The text of each item that a sample without a design rests on, with its fix. */
+export const stopLines = (s: SampleStop): readonly Line[] =>
+  distinctLines(stopRoots(s).flatMap((f) => findingLines(stopText(f))));
+
+/** What the designer changes to give a sample a design: the fix of the item that stopClause names. */
+export function stopFix(s: SampleStop): Line | undefined {
+  const [f] = stopRoots(s);
+  return f && stopText(f).fix;
+}
+
+const stopText = (f: SampleStop['failed'][number]): FindingText =>
+  describe({ ...f, status: 'failed' }, [], f.end ? { end: f.end } : {});
+
+/** Why samples of a sweep or cells of a map have no value: the different reasons as clauses, each
+ *  with its number of samples and the first of them, the most common reason first. A sample is named
+ *  by what its result waits on (`on`), else by why it has no design (`stop`). One that gives neither
+ *  is not counted. */
+export function gapGroups<
+  G extends { readonly on?: WithheldOn | null; readonly stop?: SampleStop | null },
+>(gaps: readonly G[]): { readonly clause: Line; readonly count: number; readonly first: G }[] {
+  const groups = new Map<string, { clause: Line; count: number; first: G }>();
+  for (const g of gaps) {
+    const clause = g.on ? withheldClause(g.on) : g.stop ? stopClause(g.stop) : undefined;
+    if (!clause) continue;
+    const key = `${!g.on && g.stop?.unsized ? 'unsized ' : ''}${lineText(clause)}`;
+    const same = groups.get(key);
+    if (same) same.count++;
+    else groups.set(key, { clause, count: 1, first: g });
+  }
+  return [...groups.values()].sort((a, b) => b.count - a.count);
+}
+
 /** Why a verdict is what it is, where a line says more than its word: for each value the run held
  *  instead of solving, that the verdict is undetermined because of it. With `lead: false` the
  *  lines leave out "The verdict is undetermined, because", for a reader that names the verdict
@@ -3057,13 +3113,7 @@ export function verdictText(
     for (const f of rootsFirst(v.failed).map(rooted)) {
       if (unresolvedDevice(f) || holdWaitsOn(f, v.failed)) continue;
       if (!lead && f.end === undefined && (!f.path.length || parentSaysWhy(f, within))) continue;
-      const clause =
-        f.end !== undefined
-          ? t`the entry of range end ${nm(f.end)} is not well formed`
-          : f.cause.kind === 'not-determined' && f.cause.data.why === 'range-missing'
-            ? t`${andLines(f.cause.data.names.map((n) => [nm(n)]))}${f.path.length ? t` in block ${blockSegment(f.path)}` : ''} ${f.cause.data.names.length > 1 ? 'have' : 'has'} no range to search`
-            : (selectorClause(f.cause) ??
-              withheldClause({ kind: f.kind, path: f.path, name: f.name, cause: f.cause.kind }));
+      const clause = failedClause(f);
       lines.push(
         lead
           ? t`The verdict is ${VERDICT_WORDS.undetermined}, because ${clause}.`

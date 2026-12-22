@@ -122,6 +122,7 @@ import { withValidation } from '../sheet/items';
 import { isHardCheck, rangePoints, type CornerKey, type RangePoint } from '../sheet/types';
 import {
   hasDesign,
+  stopOf,
   incompleteOn,
   isComplete,
   marginReadable,
@@ -1149,8 +1150,13 @@ export function sweepAtCondition(
     if (!run) return { feasible: false, stands: false };
     // Passing is read from the centre's verdict: feasible where the design is sized here,
     // compliant where the design sized at `base` is held here. Completeness is the run's state.
-    const verdict = run.points[0]?.verdict?.verdict;
+    const own = run.points[0]?.verdict;
+    const verdict = own?.verdict;
+    // A design that is not there at `base` was not checked here: that run says why.
+    const sizedAt = own ? undefined : runs.find((r) => sameCondition(r.key, base));
+    const unsized = stopOf(sizedAt?.points[0]?.verdict);
     return {
+      stop: own ? stopOf(own) : unsized && { ...unsized, unsized: true },
       ...(run.result ? { res: run.result } : {}),
       feasible: verdict === (design === 'sized' ? 'feasible' : 'compliant'),
       stands: run.state === 'evaluated',

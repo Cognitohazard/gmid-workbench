@@ -593,6 +593,23 @@ function readerOf(
   };
 }
 
+/** What leaves a named result of a run without a value: the item it waits on, or its own item where
+ *  that failed. For a value that a block provides (`bias__vgs`), its item in the block, else the
+ *  block's device or sheet. Undefined where no item says why. */
+export function noValueOn(items: readonly Item[], name: string): WithheldOn | undefined {
+  const [block, ...rest] = name.split(PROVIDE_SEP);
+  const inside = rest.length ? items.filter((i) => i.path.join('.') === block) : [];
+  const item =
+    items.find((i) => !i.path.length && i.name === name && i.kind !== 'requirement') ??
+    inside.find((i) => i.name === rest.join(PROVIDE_SEP) && i.kind !== 'requirement') ??
+    inside.find((i) => i.kind === 'device' && i.status !== 'ok') ??
+    inside.find((i) => i.kind === 'sheet' && i.status !== 'ok');
+  if (item?.status === 'withheld') return item.on[0];
+  return item?.status === 'failed'
+    ? { kind: item.kind, path: item.path, name: item.name, cause: item.cause.kind }
+    : undefined;
+}
+
 /** The list with each of this sheet's withheld items, and each of its blocks' own sheet items,
  *  pointing at the item its withheld name traces back to, once every item and finding is in the
  *  list: a search, the device, or an item of a block. A block's other items were pointed when its

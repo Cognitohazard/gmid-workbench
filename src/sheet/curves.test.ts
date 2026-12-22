@@ -12,6 +12,7 @@ import {
   sweepSheet2,
   withParams,
 } from './index';
+import { gapGroups, lineText } from './describe';
 import { loadLibrary, table, REFS } from './library.fixtures';
 import type { SheetDoc } from './types';
 
@@ -153,6 +154,19 @@ describe('the named results a sweep follows', () => {
     });
     expect(gaps).toBeGreaterThan(0);
     expect(tail.y.some((v) => v !== null)).toBe(true);
+  });
+
+  it('name what leaves each gap: the search that found nothing, for each result that waits on it', () => {
+    for (const c of sw.values)
+      sw.x.forEach((x, i) => {
+        if (c.y[i] !== null) return expect(c.on[i], `${c.name} at ${x}`).toBeNull();
+        // A value a block provides joins at the first sample that holds it: before it, only the
+        // sample's own cause is known.
+        const [why] = gapGroups([{ on: c.on[i], stop: sw.stops[i] }]);
+        expect(lineText(why.clause), `${c.name} at ${x}`).toBe(
+          'the engine found no solution for V_tail',
+        );
+      });
   });
 
   it('are all gaps on a held sweep at a condition nothing was evaluated at', () => {

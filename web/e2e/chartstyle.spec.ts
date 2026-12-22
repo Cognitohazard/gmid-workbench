@@ -400,12 +400,22 @@ test('margin chart: lines styled by check kind, and the span the engine could no
   );
 
   // On the coarse demo pair the design is not calculated at either end of CM_dc's range: both spans
-  // are hatched, the upper one reaching the end of the range, and the panel says so in words.
+  // are hatched, the upper one reaching the end of the range. No value between them is feasible, so
+  // the sentences under the chart name the requirement that fails and the reason of the hatch.
   const chart = sp.locator('.pchart');
   await expect(chart).toHaveAttribute('data-uncalculated', /^850m–\S+ \S+–1\.45$/);
-  await expect(sp.locator('[data-uncalculated-note]')).toContainText(
-    'where the engine could not calculate the design',
+  await expect(sp.locator('[data-sweep-window]')).toHaveText(
+    /^No value of input CM from 850\smV to 1\.45\sV gives a feasible design\. offset fails at \d+ of the 41 swept values\.$/,
   );
+  const hatch = sp.locator('[data-uncalculated-note]');
+  await expect(hatch).toContainText(
+    /^The chart is hatched from 850\smV to \S+\sm?V and from \S+\sV to 1\.45\sV, because the engine found no solution for V_tail\./,
+  );
+  // "why" opens the text of the search that failed there, with its fix.
+  const why = hatch.locator('[data-stop-why]').first();
+  await why.locator('summary').click();
+  await expect(why).toContainText('No value of V_tail makes');
+  await expect(why).toContainText('Load a table of transistor tail');
 
   // One named result plotted instead of the margins: a single requirement-style line in s1,
   // and the same span hatched.

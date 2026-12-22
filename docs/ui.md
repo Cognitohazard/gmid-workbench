@@ -387,6 +387,17 @@ lines. Leader lines run in lanes above the plot. When room is short, requirement
 lines first, and the other lines end in a tick mark. The chart hatches and labels each span that
 the engine did not calculate, so a gap never looks like a margin.
 
+The sentences under the chart come from one file (`sweepwords.ts`), and their reasons are clauses
+that the engine builds from the result. The first sentence says where the sheet is feasible, for
+example `The sheet is feasible for VD from 400 mV to 1.2 V.` A sentence for each edge inside the
+range then says what stops the design there. It names the requirements that fail, or the reason for
+no design, for example `Above 1.2 V, the device of this sheet is outside its table.` The marker
+`why` after a reason opens the text of the item that failed, with its fix.
+
+If no value is feasible, the sentences name the requirement that fails at the most values, with its
+count. A hatched span gets a sentence of its own only where no edge beside it gives the reason. The
+caption of a named result gives each gap in its curve that the hatch does not cover.
+
 ### The map
 
 The map in the sheet panel shows one design for each pair of values of two parameters
@@ -397,9 +408,11 @@ the key under the map names that outline (`designCell`). No cell has the outline
 lies outside the plane. A click writes the two values of the cell into the sheet, and a line under
 the map then offers to undo that change.
 
-The caption under the map names each requirement that fails in a decided cell. An undetermined cell
-has no requirement known to fail, so it names none. When the plane has undetermined cells and no
-decided cell fails, the caption says both.
+The caption under the map names each requirement that fails in a cell. It then counts the cells with
+no design for each reason, for example `In 276 of the 441 cells, the engine found no solution for
+V_tail.` It gives the three most common reasons and counts the cells of the others. On a map of one
+result, it counts the cells where the result has no value. A hover over such a cell gives its
+reason and the fix.
 
 ### Viewer charts
 
