@@ -5400,8 +5400,6 @@
     font-size: var(--head);
     color: var(--muted);
   }
-  .feasb.ok,
-  .wireb.ok,
   /* The count of corners can be longer than a narrow panel is wide, so it wraps. */
   .compb {
     height: auto;
@@ -5412,6 +5410,8 @@
     font-size: var(--head);
     color: var(--muted);
   }
+  .feasb.ok,
+  .wireb.ok,
   .sedge.ok {
     color: var(--ok);
   }

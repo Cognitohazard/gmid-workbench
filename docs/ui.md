@@ -321,13 +321,14 @@ end of the operating range. Each chip shows the verdict glyph, the verdict word,
 of the point. The count of compliant points includes the design point. That count is a chip with a
 neutral outline (`.compb`) and no status colour, because the chips already show which points fail.
 
-A chip that does not comply gives its reason after the name and a dot, in one line. For a corner of
-the condition on screen where a requirement fails, the reason gives the value, the limit and the
-margin. For every other corner, it is the first line of `pointReason` in `src/corners/describe.ts`,
-so the panel and a script give the same words. Where the engine ran no corner of a condition, the
-reason stands once, after the name of the condition (`sharedReason` in `SheetPanel.svelte`). A
-corner where a requirement fails is non-compliant, although other values there are unknown. The
-chips, the count and the corner table all read it so (`pointState` in `src/corners/index.ts`).
+A chip that does not comply gives its reason after the name and a dot, in one line. For an end of
+the operating range at the condition on screen, where a requirement fails, the reason gives the
+value, the limit and the margin. For every other corner, it is the first line of `pointReason` in
+`src/corners/describe.ts`, so the panel and a script give the same words. Where the engine ran no
+corner of a condition, the reason stands once, after the name of the condition (`sharedReason` in
+`SheetPanel.svelte`). A corner where a requirement fails is non-compliant, although other values
+there are unknown. The chips, the count and the corner table all read it so (`pointState` in
+`src/corners/index.ts`).
 
 An advisory check never changes the verdict of a corner. If one fails at a corner, the chip says so
 after its verdict, as in `✓ compliant · ✗ 1 advisory fails` (`advisoryFails` in

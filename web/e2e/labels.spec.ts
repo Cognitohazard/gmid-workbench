@@ -172,6 +172,21 @@ test('corners: over several conditions the list names every corner the count cou
   await expect(sp.locator('[data-corners-at]')).toHaveCount(1);
   await expect(sp.locator('[data-corners-at] .sedge[data-design-point]')).toHaveCount(1);
   await expect(sp.locator('[data-corners-at] .sedge[data-range-end]')).toHaveCount(2);
+  // The count wraps in a narrow panel, and the badge beside it that passes keeps its green.
+  const colour = (selector: string) =>
+    sp
+      .locator(selector)
+      .first()
+      .evaluate((e) => getComputedStyle(e).color);
+  const ok = await page.evaluate(() => {
+    const probe = document.body.appendChild(document.createElement('i'));
+    probe.style.color = 'var(--ok)';
+    const c = getComputedStyle(probe).color;
+    probe.remove();
+    return c;
+  });
+  await expect(sp.locator('.wireb')).toHaveText('wiring clean');
+  expect(await colour('.wireb')).toBe(ok);
 });
 
 test('corners: a condition with no table for a device gives its reason once', async ({ page }) => {
