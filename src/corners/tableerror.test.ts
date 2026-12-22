@@ -412,10 +412,19 @@ describe('the device that causes most of an error', () => {
     expect(named(two(0.5, 'a__id/100 + b__id'))).toBe('b');
   });
 
+  /** Three equal devices between stored points, and an equation over their currents. */
+  const three = (expr: string): SheetDoc => {
+    const pair = two(0.4, expr);
+    return { ...pair, blocks: [...pair.blocks!, { ...pair.blocks![0], name: 'c' }] };
+  };
+
+  it('is the one that causes most, where another causes more than half as well', () => {
+    // Without a, 40 % of the error remains. Without b, none does.
+    expect(named(three('0.6*a__id + b__id - 0.6*c__id'))).toBe('b');
+  });
+
   it('is none where three devices share the error, or two cancel most of each other', () => {
-    const pair = two(0.4, 'a__id + b__id + c__id');
-    const third = { ...pair.blocks![0], name: 'c' };
-    expect(named({ ...pair, blocks: [...pair.blocks!, third] })).toBeUndefined();
+    expect(named(three('a__id + b__id + c__id'))).toBeUndefined();
     expect(named(two(0.42, 'a__id/b__id'))).toBeUndefined();
   });
 });

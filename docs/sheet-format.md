@@ -2535,8 +2535,8 @@ gives most of it, and the shift of that axis. A change within the [zero-margin
 snap](#zero-margin-snap-and-the-fix-then-test-pitfall) is rounding noise, and it gives `error: 0`.
 
 `tableErrorDevice` finds the device that causes most of one error. It shifts one device at a time,
-and it names a device when less than half of the error remains without it. In a matched pair two
-large errors can cancel, and it then names none.
+and it names the device without which the least of the error remains. That remainder must be less
+than half of the error. In a matched pair two large errors can cancel, and it then names none.
 
 ### Which numbers are marked
 

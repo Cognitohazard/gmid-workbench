@@ -435,8 +435,8 @@ export type TableErrorOf =
 
 /**
  * The device that causes most of one table error: the only one read between stored points of the
- * axis that gives most of it, or the one without which less than half of the error remains.
- * Undefined where there is no such device, for example where the errors of a matched pair cancel.
+ * axis that gives most of it, or the one without which the least of the error remains, where that is
+ * less than half. Undefined where there is no such device, for example where the errors of a matched pair cancel.
  *
  * It shifts one device at a time, so it costs one evaluation of the sized design for each device
  * read between stored points of the axis. `errors` is what tableErrors returned for the point.
@@ -468,10 +468,15 @@ export function tableErrorDevice(
   };
   const stored = number();
   const net = number((_, table) => shifted(table, most)) - stored;
-  return reads.find((r) => {
+  /** What remains of the error without the device: less than half of it, or it is not the cause. */
+  let remains = Math.abs(net) / 2;
+  let cause: ReadBetween | undefined;
+  for (const r of reads) {
     const alone = number((d, table) => (d === r.device ? shifted(table, most) : table)) - stored;
-    return Math.abs(net - alone) < Math.abs(net) / 2;
-  });
+    const without = Math.abs(net - alone);
+    if (without < remains) [remains, cause] = [without, r];
+  }
+  return cause;
 }
 
 // --- the marks ------------------------------------------------------------------------------------
