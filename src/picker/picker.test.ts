@@ -534,7 +534,7 @@ describe('the search', () => {
     expect(c.knobs).toEqual({ k: 9 });
     // And the candidate still says nothing settled, so a reader cannot take the check it now
     // passes for a design that works.
-    expect(c.cause).toContain('does not change sign');
+    expect(c.cause).toContain('No value of x from 0 to 10 makes y equal to Target.');
   });
 
   // The other half of that: the incumbent is scored from a full result and a move from a sweep,
@@ -610,7 +610,7 @@ describe('the search', () => {
     const c = pickTopology({}, { path: 'synthetic/unsettled', doc }, table, undefined, {});
     expect(c.verdict).toBe('could-not-be-searched');
     expect(c.bindingCheck).toBeUndefined();
-    expect(c.cause).toContain('does not change sign');
+    expect(c.cause).toContain('No value of x from 0 to 10 makes y equal to Target.');
     expect(c.evals).toBe(1);
     expect(c.budgetExhausted).toBe(false);
   });
@@ -637,7 +637,9 @@ describe('the search', () => {
     expect(c.verdict).toBe('could-not-be-searched');
     // Refused before any point was reported: the engine has no verdict to give on one.
     expect(c.sheetVerdict).toBeUndefined();
-    expect(c.cause).toMatch(/^given vsb = 0\.3\u00a0V asks for a body bias the table cannot give/);
+    expect(c.cause).toMatch(
+      /^The device of this sheet cannot be sized\. .* asks for a source-body voltage of 0\.3\u00a0V\./,
+    );
     expect(c.cause).not.toContain('budget fails by');
     expect(c.bindingCheck).toBeUndefined();
     expect(c.worstMargin).toBeUndefined();

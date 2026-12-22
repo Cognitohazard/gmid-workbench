@@ -5,7 +5,7 @@
 // identities, which the engine checks for DC consistency after sizing and never solves — no
 // level derived from it is fed back into the design. Pure data; zero DOM imports.
 
-import type { OutsideTable, QAWarning } from '../types';
+import type { AxisGap, OutsideTable, QAWarning } from '../types';
 import type {
   DesignVerdict,
   SizedVerdict,
@@ -525,7 +525,7 @@ export interface SheetEquation {
  * mid-supply value, so an undeclared bias silently overstates gain). A `vsb` left undeclared
  * takes its namespace default and is reported as ASSUMED (see SizingReport.assumed). `vds` has
  * no honest default, so every sized device states its drain voltage — as `vds`, or as a diode
- * connection — and one that states neither fails the sizing on any table (see drainProblem).
+ * connection — and one that states neither fails the sizing on any table (see statesDrain).
  *
  * A device is sized only on a table that carries what its givens use. A bias declared on an
  * axis the table does not sweep is sized where the table was taken — its one value on that axis,
@@ -643,24 +643,16 @@ export const givenIsExpression = (k: string): boolean =>
   !GIVENS_FLAGS.has(k) && !GIVENS_WORDS.has(k);
 
 /**
- * Why givens that leave the drain voltage out size no device, stated ONCE — the sizing fails on
- * the same words validation reports, mirroring bindProblem. Returns null when they state it: as
- * `vds`, or as a diode connection, which fixes the drain at the gate.
- *
- * It holds on every table. A drain voltage is set by the node the drain sits on, so neither the
- * device nor its table has one to supply: a table taken at one drain voltage, or with no `vds`
- * column, would otherwise size the device from whatever point it happens to hold, with nothing
- * beside the result to say which.
+ * Whether givens state the drain voltage: as `vds`, or as a diode connection, which fixes the drain
+ * at the gate. Givens that do not size no device, on any table. A drain voltage is set by the node
+ * the drain sits on, so neither the device nor its table has one to supply: a table taken at one
+ * drain voltage, or with no `vds` column, would otherwise size the device from whatever point it
+ * happens to hold, with nothing beside the result to say which.
  */
-export function drainProblem(givens: SheetGivens): string | null {
+export const statesDrain = (givens: SheetGivens): boolean =>
   // A blank `vds` states nothing, and only a literal `true` is a connection: a document read as
   // plain JSON can carry `"diode": "false"`, which must not pass for one.
-  const vds = String(givens.vds ?? '').trim();
-  return vds === '' && givens.diode !== true
-    ? 'the givens state no drain voltage, so the device is not sized — give vds, or declare a ' +
-        'diode connection (diode: true), which fixes the drain at the gate'
-    : null;
-}
+  String(givens.vds ?? '').trim() !== '' || givens.diode === true;
 
 // physical = a hard physical floor (must hold or the design is unphysical); spec = a
 // hard application spec (must hold or the design misses its purpose) — both gate feasibility.
@@ -1803,6 +1795,8 @@ export interface SizingReport {
   /** No table was given to size on, and the caller said why (DeviceResolver.ownDevice): the
    *  device, and the one fix (see UnresolvedDevice). */
   unresolved?: { readonly name: string; readonly problem: UnresolvedDevice };
+  /** A sizing that failed because the expression of a given gives no number: which given. */
+  given?: string;
   /** Bias axes whose coordinate the engine ASSUMED (the namespace default) because the givens
    *  left them undeclared — an authored operating point and a filled-in one must be tellable
    *  apart. Reported rather than warned, so the UI can mark it in place; see
@@ -1819,6 +1813,9 @@ export interface SizingReport {
    *  failed sizing, and what marks it as REFUSED: the table cannot answer for this device at
    *  all, which no knob, search range or re-bias changes (see refusedIn). `error` says why. */
   unswept?: string[];
+  /** What is missing on each axis of `unswept`, or of `needs` where the table lacks none: the value
+   *  asked for and what the table holds. Present only on a sizing that failed for one of them. */
+  gaps?: AxisGap[];
   /** On a sizing refused for want of a vds sweep (`unswept`): the drain voltage was asked for by a
    *  declared simplification, which reads the device at its own gate voltage, and not by the
    *  device's own connection. */
@@ -1911,7 +1908,7 @@ export interface SheetResult {
   ranges?: SolveRange[];
   /** What this sheet could not compute because a composed block's outputs were withheld, or its
    *  own device did not size for that reason: each name, with the path of the block it traces back
-   *  to (see QAWarning.cause). At the top of a tree, a solve of the sheet's own that failed adds
+   *  to. At the top of a tree, a solve of the sheet's own that failed adds
    *  each solved param it did not find, and everything that reads one, directly or through other
    *  values: each with the name of the solved param it traces back to (a param the failure names
    *  is its own cause). Such a name holds no number in `values`; a device whose givens read one is
@@ -2235,20 +2232,6 @@ export function unfoundIn(res: {
  */
 export type Unsearched = 'not-read' | 'no-range' | 'declaration';
 
-/** What an unsearched param `p` that is read directly says for itself, after `"p" has no value: `. */
-export const UNSEARCHED_OWN: { readonly [W in Unsearched]: (p: string) => string } = {
-  'not-read': (p) => `its relation does not read "${p}", so it was not searched`,
-  'no-range': () => 'it has no range to search — give it a finite min < max',
-  declaration: () => 'its declaration cannot be solved as written, so it was not searched',
-};
-
-/** The clause a name that follows from an unsearched param `p` gives for it, after `"p", `. */
-export const UNSEARCHED_CLAUSE: { readonly [W in Unsearched]: (p: string) => string } = {
-  'not-read': (p) => `whose relation does not read "${p}"`,
-  'no-range': () => 'which has no range to search — give it a finite min < max',
-  declaration: () => 'whose declaration cannot be solved as written',
-};
-
 /** Whether `name` holds no number in this evaluation because it was withheld (see
  *  SheetResult.withheld): a solved param whose search did not land, or a value that reads one or a
  *  composed block's withheld output. Read from the structured result, never from a message — a
@@ -2351,7 +2334,7 @@ export const outsideIn = (
     : devicesIn(res, (s, device) => (s.outside ?? []).map((r) => ({ ...r, device })));
 
 /** One evaluation's tree as the walks over its sizings read it. */
-type TreeSizings = { sizing?: SizingReport; blocks?: readonly SheetBlockReport[] };
+export type TreeSizings = { sizing?: SizingReport; blocks?: readonly SheetBlockReport[] };
 
 /** What `f` reads of every device sized anywhere in one evaluation's tree, in tree order — each
  *  named as findings name it: `givens` for the sheet's own device, the block path below it. */
@@ -2402,17 +2385,6 @@ export function imposedIn(res: Pick<SheetResult, 'imposed' | 'blocks'>): string[
   return out;
 }
 
-/** Every device, anywhere in one evaluation's tree, that was refused because its table lacks a
- *  sweep its givens use (see SizingReport.unswept) — each in the words the run's own error
- *  carries it in, `block "pair": given vsb = 0.3 asks for …`. Empty when every device had the
- *  data it asked for. Consulted before any reading of the run's other failures: with a device
- *  missing, what the rest of the design then did is not a finding about the design. */
-export function refusedIn(res: TreeSizings): string[] {
-  const out = res.sizing?.unswept?.length ? [res.sizing.error ?? 'the device is not sized'] : [];
-  for (const c of res.blocks ?? []) out.push(...refusedIn(c).map((m) => blockMessage(c.name, m)));
-  return out;
-}
-
 /** Every device sized anywhere in one evaluation's tree, with where its thermal-noise figures
  *  come from (SizingReport.noise) and the fallback forms its table forced (SizingReport.fallbacks,
  *  empty when none), named as outsideIn names them (`givens` for the sheet's own device, a block
@@ -2435,154 +2407,6 @@ export function withoutRestated(
   evaluated: readonly QAWarning[],
 ): QAWarning[] {
   return pre.filter((w) => !evaluated.some((e) => e.message === w.message));
-}
-
-/** How the follow-on summary names unsearched params of one kind, and what fixes them: [what,
- *  fix], for one param or several. */
-const UNSEARCHED_SUMMARY: {
-  readonly [W in Unsearched]: (many: boolean) => readonly [string, string];
-} = {
-  'not-read': (many) => [
-    many
-      ? 'solved params whose relations do not read them'
-      : 'a solved param whose relation does not read it',
-    `write ${many ? 'each relation' : 'the relation'} in terms of the param it solves`,
-  ],
-  'no-range': (many) => [
-    many
-      ? 'solved params that have no range to search'
-      : 'a solved param that has no range to search',
-    `give ${many ? 'each' : 'it'} a finite min < max`,
-  ],
-  declaration: (many) => [
-    many
-      ? 'solved params whose declarations cannot be solved as written'
-      : 'a solved param whose declaration cannot be solved as written',
-    `correct ${many ? 'each declaration' : 'the declaration'}`,
-  ],
-};
-
-/**
- * One line over the findings that follow from others (QAWarning.cause): how many, and the blocks
- * they trace back to, so a reader starts from those blocks and a display can fold the rest under
- * the line. A cause in `unfound` is not a block but a solved param of the sheet whose search did
- * not land (see SheetResult.withheld), and is counted apart under its own words; one in
- * `unsearched` was never searched (SheetResult.unsearched), and is counted apart again under the
- * words for why. Undefined where nothing follows from anything.
- */
-export function followOnSummary(
-  warnings: readonly QAWarning[],
-  unfound: ReadonlySet<string> = new Set(),
-  unsearched: Readonly<Record<string, Unsearched>> = {},
-): QAWarning | undefined {
-  const byBlock = new Map<string, number>();
-  const byParam = new Map<string, number>();
-  const byUnsearched = new Map<Unsearched, Map<string, number>>();
-  let own = 0;
-  let structure = 0;
-  for (const w of warnings) {
-    if (w.cause === undefined) continue;
-    // The structure gate's cause: the sheet's own statements (see gate.ts).
-    if (w.cause === '') {
-      structure++;
-      continue;
-    }
-    if (w.cause === OWN_DEVICE && !unfound.has(w.cause)) {
-      own++;
-      continue;
-    }
-    const why = Object.hasOwn(unsearched, w.cause) ? unsearched[w.cause] : undefined;
-    const by =
-      why !== undefined
-        ? (byUnsearched.get(why) ?? byUnsearched.set(why, new Map()).get(why)!)
-        : unfound.has(w.cause)
-          ? byParam
-          : byBlock;
-    by.set(w.cause, (by.get(w.cause) ?? 0) + 1);
-  }
-  if (!byBlock.size && !byParam.size && !byUnsearched.size && !own && !structure) return undefined;
-  const count = (by: ReadonlyMap<string, number>): number => {
-    let n = 0;
-    for (const k of by.values()) n += k;
-    return n;
-  };
-  const list = (by: ReadonlyMap<string, number>): string =>
-    [...by].map(([cause, k]) => `"${cause}" (${k})`).join(', ');
-  const parts: string[] = [];
-  if (byBlock.size) {
-    const n = count(byBlock);
-    parts.push(
-      `${n} ${n > 1 ? 'findings follow' : 'finding follows'} from ${byBlock.size > 1 ? 'blocks' : 'a block'} ` +
-        `whose outputs were withheld — ${list(byBlock)}: fix what ${byBlock.size > 1 ? 'those blocks report' : 'that block reports'} ` +
-        `and ${n > 1 ? 'these clear' : 'this clears'} with it`,
-    );
-  }
-  if (own)
-    parts.push(
-      `${own} ${own > 1 ? 'findings follow' : 'finding follows'} from the sheet's own device, ` +
-        `which is not sized because its givens read it beyond its table: what reads it is ` +
-        `withheld until it is asked for a point the table holds`,
-    );
-  if (structure)
-    parts.push(
-      `${structure} ${structure > 1 ? 'findings follow' : 'finding follows'} from what the ` +
-        `sheet's statements leave undetermined: fix what the structure check reports and ` +
-        `${structure > 1 ? 'these clear' : 'this clears'} with it`,
-    );
-  if (byParam.size) {
-    const n = count(byParam);
-    parts.push(
-      `${n} ${n > 1 ? 'findings follow' : 'finding follows'} from ` +
-        `${byParam.size > 1 ? 'solved params whose searches' : 'a solved param whose search'} ` +
-        `did not land — ${list(byParam)}: what reads ${byParam.size > 1 ? 'them' : 'it'} is withheld ` +
-        `until the search lands`,
-    );
-  }
-  for (const [why, by] of byUnsearched) {
-    const n = count(by);
-    const many = by.size > 1;
-    const [what, fix] = UNSEARCHED_SUMMARY[why](many);
-    parts.push(
-      `${n} ${n > 1 ? 'findings follow' : 'finding follows'} from ${what}, so ` +
-        `${many ? 'they were' : 'it was'} not searched — ${list(by)}: ${fix} and ` +
-        `${n > 1 ? 'these clear' : 'this clears'} with it`,
-    );
-  }
-  return { rule: 'sheet-follow-on', severity: 'info', message: parts.join('; '), location: '' };
-}
-
-/**
- * One evaluation with what resolving and validating its document found, as both seams that run a
- * sheet report it (runSheet, and a condition run): the validation findings first — less those the
- * evaluation repeats — then the evaluation's, and the wiring check's verdict counting the netlist's
- * structural problems (a misspelt wire, a short, a level that may not be held) as findings, since
- * they belong to that verdict as much as what the walk found. A walk that did not run stays
- * not-evaluated, with the structural findings counted.
- */
-export function withValidation(pre: readonly QAWarning[], res: SheetResult): SheetResult {
-  const structural = pre.filter(
-    (w) => w.rule === 'sheet-nodes' || w.rule === 'sheet-format',
-  ).length;
-  const nodes =
-    res.nodes && structural && res.nodes.state !== 'not-applicable'
-      ? {
-          ...res.nodes,
-          state:
-            res.nodes.state === 'not-evaluated'
-              ? ('not-evaluated' as const)
-              : ('checked-with-findings' as const),
-          findings: res.nodes.findings + structural,
-        }
-      : res.nodes;
-  const warnings = [...withoutRestated(pre, res.warnings), ...res.warnings];
-  // Ahead of everything: where most of a long list follows from a few blocks, that is the first
-  // thing to read.
-  const summary = followOnSummary(warnings, unfoundIn(res), res.unsearched);
-  return {
-    ...res,
-    warnings: summary ? [summary, ...warnings] : warnings,
-    ...(nodes ? { nodes } : {}),
-  };
 }
 
 /** Index one evaluation's check outcomes under `prefix`, by the tree-key scheme the sweep's

@@ -3,10 +3,11 @@
 // read from the list by four rules. Pure data and pure functions: what a reader sees is built from
 // these in one place (describe.ts), never written by the code that produces them.
 
-import type { EntryProblem, NetlistAbout, OutsideTable } from '../types';
+import type { AxisGap, EntryProblem, NetlistAbout, OutsideTable } from '../types';
 import type { CheckKind, CheckOp, Region, SolveRange } from './types';
 import type { ProofDirection } from './proof';
 import type { StructureProblem, StructureWhy } from './gate';
+import type { NoNumber } from './nonumber';
 
 /** What an item is: the sheet itself (always the first item of a result), a value (a param or an
  *  equation), a device, a search (one solved param), or a requirement (a check). */
@@ -91,9 +92,6 @@ export interface NotReadData {
     readonly problem: EntryProblem;
     readonly relation?: 'designConstraint' | 'solveFor';
   };
-  /** For a check whose operator the engine does not know: how the evaluation classified it all
-   *  the same, judged as an equality, which today's feasibility reads (legacyFeasible). */
-  readonly classified?: 'pass' | 'fail';
   /** Set where the finding came from validating the document before it was evaluated, rather
    *  than from the evaluation. */
   readonly stage?: 'validation';
@@ -148,7 +146,8 @@ export interface NotDeterminedData {
  *  are not a legal pair, or an expression gives no finite number. `name` is the quantity, column or
  *  expression; `reason` is the evaluation's own words for it. */
 export interface CannotEvaluateData {
-  readonly why: 'no-sweep' | 'no-column' | 'illegal-pair' | 'not-finite' | 'not-defined' | 'syntax';
+  readonly why:
+    'no-sweep' | 'no-bias' | 'no-column' | 'illegal-pair' | 'not-finite' | 'not-defined' | 'syntax';
   readonly name: string;
   readonly reason: string;
   /** For a requirement: which side gave no number. */
@@ -179,9 +178,18 @@ export interface CannotEvaluateData {
   /** For a device refused for want of a vds sweep: the drain voltage was asked for by a declared
    *  simplification, not by the device's own connection. */
   readonly bySimplification?: true;
-  /** For an equation that gives no number: the names it reads, among the sheet's values, that
-   *  give no number themselves. Empty where each gives one, so its own arithmetic gives none. */
+  /** For a device whose table does not sweep an axis (`no-sweep`), or whose givens state no value on
+   *  one (`no-bias`): the value asked for and what the table holds, on each. */
+  readonly gaps?: readonly AxisGap[];
+  /** For a device whose given gives no number: the given, and its expression as the sheet writes
+   *  it. */
+  readonly given?: { readonly quantity: string; readonly expression: string };
+  /** For an equation that gives no number: the names it reads that have no number themselves.
+   *  Absent where each has one, so its own arithmetic gives none. */
   readonly notFinite?: readonly string[];
+  /** For an expression that gives no number though every name it reads has one: the operation
+   *  inside it that gives none. */
+  readonly operation?: NoNumber;
   /** For a block that is not evaluated because a value its parent sets for it gives no number:
    *  the block's own params that value is for. */
   readonly inputs?: readonly string[];
@@ -833,21 +841,31 @@ const failedItems = (items: readonly Item[]): (ItemRef & { cause: Cause })[] =>
   );
 
 /** How far ahead a failed item comes in a verdict: anything the engine cannot read, then
- *  an axis-sign selector its table contradicts, then the rest. What else failed may only follow
- *  from those two (a search a contradicted selector put past its table), so a reader starts from
- *  the cause and its fix. */
-const rootRank = (f: { kind: string; cause: Cause }): number =>
-  f.cause.kind === 'not-read'
-    ? 0
-    : f.cause.kind === 'not-determined' &&
-        f.cause.data.why === 'netlist' &&
-        (f.cause.data.netlist ?? []).some((n) => n.problem === 'selector')
-      ? 1
-      : 2;
+ *  an axis-sign selector its table contradicts, then the rest, then a hold that gives no number
+ *  because an item that failed too gives it none. What else failed may only follow from the first
+ *  two (a search a contradicted selector put past its table), and the hold follows from the item it
+ *  reads, so a reader starts from the cause and its fix. */
+const rootRank = (f: { cause: Cause }, failed: readonly ItemRef[]): number => {
+  const c = f.cause;
+  if (c.kind === 'not-read') return 0;
+  if (
+    c.kind === 'not-determined' &&
+    c.data.why === 'netlist' &&
+    (c.data.netlist ?? []).some((n) => n.problem === 'selector')
+  )
+    return 1;
+  const by = c.kind === 'cannot-evaluate' && c.data.hold ? c.data.by : undefined;
+  return by &&
+    failed.some(
+      (x) => x.kind === by.kind && x.name === by.name && x.path.join('.') === by.path.join('.'),
+    )
+    ? 3
+    : 2;
+};
 
 /** Failed items with the roots first (rootRank), the order kept within each rank. */
-export const rootsFirst = <F extends { kind: string; cause: Cause }>(fs: readonly F[]): F[] =>
-  [0, 1, 2].flatMap((r) => fs.filter((f) => rootRank(f) === r));
+export const rootsFirst = <F extends ItemRef & { cause: Cause }>(fs: readonly F[]): F[] =>
+  [0, 1, 2, 3].flatMap((r) => fs.filter((f) => rootRank(f, fs) === r));
 
 /**
  * The verdict of one result, by four rules, the first that applies, after one rule ahead of them:

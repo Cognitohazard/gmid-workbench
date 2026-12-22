@@ -451,7 +451,7 @@ function causeOf(res: SheetResult, doc: SheetDoc): string {
   }
   const w = res.warnings.find((x) => x.severity === 'error');
   if (w) parts.push(w.message);
-  return parts.length > 0 ? parts.join('; ') : 'infeasible with no failing check';
+  return parts.length > 0 ? parts.join('. ') : 'infeasible with no failing check';
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1009,7 +1009,7 @@ export function pickTopology(
     verdict = 'closed';
   } else if (refused.length) {
     verdict = 'could-not-be-searched';
-    stopNote = refused.join('; ');
+    stopNote = refused.join(' ');
   } else if (bindingCheck(res0) === undefined) {
     // Nothing failing to descend on. The interior checks that DO evaluate are all passing here,
     // so a search would improve a number that was never the problem and report progress.
@@ -1067,7 +1067,7 @@ export function pickTopology(
     const found = causeOf(res, doc);
     if (stopNote === undefined) cause = found;
     else if (verdict === 'did-not-close')
-      cause = `${stopNote}; at the last point searched, ${found}`;
+      cause = `${stopNote}; at the last point searched${bindingCheck(res) ? ',' : ':'} ${found}`;
     else cause = `${stopNote}; ${found}`;
   }
 

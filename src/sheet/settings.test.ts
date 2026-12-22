@@ -67,7 +67,9 @@ describe('evaluating under settings', () => {
     const one = runSheet(doc, table, undefined, REFS, with_({ solveSweeps: 1 }));
     expect(one.solve).toMatchObject({ kind: 'not-settled', why: 'sweeps' });
     expect(one.feasible).toBe(false);
-    expect(one.warnings.map((w) => w.message).join('\n')).toMatch(/did not settle in 1 sweep:/);
+    expect(one.warnings.find((w) => w.rule === 'sheet-solve')?.message).toContain(
+      'The engine searched each of them once, and they still moved.',
+    );
     // A range end of a design that did not stand is never asked.
     expect(one.rangeEnds?.map((e) => e.state)).toEqual(['not-run', 'not-run']);
   });
@@ -77,8 +79,8 @@ describe('evaluating under settings', () => {
       settings: { ...DEFAULT_SETTINGS, solveEvaluations: 100 },
     });
     expect(res.solve).toMatchObject({ kind: 'not-settled', why: 'budget' });
-    expect(res.warnings.map((w) => w.message).join('\n')).toMatch(
-      /shared evaluation budget \(100 evaluations\) ran out/,
+    expect(res.warnings.find((w) => w.rule === 'sheet-solve')?.message).toMatch(
+      /^The engine stopped after 100 calculations, because it reached its limit/,
     );
   });
 

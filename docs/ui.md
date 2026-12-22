@@ -716,6 +716,11 @@ The text of an item with a problem has a heading, detail lines and a fix (`descr
 table`, `no solution (proved)` or `did not settle`. An item that depends on a failed item has the
 heading `not calculated`. The fix comes last.
 
+A list of findings holds only the findings that stand on their own. A value that is not calculated
+because another item failed is not a finding. One line for each failed item says how many values,
+requirements and transistors wait on it, and each of these says what it waits on. The verdict
+sentence starts from the item that the others follow from.
+
 Each detail line keeps the message standard that `standardProblems` checks. The tests read every
 text of the library through it. A detail line has 20 words or fewer. It has no label with a colon,
 no raw exponent and no number with more than four significant digits. It has no quotation mark, no

@@ -405,7 +405,7 @@ test('design sheet: two loaded devices sharing a label are each individually sel
   );
   // The block's card carries its device's own text, which names the sweep the table lacks.
   await expect(sp.locator('.suse', { hasText: 'cs' }).locator('[data-block-reason]')).toContainText(
-    'vds',
+    'drain-source voltage',
   );
   await expect(sp.locator('.pwarn', { hasText: 'device "' })).toHaveCount(0);
 
@@ -446,7 +446,7 @@ test('design sheet: a table that lacks a sweep the sheet uses refuses the device
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
   await expect(sp.locator('[data-verdict-reason]')).toContainText('cannot be sized');
   await expect(sp.locator('.sbindrow .bind')).toHaveCount(0);
-  await expect(sp.locator('[data-verdict-reason]')).toContainText('vsb');
+  await expect(sp.locator('[data-verdict-reason]')).toContainText('source-body voltage');
   // The block under it has its source at its body, and still sizes.
   await expect(sp.locator('.suse', { hasText: 'cs' })).toHaveAttribute('data-verdict', 'feasible');
 

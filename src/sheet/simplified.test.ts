@@ -355,14 +355,13 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
     expect(own.status === 'failed' && own.cause.kind).toBe('cannot-evaluate');
     if (own.status !== 'failed' || own.cause.kind !== 'cannot-evaluate') return;
     expect(own.cause.data.bySimplification).toBe(true);
-    expect(own.cause.data.reason).toContain('declared simplification');
-    expect(own.cause.data.reason).not.toContain('declare a diode connection');
+    expect(own.cause.data.reason).not.toContain('diode');
     expect(describeItem(own).lines).toEqual([
       'The device of this sheet cannot be sized.',
+      'The table holds only one drain-source voltage, 0.6\u00a0V.',
       'The simplification reads it at a drain voltage equal to its gate voltage.',
-      'The table holds no sweep of vds, so it holds no such voltage.',
-      'Type the drain voltage in the simplification.',
     ]);
+    expect(lineText(describeItem(own).fix!)).toBe('Type the drain voltage in the simplification.');
     for (const l of describeItem(own).segments)
       expect(standardProblems(l), lineText(l)).toEqual([]);
   });

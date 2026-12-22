@@ -36,7 +36,7 @@ import { validateSheet } from './validate';
 import { resolvedSheet, type SheetRefIndex } from './resolve';
 import { givesValue } from './items';
 import { isComplete } from './states';
-import { outsideMessage } from './describe';
+import { outsideMessage, quantityText } from './describe';
 
 /**
  * Default perturbation, as a FRACTION of the knob's own value. A fraction rather than an
@@ -199,15 +199,14 @@ export function sheetSensitivities(
   const baseOutside = outsideIn(base);
   if (baseOutside.length) {
     return dead(
-      `the sheet reads a device beyond its table at its own values (` +
-        `${baseOutside.map(outsideMessage).join('; ')}), so there is no point to differentiate ` +
-        `around`,
+      `The sheet reads a device beyond its table at its own values, so there is no point to ` +
+        `differentiate around. ${baseOutside.map(outsideMessage).join(' ')}`,
     );
   }
   if (!isComplete(base)) {
     return dead(
-      'the sheet does not evaluate at its own values, so there is no point to differentiate ' +
-        'around — fix the evaluation first',
+      'The sheet does not evaluate at its own values, so there is no point to differentiate ' +
+        'around.',
     );
   }
   if (endBroke(base)) {
@@ -266,8 +265,8 @@ export function sheetSensitivities(
       if (outside.length)
         return {
           why:
-            `the evaluation at ${p.name} = ${p.value + dx} reads a device beyond its table ` +
-            `(${outside.map(outsideMessage).join('; ')}), so it is not used`,
+            `The evaluation at ${p.name} = ${quantityText(p.value + dx, p.unit, 4)} reads a device beyond its table, so it ` +
+            `is not used. ${outside.map(outsideMessage).join(' ')}`,
           beyond: true,
         };
       if (whole(res))
@@ -277,7 +276,10 @@ export function sheetSensitivities(
           given: (name) => givesValue(res, name),
           beyond: false,
         };
-      return { why: `the evaluation at ${p.name} = ${p.value + dx} did not stand`, beyond: false };
+      return {
+        why: `The evaluation at ${p.name} = ${quantityText(p.value + dx, p.unit, 4)} is not complete, so it is not used.`,
+        beyond: false,
+      };
     };
     let taken = offsets.map(probe);
     // A central difference whose one side reads beyond the table becomes a one-sided difference on
@@ -291,7 +293,7 @@ export function sheetSensitivities(
         if (p.value + far >= lo && p.value + far <= hi) {
           const second = probe(far);
           if (second.checks) {
-            errors.push(`${taken[lost].why} — differenced on the other side instead`);
+            errors.push(`${taken[lost].why} The slope is taken on the other side instead.`);
             offsets = [other, far];
             taken = [taken[kept], second];
           }
@@ -322,7 +324,7 @@ export function sheetSensitivities(
       step: h,
       checks,
       results,
-      ...(errors.length ? { error: errors.join('; ') } : {}),
+      ...(errors.length ? { error: errors.join(' ') } : {}),
       ...(beyond.length ? { outside: beyond } : {}),
     };
   });

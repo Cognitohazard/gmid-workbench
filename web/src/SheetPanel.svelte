@@ -57,7 +57,6 @@
     devicesIn,
     deviceName,
     joinProvide,
-    PROVIDE_SEP,
     BIAS_AXES,
     SWEEP_POINTS,
     SWEEP2_POINTS,
@@ -309,9 +308,6 @@
    *  two are titled. */
   let sheetSlot = $state(0);
 
-  // One unresolved or mis-parameterized child makes every parent expression that
-  // reads its provides "not defined" — a ~20-line wall for one root cause. Collapse
-  // the fan-out to one line per child prefix; every other warning passes through.
   /** Validation and evaluation diagnostics as one list — walked twice below (warnings, then the
    *  informational range-end notes), so the concatenation is built once. */
   const allWarn = $derived.by(() => [...rr.warnings, ...(result?.warnings ?? [])]);
@@ -326,8 +322,8 @@
       : message;
   };
   /** Warnings that restate a finding which already has its own item (a failed search, a value
-   *  with no number, a block whose inputs did not resolve) and the count of findings that follow
-   *  from them: the verdict sentence tells these, so they sit behind its "why", not in the banner. */
+   *  with no number, a block whose inputs give none) and the lines that say how much waits on each
+   *  of them: the verdict sentence tells these, so they sit behind its "why", not in the banner. */
   const RESTATED_RULES = new Set([
     'sheet-solve',
     'sheet-nonfinite',
@@ -336,41 +332,17 @@
   ]);
   const restatedWarnings = $derived(
     allWarn
-      .filter((w) => RESTATED_RULES.has(w.rule) && w.cause === undefined)
+      .filter((w) => RESTATED_RULES.has(w.rule))
       .map((w) => explainRef(namingRangeEnds(w.message, endNames))),
   );
-  const shownWarnings = $derived.by(() => {
-    // A warning that quotes a range end says where that end is (rangeEndNames).
-    const ws = allWarn
-      .filter((w) => w.severity !== 'info' && !RESTATED_RULES.has(w.rule))
-      .map((w) => ({ ...w, message: explainRef(namingRangeEnds(w.message, endNames)) }));
-    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-reactive grouping scratch, discarded on return
-    const byChild = new Map<string, { count: number; first: string }>();
-    const rest: { message: string; rule: string; location?: string }[] = [];
-    for (const w of ws) {
-      // A finding the core traces to a block whose outputs were withheld (its `cause`) is not
-      // listed: the core's own line (`sheet-follow-on`, below) counts them under the blocks whose
-      // findings, listed here, are the ones to fix.
-      if (w.cause !== undefined) continue;
-      // The core reports the undefined name structurally; a child-provide symbol
-      // (`ld__gm`) groups under its child prefix.
-      const sep = w.rule === 'sheet-undeclared' && w.symbol ? w.symbol.indexOf(PROVIDE_SEP) : -1;
-      if (sep > 0) {
-        const child = (w.symbol as string).slice(0, sep);
-        const e = byChild.get(child) ?? { count: 0, first: w.message };
-        e.count++;
-        byChild.set(child, e);
-      } else rest.push(w);
-    }
-    const collapsed = [...byChild].map(([child, e]) =>
-      e.count > 1
-        ? `block "${child}" resolves nothing yet — ${e.count} dependent expressions read n/a (assign its device and check its params)`
-        : e.first,
-    );
-    // The count of findings that follow from others (sheet-follow-on) sits with them, behind the
-    // verdict's "why" (restatedWarnings).
-    return [...foldByBlock(rest), ...collapsed];
-  });
+  // A warning that quotes a range end says where that end is (rangeEndNames).
+  const shownWarnings = $derived(
+    foldByBlock(
+      allWarn
+        .filter((w) => w.severity !== 'info' && !RESTATED_RULES.has(w.rule))
+        .map((w) => ({ ...w, message: explainRef(namingRangeEnds(w.message, endNames)) })),
+    ),
+  );
   /** "a", "a and b", "a, b and c". */
   const andWords = (xs: readonly string[]): string =>
     xs.length < 2 ? (xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;

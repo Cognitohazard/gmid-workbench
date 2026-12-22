@@ -1003,11 +1003,14 @@ describe('the data an item carries for its text', () => {
     expectSame(res);
   });
 
-  it('an equation whose own arithmetic gives no number says that each name it reads gives one', () => {
+  it('an equation whose own arithmetic gives no number says which operation gives none', () => {
     const res = runSheet(plain({ equations: [{ name: 'y', expr: 'a / 0' }] }), dev);
     expect(at(res, 'value', 'y')).toMatchObject({
       status: 'failed',
-      cause: { kind: 'cannot-evaluate', data: { why: 'not-finite', notFinite: [] } },
+      cause: {
+        kind: 'cannot-evaluate',
+        data: { why: 'not-finite', operation: { kind: 'zero-divisor', part: '0' } },
+      },
     });
     expectSame(res);
   });
@@ -1233,8 +1236,8 @@ describe('the items of the second audit', () => {
       },
     });
     expectSame(res);
-    // Its two sides equal: today's result judges it an equality that passes, and the field reads
-    // feasible; the item is not read, and the derivation still gives today's field.
+    // Its two sides equal: no meaning was written for the operator, so it is not judged as an
+    // equality, and the sheet is not feasible.
     const eq = runSheet(
       {
         title: 'op',
@@ -1245,7 +1248,8 @@ describe('the items of the second audit', () => {
       },
       dev,
     );
-    expect(eq.feasible).toBe(true);
+    expect(eq.feasible).toBe(false);
+    expect(eq.checks[0].status).toBe('na');
     expect(eq.verdict?.verdict).toBe('undetermined');
     expectSame(eq);
   });
@@ -2031,10 +2035,11 @@ describe('a block read in its own list names its transistor as its parent does',
     });
     expect(describeItem(device as Item, ['ref_casc']).lines).toEqual([
       'Transistor ref_casc cannot be sized.',
-      'The table holds no sweep of vsb.',
+      'The table has no column for the source-body voltage, so it holds only 0\u00a0V.',
+      'The sheet asks for a source-body voltage of 0.679\u00a0V.',
     ]);
     expect(lineTexts(verdictText(block!.verdict!, ['ref_casc']))).toEqual([
-      'The verdict is undetermined, because transistor ref_casc gives no number.',
+      'The verdict is undetermined, because transistor ref_casc cannot be sized.',
     ]);
   });
 

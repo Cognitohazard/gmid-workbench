@@ -15,6 +15,7 @@ import {
   sizedVerdictOf,
   noSolutionCause,
   verdictOf,
+  type CannotEvaluateData,
   type NotReadData,
   type NoCrossingData,
   type Cause,
@@ -33,7 +34,6 @@ import {
   incompleteMessage,
   incompleteText,
   notAskedText,
-  rangeSource,
   withheldClause,
   lineText,
   standardProblems,
@@ -41,7 +41,8 @@ import {
   textOf,
   type Line,
 } from './describe';
-import type { LevelRefusal } from '../types';
+import type { AxisGap, LevelRefusal } from '../types';
+import type { NoNumber } from './nonumber';
 import type { SheetDoc, SolveRange } from './types';
 import type { NetlistAbout, OutsideTable } from '../types';
 
@@ -66,6 +67,7 @@ const search = (over: Partial<SearchData> = {}): SearchData => ({
     rhs: 'goal',
     field: 'designConstraint',
     reads: { lhs: ['y'], rhs: ['goal'] },
+    rhsFixed: true,
   },
   range: authorRange('x', 0, 10),
   searched: [0, 10],
@@ -388,21 +390,6 @@ group('the text module builds today’s messages from the data', () => {
     expect(causeMessage(c)).toBe(res.solve?.kind === 'not-settled' ? res.solve.message : '');
   });
 
-  it('says where a wiring range came from', () => {
-    const r: SolveRange = {
-      param: 'V_x',
-      range: [0, 1.8],
-      from: 'wiring',
-      author: [-0.5, 0.8],
-      wiring: { range: [0, 1.8], below: 'gnd', above: 'vdd' },
-      wires: ['x'],
-      note: '',
-    };
-    expect(rangeSource(r, [0, 1.8], 'V')).toBe(
-      "the range its node can take, between node gnd and node vdd, after the author's range [−0.5\u00a0V, 0.8\u00a0V]",
-    );
-  });
-
   it('describes an item by its cause’s short name and message, and a withheld one by what it depends on', () => {
     expect(describe(failed('value', 'z', notEvaluated))).toMatchObject({
       name: 'cannot be calculated',
@@ -646,7 +633,15 @@ group('the texts a reader sees, by the message standard', () => {
       [notEvaluated],
       [notEvaluated, ref('value', 'gain')],
       ...(
-        ['no-sweep', 'no-column', 'illegal-pair', 'not-finite', 'not-defined', 'syntax'] as const
+        [
+          'no-sweep',
+          'no-bias',
+          'no-column',
+          'illegal-pair',
+          'not-finite',
+          'not-defined',
+          'syntax',
+        ] as const
       ).flatMap((why): [Cause, ItemRef?][] => {
         const c: Cause = { kind: 'cannot-evaluate', data: { why, name: 'vgs', reason: '' } };
         return [
@@ -1217,10 +1212,130 @@ group('the texts of the data an item now carries', () => {
         data: { why: 'not-finite', name: 'y', reason: '', notFinite },
       });
     check(nf(['a']), ['y gives no number.', 'y reads a, which gives no number.']);
-    check(nf([]), [
-      'y gives no number.',
-      'Every name that y reads gives a number, but the expression of y gives none.',
+    const op = (kind: NoNumber['kind'], part: string): Item =>
+      failed('value', 'y', {
+        kind: 'cannot-evaluate',
+        data: { why: 'not-finite', name: 'y', reason: '', operation: { kind, part } },
+      });
+    const says = (i: Item, line: string): void => check(i, ['y gives no number.', line]);
+    says(op('zero-divisor', 'a - b'), 'y divides by a - b, which is zero.');
+    says(op('zero-divisor', '0'), 'y divides by zero.');
+    says(op('negative-root', 'a'), 'y takes the square root of a, which is negative.');
+    says(op('log', 'a'), 'y takes the logarithm of a, which is not above zero.');
+    says(op('power', 'a'), 'y raises a, which is negative, to a power that is not a whole number.');
+    says(op('part', 'exp(a)'), 'In y, exp(a) gives no number.');
+  });
+
+  it('gives the device before a hold that has no number because the device is not sized', () => {
+    const device: ItemRef = { kind: 'device', path: [], name: 'givens' };
+    const items: Item[] = [
+      failed('search', 'V_x', {
+        kind: 'cannot-evaluate',
+        data: {
+          why: 'not-finite',
+          name: 'V_x',
+          reason: '',
+          hold: { path: [], param: 'V_x', statement: 'V_x + vgs' },
+          by: device,
+        },
+      }),
+      failed('device', 'givens', {
+        kind: 'cannot-evaluate',
+        data: { why: 'no-sweep', name: 'vsb', reason: '', gaps: [{ axis: 'vsb', asked: 0.3 }] },
+      }),
+    ];
+    const v = verdictOf(items);
+    expect(v.verdict === 'undetermined' && v.failed.map((f) => f.kind)).toEqual([
+      'device',
+      'search',
     ]);
+    expect(lineText(verdictText(v)[0])).toBe(
+      'The verdict is undetermined, because the device of this sheet cannot be sized.',
+    );
+  });
+
+  it('says which given of a device gives no number, why, and what to change', () => {
+    const given = (data: Partial<CannotEvaluateData>): Item =>
+      failed('device', 'givens', {
+        kind: 'cannot-evaluate',
+        data: {
+          why: 'not-finite',
+          name: 'gm_id',
+          reason: '',
+          given: { quantity: 'gm_id', expression: 'typo' },
+          ...data,
+        },
+      });
+    const head = 'The device of this sheet cannot be sized, because gm_id gives no number.';
+    const fix = (i: Item): string | undefined => {
+      const f = describe(i).fix;
+      return f && lineText(f);
+    };
+    const undefinedName = given({ why: 'not-defined', name: 'typo' });
+    check(undefinedName, [head, 'gm_id reads typo, and the sheet does not define typo.']);
+    expect(fix(undefinedName)).toBe('Define typo, or change gm_id of the device of this sheet.');
+    check(given({ notFinite: ['a'] }), [head, 'gm_id reads a, which gives no number.']);
+    check(given({ operation: { kind: 'zero-divisor', part: 'z' } }), [
+      head,
+      'gm_id divides by z, which is zero.',
+    ]);
+    const column = given({
+      why: 'no-column',
+      name: 'cgd',
+      by: { kind: 'device', path: ['in'], name: 'givens' },
+    });
+    check(column, [head, 'The table of transistor in holds no column for cgd.']);
+    expect(fix(column)).toBe('Load a table that holds a column for cgd.');
+    const syntax = given({
+      why: 'syntax',
+      syntax: { expression: '12 +* a', at: 4, problem: '' },
+    });
+    check(syntax, [head, 'gm_id has a syntax error at character 5 of 12 +* a.']);
+    expect(fix(syntax)).toBe('Correct the syntax of gm_id of the device of this sheet.');
+  });
+
+  it('says what a table lacks on each axis, what the sheet asks for, and the table to load', () => {
+    const lacks = (gaps: AxisGap[], why: 'no-sweep' | 'no-bias' = 'no-sweep'): Item =>
+      failed('device', 'givens', {
+        kind: 'cannot-evaluate',
+        data: { why, name: gaps.map((g) => g.axis).join(', '), reason: '', gaps },
+      });
+    const says = (i: Item, lines: string[], fix: string): void => {
+      check(i, ['The device of this sheet cannot be sized.', ...lines]);
+      expect(lineText(describe(i).fix!)).toBe(fix);
+    };
+    says(
+      lacks([{ axis: 'vsb', asked: 0.3, held: [0, 0], noColumn: true }]),
+      [
+        'The table has no column for the source-body voltage, so it holds only 0\u00a0V.',
+        'The sheet asks for a source-body voltage of 0.3\u00a0V.',
+      ],
+      'Load a table that holds a source-body voltage of 0.3\u00a0V.',
+    );
+    says(
+      lacks([{ axis: 'vds', diode: true, held: [0.6, 0.6] }]),
+      [
+        'The table holds only one drain-source voltage, 0.6\u00a0V.',
+        'A diode connection reads it at a drain voltage equal to its gate voltage.',
+      ],
+      'Load a table that holds a sweep of the drain-source voltage.',
+    );
+    says(
+      lacks([{ axis: 'vds' }], 'no-bias'),
+      [
+        'The sheet states no drain-source voltage.',
+        'The engine sizes a transistor at one drain-source voltage.',
+      ],
+      'Give vds, or mark the device as diode-connected.',
+    );
+    says(
+      lacks([{ axis: 'vsb', held: [0.2, 0.9] }], 'no-bias'),
+      [
+        'The sheet states no source-body voltage.',
+        'The table holds source-body voltages from 0.2\u00a0V to 0.9\u00a0V.',
+      ],
+      'Give vsb a value that the table holds.',
+    );
   });
 });
 
@@ -1295,7 +1410,15 @@ group('a text for every item the types allow', () => {
         data: { device: '', quantity: '', asked: Number.NaN, held: [0, 0] },
       },
       ...(
-        ['no-sweep', 'no-column', 'illegal-pair', 'not-finite', 'not-defined', 'syntax'] as const
+        [
+          'no-sweep',
+          'no-bias',
+          'no-column',
+          'illegal-pair',
+          'not-finite',
+          'not-defined',
+          'syntax',
+        ] as const
       ).map((why): Cause => ({ kind: 'cannot-evaluate', data: { why, name: '', reason: '' } })),
       {
         kind: 'cannot-evaluate',
@@ -1443,7 +1566,9 @@ group('the texts the audit of the item data asked for', () => {
     expect(entry('tolerance', 'eq')).toEqual([
       'The tolerance of check eq is not a number of zero or more.',
     ]);
-    expect(entry('device', 'givens')).toEqual(['The device of this sheet is not well formed.']);
+    expect(entry('device', 'givens')).toEqual([
+      'The entry of the device of this sheet is not well formed.',
+    ]);
     expect(entry('block', 'bias')).toEqual(['The entry of block bias is not well formed.']);
     expect(entry('expression', 'CM_in')).toEqual(['The expression of CM_in is not well formed.']);
     expect(entry('range-end', 'cm-lo')).toEqual(['Range end cm-lo is not well formed.']);
@@ -1537,7 +1662,7 @@ group('the texts that name the value a field holds', () => {
       ],
       [
         field('check', 'gain-spec', { name: 'op', value: '>>', problem: 'operator' }),
-        'The engine cannot read check gain-spec, because >> is not an operator that it knows.',
+        'Check gain-spec compares its two sides with >>. A check compares with >=, <= or ==.',
       ],
     ];
     cases.push([

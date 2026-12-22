@@ -322,27 +322,22 @@ describe('a check that reads a value the run did not find', () => {
   const res = runSheet(sheet('otas/five-transistor-ota.json'), short, undefined, REFS);
   const end = res.rangeEnds?.find((e) => e.name === 'CM_dc=hi');
 
-  it('names the side, the value and the search it follows from, not a generic reason', () => {
+  it('names the search each check follows from, not a generic reason', () => {
     expect(end?.verdict?.verdict).toBe('undetermined');
     const na = (end?.checks ?? []).filter((c) => c.status === 'na');
     expect(na.length).toBeGreaterThan(0);
-    for (const c of na) {
-      expect(c.detail).toMatch(/^the (left|right) side: "\w+" has no value: /);
-      expect(c.detail).toContain('"V_tail", which the engine did not find');
-    }
-    expect(na.find((c) => c.id === 'gain-spec')?.detail).toBe(
-      'the left side: "Av" has no value: it follows from "V_tail", which the engine did not find',
-    );
+    for (const c of na)
+      expect(c.detail).toBe(
+        `${c.id} is not calculated, because the engine found no solution for V_tail.`,
+      );
   });
 
-  it('says a declared name has no value, and keeps "is not defined" for a name nothing declares', () => {
+  it('does not call a declared name undefined, and says so of a name nothing declares', () => {
     const messages = (end?.warnings ?? []).map((w) => w.message);
-    expect(messages).toContain(
-      'equation "Av": "gm_pair" has no value: it follows from "V_tail", which the engine did not find',
-    );
-    // The search's own param is not repeated as a warning: its search already says it was not found.
-    expect(messages.some((m) => m.includes('"V_tail" has no value'))).toBe(false);
-    expect(messages.some((m) => /is not defined/.test(m))).toBe(false);
+    // The search says that it was not found, and nothing that reads it is a finding of its own.
+    expect(messages.filter((m) => m.startsWith('No value of V_tail '))).toHaveLength(1);
+    expect(messages.some((m) => m.includes('Av') || m.includes('gm_pair'))).toBe(false);
+    expect(messages.some((m) => /not define/.test(m))).toBe(false);
     const typo = runSheet(
       {
         title: 'typo',
@@ -357,7 +352,9 @@ describe('a check that reads a value the run did not find', () => {
     expect(typo.warnings.map((w) => w.message)).toContain(
       'Nothing defines bogus, which Av reads. Define bogus, or change Av.',
     );
-    expect(typo.checks[0].detail).toBe('the left side: "Av" has no value');
+    expect(typo.checks[0].detail).toBe(
+      'gain is not calculated, because the statements do not determine Av.',
+    );
   });
 });
 

@@ -18,6 +18,7 @@ const CONSTANT_NAMES: ReadonlySet<string> = new Set(Object.keys(CONSTANTS));
 import { createEngine, scalarScope } from '../expr';
 import { BINDABLE, bindProblem } from '../device';
 import { PER_WIDTH_KEYS, TABLE_AFFIX, affixedColumn } from '../namespace';
+import { gapsMessage } from './describe';
 import { KEPT_IN_A_CORNER_CHECK, cornerCheckShape } from './coverage';
 import {
   blockWires,
@@ -49,7 +50,7 @@ import {
   torn,
   constraintIssue,
   declarationWhy,
-  drainProblem,
+  statesDrain,
   PARAM_CLASSES,
   PROVIDE_SEP,
   REGIONS,
@@ -2016,22 +2017,29 @@ function paramProblems(doc: SheetDoc, open: OpenRanges | undefined): QAWarning[]
 function givensProblems(doc: SheetDoc, wiredAsDiode: boolean): QAWarning[] {
   const out: QAWarning[] = [];
   if (doc.givens) {
-    const problem = bindProblem(BINDABLE.filter((k) => doc.givens?.[k] !== undefined));
+    const bound = BINDABLE.filter((k) => doc.givens?.[k] !== undefined);
+    const problem = bindProblem(bound);
     if (problem) {
       out.push({
         rule: 'sheet-givens',
         severity: 'error',
         message: `givens ${problem}`,
         location: 'givens',
+        about: { kind: 'entry', field: 'givens', value: bound, problem: 'pair' },
       });
     }
     // Every sized device states its drain voltage. That holds whatever table the sheet is later
     // run on, so it is said here with no table in hand, in the words the sizing fails on. A
     // warning, not an error: the sizing is what refuses the device, and a sheet that is still
     // run reaches it — where the report names the axis to state, so the fix is offered in place.
-    const drain = drainProblem(wiredAsDiode ? { ...doc.givens, diode: true } : doc.givens);
-    if (drain) {
-      out.push({ rule: 'sheet-givens', severity: 'warning', message: drain, location: 'givens' });
+    if (!wiredAsDiode && !statesDrain(doc.givens)) {
+      out.push({
+        rule: 'sheet-givens',
+        severity: 'warning',
+        message: gapsMessage([{ axis: 'vds' }], false, false),
+        location: 'givens',
+        about: { kind: 'entry', field: 'vds', problem: 'no-drain' },
+      });
     }
     // A flag that is not a boolean is not a connection either way; the sizing reads only `true`.
     if (doc.givens.diode !== undefined && typeof doc.givens.diode !== 'boolean') {
@@ -2040,6 +2048,7 @@ function givensProblems(doc: SheetDoc, wiredAsDiode: boolean): QAWarning[] {
         severity: 'error',
         message: 'given diode must be true or false',
         location: 'givens',
+        about: { kind: 'entry', field: 'diode', value: doc.givens.diode, problem: 'flag' },
       });
     }
     // A region names the check the engine adds; any other word would add none, silently.
@@ -2051,6 +2060,7 @@ function givensProblems(doc: SheetDoc, wiredAsDiode: boolean): QAWarning[] {
           severity: 'error',
           message: 'given region must be "saturation" or "triode"',
           location: 'givens',
+          about: { kind: 'entry', field: 'region', value: region, problem: 'region' },
         });
       else if (doc.givens.diode === true || wiredAsDiode)
         out.push({
@@ -2064,6 +2074,7 @@ function givensProblems(doc: SheetDoc, wiredAsDiode: boolean): QAWarning[] {
             ' — the drain is the gate, so whether vds clears vdsat is not a question the design ' +
             'leaves open. Drop region',
           location: 'givens',
+          about: { kind: 'entry', field: 'region', value: region, problem: 'diode' },
         });
       // The region check is reported under its own id beside the authored ones, and results are
       // keyed by id (see engineChecks).
@@ -2165,9 +2176,10 @@ function checkProblems(doc: SheetDoc): QAWarning[] {
     if (!CHECK_OPS.has(r.op)) {
       out.push({
         rule: 'sheet-check',
-        severity: 'warning',
+        severity: 'error',
         message: `check "${r.id}" has unknown operator "${r.op}"`,
         location: r.id,
+        about: { kind: 'entry', field: 'op', value: r.op, problem: 'operator' },
       });
     }
     if (r.op === '==' && r.tolPct === undefined) {

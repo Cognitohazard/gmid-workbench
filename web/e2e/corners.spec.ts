@@ -484,8 +484,12 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   // its row says so — so the badge says no answer, with no check beside it, since nothing was
   // measured, and the count keeps the point that could not be answered apart from the one that
   // was never asked.
-  await expect(sp.locator('[data-corner-row="tt"] .ccd')).toContainText('block "cs": given vds');
-  await expect(sp.locator('[data-corner-row="tt"] .ccd')).toContainText('no vds sweep');
+  await expect(sp.locator('[data-corner-row="tt"] .ccd')).toContainText(
+    'Transistor cs cannot be sized.',
+  );
+  await expect(sp.locator('[data-corner-row="tt"] .ccd')).toContainText(
+    'The table has no column for the drain-source voltage',
+  );
   // The badge carries the sized design's own verdict, from its items: the run did not complete.
   await expect(sp.locator('.feasb')).toHaveText('undetermined at tt');
   await expect(sp.locator('[data-compliance]')).toHaveText(
@@ -776,7 +780,7 @@ test('legacy binding: a device literally named "family:demo" still resolves', as
   // block nothing evaluated, and the menu shows the device it names instead of "not loaded".
   await expect(child.locator('.susebind')).toBeVisible(); // it sized against that table
   await expect(sp2.locator('[data-not-evaluated]')).toHaveCount(0);
-  await expect(sp2.locator('.pwarn', { hasText: 'did not resolve' })).toHaveCount(0);
+  await expect(sp2.locator('.pwarn', { hasText: /not loaded|not calculated/ })).toHaveCount(0);
   await expect(child.locator('.dsel')).not.toContainText('not loaded');
   await expect(child.locator('.dsel')).toContainText('family:demo');
 

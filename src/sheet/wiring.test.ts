@@ -1374,7 +1374,7 @@ describe('one wiring pass, on the tree once it has settled', () => {
     expect(landed.nodes?.state).toBe('checked-clean');
     // No gate-source voltage in the search range reaches 5 V: the solve finds no solution.
     const failed = runSheet(parent(5), t);
-    expect(failed.warnings.some((w) => /found no solution/.test(w.message))).toBe(true);
+    expect(failed.warnings.some((w) => /^No value of gx /.test(w.message))).toBe(true);
     expect(failed.nodes?.state).toBe('not-evaluated');
     expect(wiring(failed)).toEqual([]);
   });
@@ -1410,7 +1410,7 @@ describe('one wiring pass, on the tree once it has settled', () => {
     expect(r.warnings.filter((w) => w.rule === 'sheet-nodes' && w.severity === 'error')).toEqual(
       [],
     );
-    expect(r.warnings.some((w) => /found no solution/.test(w.message))).toBe(true);
+    expect(r.warnings.some((w) => /^No value of gi /.test(w.message))).toBe(true);
     expect(r.nodes?.state).toBe('not-evaluated');
     expect(wiring(r)).toEqual([]);
   });
@@ -2112,10 +2112,9 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
         `the wiring for node x — ${why}`,
     ]);
     expect(r.solve).toMatchObject({ kind: 'no-solution', from: 'author', because: 'no-crossing' });
-    expect(errors(r)[0]).toContain(
-      `found no solution in [0.6\u00a0V, 0.8\u00a0V] (the author's range — ${why})`,
+    expect(errors(r)[0]).toMatch(
+      /^No value of V_x from 0\.6\u00a0V to 0\.8\u00a0V makes .* Widen the search range of V_x\.$/,
     );
-    expect(errors(r)[0]).toContain('Move or widen min/max to bracket one');
     expect(r.point).toMatchObject({ sized: false, state: 'no-answer' });
   });
 
@@ -2131,14 +2130,13 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
       endsRead: true,
     });
     const [message] = errors(r);
+    expect(message).toMatch(/^No value of V_x makes the left side equal to the right side\./);
     expect(message).toContain(
-      'found no solution in [0\u00a0V, 1.8\u00a0V] (the range its node can take, between node gnd ' +
-        "and node vdd, after the author's range [−0.5\u00a0V, 0.8\u00a0V])",
+      'The search range on the sheet, from −0.5\u00a0V to 0.8\u00a0V, holds no solution. The engine ' +
+        'then searched the physical range. The engine searched from 0\u00a0V to 1.8\u00a0V, the whole ' +
+        'range node x can take.',
     );
-    expect(message).toContain(
-      'The circuit allows the node no other voltage. The engine found no solution there, and this ' +
-        'is not a proof that none exists',
-    );
+    expect(message).toContain('This is not a proof.');
     // Finding no crossing is not shown to be no solution: the point has no answer, with the
     // solver's message, and the verdict is undetermined.
     expect(r.point).toEqual({ sized: false, state: 'no-answer', error: message });
@@ -2164,7 +2162,9 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
     // Held, the follower is sized from its width and its current, and its table shows the gate
     // voltage rising with the node through both its drain and its body: proved, no operating point.
     expect(sizedVerdictOf(held.rangeEnds?.[0].items ?? []).verdict).toBe('no-operating-point');
-    expect(held.rangeEnds?.[0].error).toContain('found no solution in [0\u00a0V, 1.8\u00a0V]');
+    expect(held.rangeEnds?.[0].error).toContain(
+      'It is above zero at both ends, so no solution exists.',
+    );
   });
 
   it('names the last of two failed searches as the solve outcome, whichever failed first', () => {
@@ -2199,7 +2199,10 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
     // what is left says nothing about the stretch it could not read.
     const r = runSheet(follower([-0.5, 0.8], { VG: 0.4 }), t);
     expect(r.solve).toMatchObject({ kind: 'no-solution', from: 'wiring', endsRead: false });
-    expect(errors(r)[0]).toContain('an end of the search read a device beyond its table');
+    expect(errors(r)[0]).toContain(
+      'The range node x can take is from 0\u00a0V to 1.8\u00a0V. Above 0.9\u00a0V, transistor m is outside ' +
+        'its table.',
+    );
     expect(r.point).toMatchObject({ sized: false, state: 'no-answer' });
     // The other end too: a table whose drain sweep stops at 1.2 V has no `m` at V_x = 0.
     const short = generateDemoDevice({

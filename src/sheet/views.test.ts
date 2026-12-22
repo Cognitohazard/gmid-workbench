@@ -108,7 +108,7 @@ describe('the decisions view: how each result moves with each choice', () => {
       undefined,
       { params: ['VD'] },
     );
-    expect(r.error).toMatch(/differenced on the other side/);
+    expect(r.error).toMatch(/The slope is taken on the other side instead\.$/);
     const gain = r.results.find((x) => x.name === 'gain')!;
     expect(Number.isFinite(gain.relPerPct)).toBe(true);
     expect(gain.deltaPlus).toBeNaN();

@@ -800,7 +800,7 @@ describe('runCondition', () => {
       `The verdict is undetermined, because more than one table of the device ${ambiguous.device} claims this condition, and this sheet is sized on it. Remove all but one of them.`,
     ]);
     expect(script.warnings.map((w) => w.message)).toContain(
-      `device "${ambiguous.device}" has more than one table that claims this condition`,
+      `More than one table of the device ${ambiguous.device} claims this condition. Remove all but one of them.`,
     );
     // The aggregate reads the engine's verdict, not a refusal.
     expect(aggregateConditionRuns([run]).verdict?.verdict).toBe('undetermined');
@@ -1564,7 +1564,9 @@ describe('runCondition', () => {
     expect(ss.state).toBe('not-evaluated');
     expect(ss.points).toHaveLength(1);
     expect(ss.points[0].state).toBe('no-answer');
-    expect(ss.points[0].error).toMatch(/^id = 20\u00a0µA is above what the table holds/);
+    expect(ss.points[0].error).toMatch(
+      /^The device of this sheet asks for a drain current of 20\u00a0µA\. The table holds drain currents from /,
+    );
     expect(ss.points[0].outside?.map((r) => [r.device, r.quantity])).toEqual([['givens', 'id']]);
     expect(aggregateConditionRuns([tt, ss]).compliance).toEqual({
       complies: 1,
@@ -1604,8 +1606,11 @@ describe('runCondition', () => {
     expect(ss.design).toBe('checked');
     expect(ss.points).toHaveLength(1);
     expect(ss.points[0].state).toBe('no-answer');
-    expect(ss.points[0].error).toMatch(/^given vds = 0\.9/);
-    expect(ss.points[0].error).toMatch(/no vds sweep/);
+    expect(ss.points[0].error).toBe(
+      'The device of this sheet cannot be sized. The table holds only one drain-source voltage, ' +
+        '0.6\u00a0V. The sheet asks for a drain-source voltage of 0.9\u00a0V. Load a table that ' +
+        'holds a drain-source voltage of 0.9\u00a0V.',
+    );
     expect(ss.state === 'not-evaluated' && ss.issues.map((i) => i.kind)).toEqual([
       'runtime-evaluation',
     ]);
@@ -1665,8 +1670,11 @@ describe('runCondition', () => {
 
     expect(ss.state).toBe('not-evaluated');
     expect(ss.points[0].state).toBe('no-answer');
-    expect(ss.points[0].error).toMatch(/^block "pair": given vsb = 0\u00a0/);
-    expect(ss.points[0].error).toMatch(/no vsb sweep/);
+    expect(ss.points[0].error).toBe(
+      'Transistor pair cannot be sized. The table holds only one source-body voltage, ' +
+        '0.3\u00a0V. The sheet asks for a source-body voltage of 0\u00a0V. Load a table that holds ' +
+        'a source-body voltage of 0\u00a0V.',
+    );
     expect(ss.result?.blocks?.[0].feasible).toBe(false);
     expect(aggregateConditionRuns(runs).compliance).toEqual({
       complies: 1,
@@ -1702,7 +1710,7 @@ describe('runCondition', () => {
       { device: 'givens', quantity: 'vds', asked: 1, held: [0, expect.closeTo(0.8, 12)] },
     ]);
     expect(ss.points[0].error).toMatch(
-      /^vds = 1\u00a0V is above what the table holds .*\(vds from 0\u00a0V? ?to 800\u00a0mV\)/,
+      /^The device of this sheet asks for a drain-source voltage of 1\u00a0V\. The table holds drain-source voltages from 0\u00a0V to 0\.8\u00a0V\./,
     );
     const agg = aggregateConditionRuns(runs);
     expect(agg.compliance).toEqual({
@@ -1878,7 +1886,9 @@ describe('runCondition', () => {
       [undefined, 'no-answer'],
       ['hi', 'no-answer'],
     ]);
-    expect(ss.points[0].error).toMatch(/does not change sign/);
+    expect(ss.points[0].error).toMatch(
+      /^No value of x from 0 to 10 makes the left side equal to the right side\./,
+    );
   });
 
   it('says what is wrong with a condition even when no condition is the base', () => {
@@ -2027,7 +2037,8 @@ describe('runCondition', () => {
     // is prepared and run, and the sizing is what refuses the device. The run did not complete,
     // but its result is kept — and the sizing report in it names the axis to state, which is
     // what a caller needs to offer the fix in place.
-    const NO_DRAIN = /^the givens state no drain voltage, so the device is not sized/;
+    const NO_DRAIN =
+      /^The device of this sheet cannot be sized\. The sheet states no drain-source voltage\./;
     const run = runCondition(
       { ...gainDoc(20), givens: { L: 'L', gm_id: '12', id: '2e-5' } },
       primary,
@@ -2052,7 +2063,9 @@ describe('runCondition', () => {
     expect(inBlock.result?.sizing?.ok).toBe(true);
     expect(inBlock.result?.blocks?.[0].sizing?.needs).toEqual(['vds']);
     expect(inBlock.state === 'not-evaluated' && inBlock.issues.map((i) => i.message)).toEqual([
-      expect.stringMatching(/^block "tailblk": the givens state no drain voltage/),
+      expect.stringMatching(
+        /^Transistor tailblk cannot be sized\. The sheet states no drain-source voltage\./,
+      ),
     ]);
   });
 
@@ -2077,7 +2090,7 @@ describe('runCondition', () => {
     // Asked, and it could not be answered — with the solver's reason, never the failing check's.
     expect(run.points).toHaveLength(1);
     expect(run.points[0].state).toBe('no-answer');
-    expect(run.points[0].error).toMatch(/does not change sign/);
+    expect(run.points[0].error).toMatch(/^No value of x from 0 to 10 makes y equal to T\./);
   });
 
   it('separates a design that is feasible from a range end it does not comply at', () => {
@@ -2129,7 +2142,7 @@ describe('runCondition', () => {
       ['lo', 'no-answer'],
     ]);
     // The end's own reason travels with its point.
-    expect(run.points[1].error).toMatch(/does not change sign/);
+    expect(run.points[1].error).toMatch(/^No value of x from 0 to 10 makes y equal to T\./);
   });
 
   it('gives a refused condition one not-run point per point it was not asked at', () => {
