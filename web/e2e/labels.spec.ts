@@ -174,6 +174,26 @@ test('corners: over several conditions the list names every corner the count cou
   await expect(sp.locator('[data-corners-at] .sedge[data-range-end]')).toHaveCount(2);
 });
 
+test('corners: a condition with no table for a device gives its reason once', async ({ page }) => {
+  await page.goto('/');
+  await page
+    .locator('.load input[type=file]')
+    .setInputFiles([
+      'e2e/fixtures/demo.mostab.csv',
+      'e2e/fixtures/demo-ss.mostab.csv',
+      'e2e/fixtures/pmos-twin.mostab.csv',
+    ]);
+  await confirmImport(page);
+  await selectCondition(page, 'tt');
+  const sp = await fiveT(page);
+  await sp.locator('[data-corner-conditions] [data-mode="all"]').click();
+  // The engine ran no corner at ss, so the group gives the one reason, and its chips do not.
+  const ss = sp.locator('[data-corners-at="ss@-40"]');
+  await expect(ss.locator('[data-shared-reason]')).toContainText('has no table at ss');
+  await expect(ss.locator('.sedge')).toHaveCount(3);
+  await expect(ss.locator('.sedge', { hasText: 'has no table' })).toHaveCount(0);
+});
+
 test('a feasible headline names each corner that gave no answer, and why', async ({ page }) => {
   await page.goto('/');
   await loadDemo(page);

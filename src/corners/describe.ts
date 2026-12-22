@@ -702,9 +702,11 @@ export function conditionIssueText(
             t`Choose the condition at which the engine sizes the design.`,
           ]);
     case 'assumed-level': {
+      const many = issue.names.length > 1;
       const names = andLines(issue.names.map(requirementName));
       return said([
-        t`The engine does not hold the design at ${where}, because ${names} ${issue.names.length > 1 ? 'are' : 'is'} marked assumed.`,
+        t`The engine does not check the sized design at ${where}, because ${names} ${many ? 'are' : 'is'} marked assumed.`,
+        t`Write the ${many ? 'relations' : 'relation'} that ${many ? 'set' : 'sets'} ${names}, or mark ${many ? 'them' : 'it'} independent where nothing on the sheet sets ${many ? 'them' : 'it'}.`,
       ]);
     }
     case 'unrecorded-hold': {

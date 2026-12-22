@@ -1528,7 +1528,8 @@ describe('runCondition', () => {
       'assumed-level',
     ]);
     expect(why(other)).toEqual([
-      'The engine does not hold the design at tt\u00a0·\u00a085\u00a0°C, because V_d is marked assumed.',
+      'The engine does not check the sized design at tt\u00a0·\u00a085\u00a0°C, because V_d is marked assumed.',
+      'Write the relation that sets V_d, or mark it independent where nothing on the sheet sets it.',
     ]);
 
     // Feasibility holds nothing fixed, so it still reports. Compliance has no answer anywhere —

@@ -667,7 +667,8 @@ group('why a condition was not run', () => {
         names: [{ kind: 'value', path: [], name: 'V_d' }],
       }),
     ).toEqual([
-      'The engine does not hold the design at ss\u00a0·\u00a0125\u00a0°C, because V_d is marked assumed.',
+      'The engine does not check the sized design at ss\u00a0·\u00a0125\u00a0°C, because V_d is marked assumed.',
+      'Write the relation that sets V_d, or mark it independent where nothing on the sheet sets it.',
     ]);
     expect(issue({ kind: 'runtime-evaluation', on: [] })).toEqual([]);
     expect(issue({ kind: 'invalid-sheet-or-ref', on: [] })).toEqual([]);

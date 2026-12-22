@@ -1282,6 +1282,13 @@
       ? checkLabelOf(rr.doc, id)
       : `${checkLabelOf(rr.doc, id.slice(at + RANGE_END_SEP.length))} at ${endName(id.slice(0, at))}`;
   };
+  /** The one reason that every point of a condition gives where the engine ran none of them. */
+  const sharedReason = (r: ConditionRun): Line | undefined => {
+    if (r.result) return undefined;
+    const whys = r.points.map((pt) => pointLines(r, pt)[0]);
+    const [first] = whys;
+    return first && whys.every((l) => l && lineText(l) === lineText(first)) ? first : undefined;
+  };
   /** One point's verdict, with why in a sentence. */
   const pointText = (r: ConditionRun, pt: CompliancePoint): string => {
     const [why] = pointLines(r, pt);
@@ -1324,7 +1331,7 @@
     return `${POINT_MARK[at]} ${pointWord(r.points[0])}`;
   };
   /** How many of the row's corners comply — the design point and each range end, the same
-   *  corners the "corners checked" total counts — with the worst outcome's mark: the count
+   *  corners the count beside the selection holds — with the worst outcome's mark: the count
    *  before "corners comply", or '' where the row has no range ends. */
   const rowCornerCount = (r: ConditionRun): string => {
     if (r.points.length < 2) return '';
@@ -4308,7 +4315,7 @@
                   </label>
                 {/each}
                 <span class="scount" data-corner-count
-                  >{cornerCount} {cornerCount === 1 ? 'corner' : 'corners'} checked</span
+                  >{cornerCount} {cornerCount === 1 ? 'corner' : 'corners'}</span
                 >
                 {#if leftOut.length}
                   <span class="scount" data-corner-left-out>{leftOut.join('; ')}</span>
@@ -4488,7 +4495,7 @@
                       >· blocks {[...missingDevices, ...missingTypes]
                         .flatMap((m) => m.blocks)
                         .join(', ')}</i
-                    >{:else if dline}<i>{@render line(dline)}</i>{/if}
+                    >{:else if dline}<i>· {@render line(dline)}</i>{/if}
                 </span>
                 {#each res.rangeEnds as e (e.name)}
                   {@const lines = rangeEndLines(e)}
@@ -4512,8 +4519,9 @@
                         e.checks,
                       )}{/if}
                     {endName(e.name)}{#if rangeEndMark(e)}&nbsp;{rangeEndMark(e)}{/if}
-                    {#if v === 'compliant'}<i>{rangeEndSolved(e)}</i>{:else if lines.length}<i
-                        >{@render line(v ? lines[0] : unnamedEnd(lowerLead(lines[0]), e.name))}</i
+                    {#if v === 'compliant'}{#if rangeEndSolved(e)}<i>· {rangeEndSolved(e)}</i
+                        >{/if}{:else if lines.length}<i
+                        >· {@render line(v ? lines[0] : unnamedEnd(lowerLead(lines[0]), e.name))}</i
                       >{/if}
                   </span>
                 {/each}
@@ -4522,8 +4530,12 @@
                  them all: each other condition's, grouped under it, in the words of its own run. -->
               {#if runs.length > 1}
                 {#each runs.filter((r) => !refKey || !sameCondition(r.key, refKey)) as r (conditionKeyId(r.key))}
+                  {@const shared = sharedReason(r)}
                   <div class="sedges" data-corners-at={condLabel(r.key)}>
                     <span class="glabel">at {condText(r.key)}</span>
+                    {#if shared}<span class="sshared" data-shared-reason
+                        >{@render line(shared)}</span
+                      >{/if}
                     {#each r.points as pt (pt.rangeEnd ?? '')}
                       {@const w = cornerVerdict(pt)}
                       {@const [why] = pointLines(r, pt)}
@@ -4545,7 +4557,7 @@
                         {pt.rangeEnd !== undefined
                           ? endName(pt.rangeEnd)
                           : designPointName(r.result?.values ?? {})}
-                        {#if why}<i>{@render line(why)}</i>{/if}
+                        {#if why && !shared}<i>· {@render line(why)}</i>{/if}
                       </span>
                     {/each}
                   </div>
@@ -5390,6 +5402,16 @@
   }
   .feasb.ok,
   .wireb.ok,
+  /* The count of corners can be longer than a narrow panel is wide, so it wraps. */
+  .compb {
+    height: auto;
+    min-height: var(--h-chip);
+    white-space: normal;
+  }
+  .sshared {
+    font-size: var(--head);
+    color: var(--muted);
+  }
   .sedge.ok {
     color: var(--ok);
   }
