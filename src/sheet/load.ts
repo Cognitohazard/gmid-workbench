@@ -116,7 +116,7 @@ export function sanitizeSheet(
   // key by key. A key written in both spellings is ambiguous, so that document is refused.
   const { doc: o, both } = inCurrentKeys(v as Record<string, unknown>);
   if (both.length) {
-    lost?.push(...both.map((b) => `${b} (one key, two spellings)`));
+    lost?.push(...both.map((b) => `${b}, which are two names of one key`));
     return undefined;
   }
   const str = (x: unknown, fallback: string) => (typeof x === 'string' && x ? x : fallback);

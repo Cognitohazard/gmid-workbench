@@ -174,9 +174,12 @@ export function importSheetJSON(filename: string, text: string): string | null {
   if (unread) return sentence(unread);
   const lost: string[] = [];
   const doc = sanitizeSheet(parsed, lost);
-  // A document refused outright still says why when the loader knows — a key written in two
-  // spellings, most likely.
-  if (!doc) return `The file is not a sheet.${lost.length ? ` ${sentence(lost[0])}` : ''}`;
+  // An object that is refused outright writes a key under both of its names, and the loader
+  // names the two.
+  if (!doc)
+    return lost.length
+      ? `The file has both ${lost[0]}. Keep one of them.`
+      : 'The file is not a sheet.';
   // Sanitization DROPS malformed pieces — tolerable when rescuing our own persisted
   // state, but at the import door a dropped check would let the sheet validate cleanly
   // and read feasible WITHOUT that check. Fail closed instead.

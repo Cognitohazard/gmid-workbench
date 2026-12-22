@@ -1185,7 +1185,9 @@ test('design sheet: a sheet written with the earlier key names still imports and
       }),
     ),
   });
-  await expect(page.locator('.qa.error')).toContainText('rows and equations');
+  await expect(page.locator('.qa.error')).toContainText(
+    'The file has both rows and equations, which are two names of one key. Keep one of them.',
+  );
 
   expect(errors).toEqual([]);
 });
@@ -2122,7 +2124,7 @@ test('design sheet: a format this app does not read is refused at import, and a 
       blocks: [{ name: 'a', doc: future }],
     }),
   );
-  await expect(refusal).toContainText(`block "a": ${sentence} — nothing was imported`);
+  await expect(refusal).toContainText(`is not imported. Block "a": ${sentence}.`);
   await expect(refusal).not.toContainText('cannot read');
   await openSettings(page, 'stored');
   await expect(page.locator('[data-stored-import]')).toHaveCount(0);
