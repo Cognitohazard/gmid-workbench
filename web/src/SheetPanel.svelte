@@ -2657,7 +2657,7 @@
       return refused('Part of the design is withheld, so no design was found.');
     // The netlist names each block's device as the run bound it (bindDeclaredPolarity).
     const net: SizedNetlist = sizedNetlist(boundBy(rrCut).doc, result);
-    if (!net.circuit) return refused('This sheet is not a circuit: it names no wiring.');
+    if (!net.circuit) return refused(net.noCircuit ?? 'This sheet is not a circuit.');
     const unsized = net.devices.filter((d) => !d.sized).map((d) => d.path || 'the sheet’s device');
     if (unsized.length) return refused(`Not every device is sized: ${unsized.join(', ')}.`);
     const clashes = spiceNameClashes(net);

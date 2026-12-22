@@ -117,6 +117,8 @@ export interface SizedNetlist {
   /** False for a sheet that is not a circuit (`nodes: "none"`) or names no wiring; such a
    *  netlist carries figures and nothing else. */
   circuit: boolean;
+  /** Why there is no circuit, as sentences; present exactly where `circuit` is false. */
+  noCircuit?: string;
   /** The verdict of the run the netlist is written from (SheetResult.verdict). */
   verdict: DesignVerdict;
   /** The run's feasibility flag (SheetResult.feasible), still written beside the verdict. */
@@ -172,6 +174,16 @@ interface Level {
   device?: string;
 }
 
+/** Why a sheet gives no netlist, and what would: it says that it is not a circuit, its format states
+ *  no wiring, or its wiring gave the run nothing to write. */
+function whyNoCircuit(doc: SheetDoc): string {
+  if (formatOf(doc) !== 2)
+    return 'The sheet is not in format version 2, so it states no wiring. Add its wiring in that format.';
+  return doc.nodes === 'none'
+    ? 'The sheet says that it is not a circuit, because its nodes are none. Give its nodes to write a netlist.'
+    : 'The run gives no wiring for this sheet. Correct the errors of the run, or give the nodes of the sheet.';
+}
+
 /**
  * The sized netlist of `doc` — the document the run evaluated, with every `ref` resolved (pass
  * what `resolveSheetRefs` returns, bound the way the run was) — read from its result `res`.
@@ -201,6 +213,7 @@ export function sizedNetlist(doc: SheetDoc, res: SheetResult): SizedNetlist {
     return {
       ...base,
       circuit: false,
+      noCircuit: whyNoCircuit(doc),
       devices: [],
       elements: [],
       levels: [],
@@ -680,7 +693,7 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
     return (
       [
         ...head,
-        ...comment('this sheet is not a circuit: it names no wiring, so no cards follow'),
+        ...comment(`${net.noCircuit ?? 'The sheet is not a circuit.'} No cards follow.`),
       ].join('\n') + '\n'
     );
 
