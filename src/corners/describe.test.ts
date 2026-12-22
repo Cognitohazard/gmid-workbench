@@ -540,6 +540,41 @@ group('why a point has no verdict that passes', () => {
     );
   });
 
+  it('says what validation found on a sheet that the engine did not run', () => {
+    const refused = (edit: (d: SheetDoc) => void): { run: ConditionRun; doc: SheetDoc } => {
+      const doc = structuredClone(sheet(file));
+      edit(doc);
+      const [run] = runConditions(doc, libraryDevice, [tt], noDevices, REFS, tt);
+      expect(run.state).toBe('not-evaluated');
+      return { run, doc };
+    };
+    const said = (edit: (d: SheetDoc) => void): string[] => {
+      const { run, doc } = refused(edit);
+      return reasons(run, doc)[0];
+    };
+    const typed = (d: SheetDoc) => d.params.find((q) => q.class === 'independent')!;
+    const name = typed(sheet(file)).name;
+    expect(said((d) => d.checks.push({ ...d.checks[0] }))).toEqual(
+      expect.arrayContaining([
+        `Two checks have the scripting name ${sheet(file).checks[0].id}.`,
+        'Give each check its own scripting name.',
+      ]),
+    );
+    const unmarked = said((d) => delete typed(d).class);
+    expect(unmarked).toEqual(
+      expect.arrayContaining([
+        `The sheet does not mark ${name} as independent or assumed.`,
+        `Mark ${name} independent where you choose it, or assumed where the circuit sets it.`,
+      ]),
+    );
+    expect(unmarked.join(' ')).not.toContain(`No statement sets ${name}`);
+    // A finding with no data on what is wrong gives the reason in the words of the validation.
+    const { run } = refused((d) => Object.assign(typed(d), { class: 'guessed' }));
+    const unknown = pointReason({ run, index: 0 }).lines.map(lineText).join(' ');
+    expect(unknown).toContain('unknown class "guessed"');
+    expect(unknown).not.toContain('is not well formed');
+  });
+
   it('says that the design point has no design where a condition waits on it', () => {
     const doc = sheet(file);
     doc.params.find((q) => q.name === 'gm_id_in')!.value = 60;

@@ -18,6 +18,7 @@ import {
   describe,
   designLine,
   designReason,
+  entryReason,
   incompleteText,
   lineText,
   nm,
@@ -719,21 +720,24 @@ export function conditionIssueText(
   }
 }
 
+/** The items that validation refused, from the list the declined run carries. */
+function refusedItems(run: ConditionRun): Item[] {
+  if (run.state !== 'not-evaluated') return [];
+  const on = run.issues.flatMap((i) => (i.kind === 'invalid-sheet-or-ref' ? i.on : []));
+  return (run.items ?? []).filter((it) =>
+    on.some(
+      (r) => r.kind === it.kind && r.name === it.name && r.path.join('.') === it.path.join('.'),
+    ),
+  );
+}
+
 /** The text of a run's issues whose text is the items' own: a run that did not complete reads its
  *  incomplete items (incompleteText); a sheet that does not validate reads each item its findings
  *  are on, from the list the declined run carries (describe). Empty for the other issues. */
 export function issueFindings(run: ConditionRun): FindingText[] {
   if (run.state !== 'not-evaluated') return [];
-  if (run.issues.some((i) => i.kind === 'invalid-sheet-or-ref')) {
-    const on = run.issues.flatMap((i) => (i.kind === 'invalid-sheet-or-ref' ? i.on : []));
-    return (run.items ?? [])
-      .filter((it) =>
-        on.some(
-          (r) => r.kind === it.kind && r.name === it.name && r.path.join('.') === it.path.join('.'),
-        ),
-      )
-      .map((it) => describe(it));
-  }
+  if (run.issues.some((i) => i.kind === 'invalid-sheet-or-ref'))
+    return refusedItems(run).map((it) => describe(it));
   if (run.issues.some((i) => i.kind === 'runtime-evaluation') && run.result?.items)
     return incompleteText(run.result.items);
   return [];
@@ -750,6 +754,12 @@ function issueLines(
   const own = run.issues.flatMap(
     (i) => conditionIssueText(i, run.key, device, run.items, nameBinding).lines,
   );
-  const items = issueFindings(run).flatMap(findingLines);
+  const refused = refusedItems(run);
+  const items = refused.length
+    ? refused.flatMap((i) => {
+        const why = i.status === 'failed' ? entryReason(i.cause) : undefined;
+        return why ? [why] : findingLines(describe(i));
+      })
+    : issueFindings(run).flatMap(findingLines);
   return distinct([...own, ...items]);
 }

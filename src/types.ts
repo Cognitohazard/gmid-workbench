@@ -151,7 +151,8 @@ export interface QAWarning {
  * What one error finding is about, by its kind:
  *  - `decision`: the sheet's statements leave values without one decision (`missing`), a solved
  *    or held param without a range to search in (`range`), with two
- *    (`twice`), or in a loop no statement solves (`loop`); the names it is about.
+ *    (`twice`), or in a loop no statement solves (`loop`); the names it is about. `sizes` where the
+ *    value is a typed voltage that carries no class: the devices whose sizing reads it.
  *  - `netlist`: a problem of the netlist check, and the wires and devices it names.
  *  - `entry`: one field of an entry that is not well formed: the field, the value as the sheet
  *    writes it (absent where the field is missing), and for a field that maps names (a block's
@@ -162,6 +163,7 @@ export type FindingAbout =
       readonly kind: 'decision';
       readonly decision: 'missing' | 'range' | 'twice' | 'loop';
       readonly names: readonly string[];
+      readonly sizes?: readonly string[];
     }
   | ({ readonly kind: 'netlist' } & NetlistAbout)
   | EntryAbout;
@@ -186,8 +188,10 @@ export interface EntryAbout {
  *  typed; a simplification that would read a device declared in triode at its own gate voltage; a
  *  pair of quantities that does not size a device; givens that state no drain voltage; a flag that
  *  is not true or false; a region that is not saturation, triode or none; a region on a device that
- *  is diode-connected; a name that belongs to a check the engine adds. */
+ *  is diode-connected; a name that belongs to a check the engine adds; a name that two entries
+ *  have. */
 export type EntryProblem =
+  | 'duplicate'
   | 'not-a-number'
   | 'unknown-name'
   | 'solved'

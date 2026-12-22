@@ -1076,6 +1076,7 @@ const decisionCause = (
             : 'decision-missing',
     names: d.names,
     message: w.message,
+    ...(d.sizes ? { sizes: d.sizes } : {}),
     ...stage,
   },
 });
