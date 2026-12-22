@@ -5194,7 +5194,9 @@ function stoppedAt(s: Searcher, p: Probe): { ref: ItemRef; cause: Cause }[] {
   const noTable = (c: Cause): boolean => c.kind === 'not-read' && c.data.device !== undefined;
   if (!failed.some((f) => noTable(f.cause))) return failed;
   const read = devicesReadBy(s.doc, s.u.p.name);
-  return failed.filter((f) => !noTable(f.cause) || read.has(f.ref.path.join(PATH_SEP)));
+  return failed.filter(
+    (f) => !noTable(f.cause) || read.has(f.ref.path.join(PATH_SEP) || OWN_DEVICE),
+  );
 }
 
 /** The inner search's failure at a probe of a pair's outer search (see stoppedAt), as the item

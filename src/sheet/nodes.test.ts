@@ -1570,7 +1570,10 @@ describe('what the check raises, counted once', () => {
     };
     const r = evaluateSheet(doc, t);
     expect(r.nodes!.floating).toEqual([['p', 'q', 'r']]);
-    expect(nodesWarnings(r).some((w) => w.message.startsWith('nodes p, q, r float'))).toBe(true);
+    expect(nodesWarnings(r).map((w) => w.message)).toContain(
+      'Nodes p, q and r float, because neither ground nor an imposed voltage reaches them. Impose a ' +
+        'voltage on one of them, or connect one to a node that has a voltage.',
+    );
   });
 
   it('does not walk a run with no answer: a device that did not size leaves no design to check', () => {

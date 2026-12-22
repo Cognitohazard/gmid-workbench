@@ -762,7 +762,7 @@ function levelProblems(ctx: LintContext): void {
   const { err } = ctx;
   const levels: unknown = ctx.doc.levels;
   if (levels !== undefined && !isObject(levels))
-    err('levels must map each node the sheet holds to an expression', 'levels');
+    err('The key levels is not well formed. Give each node its voltage there.', 'levels');
   for (const [w, e] of Object.entries(isObject(levels) ? levels : {})) {
     if (w === GROUND) {
       err(`levels: "${GROUND}" is the reference at 0 and is not listed`, 'levels');
@@ -833,8 +833,8 @@ function incidenceProblems(ctx: LintContext): void {
     if (open(w) && by.length > 1 && by.every((t) => t.gate))
       ctx.say(
         'warning',
-        `node ${w} is touched only by gates (${by.map((t) => t.by).join(', ')}), so nothing on the ` +
-          `sheet sets its voltage — hold it in levels, make it a port, or connect the device that drives it`,
+        `Only gates connect to node ${w}, so nothing sets its voltage. Impose a voltage on it, make ` +
+          `it a port, or connect the device that drives it.`,
         'nodes',
       );
 }
@@ -2870,10 +2870,11 @@ export function nodesCheck(
   for (const group of walk.floating) {
     if (group.some((w) => held.openPorts.has(w))) continue;
     raise(
-      `${group.length > 1 ? `nodes ${group.join(', ')} float` : `node ${group[0]} floats`}: ` +
-        `no node the sheet holds (gnd, or one in levels) reaches ${group.length > 1 ? 'them' : 'it'}, so ` +
-        `${group.length > 1 ? 'their voltages are' : 'its voltage is'} one missing statement — hold one in ` +
-        `levels, or connect ${group.length > 1 ? 'them' : 'it'} to a node the sheet holds`,
+      group.length > 1
+        ? `Nodes ${andList(group)} float, because neither ground nor an imposed voltage reaches ` +
+            `them. Impose a voltage on one of them, or connect one to a node that has a voltage.`
+        : `Node ${group[0]} floats, because neither ground nor an imposed voltage reaches it. ` +
+            `Impose a voltage on it, or connect it to a node that has a voltage.`,
     );
   }
   for (const u of unresolved) raise(`${capital(u)}.`);

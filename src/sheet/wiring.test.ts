@@ -802,12 +802,12 @@ describe('a node only gates touch', () => {
       checks: [],
     };
     expect(nodesProblems(doc).map((w) => `${w.severity}: ${w.message}`)).toContain(
-      'warning: node vb is touched only by gates (block "a" g, block "b" g), so nothing on the sheet ' +
-        'sets its voltage — hold it in levels, make it a port, or connect the device that drives it',
+      'warning: Only gates connect to node vb, so nothing sets its voltage. Impose a voltage on it, ' +
+        'make it a port, or connect the device that drives it.',
     );
     expect(
       nodesProblems({ ...doc, ports: ['vb'] }).some((w) =>
-        w.message.includes('touched only by gates'),
+        w.message.includes('Only gates connect'),
       ),
     ).toBe(false);
   });
@@ -1729,7 +1729,7 @@ describe("both seams count the netlist's structural findings in the wiring verdi
       checks: [],
     };
     expect(validateSheet(doc).map((w) => w.message)).toEqual([
-      expect.stringMatching(/^node g is touched only by gates/),
+      expect.stringMatching(/^Only gates connect to node g, so nothing sets its voltage/),
     ]);
     const direct = runSheet(doc, t);
     const tt = { ...t, id: { device: t.id.device, condition: { corner: 'tt', temp: 27 } } };

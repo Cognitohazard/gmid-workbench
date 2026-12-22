@@ -1416,6 +1416,29 @@ const ITEM_RULE: Readonly<Record<ItemKind, string>> = {
 /** The rules of the findings that say why an item failed: those, and the structure gate's. */
 const TELLS_ITEM: ReadonlySet<string> = new Set([...SAID_BY_ITEM, 'sheet-structure']);
 
+/** The names that a failed item's text says nothing defines. */
+function undefinedNamesIn(item: Item): readonly (string | undefined)[] {
+  if (item.status !== 'failed') return [];
+  const { cause } = item;
+  if (cause.kind === 'not-determined')
+    return (cause.data.structure ?? []).flatMap((p) => (p.why === 'unresolved' ? p.names : []));
+  if (cause.kind === 'cannot-evaluate' && cause.data.why === 'not-defined')
+    return [cause.data.name, cause.data.sides?.lhs, cause.data.sides?.rhs];
+  return [];
+}
+
+/** Whether the text of a failed item tells a finding of the same list in full: it holds the words
+ *  of the finding, or it names the value that the finding says a block does not provide. */
+export function tellsFinding(item: Item, items: readonly Item[], w: QAWarning): boolean {
+  if (findingMessage(describe(item, [], { list: items })).includes(w.message)) return true;
+  return (
+    w.rule === 'sheet-provide-coverage' &&
+    w.symbol !== undefined &&
+    (w.location ?? '').split('.').slice(0, -1).join('.') === item.path.join('.') &&
+    undefinedNamesIn(item).includes(w.symbol)
+  );
+}
+
 /** The findings of a run that stand on their own, in the words of the item each one is about: those
  *  of its validation (`pre`) that its evaluation does not repeat, then those of its evaluation. One
  *  that says why an item waiting on another was not calculated follows from that other, and so does
@@ -1484,37 +1507,30 @@ export function standingFindings(
       w.severity === 'error' ? (followed(w) ?? []).map((r) => [key(r), byKey.get(key(r))]) : [],
     ),
   );
-  // A value that a block does not provide: validation names the block, and the structure gate finds
-  // the same of the same name, so validation's finding stands for both.
+  // A value that a block does not provide: validation names the block and what reads the value. The
+  // structure gate, and the evaluation of an equation or a check, find the same of the same name, so
+  // validation's finding stands for them.
   const above = (w: QAWarning): string => (w.location ?? '').split('.').slice(0, -1).join('.');
-  const both = (a: QAWarning, b: QAWarning): boolean =>
-    a.rule === 'sheet-provide-coverage' &&
-    b.rule === 'sheet-structure' &&
-    a.symbol !== undefined &&
-    a.symbol === b.symbol &&
-    above(a) === above(b);
+  const both = (a: QAWarning, b: QAWarning): boolean => {
+    if (a.rule !== 'sheet-provide-coverage' || a.symbol === undefined) return false;
+    if (a.symbol !== b.symbol || above(a) !== above(b)) return false;
+    const kind = b.rule === 'sheet-undeclared' ? itemOf(b)?.kind : undefined;
+    return b.rule === 'sheet-structure' || kind === 'value' || kind === 'requirement';
+  };
   // Where that name leaves the whole design open, the finding of the sheet tells it, together with
   // what else the gate found, and validation's is left out.
   const toldBySheet = (w: QAWarning): boolean =>
-    w.rule === 'sheet-provide-coverage' &&
     own.some((o) => {
       const item = o.rule === 'sheet-solve' ? itemOf(o) : undefined;
-      return (
-        item?.kind === 'sheet' &&
-        item.path.join('.') === above(w) &&
-        item.status === 'failed' &&
-        item.cause.kind === 'not-determined' &&
-        item.cause.data.structure?.some(
-          (x) => x.why === 'unresolved' && x.names.includes(w.symbol as string),
-        ) === true
-      );
+      return item?.kind === 'sheet' && tellsFinding(item, items, w);
     });
   const tellsRoot = (w: QAWarning): boolean => TELLS_ITEM.has(w.rule) && roots.has(keyOf(w));
   const listed = [
     ...withoutRestated(found, own).filter((w) => !toldBySheet(w)),
     ...own.filter((w) => !pre.some((p) => both(p, w))),
   ].map((w): QAWarning =>
-    w.severity === 'warning' && (tellsRoot(w) || own.some((o) => both(w, o) && tellsRoot(o)))
+    w.severity === 'warning' &&
+    (tellsRoot(w) || own.some((o) => both(w, o) && (o.severity === 'error' || tellsRoot(o))))
       ? { ...w, severity: 'error' }
       : w,
   );

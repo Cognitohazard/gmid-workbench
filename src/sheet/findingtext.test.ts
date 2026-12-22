@@ -7,7 +7,14 @@ import { ekvTable } from '../demo/ekv.fixtures';
 import { generateDemoDevice } from '../demo';
 import type { DeviceTable } from '../types';
 import { REFS, loadLibrary, sheet, table } from './library.fixtures';
-import { evaluateSheet, inWordsOfCause, resolveSheetRefs, runSheet, validateSheet } from './index';
+import {
+  evaluateSheet,
+  inWordsOfCause,
+  resolveSheetRefs,
+  runSheet,
+  tellsFinding,
+  validateSheet,
+} from './index';
 import { EXAMPLES } from './examples';
 import {
   describe as describeItem,
@@ -805,6 +812,76 @@ describe('the verdict over a block that cannot be read', () => {
     );
     expect(said.map((w) => [w.rule, w.severity])).toEqual([['sheet-solve', 'error']]);
     expect(said[0].message).toContain(`Nothing defines ${name}__nothere, which w0 reads.`);
+  });
+
+  it('says once that a block does not provide the value that a check reads', () => {
+    const doc = cloneDoc(sheet('stages/cascode-cs-amp.json'));
+    const { name } = placed(doc);
+    doc.checks.push({ id: 'extra', kind: 'spec', lhs: `${name}__nothere`, op: '>=', rhs: '1' });
+    const r = runSheet(doc, table, undefined, REFS);
+    const said = r.warnings.filter((w) => w.message.includes('nothere'));
+    expect(said.map((w) => [w.rule, w.message])).toEqual([
+      [
+        'sheet-provide-coverage',
+        `extra reads ${name}__nothere, and block ${name} does not provide nothere. ` +
+          `Add nothere to the values that ${name} provides, or change extra.`,
+      ],
+    ]);
+    // The text of the check tells the same problem, so a screen that shows it leaves this one out.
+    const item = r.items!.find((i) => i.kind === 'requirement' && i.name === 'extra')!;
+    expect(tellsFinding(item, r.items!, said[0])).toBe(true);
+    const other = r.items!.find((i) => i.kind === 'sheet')!;
+    expect(tellsFinding(other, r.items!, said[0])).toBe(false);
+  });
+
+  it('tells a loop that sets a node voltage twice in the text of the sheet', () => {
+    const doc: SheetDoc = {
+      title: 'two on a loop',
+      polarity: 'n',
+      formatVersion: 2,
+      params: [
+        { name: 'V_g', value: 0.5, class: 'independent' },
+        { name: 'V_o', value: 0.6, class: 'independent' },
+      ],
+      givens: { L: '1e-6', gm_id: '12', id: '1e-5', vds: '0.9', vsb: '0' },
+      nodes: { d: 'o', g: 'g', s: 'gnd', b: 'gnd' },
+      levels: { g: 'V_g', o: 'V_o' },
+      equations: [],
+      checks: [],
+    };
+    const r = runSheet(doc, table);
+    const twice = r.warnings.filter((w) => w.message.startsWith('The wiring sets a node voltage'));
+    expect(twice).toHaveLength(1);
+    const item = r.items!.find((i) => i.kind === 'sheet')!;
+    expect(tellsFinding(item, r.items!, twice[0])).toBe(true);
+    const open = r.warnings.find((w) => w.message.startsWith('The wiring does not close'))!;
+    expect(tellsFinding(item, r.items!, open)).toBe(false);
+  });
+
+  it('keeps an error where the kept finding on a missing value stands for one', () => {
+    // The first input of the block reads the value too, so its device is not sized.
+    const doc = cloneDoc(sheet('mirrors-bias/degenerated-current-mirror.json'));
+    doc.equations.find((e) => e.name === 'irel_ref')!.expr += ' + 0*ref__qq';
+    const params = doc.blocks!.find((b) => b.name === 'ref')!.params!;
+    const [first] = Object.keys(params);
+    params[first] += ' + 0*ref__qq';
+    const r = runSheet(doc, table, undefined, REFS);
+    expect(r.verdict!.verdict).toBe('undetermined');
+    expect(stands(r)).toBe(false);
+    expect(r.warnings.filter((w) => w.message.includes('ref__qq')).map((w) => w.rule)).toEqual([
+      'sheet-provide-coverage',
+    ]);
+  });
+
+  it('waits on the transistor of the sheet itself where that one has no table', () => {
+    const resolver = Object.assign((): undefined => undefined, {
+      ownDevice: { name: 'n-channel device', problem: 'no-type' as const },
+    });
+    const r = runSheet(sheet('stages/source-follower.json'), undefined, resolver, REFS);
+    const searches = r.items!.filter((i) => i.kind === 'search');
+    expect(searches.length).toBeGreaterThan(0);
+    for (const i of searches)
+      expect(i).toMatchObject({ status: 'withheld', on: [{ kind: 'device', name: 'givens' }] });
   });
 
   it('names a block with no table only where the relation of the search reads it', () => {

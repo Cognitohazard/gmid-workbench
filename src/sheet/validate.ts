@@ -391,6 +391,9 @@ function provideCoverage(doc: SheetDoc): QAWarning[] {
       const readers = [
         ...doc.equations.filter((e) => reads(e.expr)).map((e) => e.name),
         ...doc.checks.filter((c) => reads(c.lhs) || reads(c.rhs)).map((c) => c.id),
+        ...doc.params
+          .filter((p) => solvedDeps(p).includes(name) || (holds(p) && reads(p.hold)))
+          .map((p) => p.name),
       ];
       const who = readers.length ? andList(readers) : 'The sheet';
       const read = `${who} ${readers.length > 1 ? 'read' : 'reads'} ${name}`;

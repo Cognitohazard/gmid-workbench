@@ -113,7 +113,7 @@
     failsBrief,
     tightestBrief,
     findingLines,
-    findingMessage,
+    tellsFinding,
     holdWaitsOn,
     parentSaysWhy,
     checkLabelOf,
@@ -375,16 +375,13 @@
       ? `${message} — user/${held.name} is in your library but not offered: its stored copy could not be read whole (${(held.lost ?? []).join(', ')})`
       : message;
   };
-  /** The findings that the verdict and its "why" tell in full (toldInFull), in the words of their
-   *  items. Over several conditions the verdict line has no "why", so it tells none of them. */
-  const toldFindings = $derived.by((): ReadonlySet<string> => {
+  /** The findings that the verdict and its "why" tell in full (toldInFull, tellsFinding). Over
+   *  several conditions the verdict line has no "why", so it tells none of them. */
+  const toldFindings = $derived.by((): ReadonlySet<QAWarning> => {
+    const items = result?.items ?? [];
     const failed = multi ? [] : (shownVerdict?.failed ?? []);
-    const items = failed.filter(toldInFull).map((f) => itemAt(result?.items, f));
-    return new Set(
-      items.flatMap((i) =>
-        i ? [findingMessage(describeItem(i, [], { list: result?.items }))] : [],
-      ),
-    );
+    const told = failed.filter(toldInFull).flatMap((f) => itemAt(items, f) ?? []);
+    return new Set(allWarn.filter((w) => told.some((i) => tellsFinding(i, items, w))));
   });
   /** Whether the load prompt names the block that a warning is about, with what to load or to bind
    *  it to. */
@@ -400,7 +397,7 @@
   /** Whether a warning sits with the notes and not in the banner: the verdict or the load prompt
    *  tells it, or it says how much waits on a finding. */
   const isRestated = (w: QAWarning): boolean =>
-    w.rule === 'sheet-follow-on' || toldFindings.has(w.message) || isPrompted(w);
+    w.rule === 'sheet-follow-on' || toldFindings.has(w) || isPrompted(w);
   const restatedWarnings = $derived(
     allWarn.filter(isRestated).map((w) => explainRef(namingRangeEnds(w.message, endNames))),
   );
@@ -1331,13 +1328,21 @@
       ? !!checkedCentre && pointState(checkedCentre) === 'does-not-comply'
       : agg.feasibility === 'infeasible',
   );
+  /** Whether a clean wiring check left out a comparison of placements, of this sheet or of a block
+   *  that runs its own check: placements at different voltages are a finding, so one of a clean
+   *  report that is not shown to share its point was not compared. */
+  const partlyChecked = (r: Pick<SheetBlockReport, 'nodes' | 'blocks'>): boolean =>
+    !!r.nodes?.placements.some((p) => !p.shared) || !!r.blocks?.some(partlyChecked);
   /** The DC wiring check's verdict on the run shown, in a few words and the badge's class — none
    *  for a sheet that says it is not a circuit or names no wiring (see NodesReport.state). */
   const wiring = $derived.by((): { text: string; cls: string } | null => {
     const n = result?.nodes;
     if (!n || n.state === 'not-applicable') return null;
     if (n.state === 'not-evaluated') return { text: 'wiring not checked', cls: 'skip' };
-    if (n.state === 'checked-clean') return { text: 'wiring clean', cls: 'ok' };
+    if (n.state === 'checked-clean')
+      return partlyChecked({ nodes: n, blocks: result?.blocks })
+        ? { text: 'wiring partly checked', cls: 'skip' }
+        : { text: 'wiring clean', cls: 'ok' };
     return {
       text: `${n.findings} wiring ${n.findings === 1 ? 'finding' : 'findings'}`,
       cls: 'warn',
@@ -2733,7 +2738,8 @@
       `# ${feasText}${refKey && !multi ? ` · at ${condText(refKey)}` : ''}`,
       ...runCaveats(result, rr.doc).sentences.map((c) => `# rests on: ${c}`),
       ...(unscaled.length ? [`# at w0, not scaled: ${unscaled.join(', ')}`] : []),
-      ...warnLines.map((w) => `# warning: ${w}`),
+      // The text has no "why" and no load prompt, so it lists what the banner leaves to them.
+      ...[...warnLines, ...restatedWarnings].map((w) => `# warning: ${w}`),
       ...rangeNotes.map((n) => `# note: ${n}`),
       ...boundGroups.map((g) => `# note: ${boundNote(g)}`),
       ...errorNotes.map((n) => `# note: ${n}`),
@@ -5483,7 +5489,8 @@
                     <td class="wname">{group.join(', ')}</td>
                     <td class="wlevel">—</td>
                     <td class="wvia"
-                      >not determined: no node the sheet holds reaches {group.length === 1
+                      >not determined: neither ground nor an imposed voltage reaches {group.length ===
+                      1
                         ? 'it'
                         : 'them'}</td
                     >
