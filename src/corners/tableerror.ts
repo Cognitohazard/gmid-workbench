@@ -30,6 +30,8 @@ import {
   type SheetResult,
   type SizingReport,
 } from '../sheet';
+import { sizeDevice, type SizeQuery, type SizeResult } from '../device';
+import { fixTable } from '../series';
 import { cornerCheckDoc } from '../sheet/coverage';
 import { channelLookup } from '../sheet/eval';
 import { hasDesign } from '../sheet/states';
@@ -114,6 +116,9 @@ export interface TableErrorOptions extends Pick<RunOptions, 'settings'> {
   /** What runConditions returned for this sheet, this condition and this base, where the caller has
    *  it. Absent: the estimate runs it first. */
   readonly runs?: readonly ConditionRun[];
+  /** Which points of the condition to estimate: its centre, or the ends of the operating range.
+   *  Absent: all of them. A caller that shows the centre first asks for it alone. */
+  readonly points?: 'centre' | 'ends';
 }
 
 // --- the shifted design ---------------------------------------------------------------------------
@@ -249,12 +254,16 @@ function errorOver(
   return most && error > MARGIN_SNAP_REL * scale ? { error, most: most.shift } : { error: 0 };
 }
 
-/** Where the devices of one evaluation are read between stored points, the shifts that move those
- *  reads, by axis, and the reads that no shift moves. */
-function readsOf(
-  design: HeldDesign,
-  res: SheetResult,
-): {
+/** A device that is read from its table: its block path, and its coordinate along each axis. */
+interface DeviceRead {
+  readonly device: string;
+  readonly table: DeviceTable | undefined;
+  readonly at: (axis: string) => number | undefined;
+}
+
+/** Where devices are read between stored points, the shifts that move those reads, by axis, and the
+ *  reads that no shift moves. */
+function readsOf(devices: readonly DeviceRead[]): {
   readonly reads: readonly ReadBetween[];
   readonly shifts: ReadonlyMap<string, ReadonlySet<ShiftBy>>;
   readonly gaps: readonly TableErrorGap[];
@@ -268,10 +277,9 @@ function readsOf(
     if (known) known.devices.push(...gap.devices);
     else gaps.set(name, gap);
   };
-  devicesIn(res, (sizing, device) => {
-    const table = design.tables.get(device);
+  for (const { device, table, at: coordinate } of devices) {
     for (const { name: axis, values } of table?.grid.axes ?? []) {
-      const at = readAt(sizing, axis);
+      const at = coordinate(axis);
       const between = at === undefined ? undefined : betweenPoints({ name: axis, values }, at);
       if (!between) continue;
       const { points, without } = between;
@@ -286,10 +294,51 @@ function readsOf(
         add(`${axis} ${step}`, { why: without, axis, step, devices: [device] });
       }
     }
-    return [];
-  });
+  }
   return { reads, shifts, gaps: [...gaps.values()] };
 }
+
+/** The numbers of each shift, by axis, and the axes along which a shifted table lacks some of them.
+ *  `run` evaluates the design with one shift. */
+function runShifts(
+  shifts: ReadonlyMap<string, ReadonlySet<ShiftBy>>,
+  stored: Pick<ShiftedRun, 'values' | 'checks'>,
+  run: (shift: Shift) => Pick<ShiftedRun, 'values' | 'checks'> | undefined,
+): { readonly axes: readonly (readonly ShiftedRun[])[]; readonly gaps: readonly TableErrorGap[] } {
+  const axes: ShiftedRun[][] = [];
+  const gaps: TableErrorGap[] = [];
+  for (const [axis, moves] of shifts) {
+    const runs = [...moves].flatMap((by): ShiftedRun[] => {
+      const shift = { axis, by };
+      const numbers = run(shift);
+      return numbers ? [{ shift, ...numbers }] : [];
+    });
+    // A run that lacks one of the numbers gives no change for it, and the axis is then left out as
+    // a whole: a part of its error would read as all of it.
+    const whole =
+      runs.length === moves.size &&
+      runs.every(
+        (r) =>
+          [...stored.values.keys()].every((name) => r.values.has(name)) &&
+          [...stored.checks.keys()].every((id) => r.checks.has(id)),
+      );
+    if (whole) axes.push(runs);
+    else gaps.push({ why: 'no-result', axis });
+  }
+  return { axes, gaps };
+}
+
+/** The error of each value, by name. */
+const valueErrors = (
+  axes: readonly (readonly ShiftedRun[])[],
+  values: ReadonlyMap<string, number>,
+): Record<string, TableError> =>
+  Object.fromEntries(
+    [...values].map(([name, v]) => [
+      name,
+      errorOver(axes, (r) => r.values.get(name)! - v, Math.abs(v)),
+    ]),
+  );
 
 /** The table errors of the design at one point. */
 function errorsAt(
@@ -300,36 +349,19 @@ function errorsAt(
   const at = rangeEnd === undefined ? {} : { rangeEnd };
   const stored = design.at(set);
   if (!stored) return { ...at, ...nothing('no-answer') };
-  const { reads, shifts, gaps: unmoved } = readsOf(design, stored);
-  const gaps = [...unmoved];
+  const devices: DeviceRead[] = [];
+  devicesIn(stored, (sizing, device) => {
+    const table = design.tables.get(device);
+    devices.push({ device, table, at: (axis) => readAt(sizing, axis) });
+    return [];
+  });
+  const { reads, shifts, gaps: unmoved } = readsOf(devices);
   const values = numbersOf(stored);
   const checks = marginsOf(stored);
-
-  const axes: ShiftedRun[][] = [];
-  for (const [axis, moves] of shifts) {
-    const runs: ShiftedRun[] = [];
-    for (const by of moves) {
-      const shift = { axis, by };
-      const res = design.at(set, (_, table) => shifted(table, shift));
-      if (res) runs.push({ shift, values: numbersOf(res), checks: marginsOf(res) });
-    }
-    // A run that lacks one of the numbers gives no change for it, and the axis is then left out as
-    // a whole: a part of its error would read as all of it.
-    const whole =
-      runs.length === moves.size &&
-      runs.every(
-        (r) =>
-          [...values.keys()].every((name) => r.values.has(name)) &&
-          [...checks.keys()].every((id) => r.checks.has(id)),
-      );
-    if (whole) axes.push(runs);
-    else gaps.push({ why: 'no-result', axis });
-  }
-
-  const valueError = ([name, v]: [string, number]): [string, TableError] => [
-    name,
-    errorOver(axes, (r) => r.values.get(name)! - v, Math.abs(v)),
-  ];
+  const { axes, gaps } = runShifts(shifts, { values, checks }, (shift) => {
+    const res = design.at(set, (_, table) => shifted(table, shift));
+    return res && { values: numbersOf(res), checks: marginsOf(res) };
+  });
   const checkError = ([id, c]: [string, CheckResult]): [string, CheckTableError] => {
     const [l, r] = [Math.abs(c.lhsValue), Math.abs(c.rhsValue)];
     const of = (key: 'lhsValue' | 'rhsValue' | 'rawMargin', scale: number): TableError =>
@@ -341,10 +373,10 @@ function errorsAt(
   };
   return {
     ...at,
-    values: Object.fromEntries([...values].map(valueError)),
+    values: valueErrors(axes, values),
     checks: Object.fromEntries([...checks].map(checkError)),
     reads,
-    gaps,
+    gaps: [...unmoved, ...gaps],
   };
 }
 
@@ -409,7 +441,11 @@ export function tableErrors(
   options: TableErrorOptions = {},
 ): PointTableErrors[] {
   const { run, design } = heldAt(doc, primaryDevice, key, deviceOf, refs, base, options);
-  return run.points.map(({ rangeEnd }): PointTableErrors => {
+  const asked = run.points.filter(
+    ({ rangeEnd }) =>
+      options.points === undefined || (options.points === 'centre') === (rangeEnd === undefined),
+  );
+  return asked.map(({ rangeEnd }): PointTableErrors => {
     const at = rangeEnd === undefined ? {} : { rangeEnd };
     if (!design) return { ...at, ...nothing('no-design') };
     const set = setAt(run, rangeEnd);
@@ -477,6 +513,45 @@ export function tableErrorDevice(
     if (without < remains) [remains, cause] = [without, r];
   }
   return cause;
+}
+
+/**
+ * The table errors of one transistor sized by itself (sizeDevice): of each quantity it reports, and
+ * of `W`. The two quantities that size it and its length are held, so the width has an error here,
+ * where a sheet holds the width and its current has one. `query.table` is the whole table, and
+ * `bias` is the coordinate of each axis that the sizing takes as given, for example vds and vsb.
+ * `more` gives each number that the caller calculates from a sized transistor, by its name, for
+ * example its noise, and those get an error too. Undefined where the transistor can't be sized.
+ */
+export function sizingTableErrors(
+  query: SizeQuery,
+  bias: Readonly<Record<string, number>>,
+  more?: (sized: SizeResult) => Readonly<Record<string, number>>,
+): Pick<PointTableErrors, 'values' | 'reads' | 'gaps'> | undefined {
+  const size = (
+    table: DeviceTable,
+  ): (Pick<ShiftedRun, 'values' | 'checks'> & { vgs: number }) | undefined => {
+    try {
+      const r = sizeDevice({ ...query, table: fixTable(table, { ...bias }) });
+      const { gm, gm_id, id, W, vgs } = r;
+      const all = Object.entries({ ...r.quantities, gm, gm_id, id, W, vgs, ...more?.(r) });
+      return {
+        vgs,
+        values: new Map(all.filter(([, v]) => Number.isFinite(v))),
+        checks: new Map(),
+      };
+    } catch {
+      return undefined; // sizeDevice throws where the pair can't be met
+    }
+  };
+  const { table, L } = query;
+  const stored = size(table);
+  if (!stored) return undefined;
+  const at = (axis: string): number | undefined =>
+    axis === 'l' ? L : axis === 'vgs' ? stored.vgs : bias[axis];
+  const { reads, shifts, gaps: unmoved } = readsOf([{ device: OWN_DEVICE, table, at }]);
+  const { axes, gaps } = runShifts(shifts, stored, (shift) => size(shifted(table, shift)));
+  return { values: valueErrors(axes, stored.values), reads, gaps: [...unmoved, ...gaps] };
 }
 
 // --- the marks ------------------------------------------------------------------------------------
