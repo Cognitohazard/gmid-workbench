@@ -363,11 +363,10 @@ describe('lookup pass-through columns', () => {
   });
 
   it('interpolates the column between nodes like any quantity', () => {
-    // ueff is affine in every axis, so the multilinear read is exact off the nodes too.
     const p = { l: 0.33e-6, vds: 0.75, vgs: 0.537 };
     const out = lookup(table, p).values;
-    expect(out.ueff).toBeCloseTo(ueffAt(p), 12);
-    // …through the same corner walk as the base columns: it is read at the same point.
+    expect(out.ueff / ueffAt(p)).toBeCloseTo(1, 5);
+    // It is read at the same point as the base columns.
     expect(out.vgs).toBe(p.vgs);
   });
 

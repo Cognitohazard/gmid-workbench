@@ -23,7 +23,7 @@ import { scalarScope } from '../expr';
 import { makeGrid } from '../grid';
 import { fixTable } from '../series';
 import type { DeviceTable } from '../types';
-import { outsideTableMessage } from './describe';
+import { outsideMessage } from './describe';
 import {
   runSheet,
   evaluateSheet,
@@ -581,7 +581,7 @@ describe('a gate on a shared node keeps its supply in a corner check', () => {
       expect(base.holdValues, hold).toEqual({});
       const said = base.warnings.find((w) => w.rule === 'sheet-solve')?.message;
       expect(said, hold).toMatch(
-        /a current balance must be zero where the design is sized — it reads −?[\d.]+\u00a0[pnµm]?A here \(tolerance [\d.]+\u00a0[pnµm]?A/,
+        /^The sheet sets I_bias by the statement that .* is zero\. At the design point, .* is −?[\d.]+\u00a0[pnµm]?A and not zero\./,
       );
       // The declaration is false where it was made: its own outcome, not a solve that failed.
       expect(base.solve, hold).toEqual({
@@ -856,7 +856,7 @@ describe('range-end runs re-bias the design instead of re-sizing it', () => {
     expect(vds - mBase.bias!.vds).toBeCloseTo(BODY_FACTOR * 0.4, 6);
     const at = res.rangeEnds?.[0].blocks?.[1].provides;
     expect(at!.gm_id).toBeGreaterThan(10); // exactly 10 if the device had re-sized instead
-    expect(relErr(at!.gds, gdsOf(ID, L, vds))).toBeLessThan(1e-9);
+    expect(relErr(at!.gds, gdsOf(ID, L, vds))).toBeLessThan(1e-6);
   });
 
   it('re-reads gm at a range end, so even an end that moves nothing is not bit-identical', () => {
@@ -1029,7 +1029,9 @@ describe('range-end runs re-bias the design instead of re-sizing it', () => {
     const res = runSheet(doc, dev);
     expect(res.feasible).toBe(true);
     expect(res.complies).toBe(false);
-    expect(res.rangeEnds?.[0].error).toMatch(/hold param "X".*numerically unresolved/);
+    expect(res.rangeEnds?.[0].error).toMatch(
+      /^The left side does not change with X from 0 to 0\.4\. The hold on X does not determine X\./,
+    );
     expect(res.rangeEnds?.[0].solved).toEqual({});
   });
 
@@ -1052,7 +1054,9 @@ describe('range-end runs re-bias the design instead of re-sizing it', () => {
     );
     expect(res.feasible).toBe(false);
     expect(res.warnings.map((w) => w.message)).toContainEqual(
-      expect.stringMatching(/param "X": hold "X \+ missing" did not evaluate/),
+      expect.stringMatching(
+        /^The sheet sets X by the statement that X \+ missing is zero\. At the design point, X \+ missing gives no number\./,
+      ),
     );
   });
 
@@ -1115,7 +1119,9 @@ describe('range-end runs re-bias the design instead of re-sizing it', () => {
     expect(res.sizing?.ok).toBe(true); // the center sized; it is the range end that cannot
     const e = res.rangeEnds?.[0];
     expect(e?.state).toBe('no-answer');
-    expect(e?.error).toMatch(/^id = 20\u00a0µA is above what the table holds for this device/);
+    expect(e?.error).toMatch(
+      /^The device of this sheet asks for a drain current of 20\u00a0µA\. The table holds drain currents from /,
+    );
     expect(outsideIn(e!).map((r) => [r.device, r.quantity, r.asked])).toEqual([
       ['givens', 'id', expect.closeTo(20e-6, 18)],
     ]);
@@ -1140,7 +1146,9 @@ describe('range-end runs re-bias the design instead of re-sizing it', () => {
     };
     const e = runSheet(doc, dev).rangeEnds?.[0];
     expect(e?.state).toBe('no-answer');
-    expect(e?.error).toMatch(/^gm = 8\u00a0mS is above what the table holds for this device/);
+    expect(e?.error).toMatch(
+      /^The device of this sheet asks for a transconductance of 8\u00a0mS\. The table holds transconductances from /,
+    );
     expect(outsideIn(e!).map((r) => r.quantity)).toEqual(['gm']);
   });
 });
@@ -1297,7 +1305,7 @@ describe('no answer — a range end the data or the sheet cannot speak for', () 
     // the end is no answer rather than a failure, and no check of it is named.
     expect(e.state).toBe('no-answer');
     expect(e.error).toMatch(
-      /^vds = 1\.5\u00a0V is above what the table holds for this device \(vds from 0\u00a0V to 1\.2\u00a0V\)/,
+      /^The device of this sheet asks for a drain-source voltage of 1\.5\u00a0V\. The table holds drain-source voltages from 0\u00a0V to 1\.2\u00a0V\./,
     );
     expect(e.solved).toEqual({});
     expect(outsideIn(e)).toEqual([
@@ -1319,7 +1327,9 @@ describe('no answer — a range end the data or the sheet cannot speak for', () 
     expect(res.sizing?.bias).toBeUndefined();
     expect(res.feasible).toBe(false);
     expect(res.point?.state).toBe('no-answer');
-    expect(res.point?.error).toMatch(/^vds = 1\.3\u00a0V is above what the table holds/);
+    expect(res.point?.error).toMatch(
+      /^The device of this sheet asks for a drain-source voltage of 1\.3\u00a0V\. The table holds drain-source voltages from /,
+    );
     expect(outsideIn(res).map((r) => [r.device, r.quantity, r.asked])).toEqual([
       ['givens', 'vds', 1.3],
     ]);
@@ -1345,7 +1355,7 @@ describe('no answer — a range end the data or the sheet cannot speak for', () 
       ['load', 'vds', 1.3],
     ]);
     expect(res.point?.error).toMatch(
-      /^block "load": vds = 1\.3\u00a0V is above what the table holds/,
+      /^Transistor load asks for a drain-source voltage of 1\.3\u00a0V\. The table holds drain-source voltages from /,
     );
   });
 
@@ -1382,7 +1392,7 @@ describe('no answer — a range end the data or the sheet cannot speak for', () 
     );
     expect(vsb.state).toBe('no-answer');
     expect(vsb.error).toMatch(
-      /^vsb = 600\u00a0mV is above what the table holds .*\(vsb from 0\u00a0V to 400\u00a0mV\)/,
+      /^The device of this sheet asks for a source-body voltage of 0\.6\u00a0V\. The table holds source-body voltages from 0\u00a0V to 0\.4\u00a0V\./,
     );
     // Width-first givens keep their length as an authored expression, so an end can move it:
     // 5 µm against a table that stops at 2 µm.
@@ -1395,7 +1405,9 @@ describe('no answer — a range end the data or the sheet cannot speak for', () 
       { Lp: 'Lp_hi' },
     );
     expect(len.state).toBe('no-answer');
-    expect(len.error).toMatch(/^l = 5\u00a0µm is above what the table holds/);
+    expect(len.error).toMatch(
+      /^The device of this sheet asks for a length of 5\u00a0µm\. The table holds lengths from /,
+    );
     // A supplied gate voltage of 1.5 V against a sweep that ends at 1.2 V.
     const vgs = end(
       { L: '0.5u', W: '10u', vgs: 'VG', vds: '0.6', vsb: '0' },
@@ -1407,7 +1419,7 @@ describe('no answer — a range end the data or the sheet cannot speak for', () 
     );
     expect(vgs.state).toBe('no-answer');
     expect(vgs.error).toMatch(
-      /^vgs = 1\.5\u00a0V is above what the table holds .*\(vgs from 0\u00a0V to 1\.2\u00a0V\)/,
+      /^The device of this sheet asks for a gate-source voltage of 1\.5\u00a0V\. The table holds gate-source voltages from 0\u00a0V to 1\.2\u00a0V\./,
     );
   });
 
@@ -1449,7 +1461,9 @@ describe('no answer — a range end the data or the sheet cannot speak for', () 
     const narrowEnd = evaluateSheet(doc, dev).rangeEnds![0];
     expect(narrowEnd.state).toBe('no-answer');
     expect(outsideIn(narrowEnd).map((r) => r.quantity)).toEqual(['vds']);
-    expect(narrowEnd.error).toMatch(/^vds = 1\.5\u00a0V is above what the table holds/);
+    expect(narrowEnd.error).toMatch(
+      /^The device of this sheet asks for a drain-source voltage of 1\.5\u00a0V\. The table holds drain-source voltages from /,
+    );
     expect(evaluateSheet(doc, wide).rangeEnds![0].state).toBe('complies');
   });
 
@@ -1477,7 +1491,7 @@ describe('no answer — a range end the data or the sheet cannot speak for', () 
     expect(short.sizing?.outside).toBeUndefined();
     expect(short.rangeEnds![0].state).toBe('no-answer');
     expect(short.rangeEnds![0].error).toMatch(
-      /^vds = \d+(\.\d+)?\u00a0mV is above what the table holds .*\(vds from 0\u00a0V to 600\u00a0mV\)/,
+      /^The device of this sheet asks for a drain-source voltage of 0\.\d+\u00a0V\. The table holds drain-source voltages from 0\u00a0V to 0\.6\u00a0V\./,
     );
   });
 
@@ -1527,9 +1541,13 @@ describe('no answer — a range end the data or the sheet cannot speak for', () 
     };
     const [lo, hi] = evaluateSheet(doc, dev).rangeEnds!;
     expect(lo.state).toBe('no-answer');
-    expect(lo.error).toMatch(/^id = 1\u00a0fA is below what the table holds for this device/);
+    expect(lo.error).toMatch(
+      /^The device of this sheet asks for a drain current of 1\u00a0fA\. The table holds drain currents from /,
+    );
     expect(hi.state).toBe('no-answer');
-    expect(hi.error).toMatch(/^id = 1\u00a0A is above what the table holds for this device/);
+    expect(hi.error).toMatch(
+      /^The device of this sheet asks for a drain current of 1\u00a0A\. The table holds drain currents from /,
+    );
     expect(outsideIn(hi).map((r) => r.quantity)).toEqual(['id']);
   });
 
@@ -1580,7 +1598,7 @@ describe('cornerCheckOutcome — what one run of a sized design amounts to', () 
   // swept range, either end, as the sizing records it (SizingReport.outside).
   const beyond = (asked: number): Parameters<typeof cornerCheckOutcome>[0] => {
     const record = { device: 'givens', quantity: 'id', asked, held: [1e-9, 1e-3] as const };
-    const message = outsideTableMessage(record);
+    const message = outsideMessage(record);
     return {
       ...run(message),
       sizing: { ok: false, W: NaN, L: NaN, vgs: NaN, id: NaN, error: message, outside: [record] },
@@ -1595,14 +1613,16 @@ describe('cornerCheckOutcome — what one run of a sized design amounts to', () 
     const out = cornerCheckOutcome(beyond(0.002));
     expect(out).toEqual({
       state: 'no-answer',
-      error: outsideTableMessage({
+      error: outsideMessage({
         device: 'givens',
         quantity: 'id',
         asked: 0.002,
         held: [1e-9, 1e-3],
       }),
     });
-    expect(out.error).toMatch(/^id = 2\u00a0mA is above what the table holds/);
+    expect(out.error).toMatch(
+      /^The device of this sheet asks for a drain current of 2\u00a0mA\. The table holds drain currents from /,
+    );
   });
 
   it('calls a current below the BOTTOM of the swept range no answer, the same way', () => {
@@ -1610,7 +1630,9 @@ describe('cornerCheckOutcome — what one run of a sized design amounts to', () 
     // anything characterized. It may well work there; the data cannot say.
     const out = cornerCheckOutcome(beyond(1e-12));
     expect(out.state).toBe('no-answer');
-    expect(out.error).toMatch(/^id = 1\u00a0pA is below what the table holds/);
+    expect(out.error).toMatch(
+      /^The device of this sheet asks for a drain current of 1\u00a0pA\. The table holds drain currents from /,
+    );
   });
 
   it('decides by the record, never by the words of an error', () => {

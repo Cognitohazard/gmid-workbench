@@ -113,54 +113,47 @@ the gain the sheet reads (`boost__av0`), driving the cascode gates from the node
 Why these bands:
 
 - **Currents, 5 %.** At a table point the model and the table agree to 0.1 %. Between points the
-  sheet interpolates, and the body-bias axis is the coarse one (0, 0.3, 0.6, 0.9 V): a device whose
-  source sits between those nodes is read on a straight line between them. The reference decks'
-  input pair sits at 0.27 V of body bias, and the model gives 1.7 % less current than the table
-  reads. 5 % admits that and nothing a wiring or sizing mistake would produce. The band does not
-  admit every body bias. The beta multiplier's degenerated device sits at 0.11 V, midway between
-  nodes, and the model gives 7.4 % less current there. The list of figures outside a band traces
-  it.
+  sheet reads a smooth curve through the stored points. The largest difference in the last run is
+  1.8 %, where a pinned gate magnifies a small error. 5 % admits that, and nothing a wiring or
+  sizing mistake would produce.
 - **Voltages, 10 mV.** The tolerance the sheet's own wiring check closes loops to (the
   loop-closure tolerance in "What the check reports" of docs/sheet-format.md): the resolution its
-  bias plans are written to. The interpolation above moves a gate-source voltage by up to about
-  3 mV.
-- **Gain and output resistance, 10 %.** Each rests on output conductances, a derivative the table
-  stores at nodes 25 mV apart up to 0.3 V of drain voltage and 100 to 200 mV apart above it. Read
-  between the upper nodes it is up to about 13 % off (examples below); 10 % admits one device's
-  interpolation error, and not a term missing from a formula (the body effect is 15 to 25 % of a
-  cascode's transconductance here). The earlier device-level check used 5 % on gain, which the
-  five-transistor OTA meets (1.6 %) and an output conductance read between the upper drain-voltage
-  nodes does not.
-- **Bandwidth and noise, 10 %**, as the earlier check used: each is a transconductance, read to
-  about 3 %, against a capacitance (several sheets add a drain-capacitance estimate of their own)
+  bias plans are written to. The largest difference in the last run is 1.5 mV, at the same pinned
+  gate. Every other voltage is within 0.3 mV.
+- **Gain and output resistance, 10 %.** Each rests on output conductances, a derivative that a table
+  resolves less well than the current. 10 % admits an interpolation error, and not a term missing
+  from a formula (the body effect is 15 to 25 % of a cascode's transconductance here).
+- **Bandwidth and noise, 10 %**, as the earlier check used: each is a transconductance
+  against a capacitance (several sheets add a drain-capacitance estimate of their own)
   or against the table's own noise column.
 - **Phase margin, 5°.** A 10 % error in a non-dominant pole at or above the unity-gain frequency
   moves the margin by about 3°; a pole or zero the formula leaves out moves it by more.
-- **Systematic offset, 10 % or 0.5 mV.** It is a difference of two gate-source voltages, each read
-  to about 1 mV where the body bias falls between table nodes.
+- **Systematic offset, 10 % or 0.5 mV.** It is a difference of two gate-source voltages, so a
+  small error in each of them is a large part of the difference.
 
 ### What the last run established
 
 ngspice-42; sky130A as built by open_pdks `c6d73a35`; tt corner, 27 °C; every sheet at its
 defaults (no range end, no other corner). All 37 library sheets that are circuits produced a deck
-and converged; the 8 that declare `"nodes": "none"` are not circuits and are not simulated. 394 of
-the 411 figures compared are within their band, and 33 sheets have every figure within band.
+and converged; the 8 that declare `"nodes": "none"` are not circuits and are not simulated. 409 of
+the 411 figures compared are within their band, and 36 sheets have every figure within band. Half of
+the figures compared as a ratio agree within 0.01 %, and nine in ten agree within 0.8 %.
 
 The switched-capacitor settling sheet is one of the sheets that are not circuits. Its feedback
 factor `beta` reads the gate capacitance of the input device that it sizes. A deck of that device
-alone holds it at the sheet's defaults: L = 0.5 µm, W = 85.93 µm, gm/ID 12 and 0.9 V of drain
+alone holds it at the sheet's defaults: L = 0.5 µm, W = 85.92 µm, gm/ID 12 and 0.9 V of drain
 voltage. Its simulated gm is 5.3067 mS, against 5.3072 mS on the sheet. Its gate capacitance is
 227.65 fF in simulation and on the sheet. So the solved `beta` of 0.18331 holds for the simulated
 device. The sheet's settling figures are not simulated.
 
 The deck generated for the five-transistor OTA agrees with the hand-written reference decks below to
-0.05 % (tail current 18.095 µA, offset 4.744 mV against their 4.743, gain 53.90, unity-gain
-frequency 8.42 MHz, thermal noise 28.24 nV/√Hz; those decks round the widths to five figures),
+0.05 % (tail current 18.081 µA, offset 4.776 mV against their 4.777, gain 53.53, unity-gain
+frequency 8.33 MHz, thermal noise 28.44 nV/√Hz; those decks round the widths to five figures),
 which is the check that the generator writes the circuit those decks were written for.
 
 | Sheet | Within band | Partly pinned | Held inside | Out of band |
 | ----- | ----------- | ------------- | ----------- | ----------- |
-| `mirrors-bias/beta-multiplier-bias` | 3/8 | — | — | — |
+| `mirrors-bias/beta-multiplier-bias` | 8/8 | — | — | — |
 | `mirrors-bias/cascode-current-mirror` | 10/10 | — | — | — |
 | `mirrors-bias/degenerated-current-mirror` | 7/7 | — | — | — |
 | `mirrors-bias/matched-mirror-bank` | 4/4 | — | — | — |
@@ -171,11 +164,11 @@ which is the check that the generator writes the circuit those decks were writte
 | `mirrors-bias/pmos-bias-reference` | 2/2 | — | — | — |
 | `mirrors-bias/pmos-cascode-bias` | 4/4 | — | — | — |
 | `mirrors-bias/simple-mirror` | 5/5 | — | — | — |
-| `mirrors-bias/wide-swing-cascode-mirror` | 11/12 | — | — | — |
+| `mirrors-bias/wide-swing-cascode-mirror` | 12/12 | — | — | — |
 | `mirrors-bias/widlar-current-source` | 6/6 | — | — | — |
 | `multistage/class-ab-output-monticelli` | 5/5 | gn, gp | — | — |
 | `multistage/fd-telescopic-ota` | 30/30 | vbp | — | — |
-| `multistage/fd-two-stage-ota` | 12/21 | vbp | — | — |
+| `multistage/fd-two-stage-ota` | 21/21 | vbp | — | — |
 | `multistage/flipped-voltage-follower` | 6/6 | — | — | — |
 | `multistage/stage2-current-source-load` | 2/2 | vb | — | — |
 | `multistage/super-source-follower` | 6/6 | — | — | — |
@@ -198,77 +191,35 @@ which is the check that the generator writes the circuit those decks were writte
 | `stages/source-degenerated-cs-amp` | 6/6 | — | — | — |
 | `stages/source-follower` | 6/6 | — | — | — |
 
-The variants are not counted in the totals. What lies outside a band, largest disagreement first;
-each was traced to its cause with the per-device gm, gds and gmb the decks also print
-(`results.json`, `diag`):
+The variants are not counted in the totals, and every figure of each of them is within band.
 
-- **Two-stage OTA with cascode compensation: `Av` 1093 on the sheet, 8555 simulated (7.8×).** The
-  sheet's first-stage gain is `gm1/(ino__gds + ld1o__gds)`, the input device's own output
-  conductance, but the sheet draws a cascode (`casco`) on that device, which raises the impedance
-  on that side by its intrinsic gain; the simulated first-stage gain is set by the mirror's output
-  device alone. `PM` reads 75.3° on the sheet and 116.6° simulated: the two-pole formula leaves out
-  the left-half-plane zero this compensation makes. The simulated loop gain also holds at about
-  0.78 from 10 to 50 MHz before its phase passes −180° near 72 MHz, a gain margin of 4.3 dB, which
-  no figure on the sheet reports.
-- **Gain-boosted cascode OTA: `Av` 1.2·10⁵ on the sheet, 2107 simulated.** The booster amplifiers
-  are not drawn: the cascode gates are ports (`vgn`, `vgp`), so the deck pins them and the
-  simulation is of the unboosted cascode. With ideal boosters of the sheet's gain in their place
-  (`[boosters]`) the simulated output resistance is within 0.9 % of the sheet's own formula worked
-  from the simulated devices; the sheet's figures read 12.8 % (`Rout`) and 16.8 % (`Av`) low for
-  the table's output conductances where the devices sit between table nodes (the cascode at 0.35 V
-  of drain and 0.55 V of body bias, −7.9 % in simulation; the input device, −5.3 %).
-- **Cascode output resistance: `Rout` and `Av` 32–35 % low on the telescopic and fully
-  differential telescopic OTAs, 23–25 % low on the folded cascode.** Each sheet writes a cascode's
-  output resistance as `casc__av0/lower__gds`, the cascode's gm/gds times the lower device's
-  output resistance. That leaves out the body effect of the cascode, whose source sits above its
-  body (gm + gmb, not gm), and the cascode's own output resistance in series. Worked from the
-  simulated devices, the complete form `ro_lo·(1 + (gm + gmb)·ro_c) + ro_c` gives the simulated
-  output resistance to 0.1 % on both telescopic OTAs, where the sheets' form gives 18.5 % and
-  20 % less; the rest is table interpolation of the output conductances (−4 to −5 % on the input
-  and cascode devices). On the folded cascode the sheet's form also leaves out the input pair's
-  output conductance at the fold node, which partly cancels the body effect: with it the complete
-  form gives the simulated output resistance to 0.0 %, and the table reads the folding current
-  source's output conductance 12 % high at its 0.38 V of drain voltage, between the 0.3 and 0.4 V
-  nodes.
-- **Fully differential two-stage OTA, with its common-mode gate pinned: second-stage current 32 %
-  low, the first-stage outputs 30 mV high.** The first-stage outputs are high-impedance nodes set
-  by the balance between the pair and a load whose gate (`vbp`) is pinned at the sheet's number;
-  the pinned gate is 0.3 mV from the level the circuit needs, which moves those nodes by 30 mV and
-  the second stage's current with them. With an ideal common-mode loop on `vbp` (`[cmfb]`) every
-  figure is within band and `vbp` settles 0.3 mV from the sheet's value. The sheet's numbers are
-  right; the sheet cannot hold its operating point without the common-mode loop it leaves to the
-  application.
-- **Degenerated differential pair: `Rout` and `Av` 22 % low.** The sheet writes the output
-  resistance as `1/(in__gds + gds_load_est)`, but each input device is degenerated by its source
-  resistor, which multiplies its output resistance to `ro·(1 + (gm + gmb)·R_s) + R_s`; with that
-  form the simulated devices give the simulated output resistance exactly.
-- **Common gate: `vn_in` 15 % high, `GBW` 10.1 % low.** The sheet refers the channel noise to the
-  input by gm (`vn_in = vnth_m`, the gate-referred density), but the input is the source, where
-  the transconductance is gm + gmb: gm/(gm + gmb) is 0.842 here. `GBW` divides by `CL + cdd_est`,
-  and the 0.2 pF drain-capacitance estimate is about ten times what the simulated device adds; the
-  other common-source stages that add the same estimate read 9 to 10 % low, just inside the band.
-- **Wide-swing cascode mirror: `Rout` 11 % low.** The output device sits at 0.35 V of drain voltage,
-  between the 0.3 and 0.4 V table nodes, where the table reads its output conductance 10.7 % high.
-- **Beta multiplier: every current 6.5 to 6.6 % low.** The loop settles at 20.31 µA in simulation,
-  where the sheet solves 21.74 µA. The cause is the degenerated device's body bias. Its source
-  sits at 108.7 mV on the sheet, between the 0 and 0.3 V body-bias nodes of the table. A deck of
-  that device alone (L = 1 µm, W = 13.15 µm, gm/ID 13.4) holds it at the sheet's bias. There the
-  model gives 20.13 µA, 7.4 % less than the table's 21.74 µA. At the same gate and drain voltages
-  the model gives 27.87 µA at 0 V of body bias and 10.96 µA at 0.3 V. The table's straight line
-  between those two nodes reads high, because the current falls faster near 0 V. The diode device
-  `m1` and the two p-channel mirror devices sit at 0 V of body bias. Each matches the model to
-  0.02 % or better at its own bias. Every voltage is within band: the degenerated source settles
-  at 101.6 mV, 7.1 mV low.
+One sheet has figures outside a band, the gain-boosted cascode OTA. Its `Av` is 1.36·10⁵ on the
+sheet and 2017 simulated, and its `Rout` is 1.11 GΩ against 16.8 MΩ. The booster amplifiers are not
+drawn: the cascode gates are ports (`vgn`, `vgp`), so the deck pins them and the simulation is of
+the unboosted cascode. With ideal boosters of the sheet's gain in their place (`[boosters]`), `Av`
+agrees within 0.5 % and `Rout` within 0.4 %.
 
 Within band but worth knowing:
 
+- **Gain and bandwidth hold the largest differences left.** The simulated gain is 4.4 % below the
+  sheet's on the two-stage OTA with cascode compensation, and 3.4 % below it on the current-mirror
+  OTA. The simulated `GBW` is 4.0 % low on the two-stage Miller OTA and 3.6 % low on the
+  current-mirror OTA. The gm and gds of every device agree within 0.6 %, except in the second stage
+  of the fully differential two-stage OTA. So most of what is left is in the formulas of the sheets,
+  and it is not traced further.
+- **The fully differential two-stage OTA cannot hold its operating point with its common-mode gate
+  pinned.** Its first-stage outputs are high-impedance nodes, set by the balance between the pair and
+  a load whose gate (`vbp`) is pinned at the sheet's number. A small error in that level moves those
+  nodes by 1.5 mV, and the second stage's current by 1.8 %. With an ideal common-mode loop on `vbp`
+  (`[cmfb]`) those currents and voltages agree to the digits shown, and `vbp` settles within 0.1 mV
+  of the sheet's value.
 - **Two levels the sheets solve sit outside the rails, and the simulation agrees with both.** The
-  cascode current mirror's reference stack needs 1.807 V under a 1.8 V supply, so its reference
-  current source would need −7 mV of headroom (the sheet's own `ref-stack-headroom` check says so);
-  the fully differential telescopic OTA's PMOS cascode bias puts its gate wire `vcp` at −51 mV, so
+  cascode current mirror's reference stack needs 1.809 V under a 1.8 V supply, so its reference
+  current source would need −9 mV of headroom (the sheet's own `ref-stack-headroom` check says so);
+  the fully differential telescopic OTA's PMOS cascode bias puts its gate wire `vcp` at −52 mV, so
   its current sink would sit below ground (its own `cbp.stack-fits` check fails). An ideal current
   element goes there; a transistor would not.
-- **The source-degenerated common-source stage's `vn_in`** (+4.7 %) counts the degeneration
+- **The source-degenerated common-source stage's `vn_in`** counts the degeneration
   resistor's noise as `4·k·T·R_s`, where the degenerated differential pair counts it with the factor
   ((gm + gmb)/gm)² that the body effect gives it.
 - **Each partly pinned wire is a bias the sheet leaves to the application**: the load gate `vbp`
@@ -340,8 +291,8 @@ table is exported signed. Then copy from the result's values:
 
 Two choices in the OTA decks go beyond what the sheet states:
 
-- **Widths are multiples of the 1 µm device.** The sized widths (2.5031, 1.7808 and
-  2.5797 µm) are not whole numbers of microns, so each device is the 1 µm single-finger
+- **Widths are multiples of the 1 µm device.** The sized widths (2.5043, 1.7318 and
+  2.5773 µm) are not whole numbers of microns, so each device is the 1 µm single-finger
   device the tables were made from with a fractional multiplier `m`. That is the
   tables' own per-µm scaling rather than a layout, and it keeps the comparison about
   the sheet's arithmetic. What a layout does instead is measured below.
@@ -370,54 +321,52 @@ nothing forced:
 
 | Quantity                                           | Sheet              | Simulated          | Difference      |
 | -------------------------------------------------- | ------------------ | ------------------ | --------------- |
-| Tail current (`tail__id`, also `I_q`)              | 18.103 µA          | 18.095 µA          | −0.04 %         |
-| … as a share of the programmed 20 µA               | 90.5 %             | 90.5 %             |                 |
-| Tail node (`V_tail`)                               | 272.57 mV          | 271.41 mV          | −1.2 mV         |
-| Bias reference VGS, shared with the tail           | 810.56 mV          | 810.59 mV          | +0.03 mV        |
+| Tail current (`tail__id`, also `I_q`)              | 18.081 µA          | 18.081 µA          | 0.00 %          |
+| … as a share of the programmed 20 µA               | 90.4 %             | 90.4 %             |                 |
+| Tail node (`V_tail`)                               | 269.53 mV          | 269.53 mV          | 0.00 mV         |
+| Bias reference VGS, shared with the tail           | 810.53 mV          | 810.54 mV          | +0.01 mV        |
 | Bias reference gm/ID / tail gm/ID                  | 10.00 / 9.93       | 10.00 / 9.93       | 0.0 %           |
-| Mirror current error (`mir_err`)                   | −0.807 %           | −0.801 %           | +0.006 points   |
-| … in amperes (`I_mir_err`), the pair's imbalance   | −146.1 nA          | −144.9 nA          | −0.8 %          |
-| Pair current, output side (`in__id`), also `ld`'s  | 8.978 µA           | 8.975 µA           | −0.04 %         |
-| Pair current, diode side (`inr__id`), also `ldr`'s | 9.124 µA           | 9.120 µA           | −0.05 %         |
-| Pair VGS, output side / diode side                 | 825.04 / 829.82 mV | 826.22 / 830.96 mV | +1.2 / +1.1 mV  |
-| Input offset that holds `V_out_dc` (`vos_sys`)     | 4.785 mV           | 4.743 mV           | −0.9 %          |
-| Pair gm, output side / diode side                  | 107.74 / 107.29 µS | 108.76 / 108.34 µS | +0.9 % / +1.0 % |
-| Pair gm/ID, output side / diode side               | 12.00 / 11.76      | 12.12 / 11.88      | +1.0 % / +1.0 % |
-| Pair transconductance into the output (`gm_pair`) | 106.71 µS          | 107.77 µS          | +1.0 %          |
-| Load VGS, both sides (`ldr__vgs`)                  | −1132.19 mV        | −1132.15 mV        | +0.04 mV        |
+| Mirror current error (`mir_err`)                   | −0.800 %           | −0.801 %           | −0.001 points   |
+| … in amperes (`I_mir_err`), the pair's imbalance   | −144.7 nA          | −144.8 nA          | +0.1 %          |
+| Pair current, output side (`in__id`), also `ld`'s  | 8.968 µA           | 8.968 µA           | 0.00 %          |
+| Pair current, diode side (`inr__id`), also `ldr`'s | 9.113 µA           | 9.113 µA           | 0.00 %          |
+| Pair VGS, output side / diode side                 | 828.09 / 832.85 mV | 828.09 / 832.86 mV | 0.00 / +0.01 mV |
+| Input offset that holds `V_out_dc` (`vos_sys`)     | 4.768 mV           | 4.777 mV           | +0.2 %          |
+| Pair gm, output side / diode side                  | 107.62 / 107.15 µS | 107.56 / 107.12 µS | −0.1 % / 0.0 %  |
+| Pair gm/ID, output side / diode side               | 12.00 / 11.76      | 11.99 / 11.75      | 0.0 % / 0.0 %   |
+| Pair transconductance into the output (`gm_pair`)  | 106.61 µS          | 106.56 µS          | −0.1 %          |
+| Load VGS, both sides (`ldr__vgs`)                  | −1132.16 mV        | −1132.17 mV        | −0.01 mV        |
 | Load gm/ID, diode side / output side               | 8.00 / 8.01        | 8.00 / 8.01        | 0.0 %           |
-| Output gds, pair / load (`in__gds`, `ld__gds`)     | 1.3346 / 0.6774 µS | 1.3240 / 0.6714 µS | −0.8 % / −0.9 % |
-| Low-frequency gain (`Av`)                          | 53.04              | 53.90              | +1.6 %          |
-| Output pole (`p_out`), the −3 dB frequency         | 160.11 kHz         | 156.25 kHz         | −2.4 %          |
-| Unity-gain frequency (`GBW`)                       | 8.492 MHz          | 8.420 MHz          | −0.8 %          |
-| Phase margin (`PM`)                                | 90.78°             | 90.69°             | −0.1°           |
-| Input-referred thermal noise density (`vn_in`)     | 28.39 nV/√Hz       | 28.24 nV/√Hz       | −0.5 %          |
+| Output gds, pair / load (`in__gds`, `ld__gds`)     | 1.3173 / 0.6708 µS | 1.3159 / 0.6709 µS | −0.1 % / 0.0 %  |
+| Low-frequency gain (`Av`)                          | 53.63              | 53.53              | −0.2 %          |
+| Output pole (`p_out`), the −3 dB frequency         | 158.20 kHz         | 155.58 kHz         | −1.7 %          |
+| Unity-gain frequency (`GBW`)                       | 8.484 MHz          | 8.326 MHz          | −1.9 %          |
+| Phase margin (`PM`)                                | 90.77°             | 90.70°             | −0.1°           |
+| Input-referred thermal noise density (`vn_in`)     | 28.42 nV/√Hz       | 28.44 nV/√Hz       | +0.1 %          |
 
 Slew rate was not simulated; the sheet computes it as `tail__id/CL`, so it follows the
-tail current. The sheet puts the mirror pole `p_mir` at 819.2 MHz and its zero `z_mir` at
+tail current. The sheet puts the mirror pole `p_mir` at 818.9 MHz and its zero `z_mir` at
 twice that. The decks do not measure them by themselves. They measure only the phase that the
 loop loses at the unity-gain frequency, which includes them.
 
-Every current agrees within 0.05 %, every voltage within 1.2 mV, every gm, gm/ID and output
-conductance within 1 %, the gain within 1.6 %, the offset and the mirror error within 0.9 %, the
-unity-gain frequency within 0.8 % and the thermal noise within 0.5 %. The phase margin agrees
-within 0.1°. The simulated output pole is 2.4 % below the sheet's. The generated deck measures
-509 kΩ at the output, where the sheet's `Rout` is 497 kΩ. The two output conductances give 0.8 points
-of that 2.4 % difference, and the rest is not traced. The gate-source voltages sit about a
-millivolt low and the pair's gm/ID 1 % low for one reason, the pair's body bias (below). The
-thermal-noise row is read from the noise the tables store for each device, which is the
-simulator's own:
+Every current agrees within 0.01 %, every voltage and the offset within 0.01 mV, and every gm, gm/ID
+and output conductance within 0.1 %. The gain agrees within 0.2 %, the thermal noise within 0.1 %
+and the phase margin within 0.1°. The simulated output pole is 1.7 % below the sheet's, and the
+unity-gain frequency is 1.9 % below it for the same reason. The generated deck measures 511 kΩ at the
+output, where the sheet's `Rout` is 503 kΩ. The two output conductances give less than 0.1 points of
+that 1.7 % difference, and the rest is not traced. The thermal-noise row is read from the noise the
+tables store for each device, which is the simulator's own:
 
 - **The thermal-noise figure agrees because it is the simulator's noise.** The simulated
-  thermal floor is 28.24 nV/√Hz, flat from 1 Hz to beyond 10 MHz. It is read at 1 kHz as
+  thermal floor is 28.44 nV/√Hz, flat from 1 Hz to beyond 10 MHz. It is read at 1 kHz as
   the total less every device's flicker term, because the total itself is
   flicker-dominated there. The reference decks show why a γ = 1 estimate, which is what a
   table without stored noise gets, would not: at the output-side pair device's bias point
-  the nfet's own density is 17.32 nV/√Hz, an effective γ of 1.95 against gm alone (1.63
+  the nfet's own density is 17.33 nV/√Hz, an effective γ of 1.95 against gm alone (1.63
   against the channel's noise conductance gm + gmb), where the table's stored noise reads
-  17.31; at the load's bias point the pfet's is 15.08 nV/√Hz against the table's 15.08, γ 1.00
-  (0.81). With γ = 1 for both, the body effect counted, the row would read 25.0 nV/√Hz, 11 %
-  low; with the body effect left out as well, 22.7 nV/√Hz, 20 % low.
+  17.32; at the load's bias point the pfet's is 15.09 nV/√Hz against the table's 15.09, γ 1.00
+  (0.81). With γ = 1 for both, the body effect counted, the row would read 25.1 nV/√Hz, 12 %
+  low; with the body effect left out as well, 22.8 nV/√Hz, 20 % low.
   Neither γ is a constant: moving VG in the reference decks takes the nfet from 1.4 at
   gm/ID 22 to 1.9 at gm/ID 6–12, and the pfet from 0.5 at gm/ID 17 to 1.0 at gm/ID 4–8.
   This is consistent with the two models' thermal-noise parameters (`tnoimod = 1` in both;
@@ -427,36 +376,33 @@ simulator's own:
 
 - **The tail delivers less than it is programmed to, as the sheet says.** The tail
   device shares the bias reference's gate, but its drain sits at 0.27 V where the
-  reference's sits at its 0.81 V diode drop, so it delivers 18.10 µA of the programmed
-  20 µA. The sheet predicts the same to 0.04 %. The tables step the drain voltage by
+  reference's sits at its 0.81 V diode drop, so it delivers 18.08 µA of the programmed
+  20 µA. The sheet predicts the same to 0.01 %. The tables step the drain voltage by
   25 mV up to 0.3 V, so the tail's drain falls between two close nodes, and the sheet
-  reads its output conductance as 7.53 µS against a simulated 7.56 µS. Nothing on the
+  reads its output conductance as 7.66 µS, as in simulation. Nothing on the
   sheet reads that conductance. The tail and the bias reference together add 0.07 % to
   the input-referred thermal noise power, so the sheet is right to leave them out of
   `vn_in`.
 - **The tail current does not split in half, and the sheet's split is the simulated
   one.** At rest the mirror returns less than its diode side carries. The difference is
-  0.801 % of the tail current in simulation and 0.807 % on the sheet (`mir_err`). In amperes
-  it is 144.9 nA and 146.1 nA (`I_mir_err`). The mirror's output side sits 0.23 V further
+  0.801 % of the tail current in simulation and 0.800 % on the sheet (`mir_err`). In amperes
+  it is 144.8 nA and 144.7 nA (`I_mir_err`). The mirror's output side sits 0.23 V further
   from the supply than its diode side, so it conducts less. The pair's two currents differ
   by the same amount. The diode-side device carries the larger current at a drain
-  0.23 V lower, and needs 4.74 mV more gate-source voltage for it in simulation (4.78 mV on
+  0.23 V lower, and needs 4.78 mV more gate-source voltage for it in simulation (4.77 mV on
   the sheet). That is the input offset the servo applies.
 - **The phase margin is the output pole and the mirror doublet.** At the unity-gain frequency the
-  simulated loop has lost 89.31° of phase. The output pole accounts for 88.94° of it. That is the
-  arctangent of the simulated unity-gain frequency over the simulated −3 dB frequency. So 0.38° is
+  simulated loop has lost 89.30° of phase. The output pole accounts for 88.93° of it. That is the
+  arctangent of the simulated unity-gain frequency over the simulated −3 dB frequency. So 0.37° is
   left for the mirror node and everything else. The sheet's `PM` counts the output pole as
-  `atan(GBW/p_out)`, 88.92°, and the mirror doublet as 0.30°. The margin is above 90° because the
+  `atan(GBW/p_out)`, 88.93°, and the mirror doublet as 0.30°. The margin is above 90° because the
   DC gain is finite, so the output pole lags less than 90° at crossover.
 - **Interpolation is exact at the characterization width.** At the `nfet_width_op.cir`
-  point the 1 µm device, scaled by its multiplier, matches the table lookup to −0.06 %
-  on id, +0.01 % on gm and −0.5 % on gds. The pfet at the load's bias point matches to
-  0.02 % on id and gm. The grid shows in one place in the OTA: the pair's 0.27 V body
-  bias, which falls between the 0 V and 0.3 V VSB nodes. At the sheet's exact coordinates
-  the model gives 8.822 µA where the table reads 8.978 µA (−1.7 %), with gm within
-  0.12 %; `cs_n_noise.cir` prints both. In the OTA that costs the pair about a millivolt
-  of gate-source voltage and 1 % of gm/ID, which is the largest difference in the table
-  above.
+  point the 1 µm device, scaled by its multiplier, matches the table lookup to 0.03 %
+  on id, gm and gds. The pfet at the load's bias point matches to 0.02 % on id and gm. The pair's
+  0.27 V of body bias falls between the 0 V and 0.3 V points of the table. At the sheet's exact
+  coordinates the model gives 8.968 µA, the current that the table reads, and gm is within 0.1 %.
+  `cs_n_noise.cir` prints both.
 - **Width scaling is the dominant sizing error.** A single-finger W = 25.77 µm device
   conducts 1.82× the current the W = 1 µm table predicts at the deck's operating point
   (gm 1.71×), and up to 1.87× across a gate sweep — worst in moderate inversion, at
@@ -473,31 +419,30 @@ simulator's own:
   wider or narrower than the table width. On sky130 at L = 0.15 µm that costs up to
   2.4 % of drain current below threshold, at 7.3 µm.
 - **A current-biased circuit absorbs most of what is left.** Replacing the fractional
-  multipliers in the OTA decks with whole fingers nearest 1 µm (`W=2.5031 nf=3`,
-  `W=1.7808 nf=2`, `W=2.5797 nf=3`, plus `.option wnflag=1`) leaves every current, gm,
-  the gain and the unity-gain frequency within 0.2 % of what the decks print as
+  multipliers in the OTA decks with whole fingers nearest 1 µm (`W=2.5043 nf=3`,
+  `W=1.7318 nf=2`, `W=2.5773 nf=3`, plus `.option wnflag=1`) leaves every current, gm,
+  the gain and the unity-gain frequency within 0.4 % of what the decks print as
   shipped; the gate voltages move by up to 9 mV and the input offset by 0.21 mV, to
-  4.53 mV. As single fingers (`nf=1`) the same widths move further: a tail current of
-  18.46 µA (+2.0 %), an output-side pair gm of 112.9 µS (+3.8 %) at gm/ID 12.4, a gain
-  of 58.9 (+9.4 %), a unity-gain frequency of 8.73 MHz (+3.6 %) and an offset of
-  5.20 mV.
-- **The 5T OTA meets its gain and bandwidth specs in simulation.** Gain is 53.9 against
-  a target of 15, and the unity-gain frequency is 8.42 MHz against a target of 8 MHz.
-  2π × 8.420 MHz × 2 pF is 105.8 µS of effective transconductance. The simulated pair
-  devices have 108.76 and 108.34 µS, and the mirror passes on the diode side's half of the
-  signal with a gain of 0.986 (71.91 µS over 72.96 µS), so the two halves give 107.77 µS,
+  4.56 mV. As single fingers (`nf=1`) the same widths move further: a tail current of
+  18.45 µA (+2.0 %), an output-side pair gm of 111.6 µS (+3.8 %) at gm/ID 12.2, a gain
+  of 58.5 (+9.3 %), a unity-gain frequency of 8.63 MHz (+3.6 %) and an offset of
+  5.24 mV.
+- **The 5T OTA meets its gain and bandwidth specs in simulation.** Gain is 53.5 against
+  a target of 15, and the unity-gain frequency is 8.33 MHz against a target of 8 MHz.
+  2π × 8.326 MHz × 2 pF is 104.6 µS of effective transconductance. The simulated pair
+  devices have 107.56 and 107.12 µS, and the mirror passes on the diode side's half of the
+  signal with a gain of 0.986 (71.85 µS over 72.90 µS), so the two halves give 106.56 µS,
   the form the sheet's `gm_pair` takes; the effective figure is 1.8 % under it, and the rest
-  was not separated out. The sheet's `gm_pair` is 106.71 µS, 1.0 % under the simulated
-  devices because of the body-bias interpolation above, so its `GBW` lands 0.8 % above the
-  simulated unity-gain frequency. The devices add only about 1 fF to the 2 pF load.
-- **Input-referred noise is two-sided.** The two pair devices contribute 17.14 and
-  17.29 nV/√Hz of thermal noise at the input, and the two load devices 9.88 and
-  10.31 nV/√Hz. All four together give 1.40× the density of one pair device and one
+  was not separated out. The sheet's `gm_pair` is
+  106.61 µS, so its `GBW` is 1.9 % above the simulated unity-gain frequency. The devices add only about 1 fF to the 2 pF load.
+- **Input-referred noise is two-sided.** The two pair devices contribute 17.25 and
+  17.39 nV/√Hz of thermal noise at the input, and the two load devices 9.99 and
+  10.42 nV/√Hz. All four together give 1.40× the density of one pair device and one
   load device, a factor of 2 in power, which is why the sheet's `vn_in` adds up all
-  four. The same 1.40× holds in the flicker band: 1.37 µV/√Hz at 1 kHz against
-  0.98 µV/√Hz composed from the two reference decks.
+  four. The same 1.40× holds in the flicker band: 1.39 µV/√Hz at 1 kHz against
+  1.00 µV/√Hz composed from the two reference decks.
 - **Flicker dominates in-band.** In the OTA the flicker part falls to the thermal floor
-  only at 9.8 MHz, above the 8.4 MHz unity-gain frequency. The total input-referred
-  density is 1.37 µV/√Hz at 1 kHz, 197 nV/√Hz at 100 kHz and still 30.3 nV/√Hz at
-  100 MHz. Alone, the nfet's flicker corner is 13.9 MHz and the pfet's 0.51 MHz at
+  only at 9.8 MHz, above the 8.3 MHz unity-gain frequency. The total input-referred
+  density is 1.39 µV/√Hz at 1 kHz, 200 nV/√Hz at 100 kHz and still 30.5 nV/√Hz at
+  100 MHz. Alone, the nfet's flicker corner is 14.5 MHz and the pfet's 0.51 MHz at
   these gate areas. Treat table-derived noise as a floor, not a budget.

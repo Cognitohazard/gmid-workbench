@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { ekvTable } from '../demo/ekv.fixtures';
 import { generateDemoDevice } from '../demo';
 import { REFS, loadLibrary, sheet, table } from './library.fixtures';
-import { evaluateSheet, runSheet } from './index';
+import { evaluateSheet, resolveSheetRefs, runSheet } from './index';
 import { EXAMPLES } from './examples';
 import {
   describe as describeItem,
@@ -18,8 +18,15 @@ import {
   verdictText,
 } from './describe';
 import { marginText, quantityText, rangeText, residualText } from './quantity';
-import type { Item } from './states';
-import { MAX_BLOCK_DEPTH, type SheetDoc, type SheetResult } from './types';
+import { incompleteOn, type Item } from './states';
+import {
+  cloneDoc,
+  MAX_BLOCK_DEPTH,
+  stands,
+  type SheetBlock,
+  type SheetDoc,
+  type SheetResult,
+} from './types';
 
 /** How an advice line opens: the verbs the finding texts advise a change with. */
 const ADVISES = /^(Change|Load|Widen|Move|Raise|Narrow|Declare|Type|Give|Set|Rewrite) /;
@@ -322,27 +329,20 @@ describe('a check that reads a value the run did not find', () => {
   const res = runSheet(sheet('otas/five-transistor-ota.json'), short, undefined, REFS);
   const end = res.rangeEnds?.find((e) => e.name === 'CM_dc=hi');
 
-  it('names the side, the value and the search it follows from, not a generic reason', () => {
+  it('names the search each check follows from, not a generic reason', () => {
     expect(end?.verdict?.verdict).toBe('undetermined');
     const na = (end?.checks ?? []).filter((c) => c.status === 'na');
     expect(na.length).toBeGreaterThan(0);
-    for (const c of na) {
-      expect(c.detail).toMatch(/^the (left|right) side: "\w+" has no value: /);
-      expect(c.detail).toContain('"V_tail", which the engine did not find');
-    }
-    expect(na.find((c) => c.id === 'gain-spec')?.detail).toBe(
-      'the left side: "Av" has no value: it follows from "V_tail", which the engine did not find',
-    );
+    for (const c of na)
+      expect(c.detail).toBe('Not calculated, because the engine found no solution for V_tail.');
   });
 
-  it('says a declared name has no value, and keeps "is not defined" for a name nothing declares', () => {
+  it('does not call a declared name undefined, and says so of a name nothing declares', () => {
     const messages = (end?.warnings ?? []).map((w) => w.message);
-    expect(messages).toContain(
-      'equation "Av": "gm_pair" has no value: it follows from "V_tail", which the engine did not find',
-    );
-    // The search's own param is not repeated as a warning: its search already says it was not found.
-    expect(messages.some((m) => m.includes('"V_tail" has no value'))).toBe(false);
-    expect(messages.some((m) => /is not defined/.test(m))).toBe(false);
+    // The search says that it was not found, and nothing that reads it is a finding of its own.
+    expect(messages.filter((m) => m.startsWith('No value of V_tail '))).toHaveLength(1);
+    expect(messages.some((m) => m.includes('Av') || m.includes('gm_pair'))).toBe(false);
+    expect(messages.some((m) => /not define/.test(m))).toBe(false);
     const typo = runSheet(
       {
         title: 'typo',
@@ -357,7 +357,58 @@ describe('a check that reads a value the run did not find', () => {
     expect(typo.warnings.map((w) => w.message)).toContain(
       'Nothing defines bogus, which Av reads. Define bogus, or change Av.',
     );
-    expect(typo.checks[0].detail).toBe('the left side: "Av" has no value');
+    expect(typo.checks[0].detail).toBe(
+      'Not calculated, because the statements do not determine Av.',
+    );
+  });
+});
+
+describe('a run that gives no design', () => {
+  /** The library sheet `path` with every reference in place, changed by `edit`. */
+  const broken = (path: string, edit: (d: SheetDoc) => void): SheetDoc => {
+    const d = cloneDoc(resolveSheetRefs(sheet(path), REFS).doc);
+    edit(d);
+    return d;
+  };
+  const block = (d: SheetDoc, name: string): SheetBlock => d.blocks!.find((b) => b.name === name)!;
+  /** Whether every device, search and block of a run has its number. */
+  const designed = (r: SheetResult): boolean =>
+    incompleteOn(r.items ?? []).every((i) => i.kind === 'value');
+  const errorsOf = (d: SheetDoc): string[] => {
+    const r = runSheet(d, table);
+    expect(designed(r)).toBe(false);
+    expect(stands(r)).toBe(false);
+    return r.warnings.filter((w) => w.severity === 'error').map((w) => `${w.rule} ${w.location}`);
+  };
+
+  it('lists an error, on the finding that the others follow from', () => {
+    // Every error of this evaluation follows from the structure of the sheet.
+    const noDrain = broken('stages/cs-amp-diode-load.json', (d) => {
+      delete (block(d, 'in').doc!.givens as { vds?: string }).vds;
+    });
+    expect(errorsOf(noDrain)).toEqual(['sheet-structure levels.vdd']);
+    // The search that failed is one of three searched together, and only the first is reported.
+    const noInput = broken('multistage/two-stage-cascode-comp-ota.json', (d) => {
+      const casc = block(d, 'casc');
+      casc.params = { ...casc.params, gx: '1/0' };
+    });
+    expect(errorsOf(noInput)).toEqual(['sheet-solve V_casco']);
+  });
+
+  it('never stands, whichever given of whichever device is taken away', () => {
+    for (const path of ['stages/cs-amp-diode-load.json', 'otas/five-transistor-ota.json']) {
+      const whole = resolveSheetRefs(sheet(path), REFS).doc;
+      for (const b of whole.blocks ?? [])
+        for (const g of Object.keys(b.doc?.givens ?? {})) {
+          const r = runSheet(
+            broken(path, (d) => {
+              delete (block(d, b.name).doc!.givens as unknown as Record<string, unknown>)[g];
+            }),
+            table,
+          );
+          if (!designed(r)) expect(stands(r), `${path} ${b.name} ${g}`).toBe(false);
+        }
+    }
   });
 });
 
@@ -425,6 +476,18 @@ describe('the verdict over a block that cannot be read', () => {
     expect(
       res.items?.filter((i) => i.status === 'failed' && i.cause.kind === 'cannot-evaluate'),
     ).toEqual([]);
+  });
+
+  it('lists the device that cannot be sized, and not the hold that reads it', () => {
+    const d = EXAMPLES.find((x) => x.title === 'NMOS cascode (gain-boosted output)')!;
+    const res = runSheet(d, generateDemoDevice({ vds: { min: 0, max: 1.2, step: 0.05 } }));
+    expect(res.warnings.filter((w) => w.severity === 'error').map((w) => w.message)).toEqual([
+      'The device of this sheet cannot be sized. The table has no column for the source-body ' +
+        'voltage, so it holds only 0\u00a0V. The sheet asks for a source-body voltage of ' +
+        '0.3\u00a0V. Load a table that holds a source-body voltage of 0.3\u00a0V.',
+    ]);
+    // The hold keeps its item, which says why it has no number.
+    expect(res.items?.find((i) => i.name === 'V_x')?.status).toBe('failed');
   });
 
   it('withholds a solved param whose relation reads such a block, and what reads that param', () => {

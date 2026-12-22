@@ -137,12 +137,10 @@ export interface QAWarning {
    *  name in "sheet-undeclared") — structured, so a UI can group related warnings
    *  without parsing message text. */
   readonly symbol?: string;
-  /** For a finding that follows from another rather than standing on its own: the path of the
-   *  composed block (`bias`, `amp.s1`) whose outputs were withheld — it did not settle, or was
-   *  not evaluated — and that this finding traces back to. A reader fixes the block's own
-   *  findings and these go with them. At the top of a sheet tree it may instead name a solved
-   *  param of that sheet whose search did not land, which withholds what reads it (see the sheet
-   *  result's `withheld`). Absent for a finding that stands on its own. */
+  /** Set while a sheet is evaluated, on a finding that follows from another: the path of the
+   *  composed block (`bias`, `amp.s1`) whose outputs were withheld, or the solved param of the
+   *  sheet that its search did not find. A sheet's result lists only the findings that stand on
+   *  their own, so none of them carries it: the items say what each value waits on. */
   readonly cause?: string;
   /** What the finding is about, as data, for the item it is given to (see FindingAbout). Absent
    *  for a finding whose sentence is all that it says. */
@@ -186,7 +184,9 @@ export interface EntryAbout {
  *  not +1 or -1; a convention not known; a reference to no sheet; an operator not known; a
  *  simplification the engine does not evaluate yet; an expression that reads a value that is not
  *  typed; a simplification that would read a device declared in triode at its own gate voltage; a
- *  name that belongs to a check the engine adds. */
+ *  pair of quantities that does not size a device; givens that state no drain voltage; a flag that
+ *  is not true or false; a region that is not saturation, triode or none; a region on a device that
+ *  is diode-connected; a name that belongs to a check the engine adds. */
 export type EntryProblem =
   | 'not-a-number'
   | 'unknown-name'
@@ -199,6 +199,11 @@ export type EntryProblem =
   | 'not-evaluated'
   | 'not-typed'
   | 'triode'
+  | 'pair'
+  | 'no-drain'
+  | 'flag'
+  | 'region'
+  | 'diode'
   | 'reserved';
 
 /** The problems of the netlist check that name the wires or devices they are about. */
@@ -472,6 +477,23 @@ export class LookupRangeError extends LookupError {
  *  behind would silently stop matching. Anyone holding the error itself should read its fields
  *  instead. */
 export const LOOKUP_RANGE_MESSAGE = /inverse lookup: (id|gm) (\S+) out of range \[(\S+), (\S+)\]/;
+
+/**
+ * A bias axis, or the length, that a device was not sized at. Either its table does not sweep the
+ * axis and was not taken at the value the device asks for, or the sheet states no value and the
+ * table does not hold the default.
+ */
+export interface AxisGap {
+  readonly axis: string;
+  /** The value the sheet states; absent where it states none. */
+  readonly asked?: number;
+  /** The device asks for a drain voltage equal to its gate voltage, as a diode connection gives. */
+  readonly diode?: true;
+  /** The values the table holds on the axis: both ends, equal for a table taken at one value. */
+  readonly held?: readonly [number, number];
+  /** The table has no column for the axis, so `held` is the default it is read at. */
+  readonly noColumn?: true;
+}
 
 /**
  * A read a design asked of a device's table that lies beyond the data: the device it is for, what

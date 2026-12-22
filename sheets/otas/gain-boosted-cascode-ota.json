@@ -812,7 +812,7 @@
       "name": "Av",
       "expr": "in__gm*Rout",
       "unit": "V/V",
-      "note": "gain-boosted single-stage gain gm_in * Rout. The boosters are ports on this sheet, not drawn, so a simulation of its wiring with only the ports driven sees the unboosted cascode, simulated at a gain of 2107. With ideal boosters of gain boost__av0 on those ports the simulated gain is 15 % above this figure and the output resistance 11 %, where the table reads the cascode's and the input device's gds between its drain-voltage nodes"
+      "note": "gain-boosted single-stage gain gm_in * Rout. The boosters are ports on this sheet, not drawn, so a simulation of its wiring with only the ports driven sees the unboosted cascode, simulated at a gain of 2017. With ideal boosters of gain boost__av0 on those ports the simulated gain is within 0.5 % of this figure and the output resistance within 0.4 %"
     },
     { "name": "GBW", "expr": "in__gm/(2*pi*CL)", "unit": "Hz" },
     {

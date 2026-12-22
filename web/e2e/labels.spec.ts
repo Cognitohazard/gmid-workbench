@@ -196,7 +196,7 @@ test('a feasible headline names each corner that gave no answer, and why', async
   // The clause names the tightest of the Requirements group — the offset, though a physical limit
   // (the common mode, +10 %) is nearer its own — in the designer's form, the label not opening it.
   await expect(lead).toContainText(
-    /^Feasible at tt: every requirement holds at the design point; the tightest is offset, 16\.17\u00a0mV against at most 20\u00a0mV, margin \+19\u00a0%\./,
+    /^Feasible at tt: every requirement holds at the design point; the tightest is offset, 16\.16\u00a0mV against at most 20\u00a0mV, margin \+19\u00a0%\./,
   );
   const tight = lead.locator('[data-tightest]');
   await expect(tight.locator('[data-ref="requirement::offset-spec"]')).toHaveText('offset');

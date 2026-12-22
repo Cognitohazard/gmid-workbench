@@ -616,14 +616,14 @@ evaluated AT a claimed range end: the design constraint's solve lands `CM_in` wi
 tolerance (at most 10⁻⁶ of its stated range's span, stretched by the relation's slope — microvolts on a
 volt-scale node) of the very value `cm-not-below` compares it against. Without the snap either verdict would
 coin-flip; with it, both read as a deterministic `amber`. The threshold sits two orders below the
-~0.1% the sizer resolves between grid nodes, so a check "failing" by less than the data can
+~0.05% the sizer resolves between table points, so a check "failing" by less than the data can
 distinguish is read for what it is: sitting on the boundary.
 
 A bound **operating-point** quantity (`gm_id`, `ft`, `gm_gds`, `av0`, `vstar`) reads back as
 exactly the value you asked for, so a check restating it behaves the same way. Be aware of what
-that number means: the operating point is recovered by inverting a curve sampled at the `VGS`
-grid nodes, while the rest of the point is interpolated from the raw columns and re-derived.
-Between nodes those two routes differ — by around 0.1% for a ratio on a 10 mV grid — so the
+that number means: the operating point is recovered by inverting a curve sampled at a few points
+in each `VGS` step, while the rest of the point is read from the raw columns and re-derived.
+Between those points the two routes differ — by up to 0.05% for a ratio on a 10 mV grid — so the
 sized device sits that far from the target, well inside the data's own resolution but not at
 it exactly. If that margin matters for your design, characterize on a finer `VGS` step.
 
@@ -1225,7 +1225,7 @@ propagates what they determine in one pass; it never solves for a value that wou
   source, a p device the other way, and a resistor or source as below — and reports the signed
   sum. One terminal alone on a node is its whole current: a device whose current has nowhere to go.
   At a node nothing holds, a sum past 0.1 % of the largest current there (the current-balance
-  tolerance; below it is what interpolation between table nodes cannot resolve) is raised: a
+  tolerance; below it is what a read between table points cannot resolve) is raised: a
   current with nowhere to go, or one current given to two
   devices, as when one drawn input transistor carries half a tail current whose other half no device
   draws. At a node with an imposed voltage the sum is what the ideal source that imposes it supplies. Where currents arrive
@@ -1566,10 +1566,10 @@ its own:
 
 | situation | result |
 |-|-|
-| the named target does not resolve to a finite number at either end of the range or at its middle | infeasible, `sheet-solve` error: the solve did not settle, because nothing of the range could be evaluated, and why |
+| the named target does not resolve to a finite number at either end of the range or at its middle | infeasible, `sheet-solve` error: the relation gives no number at any point the engine tried, and what gives none there |
 | `min`/`max` inverted, or missing where the parameter is neither a node's voltage nor a device's length | validation error — the range is required (see [A solved parameter with no range](#a-solved-parameter-with-no-range)), and evaluation fails closed in the same words |
 | a param solves for itself by name | validation error (the relation reads zero everywhere, and hides the loop) |
-| a param solves for itself through an equation, or its relation reads the same everywhere | infeasible, `sheet-solve` error: the same value at both ends of the range and at its middle — the relation does not depend on the param, so no value of it is singled out |
+| a param solves for itself through an equation, or its relation reads the same everywhere | infeasible, `sheet-solve` error: the difference between the two sides is the same at both ends of the range and at its middle, so no value of the param is singled out |
 | the parameter also carries `designConstraint` | validation error — one relation per parameter |
 
 The search's tolerance has no absolute floor, because the core is SI throughout. A solved
@@ -1705,7 +1705,7 @@ with the diode's block sized from its current and drop — `"params": { "L": "L_
 "V": "V_B3_set" }` into givens `{ "L": "L", "id": "I", "vgs": "V", "diode": true }` — and `W` among
 its `provides`. On the sheet that sizes the diode itself the relation reads its own `W`. At a fixed
 current and drop the width the table asks for grows with the length, so the search has one crossing
-to find; a length between two characterized lengths is read by interpolation along the length axis.
+to find; a length between two characterized lengths is read on a smooth curve through the characterized lengths.
 Change `V_B3_set` and the length is found again, with the width where the layout put it. `min` and
 `max` may be left out: a length is searched over the lengths its table holds (see
 [A solved parameter with no range](#a-solved-parameter-with-no-range)). Either way, a drop that needs
@@ -1821,13 +1821,13 @@ hair from its root, so a fraction of its spread across the range lets the parame
 level off.
 
 Every solve ends in one of **three outcomes**, and each of the two failures is a `sheet-solve`
-error that names the parameter and the range:
+error that names the parameter:
 
 | outcome | when | the message |
 |-|-|-|
 | settled and verified | the bracket closed to the parameter's tolerance; the relation at the accepted point — the end of the final bracket where it reads nearer zero — reads within its tolerance by the slope just outside the bracket: on that point's side, and on the other side too where that one is missing or too shallow, the steeper kept, so a kink beside the root is not taken for a step; where one side lies beyond an end of the range, the bracket is halved up to four more times first, which brings a kink's reading within tolerance and leaves a step's at its height; and every solved parameter's relation, read from the evaluation that is returned, is within its tolerance. An end of the range whose relation reads within its tolerance of zero, by the slope there, is the root, so a root on an end is not lost to a rounding error on the wrong side | none |
-| no solution found in its range | `lhs − rhs` does not change sign across the searched range, and neither end reads within its tolerance of zero — none, or an even number, of roots there; the bracket closes on a step — on both sides of it the relation barely moves, so the slope there leaves no room for the step's height (a table edge or a fold); the relation reads the same at both ends and the middle, so it does not appear to depend on the parameter | `solved param "V_tail" found no solution in [0.1, 0.55] V (the author's range inside the wiring's [0, 1.191] V between "gnd" and "mirp"): …` |
-| did not settle | nothing of the range could be evaluated — both ends and the middle fail, which shows nothing about the stretch between them; the sign changes across a stretch inside the bracket where the points tried do not evaluate, even after stepping round it, so the crossing could not be followed; a member of a set of three or more still found nothing when searched again, or the set still moves after six sweeps (below); a relation read from the final evaluation is out of tolerance; the shared evaluation budget ran out first, here or in a child it reads (the parameter was not shown to be unsolvable); the probe backstop of 200 per search was hit | `solved params "V_tail" in [0.1 V, 0.5 V], "out_share" in [0.01, 0.99] and "V_casco" in [0.1 V, 0.7 V] did not settle in 6 sweeps: …` |
+| no solution found in its range | `lhs − rhs` does not change sign across the searched range, and neither end reads within its tolerance of zero — none, or an even number, of roots there; the bracket closes on a step — on both sides of it the relation barely moves, so the slope there leaves no room for the step's height (a table edge or a fold); the relation reads the same at both ends and the middle, so it does not appear to depend on the parameter | `No value of V_tail from 0.1 V to 0.55 V makes CM_in equal to CM_dc. …` |
+| did not settle | nothing of the range could be evaluated — both ends and the middle fail, which shows nothing about the stretch between them; the sign changes across a stretch inside the bracket where the points tried do not evaluate, even after stepping round it, so the crossing could not be followed; a member of a set of three or more still found nothing when searched again, or the set still moves after six sweeps (below); a relation read from the final evaluation is out of tolerance; the shared evaluation budget ran out first, here or in a child it reads (the parameter was not shown to be unsolvable); the probe backstop of 200 per search was hit | `V_tail, out_share and V_casco read each other, and the engine could not settle them. The engine searched them in turn 6 times, and they still moved. …` |
 
 The outcome is also on the result as data, beside the message: `solve` on the sheet's result and
 on each block's report, for that sheet's own solved parameters — `{ kind: "settled" }`,
@@ -1849,8 +1849,9 @@ and everything that reads one of them — directly or through other values — i
 and listed in `withheld`, the same record that carries a composed block's withheld outputs: a
 parameter a failure names is its own cause, and everything else names the parameter it traces back
 to. A device whose givens read one is not sized, a block whose override reads one is not evaluated,
-and a check that reads one is `na`, neither pass nor fail. A finding that follows from one carries
-it as `cause`, and the `sheet-follow-on` line counts those findings under it. The same holds inside
+and a check that reads one is `na`, neither pass nor fail. None of these is a finding of its own: a
+`sheet-follow-on` line says how many values, requirements and transistors wait on each parameter
+that was not found, and the item of each names what it waits on. The same holds inside
 a composed block: its report withholds what its own failed search did not find, and its parent
 withholds what it reads from the block, as following from the block.
 
@@ -2013,7 +2014,12 @@ its finding says that the engine found the two by a search inside a search. A pa
 fails on its outer member, and the inner member waits on it. On the 5T OTA with its common mode
 set above what the pair can reach, the message is:
 
-`solved param "V_tail" found no solution in [0 V, 0.9 V] (the range its node can take, between node gnd and node out, after the author's range [0.15 V, 0.8 V]): CM_in - (CM_dc) does not change sign across it (−1.19 V at 0 V, −0.109 V at 0.9 V) — none, or an even number, of roots there. The circuit allows the node no other voltage. The engine found no solution there, and this is not a proof that none exists. mir_err is not the voltage of a node, so the engine has no physical range for it. The engine cannot show that no value of mir_err outside its search range solves the pair.`
+> No value of V_tail makes CM_in equal to CM_dc. The search range on the sheet, from 0.15 V to
+> 0.8 V, holds no solution. The engine then searched the physical range. The engine searched from
+> 0 V to 0.9 V, the whole range node tail can take. CM_in is 0.562 V at the low end and 1.64 V at
+> the high end. CM_dc is 1.75 V. This is not a proof. mir_err is not the voltage of a node, so the
+> engine has no physical range for it. The engine cannot show that no value of mir_err outside its
+> search range solves the pair.
 
 The finding also says that the engine searched for `mir_err` at each value of `V_tail` it tried,
 and that the swapped order, with `mir_err` outside, found nothing either.
@@ -2415,7 +2421,7 @@ exactly — an author reading a green chip should know what it is and is not a s
 - **The geometry is exact; the small-signal numbers read off it are not.** Rewritten givens
   re-read `gm` from the table at the sized width instead of honouring the ratio the author
   wrote, so a range-end `gm` — and every quantity derived from it — sits an interpolation
-  residual below the base's, about 0.1% on the demo model, even where nothing about the condition
+  residual away from the base's, up to about 0.05% on the demo model, even where nothing about the condition
   changed. Read a base-against-end comparison with that floor already under it.
 - **The authored current expression IS the hardware model.** `I_f = pcs__id - in__id`
   re-evaluates at the range end, and that difference is the folding node's current law. The one

@@ -57,7 +57,6 @@
     devicesIn,
     deviceName,
     joinProvide,
-    PROVIDE_SEP,
     BIAS_AXES,
     SWEEP_POINTS,
     SWEEP2_POINTS,
@@ -93,6 +92,7 @@
     type CompliancePoint,
     type DesignVerdict,
     type SizedVerdict,
+    type Cause,
     type Item,
     type ItemRef,
     type Line,
@@ -111,6 +111,9 @@
     failsBrief,
     tightestBrief,
     findingLines,
+    findingMessage,
+    holdWaitsOn,
+    parentSaysWhy,
     checkLabelOf,
     checkUnitOf,
     paramLabelOf,
@@ -311,9 +314,6 @@
    *  two are titled. */
   let sheetSlot = $state(0);
 
-  // One unresolved or mis-parameterized child makes every parent expression that
-  // reads its provides "not defined" — a ~20-line wall for one root cause. Collapse
-  // the fan-out to one line per child prefix; every other warning passes through.
   /** Validation and evaluation diagnostics as one list — walked twice below (warnings, then the
    *  informational range-end notes), so the concatenation is built once. */
   const allWarn = $derived.by(() => [...rr.warnings, ...(result?.warnings ?? [])]);
@@ -327,52 +327,32 @@
       ? `${message} — user/${held.name} is in your library but not offered: its stored copy could not be read whole (${(held.lost ?? []).join(', ')})`
       : message;
   };
-  /** Warnings that restate a finding which already has its own item (a failed search, a value
-   *  with no number, a block whose inputs did not resolve) and the count of findings that follow
-   *  from them: the verdict sentence tells these, so they sit behind its "why", not in the banner. */
-  const RESTATED_RULES = new Set([
-    'sheet-solve',
-    'sheet-nonfinite',
-    'sheet-block-param',
-    'sheet-follow-on',
-  ]);
-  const restatedWarnings = $derived(
-    allWarn
-      .filter((w) => RESTATED_RULES.has(w.rule) && w.cause === undefined)
-      .map((w) => explainRef(namingRangeEnds(w.message, endNames))),
-  );
-  const shownWarnings = $derived.by(() => {
-    // A warning that quotes a range end says where that end is (rangeEndNames).
-    const ws = allWarn
-      .filter((w) => w.severity !== 'info' && !RESTATED_RULES.has(w.rule))
-      .map((w) => ({ ...w, message: explainRef(namingRangeEnds(w.message, endNames)) }));
-    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-reactive grouping scratch, discarded on return
-    const byChild = new Map<string, { count: number; first: string }>();
-    const rest: { message: string; rule: string; location?: string }[] = [];
-    for (const w of ws) {
-      // A finding the core traces to a block whose outputs were withheld (its `cause`) is not
-      // listed: the core's own line (`sheet-follow-on`, below) counts them under the blocks whose
-      // findings, listed here, are the ones to fix.
-      if (w.cause !== undefined) continue;
-      // The core reports the undefined name structurally; a child-provide symbol
-      // (`ld__gm`) groups under its child prefix.
-      const sep = w.rule === 'sheet-undeclared' && w.symbol ? w.symbol.indexOf(PROVIDE_SEP) : -1;
-      if (sep > 0) {
-        const child = (w.symbol as string).slice(0, sep);
-        const e = byChild.get(child) ?? { count: 0, first: w.message };
-        e.count++;
-        byChild.set(child, e);
-      } else rest.push(w);
-    }
-    const collapsed = [...byChild].map(([child, e]) =>
-      e.count > 1
-        ? `block "${child}" resolves nothing yet — ${e.count} dependent expressions read n/a (assign its device and check its params)`
-        : e.first,
+  /** The findings that the verdict and its "why" tell in full (toldInFull), in the words of their
+   *  items. Over several conditions the verdict line has no "why", so it tells none of them. */
+  const toldFindings = $derived.by((): ReadonlySet<string> => {
+    const failed = multi ? [] : (shownVerdict?.failed ?? []);
+    const items = failed.filter(toldInFull).map((f) => itemAt(result?.items, f));
+    return new Set(
+      items.flatMap((i) =>
+        i ? [findingMessage(describeItem(i, [], { list: result?.items }))] : [],
+      ),
     );
-    // The count of findings that follow from others (sheet-follow-on) sits with them, behind the
-    // verdict's "why" (restatedWarnings).
-    return [...foldByBlock(rest), ...collapsed];
   });
+  /** Whether a warning sits with the notes and not in the banner: the verdict tells it, or it says
+   *  how much waits on a finding. */
+  const isRestated = (w: QAWarning): boolean =>
+    w.rule === 'sheet-follow-on' || toldFindings.has(w.message);
+  const restatedWarnings = $derived(
+    allWarn.filter(isRestated).map((w) => explainRef(namingRangeEnds(w.message, endNames))),
+  );
+  // A warning that quotes a range end says where that end is (rangeEndNames).
+  const shownWarnings = $derived(
+    foldByBlock(
+      allWarn
+        .filter((w) => w.severity !== 'info' && !isRestated(w))
+        .map((w) => ({ ...w, message: explainRef(namingRangeEnds(w.message, endNames)) })),
+    ),
+  );
   /** "a", "a and b", "a, b and c". */
   const andWords = (xs: readonly string[]): string =>
     xs.length < 2 ? (xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
@@ -889,6 +869,10 @@
   /** The lines of a reason that are a finding's detail rather than its opening sentence: the
    *  verdict's lead never reaches into them, so they sit behind its "why" (splitLead). */
   const DETAIL = new WeakSet<Line>();
+  /** Whether a reason gives every line of a failed item. An item inside a block is told in full in
+   *  the card of that block, except a block that waits on an input from this sheet. */
+  const toldInFull = (f: ItemRef & { cause: Cause; end?: string }): boolean =>
+    f.end === undefined && (!f.path.length || parentSaysWhy(f));
   const reasonOf = (
     v: Verdict<AnyVerdict> | undefined,
     items: readonly Item[] | undefined,
@@ -908,6 +892,8 @@
       // A device with no table to size on is said, with the blocks on it and its fix, in the
       // verdict's own line (verdictText); its items are not said again.
       if (unresolvedDevice(f)) continue;
+      // A hold with no number because of another failed item: that item's text is the reason.
+      if (holdWaitsOn(f, v.failed)) continue;
       const list = f.end === undefined ? items : ends.find((e) => e.name === f.end)?.items;
       const item = itemAt(list, f);
       // An item the list does not hold still has its clause: the core's own sentence for it.
@@ -932,7 +918,7 @@
       // An item inside a block is told in full in that block's card. Here it is named once: by
       // the verdict line where that line names it, else by the first line of its own text, whose
       // name links to the card.
-      if (f.path.length) {
+      if (f.path.length && !parentSaysWhy(f)) {
         if (!names(f) && text.length) lines.push(text[0]);
         if (item.status === 'failed' && isDefaultRegion(item.cause))
           origins.push(...defaultRegionText(item, item.cause));
@@ -2839,7 +2825,7 @@
     if (v.verdict === 'feasible' || v.verdict === 'compliant') return [];
     const lines: Line[] = [...verdictText(v, within)];
     for (const f of v.failed) {
-      const item = itemAt(c.items, f);
+      const item = holdWaitsOn(f, v.failed) ? undefined : itemAt(c.items, f);
       if (item) lines.push(...findingLines(describeItem(item, within)));
     }
     return distinct(lines);

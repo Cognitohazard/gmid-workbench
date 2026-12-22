@@ -55,10 +55,6 @@ import { unreadHeader } from '../parse';
 export interface SizeQuery {
   table: DeviceTable;
   L: number;
-  /** Every length the table was characterized at, where `table` has been cut down to the ones
-   *  sizing at `L` reads (see bracketGrid): the range a length off the table's hull is judged
-   *  and reported against. Absent, that range is the table's own `l` axis. */
-  lengths?: Float64Array;
   gm?: number;
   gm_id?: number;
   id?: number;
@@ -339,12 +335,12 @@ export function sizeDevice(q: SizeQuery): SizeResult {
     );
 
   // Surface — never silently substitute — a length the table cannot represent: the
-  // grid's locate() clamps an off-hull L to the nearest characterized node, so the
+  // read clamps an off-hull L to the nearest characterized node, so the
   // sizing then runs at a different L than requested. This is a warned clamp, NOT an
   // infeasibility (unlike a gm/ID past the ceiling, which the inverse lookup throws on).
   const warnings: string[] = [];
   const outside: OutsideTable[] = [];
-  const lengths = q.lengths ?? q.table.grid.axes.find((a) => a.name === 'l')?.values;
+  const lengths = q.table.grid.axes.find((a) => a.name === 'l')?.values;
   if (lengths && lengths.length > 0) {
     const lLo = lengths[0];
     const lHi = lengths[lengths.length - 1];
@@ -377,8 +373,8 @@ export function sizeDevice(q: SizeQuery): SizeResult {
       selector === 'vgs'
         ? atGateVoltage(q.table, q.vgs as number, L, warnings, outside, keys)
         : lookupByQuantity(q.table, selector, q[selector] as number, L, keys).values;
-    // A bound gm/ID is honoured exactly: interpolating gm and id separately does not
-    // preserve their ratio, so reading it back off the point would return a hair off what
+    // A bound gm/ID is honoured exactly: gm and id each run straight between the
+    // points of the read, so their ratio does not, and reading it back would return a hair off what
     // the designer asked for — and a gm to match. Every other selector has no such closed
     // form; there the solved point IS the answer, to interpolation accuracy.
     gm_id = selector === 'gm_id' ? (q.gm_id as number) : point.gm / point.id;
@@ -490,8 +486,8 @@ export function sizeDevice(q: SizeQuery): SizeResult {
   // can refer an unknown pass-through column (not rescaled) by hand.
   //
   // That includes a bound SELECTOR, which is recovered by inverting a curve sampled at the
-  // vgs nodes while the point re-evaluates it from separately interpolated bases — for a
-  // ratio the two differ by ~0.1% between nodes, well inside the data's own resolution but
+  // vgs points of the read while the point re-evaluates it from bases read separately — for a
+  // ratio the two differ by up to ~0.05% between them, well inside the data's own resolution but
   // far outside the sheet engine's margin-snap tolerance. Without it, the most natural thing
   // an author writes — bind a gain spec, then require that gain — fails against its own bind.
   //

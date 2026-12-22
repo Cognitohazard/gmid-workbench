@@ -4,15 +4,17 @@
 // DOM-free.
 //
 // Each check is about the interpolated table the engine reads, not about silicon between the
-// stored points: it reads the table in the engine's own order (cut to the length's nodes, fold
-// the diode diagonal, slice the bias axes in the engine's order, interpolate the length) and
-// decides at the stored nodes, where a statement about a piecewise-linear table can be decided
-// exactly. No tolerance is applied to a table value anywhere. "Not shown" carries one reason with
+// stored points. The engine reads straight lines between the points of a finer table, which holds
+// every stored point and extra points between them (see read/). A statement about such a read is
+// decided exactly at those points, so a check visits each of them in the range it covers, and a
+// node here is any one of them. Two values that differ by no more than the rounding of an extra
+// point (LEVEL) count as level, never as a change of direction. "Not shown" carries one reason with
 // the device, the axis, the place in the table and the values; it is never evidence that the
 // quantity is not monotonic.
 
 import type { DeviceTable, Grid } from '../types';
-import { bracketGrid, diodeGrid, sliceGrid, strides } from '../grid';
+import { strides } from '../grid';
+import { diodeGrid, dropBesideGaps, fineGrid, sliceGrid } from '../read';
 import { derivedForm, evalColumn, metaScalars } from '../derive';
 import { BIAS_AXES } from './types';
 import {
@@ -37,7 +39,7 @@ export interface TableCheckRecord {
   readonly quantity: 'vgs' | 'id';
   /** The range of each axis that moves. */
   readonly moving: Readonly<Record<string, readonly [number, number]>>;
-  /** Stored nodes the check read, along each axis of the box it read. */
+  /** Points of the read that the check compared, along each axis of the box. */
   readonly nodes: Readonly<Record<string, number>>;
   /** Pairs of node values compared. */
   readonly pairs: number;
@@ -167,8 +169,8 @@ const ends = (v: ArrayLike<number>): [number, number] => [v[0], v[v.length - 1]]
 const inside = (v: ArrayLike<number>, lo: number, hi: number): boolean =>
   lo >= v[0] && hi <= v[v.length - 1];
 
-/** The table as the engine reads a device at length L: cut to the length's nodes, then folded on
- *  the diode diagonal for a diode-connected device (see eval.ts, atLength and diodeFolded). */
+/** The table as the engine reads a device at length L, folded on the diode diagonal for a
+ *  diode-connected device, with every point of its axes. */
 function prepared(
   device: string,
   table: DeviceTable,
@@ -185,22 +187,26 @@ function prepared(
       asked: [L, L],
       held: ends(l.values),
     });
-  let grid = bracketGrid(table.grid, 'l', L);
-  if (diode) grid = diodeGrid(grid).grid;
-  return { grid, scalars: metaScalars(table.meta) };
+  const grid = diode ? diodeGrid(table.grid).grid : table.grid;
+  return { grid: fineGrid(grid), scalars: metaScalars(table.meta) };
 }
 
-/**
- * The table at `point`, as the engine slices it: each bias axis in `point` that the table sweeps,
- * in the engine's order, then the length. Axes the table does not sweep are not sliced, as the
- * engine does not slice them. What remains is vgs and any axis left out of `point`.
- */
-function sliceAt(grid: Grid, L: number, point: Place): Grid {
-  let g = grid;
-  for (const axis of BIAS_AXES)
-    if (axis in point && liveAxis(g, axis)) g = sliceGrid(g, { [axis]: point[axis] });
-  return sliceGrid(g, { l: L });
-}
+/** The table at length `L` and at `point`, with every point of the axes that remain: vgs, and any
+ *  axis left out of `point`. An axis named in `within` keeps the points that cover its range. */
+const sliceAt = (
+  grid: Grid,
+  L: number,
+  point: Place,
+  within?: Readonly<Record<string, readonly [number, number]>>,
+): Grid => fineGrid(sliceGrid(grid, { ...point, l: L }), within);
+
+/** The relative difference below which two values are level: a few roundings of an extra point,
+ *  which is an exponential of a sum. */
+const LEVEL = 1e-12;
+
+/** The way from `a` to `b`: 1 up, -1 down, 0 level. */
+const stepWay = (a: number, b: number): number =>
+  Math.abs(b - a) <= LEVEL * Math.max(Math.abs(a), Math.abs(b)) ? 0 : Math.sign(b - a);
 
 /** The first live axis of `g` other than vgs and those in `allowed`. */
 const extraAxis = (g: Grid, allowed: readonly string[]): string | undefined =>
@@ -211,10 +217,10 @@ function gmIdColumn(g: Grid, scalars: Record<string, number>): Float64Array | un
   const has = (n: string): boolean =>
     g.quantities.has(n) || Object.prototype.hasOwnProperty.call(scalars, n);
   const form = derivedForm('gm_id', has);
-  return form ? (evalColumn(g, form.compiled, scalars) as Float64Array) : undefined;
+  return form ? dropBesideGaps(g, evalColumn(g, form.compiled, scalars)) : undefined;
 }
 
-/** The indices of the stored nodes of `v` that cover [lo, hi]: the last node at or below lo to
+/** The indices of the points of `v` that cover [lo, hi]: the last node at or below lo to
  *  the first node at or above hi. Assumes [lo, hi] is inside. */
 function cover(v: ArrayLike<number>, lo: number, hi: number): [number, number] {
   let i0 = 0;
@@ -243,7 +249,7 @@ export interface GmIdAlongAxis {
 /**
  * Which way the gate voltage of a device sized at a fixed gm/ID moves as one bias axis rises
  * across `range`. Shown only when all of these hold, over the bias points that cover the range
- * (its two ends and every stored node between):
+ * (its two ends and every point of the read between):
  *
  *  - the range lies inside the stored axis, and the gm/ID asked for lies inside the curve at
  *    every one of those points;
@@ -259,7 +265,7 @@ export interface GmIdAlongAxis {
  *  - for a diode, the diagonal vds = vgs stays inside the stored vds across that window.
  *
  * Then the gate voltage only rises or only falls along the axis, strictly where no node in the
- * window stays level, and this is exact for the interpolated table.
+ * window stays level, and this is exact for the table as the engine reads it.
  */
 export function gateAtGmIdAlongAxis(inp: GmIdAlongAxis): TableDirection {
   const { device, L, gmId: g, axis, fixed } = inp;
@@ -308,7 +314,7 @@ export function gateAtGmIdAlongAxis(inp: GmIdAlongAxis): TableDirection {
       });
   }
 
-  // The bias points: both ends of the range and every stored node strictly between. Between two
+  // The bias points: both ends of the range and every point of the read strictly between. Between two
   // neighbouring points every value is linear in the bias.
   const points = [lo];
   for (const v of live.values) if (v > lo && v < hi) points.push(v);
@@ -467,10 +473,11 @@ export function gateAtGmIdAlongAxis(inp: GmIdAlongAxis): TableDirection {
           values: [a, b],
         },
       });
-      if (b > a) {
+      const step = stepWay(a, b);
+      if (step > 0) {
         rising++;
         firstRise ??= example();
-      } else if (b < a) {
+      } else if (step < 0) {
         falling++;
         firstFall ??= example();
       } else level++;
@@ -565,8 +572,11 @@ export type IdWays =
   | NotShown<TableReason>;
 
 /** The id column over the box: fixed bias axes sliced, the length interpolated; what remains is
- *  the moving axes and vgs. */
-function idBox(inp: IdBox):
+ *  the moving axes and vgs, each cut to the points that cover its range (vgs whole without one). */
+function idBox(
+  inp: IdBox,
+  vgs?: readonly [number, number],
+):
   | {
       /** The table as prepared() reads it, before any bias axis is sliced. */
       prepared: Grid;
@@ -613,7 +623,7 @@ function idBox(inp: IdBox):
       range[axis] = [lo, hi];
     } else fixed[axis] = lo;
   }
-  const grid = sliceAt(prep.grid, L, fixed);
+  const grid = sliceAt(prep.grid, L, fixed, { ...range, ...(vgs ? { vgs } : {}) });
   const extra = extraAxis(grid, moving);
   if (extra) return notShown({ kind: 'table-shape', device, axis: extra });
   const id = grid.quantities.get('id');
@@ -623,7 +633,8 @@ function idBox(inp: IdBox):
 }
 
 /** Every multi-index of `g` inside the per-axis index ranges `box` (axes absent from it sit at
- *  index 0), with its flat offset. */
+ *  index 0), with its flat offset. One record is filled again for each cell, so a caller copies
+ *  what it keeps. */
 function* cells(
   g: Grid,
   box: Readonly<Record<string, readonly [number, number]>>,
@@ -632,16 +643,19 @@ function* cells(
   const lo = g.axes.map((a) => box[a.name]?.[0] ?? 0);
   const hi = g.axes.map((a) => box[a.name]?.[1] ?? 0);
   const idx = [...lo];
+  const cell = { idx, at: idx.reduce((s, v, d) => s + v * step[d], 0) };
   for (;;) {
-    yield { idx: [...idx], at: idx.reduce((s, v, d) => s + v * step[d], 0) };
+    yield cell;
     // Advance like an odometer: the last axis fastest, each wrapping back to its low index.
     let d = idx.length - 1;
     while (d >= 0 && idx[d] === hi[d]) {
+      cell.at -= (hi[d] - lo[d]) * step[d];
       idx[d] = lo[d];
       d--;
     }
     if (d < 0) return;
     idx[d]++;
+    cell.at += step[d];
   }
 }
 
@@ -672,12 +686,13 @@ function wayAlong(
     if (idx[d] === box[axis][1]) continue;
     const a = id[at];
     const b = id[at + step];
-    if (b > a) {
+    const move = stepWay(a, b);
+    if (move > 0) {
       rising++;
-      firstRise ??= [idx, a, b];
-    } else if (b < a) {
+      firstRise ??= [[...idx], a, b];
+    } else if (move < 0) {
       falling++;
-      firstFall ??= [idx, a, b];
+      firstFall ??= [[...idx], a, b];
     } else level++;
   }
   if (rising > 0 && falling > 0) {
@@ -732,23 +747,24 @@ export interface IdForward extends IdBox {
 
 /**
  * Which way the stored id column moves along each moving coordinate (vgs and the moving bias
- * axes) across the box a device reads at a given gate voltage. id is one stored column
- * interpolated linearly along every axis, so the order of neighbouring nodes decides it: shown
+ * axes) across the box a device reads at a given gate voltage. id runs straight
+ * between neighbouring points of the read along every axis, so the order of those points decides it: shown
  * along an axis where every pair of neighbouring nodes in the box moves the same way. id must be
  * positive at every node of the box.
  */
 export function idAcrossBox(inp: IdForward): IdWays {
-  const b = idBox(inp);
-  if ('shown' in b) return b;
   const vlo = Math.min(inp.vgs[0], inp.vgs[1]);
   const vhi = Math.max(inp.vgs[0], inp.vgs[1]);
-  if (!inside(b.vgs, vlo, vhi))
+  const b = idBox(inp, [vlo, vhi]);
+  if ('shown' in b) return b;
+  const swept = b.prepared.axes.find((a) => a.name === 'vgs')!.values;
+  if (!inside(swept, vlo, vhi))
     return notShown({
       kind: 'table-reach',
       device: inp.device,
       axis: 'vgs',
       asked: [vlo, vhi],
-      held: ends(b.vgs),
+      held: ends(swept),
     });
   const range: Record<string, [number, number]> = { ...b.range, vgs: [vlo, vhi] };
   const box = coverBox(b.grid, range);

@@ -37,8 +37,9 @@ const doc = {
 describe('a check whose margin may not be read', () => {
   const res = runSheet(doc, table);
 
-  it('carries a failing outcome, and an item that is not read', () => {
-    expect(res.checks.find((c) => c.id === 'odd')?.status).toBe('fail');
+  it('carries no outcome, and an item that is not read', () => {
+    // Its operator has no meaning, so there is nothing to judge the two sides by.
+    expect(res.checks.find((c) => c.id === 'odd')?.status).toBe('na');
     const odd = res.items?.find((i) => i.kind === 'requirement' && i.name === 'odd');
     expect(odd?.status === 'failed' && odd.cause.kind).toBe('not-read');
   });

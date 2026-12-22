@@ -115,11 +115,11 @@ import {
   treeCheckResults,
   unfinishedBecause,
   withParams,
-  withValidation,
   withoutRange,
   validateSheet,
   bindDeclaredPolarity,
 } from '../sheet';
+import { withValidation } from '../sheet/items';
 import { isHardCheck, rangePoints, type CornerKey, type RangePoint } from '../sheet/types';
 import {
   hasDesign,
@@ -1308,7 +1308,7 @@ function runPrepared(
     ...mixedProcessWarnings(doc, primary, resolve),
   ];
   const result: SheetResult = {
-    ...withValidation([...prepared.warnings, ...bound], evaluated),
+    ...withValidation([...prepared.warnings, ...bound], evaluated, doc, evaluated.items ?? []),
     assumptions: [...prepared.assumptions],
   };
   // Whether every number of the run is there (isComplete): what a condition that was not evaluated
