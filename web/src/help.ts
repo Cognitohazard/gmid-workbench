@@ -98,7 +98,7 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
   searchRange:
     'Where the engine looked for this solved value, and why there: the range its node can take, between the nodes on either side of it; the lengths the device’s table holds; or the range you gave. Your range is searched first where you gave one; a value found outside it is marked.',
   sweepPlot:
-    'What the sweep draws. “margins” draws every check’s margin against the swept value. A named result (one of the sheet’s equations, a value it solves for, or a value one of its blocks provides) is drawn against it, or, on the two-parameter map, colours each cell. The curve has a gap, and a cell is grey, where the result reads a device that is read beyond its table or a value the solve did not find. A result that reads neither keeps its value there.',
+    'What the sweep draws. “margins” draws every check’s margin against the swept value. A named result (one of the sheet’s equations, a value it solves for, or a value one of its blocks provides) is drawn against it, or, on the two-parameter map, colours each cell. The curve has a gap, and a cell is grey, where the result has no value. The sentences under the chart or the map give the reason. A result that the reason does not touch keeps its value there.',
   wiringState: `This checks that the run's voltages close around every loop and its currents balance at every node. “wiring clean” has nothing to report, and the findings behind “3 wiring findings” are listed below. “wiring not checked” means the run had no sized design to check.`,
   cornerOneAtATime:
     'Only where a single condition is asked about and the design is sized there. A design plane and a choice ranking are statements about one operating point the design was sized at: there is no single such point while several conditions are on screen, and hardware sized at another condition was not free to choose its widths there.',
@@ -131,6 +131,8 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
     'Size this block against a specific loaded device — load the other table first (Load tables in the header; loaded tables accumulate, and the Viewer row’s Device select lists every device), then pick it here (e.g. the PMOS table for a mirror load). Left unset, a block inherits its parent’s device: the active device for a block on the sheet itself, the enclosing block’s for one nested inside another. A block inside a referenced sheet belongs to that sheet and cannot be rebound here — detach the reference to make it local.',
   // design-sheet vocabulary (check kinds, statuses, composition, bias, param roles)
   checkKind: `A physical or spec requirement is hard, and a ${VERDICT_WORDS.feasible} design meets every hard requirement. An advisory requirement is shown and never decides the verdict.`,
+  withinTableError:
+    'The check holds, but its margin is smaller than the estimated table error of the margin. The table is too coarse at this point to decide the check.',
   amber:
     'The check holds but by less than the near-miss margin (5\u00a0% unless the solver settings say otherwise) — a near-miss worth a look. A spec set by its own givens snaps to amber instead of coin-flipping pass/fail on rounding.',
   checkNa: `A side of this check has no number, so the check is ${VERDICT_WORDS['not-calculated']}. It never counts as a pass. A hard requirement with no number leaves the verdict ${VERDICT_WORDS.undetermined}, unless a different hard requirement fails.`,

@@ -21,6 +21,7 @@
     constrained as isConstrained,
     engineSolved,
     limitingCheck,
+    hasDesign,
     choiceKnobs,
     tightestRequirement,
     treeCheckResults,
@@ -72,7 +73,6 @@
     type SheetBlock,
     type SheetSweep2,
     type PropertySensitivities,
-    OWN_DEVICE,
     type SweepWindow,
     type SheetSensitivity,
     type SheetBlockReport,
@@ -81,7 +81,6 @@
     type PointState,
     type QAWarning,
     type SizingReport,
-    type OutsideTable,
     type CheckResult,
     type CheckStatus,
     type SheetResult,
@@ -98,6 +97,7 @@
     type Item,
     type ItemRef,
     type Line,
+    type Segment,
     type Verdict,
     VERDICT_WORDS,
     verdictText,
@@ -118,6 +118,7 @@
     parentSaysWhy,
     checkLabelOf,
     checkUnitOf,
+    checkDisplayUnit,
     paramLabelOf,
     checkSideText,
     formatDisplay,
@@ -161,6 +162,7 @@
     mathPlain,
     simplificationLabel,
     simplificationPhrase,
+    valueWithUnit,
   } from './labels';
   import SimplifiedReport from './SimplifiedReport.svelte';
   import { CONTROL_HELP, SOLVER_HELP, VERDICT_TITLE, NOT_YET, PARTIAL_VALUES } from './help';
@@ -171,11 +173,29 @@
   import SpiceExport from './SpiceExport.svelte';
   import PropertiesView from './PropertiesView.svelte';
   import { changedSolverSettings, settingText, solverSettings } from './solver.svelte';
+  import {
+    gapSentences,
+    hatchedSentences,
+    whyLines,
+    windowSentences,
+    type Sentence,
+  } from './sweepwords';
   import { commitEng, fieldMark, fieldText, pct, valueText } from './eng';
   import { sheetMenu, sheetRefIndex, withheldSheet } from './sheetlib.svelte';
   import { copyText, download } from './export';
   import { SheetEvaluator, type Answered, type JobOf } from './sheetEvaluator.svelte';
   import type { JobKind, JobResults } from './sheetjobs';
+  import {
+    errorHost,
+    type CheckMarks,
+    type ErrorMark as Mark,
+    type ErrorPoint,
+    type Marked,
+  } from './errorHost.svelte';
+  import { gapText, typeset } from './errortext';
+  import ErrorMark from './ErrorMark.svelte';
+  import ErrorReason from './ErrorReason.svelte';
+  import Why from './Why.svelte';
   import { disabledWhy } from './disabled';
   import { outsideValues, spanText as outsideSpan, updateBlockAt } from './processswitch';
 
@@ -567,9 +587,21 @@
   // sheet is picked here, and the title still catches a sheet replaced from outside the panel. So
   // picking another sheet does not show the previous one's verdict while the new one is
   // evaluated, while an edit keeps the last verdict on screen until the next arrives.
+  /** Everything the run reads. It is a new object when any of it changes, so an answer that was asked
+   *  about this object is about the inputs as they are now. */
+  const asking = $derived({
+    slot: sheetSlot,
+    doc: cut,
+    keys,
+    base: baseKey,
+    settings: solver,
+    primary,
+    refs,
+    tables: bench.revision,
+  });
   let runsAnswer = $state.raw<{
     runs: ConditionRun[];
-    answered: Answered<'run', number>;
+    answered: Answered<'run', typeof asking>;
   } | null>(null);
   $effect(() => {
     const base = baseKey;
@@ -582,13 +614,13 @@
         runsAnswer = r && { runs: r.result, answered: r.answered };
         if (r) evalError = null;
       },
-      sheetSlot,
+      asking,
     );
   });
   const runs = $derived(
     primary &&
       runsAnswer &&
-      runsAnswer.answered.about === sheetSlot &&
+      runsAnswer.answered.about.slot === sheetSlot &&
       runsAnswer.answered.job.doc.title === cfg.title
       ? runsAnswer.runs
       : [],
@@ -621,6 +653,121 @@
       : (runs.find((r) => r.design === 'sized') ?? runs[0]),
   );
   const refKey = $derived(refRun?.key);
+
+  // ── The table errors: how far each number can be off because of the spacing of the table points.
+  // They are calculated after the result is on the screen (errorHost.svelte.ts), and only for a
+  // result of the inputs as they are now, so an old mark never stands beside a new number.
+  /** While a slider is dragged, each step is a new result, so the errors wait for the last one. The
+   *  drag ends where the pointer is let go (svelte:window): a slider that is back at its first value
+   *  gives no change event. */
+  let dragging = $state(false);
+  const errors = errorHost({
+    question: () =>
+      primary && runs.length && runsAnswer?.answered.about === asking
+        ? { bench, primary, refs, job: runsAnswer.answered.job, runs }
+        : undefined,
+    first: () => refKey,
+    paused: () => dragging,
+    pointName: (key, rangeEnd) => worstAt(key, rangeEnd),
+  });
+  /** The point whose numbers the detail shows. */
+  const shownPoint = $derived<ErrorPoint | undefined>(refKey && { key: refKey });
+  /** A check as its marks name and write it. */
+  const checkAs = (id: string): Marked => {
+    const c = cfg.checks.find((q) => q.id === id);
+    return {
+      what: `the ${escapeHtml(checkLabelOf(rr.doc, id))}`,
+      unit: checkUnitOf(rr.doc, id),
+      display: c && checkDisplayUnit(rr.doc, c),
+    };
+  };
+  /** A check of this sheet at one point of a run. */
+  const checkAt = ({ key, rangeEnd }: ErrorPoint, id: string): CheckResult | undefined => {
+    const res = runs.find((r) => sameCondition(r.key, key))?.result;
+    const at = rangeEnd === undefined ? res : res?.rangeEnds?.find((e) => e.name === rangeEnd);
+    return at && treeCheckResults(at).get(id);
+  };
+  type MarkedLine = readonly (Segment & { readonly mark?: Mark; readonly about?: string })[];
+  /** A line that quotes a check of this sheet at a point, with the marks of its value and of its
+   *  limit after each. A line that quotes them in other words stays as it is. */
+  const markLine = (l: Line, point: ErrorPoint | undefined, place: string): MarkedLine => {
+    const k = l.findIndex((s) => s.ref?.kind === 'requirement' && !s.ref.path.length);
+    const check = point && k >= 0 ? checkAt(point, l[k].ref!.name) : undefined;
+    if (!check) return l;
+    const marks = errors.check(place, point, check, checkAs(check.id));
+    const label = checkLabelOf(rr.doc, check.id);
+    const out: (Segment & { mark?: Mark; about?: string })[] = l.slice(0, k + 1);
+    let rest = l.slice(k + 1);
+    for (const [v, mark, about] of [
+      [check.lhsValue, marks.lhs, label],
+      [check.rhsValue, marks.rhs, `the limit of ${label}`],
+    ] as const) {
+      const text = checkSideText(rr.doc, check.id, v);
+      const i = rest.findIndex((s) => s.kind === 'text' && s.text.includes(text));
+      if (i < 0) return l;
+      const end = rest[i].text.indexOf(text) + text.length;
+      out.push(...rest.slice(0, i), {
+        kind: 'text',
+        text: rest[i].text.slice(0, end),
+        mark,
+        about,
+      });
+      rest = [{ kind: 'text', text: rest[i].text.slice(end) }, ...rest.slice(i + 1)];
+    }
+    return [...out, ...rest];
+  };
+  const marksIn = (l: MarkedLine): Mark[] => l.flatMap((s) => s.mark ?? []);
+  /** A margin that is smaller than its table error, and that error, for a check of any depth. Text
+   *  that gives both takes the margin from here, because its digits keep it the smaller one. */
+  const withinAt = (point: ErrorPoint, id: string): CheckMarks['within'] => {
+    const check = checkAt(point, id);
+    return check && errors.check('', point, check, checkAs(id)).within;
+  };
+  const isShown = (p: ErrorPoint): boolean =>
+    refKey !== undefined && sameCondition(p.key, refKey) && p.rangeEnd === undefined;
+  /** What the headings of the numbers say about their errors: of every number (`all`), and of the
+   *  numbers of the point on the screen (`here`). A missing mark says that an error is small, so a
+   *  heading says when it is only not known yet. */
+  const errorState = $derived.by(() => {
+    const none = { all: '', here: '' } as const;
+    const stale = runs.length > 0 && runsAnswer?.answered.about !== asking && sizedDesign;
+    if (stale) return { all: 'calculating', here: 'calculating' } as const;
+    if (errors.state === 'none' || !shownPoint) return none;
+    const why =
+      errors.failed !== undefined
+        ? `The calculation stopped: ${errors.failed}.`
+        : errors.points.some((p) => isShown(p) && p.errors.gaps.some((g) => g.why === 'no-answer'))
+          ? 'The engine evaluated the sized design a second time, and that evaluation gave no result.'
+          : undefined;
+    if (why)
+      return {
+        all: 'failed',
+        here: errors.failed && errors.has(shownPoint) ? '' : 'failed',
+        why,
+      } as const;
+    return {
+      all: errors.state === 'calculating' ? 'calculating' : '',
+      here: errors.has(shownPoint) ? '' : 'calculating',
+    } as const;
+  });
+  /** The mark of a quantity of the sheet's own device, in the row that says how it is sized. */
+  const ownMark = (k: string, v: number): Mark | undefined =>
+    errors.value(`own:${k}`, shownPoint, k, v, { what: qLabel(k), unit: QUANTITY_UNIT.get(k) });
+  const ERROR_UNKNOWN = `table error ${VERDICT_WORDS['not-calculated']}`;
+  /** What the errors leave out, each said once. A note that is only about other points than the one
+   *  on the screen names them. */
+  const errorNotes = $derived.by((): string[] => {
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- scratch for one derivation
+    const by = new Map<string, ErrorPoint[]>();
+    for (const p of errors.points)
+      for (const text of p.errors.gaps.flatMap((g) => gapText(g) ?? []))
+        by.set(text, [...(by.get(text) ?? []), p]);
+    return [...by].map(([text, at]) =>
+      at.some(isShown)
+        ? text
+        : `At ${at.map((p) => worstAt(p.key, p.rangeEnd)).join('; ')}: ${text}`,
+    );
+  });
   const evaluated = $derived(refRun?.state === 'evaluated');
   /** Which blocks a missing device sizes, as the load prompt says it. */
   const blocksWords = (blocks: readonly string[]): string =>
@@ -1199,6 +1346,8 @@
   /** The items of the run that sized the design: what a checked condition with no design to check
    *  waits on. */
   const sizedItems = $derived(runs.find((r) => r.design === 'sized')?.result?.items);
+  /** Whether there is a sized design. Without one no number has a table error. */
+  const sizedDesign = $derived(!!sizedItems && hasDesign(sizedItems));
   /** Why a point does not comply or gives no answer, the first line first: at the condition shown a
    *  range end reads as its chip does, and every other point reads the core's text for it. */
   const pointLines = (r: ConditionRun, pt: CompliancePoint): readonly Line[] => {
@@ -1266,9 +1415,10 @@
       ? 'Worst check off its limit'
       : 'Worst check',
   );
-  /** How far a margin sits from its limit, in words: misses it, or clears it, by that much. */
-  const marginWords = (m: number): string => {
-    const p = pct(Math.abs(m)).replace('+', '');
+  /** How far a margin sits from its limit, in words: misses it, or clears it, by that much. `text`
+   *  is the margin as written. */
+  const marginWords = (m: number, text = pct(m)): string => {
+    const p = text.replace(/^[+−]/, '');
     if (p === '—') return m < 0 ? 'misses its limit' : 'clears its limit';
     if (p === '0\u00a0%') return m < 0 ? 'exactly misses its limit' : 'sits exactly on its limit';
     return m < 0 ? `misses its limit by ${p}` : `clears its limit by ${p}`;
@@ -1379,21 +1529,35 @@
   /** The row's detail in one line. The verdict has its own cell, so a condition with no margin to
    *  read gives its reason here, and any other gives its margins. The rest of the reason is one
    *  click away (runDetail). */
-  const runSummary = (r: ConditionRun): string => {
+  const runSummary = (r: ConditionRun): { text: string; within?: CheckMarks['within'] }[] => {
     if (r.design === 'sized' && loadContext(r.result?.verdict?.verdict))
-      return `${capital(VERDICT_WORDS.undetermined)}${loadContext(r.result?.verdict?.verdict)}`;
+      return [
+        {
+          text: `${capital(VERDICT_WORDS.undetermined)}${loadContext(r.result?.verdict?.verdict)}`,
+        },
+      ];
     if (unread(r)) {
       const [why] = pointLines(r, r.points[0]);
-      return why ? lineText(why) : '';
+      return why ? [{ text: lineText(why) }] : [];
     }
     const { centre, end } = rowPoints(r);
-    const endText = end
-      ? `${endName(end.pt.rangeEnd ?? '')}: ${end.at && pointState(end.pt) === 'does-not-comply' ? `${checkIdText(end.at.id)} ${pct(end.at.marginPct)}` : pointWord(end.pt)}`
-      : '';
-    const centreText = centre
-      ? `${end ? 'with its design values: ' : ''}${checkIdText(centre.id)} ${pct(centre.marginPct)}`
-      : '';
-    return [endText, centreText].filter(Boolean).join(' · ');
+    /** A check with its margin, and the table error of that margin where it is the larger. */
+    const margin = (c: { id: string; marginPct: number }, rangeEnd?: string, lead = '') => {
+      const within = withinAt({ key: r.key, rangeEnd }, c.id);
+      return {
+        text: `${lead}${checkIdText(c.id)} ${within?.margin ?? pct(c.marginPct)}`,
+        within,
+      };
+    };
+    const lead = end ? `${endName(end.pt.rangeEnd ?? '')}: ` : '';
+    return [
+      ...(!end
+        ? []
+        : end.at && pointState(end.pt) === 'does-not-comply'
+          ? [margin(end.at, end.pt.rangeEnd, lead)]
+          : [{ text: `${lead}${pointWord(end.pt)}` }]),
+      ...(centre ? [margin(centre, undefined, end ? 'with its design values: ' : '')] : []),
+    ];
   };
   /** The note a run that held the design carries for each device whose current it held as an
    *  ideal source (RangeEndReport / ConditionRun `assumedSource`): that device's givens name
@@ -1917,7 +2081,7 @@
       ? '—'
       : sweptConv
         ? formatDisplay(v, sweptParam?.unit, sweptParam?.displayUnit, true, true)
-        : formatQuantity(v, sweptUnit ? spellUnit(sweptUnit) : undefined);
+        : valueWithUnit(v, spellUnit(sweptUnit));
   /** An axis title: the quantity and, where it has one, its unit in brackets. */
   const axisTitle = (name: string, unit: string): string => (unit ? `${name} (${unit})` : name);
 
@@ -2062,14 +2226,14 @@
    *  check the problem does not touch (a block sized apart from it) keeps its line across the
    *  hatch, as the engine keeps its value. A run where a device is read beyond its table is named
    *  so, the words the window sentence uses for it. */
-  const uncalculated = $derived.by((): ChartSpan[] => {
+  const uncalculated = $derived.by((): (ChartSpan & { from: number; to: number })[] => {
     if (!swept || swept.x.length === 0) return [];
     const x = swept.x;
     const reqs = swept.checks.filter((c) => c.kind === 'spec' && !c.rangeEnd);
     const off = swept.verdicts.map(
       (v, k) => (v == null || v === 'undetermined') && reqs.every((c) => c.marginPct[k] == null),
     );
-    const out: ChartSpan[] = [];
+    const out: (ChartSpan & { from: number; to: number })[] = [];
     for (let i = 0; i < x.length; i++) {
       if (!off[i]) continue;
       let j = i;
@@ -2088,7 +2252,14 @@
           beyond ||= (w.belowOutside?.length ?? 0) > 0;
         }
       }
-      if (hi > lo) out.push({ lo, hi, label: beyond ? 'beyond the table' : 'not calculated' });
+      if (hi > lo)
+        out.push({
+          lo,
+          hi,
+          from: i,
+          to: j,
+          label: beyond ? 'beyond the table' : 'not calculated',
+        });
       i = j;
     }
     return out;
@@ -2096,7 +2267,11 @@
   const chartData = $derived.by((): ChartData | null => {
     if (!swept || swept.x.length === 0) return null;
     const common = {
-      spans: uncalculated.map((u) => ({ ...u, lo: shownX(u.lo), hi: shownX(u.hi) })),
+      spans: uncalculated.map((u) => ({
+        lo: shownX(u.lo),
+        hi: shownX(u.hi),
+        ...(u.label ? { label: u.label } : {}),
+      })),
       // A param that is a pure number reads its ticks as its field reads it: a plain number.
       xPlain: !sweptConv && isPureNumberUnit(swept.unit),
       plotAspect: PLOT_ASPECT,
@@ -2179,17 +2354,17 @@
   // — or, on a held sweep, where the sized design complies at its own operating point.
   // The core pins each window's edges between samples and names the checks that close them
   // (SheetSweep.windows), which the panel's sweeps always ask for.
-  const feasWindow = $derived.by(() => {
+  const sweepWindows = $derived.by((): readonly SweepWindow[] | null => {
     if (!swept || swept.x.length === 0) return null;
     // A sweep that carries no pinned windows still says where its samples pass, to the spacing:
     // where the sample's verdict is feasible, or compliant for a sized design.
-    const windows =
+    return (
       swept.windows ??
       sampledWindows(
         swept.x,
         swept.verdicts.map((v) => v === 'feasible' || v === 'compliant'),
-      );
-    return windows.length ? { none: false as const, windows } : { none: true as const };
+      )
+    );
   });
   /** Each run of passing samples as a window, its edges at the samples themselves. */
   const sampledWindows = (x: readonly number[], ok: readonly boolean[]): SweepWindow[] => {
@@ -2203,60 +2378,27 @@
     }
     return out;
   };
-  /** A window's span, as the caption reads it: "from a to b". */
-  const spanText = (w: SweepWindow): string => `from ${sweptText(w.lo)} to ${sweptText(w.hi)}`;
-  /** Spans as a list reads: "from a to b and from c to d". */
-  const spansText = (ws: readonly SweepWindow[]): string =>
-    ws.length > 1
-      ? `${ws.slice(0, -1).map(spanText).join(', ')} and ${spanText(ws[ws.length - 1])}`
-      : spanText(ws[0]);
-  /** What happens just past each edge of a window that lies inside the range, one sentence for
-   *  each: the requirements that fail there, that the table ends there, or that the engine could
-   *  not calculate the design there. */
-  const edgeSentences = (w: SweepWindow): string[] => {
-    const past = (side: 'Below' | 'Above', at: number, ids: readonly string[] | undefined) =>
-      ids === undefined
-        ? []
-        : [
-            ids.length
-              ? `${side} ${sweptText(at)}, ${ids.map(checkIdText).join(' and ')} ${ids.length > 1 ? 'fail' : 'fails'}.`
-              : `${side} ${sweptText(at)}, the engine could not calculate the design.`,
-          ];
-    // An edge past which a device was read beyond its table ends where the table ends, not where a
-    // requirement fails (SweepWindow.belowOutside/aboveOutside).
-    const tableEnds = (side: 'Below' | 'Above', at: number, r: readonly OutsideTable[]) => [
-      `${side} ${sweptText(at)}, the table ends: ${r.map(beyondText).join('; ')}.`,
-    ];
-    return [
-      ...(w.belowOutside?.length
-        ? tableEnds('Below', w.lo, w.belowOutside)
-        : past('Below', w.lo, w.below)),
-      ...(w.aboveOutside?.length
-        ? tableEnds('Above', w.hi, w.aboveOutside)
-        : past('Above', w.hi, w.above)),
-    ];
-  };
-  /** The sentence under a 1-D sweep: where the sheet is feasible, or the sized design compliant,
-   *  and what closes each window. */
-  const windowSentences = (
-    win: { none: true } | { none: false; windows: readonly SweepWindow[] },
-    held: boolean,
-    x: readonly number[],
-  ): string[] => {
-    const range = `from ${sweptText(x[0])} to ${sweptText(x[x.length - 1])}`;
-    if (win.none)
-      return [
-        held
-          ? `No value of ${activeLabel} ${range} keeps ${hardware} ${VERDICT_WORDS.compliant}.`
-          : `No value of ${activeLabel} ${range} gives a ${VERDICT_WORDS.feasible} design.`,
-      ];
-    return [
-      held
-        ? `With ${hardware}, the design is ${VERDICT_WORDS.compliant} for ${activeLabel} ${spansText(win.windows)}.`
-        : `The sheet is ${VERDICT_WORDS.feasible} for ${activeLabel} ${spansText(win.windows)}.`,
-      ...win.windows.flatMap(edgeSentences),
-    ];
-  };
+  /** How the sentences under the chart name what the sweep holds. */
+  const sweepNames = $derived({
+    param: activeLabel,
+    value: sweptText,
+    check: checkIdText,
+    hardware,
+    sizedAt: swept ? condText(swept.base) : '',
+  });
+  const windowNote = $derived(
+    swept && sweepWindows ? windowSentences(swept, sweepWindows, uncalculated, sweepNames) : [],
+  );
+  const hatchedNote = $derived(
+    swept ? hatchedSentences(swept, sweepWindows ?? [], uncalculated, sweepNames) : [],
+  );
+  const gapNote = $derived(
+    swept && curve ? gapSentences(swept, curve, sweepWindows ?? [], uncalculated, sweepNames) : [],
+  );
+  /** Why there is no design to sweep at the chart's condition, as its corner says it. */
+  const noSweepLines = $derived(
+    sweepRun && !sweepReady && sweepRun.points[0] ? pointLines(sweepRun, sweepRun.points[0]) : [],
+  );
 
   // The embedded uPlot chart, owned outside Svelte via the shared host: destroyed on
   // leaving sweep mode, refit in place on data edits, restyled on a theme/font change.
@@ -2524,6 +2666,10 @@
     };
   });
 
+  /** The unit a value of this sheet is calculated in, by its name. */
+  const unitOf = (name: string): string | undefined =>
+    (cfg.equations.find((q) => q.name === name) ?? cfg.params.find((q) => q.name === name))?.unit;
+
   // One-click handoff of the EVALUATED numbers (name/value lines, engineering
   // notation): every computed value plus each child's, already child__-prefixed —
   // the recipe exports as JSON, the answers copy as text.
@@ -2538,7 +2684,10 @@
     if (!result || restoreLost?.length) return; // the button is disabled in both states
     const rows = Object.entries(result.values)
       .filter(([, v]) => typeof v === 'number' && Number.isFinite(v))
-      .map(([k, v]) => `${k}\t${formatEng(v as number)}`);
+      .map(([k, v]) => {
+        const mark = errors.value('', shownPoint, k, v, { what: '', unit: unitOf(k) });
+        return `${k}\t${formatEng(v)}${mark ? ` ${mark.text.replace(/\u00a0/g, ' ')} table error` : ''}`;
+      });
     const head = [
       `# ${cfg.title}`,
       `# ${feasText}${refKey && !multi ? ` · at ${condText(refKey)}` : ''}`,
@@ -2547,6 +2696,8 @@
       ...warnLines.map((w) => `# warning: ${w}`),
       ...rangeNotes.map((n) => `# note: ${n}`),
       ...boundGroups.map((g) => `# note: ${boundNote(g)}`),
+      ...errorNotes.map((n) => `# note: ${n}`),
+      ...(errorState.here ? [`# ${ERROR_UNKNOWN}`] : []),
     ];
     copyText([...head, ...rows].join('\n'), (on) => (copied = on));
   }
@@ -2581,11 +2732,6 @@
     const p = cfg.params.find((q) => q.name === name);
     return valueText(v, p?.unit, p?.displayUnit, trailing);
   };
-  /** One read beyond a device's table, from its record (SizingReport.outside): what was asked and
-   *  what the table holds. Decided by the typed field, never from the error's wording. */
-  const beyondText = (r: OutsideTable): string =>
-    `${r.quantity} = ${formatQuantity(r.asked, axisUnit(r.quantity))} asked — the table holds ` +
-    `${formatQuantity(r.held[0], axisUnit(r.quantity))} … ${formatQuantity(r.held[1], axisUnit(r.quantity))}`;
   /** The bias axes a device's givens asked beyond its table, which its bias fields mark. */
   const beyondAxes = (report: SizingReport | undefined): Set<string> =>
     new Set((report?.outside ?? []).map((r) => r.quantity));
@@ -2655,10 +2801,25 @@
     result?.ranges?.find((r) => r.param === name);
 
   // Every figure is kept, so the same value at sibling corners reads to the same figures.
-  const rangeEndSolved = (e: RangeEndReport): string =>
-    Object.entries(e.solved)
-      .map(([k, v]) => `${paramLabelOf(cfg, k)} ${paramValueText(k, v, true)}`)
-      .join(' · ');
+  const rangeEndSolved = (e: RangeEndReport): { name: string; text: string; mark?: Mark }[] =>
+    Object.entries(e.solved).map(([name, v]) => {
+      const p = cfg.params.find((q) => q.name === name);
+      return {
+        name,
+        text: `${paramLabelOf(cfg, name)} ${paramValueText(name, v, true)}`,
+        mark: errors.value(`end:${e.name}.${name}`, endPoint(e), name, v, {
+          what: `the ${escapeHtml(paramLabelOf(cfg, name))} at ${escapeHtml(endName(e.name))}`,
+          unit: p?.unit,
+          display: p?.displayUnit,
+        }),
+      };
+    });
+  /** A range end of the condition on the screen, as a point. */
+  const endPoint = (e: RangeEndReport): ErrorPoint | undefined =>
+    refKey && { key: refKey, rangeEnd: e.name };
+  /** The reason line of a range end, with the marks of the values it quotes. */
+  const endLine = (e: RangeEndReport, l: Line): MarkedLine =>
+    markLine(l, endPoint(e), `end:${e.name}`);
   /** What a range-end chip says beside its verdict: where the sized design's bias landed, where it
    *  is compliant there; otherwise why, in the core's words — the reason for its verdict, or, at an
    *  end the engine did not calculate, the end's own text. */
@@ -3046,10 +3207,13 @@
    *  sticky result column. */
   let sheetHeight = $state(0);
   let topHeight = $state(0);
+  const noteCount = $derived(
+    rangeNotes.length + restatedWarnings.length + boundGroups.length + errorNotes.length,
+  );
   /** What each tab holds now, after its label: the swept values, whether the sensitivities
    *  were calculated, and the count of notes. */
   const tabState = $derived.by((): Record<Tab, string> => {
-    const notes = rangeNotes.length + restatedWarnings.length + boundGroups.length;
+    const notes = noteCount;
     return {
       design: '',
       sweep: active ? (twoD ? `${activeLabel} × ${paramLabelOf(cfg, active2)}` : activeLabel) : '',
@@ -3095,6 +3259,8 @@
   );
 </script>
 
+<svelte:window onpointerup={() => (dragging = false)} onpointercancel={() => (dragging = false)} />
+
 {#snippet paramRow(p: SheetVar)}
   {@const key = `param:${p.name}`}
   {@const out = engineSolved(p) ? undefined : outsideMarks.get(p.name)}
@@ -3115,6 +3281,13 @@
   <!-- The unit the field is read in: its display unit where it has one, spelled as a reader
        writes it beside the label (the field keeps the spelling it is typed in). -->
   {@const unitShown = shownUnit(p.unit, p.displayUnit) || undefined}
+  {@const mark = engineSolved(p)
+    ? errors.value(key, shownPoint, p.name, result?.values[p.name], {
+        what: p.label ? `the ${escapeHtml(p.label)}` : qLabel(p.name),
+        unit: p.unit,
+        display: p.displayUnit,
+      })
+    : undefined}
   <div class="sfield">
     <div
       class="svar fld"
@@ -3171,7 +3344,7 @@
             p.unit,
             p.displayUnit,
           )}
-      />
+      /><ErrorMark {mark} about={paramLabel(p)} />
       {#if isSweepable(p)}
         <!-- A range of a decade or more, all above zero, moves in equal ratios; any other range in
              equal steps. -->
@@ -3187,8 +3360,10 @@
           value={log ? Math.log10(Math.max(p.value, p.min)) : p.value}
           oninput={(e) => {
             const x = +(e.currentTarget as HTMLInputElement).value;
+            dragging = true;
             setParam(p.name, log ? 10 ** x : x);
           }}
+          onchange={() => (dragging = false)}
         />
       {/if}
       {#if out}
@@ -3197,6 +3372,7 @@
         >
       {/if}
     </div>
+    <ErrorReason {mark} />
     {#if engineSolved(p)}
       {@const r = searchOf(p.name)}
       {#if r}
@@ -3262,6 +3438,33 @@
   {/if}
 {/snippet}
 
+<!-- What a heading says while the errors of the numbers under it are not known: that they are being
+     calculated, or that they were not, with why. -->
+{#snippet errorLine(of: 'all' | 'here', inSummary = false)}
+  {@const { ready, of: total } = errors.progress}
+  {#if errorState[of] === 'calculating'}
+    <span class="x" data-table-error-state="calculating"
+      >· calculating table error{of === 'all' && total > 1
+        ? ` · ${ready} of ${total} conditions`
+        : ''}</span
+    >
+  {:else if errorState[of] === 'failed'}
+    <span class="x" data-table-error-state="failed"
+      >· {ERROR_UNKNOWN}
+      {#if !inSummary}<Why
+          text={errorState.why ?? ''}
+          about="is the table error missing"
+        />{/if}</span
+    >
+  {/if}
+{/snippet}
+
+<!-- Beside numbers that the estimate does not cover: without it, a missing mark would read as a
+     small error. -->
+{#snippet notCovered(what: string)}
+  <Why text="The estimate does not cover {what}." about="is there no table error of {what}" />
+{/snippet}
+
 <!-- One line of an item text: its words as text; names, expressions and values in code font; a
      name that names a row this panel draws, a link to that row. -->
 <!-- A line of the engine's text. A check of this sheet is quoted by its label, as its row names
@@ -3277,19 +3480,30 @@
 {/snippet}
 
 <!-- Where a check is tightest over every point measured; a check not calculated gives its
-     reason instead. -->
+     reason instead. `within` is set where that margin is smaller than its table error. -->
 {#snippet worstText(
   r: CheckResult,
   w: { marginPct: number; key: ConditionKey; rangeEnd?: string } | undefined,
+  within: CheckMarks['within'],
 )}
-  {#if w}worst {pct(w.marginPct)} at {worstAt(
+  {#if w}worst {within?.margin ?? pct(w.marginPct)} at {worstAt(
       w.key,
       w.rangeEnd,
-    )}{:else if r.status === 'na' && r.detail}{r.detail}{/if}
+    )}{@render withinNote(within, r.id)}{:else if r.status === 'na' && r.detail}{r.detail}{/if}
 {/snippet}
 
-{#snippet line(l: Line)}
-  {#each l as seg, k (k)}{#if seg.kind === 'text'}{seg.text}{:else if seg.ref && linkable.has(itemKey(seg.ref))}<button
+<!-- What follows a margin that is smaller than its table error. -->
+{#snippet withinNote(within: CheckMarks['within'], id = '')}
+  {#if within}<span class="within" data-within-error={id}
+      >, within its table error of {within.error}</span
+    >{/if}
+{/snippet}
+
+{#snippet line(l: MarkedLine)}
+  {#each l as seg, k (k)}{#if seg.kind === 'text'}{seg.text}<ErrorMark
+        mark={seg.mark}
+        about={seg.about ?? ''}
+      />{:else if seg.ref && linkable.has(itemKey(seg.ref))}<button
         type="button"
         class="iref"
         class:lab={segLabel(seg) !== seg.text}
@@ -3298,14 +3512,34 @@
       >{:else}<code class="eqseg">{seg.text}</code>{/if}{/each}
 {/snippet}
 
+<!-- Sentences of a sweep in a row, each reason followed by its item's own text one click away. -->
+{#snippet sentences(list: readonly Sentence[])}
+  {#each list as s, k (k)}{@const why = whyLines(s)}{k
+      ? ' '
+      : ''}{s.text}{#if s.clause}{@render line(s.clause)}.{/if}{why.length
+      ? ' '
+      : ''}{#if why.length}<details class="swhy cwhy stopwhy" data-stop-why>
+        <summary>why</summary>
+        {#each why as l, i (i)}<p>{@render line(l)}</p>{/each}
+      </details>{/if}{/each}
+{/snippet}
+
 <!-- A sized device's full operating point, collapsed: every table quantity at its point. -->
 {#snippet opPoint(pt: Record<string, number>, name: string)}
+  {@const rows = pointRows(pt).map(([k, v]) => ({
+    k,
+    v,
+    mark: errors.value(`point:${name}.${k}`, shownPoint, name ? `${name}.${k}` : k, pt[k], {
+      what: `${qLabel(k)} of ${name ? escapeHtml(name) : 'this sheet’s device'}`,
+      unit: QUANTITY_UNIT.get(k),
+    }),
+  }))}
   <details class="sop" data-op-point={name}>
     <summary title={CONTROL_HELP.operatingPoint}>{name || 'this sheet’s device'}</summary>
     <div class="sopgrid">
-      {#each pointRows(pt) as [k, v] (k)}<span class="sopq">{@html qLabel(k)}</span><span
-          class="sopv">{v}</span
-        >{/each}
+      {#each rows as { k, v, mark } (k)}<span class="sopq">{@html qLabel(k)}</span><span
+          class="sopv">{v}<ErrorMark {mark} about={k} /></span
+        ><ErrorReason {mark} />{/each}
     </div>
   </details>
 {/snippet}
@@ -3396,6 +3630,14 @@
   {@const look = lookOf(bv)}
   {@const why = c ? blockLines(c, within) : []}
   {@const bkey = `block:${within.join('.')}`}
+  {@const at = within.join('.')}
+  <!-- The width is held while the error is estimated, so only the current can carry a mark. -->
+  {@const blockMark = (k: string, v: number | undefined, place = k) =>
+    errors.value(`block:${at}.${place}`, shownPoint, `${at}.${k}`, v, {
+      what: `${qLabel(k)} of ${escapeHtml(at)}`,
+      unit: QUANTITY_UNIT.get(k),
+    })}
+  {@const idMark = blockMark('id', c?.sizing?.ok ? c.sizing.id : undefined, 'row')}
   <div
     class="suse"
     data-verdict={bv ?? 'not-calculated'}
@@ -3464,7 +3706,7 @@
         {#if c?.sizing?.ok}
           <span class="susebind"
             >W {formatQuantity(c.sizing.W, 'm')} · I<sub>D</sub>
-            {formatQuantity(c.sizing.id, 'A')}</span
+            {formatQuantity(c.sizing.id, 'A')}<ErrorMark mark={idMark} about="id of {at}" /></span
           >
         {:else if !c || c.sizing}
           <span class="v-none">— {VERDICT_WORDS['not-calculated']}</span>
@@ -3533,6 +3775,7 @@
         {/if}
       </span>
     </div>
+    <ErrorReason mark={idMark} />
     <!-- The rest of the block opens from its row: what the device is, why its verdict is what it
          is, the bias it was sized at, its operating point and the values it hands up. -->
     <div class="bdetail" hidden={!opened.has(bkey)}>
@@ -3546,10 +3789,15 @@
         </div>
       {/if}
       {#if c?.sizing?.ok && c.sizing.bias}
+        {@const mark = blockMark('vgs', c.sizing.vgs, 'bias')}
         <p class="sbias" title={biasHelp(c.sizing.assumed)}>
           V<sub>GS</sub>
-          {formatQuantity(c.sizing.vgs, 'V')} · @ {biasStr(c.sizing.bias, c.sizing.assumed)}
+          {formatQuantity(c.sizing.vgs, 'V')}<ErrorMark {mark} about="vgs of {at}" /> · @ {biasStr(
+            c.sizing.bias,
+            c.sizing.assumed,
+          )}
         </p>
+        <ErrorReason {mark} />
       {/if}
 
       <!-- A referenced block's givens belong to the library sheet — no in-place bias editor
@@ -3559,9 +3807,15 @@
       {#if c && Object.keys(c.provides).length}
         <div class="prov" title={CONTROL_HELP.provide}>
           {#each Object.entries(c.provides) as [k, v]}<code
-              >{@html qFormula(joinProvide(c.name, k))}={provideText(k, v)}</code
+              >{@html qFormula(joinProvide(c.name, k))}={provideText(k, v)}<ErrorMark
+                mark={blockMark(k, v)}
+                about="{k} of {at}"
+              /></code
             >{/each}
         </div>
+        {#each Object.entries(c.provides) as [k, v] (k)}<ErrorReason
+            mark={blockMark(k, v)}
+          />{/each}
       {/if}
     </div>
     {#if c?.blocks?.length}
@@ -3835,11 +4089,12 @@
           {#if agg.worst || agg.onLimit.length}
             <p class="scap" title={CONTROL_HELP.compliance} data-worst>
               {#if agg.worst}
+                {@const within = withinAt(agg.worst, agg.worst.id)}
                 {worstScope}: {checkIdText(agg.worst.id)}
-                {marginWords(agg.worst.marginPct)} at {pointName(
+                {marginWords(agg.worst.marginPct, within?.margin)} at {pointName(
                   agg.worst.key,
                   agg.worst.rangeEnd,
-                )}.
+                )}{@render withinNote(within, agg.worst.id)}.
               {/if}
               {#if agg.onLimit.length}
                 <span data-on-limit>On its limit: {onLimitText}.</span>
@@ -3848,7 +4103,11 @@
           {/if}
         {:else}
           {@const v = shownVerdict?.verdict}
-          {@const [lead, rest] = splitLead(reasonLines)}
+          {@const [lead, rest] = splitLead(reasonLines).map((ls, i) =>
+            ls.map((l, k) => markLine(l, shownPoint, `verdict:${i}.${k}`)),
+          )}
+          {@const tight = tightest && markLine(tightest, shownPoint, 'verdict')}
+          {@const sentence = [...lead, ...(!lead.length && tight ? [tight] : [])]}
           <!-- The verdict word and the condition lead once; the engine's reason follows. -->
           {#snippet leadLine()}
             <p class="slead">
@@ -3860,15 +4119,17 @@
                   : v === 'compliant'
                     ? ' with its design values'
                     : ' at the design point'}{#if v === 'feasible' && tightest};
-                  <span data-tightest>{@render line(tightest)}</span>{/if}.{:else}.{/if}
+                  <span data-tightest>{@render line(tight ?? [])}</span>{/if}.{:else}.{/if}
               {#if v === 'feasible' || v === 'compliant'}{@render openCornerLines()}{/if}
             </p>
+            {#each sentence.flatMap(marksIn) as mark, k (k)}<ErrorReason {mark} />{/each}
             <!-- Everything past the lead — the search steps, a run that did not complete — is one
                click away, so the verdict stays a few lines and the controls follow it. -->
             {#if rest.length || partialRun}
               <details class="swhy srest" data-why>
                 <summary>why</summary>
-                {#each rest as l, k (k)}<p>{@render line(l)}</p>{/each}
+                {#each rest as l, k (k)}<p>{@render line(l)}</p>
+                  {#each marksIn(l) as mark, i (i)}<ErrorReason {mark} />{/each}{/each}
                 {#if partialRun}
                   <p class="snotev sissue" data-not-evaluated={condLabel(partialRun.key)}>
                     {PARTIAL_VALUES}
@@ -4198,8 +4459,14 @@
                 <!-- The sized device, as each block's row reads its own. -->
                 <span class="susebind bind" data-sized
                   >W {formatQuantity(result.sizing.W, 'm')} · V<sub>GS</sub>
-                  {formatQuantity(result.sizing.vgs, 'V')} · I<sub>D</sub>
-                  {formatQuantity(result.sizing.id, 'A')}</span
+                  {formatQuantity(result.sizing.vgs, 'V')}<ErrorMark
+                    mark={ownMark('vgs', result.sizing.vgs)}
+                    about="vgs"
+                  /> · I<sub>D</sub>
+                  {formatQuantity(result.sizing.id, 'A')}<ErrorMark
+                    mark={ownMark('id', result.sizing.id)}
+                    about="id"
+                  /></span
                 >
                 {#if biasText}
                   <span class="sbias" title={biasHelp(result.sizing?.assumed)}>at {biasText}</span>
@@ -4207,6 +4474,10 @@
               {/if}
               {@render biasCtl(cfg.givens, result.sizing, [])}
             </div>
+            {#if result.sizing.ok}
+              <ErrorReason mark={ownMark('vgs', result.sizing.vgs)} />
+              <ErrorReason mark={ownMark('id', result.sizing.id)} />
+            {/if}
           {/if}
           <!-- Outside the evaluated gate: these carry each block's device choice, which is exactly what
            a designer reaches for when a condition was refused for want of one. -->
@@ -4344,7 +4615,7 @@
                   : refKey
                     ? `at ${condText(refKey)}`
                     : 'at the sizing condition'}</span
-              >
+              >{@render errorLine('all')}
             </div>
             <div class="sscroll">
               <table class="srules ct" role={ROLE.table}>
@@ -4361,9 +4632,22 @@
                         {@const note = noteOf(r)}
                         {@const w = worstByCheck?.get(r.id)}
                         {@const worstFails = w !== undefined && w.marginPct < 0}
+                        {@const wcheck = w && checkAt(w, r.id)}
+                        {@const marks = errors.check(
+                          `check:${r.id}`,
+                          shownPoint,
+                          r,
+                          checkAs(r.id),
+                          w && wcheck && { ...w, check: wcheck },
+                        )}
                         <!-- Over several corners the mark follows the worst case: a check that holds
-                           here and fails at another corner reads as failing. -->
-                        {@const shown = worstFails ? 'fail' : r.status}
+                           here and fails at another corner reads as failing. A margin that is smaller
+                           than its table error reads as a near miss. -->
+                        {@const shown = worstFails
+                          ? 'fail'
+                          : marks.within && r.status === 'pass'
+                            ? 'amber'
+                            : r.status}
                         {@const key = `check:${r.id}`}
                         <tr
                           role={ROLE.row}
@@ -4379,7 +4663,9 @@
                               class="g {STATUS_GLYPH[shown]}"
                               data-mark={shown}
                               title={shown === 'amber'
-                                ? CONTROL_HELP.amber
+                                ? marks.within
+                                  ? CONTROL_HELP.withinTableError
+                                  : CONTROL_HELP.amber
                                 : shown === 'na'
                                   ? CONTROL_HELP.checkNa
                                   : undefined}>{CHIP[shown]}</span
@@ -4398,11 +4684,13 @@
                             >
                           {:else}
                             <td role={ROLE.cell} class="m rnum"
-                              >{checkSideText(rr.doc, r.id, r.lhsValue)} / {checkSideText(
-                                rr.doc,
-                                r.id,
-                                r.rhsValue,
-                              )}</td
+                              >{checkSideText(rr.doc, r.id, r.lhsValue)}<ErrorMark
+                                mark={marks.lhs}
+                                about={checkLabelOf(rr.doc, r.id)}
+                              /> / {checkSideText(rr.doc, r.id, r.rhsValue)}<ErrorMark
+                                mark={marks.rhs}
+                                about="the limit of {checkLabelOf(rr.doc, r.id)}"
+                              /></td
                             >
                             <td role={ROLE.cell} class="m rmar" class:neg={r.marginPct < 0}
                               >{pct(r.marginPct)}</td
@@ -4430,10 +4718,22 @@
                                 class="rsworst"
                                 class:neg={worstFails}
                                 title={worstByCheck ? CONTROL_HELP.worstAt : undefined}
-                                data-worst-at={r.id}>{@render worstText(r, w)}</span
+                                data-worst-at={r.id}>{@render worstText(r, w, marks.within)}</span
+                              >{/if}{#if marks.within && !w}<span
+                                class="rsworst within"
+                                data-within-error={r.id}
+                                >margin {marks.within.margin} is within its table error of {marks
+                                  .within.error}</span
                               >{/if}</td
                           >
                         </tr>
+                        {#if marks.lhs?.open || marks.rhs?.open}
+                          <tr class="rnoterow {g.cls}" role={ROLE.row} data-error-row={r.id}>
+                            <td role={ROLE.cell} colspan="4"
+                              ><ErrorReason mark={marks.lhs} /><ErrorReason mark={marks.rhs} /></td
+                            >
+                          </tr>
+                        {/if}
                         {#if opened.has(key)}
                           <tr class="rnoterow" role={ROLE.row} data-note={r.id}>
                             <td role={ROLE.cell} colspan="4">
@@ -4501,6 +4801,7 @@
                 </span>
                 {#each res.rangeEnds as e (e.name)}
                   {@const lines = rangeEndLines(e)}
+                  {@const solved = rangeEndSolved(e)}
                   {@const v = e.verdict?.verdict}
                   {@const look = lookOf(v)}
                   <span
@@ -4521,13 +4822,26 @@
                         e.checks,
                       )}{/if}
                     {endName(e.name)}{#if rangeEndMark(e)}&nbsp;{rangeEndMark(e)}{/if}
-                    {#if v === 'compliant'}{#if rangeEndSolved(e)}<i>· {rangeEndSolved(e)}</i
-                        >{/if}{:else if lines.length}<i
-                        >· {@render line(v ? lines[0] : unnamedEnd(lowerLead(lines[0]), e.name))}</i
+                    {#if v === 'compliant'}{#each solved as s (s.name)}<i
+                          >· {s.text}<ErrorMark mark={s.mark} about={s.name} />&nbsp;</i
+                        >{/each}{:else if lines.length}<i
+                        >· {@render line(
+                          v ? endLine(e, lines[0]) : unnamedEnd(lowerLead(lines[0]), e.name),
+                        )}</i
                       >{/if}
                   </span>
                 {/each}
               </div>
+              {#each res.rangeEnds as e (e.name)}
+                {@const v = e.verdict?.verdict}
+                {#if v === 'compliant'}
+                  {#each rangeEndSolved(e) as s (s.name)}<ErrorReason mark={s.mark} />{/each}
+                {:else if v}
+                  {#each rangeEndLines(e).slice(0, 1) as l, i (i)}
+                    {#each marksIn(endLine(e, l)) as mark, k (k)}<ErrorReason {mark} />{/each}
+                  {/each}
+                {/if}
+              {/each}
               <!-- Over several conditions the count takes every condition's corners, so the list names
                  them all: each other condition's, grouped under it, in the words of its own run. -->
               {#if runs.length > 1}
@@ -4612,7 +4926,11 @@
                               >{/if}corners comply{/if}</td
                         >{/if}
                       <td role={ROLE.cell} class="ccd"
-                        >{#if notes.length}≈&nbsp;{/if}{summary}{#if detail.length || notes.length}
+                        >{#if notes.length}≈&nbsp;{/if}{#each summary as s, k (k)}{k
+                            ? ' · '
+                            : ''}{s.text}{@render withinNote(
+                            s.within,
+                          )}{/each}{#if detail.length || notes.length}
                           <details class="swhy cwhy">
                             <summary>why</summary>
                             {#each detail as l, k (k)}<p>{@render line(l)}</p>{/each}
@@ -4691,11 +5009,13 @@
           {#if result}
             {@const res = result}
             {#if delivered.length}
-              <p class="sdelivered" title={CONTROL_HELP.deliveredCurrent} data-delivered>
+              <div class="sdelivered" title={CONTROL_HELP.deliveredCurrent} data-delivered>
                 current delivered at each imposed voltage: {delivered
                   .map((x) => `${x.wire}${UNIT_SPACE}${formatQuantity(x.current, 'A')}`)
-                  .join(' · ')}
-              </p>
+                  .join(' · ')}{#if sizedDesign}{` · ${ERROR_UNKNOWN}`}{@render notCovered(
+                    'these currents',
+                  )}{/if}
+              </div>
             {/if}
             <!-- The simplified circuit, solved beside the design and reported apart from it: a step
                toward the design, not the design, so its own panel follows all of the design's detail. -->
@@ -4815,9 +5135,9 @@
               y: cfg.params.find((p) => p.name === active2)?.value,
             }}
             {styleVersion}
-            beyond={(r) => `${r.device === OWN_DEVICE ? '' : `"${r.device}": `}${beyondText(r)}`}
             checkText={checkIdText}
             onSet={setFromMap}
+            {sentences}
             xParam={cfg.params.find((p) => p.name === active) ?? {}}
             yParam={cfg.params.find((p) => p.name === active2) ?? {}}
           />
@@ -4842,8 +5162,7 @@
               <b>{activeLabel}</b>{#if sweptUnit}&nbsp;in {spellUnit(sweptUnit)}{/if} at
               <b>{at}</b>, {swept.design === 'checked'
                 ? `with ${hardware} checked there unchanged`
-                : 'with the design re-sized for each value'}. The curve has a gap where it reads a
-              device that is read beyond its table, or a value the solve did not find.
+                : 'with the design re-sized for each value'}. {@render sentences(gapNote)}
             </div>
           {:else}
             <div class="scap" data-sweep-caption data-sweep-design={swept.design}>
@@ -4958,30 +5277,20 @@
               {/if}
             {/if}
           </div>
-          {#if uncalculated.length}
-            <p class="feas" data-uncalculated-note>
-              Hatched: {uncalculated
-                .map(
-                  (u) =>
-                    `${sweptText(u.lo)} to ${sweptText(u.hi)}, ${u.label === 'beyond the table' ? 'where a device is read beyond its table' : 'where the engine could not calculate the design'}`,
-                )
-                .join('; ')}.
-            </p>
+          {#if windowNote.length}
+            <div class="feas" data-sweep-window>{@render sentences(windowNote)}</div>
           {/if}
-          {#if feasWindow}
-            <p class="feas" data-sweep-window>
-              {windowSentences(feasWindow, swept.design === 'checked', swept.x).join(' ')}
-            </p>
+          {#if hatchedNote.length}
+            <div class="feas" data-uncalculated-note>{@render sentences(hatchedNote)}</div>
           {/if}
         {:else if active && sweeping}
           <!-- The sweep is running in the background; the chart appears here when it is done. -->
           <p class="feas sbusy" data-sweeping>sweeping {activeLabel}…</p>
         {:else if active && sweepKey && sweepRun && !sweepReady}
           <!-- The sweep is a statement about a design, and there is no design here yet. -->
-          <p class="feas">
-            There is no design to sweep at {condText(sweepKey)}, because {sweepBase
-              ? `${hardware} could not be checked there`
-              : 'the engine did not run this condition'}.
+          <p class="feas" data-no-sweep>
+            There is no design to sweep at {condText(sweepKey)}.
+            {#each noSweepLines as l, k (k)}{k ? ' ' : ''}{@render line(l)}{/each}
           </p>
         {/if}
       {/if}
@@ -5070,10 +5379,17 @@
           <details class="svalues" data-values>
             <summary class="gh"
               ><span class="glabel">Values</span><span class="x">· {cfg.equations.length}</span
-              ></summary
+              >{@render errorLine('here', true)}</summary
             >
             <div class="srows">
               {#each cfg.equations as eq}
+                {@const mark = errors.value(
+                  `value:${eq.name}`,
+                  shownPoint,
+                  eq.name,
+                  noNumber(eq.name) ? undefined : res.values[eq.name],
+                  { what: qLabel(eq.name), unit: eq.unit },
+                )}
                 <div class="srow" data-item={itemKey({ kind: 'value', path: [], name: eq.name })}>
                   <span class="seq"
                     ><b>{@html qLabel(eq.name)}</b> = {@html qFormula(eq.expr)} =
@@ -5084,9 +5400,10 @@
                     {:else}
                       <span class="sval"
                         >{formatDisplay(res.values[eq.name], eq.unit, undefined, false, true)}</span
-                      >
+                      ><ErrorMark {mark} about={eq.name} />
                     {/if}</span
                   >
+                  <ErrorReason {mark} />
                   {#if eq.note}{@render clamp(`eq:${eq.name}`, mathText(eq.note), 'snote')}{/if}
                 </div>
               {/each}
@@ -5095,7 +5412,9 @@
         {/if}
         {#if wireRows.length}
           <details class="swires" data-wires>
-            <summary title={CONTROL_HELP.wireLevels}>node voltages</summary>
+            <summary title={CONTROL_HELP.wireLevels}
+              >node voltages{#if sizedDesign}{` · ${ERROR_UNKNOWN}`}{/if}</summary
+            >
             <table>
               <tbody>
                 {#each wireRows as [w, l] (w)}
@@ -5122,6 +5441,9 @@
                 {/each}
               </tbody>
             </table>
+            {#if sizedDesign}<div class="wnote">
+                {ERROR_UNKNOWN}{@render notCovered('node voltages')}
+              </div>{/if}
           </details>
         {/if}
         {#if (res.sizing?.ok && refRun?.design === 'sized') || blockPoints.length}
@@ -5129,7 +5451,7 @@
             <div class="gh">
               <span class="glabel">Operating points</span><span class="x"
                 >· {pointCount} {pointCount === 1 ? 'device' : 'devices'}</span
-              >
+              >{@render errorLine('here')}
             </div>
             <!-- The sheet's own device, where the design is sized: its full operating point. -->
             {#if res.sizing?.ok && refRun?.design === 'sized'}
@@ -5144,13 +5466,14 @@
          read as n-channel — and the verdict stands. -->
       <!-- The engine's own notes, one click away: the range-end notes, and the warnings that
            restate a finding the verdict and the rows already tell. -->
-      {#if rangeNotes.length || restatedWarnings.length || boundGroups.length}
+      {#if noteCount}
         <details class="swhy snotes-more" data-range-notes>
-          <summary
-            >notes · {rangeNotes.length + restatedWarnings.length + boundGroups.length}</summary
-          >
+          <summary>notes · {noteCount}</summary>
           {#each restatedWarnings as w, k (k)}<p class="pwarn">{w}</p>{/each}
           {#each rangeNotes as n, k (k)}<p class="pinfo">{n}</p>{/each}
+          {#each errorNotes as n, k (k)}<p class="pinfo" data-table-error-note>
+              {@html typeset(n)}
+            </p>{/each}
           {#each boundGroups as g (g.name)}{@const w = boundWords(g)}
             <p class="pinfo" data-bound-note>
               {w.who.split(' ')[0]}
@@ -5812,6 +6135,9 @@
     font-weight: 400;
     color: var(--faint);
   }
+  .gh .x[data-table-error-state] {
+    color: var(--muted);
+  }
   .glabel {
     font: var(--t-head);
     font-size: var(--head);
@@ -6237,8 +6563,13 @@
   }
   .sopgrid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, 5rem 6.5rem);
+    /* A value has room for its table error, which comes later, so no value moves then. */
+    grid-template-columns: repeat(auto-fill, 5rem minmax(10rem, 1fr));
     column-gap: var(--s-1);
+    grid-auto-flow: dense; /* the values after an open reason stay beside the one it explains */
+  }
+  .sopgrid :global(.terrwhy) {
+    grid-column: 1 / -1;
   }
   .sopv {
     font-family: var(--mono);
@@ -6251,7 +6582,8 @@
     font-family: var(--mono);
     white-space: nowrap;
   }
-  .swires .wfloat {
+  .swires .wfloat,
+  .swires .wnote {
     color: var(--muted);
   }
 
@@ -6322,6 +6654,12 @@
   }
   .rsworst.neg {
     color: var(--fail);
+  }
+  .within {
+    color: var(--near);
+  }
+  .rnoterow :global(.terrwhy) {
+    padding: 0;
   }
   @container (max-width: 40rem) {
     .srules td.rbar .bar {
@@ -6658,9 +6996,16 @@
     width: 0.9rem;
     height: 0;
   }
+  /* The text behind a sentence's "why" is set in from the sentences, so the next one reads apart. */
+  .stopwhy[open] {
+    margin-bottom: var(--s-1);
+  }
+  .stopwhy p {
+    padding-left: var(--s-4);
+  }
   .feas {
     margin: 0;
-    font-family: var(--mono);
+    font-family: var(--sans);
     font-size: calc(0.78rem * var(--text-scale));
     color: var(--muted);
   }

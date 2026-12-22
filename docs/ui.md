@@ -220,6 +220,9 @@ is `formatQuantity` and `formatDisplay` in `src/units/`, and `valueText` and `fi
   it looks like a unit. A value in `V/V` or `A/A` is a pure number.
 - A pure number uses an exponent only below 0.001 or from one million up, for example `2.5e-6`.
 - A gain with a display unit reads `23.52 dB`.
+- A number in `1/V` reads `9.002 /V` in a sentence or on a chart, and it has no prefix
+  (`valueWithUnit` in `labels.ts`). A unit alone reads `1/V`, for example in an axis title. A field
+  shows `12 1/V`, because you type and copy its text.
 - A field whose label gives the unit shows the number with its prefix only, for example `30 n`. In a
   field, `M` and `meg` mean mega, and `m` means milli.
 - On a linear axis, each tick uses the prefix of the largest tick, for example `0.85`, `0.9` and
@@ -285,6 +288,72 @@ can tell them apart without colour:
 - `.v-open` shows ? with a grey dashed border for an undetermined result, because the result is an
   open question and not a warning.
 - `.v-none` shows — for a result that the engine did not calculate.
+
+### The table error
+
+A device is usually read between two stored points of its table, so a number can be off by a small
+amount. A number whose estimated [table error](sheet-format.md#table-error) is over 1 % shows it
+(`ErrorMark.svelte`). For example, a gain reads `58.49 dB ± 0.1 dB / 49.54 dB`.
+
+Marks show in the check rows, the verdict sentence, the values, the operating points, the solved
+fields, the cards of the blocks, the corners and the Sizer. There, a number with no mark has an error
+of 1 % or less. These places have no marks:
+
+- The estimate does not cover the node voltages and the delivered currents. Their lines say
+  `table error not calculated`, and `why` gives the reason. A summary can't hold a `why`, so the one
+  for the node voltages is under the open list.
+- The charts, the map, the Sensitivity tab and the simplified circuit never show a table error, so a
+  missing mark says nothing there.
+
+A copied result writes the error as text, for example `± 1.1 % table error`.
+
+The mark follows its value and comes before the limit of a check. Its text obeys these rules
+(`errortext.ts`):
+
+- The error is in percent of the value. A value in dB has its error in dB.
+- An error that is larger than its value is in the unit of the value, for example
+  `1.997 fF ± 11 fF`. A percentage says little there, because even the sign of the value is not
+  certain. A value of zero follows the same rule.
+- It has at most two significant digits, and none past the last digit of the value.
+- No-break spaces join the sign, the number and the unit.
+- `≈` never marks a table error, because it marks a simplified circuit or a lesser form of a
+  definition.
+
+The mark is a button in `--muted` with a dotted underline (`.terr`). It opens its reason in place
+under the row (`ErrorReason.svelte`), and `aria-expanded` gives its state. The reason gives the size of
+the error, where most of it comes from, and what to add to the table. It names a transistor only when
+less than half of the error remains without it. It names none until that calculation ends. The last
+line says what the estimate keeps, because that decides which numbers have an error. A sheet keeps
+every width, so a typed gm/ID has an error. The Sizer keeps the two values that you type, so the width
+has one.
+
+A margin can be smaller than its own table error, so the table can't decide the check. The mark is
+then in `--near`, also where the error is under 1 %. The second line of the row says
+`margin +0.4 % is within its table error of 1.1 %`. When the row shows the worst corner, the margin
+and the error are of that corner, and the line gives the margin once:
+`worst +0.2 % at tt, CM_dc = 1 V, within its table error of 0.3 %`. The worst check and the corner
+table say it the same way. The margin has enough digits to read as the smaller of the two, so 1.6 % is
+not rounded to 2 % beside an error of 1.7 % (`withinTexts`). A check that passes this way reads `!`, as
+a near miss does. The verdict and the ✗ of a check that fails stay the same.
+
+The marks come after the numbers, because an estimate can take seconds. It runs in a worker of its
+own, so it never delays a result (`errorHost.svelte.ts`). These rules hold during that time:
+
+- A change of any input removes every mark, every open reason and every line about a margin at once.
+  An old mark never stays beside a new number.
+- The headings of the checks, the values and the operating points say `calculating table error`.
+  Without it, a missing mark would read as a small error. Over several conditions the heading of the
+  checks counts them, as in `2 of 5 conditions`.
+- The condition on the screen comes first. During a drag of a slider nothing starts.
+- When the calculation fails, the headings say `table error not calculated`, and `why` gives the
+  reason.
+
+What the estimate leaves out is a line in the notes of the sheet, and an open reason repeats it. It is
+not a data-quality warning, because the table is valid.
+
+The estimate for one transistor takes milliseconds, so the marks of the Sizer come with the result.
+Each field has a column beside it for the control that releases it or for its mark. The operating
+points also keep room for the marks, so every value stays in its column when they arrive.
 
 ### The sheet panel
 
@@ -387,6 +456,22 @@ lines. Leader lines run in lanes above the plot. When room is short, requirement
 lines first, and the other lines end in a tick mark. The chart hatches and labels each span that
 the engine did not calculate, so a gap never looks like a margin.
 
+The sentences under the chart come from one file (`sweepwords.ts`), and their reasons are clauses
+that the engine builds from the result. The first sentence says where the sheet is feasible, for
+example `The sheet is feasible for VD from 400 mV to 1.2 V.` A sentence for each edge inside the
+range then says what stops the design there. It names the requirements that fail, or the reason for
+no design, for example `Above 1.2 V, the device of this sheet is outside its table.` The marker
+`why` after a reason opens the text of the item that failed, with its fix. That text is set in from
+the sentences, and the next sentence starts on its own line.
+
+An edge is one point, but a hatched span, a gap or a count covers several. The text behind their
+`why` describes one of these points, so it starts with that point, for example `This is the reason
+at VD = 1.225 V.`
+
+If no value is feasible, the sentences name the requirement that fails at the most values, with its
+count. A hatched span gets a sentence of its own only where no edge beside it gives the reason. The
+caption of a named result gives each gap in its curve that the hatch does not cover.
+
 ### The map
 
 The map in the sheet panel shows one design for each pair of values of two parameters
@@ -397,9 +482,13 @@ the key under the map names that outline (`designCell`). No cell has the outline
 lies outside the plane. A click writes the two values of the cell into the sheet, and a line under
 the map then offers to undo that change.
 
-The caption under the map names each requirement that fails in a decided cell. An undetermined cell
-has no requirement known to fail, so it names none. When the plane has undetermined cells and no
-decided cell fails, the caption says both.
+The caption under the map names each requirement that fails in a cell. It then counts the cells with
+no design for each reason, for example `In 276 of the 441 cells, the engine found no solution for
+V_tail.` The marker `why` after a reason opens the text and the fix for one of those cells, and the
+text starts with the two values of that cell. The caption gives the three most common reasons. It
+then counts the cells of the others, and `why` lists those reasons with their counts. On a map of
+one result, the caption counts the cells where the result has no value. A hover over a cell also
+gives its reason and the fix.
 
 ### Viewer charts
 

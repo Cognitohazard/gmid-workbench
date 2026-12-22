@@ -786,6 +786,26 @@ export interface Verdict<V extends string = DesignVerdict> {
 }
 
 /**
+ * Why one sample of a sweep, or one cell of a map, has no design to measure: the failed items that
+ * its verdict rests on (Verdict.failed), where that verdict is undetermined, infeasible or no
+ * operating point. Its text is stopClause's and stopLines' (./describe.ts).
+ */
+export interface SampleStop {
+  readonly failed: Verdict['failed'];
+  /** In a sweep that sizes the design at one condition and checks it at another: the engine gives
+   *  no design where it sizes it, so it checked nothing. The items are those of that run. */
+  readonly unsized?: true;
+}
+
+/** Why a sample whose verdict is `v` has no design to measure; null where it has one. */
+export const stopOf = (v: Verdict<DesignVerdict | SizedVerdict> | undefined): SampleStop | null =>
+  v?.verdict === 'undetermined' ||
+  v?.verdict === 'infeasible' ||
+  v?.verdict === 'no-operating-point'
+    ? { failed: v.failed }
+    : null;
+
+/**
  * The causes a failed item may carry while its number is still in place, so that a reader may take
  * it: a design that rests on a level the sheet marks as assumed was calculated on that value. One
  * table, read by `hasNumber` alone.

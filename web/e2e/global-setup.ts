@@ -37,11 +37,16 @@ const VSB = { min: 0, max: 0.9, step: 0.05 };
 // flagged by QA, which is not what these tests are about.
 const COARSE = { vds: { min: 0.3, max: 1.2, step: 0.05 }, vsb: { min: 0, max: 0.9, step: 0.3 } };
 
+// The same device with few bias steps, for the tests of the table error: most numbers that it gives
+// between two of its steps are off by more than 1 %, and on the grids above few are.
+const FEW_STEPS = { vds: { min: 0, max: 1.2, step: 0.3 }, vsb: { min: 0, max: 0.9, step: 0.45 } };
+
 export default function globalSetup(): void {
   const demo = generateDemoDevice({ vds: VDS, vsb: VSB });
   writeFixture(demo, 'demo.mostab.csv');
   const coarse = generateDemoDevice(COARSE);
   writeFixture(coarse, 'demo-coarse.mostab.csv');
+  writeFixture(generateDemoDevice(FEW_STEPS), 'demo-few-steps.mostab.csv');
   // The same device characterized body-grounded only: three axes, so the bench shows ONE bias
   // slider. For the chart tests whose subject is that slider row, and for the sheet test about
   // a table that lacks a sweep: a sheet with every source at its body runs on it, and one that

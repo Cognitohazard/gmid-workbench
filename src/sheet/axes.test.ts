@@ -402,7 +402,7 @@ describe('operating axes — the corners of a claimed box, checked on the sized 
     // A reason is given only for a cell that is undetermined.
     map.verdicts.forEach((row, yi) =>
       row.forEach((v, xi) => {
-        if (v !== 'undetermined') expect(map.reasons[yi][xi]).toBeNull();
+        if (v !== 'undetermined') expect(map.stops[yi][xi]).toBeNull();
       }),
     );
     for (let yi = 0; yi < 3; yi++)

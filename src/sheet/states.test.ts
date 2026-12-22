@@ -520,6 +520,14 @@ group('the texts a reader sees, by the message standard', () => {
     expect(textOf(c).lines[0]).toBe('No value of V_tail in block bias makes CM_in equal to CM_dc.');
   });
 
+  it('two sides that read the same at an end by how far apart they are there', () => {
+    const c = noSolutionCause({ ...tail(), ...read([0, 1.7500479, 1.75], [0.9, 2.1, 1.75]) }, true);
+    const { lines } = textOf(c);
+    expect(lines).toContain('At the low end, CM_in is 48\u00a0µV above CM_dc.');
+    expect(lines).toContain('At the high end, CM_in is 2.1\u00a0V.');
+    expect(lines).toContain('CM_dc is 1.75\u00a0V.');
+  });
+
   it('a search with no solution in the range the sheet states, with the action', () => {
     const c = noSolutionCause(
       {

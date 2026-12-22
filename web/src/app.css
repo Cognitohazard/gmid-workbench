@@ -382,6 +382,44 @@ input[aria-invalid='true'] {
   color: var(--muted);
 }
 
+/* ---------- The table error beside a number, and the reason it opens (ErrorMark, ErrorReason). */
+.terr {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-family: var(--mono);
+  font-weight: 400;
+  color: var(--muted);
+  white-space: nowrap;
+  text-decoration: underline dotted;
+  text-underline-offset: 0.3em;
+  cursor: pointer;
+}
+/* In the verdict sentence the values are in the font of the sentence, and so is the mark. */
+.sverdict .terr {
+  font-family: inherit;
+}
+/* The margin of the check is smaller than its table error. */
+.terr.near {
+  color: var(--near);
+}
+.terrwhy {
+  max-width: 80ch;
+  padding: var(--s-0) 0 var(--s-1) var(--s-4);
+  font: var(--t-row);
+  font-size: calc(0.75rem * var(--text-scale));
+  line-height: 1.4;
+  color: var(--ink);
+  white-space: normal;
+}
+.terrwhy p {
+  margin: 0;
+}
+.terrwhy .q {
+  color: var(--muted);
+}
+
 /* The reason a committed field refused its entry, laid just under the field (eng.ts). */
 .field-reason {
   position: absolute;
