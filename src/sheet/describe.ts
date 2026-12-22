@@ -30,7 +30,7 @@ import type {
   DesignVerdict,
   DidNotSettleData,
   FailsData,
-  HeldVerdict,
+  SizedVerdict,
   Item,
   ItemRef,
   LimitData,
@@ -63,9 +63,9 @@ const valueOf = (d: { unit?: string }, x: number): string => quantityText(x, d.u
 const rangeOf = (d: { unit?: string }, lo: number, hi: number): string => rangeText(lo, hi, d.unit);
 
 /** How a message names a solved param: `solved param "x"`, or `held param "x"` for a node under a
- *  gate re-solved where the hardware is held. */
-export const searchWhat = (d: Pick<SearchData, 'held' | 'unknown'>): string =>
-  `${d.held ? 'held' : 'solved'} param "${d.unknown}"`;
+ *  gate re-solved in a corner check. */
+export const searchWhat = (d: Pick<SearchData, 'fromHold' | 'unknown'>): string =>
+  `${d.fromHold ? 'hold' : 'solved'} param "${d.unknown}"`;
 
 /** A relation as a message prints it: `lhs - (rhs)`. */
 const relationText = (d: SearchData): string =>
@@ -203,7 +203,7 @@ function noSolutionMessage(
     ? `the searched range ${rangeOf(d, lo.x, hi.x)} (${moved.join('; ')})`
     : rangeOf(d, lo.x, hi.x);
   const e = d.ended;
-  if (e.kind === 'held-flat')
+  if (e.kind === 'hold-flat')
     return (
       `${what} found no single solution in ${range}: ${d.relation.lhs} moves by ` +
       `${residualText(e.moves, relationUnit(d))} across it where ${d.unknown} alone accounts for ` +
@@ -260,7 +260,7 @@ function didNotSettleMessage(d: DidNotSettleData): string {
     const off = why.off.map((o) => d.members.find((m) => m.unknown === o.name) as SearchData);
     const first = off[0];
     return (
-      `${off.length > 1 ? 'solved params' : first.held ? 'held param' : 'solved param'} ` +
+      `${off.length > 1 ? 'solved params' : first.fromHold ? 'hold param' : 'solved param'} ` +
       `${nameList(off)} did not settle: read from the final evaluation, ` +
       why.off
         .map((o, i) => {
@@ -269,7 +269,7 @@ function didNotSettleMessage(d: DidNotSettleData): string {
           return (
             `${sideText(m.relation.lhs)} - (${sideText(m.relation.rhs)}) ${g === undefined ? 'does not evaluate' : `reads ${residualText(g, relationUnit(m))}`}` +
             ` against a tolerance of ${residualText(o.tolerance, relationUnit(m))} (its slope there times ` +
-            `${quantityText(why.tolRel * 1e6)} ppm of its range)`
+            `${quantityText(why.tolRel * 1e6)} ppm of its ${o.ofValue ? 'value' : 'range'})`
           );
         })
         .join('; ') +
@@ -519,12 +519,12 @@ export const CAUSE_NAMES: { readonly [C in CauseName]: string } = {
 };
 
 /** The word each verdict reads, in lower case as the item texts are: every design verdict, every
- *  verdict at a held point, and `not-calculated` for a range end or a block that has no verdict, as
- *  the engine did not calculate it. A design and a held point share the words `non-compliant` and
+ *  verdict at a checked point, and `not-calculated` for a range end or a block that has no verdict, as
+ *  the engine did not calculate it. A design and a checked point share the words `non-compliant` and
  *  `undetermined`. Every reader takes a verdict's word from here, and the words still open are
  *  changed here alone. */
 export const VERDICT_WORDS: Readonly<
-  Record<DesignVerdict | HeldVerdict | 'not-calculated', string>
+  Record<DesignVerdict | SizedVerdict | 'not-calculated', string>
 > = {
   feasible: 'feasible',
   'non-compliant': 'non-compliant',
@@ -536,7 +536,7 @@ export const VERDICT_WORDS: Readonly<
 };
 
 /** What an item that is withheld reads (the word of a verdict not calculated, VERDICT_WORDS), and
- *  what a held point or range end that was not run reads. */
+ *  what a checked point or range end that was not run reads. */
 export const WITHHELD_NAME = VERDICT_WORDS['not-calculated'];
 export const NOT_ASKED_NAME = 'not run';
 
@@ -901,8 +901,8 @@ const setLines = (d: SearchData, ref?: ItemRef): Line[] =>
 const givenLines = (d: SearchData): Line[] =>
   (d.given ?? []).map((o) =>
     o.start === 'simplified'
-      ? t`The engine held ${nameText(o.name)} at ${quantityText(o.value, o.unit)}, its value on the simplified circuit, during this search.`
-      : t`The engine held ${nameText(o.name)} at ${quantityText(o.value, o.unit)} during this search.`,
+      ? t`The engine kept ${nameText(o.name)} at ${quantityText(o.value, o.unit)}, its value on the simplified circuit, during this search.`
+      : t`The engine kept ${nameText(o.name)} at ${quantityText(o.value, o.unit)} during this search.`,
   );
 
 /** The words for a device quantity a proof names, by its key. */
@@ -1008,8 +1008,8 @@ function proofReasonLines(d: SearchData, r: ProofReason): Line[] {
       return [t`${ex(r.expr)} has no value at an end of the range.`];
     case 'unknown-name':
       return [t`The engine cannot follow ${nm(r.name)}.`];
-    case 'held':
-      return [t`The engine does not check the direction of a held value.`];
+    case 'hold':
+      return [t`The engine does not check the direction of a value that a hold sets.`];
     case 'range':
       return [t`The search did not cover the whole physical range of ${U}.`];
     case 'group':
@@ -1021,6 +1021,49 @@ function proofReasonLines(d: SearchData, r: ProofReason): Line[] {
           ];
     case 'earlier':
       return [t`The relation reads ${nm(r.name)}, which is not shown to have only one solution.`];
+    case 'landed': {
+      const N = nm(r.name);
+      switch (r.why) {
+        case 'tolerance':
+          return [
+            t`The relation reads ${N}, which the engine found within its search tolerance.`,
+            t`Within that tolerance the relation changes sign, so the engine could not exclude a root.`,
+          ];
+        case 'end':
+          return [
+            t`The relation reads ${N}, which the engine took at an end of its range by its tolerance.`,
+            t`The engine has no bracket around that root, so it could not exclude a root of the relation.`,
+          ];
+        case 'chain':
+          return [
+            t`The relation reads ${N}, whose own search read other values that the engine found.`,
+            t`The engine does not bound how far their search tolerance moves ${N}.`,
+          ];
+        case 'corner':
+          return [
+            t`At a value of ${N} within its search tolerance, a device is outside its table or not sized.`,
+          ];
+        case 'budget':
+          return [
+            t`The engine reached its calculation limit before it read ${N} at both ends of its search tolerance.`,
+          ];
+        case 'walk':
+          return [
+            t`The engine did not show which way the relation moves as ${U} and ${N} move within their ranges.`,
+            ...(r.walk ? proofReasonLines(d, r.walk) : []),
+          ];
+        case 'many':
+          return [
+            t`The relation reads ${N} and other values that the engine found, more than it checks at their search tolerance.`,
+          ];
+        case 'pair':
+          return [
+            t`The relation reads ${N}, which the engine found within its search tolerance.`,
+            t`The proof over a pair reads ${N} only where the engine found it, so it could not exclude a root.`,
+          ];
+      }
+      break;
+    }
     case 'block-search':
       return [t`The relation reads ${nm(r.name)}, which its block finds by a search of its own.`];
     case 'cycle':
@@ -1104,7 +1147,7 @@ function noSolutionText(
       t`${lhs} is ${quantityText(d.ends[0].lhs, relationUnit(d))} at both ends and at the middle of the range ${span}.`,
       advice(t`Change the constraint of ${U} so that it reads ${U}.`),
     ];
-  if (e.kind === 'held-flat')
+  if (e.kind === 'hold-flat')
     return [
       t`${lhs} does not change with ${U} ${span}.`,
       t`The hold on ${U} does not determine ${U}.`,
@@ -1198,7 +1241,7 @@ function didNotSettleText(d: DidNotSettleData, ref?: ItemRef): Line[] {
     const inner = linesOf(why.failure);
     return [
       ...pair,
-      t`One search found no solution while the engine held the others.`,
+      t`One search found no solution while the engine kept the others fixed.`,
       ...inner.slice(0, 1),
       ...simplificationLines(d, ref),
     ];
@@ -1564,11 +1607,11 @@ function notDeterminedText(d: NotDeterminedData, ref?: ItemRef): Line[] {
         ]),
       ];
     case 'operating-range':
-      if (d.unheld?.length && d.names.length)
+      if (d.unrecorded?.length && d.names.length)
         return [
           head,
-          t`Range end ${nm(d.names[0])} holds ${andLines(d.unheld.map((n) => [nm(n)]))} at the value of the design run.`,
-          t`The design run recorded no value for ${d.unheld.length > 1 ? 'them' : 'it'}.`,
+          t`Range end ${nm(d.names[0])} holds ${andLines(d.unrecorded.map((n) => [nm(n)]))} at the value of the design run.`,
+          t`The design run recorded no value for ${d.unrecorded.length > 1 ? 'them' : 'it'}.`,
         ];
       return [
         head,
@@ -1581,6 +1624,7 @@ function notDeterminedText(d: NotDeterminedData, ref?: ItemRef): Line[] {
     case 'cycle':
     case 'unresolved':
     case 'wiring':
+    case 'duplicate':
       return [head, ...(d.structure ?? []).flatMap(structureLines)];
     case 'netlist':
       // A selector its tables contradict, alone, opens with what is wrong rather than the
@@ -1640,6 +1684,10 @@ function structureFix(f: StructureFinding): Line {
       return f.relations.length > 2
         ? t`Remove one of ${names(f.relations, 'and')}, or write one of them in terms of the others.`
         : t`Remove ${names(f.relations, 'or')}, or write one of them in terms of the other.`;
+    case 'duplicate':
+      return (f.places?.length ?? 0) > 2
+        ? t`Keep one declaration of ${names(f.names, 'and')}, and remove or rename the others.`
+        : t`Keep one declaration of ${names(f.names, 'and')}, and remove or rename the other.`;
   }
 }
 
@@ -1667,6 +1715,11 @@ function structureLines(p: StructureFinding): Line[] {
           : t`${names} is defined in terms of itself.`;
       case 'wiring':
         return t`The wiring sets a node voltage on the loop through ${names} twice.`;
+      case 'duplicate': {
+        const at = p.places ?? [];
+        const count = at.length === 2 ? 'twice' : `${at.length} times`;
+        return t`The params list declares ${names} ${count}, at positions ${andList(at.map(String))}, so no one value is the value of ${names}.`;
+      }
     }
   })();
   // The loop's statements, on a line of their own: what closes it, and why no search can help.
@@ -1722,13 +1775,16 @@ function netlistLines(n: NetlistAbout, at: readonly string[] = []): Line[] {
         : [t`The wiring of ${part} is not well formed.`];
     case 'level-refused':
       return n.refused?.length
-        ? [t`Node ${wire} cannot be held at ${ex(n.level ?? '')}.`, ...refusedLines(n.refused)]
+        ? [
+            t`The sheet cannot impose ${ex(n.level ?? '')} on node ${wire}.`,
+            ...refusedLines(n.refused),
+          ]
         : [
             t`The sheet holds node ${wire} at ${ex(n.level ?? '')}, but a node voltage can read only numbers, specs and choices.`,
           ];
     case 'level-gate':
       return [
-        t`Node ${wire} cannot be held at ${ex(n.level ?? '')}, because that value holds only the gate of ${part}.`,
+        t`The sheet cannot impose ${ex(n.level ?? '')} on node ${wire}, because that value is an ideal bias for the gate of ${part} only.`,
       ];
     case 'other':
       return n.where
@@ -1802,7 +1858,7 @@ function selectorFix(n: NetlistAbout, at: readonly string[] = []): Line | undefi
  *  the hold keeps; where every reason is one of those, it is the whole of what to do. */
 function refusedLines(rs: readonly LevelRefusal[]): Line[] {
   const lines = rs.flatMap(refusalLines);
-  const onlyHeld = rs.every((r) => r.reason === 'class' && r.cls === 'held' && r.device);
+  const onlyHeld = rs.every((r) => r.reason === 'class' && r.cls === 'hold' && r.device);
   return onlyHeld
     ? lines
     : [...lines, t`Write the node voltage as a number, or from values marked independent.`];
@@ -1817,7 +1873,7 @@ function refusalClause(r: LevelRefusal): Line {
           return t`${nm(r.name)} is marked assumed`;
         case 'solved':
           return t`the engine solves ${nm(r.name)}`;
-        case 'held':
+        case 'hold':
           return t`the engine calculates ${nm(r.name)} again`;
         case 'unclassified':
           return t`${nm(r.name)} has no mark`;
@@ -1849,9 +1905,9 @@ function refusalLines(r: LevelRefusal): Line[] {
           return [
             t`The node voltage reads ${nm(r.name)}, which the engine solves, so it is derived.`,
           ];
-        case 'held':
+        case 'hold':
           return [
-            t`The node voltage reads ${nm(r.name)}, which the engine calculates again where the design is held, so it is derived.`,
+            t`The node voltage reads ${nm(r.name)}, which the engine calculates again in a corner check, so it is derived.`,
             // A hold that balances currents keeps no gate: no wire to hold instead.
             ...(r.device !== undefined
               ? [t`Hold the gate node of ${partName(r.device)} at the expression of its hold.`]
@@ -1875,7 +1931,7 @@ function refusalLines(r: LevelRefusal): Line[] {
     }
     case 'device':
       return [
-        t`The node voltage reads a quantity of ${partName(r.device)}, and a node voltage derived from a device is never held.`,
+        t`The node voltage reads a quantity of ${partName(r.device)}, and a node voltage derived from a device is never imposed.`,
       ];
     case 'equation':
       return [
@@ -2297,7 +2353,7 @@ function searchFix(
   const U = unknownName(d);
   if (d.ended.kind === 'flat') return t`Change ${relationName(d)} so that it reads ${U}.`;
   // A hold that reads its unknown too weakly to settle it: no one change is named by the data.
-  if (d.ended.kind === 'held-flat') return undefined;
+  if (d.ended.kind === 'hold-flat') return undefined;
   if (c.kind === 'no-solution') return undefined;
   const authors = d.stage === 'sheet' || d.range.from === 'author';
   const out = d.ends.find((e) => e.steppedOutside)?.steppedOutside;
@@ -2422,6 +2478,7 @@ function notDeterminedFix(d: NotDeterminedData, at: readonly string[] = []): Lin
     case 'cycle':
     case 'unresolved':
     case 'wiring':
+    case 'duplicate':
       return d.structure?.length === 1 ? structureFix(d.structure[0]) : undefined;
   }
 }
@@ -2543,7 +2600,7 @@ export const pointedAt = (r: ItemRef, design: readonly Item[]): Item | undefined
   );
 
 /** The clause every text that says the design point gives no design to run on is written with:
- *  a range end not calculated or not run, a held condition not run, and the condition issue. Given
+ *  a range end not calculated or not run, a checked condition not run, and the condition issue. Given
  *  the design point's items, it says what they show: that it has no design only where that is
  *  proved (its verdict is infeasible), else that it is undetermined. */
 export const noDesignClause = (design?: readonly Item[]): Line => {
@@ -2601,7 +2658,7 @@ export function designLine(i: Item): Line {
     // A level that cannot hold a wire: the level and wire, with its reason, or how many it has.
     const [first] = i.cause.data.netlist ?? [];
     if (first?.problem === 'level-refused' && first.refused?.length) {
-      const head = t`node ${nm(first.wires?.[0] ?? '')} cannot be held at ${ex(first.level ?? '')}`;
+      const head = t`the sheet cannot impose ${ex(first.level ?? '')} on node ${nm(first.wires?.[0] ?? '')}`;
       return first.refused.length > 1
         ? t`At the design point, ${head}, for ${String(first.refused.length)} reasons.`
         : t`At the design point, ${head}, because ${refusalClause(first.refused[0])}.`;
@@ -2674,8 +2731,8 @@ export function describe(
   { end, design, list }: DescribeOptions = {},
 ): FindingText {
   if (item.status === 'ok')
-    return item.attributes?.kind === 'held'
-      ? heldText(item, item.attributes)
+    return item.attributes?.kind === 'imposed'
+      ? imposedText(item, item.attributes)
       : item.attributes?.kind === 'search' && item.attributes.nested
         ? nestedText(item, item.attributes.nested)
         : finding('', []);
@@ -2718,8 +2775,8 @@ export function describe(
   return textOf(item.cause, rooted(item));
 }
 
-/** What an item the run held at a given value instead of solving reads. */
-export const HELD_NAME = 'held';
+/** What an item the run imposed at a given value instead of solving reads. */
+export const IMPOSED_NAME = 'imposed';
 
 /** What a solved param found in a pair by a search inside a search reads. */
 export const NESTED_NAME = 'nested search';
@@ -2733,11 +2790,11 @@ function nestedText(r: ItemRef, pair: { outer: string; inner: string }): Finding
   ]);
 }
 
-function heldText(r: ItemRef, a: Extract<Attributes, { kind: 'held' }>): FindingText {
+function imposedText(r: ItemRef, a: Extract<Attributes, { kind: 'imposed' }>): FindingText {
   const n = inBlock(r.name, r.path, { kind: r.kind, path: r.path, name: r.name });
   const relation = a.relation.field === 'solveFor' ? 'the equation' : 'the constraint';
-  return finding(HELD_NAME, [
-    t`${n} is held at ${quantityText(a.value, a.unit)}.`,
+  return finding(IMPOSED_NAME, [
+    t`${n} has the imposed value ${quantityText(a.value, a.unit)}.`,
     t`The engine did not check ${relation} of ${n} at this value.`,
   ]);
 }
@@ -2754,15 +2811,15 @@ export function verdictText(
   // A block's verdict names what it rests on by its path from the top, as describe does.
   const rooted = <R extends ItemRef>(r: R): R =>
     within.length ? { ...r, path: [...within, ...r.path] } : r;
-  const held = (v.held ?? []).map(rooted);
+  const held = (v.imposed ?? []).map(rooted);
   const lines: Line[] = [];
   if (held.length) {
     const names = andLines(held.map((r) => inBlock(r.name, r.path, r)));
     const are = held.length > 1 ? 'are' : 'is';
     lines.push(
       lead
-        ? t`The verdict is ${VERDICT_WORDS.undetermined}, because ${names} ${are} held and not solved.`
-        : t`${names} ${are} held and not solved.`,
+        ? t`The verdict is ${VERDICT_WORDS.undetermined}, because ${names} ${are} imposed and not solved.`
+        : t`${names} ${are} imposed and not solved.`,
     );
   }
   // An undetermined verdict gives one clause for each failed item it rests on: a range end's own
@@ -2916,9 +2973,9 @@ export function deviceProblemText(
   }
 }
 
-/** What a held point or range end that was not run is shown: its own word, and why. */
+/** What a checked point or range end that was not run is shown: its own word, and why. */
 export const notAskedText = (
-  what: 'range end' | 'held point',
+  what: 'range end' | 'checked point',
   name: string,
   design?: readonly Item[],
 ): FindingText =>
@@ -3035,8 +3092,8 @@ const readsDrainOutside = (x: unknown): boolean =>
       Object.values(x).some(readsDrainOutside)
     : false;
 
-/** A solved param by the path EvaluateOptions.pinned names it with. */
-const pinnedName = (key: string): Line => {
+/** A solved param by the path EvaluateOptions.imposed names it with. */
+const imposedName = (key: string): Line => {
   const parts = key.split('.');
   const name = parts.pop() as string;
   return inBlock(name, parts, { kind: 'search', path: parts, name });
@@ -3067,19 +3124,19 @@ export function simplifiedText(r: SimplifiedReport, opts: { tables?: boolean } =
     ? []
     : !from.length
       ? [
-          t`On the full circuit, each member of a group was held at the middle of its range until found.`,
+          t`On the full circuit, each member of a group was kept at the middle of its range until found.`,
         ]
       : !middle.length
         ? [
-            t`On the full circuit, each member of a group was held at its simplified value until it was found.`,
+            t`On the full circuit, each member of a group was kept at its simplified value until it was found.`,
           ]
         : [
             from.length > 1
-              ? t`On the full circuit, ${names(from)} were held at their simplified values until found.`
-              : t`On the full circuit, ${names(from)} was held at its simplified value until found.`,
+              ? t`On the full circuit, ${names(from)} were kept at their simplified values until found.`
+              : t`On the full circuit, ${names(from)} was kept at its simplified value until found.`,
             middle.length > 1
-              ? t`On the full circuit, ${names(middle)} were held at the middle of their ranges until found.`
-              : t`On the full circuit, ${names(middle)} was held at the middle of its range until found.`,
+              ? t`On the full circuit, ${names(middle)} were kept at the middle of their ranges until found.`
+              : t`On the full circuit, ${names(middle)} was kept at the middle of its range until found.`,
           ];
   // A device the full circuit cannot size at the simplified values sends every member to the
   // middle; the wires that refused some of them are then not why.
@@ -3091,7 +3148,7 @@ export function simplifiedText(r: SimplifiedReport, opts: { tables?: boolean } =
     for (const f of (st?.refused ?? []).filter((f) => st?.grouped.includes(f.name)))
       fromMiddle.push(
         t`On the simplified circuit, ${nm(f.name)} is ${quantityText(f.value, f.unit)}, ${f.side} node ${nm(f.wire)} at ${quantityText(f.at, f.unit)}.`,
-        t`The full circuit's wiring puts it ${f.side === 'below' ? 'above' : 'below'} that node, so it was held at the middle of its range.`,
+        t`The full circuit's wiring puts it ${f.side === 'below' ? 'above' : 'below'} that node, so it was kept at the middle of its range.`,
       );
   if (r.outcome === 'not-separated') {
     for (const g of r.together ?? [])
@@ -3124,7 +3181,7 @@ export function simplifiedText(r: SimplifiedReport, opts: { tables?: boolean } =
   if (r.outcome === 'found') {
     // A view that shows the values and the cost as tables (`tables`) leaves their sentences out.
     const values = Object.entries(opts.tables ? {} : r.values).map(
-      ([k, v]) => t`${pinnedName(k)} = ${quantityText(v, r.units?.[k])}`,
+      ([k, v]) => t`${imposedName(k)} = ${quantityText(v, r.units?.[k])}`,
     );
     // Three values to a line, so a sheet that solves many reads one sentence at a time.
     for (let k = 0; k < values.length; k += 3)

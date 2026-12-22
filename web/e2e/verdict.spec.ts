@@ -64,7 +64,7 @@ test('verdict looks: each verdict reads apart from the others without colour', a
   expect(new Set(looks.map((l) => l.glyph)).size).toBe(looks.length);
   // The not-calculated look is an em dash, never a bare minus a reader takes for a number.
   expect(looks[4].glyph).toBe('—');
-  // A held verdict shares the look of the design verdict beside it.
+  // A sized-design verdict shares the look of the design verdict beside it.
   const held = await page.evaluate(async () => {
     const m = await import('/src/verdict.ts');
     return [
@@ -101,10 +101,10 @@ test('verdict reason: a failed item of a block is told in its card, and the badg
   await loadDemo(page);
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, 'SC settling to OTA spec');
+  await pickSheet(sp, 'CS amp, current-source load');
   // A drain voltage the demo table does not hold (it ends at 1.2 V): block in's device is
   // outside its table.
-  const vds = sp.locator('.svar[data-param="vds_in"] .num');
+  const vds = sp.locator('.svar[data-param="V_out"] .num');
   await vds.fill('1.5');
   await vds.blur();
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');

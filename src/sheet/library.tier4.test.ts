@@ -182,7 +182,7 @@ const ahujaMargins = (gm1: number, gm2: number, gmc: number) => {
 
 /** The sheet sized on the shared table and then held on a second characterization of the same
  *  device with half the current and half the transconductance at every gate voltage. */
-const sizedAndHeld = (doc: SheetDoc): [SheetResult, SheetResult] => {
+const sizedAndChecked = (doc: SheetDoc): [SheetResult, SheetResult] => {
   const at = (t: DeviceTable, corner: string, temp: number): DeviceTable => ({
     ...t,
     id: { device: t.id.device, condition: { corner, temp } },
@@ -198,7 +198,7 @@ const sizedAndHeld = (doc: SheetDoc): [SheetResult, SheetResult] => {
     REFS,
     tt,
   );
-  expect([sized.design, held.design]).toEqual(['sized', 'held']);
+  expect([sized.design, held.design]).toEqual(['sized', 'checked']);
   expect([sized.state, held.state]).toEqual(['evaluated', 'evaluated']);
   if (sized.state !== 'evaluated' || held.state !== 'evaluated')
     throw new Error('a condition was not evaluated');
@@ -512,7 +512,7 @@ describe('tier4 goldens: Two-stage Miller OTA', () => {
     // second-stage load follow it there instead of being handed a current. The second stage
     // carries what its load delivers here, and its gate — the stage-1 output — moves with its own
     // device.
-    const [s, h] = sizedAndHeld(doc);
+    const [s, h] = sizedAndChecked(doc);
     for (const name of ['bias', 'tail', 'ld2', 'ld1', 's2', 'ld1o', 'ino', 'in'])
       expect([name, block(h, name).W]).toEqual([name, block(s, name).W]);
     expect(block(h, 'bias').id).toBe(I1);
@@ -547,16 +547,16 @@ describe('tier4 goldens: Two-stage Miller OTA', () => {
   });
 
   it('held at another condition, the split and the tail node land the same from any stored value', () => {
-    // Where the design is held the output-side device's gate-source voltage does depend on its
+    // In a corner check the output-side device's gate-source voltage does depend on its
     // current, so the split and the tail node depend on each other and are settled together by
     // repeated sweeps — and where they land must not depend on the stored value. Three stored
     // values, one answer to the last bit: the same share, the same tail node, the same verdict on
     // every hard check.
     const hard = (r: SheetResult): string[] =>
       r.checks.filter((c) => c.kind !== 'advisory').map((c) => `${c.id}:${c.status}`);
-    const [, even] = sizedAndHeld(doc);
+    const [, even] = sizedAndChecked(doc);
     for (const start of [0.3, 0.7]) {
-      const [, h] = sizedAndHeld(withParams(doc, { out_share: start }));
+      const [, h] = sizedAndChecked(withParams(doc, { out_share: start }));
       expect([start, h.values.out_share]).toEqual([start, even.values.out_share]);
       expect([start, h.values.V_tail]).toEqual([start, even.values.V_tail]);
       expect([start, hard(h)]).toEqual([start, hard(even)]);
@@ -686,7 +686,7 @@ describe('tier4 goldens: Two-stage OTA, cascode compensation', () => {
     // node, plus its gate-source voltage. The output-side cascode's source is solved until its
     // own gate lands on the same voltage, to the solve's microvolt.
     const gate = block(res, 'casc').bias!.vsb! + block(res, 'casc').vgs;
-    expect(relErr(res.held!.V_casc, gate)).toBeLessThan(1e-9);
+    expect(relErr(res.holdValues!.V_casc, gate)).toBeLessThan(1e-9);
     expect(block(res, 'casco').bias!.vsb! + block(res, 'casco').vgs).toBeCloseTo(gate, 5);
     const x = v.V1 - v.V_casco;
     expect(block(res, 'casco').bias!.vsb).toBeCloseTo(x, 9);
@@ -870,7 +870,7 @@ describe('tier4 goldens: Two-stage OTA, cascode compensation', () => {
     // diode-side cascode's node, the tail node, the split and the output-side cascode's node read
     // one another, and are settled together; the stage-1 output still balances, and the two
     // cascodes still share that gate.
-    const [s, h] = sizedAndHeld(doc);
+    const [s, h] = sizedAndChecked(doc);
     for (const name of ['bias', 'tail', 'ld2', 'ld1', 's2', 'ld1o', 'ino', 'in', 'casc', 'casco'])
       expect([name, block(h, name).W]).toEqual([name, block(s, name).W]);
     // The second stage carries what its load delivers at this condition, and the load follows its
@@ -879,7 +879,7 @@ describe('tier4 goldens: Two-stage OTA, cascode compensation', () => {
     expect(relErr(block(h, 'ld2').vgs, block(h, 'bias').vgs)).toBeLessThan(1e-12);
     const load = (VA05 + 0.9) / (VA05 + block(h, 'bias').vgs);
     expect(relErr(h.values.ld2__id / (K2 * I1) - 1, load - 1)).toBeLessThan(1e-2);
-    const gate = s.held!.V_casc;
+    const gate = s.holdValues!.V_casc;
     expect(block(h, 'casc').bias!.vsb! + block(h, 'casc').vgs).toBeCloseTo(gate, 5);
     expect(block(h, 'casco').bias!.vsb! + block(h, 'casco').vgs).toBeCloseTo(gate, 5);
     expect(h.values.V_casc).not.toBeCloseTo(s.values.V_casc, 3);
@@ -1001,7 +1001,7 @@ describe('tier4 goldens: Super source follower', () => {
   it('reports the input level the output node hangs under', () => {
     // The input device's gate is its source (the output, 0.3 V) plus its gate-source voltage:
     // 0.970063 V.
-    expect(relErr(res.held!.vds_fb, 0.3 + vgsIn)).toBeLessThan(1e-3);
+    expect(relErr(res.holdValues!.vds_fb, 0.3 + vgsIn)).toBeLessThan(1e-3);
   });
 
   it('the DC level shift is the input follower vgs', () => {
@@ -1175,7 +1175,7 @@ describe('tier4 goldens: Fully differential telescopic OTA', () => {
     expect(V_B - res.values.cascp__vgs).toBeCloseTo(res.values.cbp__V_c, 6);
     // Nothing holds either gate; the loads' gate is the common-mode loop's, which the sheet does
     // not draw, so it alone stays a port.
-    expect(res.held).toBeUndefined();
+    expect(res.holdValues).toBeUndefined();
     expect(doc.ports).toEqual(['vbp']);
     for (const wire of ['vcn', 'vcp']) expect([wire, wire in doc.levels!]).toEqual([wire, false]);
     expect(
@@ -1442,7 +1442,7 @@ describe('tier4 goldens: Fully differential two-stage OTA', () => {
     // there instead of being handed 20 µA; the load and the input device are handed half of
     // what it delivers at the tail node this condition leaves it. The stage-2 loads follow the
     // same gate, so the second stage is handed what they deliver there, not a typed number.
-    const [s, h] = sizedAndHeld(doc);
+    const [s, h] = sizedAndChecked(doc);
     for (const name of ['bias', 'tail', 'ld2', 's2', 'ld1', 'in'])
       expect([name, block(h, name).W]).toEqual([name, block(s, name).W]);
     expect(block(h, 'bias').id).toBe(I1);

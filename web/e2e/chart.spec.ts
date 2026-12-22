@@ -1024,7 +1024,7 @@ test('axis scale: a log request on non-positive data renders linear and drops th
   await expect(p0.locator('canvas')).toBeVisible();
   // And the note line says why, rather than only the axis title's hover.
   await expect(p0.locator('[data-scale-note]')).toHaveText(
-    /^⚠ Y is drawn on a linear scale: \d+ values are zero or negative$/,
+    /^! Y is drawn on a linear scale: \d+ values are zero or negative$/,
   );
 
   expect(errors).toEqual([]);

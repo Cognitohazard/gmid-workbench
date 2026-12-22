@@ -1,6 +1,14 @@
 # gm/ID Workbench
 
-gm/ID Workbench is a browser platform for the design of analog circuits from device characterization tables. A simulator makes the tables one time for each process. After that, the design loop needs no simulator, and the designer uses simulation only for the final confirmation. The designer writes a design as equations and decisions about device quantities from those tables. Before the engine evaluates a design, it checks that the design is fully determined. A design can contain smaller designs, so you can build a library of analog blocks on the platform.
+gm/ID Workbench is a browser platform for the design of analog circuits from device characterization tables.
+
+Designers can already do much of analog design with hand equations, especially small-signal design. Simple hand models of a transistor do not match modern processes. So the designer writes each equation in its most general form, with quantities that a device exposes, such as gm, gds and capacitance. The designer does not expand these quantities into a device model. Their values come from lookup tables, which a simulator makes one time for each process. The designer decides what each equation includes.
+
+The designer writes a design as a sheet, which holds equations and decisions about device quantities. Before the engine evaluates a sheet, it checks that the design is fully determined. The engine then calculates the design forward, from the targets and choices of the designer to the sizes and the results. It evaluates each equation in the direction that the designer wrote it. It samples nothing at random, so each number follows from the sheet and the tables. Sometimes a value depends on itself. The designer then marks it as solved, and the engine searches a range for it. When several such values depend on one another, the engine can repeat the searches a fixed number of times.
+
+The design loop needs no simulator, and the designer uses simulation only for the final confirmation. A design can contain smaller designs, so you can build a library of analog blocks on the platform.
+
+A further aim is mostly not built. It is to prove from the equations and the device trends what a design can and cannot achieve. The designer then does not need a sweep to find out.
 
 The app also contains a gm/ID characterization viewer for data from any simulator, an expression and lookup engine, and a transistor-sizing tool. The app runs fully in the browser. It ships as a hosted static site and as one self-contained HTML file for offline or air-gapped use.
 
@@ -31,15 +39,9 @@ Tools (`tools/`, no system numpy):
 - `uv run --with numpy python3 tools/medwatt2mostab.py --trust-pickle <file.npz> -o out/` — converts a medwatt or mosplot `.npz` file to mostab CSV
 - `uv run --with numpy python3 tools/test_medwatt2mostab.py` — the self-test of the converter
 
-Web work is done only when all of these are true:
+A UI change follows `docs/ui.md`, the list of the decisions about the user interface. A new UI decision updates that file in the same pull request.
 
-- The core tests pass.
-- `npm run typecheck`, `npm run lint` and `npm run format:check` are clean.
-- `svelte-check` is clean.
-- The whole e2e suite passes.
-- The offline build succeeds.
-
-`CONTRIBUTING.md` gives the steps that bring a change to `main`. These steps include the local checks, the review, the CI tiers and the integration batches. Follow them.
+`CONTRIBUTING.md` gives the steps that bring a change to `main`. These steps include the local checks and the browser tests that the author runs, the review, the CI tiers and the integration batches. Follow them.
 
 ## Layout
 
@@ -57,6 +59,21 @@ Web work is done only when all of these are true:
 - `series/` — prepares families of curves for charts. `demo/` — synthetic EKV device. `units/` — engineering notation
 
 `web/src/` has `App.svelte`, the main layout of the app, and `chart.ts`, the uPlot `ChartAdapter` that the project owns.
+
+## Where each kind of fact is written
+
+Each kind of fact is written in one file. Other files link to that file and do not repeat the fact, because a copy can drift from the original. When you add a fact, put it in the file for its kind:
+
+- `README.md` — the vision and the planned tool, for a circuit designer
+- `CLAUDE.md` — the architecture rules and the writing rules
+- `CONTRIBUTING.md` — the checks, the reviews and the CI runs that bring a change to `main`
+- `docs/sheet-format.md` — how to write each key of a sheet, and what the engine does with it
+- `docs/terms.md` — the meaning of each project term, with its word on the screen and its key in the sheet file
+- `docs/ui.md` — the decisions about the user interface, the design language and the rules for text on the screen
+- `docs/mostab-format.md` — the CSV format of the device tables
+- `src/namespace.ts` — the one definition of each derived quantity
+
+The calls, the rulings, the roadmap and the known faults are on the private direction page. The reasons for each decision are on the private tour. Neither page is in the repository, so a committed file never repeats what they hold.
 
 ## Architecture rules (do not break these)
 
@@ -80,8 +97,9 @@ Web work is done only when all of these are true:
     - Non-compliant means that a requirement fails, whatever is still unknown.
     - Infeasible means that the engine proved that no design exists.
     - Undetermined means that the engine found no design and did not prove that none exists. The result gives the reason.
-  - A held design is a design with fixed sizes. The engine checks it at a different condition, for example at a process corner or at an end of its operating range. Its verdict is compliant, non-compliant, no operating point (proved) or undetermined. Compliant means that each requirement is satisfied at that condition.
-  - Requirements combine by three-valued logic, in which each requirement is satisfied, fails or is unknown. A held solved value comes first. A caller holds it at a given value instead of searching for it, and the result says that it is held. The verdict is then undetermined even when a requirement fails, because the values are not at a design that the engine solved. Otherwise, if one requirement fails, it decides the verdict. If the engine cannot evaluate a requirement, the verdict is undetermined, unless a different requirement fails.
+  - A sized design is a design with fixed sizes. A corner check evaluates it at a different condition, for example at a process corner or at an end of its operating range. Its verdict is compliant, non-compliant, no operating point (proved) or undetermined. Compliant means that each requirement is satisfied at that condition.
+  - Requirements combine by three-valued logic, in which each requirement is satisfied, fails or is unknown. If one requirement fails, it decides the verdict. If the engine cannot evaluate a requirement, the verdict is undetermined, unless a different requirement fails.
+  - An imposed value comes before the requirements. It is a value that a script gives to a solved parameter, so the engine takes it as given and does not search for it. The verdict is then undetermined even when a requirement fails, because the values are not at a design that the engine solved.
 
   The lookup tables keep the engine in this scope, because the engine reads device behaviour from no other source.
 
@@ -122,7 +140,7 @@ Web work is done only when all of these are true:
 
 ## Writing for a reader with no context
 
-Write each document, comment, commit message and message to another agent for a capable reader who knows the field but not this project or its history. Each sentence must give that reader something that they need and do not already know.
+These rules cover each document, comment, commit message, pull request, private page and text on the screen. They also cover each reply, question and message to the maintainer or to another agent. Text on the screen also follows `docs/ui.md`. Write each of them for a capable reader who knows the field but not this project or its history. Each sentence must give that reader something that they need and do not already know.
 
 - State what is true now. Do not compare it with an earlier version, ruling or wording, because the reader never saw them. A ruling keeps its date, but it states its content without the history behind it.
 - State what happens. Write a negative only when it forbids an action that a contributor could plausibly take, or corrects a belief that the reader could plausibly hold.
@@ -135,6 +153,7 @@ Make the text sound like a person who explains the work to a colleague:
 - Write full sentences that follow from one another. Do not put a list of fragments after a colon or a dash. A reference list, such as a list of commands or files, can use short fragments.
 - Join a claim to its reason with "because" or "so". The reader then knows why a rule exists and can apply it to a new case.
 - Use plain verbs, such as runs, checks and reports. Do not change a verb into a noun, as in "performs the evaluation of".
+- Do not write about the app, the engine or the project as if it were a person. It has no wishes, knowledge, habits or feelings, so do not write "the engine wants", "the app knows" or "why it works this way". A heading names its topic in plain technical words, for example "Design principles".
 - Give an example or a number when a general statement leaves the reader to guess.
 - Write "you" when you tell the reader what to do.
 - Say plainly, in one sentence, what is not known or not tested.
@@ -157,11 +176,15 @@ Where the field has a standard term, use it, for example Kirchhoff's current law
 
 The names of competitors or libraries are correct when they identify real artifacts, for example "mostab format" or "medwatt `.npz`".
 
+Public text names no person and links to no private page, because commits and pull requests stay public after the work ends. Leave out personal names, links to claude.ai sessions, projects and private pages, and the attribution lines and trailers that a tool adds by default. The repository's `.claude/settings.json` turns off the commit trailer, the pull request line and the session link that Claude Code adds.
+
 ## Project tour (the page that the maintainer reads)
 
 The maintainer reads this project through a guided tour of its _decisions_. The source of the tour is `[.claude/artifacts/project_tour.html]`. The tour is a private page, and its address is in `[.claude/artifacts/project_tour.url]`. Git ignores that file, but this file is public. To publish the tour again, give that address as `url` to the Artifact tool, so that the page keeps its address. If you publish without the address, the tool makes a new URL, and the page that the maintainer has open no longer gets updates.
 
-The layout of the tour will change, because it is a live document. It has four tabs. They are the tour (the entries, in order), the calls, the changelog (the state of the bench, the batch log and the rulings) and the roadmap. Put batch lines, gate chips and notes about the measured state on the changelog tab, never at the top of the tour. A link to an anchor in a tab opens that tab.
+The layout of the tour will change, because it is a live document. It has two tabs. They are the tour (the entries, in order) and the changelog (the state of the bench and the batch log). Put batch lines, gate chips and notes about the measured state on the changelog tab, never at the top of the tour. A link to an anchor in a tab opens that tab.
+
+The calls, the rulings and the roadmap are on the direction page. The direction page is a private document, and its address is in `[.claude/artifacts/direction.url]`. Git ignores that file too. The maintainer decides each call on the direction page.
 
 These things must not change:
 
@@ -170,8 +193,8 @@ These things must not change:
 - **The entries are in order.** Each entry has a link to the next one. A new reader does not know where to click, so the order leads them through the decisions.
 - **The code is correct when the tour disagrees with it.** Fix the tour, not the code.
 - **The font shows what the maintainer can overrule.** Text in monospace is a fact that a machine can check. Text in serif is a judgement, and the maintainer can overrule it.
-- **`#calls` is where the maintainer decides.** Put only calls about the design, vision and direction of the app there. Each call states the decision and the position that applies now. The position in force applies until the maintainer rules on the call. When the maintainer rules on a call, delete its block, and record the decision in a commit message or a plan doc. Refer to that section by its `#calls` anchor, never by its number.
-- **Implementation calls are yours.** When in doubt, select the more correct, honest and future-proof option that follows best practice. Record an implementation call in a plan doc or in the commit that implements it, never on the page.
+- **The calls on the direction page are where the maintainer decides.** Put only calls about the design, vision and direction of the app there. Each call states the decision and the position that applies now. The position in force applies until the maintainer rules on the call. When the maintainer rules on a call, delete its block, and record the ruling with the rulings on the direction page. Refer to the section of calls by its heading, never by its number.
+- **Implementation calls are yours.** When in doubt, select the more correct, honest and future-proof option that follows best practice. Record an implementation call in a plan doc or in the commit that implements it, never on the tour or the direction page.
 
 **Update the tour when you finish a batch of commits, not after each commit.** Do it after the review and the test gate, and before you report that the work is done. Update it when the batch changed a doctrine, a contract, a headline number or the list of known faults. A batch of small fixes needs no update. To see if the tour is out of date, run this command:
 

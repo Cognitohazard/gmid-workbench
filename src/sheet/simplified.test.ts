@@ -283,7 +283,7 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
     ]);
     expect(r.blocks!.find((b) => b.name === 'tail')!.simplification?.read?.vds).toBe(0.7);
     // A run that solves no simplified circuit says nothing of how it would read a device.
-    const held = evaluateSheet(withVx('0.7'), tableOf(), undefined, { held: true });
+    const held = evaluateSheet(withVx('0.7'), tableOf(), undefined, { cornerCheck: true });
     expect(held.simplified).toBeUndefined();
     expect(held.blocks!.some((b) => b.simplification !== undefined)).toBe(false);
     expect(simplifiedText(r.simplified!).lines).toContain(
@@ -435,7 +435,7 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
     const doc = { ...fiveT(), simplifications: BARE };
     const r = runSheet(doc, tableOf(), undefined, REFS);
     const held = evaluateSheet(resolved(doc), tableOf(), undefined, {
-      pinned: solvedValuesIn(doc, r),
+      imposed: solvedValuesIn(doc, r),
     });
     expect(held.simplified).toBeUndefined();
   });
@@ -770,7 +770,7 @@ describe.each(DEVICES)(
             cause: { ...tail.cause, data: { ...tail.cause.data, given } },
           };
           expect(describeItem(held).lines).toContain(
-            'The engine held mir_err at 0, its value on the simplified circuit, during this search.',
+            'The engine kept mir_err at 0, its value on the simplified circuit, during this search.',
           );
         }
       }
@@ -807,16 +807,16 @@ describe('the full circuit held at the simplified values, where its wiring allow
     const lines = simplifiedText(r.simplified!).lines;
     // V_a and V_b are searched alone on the full circuit, so no sentence says they were held.
     expect(lines).toContain(
-      'On the full circuit, V_br and out_share were held at their simplified values until found.',
+      'On the full circuit, V_br and out_share were kept at their simplified values until found.',
     );
     expect(lines).toContain(
-      'On the full circuit, V_tail and V_ar were held at the middle of their ranges until found.',
+      'On the full circuit, V_tail and V_ar were kept at the middle of their ranges until found.',
     );
     expect(lines).toContain(
       'On the simplified circuit, V_ar is 0.524\u00a0V, below node tail at 0.557\u00a0V.',
     );
     expect(lines).toContain(
-      "The full circuit's wiring puts it above that node, so it was held at the middle of its range.",
+      "The full circuit's wiring puts it above that node, so it was kept at the middle of its range.",
     );
     expect(lines).not.toContain(
       'On the simplified circuit, V_a is 0.524\u00a0V, below node tail at 0.557\u00a0V.',
@@ -841,7 +841,7 @@ describe('the full circuit held at the simplified values, where its wiring allow
       'The simplified values were not used, since the full circuit cannot size transistor in at them.',
     );
     expect(lines).toContain(
-      'On the full circuit, each member of a group was held at the middle of its range until found.',
+      'On the full circuit, each member of a group was kept at the middle of its range until found.',
     );
     for (const l of simplifiedText(r.simplified!).segments)
       expect(standardProblems(l), lineText(l)).toEqual([]);
@@ -886,7 +886,7 @@ describe('the full circuit held at the simplified values, where its wiring allow
 
 describe('a solved value near zero on the simplified circuit', () => {
   /** One device, its current solved so that its transconductance is `gm`, over a current range
-   *  wide enough that the search's tolerance is larger than the root. */
+   *  wide enough that 1e-6 of its span (1 nA) is larger than the root. */
   const current = (gm: string): SheetDoc => ({
     title: 'a small current',
     polarity: 'n',
@@ -914,12 +914,13 @@ describe('a solved value near zero on the simplified circuit', () => {
     const item = s.items.find((i) => i.kind === 'search' && i.name === 'I')!;
     const landed =
       item.status === 'ok' && item.attributes?.kind === 'search' && item.attributes.value;
-    // The root is about 6e-9 / 12, below the search's tolerance of 1e-6 times its range.
-    expect(landed).toBeCloseTo(5e-10, 11);
+    // The root is 6e-9 / 12 = 500 pA, below 1e-6 of the span of the range. The range stays clear
+    // of zero, so the search resolves the root to 1e-6 of its own value.
+    expect(Math.abs((landed as number) / 5e-10 - 1)).toBeLessThanOrEqual(1e-6);
     expect(landed).toBeLessThan(1e-6 * (1e-3 - 1e-12));
     // Zero is no current the range holds, so the report shows the root as found.
     expect(s.values.I).toBe(landed);
-    expect(simplifiedText(s).lines).toContain('The simplified circuit has I = 501\u00a0pA.');
+    expect(simplifiedText(s).lines).toContain('The simplified circuit has I = 500\u00a0pA.');
     // The full circuit starts from that root and sizes the device there; every relation holds.
     expect(s.start?.from).toEqual(['I']);
     expect(s.unread).toBeUndefined();

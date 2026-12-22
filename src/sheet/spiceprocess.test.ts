@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { spiceProcessCard, spiceProcessOf } from './spiceprocess';
-import { sizedNetlist, spiceText, type NetlistDevice } from './spice';
+import { sizedNetlist, spiceText, type NetlistDevice, type SizedNetlist } from './spice';
 import { resolveSheetRefs, runSheet } from './index';
 import { REFS, sheet, table } from './library.fixtures';
 
@@ -33,16 +33,17 @@ describe('the process forms match the deck builder', () => {
       'sky130_fd_pr__nfet_01v8',
       1e-6,
       0.15e-6,
+      1,
     );
-    expect(card.join(' ')).toBe('XM1 d g 0 b sky130_fd_pr__nfet_01v8 L=0.15 W=1 nf=1');
-    expect(DECKS).toContain(`"${card.join(' ')}"`);
+    expect(card.join(' ')).toBe('XM1 d g 0 b sky130_fd_pr__nfet_01v8 L=0.15 W=1 nf=1 m=1');
+    expect(DECKS).toContain(`"${card.slice(0, -1).join(' ')}"`);
   });
 
   it('writes the transistor card the builder’s self-test asserts, gf180mcu in u-suffixed microns', () => {
     const gf = spiceProcessOf('gf180mcu')!;
-    const card = spiceProcessCard(gf, 'M1', ['d', 'g', '0', 'b'], 'nfet_03v3', 10e-6, 0.28e-6);
-    expect(card.join(' ')).toBe('XM1 d g 0 b nfet_03v3 L=0.28u W=10u nf=1');
-    expect(DECKS).toContain(`"${card.join(' ')}"`);
+    const card = spiceProcessCard(gf, 'M1', ['d', 'g', '0', 'b'], 'nfet_03v3', 10e-6, 0.28e-6, 1);
+    expect(card.join(' ')).toBe('XM1 d g 0 b nfet_03v3 L=0.28u W=10u nf=1 m=1');
+    expect(DECKS).toContain(`"${card.slice(0, -1).join(' ')}"`);
   });
 
   it('loads the models with the lines the builder writes, under the same directory', () => {
@@ -105,6 +106,7 @@ describe('a netlist written in a process’s form', () => {
         `L=${Number((d.L! * 1e6).toPrecision(6))}`,
         `W=${Number((d.W! * 1e6).toPrecision(6))}`,
         'nf=1',
+        'm=1',
       ]);
     }
     expect(text).not.toMatch(/^M/m);
@@ -160,5 +162,86 @@ describe('a netlist written in a process’s form', () => {
     expect(head((d) => (d.polarity === 'p' ? 'gf180mcu' : 'sky130'))).toContain(
       'process: the tables declare more than one (sky130A, gf180mcuD)',
     );
+  });
+});
+
+describe('each transistor as copies of its table’s width', () => {
+  // Three widths on one table width: the table width, ten times it, and 7.3 times it, which is not
+  // a whole multiple and is written as 7 copies of 1.0429 times the table width.
+  const doc = resolveSheetRefs(sheet('otas/five-transistor-ota.json'), REFS).doc;
+  const five = sizedNetlist(doc, runSheet(doc, table));
+  const on = (W0: number, W0known = true): SizedNetlist => ({
+    ...five,
+    devices: five.devices.slice(0, 3).map((d, i) => ({
+      ...d,
+      W: [1, 10, 7.3][i] * W0,
+      ...(W0known ? { W0 } : { W0: undefined }),
+    })),
+    elements: [],
+    levels: [],
+    ports: [],
+    feedback: [],
+  });
+  const cardLines = (text: string): string[] =>
+    text
+      .split('\n')
+      .filter((l) => /^[XM]/.test(l))
+      .map((l) => l.split(/\s+/).join(' '));
+
+  it('writes sky130 cards in bare microns with m copies of the 1 um table width', () => {
+    const text = spiceText(on(1e-6), {
+      model: () => 'sky130_fd_pr__nfet_01v8',
+      pdk: () => 'sky130',
+    });
+    expect(cardLines(text)).toEqual([
+      'XMbias vbn vbn 0 0 sky130_fd_pr__nfet_01v8 L=0.5 W=1 nf=1 m=1',
+      'XMtail tail vbn 0 0 sky130_fd_pr__nfet_01v8 L=0.5 W=1 nf=1 m=10',
+      'XMin out vinn tail 0 sky130_fd_pr__nfet_01v8 L=0.5 W=1.04286 nf=1 m=7',
+    ]);
+    expect(text).toContain(
+      '* widths: each transistor is m copies in parallel (m=). The table (# W:) scales',
+    );
+  });
+
+  it('writes gf180mcu cards in u-suffixed microns with m copies of the 10 um table width', () => {
+    const text = spiceText(on(10e-6), { model: () => 'nfet_03v3', pdk: () => 'gf180mcu' });
+    expect(cardLines(text)).toEqual([
+      'XMbias vbn vbn 0 0 nfet_03v3 L=0.5u W=10u nf=1 m=1',
+      'XMtail tail vbn 0 0 nfet_03v3 L=0.5u W=10u nf=1 m=10',
+      'XMin out vinn tail 0 nfet_03v3 L=0.5u W=10.4286u nf=1 m=7',
+    ]);
+  });
+
+  it('writes generic M cards with m for a process the export does not know', () => {
+    expect(cardLines(spiceText(on(2e-6)))).toEqual([
+      'Mbias vbn vbn 0 0 nmos W=2u L=0.5u m=1',
+      'Mtail tail vbn 0 0 nmos W=2u L=0.5u m=10',
+      'Min out vinn tail 0 nmos W=2.08571u L=0.5u m=7',
+    ]);
+  });
+
+  it('writes one device of the full width where the table width is not known, and says so', () => {
+    const text = spiceText(on(1e-6, false));
+    expect(cardLines(text)).toEqual([
+      'Mbias vbn vbn 0 0 nmos W=1u L=0.5u m=1',
+      'Mtail tail vbn 0 0 nmos W=10u L=0.5u m=1',
+      'Min out vinn tail 0 nmos W=7.3u L=0.5u m=1',
+    ]);
+    expect(text).toContain('* the table width of bias, tail, in is not known, so each is one');
+  });
+
+  it('writes one narrow copy below the table width, and rounds at half a table width', () => {
+    const net = on(1e-6);
+    const ws = [0.3e-6, 1.49e-6, 1.5e-6];
+    const text = spiceText({ ...net, devices: net.devices.map((d, i) => ({ ...d, W: ws[i] })) });
+    expect(cardLines(text)).toEqual([
+      'Mbias vbn vbn 0 0 nmos W=0.3u L=0.5u m=1',
+      'Mtail tail vbn 0 0 nmos W=1.49u L=0.5u m=1',
+      'Min out vinn tail 0 nmos W=0.75u L=0.5u m=2',
+    ]);
+  });
+
+  it('carries the width the run sized against from the table', () => {
+    expect(five.devices.every((d) => d.W0 === table.meta.W)).toBe(true);
   });
 });

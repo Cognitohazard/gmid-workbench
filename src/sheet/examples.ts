@@ -396,7 +396,7 @@ const NMOS_CASCODE: SheetDoc = {
       note:
         'the node between the two devices: the input drain and the cascode source. Stated at ' +
         'this design point; the cascode gate bias (this node plus its gate-source voltage) is ' +
-        'what stays put where the design is held, and the node is re-solved under it',
+        'what stays put in a corner check, and the node is re-solved under it',
       hold: 'V_x + vgs',
     },
   ],

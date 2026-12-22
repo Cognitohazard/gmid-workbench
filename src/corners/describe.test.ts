@@ -22,7 +22,7 @@ import {
   conditionNote,
   conditionWords,
   endCountText,
-  heldPointsText,
+  checkedPointsText,
   issueFindings,
   pointText,
   tightestText,
@@ -63,7 +63,9 @@ const read = (lines: readonly Line[]): string[] =>
 const lines = (s: Said): string[] => read(s.lines);
 const notes = (s: Said): string[] => read(s.notes);
 
-const counts = (c: Partial<ConditionAggregate['heldPoints']>): ConditionAggregate['heldPoints'] => {
+const counts = (
+  c: Partial<ConditionAggregate['checkedPoints']>,
+): ConditionAggregate['checkedPoints'] => {
   const full = {
     compliant: 0,
     nonCompliant: 0,
@@ -125,27 +127,28 @@ group('the condition in words, and its note', () => {
 });
 
 group('the held-point counts', () => {
-  const sentence = (c: Partial<ConditionAggregate['heldPoints']>) =>
-    read(heldPointsText(counts(c)).lines);
-  const chip = (c: Partial<ConditionAggregate['heldPoints']>) => heldPointsText(counts(c)).chip;
+  const sentence = (c: Partial<ConditionAggregate['checkedPoints']>) =>
+    read(checkedPointsText(counts(c)).lines);
+  const chip = (c: Partial<ConditionAggregate['checkedPoints']>) =>
+    checkedPointsText(counts(c)).chip;
 
   it('reads every count present in one sentence, the first with its total', () => {
     expect(sentence({ compliant: 3, nonCompliant: 1, undetermined: 1 })).toEqual([
-      'The held design is compliant at 3 of 5 points, non-compliant at 1 and undetermined at 1.',
+      'The sized design is compliant at 3 of 5 points, non-compliant at 1 and undetermined at 1.',
     ]);
     expect(sentence({ compliant: 3, noOperatingPoint: 2 })).toEqual([
-      'The held design is compliant at 3 of 5 points and has no operating point at 2.',
+      'The sized design is compliant at 3 of 5 points and has no operating point at 2.',
     ]);
-    expect(sentence({ compliant: 5 })).toEqual(['The held design is compliant at all 5 points.']);
+    expect(sentence({ compliant: 5 })).toEqual(['The sized design is compliant at all 5 points.']);
     expect(sentence({ nonCompliant: 3, undetermined: 2 })).toEqual([
-      'The held design is non-compliant at 3 of 5 points and undetermined at 2.',
+      'The sized design is non-compliant at 3 of 5 points and undetermined at 2.',
     ]);
     expect(sentence({ compliant: 3, notCalculated: 2 })).toEqual([
-      'The held design is compliant at 3 of 5 points.',
+      'The sized design is compliant at 3 of 5 points.',
       'The engine did not calculate 2 points.',
     ]);
     expect(sentence({ notCalculated: 5 })).toEqual([
-      'The engine did not calculate the held design at any of the 5 points.',
+      'The engine did not calculate the sized design at any of the 5 points.',
     ]);
     expect(sentence({ compliant: 1 })).toEqual([]);
   });
@@ -193,12 +196,12 @@ group('one point', () => {
   const text = (run: ConditionRun, index: number) =>
     lines(pointText({ run, index, device, doc: ranged() }));
 
-  it('reads the sized design where the engine sized it, and the held design at its centre', () => {
+  it('reads the sized design where the engine sized it, and the sized design at its centre', () => {
     expect(text(sized, 0)).toEqual([
       'The engine sized the design at tt\u00a0·\u00a027\u00a0°C.',
       'The design is feasible there.',
     ]);
-    expect(text(held, 0)).toEqual(['The held design is compliant at ss\u00a0·\u00a0125\u00a0°C.']);
+    expect(text(held, 0)).toEqual(['The sized design is compliant at ss\u00a0·\u00a0125\u00a0°C.']);
   });
 
   it('gives the sized design its reason after the place', () => {
@@ -231,14 +234,14 @@ group('one point', () => {
     expect(rest[0]).toMatch(/^The design is undetermined there, because .+\.$/);
   });
 
-  it('reads a range end in two sentences: what it sets, then the held design there', () => {
+  it('reads a range end in two sentences: what it sets, then the sized design there', () => {
     expect(text(held, 1)).toEqual([
       'At ss\u00a0·\u00a0125\u00a0°C, range end lo sets T to 3\u00a0V.',
-      'The held design is non-compliant there, because floor fails.',
+      'The sized design is non-compliant there, because floor fails.',
     ]);
     expect(text(held, 2)).toEqual([
       'At ss\u00a0·\u00a0125\u00a0°C, range end hi sets T to 7\u00a0V.',
-      'The held design is compliant there.',
+      'The sized design is compliant there.',
     ]);
   });
 
@@ -249,10 +252,10 @@ group('one point', () => {
     ]);
   });
 
-  it('reads a held condition with no design to hold', () => {
+  it('reads a checked condition with no design to hold', () => {
     const [, declined] = runConditions(unreachable(), device, [tt, ss], noDevices, undefined, tt);
     expect(text(declined, 0)).toEqual([
-      'The engine did not calculate the held design at ss\u00a0·\u00a0125\u00a0°C, because the design point has no design.',
+      'The engine did not calculate the sized design at ss\u00a0·\u00a0125\u00a0°C, because the design point has no design.',
     ]);
     expect(text(declined, 1)).toEqual([
       'The engine did not run range end lo at ss\u00a0·\u00a0125\u00a0°C, because the design point has no design.',
@@ -278,18 +281,18 @@ group('one point', () => {
       ],
     });
     expect(text(fails(1), 0)).toEqual([
-      'The held design is non-compliant at ss\u00a0·\u00a0125\u00a0°C, because offset-spec fails.',
+      'The sized design is non-compliant at ss\u00a0·\u00a0125\u00a0°C, because offset-spec fails.',
     ]);
     expect(text(fails(2), 0)).toEqual([
-      'The held design is non-compliant at ss\u00a0·\u00a0125\u00a0°C, because offset-spec and gain-spec fail.',
+      'The sized design is non-compliant at ss\u00a0·\u00a0125\u00a0°C, because offset-spec and gain-spec fail.',
     ]);
     expect(text(fails(3), 0)).toEqual([
-      'The held design is non-compliant at ss\u00a0·\u00a0125\u00a0°C, because 3 hard requirements fail.',
+      'The sized design is non-compliant at ss\u00a0·\u00a0125\u00a0°C, because 3 hard requirements fail.',
     ]);
   });
 
   it('reads no operating point, and undetermined with the clause of its failed item (made up)', () => {
-    // A search that did not land, from a real run, carried by a made-up held verdict: no search
+    // A search that did not land, from a real run, carried by a made-up sized-design verdict: no search
     // proves its relation monotonic yet, so no run reads "no operating point".
     const base = runCondition(unreachable(), device, tt, noDevices);
     const search = base.result!.items!.find((i) => i.status === 'failed')!;
@@ -302,11 +305,11 @@ group('one point', () => {
       points: [{ state: 'no-answer', verdict: { verdict, failed } }],
     });
     const noOp = text(madeUp('no-operating-point'), 0);
-    expect(noOp[0]).toBe('The held design has no operating point at ss\u00a0·\u00a0125\u00a0°C.');
+    expect(noOp[0]).toBe('The sized design has no operating point at ss\u00a0·\u00a0125\u00a0°C.');
     expect(noOp).toHaveLength(2);
     expect(text(madeUp('undetermined'), 0)).toEqual([
       expect.stringMatching(
-        /^The held design is undetermined at ss\u00a0·\u00a0125\u00a0°C, because .+\.$/,
+        /^The sized design is undetermined at ss\u00a0·\u00a0125\u00a0°C, because .+\.$/,
       ),
     ]);
   });
@@ -315,7 +318,7 @@ group('one point', () => {
     const marked = sole([retag(dev, 'tt', 27), retag(dev, 'ss', 27, { filled: ['temp'] })]);
     const [, h] = runConditions(ranged(), marked, [tt, key('ss')], noDevices, undefined, tt);
     const said = pointText({ run: h, index: 0, device: marked });
-    expect(lines(said)).toEqual(['The held design is compliant at ss\u00a0·\u00a027\u00a0°C.']);
+    expect(lines(said)).toEqual(['The sized design is compliant at ss\u00a0·\u00a027\u00a0°C.']);
     expect(notes(said)).toEqual([
       `The engine assumes 27\u00a0°C, because the table of ${marked.conditions[0].id.device} states no temperature.`,
     ]);
@@ -331,7 +334,7 @@ group('one point', () => {
 group('the margins', () => {
   const agg = (over: Partial<ConditionAggregate>): ConditionAggregate => ({
     feasibility: 'feasible',
-    heldPoints: counts({ compliant: 4 }),
+    checkedPoints: counts({ compliant: 4 }),
     marginPoints: { read: 5, unreadable: 0, notCalculated: 0, total: 5 },
     compliance: { complies: 5, doesNotComply: 0, noAnswer: 0, notRun: 0, total: 5 },
     worst: null,
@@ -606,12 +609,12 @@ group('the aggregate from real runs', () => {
   it('reads the counts of a set of conditions', () => {
     const runs = runConditions(ranged(), device, [tt, ss], noDevices, undefined, tt);
     const agg = aggregateConditionRuns(runs);
-    expect(read(heldPointsText(agg.heldPoints).lines)).toEqual([
-      'The held design is compliant at 3 of 5 points and non-compliant at 2.',
+    expect(read(checkedPointsText(agg.checkedPoints).lines)).toEqual([
+      'The sized design is compliant at 3 of 5 points and non-compliant at 2.',
     ]);
   });
 
-  it('asks a range end at a held condition whose centre is undetermined', () => {
+  it('asks a range end at a checked condition whose centre is undetermined', () => {
     // Drain currents a third of tt's at ff: the held folded cascode is undetermined there. The
     // hardware comes from the design point, which has a design, so its range ends are still
     // asked, each giving its own verdict.
@@ -624,7 +627,7 @@ group('the aggregate from real runs', () => {
     expect(held.points[0].verdict?.verdict).toBe('undetermined');
     expect(lines(pointText({ run: held, index: 1, device: skewed, doc }))).toEqual([
       'At ff\u00a0·\u00a0−40\u00a0°C, range end CM_dc=lo sets CM_dc to 1\u00a0V.',
-      'The held design is undetermined there, because transistor cbn is outside its table and transistor cbp is outside its table.',
+      'The sized design is undetermined there, because transistor cbn is outside its table and transistor cbp is outside its table.',
     ]);
   });
 
@@ -640,8 +643,8 @@ group('the aggregate from real runs', () => {
       p.value = value(p.min, p.max);
       return doc;
     };
-    /** The held condition's issue, its text, and each range end of the design point. */
-    const heldOver = (doc: SheetDoc) => {
+    /** The checked condition's issue, its text, and each range end of the design point. */
+    const checkedOver = (doc: SheetDoc) => {
       const [base, held] = runConditions(doc, libraryDevice, [tt, ff], noDevices, REFS, tt);
       expect(held.state).toBe('not-evaluated');
       const issues = held.state === 'not-evaluated' ? held.issues : [];
@@ -656,9 +659,9 @@ group('the aggregate from real runs', () => {
     const clause =
       'The engine did not run ff\u00a0·\u00a0−40\u00a0°C, because the design point is undetermined.';
 
-    it('points each range end and the held condition at the search that did not close', () => {
+    it('points each range end and the checked condition at the search that did not close', () => {
       // An input pair biased so weakly that the tail search reads it beyond its table everywhere.
-      const { issue, text, ends } = heldOver(
+      const { issue, text, ends } = checkedOver(
         withValue('otas/five-transistor-ota.json', 'gm_id_in', () => 60),
       );
       const search = { kind: 'search', path: [], name: 'V_tail' };
@@ -694,8 +697,8 @@ group('the aggregate from real runs', () => {
       ]);
     });
 
-    it('names the search with no crossing as what the held condition waits on', () => {
-      const { issue, text } = heldOver(
+    it('names the search with no crossing as what the checked condition waits on', () => {
+      const { issue, text } = checkedOver(
         withValue('mirrors-bias/widlar-current-source.json', 'R_s', (_, max) => max!),
       );
       expect(issue).toMatchObject({
@@ -706,10 +709,10 @@ group('the aggregate from real runs', () => {
       expect(text[0]).toBe(clause);
     });
 
-    it('points each range end and the held condition at a device outside its table', () => {
+    it('points each range end and the checked condition at a device outside its table', () => {
       const doc = withValue('mirrors-bias/matched-mirror-bank.json', 'V_out', () => 1.6);
       doc.operatingRange = [{ name: 'lo', set: { V_out: '0.9' } }];
-      const { issue, text, ends } = heldOver(doc);
+      const { issue, text, ends } = checkedOver(doc);
       const device = { kind: 'device', path: [], name: 'givens' };
       expect(issue).toMatchObject({ kind: 'no-design', reason: 'no-design-at-base', on: [device] });
       // A requirement that fails decides this design point (non-compliant) although its device is

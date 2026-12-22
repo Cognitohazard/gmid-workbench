@@ -9,7 +9,7 @@ import {
   evaluateSheet,
   runSheet,
   followOnSummary,
-  heldOutcome,
+  cornerCheckOutcome,
   withheldIn,
   withParams,
 } from './index';
@@ -261,7 +261,7 @@ describe('a failed top-level search withholds what it did not find', () => {
     expect(res.warnings.filter((w) => w.rule === 'sheet-undeclared')).toEqual([]);
   });
 
-  it('never takes a param named after an inherited member of a plain object as pinned', () => {
+  it('never takes a param named after an inherited member of a plain object as imposed', () => {
     const doc: SheetDoc = {
       title: 'a param named constructor',
       polarity: 'n',
@@ -278,21 +278,21 @@ describe('a failed top-level search withholds what it did not find', () => {
       equations: [{ name: 'y', expr: 'constructor*k' }],
       checks: [],
     };
-    const res = evaluateSheet(doc, undefined, undefined, { pinned: { k: 1 } });
+    const res = evaluateSheet(doc, undefined, undefined, { imposed: { k: 1 } });
     expect(res.values.constructor).toBeCloseTo(2, 9);
     expect(res.values.y).toBeCloseTo(2, 9);
     expect(res.solve).toEqual({ kind: 'settled' });
   });
 
-  it('reads a pinned param with no range at its pinned value: nothing is searched, so nothing waits', () => {
+  it('reads an imposed param with no range at its imposed value: nothing is searched, so nothing waits', () => {
     const doc: SheetDoc = {
-      title: 'pinned, no range',
+      title: 'imposed, no range',
       polarity: 'n',
       params: [{ name: 'X', value: 0, designConstraint: { lhs: 'X', rhs: '2' } }],
       equations: [{ name: 'y', expr: 'X*2' }],
       checks: [],
     };
-    const res = evaluateSheet(doc, undefined, undefined, { pinned: { X: 3 } });
+    const res = evaluateSheet(doc, undefined, undefined, { imposed: { X: 3 } });
     expect(res.values.X).toBe(3);
     expect(res.values.y).toBe(6);
     expect(res.withheld).toBeUndefined();
@@ -378,10 +378,12 @@ describe('a failed top-level search withholds what it did not find', () => {
       '2 findings follow from a solved param whose relation does not read it, so it was not ' +
         'searched — "x" (2): write the relation in terms of the param it solves and these clear with it',
     );
-    // One the solve does not refuse says nothing of a refusal: pinned, it takes its value, and with
+    // One the solve does not refuse says nothing of a refusal: imposed, it takes its value, and with
     // no range its declaration problem is what the solve reports, in its own words.
-    const pinned = evaluateSheet(doc, undefined, undefined, { pinned: { x: 0.5 } });
-    expect(pinned.warnings.some((w) => /whose relation does not read/.test(w.message))).toBe(false);
+    const imposed = evaluateSheet(doc, undefined, undefined, { imposed: { x: 0.5 } });
+    expect(imposed.warnings.some((w) => /whose relation does not read/.test(w.message))).toBe(
+      false,
+    );
     const rangeless: SheetDoc = {
       ...doc,
       params: [{ name: 'x', value: 0, designConstraint: { lhs: 'k', rhs: '2' } }, doc.params[1]],
@@ -628,7 +630,7 @@ describe('the verdict after a failure comes from the failure', () => {
     expect(res.solve).toMatchObject({ kind: 'no-solution', unknown: 'a', endsRead: false });
     expect(res.sizing?.ok).toBe(false);
     expect(res.point).toMatchObject({ sized: false, state: 'no-answer' });
-    expect(heldOutcome(res).state).toBe('no-answer');
+    expect(cornerCheckOutcome(res).state).toBe('no-answer');
     expect(res.rangeEnds?.[0].state).toBe('not-run');
   });
 });

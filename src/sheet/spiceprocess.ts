@@ -94,7 +94,8 @@ export function spiceProcessOf(pdk: string | undefined): SpiceProcess | undefine
 }
 
 /** A transistor card's fields as its process takes them: the subcircuit instance on its four
- *  nodes, the device, then `L`, `W` and `nf=1`, the order gmid_decks writes them in. */
+ *  nodes, the device, then `L`, `W` and `nf=1` in the order gmid_decks writes them in, and `m`, the
+ *  number of copies of that device in parallel. */
 export function spiceProcessCard(
   proc: SpiceProcess,
   instance: string,
@@ -102,6 +103,15 @@ export function spiceProcessCard(
   model: string,
   W: number,
   L: number,
+  m: number,
 ): string[] {
-  return [`X${instance}`, ...nodes, model, `L=${proc.size(L)}`, `W=${proc.size(W)}`, 'nf=1'];
+  return [
+    `X${instance}`,
+    ...nodes,
+    model,
+    `L=${proc.size(L)}`,
+    `W=${proc.size(W)}`,
+    'nf=1',
+    `m=${m}`,
+  ];
 }

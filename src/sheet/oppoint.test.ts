@@ -1,5 +1,5 @@
 // What a run keeps beside its verdict for a reader: each sized device's full operating point
-// (kept only by the run that asks for it) and the current the source holding each held wire
+// (kept only by the run that asks for it) and the current the source holding each imposed wire
 // delivers.
 import { describe, it, expect } from 'vitest';
 import { groupDevices, runConditions } from '../corners';
@@ -76,7 +76,7 @@ describe('the operating point of each device', () => {
     expect(at('n').sizing?.ok).toBe(true);
   });
 
-  it('is kept by the condition where the design is sized, and not where it is held', () => {
+  it('is kept by the condition where the design is sized, and not in a corner check', () => {
     const tt = { ...table, id: { device: table.id.device, condition: { corner: 'tt', temp: 27 } } };
     const ss = { ...table, id: { device: table.id.device, condition: { corner: 'ss', temp: 27 } } };
     const [device] = groupDevices([tt, ss]);
@@ -94,14 +94,14 @@ describe('the operating point of each device', () => {
     );
     const [sized, held] = runs;
     expect(sized.design).toBe('sized');
-    expect(held.design).toBe('held');
+    expect(held.design).toBe('checked');
     expect(sized.result?.blocks?.every((b) => b.point !== undefined)).toBe(true);
     expect(held.result?.blocks?.some((b) => b.point !== undefined)).toBe(false);
   });
 });
 
-describe('the current delivered at each held node', () => {
-  it('is what the source holding the node delivers, at a held node every current leaves or enters', () => {
+describe('the current delivered at each imposed node', () => {
+  it('is what the source that imposes it delivers, at an imposed node every current leaves or enters', () => {
     const res = runSheet(fiveT, table, undefined, REFS);
     const balance = res.nodes?.balance ?? [];
     const at = (w: string) => balance.find((b) => b.wire === w)!;
@@ -111,16 +111,16 @@ describe('the current delivered at each held node', () => {
     for (const b of balance) {
       const mixed = b.branches.some((x) => x.current > 0) && b.branches.some((x) => x.current < 0);
       if (b.delivered !== undefined) {
-        expect(b.held && !mixed, b.wire).toBe(true);
+        expect(b.imposed && !mixed, b.wire).toBe(true);
         expect(b.delivered).toBe(-b.residual);
-      } else expect(b.held && !mixed, b.wire).toBe(false);
+      } else expect(b.imposed && !mixed, b.wire).toBe(false);
     }
     // What vdd delivers is the tail current through the pair and the bias reference's current.
     const id = (name: string) => res.blocks!.find((b) => b.name === name)!.sizing!.id;
     expect(at('vdd').delivered!).toBeCloseTo(id('tail') + id('bias'), 12);
   });
 
-  it('sums to zero over the held nodes of a sheet whose nodes all balance', () => {
+  it('sums to zero over the imposed nodes of a sheet whose nodes all balance', () => {
     // The gain-boosted cascode holds vdd, ground and the booster's output `bo`; every current
     // the sources deliver returns through one of them.
     const doc = loadLibrary().find((s) => s.file === 'otas/gain-boosted-cascode-ota.json')!.doc;

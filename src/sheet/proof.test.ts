@@ -7,8 +7,9 @@ import { evaluateSheet, runSheet } from './index';
 import { REFS, sheet, table } from './library.fixtures';
 import { ekvTable } from '../demo/ekv.fixtures';
 import { causeMessage, describe as describeItem, standardProblems, textOf } from './describe';
-import { holdHardware } from './coverage';
+import { cornerCheckDoc } from './coverage';
 import { analyzeStructure } from './structure';
+import { walkRelation, type WalkInput } from './proof';
 import { verdictOf, type Cause, type Item } from './states';
 import { withColumns } from '../demo';
 import { CONSTANTS } from '../constants';
@@ -263,9 +264,9 @@ describe('a full circuit proved to have no solution', () => {
 
     // The hardware of a design that has a solution, asked where it has none.
     const base = evaluateSheet(follower(0.6), table, undefined);
-    const held = holdHardware(follower(0.2), base);
-    const h = evaluateSheet(held.doc, table, undefined, { held: true });
-    expect(h.heldVerdict?.verdict).toBe('no-operating-point');
+    const held = cornerCheckDoc(follower(0.2), base);
+    const h = evaluateSheet(held.doc, table, undefined, { cornerCheck: true });
+    expect(h.sizedVerdict?.verdict).toBe('no-operating-point');
     expect(searchCause(h.items, 'V_s').kind).toBe('no-solution');
   });
 
@@ -640,8 +641,8 @@ describe('a proof that rests on another node found first', () => {
 
 /** Two source followers, each over its own current sink, so their sources `a` and `b` are node
  *  voltages that the wiring ranges from 0 V to VDD. The constraints couple the two levels
- *  algebraically: V_a + 0.5*V_b = `ca` and V_b = `cb`. */
-function twoNodes(ca: string, cb: string): SheetDoc {
+ *  algebraically: `la` = `ca` and `lb` = `cb`, by default V_a + 0.5*V_b = `ca` and V_b = `cb`. */
+function twoNodes(ca: string, cb: string, la = 'V_a + 0.5*V_b', lb = 'V_b'): SheetDoc {
   const follower: SheetDoc = {
     title: 'Follower',
     formatVersion: 2,
@@ -674,14 +675,14 @@ function twoNodes(ca: string, cb: string): SheetDoc {
         value: 0.3,
         unit: 'V',
         role: 'choice',
-        designConstraint: { lhs: 'V_a + 0.5*V_b', rhs: ca },
+        designConstraint: { lhs: la, rhs: ca },
       },
       {
         name: 'V_b',
         value: 0.3,
         unit: 'V',
         role: 'choice',
-        designConstraint: { lhs: 'V_b', rhs: cb },
+        designConstraint: { lhs: lb, rhs: cb },
       },
     ],
     givens: { L: 'L_m', W: 'W_m', id: 'I_b', vds: 'VDD - V_a', vsb: 'V_a', region: 'saturation' },
@@ -795,5 +796,102 @@ describe('a pair of node voltages found by a search inside a search', () => {
     expect(lines).toContain(
       'The engine needs the sign of V_a - 0.45, and it is not the same at both ends.',
     );
+  });
+});
+
+describe('a proof that reads a value another search landed on', () => {
+  // exp(8*V_b) = 2 + 1e-9*V_a puts V_b near 86.6 mV. The search lands V_b within its tolerance of
+  // that root, and the outer relation multiplies the error by `k`. Each constant puts the exact root
+  // inside the range: V_a = 0.9 V - 5 µV for k = 100, and V_a = 0.899 V for k = 10000.
+  it.each([
+    ['100', '9.5643347626242851'],
+    ['10000', '867.33297626180661'],
+  ])('reads the outer relation across the inner bracket of a pair, at %s V/V', (k, rhs) => {
+    const r = runSheet(twoNodes(rhs, '2 + 1e-9*V_a', `V_a + ${k}*V_b`, 'exp(8*V_b)'), table);
+    expect(r.verdict?.verdict).not.toBe('infeasible');
+    const c = searchCause(r.items, 'V_a');
+    expect(c).toMatchObject({
+      kind: 'no-crossing',
+      data: {
+        notProof: 'not-monotonic',
+        direction: { shown: false, reason: { kind: 'landed', name: 'V_b', why: 'tolerance' } },
+      },
+    });
+    expect(expectStandard(c)).toContain(
+      'Within that tolerance the relation changes sign, so the engine could not exclude a root.',
+    );
+  });
+
+  it('reads the relation across the bracket of a param found before it', () => {
+    // exp(8*V_b) = 2 is found alone, before V_a. V_a + 10000*V_b reads it, and the exact root is at
+    // V_a = 0.899 V.
+    const r = runSheet(twoNodes('867.33297569993164', '2', 'V_a + 10000*V_b', 'exp(8*V_b)'), table);
+    expect(r.items?.find((i) => i.kind === 'search' && i.name === 'V_b')?.status).toBe('ok');
+    expect(r.verdict?.verdict).not.toBe('infeasible');
+    expect(searchCause(r.items, 'V_a')).toMatchObject({
+      kind: 'no-crossing',
+      data: {
+        direction: { shown: false, reason: { kind: 'landed', name: 'V_b', why: 'tolerance' } },
+      },
+    });
+  });
+
+  it('still proves a pair with no root where the inner bracket keeps the sign', () => {
+    // The same pair with its constant 1 V higher has no root, and the bracket ends say so.
+    const r = runSheet(
+      twoNodes('868.33297626180661', '2 + 1e-9*V_a', 'V_a + 10000*V_b', 'exp(8*V_b)'),
+      table,
+    );
+    expect(r.verdict?.verdict).toBe('infeasible');
+  });
+
+  it('still proves a single search with no root where the bracket keeps the sign', () => {
+    const r = runSheet(twoNodes('868.33297569993164', '2', 'V_a + 10000*V_b', 'exp(8*V_b)'), table);
+    expect(r.verdict?.verdict).toBe('infeasible');
+  });
+});
+
+describe('the walk across more than two evaluations', () => {
+  // x + k, with k a typed value that the graph reads as a constant. The two ends read k = 1, and a
+  // third evaluation inside the stretch reads k = 2, so something the graph does not see moves k.
+  const input = (more: number[]): WalkInput => ({
+    relations: [
+      {
+        id: 'c:x',
+        kind: 'constraint',
+        level: '',
+        about: 'x',
+        determines: null,
+        reads: ['p:x', 'p:k'],
+        expr: 'x + k',
+        binds: { x: 'p:x', k: 'p:k' },
+      },
+      { id: 'v:k', kind: 'value', level: '', about: 'k', determines: 'p:k', reads: ['p:k'] },
+    ],
+    unknowns: [
+      { id: 'p:x', kind: 'param', level: '', name: 'x', solved: true },
+      { id: 'p:k', kind: 'param', level: '', name: 'k' },
+    ],
+    relation: 'c:x',
+    unknown: 'p:x',
+    level: () => ({
+      values: [
+        { x: 0, k: 1 },
+        { x: 1, k: 1 },
+      ],
+      sizing: [undefined, undefined],
+      more: more.map((k) => ({ values: { x: 0.5, k }, sizing: undefined })),
+    }),
+  });
+
+  it('follows a constant that reads the same at every evaluation', () => {
+    expect(walkRelation(input([1])).direction).toMatchObject({ shown: true, way: 'rising' });
+  });
+
+  it('does not follow a constant that differs at another evaluation', () => {
+    expect(walkRelation(input([2])).direction).toEqual({
+      shown: false,
+      reason: { kind: 'unknown-name', name: 'k' },
+    });
   });
 });

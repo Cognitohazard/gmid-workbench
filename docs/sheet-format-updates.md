@@ -32,7 +32,7 @@ The copy holds each child inline. To keep a child in its own file, write the `do
 
 **Map the ports of each child that has wiring.** A parent that includes such a child maps each port of the child through the block's `ports`. Use an empty map for a child with no ports.
 
-**Say how a held device keeps its gate.** A device can have a gate voltage and a current but no width. Where the design is held, the engine keeps its width and current, unless a `hold` balances its current. Validation gives the warning `sheet-held-current` when the sheet does not say which, except for a diode connection.
+**Say what sets the gate of a device in a corner check.** A device can have a gate voltage and a current but no width. In a corner check, the engine keeps its width and current, unless a `hold` balances its current. Validation gives the warning `sheet-ideal-current` when the sheet does not say which, except for a diode connection.
 
 **Check the outputs that you read from a library sheet.** The library draws bias references and cascode bias branches as child sheets. It also has no `provides` entries that nothing reads. If your sheet reads an output of a library sheet by reference, check that the name exists.
 
@@ -48,7 +48,7 @@ The copy holds each child inline. To keep a child in its own file, write the `do
 
 **A failed search leaves no number.** Read `withheld` to find each solved param that a failed search did not find. Each such param, and each value that reads it, is missing from `values`. A script that reads one from `values` gets `undefined`. A check that reads one is `na`, and the report of a block does the same for its own search. The engine still searches each param that does not depend on the failure, and it evaluates everything that the failure does not touch.
 
-**A device read beyond its table is not sized.** Suppose a sheet asks a table for a bias, a length, a gate voltage, a gm/ID or a current outside the table. The device is then not sized, and the point has no answer. Read `outside` on `SizingReport` and `SizeResult`. It is a list of records `{ device, quantity, asked, held: [lo, hi] }`. Call `outsideIn` to collect these records. A range end, the compliance point of a process condition, a sweep sample and a sensitivity entry carry the same records as `outside`. A held device that needs a gate voltage outside its table to carry its current is `no-answer`.
+**A device read beyond its table is not sized.** Suppose a sheet asks a table for a bias, a length, a gate voltage, a gm/ID or a current outside the table. The device is then not sized, and the point has no answer. Read `outside` on `SizingReport` and `SizeResult`. It is a list of records `{ device, quantity, asked, held: [lo, hi] }`. Call `outsideIn` to collect these records. A range end, the compliance point of a process condition, a sweep sample and a sensitivity entry carry the same records as `outside`. In a corner check, a device that needs a gate voltage outside its table to carry its current is `no-answer`.
 
 **Read a lookup result through `values`.** `lookup`, `lookupByQuantity` and `lookupByGmId` return `{ values, at, clamped, warnings }`. Read `r.values.gm_id`, because `r.gm_id` is `undefined`. Name each swept axis of the table in the point, in lower case, for example `l`. A missing axis or an axis name in capitals gives a `LookupError`. A coordinate outside the table is read at the edge, and `clamped` and `warnings` report it.
 

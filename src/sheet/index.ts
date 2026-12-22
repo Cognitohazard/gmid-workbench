@@ -37,7 +37,13 @@ import type {
 import { dcInputs, validateSheet } from './validate';
 import { lineText, verdictText } from './describe';
 import { formatOf } from './nodes';
-import { evaluateSheet, inheritedPolarityWarnings, withVerdict, type DeviceResolver } from './eval';
+import {
+  evaluateSheet,
+  inheritedPolarityWarnings,
+  mixedProcessWarnings,
+  withVerdict,
+  type DeviceResolver,
+} from './eval';
 import {
   aboutTheSheet,
   blockLists,
@@ -51,7 +57,7 @@ import {
   isComplete,
   marginReadable,
   type DesignVerdict,
-  type HeldVerdict,
+  type SizedVerdict,
   type Item,
   type Verdict,
 } from './states';
@@ -126,7 +132,7 @@ export interface RunOptions {
 
 /** What a one-parameter sweep takes besides a run's options. */
 export interface SweepOptions extends RunOptions {
-  /** Also find where the knob passes, each edge pinned between samples (SheetSweep.windows): a
+  /** Also find where the knob passes, each edge located between samples (SheetSweep.windows): a
    *  few more evaluations per edge, so asked for by a caller that shows the answer, and left off
    *  by one that scans many knobs. */
   readonly windows?: boolean;
@@ -209,7 +215,11 @@ export function runSheet(
   });
   // A block sized on a table of the other polarity is a fact of the document and its binding,
   // said once for the run rather than by every evaluation inside it (see inheritedPolarityWarnings).
-  const bound = inheritedPolarityWarnings(r.doc, table, resolveDevice);
+  // So is a block bound to a device of another process (mixedProcessWarnings).
+  const bound = [
+    ...inheritedPolarityWarnings(r.doc, table, resolveDevice),
+    ...mixedProcessWarnings(r.doc, table, resolveDevice),
+  ];
   // What validation found is on the items too, each on the entry it names: a finding about one
   // range end on the sheet item of that end's own list, which an end that was not run has too.
   // A finding about the operating axes is about every corner they span.
@@ -352,7 +362,7 @@ function worstBy(
 }
 
 /**
- * One number for "how much room does the held design have at this range end": the WORST
+ * One number for "how much room does the sized design have at this range end": the WORST
  * measurable hard-check margin anywhere in the range-end run's tree, clamped to the informative
  * range (see `clampMargin`). An end that does not comply with nothing left to measure reads
  * -MARGIN_PCT_CAP, which the chart clips at the bottom; a compliant one with nothing to measure, 0.
@@ -362,7 +372,7 @@ function worstBy(
  * in the curve, the same shape a check that could not be computed takes.
  */
 function rangeEndMargin(e: RangeEndReport): number | null {
-  // A margin is charted where the end's verdict says what the held design is there and every number
+  // A margin is charted where the end's verdict says what the sized design is there and every number
   // of the end's run is there; elsewhere its checks were read where the run stopped.
   const verdict = e.verdict?.verdict;
   if ((verdict !== 'compliant' && verdict !== 'non-compliant') || !isComplete(e)) return null;
@@ -399,14 +409,24 @@ function cellLimit(res: SheetResult): { id: string; marginPct: number } | undefi
 /** A failing hard check — what "binds". */
 const isFailing = (rr: CheckResult): boolean => isHardCheck(rr.kind) && rr.status === 'fail';
 
-/** One run's own check outcomes: its checks and its children's, and nothing from a range end.
- *  The binding and limiting checks answer about ONE run — the design where it was sized,
- *  or one range end handed in by itself — so a range end's failure is never named as the
- *  reason a feasible design is infeasible. */
-const ownChecks = (res: {
+/** A run as the check selectors read it: its check outcomes, its blocks', and, where it carries
+ *  them, its items, which say whose margin may be read (marginReadable). */
+type RunChecks = {
   checks: readonly CheckResult[];
   blocks?: readonly SheetBlockReport[];
-}): Map<string, CheckResult> => treeCheckResults({ checks: res.checks, blocks: res.blocks });
+  items?: readonly Item[];
+};
+
+/** One run's own check outcomes whose margin may be read: its checks and its children's, and
+ *  nothing from a range end. The binding and limiting checks answer about ONE run — the design
+ *  where it was sized, or one range end handed in by itself — so a range end's failure is never
+ *  named as the reason a feasible design is infeasible. A requirement whose item is withheld, or
+ *  failed for a cause other than failing, has no margin, whatever number its outcome carries. */
+const ownChecks = (res: RunChecks): Map<string, CheckResult> => {
+  const all = treeCheckResults({ checks: res.checks, blocks: res.blocks });
+  const readable = readableIn(res.items);
+  return new Map([...all].filter(([id]) => readable(id)));
+};
 
 /**
  * The BINDING CHECK of one run: the failing HARD check with the worst relative margin
@@ -419,10 +439,7 @@ const ownChecks = (res: {
  * verdict can never disagree about which check binds. A range end's report is a run too: pass
  * the report to ask what binds there.
  */
-export function bindingCheck(res: {
-  checks: readonly CheckResult[];
-  blocks?: readonly SheetBlockReport[];
-}): { id: string; marginPct: number } | undefined {
+export function bindingCheck(res: RunChecks): { id: string; marginPct: number } | undefined {
   return worstBy(ownChecks(res), isFailing);
 }
 
@@ -434,10 +451,7 @@ export function bindingCheck(res: {
  * is named by its path (`amp.gain-spec`), so a reader that speaks only of the sheet's own
  * requirements can tell when a block's is tighter. `undefined` when no requirement has a margin.
  */
-export function tightestRequirement(res: {
-  checks: readonly CheckResult[];
-  blocks?: readonly SheetBlockReport[];
-}): { id: string; marginPct: number } | undefined {
+export function tightestRequirement(res: RunChecks): { id: string; marginPct: number } | undefined {
   return worstBy(ownChecks(res), (rr) => rr.kind === 'spec' && isMeasurable(rr));
 }
 
@@ -454,10 +468,7 @@ export function tightestRequirement(res: {
  * The admissible set is `measurable` above — which skips the boundary tautologies, the reason
  * that predicate exists. bindingCheck never had to care: a snapped zero is never `fail`.
  */
-export function limitingCheck(res: {
-  checks: readonly CheckResult[];
-  blocks?: readonly SheetBlockReport[];
-}): { id: string; marginPct: number } | undefined {
+export function limitingCheck(res: RunChecks): { id: string; marginPct: number } | undefined {
   return worstBy(ownChecks(res), isMeasurable);
 }
 
@@ -470,7 +481,18 @@ export function limitingCheck(res: {
 export function rangeEndCheck(res: {
   rangeEnds?: readonly RangeEndReport[];
 }): { id: string; marginPct: number } | undefined {
-  return worstBy(treeCheckResults({ checks: [], rangeEnds: res.rangeEnds }), isFailing);
+  // Each end is read as rangeEndMargin reads it: its verdict says what the sized design is there,
+  // its run is complete, and the requirement's own margin may be read.
+  let worst: { id: string; marginPct: number } | undefined;
+  for (const e of res.rangeEnds ?? []) {
+    const v = e.verdict?.verdict;
+    if (e.state === 'not-run' || e.error !== undefined) continue;
+    if ((v !== 'compliant' && v !== 'non-compliant') || !isComplete(e)) continue;
+    const found = worstBy(ownChecks(e), isFailing);
+    if (found && (!worst || found.marginPct < worst.marginPct))
+      worst = { id: `${e.name}${RANGE_END_SEP}${found.id}`, marginPct: found.marginPct };
+  }
+  return worst;
 }
 
 /** One sample of a sweep, as the caller that evaluated it reads it: the evaluation (absent where
@@ -481,9 +503,9 @@ export interface SweepSample {
   readonly feasible: boolean;
   readonly stands: boolean;
   /** The sample's verdict, where the caller gives one: a design's (sampleVerdict) where the design is
-   *  sized at the sample, a held design's where it is held there. A pass window is where it is
+   *  sized at the sample, a sized design's in a corner check there. A pass window is where it is
    *  feasible or compliant. A caller that gives none is read by `feasible`. */
-  readonly verdict?: DesignVerdict | HeldVerdict;
+  readonly verdict?: DesignVerdict | SizedVerdict;
   /** Whether every number of the sample is there (isComplete), where the caller says; else it is
    *  read from the sample's result. */
   readonly complete?: boolean;
@@ -548,7 +570,7 @@ export function sweepOf(
       : !blocked && s.feasible;
   const checks: SheetSweepCheck[] = [];
   collectTreeChecks(r.doc, '', checks);
-  // Each range end rides the sweep as ONE aggregate curve: the held design's worst hard-check
+  // Each range end rides the sweep as ONE aggregate curve: the sized design's worst hard-check
   // margin there, per sample — where along this knob the design stops complying at that end. It
   // is a compliance curve and never moves `feasible`. Held in a parallel array
   // (res.rangeEnds mirrors rangePoints by index), so the sample loop needs no id matching.
@@ -561,7 +583,7 @@ export function sweepOf(
   const x: number[] = [];
   const feasible: boolean[] = [];
   const passed: boolean[] = [];
-  const verdicts: (DesignVerdict | HeldVerdict | null)[] = [];
+  const verdicts: (DesignVerdict | SizedVerdict | null)[] = [];
   const complete: boolean[] = [];
   const stood: boolean[] = [];
   const beyond: OutsideTable[][] = [];
@@ -648,7 +670,7 @@ export function sweepOf(
  *  ten-thousandth of the range on a sweep of SWEEP_POINTS samples. */
 export const WINDOW_EDGE_STEPS = 8;
 
-/** Every run of passing samples as a window, each edge that lies between two samples pinned by
+/** Every run of passing samples as a window, each edge that lies between two samples located by
  *  halving the gap (see SweepWindow). */
 function windowsOf(
   x: readonly number[],
@@ -729,7 +751,7 @@ export function sweepSheet(
       complete: isComplete({ items }),
     };
   };
-  // Feasibility never reads a range end, so an edge is pinned without them: one evaluation a probe.
+  // Feasibility never reads a range end, so an edge is located without them: one evaluation a probe.
   return sweepOf(
     swept,
     param,
@@ -852,7 +874,13 @@ export function sweepSheet2(
       // Name the binding check — null when the cell is feasible, and also when
       // infeasibility came from something other than a failing check (sizing error, child
       // structural error), which bindingCheck reports as "no check to name".
-      brow.push(verdict === 'feasible' ? null : (bindingCheck(res)?.id ?? null));
+      // An undetermined cell has no requirement known to fail: one that failed on numbers it has
+      // would make the cell non-compliant.
+      brow.push(
+        verdict === 'feasible' || verdict === 'undetermined'
+          ? null
+          : (bindingCheck({ ...res, items: sampleItems(res, findings, cell) })?.id ?? null),
+      );
       lrow.push(cellLimit(res) ?? null);
       orow.push(outsideIn(res));
       if (checked) erow.push(res.rangeEnds ?? []);

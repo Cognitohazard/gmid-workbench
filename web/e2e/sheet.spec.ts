@@ -18,6 +18,8 @@ import {
   qaList,
   deviceDetails,
   splitAcrossLines,
+  sheetTab,
+  copyResults,
 } from './helpers';
 
 const SCREENS = 'e2e/__screens__';
@@ -48,10 +50,12 @@ test('design sheet: add, evaluate to a mix of pass/fail, recompute on edit, pers
   // carries inline math ($C_L$, $I_D/W$…) typeset with subscripts rather than raw prose.
   await expect(sp.locator('.svar[data-param="CL"] .num')).toHaveValue('2 p');
   await expect(sp.locator('.svar[data-param="L"] .num')).toHaveValue('500 n');
+  await sheetTab(sp, 'details');
   await expect(sp.locator('.sdesc sub').first()).toBeVisible();
 
   // Constraints evaluate to a MIX: feasibility/noise pass; headroom fails at the default
   // gm/ID = 12 (V* ≈ 167 mV < the 200 mV floor) — the gm/ID trade made visible.
+  await sheetTab(sp, 'design');
   await expect(sp.locator('.srules tr.st-pass').first()).toBeVisible();
   await expect(sp.locator('.srules tr.st-fail').first()).toBeVisible();
   const headroom = sp.locator('.srules tr[data-check="headroom"]');
@@ -93,6 +97,7 @@ test('design sheet: sweep a parameter into a feasibility curve, persisted', asyn
   const sp = page.locator('.grid .panel').last();
 
   // Sweep the efficiency knob → a margin-vs-gm/ID chart and a feasibility-window readout appear.
+  await sheetTab(sp, 'sweep');
   await sp.locator('.swsel select').selectOption('gm_id');
   await expect(sp.locator('.pchart canvas')).toBeVisible();
   await expect(sp.locator('.feas')).toContainText('feasible');
@@ -103,6 +108,7 @@ test('design sheet: sweep a parameter into a feasibility curve, persisted', asyn
   await page.reload();
   await loadDemo(page);
   const sp2 = page.locator('.grid .panel').last();
+  await sheetTab(sp2, 'sweep');
   await expect(sp2.locator('.swsel select')).toHaveValue('gm_id');
   await expect(sp2.locator('.pchart canvas')).toBeVisible();
 
@@ -235,6 +241,7 @@ test('design sheet: the noise & matching example evaluates and sweeps to a feasi
   await expect(sp.locator('.srules tr[data-check="offset-spec"]')).toBeVisible();
 
   // Sweep gm/ID → a margin chart and a bounded feasible window.
+  await sheetTab(sp, 'sweep');
   await sp.locator('.swsel select').selectOption('gm_id');
   await expect(sp.locator('.pchart canvas')).toBeVisible();
   await expect(sp.locator('.feas')).toContainText('feasible');
@@ -264,6 +271,7 @@ test('design sheet: a composed cascode shows its block and composes feasibility,
   await expect(sp.locator('.srules tr[data-check="gain-spec"]')).toBeVisible();
 
   // Sweep the shared knob → a feasibility curve over the WHOLE composition.
+  await sheetTab(sp, 'sweep');
   await sp.locator('.swsel select').selectOption('gm_id');
   await expect(sp.locator('.pchart canvas')).toBeVisible();
   await expect(sp.locator('.feas')).toContainText('feasible');
@@ -275,6 +283,7 @@ test('design sheet: a composed cascode shows its block and composes feasibility,
   await loadDemo(page);
   const sp2 = page.locator('.grid .panel').last();
   await expect(sp2.locator('.suse', { hasText: 'cs' })).toBeVisible();
+  await sheetTab(sp2, 'sweep');
   await expect(sp2.locator('.swsel select')).toHaveValue('gm_id');
 
   expect(errors).toEqual([]);
@@ -427,7 +436,7 @@ test('design sheet: a table that lacks a sweep the sheet uses refuses the device
     'data-verdict',
     /^(feasible|non-compliant)$/,
   );
-  await expect(sp.locator('.shead .bind')).toContainText(/^W [\d.]+\u00a0[pnµm]?m · /);
+  await expect(sp.locator('.sbindrow .bind')).toContainText(/^W [\d.]+\u00a0[pnµm]?m · /);
   await expect(sp.locator('[data-not-evaluated]')).toHaveCount(0);
 
   // The cascode stands its upper device on the node between the two, 0.3 V above its body.
@@ -436,7 +445,7 @@ test('design sheet: a table that lacks a sweep the sheet uses refuses the device
   await pickSheet(sp, 'NMOS cascode (gain-boosted output)');
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
   await expect(sp.locator('[data-verdict-reason]')).toContainText('cannot be sized');
-  await expect(sp.locator('.shead .bind')).toHaveCount(0);
+  await expect(sp.locator('.sbindrow .bind')).toHaveCount(0);
   await expect(sp.locator('[data-verdict-reason]')).toContainText('vsb');
   // The block under it has its source at its body, and still sizes.
   await expect(sp.locator('.suse', { hasText: 'cs' })).toHaveAttribute('data-verdict', 'feasible');
@@ -444,8 +453,8 @@ test('design sheet: a table that lacks a sweep the sheet uses refuses the device
   // A device whose givens leave the body bias out is sized at the default the table was taken
   // at, and the bias is marked as assumed, as it is on a table that sweeps it.
   await pickSheet(sp, 'Gm-C filter pole');
-  await expect(sp.locator('.shead .bind')).toContainText(/^W [\d.]+\u00a0[pnµm]?m · /);
-  await expect(sp.locator('.shead .sbias')).toContainText(/vsb 0\s*V\?/);
+  await expect(sp.locator('.sbindrow .bind')).toContainText(/^W [\d.]+\u00a0[pnµm]?m · /);
+  await expect(sp.locator('.sbindrow .sbias')).toContainText(/vsb 0\s*V\?/);
 
   expect(errors).toEqual([]);
 });
@@ -501,6 +510,7 @@ test('design sheet: a second sweep param renders a 2-D feasibility heatmap, pers
   const sp = page.locator('.grid .panel').last();
 
   // First sweep param → the 1-D margin chart.
+  await sheetTab(sp, 'sweep');
   await sp.locator('.swsel select').selectOption('gm_id');
   await expect(sp.locator('.pchart canvas')).toBeVisible();
 
@@ -524,6 +534,7 @@ test('design sheet: a second sweep param renders a 2-D feasibility heatmap, pers
   await page.reload();
   await loadDemo(page);
   const sp2 = page.locator('.grid .panel').last();
+  await sheetTab(sp2, 'sweep');
   await expect(sp2.locator('.swsel2 select')).toHaveValue('L');
   await expect(sp2.locator('.smapc')).toBeVisible();
 
@@ -616,9 +627,11 @@ test('design sheet: library topologies load from the grouped picker and evaluate
   const gainRow = sp.locator('.srow', { hasText: 'Av' }).first();
   await expect(gainRow.locator('.seq sub')).not.toHaveCount(0); // subscripted g_m/g_ds, not "gm"
   // The values open from their disclosure, with each note in place.
+  await sheetTab(sp, 'details');
   await sp.locator('[data-values] > summary').click();
   await expect(sp.locator('.srows .snote').first()).toBeVisible();
   // A check's physical-meaning note opens from its name, in a row under it.
+  await sheetTab(sp, 'design');
   await sp.locator('.srules [data-note-toggle]').first().click();
   await expect(sp.locator('.srules .snote').first()).toBeVisible();
 
@@ -638,6 +651,11 @@ test('design sheet: library topologies load from the grouped picker and evaluate
   // Six blocks: the bias reference and the tail device that mirrors it, the two transistors of
   // the input pair, and the two sides of the mirror load.
   await expect(sp.locator('.suse')).toHaveCount(6);
+  // Only the panel box scrolls: the hidden verdict word on each block row never makes the page
+  // taller than the window.
+  expect(
+    await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight),
+  ).toBe(true);
   await expect(sp.locator('.srules tr').first()).toBeVisible();
   // Each composed block explains itself: the author's description of what the device IS in the
   // topology, typeset (the 5T's blocks all carry $V_{GS}$-style math in that prose).
@@ -1002,6 +1020,7 @@ test('design sheet: a sweep reads its param in the unit its field shows', async 
   await pickSheet(page, 'Gain target in dB');
   const sp = page.locator('.grid .panel').last();
   await expect(sp.locator('.svar[data-param="Av_target"] .num')).toHaveValue(/^29\.5/);
+  await sheetTab(sp, 'sweep');
   await sp.locator('.swsel select').first().selectOption('Av_target');
   await expect(sp.locator('.pchart canvas')).toBeVisible({ timeout: 60_000 });
   // The axis and the caption read dB, as the field does, never the ratio's V/V.
@@ -1189,7 +1208,7 @@ test('design sheet: an imported hold survives import and reload, and its gate bi
     mimeType: 'application/json',
     buffer: Buffer.from(
       JSON.stringify({
-        title: 'Held node',
+        title: 'Node under a gate',
         polarity: 'n',
         params: [
           { name: 'X', value: 0.2, min: 0, max: 1, hold: 'X + B' },
@@ -1202,12 +1221,12 @@ test('design sheet: an imported hold survives import and reload, and its gate bi
   });
 
   await addSheet(page);
-  await pickSheet(page, 'Held node');
-  const held = page.locator('.sheet').first().locator('[data-held]');
+  await pickSheet(page, 'Node under a gate');
+  const held = page.locator('.sheet').first().locator('[data-hold-values]');
   await expect(held).toContainText('holds X + B at 0.3');
 
   await page.reload();
-  await expect(page.locator('.sheet').first().locator('[data-held]')).toContainText(
+  await expect(page.locator('.sheet').first().locator('[data-hold-values]')).toContainText(
     'holds X + B at 0.3',
   );
 
@@ -1258,7 +1277,7 @@ test('design sheet: an imported design constraint survives import and reload (no
 });
 
 /** A one-device sheet whose drain bias is the voltage param `V_d`, given DC-level class `cls`
- *  (none when omitted). The drain wire is a port rather than a held wire: a level an assumed
+ *  (none when omitted). The drain wire is a port rather than an imposed wire: a level an assumed
  *  param states may not hold a wire, and the drain bias here is the assumption under test. */
 const vdSheet = (title: string, cls?: string) => ({
   title,
@@ -1589,7 +1608,7 @@ test('operating range: chips report each range end; an end the solve cannot reac
   expect(t0!.split('\n')[0]).not.toBe(t1!.split('\n')[0]);
 
   // The strip and the sweep legend both name the QUESTION a range end answers. A chip says
-  // whether the held design complies at that end; the curve says by how much. Locked here
+  // whether the sized design complies at that end; the curve says by how much. Locked here
   // because the words are the whole point of keeping the two questions apart, and prose drifts
   // silently.
   await expect(sp.locator('.sedges .glabel')).toHaveText('corners');
@@ -1608,6 +1627,7 @@ test('operating range: chips report each range end; an end the solve cannot reac
   const dp = sp.locator('.sedge[data-design-point]');
   await expect(dp).toHaveAttribute('data-verdict', 'non-compliant');
   await expect(dp).toContainText(/design point, CM_dc\u00a0=\u00a0[\d.]+\u00a0m?V \S/);
+  await sheetTab(sp, 'sweep');
   await sp.locator('.swsel select').selectOption('CM_dc');
   // The range ends join the sweep only with its range-points switch on.
   await sp.locator('[data-sweep-range]').check();
@@ -1622,13 +1642,13 @@ test('operating range: chips report each range end; an end the solve cannot reac
   await expect(sp.locator('[data-worst-at="offset-spec"]')).toContainText(/^worst .+ at tt/);
   // An advisory check that holds at the design point and fails at a range end reads by its worst
   // case: the failing mark, still grey as advisory, and its worst margin in red.
-  const sat = sp.locator('.srules tr:has([data-worst-at="input-sat-margin"])');
+  await sheetTab(sp, 'design');
+  const sat = sp.locator('.srules tr[data-check="input-sat-margin"]');
   await expect(sat).toHaveClass(/advisory/);
   await expect(sat.locator('.rmar')).toHaveText(/^\+/);
-  await expect(sat.locator('[data-worst-at="input-sat-margin"]')).toHaveText(
-    /^worst −\d+\u00a0% at /,
-  );
-  await expect(sat.locator('[data-worst-at="input-sat-margin"]')).toHaveClass(/neg/);
+  const satWorst = sp.locator('[data-check-sub="input-sat-margin"] [data-worst-at]');
+  await expect(satWorst).toHaveText(/^worst −\d+\u00a0% at /);
+  await expect(satWorst).toHaveClass(/neg/);
   await expect(sat.locator('.g')).toHaveAttribute('data-mark', 'fail');
   await expect(sat.locator('.g')).toHaveText('✗');
 
@@ -1668,6 +1688,7 @@ test('design sheet: evaluation runs off the page — it stays responsive, says s
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
   await expect(sp.locator('[data-busy]')).toHaveCount(0);
 
+  await sheetTab(sp, 'sweep');
   await sp.locator('.swsel select').selectOption('CM_dc');
   await expect(sp.locator('[data-busy]')).toHaveText('sweeping…');
   await expect(sp.locator('[data-sweeping]')).toHaveText('sweeping input CM…');
@@ -1831,6 +1852,59 @@ test('operating range: a range end that was not run reads as a question nobody a
   await expect(chips.nth(0)).not.toHaveAttribute('data-verdict', 'not-calculated');
 });
 
+test('design sheet: an undetermined verdict withholds the sensitivity readout, and says why', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  page.on('pageerror', (e) => errors.push(String(e)));
+
+  await page.goto('/');
+  await loadDemo(page);
+  // The drain voltage is a typed guess classed assumed, so the design rests on it and the verdict
+  // is undetermined, though every value is evaluated.
+  await page.locator('.load input[type=file]').setInputFiles({
+    name: 'assumed.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(
+      JSON.stringify({
+        title: 'Gain at an assumed drain',
+        formatVersion: 2,
+        nodes: 'none',
+        polarity: 'n',
+        params: [
+          { name: 'L', value: 5e-7, min: 1.8e-7, max: 2e-6, unit: 'm', role: 'choice' },
+          { name: 'gm_id', value: 12, min: 6, max: 18, unit: '1/V', role: 'choice' },
+          { name: 'V_d', value: 0.5, unit: 'V', class: 'assumed' },
+        ],
+        givens: { L: 'L', gm_id: 'gm_id', id: '2e-5', vds: 'V_d' },
+        equations: [{ name: 'A', expr: 'gm_gds' }],
+        checks: [{ id: 'gain', kind: 'spec', lhs: 'A', op: '>=', rhs: '10' }],
+      }),
+    ),
+  });
+  await addSheet(page);
+  const sp = page.locator('.grid .panel').last();
+  await pickSheet(sp, 'Gain at an assumed drain');
+  await expect(sp.locator('[data-feasibility]').first()).toHaveAttribute(
+    'data-verdict',
+    'undetermined',
+  );
+
+  // Both tools say why they do not run, and a click takes no ranking.
+  await sheetTab(sp, 'sensitivity');
+  const why =
+    'The verdict is undetermined, so no design stands to measure here. The lines under the verdict say why, and what to change.';
+  for (const b of ['.sensb', '.propb']) {
+    await expect(sp.locator(b)).toHaveAttribute('aria-disabled', 'true');
+    await expect(sp.locator(b)).toHaveAttribute('title', why);
+  }
+  await sp.locator('.sensb').click({ force: true });
+  await expect(sp.locator('[data-sensitivity-view]')).toHaveCount(0);
+  await page.screenshot({ path: `${SCREENS}/sheet-sensitivity-undetermined.png`, fullPage: true });
+  expect(errors).toEqual([]);
+});
+
 test('design sheet: the sensitivity readout ranks the choices that move the binding check', async ({
   page,
 }) => {
@@ -1847,6 +1921,7 @@ test('design sheet: the sensitivity readout ranks the choices that move the bind
   // must never ride along with the badge.
   await expect(sp.locator('[data-sensitivity-view]')).toHaveCount(0);
 
+  await sheetTab(sp, 'sensitivity');
   await sp.locator('.sensb').click();
   const sens = sp.locator('[data-sensitivity-view]');
   await expect(sens).toBeVisible();
@@ -1900,6 +1975,7 @@ test('design sheet: the sensitivity readout ranks the choices that move the bind
 
   // It is a snapshot of one operating point: moving the design retires it rather than letting a
   // stale ranking describe a sheet that has changed underneath it.
+  await sheetTab(sp, 'design');
   const gmId = sp.locator('.svar[data-param="gm_id"] .num');
   await gmId.fill('8');
   await gmId.blur();
@@ -1959,7 +2035,7 @@ test('design sheet: an imported netlist survives import and reload (still checke
 
   await addSheet(page);
   await pickSheet(page, 'Wired gate');
-  // The held gate and the device's typed gm/ID set the gate wire twice: the structure gate says so
+  // The ideal bias and the device's typed gm/ID set the gate wire twice: the structure gate says so
   // before evaluation, and the wiring check reports the loop it reads at the design.
   await expect(
     page.locator('.sheet .pwarn', { hasText: 'The wiring sets a node voltage' }),
@@ -2310,8 +2386,8 @@ test('copy results: the pasted numbers carry the verdict and what they rest on',
   const sp = page.locator('.grid .panel').last();
   // Its device leaves the body bias to the default, which the result records as assumed.
   await pickSheet(sp, 'Gm-C filter pole');
-  await expect(sp.locator('.shead .bind')).toContainText(/^W [\d.]+\u00a0[pnµm]?m · /);
-  await sp.locator('.sexp button', { hasText: 'copy results' }).click();
+  await expect(sp.locator('.sbindrow .bind')).toContainText(/^W [\d.]+\u00a0[pnµm]?m · /);
+  await copyResults(sp);
   const text = await page.evaluate(() => navigator.clipboard.readText());
   const lines = text.split('\n');
   expect(lines[0]).toBe('# Gm-C filter pole');
@@ -2395,6 +2471,7 @@ test('design sheet: a solved param whose search fails shows no number, nor does 
   // The solved field shows no number, and neither do the equations that read it: they read
   // "not calculated", with the item's own text as the title.
   await expect(sheet.locator('[data-param="x"] input.num')).toHaveValue('—');
+  await sheetTab(sheet, 'details');
   await sheet.locator('[data-values] > summary').click();
   const rows = sheet.locator('.srows .srow .sval');
   await expect(rows).toHaveText(['— not calculated', '— not calculated', /^\d/]);
@@ -2410,6 +2487,7 @@ test('design sheet: a run whose own search failed is still swept and mapped, eac
   await expect(sp.locator('[data-param="x"] input.num')).toHaveValue('—');
   // Each sample sizes its own design, so the failed search at the design point does not stop
   // the sweep: the chart is drawn, and nothing says there is nothing to sweep.
+  await sheetTab(sp, 'sweep');
   await sp.locator('.swsel select').selectOption('goal');
   await expect(sp.locator('.pchart canvas')).toBeVisible({ timeout: 30_000 });
   await expect(sp.getByText('no design to sweep')).toHaveCount(0);
@@ -2420,9 +2498,10 @@ test('design sheet: a run whose own search failed is still swept and mapped, eac
   // Beyond a goal of 3 the search finds no root: those cells have no answer, so they read
   // undetermined, never as a failed requirement; below it every requirement holds.
   await expect(map).toHaveAttribute('data-map-verdicts', /^feasible:\d+ undetermined:\d+$/);
-  // The caption and the legend say the same as the cells: no cell fails a requirement.
+  // The caption and the legend say the same as the cells: no decided cell fails a requirement,
+  // and an undetermined cell names none.
   await expect(sp.locator('[data-map-caption]')).toHaveText(
-    'No hard requirement fails on this plane.',
+    'No hard requirement fails where this plane is decided. A cell that reads undetermined names no requirement.',
   );
   await expect(sp.locator('[data-map-legend] [data-legend]')).toHaveText([
     /margin 0 to \+60\u00a0%, faint to strong$/,
@@ -2490,6 +2569,7 @@ test('design sheet: a sweep across the end of the table says where the table end
 
   // The stretch that passes up to the table's end ends there — not where a requirement fails —
   // and the line under the chart says so.
+  await sheetTab(sp, 'sweep');
   await sp.locator('.swsel select').selectOption('VD');
   await expect(sp.locator('.pchart canvas')).toBeVisible();
   await expect(sp.locator('[data-sweep-window]')).toContainText('the table ends');
@@ -2532,26 +2612,28 @@ test('design sheet: a drain voltage beyond the table is not sized, and says what
   await vds.fill('1.5');
   await vds.blur();
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
-  await expect(sp.locator('.shead .bind')).toHaveCount(0);
+  await expect(sp.locator('.sbindrow .bind')).toHaveCount(0);
   // The reason is the device's own text: what was asked and what the table holds.
   const reason = sp.locator('[data-verdict-reason]');
   await expect(reason).toContainText('1.5\u00a0V');
   await expect(reason).toContainText('1.2\u00a0V');
   // What reads the device is shown as withheld, not as a number from another bias.
   // The values sit behind their own disclosure.
+  await sheetTab(sp, 'details');
   await sp.locator('[data-values] > summary').click();
   await expect(sp.locator('.sval.v-none').first()).toBeVisible();
 
   // Back on the table, the device sizes again.
+  await sheetTab(sp, 'design');
   await vds.fill('0.6');
   await vds.blur();
-  await expect(sp.locator('.shead .bind')).toContainText(/^W [\d.]+\u00a0[pnµm]?m · /);
+  await expect(sp.locator('.sbindrow .bind')).toContainText(/^W [\d.]+\u00a0[pnµm]?m · /);
   await expect(sp.locator('[data-verdict-reason]')).not.toContainText('1.5\u00a0V');
 
   expect(errors).toEqual([]);
 });
 
-test('design sheet: each device’s operating point, the current at each held node, the node voltages and where each solved value was searched', async ({
+test('design sheet: each device’s operating point, the current at each imposed voltage, the node voltages and where each solved value was searched', async ({
   page,
 }) => {
   const errors: string[] = [];
@@ -2565,6 +2647,7 @@ test('design sheet: each device’s operating point, the current at each held no
 
   // A sheet that sizes one device of its own: its full operating point, collapsed until opened.
   await pickSheet(sp, 'Single NMOS gm/ID sizing');
+  await sheetTab(sp, 'details');
   const own = sp.locator('[data-op-point=""]');
   await expect(own).toHaveCount(1);
   await own.locator('summary').click();
@@ -2572,20 +2655,22 @@ test('design sheet: each device’s operating point, the current at each held no
   await expect(own.locator('.sopq', { hasText: /^gds$/ })).toHaveCount(1);
   await own.screenshot({ path: `${SCREENS}/operating-point.png` });
 
-  // A composed sheet: every block that sized carries its own point.
+  // A composed sheet: every block that sized carries its own point, listed by its name in the
+  // Details tab.
   await pickSheet(sp, '5T OTA');
-  await expect(sp.locator('.suse [data-op-point]')).toHaveCount(6);
-  const pair = sp.locator('.suse [data-op-point]').first();
-  // A block's operating point opens from its row.
-  await sp.locator('.suse .btoggle').first().click();
+  const points = sp.locator('[data-op-points] [data-op-point]:not([data-op-point=""])');
+  await expect(points).toHaveCount(6);
+  await expect(sp.locator('[data-op-points]')).toContainText(/Operating points\s*·\s*6 devices/);
+  const pair = points.first();
   await pair.locator('summary').click();
   await expect(pair.locator('.sopv').first()).toBeVisible();
+  await sheetTab(sp, 'design');
 
-  // The current the source at each held wire delivers, read from the current balance: what
+  // The current the source at each imposed wire delivers, read from the current balance: what
   // enters at vdd leaves at ground. Listed per wire, not added up.
   const delivered = sp.locator('[data-delivered]');
   await expect(delivered).toContainText(
-    /^current delivered at each held node: .*gnd\u00a0−[\d.]+\u00a0µA.*vdd\u00a0[\d.]+\u00a0µA/,
+    /^current delivered at each imposed voltage: .*gnd\u00a0−[\d.]+\u00a0µA.*vdd\u00a0[\d.]+\u00a0µA/,
   );
   // On a narrow window each wire stays on one line with its current, and each current with its
   // unit: the readout wraps only between the pairs.
@@ -2593,7 +2678,8 @@ test('design sheet: each device’s operating point, the current at each held no
   expect(await splitAcrossLines(delivered, /\w+\s[-\u2212]?[\d.]+\s[pnµm]?A/g)).toEqual([]);
   await page.setViewportSize({ width: 1280, height: 720 });
 
-  // Every wire's voltage and how it was found: a held wire, or the devices it was reached through.
+  // Every wire's voltage and how it was found: an imposed wire, or the devices it was reached through.
+  await sheetTab(sp, 'details');
   const wires = sp.locator('[data-wires]');
   await wires.locator('summary').click();
   await expect(wires.locator('[data-wire="gnd"]')).toContainText('ground');
@@ -2602,6 +2688,7 @@ test('design sheet: each device’s operating point, the current at each held no
   await wires.screenshot({ path: `${SCREENS}/node-voltages.png` });
 
   // A solved value says where it was searched: the tail voltage between the wires around it.
+  await sheetTab(sp, 'design');
   const search = sp.locator('[data-search="V_tail"]');
   await expect(search).toContainText(
     /^solved · searched .* to .*: between gnd and \S+, your range .* first/,
@@ -2625,6 +2712,7 @@ test('design sheet: a sweep plots a named result of the sheet, as a curve and ac
   const sp = page.locator('.grid .panel').last();
 
   // Margins by default; one of the sheet's equations on request, as one curve on its own scale.
+  await sheetTab(sp, 'sweep');
   await sp.locator('.swsel select').selectOption('gm_id');
   await expect(sp.locator('.pchart canvas')).toBeVisible();
   await expect(sp.locator('[data-plot]')).toHaveValue('');
@@ -2691,6 +2779,7 @@ test('design sheet: results by decision and by device property, each taken on re
 
   // The decisions view: a row per result, a column per decision, each cell a signed number with
   // the sentence behind it under the pointer.
+  await sheetTab(sp, 'sensitivity');
   await sp.getByRole('button', { name: 'sensitivities' }).click();
   const decisions = sp.locator('[data-decisions-view]');
   await expect(decisions).toBeVisible();
@@ -2714,6 +2803,7 @@ test('design sheet: results by decision and by device property, each taken on re
   await page.screenshot({ path: `${SCREENS}/sheet-sensitivity-views.png`, fullPage: true });
 
   // A change to the design retires both readouts.
+  await sheetTab(sp, 'design');
   const gm = sp.locator('.svar[data-param="gm_id"]').locator('.num');
   await gm.fill('13');
   await gm.blur();
@@ -2756,6 +2846,7 @@ test('design sheet: decisions read two decimals and readable names, and an empty
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, 'Zero result');
+  await sheetTab(sp, 'sensitivity');
   await sp.getByRole('button', { name: 'sensitivities' }).click();
   const decisions = sp.locator('[data-decisions-view]');
   await expect(decisions).toBeVisible();
@@ -2832,22 +2923,34 @@ test('sheet panel: the verdict sentence leads, checks are grouped, and long text
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
 
   // The verdict sentence is the first thing after the head: the word, where it was asked, and
-  // the core's reason. Before the inputs, the blocks and the checks.
+  // the core's reason. It stands above the tabs, and the Design tab holds the inputs and the
+  // blocks in the design column, with the checks beside them in the result column.
   const sentence = sp.locator('[data-verdict-sentence]');
   // The failing requirement leads in one line, in its label and display unit, with its margin.
   await expect(sentence.locator('.slead')).toContainText(
     /^Non-compliant at tt: offset [\d.]+\u00a0mV against at most 10\u00a0mV, margin −\d+\u00a0%/,
   );
   const order = await sp.evaluate((el) =>
-    ['[data-verdict-sentence]', '.sgroup', '.suses', '.srules'].map(
+    ['[data-verdict-sentence]', '.stabs', '.sgroup', '.suses'].map(
       (q) => el.querySelector(q)?.getBoundingClientRect().top ?? -1,
     ),
   );
+  expect(order.every((t) => t >= 0)).toBe(true);
   expect(order).toEqual([...order].sort((a, b) => a - b));
-  // The slot after the verdict line holds the sheet's edit controls: the simplification first.
-  await expect(sp.locator('[data-slot="after-verdict"] [data-sheet-simplification]')).toHaveValue(
-    'none',
+  await expect(sp.locator('[data-column="design"] .suses')).toBeVisible();
+  await expect(sp.locator('[data-column="result"] .srules')).toBeVisible();
+  // The checks stand to the right of the inputs, from their top.
+  const [design, result] = await Promise.all(
+    ['[data-column="design"]', '[data-column="result"]'].map((q) =>
+      sp.locator(q).evaluate((e) => e.getBoundingClientRect()),
+    ),
   );
+  expect(result.left).toBeGreaterThanOrEqual(design.right);
+  expect(Math.abs(result.top - design.top)).toBeLessThan(2);
+  // The simplification follows the spec in the design column.
+  await expect(
+    sp.locator('[data-column="design"] [data-slot="simplification"] [data-sheet-simplification]'),
+  ).toHaveValue('none');
 
   // Checks are grouped: requirements, advisory, physical limits, in that order.
   await expect(sp.locator('.srules tr.grp')).toHaveText([
@@ -2858,12 +2961,14 @@ test('sheet panel: the verdict sentence leads, checks are grouped, and long text
   await expect(sp.locator('.srules tr.req[data-check="offset-spec"]')).toHaveClass(/hl/);
   await expect(sp.locator('.srules tr.adv[data-check="gbw-spec"]')).toBeVisible();
 
-  // The description shows one line and opens on click; a parameter's note and a check's note are
-  // hidden and open from their names. Each opens on its own, by mouse or keyboard.
+  // The description, in the Details tab, shows one line and opens on click; a parameter's note
+  // and a check's note are hidden and open from their names. Each opens on its own, by mouse or
+  // keyboard.
   const desc = sp.locator('[data-clamp="desc"]');
   const noteBtn = sp.locator('[data-note-toggle="CM_lo"]');
   const checkBtn = sp.locator('[data-note-toggle="noise-spec"]');
   const lineHeight = async (l: typeof desc) => (await l.boundingBox())?.height ?? 0;
+  await sheetTab(sp, 'details');
   const closed = await lineHeight(desc);
   await expect(desc).toHaveAttribute('aria-expanded', 'false');
   await expect(sp.locator('[data-note="CM_lo"]')).toHaveCount(0);
@@ -2871,6 +2976,7 @@ test('sheet panel: the verdict sentence leads, checks are grouped, and long text
   await desc.click();
   await expect(desc).toHaveAttribute('aria-expanded', 'true');
   expect(await lineHeight(desc)).toBeGreaterThan(closed * 2);
+  await sheetTab(sp, 'design');
   await expect(noteBtn).toHaveAttribute('aria-expanded', 'false');
   await noteBtn.focus();
   await page.keyboard.press('Enter');

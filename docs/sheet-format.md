@@ -43,7 +43,7 @@ first answer; `complies` and the per-range-end `state` carry the second.
 
 | outcome | meaning |
 |---|---|
-| `complies` | the held design was measured at that point and every hard check holds |
+| `complies` | the sized design was measured at that point and every hard check holds |
 | `does-not-comply` | it was measured there and a hard check fails |
 | `no-answer` | the question was asked and could not be answered: a solve did not land — a search that found no crossing included, wherever its range came from (see [The range a node voltage is searched in](#the-range-a-node-voltage-is-searched-in)) — or did not settle, a device was asked for a point its table does not hold (see [A read beyond the table](#a-read-beyond-the-table)), or the design rests on a voltage classed `assumed` |
 | `not-run` | the question was never asked: there is no design to hold, or no table loaded at that condition |
@@ -53,25 +53,46 @@ points is therefore a count, not a word — "complies at 5 of 9 points · 1 fail
 not run" — so it always says what happened to the points that did not comply.
 
 **Process corners add points; they do not add a third question.** The same sheet can be
-evaluated at any (corner, temperature) condition its device tables are loaded for. Which
-conditions to evaluate is a property of the viewer's bench (which tables are loaded, which one
-is designated nominal), **never of this document**: nothing corner-related appears in the sheet
-JSON, and a sheet file is portable across benches with different corner sets.
+evaluated at any condition its device tables are loaded for. Which conditions to evaluate is a
+property of the viewer's bench (which tables are loaded, which one is designated nominal), **never
+of this document**: nothing corner-related appears in the sheet JSON, and a sheet file is portable
+across benches with different corner sets.
+
+**Conditions.** Each table declares its [condition](terms.md#condition). The default names are
+`corner` and `temp`, and you can add a name on the import screen, for example a supply voltage. The
+engine trims each name and each text value and changes it to lower case, so `TT` and `tt` are one
+corner (`conditionKeyOf` in `src/condition.ts`). Two tables are at the same condition only when they
+have the same names and the same value under each name (`sameCondition`). So a table that has no
+value for a name never matches a table that has one. At a condition, each device of the sheet reads
+only its own table at that condition. If a device has no table there, the engine does not run the
+condition. No table of a different condition takes its place (`preflightCondition` in
+`src/corners/index.ts`).
+
+**One selection sets the [corners](terms.md#corner) of a [bench](terms.md#bench).** The [corner
+selection](terms.md#corner-selection) names the conditions, the operating axes and the named range
+ends that count (`CornerSelection` in `src/corners/selection.ts`). It also names the [base
+condition](terms.md#base-condition). By default, the base is the nominal condition of the device.
+The corner run, the sweep, the map and the sensitivity view read the same selection, so they agree
+on the corners. An axis that you leave out keeps its parameter at its design value at every corner.
+For example, two of four axes give 4 corners in place of 16. A named range end that you leave out is
+not evaluated. A selected condition that no loaded table holds stays in the selection, and the run
+reports it as not evaluated. A new bench selects the base condition alone, at every point of the
+operating range.
 
 **One design across the conditions.** A set of conditions is asked about one design, not one
-design per corner. The design is sized once — at the device's nominal condition, or at the only
-condition asked about when the bench designates none — and that run answers feasibility. Every
-other condition is then asked about that same hardware: the widths and lengths that run
-produced, the currents the sheet authors, and the gate biases its held nodes needed, with only
+design per corner. The design is sized once — at the base condition of the selection, or at
+the only condition asked about when the bench designates none — and that run answers feasibility.
+Every other condition is then asked about that same hardware: the widths and lengths that run
+produced, the currents the sheet authors, and the gate biases its nodes under a gate needed, with only
 the operating point re-settled on that condition's tables. This is the same fixed-hardware
 reading a range end uses (see [What "the same design" means at a range
 end](#what-the-same-design-means-at-a-range-end)), applied across corners. A design re-sized at
-each corner would report on a different chip each time; one is built. The nominal condition is
+each corner would report on a different chip each time; one is built. The base condition is
 always part of the answer, whether or not it was asked for, because the design is sized there.
 
 The operating range describes the **application** — the input voltages and loads the circuit is
 promised to work across — and the application does not move with the silicon. A range end
-written as an expression (`V_out - 0.2`) is therefore resolved once, against the nominal run,
+written as an expression (`VDD - 0.45`) is therefore resolved once, against the base run,
 and every condition is asked about that same number.
 
 Three things leave a condition's points without a verdict: several conditions with no nominal
@@ -96,13 +117,13 @@ A sheet is one JSON object (the GUI edits and persists it verbatim). Its fields:
 | `checks` | array | Named comparisons the design must satisfy (see [Checks](#checks-checks)). |
 | `blocks` | array, optional | Child sheets this sheet composes (see [Composition](#composition)). |
 | `provides` | array of string, optional | The names this sheet exposes to a parent. Inert to the engine at the top level, but load-bearing there as the sheet's declared interface (see [Port contracts](#port-contracts)). |
-| `operatingRange` | array, optional | The ends of the range the sheet claims to work across. The design this run produced is held fixed and asked at each one; the outcomes are its compliance, reported beside feasibility and never folded into it (see [The operating range](#the-operating-range-operatingrange)). |
-| `operatingAxes` | array, optional | The givens the claim spans, each from a low end to a high end. Every corner of the box they span is one more point the held design is asked at, ahead of the named ends (see [The operating axes](#the-operating-axes-operatingaxes)). |
+| `operatingRange` | array, optional | The ends of the range the sheet claims to work across. A corner check evaluates the sized design at each one; the outcomes are its compliance, reported beside feasibility and never folded into it (see [The operating range](#the-operating-range-operatingrange)). |
+| `operatingAxes` | array, optional | The givens the claim spans, each from a low end to a high end. Every corner of the box they span is one more point the sized design is asked at, ahead of the named ends (see [The operating axes](#the-operating-axes-operatingaxes)). |
 | `formatVersion` | `2`, optional | The document format. Absent: the earlier format, still read, though a sized device in it is refused until it is migrated (see [Every sheet names its wiring](#every-sheet-names-its-wiring)). `2`: the format with a netlist — the keys below (see [Wiring](#wiring-nodes-levels)). |
 | `nodes` | object, list, or `"none"`, optional | The nodes the sheet's own device sits on, or `"none"` for a sheet that is not a circuit (see [Wiring](#wiring-nodes-levels)). |
-| `levels` | object, optional | The nodes the sheet holds, each at the voltage an expression gives it (see [Node voltages the sheet holds](#node-voltages-the-sheet-holds-levels)). |
+| `levels` | object, optional | The nodes the sheet holds, each at the voltage an expression gives it (see [Node voltages the sheet holds](#voltages-the-sheet-imposes-levels)). |
 | `elements`, `ports`, `analyses` | optional | Components other than transistors (resistors, capacitors, ideal sources), the nodes a parent may connect, and small-signal analyses: accepted and shape-checked, not yet read (see [Components, ports and analyses](#components-ports-and-analyses)). |
-| `feedback` | object, optional | The held nodes a feedback loop outside the sheet holds, each with the port that loop drives (see [Feedback outside the sheet](#feedback-outside-the-sheet-feedback)). Read by the SPICE export. |
+| `feedback` | object, optional | The nodes with an imposed voltage that a feedback loop outside the sheet holds, each with the port that loop drives (see [Feedback outside the sheet](#feedback-outside-the-sheet-feedback)). Read by the SPICE export. |
 
 Evaluation runs in one pass: seed the params, compose any children, size the device, evaluate
 the equations in order, then run the checks. Everything a check or an equation can reference —
@@ -141,8 +162,8 @@ Each entry in `params` is a named scalar input:
 | `role` | `"spec"` \| `"choice"`, optional | Groups the parameter (see below). |
 | `note` | string, optional | A one-line intent/derivation annotation for the next designer. Renders inline math in `$…$` (see [Inline math](#inline-math-in-prose)). |
 | `solveFor` | string, optional | Makes this parameter solved: it names the value the parameter must agree with, closing a bias loop, and the engine searches the parameter between `min` and `max` until the two agree (see [Closing a bias loop](#closing-a-bias-loop-solvefor)). A solved parameter is not sweepable. |
-| `hold` | string, optional | Names the quantity that stays fixed where the design is held, and makes this parameter the one re-solved to keep it there. For a node voltage that hangs under a transistor's gate it is the gate voltage, written as the node plus the device's gate-source voltage (see [A node under a gate](#a-node-under-a-gate-hold)); for a current the design point types, it is the balance of the currents that current sets (see [A current the design point chooses](#a-current-the-design-point-chooses)). The parameter stays an ordinary, sweepable input at the design point. |
-| `class` | `"independent"` \| `"assumed"`, optional | What kind of DC sizing input this voltage is. `independent`: nothing on the sheet determines it, so the designer states it (a supply, a ground reference, an input common mode, an applied bias, a characterization probe, an output voltage that a feedback loop outside the sheet holds, a voltage across a device whose surrounding circuit is not on the sheet). `assumed`: the sheet's own circuit determines it, but the sheet types a value for now instead of deriving it (an internal stack node, a guessed gate-source drop). An assumed voltage is not a permanent state: it marks a value the sheet still has to derive, and deriving it removes the assumption. Required on every param with unit exactly `V` that a device's bias axes or givens are built from, anywhere in the tree — including params a range end's `set` expressions name — and the `sheet-dc-inputs` rule refuses one without it. The same rule refuses a device whose sizing depends on its own operating point with no `designConstraint` or `solveFor` on the loop. A voltage typed as a literal in an expression is not a param and carries no class. The param that carries a `designConstraint` or `solveFor` is *solved*, and one that carries `hold` is *held*; those classes are derived and never written. Assumed inputs that reach a device are listed with the result of a sheet run. |
+| `hold` | string, optional | Names the quantity that stays fixed in a corner check, and makes this parameter the one re-solved to keep it there. For a node voltage that hangs under a transistor's gate it is the gate voltage, written as the node plus the device's gate-source voltage (see [A node under a gate](#a-node-under-a-gate-hold)); for a current the design point types, it is the balance of the currents that current sets (see [A current the design point chooses](#a-current-the-design-point-chooses)). The parameter stays an ordinary, sweepable input at the design point. |
+| `class` | `"independent"` \| `"assumed"`, optional | What kind of DC sizing input this voltage is. `independent`: nothing on the sheet determines it, so the designer states it (a supply, a ground reference, an input common mode, an applied bias, a characterization probe, an output voltage that a feedback loop outside the sheet holds, a voltage across a device whose surrounding circuit is not on the sheet). `assumed`: the sheet's own circuit determines it, but the sheet types a value for now instead of deriving it (an internal stack node, a guessed gate-source drop). An assumed voltage is not a permanent state: it marks a value the sheet still has to derive, and deriving it removes the assumption. Required on every param with unit exactly `V` that a device's bias axes or givens are built from, anywhere in the tree — including params a range end's `set` expressions name — and the `sheet-dc-inputs` rule refuses one without it. The same rule refuses a device whose sizing depends on its own operating point with no `designConstraint` or `solveFor` on the loop. A voltage typed as a literal in an expression is not a param and carries no class. The param that carries a `designConstraint` or `solveFor` is [solved](terms.md#solved-parameter), and one that carries `hold` is classed `hold` (see [Hold](terms.md#hold)); those classes are derived and never written. Assumed inputs that reach a device are listed with the result of a sheet run. |
 
 The `role` separates *what the sheet is for* from *how it gets there*:
 
@@ -298,7 +319,7 @@ wherever the device is read:
 - **The point has no answer** (`point.state: "no-answer"`), with the records' words as its error:
   never `complies`, never feasible, never `does-not-comply`. The same holds at a range end, which
   carries the records as its own `outside`, at a process condition, whose compliance points carry
-  them too, and for a held device whose fixed width would need a gate voltage past either end of
+  them too, and for a device in a corner check whose fixed width would need a gate voltage past either end of
   the swept range to carry its current: the table does not show that the hardware fails there,
   only that it does not reach.
 - **In a sweep**, a sample with a read beyond the table carries its records (`outside[i]`); the
@@ -311,7 +332,7 @@ wherever the device is read:
   slope is never computed from a probe read at the table's edge.
 - **In a search**, a probe that reads beyond the table has no value. An end of the range that
   does is stepped inward to the nearest point that evaluates, halving until that point is placed
-  to within the search's tolerance (`solveTolRel` of the range; `inwardSteps` caps the count). A root found
+  to within the search's tolerance there (see [Solver settings](#solver-settings); `inwardSteps` caps the count). A root found
   on the table is a valid answer; finding no crossing in what is left proves nothing about the
   stretch stepped past, so the search is no answer (`endsRead: false`), never a failure of the
   design.
@@ -572,7 +593,7 @@ by construction. First, a check that tests the very quantity the givens fixed: b
 `gm = 2*pi*GBW_target*CL` and then write `GBW_target*CL*2*pi <= gm`, and the two sides are
 algebraically identical, landing within floating-point rounding of the boundary. Second, a check
 evaluated AT a claimed range end: the design constraint's solve lands `CM_in` within its landing
-tolerance (10⁻⁶ of its stated range's span, stretched by the relation's slope — microvolts on a
+tolerance (at most 10⁻⁶ of its stated range's span, stretched by the relation's slope — microvolts on a
 volt-scale node) of the very value `cm-not-below` compares it against. Without the snap either verdict would
 coin-flip; with it, both read as a deterministic `amber`. The threshold sits two orders below the
 ~0.1% the sizer resolves between grid nodes, so a check "failing" by less than the data can
@@ -625,10 +646,10 @@ parameter, an equation, a quantity of the device) must be determined by exactly 
 found by one search, no relation may be left over, nothing may be defined in terms of itself, and
 every name an expression reads must resolve. The analysis is the one that orders the searches
 (`analyzeStructure`, `searchOrder`), and the gate reads it at every evaluation: at the design
-point, at each range end and other condition (on the design as it is held there), and in each block,
+point, at each range end and other condition (on the sized design in its corner check), and in each block,
 where the block is evaluated.
 
-It reports five problems, each with its fix:
+It reports six problems, each with its fix:
 
 - **a name nothing defines**: a name an equation or a solved relation reads that is no parameter,
   equation or block output of the sheet, no quantity of its device, no column of the table the
@@ -636,18 +657,21 @@ It reports five problems, each with its fix:
 - **a loop of definitions**: equations that are defined in terms of each other, which no forward
   evaluation computes;
 - **a relation left over**: more relations pin a set of solved parameters than the set has;
+- **a parameter declared twice**: two entries of one `params` list have the same `name`. The
+  engine does not choose one of the values, so the parameter and everything that reads it are
+  withheld. The finding gives the position of each entry in the list;
 - **a parameter nothing determines**: a solved parameter whose relation does not move with it. The
   analysis reads a device one quantity at a time, so it finds this where validation, which reads a
   device whole, does not: with gm/ID given, a current solved against the gate-source voltage reads
   the device, but the voltage does not move with the current;
 - **a node voltage stated twice**: a loop of the wiring (see [What the check reports](#what-the-check-reports))
   whose statements read only values set before anything is solved: typed values, and equations
-  and device quantities that read no solved parameter and no parameter classed `assumed` (a held
-  node voltage that reads one is refused as an assumed one, in its own words). Such a loop holds two
+  and device quantities that read no solved parameter and no parameter classed `assumed` (an
+  imposed voltage that reads one is refused as an assumed one, in its own words). Such a loop holds two
   independent decisions about one node, whatever their values, and nothing the engine searches for
-  can make them agree. A decision is a typed parameter, or a number written at one place: a held
-  node voltage, a given, a component's value, a parent's override. Each number is a decision of its own, so `0.6`
-  held as a node voltage and `0.6` given as `vgs` are two, as two typed parameters of one value are; a
+  can make them agree. A decision is a typed parameter, or a number written at one place: an
+  imposed voltage, a given, a component's value, a parent's override. Each number is a decision of its own, so `0.6`
+  imposed as a node voltage and `0.6` given as `vgs` are two, as two typed parameters of one value are; a
   number a parent writes once is one decision wherever the child reads it. A named physical constant (`UT`, `q`, `k`) is no
   decision. A term made only of named constants and numbers (`UT`, `10*UT`, `k*T/q*23`) is a
   constant however it is spelled: its value, to within a relative 1e-12, is one symbol wherever
@@ -657,12 +681,12 @@ It reports five problems, each with its fix:
   level is evaluated on, so the same spelling on tables at different temperatures is two values;
   where a level's table is not resolved they are not known, and no loop through them is counted. One decision written
   twice in the same symbols is no loop, since no edit can make it disagree: a diode's gate and
-  drain relations, a mirror given its reference's `vgs`, `V_in` both held as a node voltage and given
+  drain relations, a mirror given its reference's `vgs`, `V_in` both imposed as a node voltage and given
   as `vgs`. Each such loop is counted once, by rank over the relations written as linear forms. A loop that reads a solved parameter, directly or
   through what it determines, may be what that search makes hold, and a relation the count cannot
   read as linear (`abs`, a product of parameters) is not counted; both are left to the wiring
   check, which reads them at the evaluated design. Read at the top of the tree, where the wiring
-  check runs, on the design as written (a held design's givens are the hold's, not the author's,
+  check runs, on the design as written (a sized design's givens are the hold's, not the author's,
   so a range end or another condition is not counted again), with each device's signs taken from
   the table it is sized on, and only where
   validation refuses nothing in the netlist: a refused node voltage, a short or a misspelt node is
@@ -672,9 +696,9 @@ It reports five problems, each with its fix:
   before evaluation; the wiring check counts it at the evaluated design.
 
 Validation refuses a solved relation that does not read its parameter at all, in its own words; the
-gate does not report that parameter again. A held design (a range end, another condition) is read
+gate does not report that parameter again. A sized design (a range end, another condition) is read
 as the engine evaluates it, with its widths and currents fixed, and validation never reads that
-document, so a problem only the held design has (a gm/ID solved against the gate-source voltage,
+document, so a problem only the sized design has (a gm/ID solved against the gate-source voltage,
 which no longer moves with it once the current is fixed) is the gate's at that end, and the design
 point is unaffected. A parameter a run pins at a given value is a value there, not an unknown.
 
@@ -703,6 +727,47 @@ gate leaves them there: a drain voltage the givens do not state (the device is n
 report asks for it), a name a given or a block's override reads that does not resolve (the device
 is not sized, or the block is not evaluated), and a device that depends on its own operating point
 (validation's `sheet-dc-inputs`).
+
+## Items, statuses and causes
+
+The result of one evaluation carries a list of [items](terms.md#item) (`items`), and the verdict is
+read from that list. The kinds of item are in `ItemKind` in `src/sheet/states.ts`. The sheet is
+always the first item, so a sheet that the engine cannot read still has an item for the problem.
+
+Each item has one of three statuses:
+
+- `ok` means that the item has its number, or that the requirement holds.
+- `failed` means that the item has exactly one cause, from the closed list below.
+- `withheld` means that the item depends on items that failed. It names those items, nearest first,
+  and the screen shows it as `not calculated`.
+
+A range end or a checked condition that the engine did not run reads `not run`, with the reason. It has
+no item status, because the engine asked it nothing (`NOT_ASKED_NAME` in `src/sheet/describe.ts`).
+
+The causes form a closed list of eleven (`CAUSES` in `states.ts`). Each cause has a key in the data
+and a short name, which is the heading of the item on the screen (`CAUSE_NAMES` in `describe.ts`).
+A cause occurs only on the kinds of item that the table gives (`OCCURS_ON`).
+
+| Key | Heading | Items | Meaning |
+|-|-|-|-|
+| `not-read` | sheet not read | any | The engine cannot read the sheet or one entry. Examples are a format that it does not read, a reference that the library does not hold, a field that is not valid and a device with no table. |
+| `not-determined` | design not determined | sheet, value, device, search | The statements do not determine one design, for example a decision is missing or made twice, or the design rests on a value classed `assumed`. A finding of the structure gate or the wiring check also has this cause. |
+| `outside-table` | outside the table | device | The device is asked for a point that its table does not hold. |
+| `cannot-evaluate` | cannot be calculated | any | An expression gives no number. For example, it reads a name that nothing defines, has a syntax error, needs a column or a sweep that the table lacks, or gives no finite value. |
+| `no-solution` | no solution (proved) | search | The search read the whole physical range of a node voltage, found no sign change, and showed that the relation moves one way there. |
+| `no-crossing` | no solution found (not proved) | search | The search found no solution, and it did not prove that none exists. |
+| `none-in-range` | no solution in the stated range | search | The search read the whole range that the sheet states, or the lengths that the table holds, and found no solution there. |
+| `did-not-settle` | did not settle | search | Solved parameters that depend on each other did not settle, for example because they still moved after the fixed number of sweeps. |
+| `limit` | did not settle | search | The engine reached its calculation limit, or one search used all the trial values that it may take. |
+| `statement-false` | statement is false | search | A `hold` does not hold where the design is sized. It gives no number, or its current balance does not read zero. |
+| `fails` | fails | requirement | A check does not hold. Only a hard check that fails decides the verdict. |
+
+Two causes share the heading `did not settle`. Their first detail line tells them apart, and the
+data keep the two keys, so a script can also tell them apart.
+
+Only `no-solution` can make a design infeasible, and only `fails` on a hard check can make it
+non-compliant (`verdictOf` in `states.ts`). A search that fails as one member of a set proves
+nothing, because the engine kept the other members where they stood.
 
 ## The width contract
 
@@ -819,7 +884,7 @@ it, and says in the verdict which device it is, the blocks sized on it and the o
 table, remove one of the two tables, or load tables that sweep the same axes) — the same verdict
 `runSheet` gives with the projecting resolver. Where a table is missing, the app leads with the
 device to load and the blocks sized on it, and runs the sheet again once that table is loaded. A
-condition the design is only held at is not run at all while one of its devices gives no table
+condition the design is only checked at is not run at all while one of its devices gives no table
 there. The sheet's own device is treated the same way where more than one of its tables claims
 the condition the design is sized at, or its tables do not sweep the same axes: the verdict names
 the device, says "this sheet is sized on it", and gives the fix. A sheet asked to size at a
@@ -853,10 +918,9 @@ binding is part of the sheet that includes it).
 
 ### References
 
-Instead of embedding a child, a block may point at a sheet in the **library** — the curated
-sheets bundled with the app plus any sheet you have imported (a `.json` loaded through the
-same control as a CSV table; imported sheets persist across reloads and appear in the picker
-under *Your sheets*):
+Instead of embedding a child, a block may point at a sheet in the [library](terms.md#library).
+You import a sheet as a `.json` file through the same control as a CSV table. Imported sheets
+persist across reloads and appear in the picker under *Your sheets*:
 
 ```json
 { "name": "ld2", "ref": "multistage/stage2-current-source-load",
@@ -962,7 +1026,7 @@ sized device sits on, and which node voltages the sheet holds. The engine then c
 the voltages and currents those names imply agree with each other.
 
 The wiring is a **netlist of identities**. A node's name says which terminals share it; a node's
-voltage is never written beside it. Node voltages are *held* (supplies, references, inputs, a bias
+voltage is never written beside it. Node voltages are *imposed* (supplies, references, inputs, a bias
 the application applies — listed in `levels`) or *derived*, for checking, from the devices on the
 node.
 Nothing the check derives is fed back into the design: the sizing is exactly what it would be
@@ -998,7 +1062,8 @@ that message and an import that carries one is refused saying what to write inst
 
 ### Naming the nodes (`nodes`)
 
-A device sits on four nodes, named in one **placement** — drain, gate, source and body:
+A [placement](terms.md#placement) names the four nodes of a device: drain `d`, gate `g`, source `s`
+and body `b`.
 
 ```json
 "nodes": { "d": "out", "g": "in", "s": "gnd", "b": "gnd" }
@@ -1037,7 +1102,7 @@ carries `nodes` or `ports`, never both.
 **A sheet that composes a child with its own wiring states wiring itself** and maps every port the
 child declares. For a sheet whose only wiring is that connection, an empty map, `{}`, connects a
 child that declares no ports. A sheet that states no
-wiring — one made only of blocks, with no device, held node voltages or block wiring of its own — or that
+wiring — one made only of blocks, with no device, imposed voltages or block wiring of its own — or that
 declares `"nodes": "none"` is refused when it composes such a child: the child's ports would be
 connected to nothing, and `"none"` would be false of a sheet that contains a circuit. The refusal
 names the block and the ports left unmapped:
@@ -1059,10 +1124,10 @@ validating the unresolved document alone cannot see the child and says nothing a
   not a missing one, and is warned about as an accidental short unless the placement says
   `"intent": "off"`.
 - **The drain on the source node** shorts the device and is refused.
-- **A node joins two terminals or more**, or is held in `levels`, or is a port. A node one terminal
+- **A node joins two terminals or more**, or has an imposed voltage in `levels`, or is a port. A node one terminal
   names is refused: a misspelt name is the usual cause.
 - **A node only gates touch** draws no current and nothing on the sheet sets its voltage — the check
-  would read it off one gate's `vgs` and call it clean. It is warned about unless it is held or a
+  would read it off one gate's `vgs` and call it clean. It is warned about unless its voltage is imposed or it is a
   port: hold it, make it a port, or connect the device that drives it (a diode, a bias device).
 
 A **list of placements** places one sizing several times — the two halves of a balanced pair
@@ -1078,33 +1143,33 @@ A sheet that is not a circuit — an abstract budget, a block-level estimate —
 `"nodes": "none"`. It carries no wiring at all: no `levels`, `elements` or `analyses`, and no
 block `nodes`.
 
-### Node voltages the sheet holds (`levels`)
+### Voltages the sheet imposes (`levels`)
 
 ```json
 "levels": { "vdd": "VDD", "in": "CM_dc", "vbn": "V_a + casc_n__vgs" }
 ```
 
-A node voltage the sheet holds is one the designer states. Its expression reads only numbers and
+An imposed voltage is a node voltage that the designer states. Its expression reads only numbers and
 params classed `independent`, and its dependencies cross nothing — no device quantity, no equation,
-no solved relation. Each way a held node voltage can fail that is refused by name:
+no solved relation. Each way an imposed voltage can fail that is refused by name:
 
-| the held voltage reads | result |
+| the imposed voltage reads | result |
 |-|-|
-| a number, or params classed `independent` | held |
+| a number, or params classed `independent` | imposed |
 | a param the engine solves (`V_tail` under a design constraint) | refused — what a solve sets is derived |
 | a param classed `assumed` | refused — a typed guess held fixed becomes a fact |
 | a param with no class | refused — say whether it is independent |
-| a param a parent overrides from a device's quantity (`bias: "earlier__vgs"`) | refused — a voltage derived from a device is never held, however the path ends |
+| a param a parent overrides from a device's quantity (`bias: "earlier__vgs"`) | refused — a voltage derived from a device is never imposed, however the path ends |
 | an equation | refused |
-| the node under a gate a `hold` re-solves (`V_a`) | refused — that node is derived; hold the gate's node instead |
-| exactly the `hold` expression of such a node (`V_a + casc_n__vgs`) | held: the gate's node, at the voltage the hold keeps fixed |
+| the node under a gate a `hold` re-solves (`V_a`) | refused — that node is derived; impose the gate's node instead |
+| exactly the `hold` expression of such a node (`V_a + casc_n__vgs`) | imposed: the gate's node, at the ideal bias the hold keeps fixed |
 
 The last row is what `hold` already does (see [A node under a gate](#a-node-under-a-gate-hold)):
-where the design is held, the gate is kept at the value its hold expression took at the design
-point and the node under it is re-solved. Written as the hold itself, the gate's node is held at a
-voltage derived at the design point; the node under it stays derived. It holds only a gate node of
+in a corner check, the gate is kept at the value its hold expression took at the design
+point and the node under it is re-solved. Written as the hold itself, the gate's node has an
+ideal bias derived at the design point; the node under it stays derived. It imposes only a gate node of
 the device whose `vgs` the hold reads — `"vbn": "V_a + casc_n__vgs"` where `casc_n`'s gate is on
-`vbn`, or each gate node of a pair placed twice on the node — and is refused on any other node. A hold that balances two currents holds no node. `gnd`
+`vbn`, or each gate node of a pair placed twice on the node — and is refused on any other node. A hold that balances two currents imposes no node. `gnd`
 is 0 and is not listed.
 
 ### What the check reports
@@ -1113,27 +1178,28 @@ After the sheet is evaluated, every placement states three relations — its gat
 voltage above its source, as the physical voltages its sizing and givens stand for — and every
 node the sheet holds one more: its voltage above a virtual reference. Kirchhoff's voltage law says those
 statements must agree around every loop they close. The check finds the loops, reports how far
-each misses, and derives every other node's voltage from the held ones. It states the laws and
+each misses, and derives every other node's voltage from the imposed ones. It states the laws and
 propagates what they determine in one pass; it never solves for a value that would make them hold.
 
 - **Blocks and loops.** The relations split into blocks — the parts that stay connected when any
   one node is removed; the split is unique, so it depends on nothing but the netlist. In each
-  block a spanning tree is grown from the block's first held node (by name), taking relations in a
+  block a spanning tree is grown from the block's first node with an imposed voltage (by name), taking relations in a
   fixed canonical order — the two nodes, the kind, then the device and terminal pair — so the
   verdict never depends on the order anything was written in. Each relation the tree leaves out
-  closes a loop, and its **residual** is that loop's misfit, in volts.
+  closes a loop, which has a [residual](terms.md#residual).
 - **Closes, or does not.** A block closes when every residual is within 10 mV (the loop-closure
   tolerance, see [Solver settings](#solver-settings)) — the resolution bias plans are written to.
-  Its **closure error** is its largest residual. That is all the
-  closure error is: the largest misfit of a loop in this canonical basis. It is not an uncertainty
+  Its [closure error](terms.md#closure-error) is the largest misfit of a loop in this canonical
+  basis. It is not an uncertainty
   on any node voltage. A path through several loops can add their misfits, so inside a block that
   closes, a voltage read along another path can differ by more than 10 mV; each derived voltage is
   reported
   with the relations it was derived along.
-- **Node voltages.** A held node is always reported at the voltage it is held at. Every other node
-  is derived from the first held node (by name) that reaches it through blocks that close. A node a
-  held node reaches only through a block that does not close is **tainted** and given no value; a
-  group of nodes no held node reaches at all **floats** — one missing statement.
+- **Node voltages.** A node with an imposed voltage is always reported at its imposed voltage. Every other node
+  is derived from the first node with an imposed voltage (by name) that reaches it through blocks that close. A node that
+  a node with an imposed voltage reaches only through a block that does not close is [tainted](terms.md#tainted-node)
+  and given no value. A group of nodes that no node with an imposed voltage reaches is a
+  [floating](terms.md#floating-node) group.
 - **Currents.** At every node a drain or source terminal sits on, the check sums the currents
   flowing into the node — an n device draws its current in at the drain and returns it at the
   source, a p device the other way, and a resistor or source as below — and reports the signed
@@ -1142,7 +1208,7 @@ propagates what they determine in one pass; it never solves for a value that wou
   tolerance; below it is what interpolation between table nodes cannot resolve) is raised: a
   current with nowhere to go, or one current given to two
   devices, as when one drawn input transistor carries half a tail current whose other half no device
-  draws. At a held node the sum is what the ideal source holding it supplies. Where currents arrive
+  draws. At a node with an imposed voltage the sum is what the ideal source that imposes it supplies. Where currents arrive
   and leave — an output the application holds — a sum past 0.1 % is raised as "an ideal source
   supplies X A": the devices do not agree on the current there, and holding the node hides it.
   Where every current flows the same way — a supply rail, ground — the sum is the supply current,
@@ -1176,13 +1242,13 @@ and is not raised), each relation the check could not form (a device that did no
 current imbalance and each placement list at different voltages is a `sheet-nodes` **warning**, giving both claims of a failing loop with what each was read
 along. Voltages are quoted in volts and currents with an SI prefix (`10 µA`). A warning never changes feasibility, and nothing is repaired: which of the two statements
 is not the circuit is the author's to say. The problems with the netlist itself — a misspelt node,
-a short, a node voltage that may not be held, a flag the nodes contradict, a selector the table
+a short, a node voltage that may not be imposed, a flag the nodes contradict, a selector the table
 contradicts — are errors.
 
 The result carries the check as `nodes`: `state` (`checked-clean`, `checked-with-findings`,
 `not-applicable` for `"nodes": "none"`, or `not-evaluated`, below), every derived node voltage with
 its path, the tainted and floating nodes, each block that did not close with its residuals, the rank
-counts and their constraints, every current sum (at a held node where every current flows one way, with the current its source
+counts and their constraints, every current sum (at a node with an imposed voltage where every current flows one way, with the current its source
 delivers as `delivered`),
 and the placement verdicts. A composed child whose
 wiring joins its parent's is covered by the parent's report; one that runs its own check (its parent
@@ -1194,7 +1260,7 @@ wiring in a composed tree — a child that runs its own check included — is re
 has settled, never at a solver's intermediate probe. And the check reads a sized design, so where a
 point has none it does not run: a run that did not stand (a solve that did not land, a device that
 did not size, a device read beyond its table), or a range end or another process condition whose
-held run read a device beyond its table or did not complete (see [The operating range](#the-operating-range-operatingrange)) —
+corner check read a device beyond its table or did not complete (see [The operating range](#the-operating-range-operatingrange)) —
 the same reason a block that did not size is skipped. Its report, and the report of every child in
 the tree that would have run its own check, is `not-evaluated`, with no node voltages and no findings:
 neither clean nor with findings, and nothing it would have read is reported as a wiring problem. A
@@ -1218,7 +1284,7 @@ A component other than a transistor — a resistor, capacitor or ideal source �
   delivers it into the diode's drain — the shape a programmed reference current is drawn in, which
   balances the diode's drain current at `bias_d`. A negative value is a current the other way.
 - **Voltage is read from `between[0]` to `between[1]`**: a `V` source states V(from) − V(to) =
-  value. A floating battery — a level shift between two nodes, neither of them held — is a `V`
+  value. A floating battery — a level shift between two nodes, neither of them imposed — is a `V`
   source between them, written with `from` on the higher node for a positive value: `"between":
   ["vg_p", "vg_n"], "value": "V_shift"` states that `vg_p` sits `V_shift` above `vg_n`.
 
@@ -1241,8 +1307,8 @@ yet evaluated.
 
 ### Feedback outside the sheet (`feedback`)
 
-A node the sheet holds may be held by negative feedback the application closes around the sheet,
-not by a source: an amplifier's output drawn at rest. `feedback` says so, mapping each such held
+A node whose voltage the sheet imposes may be held there by negative feedback the application closes around the sheet,
+not by a source: an amplifier's output drawn at rest. `feedback` says so, mapping each such imposed
 node to the port that loop drives:
 
 ```json
@@ -1287,11 +1353,11 @@ above the source an n device's `vsb` places (an n device's `vsb`, read whole, is
 over a grounded body); any other single expression (`VDD - V_in + vgs_est`) places nothing and is
 noted. Where it holds an output the application holds — a node where currents arrive and leave — it
 notes that the check will report the current there. A hold on the node under a gate drafts that
-gate's node held at the hold expression, for a block's device and for the sheet's own alike.
+gate's node at an ideal bias, the hold expression, for a block's device and for the sheet's own alike.
 
 A node the draft leaves with one terminal would be a misspelt name to validation, so each is made
-something: held at the voltage the draft placed it at — a number, or the drain or body voltage that
-placed it — where that voltage may be held, and otherwise a port (`ports`) of the sheet it is on: at
+something: imposed at the voltage the draft placed it at — a number, or the drain or body voltage that
+placed it — where that voltage may be imposed, and otherwise a port (`ports`) of the sheet it is on: at
 the top, the node the application connects; below it, a node the sheet above maps to one of its
 own. A note says which and why.
 
@@ -1299,7 +1365,7 @@ A sub-sheet that composes devices of its own is drafted first, and the sheet abo
 its nodes through the block's port map. A sub-sheet node placed at the same voltage as a node of the
 sheet above — a param the block overrides read as the override — is mapped onto that node
 (**inferred**); a port joined to nothing there is mapped to a new node of the sheet above
-(**unknown**), which is itself held or made a port in turn. Where the sheet above holds the node, the
+(**unknown**), which is itself imposed or made a port in turn. Where the sheet above holds the node, the
 sub-sheet's own hold on it is dropped, so the voltage is stated once. Every sheet above one the draft
 connected is brought to format version 2, its block given a port map — an empty one where the child
 declares no ports — since a sheet that composes a child stating wiring states wiring itself. A child
@@ -1329,6 +1395,27 @@ confirm (see [The wiring proposal](#the-wiring-proposal)). A block's earlier `wi
 any format. An earlier-format child composed into a
 format-version-2 sheet is not refused: the block that composes it names its device's nodes.
 
+### Circuit sheets and equation-only sheets
+
+A sheet either has a netlist or has none. A sheet that names the nodes of each sized device is a
+[circuit sheet](terms.md#circuit-sheet). The engine checks that netlist after sizing, and it takes
+the physical range of a solved node voltage from it. A sheet that declares `"nodes": "none"` is an
+[equation-only sheet](terms.md#equation-only-sheet).
+
+An equation-only sheet cannot prove that no design exists. A proof needs the whole range that a
+node voltage can take, and only a netlist gives that range. So each search on an equation-only sheet
+runs in a range that the sheet states, or across the lengths that a table holds. If the search finds
+no solution, its cause is `none-in-range` or `no-crossing`, and the verdict is undetermined. The
+sheet never reads infeasible (`noSolutionCause` in `src/sheet/states.ts`).
+
+Equation-only sheets exist because a static netlist contradicts a node that moves. At a moving node,
+the static currents do not balance, and that imbalance is what moves the node. A check of the static
+netlist reports the imbalance as an error. Switched, clocked and regenerating circuits all have such
+nodes. Examples in the library are the sampling switch, the StrongARM comparator and the
+switched-capacitor settling sheet. Their files are `sheets/stages/sampling-switch.json`,
+`sheets/applications/strongarm-comparator.json` and
+`sheets/applications/sc-settling-to-ota-spec.json`.
+
 ### Simulating the wiring
 
 A sheet's wiring is a netlist a simulator can run. `sizedNetlist(doc, result)` (in `src/sheet/spice.ts`,
@@ -1342,21 +1429,27 @@ top sheet's ports at the voltages its wiring derives, and the sheet's figures by
 - where every sized device's table declares one process in its `# pdk:` header (`sky130` or
   `gf180mcu`, or a variant such as `sky130B`), that process's model library at the condition's
   corner and the condition's temperature, and each placement as the process calls its devices: an
-  `X` subcircuit instance with `L`, `W` and `nf=1`, in bare microns for sky130 and in `u`-suffixed
-  microns for gf180mcu, the forms the table generator's decks use (`src/sheet/spiceprocess.ts`
-  holds them). The model paths are relative to `PDK_ROOT`, the directory the open PDKs are
-  installed in; ngspice reads no environment variable in an include, so it finds them through its
+  `X` subcircuit instance with `L`, `W`, `nf=1` and `m`, in bare microns for sky130 and in
+  `u`-suffixed microns for gf180mcu, the forms the table generator's decks use
+  (`src/sheet/spiceprocess.ts` holds them). The model paths are relative to `PDK_ROOT`, the
+  directory the open PDKs are installed in; ngspice reads no environment variable in an include, so it finds them through its
   `sourcepath`, set once in `.spiceinit`: `set sourcepath = ( /path/to/PDK_ROOT )`; gf180mcu's
   sectioned library also needs `set ngbehavior=hsa` there, which the netlist says. A table that
   declares no process, or a mix of them, keeps the generic form, one `M` card with `W` and `L` in
-  micrometres, and the header says why;
-- the resistors, capacitors and sources as drawn, and a voltage source for each held node and port that the circuit drawn
+  micrometres and `m`, and the header says why;
+- each transistor as `m` copies in parallel, each near the width its table was characterized at
+  (`# W:`). The table scales its values by width as such copies do, and a single wide device does
+  not: on sky130 one 10 µm finger carries up to 1.8 times the current that the 1 µm table predicts.
+  `m` is the sized width over the table width, rounded to the nearest whole number and at least 1,
+  and each copy is the sized width over `m`, so the total is the sized width. A header line states
+  this rule;
+- the resistors, capacitors and sources as drawn, and a voltage source for each node with an imposed voltage and each port that the circuit drawn
   does not drive from both sides (an output between two drains is left to the circuit and named in
   a comment);
 - for each node the sheet's `feedback` names, a loop that holds it at its voltage at DC and opens at
   AC: the port it names sits at its own voltage plus a gain of 1000 times the node's departure from
   its voltage, read through a 1 TH inductor and a 1 TF capacitor. A comment says it is the sheet's
-  assumption. A held node the circuit balances that names no loop is a comment saying the run needs
+  assumption. A node with an imposed voltage the circuit balances that names no loop is a comment saying the run needs
   one;
 - `AC 1` on the one port left to drive, `.op`, an AC sweep from 1 Hz to 10 GHz, and a control
   block that runs them, prints the operating point and, with a loop, the gain at 1 Hz and the
@@ -1380,7 +1473,7 @@ famous cycle (the pair's `VGS` sets the tail node it stands on) vanishes entirel
 node is the declared variable, and a spec like the common mode enters through a `designConstraint` instead.
 That is how a spec that drives an internal node is solved wherever the node's search range can be
 stated as fixed numbers, as a tail node's can. A node that hangs under a gate whose bias the sheet
-does not provide is stated at the design point and re-solved wherever the design is held, with a
+does not provide is stated at the design point and re-solved in every corner check, with a
 `hold` (below). No sheet in the library types a voltage that its own circuit determines; a sheet of
 your own that still does labels it `assumed`, and it is listed with each result.
 
@@ -1459,9 +1552,17 @@ its own:
 | a param solves for itself through an equation, or its relation reads the same everywhere | infeasible, `sheet-solve` error: the same value at both ends of the range and at its middle — the relation does not depend on the param, so no value of it is singled out |
 | the parameter also carries `designConstraint` | validation error — one relation per parameter |
 
-The search's tolerance is relative to the stated range, never to the value, and has no absolute
-floor: the core is SI throughout, so a solved parameter is as likely to be a capacitance near
-`1e-15` as a voltage near 1, and the range scales the tolerance to whichever it is.
+The search's tolerance has no absolute floor, because the core is SI throughout. A solved
+parameter is as likely to be a capacitance near `1e-15` as a voltage near 1, so the tolerance
+scales with the parameter. Where the range stays clear of zero, the tolerance is 10⁻⁶ of the
+root's own value, and never more than 10⁻⁶ of the span of the range. A current searched from
+1 nA to 1 mA thus resolves a root at 5 nA to about 5 fA. A range that reaches zero has no
+smallest magnitude to measure against, so its tolerance is 10⁻⁶ of its span wherever the root
+lies. That range is usually a node voltage, and a microvolt resolves it. A relation also reads
+within its tolerance when it is within its own floating-point rounding of zero, 4 units in the
+last place of its larger side. So a parameter that is a small term beside a much larger one, such
+as 5 fA added to 2 mA, resolves only as finely as that rounding allows. The tolerance applies to
+each relation, so in a pair a small value that reads a large one carries the large one's error.
 
 ### Scope: a few named loops, not a circuit solver
 
@@ -1492,10 +1593,10 @@ sheet panel marks its header whenever any differs from its default.
 
 | setting | default | limits | what it decides |
 |-|-|-|-|
-| `solveTolRel` | `1e-6` | `1e-12`–`1e-2` | How close a solved parameter must land to its root, as a fraction of its stated range (its `min`–`max` span, wherever the root is found). |
+| `solveTolRel` | `1e-6` | `1e-12`–`1e-2` | How close a solved parameter must land to its root, as a fraction of the root's value. It is never more than this fraction of the span of the range. Where the range reaches zero, it is this fraction of the span wherever the root lies. |
 | `solveSweeps` | `6` | `1`–`20` | How many sweeps a set of three or more solved parameters that read each other gets before the solve reports that they did not settle. A pair is found by a search inside a search and takes no sweeps. For example, the cascode-compensated two-stage OTA's tail node, output split and cascode node form one set, which settles in two sweeps on the demo device. |
 | `solveEvaluations` | `10000` | `100`–`1000000` | How many evaluations one composed tree may spend on its searches before it stops and says the budget ran out. |
-| `inwardSteps` | `50` | `0`–`100` | The most times a search halves its way in from an end of its range where the relation does not evaluate; it stops sooner once the point found is within the search's tolerance (about twenty halvings at the default). |
+| `inwardSteps` | `50` | `0`–`100` | The most times a search halves its way in from an end of its range where the relation does not evaluate. It stops sooner once the point found is within the search's tolerance there: about twenty halvings at the default, and about forty for a point near the low end of a range of six decades. |
 | `kclTolRel` | `1e-3` | `0`–`1` | How large a node's current sum may be, as a fraction of the largest current there, before the wiring check raises it. |
 | `closureTol` | `0.01` V | `0`–`1` V | How far apart two statements of one voltage may be — around a loop, or between two placements of one sizing — before the wiring check says they disagree. |
 | `nearMiss` | `0.05` | `0`–`1` | The relative margin below which a passing check reads `amber`. |
@@ -1591,16 +1692,26 @@ Change `V_B3_set` and the length is found again, with the width where the layout
 a length past the longest finds no solution, and says so with the relation read at both ends — not a
 width that has quietly drifted from `W_diode`.
 
+### Three ranges
+
+Three ranges bound a value that a sheet reads. They are the [search range](terms.md#search-range),
+the [physical range](terms.md#physical-range) and the [table range](terms.md#table-range). For
+example, a table range of lengths can be from 0.18 µm to 2 µm.
+
+The result names the range that each search used, as `author`, `wiring` or `table` (`from` in
+`SolveRange`). The engine never sizes a device on data outside its table range, as
+[A read beyond the table](#a-read-beyond-the-table) describes.
+
 ### The range a node voltage is searched in
 
 A solved parameter that is a node voltage — a tail node, a cascode's source, a diode's node — may
 be searched over the range the wiring puts that node in, where the wiring can read one. Its
 `min` and `max` are searched first, as written; where they hold no root the circuit allows — none at
 all, or only one outside the wiring's range — the search runs over the whole wiring range. The parameter is a node voltage when the wiring states that node's voltage,
-along some path of relations from `gnd` or a held node, as exactly the parameter: the input pair's
+along some path of relations from `gnd` or a node with an imposed voltage, as exactly the parameter: the input pair's
 source whose body bias is `V_tail` on a grounded body, a diode's drain whose drain-source voltage
 from the supply is `VDD - V_nmir`. The relations are the wiring check's own (a device's gate, drain
-and body voltage above its source, a held node voltage, a voltage source), read from the netlist
+and body voltage above its source, an imposed voltage, a voltage source), read from the netlist
 and the givens before anything is evaluated; a p device's voltages take their direction from the
 table it is sized on.
 
@@ -1614,11 +1725,11 @@ cannot cross wherever
 the design is asked about — at the design point, at a range end, at another process condition — so
 each neighbour is placed only by what holds it there:
 
-1. a voltage the wiring states through parameters the sheet does not solve — `gnd` at 0, a held
+1. a voltage the wiring states through parameters the sheet does not solve — `gnd` at 0, an imposed
    node at its voltage, a node one relation from those whose relation reads only such parameters (at the
    design point, the drain of the pair under a cascode whose source node `V_a` is a plain input) —
    at its value at the point asked about, a range end's settings included;
-2. a gate held at a hold's value where the design is held (`"vbn": "V_a + casc_n__vgs"`): the value
+2. an ideal bias: a gate kept at a hold's value in a corner check (`"vbn": "V_a + casc_n__vgs"`): the value
    the run holds it at;
 3. a node whose voltage is another solved parameter: the outer end of where that parameter can
    land — its own range, with the wiring's range included where it has one (its `min` side for a
@@ -1637,7 +1748,7 @@ still one the node cannot cross. A side with none leaves no range to read, and s
 below another placed above it. Degenerate cases: a node whose only neighbours are rails is searched
 between them at every point (the current-mirror OTA's `V_nmir`, between ground and the supply); a
 node between two solved nodes is searched between the outer ends of where they can land; a node
-under a held gate is solved only where the design is held. Only the top sheet's own solved
+under an ideal bias is solved only in a corner check. Only the top sheet's own solved
 parameters are read this way — its wiring walk covers every node of the tree; a block's own solved
 parameters are searched in their authors' ranges.
 
@@ -1678,8 +1789,10 @@ A parameter that is no node's voltage — a share, a current, a gate-source volt
 range by nature, and no note. A failure's message names its range's source the same way, in the
 parenthesis after the range.
 
-**The tolerance is in the parameter's terms.** A parameter is settled when it is within 10⁻⁶ of
-the span of its stated range of its root. Where the relation is read again — every member of a set
+**The tolerance is in the parameter's terms.** A parameter is settled when it is within its
+tolerance of its root: 10⁻⁶ of the root's value, or of the span of its range where that is
+smaller or the range reaches zero (see `solveTolRel` in [Solver settings](#solver-settings)).
+Where the relation is read again — every member of a set
 at the end of a sweep, every solved parameter at the final check — it must read no more than its
 slope at the root times that tolerance, which is the same statement converted into the relation's
 units by the slope the search read. A tolerance in the relation's own units would be loose exactly
@@ -1692,7 +1805,7 @@ error that names the parameter and the range:
 
 | outcome | when | the message |
 |-|-|-|
-| settled and verified | the bracket closed to 10⁻⁶ of the stated span; the relation at the accepted point — the end of the final bracket where it reads nearer zero — reads within its tolerance by the slope just outside the bracket: on that point's side, and on the other side too where that one is missing or too shallow, the steeper kept, so a kink beside the root is not taken for a step; where one side lies beyond an end of the range, the bracket is halved up to four more times first, which brings a kink's reading within tolerance and leaves a step's at its height; and every solved parameter's relation, read from the evaluation that is returned, is within its tolerance. An end of the range whose relation reads within its tolerance of zero, by the slope there, is the root, so a root on an end is not lost to a rounding error on the wrong side | none |
+| settled and verified | the bracket closed to the parameter's tolerance; the relation at the accepted point — the end of the final bracket where it reads nearer zero — reads within its tolerance by the slope just outside the bracket: on that point's side, and on the other side too where that one is missing or too shallow, the steeper kept, so a kink beside the root is not taken for a step; where one side lies beyond an end of the range, the bracket is halved up to four more times first, which brings a kink's reading within tolerance and leaves a step's at its height; and every solved parameter's relation, read from the evaluation that is returned, is within its tolerance. An end of the range whose relation reads within its tolerance of zero, by the slope there, is the root, so a root on an end is not lost to a rounding error on the wrong side | none |
 | no solution found in its range | `lhs − rhs` does not change sign across the searched range, and neither end reads within its tolerance of zero — none, or an even number, of roots there; the bracket closes on a step — on both sides of it the relation barely moves, so the slope there leaves no room for the step's height (a table edge or a fold); the relation reads the same at both ends and the middle, so it does not appear to depend on the parameter | `solved param "V_tail" found no solution in [0.1, 0.55] V (the author's range inside the wiring's [0, 1.191] V between "gnd" and "mirp"): …` |
 | did not settle | nothing of the range could be evaluated — both ends and the middle fail, which shows nothing about the stretch between them; the sign changes across a stretch inside the bracket where the points tried do not evaluate, even after stepping round it, so the crossing could not be followed; a member of a set of three or more still found nothing when searched again, or the set still moves after six sweeps (below); a relation read from the final evaluation is out of tolerance; the shared evaluation budget ran out first, here or in a child it reads (the parameter was not shown to be unsolvable); the probe backstop of 200 per search was hit | `solved params "V_tail" in [0.1 V, 0.5 V], "out_share" in [0.01, 0.99] and "V_casco" in [0.1 V, 0.7 V] did not settle in 6 sweeps: …` |
 
@@ -1726,7 +1839,7 @@ Which parameters a failure names, by outcome: `no-solution` — the parameter se
 whose author's range lies outside the wiring's; any other `not-settled` — the parameters it names
 (the whole set for `member` and `sweeps`, only those read out of tolerance for `verification`).
 `declaration-false` names none: no search failed, and every value was found; a `hold` that reads a
-parameter not found records no held value.
+parameter not found records no imposed value.
 
 A failure does not stop the solve. Each set of parameters after it in the order the solve takes is
 still searched where its relations read nothing not found, and where one does, the set is not
@@ -1737,7 +1850,7 @@ Each failure is its own `sheet-solve` error; `solve` is the last of them.
 
 What a failure means for the point depends on where the range came from:
 
-| outcome | where the design is sized | where the design is held (a range end, another process condition) |
+| outcome | where the design is sized | in a corner check (a range end, another process condition) |
 |-|-|-|
 | settled and verified | the run stands; feasible where every hard check holds | complies where every hard check holds, else does not comply |
 | no crossing anywhere in the range the wiring read, both ends read | infeasible, and the point has no answer, with the solver's message as its error | no answer, with the solver's message as its error |
@@ -1756,7 +1869,7 @@ fixed gm/ID along one moving bias axis; the stored drain current of a device siz
 a current, or from a gate voltage). The search must also be of the unknown alone, and every other
 unknown the relation reads must itself be shown to have only one root over the range its wiring
 allows. Then the outcome is "no solution (proved)": infeasible where the design is sized, no
-operating point where it is held. Where any of these fails, the result names the first that failed.
+operating point in a corner check. Where any of these fails, the result names the first that failed.
 A range of the author's own may simply be in the wrong place, and a set's member that
 found nothing did so where the other members happened to stand, so neither says anything about the
 design either. A search with an end that read a device beyond its table, or had a device refused,
@@ -1767,7 +1880,7 @@ Validation adds:
 |-|-|
 | the parameter also carries `solveFor` | validation error — one relation per parameter |
 | `designConstraint` missing `lhs` or `rhs` | validation error — a half-written design constraint would freeze the parameter without solving it |
-| `designConstraint` carries `held` | validation error — the engine sets that flag on the constraint it generates from a `hold` where the hardware is held; it is never written |
+| `designConstraint` carries `held` | validation error — the engine sets that flag on the constraint it generates from a `hold` in a corner check; it is never written |
 | the relation does not read the parameter it solves at all | validation error — it cannot single the parameter out |
 | `min`/`max` inverted, or missing where the parameter is neither a node's voltage nor a device's length | validation error — the range is required (see [A solved parameter with no range](#a-solved-parameter-with-no-range)) |
 
@@ -1820,15 +1933,15 @@ is the voltage of no node, or the nodes around it move with the operating point.
 
 ### Several solved parameters on one sheet
 
-A sheet may solve more than one parameter — design constraints, `solveFor` parameters and, where
-the hardware is held, held nodes alike. The engine reads which other solved parameters of the same
+A sheet may solve more than one parameter — design constraints, `solveFor` parameters and, in
+a corner check, nodes under a gate alike. The engine reads which other solved parameters of the same
 sheet each relation reads, groups the ones that read each other into sets, and solves the sets in
 an order where each comes after the ones its relations read. A set of one is one search, with every
 earlier set held at the values it landed on. Between sets that read nothing of each other, document
 order decides.
 
 The order is the structural analysis's (`analyzeStructure`; the order itself is `searchOrder`), at
-the design point and where the design is held alike. It follows what a relation reads one device
+the design point and in a corner check alike. It follows what a relation reads one device
 quantity at a time, not one device at a time. A device placed by an operating-point selector, such
 as gm/ID, has a gate-source voltage that reads the selector, its length and its bias, and not its
 current or its width; only a quantity that scales with the width reads those. The telescopic OTA
@@ -1838,8 +1951,8 @@ gm/ID and carries the pair's current, but its gate-source voltage reads only its
 and the voltages around it, so `V_a` reads no other solved parameter and is searched first, alone;
 the PMOS cascode node `V_b` likewise. The tail node, constrained to the common mode, the two
 diode-side cascode nodes and the share of the tail current the output side carries read each other
-through the currents the tail node lets through, and are settled together after them. Where the
-design is held, every width is fixed and each cascode's gate-source voltage reads the current it
+through the currents the tail node lets through, and are settled together after them. In a
+corner check, every width is fixed and each cascode's gate-source voltage reads the current it
 carries, so all six read each other and settle as one set.
 
 A relation that reads a name nothing on the sheet places, directly or through an equation (a
@@ -1891,8 +2004,8 @@ A set of three or more parameters that read each other, like the cascode-compens
 OTA's tail node, output split and cascode node, is settled by **sweeps**. Each sweep
 searches every member in turn, in document order, the others at their current values. The set has
 settled when every member's relation, read from the sweep's last evaluation — where every member
-sits at the value it landed on — is within its tolerance: each member within 10⁻⁶ of the span of
-its range of its root, by its slope, given where the others ended up. On the demo device, the
+sits at the value it landed on — is within its tolerance: each member within its tolerance of
+its root, by its slope, given where the others ended up. On the demo device, the
 library's sets of three or more settle in two or three sweeps from the middle of each range. The
 number of sweeps is a cap stated before the solve starts — six by default (`solveSweeps`, see
 [Solver settings](#solver-settings)) — never "until it converges": a set still moving after six
@@ -1926,11 +2039,11 @@ point rather than steering by the numbers a failed solve left behind.
 
 ### A declared simplification (`simplifications`)
 
-A sheet is always solved and judged on its **full circuit**: the circuit as the sheet states it.
-Every verdict, check and reported number is about it. A sheet may also declare the simplifications
-a designer would make by hand, and is then solved a second time on its **simplified circuit**: the
-same circuit read under those simplifications. The engine never applies a simplification the sheet
-does not declare.
+A sheet is always solved and judged on its [full circuit](terms.md#full-circuit). Every verdict,
+check and reported number is about it. A sheet may also declare
+[simplifications](terms.md#simplification), and is then solved a second time on its [simplified
+circuit](terms.md#simplified-circuit). The engine never applies a simplification the sheet does not
+declare.
 
 ```json
 "simplifications": ["no-channel-length-modulation"]
@@ -2014,9 +2127,9 @@ and add a `hold`:
 ```
 
 At the design point nothing is solved. The parameter keeps its value, it can be edited and swept,
-and the result reports what the held expression came to (`held`: here the cascode gate bias the
-design needs). Wherever the design is **held fixed and re-checked** — a range end's
-fixed-hardware run — the roles swap: the expression is held at that value and the node is
+and the result reports what the hold expression came to (`holdValues`: here the cascode gate bias the
+design needs). In every **corner check**, the sized design at a range end or another
+condition, the roles swap: the expression is kept at that value and the node is
 re-solved between `min` and `max` — and, where they hold no root the circuit allows, over the range
 the wiring puts the node in (see [The range a node voltage is searched in](#the-range-a-node-voltage-is-searched-in)) —
 by the same search a
@@ -2032,12 +2145,12 @@ parameter's own term is there to read. Any other relation is a `designConstraint
 | situation | result |
 |-|-|
 | the parameter appears twice, inside a function, divided, or not at all | validation error — write the relation as a `designConstraint` |
-| the parameter also carries `designConstraint`, `solveFor` or `class` | validation error — a parameter takes one of the three, and a held node's class is derived |
+| the parameter also carries `designConstraint`, `solveFor` or `class` | validation error — a parameter takes one of the three, and the class of a node under a gate is derived |
 | `min`/`max` inverted, or missing where the parameter is neither a node's voltage nor a device's length | validation error — the range is required (see [A solved parameter with no range](#a-solved-parameter-with-no-range)) |
 | a range end sets the parameter | validation error — the range end re-solves it, so the override would be discarded |
 | a parent passes a value into a node its child holds | warning — the value is used at the design point, but a range end re-solves the node inside the child and the parent's own value does not follow. Hold the node on the parent |
 | the expression reads a name nothing on the sheet provides | the design point fails (nothing to hold it at), and validation names the name |
-| the held expression does not evaluate at the design point | infeasible — there is nothing to hold it at |
+| the hold expression does not evaluate at the design point | infeasible — there is nothing to hold it at |
 | at a range end, the expression barely moves across the range | that end is `no-answer`, "numerically unresolved" — the rest of the expression cancels the node's own term, so no node voltage is singled out |
 | at a range end, the node has no solution in the range it searched — the wiring's or the author's — or does not settle | that end is `no-answer`, with the search's own message |
 
@@ -2045,37 +2158,37 @@ A `hold` keeps the **design point's** gate voltage. A gate bias that itself move
 condition — a replica that tracks the device — is a provided bias: write it as an expression and
 constrain the node to it with a `designConstraint`.
 
-Because a held gate stands in for a bias line that never moves, every run of the held design —
+Because an ideal bias stands in for a bias line that never moves, every run of the sized design —
 each range end, and each process condition other than the one the design is sized at — carries
-one `sheet-held-gate` warning per gate a `hold` keeps, naming the device, the value and the hold:
+one `sheet-ideal-bias` warning per gate a `hold` keeps, naming the device, the value and the hold:
 
-    the gate of "casc_n" is held at its nominal value, 0.987 V (the hold of "V_a", V_a + casc_n__vgs) — a real bias branch would move it with the corner or condition, so the figures at this point are approximate
+    the gate of "casc_n" has an ideal bias at its design-point value, 0.987 V (the hold of "V_a", V_a + casc_n__vgs) — a real bias branch would move it with the corner or condition, so the figures at this point are approximate
 
 The design point carries none, nor does a hold that balances two currents (below), which holds
-no gate. A child's held gate is reported at its block path. The panel shows the warning on the
-range-end chip (⚠, and in its tooltip) and on a held condition's row.
+no gate. A child's ideal bias is reported at its block path. The panel shows the warning on the
+range-end chip (⚠, and in its tooltip) and on a checked condition's row.
 
 ### A current the design point chooses
 
 A device given its gate voltage, a current and no width says two things the design point cannot
-tell apart and a held design has to: whether its **gate** is the fixed thing — the PMOS of an
+tell apart and a sized design has to: whether its **gate** is the fixed thing — the PMOS of an
 inverter, on the NMOS's gate and carrying the NMOS's current — or its **current** is, with the gate
-voltage typed as an operating point. Where the design is held it is held at its width and that
+voltage typed as an operating point. In a corner check it is held at its width and that
 current, as a current source, unless the sheet declares otherwise. The declaration is a `hold`
 that reads the device's current, with the balance as the expression:
 
 ```json
 { "name": "I_bias", "value": 20e-6, "min": 2e-6, "max": 200e-6, "unit": "A", "role": "choice",
   "hold": "I_bias - p__id",
-  "note": "the bias current, typed at the design point; where the design is held, the current both devices carry" }
+  "note": "the bias current, typed at the design point; in a corner check, the current both devices carry" }
 ```
 
 with `id` among the PMOS block's `provides` (for the sheet's own device the hold reads `id`).
-That hold does two things. It declares the PMOS's gate the fixed thing, so where the design is held
+That hold does two things. It declares the PMOS's gate the fixed thing, so in a corner check
 the PMOS is held at its width and **its gate voltage**, and its current is read from the table (see
 [What "the same design" means at a range end](#what-the-same-design-means-at-a-range-end)). And it
 fixes the typed current there: at the design point the balance reads zero by construction (the
-PMOS was sized to carry `n__id`) and `I_bias` is an ordinary input; wherever the design is held the
+PMOS was sized to carry `n__id`) and `I_bias` is an ordinary input; in every corner check the
 balance is held at zero and `I_bias` is searched between `min` and `max` — the NMOS, held at its
 width with `I_bias` through it, settles its gate voltage, the input voltage, and the PMOS at the
 supply less that carries what the table gives, until the two agree. The inverter keeps its supply,
@@ -2084,8 +2197,8 @@ and its current and input voltage follow the condition.
 | situation | result |
 |-|-|
 | a hold that reads a device's current does not read zero at the design point (`2*I_bias - p__id`) | the run fails closed: a current balance must be zero where the design is sized, and the message says what it read |
-| where the design is held, the held param reaches no current but the balanced device's own | validation error — solving it to the balance would move nothing but its own number; give the param to the device it programs |
-| a no-width device given a gate voltage and a current that is not a number, and no hold on its sheet reads its `id` (a balance) or its `vgs` (its gate held on a node) | `sheet-held-current` warning, naming both ways out: a series partner on a shared gate gets a balance; a mirror copy of a reference gets the reference's width and gate voltage (`W`, `vgs`), so its current follows the data |
+| in a corner check, the hold param reaches no current but the balanced device's own | validation error — solving it to the balance would move nothing but its own number; give the param to the device it programs |
+| a no-width device given a gate voltage and a current that is not a number, and no hold on its sheet reads its `id` (a balance) or its `vgs` (its gate kept on a node) | `sheet-ideal-current` warning: in a corner check the device keeps its typed current as an ideal current source. It names both ways out: a series partner on a shared gate gets a hold that balances the two currents, on the typed current that sets them (`"hold": "<that param> - <device>__id"`); a mirror copy of a reference gets the reference's width and gate voltage (`W`, `vgs`), so its current follows the data |
 
 The warning is raised for blocks, through the parent's overrides, and for the sheet's own device at
 the top of a tree; a child's own device is asked about from its parent's block, where the holds
@@ -2107,14 +2220,17 @@ estimate the ends from the evaluated point. `operatingRange` checks them directl
 ]
 ```
 
-Each range end re-evaluates the WHOLE sheet once more with the named params' values overridden
-— each `set` expression is evaluated against the base result, so it may reference params, equations,
-or provided scalars. It is a compliance point, so the run is not free to build a new design
-there: every device in the tree is held at the width and length the base run sized it to, and
-what re-settles is the bias. That re-settling is the machinery the engine already has — the
-solves run again over their full stated ranges, `vds` subtractions re-evaluate
+Each range end re-evaluates the WHOLE sheet once more with the named params' values overridden.
+A `set` expression reads only numbers, constants and the typed params of the same sheet, because
+the designer defines a range end by numbers. An equation, a value that a block provides, a device
+quantity and a param that the engine solves, constrains or holds are not typed values. An
+expression that reads one of them is a `sheet-range` error, which names it and says to type the
+value (`setReads` in `src/sheet/validate.ts`). It is a compliance point, so the run is not free
+to build a new design there: every device in the tree is held at the width and length the base
+run sized it to, and what re-settles is the bias. That re-settling is the machinery the engine
+already has — the solves run again over their full stated ranges, `vds` subtractions re-evaluate
 against the moved nodes, each transformed device's `vgs` — or, for a device held on its gate
-voltage, its current — comes back out of the lookup at its held width — with its own children and
+voltage, its current — comes back out of the lookup at its sized width — with its own children and
 its own solver budget. Both tree-key separators are reserved:
 check ids, range-end names, AND block names may contain neither `@` nor `.` — every one of them
 becomes part of a key in the single map check outcomes share (a range end's check is named
@@ -2135,7 +2251,7 @@ and its two ends:
 ```
 
 Every corner — each axis at one of its ends, 2ⁿ of them for n axes — is one more range end,
-evaluated exactly as a named one is, on the held design. The corners come first, the first axis
+evaluated exactly as a named one is, on the sized design. The corners come first, the first axis
 varying slowest, and then the named ends of `operatingRange` in document order; every reader (the
 result, the sweeps, the coverage tables, the condition runs) lists them in that order. A corner is
 named by the end of each axis it is at, joined by commas (`VDD=lo,CM_dc=hi`); that name is its
@@ -2151,7 +2267,8 @@ value it took there, in axis order. A named end's name may therefore not contain
 - Where an axis's low end lies above its high end at a corner, that corner claims no range and is
   `no-answer`; the other corners still run.
 - A design value outside its own axis is a warning, not an error: every corner still runs.
-- Any validation error in the axes withholds every corner; the design point keeps its own verdict.
+- Any validation error in the axes withholds every corner. The design point keeps its own results,
+  and the sheet reads as it does for a validation error about one range end (see below).
 
 A sweep reports whether its samples were asked at these points (`range`: `checked` or
 `not-checked`); unchecked, each sample is the design point alone. A two-parameter map does the same,
@@ -2159,7 +2276,7 @@ and checked, each cell carries its own corner results (`rangeEnds`).
 
 **Four outcomes, two of them verdicts.** Each range end reports a `state`:
 
-- `complies` — the held design was measured there and every hard check holds.
+- `complies` — the sized design was measured there and every hard check holds.
 - `does-not-comply` — it was measured there and a hard check fails; the failing checks are in
   the end's own `checks`.
 - `no-answer` — the question was asked and could not be answered, and `error` says why:
@@ -2177,7 +2294,7 @@ and checked, each cell carries its own corner results (`rangeEnds`).
     [A read beyond the table](#a-read-beyond-the-table)), the same as at the design's own
     operating point. (Float rounding is not a read beyond the table: a value within 10⁻⁹ of the
     axis span of an end node reads that node.)
-  - the table has no sweep for a bias the held design sits at there, and was not taken at that
+  - the table has no sweep for a bias the sized design sits at there, and was not taken at that
     bias — a range end that lifts a source above its body on a table with no `vsb` sweep. The
     device is refused (see [The operating point](#the-operating-point-vds-vsb)), and `error`
     carries the refusal, under the block's name when the device is a block's. A refusal comes
@@ -2187,15 +2304,17 @@ and checked, each cell carries its own corner results (`rangeEnds`).
     message among that end's `warnings` says a device was not sized there. Where the same thing
     happens at the design's own operating point the base run does not stand, and every end is
     `not-run`;
-  - a held device's current density falls below the bottom of the swept `vgs` range: it would
+  - in a corner check, a device's current density falls below the bottom of the swept `vgs` range: it would
     sit at a gate voltage nobody characterized;
   - the design rests on a voltage classed `assumed`. Then every range end is declined without
     being evaluated.
-- `not-run` — the question was never asked, because the base run produced no design to hold:
-  it raised an error-severity warning — givens that did not size, a solve that never landed. The
-  distinction from a failure is load-bearing rather than cosmetic: a solve that fails found no
-  design, and what it did not find is withheld from the result (see the solve outcomes above), so
-  there is no hardware to hold.
+- `not-run` — the question was never asked, because the base run produced no design to hold.
+  The base run has a design when every device, search and sheet item is `ok` at every depth
+  (`hasDesign` in `src/sheet/states.ts`). A search that `imposed` sets to a given value counts as
+  `ok`, and each range end holds it at that value too. A value with no number, or a requirement
+  that fails, leaves the hardware in place, so the ends still run. A search that fails found no
+  design, and the result withholds what it did not find (see the solve outcomes above). So there is
+  no hardware to hold.
 
 A check FAILURE at the centre does not stop the range ends being run — a design that misses a
 spec is still a design, and whether it holds across its claimed range is still a real question.
@@ -2203,16 +2322,25 @@ The result's `complies` is true when every range end reports `complies`, false w
 not — one with no answer included — and absent when the ends were not run because there was no
 design to hold. None of this moves `feasible`.
 
+A validation error about one range end is a problem of the sheet, not an outcome at that end. That
+end is not calculated, and its own list carries the finding. The other ends keep their results
+(`runSheet` in `src/sheet/index.ts`). The verdict of the sheet then reads undetermined and names
+that end, unless a requirement fails or the design is infeasible (`sheetVerdictOf` in
+`src/sheet/states.ts`). `feasible` is false, as it is for every validation error. A validation
+error about the operating axes applies to every corner in the same way. A validation error about
+the sheet as a whole leaves every end not calculated.
+
 What the range ends do and do not establish: they are the **endpoints**, exactly. The interior
 follows only where the outcome is monotone toward the ends — true of the saturation mechanisms
 that end a CM range, not a theorem about arbitrary checks — so the sweep remains the authority on
 the full landscape. Costs and semantics to know:
 
 - Cost is `(1 + range-end count)` full evaluations wherever the sheet is evaluated with its
-  range — the sheet's own run and each sample of a one-parameter sweep — except where the base
+  range — the sheet's own run and each sample of a checked sweep or map — except where the base
   run did not stand, which costs one. A 21-point sweep of a sheet with a design constraint goes
-  from ~0.6 s to ~1.8 s with two ends. The two-parameter feasibility map and the topology picker
-  answer feasibility only, so they never evaluate a range end.
+  from ~0.6 s to ~1.8 s with two ends. A sweep or a map evaluates the range ends only when you
+  give `range: 'checked'`, because the default is `not-checked`. The topology picker answers
+  feasibility only, so it never evaluates a range end.
 - A composed child's `operatingRange` is **not evaluated** (validation warns): in composition the
   parent typically drives the child's spec params, which would make the child's own range
   claim a fiction. Re-declare the claim on the parent if it should be asked there.
@@ -2227,7 +2355,7 @@ the full landscape. Costs and semantics to know:
   `assumedSource` (see the fidelity notes below). A `not-run` end carries no outcomes: nothing
   ran.
 - In the 1-D sweep each range end rides as one aggregate curve (legended `complies at cm-lo`):
-  the held design's worst hard-check margin there, per sample, SKIPPING margins that sit exactly
+  the sized design's worst hard-check margin there, per sample, SKIPPING margins that sit exactly
   on zero — the end's own range check is parked there by construction (the snap) and carries no
   headroom information. It is a compliance curve and never changes which samples are feasible.
   An end the design measurably fails without leaving a margin draws at the bottom clip; a
@@ -2240,7 +2368,7 @@ the full landscape. Costs and semantics to know:
 
 ### What "the same design" means at a range end
 
-"Held hardware" means held at the sheet's own level of description, which is worth stating
+"Sized hardware" means fixed at the sheet's own level of description, which is worth stating
 exactly — an author reading a green chip should know what it is and is not a statement about.
 
 - **The geometry is held numerically, per device.** Givens that name no width — the common
@@ -2253,26 +2381,26 @@ exactly — an author reading a green chip should know what it is and is not a s
   only under a drain-voltage move. Givens that name a gate voltage and no width, where a `hold`
   on their sheet balances the device's current, become `(W, vgs)`: the gate-voltage expression is
   kept, whatever it was paired with (a current, a transconductance) goes, and the current is read
-  from the table at the held width (see
+  from the table at the sized width (see
   [A current the design point chooses](#a-current-the-design-point-chooses)); undeclared, a gate
   voltage is an operating-point spec like a gm/ID, and the device is held at `(W, I_D)`. Givens
   that name neither a width nor a current, and no balanced gate, have both held numerically, and
   the run lists those blocks in `assumedSource` — the sheet never said where their current comes
   from, so holding it is an ideal-source assumption, and the fix is to author the current.
-- **A node under a gate is re-solved, and the gate is what is held.** A parameter that carries
+- **A node under a gate is re-solved, and the gate keeps an ideal bias.** A parameter that carries
   `hold` is not kept at its design-point value: the expression it names — the gate voltage — is,
   and the node is solved again under it (see [A node under a gate](#a-node-under-a-gate-hold)).
   A node typed as a plain parameter is kept as typed, which holds the node and lets the gate
   voltage drift.
 - **The geometry is exact; the small-signal numbers read off it are not.** Rewritten givens
-  re-read `gm` from the table at the held width instead of honouring the ratio the author
+  re-read `gm` from the table at the sized width instead of honouring the ratio the author
   wrote, so a range-end `gm` — and every quantity derived from it — sits an interpolation
   residual below the base's, about 0.1% on the demo model, even where nothing about the condition
   changed. Read a base-against-end comparison with that floor already under it.
 - **The authored current expression IS the hardware model.** `I_f = pcs__id - in__id`
   re-evaluates at the range end, and that difference is the folding node's current law. The one
   exception is a device held on its gate voltage because a hold balances its current: its
-  authored current is the design point's, and where the design is held its current is the table's
+  authored current is the design point's, and in a corner check its current is the table's
   at that gate voltage, with the balance fixing the typed current that sets the other side. What a
   typed current does not model is a real source's own output resistance re-settling the current
   as its drain moves: a device handed
@@ -2337,9 +2465,9 @@ Two views trace a sheet across parameter ranges (both need finitely-bounded slid
   there — the numbers `sweepSheet` gives on that condition's tables. With another `base`, each
   sample sizes the design at `base` with the swept parameter at its value and holds it at `key` — widths,
   lengths, currents and gate biases fixed, the operating point re-settled, exactly as a condition
-  run holds it — so the curves are the held design's margins there and its `feasible` reads
+  run holds it — so the curves are the sized design's margins there and its `feasible` reads
   whether that design complies at its own operating point. The result says which (`design:
-  "sized" | "held"`).
+  "sized" | "checked"`).
 - **Two-parameter sweep** — the design-plane map over two params' ranges (the `gm_id × L` plane
   is the classic), answering questions a 1-D cut cannot: "what is the minimum `L` that stays
   feasible across the whole `gm_id` range?" Each infeasible cell names the worst failing hard
@@ -2348,8 +2476,8 @@ Two views trace a sheet across parameter ranges (both need finitely-bounded slid
 **Where a swept parameter passes.** A one-parameter sweep can also say where along the swept
 parameter the design passes, to better than the sample spacing: pass `{ windows: true }` to `sweepSheet` or
 `sweepAtCondition` and the result carries `windows`, one per stretch of the range where every hard
-check holds (on a held sweep, where the held design complies). An edge that lies between two
-samples is pinned by halving the gap between them eight times — a ten-thousandth of the range at
+check holds (on a corner-check sweep, where the sized design complies). An edge that lies between two
+samples is located by halving the gap between them eight times — a ten-thousandth of the range at
 the default 41 samples — and is the last passing value found, so a window never claims a value
 that fails. Each edge inside the range names the hard checks that fail just past it (`below`,
 `above`); an empty list there means the design stops standing rather than failing a check — a
@@ -2376,7 +2504,7 @@ figure is a difference of full evaluations, so it is as right as the sheet is.
 which small-signal property of which device each formula leans on, and how hard. For each sized
 device and each property its table holds (gm, gmb, gds, every capacitance, `sth`, `sfl`), it
 takes that one property 1 % larger and smaller with everything else held — the sizing, every
-voltage and current, and every solved value, pinned so nothing is searched again — and reads
+voltage and current, and every solved value, imposed so nothing is searched again — and reads
 each named result and each requirement's left side. It reads the sheet's formulas. It does not
 size or solve the circuit again, so it is not what the hardware does when a property changes: a
 real change of gds moves the operating point, and that is not in these numbers. A cell that is
@@ -2388,12 +2516,12 @@ property in the hardware, so on such a sheet every row is a reading of the formu
 sizing that a block places several times is one device (`placements`): its property moves in
 every placement together.
 
-Two evaluation options carry this, and are open to other uses: `pinned` holds solved params at
+Two evaluation options carry this, and are open to other uses: `imposed` sets solved params to
 given values, by name for the top sheet and by block path below it (`amp.V_x`), so an evaluation
 is one pass with no search (`solvedValuesIn(doc, result)` lists every solved value of a result in
 that form); `perturb` takes one property of one device, named by its block path, a factor larger.
-With both unset, an evaluation is unchanged. A pinned run names what it held (`pinned` on the
-result and on each block's report) and carries one `sheet-pinned` warning saying the relations
+With both unset, an evaluation is unchanged. A run with imposed values names them (`imposed` on the
+result and on each block's report) and carries one `sheet-imposed` warning saying the relations
 that solve those values were not checked: its verdict is not to be relied on. A sizing that a
 `perturb` reached says so in `perturbed`; a path that names no device, or a property the device
 does not hold, moves nothing, and the view refuses that column. A requirement's cell is for its
@@ -2447,7 +2575,7 @@ silently repairs one.
    of three named outcomes — settled and verified, no solution in its range, did not settle — and
    only the first is ever reported as a sized design.
 6. **A claimed operating range is a claim to check.** Declare `operatingRange` so both ends are
-   re-checked on every run — on the design that run produced, with its devices held — and say
+   re-checked on every run — on the design that run produced, with its devices fixed — and say
    in the note that the ends are checked exactly while the sweep owns the interior (see
    *The operating range*). Backstop: an end the design does not comply at is reported as
    exactly that — beside feasibility, under a check id qualified with the end's name — and an
@@ -2486,7 +2614,7 @@ silently repairs one.
     that carries it gets it from the circuit, and its givens say how: a device in the same branch,
     or taking its share at a node, reads that device's current (`tail__id/2`), and a device that
     mirrors it is tied to its gate (`W: K*ref__W, vgs: ref__vgs`) — never the programmed number
-    a second time. The reason is what happens when the design is held fixed and asked about at
+    a second time. The reason is what happens when the sized design is checked at
     another condition: every device the number was typed into then carries an ideal current,
     where the circuit would have let all but one of them follow. The library's 5T OTA is the
     worked example — its bias reference alone is programmed, the tail device is that reference's
@@ -2504,7 +2632,7 @@ silently repairs one.
     not a circuit says `"nodes": "none"`. A diode connection is the gate on the drain node; two
     devices on a shared gate are on one node, not two nodes typed at one voltage. Backstop: the
     wiring check reports every loop the netlist closes that does not close within 10 mV, with both
-    claims, every node no held node reaches, and every current sum that does not balance (see
+    claims, every node no node with an imposed voltage reaches, and every current sum that does not balance (see
     [Wiring](#wiring-nodes-levels)); a sheet that names no wiring and does not say `"none"` is
     refused (see [Every sheet names its wiring](#every-sheet-names-its-wiring)).
 
@@ -2558,7 +2686,7 @@ the operating point with `vds` (from `V_ds`) and `vsb` (0, body-grounded), so th
 slices the table at a stated point instead of borrowing the caller's bias. Stating a drain
 voltage means the sheet runs on a table that sweeps `vds`, or was taken at exactly that drain
 voltage; `vsb = 0` is also what a table with no `vsb` column is read as. The netlist puts the
-drain on node `out`, held at `V_ds`, the gate on the input port `in`, and the source and body
+drain on node `out`, imposed at `V_ds`, the gate on the input port `in`, and the source and body
 on ground, so the wiring check confirms that the drain voltage the sizing read is the voltage the
 sheet holds node `out` at. The two physical checks
 enforce a physical `gm/ID` ceiling and a saturation-headroom floor. The spec check holds the

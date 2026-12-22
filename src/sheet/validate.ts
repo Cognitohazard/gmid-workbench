@@ -18,7 +18,7 @@ const CONSTANT_NAMES: ReadonlySet<string> = new Set(Object.keys(CONSTANTS));
 import { createEngine, scalarScope } from '../expr';
 import { BINDABLE, bindProblem } from '../device';
 import { PER_WIDTH_KEYS, TABLE_AFFIX, affixedColumn } from '../namespace';
-import { HELD_AT_A_RANGE_END, heldShape } from './coverage';
+import { KEPT_IN_A_CORNER_CHECK, cornerCheckShape } from './coverage';
 import {
   blockWires,
   composedWiringProblems,
@@ -68,8 +68,8 @@ import {
   blockOverride,
   deviceName,
   DEVICE_NAMES,
-  heldGateOf,
-  heldOnGate,
+  idealBiasOf,
+  idealBiasOnGate,
   isObject,
   META_PUBLISHED,
   isConstantName,
@@ -211,13 +211,13 @@ function assumptionEstimates(doc: SheetDoc): QAWarning[] {
 
 /**
  * A device given a gate voltage, a current and no width says two things about one transistor
- * that the design point cannot tell apart and a held design has to: whether its GATE is the fixed
+ * that the design point cannot tell apart and a sized design has to: whether its GATE is the fixed
  * thing (a gate on a shared wire, an inverter's PMOS) or its CURRENT is (a gate voltage typed as an
- * operating point). Where the design is held it is held at its width and that current
- * (holdHardware), so its gate voltage is read separately, off whatever wire it was sized on — the
+ * operating point). In a corner check it is held at its width and that current
+ * (cornerCheckDoc), so its gate voltage is read separately, off whatever wire it was sized on — the
  * right reading for a current source, the wrong one for a device on a shared gate. The sheet
  * settles it with a `hold`: one that reads the device's current (`<block>__id`) balances it and
- * keeps the gate (heldOnGate); one that reads its gate-source voltage (`<block>__vgs`) keeps the
+ * keeps the gate (idealBiasOnGate); one that reads its gate-source voltage (`<block>__vgs`) keeps the
  * gate on a node by re-solving the node under it. Without either it is reported, naming both
  * remedies, because which one fits is the circuit's to say: a series partner on a shared wire
  * wants a hold that balances the two currents, and a mirror copy of a reference wants the
@@ -261,16 +261,13 @@ function unsettledGates(doc: SheetDoc, top: boolean): QAWarning[] {
       );
     if (literal || read.has(name('id')) || read.has(name('vgs'))) return;
     out.push({
-      rule: 'sheet-held-current',
+      rule: 'sheet-ideal-current',
       severity: 'warning',
       message:
-        `${who} is given a gate voltage and a current ("${id}") and no width, so where the design ` +
-        `is held it keeps its width and that current, and its gate voltage is read separately ` +
-        `from the node it was sized on. Say which it is: a series partner on a shared gate gets a ` +
-        `hold that balances the two currents, on the typed current that sets them ("hold": ` +
-        `"<that param> - ${name('id')}", with ${name('id')} available), and is then held on its ` +
-        `gate voltage; a mirror copy of a reference gets the reference's width and gate voltage ` +
-        `(W and vgs), so its current follows the data`,
+        `In a corner check, ${who} keeps the current ${id} as an ideal current source, because ` +
+        `it has a gate voltage and a current but no width. Give it a hold that balances its ` +
+        `current against its series partner, or give it the width and gate voltage of the ` +
+        `reference that it copies.`,
       location,
     });
   };
@@ -278,7 +275,7 @@ function unsettledGates(doc: SheetDoc, top: boolean): QAWarning[] {
     ask(
       doc.givens,
       undefined,
-      deviceName('givens'),
+      'the device of this sheet',
       'givens',
       doc.givens?.diode === true || structuralDiode(doc),
     );
@@ -286,7 +283,7 @@ function unsettledGates(doc: SheetDoc, top: boolean): QAWarning[] {
     ask(
       block.doc?.givens,
       block,
-      `block "${block.name}"`,
+      `transistor ${block.name}`,
       block.name,
       !!block.doc &&
         (block.doc.givens?.diode === true || structuralDiode(block.doc, blockWires(doc, block))),
@@ -295,19 +292,19 @@ function unsettledGates(doc: SheetDoc, top: boolean): QAWarning[] {
 }
 
 /**
- * A current balance (a `hold` that reads a device's current, see balancedBy) fixes its param where
- * the design is held, and the param is meant to be the current that sets the other side of the
+ * A current balance (a `hold` that reads a device's current, see balancedBy) fixes its param in
+ * a corner check, and the param is meant to be the current that sets the other side of the
  * balance — the bias typed into the NMOS against the PMOS's current. Checked on the held document
- * itself (heldShape), so the narrowing of which devices keep their gate is the one the run makes:
+ * itself (cornerCheckShape), so the narrowing of which devices keep their gate is the one the run makes:
  * the param has to reach the current of a device the hold does not name. One that reaches none
- * would be solved to the balance and move nothing but its own number, and the held run would
+ * would be solved to the balance and move nothing but its own number, and the corner check would
  * report an agreement no device makes.
  */
 function looseBalances(doc: SheetDoc): QAWarning[] {
   const out: QAWarning[] = [];
   const balances = doc.params.filter(holds).map((p) => ({ p, named: balancedBy(doc, p) }));
   if (!balances.some((b) => b.named.length)) return out;
-  const held = heldShape(doc);
+  const held = cornerCheckShape(doc);
   for (const { p, named } of balances) {
     if (!named.length) continue;
     // What the param reaches past the balanced devices' own currents: a current that follows one
@@ -333,8 +330,8 @@ function looseBalances(doc: SheetDoc): QAWarning[] {
       severity: 'error',
       message:
         `param "${p.name}": its hold "${p.hold}" balances the current of ` +
-        `${named.map((d) => deviceName(d || 'givens')).join(', ')}, but where the ` +
-        `design is held "${p.name}" reaches no other device's current, so solving it to the ` +
+        `${named.map((d) => deviceName(d || 'givens')).join(', ')}, but in a corner ` +
+        `check "${p.name}" reaches no other device's current, so solving it to the ` +
         `balance would move nothing but its own number. Give it to the device it programs (that ` +
         `device's id), so the balance is between two currents`,
       location: p.name,
@@ -446,7 +443,7 @@ interface Level {
 }
 
 /** Whether the sheet a level is embedded in balances that level's device current with a hold
- *  (see balancedBy) — what, beside the level's own holds, decides heldOnGate for a block. */
+ *  (see balancedBy) — what, beside the level's own holds, decides idealBiasOnGate for a block. */
 const balancedHere = (lv: Level): boolean =>
   !!lv.parent && balancesOf(lv.parent.level.doc).has(lv.parent.block.name);
 
@@ -549,7 +546,7 @@ interface TraversalPolicy {
    *  so that anything feeding the child's sizing moves it. */
   sizingProvides?: boolean;
   /** Given quantities a range end holds fixed: a sizing child's provide of one does not move. */
-  held?: ReadonlySet<string>;
+  kept?: ReadonlySet<string>;
   /** Follow a device quantity its givens name explicitly through that one expression. */
   givenQuantities?: boolean;
   /** Resolve a name in the phase it is evaluated in: after its level's sizing, `w` is the sized
@@ -574,7 +571,7 @@ const PROVENANCE: TraversalPolicy = { rangeEndSets: true };
 const MOVEMENT: TraversalPolicy = {
   solvedOverrides: true,
   sizingProvides: true,
-  held: HELD_AT_A_RANGE_END,
+  kept: KEPT_IN_A_CORNER_CHECK,
 };
 
 /** Which other solved params of its own level a solved param's relation depends on: whether the
@@ -624,12 +621,14 @@ function provideEdges(kid: Level, key: string, policy: TraversalPolicy): Edge[] 
     // carry no current has its current READ from the table, so that current moves with whatever
     // moves its operating point, and everything derived from it too: one given its width and no
     // current (tied to another's gate), and one held on its gate voltage because a hold balances
-    // its current (heldOnGate), whatever current it was sized at.
+    // its current (idealBiasOnGate), whatever current it was sized at.
     const givens = kid.doc.givens;
     const readCurrent =
       key === 'id' &&
-      (givens.W !== undefined ? givens.id === undefined : heldOnGate(kid.doc, balancedHere(kid)));
-    return policy.held?.has(key) && !readCurrent ? [inside] : [inside, device];
+      (givens.W !== undefined
+        ? givens.id === undefined
+        : idealBiasOnGate(kid.doc, balancedHere(kid)));
+    return policy.kept?.has(key) && !readCurrent ? [inside] : [inside, device];
   }
   const own =
     key.includes(PROVIDE_SEP) ||
@@ -810,15 +809,15 @@ function walkBack(
 }
 
 /** The class a root is reported under: `solved` when the engine solves it, `held` when it carries
- *  a `hold` (stated at the nominal run, re-solved where the hardware is held), else its authored
+ *  a `hold` (stated at the nominal run, re-solved in a corner check), else its authored
  *  class, else `unclassified`. */
-export type RootClass = ParamClass | 'solved' | 'held' | 'unclassified';
+export type RootClass = ParamClass | 'solved' | 'hold' | 'unclassified';
 
 const classOf = (p: SheetVar): RootClass =>
   engineSolved(p)
     ? 'solved'
     : holds(p)
-      ? 'held'
+      ? 'hold'
       : PARAM_CLASSES.has(p.class ?? '')
         ? (p.class as ParamClass)
         : 'unclassified';
@@ -846,7 +845,7 @@ export interface DcInputs {
   independent: string[];
   assumed: string[];
   solved: string[];
-  held: string[];
+  hold: string[];
   unclassified: { param: string; devices: string[] }[];
   cycles: { device: string; via: string[] }[];
 }
@@ -892,7 +891,7 @@ export function dcInputs(doc: SheetDoc): DcInputs {
     independent: [],
     assumed: [],
     solved: [],
-    held: [],
+    hold: [],
     unclassified: [],
     cycles,
   };
@@ -964,7 +963,7 @@ export function exprRoots(
   const every = (lv?.doc.params ?? []).filter(engineSolved).map((p) => `${path}${p.name}`);
   const own = typeof policy === 'object' ? `${path}${policy.residual}` : undefined;
   const out: ExprRoots = {
-    roots: { independent: [], assumed: [], solved: [], held: [], unclassified: [] },
+    roots: { independent: [], assumed: [], solved: [], hold: [], unclassified: [] },
     unresolved: [...unresolved],
     crossings: { device: [...device], equation: [...equation], solved: [...solved] },
     cycles,
@@ -1067,8 +1066,8 @@ function refusalText(r: ProvenanceReason | LevelRefusal): string {
     independent: 'is classed independent',
     assumed: 'is classed assumed — a typed guess held fixed becomes a fact',
     solved: 'is solved by the engine, so what it sets is derived',
-    held:
-      'is the node under a gate that a hold re-solves where the design is held — that node voltage is ' +
+    hold:
+      'is the node under a gate that a hold re-solves in a corner check — that node voltage is ' +
       'derived; hold the gate node at the hold expression instead',
     unclassified: 'carries no class — say whether it is independent',
   };
@@ -1080,7 +1079,7 @@ function refusalText(r: ProvenanceReason | LevelRefusal): string {
     case 'cycle':
       return `its dependencies loop (${r.via.join(' → ')})`;
     case 'device':
-      return `it reads a quantity of ${deviceName(r.device)}, and a node voltage derived from a device is never held`;
+      return `it reads a quantity of ${deviceName(r.device)}, and a node voltage derived from a device is never imposed`;
     case 'equation':
       return `it reads equation "${r.name}"`;
     case 'solved-relation':
@@ -1090,7 +1089,7 @@ function refusalText(r: ProvenanceReason | LevelRefusal): string {
   }
 }
 
-/** An expression with its whitespace removed — how a held level is compared with a hold. */
+/** An expression with its whitespace removed — how an imposed level is compared with a hold. */
 export const spelled = (e: string): string => e.replace(/\s+/g, '');
 
 /**
@@ -1102,7 +1101,7 @@ export const spelled = (e: string): string => e.replace(/\s+/g, '');
  * level a device sets is never held. `class: "assumed"` alone never creates a hold.
  *
  * One exception, which is exactly what `hold` does today: the gate of a device whose source node
- * carries a `hold` is held, where the design is held, at the value its hold expression took at the
+ * carries a `hold` is held, in a corner check, at the value its hold expression took at the
  * design point. So the gate's wire may be held at that expression (`"vbn": "V_a + casc_n__vgs"`),
  * written as the hold itself — a level derived at the design point and held fixed elsewhere, which
  * the report names as such — and only that wire: the verdict names the device whose gate-source
@@ -1114,21 +1113,21 @@ export function levelEligibility(
   level: string,
   expr: string,
 ):
-  | { kind: 'held' }
-  | { kind: 'held-gate'; hold: string; device: string }
+  | { kind: 'imposed' }
+  | { kind: 'ideal-bias'; hold: string; device: string }
   | { kind: 'refused'; problems: string[]; reasons: LevelRefusal[] } {
   const lv = levelAt(levelsOf(doc), level);
   // The device whose gate-source voltage the hold reads: a block's (`casc__vgs`), or the sheet's
   // own (`vgs`).
   for (const p of lv?.doc.params ?? []) {
     if (!holds(p) || spelled(p.hold) !== spelled(expr)) continue;
-    const device = heldGateOf((lv as Level).doc, p);
-    if (device) return { kind: 'held-gate', hold: p.name, device };
+    const device = idealBiasOf((lv as Level).doc, p);
+    if (device) return { kind: 'ideal-bias', hold: p.name, device };
   }
   const reasons = levelReasons(doc, level, expr);
   return reasons.length
     ? { kind: 'refused', problems: reasons.map(refusalText), reasons }
-    : { kind: 'held' };
+    : { kind: 'imposed' };
 }
 
 /**
@@ -1177,7 +1176,7 @@ function levelReasons(doc: SheetDoc, level: string, expr: string): LevelRefusal[
       else if (e.kind === 'root') {
         const cls = classOf(e.p);
         if (cls === 'independent') continue;
-        const gate = cls === 'held' ? heldGateOf(lv.doc, e.p) : undefined;
+        const gate = cls === 'hold' ? idealBiasOf(lv.doc, e.p) : undefined;
         const device =
           gate === undefined
             ? undefined
@@ -1213,7 +1212,7 @@ export function configEligibility(doc: SheetDoc, level: string, expr: string): s
 
 /**
  * Whether validation refuses the netlist of the tree under `doc`: an error of its own wiring or of
- * any child's, of how a child's wiring is composed, of a held level, or of a device left unwired.
+ * any child's, of how a child's wiring is composed, of an imposed level, or of a device left unwired.
  * Each is reported in its own words, so nothing that reads the netlist reports it again.
  */
 export function netlistRefused(doc: SheetDoc): boolean {
@@ -1229,7 +1228,7 @@ export function netlistRefused(doc: SheetDoc): boolean {
   );
 }
 
-/** The netlist questions validation asks of a whole tree at its top: whether each held level may
+/** The netlist questions validation asks of a whole tree at its top: whether each imposed level may
  *  be held, and whether each element value and analysis frequency reads only configuration. A
  *  child's are asked here rather than in the child, because a parent's overrides decide what the
  *  child's expressions rest on. Each problem is attributed to the block path it belongs to. */
@@ -1260,7 +1259,7 @@ function treeNodesProblems(doc: SheetDoc): QAWarning[] {
               refused: verdict.reasons,
             },
           });
-        else if (verdict.kind === 'held-gate') {
+        else if (verdict.kind === 'ideal-bias') {
           // The hold keeps one device's gates: only that device's gate wires may be held at it —
           // each placement's, for a device placed several times (the placement rule shows them at
           // one operating point, so one gate voltage holds them all) — as this sheet names them,
@@ -1461,7 +1460,7 @@ function movedBy(
   const sources: readonly (readonly [string, Edge])[] = [
     ...lv.doc.equations.map((r) => [r.name, equationEdge(lv, r)] as const),
     ...lv.doc.params.filter(engineSolved).map((p) => [p.name, solvedEdge(lv, p)] as const),
-    // A held node is re-solved at a range end from the expression it holds, so it moves with
+    // A node under a gate is re-solved at a range end from the expression it holds, so it moves with
     // whatever that expression reads.
     ...lv.doc.params
       .filter(holds)
@@ -1541,11 +1540,11 @@ function movedBy(
  */
 function complianceReach(doc: SheetDoc): QAWarning[] {
   const out: QAWarning[] = [];
-  // The devices a range end holds on their gate voltage (heldOnGate), by the path reachedGivens
+  // The devices a range end holds on their gate voltage (idealBiasOnGate), by the path reachedGivens
   // reports them under.
   const onGate = new Set(
     levelsOf(doc)
-      .filter((lv) => heldOnGate(lv.doc, balancedHere(lv)))
+      .filter((lv) => idealBiasOnGate(lv.doc, balancedHere(lv)))
       .map((lv) => blockPath(lv.path)),
   );
   // Each named end, and the axes together: every corner moves the same params.
@@ -1589,7 +1588,7 @@ function complianceReach(doc: SheetDoc): QAWarning[] {
         //
         // Hence `vds` is excluded here unconditionally — a drain-only reach never warns. Holding a
         // gm/ID across a drain move is exact on the demo model and close on measured data (see the
-        // width-first case in holdHardware), close enough that warning on every range claim in the
+        // width-first case in cornerCheckDoc), close enough that warning on every range claim in the
         // library would say nothing an author could act on.
         //
         // A given GATE voltage is excluded for the opposite reason: it is the tie itself. A device
@@ -1635,7 +1634,7 @@ function complianceReach(doc: SheetDoc): QAWarning[] {
         if (givens.id === undefined && point.length && !geometry.length)
           out.push(readCurrentMoves(point));
       } else if (onGate.has(path)) {
-        // Held on its gate voltage because a hold balances its current (holdHardware): its
+        // Held on its gate voltage because a hold balances its current (cornerCheckDoc): its
         // authored current is the design point's and is not kept, so the note above applies
         // through whatever the held givens still read — the gate voltage and the bias axes. The
         // geometry is held as numbers, so it cannot move.
@@ -1788,7 +1787,7 @@ export function validateSheet(
   }
 
   // The format contract, and the netlist's own structure where the document is in the format
-  // that has one. The questions about the whole tree — what a held level rests on, whether every
+  // that has one. The questions about the whole tree — what an imposed level rests on, whether every
   // device is wired — are asked once, at the top. Whether a child that states wiring is composed
   // by a sheet that states its own is asked of every document, in either format; a child that is
   // only referenced is judged once resolved (runSheet validates the resolved document).
@@ -1954,7 +1953,7 @@ function paramProblems(doc: SheetDoc, open: OpenRanges | undefined): QAWarning[]
         about: { kind: 'decision', decision: 'missing', names: [p.name] },
       });
     }
-    // `held` marks the constraint a held run generates from a hold (holdAsConstraint). Written in
+    // `held` marks the constraint a corner check generates from a hold (holdAsConstraint). Written in
     // a document it would make an ordinary constraint read as a node under a gate.
     const dc: unknown = p.designConstraint;
     if (isObject(dc) && Object.prototype.hasOwnProperty.call(dc, 'held')) {
@@ -1963,7 +1962,7 @@ function paramProblems(doc: SheetDoc, open: OpenRanges | undefined): QAWarning[]
         severity: 'error',
         message:
           `param "${p.name}": its design constraint carries "held", which the engine sets on the ` +
-          `constraint it generates from a hold where the hardware is held, and is never written — ` +
+          `constraint it generates from a hold in a corner check, and is never written — ` +
           `drop it, or write the relation as a hold`,
         location: p.name,
       });
@@ -2586,7 +2585,7 @@ function blockProblems(doc: SheetDoc, depth: number, open: OpenRanges | undefine
       if (!block.params) continue;
       const later = new Set(doc.blocks.slice(i).flatMap(providedNames));
       for (const [k, expr] of Object.entries(block.params)) {
-        // The child re-solves a held param wherever the hardware is held — a node under a gate,
+        // The child re-solves a held param in every corner check — a node under a gate,
         // or a current its balance fixes — so the value wired in here is honoured at the design
         // point and dropped at a range end, while this sheet goes on reading its own.
         const heldParam = block.doc?.params.find((p) => p.name === k && holds(p));

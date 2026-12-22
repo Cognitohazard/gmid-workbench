@@ -35,8 +35,8 @@ import { identifiersOf, type StructureRelation, type StructureUnknown } from './
 export type ProofReason =
   | ExpressionReason
   | TableReason
-  /** The search is of a hold: a held design is not checked. */
-  | { readonly kind: 'held' }
+  /** The search is of a hold: a sized design is not checked. */
+  | { readonly kind: 'hold' }
   /** The stretch searched is not the whole range the wiring allows. */
   | { readonly kind: 'range' }
   /** The unknown is settled together with others by repetition. */
@@ -44,6 +44,27 @@ export type ProofReason =
   /** The relation reads `name`, an unknown found earlier whose root is not shown to be the only
    *  one in its own range. */
   | { readonly kind: 'earlier'; readonly name: string }
+  /** The relation reads `name` where another search landed on it, within that search's
+   *  tolerance of its root, and the engine could not show the sign that the proof needs at every
+   *  value that tolerance allows. `why` says what stopped it:
+   *  - `tolerance`: the relation reads opposite signs, or zero, at the two ends of the bracket
+   *    around that root, so a root of the relation within the tolerance is not excluded;
+   *  - `end`: the search took an end of its range as the root by its tolerance, with no bracket
+   *    around the root;
+   *  - `chain`: the search for `name` read other params found before it, so the tolerance of those
+   *    moves its root by an amount that the engine does not bound;
+   *  - `corner`: at a corner of the brackets, a device is outside its table or not sized;
+   *  - `budget`: the evaluations ran out before every corner of the brackets was read;
+   *  - `walk`: the relation was not shown to move one way across the brackets (`walk` is the
+   *    walk's own reason);
+   *  - `many`: more params than the engine reads the corners of;
+   *  - `pair`: the proof is over a pair, and it reads its corners only where `name` landed. */
+  | {
+      readonly kind: 'landed';
+      readonly name: string;
+      readonly why: 'tolerance' | 'end' | 'chain' | 'corner' | 'budget' | 'walk' | 'many' | 'pair';
+      readonly walk?: ProofReason;
+    }
   /** The relation reads `name`, which a block finds by a search of its own. */
   | { readonly kind: 'block-search'; readonly name: string }
   /** `name` reads itself. */
@@ -90,6 +111,12 @@ export type ProofDirection =
 export interface ProofLevel {
   readonly values: readonly [Readonly<Record<string, number>>, Readonly<Record<string, number>>];
   readonly sizing: readonly [SizingReport | undefined, SizingReport | undefined];
+  /** The same level at other evaluations inside the stretch walked. A value the walk takes for a
+   *  constant must read the same there as at the two ends. */
+  readonly more?: readonly {
+    readonly values: Readonly<Record<string, number>>;
+    readonly sizing: SizingReport | undefined;
+  }[];
   readonly table?: DeviceTable;
   readonly givens?: SheetGivens;
 }
@@ -194,7 +221,10 @@ export function walkRelation(inp: WalkInput): WalkResult {
       case 'value':
         // A typed value is the same at both ends; one that is not was set by something the graph
         // does not see, and is not followed.
-        return level && level.values[0][own] !== level.values[1][own]
+        return level &&
+          [level.values[1], ...(level.more ?? []).map((m) => m.values)].some(
+            (v) => v[own] !== level.values[0][own],
+          )
           ? notShown({ kind: 'unknown-name', name })
           : CONSTANT;
       case 'default':
@@ -209,17 +239,18 @@ export function walkRelation(inp: WalkInput): WalkResult {
     }
   };
 
-  /** A direction read as constant whose two end values differ: the engine moved it by something
-   *  the graph does not see, so it is not followed. */
+  /** A direction read as constant whose value differs between the two ends, or at another
+   *  evaluation the walk was given (`more`): the engine moved it by something the graph does not
+   *  see, so it is not followed. */
   const settled = (
     d: Direction<ProofReason>,
     ends: readonly [number, number],
     name: string,
+    more: readonly number[] = [],
   ): Direction<ProofReason> =>
     d.shown &&
     d.way === 'constant' &&
-    ends[0] !== ends[1] &&
-    !(Number.isNaN(ends[0]) && Number.isNaN(ends[1]))
+    [ends[1], ...more].some((v) => v !== ends[0] && !(Number.isNaN(v) && Number.isNaN(ends[0])))
       ? notShown({ kind: 'unknown-name', name })
       : d;
 
@@ -227,11 +258,12 @@ export function walkRelation(inp: WalkInput): WalkResult {
     if (rel.expr === undefined) return notShown({ kind: 'cycle', name: rel.about });
     const level = inp.level(rel.at ?? rel.level);
     if (!level) return notShown({ kind: 'block-search', name: rel.about });
-    const endOf = (n: string, e: 0 | 1): number => {
-      const v = level.values[e][n];
+    const valueIn = (values: Readonly<Record<string, number>>, n: string): number => {
+      const v = values[n];
       if (v !== undefined) return v;
       return Object.prototype.hasOwnProperty.call(CONSTANTS, n) ? CONSTANTS[n] : NaN;
     };
+    const endOf = (n: string, e: 0 | 1): number => valueIn(level.values[e], n);
     const names: Record<string, { dir: Direction<ProofReason>; ends: [number, number] }> = {};
     const scalars = level.table ? metaScalars(level.table.meta) : {};
     for (const n of identifiersOf(rel.expr)) {
@@ -248,6 +280,7 @@ export function walkRelation(inp: WalkInput): WalkResult {
           bound ? walk(bound) : known ? CONSTANT : notShown({ kind: 'unknown-name', name: n }),
           ends,
           n,
+          (level.more ?? []).map((m) => valueIn(m.values, n)),
         ),
         ends,
       };
@@ -271,19 +304,45 @@ export function walkRelation(inp: WalkInput): WalkResult {
         sizedFrom: from ?? 'other',
         moving: [],
       });
-    const sized = (k: string, s: SizingReport, e: 0 | 1): number =>
-      k === 'vgs' || k === 'id' || k === 'W' || k === 'L' ? s[k] : (level.values[e][k] ?? NaN);
-    const motion = (k: string, a: number, b: number): InputMotion<ProofReason> => ({
-      dir: settled(walk(`d:${P}${k}`), [a, b], `${P}${k}`),
+    const sizedIn = (
+      k: string,
+      s: SizingReport | undefined,
+      values: Readonly<Record<string, number>>,
+    ): number =>
+      !s?.ok
+        ? NaN
+        : k === 'vgs' || k === 'id' || k === 'W' || k === 'L'
+          ? s[k]
+          : (values[k] ?? NaN);
+    const sized = (k: string, s: SizingReport, e: 0 | 1): number => sizedIn(k, s, level.values[e]);
+    const more = level.more ?? [];
+    const motion = (
+      k: string,
+      a: number,
+      b: number,
+      also: readonly number[],
+    ): InputMotion<ProofReason> => ({
+      dir: settled(walk(`d:${P}${k}`), [a, b], `${P}${k}`, also),
       ends: [a, b],
     });
     const given: Record<string, InputMotion<ProofReason>> = {};
-    for (const k of from.split('+')) given[k] = motion(k, sized(k, s0, 0), sized(k, s1, 1));
+    for (const k of from.split('+'))
+      given[k] = motion(
+        k,
+        sized(k, s0, 0),
+        sized(k, s1, 1),
+        more.map((m) => sizedIn(k, m.sizing, m.values)),
+      );
     const bias: Record<string, InputMotion<ProofReason>> = {};
     const axes = new Set([...Object.keys(s0.bias ?? {}), ...Object.keys(s1.bias ?? {})]);
     for (const a of axes) {
       if (givens.diode === true && a === 'vds') continue;
-      bias[a] = motion(a, s0.bias?.[a] ?? NaN, s1.bias?.[a] ?? NaN);
+      bias[a] = motion(
+        a,
+        s0.bias?.[a] ?? NaN,
+        s1.bias?.[a] ?? NaN,
+        more.map((m) => (m.sizing?.ok ? (m.sizing.bias?.[a] ?? NaN) : NaN)),
+      );
     }
     const r = deviceDirection<ProofReason>(
       {
@@ -291,7 +350,12 @@ export function walkRelation(inp: WalkInput): WalkResult {
         table: level.table,
         sizedFrom: from,
         diode: givens.diode === true,
-        L: motion('L', s0.L, s1.L),
+        L: motion(
+          'L',
+          s0.L,
+          s1.L,
+          more.map((m) => (m.sizing?.ok ? m.sizing.L : NaN)),
+        ),
         givens: given,
         bias,
       },

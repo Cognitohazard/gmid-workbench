@@ -15,6 +15,7 @@ import {
   spiceText,
 } from './spice';
 import { parseEng } from '../units';
+import { widthCopies } from '../device';
 import { REFS, sheet, table } from './library.fixtures';
 import type { SheetDoc, SheetResult } from './types';
 import type { NetlistDevice } from './spice';
@@ -62,7 +63,7 @@ describe('sizedNetlist', () => {
     ]);
   });
 
-  it('carries the held levels, the ports at the level the walk derives, and the figures by name', () => {
+  it('carries the imposed levels, the ports at the level the walk derives, and the figures by name', () => {
     const { doc, res } = run('otas/five-transistor-ota.json');
     const net = sizedNetlist(doc, res);
     expect(net.levels.map((l) => [l.wire, l.value])).toEqual([
@@ -73,8 +74,8 @@ describe('sizedNetlist', () => {
       { wire: 'vinp', level: res.nodes!.levels.vinp.level },
       { wire: 'vinn', level: res.nodes!.levels.vinn.level },
     ]);
-    expect(net.wires.tail).toEqual({ level: res.nodes!.levels.tail.level, held: false });
-    expect(net.wires.out.held).toBe(true);
+    expect(net.wires.tail).toEqual({ level: res.nodes!.levels.tail.level, imposed: false });
+    expect(net.wires.out.imposed).toBe(true);
     // The feedback the sheet says holds its output, through the inverting input.
     expect(net.feedback).toEqual([{ wire: 'out', input: 'vinn' }]);
     const fig = (n: string) => net.figures.find((f) => f.name === n);
@@ -200,7 +201,8 @@ describe('spiceText', () => {
       '* process: the tables declare none (no # pdk: header), so each transistor is a',
       '*   generic M card and no models are loaded: include the models they name',
     ]);
-    expect(text.split('\n')[6]).toMatch(/^Mbias /);
+    expect(text.split('\n')[6]).toMatch(/^\* widths: /);
+    expect(text.split('\n').find((l) => !l.startsWith('*'))).toMatch(/^Mbias /);
     // Every table a device reads is named, one table or several.
     expect(spiceText(net, { table: () => 'nmos_demo' })).toContain(
       '* tables: nmos_demo (bias, tail, in, ldr, inr, ld)',
@@ -222,7 +224,7 @@ describe('spiceText', () => {
     ).toEqual(doc.blocks!.map((b) => `M${b.name}`));
     const mLines = text.split('\n').filter((l) => l.startsWith('M'));
     expect(new Set(mLines.map((l) => l.indexOf(' W=')))).toHaveProperty('size', 1);
-    expect(mLines.every((l) => / W=[\d.]+u +L=[\d.]+u$/.test(l))).toBe(true);
+    expect(mLines.every((l) => / W=[\d.]+u +L=[\d.]+u +m=\d+$/.test(l))).toBe(true);
     expect(text).toMatch(/^Iiref +vdd +vbn +20u$/m);
     expect(text).toMatch(/^CCL +out +0 +2p$/m);
     const cs = cards(text);
@@ -235,7 +237,10 @@ describe('spiceText', () => {
         const c = ms.find((m) => m[0] === spiceInstance(d, i))!;
         expect(c.slice(1, 5)).toEqual([p.d, p.g, p.s, p.b].map(spiceNode));
         expect(c[5]).toBe(d.polarity === 'p' ? 'pmos' : 'nmos');
-        expect(close(valueOf(c[6]), d.W!)).toBe(true);
+        // m copies of the sized width over m, so the total is the sized width.
+        const m = widthCopies(d.W!, d.W0!);
+        expect(valueOf(c[8])).toBe(m);
+        expect(close(valueOf(c[6]) * m, d.W!)).toBe(true);
         expect(close(valueOf(c[7]), d.L!)).toBe(true);
       });
 
@@ -310,7 +315,7 @@ describe('spiceText', () => {
     expect(cs.find((c) => c[0] === 'Vout')).toBeUndefined();
     expect(cs.some((c) => c[0].includes('loop'))).toBe(false);
     expect(text).toContain(
-      '* out is held by the sheet (V_out_dc) at 900 mV; the circuit balances its\n' +
+      '* out is imposed by the sheet (V_out_dc) at 900 mV; the circuit balances its\n' +
         '*   current, so no source is written. Where feedback outside the sheet holds it,\n' +
         '*   the run needs that loop, and the sheet does not say which input closes it\n' +
         '*   (feedback)',
@@ -339,7 +344,7 @@ describe('spiceText', () => {
   it('names every card once, without case', () => {
     const { doc, res } = run('otas/five-transistor-ota.json');
     const net = sizedNetlist(doc, res);
-    // An element whose card name a held wire's source would take.
+    // An element whose card name an imposed wire's source would take.
     const clash = {
       ...net,
       elements: [...net.elements, { ...net.elements[0], name: 'VDD', kind: 'V' as const }],

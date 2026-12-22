@@ -13,7 +13,6 @@
     importMostab,
     metaScalars,
     tableFallbacks,
-    noiseLabel,
     noiseSource,
     readsGamma,
     unreadHeader,
@@ -43,6 +42,8 @@
     type SheetDoc,
     type CornerSelection,
   } from '@gmid/mostab-core';
+  import { APPROX, markedNoiseLabel } from './approx';
+  import { arrowStep } from './tabkeys';
   import { axisUnit, baseUnit, qLabel } from './labels';
   import { commitEng, fieldText } from './eng';
   import Panel from './Panel.svelte';
@@ -127,14 +128,18 @@
   import ProcessSwitch from './ProcessSwitch.svelte';
   import { qaCountParts, qaCountText, qaLines, severityMark, worstSeverity } from './qalines';
   import {
+    activeTarget,
     asks,
     bindingFor,
-    deviceName,
+    conditionAsks,
+    conditionPickKey,
     landing,
+    matchCondition,
     outsideValues,
     pairKey,
     parsePairKey,
     parsePicks,
+    pickText,
     planSwitch,
     POLARITY_WORD,
     polarityOf,
@@ -145,7 +150,10 @@
     refusal,
     slotsOf,
     spanText,
+    stayText,
+    uniqueConditions,
     updateBlockAt,
+    type Picks,
     type Plan,
     type Process,
     type StoredPicks,
@@ -650,8 +658,10 @@
   // (a noise figure without a gmb column), and the 27 °C it is read at when it declares no
   // temperature: the picker shows the form it plots, and the device panel's noise line names them.
   const deviceFallbacks = $derived(device ? tableFallbacks(device) : []);
-  /** Where this device's thermal-noise figures come from, after "noise: " (noiseLabel). */
-  const deviceNoise = $derived(device ? noiseLabel(noiseSource(device.grid), deviceFallbacks) : '');
+  /** Where this device's thermal-noise figures come from, after "noise: " (markedNoiseLabel). */
+  const deviceNoise = $derived(
+    device ? markedNoiseLabel(noiseSource(device.grid), deviceFallbacks) : '',
+  );
 
   // Picker for panel X/Y: every quantity THIS device resolves along the sweep,
   // including derived ones the width scalar unlocks (id/w).
@@ -676,7 +686,9 @@
           // A γ-model figure is the table's own noise or the estimate, by the table: said here,
           // where it is picked, as on the chart it opens.
           const noise = k !== 'gamma' && readsGamma(k) ? ` (noise: ${deviceNoise})` : '';
-          return { value: k, label: `${k} = ${formula}${lacks}${noise}`, formula };
+          // A form that a missing column forced is a lesser form, so its label starts with ≈.
+          const mark = f ? APPROX : '';
+          return { value: k, label: `${mark}${k} = ${formula}${lacks}${noise}`, formula };
         }),
       // What the namespace defines that this table cannot compute: listed, not offered, with the
       // column or header it lacks, so a missing quantity is never simply absent.
@@ -822,13 +834,6 @@
   // Tablist keyboard model: the arrows move the active tab (focus follows), F2 renames it. Only
   // the tab buttons drive this — the add-tab and panel controls beside them in the Charts menu are
   // reached with Tab as usual.
-  /** A tab strip's arrow keys: the index the arrow moves to, wrapping, or `undefined` for any other
-   *  key. */
-  function arrowStep(e: KeyboardEvent, i: number, n: number): number | undefined {
-    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return undefined;
-    e.preventDefault();
-    return (i + (e.key === 'ArrowRight' ? 1 : -1) + n) % n;
-  }
   function focusTab(i: number): void {
     tabsNav?.querySelectorAll<HTMLElement>('[role="tab"]')[i]?.focus();
   }
@@ -1685,7 +1690,7 @@
       key,
       label: pairLabel(key),
       text: Object.entries(m)
-        .map(([a, b]) => `${deviceName(a)} → ${deviceName(b)}`)
+        .map(([a, b]) => pickText(a, b))
         .join(', '),
     })),
   );
@@ -1701,24 +1706,50 @@
     to: Process;
     lines: string[];
     remembered: string | undefined;
-    /** Some device had several candidates, so there is a mapping to change. */
+    /** Some device had several candidates, or some condition a text value to match, so there is
+     *  a mapping to change. */
     asked: boolean;
     writes: { panelId: string; path: readonly number[]; before: string; after: string }[];
     /** The bench's corner selection as it was, when the switch narrowed it to the conditions the
      *  new process holds, and the conditions it dropped. */
     corners: { before: CornerSelection; dropped: string[] } | undefined;
     activeBefore: string;
+    /** The active condition, when the device the bench moved to holds no match for it. */
+    unmatched: { at: string; two: boolean } | undefined;
     stays: string[];
-    /** The picks this switch was made with, offered again by "change mapping". */
+    /** The picks this switch was made with, conditions included, offered again by "change
+     *  mapping". */
     chosen: Record<string, string>;
+    /** The conditions the switch moved, as the plan named them. */
+    keys: readonly ConditionKey[];
   };
   let lastSwitch = $state.raw<SwitchRecord | null>(null);
 
+  /** The conditions the bench reads: the active table's, then each one the corner selection
+   *  names, the base among them. */
+  function benchKeys(): ConditionKey[] {
+    const sel = dashboard?.corners;
+    const at = benchKey();
+    return [
+      ...(at ? [at] : []),
+      ...(sel && sel.conditions !== 'all' ? sel.conditions : []),
+      ...(sel?.base ? [sel.base] : []),
+    ];
+  }
   function planTo(to: Process, prefer?: Record<string, string>): Plan | undefined {
     if (!primaryDevice || !activeProcess) return undefined;
     const slots = sheetPanels().flatMap((p) => slotsOf(p.id, p.doc));
     const remembered = prefer ?? picks[pairKey(activeProcess.key, to.key)] ?? {};
-    return planSwitch(devices, deviceOf, primaryDevice, slots, activeProcess, to, remembered);
+    return planSwitch(
+      devices,
+      deviceOf,
+      primaryDevice,
+      slots,
+      activeProcess,
+      to,
+      remembered,
+      benchKeys(),
+    );
   }
   function pickProcess(to: Process): void {
     const plan = planTo(to);
@@ -1726,49 +1757,54 @@
     switchChanging = false;
     if (asks(plan) || refusal(plan)) switchPlan = plan;
     else
-      applySwitch(plan, new Map(plan.rows.map((r) => [r.source.deviceUid, r.pick])), false, false);
+      applySwitch(
+        plan,
+        new Map(plan.rows.map((r) => [r.source.deviceUid, r.pick])),
+        plan.remembered,
+        false,
+        false,
+      );
   }
   /** The condition the bench reads now: where the device it moves to is read. */
   const benchKey = (): ConditionKey | undefined => (device ? conditionKeyOf(device.id) : undefined);
-  /** The table a binding reads, as the engine would project it at `key`: a binding to one table
-   *  reads that table, a device reads its table at `key` or none. */
+  /** The table a binding reads, as the engine projects it at `key`: its device's table there. A
+   *  binding to one table names its device, as the engine reads it. */
   function readTable(
     b: string,
     key: ConditionKey | undefined,
     move: (f: CharacterizedDevice) => CharacterizedDevice | undefined = (f) => f,
   ): DeviceTable | undefined {
     const f = deviceOf(b);
-    if (!f) return undefined;
-    const pinned = f.conditions.find((t) => tableUid(t) === b);
-    if (pinned) return pinned;
-    const g = move(f);
+    const g = f && move(f);
     return g && key ? tableAt(g, key) : undefined;
   }
-  /** Where the active device lands under these picks, and the table each binding reads there. */
+  /** Where the active device lands under these picks, the condition it is read at there, and the
+   *  table each binding reads at that condition. */
   function readerUnder(
     plan: Plan,
     chosen: ReadonlyMap<string, CharacterizedDevice | undefined>,
+    conditions: Picks,
   ): {
     target: CharacterizedDevice | undefined;
     tableFor: (b: string | undefined) => DeviceTable | undefined;
   } {
-    const key = benchKey();
     const move = (f: CharacterizedDevice): CharacterizedDevice | undefined =>
       plan.rows.some((r) => r.source.deviceUid === f.deviceUid) ? chosen.get(f.deviceUid) : f;
-    const source = plan.rows.find((r) => r.active)?.source;
-    const target = source && move(source);
+    const target = activeTarget(plan, chosen);
+    const at = benchKey();
+    const shown = target && at ? shownOn(target, at, conditions).table : undefined;
+    const key = shown && conditionKeyOf(shown.id);
     return {
       target,
-      tableFor: (b) =>
-        b === undefined
-          ? target && key
-            ? tableAt(target, key)
-            : undefined
-          : readTable(b, key, move),
+      tableFor: (b) => (b === undefined ? shown : readTable(b, key, move)),
     };
   }
-  function outsideUnder(plan: Plan, chosen: ReadonlyMap<string, CharacterizedDevice | undefined>) {
-    return outsideIn(readerUnder(plan, chosen).tableFor);
+  function outsideUnder(
+    plan: Plan,
+    chosen: ReadonlyMap<string, CharacterizedDevice | undefined>,
+    conditions: Picks,
+  ) {
+    return outsideIn(readerUnder(plan, chosen, conditions).tableFor);
   }
   /** The typed values of every open sheet that lie outside the tables reading them. */
   function outsideIn(tableFor: (b: string | undefined) => DeviceTable | undefined) {
@@ -1787,11 +1823,43 @@
       ? `${to.label} holds ${target.device} at ${which} only.`
       : `${to.label} holds ${target.device} at ${target.keys.length} conditions (${which}).`;
   }
+  /** The table the bench shows on `target` after a switch from the condition `at`: the one at
+   *  its match, else the device's nominal, with the reason the match was not taken. */
+  function shownOn(
+    target: CharacterizedDevice,
+    at: ConditionKey,
+    conditions: Picks,
+  ): { table: DeviceTable | undefined; missed: 'none' | 'two' | undefined } {
+    const m = matchCondition(at, target, conditions);
+    const landed = landing(target, m);
+    if (landed) return { table: landed, missed: undefined };
+    return { table: target.nominal ?? target.conditions[0], missed: m ? 'two' : 'none' };
+  }
+  /** The bench's conditions that have no match on `target` under `conditions`, as text. */
+  function unmatchedOn(
+    keys: readonly ConditionKey[],
+    target: CharacterizedDevice | undefined,
+    conditions: Picks,
+  ): string[] {
+    if (!target) return [];
+    return keys
+      .filter((k) => !matchCondition(k, target, conditions))
+      .map((k) => conditionText(k))
+      .filter((l, i, all) => all.indexOf(l) === i);
+  }
   function conditionsUnder(
     plan: Plan,
     chosen: ReadonlyMap<string, CharacterizedDevice | undefined>,
+    conditions: Picks,
   ): string {
-    return conditionsText(plan.to, readerUnder(plan, chosen).target);
+    const target = activeTarget(plan, chosen);
+    const lost = unmatchedOn(plan.keys, target, conditions);
+    return (
+      conditionsText(plan.to, target) +
+      (lost.length
+        ? ` ${lost.join(', ')} ${lost.length === 1 ? 'has' : 'have'} no match there.`
+        : '')
+    );
   }
 
   /** Confirm the open plan with the designer's picks, against the bench as it is NOW: the plan is
@@ -1799,6 +1867,7 @@
    *  and a pick that has since left the bench asks again rather than half-switching. */
   function confirmSwitch(
     picked: ReadonlyMap<string, CharacterizedDevice | undefined>,
+    conditions: Picks,
     remember: boolean,
   ): void {
     const open = switchPlan;
@@ -1820,19 +1889,28 @@
       ]),
     );
     const lost = fresh.rows.some((r) => r.candidates.length > 1 && !chosen.get(r.source.deviceUid));
-    if (lost || refusal(fresh)) return void (switchPlan = fresh);
-    applySwitch(fresh, chosen, remember, true);
+    // A condition the bench reads now that was not answered (the selection changed while the
+    // popover was open) is asked, never taken as no match.
+    const unanswered = conditionAsks(fresh.keys, activeTarget(fresh, chosen)).some(
+      (a) => !Object.hasOwn(conditions, conditionPickKey(a.dimension, a.value)),
+    );
+    if (lost || unanswered || refusal(fresh))
+      return void (switchPlan = { ...fresh, remembered: { ...fresh.remembered, ...conditions } });
+    applySwitch(fresh, chosen, conditions, remember, true);
   }
 
   function applySwitch(
     plan: Plan,
     chosen: ReadonlyMap<string, CharacterizedDevice | undefined>,
+    conditions: Picks,
     remember: boolean,
     asked: boolean,
   ): void {
     if (!dashboard || !device || refusal(plan)) return;
-    const { target } = readerUnder(plan, chosen);
+    const target = activeTarget(plan, chosen);
     const key = conditionKeyOf(device.id);
+    const match = (k: ConditionKey): ConditionKey | undefined =>
+      target && matchCondition(k, target, conditions);
     const writes: SwitchRecord['writes'] = [];
     for (const r of plan.rows)
       for (const s of r.slots)
@@ -1858,38 +1936,49 @@
         delete p.sheetLost;
       }
     }
-    // The bench's chosen conditions keep only those the device it moves to holds, and a base it
-    // does not hold gives way to that device's nominal; the banner names what was dropped, and
-    // switch back restores the selection as it was.
+    // Each condition the bench chose moves to its match on the device it moves to. One with no
+    // match leaves the selection, and a base with none gives way to that device's nominal; the
+    // banner names what was dropped, and switch back restores the selection as it was.
     let corners: SwitchRecord['corners'];
     const sel = dashboard.corners;
     if (target && sel) {
-      const holds = (k: ConditionKey): boolean => target.keys.some((h) => sameCondition(h, k));
-      const chosen = sel.conditions === 'all' ? [] : sel.conditions;
-      const dropped = [...chosen, ...(sel.base ? [sel.base] : [])].filter((k) => !holds(k));
-      if (dropped.length) {
-        const { base, ...rest } = sel;
+      const listed = sel.conditions === 'all' ? [] : sel.conditions;
+      const moved = listed.flatMap((k) => {
+        const m = match(k);
+        return m ? [m] : [];
+      });
+      const base = sel.base && match(sel.base);
+      const dropped = unmatchedOn([...listed, ...(sel.base ? [sel.base] : [])], target, conditions);
+      const changed =
+        dropped.length > 0 ||
+        moved.some((k, i) => !sameCondition(k, listed[i])) ||
+        (base !== undefined && sel.base !== undefined && !sameCondition(base, sel.base));
+      if (changed) {
+        const { base: _was, ...rest } = sel;
         dashboard.corners = {
           ...rest,
-          conditions: sel.conditions === 'all' ? 'all' : chosen.filter(holds),
-          ...(base && holds(base) ? { base } : {}),
+          conditions: sel.conditions === 'all' ? 'all' : uniqueConditions(moved),
+          ...(base ? { base } : {}),
         };
-        corners = {
-          before: $state.snapshot(sel) as CornerSelection,
-          dropped: dropped.map((k) => conditionText(k)).filter((l, i, all) => all.indexOf(l) === i),
-        };
+        corners = { before: $state.snapshot(sel) as CornerSelection, dropped };
       }
     }
+    const condAsks = conditionAsks(plan.keys, target);
     const pair = pairKey(plan.from.key, plan.to.key);
     const askedRows = plan.rows.filter((r) => r.candidates.length > 1);
-    if (asked && askedRows.length) {
-      // Only the devices asked about here change; a pick kept for another device of the pair
-      // stays as it was.
+    if (asked && (askedRows.length || condAsks.length)) {
+      // Only the devices and conditions asked about here change; a pick kept for another device
+      // or condition of the pair stays as it was.
       const kept: Record<string, string> = { ...(picks[pair] ?? {}) };
       for (const r of askedRows) {
         const c = chosen.get(r.source.deviceUid);
         if (remember && c) kept[r.source.deviceUid] = c.deviceUid;
         else delete kept[r.source.deviceUid];
+      }
+      for (const a of condAsks) {
+        const k = conditionPickKey(a.dimension, a.value);
+        if (remember && Object.hasOwn(conditions, k)) kept[k] = conditions[k];
+        else delete kept[k];
       }
       const { [pair]: _old, ...others } = picks;
       savePicks(Object.keys(kept).length ? { ...others, [pair]: kept } : others);
@@ -1913,31 +2002,57 @@
         .join(', ');
       return `${word} ${r.source.device} → ${c ? c.device : 'nothing'} (${how}; ${what})`;
     });
+    const condRemembered = (k: string): boolean => Object.hasOwn(plan.remembered, k);
+    for (const a of condAsks) {
+      const k = conditionPickKey(a.dimension, a.value);
+      const to = conditions[k];
+      const how = !asked && condRemembered(k) ? 'remembered pick' : 'your pick';
+      lines.push(
+        to
+          ? `${a.dimension} ${a.value} → ${to} (${how})`
+          : `${a.dimension} ${a.value} → no match (${how})`,
+      );
+    }
     const activeBefore = tableUid(device);
     switchPlan = null;
-    if (target) {
-      const i = indexOfUid.get(tableUid(landing(target, key)));
+    // The active table moves to the matching condition. With no match, or two tables there, the
+    // bench shows the device's nominal, and the banner says why.
+    const landed = target && shownOn(target, key, conditions);
+    const shown = landed?.table;
+    if (shown) {
+      const i = indexOfUid.get(tableUid(shown));
       if (i !== undefined) select(i);
     }
+    const askedAny = askedRows.length > 0 || condAsks.length > 0;
+    const allRemembered =
+      askedRows.every((r) => r.remembered) &&
+      condAsks.every((a) => condRemembered(conditionPickKey(a.dimension, a.value)));
     lastSwitch = {
       from: plan.from,
       to: plan.to,
       lines,
-      remembered:
-        askedRows.length && picks[pair] && (asked ? remember : askedRows.every((r) => r.remembered))
-          ? pair
-          : undefined,
-      asked: askedRows.length > 0,
+      remembered: askedAny && picks[pair] && (asked ? remember : allRemembered) ? pair : undefined,
+      asked: askedAny,
       writes,
       corners,
       activeBefore,
-      stays: plan.stays.map((s) => `${s.slot.block} stays (${s.on})`),
-      chosen: Object.fromEntries(
-        plan.rows.flatMap((r) => {
-          const c = chosen.get(r.source.deviceUid);
-          return c ? [[r.source.deviceUid, c.deviceUid]] : [];
-        }),
-      ),
+      unmatched: landed?.missed && { at: conditionText(key), two: landed.missed === 'two' },
+      stays: plan.stays.map(stayText),
+      chosen: {
+        ...Object.fromEntries(
+          plan.rows.flatMap((r) => {
+            const c = chosen.get(r.source.deviceUid);
+            return c ? [[r.source.deviceUid, c.deviceUid]] : [];
+          }),
+        ),
+        ...Object.fromEntries(
+          condAsks.flatMap((a) => {
+            const k = conditionPickKey(a.dimension, a.value);
+            return Object.hasOwn(conditions, k) ? [[k, conditions[k]]] : [];
+          }),
+        ),
+      },
+      keys: plan.keys,
     };
   }
   /** Undo the last switch: each binding it wrote goes back where it still reads as written, each
@@ -1977,7 +2092,7 @@
         );
         return w ? { ...s, binding: w.before } : s;
       });
-    const plan = planSwitch(devices, deviceOf, from, slots, rec.from, rec.to, rec.chosen);
+    const plan = planSwitch(devices, deviceOf, from, slots, rec.from, rec.to, rec.chosen, rec.keys);
     switchChanging = true;
     // Asked again whatever is remembered: the designer asked to change it.
     switchPlan = { ...plan, rows: plan.rows.map((r) => ({ ...r, remembered: false })) };
@@ -2208,7 +2323,16 @@
         sheet reads through an expression is checked when it runs.
       {/if}
       {conditionsText(sw.to, primaryDevice)}
-      {#if sw.corners}
+      {#if sw.unmatched}
+        <b data-switch-unmatched
+          >{sw.unmatched.two
+            ? `${sw.to.label} holds two tables of ${primaryDevice?.device} at the active condition, ${sw.unmatched.at},`
+            : `${sw.to.label} holds no match for the active condition, ${sw.unmatched.at},`} so the bench
+          shows {primaryDevice?.device}
+          at {device ? conditionText(conditionKeyOf(device.id)) : ''}.</b
+        >
+      {/if}
+      {#if sw.corners?.dropped.length}
         Dropped {sw.corners.dropped.join(', ')} from the conditions the bench checks.
       {/if}
     </p>
@@ -2740,7 +2864,7 @@
       hidden={view !== 'sheets'}
     >
       {#if dd.sheets.length}
-        <div class="grid">
+        <div class="grid sheetsgrid">
           {#each dd.sheets as cfg, i (cfg.id)}
             <div class="sheetslot" hidden={i !== dd.activeSheet}>
               <Panel
@@ -3359,6 +3483,24 @@
     display: flex;
     flex-direction: column;
   }
+  /* The Sheets view holds one sheet across its full width, and the sheet scrolls in its own box.
+     The slot is a size container, so the sheet's result column can be as tall as the box. */
+  .grid.sheetsgrid {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .sheetslot {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    container-type: size;
+  }
+  .sheetslot > :global(.panel) {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
   .sheetsempty {
     width: min(36rem, calc(100% - 2rem));
     margin: 2rem auto 0;
@@ -3440,7 +3582,7 @@
     position: relative;
   }
   .main.dragging {
-    outline: 2px dashed var(--accent);
+    outline: 2px solid var(--accent);
     outline-offset: -4px;
   }
   .grid {
@@ -3454,6 +3596,9 @@
     gap: 0.5rem;
     padding: 0.5rem;
     overflow: auto;
+    /* The containing block of anything absolutely placed inside a panel, such as a visually
+       hidden word, so that it scrolls with the panels and cannot make the page taller. */
+    position: relative;
   }
   /* A phone-width window has room for one panel across; the column count returns above it. */
   @media (max-width: 600px) {

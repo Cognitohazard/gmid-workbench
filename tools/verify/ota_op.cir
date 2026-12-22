@@ -8,19 +8,21 @@
 *   block               W [um]  id [uA]  vgs [mV]  gm [uS]  gm/id
 *   bias  (XMB)         2.5031  20.000     810.56  200.00   10.00   diode-connected, programmed
 *   tail  (XMT)         2.5031  18.103     810.56  179.73    9.93   bias gate, vds = V_tail
-*   in    (XM2)         1.7808   8.9782    825.04  107.74   12.00   pair, output side: 49.60 % of the tail's
+*   in    (XM2)         1.7808   8.9782    825.04  107.74   12.00   pair, output side: (1 + mir_err)/2 of the tail
 *   ldr   (XM3)         2.5797   9.1243  -1132.19   72.99    8.00   diode side of the load: the rest
 *   inr   (XM1)         1.7808   9.1243    829.82  107.29   11.76   pair, diode side: in's W, the rest of the tail
 *   ld    (XM4)         2.5797   8.9782  -1132.19   71.90    8.01   output side, ldr's gate
 *
-*   V_tail 272.57 mV   tail__id = I_q 18.103 uA   out_share 0.4960   vos_sys 4.7845 mV
+*   V_tail 272.57 mV   tail__id = I_q 18.103 uA   mir_err -0.008072   I_mir_err -146.12 nA
+*   vos_sys 4.7845 mV
 *   in__gds 1.3346 uS   ld__gds 0.6774 uS   Rout 497.02 kohm   gm_pair 106.71 uS   Av 53.04
 *
 * The sheet draws the OTA at rest, the state this deck puts it in: the output held at V_out_dc,
 * the two inputs apart by the offset that takes. The split of the tail current is solved so the
 * output node's currents balance (in carries what ld returns), and vos_sys is the difference of
 * the two pair transistors' gate-source voltages, inr__vgs - in__vgs. v(os) is what to hold
-* against it, and the pair and load rows against the rows above.
+* against it, (id_in2 - id_in1)/id_tail against mir_err, and the pair and load rows
+* against the rows above.
 *
 * Widths. The tables are characterized at W = 1 um, and the sheet scales them per um. Each
 * device here is that same 1 um single-finger device with a multiplier m equal to the sized

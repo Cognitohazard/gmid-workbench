@@ -139,7 +139,7 @@ export interface NotDeterminedData {
    *  a selector, the param. */
   readonly netlist?: readonly NetlistAbout[];
   /** For a range end that holds a value the design run did not record: the values. */
-  readonly unheld?: readonly string[];
+  readonly unrecorded?: readonly string[];
   /** As NotReadData.stage. */
   readonly stage?: 'validation';
 }
@@ -241,7 +241,7 @@ export interface SearchEnd {
 export interface SearchData {
   readonly path: readonly string[];
   readonly unknown: string;
-  readonly held: boolean;
+  readonly fromHold: boolean;
   readonly unit?: string;
   readonly relation: RelationData;
   readonly range: SolveRange;
@@ -289,7 +289,7 @@ export interface NoSolutionRead {
   readonly ended:
     | { readonly kind: 'sign' }
     | { readonly kind: 'step'; readonly at: SearchEnd; readonly band: number }
-    | { readonly kind: 'held-flat'; readonly moves: number; readonly own: number }
+    | { readonly kind: 'hold-flat'; readonly moves: number; readonly own: number }
     | { readonly kind: 'flat' };
 }
 
@@ -356,7 +356,7 @@ export type UnevaluableAt =
  *  - `member`: a member of a set failed where the others stood (`failure`: its own cause);
  *  - `sweeps`: the set still moved after `sweeps` sweeps, the last by `moved`;
  *  - `verification`: read from the final evaluation, the relations of `off` were outside their
- *    tolerance (`tolRel` of each one's range, by its slope).
+ *    tolerance (`tolRel` of each one's range, or of its value where `ofValue`, by its slope).
  */
 export interface DidNotSettleData {
   readonly members: readonly SearchData[];
@@ -383,6 +383,8 @@ export interface DidNotSettleData {
           readonly lhs?: number;
           readonly rhs?: number;
           readonly tolerance: number;
+          /** The tolerance is `tolRel` of the param's value, which is smaller than its range. */
+          readonly ofValue?: true;
         }[];
       };
 }
@@ -509,9 +511,9 @@ export type Attributes =
   | { readonly kind: 'sheet' }
   | { readonly kind: 'value' | 'device'; readonly fallbacks?: readonly Fallback[] }
   | {
-      /** A solved param the run held at a given value instead of solving: the value, and the
+      /** A solved param the run imposed at a given value instead of solving: the value, and the
        *  relation that was not checked there. The point evaluated is not a solution of the sheet. */
-      readonly kind: 'held';
+      readonly kind: 'imposed';
       readonly value: number;
       readonly unit?: string;
       readonly relation: {
@@ -750,8 +752,8 @@ export function withoutSet(c: Cause): Cause {
 
 /** The verdict at the design point. */
 export type DesignVerdict = 'infeasible' | 'non-compliant' | 'feasible' | 'undetermined';
-/** The verdict at a held point (a range end, another process condition). */
-export type HeldVerdict = 'no-operating-point' | 'non-compliant' | 'compliant' | 'undetermined';
+/** The verdict at a checked point (a range end, another process condition). */
+export type SizedVerdict = 'no-operating-point' | 'non-compliant' | 'compliant' | 'undetermined';
 
 /** A verdict, with the failed items it rests on: for an infeasible or non-compliant one, the items
  *  that decide it; for an undetermined one, every failed item. */
@@ -760,9 +762,9 @@ export interface Verdict<V extends string = DesignVerdict> {
   /** Each failed item the verdict rests on. One of a range end's own list carries the end's name
    *  (`end`), as it is not in the design point's list. */
   readonly failed: readonly (ItemRef & { readonly cause: Cause; readonly end?: string })[];
-  /** The solved params the run held instead of solving, where any was: the reason the verdict is
+  /** The solved params the run imposed instead of solving, where any was: the reason the verdict is
    *  undetermined. */
-  readonly held?: readonly ItemRef[];
+  readonly imposed?: readonly ItemRef[];
 }
 
 /**
@@ -810,15 +812,16 @@ export const marginReadable = (i: Item): boolean =>
 export const isComplete = (res: { items?: readonly Item[] }): boolean =>
   res.items !== undefined && incompleteOn(res.items).length === 0;
 
-/** Whether an item is a solved param the run held at a given value instead of solving. */
-export const isHeld = (i: Item): boolean => i.status === 'ok' && i.attributes?.kind === 'held';
+/** Whether an item is a solved param the run imposed at a given value instead of solving. */
+export const isImposed = (i: Item): boolean =>
+  i.status === 'ok' && i.attributes?.kind === 'imposed';
 
 const HARDWARE: ReadonlySet<ItemKind> = new Set(['device', 'search', 'sheet']);
 
 /** Whether a run has a design: every device, search and sheet item is ok, at every depth of the
- *  list. A search held at a given value instead of solved counts as ok (isHeld). Values and
+ *  list. A search imposed at a given value instead of solved counts as ok (isImposed). Values and
  *  requirements do not enter: a value that gives no number or a requirement that fails leaves the
- *  hardware in place, so the range ends and held conditions still run on it. */
+ *  hardware in place, so the range ends and checked conditions still run on it. */
 export const hasDesign = (items: readonly Item[]): boolean =>
   items.every((i) => !HARDWARE.has(i.kind) || i.status === 'ok');
 
@@ -848,11 +851,11 @@ export const rootsFirst = <F extends { kind: string; cause: Cause }>(fs: readonl
 
 /**
  * The verdict of one result, by four rules, the first that applies, after one rule ahead of them:
- * an item the run held at a given value instead of solving gives undetermined, and the verdict
+ * an item the run imposed at a given value instead of solving gives undetermined, and the verdict
  * names it in `held`, since the point evaluated is not a solution of the sheet:
- *  1. a search failed with "no solution (proved)": infeasible (at a held point, no operating point);
+ *  1. a search failed with "no solution (proved)": infeasible (at a checked point, no operating point);
  *  2. a hard requirement failed with "fails": non-compliant;
- *  3. every item is ok: feasible (at a held point, compliant) — an advisory requirement that does
+ *  3. every item is ok: feasible (at a checked point, compliant) — an advisory requirement that does
  *     not hold is failed, and does not stop this rule, as it gates nothing today; a sheet with no
  *     device and no search reads OPEN_RULINGS.equationOnly;
  *  4. otherwise: undetermined, with each failed item and its cause.
@@ -889,10 +892,12 @@ type VerdictRule = (items: readonly Item[], failed: Failed) => Verdict | undefin
 const blocking = (failed: Failed): Failed =>
   failed.filter((f) => !(f.cause.kind === 'fails' && !f.cause.data.hard));
 
-/** A solved param held instead of solved: the point evaluated is not a solution of the sheet. */
-const heldRule: VerdictRule = (items, failed) => {
-  const held = items.filter(isHeld).map((i) => ({ kind: i.kind, path: i.path, name: i.name }));
-  return held.length ? { verdict: 'undetermined', failed: blocking(failed), held } : undefined;
+/** A solved param imposed instead of solved: the point evaluated is not a solution of the sheet. */
+const imposedRule: VerdictRule = (items, failed) => {
+  const held = items.filter(isImposed).map((i) => ({ kind: i.kind, path: i.path, name: i.name }));
+  return held.length
+    ? { verdict: 'undetermined', failed: blocking(failed), imposed: held }
+    : undefined;
 };
 
 /** Rule 1. A search with the others of its set held where they stood says nothing about the set,
@@ -924,9 +929,9 @@ const okRule: VerdictRule = (items, failed) =>
     : undefined;
 
 /** The rules in the order they apply; rule 4, undetermined, is what none of them decides. The
- *  held rule comes first: whether a held value or a failing hard requirement decides first is an
+ *  held rule comes first: whether an imposed value or a failing hard requirement decides first is an
  *  open ruling, and this order is the one line that holds it. */
-const VERDICT_RULES: readonly VerdictRule[] = [heldRule, provedRule, failsRule, okRule];
+const VERDICT_RULES: readonly VerdictRule[] = [imposedRule, provedRule, failsRule, okRule];
 
 /** A range end's list, by the end's name (RangeEndReport). */
 export interface EndList {
@@ -979,19 +984,23 @@ export function sheetVerdictOf(
   return { ...v, verdict: 'undetermined', failed: [...v.failed, ...own] };
 }
 
-/** The verdict of a held point: verdictOf, in the words a held design is asked in. */
-export function heldVerdictOf(
+/** The verdict of a checked point: verdictOf, in the words a sized design is asked in. */
+export function sizedVerdictOf(
   items: readonly Item[],
   unread: ReadonlySet<string> = NONE,
-): Verdict<HeldVerdict> {
+): Verdict<SizedVerdict> {
   const v = verdictOf(items, unread);
-  const word: Record<DesignVerdict, HeldVerdict> = {
+  const word: Record<DesignVerdict, SizedVerdict> = {
     infeasible: 'no-operating-point',
     'non-compliant': 'non-compliant',
     feasible: 'compliant',
     undetermined: 'undetermined',
   };
-  return { verdict: word[v.verdict], failed: v.failed, ...(v.held ? { held: v.held } : {}) };
+  return {
+    verdict: word[v.verdict],
+    failed: v.failed,
+    ...(v.imposed ? { imposed: v.imposed } : {}),
+  };
 }
 
 /** A hard requirement's cause, where it does not hold. A requirement that is advisory and does not

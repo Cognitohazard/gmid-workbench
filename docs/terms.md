@@ -1,0 +1,519 @@
+# Terms
+
+This page gives the meaning of each term that gm/ID Workbench uses with a meaning of its own. The
+standard terms of analog design, for example gm/ID, saturation and KCL, keep their usual meaning and
+are not listed. A term that has a narrower meaning in this project is listed.
+
+Each entry gives the meaning first. Where they differ from the term, it then gives the word on the
+screen and the key in the sheet file. The last sentence links to the section that explains the term
+in depth. Some terms are architecture rules, so `CLAUDE.md` defines them. Their entries link to
+that definition and do not repeat it.
+
+## Advisory check
+
+An advisory check is a check that warns of a near miss. It never decides the verdict of a design or
+of a corner. The screen shows it in the group Advisory, and the sheet file writes the check kind
+`advisory`. See [Check kinds](sheet-format.md#check-kinds).
+
+## Amber
+
+Amber is the status of a `>=` or `<=` check that holds by less than the near-miss margin, which is
+5 % by default. A margin of any check that snaps to zero also reads amber. See
+[Status and the amber near-miss band](sheet-format.md#status-and-the-amber-near-miss-band).
+
+## Assumed voltage
+
+An assumed voltage is a sizing voltage that the circuit of the sheet sets, but that the sheet types
+as a value for now. A design that an assumed voltage reaches is undetermined, and it has no
+compliance answer at any point. The sheet file
+writes `"class": "assumed"` on the parameter. See [Parameters](sheet-format.md#parameters).
+
+## Axis column
+
+An axis column is a column of a table that holds a swept coordinate. The axis columns are `l`,
+`vds`, `vsb` and `vgs`, and they keep their signs on a signed PMOS export. See
+[Axis columns](mostab-format.md#axis-columns).
+
+## Base condition
+
+The base condition is the condition where the engine sizes the design. By default it is the nominal
+condition of the device. The screen calls it the sizing condition, and a corner sized there reads
+`sized here`. The selection key is `base` in `CornerSelection`. See [Two questions: feasibility, and
+compliance](sheet-format.md#two-questions-feasibility-and-compliance).
+
+## Bench
+
+The bench is the set of tables and settings that the app holds in one browser. It includes the
+loaded tables, the nominal condition and the corner selection. A sheet file holds nothing about
+corners, so one sheet runs on benches with different corners. See [Two questions: feasibility, and
+compliance](sheet-format.md#two-questions-feasibility-and-compliance).
+
+## Block
+
+A block is a child sheet that a sheet composes. The child is embedded or is a reference to a
+library sheet. The sheet file writes it as one entry of `blocks`, and a parent reads its values as
+`name__key`. See [Composition](sheet-format.md#composition).
+
+## Cause
+
+A cause is the reason that an item failed. The causes form a closed list of eleven, and each has a
+key in the data and a short name. The screen shows the short name as the heading of the item. See
+[Items, statuses and causes](sheet-format.md#items-statuses-and-causes).
+
+## Characterization width
+
+The characterization width is the width at which the simulator took the table. The engine scales
+each extensive quantity from this width to the sized width. Sheet expressions read it as `w0`. See
+[The width contract](sheet-format.md#the-width-contract).
+
+## Check
+
+A check is a comparison that a design must satisfy, with a signed margin. Its kind is a requirement,
+a physical limit or an advisory check. The sheet file writes it as one entry of `checks`. See
+[Checks](sheet-format.md#checks-checks).
+
+## Choice
+
+A choice is a parameter that the author sets to reach the specification, for example a bias current,
+a gm/ID or a length. The screen lists it in the group `Choices` of the design column. The sheet file
+writes `"role": "choice"`. See [Parameters](sheet-format.md#parameters).
+
+## Circuit sheet
+
+A circuit sheet is a sheet that names the nodes of each sized device, so it has a netlist. The
+engine checks the netlist after sizing and takes the physical range of each node voltage from it.
+See [Circuit sheets and equation-only
+sheets](sheet-format.md#circuit-sheets-and-equation-only-sheets).
+
+## Closure error
+
+The closure error of a block of the netlist is its largest residual. It is not an uncertainty on a
+node voltage. A block closes when each residual is within the loop-closure tolerance, which is
+10 mV by default. See [What the check reports](sheet-format.md#what-the-check-reports).
+
+## Compliance
+
+Compliance is the answer to the second question about a design. It tells if the one design that the
+run sized still works at each point where it is checked. The verdicts of a sized design are defined
+in [Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`. The
+result writes them as `compliant`, `non-compliant`, `no-operating-point` and `undetermined`
+(`SizedVerdict`). The state of each point is `complies`, `does-not-comply`, `no-answer` or `not-run`.
+See [Two questions: feasibility, and
+compliance](sheet-format.md#two-questions-feasibility-and-compliance).
+
+## Condition
+
+A condition is a set of named values that a table declares, for example a process corner and a
+temperature. Two tables are at the same condition only when they have the same names and the same
+values. The screen writes a condition as `ss · −40 °C`. See [Two questions: feasibility, and
+compliance](sheet-format.md#two-questions-feasibility-and-compliance).
+
+## Corner
+
+A corner is a condition, alone or at one point of the operating range. At each corner, the engine
+checks the sized design. See [Two questions: feasibility, and
+compliance](sheet-format.md#two-questions-feasibility-and-compliance).
+
+## Corner check
+
+A corner check evaluates the sized design at a corner. The widths, the lengths and the currents
+that the base run sized stay fixed, and only the operating point settles again. Its verdict is
+compliant, non-compliant, no operating point or undetermined. See [What "the same design" means at
+a range end](sheet-format.md#what-the-same-design-means-at-a-range-end).
+
+## Corner selection
+
+The corner selection names the conditions, the operating axes and the named range ends that count on
+a bench. It also names the base condition. The corner run, the sweep, the map and the sensitivity
+view read the same selection. The screen control is `Check at`, and the code type is
+`CornerSelection`. See [Two questions: feasibility, and
+compliance](sheet-format.md#two-questions-feasibility-and-compliance).
+
+## Decision
+
+In the structure gate, a decision is a typed parameter or a number written at one place. Examples
+are an imposed voltage, a given, a value of a component and a value that a parent gives. See [The
+structure gate](sheet-format.md#the-structure-gate).
+
+## Degrees of freedom
+
+The degrees of design freedom are defined in
+[Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`.
+
+## Derived quantity
+
+A derived quantity is a figure of merit that the expression engine calculates from the raw columns
+of a table, for example `ft` or `vstar`. Each one has exactly one definition, in
+`src/namespace.ts`. See [Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these).
+
+## Design constraint
+
+A design constraint makes a parameter solved, so that the left side of a relation equals its right
+side. The engine finds the parameter by a search in one dimension. The sheet file writes
+`designConstraint` with `lhs` and `rhs`. See
+[Entering from a spec](sheet-format.md#entering-from-a-spec-designconstraint).
+
+## Design point
+
+The design point is the point where the engine sizes the design, at the design values of the
+parameters and at the base condition. See
+[Two questions: feasibility, and compliance](sheet-format.md#two-questions-feasibility-and-compliance).
+
+## Design sheet
+
+A design sheet is a JSON document that sizes one transistor, or composes several, from the tables.
+It holds parameters, equations, checks and, for a circuit, the wiring. The screen calls it a sheet.
+See [The design-sheet format](sheet-format.md).
+
+## Device
+
+A device is the group of tables that share a process namespace, a device name and a polarity. It
+holds one table for each condition. In the app, a block names a device as `family:` followed by
+that identity. See [Scope: one file, one table](mostab-format.md#scope-one-file-one-table).
+
+## Diode connection
+
+A diode connection puts the gate of a device on its drain node. The engine reads the table of the
+device where `vds` equals `vgs`. The sheet file writes `diode: true` or puts `g` and `d` on one
+node. See [Naming the nodes](sheet-format.md#naming-the-nodes-nodes).
+
+## Equation-only sheet
+
+An equation-only sheet is a sheet with no netlist. Its givens alone state the voltages of each
+device. It cannot prove that no design exists. The sheet file writes `"nodes": "none"`. See
+[Circuit sheets and equation-only sheets](sheet-format.md#circuit-sheets-and-equation-only-sheets).
+
+## Fallback
+
+A fallback is a lesser form of a definition that the engine uses when a table lacks a column. The
+result names the quantity, the missing column and the form used. Each sized device lists them in
+`fallbacks`. See [Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these).
+
+## Feasibility
+
+Feasibility is the answer to the first question about a design. It tells if the design type can
+meet the specification at the condition where it is sized. The result writes it as `feasible`. See
+[Feasibility](sheet-format.md#feasibility).
+
+## Feasible
+
+Feasible is one of the four verdicts of a design. It is defined in
+[Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`.
+
+## Floating node
+
+A floating group is a group of nodes that no imposed voltage and no port reaches through the
+netlist. Each such group shows one missing statement. The screen lists its nodes as not determined.
+See
+[What the check reports](sheet-format.md#what-the-check-reports).
+
+## Full circuit
+
+The full circuit is the circuit as the sheet states it. Each verdict, check and reported number is
+about the full circuit. See
+[A declared simplification](sheet-format.md#a-declared-simplification-simplifications).
+
+## Givens
+
+The givens declare the device that a sheet sizes. They fix exactly two quantities at a length and
+state the drain voltage, and the engine reads the rest from the table. The screen calls them the
+device of this sheet. The sheet file writes `givens`. See
+[The givens](sheet-format.md#the-givens-givens).
+
+## Hard check
+
+A hard check is a requirement or a physical limit. A hard check that fails decides the verdict, and
+one that reads `na` fails closed. See [Check kinds](sheet-format.md#check-kinds).
+
+## Hold
+
+A hold keeps a quantity fixed in a corner check, and re-solves one parameter to keep it there. At
+the design point the parameter is an ordinary input. The sheet file writes `hold` on the parameter.
+The result gives the value of each hold expression at the design point as `holdValues`. See [A node
+under a gate](sheet-format.md#a-node-under-a-gate-hold).
+
+## Ideal bias
+
+An ideal bias is a gate voltage that a hold keeps at its design-point value in a corner check, as
+if a bias line that never moves drives the gate. A real bias branch would move with the condition,
+so each corner check warns once for each ideal bias (`sheet-ideal-bias`). See [A node under a
+gate](sheet-format.md#a-node-under-a-gate-hold).
+
+## Imposed value
+
+An imposed value is a value that a script gives to a solved parameter, so the engine takes it as
+given and does not solve for it. The relation that would solve the parameter is not checked, so
+the verdict of the run is undetermined. The evaluation option is `imposed`, the result lists the
+names under `imposed`, and the warning is `sheet-imposed`. An imposed voltage replaces no solved
+value, so it is a different thing. See [Sweeps](sheet-format.md#sweeps).
+
+## Imposed voltage
+
+An imposed voltage is a node voltage that the designer states, for example a supply, a ground
+reference or an input common mode. Nothing on the sheet sets it. The sheet file lists the node in
+`levels`, and its expression reads only numbers and parameters classed `independent`, or is
+exactly the expression that a hold keeps fixed at a gate node. A sizing parameter that carries such
+a voltage writes `"class": "independent"`. See [Voltages the sheet
+imposes](sheet-format.md#voltages-the-sheet-imposes-levels) and [Parameters](sheet-format.md#parameters).
+
+## Infeasible
+
+Infeasible is one of the four verdicts of a design. It is defined in
+[Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`. Only the
+cause `no-solution` makes a design infeasible. See
+[Items, statuses and causes](sheet-format.md#items-statuses-and-causes).
+
+## Item
+
+An item is one entry of the result of an evaluation. It is the sheet, a value, a device, a search
+or a requirement. A value is a parameter or an equation, and a search is one solved parameter. A
+requirement item is any check, of any check kind. Its status is `ok`, `failed` or `withheld`. See
+[Items, statuses and causes](sheet-format.md#items-statuses-and-causes).
+
+## Library
+
+The library is the set of sheets that the app ships, together with each sheet that you imported. A
+block can refer to a library sheet by its id. The sheet menu lists imported sheets under
+`Your sheets`.
+See [References](sheet-format.md#references).
+
+## Margin
+
+The margin of a check is the signed distance from a side to its bound, positive when the check
+holds. The relative margin divides it by the bound. The screen shows a signed percentage. See
+[Checks](sheet-format.md#checks-checks).
+
+## Nominal condition
+
+The nominal condition is the condition that the bench designates as nominal. Sheets size there by
+default. Until you designate one, the app picks the tt condition nearest 27 °C. It picks none when
+two are equally near. The screen marks the nominal condition with a star. See
+[Header chips](ui.md#header-chips).
+
+## Non-compliant
+
+Non-compliant is a verdict of a design and of a sized design. It is defined in
+[Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`. Only a
+hard check that fails makes a design non-compliant.
+
+## Operating axes
+
+The operating axes are the parameters that the design must work across, each with a low end and a
+high end. Each combination of the ends is a corner. The sheet file writes `operatingAxes`. See
+[The operating axes](sheet-format.md#the-operating-axes-operatingaxes).
+
+## Operating point
+
+The operating point and the scale of a design are defined in
+[Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`. In the
+givens, `gm_id`, `ft`, `gm_gds`, `av0`, `vstar` and `vgs` fix the operating point. See
+[The givens](sheet-format.md#the-givens-givens).
+
+## Operating range
+
+The operating range is the range that a sheet claims to work across. A corner check evaluates the sized
+design at each end. It is a statement about the application, so it does not move with the process.
+The sheet file writes `operatingRange`. See
+[The operating range](sheet-format.md#the-operating-range-operatingrange).
+
+## Pass-through column
+
+A pass-through column is a table column that the importer does not recognize. It stays a numeric
+quantity with a lower-case name and is not scaled to the sized width. A name that collides reads as
+`table__<name>`. See [The width contract](sheet-format.md#the-width-contract).
+
+## Physical check
+
+A physical check is a hard check that must hold for the design to be physically possible, for
+example a saturation margin. The screen shows it in the group Physical limits. The sheet file writes
+the check kind `physical`. See [Check kinds](sheet-format.md#check-kinds).
+
+## Physical range
+
+The physical range of a solved node voltage is the interval that the circuit allows it, between the
+nodes around it. Only a circuit sheet has one. See [Three ranges](sheet-format.md#three-ranges).
+
+## Placement
+
+A placement names the four nodes that one device sits on, which are drain, gate, source and body. A
+list of placements places one sizing several times. The sheet file writes it in `nodes`. See
+[Naming the nodes](sheet-format.md#naming-the-nodes-nodes).
+
+## Polarity
+
+The polarity of a table or a sheet is its channel type, n or p. A table gets its polarity only from
+its `# polarity:` line, which can also be written `# type:`. A sheet writes `polarity`, and the
+engine reads a missing one as `n`. See [The document model](sheet-format.md#the-document-model).
+
+## Port
+
+A port is a node of a child sheet that a parent may connect. The child declares it in `ports`, and
+the block of the parent maps each port to one of its own nodes. See
+[Naming the nodes](sheet-format.md#naming-the-nodes-nodes).
+
+## Port contract
+
+A port contract is the set of small-signal quantities that a library sheet publishes for a
+neighbouring stage. Each quantity has a reserved name, such as `Rout` or `cgg_in`, and `provides`
+lists it. See [Port contracts](sheet-format.md#port-contracts).
+
+## Provides
+
+The `provides` list of a sheet names the values that it gives to a parent. A parent reads each one
+as `block__name`. See [Composition](sheet-format.md#composition).
+
+## Range end
+
+A range end is one end of the operating range, or a named end that sets several parameters at once.
+A check at a range end has a name such as `cm-lo@sr-spec`. See
+[The operating range](sheet-format.md#the-operating-range-operatingrange).
+
+## Read beyond the table
+
+A read beyond the table asks a device for a point that its table does not hold. The device is not
+sized, and the point has no answer. The screen heading is `outside the table`, and the cause key is
+`outside-table`. See [A read beyond the table](sheet-format.md#a-read-beyond-the-table).
+
+## Reference
+
+A reference is a block that points at a library sheet by its id, in place of an embedded copy. It
+resolves again before each evaluation. The sheet file writes `ref`. See
+[References](sheet-format.md#references).
+
+## Region
+
+The region of a device is the region of operation that it must stay in, saturation or triode. The
+sheet file writes `region` in the givens, and the engine adds a physical check with the id `region`.
+See [The region](sheet-format.md#the-region-region).
+
+## Requirement
+
+A requirement is a hard check that states the specification of the application, for example a noise
+target. The screen shows it in the group Requirements. The sheet file writes the check kind `spec`.
+As an item kind, a requirement is any check (see [Item](#item)). See [Check
+kinds](sheet-format.md#check-kinds).
+
+## Residual
+
+The residual of a loop of the netlist is how far its voltage statements miss, in volts. See
+[What the check reports](sheet-format.md#what-the-check-reports).
+
+## Scale
+
+The scale of a design is defined, with the operating point, in
+[Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`. In the
+givens, `gm`, `id` and `W` fix the scale. See [The givens](sheet-format.md#the-givens-givens).
+
+## Search range
+
+The search range of a solved parameter is the interval that the author types as its `min` and
+`max`. The engine searches it first. It is not a requirement, so a root outside it is reported. See
+[Three ranges](sheet-format.md#three-ranges).
+
+## Signed table
+
+A signed table is a PMOS export with negative `vgs` and `vds` sweeps. When the file declares
+`# polarity: p`, the importer makes most value columns magnitudes and keeps the signs of the axis
+columns. Without that line, the importer changes nothing and QA flags the signs. See
+[Units and sign conventions](mostab-format.md#units-and-sign-conventions).
+
+## Simplification
+
+A simplification is a change to the circuit that a designer makes by hand. The sheet declares it,
+and the engine never applies one by itself. The one simplification is
+`no-channel-length-modulation`. The screen calls it `Drain effects ignored`, with the detail
+`V_DS held at V_GS`, or the typed voltage, as in `V_DS held at 0.9 V`. These words come from
+`SIMPLIFICATION_LABEL` in `src/sheet/describe.ts`. The sheet file writes `simplifications`. See
+[A declared simplification](sheet-format.md#a-declared-simplification-simplifications).
+
+## Simplified circuit
+
+The simplified circuit is the full circuit read under the simplifications that the sheet declares.
+The engine solves it a second time, and the screen marks its values with ≈. See
+[A declared simplification](sheet-format.md#a-declared-simplification-simplifications).
+
+## Sized design
+
+A sized design is defined in [Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these)
+in `CLAUDE.md`. It is the design that the base run sized, with its widths, lengths and currents
+fixed. A corner check evaluates it. See [What "the same design" means at a
+range end](sheet-format.md#what-the-same-design-means-at-a-range-end).
+
+## Solved parameter
+
+A solved parameter is a parameter that the engine finds by a search, because it carries `solveFor`
+or `designConstraint`. A solved parameter cannot be swept. See
+[Closing a bias loop](sheet-format.md#closing-a-bias-loop-solvefor).
+
+## Spec parameter
+
+A spec parameter states what the sheet must meet, for example a supply voltage or a load
+capacitance. The screen lists it in the group `Spec` of the design column, or in the group
+`Targets` when its name ends in `_target`. The sheet file writes
+`"role": "spec"`. See [Parameters](sheet-format.md#parameters).
+
+## Strategy
+
+A strategy is defined in
+[Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`.
+
+## Structure gate
+
+The structure gate is the check of the structure of a sheet before the engine evaluates it. It
+proves that each unknown is set exactly once and that each name resolves. See
+[The structure gate](sheet-format.md#the-structure-gate).
+
+## Sweep
+
+In a table, a sweep is an axis column with two or more values. In a sheet, a sweep evaluates the
+design across the range of one parameter. The edge of a window that lies between two samples is
+located by bisection. The map is the sweep of two parameters. See
+[Sweeps](sheet-format.md#sweeps).
+
+## Table
+
+A table is one characterization of one device at one condition, from one mostab file. It holds only
+the raw outputs of the simulator on a complete grid. See
+[Scope: one file, one table](mostab-format.md#scope-one-file-one-table).
+
+## Table range
+
+The table range is the set of values that the table of a device holds on each axis. The engine never
+sizes a device outside it. See [Three ranges](sheet-format.md#three-ranges).
+
+## Tainted node
+
+A tainted node is a node that an imposed voltage reaches only through a block of the netlist that
+does not close. The wiring check gives it no voltage. See
+[What the check reports](sheet-format.md#what-the-check-reports).
+
+## Undetermined
+
+Undetermined is a verdict of a design and of a sized design. It is defined in
+[Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`.
+
+## Value column
+
+A value column is a column of a table that holds a measured quantity at each grid point, for
+example `id` or `gm`. See [Value columns](mostab-format.md#value-columns).
+
+## Verdict
+
+A verdict is the label of the result of a design or a sized design. The four verdicts of a design and
+the four of a sized design are defined in
+[Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`. The keys
+are `DesignVerdict` and `SizedVerdict` in `src/sheet/states.ts`. See
+[The checks and the verdict](ui.md#the-checks-and-the-verdict).
+
+## Withheld
+
+A withheld item depends on an item that failed, so the engine does not evaluate it. It names the
+failed items, nearest first. The screen shows it as `not calculated`, and the status key is
+`withheld`. See [Items, statuses and causes](sheet-format.md#items-statuses-and-causes).
+
+## Wiring
+
+The wiring of a sheet is its netlist. It names the node of each device terminal and the node
+voltages that the sheet holds. The engine checks it after sizing.
+The sheet file writes `nodes` and `levels`, in format version 2. See
+[Wiring](sheet-format.md#wiring-nodes-levels).

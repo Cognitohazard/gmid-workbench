@@ -224,34 +224,34 @@ describe('pinning the solved values', () => {
   const base = evaluateSheet(withoutRange(doc), table);
 
   it('names every solved value of the tree by path', () => {
-    const pinned = solvedValuesIn(doc, base);
-    expect(pinned.V_out).toBe(base.values.V_out);
+    const imposed = solvedValuesIn(doc, base);
+    expect(imposed.V_out).toBe(base.values.V_out);
   });
 
-  it('takes a pinned value as given, searches nothing, and says that it held it', () => {
-    // Pinned off its root, the value stays where it is put: a search would have moved it back.
+  it('takes an imposed value as given, searches nothing, and says that it held it', () => {
+    // Imposed off its root, the value stays where it is put: a search would have moved it back.
     const off = base.values.V_out + 0.05;
-    const res = evaluateSheet(withoutRange(doc), table, undefined, { pinned: { V_out: off } });
+    const res = evaluateSheet(withoutRange(doc), table, undefined, { imposed: { V_out: off } });
     expect(res.values.V_out).toBe(off);
     expect(res.solve).toBeUndefined();
     // The run names what it held, and says once that its relation was not checked: its verdict is
     // not to be relied on.
-    expect(res.pinned).toEqual(['V_out']);
-    expect(res.warnings.filter((w) => w.rule === 'sheet-pinned').map((w) => w.message)).toEqual([
-      'V_out was held at given values instead of solved. The relations that solve it were not ' +
+    expect(res.imposed).toEqual(['V_out']);
+    expect(res.warnings.filter((w) => w.rule === 'sheet-imposed').map((w) => w.message)).toEqual([
+      'V_out was imposed at given values instead of solved. The relations that solve it were not ' +
         'checked, so the verdict of this run does not show that the design holds.',
     ]);
-    // A run with nothing pinned has neither.
-    expect(base.pinned).toBeUndefined();
-    expect(base.warnings.some((w) => w.rule === 'sheet-pinned')).toBe(false);
-    // Pinned at the root, the design is the base design.
+    // A run with nothing imposed has neither.
+    expect(base.imposed).toBeUndefined();
+    expect(base.warnings.some((w) => w.rule === 'sheet-imposed')).toBe(false);
+    // Imposed at the root, the design is the base design.
     const same = evaluateSheet(withoutRange(doc), table, undefined, {
-      pinned: solvedValuesIn(doc, base),
+      imposed: solvedValuesIn(doc, base),
     });
     expect(same.values).toEqual(base.values);
   });
 
-  it('names a block’s held value by its path, on the block’s report and in the warning', () => {
+  it('names a block’s imposed value by its path, on the block’s report and in the warning', () => {
     const parent: SheetDoc = {
       title: 'parent',
       polarity: 'n',
@@ -263,11 +263,11 @@ describe('pinning the solved values', () => {
     const solvedRun = evaluateSheet(parent, table);
     const pins = solvedValuesIn(parent, solvedRun);
     expect(Object.keys(pins)).toContain('amp.V_out');
-    const res = evaluateSheet(parent, table, undefined, { pinned: pins });
-    expect(res.pinned).toBeUndefined();
-    expect(res.blocks?.[0].pinned).toEqual(['V_out']);
-    expect(res.warnings.find((w) => w.rule === 'sheet-pinned')?.message).toMatch(
-      /^amp\.V_out was held at given values instead of solved\./,
+    const res = evaluateSheet(parent, table, undefined, { imposed: pins });
+    expect(res.imposed).toBeUndefined();
+    expect(res.blocks?.[0].imposed).toEqual(['V_out']);
+    expect(res.warnings.find((w) => w.rule === 'sheet-imposed')?.message).toMatch(
+      /^amp\.V_out was imposed at given values instead of solved\./,
     );
   });
 

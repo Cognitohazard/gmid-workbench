@@ -142,7 +142,7 @@ describe('the corner selection', () => {
     expect(runs.map((r) => [label(r.key), design(r)])).toEqual([
       ['tt@27', 'sized'],
       ['sf@27', 'not-evaluated'],
-      ['ss@125', 'held'],
+      ['ss@125', 'checked'],
     ]);
   });
 

@@ -29,11 +29,11 @@ import { structureMessage, structureProblems } from './describe';
 import {
   failsCause,
   endEntryNotWellFormed,
-  heldVerdictOf,
+  sizedVerdictOf,
   sheetVerdictOf,
   withSimplifiedProof,
   type EndList,
-  type HeldVerdict,
+  type SizedVerdict,
   type Verdict,
   type NotReadData,
   type RelationField,
@@ -1013,14 +1013,15 @@ export const FINDING_CAUSES: Readonly<Record<string, FindingRead>> = {
   'sheet-collision': 'never-an-error',
   'sheet-eval': 'never-an-error',
   'sheet-follow-on': 'never-an-error',
-  'sheet-held-current': 'never-an-error',
-  'sheet-held-gate': 'never-an-error',
+  'sheet-ideal-current': 'never-an-error',
+  'sheet-ideal-bias': 'never-an-error',
   'sheet-noise-form': 'never-an-error',
   'sheet-passthrough': 'never-an-error',
-  'sheet-pinned': 'never-an-error',
+  'sheet-imposed': 'never-an-error',
   'sheet-selector': 'never-an-error',
   'sheet-polarity': 'never-an-error',
   'sheet-polarity-bound': 'never-an-error',
+  'sheet-mixed-process': 'never-an-error',
   'sheet-display-unit': 'never-an-error',
   'sheet-provide': 'never-an-error',
   'sheet-provide-coverage': 'never-an-error',
@@ -1269,19 +1270,19 @@ export const isNotCalculated = (items: readonly Item[]): boolean =>
   items[0].status === 'withheld' &&
   items[0].on.some((o) => o.frame === 'design');
 
-/** The verdict of a range end, from its list, held design's words (heldVerdictOf). Absent where the
+/** The verdict of a range end, from its list, sized design's words (sizedVerdictOf). Absent where the
  *  engine did not calculate the end: its list is one sheet item that is not ok, withheld on the
  *  design point (notCalculated) or failed because its `set` does not resolve; or its own entry is
  *  not well formed (endEntryNotWellFormed), wherever its sheet item is in the list. */
 export function endVerdict(
   items: readonly Item[] | undefined,
   doc: SheetDoc | undefined,
-): Verdict<HeldVerdict> | undefined {
+): Verdict<SizedVerdict> | undefined {
   if (!items?.length) return undefined;
   if (items.length === 1 && items[0].kind === 'sheet' && items[0].status !== 'ok') return undefined;
   // An end whose own entry is not well formed is not calculated, though the engine ran it.
   if (endEntryNotWellFormed(items)) return undefined;
-  return heldVerdictOf(items, unreadValues(doc));
+  return sizedVerdictOf(items, unreadValues(doc));
 }
 
 /** The items of the block at `path` in a list, named within the block: the list's items under that
@@ -1304,8 +1305,8 @@ function itemsWithin(items: readonly Item[], path: readonly string[]): Item[] {
  * Each block report of a run with its own list taken from the run's list (one list: a block's
  * card, its verdict and the sheet's list say the same), and its verdict formed from that list and
  * the block's own document. Where the block is designed (`held` false) the verdict is a design
- * verdict (`verdict`); where its hardware is held (a range end, a run that holds the design) it is
- * the held design's verdict (`heldVerdict`), formed as a range end's is. Neither where the block
+ * verdict (`verdict`); in a corner check (a range end, a run that holds the design) it is
+ * the sized design's verdict (`sizedVerdict`), formed as a range end's is. Neither where the block
  * was not calculated: its own sheet item is withheld. Nested blocks the same.
  */
 export function blockLists(
@@ -1332,13 +1333,13 @@ export function blockLists(
     const blockDoc = Array.isArray(doc?.blocks)
       ? doc.blocks.find((x) => x?.name === b.name)?.doc
       : undefined;
-    const { verdict: _v, heldVerdict: _h, ...rest } = b;
+    const { verdict: _v, sizedVerdict: _h, ...rest } = b;
     const self = own.find(ownSheet);
     const verdict =
       !self || self.status === 'withheld'
         ? {}
         : held
-          ? { heldVerdict: heldVerdictOf(own, unreadValues(blockDoc)) }
+          ? { sizedVerdict: sizedVerdictOf(own, unreadValues(blockDoc)) }
           : { verdict: designVerdict(blockDoc, own) };
     const below = blockLists(blockDoc, items, b.blocks, held, at);
     return { ...rest, items: own, ...verdict, ...(below ? { blocks: below } : {}) };

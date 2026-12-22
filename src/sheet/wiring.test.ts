@@ -1,5 +1,5 @@
 // The DC wiring check across a hierarchy, and the currents it balances: port maps that join a
-// child's wiring to its parent's, elements, held wires, the body's direction on a signed table,
+// child's wiring to its parent's, elements, imposed wires, the body's direction on a signed table,
 // the format a document is refused in, and the loader's round trip. Expected numbers are worked by
 // hand beside each test, or are relations between quantities the sizing reports.
 
@@ -20,7 +20,7 @@ import { sanitizeSheet } from './load';
 import { readFileSync } from 'node:fs';
 import { EARLIER_FORMAT_NOTE } from './nodes';
 import { buildSheetRefIndex } from './resolve';
-import { holdHardware } from './coverage';
+import { cornerCheckDoc } from './coverage';
 import {
   REFS,
   loadLibrary,
@@ -29,7 +29,7 @@ import {
   twoWayVgs,
 } from './library.fixtures';
 import { aggregateConditionRuns, groupDevices, runConditions } from '../corners';
-import { heldVerdictOf } from './states';
+import { sizedVerdictOf } from './states';
 import {
   EXAMPLES,
   NO_ANSWER_NOTE,
@@ -173,7 +173,7 @@ describe("the body relation takes its direction from the table's own vsb axis", 
     expect(r.nodes!.disputes).toEqual([]);
   });
 
-  it('reports the miss when the body voltage disagrees with the held nodes', () => {
+  it('reports the miss when the body voltage disagrees with the imposed nodes', () => {
     // vsb stated 0.1 V short of VDD - V_b: one loop misses by 0.1 V.
     const r = runSheet(pcasc(-1, 'VDD - V_b - 0.1'), t, on(signedMirrorDemo(t)));
     expect(r.nodes!.closureError).toBeCloseTo(0.1, 9);
@@ -337,7 +337,7 @@ describe("a child that connects itself joins its parent's walk through its ports
     expect(r.warnings.filter((w) => w.severity === 'error')).toEqual([]);
     expect(r.nodes!.state).toBe('checked-clean');
     const out2 = r.nodes!.balance.find((b) => b.wire === 'out2')!;
-    expect(out2).toMatchObject({ held: true });
+    expect(out2).toMatchObject({ imposed: true });
     expect(out2.branches.map((b) => b.terminal)).toEqual(['ld2.d', 's2.d']);
     expect(out2.residual).toBeCloseTo(0, 18);
     expect(r.nodes!.dof).toMatchObject({ proven: 0 });
@@ -457,7 +457,7 @@ describe('components', () => {
     ]);
     expect(d.residual).toBeCloseTo(0, 18);
     expect(r.nodes!.balance.find((b) => b.wire === 'vdd')).toMatchObject({
-      held: true,
+      imposed: true,
       residual: -20e-6,
     });
     expect(wiring(r)).toEqual([]);
@@ -520,7 +520,7 @@ describe('components', () => {
   });
 
   it('leaves a resistor node unbalanced, with a note, when an end has no trusted voltage', () => {
-    // The device's source on a port: out is not reachable from a held wire, so the resistor's
+    // The device's source on a port: out is not reachable from an imposed wire, so the resistor's
     // current is unknown.
     const r = runSheet(csStage('45000', 'floating'), t);
     expect(r.nodes!.balance.find((b) => b.wire === 'out')).toBeUndefined();
@@ -553,12 +553,12 @@ describe('components', () => {
       checks: [],
     };
     const r = runSheet(doc, t);
-    expect(r.nodes!.balance.find((b) => b.wire === 'o')).toMatchObject({ held: true });
+    expect(r.nodes!.balance.find((b) => b.wire === 'o')).toMatchObject({ imposed: true });
     expect(wiring(r)).toEqual([]);
   });
 });
 
-describe('the current balance at held nodes and lone terminals', () => {
+describe('the current balance at imposed nodes and lone terminals', () => {
   /** One drawn input device on a tail device that carries twice its current. */
   const half = (levels: Record<string, string>): SheetDoc => ({
     title: 'half',
@@ -596,14 +596,14 @@ describe('the current balance at held nodes and lone terminals', () => {
     checks: [],
   });
 
-  it('keeps the balance at a held node: holding the tail does not hide the half the tail delivers', () => {
+  it('keeps the balance at an imposed node: holding the tail does not hide the half the tail delivers', () => {
     // At t: m returns I, tail draws 2I; the source holding t supplies 2I - I = I.
     const free = runSheet(half({}), t);
     const level = free.nodes!.levels.t.level;
     const r = runSheet(half({ t: String(level) }), t);
     expect(idOf(r, ['m'])).toBeCloseTo(1e-5, 15);
-    expect(r.nodes!.balance.find((b) => b.wire === 't')).toMatchObject({ held: true });
-    const raised = wiring(r).find((w) => w.message.startsWith('node t is held'))!;
+    expect(r.nodes!.balance.find((b) => b.wire === 't')).toMatchObject({ imposed: true });
+    const raised = wiring(r).find((w) => w.message.startsWith('node t has an imposed voltage'))!;
     // Currents read with an SI prefix: I = 10 µA.
     expect(raised.message).toContain(
       'an ideal source supplies 10\u00a0µA (m.s 10\u00a0µA, tail.d −20\u00a0µA;',
@@ -613,8 +613,10 @@ describe('the current balance at held nodes and lone terminals', () => {
 
   it('raises nothing at a rail, where every current flows the same way', () => {
     const r = runSheet(half({}), t);
-    expect(r.nodes!.balance.find((b) => b.wire === 'gnd')).toMatchObject({ held: true });
-    expect(wiring(r).some((w) => w.message.startsWith('node gnd is held'))).toBe(false);
+    expect(r.nodes!.balance.find((b) => b.wire === 'gnd')).toMatchObject({ imposed: true });
+    expect(wiring(r).some((w) => w.message.startsWith('node gnd has an imposed voltage'))).toBe(
+      false,
+    );
   });
 
   it('balances a node one source terminal sits on: its whole current has nowhere to go', () => {
@@ -651,7 +653,7 @@ describe('the current balance at held nodes and lone terminals', () => {
   });
 });
 
-describe("the held gate is held on its device's gate node only", () => {
+describe("the ideal bias is held on its device's gate node only", () => {
   const casc = (levels: Record<string, string>, nodes: DeviceNodes): SheetDoc => ({
     title: 'casc',
     polarity: 'n',
@@ -828,7 +830,7 @@ describe("the walk's edges", () => {
       label: `levels.${w}`,
     });
 
-  it("grows a block's tree from its first held node, not from the node it was entered through", () => {
+  it("grows a block's tree from its first imposed node, not from the node it was entered through", () => {
     // a is held alone on a bridge; c and d, held, close the loop ref-c-x-y-d-ref. The block is
     // entered through ref, but its tree grows from c: ref and x, then d (through its level) and y;
     // the relation (d, y) is the chord. From ref it would have been (x, y).
@@ -921,7 +923,7 @@ describe('the format a document is refused in', () => {
 });
 
 describe('a point with no answer is not walked', () => {
-  // One device with its drain on a held wire. Moved past the table's drain axis (1.8 V), the
+  // One device with its drain on an imposed wire. Moved past the table's drain axis (1.8 V), the
   // device is read at the axis end, a point that is not the one asked about: no answer, so the
   // walk does not read it. An end whose setting does not evaluate has no run at all.
   const doc: SheetDoc = {
@@ -952,10 +954,12 @@ describe('a point with no answer is not walked', () => {
     }
   });
 
-  it('walks a held design asked about elsewhere only where heldOutcome has an answer', () => {
+  it('walks a sized design asked about elsewhere only where cornerCheckOutcome has an answer', () => {
     const base = evaluateSheet(doc, t);
-    const far = withParams(holdHardware({ ...doc, operatingRange: [] }, base).doc, { V_out: 2.5 });
-    const asHeld = evaluateSheet(far, t, undefined, { held: true });
+    const far = withParams(cornerCheckDoc({ ...doc, operatingRange: [] }, base).doc, {
+      V_out: 2.5,
+    });
+    const asHeld = evaluateSheet(far, t, undefined, { cornerCheck: true });
     expect(asHeld.nodes?.state).toBe('not-evaluated');
     expect(wiring(asHeld)).toEqual([]);
     expect(asHeld.nodes?.levels).toEqual({});
@@ -1081,7 +1085,7 @@ describe('the loader: restore, save, reload', () => {
 });
 
 describe('edges the tests above leave open', () => {
-  it('admits no held gate for a hold that balances currents, though it reads a gate-source voltage', () => {
+  it('admits no ideal bias for a hold that balances currents, though it reads a gate-source voltage', () => {
     // A current balance (it reads p__id) that also mentions p__vgs: still a balance, so it holds no
     // wire, and as a level it crosses a device.
     const doc: SheetDoc = {
@@ -1108,7 +1112,7 @@ describe('edges the tests above leave open', () => {
   });
 
   it('raises an imbalance of a few per cent: the threshold is 0.1 %', () => {
-    // Two n sinks on one unheld wire fed by a p source carrying 1.05 times their sum: 5 % left over.
+    // Two n sinks on one unrecorded wire fed by a p source carrying 1.05 times their sum: 5 % left over.
     const doc: SheetDoc = {
       title: 'five',
       polarity: 'n',
@@ -1318,7 +1322,7 @@ describe('one wiring pass, on the tree once it has settled', () => {
       polarity: 'n',
       formatVersion: 2,
       params: [vparam('VD', 0.9)],
-      // The gate wire is left unheld: held at V_g, it would be set twice, by the level and by the
+      // The gate wire is left unrecorded: held at V_g, it would be set twice, by the level and by the
       // device's typed gm/ID, and the sheet would stand by no design to hold at the range end.
       blocks: [
         {
@@ -1692,7 +1696,7 @@ describe('a selector on a sheet that is not a circuit', () => {
 
 describe("both seams count the netlist's structural findings in the wiring verdict", () => {
   it('gives runSheet and a condition run the same state for a node only gates touch', () => {
-    // Each drain's held level is the parent's VO, which its given vds reads too: one decision.
+    // Each drain's imposed level is the parent's VO, which its given vds reads too: one decision.
     const leafOf = (): SheetDoc =>
       leaf('n', { L: '1e-6', id: 'I', gm_id: '10', vds: 'vd' }, [
         ['I', 1e-5],
@@ -1736,7 +1740,7 @@ describe("both seams count the netlist's structural findings in the wiring verdi
   });
 });
 
-describe('a held gate on the node a child that connects itself names through its port map', () => {
+describe('an ideal bias on the node a child that connects itself names through its port map', () => {
   // The cascode wires itself and is connected through its ports; the parent holds the node under
   // its gate, so the gate's wire may be held at the hold expression — the wire the port map names.
   const casc: SheetDoc = {
@@ -1843,14 +1847,14 @@ describe('the proposal drafts a document validation reads', () => {
     expect(validateSheet(copy).filter((w) => w.severity === 'error')).toEqual([]);
   });
 
-  it("drafts the held gate of a sheet's own device: the cascode example, written before the netlist", () => {
+  it("drafts the ideal bias of a sheet's own device: the cascode example, written before the netlist", () => {
     const earlier = JSON.parse(JSON.stringify(EXAMPLES[2])) as SheetDoc;
     for (const k of ['formatVersion', 'nodes', 'levels', 'ports'] as const) delete earlier[k];
     for (const b of earlier.blocks ?? []) delete b.nodes;
     const p = proposeWiring(earlier);
     const gate = p.devices.find((d) => d.device === 'givens')!.nodes.g.wire;
     expect(p.levels).toContainEqual(
-      expect.objectContaining({ wire: gate, expr: 'V_x + vgs', held: 'held-gate' }),
+      expect.objectContaining({ wire: gate, expr: 'V_x + vgs', as: 'ideal-bias' }),
     );
     const copy = applyWiringProposal(earlier, p);
     expect(validateSheet(copy).filter((w) => w.severity === 'error')).toEqual([]);
@@ -1925,7 +1929,7 @@ describe('compliance and the wiring check read one classification', () => {
 });
 
 describe('the range a solved node voltage is searched in is the circuit’s own where the wiring reads one', () => {
-  // A follower on a sink: `m` sits between the supply and the node `x`, its gate on the held wire
+  // A follower on a sink: `m` sits between the supply and the node `x`, its gate on the imposed wire
   // `g`; `sink` sits between `x` and ground. `V_x` is solved so that the gate sits at `VG`. The
   // wiring puts `x` between ground (below, through the sink) and the supply (above, through `m`),
   // both held, so its range reads [0, VDD] before anything is solved. With `load`, `m`'s drain is
@@ -2047,7 +2051,7 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
     expect(notes(r)[0]).toMatch(
       /— it landed at \d+(\.\d+)?\u00a0mV, outside the author's range \[0\.1\u00a0V, 0\.8\u00a0V\]: min\/max pick which root is meant where there are several, and do not bound the answer$/,
     );
-    // The same at a held point: the range end lowers the gate, and the node follows it down.
+    // The same at a checked point: the range end lowers the gate, and the node follows it down.
     const held = runSheet(
       follower([0.1, 0.8], { ends: [{ name: 'lo', set: { VG: '0.67' } }] }),
       tw,
@@ -2150,7 +2154,7 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
     });
     expect(runs[0].result?.verdict?.verdict).toBe('undetermined');
     expect(aggregateConditionRuns(runs).feasibility).toBe('no-answer');
-    // And at a held point: the range end lowers the gate as far.
+    // And at a checked point: the range end lowers the gate as far.
     const held = runSheet(
       follower([0.1, 0.8], { ends: [{ name: 'low', set: { VG: '0.4' } }] }),
       tw,
@@ -2159,7 +2163,7 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
     expect(held.rangeEnds?.[0].state).toBe('no-answer');
     // Held, the follower is sized from its width and its current, and its table shows the gate
     // voltage rising with the node through both its drain and its body: proved, no operating point.
-    expect(heldVerdictOf(held.rangeEnds?.[0].items ?? []).verdict).toBe('no-operating-point');
+    expect(sizedVerdictOf(held.rangeEnds?.[0].items ?? []).verdict).toBe('no-operating-point');
     expect(held.rangeEnds?.[0].error).toContain('found no solution in [0\u00a0V, 1.8\u00a0V]');
   });
 
@@ -2264,7 +2268,7 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
     expect(whole.values.V_x).toBeGreaterThan(0.25);
   });
 
-  it('bounds a held node only by what holds it there, never by where a moving neighbour sat', () => {
+  it('bounds a node under a gate only by what holds it there, never by where a moving neighbour sat', () => {
     // Two stacked followers: `u` is the source of `top`, `l` the source of `m`, both solved. The
     // range end lowers both gates, and both nodes fall far below where the design point put them;
     // each is bounded by where the other can land — its own range — and finds its root.
@@ -2323,7 +2327,7 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
       above: 'vdd',
     });
     // A supply range end moves a diode's node with it: a wire a device sets bounds nothing at a
-    // held point, so the node is searched in its author's range and lands where the supply puts it.
+    // checked point, so the node is searched in its author's range and lands where the supply puts it.
     const supply = runSheet(
       follower([0.1, 1.7], { load: true, ends: [{ name: 'hi', set: { VDD: '2.2', VG: '2.1' } }] }),
       tw,
@@ -2336,14 +2340,14 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
     expect(supply.rangeEnds?.[0].ranges?.[0].from).toBe('author');
   });
 
-  it('bounds a node by a gate held at its hold’s value where the design is held', () => {
+  it('bounds a node by a gate held at its hold’s value in a corner check', () => {
     // `c` cascodes `m`: its source `a` is a node under a gate (`V_a`, held at `V_a + c__vgs`), its
     // gate wire `vbn` held at that hold. The diode `bd` hangs from `vbn` down to `w`, solved so the
     // diode's gate sits at vbn. At the design point `vbn` reads a device's quantity and places
-    // nothing; where the design is held it is held at the hold's value, which bounds `w` above.
+    // nothing; in a corner check it is held at the hold's value, which bounds `w` above.
     const nleaf = (g: SheetGivens, ps: [string, number][]) => leaf('n', g, ps);
     const doc: SheetDoc = {
-      title: 'a node under a diode from a held gate',
+      title: 'a node under a diode from an ideal bias',
       polarity: 'n',
       formatVersion: 2,
       params: [
@@ -2406,14 +2410,14 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
     expect(r.ranges?.find((x) => x.param === 'V_w')?.from).toBe('author');
     const end = r.rangeEnds![0];
     const vw = end.ranges?.find((x) => x.param === 'V_w');
-    expect(vw?.wiring).toEqual({ range: [0, r.held!.V_a], below: 'gnd', above: 'vbn' });
+    expect(vw?.wiring).toEqual({ range: [0, r.holdValues!.V_a], below: 'gnd', above: 'vbn' });
   });
 });
 
-describe('every held point of the library searches a range holding the root its author’s range finds', () => {
+describe('every checked point of the library searches a range holding the root its author’s range finds', () => {
   // The same document with its wiring taken away searches every solved param in its author's
   // range alone, as the engine did before the wiring gave it a range. Wherever that search lands
-  // at a held point, the range the wired document searches there must hold the landing: a bound
+  // at a checked point, the range the wired document searches there must hold the landing: a bound
   // the wire can cross would be the wiring claiming the circuit cannot go where it does go.
   const unwired = (doc: SheetDoc): SheetDoc => {
     const strip = (d: SheetDoc): SheetDoc => {
@@ -2499,7 +2503,7 @@ describe('every held point of the library searches a range holding the root its 
       }
     }
     expect(outside).toEqual([]);
-    // Not vacuous: the library does have held points whose range the wiring gives.
+    // Not vacuous: the library does have checked points whose range the wiring gives.
     expect(compared).toBeGreaterThan(20);
   });
 });

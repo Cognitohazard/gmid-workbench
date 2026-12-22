@@ -1,7 +1,7 @@
 <script lang="ts">
   // The 2-D map of a sheet over two of its parameters: one cell per pair of values, each one design
   // sized at its own values. The fill is one hue, light to dark, for how much margin the limiting
-  // requirement has left; a non-compliant cell is hatched in the failure colour, an infeasible one
+  // requirement has left; a non-compliant cell is dotted in the failure colour, an infeasible one
   // cross-hatched, an undetermined one plain grey, so the verdicts read apart without hue alone. A
   // map of one named result takes its colour from the colormap instead, on the stretch of it that
   // holds contrast against the ground. Hovering names the cell; clicking writes its two values into
@@ -532,6 +532,9 @@
         The requirement that fails on this plane is {failing[0]}.
       {:else if failing.length}
         The requirements that fail on this plane are {failing.join(' and ')}.
+      {:else if map.verdicts.some((row) => row.includes('undetermined'))}
+        No hard requirement fails where this plane is decided. A cell that reads {VERDICT_WORDS.undetermined}
+        names no requirement.
       {:else}
         No hard requirement fails on this plane.
       {/if}

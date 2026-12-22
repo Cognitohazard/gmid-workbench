@@ -1,6 +1,6 @@
 // The sized netlist: one evaluated sheet read back as a circuit a simulator can be given — every
 // sized device as instances on named wires with its width, length and channel type, every element
-// with its value, every held level, the top sheet's ports with the level the sheet assigns them, and
+// with its value, every imposed level, the top sheet's ports with the level the sheet assigns them, and
 // the figures the sheet reports, by their sheet names, to compare with what the simulator prints.
 //
 // It reads a document and its finished result and nothing else: no table, no evaluation, no
@@ -12,11 +12,12 @@
 // `spiceText` writes that record as an ngspice netlist: a header comment with the verdict and the
 // condition, the process's models at the condition's corner, one instance per placement of each
 // sized device in the form its process takes (spiceprocess.ts), the elements as drawn, a voltage
-// source for every held level and port the circuit on the sheet does not drive itself, the
+// source for every imposed level and port the circuit on the sheet does not drive itself, the
 // feedback loop the sheet says holds a wire, and an operating point and an AC sweep. It adds no
 // arithmetic: every number in the text is one the record holds.
 
 import { compileExpr } from '../derive';
+import { widthCopies } from '../device';
 import { scalarScope } from '../expr';
 import { formatEng, formatQuantity } from '../units';
 import { blockWires, flattened, formatOf, placementsOf } from './nodes';
@@ -52,6 +53,8 @@ export interface NetlistDevice {
   /** Width and length [m]: one placement's, so a list of placements is that many copies. */
   W?: number;
   L?: number;
+  /** The characterization width [m] of the table it was sized on, which W scales. */
+  W0?: number;
   /** Its four wires per placement, in the top sheet's namespace. */
   placements: DeviceNodes[];
   /** The operating point the sizing states for one placement: drain current (a magnitude) and
@@ -104,8 +107,8 @@ export interface NetlistWiring {
   closureError: number;
   floating: string[][];
   tainted: string[];
-  /** The current each held wire's source supplies, and each unbalanced wire's residual [A]. */
-  balance: { wire: string; residual: number; held: boolean }[];
+  /** The current each imposed wire's source supplies, and each unbalanced wire's residual [A]. */
+  balance: { wire: string; residual: number; imposed: boolean }[];
   findings: number;
 }
 
@@ -126,9 +129,9 @@ export interface SizedNetlist {
    *  wiring derives for each (absent where the walk gives it none). */
   ports: { wire: string; level?: number }[];
   /** Every wire a device, element, level or port names, with the level the walk reports. */
-  wires: Record<string, { level?: number; held: boolean }>;
-  /** The held wires the top sheet says a feedback loop outside it holds, each with the port that
-   *  loop drives (SheetDoc.feedback); only entries naming a held wire and a port. */
+  wires: Record<string, { level?: number; imposed: boolean }>;
+  /** The imposed wires the top sheet says a feedback loop outside it holds, each with the port that
+   *  loop drives (SheetDoc.feedback); only entries naming an imposed wire and a port. */
   feedback: { wire: string; input: string }[];
   /** Every param of the top sheet at its value in this run. */
   params: Record<string, number>;
@@ -226,6 +229,7 @@ export function sizedNetlist(doc: SheetDoc, res: SheetResult): SizedNetlist {
       ...(device !== undefined ? { device } : {}),
       sized: ok,
       ...(ok ? { W: sizing.W, L: sizing.L } : {}),
+      ...(ok && sizing.W0 !== undefined ? { W0: sizing.W0 } : {}),
       placements,
       point: ok
         ? {
@@ -337,7 +341,10 @@ export function sizedNetlist(doc: SheetDoc, res: SheetResult): SizedNetlist {
   const name = (w: string): void => {
     if (wires[w]) return;
     const lvl = walked[w]?.level;
-    wires[w] = { ...(lvl !== undefined ? { level: lvl } : {}), held: held.has(w) || w === GROUND };
+    wires[w] = {
+      ...(lvl !== undefined ? { level: lvl } : {}),
+      imposed: held.has(w) || w === GROUND,
+    };
   };
   for (const dev of devices) for (const p of dev.placements) [p.d, p.g, p.s, p.b].forEach(name);
   for (const el of elements) el.between.forEach(name);
@@ -371,7 +378,7 @@ export function sizedNetlist(doc: SheetDoc, res: SheetResult): SizedNetlist {
       balance: res.nodes.balance.map((b) => ({
         wire: b.wire,
         residual: b.residual,
-        held: b.held,
+        imposed: b.imposed,
       })),
       findings: res.nodes.findings,
     },
@@ -561,6 +568,28 @@ function tablesRead(net: SizedNetlist, opts: SpiceTextOptions): string {
   return `tables: ${[...by].map(([t, ps]) => `${t} (${ps.join(', ')})`).join('; ')}`;
 }
 
+/** The header's lines saying how each transistor's width is written: as copies in parallel of the
+ *  width its table was characterized at, and the rule where the sized width is not a whole
+ *  multiple of it; a device whose table width is not known is named as one device of its width. */
+function widthNote(net: SizedNetlist): string[] {
+  const sized = net.devices.filter((d) => d.sized && d.W !== undefined);
+  if (!sized.length) return [];
+  const unknown = sized.filter((d) => d.W0 === undefined).map((d) => d.path || 'the sheet');
+  return [
+    ...comment(
+      'widths: each transistor is m copies in parallel (m=). The table (# W:) scales by width ' +
+        'as such copies do. m is the sized width over the table width, rounded and at least 1. ' +
+        'Each copy is the sized width over m.',
+    ),
+    ...(unknown.length
+      ? comment(
+          `the table width of ${unknown.join(', ')} is not known, so each is one device of its ` +
+            'full width, which can carry more current than its table predicts',
+        )
+      : []),
+  ];
+}
+
 /** The process every sized device's table declares, where the cards can be written in its form;
  *  otherwise what the header says about it. */
 function processOf(
@@ -606,21 +635,23 @@ function processOf(
  * - Each sized device, in the order the sheet draws it, is one card per placement: drain, gate,
  *   source and body nodes and its model; in the process's form (an `X` subcircuit instance, `L`,
  *   `W` and `nf=1` in the process's units), otherwise an `M` card with `W` and `L` in micrometres.
- *   A device that did not size is a comment saying why.
+ *   Each card ends in `m`, the number of copies in parallel that make its width (widthCopies), so
+ *   each copy is close to the width its table was characterized at, and a header line states
+ *   the rule. A device that did not size is a comment saying why.
  * - Each element is a card of its kind (`I`, `V`, `R`, `C`) named by its own name; an `I` or `V`
  *   is written between its wires in the record's order, which is SPICE's (current from the first
  *   node through the source to the second; V(first) − V(second) = value).
- * - Each held level and each top-sheet port is held by a voltage source to ground at its level,
+ * - Each imposed level and each top-sheet port is held by a voltage source to ground at its level,
  *   unless the circuit drawn balances that wire's current itself: current reaches the wire, and the
  *   wiring report's balance leaves nothing for a source to supply there (or, for a wire it does not
  *   balance, current reaches it from both directions, as at an output between an n and a p drain).
  *   A source there would fight the circuit, so the level is a comment instead. A port with no level
  *   is a comment.
- * - A held node the sheet says feedback outside it holds (`feedback`) is held by a loop that
+ * - An imposed node the sheet says feedback outside it holds (`feedback`) is held by a loop that
  *   stands for that feedback: the port it names sits at its own level plus a large gain times the
  *   wire's departure from its level, read through an inductor and a capacitor large enough that
  *   the loop is closed at DC and open at any frequency the sweep reaches. A comment says it is the
- *   sheet's assumption. A held wire the circuit balances that the sheet names no loop for has a
+ *   sheet's assumption. An imposed wire the circuit balances that the sheet names no loop for has a
  *   comment saying the run needs one.
  * - The one port whose source is the input carries `AC 1`; where the ports leave more than one
  *   candidate, or none, a comment says no AC source is written.
@@ -643,6 +674,7 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
     ...comment(`verdict: ${opts.verdict ?? net.verdict}`),
     ...(net.circuit ? comment(tablesRead(net, opts)) : []),
     ...(processNote ? comment(processNote) : []),
+    ...(net.circuit ? widthNote(net) : []),
   ];
   if (!net.circuit)
     return (
@@ -710,16 +742,20 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
       note(`${inst(0)} is not sized${d.error ? `: ${d.error}` : ''}`);
       continue;
     }
+    // Copies of the table's width in parallel, as the table scales; one device of the full width
+    // where the table's width is not known, which the note under the header says.
+    const m = d.W0 !== undefined ? widthCopies(d.W, d.W0) : 1;
     d.placements.forEach((p, i) => {
       const at = [p.d, p.g, p.s, p.b].map(spiceNode) as [string, string, string, string];
       const card = proc
-        ? spiceProcessCard(proc, spiceInstance(d, i), at, model(d), d.W!, d.L!)
+        ? spiceProcessCard(proc, spiceInstance(d, i), at, model(d), d.W! / m, d.L!, m)
         : [
             spiceInstance(d, i),
             ...at,
             model(d),
-            `W=${spiceMicrons(d.W!)}`,
+            `W=${spiceMicrons(d.W! / m)}`,
             `L=${spiceMicrons(d.L!)}`,
+            `m=${m}`,
           ];
       card[0] = unique(card[0]);
       body.push(card);
@@ -791,7 +827,7 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
       if (port) portSources.set(w, card);
     }
   };
-  for (const l of net.levels) source(l.wire, l.value, `held by the sheet (${l.expr})`, false);
+  for (const l of net.levels) source(l.wire, l.value, `imposed by the sheet (${l.expr})`, false);
   for (const p of net.ports) source(p.wire, p.level, 'a port', true);
 
   for (const { wire: w, input: x } of loops) {
@@ -823,7 +859,7 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
     note(
       inputs.length
         ? `no AC source is written: the sheet does not say which of its ports (${inputs.join(', ')}) is the input; add AC 1 to the source that drives it`
-        : 'no AC source is written: no port of the sheet is held by a source here',
+        : 'no AC source is written: no port of the sheet has an imposed voltage here',
     );
 
   // Pad every field but a card's last into columns, so the cards read as a table.

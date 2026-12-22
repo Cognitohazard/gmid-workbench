@@ -8,7 +8,7 @@ import { evaluateSheet, runSheet } from './index';
 import { describe as describeItem } from './describe';
 import { loadLibrary, REFS, sheet, table } from './library.fixtures';
 import { analyzeStructure } from './structure';
-import { holdHardware } from './coverage';
+import { cornerCheckDoc } from './coverage';
 import { structuralDiodes } from './nodes';
 import type { Item } from './states';
 import type { SheetDoc, SheetResult } from './types';
@@ -449,9 +449,9 @@ describe('the structure gate', () => {
     ).toHaveLength(1);
   });
 
-  it('takes a pinned param as a value: what reads it is evaluated', () => {
+  it('takes an imposed param as a value: what reads it is evaluated', () => {
     const doc = (equations: SheetDoc['equations']): SheetDoc => ({
-      title: 'pinned',
+      title: 'imposed',
       polarity: 'n',
       params: [
         { name: 'X', value: 0, min: 0, max: 10, designConstraint: { lhs: 'X + nope', rhs: '1' } },
@@ -460,7 +460,7 @@ describe('the structure gate', () => {
       checks: [],
     });
     const direct = evaluateSheet(doc([{ name: 'y', expr: 'X*2' }]), undefined, undefined, {
-      pinned: { X: 3 },
+      imposed: { X: 3 },
     });
     expect(direct.values.y).toBe(6);
     expect(direct.withheld).toBeUndefined();
@@ -472,13 +472,13 @@ describe('the structure gate', () => {
       ]),
       undefined,
       undefined,
-      { pinned: { X: 3 } },
+      { imposed: { X: 3 } },
     );
     expect(through.values.y).toBe(8);
     expect(through.withheld).toBeUndefined();
   });
 
-  it('finds at a range end a problem only the held design has', () => {
+  it('finds at a range end a problem only the sized design has', () => {
     // gm/ID is solved against the gate-source voltage. At the design point the voltage reads the
     // gm/ID the device is placed by; held, the device keeps its width and current, its voltage no
     // longer reads gm/ID, and nothing determines G there. Validation reads the sheet as written,
@@ -508,8 +508,8 @@ describe('the structure gate', () => {
     });
     expect(end.items?.find((i) => i.name === 'gg')?.status).toBe('withheld');
     // The held document read as written (the engine's reading) and the sheet read in verify mode
-    // (the analysis's own rewrite of a held design) find the same.
-    const held = holdHardware(structuralDiodes(doc), res).doc;
+    // (the analysis's own rewrite of a sized design) find the same.
+    const held = cornerCheckDoc(structuralDiodes(doc), res).doc;
     const asHeld = analyzeStructure(held);
     const verify = analyzeStructure(doc, { mode: 'verify' });
     expect({ over: asHeld.over, under: asHeld.under }).toEqual({

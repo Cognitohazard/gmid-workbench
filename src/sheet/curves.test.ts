@@ -171,7 +171,7 @@ describe('the named results a sweep follows', () => {
         points: 4,
       },
     );
-    expect(held.design).toBe('held');
+    expect(held.design).toBe('checked');
     expect(held.x).toHaveLength(4);
     expect(held.values.length).toBeGreaterThan(0);
     for (const c of held.values) expect(c.y, c.name).toEqual([null, null, null, null]);

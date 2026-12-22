@@ -249,7 +249,7 @@ describe('sheet library: vetting lints', () => {
     // nodes under them land on the same gate voltages; the split of the tail current is solved
     // again with them. On one table the bias branches carry their programmed currents at their
     // own widths, so they sit at the range end where they sat at the design point. Nothing is
-    // held: the result carries no held gate, and no warning that one stood in for a bias line.
+    // held: the result carries no ideal bias, and no warning that one stood in for a bias line.
     const cases: [string, Record<string, [string, 1 | -1, string, string]>, string[]][] = [
       [
         'otas/telescopic-cascode-ota.json',
@@ -275,7 +275,7 @@ describe('sheet library: vetting lints', () => {
     ];
     for (const [file, gates, more] of cases) {
       const res = runSheet(sheet(file), table, undefined, REFS);
-      expect([file, res.held]).toEqual([file, undefined]);
+      expect([file, res.holdValues]).toEqual([file, undefined]);
       const end = res.rangeEnds?.find((e) => e.name === 'CM_dc=lo');
       expect(Object.keys(end?.solved ?? {}).sort()).toEqual(
         [...Object.keys(gates), ...more, 'V_tail', 'out_share'].sort(),
@@ -286,7 +286,7 @@ describe('sheet library: vetting lints', () => {
         expect(end!.solved[node] + sign * vgs).toBeCloseTo(gate, 5);
         expect(gate).toBeCloseTo(res.values[`${branch}__${level}`], 9);
       }
-      expect(end!.warnings.filter((w) => w.rule === 'sheet-held-gate')).toEqual([]);
+      expect(end!.warnings.filter((w) => w.rule === 'sheet-ideal-bias')).toEqual([]);
     }
   });
 
@@ -308,8 +308,8 @@ describe('sheet library: vetting lints', () => {
       'multistage/super-source-follower.json': { vds_fb: 'in' },
       'multistage/two-stage-cascode-comp-ota.json': { V_casc: 'casc' },
     };
-    // The other shape a hold takes: a typed current that is the design point's choice, held where
-    // the design is held as the balance of two devices' currents. It reads zero at the design point
+    // The other shape a hold takes: a typed current that is the design point's choice, kept in
+    // a corner check as the balance of two devices' currents. It reads zero at the design point
     // by construction.
     const BALANCED: Record<string, Record<string, string>> = {
       'otas/inverter-based-ota.json': { I_bias: 'I_bias - p__id' },
@@ -324,7 +324,7 @@ describe('sheet library: vetting lints', () => {
       const res = runSheet(doc, withBody, undefined, REFS);
       for (const [param, expr] of Object.entries(balances)) {
         expect([file, doc.params.find((p) => p.name === param)?.hold]).toEqual([file, expr]);
-        expect([file, param, res.held?.[param]]).toEqual([file, param, 0]);
+        expect([file, param, res.holdValues?.[param]]).toEqual([file, param, 0]);
       }
     }
     for (const { file, doc } of LIBRARY) {
@@ -334,7 +334,7 @@ describe('sheet library: vetting lints', () => {
       expect([file, holds.sort()]).toEqual([file, Object.keys(HELD_UNDER[file] ?? {}).sort()]);
       if (!holds.length) continue;
       // The netlist states the same gate: the device's gate wire is held at exactly the hold
-      // expression, the level the hold keeps fixed where the design is held. A device placed twice
+      // expression, the level the hold keeps fixed in a corner check. A device placed twice
       // holds each placement's gate wire there — one wire for two cascodes on one gate, two for a
       // differential pair's inputs.
       for (const [node, device] of Object.entries(HELD_UNDER[file])) {
@@ -356,12 +356,16 @@ describe('sheet library: vetting lints', () => {
         const vsb = sizing!.bias!.vsb;
         const vgs = Math.abs(sizing!.vgs);
         const gate = pType ? res.values.VDD - vsb - vgs : vsb + vgs;
-        expect([file, node, relErr(res.held![node], gate) < 1e-9]).toEqual([file, node, true]);
+        expect([file, node, relErr(res.holdValues![node], gate) < 1e-9]).toEqual([
+          file,
+          node,
+          true,
+        ]);
       }
     }
   });
 
-  it('a held current balance balances where the design is held, not only where it is sized', () => {
+  it('a held current balance balances in a corner check, not only where it is sized', () => {
     // The two inverter sheets type their bias current into the NMOS and hand it to the PMOS, which
     // also takes the gate voltage the supply leaves above the input. At the design point the
     // balance reads zero by construction. Held on a second characterization — 70 % of the current
@@ -447,7 +451,7 @@ describe('sheet library: vetting lints', () => {
     // shared gate — so its givens read the first device's current (`tail__id/2`) or is tied to
     // that device's gate (`W: K*ref__W, vgs: ref__vgs`), and never the programmed number a
     // second time. A sheet that types the number into several devices leaves every one of them
-    // carrying an ideal current when the design is held fixed and asked about at another
+    // carrying an ideal current when the sized design is checked at another
     // condition.
     //
     // The walk, per sheet: for each parameter in amperes, the devices whose given current reads
@@ -784,7 +788,7 @@ describe('sheet library: the NMOS bias reference is drawn once', () => {
 // the rail whose drop places the node under the cascode, with a device at the cascode's inversion
 // level stacked on it. Each is a library sheet of its own, composed by reference with its supply
 // and its gate wire mapped, and the node under the cascode is solved under the level the branch
-// publishes. Where the design is held — a range end, another process condition — the branch is held
+// publishes. In a corner check — a range end, another process condition — the branch is held
 // at its widths and carries its programmed current, so the gate moves with the devices, as a real
 // bias line does, and no hold stands in for one.
 describe('sheet library: the cascode bias lines are drawn', () => {
@@ -927,7 +931,7 @@ describe('sheet library: the cascode bias lines are drawn', () => {
         file,
         [],
       ]);
-      expect([file, res!.held]).toEqual([file, undefined]);
+      expect([file, res!.holdValues]).toEqual([file, undefined]);
       for (const [name, port, wire, level, nodes] of branches) {
         const b = doc.blocks!.find((u) => u.name === name)!;
         expect([file, name, b.ports?.[port]]).toEqual([file, name, wire]);
@@ -979,7 +983,7 @@ describe('sheet library: the cascode bias lines are drawn', () => {
       if (held.state !== 'evaluated') continue;
       const warned = [held.result.warnings, ...(held.result.rangeEnds ?? []).map((e) => e.warnings)]
         .flat()
-        .filter((w) => w.rule === 'sheet-held-gate');
+        .filter((w) => w.rule === 'sheet-ideal-bias');
       expect([file, warned]).toEqual([file, []]);
       expect([file, held.result.solve?.kind]).toEqual([file, 'settled']);
     }
@@ -1551,7 +1555,7 @@ describe('exemplar goldens: 5T OTA', () => {
       REFS,
       tt,
     );
-    expect([sized.design, held.design]).toEqual(['sized', 'held']);
+    expect([sized.design, held.design]).toEqual(['sized', 'checked']);
     expect([sized.state, held.state]).toEqual(['evaluated', 'evaluated']);
     if (sized.state !== 'evaluated' || held.state !== 'evaluated') return;
     const [s, h] = [sized.result, held.result];

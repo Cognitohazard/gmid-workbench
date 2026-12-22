@@ -154,12 +154,11 @@
 </section>
 
 <style>
-  /* A dotted edge in the simplified circuit's own hue over a hatched ground: never a status. */
+  /* A dotted edge in the simplified circuit's own hue: an approximation, never a status. */
   .simrep {
     margin: var(--s-1, 0.4rem) 0;
     border: 1.5px dotted var(--sim);
     border-radius: 6px;
-    background: repeating-linear-gradient(135deg, var(--sunk) 0 10px, var(--bg) 10px 20px);
     min-width: 0;
   }
   .shd {

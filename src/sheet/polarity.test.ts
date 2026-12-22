@@ -117,7 +117,7 @@ describe('a block that declares its channel type and names no device', () => {
     }
   });
 
-  it('is bound at a held condition as where the design is sized', () => {
+  it('is bound at a checked condition as where the design is sized', () => {
     const at = (t: DeviceTable, corner: string, temp: number): DeviceTable => ({
       ...t,
       id: { device: t.id.device, condition: { corner, temp } },
@@ -145,7 +145,7 @@ describe('a block that declares its channel type and names no device', () => {
       expect(notes(ws)).toHaveLength(2);
       expect(mismatches(ws)).toBe(0);
     }
-    expect(runs.map((r) => r.design)).toEqual(['sized', 'held']);
+    expect(runs.map((r) => r.design)).toEqual(['sized', 'checked']);
   });
 
   it('is bound the same way by the corners path', () => {
@@ -192,5 +192,53 @@ describe('the SPICE export of a sheet whose p-channel blocks were bound by their
     expect(text).toMatch(/^\* tables: nch \([^)]*\); pch \(ldr, ld\)$/m);
     expect(text).not.toMatch(/generic M card/);
     expect(text).toMatch(/sky130/);
+  });
+});
+
+describe('a design that reads devices of two processes', () => {
+  const of = (t: DeviceTable, pdk: string | undefined): DeviceTable => ({
+    ...t,
+    meta: { ...t.meta, pdk },
+  });
+  /** The OTA with its two p-channel loads bound to `binding` by their own entries. */
+  const bound = (binding: string): SheetDoc => ({
+    ...OTA,
+    blocks: (OTA.blocks ?? []).map((b) =>
+      b.name === 'ldr' || b.name === 'ld' ? { ...b, device: binding } : b,
+    ),
+  });
+  const mixed = (ws: readonly { rule: string; message: string }[]) =>
+    ws.filter((w) => w.rule === 'sheet-mixed-process').map((w) => w.message);
+
+  it('warns once for each block bound to a device of another process, naming the fix', () => {
+    const res = runSheet(
+      bound('pch'),
+      of(nmos, 'demo_a'),
+      resolver({ pch: of(pmos, 'demo_c') }),
+      REFS,
+    );
+    expect(mixed(res.warnings)).toEqual([
+      'block "ldr" reads pch of process demo_c, and the sheet\'s device is of process demo_a, so the design mixes two processes; bind the block to a device of demo_a',
+      'block "ld" reads pch of process demo_c, and the sheet\'s device is of process demo_a, so the design mixes two processes; bind the block to a device of demo_a',
+    ]);
+  });
+
+  it('warns the same in a run at one condition, as the app runs a sheet', () => {
+    const [own, other] = groupDevices([of(nmos, 'demo_a'), of(pmos, 'demo_c')]);
+    const deviceOf = Object.assign((b: string) => (b === 'pch' ? other : undefined), {});
+    const run = runCondition(bound('pch'), own, own.keys[0], deviceOf, REFS);
+    expect(mixed(run.result?.warnings ?? [])).toHaveLength(2);
+  });
+
+  it('says nothing when the processes match, or when a table declares none', () => {
+    for (const [own, other] of [
+      ['demo_a', 'demo_a'],
+      ['demo_a', 'DEMO_A'],
+      ['demo_a', undefined],
+      [undefined, 'demo_c'],
+    ] as const) {
+      const res = runSheet(bound('pch'), of(nmos, own), resolver({ pch: of(pmos, other) }), REFS);
+      expect(mixed(res.warnings)).toEqual([]);
+    }
   });
 });

@@ -418,7 +418,7 @@ function sanitizeCorners(v: unknown, lost?: string[]): CornerSelection {
  * What a sheet panel ran before the bench held one selection, read from the panel fields that held
  * it (`sheetCornerMode`, `sheetCornerKeys`, `sheetCornerHold`): the
  * nominal alone; every condition; the chosen conditions or the active table's, each with whether
- * the nominal design was held there; nothing, when it chose no condition; or the active table's
+ * the nominal design was checked there; nothing, when it chose no condition; or the active table's
  * condition where the stored bench does not record which table that was.
  */
 export type CornersBefore =

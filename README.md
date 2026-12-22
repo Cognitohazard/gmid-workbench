@@ -115,7 +115,7 @@ The tables are large, and the script makes them again. The repository therefore 
 
 ### Model limits
 
-**A table is characterized at one width**, which its `# W:` line states. Sizing scales the table per micrometre of width, so it does not capture width effects such as model bins and narrow-width threshold shifts. On sky130, one finger 26 times as wide as the characterized device conducts up to 1.87 times the predicted current in moderate inversion. As 26 fingers of the characterized width, the same device agrees with the table within 0.2 %. Build a sized width as fingers of the characterization width, and the sizer gives the number of fingers.  [tools/verify/README.md](tools/verify/README.md) has the simulation cross-checks.
+**A table is characterized at one width**, which its `# W:` line states. Sizing scales the table per micrometre of width, so it does not capture width effects such as model bins and narrow-width threshold shifts. On sky130, one finger 26 times as wide as the characterized device conducts up to 1.87 times the predicted current in moderate inversion. As 26 fingers of the characterized width, the same device agrees with the table within 0.2 %. Build a sized width as copies in parallel of the characterization width. The sizer and the SPICE export write W as m copies of W/m. Here, m is W divided by the characterization width, rounded to a whole number and at least 1. [tools/verify/README.md](tools/verify/README.md) has the simulation cross-checks.
 
 **Thermal noise is read from the table where the table stores it.** The tables that `gen_gmid.py` writes store each device's drain noise. With them, the five-transistor OTA reads 28.39 nV/√Hz against 28.24 nV/√Hz in simulation. A table without stored noise gets γ = 1.0, which understates a device that is noisier. For example, the sky130 NMOS in that OTA has an effective γ of about 1.6. Each result says which form it used. Flicker noise can dominate far above the audio band, so treat thermal noise from the tables as a floor.
 
@@ -158,9 +158,9 @@ const sheet = {
     { name: 'V_out', value: 0.9, unit: 'V', role: 'spec', class: 'independent' },
   ],
   givens: { L: 'L', gm: '2*pi*GBW_target*CL', gm_id: 'gm_id', vds: 'V_out' },
-  // The nodes of the device, the node voltage that the sheet holds, and the node left open for
+  // The nodes of the device, the node voltage that the sheet imposes, and the node left open for
   // the circuit that drives the gate. A sheet that is not a circuit declares `nodes: 'none'`.
-  // The drain voltage and the held node read the same param, so the sheet states it once.
+  // The drain voltage and the imposed voltage read the same param, so the sheet states it once.
   nodes: { d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
   levels: { out: 'V_out' },
   ports: ['in'],

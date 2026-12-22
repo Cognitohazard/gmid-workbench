@@ -7,7 +7,15 @@
 // enters. One candidate is taken; several are the designer's pick, which may be remembered per
 // ordered pair of processes. None leaves the block bound to a counterpart that is not loaded, so
 // the sheet reads undetermined with the block named rather than evaluating a design that mixes
-// two processes. A block bound to one TABLE, or to a device of a third process, stays as it is.
+// two processes. A block bound to one table of a device moves with that device, because the
+// engine reads a table binding as its device at the run's condition. A block bound to a device of
+// a third process stays, and the sheet's result warns that the design mixes processes.
+//
+// The bench's conditions move by the same rule (`matchCondition`). A condition of the device the
+// bench enters matches when every dimension matches. A number matches only itself. A text value
+// that the process entered does not name, such as a corner called tt in one process and typical
+// in the other, matches the value the designer picks, and that pick is remembered with the device
+// picks. A condition with no match is left: a block that reads it is undetermined there.
 //
 // Typed values are never changed. One the new tables do not reach is listed before the switch
 // and marked on its field after it (`outsideValues`).
@@ -19,6 +27,8 @@ import {
   formatQuantity,
   onSpan,
   pdkOf,
+  conditionKeyId,
+  sameCondition,
   tableAt,
   typedAxisReads,
   type CharacterizedDevice,
@@ -29,7 +39,6 @@ import {
   type SheetBlock,
   type SheetDoc,
 } from '@gmid/mostab-core';
-import { tableUid } from './dashboard';
 import { bindingOfDevice } from './families';
 import { storedKey } from './storage';
 
@@ -163,11 +172,18 @@ export interface Plan {
   readonly from: Process;
   readonly to: Process;
   readonly rows: readonly Row[];
-  /** Blocks left where they are: bound to one table by hand, or to another process's device. */
-  readonly stays: readonly { slot: Slot; on: string }[];
+  /** Blocks bound to a device of a third process: they stay where they are. */
+  readonly stays: readonly { slot: Slot; on: string; warns: boolean }[];
+  /** The conditions the bench reads in the process it leaves: the active table's, then each one
+   *  the corner selection names. Each moves to its match in the process entered. */
+  readonly keys: readonly ConditionKey[];
+  /** The picks remembered for this pair of processes, conditions included. */
+  readonly remembered: Picks;
 }
 
-/** Remembered picks for one ordered pair of processes: source device uid → target device uid. */
+/** Remembered picks for one ordered pair of processes: source device uid → target device uid,
+ *  and, under a `conditionPickKey`, a text value of a condition → the value it matches, or `''`
+ *  for no match. */
 export type Picks = Readonly<Record<string, string>>;
 
 /**
@@ -182,16 +198,18 @@ export function planSwitch(
   from: Process,
   to: Process,
   remembered: Picks,
+  keys: readonly ConditionKey[],
 ): Plan {
   const sources: CharacterizedDevice[] = [active];
   const bound = new Map<CharacterizedDevice, Slot[]>();
-  const stays: { slot: Slot; on: string }[] = [];
+  const stays: Plan['stays'][number][] = [];
   for (const s of slots) {
     const f = deviceOf(s.binding);
     if (!f) continue; // not loaded: the sheet already says so, and nothing here can move it
-    const pinned = f.conditions.some((t) => tableUid(t) === s.binding);
-    if (pinned || processKeyOf(f) !== from.key) {
-      stays.push({ slot: s, on: pinned ? `pinned to a table of ${labelOf(f)}` : labelOf(f) });
+    if (processKeyOf(f) !== from.key) {
+      // The sheet's result warns of the mix where both processes are declared; a table with no
+      // `# pdk:` gives nothing to compare.
+      stays.push({ slot: s, on: labelOf(f), warns: to.key !== '' && processKeyOf(f) !== '' });
       continue;
     }
     if (!sources.includes(f)) sources.push(f);
@@ -216,16 +234,145 @@ export function planSwitch(
       slots: bound.get(source) ?? [],
     };
   });
-  return { from, to, rows, stays };
+  const once = uniqueConditions(keys);
+  return { from, to, rows, stays, keys: once, remembered };
+}
+
+// --- conditions ---------------------------------------------------------------
+
+const CONDITION_PICK = 'condition:';
+
+/** `keys` with each condition once, in order. */
+export function uniqueConditions(keys: readonly ConditionKey[]): ConditionKey[] {
+  const seen = new Set<string>();
+  return keys.filter((k) => {
+    const id = conditionKeyId(k);
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+}
+
+/** Where a pair's picks keep the match for the text `value` of dimension `dimension`. A device
+ *  uid is a JSON array, so it never begins with this prefix. */
+export const conditionPickKey = (dimension: string, value: string): string =>
+  CONDITION_PICK + JSON.stringify([dimension, value]);
+
+/** The dimension and value a `conditionPickKey` names, or `undefined` for a device pick. */
+export function parseConditionPick(k: string): [string, string] | undefined {
+  return k.startsWith(CONDITION_PICK) ? parsePairKey(k.slice(CONDITION_PICK.length)) : undefined;
+}
+
+/** One text value of the bench's conditions that the device entered does not name, with the
+ *  values of that dimension it does name. */
+export interface ConditionAsk {
+  readonly dimension: string;
+  readonly value: string;
+  readonly options: readonly string[];
+}
+
+/** Whether `name` is a text value of `dimension` in some condition of `target`. */
+const names = (target: CharacterizedDevice, dimension: string, name: string): boolean =>
+  target.keys.some((k) => k[dimension] === name);
+
+/** Whether a rename of the text values of `k` can give `t`: `k` with each text value replaced
+ *  by the value of `t` in that dimension is the condition `t`. */
+function renamesTo(k: ConditionKey, t: ConditionKey): boolean {
+  const renamed: Record<string, string | number> = {};
+  for (const [d, v] of Object.entries(k))
+    renamed[d] = typeof v === 'string' && typeof t[d] === 'string' ? t[d] : v;
+  return sameCondition(renamed, t);
+}
+
+/**
+ * The questions a switch asks about conditions: each text value of `keys` that `target` does not
+ * name in that dimension, with the values it can match. A value is offered when a rename gives a
+ * condition of `target` for at least one key that holds it. Another key with that value can still
+ * have no match, for example at a temperature `target` does not hold.
+ */
+export function conditionAsks(
+  keys: readonly ConditionKey[],
+  target: CharacterizedDevice | undefined,
+): ConditionAsk[] {
+  const out: ConditionAsk[] = [];
+  if (!target) return out;
+  for (const k of keys)
+    for (const [d, v] of Object.entries(k)) {
+      if (typeof v !== 'string' || names(target, d, v)) continue;
+      const options = target.keys
+        .filter((t) => renamesTo(k, t))
+        .map((t) => t[d])
+        .filter((o): o is string => typeof o === 'string');
+      const ask = out.find((a) => a.dimension === d && a.value === v);
+      const merged = [...(ask?.options ?? []), ...options].filter(
+        (o, i, all) => all.indexOf(o) === i,
+      );
+      if (!merged.length) continue;
+      const next = { dimension: d, value: v, options: merged };
+      if (ask) out[out.indexOf(ask)] = next;
+      else out.push(next);
+    }
+  return out;
+}
+
+/**
+ * The condition of `target` that `key` moves to, or `undefined` when none matches. Every
+ * dimension must match. A number matches only itself. A text value matches itself, or, when
+ * `target` does not name it, the value `picks` gives it under `conditionPickKey`.
+ */
+export function matchCondition(
+  key: ConditionKey,
+  target: CharacterizedDevice,
+  picks: Picks,
+): ConditionKey | undefined {
+  const renamed: Record<string, string | number> = {};
+  for (const [d, v] of Object.entries(key)) {
+    if (typeof v !== 'string' || names(target, d, v)) renamed[d] = v;
+    else {
+      const to = picks[conditionPickKey(d, v)];
+      if (!to) return undefined;
+      renamed[d] = to;
+    }
+  }
+  return target.keys.find((t) => sameCondition(t, renamed));
+}
+
+/** A remembered pick as Settings lists it: `nmos_demo → nmos_demo_hv`, `corner tt → typical`. */
+export function pickText(from: string, to: string): string {
+  const cond = parseConditionPick(from);
+  return cond
+    ? `${cond[0]} ${cond[1]} → ${to || 'no match'}`
+    : `${deviceName(from)} → ${deviceName(to)}`;
 }
 
 /** The process a device belongs to, as its tables spell it. */
 export const labelOf = (f: CharacterizedDevice): string =>
   (f.conditions[0] && pdkOf(f.conditions[0])) || UNDECLARED;
 
-/** The plan asks the designer: some device has several candidates and no remembered pick. */
+/** What a block left in place says: where it stays, and whether its sheet warns of the mix. */
+export const stayText = (s: Plan['stays'][number]): string =>
+  s.warns
+    ? `${s.slot.block} stays on ${s.on}, and its sheet warns that the design mixes processes`
+    : `${s.slot.block} stays on ${s.on}`;
+
+/** The device the active device moves to under `chosen`, the designer's picks by source uid. */
+export const activeTarget = (
+  p: Plan,
+  chosen: ReadonlyMap<string, CharacterizedDevice | undefined>,
+): CharacterizedDevice | undefined => {
+  const r = p.rows.find((x) => x.active);
+  return r && chosen.get(r.source.deviceUid);
+};
+
+/** The plan asks the designer: some device has several candidates and no remembered pick, or a
+ *  condition of the bench names a text value the device entered does not, and no pick is
+ *  remembered for it. */
 export const asks = (p: Plan): boolean =>
-  p.rows.some((r) => r.candidates.length > 1 && !r.remembered);
+  p.rows.some((r) => r.candidates.length > 1 && !r.remembered) ||
+  conditionAsks(
+    p.keys,
+    activeTarget(p, new Map(p.rows.map((r) => [r.source.deviceUid, r.pick]))),
+  ).some((a) => !Object.hasOwn(p.remembered, conditionPickKey(a.dimension, a.value)));
 
 /** Why the switch cannot be made, or `undefined`: the active device has nothing to move to. */
 export function refusal(p: Plan): string | undefined {
@@ -249,10 +396,12 @@ export function bindingFor(row: Row, pick: CharacterizedDevice | undefined, to: 
   );
 }
 
-/** The table the bench makes active on `f`: the one at `key` when `f` holds it, else its
- *  nominal, else its first. */
-export const landing = (f: CharacterizedDevice, key: ConditionKey): DeviceTable =>
-  tableAt(f, key) ?? f.nominal ?? f.conditions[0];
+/** The table the bench makes active on `f`: the one at `key` when `f` holds one table there,
+ *  else `undefined`, and the switch says the active condition has no match. */
+export const landing = (
+  f: CharacterizedDevice,
+  key: ConditionKey | undefined,
+): DeviceTable | undefined => (key ? tableAt(f, key) : undefined);
 
 /** One typed value that lies outside the table that reads it. */
 export interface OutsideValue {

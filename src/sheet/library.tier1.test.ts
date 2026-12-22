@@ -259,7 +259,7 @@ describe('tier1 goldens: Cascode CS amp', () => {
     // Solved, to the search's tolerance: the node plus the cascode's own gate-source voltage is
     // the diode's, and nothing holds the gate.
     expect(Math.abs(res.values.V_x + res.values.vgs - res.values.cb__vgs)).toBeLessThan(1e-6);
-    expect(res.held).toBeUndefined();
+    expect(res.holdValues).toBeUndefined();
     expect(res.nodes?.state).toBe('checked-clean');
   });
 

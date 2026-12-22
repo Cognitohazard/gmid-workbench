@@ -425,7 +425,7 @@
           class="caveat"
           title={[CONTROL_HELP.pickerCaveats, ...c.caveats].join('\n\n')}
           data-caveats
-          >{`⚠ ${c.caveatItems ?? c.caveats.length} ${(c.caveatItems ?? c.caveats.length) === 1 ? 'caveat' : 'caveats'}`}</span
+          >{`≈ ${c.caveatItems ?? c.caveats.length} ${(c.caveatItems ?? c.caveats.length) === 1 ? 'caveat' : 'caveats'}`}</span
         >
       {/if}
     </td>

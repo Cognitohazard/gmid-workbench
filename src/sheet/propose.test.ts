@@ -62,7 +62,7 @@ describe('what the proposal infers, and how sure it is', () => {
     expect(wireOf(p, 'ref', 's')).toBe('gnd');
     expect(wireOf(p, 'ref', 'b')).toBe('gnd');
     expect(p.levels).toEqual([
-      expect.objectContaining({ at: '', wire: 'out', expr: 'V_out', held: 'held' }),
+      expect.objectContaining({ at: '', wire: 'out', expr: 'V_out', as: 'imposed' }),
     ]);
   });
 
@@ -290,15 +290,15 @@ describe('the drafts for library sheets', () => {
     expect(markOf(p, 'inr', 'g')).toBe('unknown');
     // Held: the supply, and the output the application holds — whose current is reported. Not
     // held: the tail node, which the engine solves.
-    expect(p.levels.map((l) => [l.wire, l.expr, l.held])).toEqual([
-      ['out_dc', 'V_out_dc', 'held'],
-      ['vdd', 'VDD', 'held'],
+    expect(p.levels.map((l) => [l.wire, l.expr, l.as])).toEqual([
+      ['out_dc', 'V_out_dc', 'imposed'],
+      ['vdd', 'VDD', 'imposed'],
     ]);
     expect(p.notes).toContain(
-      'node out_dc is held at V_out_dc, and currents arrive and leave there: the check will report ' +
-        'the current at that node, as what an ideal source holding it supplies',
+      'node out_dc has the imposed voltage V_out_dc, and currents arrive and leave there: the check will report ' +
+        'the current at that node, as what an ideal source that imposes it supplies',
     );
-    expect(p.notes.some((n) => n.startsWith('node vdd is held'))).toBe(false);
+    expect(p.notes.some((n) => n.startsWith('node vdd has an imposed voltage'))).toBe(false);
     expect(p.notes.some((n) => n.includes('node tail sits at V_tail, which is derived'))).toBe(
       true,
     );
@@ -314,9 +314,9 @@ describe('the drafts for library sheets', () => {
     expect(wireOf(p, 'casc_p', 's')).toBe('b');
     expect(wireOf(p, 'mir', 'd')).toBe('b');
     expect(wireOf(p, 'casc_p', 'b')).toBe('vdd');
-    const held = Object.fromEntries(p.levels.map((l) => [l.wire, [l.expr, l.held]]));
-    expect(held[wireOf(p, 'casc_n', 'g')]).toEqual(['V_a + casc_n__vgs', 'held-gate']);
-    expect(held[wireOf(p, 'casc_p', 'g')]).toEqual(['V_b - abs(casc_p__vgs)', 'held-gate']);
+    const held = Object.fromEntries(p.levels.map((l) => [l.wire, [l.expr, l.as]]));
+    expect(held[wireOf(p, 'casc_n', 'g')]).toEqual(['V_a + casc_n__vgs', 'ideal-bias']);
+    expect(held[wireOf(p, 'casc_p', 'g')]).toEqual(['V_b - abs(casc_p__vgs)', 'ideal-bias']);
     expect(held.a).toBeUndefined();
     expect(held.b).toBeUndefined();
   });

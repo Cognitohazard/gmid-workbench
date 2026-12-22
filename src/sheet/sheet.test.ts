@@ -22,7 +22,7 @@ import { lookup } from '../lookup';
 import { derivedFallbacks, fallbackMessage } from '../derive';
 import {
   evaluateSheet,
-  heldOutcome,
+  cornerCheckOutcome,
   runSheet,
   validateSheet,
   sweepSheet,
@@ -692,14 +692,14 @@ describe('evaluateSheet — closing a bias loop (solveFor)', () => {
     expect(errors.map((w) => `${w.rule} ${w.location}`)).toEqual(['sheet-param vstar_est']);
     expect(errors[0].message).toMatch(/carries "held", which the engine sets/);
     // Written as false it is still the engine's flag, and still refused by name.
-    const unheld = solving({
+    const unrecorded = solving({
       name: 'vstar_est',
       value: 0.3,
       min: 0.05,
       max: 0.6,
       designConstraint: { lhs: 'vstar_est', rhs: 'vstar_actual', held: false },
     });
-    expect(validateSheet(unheld).some((w) => /carries "held"/.test(w.message))).toBe(true);
+    expect(validateSheet(unrecorded).some((w) => /carries "held"/.test(w.message))).toBe(true);
   });
 
   it('excludes a solved param from the sweepable set', () => {
@@ -2648,7 +2648,7 @@ describe('a device is sized only on a table that carries what its givens use', (
       expect(res.feasible).toBe(true);
     });
 
-    it('at a range end that asks for the missing sweep, the held design has no answer', () => {
+    it('at a range end that asks for the missing sweep, the sized design has no answer', () => {
       // Sized with the tail node at the body, where the table answers. The claimed range then
       // lifts the node: that end asks the table for a body bias it does not carry, so it is
       // neither a pass nor a failure — and the end that stays at the body is still answered.
@@ -2758,7 +2758,7 @@ describe('a device is sized only on a table that carries what its givens use', (
       expect(stepped.values.V_tail).toBeCloseTo(0.31, 5);
     });
 
-    it('gives no answer where a held node would be followed onto a body bias the table lacks', () => {
+    it('gives no answer where an imposed node would be followed onto a body bias the table lacks', () => {
       // A device whose source node is held under its gate: sized with the node at the body, and
       // re-solved at each range end with the gate where the sizing put it. Less current lowers
       // the gate-source voltage, so the node rises — off the one body bias this table was
@@ -2787,7 +2787,7 @@ describe('a device is sized only on a table that carries what its givens use', (
       const solve = end.warnings.filter((w) => w.rule === 'sheet-solve' && w.severity === 'error');
       expect(solve.map((w) => w.message)).toEqual([
         expect.stringMatching(
-          /^held param "X" in \[0\u00a0V, 0\.4\u00a0V\] did not settle: nothing of the range but X = 0\u00a0V could be evaluated, and X \+ vgs - \(\S+\) reads \S+\u00a0\S*V there — the relation does not evaluate above X = 0\u00a0V: given vsb = \S+\u00a0\S*V asks for a body bias the table cannot give/,
+          /^hold param "X" in \[0\u00a0V, 0\.4\u00a0V\] did not settle: nothing of the range but X = 0\u00a0V could be evaluated, and X \+ vgs - \(\S+\) reads \S+\u00a0\S*V there — the relation does not evaluate above X = 0\u00a0V: given vsb = \S+\u00a0\S*V asks for a body bias the table cannot give/,
         ),
       ]);
       expect(end.error).toBe(solve[0].message);
@@ -3816,6 +3816,37 @@ describe('solved params — what the search guarantees', () => {
     expect(Math.abs(res.values.x - root)).toBeLessThanOrEqual(SOLVE_TOL_REL * 4);
   });
 
+  it("resolves a small current in a wide range to its own precision, not the range's", () => {
+    // A current searched from 1 nA to 1 mA with its root at 5 nA. A tolerance of 1e-6 of the span
+    // is 1 nA, a fifth of the root. A range clear of zero is resolved relative to the root, so
+    // each form of the relation lands within 1e-6 of 5 nA, curved or straight.
+    const root = 5e-9;
+    const forms: [string, (x: number) => number][] = [
+      ['x^2', (x) => x * x],
+      ['sqrt(x)', Math.sqrt],
+      ['log(x)', Math.log],
+      ['1e3*x + 1e9*x^2', (x) => 1e3 * x + 1e9 * x * x],
+    ];
+    for (const [expr, f] of forms) {
+      const res = evaluateSheet(one(expr, f(root), 1e-9, 1e-3), dev);
+      expect([expr, res.warnings.filter((w) => w.rule === 'sheet-solve')]).toEqual([expr, []]);
+      expect(Math.abs(res.values.x / root - 1), expr).toBeLessThanOrEqual(SOLVE_TOL_REL);
+    }
+  });
+
+  it('accepts a root that its relation resolves only to its own rounding', () => {
+    // x is 100 fA added to 2 mA, so a step of 1e-6 of x moves the relation by less than one unit
+    // in the last place. Its slope there reads zero. A crossing a few units wide is still the
+    // root, read within the relation's rounding, and never a step that proves no solution.
+    const r = 1e-13;
+    for (let k = -8; k <= 8; k++) {
+      const T = (2e-3 + r) * 1.1 * (1 + k * 1.3e-16);
+      const res = evaluateSheet(one('(2e-3 + x)*1.1', T, 1e-15, 1e-3), dev);
+      expect([k, res.warnings.filter((w) => w.rule === 'sheet-solve')]).toEqual([k, []]);
+      expect([k, res.feasible]).toEqual([k, true]);
+    }
+  });
+
   it('does not read the stored value of a constrained param either', () => {
     // A design constraint is searched from its range alone: any stored value, in the range or
     // outside it, gives the same number to the last bit.
@@ -4525,7 +4556,7 @@ describe('a solve reads only a child whose own solve landed', () => {
     expect(res.solve).toMatchObject({ kind: 'not-settled', why: 'budget' });
     expect(res.withheld).toMatchObject({ X: 'X', c0__X: 'X' });
     expect(res.blocks?.[0]).toMatchObject({ name: 'c0', provides: {}, checks: [] });
-    expect(heldOutcome(res).state).toBe('no-answer');
+    expect(cornerCheckOutcome(res).state).toBe('no-answer');
   });
 
   it('finds the real root where a failed child would have shown it phantom ones', () => {
@@ -4739,7 +4770,7 @@ describe('givens region — the saturation or triode check a device declares', (
   });
 });
 
-describe('operating range — the held design asked at each range end, apart from feasibility', () => {
+describe('operating range — the sized design asked at each range end, apart from feasibility', () => {
   // Mirrors the library's CM idiom: x is the internal node the design constraint solves, y = 2x + 1
   // the produced output, T the typed spec, [T_lo, T_hi] the claimed range the range ends check.
   const mk = (over: Partial<SheetDoc> = {}): SheetDoc => ({
@@ -4951,7 +4982,7 @@ describe('operating range — the held design asked at each range end, apart fro
     expect(alone.complies).toBe(false);
     const loCurve = sw.checks.find((r) => r.id === 'lo@');
     expect(loCurve).toBeDefined();
-    expect(loCurve!.marginPct[2]).toBeLessThan(0); // where the held design stops complying there
+    expect(loCurve!.marginPct[2]).toBeLessThan(0); // where the sized design stops complying there
     expect(loCurve!.marginPct[0]).toBeGreaterThan(0);
   });
 

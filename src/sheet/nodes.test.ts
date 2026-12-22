@@ -22,7 +22,7 @@ import {
   wiringRefusal,
   type WalkRelation,
 } from './nodes';
-import { holdHardware } from './coverage';
+import { cornerCheckDoc } from './coverage';
 import { REFS, sheet, table as libraryTable, twoWayVgs } from './library.fixtures';
 import {
   configEligibility,
@@ -55,7 +55,7 @@ const tie = (from: string, to: string, value: number, name: string, s = {}): Wal
     tie: name,
     label: name,
   });
-/** A held wire: V(w) - V(ref) = level. */
+/** An imposed wire: V(w) - V(ref) = level. */
 const held = (w: string, level: number, s = {}): WalkRelation =>
   relation(w, REF, level, sym(s), {
     kind: RELATION_KINDS.anchor,
@@ -88,7 +88,7 @@ const verdict = (rels: WalkRelation[], s: Map<string, number>) => {
 };
 
 describe('the DC walk: blocks, a canonical basis, reported voltages', () => {
-  it('reads three held nodes claiming one node at 0, 1 and 2 as one block that does not close, in every order', () => {
+  it('reads three imposed nodes claiming one node at 0, 1 and 2 as one block that does not close, in every order', () => {
     // p, q, r held at 0, 1, 2; x tied to each by V(x) - V(.) = 0. Sorted keys: (ref,p) (ref,q)
     // (ref,r) (p,x) (q,x) (r,x). The tree grows from p, the first seed: ref at 0 through (ref,p),
     // x at 0 through (p,x), then q at 1 and r at 2 through their levels. The chords are (q,x) and
@@ -114,7 +114,7 @@ describe('the DC walk: blocks, a canonical basis, reported voltages', () => {
       expect(verdict(order, seeds({ r: 2, q: 1, p: 0 }))).toEqual(first);
   });
 
-  it('keeps held nodes at their authored voltages and trusts a node beyond them through a bridge (a, b, c)', () => {
+  it('keeps imposed nodes at their authored voltages and trusts a node beyond them through a bridge (a, b, c)', () => {
     // Held a = 1, b = 0; a - b = 0.5; c - a = 0.25. Blocks: {ref, a, b} and the bridge {a, c}. From
     // a: ref at -1 (V(a) - V(ref) = 1), b at -0.5 through a - b = 0.5; the chord (ref, b) reads
     // phi(ref) - phi(b) - 0 = -1 + 0.5 = -0.5, so the closure error is 0.5 V. The bridge has no
@@ -155,7 +155,7 @@ describe('the DC walk: blocks, a canonical basis, reported voltages', () => {
       expect(verdict(order, seeds({ x: 0 }))).toEqual(closed);
   });
 
-  it('reports a held node at its authored voltage, and enters the next block from it there', () => {
+  it('reports an imposed node at its authored voltage, and enters the next block from it there', () => {
     // a and b both held at 0, a - b = 7.5 mV: closes (residual 7.5 mV), and b's local potential is
     // -7.5 mV. The bridge c - b = 0.1 starts from b's REPORTED level, 0, so c is at 0.1 V.
     const rels = [
@@ -187,7 +187,7 @@ describe('the DC walk: blocks, a canonical basis, reported voltages', () => {
     expect(bad.tainted).toEqual(['d', 'x']);
   });
 
-  it('reports a group no held node reaches as one floating degree of freedom', () => {
+  it('reports a group no imposed node reaches as one floating degree of freedom', () => {
     const w = dcWalk([held('a', 1), tie('u', 'v', 0.3, 'uv')], seeds({ a: 1 }));
     expect(w.floating).toEqual([['u', 'v']]);
     expect(w.levels.has('u')).toBe(false);
@@ -366,7 +366,7 @@ describe('the inverter with a held input: both gate claims, and the rank count',
     expect(raised.message).toContain('levels.in holds in at 0.7\u00a0V, while gnd, n.gs put it at');
     expect(raised.message).toContain('p.gs states V(in) - V(vdd) =');
     expect(raised.message).toContain(
-      'Held gnd at 0\u00a0V, in at 0.7\u00a0V, vdd at 1.8\u00a0V, disputed by levels.in, p.gs',
+      'Imposed gnd at 0\u00a0V, in at 0.7\u00a0V, vdd at 1.8\u00a0V, disputed by levels.in, p.gs',
     );
     expect(r.nodes!.tainted).toEqual(['out']);
   });
@@ -497,7 +497,7 @@ function follower(solved: boolean): SheetDoc {
   };
 }
 
-describe('the source follower: a held gate, a held drain, a derived source', () => {
+describe('the source follower: an ideal bias, a held drain, a derived source', () => {
   it('reports the conflict with both claims and chooses no value for the source', () => {
     // Canonical tree from gnd: ref at 0, out at vsb = V_in - vgs_est, then in and vdd at their
     // levels. The chord m.gs reads V_in - (V_in - vgs_est) - vgs = vgs_est - vgs; the chord m.ds
@@ -519,7 +519,7 @@ describe('the source follower: a held gate, a held drain, a derived source', () 
     const r = runSheet(follower(true), t);
     expect(r.nodes!.state).toBe('checked-clean');
     expect(r.nodes!.levels.out.level).toBeCloseTo(1.2 - vgsOf(r, 'm'), 5);
-    // Derived from the first held wire, gnd, along the tree edge the body relation is.
+    // Derived from the first imposed wire, gnd, along the tree edge the body relation is.
     expect(r.nodes!.levels.out.via).toEqual(['m.bs']);
     // The row vgs_est - m__vgs is not an identity — it holds because a solve makes it hold — so it
     // is kept, proven, and reported as satisfied.
@@ -594,7 +594,7 @@ describe('the structure gate: a node the wiring states twice', () => {
 
   it('reads the design as written, not as a hold rewrites it', () => {
     // The gate is held at V_in and the device is given vgs = V_in: an identity at the design
-    // point. Where the design is held, its gate voltage comes from the table at the fixed width, so
+    // point. In a corner check, its gate voltage comes from the table at the fixed width, so
     // the same loop reads two statements; the count reads the design as the author wrote it.
     const doc: SheetDoc = {
       title: 'cs',
@@ -927,9 +927,9 @@ describe('the fixed-hardware rewrite keeps the wiring', () => {
     checks: [],
   };
 
-  it('keeps every nodes declaration, and the derived diode survives where the hardware is held', () => {
+  it('keeps every nodes declaration, and the derived diode survives in a corner check', () => {
     const base = evaluateSheet(mirror, t);
-    const held = holdHardware(mirror, base).doc;
+    const held = cornerCheckDoc(mirror, base).doc;
     expect(held.nodes).toEqual(mirror.nodes);
     expect(held.blocks![0].nodes).toEqual(mirror.blocks![0].nodes);
     expect(held.levels).toEqual(mirror.levels);
@@ -940,7 +940,7 @@ describe('the fixed-hardware rewrite keeps the wiring', () => {
       expect(e.state).not.toBe('no-answer');
     }
     // Rewriting the normalized document keeps the flag the wires implied.
-    expect(holdHardware(structuralDiodes(mirror), base).doc.blocks![0].doc!.givens!.diode).toBe(
+    expect(cornerCheckDoc(structuralDiodes(mirror), base).doc.blocks![0].doc!.givens!.diode).toBe(
       true,
     );
   });
@@ -1381,14 +1381,14 @@ describe('levels eligibility and the provenance of one expression', () => {
       'it reads "V_in", which carries no class — say whether it is independent',
     );
     expect(refused('V_mid')).toContain('it reads equation "V_mid"');
-    expect(levelEligibility(doc, '', 'VDD')).toEqual({ kind: 'held' });
-    expect(levelEligibility(doc, '', '1.8')).toEqual({ kind: 'held' });
+    expect(levelEligibility(doc, '', 'VDD')).toEqual({ kind: 'imposed' });
+    expect(levelEligibility(doc, '', '1.8')).toEqual({ kind: 'imposed' });
   });
 
   it('tells VDD from a device quantity a parent connects in, although dcInputs reads the same roots', () => {
     // A producer sized at VDD publishes its vgs; a child's `bias` param is wired to VDD in one
     // document and to producer__vgs in the other. Both rest on VDD alone, but the second crosses a
-    // device on the way, which no held level may.
+    // device on the way, which no imposed level may.
     const producer = leaf('n', { L: '1e-6', id: '1e-5', gm_id: '10', vds: 'vd' }, [['vd', 0.6]]);
     const child: SheetDoc = {
       ...leaf('n', { L: '1e-6', id: '1e-5', gm_id: '10', vds: 'bias' }, [['bias', 0.7]]),
@@ -1403,10 +1403,10 @@ describe('levels eligibility and the provenance of one expression', () => {
     expect(exprProvenance(a, 'c', 'bias').crossings.device).toEqual([]);
     expect(exprProvenance(b, 'c', 'bias').crossings.device).toEqual(['producer']);
     expect(levelEligibility(b, 'c', 'bias').kind).toBe('refused');
-    expect(levelEligibility(a, 'c', 'bias').kind).toBe('held');
+    expect(levelEligibility(a, 'c', 'bias').kind).toBe('imposed');
   });
 
-  it('finds an independent input that only a held node voltage reads', () => {
+  it('finds an independent input that only an imposed voltage reads', () => {
     const doc = base([vparam('V_ref', 0.6)]);
     expect(exprProvenance(doc, '', 'V_ref').roots.independent).toEqual(['V_ref']);
   });
@@ -1424,12 +1424,12 @@ describe('levels eligibility and the provenance of one expression', () => {
       { blocks: [block('casc', casc, { vd: 'VDD - V_a', vs: 'V_a' })] },
     );
     expect(levelEligibility(doc, '', 'V_a + casc__vgs')).toEqual({
-      kind: 'held-gate',
+      kind: 'ideal-bias',
       hold: 'V_a',
       device: 'casc',
     });
     expect(levelEligibility(doc, '', 'V_a+casc__vgs')).toEqual({
-      kind: 'held-gate',
+      kind: 'ideal-bias',
       hold: 'V_a',
       device: 'casc',
     });
@@ -1507,7 +1507,7 @@ describe('what the check raises, counted once', () => {
     expect(r.nodes!.state).toBe('checked-with-findings');
   });
 
-  it('raises a group of nodes no held node reaches', () => {
+  it('raises a group of nodes no imposed node reaches', () => {
     // Two devices stacked on wires p, q, r: no gnd, no level, no port.
     const doc: SheetDoc = {
       title: 'float',
@@ -1880,7 +1880,7 @@ describe('the feedback a sheet says holds a node', () => {
       .filter((w) => w.severity === 'error' && w.location === 'feedback')
       .map((w) => w.message);
 
-  it('accepts a held node and the port the loop drives', () => {
+  it('accepts an imposed node and the port the loop drives', () => {
     expect(doc.feedback).toEqual({ out: 'vinn' });
     expect(errs({ out: 'vinn' })).toEqual([]);
   });
@@ -1892,7 +1892,9 @@ describe('the feedback a sheet says holds a node', () => {
     expect(errs({ out: 'tail' })).toEqual([
       'feedback "out": the loop drives an input, which is one of this sheet\'s ports, got "tail"',
     ]);
-    expect(errs(['out'])).toEqual(['feedback must map each held node to the port the loop drives']);
+    expect(errs(['out'])).toEqual([
+      'feedback must map each imposed node to the port the loop drives',
+    ]);
   });
 
   it('refuses two loops on one input, and a loop that drives the node it holds', () => {

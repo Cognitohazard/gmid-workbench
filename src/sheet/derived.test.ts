@@ -9,7 +9,7 @@ import { evaluateSheet, runSheet, withParams } from './index';
 import { resolvedSheet } from './resolve';
 import { levelEligibility, setReads } from './validate';
 import { legacyFeasible, legacyPointState } from './derived';
-import { causeFits, heldVerdictOf, isComplete, setOf, verdictOf, type Item } from './states';
+import { causeFits, sizedVerdictOf, isComplete, setOf, verdictOf, type Item } from './states';
 import { describe as describeItem, standardProblems, VERDICT_WORDS, verdictText } from './describe';
 import { FINDING_CAUSES } from './items';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -265,7 +265,7 @@ function verdictProblems(res: SheetResult): string[] {
         if (o.cause === 'fails' || failsAt.has([...o.path, o.name].join('.')))
           out.push(`${i.kind} ${i.name} withheld on ${o.name}, which fails`);
   const v = res.verdict;
-  if (v?.verdict === 'undetermined' && !v.failed?.length && !v.held?.length)
+  if (v?.verdict === 'undetermined' && !v.failed?.length && !v.imposed?.length)
     out.push('undetermined with no failed and no held item');
   return out;
 }
@@ -450,7 +450,7 @@ describe('today’s fields equal what the items give', () => {
         },
         twoWayVgs(wideDev),
       ),
-    'a device read beyond its table in a held run': () =>
+    'a device read beyond its table in a corner check': () =>
       evaluateSheet(
         own(1, 'VD', '0', { operatingRange: [{ name: 'hi', set: { VD: '1.3' } }] }),
         wideDev,
@@ -461,7 +461,7 @@ describe('today’s fields equal what the items give', () => {
     it(`at each place that writes it: ${name}`, () => {
       const res = run();
       expectSame(res);
-      // Each case is a failure there: the design's, or the held run's at its range end.
+      // Each case is a failure there: the design's, or the corner check's at its range end.
       expect(res.feasible === false || res.rangeEnds?.[0]?.state === 'no-answer').toBe(true);
     });
 });
@@ -785,46 +785,46 @@ describe('an item that gives no number while what it reads was withheld', () => 
   }, 600_000);
 });
 
-describe('a solved param the run held at a given value', () => {
+describe('a solved param the run imposed at a given value', () => {
   const heldIn = (res: SheetResult, name: string): Item | undefined =>
     res.items?.find((i) => i.kind === 'search' && i.path.length === 0 && i.name === name);
 
   it('is ok, marked held with its value and unchecked relation, and the verdict is undetermined', () => {
     const doc = resolvedSheet(namedEnds(sheet('otas/five-transistor-ota.json')), REFS).doc;
     const free = evaluateSheet(doc, table);
-    const res = evaluateSheet(doc, table, undefined, { pinned: { V_tail: 0.4 } });
+    const res = evaluateSheet(doc, table, undefined, { imposed: { V_tail: 0.4 } });
     expect(heldIn(res, 'V_tail')).toEqual({
       kind: 'search',
       path: [],
       name: 'V_tail',
       status: 'ok',
       attributes: {
-        kind: 'held',
+        kind: 'imposed',
         value: 0.4,
         unit: 'V',
         relation: { lhs: 'CM_in', rhs: 'CM_dc', field: 'designConstraint' },
       },
     });
     expect(res.verdict?.verdict).toBe('undetermined');
-    expect(res.verdict?.held).toEqual([{ kind: 'search', path: [], name: 'V_tail' }]);
+    expect(res.verdict?.imposed).toEqual([{ kind: 'search', path: [], name: 'V_tail' }]);
     // The run that solves it reads no held item.
-    expect(free.verdict?.held).toBeUndefined();
+    expect(free.verdict?.imposed).toBeUndefined();
     expectSame(res);
   });
 
   it('runs each range end with the search held, marks it held there, and reads each undetermined', () => {
     const doc = resolvedSheet(namedEnds(sheet('otas/five-transistor-ota.json')), REFS).doc;
-    const res = evaluateSheet(doc, table, undefined, { pinned: { V_tail: 0.4 } });
+    const res = evaluateSheet(doc, table, undefined, { imposed: { V_tail: 0.4 } });
     expect(res.rangeEnds?.length).toBe(2);
     for (const e of res.rangeEnds ?? []) {
       expect(e.checks.length).toBeGreaterThan(0);
       expect(heldIn({ ...res, items: e.items }, 'V_tail')).toMatchObject({
         status: 'ok',
-        attributes: { kind: 'held', value: 0.4 },
+        attributes: { kind: 'imposed', value: 0.4 },
       });
       expect(e.verdict).toMatchObject({
         verdict: 'undetermined',
-        held: [{ kind: 'search', path: [], name: 'V_tail' }],
+        imposed: [{ kind: 'search', path: [], name: 'V_tail' }],
       });
     }
   });
@@ -840,11 +840,11 @@ describe('a solved param the run held at a given value', () => {
       equations: [],
       checks: [{ id: 'xc', kind: 'spec', lhs: 'x', op: '<=', rhs: '0' }],
     };
-    const res = evaluateSheet(d, dev, undefined, { pinned: { x: 2 } });
+    const res = evaluateSheet(d, dev, undefined, { imposed: { x: 2 } });
     expect(heldIn(res, 'x')?.status).toBe('ok');
     expect(res.verdict).toMatchObject({
       verdict: 'undetermined',
-      held: [{ kind: 'search', name: 'x' }],
+      imposed: [{ kind: 'search', name: 'x' }],
       failed: [{ kind: 'requirement', name: 'xc', cause: { kind: 'fails' } }],
     });
     expectSame(res);
@@ -1509,16 +1509,18 @@ describe('the list of a range end', () => {
       // A finding about one range end is about that end alone: the other end is read as it is.
       for (const e of res.rangeEnds ?? [])
         if (what !== 'range end' || e.name === 'cm-lo')
-          expect({ what, end: e.name, verdict: heldVerdictOf(e.items ?? []).verdict }).not.toEqual({
-            what,
-            end: e.name,
-            verdict: 'compliant',
-          });
+          expect({ what, end: e.name, verdict: sizedVerdictOf(e.items ?? []).verdict }).not.toEqual(
+            {
+              what,
+              end: e.name,
+              verdict: 'compliant',
+            },
+          );
     }
     // The same sheet with no error reads compliant at its ends, so the cases above are not
     // compliant for the error alone.
     const res = run(soft(ota));
-    expect(res.rangeEnds?.map((e) => heldVerdictOf(e.items ?? []).verdict)).toEqual([
+    expect(res.rangeEnds?.map((e) => sizedVerdictOf(e.items ?? []).verdict)).toEqual([
       'compliant',
       'compliant',
     ]);
@@ -1634,7 +1636,7 @@ describe('a range end whose own entry is not well formed, or gives no number', (
     });
 });
 
-describe('a node that cannot be held at the voltage the sheet gives it', () => {
+describe('a node whose voltage the sheet cannot impose', () => {
   it('says why, as validation found it', () => {
     const ota = namedEnds(sheet('otas/five-transistor-ota.json'));
     const doc = {
@@ -1691,7 +1693,7 @@ describe('a node that cannot be held at the voltage the sheet gives it', () => {
       { reason: 'device', device: 'in' },
       { reason: 'class', name: 'gm_id_in', cls: 'unclassified' },
     ]);
-    expect(reasons(ota, '', 'VDD')).toBe('held');
+    expect(reasons(ota, '', 'VDD')).toBe('imposed');
     // A block param its parent overrides from a device's quantity: the device, as the parent
     // names it.
     const mirror = resolvedSheet(sheet('mirrors-bias/cascode-current-mirror.json'), REFS).doc;
@@ -1699,7 +1701,7 @@ describe('a node that cannot be held at the voltage the sheet gives it', () => {
     // A node a hold re-solves: the device whose gate the hold keeps.
     const fvf = resolvedSheet(sheet('multistage/flipped-voltage-follower.json'), REFS).doc;
     expect(reasons(fvf, '', 'V_out')).toEqual([
-      { reason: 'class', name: 'V_out', cls: 'held', device: 'in' },
+      { reason: 'class', name: 'V_out', cls: 'hold', device: 'in' },
     ]);
   });
 });
@@ -1798,7 +1800,7 @@ describe('a wiring fault of a part', () => {
   });
 });
 
-describe('a range end behind a node that cannot be held at its voltage', () => {
+describe('a range end behind a node whose voltage cannot be imposed', () => {
   const endLines = (level: string, assumed = false): readonly string[] => {
     const ota = namedEnds(sheet('otas/five-transistor-ota.json'));
     const doc = {
@@ -1818,15 +1820,15 @@ describe('a range end behind a node that cannot be held at its voltage', () => {
   it('carries the reason, or how many there are', () => {
     expect(endLines('V_tail')).toEqual([
       'Range end cm-lo is not calculated, because the statements of the sheet do not determine one design.',
-      'At the design point, node out cannot be held at V_tail, because the engine solves V_tail.',
+      'At the design point, the sheet cannot impose V_tail on node out, because the engine solves V_tail.',
     ]);
     expect(endLines('V_out_dc + nope + CM_in')).toEqual([
       'Range end cm-lo is not calculated, because the statements of the sheet do not determine one design.',
-      'At the design point, node out cannot be held at V_out_dc + nope + CM_in, for 2 reasons.',
+      'At the design point, the sheet cannot impose V_out_dc + nope + CM_in on node out, for 2 reasons.',
     ]);
     expect(endLines('V_out_dc', true)).toEqual([
       'Range end cm-lo is not calculated, because the statements of the sheet do not determine one design.',
-      'At the design point, node out cannot be held at V_out_dc, because V_out_dc is marked assumed.',
+      'At the design point, the sheet cannot impose V_out_dc on node out, because V_out_dc is marked assumed.',
       'At the design point, V_out_dc is an assumed voltage.',
     ]);
   });
@@ -1846,7 +1848,7 @@ describe('a node voltage that reads a param a range end substitutes', () => {
         operatingRange: [...(ota.operatingRange ?? []), { name: 'vdd-lo', set: { VDD: set } }],
       } as SheetDoc;
       expect(levelEligibility(resolvedSheet(doc, REFS).doc, '', 'VDD'), set).toEqual({
-        kind: 'held',
+        kind: 'imposed',
       });
       const res = runSheet(doc, table, undefined, REFS);
       expect(
@@ -1877,8 +1879,8 @@ describe('a node voltage that reads a value a hold balancing currents solves', (
     expect(item?.status).toBe('failed');
     expect(describeItem(item as Item).lines).toEqual([
       'The statements of the sheet do not determine one design.',
-      'Node out cannot be held at I_bias.',
-      'The node voltage reads I_bias, which the engine calculates again where the design is held, so it is derived.',
+      'The sheet cannot impose I_bias on node out.',
+      'The node voltage reads I_bias, which the engine calculates again in a corner check, so it is derived.',
       'Write the node voltage as a number, or from values marked independent.',
     ]);
   });
@@ -1930,7 +1932,7 @@ describe('a block report carries its own verdict, read as the sheet’s is', () 
 });
 
 describe('the words of the verdicts, from one table', () => {
-  it('gives every design verdict, every held verdict and a verdict not calculated a word', () => {
+  it('gives every design verdict, every sized-design verdict and a verdict not calculated a word', () => {
     const keys: string[] = [
       'feasible',
       'non-compliant',
@@ -1950,10 +1952,10 @@ describe('the words of the verdicts, from one table', () => {
     const lines = verdictText({
       verdict: 'undetermined',
       failed: [],
-      held: [{ kind: 'search', path: [], name: 'V_tail' }],
+      imposed: [{ kind: 'search', path: [], name: 'V_tail' }],
     }).map((l) => l.map((s) => s.text).join(''));
     expect(lines).toEqual([
-      `The verdict is ${VERDICT_WORDS.undetermined}, because V_tail is held and not solved.`,
+      `The verdict is ${VERDICT_WORDS.undetermined}, because V_tail is imposed and not solved.`,
     ]);
   });
 });
@@ -2130,7 +2132,7 @@ describe('a block’s list is the run’s list under its path, so its verdict sa
     }
   });
 
-  it('a block at a range end reads the held design’s verdict, never the design word', () => {
+  it('a block at a range end reads the sized design’s verdict, never the design word', () => {
     const runs = [
       runSheet(namedEnds(sheet('otas/degenerated-differential-pair.json')), table, undefined, REFS),
       runSheet(namedEnds(sheet('otas/gain-boosted-cascode-ota.json')), table, undefined, REFS),
@@ -2141,7 +2143,7 @@ describe('a block’s list is the run’s list under its path, so its verdict sa
         const walk = (bs: readonly SheetBlockReport[] | undefined): void => {
           for (const b of bs ?? []) {
             expect(b.verdict, `${e.name} ${b.name}`).toBeUndefined();
-            if (b.heldVerdict) words.add(b.heldVerdict.verdict);
+            if (b.sizedVerdict) words.add(b.sizedVerdict.verdict);
             walk(b.blocks);
           }
         };
