@@ -35,7 +35,7 @@ import type {
 } from './types';
 import { dcInputs, validateSheet } from './validate';
 import { lineText, verdictText } from './describe';
-import { formatOf } from './nodes';
+import { formatOf, structuralDiodes } from './nodes';
 import {
   evaluateSheet,
   inheritedPolarityWarnings,
@@ -305,8 +305,8 @@ function collectTreeChecks(doc: SheetDoc, prefix: string, into: SheetSweepCheck[
     if (prefix === '' || isHardCheck(r.kind))
       into.push({ id: prefix + r.id, kind: r.kind, marginPct: [] });
   }
-  // The checks the engine adds (a declared region's) are checks of this doc like the authored
-  // ones, so they ride the sweep beside them.
+  // The checks the engine adds (a device's region requirement) are checks of this doc like the
+  // authored ones, so they ride the sweep beside them.
   for (const c of engineChecks(doc.givens))
     into.push({ id: prefix + c.id, kind: c.kind, marginPct: [] });
   // A docless (unresolved-ref) block has no visible checks; the sweep is all-infeasible
@@ -569,7 +569,8 @@ export function sweepOf(
       ? (s.verdict === 'feasible' || s.verdict === 'compliant') && completeAt(s)
       : !blocked && s.feasible;
   const checks: SheetSweepCheck[] = [];
-  collectTreeChecks(r.doc, '', checks);
+  // Read as the evaluation reads it: a device its wires connect as a diode has no region check.
+  collectTreeChecks(structuralDiodes(r.doc), '', checks);
   // Each range end rides the sweep as ONE aggregate curve: the sized design's worst hard-check
   // margin there, per sample — where along this knob the design stops complying at that end. It
   // is a compliance curve and never moves `feasible`. Held in a parallel array

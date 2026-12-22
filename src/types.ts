@@ -185,8 +185,8 @@ export interface EntryAbout {
  *  simplification the engine does not evaluate yet; an expression that reads a value that is not
  *  typed; a simplification that would read a device declared in triode at its own gate voltage; a
  *  pair of quantities that does not size a device; givens that state no drain voltage; a flag that
- *  is not true or false; a region that is neither saturation nor triode; a region on a device that
- *  is diode-connected. */
+ *  is not true or false; a region that is not saturation, triode or none; a region on a device that
+ *  is diode-connected; a name that belongs to a check the engine adds. */
 export type EntryProblem =
   | 'not-a-number'
   | 'unknown-name'
@@ -203,7 +203,8 @@ export type EntryProblem =
   | 'no-drain'
   | 'flag'
   | 'region'
-  | 'diode';
+  | 'diode'
+  | 'reserved';
 
 /** The problems of the netlist check that name the wires or devices they are about. */
 export type NetlistProblem =

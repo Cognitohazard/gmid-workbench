@@ -580,32 +580,54 @@ export interface SheetGivens {
    */
   diode?: boolean;
   /**
-   * The region the device is meant to operate in. Declaring one adds a physical check with the id
-   * `region` to the device's own check results: `abs(vds) >= vdsat` for `saturation`, and
-   * `abs(vds) <= vdsat` for `triode` (a switch), with `vds` the drain-source voltage the device was
-   * sized at and `vdsat` the sizing's own. It gates like an authored physical check, and reads
-   * `na` on a table with no `vdsat` column. Not allowed beside `diode: true`, where the drain is
-   * the gate and the question does not arise.
+   * The region the device must operate in: `saturation`, `triode` (a switch), or `none` for no
+   * requirement. A device whose givens leave it out must be in saturation. The requirement is a
+   * physical check with the id `region` among the device's own check results: `abs(vds) >= vdsat`
+   * for saturation and `abs(vds) <= vdsat` for triode, with `vds` the drain-source voltage the
+   * device was sized at and `vdsat` the sizing's own. It gates like an authored physical check, and reads
+   * `na` on a table with no `vdsat` column. A diode-connected device has no such check and may not
+   * state saturation or triode, because its drain is its gate (see regionRequirement).
    */
-  region?: Region;
+  region?: Region | 'none';
 }
 
-/** The regions a device may declare (see SheetGivens.region). */
+/** The regions of operation a device may be required to stay in (see SheetGivens.region). */
 export type Region = 'saturation' | 'triode';
-export const REGIONS: ReadonlySet<string> = new Set<Region>(['saturation', 'triode']);
+/** The words `region` may be written as: a region, or `none` for no requirement. */
+export const REGIONS: ReadonlySet<string> = new Set<Region | 'none'>([
+  'saturation',
+  'triode',
+  'none',
+]);
 
-/** The id of the check a declared region adds to its device (see SheetGivens.region). */
+/** The id of the check that a device's region requirement adds to it (see SheetGivens.region). */
 export const REGION_CHECK_ID = 'region';
 
 /**
+ * The region a device must operate in, and whether the sheet left it to the default, which is
+ * saturation. Undefined where nothing is required: no device, `region: "none"`, or a
+ * diode-connected device that states no region. The one reading of `region` that the evaluation,
+ * the sweep, the result's items and validation share. Give it the givens with a diode connection
+ * the wires make already stated (structuralDiodes). A word that validation refuses is returned as
+ * written, so that its check reads `na` and never passes.
+ */
+export function regionRequirement(
+  givens: SheetGivens | undefined,
+): { region: Region; byDefault: boolean } | undefined {
+  if (!givens || givens.region === 'none') return undefined;
+  if (givens.region !== undefined) return { region: givens.region, byDefault: false };
+  return givens.diode === true ? undefined : { region: 'saturation', byDefault: true };
+}
+
+/**
  * The checks the engine adds to a sheet's own beside the authored ones, from its givens: today the
- * region check, where a region is declared. Each is a physical check of that sheet, so it gates,
- * sweeps and complies like an authored one, and its id is reserved — an authored check may not
- * take it, because results are keyed by id. The one list the evaluation, the sweep's check
+ * region check, where the device has a region requirement. Each is a physical check of that sheet,
+ * so it gates, sweeps and complies like an authored one, and its id is reserved — an authored check
+ * may not take it, because results are keyed by id. The one list the evaluation, the sweep's check
  * collection and validation read.
  */
 export function engineChecks(givens: SheetGivens | undefined): { id: string; kind: CheckKind }[] {
-  return givens?.region !== undefined ? [{ id: REGION_CHECK_ID, kind: 'physical' }] : [];
+  return regionRequirement(givens) ? [{ id: REGION_CHECK_ID, kind: 'physical' }] : [];
 }
 
 /** The bias axes the givens may declare — every namespace sweep axis except the inversion
@@ -1756,6 +1778,9 @@ export interface CheckResult {
   rawMargin: number;
   status: CheckStatus;
   detail?: string;
+  /** The sheet does not state this requirement: it is the default region of a device, saturation
+   *  (see regionRequirement). A reader is told so wherever the check decides the result. */
+  byDefault?: true;
 }
 
 /**

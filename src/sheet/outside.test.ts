@@ -72,10 +72,15 @@ describe('a read beyond the table at the design point', () => {
     // What reads no device is still evaluated and shown.
     expect(res.values.room).toBeCloseTo(0.5, 12);
     expect(res.checks.find((c) => c.id === 'room-spec')?.status).toBe('pass');
-    expect(res.checks.find((c) => c.id === 'gain-spec')?.status).toBe('na');
-    // What waits on the device is one line, not a finding for each.
+    for (const id of ['gain-spec', 'region'])
+      expect(res.checks.find((c) => c.id === id)).toMatchObject({
+        status: 'na',
+        detail: 'Not calculated, because the device of this sheet is outside its table.',
+      });
+    // What waits on the device is one line, not a finding for each: the gain, its requirement and
+    // the saturation that the engine requires.
     expect(res.warnings.filter((w) => w.rule === 'sheet-follow-on').map((w) => w.message)).toEqual([
-      '1 value and 1 requirement are not calculated, because the device of this sheet is outside ' +
+      '1 value and 2 requirements are not calculated, because the device of this sheet is outside ' +
         'its table.',
     ]);
   });

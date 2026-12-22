@@ -387,26 +387,46 @@ loop, so close it with a solved parameter (see [Closing a bias loop](#closing-a-
 
 ### The region (`region`)
 
-A device that must stay in saturation — or a switch that must stay in triode — can say so:
+A device must operate in saturation, unless its givens say otherwise. A switch, for example, must
+stay in triode:
 
 ```json
-{ "L": "L", "id": "I_bias", "gm_id": "gm_id", "vds": "V_out - V_x", "region": "saturation" }
+{ "L": "L", "id": "I_on", "gm_id": "gm_id", "vds": "V_out - V_in", "region": "triode" }
 ```
 
-`region` is `"saturation"` or `"triode"`, a word rather than an expression. It adds one check to
-the device's own results, with the id `region` and the kind `physical`: `abs(vds) >= vdsat` in
-saturation and `abs(vds) <= vdsat` in triode, where `vds` is the drain-source voltage the givens
-state — a value the table holds, since a device asked beyond its table is not sized and the check
-reads `na` — and `vdsat` is the sizing's own. It gates feasibility, has a margin, can be the binding or limiting
-check, rides sweeps, and is asked again at every range end and process condition, exactly as an
-authored physical check would. A stated voltage that points against the table's own `vds` axis —
-a negative `vds` on a table whose axis holds no negative value, or a positive one on a signed-PMOS
-export — is the device with drain and source the other way round, which the table does not
-characterize: it is a read beyond the table, the device is not sized, and the check reads `na`
-with the point unanswered. On a table with no `vdsat` column it reads `na`, which a hard check
-fails closed on: the design reads infeasible until the table carries the column. Validation
-refuses any other word, a `region` beside `diode: true` (the drain is the gate, so the question
-does not arise), and an authored check with the id `region` on a device that declares one.
+`region` is a word, not an expression:
+
+| `region` | What the engine checks |
+|-|-|
+| absent, or `"saturation"` | `abs(vds) >= vdsat` |
+| `"triode"` | `abs(vds) <= vdsat` |
+| `"none"` | nothing, because the design works in either region |
+
+The check is one of the device's own results, with the id `region` and the kind `physical`. It is in
+the result also when the sheet does not write `region`. Here `vds` is the drain-source voltage that
+the givens state, and `vdsat` comes from the table at the operating point of the device. The check
+decides feasibility and has a margin, exactly as an authored physical check does. It can be the
+binding or the limiting check. A sweep traces it, and the engine tests it again at every range end
+and at every condition.
+
+Sometimes the check fails, or gives no number, on a sheet that states no region. The result then says
+that saturation is the default, and names the key that changes it. So a sheet that omits `region`
+never gets a different verdict without the reason.
+
+The check gives no number, and reads `na`, in these cases:
+
+- The table has no `vdsat` column. The verdict is then undetermined, unless a different requirement
+  fails. Load a table that has the column, or write `"region": "none"`.
+- The device is not sized. This includes a stated `vds` that the table does not hold. It also includes
+  a `vds` that points against the table's own `vds` axis. Examples are a negative `vds` on a table
+  whose axis holds no negative value, and a positive one on a signed PMOS export. The drain and the
+  source are then the other way round, and the table does not characterize that device.
+
+A diode-connected device has no region check, because its drain is its gate. This holds for
+`diode: true` and for nodes that put the gate on the drain. Validation refuses `"saturation"` and
+`"triode"` on such a device. It also refuses any word that is not in the table above. The id `region`
+belongs to the engine wherever it adds the check, so validation refuses an authored check with that
+id on the same sheet.
 
 ## Equations (`equations`)
 
@@ -2549,9 +2569,9 @@ silently repairs one.
    silently adopted. Backstop: a bias is read where it was declared, or where its default puts
    it, or not at all — on a table that does not sweep that axis and was not taken at that
    value, a declared bias refuses the device with the reason and an undeclared `vsb` fails the
-   sizing until it is declared, never sized on the table as it stands. Where a device must stay
-   in saturation — or, as a switch, in triode — say so with `region` in its givens, and the engine
-   adds the `vds`-against-`vdsat` physical check to that device (see *The region*).
+   sizing until it is declared, never sized on the table as it stands. The engine checks that each
+   device stays in saturation. Where a device is a switch, or can work in either region, say so with
+   `region` in its givens (see *The region*).
 2. **Name internal nodes as parameters and write every `vds` as a subtraction of nodes.**
    Node form makes branch sums checkable and inconsistencies expressible. A source sitting
    above the bulk means `vsb` is declared from the same node that sets the source — body
@@ -2695,7 +2715,8 @@ voltage; `vsb = 0` is also what a table with no `vsb` column is read as. The net
 drain on node `out`, imposed at `V_ds`, the gate on the input port `in`, and the source and body
 on ground, so the wiring check confirms that the drain voltage the sizing read is the voltage the
 sheet holds node `out` at. The two physical checks
-enforce a physical `gm/ID` ceiling and a saturation-headroom floor. The spec check holds the
+enforce a physical `gm/ID` ceiling and a saturation-headroom floor. The engine adds a third, `region`,
+which checks that the device is in saturation at `V_ds`. The spec check holds the
 input noise under target. The advisory check compares the *actual* GBW — which includes the sized
 `cgg` loading — against the target, so it reports how much the gate capacitance eats the
 bandwidth without ever blocking feasibility. Sweeping `gm_id` traces every check's margin and

@@ -970,13 +970,13 @@ test('design sheet: an imported solveFor survives import and reload (not silentl
   await addSheet(page);
   await pickSheet(page, 'Solved bias loop');
   const sheet = page.locator('.sheet').first();
-  await expect(sheet.locator('.srules tr.st-pass')).toHaveCount(1);
+  await expect(sheet.locator('.srules tr.st-pass[data-check="loop-closed"]')).toHaveCount(1);
   await expect(sheet.locator('.srules tr.st-fail')).toHaveCount(0);
 
   // And again after a reload, which restores the sheet from persisted state.
   await page.reload();
   const after = page.locator('.sheet').first();
-  await expect(after.locator('.srules tr.st-pass')).toHaveCount(1);
+  await expect(after.locator('.srules tr.st-pass[data-check="loop-closed"]')).toHaveCount(1);
   await expect(after.locator('.srules tr.st-fail')).toHaveCount(0);
 
   expect(errors).toEqual([]);
@@ -2463,9 +2463,10 @@ test('design sheet: a solved param whose search fails shows no number, nor does 
   await addSheet(page);
   await pickSheet(page, 'Failed search');
   const sheet = page.locator('.sheet').first();
-  // The check that reads nothing withheld is evaluated; the one that reads z is neither pass nor
-  // fail.
-  await expect(sheet.locator('.srules tr.st-pass')).toHaveCount(1);
+  // The check that reads nothing withheld is evaluated, and so is the region check that the engine
+  // adds to the device; the one that reads z is neither pass nor fail.
+  await expect(sheet.locator('.srules tr.st-pass[data-check="upos"]')).toHaveCount(1);
+  await expect(sheet.locator('.srules tr.st-pass[data-check="region"]')).toHaveCount(1);
   await expect(sheet.locator('.srules tr.st-fail')).toHaveCount(0);
   await expect(sheet.locator('.srules tr.st-na')).toHaveCount(1);
   // The solved field shows no number, and neither do the equations that read it: they read

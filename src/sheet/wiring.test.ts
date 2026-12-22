@@ -1985,7 +1985,9 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
       ),
       block(
         'sink',
-        leaf('n', { L: '0.5e-6', id: 'Id', gm_id: '10', vds: 'vd' }, [
+        // These tests are about where the node is found, which may be too low for the sink to stay
+        // in saturation.
+        leaf('n', { L: '0.5e-6', id: 'Id', gm_id: '10', vds: 'vd', region: 'none' }, [
           ['Id', 1e-5],
           ['vd', 0.5],
         ]),
@@ -2274,13 +2276,25 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
   it('bounds a node under a gate only by what holds it there, never by where a moving neighbour sat', () => {
     // Two stacked followers: `u` is the source of `top`, `l` the source of `m`, both solved. The
     // range end lowers both gates, and both nodes fall far below where the design point put them;
-    // each is bounded by where the other can land — its own range — and finds its root.
+    // each is bounded by where the other can land — its own range — and finds its root. That low,
+    // the devices leave saturation, which this test allows.
     const nl = (vsb: boolean) =>
-      leaf('n', { L: '0.5e-6', id: 'Id', gm_id: '10', vds: 'vd', ...(vsb ? { vsb: 'vs' } : {}) }, [
-        ['Id', 1e-5],
-        ['vd', 0.5],
-        ['vs', 0.2],
-      ]);
+      leaf(
+        'n',
+        {
+          L: '0.5e-6',
+          id: 'Id',
+          gm_id: '10',
+          vds: 'vd',
+          region: 'none',
+          ...(vsb ? { vsb: 'vs' } : {}),
+        },
+        [
+          ['Id', 1e-5],
+          ['vd', 0.5],
+          ['vs', 0.2],
+        ],
+      );
     const stacked: SheetDoc = {
       title: 'two stacked followers',
       polarity: 'n',

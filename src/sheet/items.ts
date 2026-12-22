@@ -17,6 +17,7 @@ import {
   OWN_DEVICE,
   PROVIDE_SEP,
   REGION_CHECK_ID,
+  regionRequirement,
   unfoundIn,
   withoutRestated,
   type CheckResult,
@@ -409,6 +410,7 @@ export function itemsOf(doc: SheetDoc, res: SheetResult): Item[] {
     }
     if (r.status === 'fail') {
       const [lhs, op, rhs] = splitCheckText(r.text, r.op);
+      const required = r.id === REGION_CHECK_ID ? regionRequirement(doc.givens) : undefined;
       out.push({
         kind: 'requirement',
         path: [],
@@ -417,9 +419,13 @@ export function itemsOf(doc: SheetDoc, res: SheetResult): Item[] {
         cause: failsCause({
           ...r,
           text: { lhs, op, rhs },
-          // The check a declared region adds compares two voltages of the device.
-          ...(r.id === REGION_CHECK_ID && isRegion(doc.givens?.region)
-            ? { unit: 'V', region: doc.givens.region }
+          // The check of a region requirement compares two voltages of the device.
+          ...(required && isRegion(required.region)
+            ? {
+                unit: 'V',
+                region: required.region,
+                ...(r.byDefault ? { regionByDefault: true as const } : {}),
+              }
             : {
                 unit: checkUnit(doc, {
                   lhs,
@@ -431,9 +437,9 @@ export function itemsOf(doc: SheetDoc, res: SheetResult): Item[] {
       });
       continue;
     }
-    // A check that gave no number. The check a declared region adds reads the device.
+    // A check that gave no number. The check of a region requirement reads the device.
     const check = doc.checks.find((c) => c.id === r.id);
-    const region = r.id === REGION_CHECK_ID && doc.givens?.region !== undefined;
+    const region = r.id === REGION_CHECK_ID && regionRequirement(doc.givens) !== undefined;
     const ref: ItemRef = { kind: 'requirement', path: [], name: r.id };
     out.push(
       region
@@ -726,10 +732,10 @@ function equationCause(
 }
 
 /** Why a check gives no number: which side gave none; where a side reads a name that no entry
- *  declares, that name; and for the check a declared region adds, what left it without two
+ *  declares, that name; and for the check of a region requirement, what left it without two
  *  numbers. */
 function requirementCause(
-  r: { id: string; lhsValue: number; rhsValue: number; detail?: string },
+  r: { id: string; lhsValue: number; rhsValue: number; detail?: string; byDefault?: true },
   doc: SheetDoc,
   sized: boolean,
   reading: Reading,
@@ -743,12 +749,13 @@ function requirementCause(
     rhs: check ? reading.undeclared(check.rhs) : undefined,
   };
   const undeclared = sides.lhs ?? sides.rhs;
-  // The check a declared region adds: what left it without two numbers.
+  // The check of a region requirement: what left it without two numbers.
   const region =
-    r.id === REGION_CHECK_ID && doc.givens?.region !== undefined
+    r.id === REGION_CHECK_ID && regionRequirement(doc.givens) !== undefined
       ? {
           device: OWN_DEVICE,
           missing: !sized ? ('device' as const) : !l ? ('vds' as const) : ('vdsat' as const),
+          ...(r.byDefault ? { byDefault: true as const } : {}),
         }
       : undefined;
   const failing = check ? [...(l ? [] : [check.lhs]), ...(rr ? [] : [check.rhs])] : [];
@@ -1463,15 +1470,16 @@ export function withValidation(
   };
 }
 
-/** The checks with the reason each one that gives no number has none, in its item's words. The check
- *  a declared region adds keeps its own reason, which names what the engine could not read. */
+/** The checks with the reason each one that gives no number has none, in its item's words. A region
+ *  check that the engine cannot test keeps its own reason, which names what it could not read. */
 export const withReasons = (
   checks: readonly CheckResult[],
   items: readonly Item[],
 ): CheckResult[] =>
   checks.map((r) => {
-    if (r.status !== 'na' || r.id === REGION_CHECK_ID) return r;
+    if (r.status !== 'na') return r;
     const i = items.find((x) => x.kind === 'requirement' && !x.path.length && x.name === r.id);
+    if (r.id === REGION_CHECK_ID && i?.status !== 'withheld') return r;
     return i && i.status !== 'ok' ? { ...r, detail: rowReason(i, items) } : r;
   });
 

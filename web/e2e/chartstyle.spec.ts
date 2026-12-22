@@ -4,8 +4,10 @@ import {
   confirmImport,
   curves,
   loadDemo,
+  overlayTable,
   pickQuantity,
   pickSheet,
+  selectTable,
   addSheet,
   sheetTab,
 } from './helpers';
@@ -128,45 +130,195 @@ test('viewer: a fifth length opens a second chart, and a length keeps its hue wh
   const p0 = page.locator('.grid .panel').first();
   const slots = p0.locator('[data-slots]');
   const chip = (label: string) => slots.locator('.schip', { hasText: label });
-  // Six lengths: the first four are drawn, one to each slot of one chart.
+  // Six lengths: four of them, spread from the shortest to the longest, one to each slot of one
+  // chart.
   await expect(p0.locator('canvas')).toHaveCount(1);
   await expect(chip('180\u00a0nm')).toHaveAttribute('data-slot', '0');
-  await expect(chip('500\u00a0nm')).toHaveAttribute('data-slot', '3');
-  await expect(chip('1\u00a0µm')).toHaveAttribute('aria-pressed', 'false');
+  await expect(chip('350\u00a0nm')).toHaveAttribute('data-slot', '1');
+  await expect(chip('1\u00a0µm')).toHaveAttribute('data-slot', '2');
+  await expect(chip('2\u00a0µm')).toHaveAttribute('data-slot', '3');
+  await expect(chip('250\u00a0nm')).toHaveAttribute('aria-pressed', 'false');
   await expect(slots).toContainText('4 of 4 slots used: a fifth L opens a second chart');
   // A fifth length opens a second chart; a sixth joins it.
-  await chip('1\u00a0µm').click();
-  await expect(chip('1\u00a0µm')).toHaveAttribute('data-slot', '4');
+  await chip('250\u00a0nm').click();
+  await expect(chip('250\u00a0nm')).toHaveAttribute('data-slot', '4');
   await expect(p0.locator('canvas')).toHaveCount(2);
-  await chip('2\u00a0µm').click();
-  await expect(chip('2\u00a0µm')).toHaveAttribute('data-slot', '5');
+  await chip('500\u00a0nm').click();
+  await expect(chip('500\u00a0nm')).toHaveAttribute('data-slot', '5');
 
   // Switching the second length off empties its slot and repaints no other.
-  await chip('250\u00a0nm').click();
-  await expect(chip('250\u00a0nm')).toHaveAttribute('aria-pressed', 'false');
-  await expect(chip('350\u00a0nm')).toHaveAttribute('data-slot', '2');
-  await expect(chip('2\u00a0µm')).toHaveAttribute('data-slot', '5');
-  await expect.poll(() => curves(p0)).not.toContain('L = 250\u00a0nm');
+  await chip('350\u00a0nm').click();
+  await expect(chip('350\u00a0nm')).toHaveAttribute('aria-pressed', 'false');
+  await expect(chip('1\u00a0µm')).toHaveAttribute('data-slot', '2');
+  await expect(chip('500\u00a0nm')).toHaveAttribute('data-slot', '5');
+  await expect.poll(() => curves(p0)).not.toContain('L = 350\u00a0nm');
   // Switching the fifth and sixth off closes the second chart.
-  await chip('1\u00a0µm').click();
-  await chip('2\u00a0µm').click();
+  await chip('250\u00a0nm').click();
+  await chip('500\u00a0nm').click();
   await expect(p0.locator('canvas')).toHaveCount(1);
   // A length switched back on takes the first empty slot, in the first chart.
-  await chip('2\u00a0µm').click();
-  await expect(chip('2\u00a0µm')).toHaveAttribute('data-slot', '1');
+  await chip('500\u00a0nm').click();
+  await expect(chip('500\u00a0nm')).toHaveAttribute('data-slot', '1');
   await expect(p0.locator('canvas')).toHaveCount(1);
-  await expect(chip('2\u00a0µm').locator('.sw line')).toHaveAttribute('stroke', 'var(--s2)');
+  await expect(chip('500\u00a0nm').locator('.sw line')).toHaveAttribute('stroke', 'var(--s2)');
 
   // The choice is kept with the panel across a reload.
   await page.reload();
-  await expect(chip('2\u00a0µm')).toHaveAttribute('data-slot', '1', { timeout: 15_000 });
-  await expect(chip('250\u00a0nm')).toHaveAttribute('aria-pressed', 'false');
+  await expect(chip('500\u00a0nm')).toHaveAttribute('data-slot', '1', { timeout: 15_000 });
+  await expect(chip('350\u00a0nm')).toHaveAttribute('aria-pressed', 'false');
   // The last length on cannot be switched off.
-  await chip('2\u00a0µm').click();
-  await chip('350\u00a0nm').click();
   await chip('500\u00a0nm').click();
+  await chip('1\u00a0µm').click();
+  await chip('2\u00a0µm').click();
   await expect(chip('180\u00a0nm')).toHaveAttribute('aria-disabled', 'true');
   expect(errors).toEqual([]);
+});
+
+test('viewer: thirteen lengths open on four, each other one has a button, and eight fill the charts', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-many-l.mostab.csv');
+  await confirmImport(page);
+  const p0 = page.locator('.grid .panel').first();
+  const slots = p0.locator('[data-slots]');
+  const chips = slots.locator('.schip');
+  await expect(chips).toHaveCount(13);
+  // Four lengths evenly spaced by logarithm, on stored lengths.
+  await expect(slots.locator('.schip.on')).toHaveText([
+    '150\u00a0nm',
+    '400\u00a0nm',
+    '1\u00a0µm',
+    '2\u00a0µm',
+  ]);
+  await expect(p0.locator('canvas')).toHaveCount(1);
+  await expect(p0.locator('.cbar')).toHaveCount(0);
+  // A wrapped row of buttons starts under the first button, not under the label.
+  await page.setViewportSize({ width: 400, height: 900 });
+  const lefts = await chips.evaluateAll((els) => {
+    const at = els.map((e) => e.getBoundingClientRect());
+    return at.filter((b, i) => i === 0 || b.top > at[i - 1].top + 5).map((b) => Math.round(b.left));
+  });
+  expect(lefts.length).toBeGreaterThan(1);
+  expect(new Set(lefts).size).toBe(1);
+  // With two charts the buttons are grouped by chart, in order of length inside each group, also
+  // where a length took a place that another left.
+  await chips.filter({ hasText: '400\u00a0nm' }).click();
+  await chips.filter({ hasText: '1.4\u00a0µm' }).click();
+  await chips.filter({ hasText: '165\u00a0nm' }).click();
+  await expect(slots.locator('[data-chip-section="chart 1"] .schip')).toHaveText([
+    '150\u00a0nm',
+    '1\u00a0µm',
+    '1.4\u00a0µm',
+    '2\u00a0µm',
+  ]);
+  // With eight on, one line says why the others cannot be used, and each of them points at it.
+  for (const l of ['180\u00a0nm', '220\u00a0nm', '250\u00a0nm'])
+    await chips.filter({ hasText: l }).click();
+  await expect(p0.locator('canvas')).toHaveCount(2);
+  const why = 'all 8 curves are in use: hide one to show another';
+  await expect(p0.getByText(why)).toHaveCount(1);
+  const off = slots.locator('.schip:not(.on)');
+  await expect(off).toHaveCount(5);
+  for (let i = 0; i < 5; i++) {
+    await expect(off.nth(i)).toHaveAttribute('aria-disabled', 'true');
+    await expect(off.nth(i)).toHaveAccessibleDescription(why);
+    await expect(off.nth(i)).not.toHaveAttribute('title');
+  }
+});
+
+test('viewer: all lengths at once take a logarithmic colour scale, and the choice is kept', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-many-l.mostab.csv');
+  await confirmImport(page);
+  const p0 = page.locator('.grid .panel').first();
+  const view = p0.locator('.plegend button');
+  await expect(view).toHaveText('all curves');
+  // The button's other name does not push the panel's actions onto a second row, on any chart.
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const rows = () =>
+    page.locator('.grid .ptools').evaluateAll((els) => els.map((e) => e.clientHeight));
+  const before = await rows();
+  for (const b of await page.locator('.grid .plegend button').all()) await b.click();
+  expect(await rows()).toEqual(before);
+  await expect(view).toHaveText('pick curves');
+  await expect(p0.locator('[data-slots]')).toHaveCount(0);
+  await expect(p0.locator('.cbar .clabel')).toHaveText('L, log');
+  await expect(p0.locator('.pfoot')).toContainText('color = L, log');
+  // One stored length is named beside the bar, at its place on the logarithmic scale.
+  await expect(p0.locator('.cbar .cmid')).toHaveText('560\u00a0nm');
+  const [bar, mid] = await Promise.all(
+    ['.cstrip', '.cmid'].map((c) => p0.locator(`.cbar ${c}`).boundingBox()),
+  );
+  const at = (bar!.y + bar!.height - (mid!.y + mid!.height / 2)) / bar!.height;
+  expect(at).toBeCloseTo(Math.log(0.56 / 0.15) / Math.log(2 / 0.15), 1);
+  await page.reload();
+  await expect(view).toHaveText('pick curves', { timeout: 15_000 });
+  await view.click();
+  await expect(p0.locator('[data-slots] .schip.on')).toHaveCount(4);
+});
+
+test('viewer: an overlay is drawn for the lengths that are on, and hidden on the colour scale', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page
+    .locator('.load input[type=file]')
+    .setInputFiles([
+      'e2e/fixtures/demo-many-l.mostab.csv',
+      'e2e/fixtures/demo-many-l-ss.mostab.csv',
+    ]);
+  await confirmImport(page);
+  await selectTable(page, 'nmos_many', 'tt');
+  await overlayTable(page, 'nmos_many', 'ss@-40');
+  await page.keyboard.press('Escape');
+  const p0 = page.locator('.grid .panel').first();
+  // The view and the four lengths stay; each length now has a line for each condition.
+  await expect(p0.locator('[data-slots] .schip.on')).toHaveCount(4);
+  await expect(p0.locator('[data-chart-key] > span')).toHaveCount(8);
+  await expect(p0.locator('[data-chart-key]')).toContainText('ss');
+  await expect(p0.locator('[data-overlay-hidden]')).toHaveCount(0);
+  const view = p0.locator('.plegend button');
+  await view.click();
+  await expect(p0.locator('[data-overlay-hidden]')).toHaveText(
+    '! The color scale shows one table, so the overlay is hidden. Pick curves to show it.',
+  );
+  // The heading, which the exported image repeats, does not claim the overlay either.
+  await expect(p0.locator('.pslice')).not.toContainText('overlaid');
+  // In the table view, too, the note reads whole.
+  await p0.getByRole('button', { name: 'table', exact: true }).click();
+  await expect(p0.locator('.ptable')).toBeVisible();
+  const cut = await p0
+    .locator('[data-overlay-hidden]')
+    .evaluate((e) => e.scrollHeight - e.clientHeight);
+  expect(cut).toBeLessThanOrEqual(1);
+  await p0.getByRole('button', { name: 'chart', exact: true }).click();
+  await view.click();
+  await expect(p0.locator('[data-chart-key] > span')).toHaveCount(8);
+  await expect(p0.locator('.pslice')).toContainText('+ 1 overlaid');
+});
+
+test('viewer: a ticked table with no curve at the lengths that are on is named', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page
+    .locator('.load input[type=file]')
+    .setInputFiles(['e2e/fixtures/demo-many-l.mostab.csv', 'e2e/fixtures/demo-coarse.mostab.csv']);
+  await confirmImport(page);
+  await selectTable(page, 'nmos_many');
+  await overlayTable(page, 'nmos_demo');
+  await page.keyboard.press('Escape');
+  const p0 = page.locator('.grid .panel').first();
+  const note = p0.locator('[data-overlay-undrawn]');
+  // The demo device shares 1 µm and 2 µm with the four lengths the chart opens on.
+  await expect(p0.locator('[data-chart-key] > span')).toHaveCount(6);
+  await expect(note).toHaveCount(0);
+  for (const l of ['1\u00a0µm', '2\u00a0µm'])
+    await p0.locator('[data-slots] .schip.on', { hasText: l }).click();
+  await expect(note).toHaveText('! nmos_demo has no curve at the L values that are on.');
 });
 
 test('margin chart: lines styled by check kind, and the span the engine could not calculate is hatched', async ({
@@ -330,14 +482,13 @@ test('viewer: a length switch names the chart it is drawn in, or would open', as
   const chip = (label: string) => slots.locator('.schip', { hasText: label });
   await expect(chip('180\u00a0nm')).toHaveAttribute('title', /drawn in chart 1/);
   // With four on, a fifth would open the second chart.
-  await expect(chip('1\u00a0µm')).toHaveAttribute('title', /click to draw it in chart 2/);
-  await chip('1\u00a0µm').click();
-  await expect(chip('1\u00a0µm')).toHaveAttribute('title', /drawn in chart 2/);
+  await expect(chip('250\u00a0nm')).toHaveAttribute('title', /click to draw it in chart 2/);
+  await chip('250\u00a0nm').click();
+  await expect(chip('250\u00a0nm')).toHaveAttribute('title', /drawn in chart 2/);
   // With the first chart's lengths all off, the one chart shown is chart 1.
-  for (const l of ['180\u00a0nm', '250\u00a0nm', '350\u00a0nm', '500\u00a0nm'])
-    await chip(l).click();
+  for (const l of ['180\u00a0nm', '350\u00a0nm', '1\u00a0µm', '2\u00a0µm']) await chip(l).click();
   await expect(page.locator('.grid .panel').first().locator('canvas')).toHaveCount(1);
-  await expect(chip('1\u00a0µm')).toHaveAttribute('title', /drawn in chart 1/);
+  await expect(chip('250\u00a0nm')).toHaveAttribute('title', /drawn in chart 1/);
 });
 
 test('viewer: the png export carries a header band, the axis titles and the charts together', async ({
@@ -347,7 +498,7 @@ test('viewer: the png export carries a header band, the axis titles and the char
   await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-six-l.mostab.csv');
   await confirmImport(page);
   const p0 = page.locator('.grid .panel').first();
-  await p0.locator('[data-slots] .schip', { hasText: '1\u00a0µm' }).click();
+  await p0.locator('[data-slots] .schip', { hasText: '250\u00a0nm' }).click();
   await expect(p0.locator('canvas')).toHaveCount(2);
   const charts = (await p0.locator('.charts').boundingBox())!;
   const [download] = await Promise.all([
@@ -591,7 +742,8 @@ function gmSheet(
           { name: 'Ib', value: 1e-5, min: 2e-6, max: 5e-5, unit: 'A' },
           ...checks.map((c) => ({ name: 'lim_' + c.n, value: c.g, unit: 'S', role: 'spec' })),
         ],
-        givens: { L: 'L', id: 'Ib', gm_id: '12', vds: '0.9' },
+        // No region requirement, so the chart draws the checks below and no other.
+        givens: { L: 'L', id: 'Ib', gm_id: '12', vds: '0.9', region: 'none' },
         nodes: { d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
         levels: { out: '0.9' },
         ports: ['in'],
@@ -801,7 +953,8 @@ test('margin chart: where the names fall back to the key, the key says each clip
           { name: 'Ib', value: 1e-5, min: 2e-6, max: 5e-5, unit: 'A' },
           ...checks.map((c) => ({ name: 'lim_' + c.n, value: c.g, unit: 'S', role: 'spec' })),
         ],
-        givens: { L: 'L', id: 'Ib', gm_id: '12', vds: '0.9' },
+        // No region requirement, so the chart draws the checks below and no other.
+        givens: { L: 'L', id: 'Ib', gm_id: '12', vds: '0.9', region: 'none' },
         nodes: { d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
         levels: { out: '0.9' },
         ports: ['in'],

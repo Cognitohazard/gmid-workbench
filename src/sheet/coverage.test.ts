@@ -1203,7 +1203,7 @@ describe('compliance is only asked of a design that exists', () => {
 
   it('leaves a skipped range end out of the checks a caller can name', () => {
     const res = evaluateSheet(unreachable(0.5), dev);
-    expect([...treeCheckResults(res).keys()]).toEqual(['node-floor']);
+    expect([...treeCheckResults(res).keys()]).toEqual(['node-floor', 'region']);
   });
 
   it('draws no range-end failure on a sweep where compliance was never checked', () => {

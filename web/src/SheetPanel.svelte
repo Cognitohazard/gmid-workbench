@@ -105,6 +105,8 @@
     type CharacterizedDevice,
     bindDeclaredPolarity,
     pdkOf,
+    defaultRegionText,
+    isDefaultRegion,
     describe as describeItem,
     failsBrief,
     tightestBrief,
@@ -879,6 +881,8 @@
     if (!v) return [];
     // The panel names the verdict itself, in its lead word, so the core's lines come without it.
     const lines: Line[] = [...verdictText(v, [], { lead: false })];
+    /** For a requirement that the sheet does not state, where it comes from and what changes it. */
+    const origins: Line[] = [];
     /** Whether a line already names this item. */
     const names = (f: ItemRef) =>
       lines.some((l) =>
@@ -907,6 +911,7 @@
         item.kind === 'requirement'
       ) {
         lines.push(failsBrief(item.cause.data, item, (x) => checkSideText(rr.doc, item.name, x)));
+        if (isDefaultRegion(item.cause)) origins.push(...defaultRegionText(item, item.cause));
         continue;
       }
       const text = findingLines(describeItem(item, [], { end: f.end }));
@@ -915,13 +920,16 @@
       // name links to the card.
       if (f.path.length && !parentSaysWhy(f)) {
         if (!names(f) && text.length) lines.push(text[0]);
+        if (item.status === 'failed' && isDefaultRegion(item.cause))
+          origins.push(...defaultRegionText(item, item.cause));
         continue;
       }
       lines.push(...text);
       // A finding's first line says what happened; the lines after it are its detail.
       for (const l of text.slice(1)) DETAIL.add(l);
     }
-    return distinct(lines);
+    for (const l of origins) DETAIL.add(l);
+    return distinct([...lines, ...origins]);
   };
   const reasonLines = $derived(
     reasonOf(promptedVerdict(shownVerdict), result?.items, result?.rangeEnds),
@@ -2739,8 +2747,13 @@
   // Author check notes by id (a CheckResult carries no note — the physical-meaning note lives on
   // the authored SheetCheck). Top-level result.checks are cfg.checks in order, then the checks the
   // engine adds (engineChecks), whose ids an authored check may not take — so the id lookup is
-  // exact, and an engine check simply has no note.
+  // exact, and an engine check has no authored note.
   const checkNote = $derived(new Map(cfg.checks.map((r) => [r.id, r.note])));
+  // A check that the sheet does not state is explained in its author's place.
+  const noteOf = (r: CheckResult): string | undefined =>
+    r.byDefault
+      ? defaultRegionText({ kind: 'requirement', path: [], name: r.id }).map(lineText).join(' ')
+      : checkNote.get(r.id);
   const checkWhy = $derived(new Map(cfg.checks.map((r) => [r.id, r.justification])));
   // A check row's tooltip carries the check-SPECIFIC bits (its authored physical-meaning note and
   // any eval detail); the generic kind/amber/na explanations live on their own elements via
@@ -2754,7 +2767,7 @@
   function checkTitle(r: CheckResult, childChecks?: readonly SheetCheck[]): string {
     const own = childChecks?.find((a) => a.id === r.id);
     const parts: string[] = [];
-    const note = childChecks ? own?.note : checkNote.get(r.id);
+    const note = childChecks ? own?.note : noteOf(r);
     if (note) parts.push(note);
     const why = childChecks ? own?.justification : checkWhy.get(r.id);
     if (why) parts.push(`why: ${why}`);
@@ -4336,7 +4349,7 @@
                         ></tr
                       >
                       {#each rows as r}
-                        {@const note = checkNote.get(r.id)}
+                        {@const note = noteOf(r)}
                         {@const w = worstByCheck?.get(r.id)}
                         {@const worstFails = w !== undefined && w.marginPct < 0}
                         <!-- Over several corners the mark follows the worst case: a check that holds

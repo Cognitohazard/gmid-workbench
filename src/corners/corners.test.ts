@@ -1544,11 +1544,12 @@ describe('runCondition', () => {
     // range. At a condition where every gate voltage carries a quarter of the current, no
     // characterized gate voltage reaches 20 µA at that width (the table tops out near 12 µA).
     // The table does not show the transistor fails there — only that it stops short — so the
-    // point is a read beyond the table: no answer, with the record of what was asked.
+    // point is a read beyond the table: no answer, with the record of what was asked. Biased that
+    // hard, the device is in triode at 0.5 V, which this design allows.
     const quarter = retag(scaleQuantities(dev, { id: 0.25, gm: 0.25 }), 'ss', -40);
     const doc: SheetDoc = {
       ...gainDoc(0),
-      givens: { L: 'L', gm_id: '4', id: '2e-5', vds: '0.5' },
+      givens: { L: 'L', gm_id: '4', id: '2e-5', vds: '0.5', region: 'none' },
     };
     const [tt, ss] = runConditions(
       doc,
