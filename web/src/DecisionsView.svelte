@@ -69,7 +69,7 @@
       >
     </div>
     <p class="scap">
-      Each cell gives how many percent a result moves when the decision above it is 1&nbsp;% larger.
+      Each cell gives how many percent a result moves when the choice above it is 1&nbsp;% larger.
       The design is sized and solved again for every cell.
       {#if dropped.length}<span data-dropped
           >There is no column for {andList(dropped)}. The sensitivity table gives the reason.</span

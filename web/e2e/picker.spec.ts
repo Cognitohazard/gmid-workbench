@@ -323,10 +323,10 @@ test('topology picker: a result that rests on an assumption is marked, and its t
   await expect(marked.first()).toHaveAttribute('title', /at 27\u00a0°C \(assumed\)/);
 
   // The coarse grid leaves a node of some sheets unsolved. No requirement fails there, so
-  // the margin cell shows a dash, and its tooltip sends the reader to the reason beside it.
+  // the margin cell shows a dash, and its tooltip gives the smallest margin and its requirement.
   await expect(
-    pk.locator('tr.row td.mar[title^="This margin is not shown"]').first(),
-  ).toHaveAttribute('title', /The column “What limits it” gives the reason/);
+    pk.locator('tr.row td.mar[title^="No requirement fails at this point."]').first(),
+  ).toHaveAttribute('title', /The smallest margin is \+?[\d.]+\s%, at .+\.$/);
 
   expect(errors).toEqual([]);
 });

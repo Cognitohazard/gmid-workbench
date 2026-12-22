@@ -294,11 +294,10 @@ describe('the search', () => {
     // The WHOLE disclosure, pinned verbatim. A `toContain` on the check name would pass on a
     // cause that reads as a design property, which is the exact failure this golden exists to
     // catch: the stop has to come first, with the limit that caused it, and the requirement has
-    // to be labelled as read at the last point the search reached.
+    // to be labelled as read at the point where the search stands.
     expect(c.cause).toBe(
-      "The limit of 20 evaluations ended the search before it tried a value other than the sheet's " +
-        'own. At the last point searched, gain is 31.9\u00a0dB, and the requirement is at least ' +
-        '46.02\u00a0dB. Raise the limit, or relax the requirement.',
+      "The search stopped at its limit of 20 evaluations. With the sheet's own choices, gain fails: " +
+        'it is 31.9\u00a0dB, and at least 46.02\u00a0dB is required. Raise its limit in the solver settings.',
     );
   });
 
@@ -312,11 +311,12 @@ describe('the search', () => {
     expect(c.verdict).toBe('did-not-close');
     expect(c.budgetExhausted).toBe(true);
     expect(c.evals).toBe(8); // 1 screening + one 7-point scan, no ranking
-    expect(c.cause).toContain(
-      'The search stopped after 8 evaluations, because the next step would pass its limit of 8.',
+    // Moving to the best sample takes one evaluation more, so the numbers are still those of the
+    // sheet's own choices, and the text says so.
+    expect(c.knobs).toEqual({});
+    expect(c.cause).toMatch(
+      /^The search stopped at its limit of 8 evaluations\. With the sheet's own choices, gain fails: /,
     );
-    // A scan DID happen here, so the wording of a search that tried nothing would be false.
-    expect(c.cause).not.toContain('ended the search before');
   });
 
   // The wall-clock half of the budget contract. An injected counting clock is as deterministic
@@ -339,7 +339,7 @@ describe('the search', () => {
     expect(c.budget.msBudget).toBe(10);
     expect(c.elapsedMs).toBeGreaterThan(0);
     // The limit that ended it is the one named: the time, with 200 evaluations still allowed.
-    expect(c.cause).toMatch(/^The search stopped at its time limit of 10\u00a0ms, after /);
+    expect(c.cause).toMatch(/^The search stopped at its time limit of 10\u00a0ms\. /);
     expect(c.cause).not.toContain('200');
     // The clock stopped it well inside the evaluation cap — the two budgets are independent,
     // and whichever trips first ends the search.
@@ -370,9 +370,8 @@ describe('the search', () => {
     expect(withClock.verdict).toBe('did-not-close');
     expect(withClock.budgetExhausted).toBe(true);
     expect(withClock.cause).toMatch(
-      /^The search stopped at its time limit of 60\u00a0ms, after \d+ evaluations\. /,
+      /^The search stopped at its time limit of 60\u00a0ms\. .*, offset fails: it is /,
     );
-    expect(withClock.cause).toContain('At the last point searched, offset is ');
     // Not "cannot close": the same sheet and the same spec close when the clock is not the
     // thing bounding the search.
     expect(withClock.evals).toBeLessThan(withEvals.evals);
@@ -396,8 +395,7 @@ describe('the search', () => {
     expect(looser.worstMargin?.id).toBe('swing');
     expect(looser.worstMargin?.marginPct).toBeCloseTo(-0.0575, 3);
     for (const c of [tight, looser]) {
-      expect(c.cause).toMatch(/^The search stopped after \d+ evaluations, because /);
-      expect(c.cause).toContain('At the last point searched, ');
+      expect(c.cause).toMatch(/^The search stopped at its limit of \d+ evaluations\. There, /);
       const hand = runSheet(
         withParams(sheet('otas/telescopic-cascode-ota.json'), c.knobs),
         table,
@@ -416,10 +414,8 @@ describe('the search', () => {
     const c = pick('stages/cascode-cs-amp.json', {});
     expect(c.verdict).toBe('did-not-close');
     expect(c.budgetExhausted).toBe(false);
-    expect(c.cause).toContain('The search stopped at its limit of 8 rounds.');
-    expect(c.cause).toContain('At the last point searched, gain is ');
     expect(c.cause).toMatch(
-      /Open the sheet to continue from this point, or relax the requirement\.$/,
+      /^The search stopped at its limit of 8 rounds\. There, gain fails: it is .* is required\. Open the sheet to continue from this point\.$/,
     );
     // The search got the gain within a few percent of closing without reaching it — a
     // statement about this search, and about nothing else.
@@ -612,9 +608,44 @@ describe('the search', () => {
     );
     expect(c.verdict).toBe('could-not-be-searched');
     expect(c.cause).toBe(
-      'The sheet has no design choice with a range to search. impossible is 1\u00a0V, and the ' +
-        'requirement is at most 20\u00a0mV.',
+      "The sheet has no design choice with a range to search. With the sheet's own choices, " +
+        'impossible fails: it is 1\u00a0V, and at most 20\u00a0mV is required. Give a choice a range.',
     );
+  });
+
+  // A miss smaller than the digits shown would read as two equal numbers.
+  it('adds the margin where both sides of a failing requirement print the same', () => {
+    const doc: SheetDoc = {
+      title: 'near',
+      polarity: 'n',
+      params: [{ name: 'A', value: 0.99998, role: 'spec' }],
+      equations: [],
+      checks: [{ id: 'c1', kind: 'spec', lhs: 'A', op: '>=', rhs: '1' }],
+    };
+    const c = pickTopology({}, { path: 'synthetic/near', doc }, table, undefined, {});
+    expect(c.cause).toContain('c1 fails: it is 1, and at least 1 is required. The margin is ');
+    expect(c.cause).toMatch(/The margin is \u22120\.002\u00a0%\./);
+  });
+
+  // A cell has room for one cause and one fix. A supply too low for the sheets gives the longest
+  // reasons: a set of searches where nothing evaluates, and stacks of blocks that do not fit.
+  it('keeps each reason to one cause and one fix, and says where to read the rest', () => {
+    const at = (file: string) => pick(file, { VDD: 0.5 }, 60);
+    const set = at('otas/five-transistor-ota.json');
+    expect(set.cause).toBe(
+      'The constraint of V_tail gives no number at any value that the engine tried. ' +
+        'Open the sheet for the full reason.',
+    );
+    // A requirement of a block has the block's own label, and both of its sides.
+    const stack = at('multistage/fd-telescopic-ota.json');
+    expect(stack.bindingCheck?.id).toBe('cbp.stack-fits');
+    expect(stack.cause).toMatch(
+      / stack above ground of cbp fails: it is \u2212633\.3\u00a0mV, and at least 0\u00a0V is required\. /,
+    );
+    for (const c of [set, stack, at('otas/folded-cascode-ota.json')]) {
+      expect(c.cause!.length).toBeLessThan(280);
+      expect(c.cause).toMatch(/ Open the sheet for the full reason\.$/);
+    }
   });
 
   // The distinct third verdict. This sheet is infeasible with NO failing check anywhere: its solve

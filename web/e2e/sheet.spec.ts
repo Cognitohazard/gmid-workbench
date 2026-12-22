@@ -1828,11 +1828,12 @@ test('design sheet: a sweep that stops on an error is named, and the message goe
   await expect(sp.locator('[data-busy]')).toHaveCount(0);
   await sheetTab(sp, 'sweep');
   await sp.locator('.swsel select').selectOption('gm_id_in');
-  const said = sp.getByText(
-    'The sweep stopped on an error in the app. Change a value, or reload the page, to run it ' +
-      'again. The error reads “out of memory”.',
+  // A calculation that stopped is an error of its own, apart from the warnings of the sheet.
+  const said = sp.locator('.banner.err[data-stopped]');
+  await expect(said).toHaveText(
+    /The sweep stopped on an error in the app: “out of memory”\. Change a value or reload the page to run it again\.$/,
   );
-  await expect(said).toBeVisible();
+  await expect(sp.locator('[data-warnings]')).not.toContainText('stopped on an error');
   await expect(sp.locator('[data-sweeping]')).toHaveCount(0);
   await expect(sp.locator('[data-busy]')).toHaveCount(0);
   // It is asked for once: the failure does not start it again.

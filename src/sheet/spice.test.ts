@@ -118,7 +118,7 @@ describe('sizedNetlist', () => {
     const net = sizedNetlist(doc, res);
     expect(net.circuit).toBe(false);
     expect(net.noCircuit).toBe(
-      'The sheet says that it is not a circuit, because its nodes are none. Give its nodes to ' +
+      'The sheet is declared as not a circuit (nodes: none). Give its nodes to ' +
         'write a netlist.',
     );
     expect(net.devices).toEqual([]);

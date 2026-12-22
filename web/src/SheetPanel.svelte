@@ -313,15 +313,16 @@
     sens: 'The sensitivity readout',
     props: 'The readout of the device properties',
   };
-  /** The jobs that stopped before they gave an answer, each as the sentences shown with the
-   *  warnings. An entry stays until a job of its kind answers, or is no longer asked for. */
+  /** The jobs that stopped before they gave an answer, each as the sentences of its line in the
+   *  error banner. An entry stays until a job of its kind answers, or is no longer asked for. */
   let jobErrors = $state.raw<Partial<Record<PanelJob, string>>>({});
   const failed = (kind: PanelJob, e: string): void => {
     jobErrors = {
       ...untrack(() => jobErrors),
-      [kind]: `${JOB_WORDS[kind]} stopped on an error in the app. Change a value, or reload the page, to run it again. The error reads “${e}”.`,
+      [kind]: `${JOB_WORDS[kind]} stopped on an error in the app: “${e}”. Change a value or reload the page to run it again.`,
     };
   };
+  const stoppedLines = $derived(Object.values(jobErrors));
   const answered = (kind: PanelJob): void =>
     untrack(() => {
       if (!(kind in jobErrors)) return;
@@ -444,11 +445,7 @@
 
   // Onboarding hints lead the same list the diagnostics land in — they are the likeliest cause of
   // the diagnostics below them, and they already name the remedy.
-  const warnLines = $derived.by((): string[] => [
-    ...Object.values(jobErrors),
-    ...signHints,
-    ...shownWarnings,
-  ]);
+  const warnLines = $derived.by((): string[] => [...signHints, ...shownWarnings]);
 
   // Onboarding guard: a child bound to a signed-PMOS table while its companion
   // `<child>_sign` param still reads +1 is the most common dead-on-arrival state for
@@ -4199,6 +4196,16 @@
         {#each pointLines(refRun, refRun.points[0]) as l, k (k)}
           <p class="sissue">{@render line(l)}</p>
         {/each}
+      </div>
+    {/if}
+    <!-- A calculation that stopped is an action that failed, not a problem of the sheet: it has a
+       banner of its own, before the sheet's warnings. -->
+    {#if stoppedLines.length}
+      <div class="banner err sstopped" role="alert" data-stopped>
+        <span class="g fail" aria-hidden="true">✗</span>
+        <div class="swarnlist">
+          {#each stoppedLines as l (l)}<p>{l}</p>{/each}
+        </div>
       </div>
     {/if}
     <!-- What went wrong around the sheet: unresolved references, a block bound to a device of the

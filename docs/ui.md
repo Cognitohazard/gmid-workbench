@@ -675,10 +675,12 @@ You can also sort by current. Feasible sheets then come first, and each group is
 quiescent current. A sheet that reads fewer than two of your fields, or none when you give one,
 answers a different question. So it goes in a separate table, and it is not ranked.
 
-The column "What limits it" gives its reason in this order: what ended the search, the requirement
-at the last point searched, then what to change. The end of the search comes first, because the
+The column "What limits it" gives its reason in this order: what ended the search, one requirement
+that fails at the point it reached, then one fix. The end of the search comes first, because the
 numbers after it belong to that point and move when the limit moves. Where no requirement fails,
-the reason is the sheet's own, as its panel gives it, and the margin cell shows a dash.
+the reason is the sheet's own, and the margin cell shows a dash. A reason of the sheet takes at most
+220 characters. A longer one is cut to one cause and one fix, and ends with "Open the sheet for the
+full reason." The cell shows three lines until you click it.
 
 ### Banners and prompts
 
@@ -689,7 +691,9 @@ reports:
 - `warn` reports a problem in the sheet for you to fix, for example a reference that does not
   resolve or a finding about the wiring.
 - `err` reports an action that failed, that the app refused, or that cannot be undone. Examples are
-  a failed import, a refused SPICE export and the confirmation before you delete everything.
+  a failed import, a refused SPICE export and the confirmation before you delete everything. A run,
+  a sweep, a map or a readout that stops on an error in the app is such an action. Its banner comes
+  before the warnings of the sheet, and goes when a calculation of that kind gives an answer.
 
 A switch to a different process moves each device to a device of the same polarity in that process
 (`processswitch.ts`). The match uses the polarity, because device names differ between processes.

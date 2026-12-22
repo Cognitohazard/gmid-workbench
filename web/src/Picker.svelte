@@ -318,7 +318,7 @@
   /** How the search went, beside the engine's verdict on the point it stopped at. */
   const SEARCH: Record<PickerVerdict, string> = {
     closed: 'search closed',
-    'did-not-close': 'search did not close; verdict at the last point searched',
+    'did-not-close': 'search did not close; verdict at the point it reached',
     'could-not-be-searched': 'not searched',
   };
   function searchText(c: PickerCandidate): string {
@@ -366,7 +366,7 @@
     const at = checkName(c.path, c.worstMargin.id);
     if (marginSpeaksFor(c)) return `worst hard-check margin at this point: ${at}`;
     // No requirement fails here, so the margin of one that passes says nothing about the reason.
-    return `This margin is not shown, because no requirement fails at this point. The smallest margin is ${pct(c.worstMargin.marginPct)}, at ${at}. The column “What limits it” gives the reason that the sheet has no ${VERDICT_WORDS.feasible} design.`;
+    return `No requirement fails at this point. The smallest margin is ${pct(c.worstMargin.marginPct)}, at ${at}.`;
   }
 
   /** Quiescent current, qualified when the back-off ended on the author's slider floor: that
@@ -473,7 +473,7 @@
     </td>
     <td class="mar" title={marginTitle(c)}>{margin(c)}</td>
     <td class="why">
-      <!-- Two lines until clicked; a click opens the whole of it in place, and closes it again. -->
+      <!-- Three lines until clicked; a click opens the whole of it in place, and closes it again. -->
       <button
         type="button"
         class="clamp"
@@ -595,8 +595,9 @@
         class="btn primary pbtn"
         use:disabledWhy={nominalTable
           ? null
-          : (twice ??
-            'designate a nominal condition first, from the Conditions chips in the header')}
+          : twice
+            ? 'more than one table claims the nominal condition'
+            : 'designate a nominal condition first, from the Conditions chips in the header'}
         onclick={run}
         >Search {total} sheets{#if nominalTable}{` at ${conditionText(nominalTable)}`}{/if}</button
       >
@@ -613,8 +614,7 @@
   </div>
   {#each crashed as c (c.path)}
     <p class="fail">
-      The search of {titleAt(c.path)} stopped on an error in the app, so it has no row. The error reads
-      “{c.why}”.
+      The search of {titleAt(c.path)} stopped on an error in the app: “{c.why}”. Search again.
     </p>
   {/each}
   {#each unsearched as u (u.path)}
@@ -879,13 +879,13 @@
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
   }
-  /* The cause runs long (it names every fact that applies): two lines, and the whole of it when
-     the text is clicked. A button with its chrome reset, so it reads as the text it is. */
+  /* Three lines, enough for what ended the search and the requirement that fails, and the whole
+     text when it is clicked. A button with its chrome reset, so it reads as the text it is. */
   .res .why .clamp {
     display: -webkit-box;
     -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
     overflow: hidden;
     max-width: 20rem;
     padding: 0;

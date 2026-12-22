@@ -180,7 +180,7 @@ function whyNoCircuit(doc: SheetDoc): string {
   if (formatOf(doc) !== 2)
     return 'The sheet is not in format version 2, so it states no wiring. Add its wiring in that format.';
   return doc.nodes === 'none'
-    ? 'The sheet says that it is not a circuit, because its nodes are none. Give its nodes to write a netlist.'
+    ? 'The sheet is declared as not a circuit (nodes: none). Give its nodes to write a netlist.'
     : 'The run gives no wiring for this sheet. Correct the errors of the run, or give the nodes of the sheet.';
 }
 
