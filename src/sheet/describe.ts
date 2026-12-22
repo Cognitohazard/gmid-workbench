@@ -5,12 +5,11 @@
 import type { AxisGap, LevelRefusal, NetlistAbout, OutsideTable, PlacementFault } from '../types';
 import { OP_SELECTORS } from '../device';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
-import { UNIT_SPACE, withMinus } from '../units';
+import { UNIT_SPACE, andList, withMinus } from '../units';
 import { apartText, marginText, quantityText, sideText } from './quantity';
 
 export { marginText, quantityText, rangeText, residualText } from './quantity';
 import {
-  andList,
   AXES_LOCATION,
   FORMAT_VERSION,
   SIMPLIFICATION_NAMES,

@@ -201,23 +201,6 @@ export function sheetFormat(raw: unknown): {
   };
 }
 
-/** The first document of a raw parsed tree — the top, or a child embedded below it — in a format
- *  this app does not read: the refusal sentence, naming the block path of a child. Undefined when
- *  every document is in a format this app reads. For an import, which refuses the whole tree. */
-export function unreadFormatIn(raw: unknown, path = '', depth = 0): string | undefined {
-  if (!isObject(raw)) return undefined;
-  if (formatOf(raw) === 'unknown')
-    return `${path ? `block "${path}": ` : ''}${unreadFormat(raw.formatVersion)}`;
-  if (depth > MAX_BLOCK_DEPTH || !Array.isArray(raw.blocks)) return undefined;
-  for (const b of raw.blocks) {
-    if (!isObject(b)) continue;
-    const name = typeof b.name === 'string' ? b.name : '?';
-    const found = unreadFormatIn(b.doc, childPath(path, name), depth + 1);
-    if (found) return found;
-  }
-  return undefined;
-}
-
 /** How a script drafts the netlist a sheet written without one needs: named in the messages that
  *  ask for it, since the app itself has no control that does it. */
 const MIGRATION_HINT =

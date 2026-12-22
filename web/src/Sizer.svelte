@@ -13,6 +13,7 @@
     noiseSource,
     formatEng,
     formatQuantity,
+    UNIT_SPACE,
     parseEng,
     parseSI,
     type DeviceTable,
@@ -527,7 +528,20 @@
   // silently anyway, and the readout must never claim an operating point the table
   // cannot represent (type 2 V on a 1.8 V table and every number would be the
   // 1.8 V answer labeled "2 V").
-  let biasNote = $state<string | null>(null);
+  let biasClamp = $state<{ axis: string; typed: number; at: number } | null>(null);
+  /** Said only while the bias sits where the clamp put it, on a table that ends there: a slider moves
+   *  the bias too, and the next table can hold the value. */
+  const biasNote = $derived.by((): string | null => {
+    if (!biasClamp || sharedBias[biasClamp.axis] !== biasClamp.at) return null;
+    const { axis, typed, at } = biasClamp;
+    const held = device.grid.axes.find((a) => a.name === axis)?.values;
+    if (!held || (typed >= held[0] && typed <= held[held.length - 1])) return null;
+    const unit = axisUnit(axis);
+    return (
+      `${axis} = ${formatQuantity(typed, unit)} is outside the table. The transistor is read at ` +
+      `${axis} = ${formatQuantity(at, unit)}, where the table ends.`
+    );
+  });
   function setBiasField(axis: string, el: HTMLInputElement): void {
     const unit = axisUnit(axis);
     const reason =
@@ -542,12 +556,11 @@
     if (v !== undefined && Number.isFinite(v) && ax) {
       const c = Math.min(Math.max(v, ax.values[0]), ax.values[ax.values.length - 1]);
       // A clamp must be SAID, not just snapped — the field changing under the cursor
-      // is easy to miss, and every readout below now answers at the clamped point.
-      biasNote =
-        c !== v
-          ? `${axis} = ${formatQuantity(v, axisUnit(axis))} is outside the table — clamped to ${formatQuantity(c, axisUnit(axis))}`
-          : null;
-      sharedBias[axis] = c;
+      // is easy to miss, and every readout below now answers at the clamped point. Committing the
+      // value that the field was snapped to, as it reads there, keeps the note.
+      const same = biasClamp?.axis === axis && Math.abs(v - biasClamp.at) < 1e-9;
+      if (!same) biasClamp = c !== v ? { axis, typed: v, at: c } : null;
+      sharedBias[axis] = same && biasClamp ? biasClamp.at : c;
       el.value = fieldText(c, unit);
     } else el.value = fieldText(sharedBias[axis] ?? 0, unit);
   }
@@ -653,6 +666,10 @@
             ),
           ]
         : []),
+      // What the panel says about these numbers goes with them.
+      ...[...r.warnings, ...(biasNote ? [biasNote] : [])].map(
+        (w) => `# warning: ${w.replaceAll(UNIT_SPACE, ' ')}`,
+      ),
     ];
     copyText(rows.join('\n'), (on) => (copied = on));
   }
@@ -808,7 +825,9 @@
           {/each}
         </div>
         {#if biasNote}
-          <ul class="warns bnote"><li>{biasNote}</li></ul>
+          <ul class="warns bnote">
+            <li>{@html markNames(biasNote, [biasClamp?.axis ?? ''], [])}</li>
+          </ul>
         {/if}
       {/if}
     </div>

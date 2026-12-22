@@ -8,6 +8,7 @@ import {
   DEFAULT_SETTINGS,
   PICKER_EVAL_BUDGET,
   PICKER_MS_BUDGET,
+  SETTINGS_LIMITS,
   changedSettings,
   settingValue,
   settingsFrom,
@@ -38,6 +39,13 @@ export function solverSettings(): Settings {
 /** The settings that differ from their defaults, in display order. */
 export function changedSolverSettings(): (keyof Settings)[] {
   return changedSettings(store.settings);
+}
+
+/** Why a setting cannot take this value: the limit it lies past, or undefined where it can. */
+export function settingRefusal(key: keyof Settings, value: number): string | undefined {
+  const { min, max } = SETTINGS_LIMITS[key];
+  if (value < min) return `the lowest value is ${settingText(key, min)}`;
+  return value > max ? `the highest value is ${settingText(key, max)}` : undefined;
 }
 
 /** Set one setting, held to its limits (settingValue). */
@@ -112,6 +120,14 @@ function persistBudget(): void {
 /** The picker's per-sheet bounds in force. */
 export function pickerBudget(): PickerBudget {
   return { ...budget.value };
+}
+
+/** Why a picker bound cannot take this value, or undefined where it can. */
+export function pickerBudgetRefusal(key: keyof PickerBudget, value: number): string | undefined {
+  const { floor, unit } = PICKER_BUDGET_HELP[key];
+  return value < floor
+    ? `the lowest value is ${settingNumber(floor)}${unit ? ` ${unit}` : ''}`
+    : undefined;
 }
 
 /** Set one picker bound; a value below its floor, or not a number, is ignored. */

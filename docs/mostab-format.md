@@ -309,6 +309,9 @@ importer's QA pass warns (it never edits data) when:
 - |vgs| exceeds 100 V — the axis is probably in mV, not V;
 - the stored `gm` disagrees grossly with a finite difference of `id` along `vgs`;
 - `id` is non-monotonic in `vgs`, or `gamma` is outside a plausible range;
+- `gds` does not fall at any step of `vds` at a length (rule `gds-never-falls`, as information).
+  In a real transistor it falls, so the column is probably wrong, or it comes from a simple model
+  with a constant `gds`;
 - the stored `sth` gives a noise factor γ outside [0.01, 100] at the table's full-drive point
   (the shortest length, the largest |`vgs`| and |`vds`|, `vsb` = 0) — a unit error, since real
   devices span about 0.2 to 10 there (rule `noise-factor`). γ is the `gamma` definition above,
@@ -327,8 +330,8 @@ importer's QA pass warns (it never edits data) when:
   noise PSDs and a stored `gamma` are judged by their own checks.
 
 A check that reads a column the file does not carry is not run, and says so as information
-(rule `not-checked`, naming the column): without `gds`, whether the device reaches saturation is
-not checked, and the same where the sweep it is read along holds a single value. A skipped check is
+(rule `not-checked`, naming the column): without `gds`, whether `gds` falls along `vds`
+is not checked, and the same where `vds` holds a single value. A skipped check is
 never reported as a passed one.
 
 ## Example

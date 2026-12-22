@@ -373,7 +373,9 @@ test('staged import: one selection is one transaction — superseded, duplicated
   await load(page, 'not-mostab.csv', 'sample.mostab.csv', 'single-l.mostab.csv');
   await expect(deviceOptions(page)).toHaveCount(2);
   await expect(page.locator('.qa.error')).toContainText('not-mostab.csv');
-  await expect(page.locator('.qa.error')).toContainText('missing required column');
+  await expect(page.locator('.qa.error')).toContainText(
+    'is not imported. The file has no vgs, id or gm column.',
+  );
   // Order is the selection's, not whichever read finished first.
   const names = await deviceOptions(page).allInnerTexts();
   expect(names[0]).toContain('nch_lvt');
@@ -1014,11 +1016,17 @@ test('solver settings: a changed setting is shown, marked on the panel, kept acr
     'title',
     /near-miss margin: 0\.5 \(default 0\.05\)/,
   );
-  // A value outside its limits is held to the nearest one it can take.
+  // A value past its limit is refused with the limit, and the setting stays as it was.
   const sweeps = pop.locator('[data-setting="solveSweeps"] input');
   await sweeps.fill('99');
   await sweeps.press('Enter');
-  await expect(sweeps).toHaveValue('20');
+  await expect(sweeps).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.locator('.field-reason')).toContainText('the highest value is 20');
+  await expect(pop.locator('[data-changed]')).toHaveCount(1);
+  await sweeps.fill('20');
+  await sweeps.press('Enter');
+  await expect(sweeps).not.toHaveAttribute('aria-invalid', 'true');
+  await expect(pop.locator('[data-changed]')).toHaveCount(2);
 
   // Kept across a reload, and still marked.
   await page.reload();

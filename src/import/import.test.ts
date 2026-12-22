@@ -68,8 +68,13 @@ describe('importMostab', () => {
   });
 
   it('returns the parser errors on malformed input', () => {
+    // A file that is no table lacks the sweep axes too: that is one problem, said once.
     const r = importMostab('not,a,table\n1,2,3');
     expect(r.ok).toBe(false);
+    if (!r.ok)
+      expect(r.errors.map((e) => e.message)).toEqual([
+        'The file has no vgs, id or gm column. A table needs the columns vgs, id and gm.',
+      ]);
   });
 
   it('rejects a parseable table missing a required column (gm / vgs)', () => {
@@ -84,6 +89,10 @@ describe('importMostab', () => {
     const noVgs = importMostab('L,ID,GM\n30e-9,1e-6,1e-5\n60e-9,2e-6,2e-5\n');
     expect(noVgs.ok).toBe(false);
     if (!noVgs.ok) expect(noVgs.errors[0].message).toContain('vgs');
+    // Rows that repeat a length only because the sweep column is missing are not a second problem.
+    const twoRows = importMostab('L,ID,GM\n30e-9,1e-6,1e-5\n30e-9,2e-6,2e-5\n');
+    expect(twoRows.ok).toBe(false);
+    if (!twoRows.ok) expect(twoRows.errors.map((e) => e.kind)).toEqual(['missing-required']);
   });
 
   it('a grid failure does not mask a missing required column (both reported)', () => {
@@ -91,9 +100,8 @@ describe('importMostab', () => {
     const r = importMostab('L,VGS,ID\n30e-9,0.3,1e-6\n30e-9,0.5,2e-6\n60e-9,0.3,1e-6\n');
     expect(r.ok).toBe(false);
     if (!r.ok) {
-      expect(r.errors.map((e) => e.kind)).toContain('incomplete-grid');
-      expect(r.errors.map((e) => e.kind)).toContain('missing-required');
-      expect(r.errors.find((e) => e.kind === 'missing-required')?.message).toContain('gm');
+      expect(r.errors.map((e) => e.kind)).toEqual(['missing-required', 'incomplete-grid']);
+      expect(r.errors[0].message).toContain('no gm column');
     }
   });
 

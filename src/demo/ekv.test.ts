@@ -60,13 +60,13 @@ describe('the full-range EKV device', () => {
     );
   });
 
-  it('validates with no errors, no warnings and no no-saturation finding, on both polarities', () => {
+  it('validates with no errors, no warnings and no gds-never-falls finding, on both polarities', () => {
     for (const t of [ekvTable(), ekvTableP()]) {
       const qa = validate(t);
       expect(qa.filter((w) => w.severity !== 'info')).toEqual([]);
       // The simpler device raises this once per length because its gds never falls along vds;
-      // its absence is the evidence that this one saturates.
-      expect(qa.filter((w) => w.rule === 'no-saturation')).toEqual([]);
+      // this one models the output conductance.
+      expect(qa.filter((w) => w.rule === 'gds-never-falls')).toEqual([]);
     }
   });
 
@@ -456,7 +456,7 @@ describe('the full-range EKV device at a second condition', () => {
           qa.filter((w) => w.severity !== 'info'),
           o.corner,
         ).toEqual([]);
-        expect(qa.filter((w) => w.rule === 'no-saturation')).toEqual([]);
+        expect(qa.filter((w) => w.rule === 'gds-never-falls')).toEqual([]);
       }
     }
   });

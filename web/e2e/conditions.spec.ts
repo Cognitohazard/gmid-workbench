@@ -516,7 +516,7 @@ test('import screen: rows are grouped by process, with their polarity and every 
   // A value the file does not declare is grey and marked; a file that cannot be read is named.
   await expect(row(page, 'raw.csv').locator('input[data-cell="temp"]')).toHaveClass(/assumed/);
   await expect(screen.locator('[data-import-failed] [data-failed="broken.csv"]')).toContainText(
-    'missing required',
+    'The file has no id or gm column. A table needs the columns vgs, id and gm.',
   );
 
   // Every QA finding is counted on its row and listed in place, none dropped.

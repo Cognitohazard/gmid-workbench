@@ -245,7 +245,11 @@ test('templates: the menu only offers plots the active device can compute', asyn
   await expect(page.locator('.grid .panel').last().locator('.perr')).toHaveCount(0);
 });
 
-test('size: bind any two of {gm, gm/ID, ID} → width, vgs, feasibility', async ({ page }) => {
+test('size: bind any two of {gm, gm/ID, ID} → width, vgs, feasibility', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/');
   await loadDemo(page);
   await page.locator('[data-view="sizer"]').click();
@@ -280,7 +284,16 @@ test('size: bind any two of {gm, gm/ID, ID} → width, vgs, feasibility', async 
   await sizer.locator('.bax input').first().dispatchEvent('change');
   await expect(sizer.locator('.bax input').first()).toHaveValue('1.2');
   // ...and the clamp is SAID, not just snapped; an in-range commit clears the note.
-  await expect(sizer.locator('.bnote')).toContainText('clamped to 1.2');
+  await expect(sizer.locator('.bnote')).toHaveText(
+    'VDS = 5\u00a0V is outside the table. The transistor is read at VDS = 1.2\u00a0V, where the ' +
+      'table ends.',
+  );
+  // The copied report says it too.
+  await sizer.getByRole('button', { name: 'copy' }).click();
+  expect((await page.evaluate(() => navigator.clipboard.readText())).split('\n')).toContain(
+    '# warning: vds = 5 V is outside the table. The transistor is read at vds = 1.2 V, where the ' +
+      'table ends.',
+  );
   await sizer.locator('.bax input').first().fill('800m');
   await sizer.locator('.bax input').first().dispatchEvent('change');
   await expect(sizer.locator('.bnote')).toHaveCount(0);

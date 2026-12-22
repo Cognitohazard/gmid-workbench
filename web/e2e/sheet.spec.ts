@@ -1185,7 +1185,9 @@ test('design sheet: a sheet written with the earlier key names still imports and
       }),
     ),
   });
-  await expect(page.locator('.qa.error')).toContainText('rows and equations');
+  await expect(page.locator('.qa.error')).toContainText(
+    'The sheet has both rows and equations, which are two names of one key. Keep one of them.',
+  );
 
   expect(errors).toEqual([]);
 });
@@ -1334,7 +1336,7 @@ test('design sheet: a DC-level class survives import and reload, and the assumpt
   // refused by name rather than silently losing the class.
   await load('solved-level.json', 'solved');
   await expect(page.locator('.qa.error')).toContainText(
-    'malformed sheet content at params[2].class',
+    'cannot read params[2].class. A sheet has no such key, or its value is of the wrong kind.',
   );
 
   expect(errors).toEqual([]);
@@ -1457,7 +1459,7 @@ test('design sheet: imported sheets join the library — pickable, referenceable
     mimeType: 'application/json',
     buffer: Buffer.from(`{"title":"x","pad":"${'x'.repeat(2_100_000)}"}`),
   });
-  await expect(page.locator('.qa.error')).toContainText('refusing to import');
+  await expect(page.locator('.qa.error')).toContainText('The file is larger than 2 MB');
   await expectInLibrary(page, 'huge', false);
 
   // A sheet whose check is malformed (mistyped op) is REJECTED, not imported with the
@@ -1471,7 +1473,9 @@ test('design sheet: imported sheets join the library — pickable, referenceable
       checks: [{ id: 'y-max', kind: 'spec', lhs: 'y', op: '=<', rhs: '10' }],
     }),
   );
-  await expect(page.locator('.qa.error')).toContainText('malformed sheet content at checks[0]');
+  await expect(page.locator('.qa.error')).toContainText(
+    'cannot read checks[0]. A sheet has no such key, or its value is of the wrong kind.',
+  );
   await expectInLibrary(page, 'bad-check', false);
 
   // Same for a malformed FIELD inside a kept entry: a non-string device binding
@@ -1487,7 +1491,7 @@ test('design sheet: imported sheets join the library — pickable, referenceable
     }),
   );
   await expect(page.locator('.qa.error')).toContainText(
-    'malformed sheet content at blocks[0].device',
+    'cannot read blocks[0].device. A sheet has no such key, or its value is of the wrong kind.',
   );
   await expectInLibrary(page, 'bad-device', false);
 
@@ -1505,7 +1509,7 @@ test('design sheet: imported sheets join the library — pickable, referenceable
     }),
   );
   await expect(page.locator('.qa.error')).toContainText(
-    'malformed sheet content at params[0].sweep',
+    'cannot read params[0].sweep. A sheet has no such key, or its value is of the wrong kind.',
   );
   await expectInLibrary(page, 'unknown-key', false);
 
@@ -2066,7 +2070,7 @@ test('design sheet: an imported netlist survives import and reload (still checke
     buffer: Buffer.from(wiredSheet('out')),
   });
   await expect(page.locator('.qa.error')).toContainText(
-    'malformed sheet content at blocks[0].nodes',
+    'cannot read blocks[0].nodes. A sheet has no such key, or its value is of the wrong kind.',
   );
   await expectInLibrary(page, 'empty-wiring', false);
 
@@ -2107,12 +2111,12 @@ test('design sheet: a format this app does not read is refused at import, and a 
     buffer: Buffer.from(JSON.stringify(doc)),
   });
   const sentence =
-    'format version 3 is not one this app reads (it reads documents with no format version, and ' +
-    'format version 2)';
+    'has format version 3. This app reads format version 2 and sheets with no version. Save the ' +
+    'sheet in format version 2, or use a version of the app that reads it.';
   await load.setInputFiles(file('future.json', future));
   const refusal = page.locator('.qa.error');
-  await expect(refusal).toContainText(`${sentence} — nothing was imported`);
-  await expect(refusal).not.toContainText('malformed');
+  await expect(refusal).toContainText(`is not imported. The sheet ${sentence}`);
+  await expect(refusal).not.toContainText('cannot read');
   await expect(refusal).not.toContainText('stored copy');
 
   // A child in that format, embedded in a sheet this app reads, refuses the whole import alike.
@@ -2128,8 +2132,8 @@ test('design sheet: a format this app does not read is refused at import, and a 
       blocks: [{ name: 'a', doc: future }],
     }),
   );
-  await expect(refusal).toContainText(`block "a": ${sentence} — nothing was imported`);
-  await expect(refusal).not.toContainText('malformed');
+  await expect(refusal).toContainText(`is not imported. Block a ${sentence}`);
+  await expect(refusal).not.toContainText('cannot read');
   await openSettings(page, 'stored');
   await expect(page.locator('[data-stored-import]')).toHaveCount(0);
   await closeSettings(page);
@@ -2145,13 +2149,16 @@ test('design sheet: a format this app does not read is refused at import, and a 
   await expectInLibrary(page, 'future');
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
-  await expect(sp.locator('.shead select.rm option', { hasText: sentence })).toHaveCount(1);
+  const stored =
+    'format version 3 is not one this app reads (it reads documents with no format version, and ' +
+    'format version 2)';
+  await expect(sp.locator('.shead select.rm option', { hasText: stored })).toHaveCount(1);
   await expect(
     sp.locator('.shead select.rm option', { hasText: 'From a later build' }),
   ).toHaveCount(0);
-  await pickSheet(sp, sentence);
+  await pickSheet(sp, stored);
   const shown = sp.locator('[data-refused]');
-  await expect(shown).toContainText(sentence);
+  await expect(shown).toContainText(stored);
   await expect(shown).toContainText('a stored copy is kept as it was stored');
   await expect(sp.locator('[data-feasibility]')).toHaveCount(0);
   await expect(sp.locator('.sheet strong')).toHaveCount(0);

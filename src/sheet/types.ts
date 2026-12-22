@@ -22,7 +22,7 @@ import { BASE_KEYS, BASE_QUANTITIES, DERIVED_QUANTITIES, SIZING_SCALARS } from '
 import { BINDABLE } from '../device';
 import { additiveCoefficient, createEngine } from '../expr';
 import { CONSTANTS } from '../constants';
-import { UNIT_SPACE, formatQuantity } from '../units';
+import { UNIT_SPACE, andList, formatQuantity } from '../units';
 
 /** How a name is spelt: a param, an equation, a wire, an element. */
 export const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -389,9 +389,6 @@ export function unitOfSides(
   }
   return undefined;
 }
-
-export const andList = (q: readonly string[]): string =>
-  q.length > 1 ? `${q.slice(0, -1).join(', ')} and ${q[q.length - 1]}` : (q[0] ?? '');
 
 /** The quoted names of `ps`, joined for a message: `"a"`, `"a" and "b"`, `"a", "b" and "c"`. */
 const quotedNames = (ps: readonly SheetVar[]): string => andList(ps.map((p) => `"${p.name}"`));

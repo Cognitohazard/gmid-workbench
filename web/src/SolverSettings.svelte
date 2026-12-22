@@ -14,6 +14,7 @@
     changedPickerBudget,
     changedSolverSettings,
     pickerBudget,
+    pickerBudgetRefusal,
     resetPickerBudget,
     resetPickerBudgets,
     resetSolverSetting,
@@ -21,6 +22,7 @@
     setPickerBudget,
     setSolverSetting,
     settingNumber,
+    settingRefusal,
     settingText,
     solverSettings,
     type PickerBudget,
@@ -37,18 +39,21 @@
     `${plain(v)}${PICKER_BUDGET_HELP[k].unit ? ` ${PICKER_BUDGET_HELP[k].unit}` : ''}`;
 
   /** Commit a field: a number (plain, exponent or SI-prefixed, optionally in the field's unit) is
-   *  set, held to its limits, and the field then shows the value it became; anything else marks
-   *  the field invalid with the reason and sets nothing. */
+   *  set, and the field then shows the value it became, since a count is rounded; a number past a
+   *  limit, or anything else, marks the field invalid with the reason and sets nothing. */
   function commitField(
     el: HTMLInputElement,
     unit: string | undefined,
     current: number,
+    refusal: (v: number) => string | undefined,
     set: (v: number) => void,
     shown: () => number,
   ): void {
     let v: number;
     try {
       v = parseSI(el.value.trim(), unit || undefined);
+      const past = refusal(v);
+      if (past) throw new Error(past);
     } catch (e) {
       markInvalid(el, `${(e as Error).message}; still ${plain(current)}`);
       return;
@@ -62,6 +67,7 @@
       el,
       SOLVER_HELP[k].unit,
       solverSettings()[k],
+      (v) => settingRefusal(k, v),
       (v) => setSolverSetting(k, v),
       () => solverSettings()[k],
     );
@@ -70,6 +76,7 @@
       el,
       PICKER_BUDGET_HELP[k].unit,
       pickerBudget()[k],
+      (v) => pickerBudgetRefusal(k, v),
       (v) => setPickerBudget(k, v),
       () => pickerBudget()[k],
     );
