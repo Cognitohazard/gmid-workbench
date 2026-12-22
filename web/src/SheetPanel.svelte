@@ -92,7 +92,7 @@
     type ConditionSweep,
     type CompliancePoint,
     type DesignVerdict,
-    type HeldVerdict,
+    type SizedVerdict,
     type Item,
     type ItemRef,
     type Line,
@@ -630,7 +630,7 @@
   // when it did not complete. Only a set with nowhere to size (several conditions, none
   // nominal) has no such run, and then the first row stands in. In multi-condition mode the
   // detail is explicitly stamped with it, so no number on screen is unattributed. Holding the
-  // nominal design at one condition asks about THAT condition, so its held run is the detail.
+  // nominal design at one condition asks about THAT condition, so its corner check is the detail.
   const refRun = $derived.by((): ConditionRun | undefined =>
     holding && single
       ? runs.find((r) => sameCondition(r.key, single))
@@ -841,11 +841,11 @@
   );
 
   // ── The verdict on screen, as the core gives it. On one condition the badge reads the reference
-  // run's own verdict: the design's where it is sized, the held design's where it is held. The
+  // run's own verdict: the design's where it is sized, the sized design's in a corner check. The
   // word, the reason under it and every item text are the core's (VERDICT_WORDS, verdictText,
   // describe); the panel only lays them out.
-  const shownVerdict = $derived.by((): Verdict<DesignVerdict | HeldVerdict> | undefined =>
-    multi || !result ? undefined : holding ? result.heldVerdict : result.verdict,
+  const shownVerdict = $derived.by((): Verdict<DesignVerdict | SizedVerdict> | undefined =>
+    multi || !result ? undefined : holding ? result.sizedVerdict : result.verdict,
   );
   /** An item of a list by its reference. */
   const itemAt = (items: readonly Item[] | undefined, ref: ItemRef): Item | undefined =>
@@ -908,7 +908,7 @@
       const item = itemAt(list, f);
       // An item the list does not hold still has its clause: the core's own sentence for it.
       if (!item) {
-        lines.push(...verdictText({ ...v, held: [], failed: [f] }));
+        lines.push(...verdictText({ ...v, imposed: [], failed: [f] }));
         continue;
       }
       // A requirement of this sheet that fails leads in one line, in its words and its display
@@ -988,10 +988,10 @@
     'v-none': 'no',
   };
   const wordClass = (v: AnyVerdict | null | undefined): string => WORD_CLASS[lookOf(v).cls];
-  /** The values the run held instead of solving, each in the core's words. */
-  const heldLines = $derived(
+  /** The values the run imposed instead of solving, each in the core's words. */
+  const imposedLines = $derived(
     distinct(
-      (shownVerdict?.held ?? []).flatMap((ref) => {
+      (shownVerdict?.imposed ?? []).flatMap((ref) => {
         const item = itemAt(result?.items, ref);
         return item ? findingLines(describeItem(item)) : [];
       }),
@@ -1072,7 +1072,7 @@
     'no-answer': VERDICT_WORDS.undetermined,
     'not-run': VERDICT_WORDS['not-calculated'],
   };
-  /** The word of one point: its own verdict where the engine reached one (a held point with no
+  /** The word of one point: its own verdict where the engine reached one (a checked point with no
    *  operating point reads so), else its state's. */
   const pointWord = (pt: CompliancePoint): string =>
     pt.verdict ? VERDICT_WORDS[pt.verdict.verdict] : POINT_TEXT[pt.state];
@@ -1099,11 +1099,11 @@
     'not-run': 'skip',
   };
   /** The centre of the one condition asked, while the hardware sized elsewhere is checked there. */
-  const heldCentre = $derived(holding ? refRun?.points[0] : undefined);
+  const checkedCentre = $derived(holding ? refRun?.points[0] : undefined);
   /** The feasibility badge's words — stamped with the condition it was asked at whenever more
    *  than one condition is on the page, so no verdict there is unattributed; saying where the
    *  design was sized whenever that is not the nominal condition, so a design sized at a corner
-   *  never reads as the nominal one; and, while the nominal design is held at one condition,
+   *  never reads as the nominal one; and, while the nominal design is checked at one condition,
    *  saying so with the compliance answer there in place of a feasibility it was not asked. */
   const hardware = $derived(
     baseKey ? `the hardware sized at ${condText(baseKey)}` : 'the same hardware',
@@ -1121,7 +1121,8 @@
   const feasText = $derived.by((): string => {
     if (holding && single)
       return (
-        `${condText(single)}, with ${hardware}` + (heldCentre ? `: ${pointWord(heldCentre)}` : '')
+        `${condText(single)}, with ${hardware}` +
+        (checkedCentre ? `: ${pointWord(checkedCentre)}` : '')
       );
     // The word of the sized design's verdict (ConditionAggregate.verdict), never another — or,
     // where it is undetermined for want of a device's table, what to load.
@@ -1137,15 +1138,15 @@
   });
   const feasClass = $derived(
     holding
-      ? POINT_CLASS[heldCentre?.state ?? 'not-run']
+      ? POINT_CLASS[checkedCentre?.state ?? 'not-run']
       : agg.verdict
         ? VERDICT_CLASS[agg.verdict.verdict]
         : FEAS_CLASS[agg.feasibility],
   );
   /** Whether the badge names the check that binds: on a verdict that fails — the design
-   *  infeasible where it is sized, or the held design not complying where it is held. */
+   *  infeasible where it is sized, or the sized design not complying in a corner check. */
   const namesBinding = $derived(
-    holding ? heldCentre?.state === 'does-not-comply' : agg.feasibility === 'infeasible',
+    holding ? checkedCentre?.state === 'does-not-comply' : agg.feasibility === 'infeasible',
   );
   /** The DC wiring check's verdict on the run shown, in a few words and the badge's class — none
    *  for a sheet that says it is not a circuit or names no wiring (see NodesReport.state). */
@@ -1388,15 +1389,15 @@
             `to model the real source`,
         ]
       : [];
-  /** A row's notes. On a held row: that its figures rest on a gate held at its nominal value — the
+  /** A row's notes. On a held row: that its figures rest on a gate at its design-point value — the
    *  warning a range-end chip carries in its tooltip, here on the row of the condition it was held
    *  at — and on a current held as an ideal source. On any row: where its noise figures come from,
    *  when that is not what the noise line above the detail says (rowNoiseNotes). */
   const rowNotes = (r: ConditionRun): string[] =>
-    r.design === 'held'
+    r.design === 'checked'
       ? [
           ...(r.result?.warnings ?? [])
-            .filter((w) => w.rule === 'sheet-held-gate')
+            .filter((w) => w.rule === 'sheet-ideal-bias')
             .map((w) => `≈ ${w.message}`),
           ...assumedSourceNotes(r.state === 'evaluated' ? r.assumedSource : undefined),
           ...rowNoiseNotes(r),
@@ -1498,7 +1499,7 @@
           : [],
       ),
     ].join(', ');
-  /** A point's compliance in the held design's words, as the range ends read. */
+  /** A point's compliance in the sized design's words, as the range ends read. */
   const POINT_WORD: Record<PointState, AnyVerdict | 'not-calculated'> = {
     complies: 'compliant',
     'does-not-comply': 'non-compliant',
@@ -1606,7 +1607,7 @@
     rows: SheetSensitivity[];
   };
   let snap = $state.raw<Snapshot | null>(null);
-  // Also retired when several conditions are selected, or the design is held: a sensitivity
+  // Also retired when several conditions are selected, or in a corner check: a sensitivity
   // readout is a statement about one operating point the design was sized at, the same rule that
   // disables taking a new one there.
   const oneSized = $derived(!multi && !holding);
@@ -1845,7 +1846,7 @@
   const sweepRun = $derived(sweepKey && runs.find((r) => sameCondition(r.key, sweepKey)));
   /** Whether there is a design to sweep: a run at the chart's condition (refused runs have none),
    *  or — when it is held — one sized at the nominal condition that was evaluated, and held
-   *  here far enough to have run. A held design that fails here still sweeps: along the knob it
+   *  here far enough to have run. A sized design that fails here still sweeps: along the knob it
    *  may come back. */
   const sweepReady = $derived.by((): boolean => {
     if (!sweepRun) return false;
@@ -2170,13 +2171,13 @@
       : 'border-top: 2px solid var(--ink)';
 
   // The contiguous span of the swept param where the design is feasible (the feasibility window)
-  // — or, on a held sweep, where the held design complies at its own operating point.
+  // — or, on a held sweep, where the sized design complies at its own operating point.
   // The core pins each window's edges between samples and names the checks that close them
   // (SheetSweep.windows), which the panel's sweeps always ask for.
   const feasWindow = $derived.by(() => {
     if (!swept || swept.x.length === 0) return null;
     // A sweep that carries no pinned windows still says where its samples pass, to the spacing:
-    // where the sample's verdict is feasible, or compliant for a held design.
+    // where the sample's verdict is feasible, or compliant for a sized design.
     const windows =
       swept.windows ??
       sampledWindows(
@@ -2230,7 +2231,7 @@
         : past('Above', w.hi, w.above)),
     ];
   };
-  /** The sentence under a 1-D sweep: where the sheet is feasible, or the held design compliant,
+  /** The sentence under a 1-D sweep: where the sheet is feasible, or the sized design compliant,
    *  and what closes each window. */
   const windowSentences = (
     win: { none: true } | { none: false; windows: readonly SweepWindow[] },
@@ -2458,11 +2459,11 @@
   const spiceBlocked = $derived(restoreLost?.length ? CONTROL_HELP.restoreHeld : undefined);
   /** What the export dialog shows: the netlist and how it is written, or why none is. Read only
    *  while the dialog is open. The verdict and its reason are the ones the panel shows for the run
-   *  on screen (the held design's, while it is held at another condition); the header carries the
+   *  on screen (the sized design's, while it is held at another condition); the header carries the
    *  verdict and the condition, and the process the tables declare loads its models. */
   const spice = $derived.by(() => {
     if (!spiceOpen) return undefined;
-    const shown = holding ? result?.heldVerdict : result?.verdict;
+    const shown = holding ? result?.sizedVerdict : result?.verdict;
     const verdict = shown?.verdict;
     // As segments for the dialog's quote, which marks the names in them.
     const reasonLines = reasonOf(shown, result?.items, result?.rangeEnds);
@@ -2585,7 +2586,7 @@
     new Set((report?.outside ?? []).map((r) => r.quantity));
 
   // ── What the engine computed beside the verdict: each device's operating point, the current
-  // delivered at each held wire, the voltage of each wire, and where each solved value was searched.
+  // delivered at each imposed wire, the voltage of each wire, and where each solved value was searched.
   /** A namespace unit as a reader writes it: Ω, √Hz, squares, and a ratio of like units as none. */
   const unitText = (u: string): string =>
     isPureNumberUnit(u)
@@ -2607,7 +2608,7 @@
         const unit = QUANTITY_UNIT.get(k);
         return [k, formatQuantity(v, unit)];
       });
-  /** The current the source holding each held wire delivers, in the run shown (NodesReport
+  /** The current the source holding each imposed wire delivers, in the run shown (NodesReport
    *  balance `delivered`). Listed per wire, never summed: the netlist does not say which is a
    *  supply. */
   const delivered = $derived(
@@ -2653,7 +2654,7 @@
     Object.entries(e.solved)
       .map(([k, v]) => `${paramLabelOf(cfg, k)} ${paramValueText(k, v, true)}`)
       .join(' · ');
-  /** What a range-end chip says beside its verdict: where the held design's bias landed, where it
+  /** What a range-end chip says beside its verdict: where the sized design's bias landed, where it
    *  is compliant there; otherwise why, in the core's words — the reason for its verdict, or, at an
    *  end the engine did not calculate, the end's own text. */
   const rangeEndLines = (e: RangeEndReport): readonly Line[] => {
@@ -2684,18 +2685,18 @@
    *  the chip must show why the point has no answer. */
   const rangeEndWarns = (e: RangeEndReport): QAWarning[] =>
     e.warnings.filter((w) => w.severity !== 'info');
-  /** A diagnostic's mark: ≈ for a gate held at its nominal value, which makes the figures
+  /** A diagnostic's mark: ≈ for a gate at its design-point value, which makes the figures
    *  approximate, and ! for any other warning. */
-  const warnMark = (w: QAWarning): string => (w.rule === 'sheet-held-gate' ? '≈' : '!');
+  const warnMark = (w: QAWarning): string => (w.rule === 'sheet-ideal-bias' ? '≈' : '!');
   /** A range-end chip's mark: ! when the run carries a warning, else ≈ when its figures are
-   *  approximate (a held gate, or a current held as an ideal source), else none. */
+   *  approximate (an ideal bias, or a current held as an ideal source), else none. */
   const rangeEndMark = (e: RangeEndReport): string => {
     const warns = rangeEndWarns(e);
     if (warns.some((w) => warnMark(w) === '!')) return '!';
     return warns.length || e.assumedSource?.length ? '≈' : '';
   };
   // The tooltip carries WHICH point was checked (the resolved overrides), the authored note,
-  // any run diagnostics, and — whenever the held design does not comply there — the full detail, because
+  // any run diagnostics, and — whenever the sized design does not comply there — the full detail, because
   // the chip clamps long solver messages with an ellipsis. The concept-level help lives on the
   // group label.
   const rangeEndTitle = (e: RangeEndReport, lines: readonly Line[]): string => {
@@ -2718,7 +2719,7 @@
   };
   /** One label for a range end's aggregate sweep curve, shared by the legend and the chart
    *  series — consumers read the field, never parse the id's trailing separator. The words are
-   *  the reading: the held design's tightest margin at that range end. */
+   *  the reading: the sized design's tightest margin at that range end. */
   const seriesLabel = (r: { id: string; rangeEnd?: string }): string =>
     r.rangeEnd ? `worst margin at ${endName(r.rangeEnd)}` : checkLabelOf(rr.doc, r.id);
   const CHIP: Record<CheckStatus, string> = { pass: '✓', amber: '!', fail: '✗', na: '—' };
@@ -2790,7 +2791,7 @@
   const biasHelp = (assumed: string[] | undefined): string =>
     CONTROL_HELP.givensBias + (assumed?.length ? `\n\n${CONTROL_HELP.givensAssumed}` : '');
 
-  /** The held design's verdict at the one condition asked, as its row in the corner table reads
+  /** The sized design's verdict at the one condition asked, as its row in the corner table reads
    *  it: the centre's own verdict, else the word of its state. */
   const POINT_VERDICT: Record<PointState, AnyVerdict | undefined> = {
     complies: 'compliant',
@@ -2799,23 +2800,25 @@
     'not-run': undefined,
   };
   const heldRow = $derived(
-    heldCentre ? (heldCentre.verdict?.verdict ?? POINT_VERDICT[heldCentre.state]) : undefined,
+    checkedCentre
+      ? (checkedCentre.verdict?.verdict ?? POINT_VERDICT[checkedCentre.state])
+      : undefined,
   );
-  /** Where the design is held, a block whose own requirements hold reads the row's verdict when
+  /** In a corner check, a block whose own requirements hold reads the row's verdict when
    *  the row does not comply, because the held hardware complies only as a whole. */
   const takesRow = (c: SheetBlockReport | undefined): boolean =>
-    c?.heldVerdict?.verdict === 'compliant' && heldRow !== undefined && heldRow !== 'compliant';
+    c?.sizedVerdict?.verdict === 'compliant' && heldRow !== undefined && heldRow !== 'compliant';
   /** A block's verdict as its card shows it. */
   const cardVerdict = (c: SheetBlockReport | undefined): AnyVerdict | undefined =>
-    takesRow(c) ? heldRow : (c?.verdict ?? c?.heldVerdict)?.verdict;
+    takesRow(c) ? heldRow : (c?.verdict ?? c?.sizedVerdict)?.verdict;
 
   /** Why a block's verdict is what it is, in the core's words, read in the block's own list; for a
    *  block that was not calculated, its own sheet item's text. */
   const blockLines = (c: SheetBlockReport, within: readonly string[]): readonly Line[] => {
     if (takesRow(c)) return [[{ kind: 'text', text: CONTROL_HELP.blockTakesRow }]];
-    // A block in a sized run carries a design verdict, one where the hardware is held a held
+    // A block in a sized run carries a design verdict, one in a corner check a held
     // verdict; a block that was not calculated carries neither.
-    const v = c.verdict ?? c.heldVerdict;
+    const v = c.verdict ?? c.sizedVerdict;
     if (!v) {
       const own = c.items?.find((i) => i.kind === 'sheet' && !i.path.length);
       return own && own.status !== 'ok' ? findingLines(describeItem(own, within)) : [];
@@ -4557,7 +4560,7 @@
           {/if}
           <!-- Every selected condition, each with its own two answers and its own label. The aggregate
              in the verdict sentence is a fold of exactly these rows, and never replaces them. Holding the
-             nominal design at one condition is two of them: where it was sized, and where it is held. -->
+             nominal design at one condition is two of them: where it was sized, and in a corner check. -->
           {#if multi || holding}
             <div class="gh" data-corner-head>
               Corners{#if agg.base}
@@ -4612,11 +4615,11 @@
               </table>
             </div>
           {/if}
-          <!-- The values the run held instead of solving. A held value is not a fault. -->
-          {#if heldLines.length}
-            <div class="sheld" data-held-values>
-              <span class="glabel">kept fixed</span>
-              {#each heldLines as l, k (k)}<p>{@render line(l)}</p>{/each}
+          <!-- The values the run imposed instead of solving. An imposed value is not a fault. -->
+          {#if imposedLines.length}
+            <div class="simposed" data-imposed-values>
+              <span class="glabel">Imposed</span>
+              {#each imposedLines as l, k (k)}<p>{@render line(l)}</p>{/each}
             </div>
           {/if}
           <!-- What the result rests on: the condition, the wiring, the noise model, the assumptions
@@ -4664,9 +4667,9 @@
             {/if}
             <!-- What each held expression came to at this run: the gate bias a node under a gate needs,
          or the zero a current balance reads. -->
-            {#if evaluated && result?.held && Object.keys(result.held).length}
-              <span class="sassume" data-held title={CONTROL_HELP.held}
-                >holds {Object.entries(result.held)
+            {#if evaluated && result?.holdValues && Object.keys(result.holdValues).length}
+              <span class="sassume" data-hold-values title={CONTROL_HELP.holdValues}
+                >holds {Object.entries(result.holdValues)
                   .map(
                     ([name, v]) =>
                       `${cfg.params.find((p) => p.name === name)?.hold ?? name} at ${paramValueText(name, v)}`,
@@ -4679,7 +4682,7 @@
             {@const res = result}
             {#if delivered.length}
               <p class="sdelivered" title={CONTROL_HELP.deliveredCurrent} data-delivered>
-                current delivered at each held node: {delivered
+                current delivered at each imposed voltage: {delivered
                   .map((x) => `${x.wire}${UNIT_SPACE}${formatQuantity(x.current, 'A')}`)
                   .join(' · ')}
               </p>
@@ -4827,14 +4830,14 @@
             >
               The curve is <b>{curve.name}</b>{#if curve.unit}&nbsp;in {curve.unit}{/if} against
               <b>{activeLabel}</b>{#if sweptUnit}&nbsp;in {spellUnit(sweptUnit)}{/if} at
-              <b>{at}</b>, {swept.design === 'held'
+              <b>{at}</b>, {swept.design === 'checked'
                 ? `with ${hardware} checked there unchanged`
                 : 'with the design re-sized for each value'}. The curve has a gap where it reads a
               device that is read beyond its table, or a value the solve did not find.
             </div>
           {:else}
             <div class="scap" data-sweep-caption data-sweep-design={swept.design}>
-              {#if swept.design === 'held'}
+              {#if swept.design === 'checked'}
                 Each line is one check’s margin at <b>{at}</b> for {hardware}, built once and kept
                 as
                 <b>{activeLabel}</b>
@@ -4957,7 +4960,7 @@
           {/if}
           {#if feasWindow}
             <p class="feas" data-sweep-window>
-              {windowSentences(feasWindow, swept.design === 'held', swept.x).join(' ')}
+              {windowSentences(feasWindow, swept.design === 'checked', swept.x).join(' ')}
             </p>
           {/if}
         {:else if active && sweeping}
@@ -5385,7 +5388,7 @@
     border-color: var(--rule);
     color: var(--muted);
   }
-  .sheldat {
+  .simposedat {
     font-size: var(--head);
     color: var(--muted);
   }
@@ -5614,16 +5617,16 @@
     color: var(--und);
   }
   .srest,
-  .sheld {
+  .simposed {
     margin-top: var(--s-1);
     color: var(--muted);
   }
   .srest p,
-  .sheld p {
+  .simposed p {
     margin: 0;
   }
   .sreason :global(code),
-  .sheld :global(code),
+  .simposed :global(code),
   .sedge :global(code),
   .sblock :global(code) {
     font-family: var(--mono);

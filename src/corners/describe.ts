@@ -1,4 +1,4 @@
-// The words for one design across characterization conditions: the condition, the held design at
+// The words for one design across characterization conditions: the condition, the sized design at
 // each point and over all of them, the margins, and why a condition was not run. Built from the
 // corners module's own data and the sheet's text module (src/sheet/describe.ts), whose lines,
 // helpers and verdict words this module uses; the sheet module never imports this one. A point's
@@ -36,7 +36,7 @@ import {
   findingLines,
   marginText,
 } from '../sheet/describe';
-import type { DesignVerdict, HeldVerdict, Item, ItemRef, Verdict } from '../sheet/states';
+import type { DesignVerdict, SizedVerdict, Item, ItemRef, Verdict } from '../sheet/states';
 import {
   conditionKeyId,
   conditionKeyOf,
@@ -152,20 +152,20 @@ const ofAll = (n: number, total: number, what: string): string =>
       : `at all ${total} ${what}`
     : `at ${n} of ${total} ${what}`;
 
-type Counts = ConditionAggregate['heldPoints'];
+type Counts = ConditionAggregate['checkedPoints'];
 
 /** The held-point counts, read in one order: compliant, non-compliant, no operating point,
  *  undetermined. */
 const HELD_ORDER = ['compliant', 'nonCompliant', 'noOperatingPoint', 'undetermined'] as const;
-const HELD_WORD: Record<(typeof HELD_ORDER)[number], HeldVerdict> = {
+const HELD_WORD: Record<(typeof HELD_ORDER)[number], SizedVerdict> = {
   compliant: 'compliant',
   nonCompliant: 'non-compliant',
   noOperatingPoint: 'no-operating-point',
   undetermined: 'undetermined',
 };
 
-/** A verdict as a clause of the held design: "is compliant", "has no operating point". */
-const heldClause = (v: HeldVerdict): { verb: 'is' | 'has'; word: string } =>
+/** A verdict as a clause of the sized design: "is compliant", "has no operating point". */
+const sizedClause = (v: SizedVerdict): { verb: 'is' | 'has'; word: string } =>
   v === 'no-operating-point'
     ? { verb: 'has', word: VERDICT_WORDS[v] }
     : { verb: 'is', word: VERDICT_WORDS[v] };
@@ -177,7 +177,7 @@ export interface CountText {
 }
 
 /**
- * The held-point counts (ConditionAggregate.heldPoints) as sentences and a chip. One sentence over
+ * The held-point counts (ConditionAggregate.checkedPoints) as sentences and a chip. One sentence over
  * the points the engine calculated, in the order compliant, non-compliant, no operating point,
  * undetermined, the first with its "of N points", zero counts left out; the points the engine did
  * not calculate in a sentence of their own. With one point in all there is no count to read: the
@@ -187,7 +187,7 @@ export interface CountText {
  * count, in the order no operating point, non-compliant, undetermined; where no point is any of
  * those, how many are compliant, or that none was calculated.
  */
-export function heldPointsText(counts: Counts): CountText {
+export function checkedPointsText(counts: Counts): CountText {
   const total = counts.total;
   const lines: Line[] = [];
   const present = HELD_ORDER.filter((k) => counts[k] > 0);
@@ -195,27 +195,27 @@ export function heldPointsText(counts: Counts): CountText {
     if (present.length) {
       let last: 'is' | 'has' | undefined;
       const clauses = present.map((k, i) => {
-        const { verb, word } = heldClause(HELD_WORD[k]);
+        const { verb, word } = sizedClause(HELD_WORD[k]);
         const n = counts[k];
         const at = i === 0 ? ofAll(n, total, 'points') : `at ${n}`;
         const lead = verb === last ? '' : `${verb} `;
         last = verb;
         return t`${lead}${word} ${at}`;
       });
-      lines.push(t`The held design ${andLines(clauses)}.`);
+      lines.push(t`The sized design ${andLines(clauses)}.`);
       if (counts.notCalculated)
         lines.push(
           t`The engine did not calculate ${counts.notCalculated === 1 ? '1 point' : `${counts.notCalculated} points`}.`,
         );
     } else if (counts.notCalculated)
       lines.push(
-        t`The engine did not calculate the held design at any of the ${String(total)} points.`,
+        t`The engine did not calculate the sized design at any of the ${String(total)} points.`,
       );
   }
   return { lines, chip: countChip(counts, 'points') };
 }
 
-/** The chip of a set of verdict counts (heldPointsText, endCountText). */
+/** The chip of a set of verdict counts (checkedPointsText, endCountText). */
 function countChip(counts: Counts, what: string): string {
   const total = counts.total;
   if (total === 0) return '';
@@ -246,7 +246,7 @@ export function endCountText(run: ConditionRun): string {
     total: ends.length,
   };
   for (const p of ends) {
-    const v = p.verdict?.verdict as HeldVerdict | undefined;
+    const v = p.verdict?.verdict as SizedVerdict | undefined;
     const k = HELD_ORDER.find((h) => HELD_WORD[h] === v);
     counts[k ?? 'notCalculated']++;
   }
@@ -300,16 +300,16 @@ function setsText(set: Readonly<Record<string, number>>, doc?: SheetDoc): Line {
   return t`sets ${andLines(parts)}`;
 }
 
-/** A verdict of the design at a place, with its reason: the subject ("The held design", "The
+/** A verdict of the design at a place, with its reason: the subject ("The sized design", "The
  *  design") and the place ("at ss 125 °C", "there"). */
 function verdictLines(
   subject: string,
-  v: Verdict<HeldVerdict> | Verdict<DesignVerdict>,
+  v: Verdict<SizedVerdict> | Verdict<DesignVerdict>,
   where: Line,
 ): Line[] {
   const { verb, word } =
     v.verdict === 'no-operating-point'
-      ? heldClause(v.verdict)
+      ? sizedClause(v.verdict)
       : { verb: 'is', word: VERDICT_WORDS[v.verdict] };
   const head = t`${subject} ${verb} ${word} ${where}`;
   switch (v.verdict) {
@@ -342,7 +342,7 @@ export interface PointPlace {
   readonly doc?: SheetDoc;
   /** How a device binding a block names is written (conditionIssueText); as stored without one. */
   readonly nameBinding?: BindingNamer;
-  /** The items of the run that sized the design, for why a held point waits on it
+  /** The items of the run that sized the design, for why a checked point waits on it
    *  (noDesignClause); without them, it is said to have no design. */
   readonly base?: readonly Item[];
 }
@@ -351,8 +351,8 @@ export interface PointPlace {
  * One point in sentences: what the design is there, and why, with the note of its condition.
  * - The condition the design is sized at: "The engine sized the design at tt 27 °C." and the design
  *   verdict "there".
- * - A held centre: the held verdict at the condition.
- * - A range end: what the end sets at the condition, and the held verdict "there"; a range end the
+ * - A held centre: the sized-design verdict at the condition.
+ * - A range end: what the end sets at the condition, and the sized-design verdict "there"; a range end the
  *   engine did not calculate, one sentence whose reason is the end's own item's.
  * - A point with no verdict: that the engine did not calculate or run it, and why.
  */
@@ -378,11 +378,12 @@ export function pointText(place: PointPlace): Said {
   }
 
   if (index === 0) {
-    if (v) return said(verdictLines('The held design', v as Verdict<HeldVerdict>, t`at ${where}`));
+    if (v)
+      return said(verdictLines('The sized design', v as Verdict<SizedVerdict>, t`at ${where}`));
     return said(
-      noDesignToHold(run)
+      noDesignToCheck(run)
         ? [
-            t`The engine did not calculate the held design at ${where}, because ${noDesignClause(base)}.`,
+            t`The engine did not calculate the sized design at ${where}, because ${noDesignClause(base)}.`,
           ]
         : issueLines(run, device, nameBinding),
     );
@@ -393,7 +394,7 @@ export function pointText(place: PointPlace): Said {
   if (v)
     return said([
       t`At ${where}, range end ${nm(name)} ${setsText(end?.set ?? {}, doc)}.`,
-      ...verdictLines('The held design', v as Verdict<HeldVerdict>, t`there`),
+      ...verdictLines('The sized design', v as Verdict<SizedVerdict>, t`there`),
     ]);
   // Not calculated: the reason is the end's own item's (designReason), or its list's text.
   const head = t`The engine did not calculate range end ${nm(name)} at ${where}`;
@@ -404,13 +405,13 @@ export function pointText(place: PointPlace): Said {
     own?.length === 1 && only.status === 'withheld' && design
       ? designReason(only.on, design)
       : undefined;
-  // At a held condition the end's list points at the held centre's, not the design point's: the
-  // reason is what the held design is there.
+  // At a checked condition the end's list points at the held centre's, not the design point's: the
+  // reason is what the sized design is there.
   const centre = run.points[0]?.verdict;
-  if (reason && run.design === 'held' && centre?.verdict === 'undetermined')
-    return said([t`${head}, because the held design is undetermined there.`]);
-  if (reason && run.design === 'held' && centre?.verdict === 'no-operating-point')
-    return said([t`${head}, because the held design has no operating point there.`]);
+  if (reason && run.design === 'checked' && centre?.verdict === 'undetermined')
+    return said([t`${head}, because the sized design is undetermined there.`]);
+  if (reason && run.design === 'checked' && centre?.verdict === 'no-operating-point')
+    return said([t`${head}, because the sized design has no operating point there.`]);
   if (reason) return said([t`${head}, because ${reason}.`]);
   if (own?.length)
     return said([
@@ -419,11 +420,11 @@ export function pointText(place: PointPlace): Said {
     ]);
   // A condition declined before anything ran: its range ends were never run.
   const ran = t`The engine did not run range end ${nm(name)} at ${where}`;
-  return said(noDesignToHold(run) ? [t`${ran}, because ${noDesignClause(base)}.`] : [t`${ran}.`]);
+  return said(noDesignToCheck(run) ? [t`${ran}, because ${noDesignClause(base)}.`] : [t`${ran}.`]);
 }
 
 /** Whether a condition was declined because the design was not evaluated where it is sized. */
-const noDesignToHold = (run: ConditionRun): boolean =>
+const noDesignToCheck = (run: ConditionRun): boolean =>
   run.state === 'not-evaluated' &&
   run.issues.some((i) => i.kind === 'no-design' && i.reason === 'no-design-at-base');
 

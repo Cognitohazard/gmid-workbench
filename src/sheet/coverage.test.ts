@@ -27,13 +27,13 @@ import { outsideTableMessage } from './describe';
 import {
   runSheet,
   evaluateSheet,
-  heldOutcome,
+  cornerCheckOutcome,
   rangeEndCheck,
   sweepSheet,
   sheetSensitivities,
   validateSheet,
 } from './index';
-import { holdHardware } from './coverage';
+import { cornerCheckDoc } from './coverage';
 // The closed forms, from the module the library goldens share — not the fixtures that re-export
 // them, whose import walks sheets/ off disk and builds a demo table this suite does not use.
 import { gdsOf, relErr } from './library.math';
@@ -74,7 +74,7 @@ describe('the fixed-hardware transformation — decided on which givens are pres
   const hold = (
     givens: SheetDoc['givens'],
     r: SizingReport | undefined = report(),
-  ): SheetDoc['givens'] => holdHardware(doc(givens), { sizing: r }).doc.givens;
+  ): SheetDoc['givens'] => cornerCheckDoc(doc(givens), { sizing: r }).doc.givens;
 
   it('leaves width-first givens exactly as authored', () => {
     // Already fixed hardware. Its partner is how the sheet writes a gate tie, and under a move
@@ -97,7 +97,7 @@ describe('the fixed-hardware transformation — decided on which givens are pres
   });
 
   it('holds the current too when the sheet never said where it comes from, and says so', () => {
-    const p = holdHardware(doc({ L: 'L_p', gm: '2*pi*GBW*CL', gm_id: '10', vds: 'V_o' }), {
+    const p = cornerCheckDoc(doc({ L: 'L_p', gm: '2*pi*GBW*CL', gm_id: '10', vds: 'V_o' }), {
       sizing: report(),
     });
     expect(p.doc.givens).toEqual({ L: '5e-7', W: '0.000001194', id: '0.00002', vds: 'V_o' });
@@ -118,13 +118,13 @@ describe('the fixed-hardware transformation — decided on which givens are pres
     // An inverter's PMOS is written (id, vgs): the NMOS's current, at the gate voltage the supply
     // leaves. So is a device whose gate voltage is a typed operating point. The two are told apart
     // by what the sheet declares: a hold that reads this device's current (`id`, for the sheet's
-    // own device) balances it, and then the gate is what stays where the design is held and the
+    // own device) balances it, and then the gate is what stays in a corner check and the
     // current is read from the table — not kept, and not reported as assumed either.
     const tied = (hold?: string): SheetDoc => ({
       ...doc({ L: 'L_p', id: 'n__id', vgs: 'VDD - n__vgs', vds: 'V_o', region: 'saturation' }),
       params: [{ name: 'I_d', value: 2e-5, min: 1e-6, max: 1e-4, ...(hold ? { hold } : {}) }],
     });
-    const balanced = holdHardware(tied('I_d - id'), { sizing: report(), held: { I_d: 0 } });
+    const balanced = cornerCheckDoc(tied('I_d - id'), { sizing: report(), holdValues: { I_d: 0 } });
     expect(balanced.doc.givens).toEqual({
       L: '5e-7',
       W: '0.000001194',
@@ -142,16 +142,16 @@ describe('the fixed-hardware transformation — decided on which givens are pres
       vds: 'V_o',
       region: 'saturation',
     };
-    expect(holdHardware(tied(), { sizing: report() }).doc.givens).toEqual(asBefore);
+    expect(cornerCheckDoc(tied(), { sizing: report() }).doc.givens).toEqual(asBefore);
     // A hold that reads no current declares nothing about one.
     expect(
-      holdHardware(tied('I_d + vgs'), { sizing: report(), held: { I_d: 0 } }).doc.givens,
+      cornerCheckDoc(tied('I_d + vgs'), { sizing: report(), holdValues: { I_d: 0 } }).doc.givens,
     ).toEqual(asBefore);
     // Whatever a balanced gate voltage was paired with goes the same way, a transconductance
     // included.
-    const gm = holdHardware(
+    const gm = cornerCheckDoc(
       { ...tied('I_d - id'), givens: { L: 'L_p', gm: '1e-4', vgs: '0.6', vds: 'V_o' } },
-      { sizing: report(), held: { I_d: 0 } },
+      { sizing: report(), holdValues: { I_d: 0 } },
     );
     expect(gm.doc.givens).toEqual({ L: '5e-7', W: '0.000001194', vgs: '0.6', vds: 'V_o' });
     // Beside a width, nothing is rewritten at all (the first test above), so a mirror's tie is
@@ -219,7 +219,7 @@ describe('the fixed-hardware transformation — decided on which givens are pres
         checks: [],
       },
     ];
-    const out = holdHardware(parent, { blocks: kids }).doc;
+    const out = cornerCheckDoc(parent, { blocks: kids }).doc;
     expect(out.blocks?.map((u) => u.doc?.givens?.W)).toEqual(['0.000001', '0.000002']);
     expect(out.blocks?.map((u) => u.doc?.givens?.id)).toEqual(['I_a', 'I_b']);
   });
@@ -228,12 +228,12 @@ describe('the fixed-hardware transformation — decided on which givens are pres
     // Degrade, never invent — the same discipline the rest of the engine takes. The caller gates
     // on the base run standing, so this is defence rather than a path in normal use.
     const b = { L: 'L_p', gm_id: '10', id: 'I_d', vds: 'V_o' };
-    expect(holdHardware(doc(b), {}).doc.givens).toEqual(b); // no report at all
+    expect(cornerCheckDoc(doc(b), {}).doc.givens).toEqual(b); // no report at all
     expect(hold(b, report({ ok: false, W: NaN, L: NaN }))).toEqual(b);
   });
 
   it('touches nothing but the givens', () => {
-    const p = holdHardware(doc({ L: 'L_p', gm_id: '10', id: 'I_d', diode: true }), {
+    const p = cornerCheckDoc(doc({ L: 'L_p', gm_id: '10', id: 'I_d', diode: true }), {
       sizing: report(),
     }).doc;
     expect(p.params).toEqual([{ name: 'I_d', value: 2e-5 }]);
@@ -263,7 +263,7 @@ function shiftedThreshold(t: DeviceTable, dv: number): DeviceTable {
   return { ...t, grid: makeGrid(axes, quantities) };
 }
 
-describe('a gate on a shared node keeps its supply where the design is held', () => {
+describe('a gate on a shared node keeps its supply in a corner check', () => {
   // The demo's gate-source voltage at gm/ID = 12, L = 0.5 µm, body grounded (the library's
   // VGS_GMID12_L05). With the supply at twice it and the output at half the supply, the inverter's
   // two devices sit at the same gate-source voltage and the same drain voltage on the same table,
@@ -330,10 +330,10 @@ describe('a gate on a shared node keeps its supply where the design is held', ()
   const nHeld = shiftedThreshold(dev, DN);
   const pHeld = shiftedThreshold(dev, DP);
   /** Sized on the demo device for both halves, then held on the moved tables. */
-  const heldRun = (doc: SheetDoc) => {
+  const cornerCheckRun = (doc: SheetDoc) => {
     const base = evaluateSheet(doc, dev, (id) => (id === 'pmos' ? dev : undefined));
     expect(stands(base)).toBe(true);
-    const held = holdHardware(doc, base);
+    const held = cornerCheckDoc(doc, base);
     return {
       base,
       held,
@@ -344,7 +344,7 @@ describe('a gate on a shared node keeps its supply where the design is held', ()
   const currentAt = (t: DeviceTable, W: number, vgs: number, vds: number): number =>
     sizeDevice({ table: fixTable(t, { vds, vsb: 0 }), L, W, vgs }).id;
 
-  it('reports the parted gates where the design is held, when the inverter is drawn as the circuit it is', () => {
+  it('reports the parted gates in a corner check, when the inverter is drawn as the circuit it is', () => {
     // The same two devices on one gate wire and the two rails, the PMOS undeclared and so held as a
     // current source. Held on tables whose thresholds moved by DN and +0.01 V (a positive shift,
     // so the PMOS table's vgs axis keeps one sign), the gates part by DN - 0.01 V, and the loop
@@ -367,10 +367,10 @@ describe('a gate on a shared node keeps its supply where the design is held', ()
     expect(base.nodes?.state).toBe('checked-clean');
     const pMoved = shiftedThreshold(dev, DPP);
     const held = evaluateSheet(
-      holdHardware(drawn, base).doc,
+      cornerCheckDoc(drawn, base).doc,
       nHeld,
       (id) => (id === 'pmos' ? pMoved : undefined),
-      { held: true },
+      { cornerCheck: true },
     );
     expect(held.point).toMatchObject({ sized: true });
     expect(held.nodes?.state).toBe('checked-with-findings');
@@ -388,14 +388,14 @@ describe('a gate on a shared node keeps its supply where the design is held', ()
     // Alike to the gm/ID inversion's interpolation: the NMOS lands some 50 µV off V0, which
     // hands the PMOS 50 µV less and parts the widths by about 0.13 %. That moves the balance by
     // about 0.13 %/(2 gm/ID) ≈ 0.05 mV, well inside the 0.5 mV the closed form is held to below.
-    const { base } = heldRun(inverter('I_bias - p__id'));
+    const { base } = cornerCheckRun(inverter('I_bias - p__id'));
     expect(relErr(base.values.n__W, base.values.p__W)).toBeLessThan(2e-3);
     // The balance is zero there by construction: the PMOS was sized to carry the NMOS's current.
-    expect(base.held).toEqual({ I_bias: 0 });
+    expect(base.holdValues).toEqual({ I_bias: 0 });
   });
 
   it('keeps the gate on its node, balances the currents, and reports the input voltage', () => {
-    const { held, res } = heldRun(inverter('I_bias - p__id'));
+    const { held, res } = cornerCheckRun(inverter('I_bias - p__id'));
     expect(res.feasible).toBe(true);
     expect(res.warnings.filter((w) => w.severity !== 'info')).toEqual([]);
     const v = res.values;
@@ -419,29 +419,29 @@ describe('a gate on a shared node keeps its supply where the design is held', ()
     expect(v.I_bias).toBeLessThan(0.95 * 2e-5);
   });
 
-  it('names no held gate for a current balance: it holds a current, not a gate', () => {
+  it('names no ideal bias for a current balance: it holds a current, not a gate', () => {
     // The balance keeps the PMOS on the supply less the NMOS's gate voltage — a wire, which moves
-    // with the corner as the circuit does — so a held run of it carries no held-gate note.
+    // with the corner as the circuit does — so a corner check of it carries no held-gate note.
     const base = evaluateSheet(inverter('I_bias - p__id'), dev, (id) =>
       id === 'pmos' ? dev : undefined,
     );
-    const held = holdHardware(inverter('I_bias - p__id'), base);
+    const held = cornerCheckDoc(inverter('I_bias - p__id'), base);
     const asked = evaluateSheet(held.doc, nHeld, (id) => (id === 'pmos' ? pHeld : undefined), {
-      held: true,
+      cornerCheck: true,
     });
     expect(stands(asked)).toBe(true);
-    expect(asked.warnings.filter((w) => w.rule === 'sheet-held-gate')).toEqual([]);
+    expect(asked.warnings.filter((w) => w.rule === 'sheet-ideal-bias')).toEqual([]);
   });
 
   it('holds the NMOS the old way, and the PMOS at its width and gate voltage', () => {
-    const { held } = heldRun(inverter('I_bias - p__id'));
+    const { held } = cornerCheckRun(inverter('I_bias - p__id'));
     const [n, p] = held.doc.blocks?.map((b) => b.doc?.givens) ?? [];
     expect(Object.keys(n ?? {}).sort()).toEqual(['L', 'W', 'id', 'vds']);
     expect(n?.id).toBe('I_d');
     expect(Object.keys(p ?? {}).sort()).toEqual(['L', 'W', 'vds', 'vgs']);
     expect(p?.vgs).toBe('vgs_d');
     expect(held.assumedSource).toEqual([]);
-    // The typed current is re-solved where the design is held: the hold became its constraint.
+    // The typed current is re-solved in a corner check: the hold became its constraint.
     expect(held.doc.params.find((q) => q.name === 'I_bias')?.designConstraint).toEqual({
       lhs: 'I_bias - p__id',
       rhs: '0',
@@ -451,7 +451,7 @@ describe('a gate on a shared node keeps its supply where the design is held', ()
 
   const flagged = (doc: SheetDoc): string[] =>
     validateSheet(doc)
-      .filter((w) => w.rule === 'sheet-held-current')
+      .filter((w) => w.rule === 'sheet-ideal-current')
       .map((w) => `${w.severity} ${w.location}`);
   /** The inverter with the PMOS handed a different current expression. */
   const pCurrent = (doc: SheetDoc, id: string): SheetDoc => ({
@@ -465,15 +465,15 @@ describe('a gate on a shared node keeps its supply where the design is held', ()
     // Undeclared, the PMOS is held as it always was: its width and the NMOS's current. The two
     // currents agree by construction and the gates part, and validation names the choice the
     // sheet has not made, both ways out included.
-    const { res } = heldRun(inverter());
+    const { res } = cornerCheckRun(inverter());
     const v = res.values;
     expect(v.n__id).toBe(2e-5);
     expect(v.p__id).toBe(2e-5);
     expect(Math.abs(v.n__vgs + v.p__vgs - VDD)).toBeGreaterThan(0.01);
     expect(flagged(inverter())).toEqual(['warning p']);
-    const said = validateSheet(inverter()).find((w) => w.rule === 'sheet-held-current');
-    expect(said?.message).toMatch(/hold that balances the two currents/);
-    expect(said?.message).toMatch(/mirror copy of a reference gets the reference's width and gate/);
+    const said = validateSheet(inverter()).find((w) => w.rule === 'sheet-ideal-current');
+    expect(said?.message).toMatch(/a hold that balances its current against its series partner/);
+    expect(said?.message).toMatch(/the width and gate voltage of the reference that it copies/);
     expect(flagged(inverter('I_bias - p__id'))).toEqual([]);
     // A current the sheet types as its own param is no different from one read off a partner.
     expect(flagged(pCurrent(inverter(), 'I_bias'))).toEqual(['warning p']);
@@ -501,7 +501,7 @@ describe('a gate on a shared node keeps its supply where the design is held', ()
     const pDoc = inverter().blocks?.find((b) => b.name === 'p')?.doc as SheetDoc;
     expect(flagged(pDoc)).toEqual(['warning givens']);
     expect(
-      validateSheet(inverter('I_bias - p__id')).filter((w) => w.rule === 'sheet-held-current'),
+      validateSheet(inverter('I_bias - p__id')).filter((w) => w.rule === 'sheet-ideal-current'),
     ).toEqual([]);
   });
 
@@ -578,7 +578,7 @@ describe('a gate on a shared node keeps its supply where the design is held', ()
     for (const hold of ['2*I_bias - p__id', 'I_bias - p__id - 1e-6']) {
       const base = evaluateSheet(inverter(hold), dev, (id) => (id === 'pmos' ? dev : undefined));
       expect(stands(base), hold).toBe(false);
-      expect(base.held, hold).toEqual({});
+      expect(base.holdValues, hold).toEqual({});
       const said = base.warnings.find((w) => w.rule === 'sheet-solve')?.message;
       expect(said, hold).toMatch(
         /a current balance must be zero where the design is sized — it reads −?[\d.]+\u00a0[pnµm]?A here \(tolerance [\d.]+\u00a0[pnµm]?A/,
@@ -597,9 +597,9 @@ describe('a gate on a shared node keeps its supply where the design is held', ()
     expect(stands(node)).toBe(true);
   });
 
-  it('refuses a balance whose param reaches no other current where the design is held', () => {
+  it('refuses a balance whose param reaches no other current in a corner check', () => {
     // A lone device given its gate voltage and a current, with its own current balanced against
-    // the param it was given: where the design is held the device keeps its gate, and the param
+    // the param it was given: in a corner check the device keeps its gate, and the param
     // feeds nothing but the balance — solving it would set a number and move no current.
     const lone = notACircuit({
       title: 'lone',
@@ -627,8 +627,8 @@ describe('a gate on a shared node keeps its supply where the design is held', ()
   it('balances two halves that were both given a gate voltage, keeping the PMOS’s alone', () => {
     // Both halves written (id, vgs) on a typed input level. The balance names the PMOS's current,
     // so the PMOS keeps its gate; the NMOS, undeclared, is held at its width and the bias current,
-    // which the balance solves — the two currents agree. The NMOS is still reported: where the
-    // design is held its gate is no longer the input level.
+    // which the balance solves — the two currents agree. The NMOS is still reported: in a
+    // corner check its gate is no longer the input level.
     const both: SheetDoc = {
       ...inverter('I_bias - p__id'),
       params: [
@@ -652,7 +652,7 @@ describe('a gate on a shared node keeps its supply where the design is held', ()
     };
     expect(validateSheet(both).filter((w) => w.severity === 'error')).toEqual([]);
     expect(flagged(both)).toEqual(['warning n']);
-    const { held, res } = heldRun(both);
+    const { held, res } = cornerCheckRun(both);
     expect(held.doc.blocks?.[0].doc?.givens?.id).toBe('I_d');
     expect(held.doc.blocks?.[1].doc?.givens?.vgs).toBe('vgs_d');
     expect(relErr(res.values.n__id, res.values.p__id)).toBeLessThan(1e-5);
@@ -712,7 +712,7 @@ describe('a gate on a shared node keeps its supply where the design is held', ()
     };
     expect(flagged(stack)).toEqual([]);
     const base = evaluateSheet(stack, dev);
-    const held = holdHardware(stack, base);
+    const held = cornerCheckDoc(stack, base);
     expect(held.doc.blocks?.[1].doc?.givens?.id).toBe('I_d');
     const res = evaluateSheet(held.doc, nHeld);
     expect(res.feasible).toBe(true);
@@ -735,7 +735,7 @@ describe('a gate on a shared node keeps its supply where the design is held', ()
       checks: [],
     };
     const base = evaluateSheet(one, dev);
-    const res = evaluateSheet(holdHardware(one, base).doc, nHeld);
+    const res = evaluateSheet(cornerCheckDoc(one, base).doc, nHeld);
     expect(res.sizing?.ok).toBe(true);
     expect(res.sizing?.W).toBe(base.sizing?.W);
     expect(res.sizing?.id).toBe(2e-5);
@@ -918,13 +918,13 @@ describe('range-end runs re-bias the design instead of re-sizing it', () => {
   const X0 = 0.2;
   const held = { name: 'X', value: X0, min: 0, max: 0.4, hold: 'X + m__vgs' };
 
-  it('reports the gate voltage a held node needs, and leaves the node where it was typed', () => {
+  it('reports the gate voltage a node under a gate needs, and leaves the node where it was typed', () => {
     // At the nominal run a hold changes nothing: the node keeps its typed value and the engine
     // only says what the held expression came to.
     const res = runSheet(underGate(held), dev);
     expect(res.feasible).toBe(true);
     expect(res.values.X).toBe(X0);
-    expect(res.held).toEqual({ X: X0 + sizingAt(res.blocks?.[0]).vgs });
+    expect(res.holdValues).toEqual({ X: X0 + sizingAt(res.blocks?.[0]).vgs });
   });
 
   it('holds the gate at a range end and lets the node under it move', () => {
@@ -946,20 +946,20 @@ describe('range-end runs re-bias the design instead of re-sizing it', () => {
     const landed = res.rangeEnds![0].solved.X;
     expect(end.bias!.vsb).toBeCloseTo(landed, 12); // the node the device actually sat on
     // The gate is where it was, to the search's landing tolerance on a 0.4 V range.
-    expect(landed + end.vgs).toBeCloseTo(res.held!.X, 5);
+    expect(landed + end.vgs).toBeCloseTo(res.holdValues!.X, 5);
     // And the node moved by the law above; the slack is interpolation between vsb nodes.
     expect(relErr(landed - X0, d / (1 + BODY_FACTOR))).toBeLessThan(5e-3);
   });
 
   /** The held-gate notes of one run, as `location: message`. */
-  const heldGates = (warnings: readonly { rule: string; location?: string; message: string }[]) =>
-    warnings.filter((w) => w.rule === 'sheet-held-gate').map((w) => `${w.location}: ${w.message}`);
+  const idealBiases = (warnings: readonly { rule: string; location?: string; message: string }[]) =>
+    warnings.filter((w) => w.rule === 'sheet-ideal-bias').map((w) => `${w.location}: ${w.message}`);
   const approx = (v: number): string => quantityText(v, 'V', 4);
 
-  it('names each gate a hold keeps at its nominal value wherever the design is held, once per gate', () => {
-    // Two devices, each on its own held node: two gates the held runs keep where the design point
-    // put them, where a real bias branch would move them with the corner. Each held run says so
-    // once per gate — the range end and a held condition alike — and the design point never does.
+  it('names each gate a hold keeps at its design-point value in every corner check, once per gate', () => {
+    // Two devices, each with a node under its gate: two gates the corner checks keep where the design point
+    // put them, where a real bias branch would move them with the corner. Each corner check says so
+    // once per gate — the range end and a checked condition alike — and the design point never does.
     const twoGates = mk({
       params: [
         ...mk({}).params,
@@ -975,27 +975,29 @@ describe('range-end runs re-bias the design instead of re-sizing it', () => {
     expect(validateSheet(twoGates).filter((w) => w.severity === 'error')).toEqual([]);
     const res = runSheet(twoGates, dev);
     expect(res.feasible).toBe(true);
-    expect(heldGates(res.warnings)).toEqual([]);
+    expect(idealBiases(res.warnings)).toEqual([]);
     const note = (p: string, dev: string, hold: string): string =>
-      `${p}: the gate of "${dev}" is kept at its nominal value, ${approx(res.held![p])} (the hold ` +
+      `${p}: the gate of "${dev}" has an ideal bias at its design-point value, ${approx(res.holdValues![p])} (the hold ` +
       `of "${p}", ${hold}) — a real bias branch would move it with the corner or condition, so ` +
       `the figures at this point are approximate`;
     const end = res.rangeEnds![0];
     expect(end.state).toBe('complies');
-    expect(heldGates(end.warnings)).toEqual([
+    expect(idealBiases(end.warnings)).toEqual([
       note('X', 'm', 'X + m__vgs'),
       note('Y', 'n', 'Y + n__vgs'),
     ]);
-    // A held condition is the same held document asked about on another table (corners/): the
+    // A checked condition is the same held document asked about on another table (corners/): the
     // same two notes, at its centre.
-    const asked = evaluateSheet(holdHardware(twoGates, res).doc, dev, undefined, { held: true });
-    expect(heldGates(asked.warnings)).toEqual([
+    const asked = evaluateSheet(cornerCheckDoc(twoGates, res).doc, dev, undefined, {
+      cornerCheck: true,
+    });
+    expect(idealBiases(asked.warnings)).toEqual([
       note('X', 'm', 'X + m__vgs'),
       note('Y', 'n', 'Y + n__vgs'),
     ]);
   });
 
-  it('attributes a held gate in a composed child to its block', () => {
+  it('attributes an ideal bias in a composed child to its block', () => {
     const parent = notACircuit({
       title: 'parent',
       polarity: 'n',
@@ -1009,9 +1011,11 @@ describe('range-end runs re-bias the design instead of re-sizing it', () => {
       operatingRange: [{ name: 'vds-hi', set: { V_o: 'V_o_hi' } }],
     });
     const res = runSheet(parent, dev);
-    expect(heldGates(res.warnings)).toEqual([]);
-    expect(heldGates(res.rangeEnds![0].warnings)).toEqual([
-      expect.stringMatching(/^k\.X: block "k": the gate of "m" is kept at its nominal value, /),
+    expect(idealBiases(res.warnings)).toEqual([]);
+    expect(idealBiases(res.rangeEnds![0].warnings)).toEqual([
+      expect.stringMatching(
+        /^k\.X: block "k": the gate of "m" has an ideal bias at its design-point value, /,
+      ),
     ]);
   });
 
@@ -1025,7 +1029,7 @@ describe('range-end runs re-bias the design instead of re-sizing it', () => {
     const res = runSheet(doc, dev);
     expect(res.feasible).toBe(true);
     expect(res.complies).toBe(false);
-    expect(res.rangeEnds?.[0].error).toMatch(/held param "X".*numerically unresolved/);
+    expect(res.rangeEnds?.[0].error).toMatch(/hold param "X".*numerically unresolved/);
     expect(res.rangeEnds?.[0].solved).toEqual({});
   });
 
@@ -1082,11 +1086,11 @@ describe('range-end runs re-bias the design instead of re-sizing it', () => {
 
     const res = runSheet(held('X + vgs'), dev);
     const base = res.blocks![0];
-    expect(base.held).toEqual({ X: 0.25 + sizingAt(base).vgs });
+    expect(base.holdValues).toEqual({ X: 0.25 + sizingAt(base).vgs });
     const end = sizingAt(res.rangeEnds?.[0].blocks?.[0]);
     expect(end.W).toBe(sizingAt(base).W);
     expect(relErr(end.bias!.vsb - 0.25, d / (1 + BODY_FACTOR))).toBeLessThan(5e-3);
-    expect(end.bias!.vsb + end.vgs).toBeCloseTo(base.held!.X, 5);
+    expect(end.bias!.vsb + end.vgs).toBeCloseTo(base.holdValues!.X, 5);
   });
 
   it('records a held current the endpoint cannot reach, in the quantity the givens author', () => {
@@ -1559,8 +1563,8 @@ describe('no answer — a range end the data or the sheet cannot speak for', () 
   });
 });
 
-describe('heldOutcome — what one run of a held design amounts to', () => {
-  const run = (message?: string, feasible = true): Parameters<typeof heldOutcome>[0] => ({
+describe('cornerCheckOutcome — what one run of a sized design amounts to', () => {
+  const run = (message?: string, feasible = true): Parameters<typeof cornerCheckOutcome>[0] => ({
     values: {},
     checks: [],
     feasible: feasible && message === undefined,
@@ -1568,13 +1572,13 @@ describe('heldOutcome — what one run of a held design amounts to', () => {
   });
 
   it('reads a completed run by its hard checks', () => {
-    expect(heldOutcome(run())).toEqual({ state: 'complies' });
-    expect(heldOutcome(run(undefined, false))).toEqual({ state: 'does-not-comply' });
+    expect(cornerCheckOutcome(run())).toEqual({ state: 'complies' });
+    expect(cornerCheckOutcome(run(undefined, false))).toEqual({ state: 'does-not-comply' });
   });
 
   // A held device asked for a current its fixed width carries only at a gate voltage past the
   // swept range, either end, as the sizing records it (SizingReport.outside).
-  const beyond = (asked: number): Parameters<typeof heldOutcome>[0] => {
+  const beyond = (asked: number): Parameters<typeof cornerCheckOutcome>[0] => {
     const record = { device: 'givens', quantity: 'id', asked, held: [1e-9, 1e-3] as const };
     const message = outsideTableMessage(record);
     return {
@@ -1588,7 +1592,7 @@ describe('heldOutcome — what one run of a held design amounts to', () => {
     // carries that — but whether the hardware fails here would need the table's gate range to
     // cover all the wiring permits and the current to rise with gate voltage along the slice,
     // neither of which is checked. So it is no answer, never a failure the design is shown to have.
-    const out = heldOutcome(beyond(0.002));
+    const out = cornerCheckOutcome(beyond(0.002));
     expect(out).toEqual({
       state: 'no-answer',
       error: outsideTableMessage({
@@ -1604,7 +1608,7 @@ describe('heldOutcome — what one run of a held design amounts to', () => {
   it('calls a current below the BOTTOM of the swept range no answer, the same way', () => {
     // 1 pA against a sweep that starts at 1 nA: the device would sit at a gate voltage below
     // anything characterized. It may well work there; the data cannot say.
-    const out = heldOutcome(beyond(1e-12));
+    const out = cornerCheckOutcome(beyond(1e-12));
     expect(out.state).toBe('no-answer');
     expect(out.error).toMatch(/^id = 1\u00a0pA is below what the table holds/);
   });
@@ -1613,11 +1617,11 @@ describe('heldOutcome — what one run of a held design amounts to', () => {
     // An error that merely reads like a reach failure, with no record behind it, is the run's own
     // error: no answer, in its own words.
     const words = 'sizing failed: inverse lookup: id 0.002 out of range [1e-9, 0.001] for L=5e-7';
-    expect(heldOutcome(run(words))).toEqual({ state: 'no-answer', error: words });
+    expect(cornerCheckOutcome(run(words))).toEqual({ state: 'no-answer', error: words });
   });
 
   it('calls any other run that did not complete no answer, with its message', () => {
-    expect(heldOutcome(run('constrained param x: does not change sign'))).toEqual({
+    expect(cornerCheckOutcome(run('constrained param x: does not change sign'))).toEqual({
       state: 'no-answer',
       error: 'constrained param x: does not change sign',
     });
@@ -1631,7 +1635,7 @@ describe('heldOutcome — what one run of a held design amounts to', () => {
       'solved param "V" found no solution in the searched range [0.2, 0.8] V (the relation does ' +
       'not evaluate below V = 0.2\u00a0V: block "m": sizing failed: inverse lookup: id 0.002 out of ' +
       'range [1e-9, 0.001] for L=5e-7): CM_in - (CM_dc) does not change sign across it';
-    const solve: Parameters<typeof heldOutcome>[0] = {
+    const solve: Parameters<typeof cornerCheckOutcome>[0] = {
       ...run(),
       feasible: false,
       warnings: [{ rule: 'sheet-solve', severity: 'error', message: quoted }],
@@ -1645,7 +1649,7 @@ describe('heldOutcome — what one run of a held design amounts to', () => {
         endsRead: false,
       },
     };
-    expect(heldOutcome(solve)).toEqual({ state: 'no-answer', error: quoted });
+    expect(cornerCheckOutcome(solve)).toEqual({ state: 'no-answer', error: quoted });
   });
 
   it('reads no crossing in a range the wiring sets as no answer, not as the design failing', () => {
@@ -1658,7 +1662,7 @@ describe('heldOutcome — what one run of a held design amounts to', () => {
       from: 'wiring' | 'author',
       because: 'no-crossing' | 'step' | 'undetermined',
       endsRead = true,
-    ): Parameters<typeof heldOutcome>[0] => ({
+    ): Parameters<typeof cornerCheckOutcome>[0] => ({
       ...run(),
       feasible: false,
       warnings: [{ rule: 'sheet-solve', severity: 'error', message }],
@@ -1672,14 +1676,14 @@ describe('heldOutcome — what one run of a held design amounts to', () => {
         endsRead,
       },
     });
-    expect(heldOutcome(failed('wiring', 'no-crossing'))).toEqual({
+    expect(cornerCheckOutcome(failed('wiring', 'no-crossing'))).toEqual({
       state: 'no-answer',
       error: message,
     });
-    expect(heldOutcome(failed('wiring', 'no-crossing', false)).state).toBe('no-answer');
-    expect(heldOutcome(failed('author', 'no-crossing')).state).toBe('no-answer');
-    expect(heldOutcome(failed('wiring', 'step')).state).toBe('no-answer');
-    expect(heldOutcome(failed('wiring', 'undetermined')).state).toBe('no-answer');
+    expect(cornerCheckOutcome(failed('wiring', 'no-crossing', false)).state).toBe('no-answer');
+    expect(cornerCheckOutcome(failed('author', 'no-crossing')).state).toBe('no-answer');
+    expect(cornerCheckOutcome(failed('wiring', 'step')).state).toBe('no-answer');
+    expect(cornerCheckOutcome(failed('wiring', 'undetermined')).state).toBe('no-answer');
   });
 });
 

@@ -64,7 +64,7 @@ test('verdict looks: each verdict reads apart from the others without colour', a
   expect(new Set(looks.map((l) => l.glyph)).size).toBe(looks.length);
   // The not-calculated look is an em dash, never a bare minus a reader takes for a number.
   expect(looks[4].glyph).toBe('—');
-  // A held verdict shares the look of the design verdict beside it.
+  // A sized-design verdict shares the look of the design verdict beside it.
   const held = await page.evaluate(async () => {
     const m = await import('/src/verdict.ts');
     return [

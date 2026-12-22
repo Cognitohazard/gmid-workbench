@@ -290,14 +290,14 @@ describe('analyzeStructure', () => {
     });
   });
 
-  it('a hold is a residual only where the design is held: the flipped voltage follower', () => {
+  it('a hold is a residual only in a corner check: the flipped voltage follower', () => {
     const doc = sheet('multistage/flipped-voltage-follower.json');
     expect(analyzeStructure(doc, { refs: REFS }).sets).toEqual([]);
     const held = analyzeStructure(doc, { mode: 'verify', refs: REFS });
     expect(held.sets).toEqual([{ params: ['p:V_out'], relations: ['h:V_out'] }]);
   });
 
-  it('a pair of solved nodes reads each other only where the design is held: the differential telescopic stage', () => {
+  it('a pair of solved nodes reads each other only in a corner check: the differential telescopic stage', () => {
     const doc = sheet('multistage/fd-telescopic-ota.json');
     const sized = analyzeStructure(doc, { refs: REFS });
     expect(sized.sets.map((s) => s.params)).toEqual([['p:V_a'], ['p:V_s'], ['p:V_b']]);

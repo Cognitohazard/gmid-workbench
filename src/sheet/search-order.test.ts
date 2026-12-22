@@ -1,12 +1,12 @@
 // The order the full circuit searches a sheet's own solved params in: the structural analysis's
-// sets (searchOrder), at the design point and where the design is held. The analysis reads a
+// sets (searchOrder), at the design point and in a corner check. The analysis reads a
 // device one quantity at a time, so a relation that reads a device's gate voltage does not read
 // its current or width; the four sheets below are the library sheets where that splits a group a
 // whole-device reading joined.
 
 import { describe, expect, it } from 'vitest';
 import { evaluateSheet, runSheet, validateSheet } from './index';
-import { holdHardware } from './coverage';
+import { cornerCheckDoc } from './coverage';
 import { loadLibrary, REFS, sheet, table } from './library.fixtures';
 import { structuralDiodes } from './nodes';
 import { resolvedSheet } from './resolve';
@@ -44,8 +44,8 @@ const expected = (sets: string[][], names: readonly string[]): Record<string, Fo
 /** The document the engine evaluates at the design point: resolved, diodes read from the wires. */
 const evaluated = (doc: SheetDoc): SheetDoc => structuralDiodes(resolvedSheet(doc, REFS).doc);
 
-/** The analysis's sets cut to the sheet's own params: those the engine solves, and where the
- *  design is held the holds too. */
+/** The analysis's sets cut to the sheet's own params: those the engine solves, and in a
+ *  corner check the holds too. */
 function ownSets(doc: SheetDoc, mode: 'size' | 'verify'): string[][] {
   const own = new Set(
     doc.params.filter((p) => engineSolved(p) || (mode === 'verify' && holds(p))).map((p) => p.name),
@@ -84,7 +84,7 @@ describe('the full circuit searches in the structural analysis order', () => {
       const found = settled(res.items);
       expect(found, file).toEqual(expected(design, Object.keys(found)));
       // Each range end evaluates the design held, read as the analysis reads it in verify mode.
-      const held = holdHardware(evaluated(doc), res).doc;
+      const held = cornerCheckDoc(evaluated(doc), res).doc;
       const heldSets = ownSets(doc, 'verify');
       expect(searchOrder(held), file).toEqual(heldSets);
       for (const e of res.rangeEnds ?? []) {

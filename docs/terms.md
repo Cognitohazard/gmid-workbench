@@ -94,10 +94,10 @@ node voltage. A block closes when each residual is within the loop-closure toler
 ## Compliance
 
 Compliance is the answer to the second question about a design. It tells if the one design that the
-run sized still works at each point where it is checked. The verdicts of a held design are defined
+run sized still works at each point where it is checked. The verdicts of a sized design are defined
 in [Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`. The
 result writes them as `compliant`, `non-compliant`, `no-operating-point` and `undetermined`
-(`HeldVerdict`). The state of each point is `complies`, `does-not-comply`, `no-answer` or `not-run`.
+(`SizedVerdict`). The state of each point is `complies`, `does-not-comply`, `no-answer` or `not-run`.
 See [Two questions: feasibility, and
 compliance](sheet-format.md#two-questions-feasibility-and-compliance).
 
@@ -111,8 +111,15 @@ compliance](sheet-format.md#two-questions-feasibility-and-compliance).
 ## Corner
 
 A corner is a condition, alone or at one point of the operating range. At each corner, the engine
-checks the held design. See [Two questions: feasibility, and
+checks the sized design. See [Two questions: feasibility, and
 compliance](sheet-format.md#two-questions-feasibility-and-compliance).
+
+## Corner check
+
+A corner check evaluates the sized design at a corner. The widths, the lengths and the currents
+that the base run sized stay fixed, and only the operating point settles again. Its verdict is
+compliant, non-compliant, no operating point or undetermined. See [What "the same design" means at
+a range end](sheet-format.md#what-the-same-design-means-at-a-range-end).
 
 ## Corner selection
 
@@ -125,7 +132,7 @@ compliance](sheet-format.md#two-questions-feasibility-and-compliance).
 ## Decision
 
 In the structure gate, a decision is a typed parameter or a number written at one place. Examples
-are a held node voltage, a given, a value of a component and a value that a parent gives. See [The
+are an imposed voltage, a given, a value of a component and a value that a parent gives. See [The
 structure gate](sheet-format.md#the-structure-gate).
 
 ## Degrees of freedom
@@ -195,7 +202,7 @@ Feasible is one of the four verdicts of a design. It is defined in
 
 ## Floating node
 
-A floating group is a group of nodes that no held node voltage and no port reaches through the
+A floating group is a group of nodes that no imposed voltage and no port reaches through the
 netlist. Each such group shows one missing statement. The screen lists its nodes as not determined.
 See
 [What the check reports](sheet-format.md#what-the-check-reports).
@@ -220,28 +227,34 @@ one that reads `na` fails closed. See [Check kinds](sheet-format.md#check-kinds)
 
 ## Hold
 
-A hold keeps a quantity fixed where the design is held, and re-solves one parameter to keep it
-there. At the design point the parameter is an ordinary input. The sheet file writes `hold` on the
-parameter. See [A node under a gate](sheet-format.md#a-node-under-a-gate-hold).
+A hold keeps a quantity fixed in a corner check, and re-solves one parameter to keep it there. At
+the design point the parameter is an ordinary input. The sheet file writes `hold` on the parameter.
+The result gives the value of each hold expression at the design point as `holdValues`. See [A node
+under a gate](sheet-format.md#a-node-under-a-gate-hold).
 
-## Held design
+## Ideal bias
 
-A held design is defined in [Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these)
-in `CLAUDE.md`. The engine holds the widths, lengths and currents that the base run sized. See [What
-"the same design" means at a range end](sheet-format.md#what-the-same-design-means-at-a-range-end).
+An ideal bias is a gate voltage that a hold keeps at its design-point value in a corner check, as
+if a bias line that never moves drives the gate. A real bias branch would move with the condition,
+so each corner check warns once for each ideal bias (`sheet-ideal-bias`). See [A node under a
+gate](sheet-format.md#a-node-under-a-gate-hold).
 
-## Held node voltage
+## Imposed value
 
-A held node voltage is a node voltage that the designer states, for example a supply or an input.
-Its expression reads only numbers and independent parameters, or is exactly the expression that a
-hold keeps fixed at a gate node. The sheet file lists it in `levels`.
-See [Node voltages the sheet holds](sheet-format.md#node-voltages-the-sheet-holds-levels).
+An imposed value is a value that a script gives to a solved parameter, so the engine takes it as
+given and does not solve for it. The relation that would solve the parameter is not checked, so
+the verdict of the run is undetermined. The evaluation option is `imposed`, the result lists the
+names under `imposed`, and the warning is `sheet-imposed`. An imposed voltage replaces no solved
+value, so it is a different thing. See [Sweeps](sheet-format.md#sweeps).
 
-## Independent voltage
+## Imposed voltage
 
-An independent voltage is a sizing voltage that nothing on the sheet sets, so the designer states
-it. Examples are a supply and an input common mode. The sheet file writes
-`"class": "independent"` on the parameter. See [Parameters](sheet-format.md#parameters).
+An imposed voltage is a node voltage that the designer states, for example a supply, a ground
+reference or an input common mode. Nothing on the sheet sets it. The sheet file lists the node in
+`levels`, and its expression reads only numbers and parameters classed `independent`, or is
+exactly the expression that a hold keeps fixed at a gate node. A sizing parameter that carries such
+a voltage writes `"class": "independent"`. See [Voltages the sheet
+imposes](sheet-format.md#voltages-the-sheet-imposes-levels) and [Parameters](sheet-format.md#parameters).
 
 ## Infeasible
 
@@ -279,7 +292,7 @@ two are equally near. The screen marks the nominal condition with a star. See
 
 ## Non-compliant
 
-Non-compliant is a verdict of a design and of a held design. It is defined in
+Non-compliant is a verdict of a design and of a sized design. It is defined in
 [Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`. Only a
 hard check that fails makes a design non-compliant.
 
@@ -298,7 +311,7 @@ givens, `gm_id`, `ft`, `gm_gds`, `av0`, `vstar` and `vgs` fix the operating poin
 
 ## Operating range
 
-The operating range is the range that a sheet claims to work across. The engine checks the held
+The operating range is the range that a sheet claims to work across. A corner check evaluates the sized
 design at each end. It is a statement about the application, so it does not move with the process.
 The sheet file writes `operatingRange`. See
 [The operating range](sheet-format.md#the-operating-range-operatingrange).
@@ -419,6 +432,13 @@ The simplified circuit is the full circuit read under the simplifications that t
 The engine solves it a second time, and the screen marks its values with ≈. See
 [A declared simplification](sheet-format.md#a-declared-simplification-simplifications).
 
+## Sized design
+
+A sized design is defined in [Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these)
+in `CLAUDE.md`. It is the design that the base run sized, with its widths, lengths and currents
+fixed. A corner check evaluates it. See [What "the same design" means at a
+range end](sheet-format.md#what-the-same-design-means-at-a-range-end).
+
 ## Solved parameter
 
 A solved parameter is a parameter that the engine finds by a search, because it carries `solveFor`
@@ -446,7 +466,8 @@ proves that each unknown is set exactly once and that each name resolves. See
 ## Sweep
 
 In a table, a sweep is an axis column with two or more values. In a sheet, a sweep evaluates the
-design across the range of one parameter. The map is the sweep of two parameters. See
+design across the range of one parameter. The edge of a window that lies between two samples is
+located by bisection. The map is the sweep of two parameters. See
 [Sweeps](sheet-format.md#sweeps).
 
 ## Table
@@ -462,13 +483,13 @@ sizes a device outside it. See [Three ranges](sheet-format.md#three-ranges).
 
 ## Tainted node
 
-A tainted node is a node that a held node voltage reaches only through a block of the netlist that
+A tainted node is a node that an imposed voltage reaches only through a block of the netlist that
 does not close. The wiring check gives it no voltage. See
 [What the check reports](sheet-format.md#what-the-check-reports).
 
 ## Undetermined
 
-Undetermined is a verdict of a design and of a held design. It is defined in
+Undetermined is a verdict of a design and of a sized design. It is defined in
 [Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`.
 
 ## Value column
@@ -478,10 +499,10 @@ example `id` or `gm`. See [Value columns](mostab-format.md#value-columns).
 
 ## Verdict
 
-A verdict is the label of the result of a design or a held design. The four verdicts of a design and
-the four of a held design are defined in
+A verdict is the label of the result of a design or a sized design. The four verdicts of a design and
+the four of a sized design are defined in
 [Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`. The keys
-are `DesignVerdict` and `HeldVerdict` in `src/sheet/states.ts`. See
+are `DesignVerdict` and `SizedVerdict` in `src/sheet/states.ts`. See
 [The checks and the verdict](ui.md#the-checks-and-the-verdict).
 
 ## Withheld

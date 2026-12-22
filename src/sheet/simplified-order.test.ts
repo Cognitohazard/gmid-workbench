@@ -51,7 +51,7 @@ describe.each([
       'On the simplified circuit, the constraint of V_ar no longer held when read again after the last search.',
       'On the simplified circuit, the constraint of V_br no longer held when read again after the last search.',
       'The simplified solution is not used.',
-      'On the full circuit, each member of a group was held at the middle of its range until found.',
+      'On the full circuit, each member of a group was kept at the middle of its range until found.',
       'The full circuit is solved apart from this.',
     ]);
     for (const l of text.segments) expect(standardProblems(l), lineText(l)).toEqual([]);

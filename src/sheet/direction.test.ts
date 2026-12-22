@@ -171,13 +171,13 @@ describe('the direction of an expression', () => {
   });
 
   it('carries the reason of a name that is not shown, and names a name with no direction', () => {
-    const blocked: NameMotion<{ kind: 'held' }> = {
-      dir: { shown: false, reason: { kind: 'held' } },
+    const blocked: NameMotion<{ kind: 'hold' }> = {
+      dir: { shown: false, reason: { kind: 'hold' } },
       ends: [0, 1],
     };
     expect(expressionDirection('2 * w + 1', { w: blocked })).toEqual({
       shown: false,
-      reason: { kind: 'held' },
+      reason: { kind: 'hold' },
     });
     expect(dir('x + qq', { x: up(0, 1) })).toEqual({
       shown: false,

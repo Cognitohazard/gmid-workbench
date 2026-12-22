@@ -584,7 +584,7 @@ test('a stored panel that chose no condition, on a device with no nominal, ran n
   expect(errors).toEqual([]);
 });
 
-test('choosing conditions on a bench with no nominal starts from a held condition and stays chosen', async ({
+test('choosing conditions on a bench with no nominal starts from a checked condition and stays chosen', async ({
   page,
 }) => {
   const errors = watchErrors(page);

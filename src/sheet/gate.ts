@@ -29,7 +29,7 @@ export type StructureWhy = 'over' | 'under' | 'cycle' | 'unresolved' | 'wiring' 
 /** One problem the gate found, at the level it is about. Names are as the level reads them. */
 export interface StructureFinding {
   readonly why: StructureWhy;
-  /** The unknowns the problem is about: the params pinned twice, the params nothing determines,
+  /** The unknowns the problem is about: the params set twice, the params nothing determines,
    *  the values on the loop, the name that does not resolve, or the wires a loop of the wiring
    *  sets twice. */
   readonly names: readonly string[];
@@ -53,8 +53,8 @@ export interface StructureProblem extends StructureFinding {
 
 /** What the gate is told of the run it reads for. */
 export interface GateOptions {
-  /** The level's params the run pins at given values: values, not unknowns. */
-  readonly pinned?: Iterable<string>;
+  /** The level's params the run imposes at given values: values, not unknowns. */
+  readonly imposed?: Iterable<string>;
   /** The level's solved params whose relations validation refuses as ones that do not read them
    *  (notReadByItsRelation): that refusal reports them. */
   readonly refused?: Iterable<string>;
@@ -111,12 +111,12 @@ export function structureGate(r: StructureReport, opts: GateOptions = {}): Struc
   const unknowns = new Map(r.unknowns.map((u) => [u.id, u]));
   const relations = new Map(r.relations.map((x) => [x.id, x]));
   const isOwn = (id: string): boolean => own(unknowns.get(id)?.level ?? '');
-  const pinned = new Set([...(opts.pinned ?? [])].map((n) => `p:${n}`));
-  // Each problem with what it touches. A pinned param is a value in the run that pins it: nothing
+  const imposed = new Set([...(opts.imposed ?? [])].map((n) => `p:${n}`));
+  // Each problem with what it touches. An imposed param is a value in the run that imposes it: nothing
   // about it is found, so it is no unknown a problem can leave undetermined.
   const found: { finding: StructureFinding; touches: string[] }[] = [];
   const add = (finding: StructureFinding, touches: Iterable<string>): void => {
-    const left = [...touches].filter((u) => !pinned.has(u));
+    const left = [...touches].filter((u) => !imposed.has(u));
     if (left.length) found.push({ finding, touches: left });
   };
   const statement = (x: StructureRelation): string => nameOf(targetOf(x));
@@ -221,7 +221,7 @@ export function structureGate(r: StructureReport, opts: GateOptions = {}): Struc
       undetermined,
     );
 
-  // What reads what was touched, through the whole tree. A pinned param is a value: nothing is
+  // What reads what was touched, through the whole tree. An imposed param is a value: nothing is
   // reached through it.
   const readers = new Map<string, string[]>();
   for (const x of r.relations) {
@@ -238,7 +238,7 @@ export function structureGate(r: StructureReport, opts: GateOptions = {}): Struc
   while (queue.length) {
     const u = queue.pop() as string;
     for (const v of readers.get(u) ?? [])
-      if (!reached.has(v) && !pinned.has(v)) {
+      if (!reached.has(v) && !imposed.has(v)) {
         reached.add(v);
         queue.push(v);
       }

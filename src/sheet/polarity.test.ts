@@ -117,7 +117,7 @@ describe('a block that declares its channel type and names no device', () => {
     }
   });
 
-  it('is bound at a held condition as where the design is sized', () => {
+  it('is bound at a checked condition as where the design is sized', () => {
     const at = (t: DeviceTable, corner: string, temp: number): DeviceTable => ({
       ...t,
       id: { device: t.id.device, condition: { corner, temp } },
@@ -145,7 +145,7 @@ describe('a block that declares its channel type and names no device', () => {
       expect(notes(ws)).toHaveLength(2);
       expect(mismatches(ws)).toBe(0);
     }
-    expect(runs.map((r) => r.design)).toEqual(['sized', 'held']);
+    expect(runs.map((r) => r.design)).toEqual(['sized', 'checked']);
   });
 
   it('is bound the same way by the corners path', () => {

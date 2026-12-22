@@ -2,7 +2,7 @@
 // the blocks, sizes the device (sizeDevice), then evaluates the equations in document order and
 // each check into a signed-margin result. Solved params are found around that by one-unknown
 // searches inside their stated ranges (search, settle, solveNode), and a declared operating range
-// re-evaluates the held design at each end. Reuses the expression engine (compileExpr), the
+// re-evaluates the sized design at each end. Reuses the expression engine (compileExpr), the
 // bind-any-2 sizing and the constant scope verbatim, and solves no circuit: a declared netlist is
 // checked against the finished result (nodes.ts) and never feeds back into it. Pure,
 // deterministic, never throws. Zero DOM.
@@ -37,7 +37,7 @@ import {
   outsideIn,
   OWN_DEVICE,
   PATH_SEP,
-  pinnedIn,
+  imposedIn,
   childPath,
   solvedValuesIn,
   causeInParent,
@@ -86,7 +86,12 @@ import {
   type SolveFailure,
   type SolveRange,
 } from './types';
-import { assumedLevelRefusal, heldGateWarnings, holdHardware, type HeldHardware } from './coverage';
+import {
+  assumedLevelRefusal,
+  idealBiasWarnings,
+  cornerCheckDoc,
+  type SizedHardware,
+} from './coverage';
 import {
   analyzeStructure,
   sameStructure,
@@ -121,7 +126,7 @@ import {
   noSolutionCause,
   UNRESOLVED_WORDS,
   type Cause,
-  type HeldVerdict,
+  type SizedVerdict,
   type Item,
   type Verdict,
   type ItemRef,
@@ -1333,7 +1338,7 @@ function applyBlockParams(
         severity: 'warning',
         message:
           constrained(child) && child.designConstraint.held
-            ? `block "${block.name}": override "${k}" sets a param the child holds — a node under a gate, or a current its balance fixes — and here the hardware is held, so the child re-solves it and the override is ignored`
+            ? `block "${block.name}": override "${k}" sets a param the child holds — a node under a gate, or a current its balance fixes — and this is a corner check, so the child re-solves it and the override is ignored`
             : `block "${block.name}": override "${k}" sets a param the child SOLVES — the engine searches it in its own range, so the override is ignored entirely`,
         location: block.name,
       });
@@ -1658,9 +1663,9 @@ const ownOf = (
   key: string,
 ): number | undefined => (rec && Object.hasOwn(rec, key) ? rec[key] : undefined);
 
-/** Whether a run pins `name` (EvaluateOptions.pinned). */
-const isPinned = (pinned: Readonly<Record<string, number>> | undefined, name: string): boolean =>
-  pinned !== undefined && Object.hasOwn(pinned, name);
+/** Whether a run imposes `name` (EvaluateOptions.imposed). */
+const isImposed = (imposed: Readonly<Record<string, number>> | undefined, name: string): boolean =>
+  imposed !== undefined && Object.hasOwn(imposed, name);
 
 /**
  * Evaluate each block, merge its `provide`d scalars into the parent `values` as
@@ -1683,13 +1688,13 @@ function evalBlocks(
     budget,
     settings,
     found,
-    pinned,
+    imposed,
     perturb,
     circuit,
     covered,
     path: here,
     declared,
-    heldTree,
+    cornerCheckTree,
   }: NodeRef,
   values: Record<string, number>,
   scope: Scope,
@@ -1835,7 +1840,7 @@ function evalBlocks(
     // A child's wiring is read once the whole tree has settled (see finishWiring), in the mode its
     // parent asks for: a block that names the wires its child's device sits on, or whose device
     // reads a selector the parent declares, asks for that device's operating point; a child that
-    // states wiring joins the parent's walk and reports its held levels and element values — no
+    // states wiring joins the parent's walk and reports its imposed levels and element values — no
     // child walks itself (see flattened, withNodes).
     const mode: WiringMode = {
       wired: blockWires(parent, block) !== undefined || readsParentSelector(parent, block),
@@ -1878,7 +1883,10 @@ function evalBlocks(
       budget,
       settings,
       found?.blocks.get(block.name),
-      { ...held(block.name, pinned, perturb), ...(heldTree ? { heldTree } : {}) },
+      {
+        ...imposedFor(block.name, imposed, perturb),
+        ...(cornerCheckTree ? { cornerCheckTree } : {}),
+      },
       circuit ? childCircuit(declared, circuit, path, covered, block, parent) : {},
     );
 
@@ -1920,10 +1928,10 @@ function evalBlocks(
       provides,
       checks: res.checks,
       ...(res.blocks ? { blocks: res.blocks } : {}),
-      ...(res.held ? { held: res.held } : {}),
+      ...(res.holdValues ? { holdValues: res.holdValues } : {}),
       ...(res.solve ? { solve: res.solve } : {}),
       ...solvedOf(childDoc, res),
-      ...(res.pinned ? { pinned: res.pinned } : {}),
+      ...(res.imposed ? { imposed: res.imposed } : {}),
       ...(res.items ? { items: res.items } : {}),
     };
     PENDING_WIRING.set(report, { doc: childDoc, res, table: childTable, mode });
@@ -2045,16 +2053,16 @@ function inheritedPolarityMismatch(
   };
 }
 
-/** The share of a node's pinned values and perturbation that falls to its block `name`, its names
- *  unqualified (see EvaluateOptions.pinned, .perturb). */
-function held(
+/** The share of a node's imposed values and perturbation that falls to its block `name`, its names
+ *  unqualified (see EvaluateOptions.imposed, .perturb). */
+function imposedFor(
   name: string,
-  pinned: NodeRef['pinned'],
+  imposed: NodeRef['imposed'],
   perturb: NodeRef['perturb'],
-): Pick<NodeRef, 'pinned' | 'perturb'> {
+): Pick<NodeRef, 'imposed' | 'perturb'> {
   const prefix = `${name}${PATH_SEP}`;
   const own: Record<string, number> = {};
-  for (const [k, v] of Object.entries(pinned ?? {}))
+  for (const [k, v] of Object.entries(imposed ?? {}))
     if (k.startsWith(prefix)) own[k.slice(prefix.length)] = v;
   const device =
     perturb?.device === name
@@ -2063,26 +2071,26 @@ function held(
         ? perturb.device.slice(prefix.length)
         : undefined;
   return {
-    ...(Object.keys(own).length ? { pinned: own } : {}),
+    ...(Object.keys(own).length ? { imposed: own } : {}),
     ...(perturb && device !== undefined ? { perturb: { ...perturb, device } } : {}),
   };
 }
 
 /** The one warning a run that held solved params at given values carries (see
- *  EvaluateOptions.pinned): which they are, and that their relations were not checked. None where
+ *  EvaluateOptions.imposed): which they are, and that their relations were not checked. None where
  *  nothing was held. */
-function pinnedWarnings(res: SheetResult): QAWarning[] {
-  const held = pinnedIn(res);
+function imposedWarnings(res: SheetResult): QAWarning[] {
+  const held = imposedIn(res);
   if (!held.length) return [];
   const names =
     held.length > 1 ? `${held.slice(0, -1).join(', ')} and ${held[held.length - 1]}` : held[0];
   const were = held.length > 1 ? 'were' : 'was';
   return [
     {
-      rule: 'sheet-pinned',
+      rule: 'sheet-imposed',
       severity: 'warning',
       message:
-        `${names} ${were} held at given values instead of solved. The relations that solve ` +
+        `${names} ${were} imposed at given values instead of solved. The relations that solve ` +
         `${held.length > 1 ? 'them' : 'it'} were not checked, so the verdict of this run does not ` +
         `show that the design holds.`,
       location: 'params',
@@ -2134,7 +2142,7 @@ function evaluateChild(
   budget: SolveBudget,
   settings: Settings,
   found?: FoundNode,
-  hold: Pick<NodeRef, 'pinned' | 'perturb' | 'heldTree'> = {},
+  hold: Pick<NodeRef, 'imposed' | 'perturb' | 'cornerCheckTree'> = {},
   simplified: Pick<NodeRef, 'circuit' | 'covered' | 'path' | 'declared'> = {},
 ): SheetResult {
   const values = doc.params.map((p) => p.value);
@@ -2148,8 +2156,8 @@ function evaluateChild(
     `${objectId(src)}|${table ? objectId(table) : 0}|${depth}|` +
     values.map((v) => (Object.is(v, -0) ? '-0' : String(v))).join(',') +
     (found?.key ? `|${found.key}` : '') +
-    (hold.pinned || hold.perturb
-      ? `|${JSON.stringify([hold.pinned ?? {}, hold.perturb ?? {}])}`
+    (hold.imposed || hold.perturb
+      ? `|${JSON.stringify([hold.imposed ?? {}, hold.perturb ?? {}])}`
       : '') +
     // The simplified circuit of a child is another evaluation than its full circuit, and so is
     // each declaration that may cover it.
@@ -2304,8 +2312,8 @@ interface NodeRef {
   /** The ranges read at the top of the tree for this node's params that state none, and its
    *  blocks' (see rangesOfTree). */
   found?: FoundNode;
-  /** This node's share of EvaluateOptions.pinned and .perturb, its own names unqualified. */
-  pinned?: Readonly<Record<string, number>>;
+  /** This node's share of EvaluateOptions.imposed and .perturb, its own names unqualified. */
+  imposed?: Readonly<Record<string, number>>;
   /** The node's solved params that are not searched, and why (Unsearched): what follows from one
    *  says so in those words, never that a search did not find it. */
   unsearched?: ReadonlyMap<string, Unsearched>;
@@ -2344,9 +2352,9 @@ interface NodeRef {
     readonly equations: ReadonlySet<string>;
     readonly device: boolean;
   };
-  /** The node is of a held design (a range end, another condition), at the top or in a block: its
+  /** The node is of a sized design (a range end, another condition), at the top or in a block: its
    *  document is the held one, which validation never read (see structureGateOf). */
-  heldTree?: true;
+  cornerCheckTree?: true;
 }
 
 /**
@@ -2382,8 +2390,8 @@ function structureGateOf(node: NodeRef, refused: readonly string[]): StructureGa
   const ownUnplaced = report.unresolved.some((q) => !q.includes(PATH_SEP));
   if (ownUnplaced && table && doc.givens) report = withColumns(doc, table);
   const gate = structureGate(report, {
-    // A param a run pins is no unknown of that run: it takes its value as a typed one does.
-    pinned: Object.keys(node.pinned ?? {}),
+    // A param a run imposes is no unknown of that run: it takes its value as a typed one does.
+    imposed: Object.keys(node.imposed ?? {}),
     refused,
     duplicates,
   });
@@ -2399,10 +2407,10 @@ function structureGateOf(node: NodeRef, refused: readonly string[]): StructureGa
  */
 function wiringFindings(node: NodeRef): StructureFinding[] {
   const { doc } = node;
-  // A held design's givens are rewritten by the hold (its width fixed, its gate voltage read from
+  // A sized design's givens are rewritten by the hold (its width fixed, its gate voltage read from
   // the table), which can turn a loop the author wrote as an identity into one of two statements:
   // the count reads the design as written, at the design point.
-  if (node.depth !== 0 || node.circuit || node.heldTree) return [];
+  if (node.depth !== 0 || node.circuit || node.cornerCheckTree) return [];
   // Keyed by everything the count reads besides the document: the top table, and the resolver that
   // gives each block's table, whose axes set the signs of its device's relations.
   const byTable = cachedMap(WIRING_FINDINGS, structureOrigin(doc));
@@ -2468,13 +2476,13 @@ const unreadBlocks = (res: SheetResult): Set<string> =>
  * The solved params of `doc` whose relations read what a block withholds in `probe` (an evaluation
  * at the stored values), each with the block it waits on: directly, through this sheet's device or
  * an equation the probe withholds on that block, or through another solved param that waits on
- * one. A param already not found, or pinned, is left as it is.
+ * one. A param already not found, or imposed, is left as it is.
  */
 function waitingOnBlocks(
   doc: SheetDoc,
   probe: SheetResult,
   unfound: ReadonlyMap<string, string>,
-  pinned: Readonly<Record<string, number>> | undefined,
+  imposed: Readonly<Record<string, number>> | undefined,
 ): Map<string, string> {
   const unread = unreadBlocks(probe);
   const byBlock = (n: string): string | undefined => {
@@ -2485,7 +2493,7 @@ function waitingOnBlocks(
   for (let grew = true; grew;) {
     grew = false;
     for (const p of doc.params) {
-      if (!engineSolved(p) || out.has(p.name) || unfound.has(p.name) || isPinned(pinned, p.name))
+      if (!engineSolved(p) || out.has(p.name) || unfound.has(p.name) || isImposed(imposed, p.name))
         continue;
       for (const n of relationReads(p)) {
         const block = out.get(n) ?? byBlock(n);
@@ -2502,13 +2510,13 @@ function waitingOnBlocks(
 /**
  * The node's solved params whose relations validation refuses as ones that do not read them
  * (notReadByItsRelation): refused by the solve in validation's words, before any search, and left
- * out of the structure gate's count. Validation reads the sheet as written: a held design's
+ * out of the structure gate's count. Validation reads the sheet as written: a sized design's
  * document it never reads, so there none is refused this way and the gate reports each itself. The
  * walk validation makes runs only for a relation the analysis already finds not reaching its own
  * param, since the analysis reads each quantity and validation the device whole.
  */
 function refusedParams(node: NodeRef): string[] {
-  if (node.heldTree) return [];
+  if (node.cornerCheckTree) return [];
   const { doc } = node;
   const report = structureOf(doc);
   const candidates = new Set(
@@ -2679,7 +2687,7 @@ interface FoundNode {
 }
 
 /** What in a sheet's own math reads the table's temperature scalars, `T` and `UT` (see
- *  metaScalars) — an equation, a check, a block override, a held level, an element value, a solved
+ *  metaScalars) — an equation, a check, a block override, an imposed level, an element value, a solved
  *  relation — each as a message names it. None where the sheet shadows both with a name of its
  *  own. */
 function temperatureReaders(doc: SheetDoc): string[] {
@@ -2815,7 +2823,7 @@ function evaluateOnce(
   //    param takes the value the search is probing in place of its stored one.
   for (const p of doc.params) {
     if (unfound?.has(p.name)) continue;
-    const v = ownOf(solved, p.name) ?? ownOf(node.pinned, p.name) ?? p.value;
+    const v = ownOf(solved, p.name) ?? ownOf(node.imposed, p.name) ?? p.value;
     if (Number.isFinite(v)) values[p.name] = v;
   }
   // 1b. A declared axis-sign selector is a fact about a table, not a decision: it takes the axis
@@ -3161,7 +3169,7 @@ function solveCause(doc: SheetDoc, res: SheetResult, f: SolveFailure): string | 
  * range dispatches to the range wrapper; everything else, and every step the engine takes
  * below the top of a tree (composed children, solver probes, the range-end runs themselves),
  * goes through evaluateNode — which structurally has no range branch, so "range ends evaluate
- * only at the top" holds with no runtime guard to maintain. `opts.held` marks a held design asked
+ * only at the top" holds with no runtime guard to maintain. `opts.cornerCheck` marks a sized design asked
  * about at another condition, and `opts.settings` gives the tolerances and caps the whole
  * evaluation runs under (see EvaluateOptions).
  */
@@ -3209,7 +3217,7 @@ export function evaluateSheet(
   // A block that declares its channel type and would inherit a table of the other type is bound
   // to the one loaded device of its type, or withheld where none or several are, wherever the
   // resolver says which are loaded (bindDeclaredPolarity). Every evaluation of a sheet passes
-  // here, so the design point, a held condition, a sweep and a sensitivity read the same binding.
+  // here, so the design point, a checked condition, a sweep and a sensitivity read the same binding.
   const polar = bindDeclaredPolarity(
     structuralDiodes(authored),
     table?.meta.polarity?.device,
@@ -3240,9 +3248,9 @@ export function evaluateSheet(
 
 /** How a caller asks evaluateSheet about a document. */
 export interface EvaluateOptions {
-  /** The document is a held design (see holdHardware) asked about at another condition: its point
-   *  is classified like a range end's (heldOutcome). */
-  held?: boolean;
+  /** The document is a sized design (see cornerCheckDoc) asked about at another condition: its point
+   *  is classified like a range end's (cornerCheckOutcome). */
+  cornerCheck?: boolean;
   /** The assumed DC inputs the design rests on (dcInputs). Where any are listed the point has no
    *  compliance answer, though its wiring is still checked (see pointOutcome), and no range end is
    *  run. Absent, the document's own list is read, so the centre and the range ends agree. */
@@ -3253,11 +3261,11 @@ export interface EvaluateOptions {
    *  for by the run a designer reads, the design where it is sized; left off by sweeps, held
    *  conditions and range ends, which would otherwise hold one point per device per evaluation. */
   operatingPoint?: boolean;
-  /** Solved params held at given values, so the evaluation is one pass with no search: by name for
-   *  the top sheet's own, by block path for a block's (`amp.V_x`, see childPath). A pinned param is
-   *  not an unknown; it takes the value as an authored one would. Pinning every solved value of a
+  /** Solved params imposed at given values, so the evaluation is one pass with no search: by name for
+   *  the top sheet's own, by block path for a block's (`amp.V_x`, see childPath). An imposed param is
+   *  not an unknown; it takes the value as an authored one would. Imposing every solved value of a
    *  result (see solvedValuesIn) holds that design while something else is moved. */
-  pinned?: Readonly<Record<string, number>>;
+  imposed?: Readonly<Record<string, number>>;
   /** One small-signal property of one device taken `factor` times larger, everything else about
    *  that device held (see SizeQuery.perturb): `device` is OWN_DEVICE for the top sheet's own and a
    *  block path for a block's, as findings name it (see devicesIn). For reading how hard the
@@ -3282,8 +3290,8 @@ interface NodeOptions extends EvaluateOptions {
   covered?: NodeRef['covered'];
   path?: NodeRef['path'];
   declared?: NodeRef['declared'];
-  /** A block of a held design (see NodeRef.heldTree); the top of one says `held`. */
-  heldTree?: true;
+  /** A block of a sized design (see NodeRef.cornerCheckTree); the top of one says `held`. */
+  cornerCheckTree?: true;
 }
 
 /**
@@ -3294,8 +3302,8 @@ interface NodeOptions extends EvaluateOptions {
  * top's own walk (withNodes) — so a solver probe's intermediate value is never a wiring
  * disagreement, and a point with no sized design reports not-evaluated rather than findings (see
  * withoutWalk). A call at the top of a tree (no budget passed) starts the tree's evaluation budget.
- * A held design (`opts.held`) also says, once per gate a hold keeps at its nominal value, that the
- * figures rest on that gate not moving (heldGateWarnings).
+ * A sized design (`opts.cornerCheck`) also says, once per gate a hold keeps at its design-point value, that the
+ * figures rest on that gate not moving (idealBiasWarnings).
  */
 function evaluateNode(
   doc: SheetDoc,
@@ -3324,12 +3332,14 @@ function evaluateNode(
     budget: opts.budget ?? freshBudget(settings),
     settings,
     ...(found ? { found } : {}),
-    ...(opts.pinned ? { pinned: opts.pinned } : {}),
+    ...(opts.imposed ? { imposed: opts.imposed } : {}),
     ...(opts.perturb ? { perturb: opts.perturb } : {}),
     ...(opts.circuit ? { circuit: opts.circuit, path } : {}),
     ...(opts.declared ? { declared: opts.declared } : {}),
     ...(covered ? { covered } : {}),
-    ...(opts.held === true || opts.heldTree ? { heldTree: true as const } : {}),
+    ...(opts.cornerCheck === true || opts.cornerCheckTree
+      ? { cornerCheckTree: true as const }
+      : {}),
   };
   // A sheet that declares a simplification is solved on its simplified circuit first, and reported
   // beside the result (simplifiedReport); never where the run holds hardware or solved values.
@@ -3337,8 +3347,8 @@ function evaluateNode(
   const simple =
     depth === 0 &&
     opts.circuit === undefined &&
-    opts.held !== true &&
-    opts.pinned === undefined &&
+    opts.cornerCheck !== true &&
+    opts.imposed === undefined &&
     opts.perturb === undefined &&
     declaresSimplification(doc) &&
     solvesSomething(doc)
@@ -3353,20 +3363,22 @@ function evaluateNode(
     SEARCHED_TOGETHER.get(solving),
     NESTED_PAIRS.get(solving),
   );
-  // A solved param held at a given value is named on the result: its relation was not read.
+  // A solved param imposed at a given value is named on the result: its relation was not read.
   const held = doc.params
-    .filter((p) => engineSolved(p) && opts.pinned !== undefined && p.name in opts.pinned)
+    .filter((p) => engineSolved(p) && opts.imposed !== undefined && p.name in opts.imposed)
     .map((p) => p.name);
-  const solved = held.length ? withHeldMarks(doc, { ...solvedRun, pinned: held }, held) : solvedRun;
+  const solved = held.length
+    ? withImposedMarks(doc, { ...solvedRun, imposed: held }, held)
+    : solvedRun;
   if (depth > 0) return solved;
-  // A held run's result carries its held verdict, written by the function that writes a range
+  // A corner check's result carries its sized-design verdict, written by the function that writes a range
   // end's: a held centre and its ends are separate points, each read from its own list.
   // Each block's own list is the run's list under its path, and its verdict is read from it: a
-  // design verdict where the run sizes it, the held design's where the run holds the hardware.
+  // design verdict where the run sizes it, the sized design's where the run holds the hardware.
   const top = (r: SheetResult): SheetResult => {
     const blocks = withSimplificationReads(
       doc,
-      blockLists(doc, r.items, r.blocks, opts.held === true),
+      blockLists(doc, r.items, r.blocks, opts.cornerCheck === true),
       simplified?.declared,
     );
     const listed = blocks ? { ...r, blocks } : r;
@@ -3377,17 +3389,17 @@ function evaluateNode(
           verdict: designVerdict(doc, r.items ?? [], [], simplified.items),
         }
       : listed;
-    if (opts.held !== true) return withBlocks;
-    const heldVerdict = endVerdict(r.items, doc);
-    return heldVerdict ? { ...withBlocks, heldVerdict } : withBlocks;
+    if (opts.cornerCheck !== true) return withBlocks;
+    const sizedVerdict = endVerdict(r.items, doc);
+    return sizedVerdict ? { ...withBlocks, sizedVerdict } : withBlocks;
   };
-  const heldGates = opts.held ? heldGateWarnings(doc) : [];
-  const pinnedNote = pinnedWarnings(solved);
+  const idealBiases = opts.cornerCheck ? idealBiasWarnings(doc) : [];
+  const imposedNote = imposedWarnings(solved);
   const res =
-    heldGates.length || pinnedNote.length
-      ? { ...solved, warnings: [...solved.warnings, ...heldGates, ...pinnedNote] }
+    idealBiases.length || imposedNote.length
+      ? { ...solved, warnings: [...solved.warnings, ...idealBiases, ...imposedNote] }
       : solved;
-  const point = pointOutcome(res, opts.held === true, opts.assumed);
+  const point = pointOutcome(res, opts.cornerCheck === true, opts.assumed);
   const keepPoint = opts.operatingPoint === true;
   if (!point.sized) {
     const unwalked = withoutWalk(doc, finishWiring(res, false, settings, keepPoint));
@@ -3451,9 +3463,9 @@ const withItems = (
   return { ...res, items: resolved, verdict: designVerdict(doc, resolved) };
 };
 
-/** The items of a run with each solved param it held at a given value marked so: the value it
+/** The items of a run with each solved param it imposed at a given value marked so: the value it
  *  was held at, and the relation that was not checked there; and the verdict they give. */
-function withHeldMarks(doc: SheetDoc, res: SheetResult, held: readonly string[]): SheetResult {
+function withImposedMarks(doc: SheetDoc, res: SheetResult, held: readonly string[]): SheetResult {
   if (!res.items) return res;
   const items = res.items.map((i): Item => {
     if (i.kind !== 'search' || i.path.length || !held.includes(i.name) || i.status !== 'ok')
@@ -3466,7 +3478,7 @@ function withHeldMarks(doc: SheetDoc, res: SheetResult, held: readonly string[])
       name: i.name,
       status: 'ok',
       attributes: {
-        kind: 'held',
+        kind: 'imposed',
         value: res.values[i.name],
         ...(p.unit !== undefined ? { unit: p.unit } : {}),
         relation: { lhs, rhs, field: constrained(p) ? 'designConstraint' : 'solveFor' },
@@ -3485,7 +3497,7 @@ function withHeldMarks(doc: SheetDoc, res: SheetResult, held: readonly string[])
 const BALANCE_TOL_REL = 1e-6;
 
 /** The finished run with each of the doc's `hold` expressions evaluated against it (see
- *  SheetResult.held). One that does not evaluate fails the run: a fixed-hardware run would have
+ *  SheetResult.holdValues). One that does not evaluate fails the run: a corner check would have
  *  nothing to hold it at. So does a current balance (a hold that reads a device's current, see
  *  balancedBy) that is not zero here: held at whatever it read, it would carry an offset between
  *  the two currents to every condition the design is asked about, and the declaration that the
@@ -3552,7 +3564,7 @@ function withHeld(doc: SheetDoc, res: SheetResult): SheetResult {
     }
     held[p.name] = v;
   }
-  return { ...out, held };
+  return { ...out, holdValues: held };
 }
 
 /** A search whose relation gives no number across its stretch, at one point only, or across its
@@ -3628,8 +3640,8 @@ interface Unknown {
   p: SheetVar;
   lhs: string;
   rhs: string;
-  /** A node under a gate, re-solved where the hardware is held (see SheetVar.hold). */
-  held: boolean;
+  /** A node under a gate, re-solved in a corner check (see SheetVar.hold). */
+  fromHold: boolean;
   what: string;
   /** The stretch one search runs over: the author's range, or a stage's (see searchStaged). */
   lo: number;
@@ -3647,7 +3659,7 @@ interface Unknown {
 function unknownOf(p: SheetVar, found?: FoundRange): Unknown {
   const { lhs, rhs } = solvedRelation(p) as { lhs: string; rhs: string };
   const held = constrained(p) && p.designConstraint.held === true;
-  const what = `${held ? 'held' : 'solved'} param "${p.name}"`;
+  const what = `${held ? 'hold' : 'solved'} param "${p.name}"`;
   const author: [number, number] = [p.min as number, p.max as number];
   // A param that states no range is searched in the one read for it (see rangesOfTree); one with
   // none to read never reaches here (constraintIssue refuses it first).
@@ -3664,7 +3676,7 @@ function unknownOf(p: SheetVar, found?: FoundRange): Unknown {
   const [lo, hi] = range.range;
   const span = hi - lo;
   const least = lo > 0 || hi < 0 ? Math.min(Math.abs(lo), Math.abs(hi)) : span;
-  return { p, lhs, rhs, held, what, lo, hi, span, least, range };
+  return { p, lhs, rhs, fromHold: held, what, lo, hi, span, least, range };
 }
 
 /**
@@ -3717,9 +3729,9 @@ function docAtPath(doc: SheetDoc, path: readonly string[]): SheetDoc | undefined
  * of the wires below that wire to the lowest of those above it. Every bound is one the wire cannot
  * cross wherever the design is asked about, so each neighbour is placed only by what holds it
  * there:
- *  1. a level the wiring states through params the node does not solve — gnd, a held wire, a wire
+ *  1. a level the wiring states through params the node does not solve — gnd, an imposed wire, a wire
  *     one relation from those whose relation reads only such params: its value at this point;
- *  2. a gate held at a hold's value where the design is held (`"vbn": "V_a + casc_n__vgs"`, the
+ *  2. a gate held at a hold's value in a corner check (`"vbn": "V_a + casc_n__vgs"`, the
  *     hold's design constraint `held`): that value, which the run holds it at;
  *  3. a wire whose level is another param the node solves: the outer end of where that param can
  *     land — its own range, the wiring's included where it has one (read below);
@@ -3731,7 +3743,7 @@ function docAtPath(doc: SheetDoc, path: readonly string[]): SheetDoc | undefined
  * Rule 3 reads a range this function is still deriving, so the ranges are read together: every
  * param starts at its author's range, each round derives every wiring range from the current ones
  * and widens each param's to cover its wiring range, and the rounds stop when nothing widens. Each
- * end is one of finitely many numbers (a stated level, a held gate's value, an author's end), and
+ * end is one of finitely many numbers (a stated level, an ideal bias's value, an author's end), and
  * the ranges only widen, so the rounds end.
  */
 /** A wire-level param's reading of the wiring: its range between the wires around it, or why none
@@ -3750,7 +3762,7 @@ function readWiringRanges(
   names: readonly string[],
   reach0: ReadonlyMap<string, [number, number]>,
   valueOf: (atom: string) => number | undefined,
-  heldGate: ReadonlyMap<string, number>,
+  idealBias: ReadonlyMap<string, number>,
   unitOf: (name: string) => string | undefined,
   /** Read each param's range once, from the others' ranges as given, with no widening rounds. */
   once = false,
@@ -3761,7 +3773,7 @@ function readWiringRanges(
       const v = linearValue(f, valueOf);
       if (v !== undefined) return v;
     }
-    return heldGate.get(w);
+    return idealBias.get(w);
   };
   /** One param's wiring range, from the outer ends of the others' current ranges (rule 3). */
   const read = (
@@ -3849,10 +3861,10 @@ function readWiringRanges(
   return reads;
 }
 
-/** Each wire a `hold` keeps at a value where the design is held, and that value (rule 2). */
-function heldGatesOf(doc: SheetDoc, wiring: SolvedWiring | undefined): Map<string, number> {
-  const heldGate = new Map<string, number>();
-  for (const [w, h] of wiring?.held ?? []) {
+/** Each wire a `hold` keeps at a value in a corner check, and that value (rule 2). */
+function idealBiasesOf(doc: SheetDoc, wiring: SolvedWiring | undefined): Map<string, number> {
+  const idealBias = new Map<string, number>();
+  for (const [w, h] of wiring?.imposed ?? []) {
     const p = docAtPath(doc, h.path)?.params.find(
       (q) =>
         constrained(q) &&
@@ -3860,9 +3872,9 @@ function heldGatesOf(doc: SheetDoc, wiring: SolvedWiring | undefined): Map<strin
         spelled(q.designConstraint.lhs) === spelled(h.expr),
     );
     const v = p && constrained(p) ? Number(p.designConstraint.rhs) : NaN;
-    if (Number.isFinite(v)) heldGate.set(w, v);
+    if (Number.isFinite(v)) idealBias.set(w, v);
   }
-  return heldGate;
+  return idealBias;
 }
 
 /** The table each block chain below a node is sized on: the node's, or the one the last block on the
@@ -3911,7 +3923,7 @@ function rangesOfTree(
     solved,
     reach,
     (a) => (isSolved.has(a) ? undefined : values.get(a)),
-    heldGatesOf(doc, wiring),
+    idealBiasesOf(doc, wiring),
     (a) => units.get(a),
   );
   /** The range read for one param, by its name in the walk. */
@@ -4003,7 +4015,7 @@ function startInWiring(
         }),
       ),
       (atom) => (solved.has(atom) ? undefined : values.get(atom)),
-      heldGatesOf(doc, wiring),
+      idealBiasesOf(doc, wiring),
       (n) => (byName.get(n) as Unknown).p.unit,
       true,
     );
@@ -4067,7 +4079,7 @@ function startInWiring(
           budget: freshBudget(node.settings),
           settings: node.settings,
           ...(node.found ? { found: node.found } : {}),
-          pinned: Object.fromEntries(
+          imposed: Object.fromEntries(
             unknowns.map((u) => [u.p.name, held[u.p.name] ?? (u.lo + u.hi) / 2]),
           ),
         }),
@@ -4104,7 +4116,7 @@ function searchRanges(node: NodeRef, unknowns: Unknown[]): { u: Unknown; message
     unknowns.map((u) => u.p.name),
     new Map(unknowns.map((u) => [u.p.name, u.range.author ?? u.range.range])),
     valueOf,
-    heldGatesOf(doc, wiring),
+    idealBiasesOf(doc, wiring),
     (n) => (byName.get(n) as Unknown).p.unit,
   );
 
@@ -4368,7 +4380,7 @@ function proofOf(
   also: readonly Unknown[],
   stage: SearchData['stage'],
 ): ProofDirection {
-  if (u.held) return { shown: false, reason: { kind: 'held' } };
+  if (u.fromHold) return { shown: false, reason: { kind: 'hold' } };
   // A block's search runs at every probe of its parent, with whatever its parent is finding typed
   // into it: nothing shows that those inputs have one root, so nothing is proved below the top.
   if (ctx.depth > 0) return { shown: false, reason: { kind: 'block' } };
@@ -4520,7 +4532,7 @@ function acrossBrackets(
 function oneRoot(ctx: SolveContext, name: string, seen: Set<string>): boolean {
   if (seen.has(name)) return false;
   const rec = ctx.searchedEnds?.get(name);
-  if (!rec || !rec.endsRead || !rec.alone || rec.u.held || rec.u.range.from !== 'wiring')
+  if (!rec || !rec.endsRead || !rec.alone || rec.u.fromHold || rec.u.range.from !== 'wiring')
     return false;
   if (stageOf({ ...rec.u, lo: rec.lo.x, hi: rec.hi.x }) !== 'physical') return false;
   const { direction, earlier } = walkedRelation(ctx, rec);
@@ -4554,7 +4566,7 @@ function nestedProofOf(
     shown: false,
     reason: { kind: 'nested', inner: inner.p.name, step, ...(why ? { why } : {}) },
   });
-  if (u.held || inner.held) return { shown: false, reason: { kind: 'held' } };
+  if (u.fromHold || inner.fromHold) return { shown: false, reason: { kind: 'hold' } };
   if (ctx.depth > 0) return { shown: false, reason: { kind: 'block' } };
   if (stage !== 'physical' || u.range.from !== 'wiring')
     return { shown: false, reason: { kind: 'range' } };
@@ -4789,7 +4801,7 @@ const deviceRef = (device: string): ItemRef =>
 
 /** Which field of its param an unknown's relation is. */
 const fieldOf = (u: Unknown): RelationField =>
-  u.held ? 'hold' : u.p.solveFor !== undefined ? 'solveFor' : 'designConstraint';
+  u.fromHold ? 'hold' : u.p.solveFor !== undefined ? 'solveFor' : 'designConstraint';
 
 /** The unit both sides of a relation are in, where its right side is a param with one. */
 const sidesUnit = (doc: SheetDoc, lhs: string, rhs: string): string | undefined =>
@@ -4820,7 +4832,7 @@ function searchDataOf(ctx: SolveContext, u: Unknown, also: readonly Unknown[]): 
   return {
     path: [],
     unknown: u.p.name,
-    held: u.held,
+    fromHold: u.fromHold,
     ...(u.p.unit !== undefined ? { unit: u.p.unit } : {}),
     relation: {
       lhs: u.lhs,
@@ -5363,7 +5375,7 @@ function degenerate(
   const { u, name } = s;
   const gLo = lo.g as number;
   const gHi = hi.g as number;
-  if (u.held) {
+  if (u.fromHold) {
     // A held expression is its own param's term plus the rest (see SheetVar.hold), so across the
     // range it has to move about as far as that term does. When it does not, the rest cancels the
     // term — on a table that does not respond, or by rounding alone — and no value of the param is
@@ -5376,7 +5388,7 @@ function degenerate(
           {
             ...s.data(),
             ends: stretch,
-            ended: { kind: 'held-flat', moves: Math.abs(gHi - gLo), own },
+            ended: { kind: 'hold-flat', moves: Math.abs(gHi - gLo), own },
           },
           false,
         ),
@@ -5776,7 +5788,7 @@ function nestedSearch(
 
 /**
  * Resolve one node's solved params — every param carrying a `designConstraint` (a `hold` becomes
- * one where the hardware is held) or a `solveFor`. Each has a relation that must read zero and a
+ * one in a corner check) or a `solveFor`. Each has a relation that must read zero and a
  * range the author states — and, at the top of a tree, where it is a wire's level, the range the
  * wiring puts its wire in (searchRanges) — and each is found by one-unknown searches: the author's
  * range first, then the rest of the wiring's (searchStaged, search). An author's range wholly
@@ -5812,7 +5824,7 @@ function solveNode(given: NodeRef): SheetResult {
   const gate = structureGateOf(given, refused);
   // Filled below with the params the solve does not search, and why: one whose declaration cannot
   // be solved as written, and one refused because its relation does not read it (which leaves out
-  // one pinned, or one a declaration problem already names).
+  // one imposed, or one a declaration problem already names).
   const unsearched = new Map<string, Unsearched>();
   const base: NodeRef = { ...given, unsearched };
   const node: NodeRef = gate
@@ -5830,10 +5842,10 @@ function solveNode(given: NodeRef): SheetResult {
   // BEFORE filtering by the engineSolved() shape guard, because the guard rejects a half-written
   // constraint — which would otherwise sail past as "nothing to solve" and freeze the param.
   const foundOf = (p: SheetVar): FoundRange | undefined => node.found?.ranges.get(p.name);
-  // A pinned param takes its value and is not searched: no declaration of it is read, so none can
+  // An imposed param takes its value and is not searched: no declaration of it is read, so none can
   // be a problem (a missing range touches nothing).
-  const unpinned = doc.params.filter((p) => !isPinned(node.pinned, p.name));
-  const problem = constraintIssue(unpinned, (p) => {
+  const notImposed = doc.params.filter((p) => !isImposed(node.imposed, p.name));
+  const problem = constraintIssue(notImposed, (p) => {
     const f = foundOf(p);
     return f && 'range' in f ? { ok: true } : f ? { ok: false, why: f.why } : { ok: false };
   });
@@ -5860,7 +5872,7 @@ function solveNode(given: NodeRef): SheetResult {
       ),
     });
   }
-  for (let rest = unpinned, issue = problem; issue;) {
+  for (let rest = notImposed, issue = problem; issue;) {
     for (const n of issue.params) {
       unfound.set(n, n);
       unsearched.set(n, issue.range ? 'no-range' : 'declaration');
@@ -5905,7 +5917,7 @@ function solveNode(given: NodeRef): SheetResult {
   // words, so a reader of both meets each refusal once, on the item validation's finding is about.
   for (const n of refused) {
     const p = doc.params.find((q) => q.name === n);
-    if (!p || unfound.has(n) || isPinned(node.pinned, n)) continue;
+    if (!p || unfound.has(n) || isImposed(node.imposed, n)) continue;
     unfound.set(n, n);
     unsearched.set(n, 'not-read');
     failed.push({
@@ -5922,10 +5934,10 @@ function solveNode(given: NodeRef): SheetResult {
   // gives that block a value. It waits on the block, as every other reader does, and the block's
   // own item says why. A block whose own solve fails at one trial value is not such a block.
   if (someBlockUnread(node))
-    for (const [n, block] of waitingOnBlocks(doc, firstProbe(), unfound, node.pinned))
+    for (const [n, block] of waitingOnBlocks(doc, firstProbe(), unfound, node.imposed))
       unfound.set(n, block);
   const unknowns = doc.params
-    .filter((p) => engineSolved(p) && !unfound.has(p.name) && !isPinned(node.pinned, p.name))
+    .filter((p) => engineSolved(p) && !unfound.has(p.name) && !isImposed(node.imposed, p.name))
     .map((p) => unknownOf(p, foundOf(p)));
   if (unknowns.length === 0 && !failed.length)
     return unfound.size ? evaluateOnce(node, undefined, unfound) : evaluateOnce(node);
@@ -6239,7 +6251,7 @@ function simplifiedReport(node: NodeRef): Simplified {
   const raw = solveNode({
     ...(covered ? { ...top, covered } : top),
     order: sets,
-    ...(Object.keys(held).length ? { pinned: held } : {}),
+    ...(Object.keys(held).length ? { imposed: held } : {}),
   });
   const res = withItems(doc, withHeld(doc, raw));
   const items = (res.items ?? []).filter(
@@ -6346,7 +6358,7 @@ function withFullCircuit(
     },
   };
   if (report.outcome !== 'found' || !raw) return withStart;
-  const at = evaluateOnce({ ...node, budget: freshBudget(settings), pinned: values });
+  const at = evaluateOnce({ ...node, budget: freshBudget(settings), imposed: values });
   // A device the held evaluation cannot size leaves every relation that reads it without a cost.
   const unread = unsizedIn(at);
   const slope = SOLVE_SLOPES.get(full) ?? SOLVE_SLOPES.get(raw) ?? {};
@@ -6425,9 +6437,9 @@ function unitsOfSolved(
  * gives no number and a check that fails do not gate: a centre that misses its spec is still a
  * design, and whether it holds across its claimed range is still a real question.
  *
- * A held run (`opts.held`) is given hardware that is already held, so each end evaluates that
+ * A corner check (`opts.cornerCheck`) is given hardware that is already held, so each end evaluates that
  * document as it is: no second hold, and no gate, as a held centre that is not complete says
- * nothing about the hardware the ends run on. A search held at a given value (`opts.pinned`) is
+ * nothing about the hardware the ends run on. A search imposed at a given value (`opts.imposed`) is
  * held at every end too, and marked so on each end's list.
  */
 function evaluateWithRange(
@@ -6440,7 +6452,7 @@ function evaluateWithRange(
   const rangeEnds = rangePoints(doc).filter(
     (e) => opts.rangePoint === undefined || e.name === opts.rangePoint,
   );
-  if (opts.held !== true && !hasDesign(base.items ?? [])) {
+  if (opts.cornerCheck !== true && !hasDesign(base.items ?? [])) {
     // No `set`: no end is asked about hardware the base run did not land on.
     const items = notCalculated(base.items ?? []);
     return { ...base, rangeEnds: rangeEnds.map((e) => unrunEnd(e, 'not-run', { items })) };
@@ -6458,11 +6470,13 @@ function evaluateWithRange(
     );
     return { ...base, rangeEnds: reports, complies: false };
   }
-  const held: HeldHardware =
-    opts.held === true ? { doc, assumedSource: [], unheld: [] } : holdHardware(doc, base);
+  const held: SizedHardware =
+    opts.cornerCheck === true
+      ? { doc, assumedSource: [], unrecorded: [] }
+      : cornerCheckDoc(doc, base);
   const settings = opts.settings ?? DEFAULT_SETTINGS;
   const reports = rangeEnds.map((e) =>
-    runRangeEnd(e, held, base, table, resolveDevice, settings, opts.pinned),
+    runRangeEnd(e, held, base, table, resolveDevice, settings, opts.imposed),
   );
   return {
     ...base,
@@ -6476,7 +6490,7 @@ function evaluateWithRange(
 export const withVerdict = (
   items: readonly Item[] | undefined,
   doc: SheetDoc,
-): { verdict?: Verdict<HeldVerdict> } => {
+): { verdict?: Verdict<SizedVerdict> } => {
   const verdict = endVerdict(items, doc);
   return verdict ? { verdict } : {};
 };
@@ -6505,7 +6519,7 @@ const unrunEnd = (
 });
 
 /**
- * What one evaluation of a HELD design amounts to, as an answer to "does it still work here":
+ * What one evaluation of a SIZED design in a corner check amounts to, as an answer to "does it still work here":
  * the classification every compliance point shares, whether "here" is a range end or another
  * process condition.
  *
@@ -6520,7 +6534,7 @@ const unrunEnd = (
  *
  * An `error` means the run's check outcomes are not findings about this point.
  */
-export function heldOutcome(res: SheetResult): {
+export function cornerCheckOutcome(res: SheetResult): {
   state: Exclude<PointState, 'not-run'>;
   error?: string;
 } {
@@ -6563,7 +6577,7 @@ export function heldOutcome(res: SheetResult): {
 /**
  * One run as a point of the compliance question (see PointOutcome), classified once: the wiring
  * walk's gate reads `sized`, and a range end and a process condition read the answer. A held
- * design (`held`) is read as heldOutcome reads it: sized where it raised no error and read no
+ * design (`held`) is read as cornerCheckOutcome reads it: sized where it raised no error and read no
  * device beyond its table. A design sized here is sized where it stands (see stands) and read every
  * device on its table, and answers for itself: it complies where it is feasible. One that read a
  * device beyond its table (outsideIn) has no answer, and is never feasible, compliant or failing.
@@ -6579,7 +6593,7 @@ export function pointOutcome(
   let sized: boolean;
   let answer: Omit<PointOutcome, 'sized'>;
   if (held) {
-    answer = heldOutcome(res);
+    answer = cornerCheckOutcome(res);
     sized = answer.error === undefined;
   } else {
     // A device read beyond its table is not sized, and the point has no answer whatever else the
@@ -6651,12 +6665,12 @@ function rangeEndCause(
  *    starvation stays distinguishable from "nothing in the range reaches it". */
 function runRangeEnd(
   rangeEnd: RangePoint,
-  held: HeldHardware,
+  held: SizedHardware,
   base: SheetResult,
   table: DeviceTable | undefined,
   resolveDevice: DeviceResolver | undefined,
   settings: Settings,
-  pinned: EvaluateOptions['pinned'],
+  imposed: EvaluateOptions['imposed'],
 ): RangeEndReport {
   // Copied per report rather than shared: the transformation allocates one list for the whole
   // document, and a consumer that sorted or de-duplicated one report's copy in place would be
@@ -6724,24 +6738,24 @@ function runRangeEnd(
   }
   // A hold with no recorded value has nothing to be held at. Unreachable while the base run
   // stands (a hold that does not evaluate fails it), so this is the closed door behind that.
-  if (held.unheld.length)
+  if (held.unrecorded.length)
     return unanswered(
-      `range end "${rangeEnd.name}": no nominal value was recorded for the held expression of ` +
-        held.unheld.join(', '),
+      `range end "${rangeEnd.name}": no design-point value was recorded for the hold expression of ` +
+        held.unrecorded.join(', '),
       {
         kind: 'not-determined',
         data: {
           why: 'operating-range',
           names: [rangeEnd.name],
-          unheld: [...held.unheld],
-          message: `no nominal value was recorded for the held expression of ${held.unheld.join(', ')}`,
+          unrecorded: [...held.unrecorded],
+          message: `no design-point value was recorded for the hold expression of ${held.unrecorded.join(', ')}`,
         },
       },
     );
   const res = evaluateNode(withParams(held.doc, over), table, resolveDevice, 0, {
-    held: true,
+    cornerCheck: true,
     settings,
-    ...(pinned ? { pinned } : {}),
+    ...(imposed ? { imposed } : {}),
   });
   const { state, error: err } = res.point as PointOutcome;
   const outside = outsideIn(res);

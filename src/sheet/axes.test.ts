@@ -105,7 +105,7 @@ const axisErrors = (doc: SheetDoc): string[] =>
     .filter((w) => w.severity === 'error' && w.location === AXES_LOCATION)
     .map((w) => w.message);
 
-describe('operating axes — the corners of a claimed box, checked on the held design', () => {
+describe('operating axes — the corners of a claimed box, checked on the sized design', () => {
   it('one axis on CM_dc answers exactly as the two named ends it replaces', () => {
     const doc = sheet('otas/five-transistor-ota.json');
     const axis = runSheet(doc, table, undefined, REFS);
@@ -285,10 +285,10 @@ describe('operating axes — the corners of a claimed box, checked on the held d
     const runs = runConditions(doc, device, keys, () => undefined, undefined, keys[0]);
     expect(runs.map((r) => r.points.length)).toEqual([9, 9, 9]);
     const agg = aggregateConditionRuns(runs);
-    // The held points: 27 points over three conditions, less the sized centre.
-    expect(agg.heldPoints.total).toBe(26);
-    expect(agg.heldVerdict?.verdict).toBe('non-compliant');
-    const decided = agg.heldVerdict!.decidedBy.map((p) => `${p.key.corner} ${p.rangeEnd}`);
+    // The checked points: 27 points over three conditions, less the sized centre.
+    expect(agg.checkedPoints.total).toBe(26);
+    expect(agg.sizedVerdict?.verdict).toBe('non-compliant');
+    const decided = agg.sizedVerdict!.decidedBy.map((p) => `${p.key.corner} ${p.rangeEnd}`);
     expect(decided).toEqual(
       keys.flatMap((k) =>
         [

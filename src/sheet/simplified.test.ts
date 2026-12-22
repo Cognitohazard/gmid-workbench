@@ -283,7 +283,7 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
     ]);
     expect(r.blocks!.find((b) => b.name === 'tail')!.simplification?.read?.vds).toBe(0.7);
     // A run that solves no simplified circuit says nothing of how it would read a device.
-    const held = evaluateSheet(withVx('0.7'), tableOf(), undefined, { held: true });
+    const held = evaluateSheet(withVx('0.7'), tableOf(), undefined, { cornerCheck: true });
     expect(held.simplified).toBeUndefined();
     expect(held.blocks!.some((b) => b.simplification !== undefined)).toBe(false);
     expect(simplifiedText(r.simplified!).lines).toContain(
@@ -435,7 +435,7 @@ describe.each(DEVICES)('a declared simplification, on %s', (device, tableOf) => 
     const doc = { ...fiveT(), simplifications: BARE };
     const r = runSheet(doc, tableOf(), undefined, REFS);
     const held = evaluateSheet(resolved(doc), tableOf(), undefined, {
-      pinned: solvedValuesIn(doc, r),
+      imposed: solvedValuesIn(doc, r),
     });
     expect(held.simplified).toBeUndefined();
   });
@@ -770,7 +770,7 @@ describe.each(DEVICES)(
             cause: { ...tail.cause, data: { ...tail.cause.data, given } },
           };
           expect(describeItem(held).lines).toContain(
-            'The engine held mir_err at 0, its value on the simplified circuit, during this search.',
+            'The engine kept mir_err at 0, its value on the simplified circuit, during this search.',
           );
         }
       }
@@ -807,16 +807,16 @@ describe('the full circuit held at the simplified values, where its wiring allow
     const lines = simplifiedText(r.simplified!).lines;
     // V_a and V_b are searched alone on the full circuit, so no sentence says they were held.
     expect(lines).toContain(
-      'On the full circuit, V_br and out_share were held at their simplified values until found.',
+      'On the full circuit, V_br and out_share were kept at their simplified values until found.',
     );
     expect(lines).toContain(
-      'On the full circuit, V_tail and V_ar were held at the middle of their ranges until found.',
+      'On the full circuit, V_tail and V_ar were kept at the middle of their ranges until found.',
     );
     expect(lines).toContain(
       'On the simplified circuit, V_ar is 0.524\u00a0V, below node tail at 0.557\u00a0V.',
     );
     expect(lines).toContain(
-      "The full circuit's wiring puts it above that node, so it was held at the middle of its range.",
+      "The full circuit's wiring puts it above that node, so it was kept at the middle of its range.",
     );
     expect(lines).not.toContain(
       'On the simplified circuit, V_a is 0.524\u00a0V, below node tail at 0.557\u00a0V.',
@@ -841,7 +841,7 @@ describe('the full circuit held at the simplified values, where its wiring allow
       'The simplified values were not used, since the full circuit cannot size transistor in at them.',
     );
     expect(lines).toContain(
-      'On the full circuit, each member of a group was held at the middle of its range until found.',
+      'On the full circuit, each member of a group was kept at the middle of its range until found.',
     );
     for (const l of simplifiedText(r.simplified!).segments)
       expect(standardProblems(l), lineText(l)).toEqual([]);

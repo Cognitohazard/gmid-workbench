@@ -1,10 +1,10 @@
 // How a verdict looks on screen: one class, one glyph and one map pattern for each verdict, so the
 // four verdicts (and a value that was not calculated) are told apart at a glance, also without
 // colour. The words themselves come from the core's text module; this file holds no word.
-import type { DesignVerdict, HeldVerdict } from '@gmid/mostab-core';
+import type { DesignVerdict, SizedVerdict } from '@gmid/mostab-core';
 
-/** A design verdict or a held verdict. */
-export type AnyVerdict = DesignVerdict | HeldVerdict;
+/** A design verdict or a sized-design verdict. */
+export type AnyVerdict = DesignVerdict | SizedVerdict;
 
 /** The look of one verdict: its CSS class, the glyph shown before its word, and the fill pattern
  *  of its cell on a map. */
@@ -17,7 +17,7 @@ export interface VerdictLook {
 /** A map cell's fill pattern: plain, dotted or cross-hatched. */
 export type MapPattern = 'plain' | 'dots' | 'cross';
 
-/** The four looks. A held verdict shares the look of the design verdict it stands beside:
+/** The four looks. A sized-design verdict shares the look of the design verdict it stands beside:
  *  compliant with feasible, no operating point with infeasible (both are proved). On a map a
  *  non-compliant cell is dotted, an infeasible one cross-hatched, and an undetermined one plain. */
 export const LOOK: Readonly<Record<AnyVerdict, VerdictLook>> = {

@@ -46,7 +46,7 @@ describe('a node voltage that states no range', () => {
     expect(range?.author).toBeUndefined();
     expect(range?.range[0]).toBe(0);
     expect(widths(open)).toEqual(widths(stated));
-    // Where the hardware is held, the node is re-solved in the range its wiring gives it there.
+    // In a corner check, the node is re-solved in the range its wiring gives it there.
     expect(stated.rangeEnds?.length).toBeGreaterThan(0);
     expect(open.rangeEnds?.map((e) => e.state)).toEqual(stated.rangeEnds?.map((e) => e.state));
   });

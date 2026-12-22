@@ -144,7 +144,7 @@ const itDrawsItsTail = (
   it("a common mode too low for the tail fails at that range end, on the tail's own check", () => {
     // The low end of the common-mode range is where the tail device runs out of drain-source
     // voltage. `cmTooLow` is the common mode that puts the tail node 30 mV under the tail's
-    // saturation voltage for a pair free to re-size. The design is held at a range end, and the
+    // saturation voltage for a pair free to re-size. The sized design is checked at a range end, and the
     // tail delivers less with its drain that low, so the pair's gate backs off and the node lands
     // a few millivolts higher than that — still well under the saturation voltage. Claiming it
     // as the low end changes nothing where the design is sized, and at that range end the tail's
@@ -595,7 +595,7 @@ describe('tier-3 goldens: telescopic cascode OTA', () => {
     expect(V_B - res.values.casc_p__vgs).toBeCloseTo(res.values.cbp__V_b, 6);
     // Nothing holds either gate: no hold is left on the sheet, the gate wires are not held, and
     // the knobs that move the nodes are the branches' inversion levels.
-    expect(res.held).toBeUndefined();
+    expect(res.holdValues).toBeUndefined();
     expect(Object.keys(doc.levels ?? {})).toEqual(['vdd', 'out']);
     const raised = runSheet(withParams(doc, { gm_id_cbn: 15 }), table, undefined, REFS);
     expect(raised.values.V_a).toBeGreaterThan(V_A);
@@ -798,7 +798,7 @@ describe('tier-3 goldens: telescopic cascode OTA', () => {
   });
 
   it('at a range end the tail node, the split and the nodes under the cascode gates settle together', () => {
-    // Where the design is held, the tail node is solved for the common mode, the output side's
+    // In a corner check, the tail node is solved for the common mode, the output side's
     // nodes under the gates their bias branches set there, the diode side's under the same gates,
     // and the split for the output node's balance; each reads the others, and the engine settles
     // them by repeated searches. At cm-lo every relation holds to the solve's tolerance on the
@@ -949,7 +949,7 @@ describe('tier-3 goldens: folded cascode OTA', () => {
     expect(relErr(V_FOLD, V_FOLD_CF)).toBeLessThan(1e-3);
     expect(V_C + res.values.ncasc__vgs).toBeCloseTo(res.values.cbn__vgs, 6);
     expect(V_FOLD - res.values.pcasc__vgs).toBeCloseTo(res.values.cbp__V_b, 6);
-    expect(res.held).toBeUndefined();
+    expect(res.holdValues).toBeUndefined();
     // The PMOS bias line is solved so that the NMOS mirror output's drain is the PMOS diode's gate:
     // one current through both, the level one diode drop below the supply.
     expect(Math.abs(res.values.V_bp - res.values.pbias__V_b)).toBeLessThan(1e-5);
@@ -1201,7 +1201,7 @@ describe('tier-3 goldens: folded cascode OTA', () => {
     // application that presents 1.6 V asks for more than that, so the bracket holds no root. The
     // tail node is a wire's level, and the wiring puts that wire anywhere between ground and the
     // diode side's folding node above it, so the search goes on there: min and max pick which root
-    // is meant, they do not bound the answer. The held design lands where the closed form for a
+    // is meant, they do not bound the answer. The sized design lands where the closed form for a
     // held range end puts it, 0.867 V, above the author's 0.8, every check holds, and the note
     // beside the parameter says the landing lies outside the author's range.
     expect(0.8 + vgsAtBody(vgsIn, 0.8)).toBeLessThan(1.6);
@@ -1629,7 +1629,7 @@ describe('tier-3 goldens: current-mirror OTA', () => {
       REFS,
       tt,
     );
-    expect([sized.design, held.design]).toEqual(['sized', 'held']);
+    expect([sized.design, held.design]).toEqual(['sized', 'checked']);
     expect([sized.state, held.state]).toEqual(['evaluated', 'evaluated']);
     if (sized.state !== 'evaluated' || held.state !== 'evaluated') return;
     const [s, h] = [sized.result, held.result];
@@ -2002,7 +2002,7 @@ describe('tier-3 goldens: inverter-based OTA', () => {
       tt,
       { settings: { ...DEFAULT_SETTINGS, solveTolRel: 1e-9 } },
     );
-    expect([sized.design, held.design]).toEqual(['sized', 'held']);
+    expect([sized.design, held.design]).toEqual(['sized', 'checked']);
     expect([sized.state, held.state]).toEqual(['evaluated', 'evaluated']);
     if (sized.state !== 'evaluated' || held.state !== 'evaluated') return;
     const [s, h] = [sized.result, held.result];

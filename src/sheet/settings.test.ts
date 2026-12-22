@@ -110,7 +110,7 @@ describe('evaluating under settings', () => {
   });
 
   it('reads the wiring check’s two tolerances from the settings', () => {
-    // A p cascode whose stated body bias is 30 mV short of the held wires it sits between, read on
+    // A p cascode whose stated body bias is 30 mV short of the imposed wires it sits between, read on
     // its table: the loop through its body misses by 30 mV, past the 10 mV default and inside a
     // 50 mV tolerance.
     const p = signedMirrorDemo(table);
