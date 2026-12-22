@@ -2417,7 +2417,7 @@ function levelAnchors(
       const v = lv.report?.wiringValues?.levels[w];
       if (v === undefined) {
         unresolved.push(
-          `the wiring check does not impose the voltage of node ${where(w)}, because it gives no number`,
+          `the wiring check does not impose the voltage of node ${where(w)}, because the voltage that the sheet gives for it is not a number`,
         );
         continue;
       }

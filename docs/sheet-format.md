@@ -1156,7 +1156,7 @@ written once. One sizing is one operating point, so a list may not mix diode-con
 placements, and after the check every placement must sit at the same gate, drain and body voltage
 within 10 mV. A list whose placements sit at different voltages is raised; one with a placement on
 a node that has no trusted voltage is recorded as not shown to share a point — the loop that left the
-node untrusted is what is raised. A mirror's
+node untrusted is what is raised, and an `info` line says that the placements were not compared. A mirror's
 reference and output differ in drain voltage: they are two blocks, tied by `W: "K*ref__W"` and
 `vgs: "ref__vgs"`.
 
@@ -1260,8 +1260,9 @@ propagates what they determine in one pass; it never solves for a value that wou
 
 Each loop that does not close, each floating group (one that reaches a port is connected outside
 and is not raised), each relation the check could not form (a device that did not size), each
-current imbalance and each placement list at different voltages is a `sheet-nodes` **warning**, giving both claims of a failing loop with what each was read
-along. Voltages are quoted in volts and currents with an SI prefix (`10 µA`). A warning never changes feasibility, and nothing is repaired: which of the two statements
+current imbalance and each placement list at different voltages is a `sheet-nodes` **warning**. For a
+failing loop, the warning gives both voltages that the loop states, the statements that each one was
+read along, the difference and the limit. Voltages are quoted in volts and currents with an SI prefix (`10 µA`). A warning never changes feasibility, and nothing is repaired: which of the two statements
 is not the circuit is the author's to say. The problems with the netlist itself — a misspelt node,
 a short, a node voltage that may not be imposed, a flag the nodes contradict, a selector the table
 contradicts — are errors.

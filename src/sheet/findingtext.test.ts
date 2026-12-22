@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { ekvTable } from '../demo/ekv.fixtures';
 import { generateDemoDevice } from '../demo';
+import type { DeviceTable } from '../types';
 import { REFS, loadLibrary, sheet, table } from './library.fixtures';
 import { evaluateSheet, resolveSheetRefs, runSheet } from './index';
 import { EXAMPLES } from './examples';
@@ -307,6 +308,85 @@ describe('the fix, from a sheet’s own statements', () => {
     const av = items.find((i) => i.name === 'Av' && i.status === 'failed') as Item;
     expect(av).toBeDefined();
     expect(describeItem(av, [], { list: items }).fixText).toBe('Define bogus, or change Av.');
+  });
+
+  /** The text of each item of a sheet that failed for its own statements, by where the item is. */
+  const statements = (edit: (d: SheetDoc) => void): Record<string, string[]> => {
+    const doc = cloneDoc(sheet('stages/cascode-cs-amp.json'));
+    edit(doc);
+    const items = runSheet(doc, table, undefined, REFS).items ?? [];
+    return Object.fromEntries(
+      items
+        .filter((i) => i.status === 'failed' && i.kind !== 'requirement')
+        .map((i) => [
+          [...i.path, i.name].filter(Boolean).join('.'),
+          findingLines(describeItem(i, [], { list: items })).map(lineText),
+        ]),
+    );
+  };
+  const placed = (d: SheetDoc): SheetBlock =>
+    (d.blocks ?? []).find((b) => b.nodes !== undefined) as SheetBlock;
+
+  it('a key that no format reads: what holds it, and the key to write in its place', () => {
+    let name = '';
+    const said = statements((d) => {
+      name = placed(d).name;
+      Object.assign(placed(d), { wiring: { g: 'x' } });
+    });
+    expect(said[name]).toEqual([
+      `Block ${name} has the key wiring, and no sheet format reads it.`,
+      `Write the nodes of block ${name} under the key nodes, and remove wiring.`,
+    ]);
+  });
+
+  it('a key of a later format than the sheet states: the format to state, not a missing name', () => {
+    const said = statements((d) => {
+      delete d.formatVersion;
+    });
+    expect(Object.keys(said).length).toBeGreaterThan(1);
+    for (const lines of Object.values(said)) {
+      expect(lines[0]).toMatch(/ has the key \w+, and only format version 2 reads it\.$/);
+      expect(lines.slice(1)).toEqual([
+        'The sheet gives no format version.',
+        'Set the key formatVersion of the sheet to 2.',
+      ]);
+    }
+  });
+
+  it('a node voltage on a name that nothing uses: the name to correct', () => {
+    const said = statements((d) => {
+      d.levels = { ...(typeof d.levels === 'object' ? d.levels : {}), nowhere: '0.4' };
+    });
+    expect(said['']).toEqual([
+      'The statements of the sheet do not determine one design.',
+      'The sheet holds the voltage of node nowhere, but no terminal, component or port names nowhere.',
+      'Correct the name nowhere, or remove its voltage.',
+    ]);
+  });
+
+  it('two nodes that one terminal names each: a fix after each one', () => {
+    const said = statements((d) => {
+      Object.assign(placed(d).nodes as object, { d: 'gnd2' });
+    })[''];
+    const fixes = said.filter((l) => l.startsWith('Correct the name '));
+    expect(fixes).toHaveLength(2);
+    for (const fix of fixes) {
+      const node = /^Correct the name (\w+),/.exec(fix)![1];
+      const own = said.indexOf(`Only one terminal names node ${node}.`);
+      expect(own).toBeGreaterThan(0);
+      expect(said.indexOf(fix)).toBeGreaterThan(own);
+    }
+    expect(said.indexOf(fixes[0])).toBeLessThan(
+      said.lastIndexOf(said.filter((l) => l.startsWith('Only one'))[1]),
+    );
+  });
+
+  it('a statement the netlist check refuses: its own words, not that there is a problem', () => {
+    const said = statements((d) => {
+      Object.assign(d, { feedback: { out: 'nope' } });
+    })[''];
+    expect(said.join(' ')).toContain('nope');
+    expect(said.join(' ')).not.toContain('reports a problem');
   });
 
   it('names none for a check that fails: which requirement to relax is the designer’s choice', () => {
@@ -658,6 +738,29 @@ describe('the verdict over a block that cannot be read', () => {
     const res = runSheet(twice, table, undefined, REFS);
     expect(res.values.tail__id).toBeDefined();
     expect(res.withheld?.tail__id).toBeUndefined();
+  });
+
+  it('names the device to load and no search, where a set reads a block with no table', () => {
+    // At the low end of its range, a search of this set also leaves the table of a transistor that
+    // has one. No trial value gives the p-channel blocks a table, so that is what stops it.
+    const doc = resolveSheetRefs(cloneDoc(sheet('otas/telescopic-cascode-ota.json')), REFS).doc;
+    const pBlocks = (doc.blocks ?? []).filter((b) => b.doc?.polarity === 'p');
+    const n: DeviceTable = {
+      ...table,
+      meta: { ...table.meta, polarity: { device: 'n', signedInput: false } },
+    };
+    const res = evaluateSheet(
+      doc,
+      n,
+      Object.assign(() => undefined, { byPolarity: () => [] }),
+    );
+    const failed = (res.items ?? []).filter((i) => i.status === 'failed');
+    expect(pBlocks.length).toBeGreaterThan(1);
+    expect(failed.map((i) => i.path.join('.')).sort()).toEqual(pBlocks.map((b) => b.name).sort());
+    expect(res.verdict?.verdict).toBe('undetermined');
+    const searches = (res.items ?? []).filter((i) => i.kind === 'search' && !i.path.length);
+    expect(searches.length).toBeGreaterThan(1);
+    for (const s of searches) expect(s.status).toBe('withheld');
   });
 
   it('names the block first, and what reads its outputs waits on it rather than failing', () => {
