@@ -16,7 +16,7 @@
 // The curve is not linear in the stored values, so the order of the axes matters. Every read takes
 // them in the grid's own order (l, vds, vsb, vgs), whichever of them a caller fixes first.
 //
-// An extra point is computed when a read first needs it. The few tables read last keep theirs.
+// An extra point is computed when a read first needs it, and kept while its table is in use.
 
 import type { Axis, Grid } from '../types';
 import { makeGrid, strides } from '../grid';
@@ -148,6 +148,8 @@ class FineTable {
   readonly #usesZero: readonly boolean[];
   /** The quantities drawn through their own column in place of a ratio. */
   readonly #own: ReadonlySet<string>;
+  /** The number of the last read that used this table (see fineOf). */
+  lastRead = 0;
 
   constructor(stored: Grid) {
     this.#stored = stored;
@@ -365,19 +367,26 @@ class FineTable {
 }
 
 const FINE = new WeakMap<Grid, FineTable>();
-/** The tables whose curves and lines are kept, the last one read first. A design is evaluated at one
- *  condition at a time, on one table for each kind of device, so the last few tables hold nearly
- *  everything it reads again. */
-const RECENT: WeakRef<FineTable>[] = [];
-const RECENT_CAP = 4;
+/** Every table that a read has used. */
+const TABLES = new Set<WeakRef<FineTable>>();
+/** A table keeps its curves and lines until this many reads in a row use other tables only. The tables
+ *  that one design reads in turn therefore all keep theirs, however many they are, and those of
+ *  another condition go. */
+const KEEP_READS = 5_000;
+let reads = 0;
 function fineOf(stored: Grid): FineTable {
   let fine = FINE.get(stored);
-  if (!fine) FINE.set(stored, (fine = new FineTable(stored)));
-  if (RECENT[0]?.deref() !== fine) {
-    const at = RECENT.findIndex((r) => r.deref() === fine);
-    RECENT.unshift(at < 0 ? new WeakRef(fine) : RECENT.splice(at, 1)[0]);
-    if (RECENT.length > RECENT_CAP) RECENT.pop()!.deref()?.drop();
+  if (!fine) {
+    FINE.set(stored, (fine = new FineTable(stored)));
+    TABLES.add(new WeakRef(fine));
   }
+  fine.lastRead = ++reads;
+  if (reads % KEEP_READS === 0)
+    for (const ref of TABLES) {
+      const table = ref.deref();
+      if (!table) TABLES.delete(ref);
+      else if (reads - table.lastRead >= KEEP_READS) table.drop();
+    }
   return fine;
 }
 

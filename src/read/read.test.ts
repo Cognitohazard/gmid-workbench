@@ -101,15 +101,15 @@ describe('interpolate', () => {
   });
 });
 
-describe('several tables', () => {
-  it('are read in turn as each is read alone', () => {
-    // More tables than keep their curves, so every read of the second round starts afresh.
-    const same = (): Grid => edited(coarse, 'id', () => {}).grid;
-    const grids = Array.from({ length: 7 }, same);
+describe('a table left unread for long', () => {
+  it('reads the same again after it has dropped its curves', () => {
+    const other = edited(coarse, 'id', () => {}).grid;
     const at = { l: 7e-7, vds: 0.44, vsb: 0.2, vgs: 0.523 };
-    const alone = interpolate(coarse.grid, at);
-    for (let round = 0; round < 2; round++)
-      for (const g of grids) expect(interpolate(g, at)).toEqual(alone);
+    const first = interpolate(coarse.grid, at);
+    // More than twice as many reads of the other table as a table keeps its curves for.
+    for (let i = 0; i < 12_000; i++) interpolate(other, at, ['id']);
+    expect(interpolate(coarse.grid, at)).toEqual(first);
+    expect(interpolate(other, at)).toEqual(first);
   });
 });
 
