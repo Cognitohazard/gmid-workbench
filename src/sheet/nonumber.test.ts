@@ -3,7 +3,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { generateDemoDevice } from '../demo';
-import { evaluateSheet, runSheet } from './index';
+import { runSheet } from './index';
 import { noNumberIn } from './nonumber';
 import type { SheetDoc, SheetResult } from './types';
 
@@ -54,7 +54,7 @@ describe('a value, a device and a block input that give no number', () => {
       doc({ params: [{ name: 'I', value: 0 }], equations: [{ name: 'R', expr: '1/I' }] }),
       dev,
     );
-    expect(errors(r)).toEqual(['R gives no number. R divides by I, which is zero.']);
+    expect(errors(r)).toEqual(['R gives no number. R divides by I, which is zero. Change I or R.']);
   });
 
   it('names the column that the table of a device lacks', () => {
@@ -89,26 +89,65 @@ describe('a value, a device and a block input that give no number', () => {
     );
     expect(errors(r)).toEqual([
       'The device of this sheet cannot be sized, because gm_id gives no number. gm_id divides ' +
-        'by z, which is zero.',
+        'by z, which is zero. Change z or gm_id of the device of this sheet.',
     ]);
   });
 });
 
-describe('a param with the name of a physical constant', () => {
-  it('is what the sheet reads in every expression, also where the engine withholds it', () => {
-    // `q` is a solved param with no solution in its range. What reads it waits on the search: the
-    // elementary charge is not read in its place.
-    const r = evaluateSheet(
-      doc({
-        params: [
-          { name: 'q', value: 1, min: 0, max: 1, designConstraint: { lhs: 'q + 1', rhs: '5' } },
-        ],
-        checks: [{ id: 'small', kind: 'spec', lhs: 'q', op: '<=', rhs: '1' }],
-      }),
-      dev,
-    );
-    expect(r.checks[0].status).toBe('na');
-    expect(r.feasible).toBe(false);
+describe('a name of the sheet that the engine also gives a number', () => {
+  // A physical constant (`q`, `gamma`), a number of the table (`T`, `UT`, `w`), and a quantity that
+  // the sizing writes (`gm`).
+  const names = ['q', 'gamma', 'T', 'UT', 'w', 'gm'];
+  const givens = { L: '0.5e-6', id: '1e-5', gm_id: '12', vds: '0.6' };
+  const reads = (n: string): Pick<SheetDoc, 'checks'> => ({
+    checks: [{ id: 'small', kind: 'spec', lhs: n, op: '<=', rhs: '1e6' }],
+  });
+
+  it.each(names)('is the solved param %s wherever the sheet reads it, also with no value', (n) => {
+    // The search of `n` has no solution. What reads it waits on the search, a second search too.
+    for (const sized of [{}, { givens }]) {
+      const r = runSheet(
+        doc({
+          ...sized,
+          ...reads(n),
+          params: [
+            { name: n, value: 1, min: 0, max: 1, designConstraint: { lhs: `${n} + 1`, rhs: '5' } },
+            {
+              name: 'z',
+              value: 0,
+              min: -1e3,
+              max: 1e3,
+              designConstraint: { lhs: `z + ${n}`, rhs: '2' },
+            },
+          ],
+          equations: [{ name: 'twice', expr: `2*${n}` }],
+        }),
+        dev,
+      );
+      expect([r.values[n], r.values.z, r.values.twice]).toEqual([undefined, undefined, undefined]);
+      expect(r.checks[0].status).toBe('na');
+      expect(r.feasible).toBe(false);
+    }
+  });
+
+  it.each(names)('is the equation %s for what reads it later, also with no value', (n) => {
+    for (const sized of [{}, { givens }]) {
+      const r = runSheet(
+        doc({
+          ...sized,
+          ...reads(n),
+          params: [{ name: 'k', value: 0 }],
+          equations: [
+            { name: n, expr: '1/k' },
+            { name: 'twice', expr: `2*${n}` },
+          ],
+        }),
+        dev,
+      );
+      expect([r.values[n], r.values.twice]).toEqual([undefined, undefined]);
+      expect(r.checks[0].status).toBe('na');
+      expect(r.verdict?.verdict).toBe('undetermined');
+    }
   });
 });
 

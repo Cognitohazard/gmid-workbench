@@ -854,13 +854,23 @@ const rootRank = (f: { cause: Cause }, failed: readonly ItemRef[]): number => {
     (c.data.netlist ?? []).some((n) => n.problem === 'selector')
   )
     return 1;
+  return holdWaitsOn(f, failed) ? 3 : 2;
+};
+
+/** The failed item that gives a hold no number, where `f` is such a hold: a reader is told that
+ *  other item, and nothing of the hold. */
+export const holdWaitsOn = (
+  f: { readonly cause: Cause },
+  failed: readonly ItemRef[],
+): ItemRef | undefined => {
+  const c = f.cause;
   const by = c.kind === 'cannot-evaluate' && c.data.hold ? c.data.by : undefined;
-  return by &&
-    failed.some(
+  return (
+    by &&
+    failed.find(
       (x) => x.kind === by.kind && x.name === by.name && x.path.join('.') === by.path.join('.'),
     )
-    ? 3
-    : 2;
+  );
 };
 
 /** Failed items with the roots first (rootRank), the order kept within each rank. */

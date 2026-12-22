@@ -47,7 +47,7 @@ import type {
   Verdict,
   WithheldOn,
 } from './states';
-import { rootsFirst, verdictOf } from './states';
+import { holdWaitsOn, rootsFirst, verdictOf } from './states';
 import { incompleteOn } from './states';
 import type { StructureFinding, StructureProblem } from './gate';
 import type { NoNumber } from './nonumber';
@@ -2142,6 +2142,10 @@ const syntaxLines = (subject: Line, s: CannotEvaluateData['syntax']): Line[] => 
 const readsNoNumber = (subject: Line, names: readonly string[]): Line =>
   t`${subject} reads ${andLines(names.map((n) => nameText(n)))}, which ${names.length > 1 ? 'give' : 'gives'} no number.`;
 
+/** What to change where an operation gives no number: the name it fails on, or what reads it. */
+const operationFix = (subject: Line, o: NoNumber): Line =>
+  isName(o.part) ? t`Change ${nameText(o.part)} or ${subject}.` : t`Change ${subject}.`;
+
 /** The operation inside an expression that gives no number (NoNumber). */
 function operationLine(subject: Line, o: NoNumber): Line {
   const part = isName(o.part) ? nameText(o.part) : [ex(o.part)];
@@ -2531,6 +2535,8 @@ function cannotEvaluateFix(d: CannotEvaluateData, ref?: ItemRef): Line | undefin
       return t`Correct the syntax of ${nm(d.given.quantity)} of ${subject}.`;
     if (d.given && d.why === 'no-column')
       return t`Load a table that holds a column for ${nm(d.name)}.`;
+    if (d.given && d.operation)
+      return operationFix(t`${nm(d.given.quantity)} of ${subject}`, d.operation);
     return undefined;
   }
   if (d.unevaluable)
@@ -2543,7 +2549,11 @@ function cannotEvaluateFix(d: CannotEvaluateData, ref?: ItemRef): Line | undefin
     );
   if (d.hold) return d.outside ? outsideFix(d.outside) : undefined;
   if (d.inputs?.length)
-    return d.why === 'not-defined' ? t`Define ${nm(d.name)} in the parent sheet.` : undefined;
+    return d.why === 'not-defined'
+      ? t`Define ${nm(d.name)} in the parent sheet.`
+      : d.operation
+        ? t`Change the expression for ${nm(d.inputs[0])} in the parent sheet.`
+        : undefined;
   if (d.rangeEnd && d.why === 'syntax')
     return t`Correct the expression that range end ${nm(d.rangeEnd.name)} sets ${nm(d.rangeEnd.param)} to.`;
   if (d.rangeEnd && d.why === 'not-defined')
@@ -2562,6 +2572,8 @@ function cannotEvaluateFix(d: CannotEvaluateData, ref?: ItemRef): Line | undefin
       return t`Load a table that holds a column for ${nm(d.name)}.`;
     case 'no-sweep':
       return sweeps();
+    case 'not-finite':
+      return d.operation && operationFix(subject, d.operation);
     default:
       return undefined;
   }
@@ -2861,6 +2873,35 @@ function imposedText(r: ItemRef, a: Extract<Attributes, { kind: 'imposed' }>): F
   ]);
 }
 
+/** Whether a failed item of the sheet at `within` is a block with an input that the sheet gives no
+ *  number. The reason is an expression of that sheet, so its own text says it in full there. */
+export const parentSaysWhy = (
+  f: ItemRef & { readonly cause: Cause },
+  within: readonly string[] = [],
+): boolean =>
+  f.kind === 'sheet' &&
+  f.path.length === within.length + 1 &&
+  f.cause.kind === 'cannot-evaluate' &&
+  !!f.cause.data.inputs?.length;
+
+/** Why a check is not calculated, for a row that names the check already: the lines of its item
+ *  without the check's name, from "Not calculated, because". */
+export function rowReason(item: Item, list?: readonly Item[]): string {
+  const NAME = '\u0000';
+  const own = (r: ItemRef | undefined): boolean =>
+    r?.kind === item.kind && r.name === item.name && r.path.join('.') === item.path.join('.');
+  const [first = '', ...rest] = describe(item, [], { list }).body.map((l) =>
+    lineText(l.map((seg) => (own(seg.ref) ? { ...seg, text: NAME } : seg)))
+      .replace(` of ${NAME}`, '')
+      .replace(`${NAME} is not calculated`, 'Not calculated')
+      .replace(NAME, 'The check'),
+  );
+  const lead = first.startsWith('Not calculated')
+    ? first
+    : `Not calculated, because ${first.charAt(0).toLowerCase()}${first.slice(1)}`;
+  return [lead, ...rest].join(' ');
+}
+
 /** Why a verdict is what it is, where a line says more than its word: for each value the run held
  *  instead of solving, that the verdict is undetermined because of it. With `lead: false` the
  *  lines leave out "The verdict is undetermined, because", for a reader that names the verdict
@@ -2947,8 +2988,8 @@ export function verdictText(
   }
   if (v.verdict === 'undetermined')
     for (const f of rootsFirst(v.failed).map(rooted)) {
-      if (unresolvedDevice(f)) continue;
-      if (!lead && f.end === undefined && !f.path.length) continue;
+      if (unresolvedDevice(f) || holdWaitsOn(f, v.failed)) continue;
+      if (!lead && f.end === undefined && (!f.path.length || parentSaysWhy(f, within))) continue;
       const clause =
         f.end !== undefined
           ? t`the entry of range end ${nm(f.end)} is not well formed`

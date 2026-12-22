@@ -34,6 +34,7 @@ import {
   incompleteMessage,
   incompleteText,
   notAskedText,
+  rowReason,
   withheldClause,
   lineText,
   standardProblems,
@@ -1217,13 +1218,24 @@ group('the texts of the data an item now carries', () => {
         kind: 'cannot-evaluate',
         data: { why: 'not-finite', name: 'y', reason: '', operation: { kind, part } },
       });
-    const says = (i: Item, line: string): void => check(i, ['y gives no number.', line]);
-    says(op('zero-divisor', 'a - b'), 'y divides by a - b, which is zero.');
-    says(op('zero-divisor', '0'), 'y divides by zero.');
-    says(op('negative-root', 'a'), 'y takes the square root of a, which is negative.');
-    says(op('log', 'a'), 'y takes the logarithm of a, which is not above zero.');
-    says(op('power', 'a'), 'y raises a, which is negative, to a power that is not a whole number.');
-    says(op('part', 'exp(a)'), 'In y, exp(a) gives no number.');
+    const says = (i: Item, line: string, fix: string): void => {
+      check(i, ['y gives no number.', line]);
+      expect(describe(i).fixText).toBe(fix);
+    };
+    says(op('zero-divisor', 'a - b'), 'y divides by a - b, which is zero.', 'Change y.');
+    says(op('zero-divisor', '0'), 'y divides by zero.', 'Change y.');
+    says(
+      op('negative-root', 'a'),
+      'y takes the square root of a, which is negative.',
+      'Change a or y.',
+    );
+    says(op('log', 'a'), 'y takes the logarithm of a, which is not above zero.', 'Change a or y.');
+    says(
+      op('power', 'a'),
+      'y raises a, which is negative, to a power that is not a whole number.',
+      'Change a or y.',
+    );
+    says(op('part', 'exp(a)'), 'In y, exp(a) gives no number.', 'Change y.');
   });
 
   it('gives the device before a hold that has no number because the device is not sized', () => {
@@ -1249,9 +1261,58 @@ group('the texts of the data an item now carries', () => {
       'device',
       'search',
     ]);
-    expect(lineText(verdictText(v)[0])).toBe(
+    // The hold follows from the device, so the verdict names the device alone.
+    expect(verdictText(v).map(lineText)).toEqual([
       'The verdict is undetermined, because the device of this sheet cannot be sized.',
+    ]);
+  });
+
+  it('leaves a block with no value from this sheet to its own text', () => {
+    const block: Item = {
+      ...failed('sheet', '', {
+        kind: 'cannot-evaluate',
+        data: { why: 'not-defined', name: 'typo', reason: '', inputs: ['I'] },
+      }),
+      path: ['m'],
+    };
+    const v = verdictOf([block]);
+    expect(verdictText(v).map(lineText)).toEqual([
+      'The verdict is undetermined, because block m is not calculated.',
+    ]);
+    expect(verdictText(v, [], { lead: false })).toEqual([]);
+    check(block, [
+      'Block m is not calculated, because its parent sheet gives it no value for I.',
+      'The parent sheet does not define typo.',
+    ]);
+  });
+
+  it('says why a check has no number for a row that names the check', () => {
+    const list = (cause: Partial<CannotEvaluateData>): Item =>
+      failed('requirement', 'gain', {
+        kind: 'cannot-evaluate',
+        data: { why: 'not-finite', name: 'gain', reason: '', ...cause },
+      });
+    expect(rowReason(list({ side: 'lhs' }))).toBe(
+      'Not calculated, because the left side gives no number.',
     );
+    expect(
+      rowReason(list({ side: 'both', operation: { kind: 'negative-root', part: 'a - b' } })),
+    ).toBe(
+      'Not calculated, because neither side gives a number. The check takes the square root of ' +
+        'a - b, which is negative.',
+    );
+    expect(rowReason(list({ why: 'not-defined', sides: { lhs: 'typo' } }))).toBe(
+      'Not calculated, because the left side reads typo, and the sheet does not define typo.',
+    );
+    expect(
+      rowReason({
+        kind: 'requirement',
+        path: [],
+        name: 'gain',
+        status: 'withheld',
+        on: [{ kind: 'device', path: [], name: 'givens', cause: 'cannot-evaluate' }],
+      }),
+    ).toBe('Not calculated, because the device of this sheet cannot be sized.');
   });
 
   it('says which given of a device gives no number, why, and what to change', () => {
@@ -1275,10 +1336,9 @@ group('the texts of the data an item now carries', () => {
     check(undefinedName, [head, 'gm_id reads typo, and the sheet does not define typo.']);
     expect(fix(undefinedName)).toBe('Define typo, or change gm_id of the device of this sheet.');
     check(given({ notFinite: ['a'] }), [head, 'gm_id reads a, which gives no number.']);
-    check(given({ operation: { kind: 'zero-divisor', part: 'z' } }), [
-      head,
-      'gm_id divides by z, which is zero.',
-    ]);
+    const divides = given({ operation: { kind: 'zero-divisor', part: 'z' } });
+    check(divides, [head, 'gm_id divides by z, which is zero.']);
+    expect(fix(divides)).toBe('Change z or gm_id of the device of this sheet.');
     const column = given({
       why: 'no-column',
       name: 'cgd',

@@ -5831,7 +5831,7 @@ describe('a block whose inputs failed', () => {
     // follows from, rather than calling a declared name undefined.
     expect(res.warnings.some((w) => /not define/.test(w.message))).toBe(false);
     expect(res.checks.find((c) => c.id === 'w')?.detail).toBe(
-      'w is not calculated, because the statements do not determine I in block m.',
+      'Not calculated, because the statements do not determine I in block m.',
     );
   });
 
@@ -5909,7 +5909,8 @@ describe('a block whose inputs failed', () => {
       [
         'a',
         'Block a is not calculated, because its parent sheet gives it no value for I. The ' +
-          'expression for I takes the square root of -1, which is negative.',
+          'expression for I takes the square root of -1, which is negative. Change the ' +
+          'expression for I in the parent sheet.',
       ],
     ]);
     expect(res.withheld).toMatchObject({ a__W: 'a', b__W: 'a' });

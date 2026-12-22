@@ -721,6 +721,16 @@ because another item failed is not a finding. One line for each failed item says
 requirements and transistors wait on it, and each of these says what it waits on. The verdict
 sentence starts from the item that the others follow from.
 
+The banner of the sheet panel leaves out each finding that the verdict sentence and its `why` tell
+in full (`toldFindings` in `SheetPanel.svelte`). It matches a finding by its item and not by its
+rule, because one rule can carry several findings. When the panel checks several conditions, the
+verdict line has no `why`, so the banner holds every finding. An item inside a block is told in full
+on the card of that block, so its finding stays in the banner. A block with an input that the sheet
+gives no number is told in the verdict, because the reason is an expression of the sheet.
+
+A check row names its check. If the check has no number, the reason in the row starts with `Not
+calculated, because` and does not repeat the name.
+
 Each detail line keeps the message standard that `standardProblems` checks. The tests read every
 text of the library through it. A detail line has 20 words or fewer. It has no label with a colon,
 no raw exponent and no number with more than four significant digits. It has no quotation mark, no

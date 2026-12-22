@@ -2698,9 +2698,12 @@ function evaluateOnce(
 
   // 0. Device-metadata scalars — the same scope derive/tableScope uses: T/UT (so
   //    temperature-aware author math and the γ-model noise evaluate at the table's
-  //    characterization temperature) and the characterization width `w`. Seeded
-  //    before params, so a same-named param deliberately wins.
-  if (table) Object.assign(values, metaScalars(table.meta));
+  //    characterization temperature) and the characterization width `w`. A name the sheet
+  //    declares is the sheet's: where it has no number, the table's is not read in its place.
+  const declares = (n: string): boolean =>
+    doc.params.some((p) => p.name === n) || doc.equations.some((e) => e.name === n);
+  if (table)
+    for (const [n, v] of Object.entries(metaScalars(table.meta))) if (!declares(n)) values[n] = v;
 
   // 1. Seed top-level scalar params (a parent supplies a child's via its block's params). A solved
   //    param takes the value the search is probing in place of its stored one.
@@ -2756,6 +2759,9 @@ function evaluateOnce(
         )
       : undefined;
   const sizing = sized?.report;
+  // The sizing writes its quantities under their own names. A param of that name with no value
+  // keeps none.
+  for (const n of withheld.keys()) delete values[n];
   // A device that did not size because a given read a withheld name publishes nothing, and what
   // reads its quantities follows from the same block. Only the sizing's own failure is read: the
   // children's warnings, rolled up before it, carry causes of their own.
@@ -2792,9 +2798,12 @@ function evaluateOnce(
     // An equation the structure gate withholds is not evaluated.
     if (node.gated?.equations.has(equation.name)) {
       withheld.set(equation.name, STRUCTURE);
+      delete values[equation.name];
       continue;
     }
     const r = evalScalar(equation.expr, values, scope, warn, `equation "${equation.name}"`);
+    // An equation takes the place of a device quantity of its name, also where it has no number.
+    delete values[equation.name];
     if (r === undefined) {
       // Undefined because it read a withheld name: whatever reads it next follows from the same
       // block.

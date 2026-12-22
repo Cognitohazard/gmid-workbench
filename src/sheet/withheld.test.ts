@@ -317,8 +317,8 @@ describe('a failed top-level search withholds what it did not find', () => {
     };
     for (const res of [runSheet(doc), evaluateSheet(doc)])
       expect(res.checks.map((c) => c.detail)).toEqual([
-        'cx is not calculated, because the statements do not determine x.',
-        'cy is not calculated, because the statements do not determine y.',
+        'Not calculated, because the statements do not determine x.',
+        'Not calculated, because the statements do not determine y.',
       ]);
   });
 
@@ -366,7 +366,7 @@ describe('a failed top-level search withholds what it did not find', () => {
     for (const res of [runSheet(doc), evaluateSheet(doc)]) {
       expect(res.withheld).toMatchObject({ Av: 'x', G: 'x' });
       expect(res.checks[0].detail).toBe(
-        'c is not calculated, because the statements do not determine x.',
+        'Not calculated, because the statements do not determine x.',
       );
       // The refusal is the one error: nothing that reads x is a finding of its own.
       expect(res.warnings.filter((w) => w.severity === 'error').map((w) => w.message)).toEqual([

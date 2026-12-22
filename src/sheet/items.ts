@@ -24,6 +24,7 @@ import {
   type SheetBlockReport,
   type SheetDoc,
   type SheetResult,
+  type SheetVar,
   type SizingReport,
   type SolveFailure,
 } from './types';
@@ -36,6 +37,7 @@ import {
   findingMessage,
   gapsMessage,
   lineText,
+  rowReason,
   structureMessage,
   structureProblems,
   textOf,
@@ -43,6 +45,7 @@ import {
 } from './describe';
 import {
   failsCause,
+  holdWaitsOn,
   endEntryNotWellFormed,
   sizedVerdictOf,
   sheetVerdictOf,
@@ -57,6 +60,7 @@ import {
   type CannotEvaluateData,
   type Cause,
   type Item,
+  type ItemKind,
   type ItemRef,
   type WithheldOn,
 } from './states';
@@ -483,7 +487,7 @@ function readerOf(
     if (c === STRUCTURE) return find({ kind: 'sheet', path: [], name: '' });
     if (c === OWN_DEVICE) return find({ kind: 'device', path: [], name: OWN_DEVICE });
     const p = params.get(c);
-    if (p) return find({ kind: engineSolved(p) || p.hold ? 'search' : 'value', path: [], name: c });
+    if (p) return find({ kind: paramKind(p), path: [], name: c });
     const path = c.split('.');
     const at = (i: Item): boolean => i.path.join('.') === path.join('.');
     return (
@@ -494,7 +498,7 @@ function readerOf(
   /** The item a name of this sheet's scope is. */
   const itemOfName = (n: string): Item | undefined => {
     const p = params.get(n);
-    if (p) return find({ kind: engineSolved(p) || p.hold ? 'search' : 'value', path: [], name: n });
+    if (p) return find({ kind: paramKind(p), path: [], name: n });
     if (equations.has(n)) return find({ kind: 'value', path: [], name: n });
     if (doc.givens !== undefined && DEVICE_NAMES.has(n))
       return find({ kind: 'device', path: [], name: OWN_DEVICE });
@@ -858,6 +862,10 @@ function typedSetter(doc: SheetDoc, quantity: string): string | undefined {
   return p && !engineSolved(p) && !p.hold ? p.name : undefined;
 }
 
+/** The kind of a param's item: a search where the engine finds the value or a statement holds it. */
+const paramKind = (p: SheetVar): 'search' | 'value' =>
+  engineSolved(p) || p.hold ? 'search' : 'value';
+
 /** The item a finding's `location` names: a path of block names through `doc`, then an entry of
  *  the sheet it reaches — a param, an equation, a check, its device (`givens`) — or the sheet. */
 function locate(doc: SheetDoc | undefined, location: string | undefined): ItemRef {
@@ -889,7 +897,7 @@ function locate(doc: SheetDoc | undefined, location: string | undefined): ItemRe
   if (!name || !d) return { kind: 'sheet', path, name: '' };
   if (name === 'givens') return { kind: 'device', path, name: 'givens' };
   const p = d.params.find((x) => x.name === name);
-  if (p) return { kind: engineSolved(p) ? 'search' : 'value', path, name };
+  if (p) return { kind: paramKind(p), path, name };
   if (d.equations.some((e) => e.name === name)) return { kind: 'value', path, name };
   if (d.checks.some((c) => c.id === name)) return { kind: 'requirement', path, name };
   return { kind: 'sheet', path, name: '' };
@@ -919,7 +927,7 @@ function aboutRef(doc: SheetDoc | undefined, w: QAWarning): ItemRef | undefined 
   if (a.param) {
     const p = Array.isArray(doc.params) ? doc.params.find((q) => q.name === a.param) : undefined;
     if (p && (p.value === 1 || p.value === -1))
-      return { kind: engineSolved(p) ? 'search' : 'value', path: [], name: p.name };
+      return { kind: paramKind(p), path: [], name: p.name };
     if (p) return undefined;
   }
   if (a.devices?.length === 1 && a.devices[0] === 'givens' && doc.givens)
@@ -1290,18 +1298,46 @@ const SAID_BY_ITEM: ReadonlySet<string> = new Set([
   'sheet-givens',
 ]);
 
-/** The findings of a run that stand on their own, in the words of the item each one is about. One
- *  that says why an item waiting on another was not calculated follows from that other: the item
- *  says so, and the finding is not repeated here. */
+/** The rule of the finding that says why an item of each kind was not calculated. */
+const ITEM_RULE: Readonly<Record<ItemKind, string>> = {
+  value: 'sheet-nonfinite',
+  device: 'sheet-givens',
+  search: 'sheet-solve',
+  requirement: 'sheet-nonfinite',
+  sheet: 'sheet-block-param',
+};
+
+/** The rules of the findings that say why an item failed: those, and the structure gate's. */
+const TELLS_ITEM: ReadonlySet<string> = new Set([...SAID_BY_ITEM, 'sheet-structure']);
+
+/** The findings of a run that stand on their own, in the words of the item each one is about: those
+ *  of its validation (`pre`) that its evaluation does not repeat, then those of its evaluation. One
+ *  that says why an item waiting on another was not calculated follows from that other, and so does
+ *  one about a hold that another failed item gives no number: the item says so, and the finding is
+ *  not repeated here. An error says that the run gives no design, so the finding that an error
+ *  follows from is an error too. */
 export function standingFindings(
   doc: SheetDoc,
   items: readonly Item[],
   warnings: readonly QAWarning[],
+  pre: readonly QAWarning[] = [],
 ): QAWarning[] {
   const key = (r: ItemRef): string => [r.kind, ...r.path, r.name].join('.');
   const byKey = new Map(items.map((i) => [key(i), i]));
-  const itemOf = (w: QAWarning): Item | undefined =>
-    byKey.get(key(aboutRef(doc, w) ?? locate(doc, w.location)));
+  const keyOf = (w: QAWarning): string => key(aboutRef(doc, w) ?? locate(doc, w.location));
+  const itemOf = (w: QAWarning): Item | undefined => byKey.get(keyOf(w));
+  const failed = items.filter((i) => i.status === 'failed');
+  // The items a finding follows from; undefined for one that stands on its own.
+  const followed = (w: QAWarning): readonly ItemRef[] | undefined => {
+    const item = itemOf(w);
+    const consequence = w.cause !== undefined && w.rule !== 'sheet-solve';
+    if (isNote(w) && !consequence) return undefined;
+    if (item?.status === 'withheld') return item.on;
+    const by = item?.status === 'failed' && holdWaitsOn(item, failed);
+    if (by) return [by];
+    // A failed search is its own finding wherever its item failed, whatever its relation reads.
+    return consequence ? (item?.status === 'failed' ? [item] : []) : undefined;
+  };
   // The failed items whose own words the findings about them take, each at the severity of the
   // worst of those findings: an error is what says that the run does not stand.
   const said = new Map<Item, { first: QAWarning; error: boolean }>();
@@ -1314,24 +1350,53 @@ export function standingFindings(
       error: prior?.error === true || w.severity === 'error',
     });
   }
-  return warnings.flatMap((w) => {
-    // A failed search is its own finding wherever its item failed, whatever its relation reads.
-    if (w.cause !== undefined && w.rule !== 'sheet-solve') return [];
-    const { cause: _cause, ...own } = w;
-    if (isNote(w)) return [own];
-    const item = itemOf(w);
-    if (item?.status === 'withheld') return [];
-    const words = SAID_BY_ITEM.has(w.rule) && item ? said.get(item) : undefined;
-    if (!item || !words) return [own];
+  const own = warnings.flatMap((w) => {
+    if (followed(w)) return [];
+    const { cause: _cause, ...rest } = w;
+    const item = SAID_BY_ITEM.has(w.rule) && !isNote(w) ? itemOf(w) : undefined;
+    const words = item && said.get(item);
+    if (!words) return [rest];
     if (words.first !== w) return [];
     return [
       {
-        ...own,
-        severity: words.error ? 'error' : own.severity,
+        ...rest,
+        severity: words.error ? 'error' : rest.severity,
         message: findingMessage(describe(item, [], { list: items })),
       },
     ];
   });
+  // The failed items that an error left out follows from.
+  const roots = new Map(
+    warnings.flatMap((w) =>
+      w.severity === 'error' ? (followed(w) ?? []).map((r) => [key(r), byKey.get(key(r))]) : [],
+    ),
+  );
+  const listed = [
+    ...withoutRestated(
+      pre.map((w) => inWordsOfCause(w, doc)),
+      own,
+    ),
+    ...own,
+  ].map((w): QAWarning =>
+    w.severity === 'warning' && TELLS_ITEM.has(w.rule) && roots.has(keyOf(w))
+      ? { ...w, severity: 'error' }
+      : w,
+  );
+  if (listed.some((w) => w.severity === 'error')) return listed;
+  // No finding is about any of them: each gets its own, so that the list says why there is no design.
+  const missing = [...roots.values()].flatMap((item): QAWarning[] =>
+    item?.status === 'failed'
+      ? [
+          {
+            rule: ITEM_RULE[item.kind],
+            severity: 'error',
+            message: findingMessage(describe(item, [], { list: items })),
+            location: [...item.path, item.name].filter(Boolean).join('.'),
+          },
+        ]
+      : [],
+  );
+  return [...listed, ...missing];
 }
 
 /** Whether a finding is a note on a value that was calculated: a warning, except for a name that is
@@ -1383,7 +1448,6 @@ export function withValidation(
           findings: res.nodes.findings + structural,
         }
       : res.nodes;
-  const standing = standingFindings(doc, items, res.warnings);
   return {
     ...res,
     warnings: [
@@ -1393,11 +1457,7 @@ export function withValidation(
         message: lineText(l),
         location: '',
       })),
-      ...withoutRestated(
-        pre.map((w) => inWordsOfCause(w, doc)),
-        standing,
-      ),
-      ...standing,
+      ...standingFindings(doc, items, res.warnings, pre),
     ],
     ...(nodes ? { nodes } : {}),
   };
@@ -1412,9 +1472,7 @@ export const withReasons = (
   checks.map((r) => {
     if (r.status !== 'na' || r.id === REGION_CHECK_ID) return r;
     const i = items.find((x) => x.kind === 'requirement' && !x.path.length && x.name === r.id);
-    return i && i.status !== 'ok'
-      ? { ...r, detail: describe(i, [], { list: items }).bodyLines.join(' ') }
-      : r;
+    return i && i.status !== 'ok' ? { ...r, detail: rowReason(i, items) } : r;
   });
 
 /** Whether a validation finding is about the sheet as a whole rather than about an entry a run
