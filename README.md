@@ -142,9 +142,10 @@ A table is characterized at **one width** (`# W:` in the metadata), and sizing s
 it per-µm. Width effects — model bins, narrow-width V<sub>th</sub> shifts — are not
 captured, and they are not small: on sky130, a single-finger device 25× the
 characterization width conducts up to 1.9× more per µm in moderate inversion.
-Realized as **fingers of the characterization width** the table tracks simulation to
-a fraction of a percent, so treat a sized W as "N fingers of W<sub>char</sub>" (the
-sizer suggests the finger count). Cross-check decks and measured numbers live in
+Built as **copies in parallel of the characterization width**, the table tracks
+simulation to a fraction of a percent. The Sizer and the SPICE export write a sized W
+as m copies of W/m, where m is W/W<sub>char</sub> rounded to a whole number and at
+least 1, so the total is the sized W. Cross-check decks and measured numbers live in
 [tools/verify/](tools/verify/README.md). The thermal-noise density reads the
 table's own drain noise (`sth`) where the table carries it — the tables the
 generator produces do, and the five-transistor OTA then reads about 28 nV/√Hz

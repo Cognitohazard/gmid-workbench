@@ -105,6 +105,7 @@ import {
   dcInputs,
   evaluateSheet,
   inheritedPolarityWarnings,
+  mixedProcessWarnings,
   limitingCheck,
   namedBindings,
   outsideIn,
@@ -1300,8 +1301,12 @@ function runPrepared(
     ...(operatingPoint ? { operatingPoint: true } : {}),
   });
   // As runSheet does: a block sized on a table of the other polarity is said once for this run,
-  // with the tables this condition binds (see inheritedPolarityWarnings).
-  const bound = inheritedPolarityWarnings(doc, primary, resolve);
+  // with the tables this condition binds (see inheritedPolarityWarnings); so is a block bound to a
+  // device of another process (mixedProcessWarnings).
+  const bound = [
+    ...inheritedPolarityWarnings(doc, primary, resolve),
+    ...mixedProcessWarnings(doc, primary, resolve),
+  ];
   const result: SheetResult = {
     ...withValidation([...prepared.warnings, ...bound], evaluated),
     assumptions: [...prepared.assumptions],
@@ -1784,6 +1789,19 @@ export function pointCheck(
 ): { id: string; marginPct: number } | undefined {
   const m = measuredPoints([run]).find((p) => p.point === run.points[index]);
   const c = m && (bindingCheck(m.at) ?? limitingCheck(m.at));
+  return c && { id: c.id, marginPct: clampMargin(c.marginPct) };
+}
+
+/**
+ * The check that breaks one point of a run: its worst failing hard check, read where pointCheck
+ * reads one, so `undefined` where the point was not measured or no hard check fails there.
+ */
+export function pointBinding(
+  run: ConditionRun,
+  index: number,
+): { id: string; marginPct: number } | undefined {
+  const m = measuredPoints([run]).find((p) => p.point === run.points[index]);
+  const c = m && bindingCheck(m.at);
   return c && { id: c.id, marginPct: clampMargin(c.marginPct) };
 }
 

@@ -649,7 +649,7 @@ every name an expression reads must resolve. The analysis is the one that orders
 point, at each range end and other condition (on the design as it is held there), and in each block,
 where the block is evaluated.
 
-It reports five problems, each with its fix:
+It reports six problems, each with its fix:
 
 - **a name nothing defines**: a name an equation or a solved relation reads that is no parameter,
   equation or block output of the sheet, no quantity of its device, no column of the table the
@@ -657,6 +657,9 @@ It reports five problems, each with its fix:
 - **a loop of definitions**: equations that are defined in terms of each other, which no forward
   evaluation computes;
 - **a relation left over**: more relations pin a set of solved parameters than the set has;
+- **a parameter declared twice**: two entries of one `params` list have the same `name`. The
+  engine does not choose one of the values, so the parameter and everything that reads it are
+  withheld. The finding gives the position of each entry in the list;
 - **a parameter nothing determines**: a solved parameter whose relation does not move with it. The
   analysis reads a device one quantity at a time, so it finds this where validation, which reads a
   device whole, does not: with gm/ID given, a current solved against the gate-source voltage reads
@@ -1426,14 +1429,20 @@ top sheet's ports at the voltages its wiring derives, and the sheet's figures by
 - where every sized device's table declares one process in its `# pdk:` header (`sky130` or
   `gf180mcu`, or a variant such as `sky130B`), that process's model library at the condition's
   corner and the condition's temperature, and each placement as the process calls its devices: an
-  `X` subcircuit instance with `L`, `W` and `nf=1`, in bare microns for sky130 and in `u`-suffixed
-  microns for gf180mcu, the forms the table generator's decks use (`src/sheet/spiceprocess.ts`
-  holds them). The model paths are relative to `PDK_ROOT`, the directory the open PDKs are
-  installed in; ngspice reads no environment variable in an include, so it finds them through its
+  `X` subcircuit instance with `L`, `W`, `nf=1` and `m`, in bare microns for sky130 and in
+  `u`-suffixed microns for gf180mcu, the forms the table generator's decks use
+  (`src/sheet/spiceprocess.ts` holds them). The model paths are relative to `PDK_ROOT`, the
+  directory the open PDKs are installed in; ngspice reads no environment variable in an include, so it finds them through its
   `sourcepath`, set once in `.spiceinit`: `set sourcepath = ( /path/to/PDK_ROOT )`; gf180mcu's
   sectioned library also needs `set ngbehavior=hsa` there, which the netlist says. A table that
   declares no process, or a mix of them, keeps the generic form, one `M` card with `W` and `L` in
-  micrometres, and the header says why;
+  micrometres and `m`, and the header says why;
+- each transistor as `m` copies in parallel, each near the width its table was characterized at
+  (`# W:`). The table scales its values by width as such copies do, and a single wide device does
+  not: on sky130 one 10 µm finger carries up to 1.8 times the current that the 1 µm table predicts.
+  `m` is the sized width over the table width, rounded to the nearest whole number and at least 1,
+  and each copy is the sized width over `m`, so the total is the sized width. A header line states
+  this rule;
 - the resistors, capacitors and sources as drawn, and a voltage source for each held node and port that the circuit drawn
   does not drive from both sides (an output between two drains is left to the circuit and named in
   a comment);

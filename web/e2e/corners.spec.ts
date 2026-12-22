@@ -570,6 +570,47 @@ test('sheet panel: the badge over several conditions holds the verdict word of t
   await expect(badge).not.toContainText('offset-spec');
 });
 
+test('sheet panel: a block card where the design is held agrees with the held row', async ({
+  page,
+}) => {
+  test.slow();
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.goto('/');
+  await load(
+    page,
+    'demo.mostab.csv',
+    'demo-ss.mostab.csv',
+    'pmos-twin.mostab.csv',
+    'pmos-twin-ss.mostab.csv',
+  );
+  await selectTable(page, 'nmos_demo', 'tt');
+  await addSheet(page);
+  const sp = page.locator('.grid .panel').last();
+  await pickSheet(sp, '5T OTA');
+  // The design sized at tt, held at ss alone.
+  await sp.locator('[data-corner-conditions] [data-mode="chosen"]').click();
+  await sp.locator('[data-corner-condition="ss@-40"] input').check();
+  await sp.locator('[data-corner-condition="tt"] input').uncheck();
+  await expect(sp.locator('[data-badge-stamp]')).toHaveText(
+    'ss · −40 °C, with the hardware sized at tt',
+    { timeout: 60_000 },
+  );
+  const row = sp.locator('[data-corner-row="ss@-40"] .ccl');
+  await expect(row).toHaveText('✗ non-compliant', { timeout: 60_000 });
+  // The input pair's own requirements hold at ss, and its card still reads the row's verdict.
+  const card = sp.locator('.suse[data-block="in"]');
+  await expect(card).toHaveAttribute('data-verdict', 'non-compliant');
+  await expect(sp.locator('.suse[data-verdict="compliant"]')).toHaveCount(0);
+  await card.locator('[data-block-toggle]').click();
+  await expect(card.locator('[data-block-reason]')).toContainText(
+    'The requirements of this block hold at this condition.',
+  );
+  await card.scrollIntoViewIfNeeded();
+  await sp.screenshot({ path: `${SCREENS}/sheet-held-block-card.png` });
+  expect(errors).toEqual([]);
+});
+
 test('sheet panel: the worker is sent the tables a job evaluates, and the outline of the rest', async ({
   page,
 }) => {

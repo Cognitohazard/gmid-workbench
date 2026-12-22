@@ -157,6 +157,19 @@ export default function globalSetup(): void {
     'demo_c',
   );
   writeFixture(named(signedMirrorDemo(coarse), 'pmos_demo'), 'proc-c-pmos.mostab.csv', 'demo_c');
+  // demo_d names its corners differently: nmos_demo at typical 27 °C and slow −40 °C, and
+  // pmos_demo at typical 27 °C only. A switch from demo_a asks which corner matches tt and ss.
+  writeFixture(cornerCondition(coarse, 'typical', 27, {}), 'proc-d-nmos.mostab.csv', 'demo_d');
+  writeFixture(
+    cornerCondition(coarse, 'slow', -40, { gds: 2 }),
+    'proc-d-nmos-slow.mostab.csv',
+    'demo_d',
+  );
+  writeFixture(
+    named(signedMirrorDemo(cornerCondition(coarse, 'typical', 27, {})), 'pmos_demo'),
+    'proc-d-pmos.mostab.csv',
+    'demo_d',
+  );
 }
 
 /** One corner of a device: the same table under another condition, with named quantity columns

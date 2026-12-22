@@ -330,6 +330,12 @@ there, so each row names its own axes, as in `✗ 0 of 3 CM_dc corners comply` (
 table declares its ARIA roles (`ROLE` in `SheetPanel.svelte`), so a screen reader still reads a
 restyled table as a table.
 
+When you check the design at one condition and it is sized at another, the block cards show that
+held design. A block card never reads compliant while the corner row does not. A block whose own
+requirements hold then shows the verdict of the row, and its card says why (`cardVerdict` in
+`SheetPanel.svelte`). The held hardware complies only as a whole, so a block cannot comply by
+itself.
+
 The `Check at` control selects the conditions at which the panel checks the design. Its three
 options are the sizing condition, the conditions that you choose, and all conditions. It is a
 segmented control. If you load only one condition, the other options stay in place but disabled,
@@ -373,6 +379,10 @@ the colormap. A hover names the cell. An ink outline marks the cell nearest the 
 the key under the map names that outline (`designCell`). No cell has the outline when the design
 lies outside the plane. A click writes the two values of the cell into the sheet, and a line under
 the map then offers to undo that change.
+
+The caption under the map names each requirement that fails in a decided cell. An undetermined cell
+has no requirement known to fail, so it names none. When the plane has undetermined cells and no
+decided cell fails, the caption says both.
 
 ### Viewer charts
 
@@ -477,6 +487,11 @@ quantities that you type keep the accent tint and the accent edge of `.fld.chang
 quantity shows in a solved field. To type in a solved field, you first clear one of your two
 quantities.
 
+Where the sized width is at least 1.5 table widths, the Sizer shows it as copies in parallel, in the
+same layout that the SPICE export writes: m copies of W/m, so the total is the sized width
+(`widthCopies`). The line also shows how far each copy is from the table width, because the table
+describes a device at that width.
+
 A sheet can declare a parameter as an axis-sign selector (`"convention": "axis-sign"`). The value
 is the sign of the vgs axis of the table that its devices are sized on, whatever the sheet types.
 The field then shows that sign on the sunk ground with no edge, and you cannot type there
@@ -503,6 +518,10 @@ relative change of its row.
 - `SensitivityView.svelte` ranks the choices by how far a step moves the margin of the tightest
   requirement. Its first column, Probe, selects the rows. A row that you clear stays on the screen,
   faint, so you can select it again.
+
+The ranking and the device-property table run only on a design whose verdict is decided. When the
+verdict is undetermined, no design stands to step around, so both buttons stay in place, cannot be
+used, and give that reason (`analysisUndetermined` in `help.ts`).
 
 The Sensitivity view also gives, for the tightest requirement, the change of its margin for one step
 up of each choice. Its head gives the unit, as in `margin (V), +1 %`. The whole column uses one SI
@@ -547,8 +566,21 @@ pick one, and it can remember the pick for that ordered pair of processes. The p
 each typed value that lies outside the new tables. With no candidate, a block moves to the device of
 the same name in the new process. That device is not loaded, so the sheet reads undetermined and
 names the block. If the new process has no candidate for the active device, the popover disables
-the switch and gives the reason. A block bound to one table, or to a device of a third process,
-stays as it is.
+the switch and gives the reason. A block bound to one table moves with the device of that table,
+because the engine reads the device at the condition of each run. A block bound to a device of a
+third process stays. Where both processes are declared, its sheet warns that the design mixes
+processes.
+
+The switch also moves each condition that the bench reads to the same condition of the new device.
+These are the condition of the active table and each condition of the corner selection. A
+condition matches when each of its dimensions matches, and a number such as a temperature matches
+only itself. A text value such as a corner name can differ between processes, for example tt and
+typical. When the new process does not name it, the popover asks which value matches, or whether
+none matches, and Switch stays disabled until you answer. The switch remembers the answer for that ordered pair of
+processes, with the device picks. A condition with no match leaves the corner selection, and the
+banner names it. A block whose device has no table at a condition makes that condition
+undetermined, and the result names the block. If the active condition has no match, or two tables
+of the new device claim it, the banner says so and names the table that the bench shows instead.
 
 When you switch to a different process, a banner says what the switch did (`App.svelte`). Switch
 back returns to the earlier process. Change mapping asks again which device of the new process takes

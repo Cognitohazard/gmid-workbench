@@ -48,8 +48,13 @@ test('SPICE export: the 5T OTA is written as a netlist with its verdict, copied 
     '* tables: nmos_demo (bias, tail, in, inr); pmos_twin (ldr, ld)',
     '* process: the tables declare none (no # pdk: header), so each transistor is a',
   ]);
-  // The condition's temperature, then the cards.
-  expect(head.slice(6, 8)).toEqual(['.temp 27', expect.stringMatching(/^Mbias /)]);
+  // How each width is written, as copies of the table width; the temperature; then the cards.
+  expect(head[6]).toBe(
+    '* widths: each transistor is m copies in parallel (m=). The table (# W:) scales',
+  );
+  const temp = head.indexOf('.temp 27');
+  expect(head.slice(7, temp).every((l) => l.startsWith('*   '))).toBe(true);
+  expect(head[temp + 1]).toMatch(/^Mbias .* m=\d+$/);
   await expect(dlg.locator('[data-spice-intro]')).toContainText(
     'Six transistors on the nmos_demo and pmos_twin tables at tt.',
   );
@@ -59,7 +64,7 @@ test('SPICE export: the 5T OTA is written as a netlist with its verdict, copied 
   // In the sheet's block order.
   expect(ms.map((l) => l.split(' ')[0])).toEqual(['Mbias', 'Mtail', 'Min', 'Mldr', 'Minr', 'Mld']);
   expect(ms.find((l) => l.startsWith('Mtail '))).toMatch(
-    /^Mtail +tail +vbn +0 +0 +nmos_demo +W=[\d.]+u +L=[\d.]+u$/,
+    /^Mtail +tail +vbn +0 +0 +nmos_demo +W=[\d.]+u +L=[\d.]+u +m=\d+$/,
   );
   expect(text).toMatch(/^Iiref +vdd +vbn +\S+$/m);
   expect(text).toMatch(/^Vvdd +vdd +0 +1\.8$/m);

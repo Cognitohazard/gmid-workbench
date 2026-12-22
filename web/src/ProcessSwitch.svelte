@@ -1,16 +1,23 @@
 <script lang="ts">
   // The header's process control and the switch it opens. One click on another process moves
   // the bench there; where a device has several candidates of its polarity in that process and no
-  // remembered pick, this popover asks once (see processswitch.ts for the rule).
+  // remembered pick, this popover asks once. It asks the same of a text value of a condition, such
+  // as a corner name, that the process entered does not name (see processswitch.ts for the rule).
   import { tick } from 'svelte';
   import { disabledWhy } from './disabled';
   import { axisSpan, formatQuantity, type CharacterizedDevice } from '@gmid/mostab-core';
   import {
+    activeTarget,
+    conditionAsks,
+    conditionPickKey,
+    parseConditionPick,
     POLARITY_WORD,
     polarityOf,
     refusal,
     spanText,
+    stayText,
     type OutsideValue,
+    type Picks,
     type Plan,
     type Process,
     UNDECLARED,
@@ -25,14 +32,21 @@
     outsideUnder: (
       plan: Plan,
       chosen: ReadonlyMap<string, CharacterizedDevice | undefined>,
+      conditions: Picks,
     ) => (OutsideValue & { sheet: string })[];
-    /** What the device the bench lands on holds, in words ("tt and ss"), under these picks. */
+    /** What the device the bench lands on holds, in words ("tt and ss"), under these picks, and
+     *  which of the bench's conditions have no match there. */
     conditionsUnder: (
       plan: Plan,
       chosen: ReadonlyMap<string, CharacterizedDevice | undefined>,
+      conditions: Picks,
     ) => string;
     onpick: (to: Process) => void;
-    onconfirm: (chosen: Map<string, CharacterizedDevice | undefined>, remember: boolean) => void;
+    onconfirm: (
+      chosen: Map<string, CharacterizedDevice | undefined>,
+      conditions: Picks,
+      remember: boolean,
+    ) => void;
     oncancel: () => void;
   }
   let {
@@ -49,6 +63,9 @@
   // The designer's picks over the plan's defaults, cleared before a new plan first renders so a
   // stale or empty pick never shows for a frame.
   let chosenUid = $state<Record<string, string>>({});
+  /** The designer's condition picks: a `conditionPickKey` → the value it matches, `''` for no
+   *  match. A value the designer has not answered is absent, so nothing is matched by default. */
+  let condPicks = $state<Record<string, string>>({});
   let remember = $state(true);
   let grp = $state<HTMLElement>();
   let pop = $state<HTMLElement>();
@@ -56,6 +73,9 @@
   $effect.pre(() => {
     if (!plan) return;
     chosenUid = {};
+    condPicks = Object.fromEntries(
+      Object.entries(plan.remembered).filter(([k]) => parseConditionPick(k) !== undefined),
+    );
     remember = true;
   });
   $effect(() => {
@@ -76,12 +96,26 @@
       }),
     ),
   );
-  const asked = $derived(plan ? plan.rows.some((r) => r.candidates.length > 1) : false);
-  const blocked = $derived(plan ? refusal(plan) : undefined);
+  /** The text values of the bench's conditions that the device the bench moves to does not name. */
+  const condAsks = $derived(plan ? conditionAsks(plan.keys, activeTarget(plan, chosen)) : []);
+  const unanswered = $derived(
+    condAsks.filter((a) => !(conditionPickKey(a.dimension, a.value) in condPicks)),
+  );
+  const asked = $derived(
+    plan ? plan.rows.some((r) => r.candidates.length > 1) || condAsks.length > 0 : false,
+  );
+  const blocked = $derived(
+    !plan
+      ? undefined
+      : (refusal(plan) ??
+          (unanswered.length
+            ? `Pick a match for ${unanswered.map((a) => `${a.dimension} ${a.value}`).join(', ')}, or no match.`
+            : undefined)),
+  );
   /** The id of the line that says why Switch cannot be used, which is the button's reason. */
   const switchUid = $props.id();
   const blockedId = `switch-blocked-${switchUid}`;
-  const outside = $derived(plan ? outsideUnder(plan, chosen) : []);
+  const outside = $derived(plan ? outsideUnder(plan, chosen, condPicks) : []);
 
   const focusActive = (): void =>
     void tick().then(() => segEl?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus());
@@ -90,7 +124,7 @@
     if (refocus) focusActive();
   }
   function confirm(): void {
-    onconfirm(new Map(chosen), asked && remember);
+    onconfirm(new Map(chosen), { ...condPicks }, asked && remember);
     focusActive();
   }
   // Escape closes the popover from anywhere, and a press outside it is a cancel.
@@ -150,7 +184,8 @@
     >
       <h4 id="switch-title">Switch the bench to {plan.to.label}</h4>
       <div class="note">
-        Each bound device moves to a device of the same polarity. Typed values stay as they are.
+        Each bound device moves to a device of the same polarity, at the same condition. Typed
+        values stay as they are.
       </div>
       <table class="map">
         <tbody>
@@ -200,12 +235,41 @@
               </td>
             </tr>
           {/each}
+          {#each condAsks as a (conditionPickKey(a.dimension, a.value))}
+            {@const k = conditionPickKey(a.dimension, a.value)}
+            <tr data-switch-condition={a.value}>
+              <td class="pol">{a.dimension}</td>
+              <td>
+                <div>
+                  <span class="v">{a.value}</span> →
+                  {#if k in condPicks}
+                    <span class="v">{condPicks[k] || 'no match'}</span>
+                  {:else}
+                    <b>pick one</b>
+                  {/if}
+                  <span class="note">· {plan.to.label} names no {a.dimension} {a.value}</span>
+                </div>
+                {#each [...a.options, ''] as o (o)}
+                  <label class="opt">
+                    <input
+                      type="radio"
+                      name={`cond-${k}`}
+                      value={o}
+                      checked={condPicks[k] === o}
+                      onchange={() => (condPicks[k] = o)}
+                      data-switch-match={o || 'none'}
+                    /><span class={o ? 'v' : 'note'}
+                      >{o || `no match: the conditions with ${a.value} leave the selection`}</span
+                    >
+                  </label>
+                {/each}
+              </td>
+            </tr>
+          {/each}
           {#if plan.stays.length}
             <tr>
               <td class="pol">Stays</td>
-              <td data-switch-stays
-                >{plan.stays.map((s) => `${s.slot.block} (${s.on})`).join(', ')}</td
-              >
+              <td data-switch-stays>{plan.stays.map(stayText).join('; ')}</td>
             </tr>
           {/if}
           <tr>
@@ -230,7 +294,7 @@
           </tr>
           <tr>
             <td class="pol">Corners</td>
-            <td data-switch-conditions>{conditionsUnder(plan, chosen)}</td>
+            <td data-switch-conditions>{conditionsUnder(plan, chosen, condPicks)}</td>
           </tr>
         </tbody>
       </table>

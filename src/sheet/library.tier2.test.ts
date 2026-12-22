@@ -639,19 +639,29 @@ describe('tier-2 goldens: Widlar current source', () => {
 
 describe('tier-2 goldens: beta-multiplier bias', () => {
   const res = runSheet(sheet('beta-multiplier-bias.json'), table);
-  // Defaults: K_bm = 4, R_bias 5 kΩ, L = 1 µm, gm/ID 8 on the diode device, V_dm2 0.9 V. The loop
-  // current is solved. The diode device is sized at gm/ID 8 whatever its current, so its
-  // gate-source voltage is vgs(8) at 1 µm and only its width follows the current; the
-  // resistor-side device is four of those widths at the same current, a quarter of the current
-  // density, with its source lifted I·R above the body:
-  //   vgs_2 = vgsForCurrentRatio(vgs_1, (1 + vgs_1/VA)/(4·(1 + vds_2/VA))) + BODY_FACTOR·I·R,
-  //   vds_2 = V_dm2 − I·R
+  // Defaults: K_bm = 4, R_bias 5 kΩ, VDD 1.8 V, every length 1 µm, gm/ID 8 on the diode device and
+  // on the mirror. Both p-channel blocks are sized on the demo table, as no p-channel table is
+  // given, so every diode at gm/ID 8 sits at vgs(8) at 1 µm whatever its current.
+  //
+  // The mirror's diode device carries the resistor leg's current I at V_DS = vgs_1. Its output
+  // device has the same width and gate voltage at V_DS = VDD − vgs_1, so it delivers
+  //   I·(1 + err), err = (1 + (VDD − vgs_1)/VA)/(1 + vgs_1/VA) − 1,
+  // a constant here. That is the diode device's current, so its width is (1 + err) times the
+  // width at I. The resistor-side device is four of those widths at I, with its drain one mirror
+  // V_GS below the supply and its source lifted I·R above the body:
+  //   vgs_2 = vgsForCurrentRatio(vgs_1, (1 + vgs_1/VA)/(4·(1 + err)·(1 + vds_2/VA))) + BODY_FACTOR·I·R,
+  //   vds_2 = VDD − vgs_1 − I·R
   //   fixed point vgs_1 − vgs_2 = I·R
   const L = 1e-6;
   const VA = va(L);
   const vgs1 = vgsAtGmId(8, L);
+  const ERR = (1 + (1.8 - vgs1) / VA) / (1 + vgs1 / VA) - 1;
   const vgs2 = (I: number): number =>
-    vgsForCurrentRatio(vgs1, (1 + vgs1 / VA) / (4 * (1 + (0.9 - I * 5000) / VA)), L) +
+    vgsForCurrentRatio(
+      vgs1,
+      (1 + vgs1 / VA) / (4 * (1 + ERR) * (1 + (1.8 - vgs1 - I * 5000) / VA)),
+      L,
+    ) +
     BODY_FACTOR * I * 5000;
   const I_BIAS = rootOf((I) => vgs1 - vgs2(I) - I * 5000, 1e-6, 100e-6);
 
@@ -666,16 +676,25 @@ describe('tier-2 goldens: beta-multiplier bias', () => {
     expect(relErr(res.values.W / res.values.m1__W, 4)).toBeLessThan(1e-9);
   });
 
-  it('solves the loop current at the self-bias fixed point, and both legs carry it', () => {
-    // 22.2 µA here. The diode device's gm is then gm/ID 8 times that current, 178 µS, inside the
+  it('solves the mirror error from channel-length modulation, and the leg currents differ by it', () => {
+    // 7.8 % here: the output device sees 1.12 V across it, the diode device 0.68 V.
+    expect(relErr(res.values.mir_err, ERR)).toBeLessThan(1e-3);
+    expect(relErr(res.values.m1__id, res.values.I_bias * (1 + ERR))).toBeLessThan(1e-3);
+    // The current law at the gate node holds to the tolerance the search stops at.
+    expect(relErr(res.values.mpm__id, res.values.m1__id)).toBeLessThan(1e-4);
+    // The mirror's V_GS is read off the table at gm/ID 8, so it carries the interpolation error.
+    expect(relErr(res.values.V_dm2, 1.8 - vgs1)).toBeLessThan(1e-4);
+  });
+
+  it('solves the loop current at the self-bias fixed point', () => {
+    // 23.6 µA here. The diode device's gm is then gm/ID 8 times its own current, 203 µS, inside the
     // 25 % band of the square-law identity's 200 µS. The root moves by the table's interpolation
     // error in the two gate-source voltages over R·(1 + BODY_FACTOR) — about 0.2 mV over the
-    // 0.13 V the loop drops here, so it is held to 2e-3, not to the 1e-3 a sized current gets.
+    // 0.12 V the loop drops here, so it is held to 2e-3, not to the 1e-3 a sized current gets.
     expect(relErr(res.values.I_bias, I_BIAS)).toBeLessThan(2e-3);
     expect(res.values.id).toBe(res.values.I_bias);
-    expect(res.values.m1__id).toBe(res.values.I_bias);
     expect(Math.abs(res.values.delta_vgs - res.values.vgs_drop)).toBeLessThan(1e-6);
-    expect(relErr(res.values.m1__gm, 8 * res.values.I_bias)).toBeLessThan(1e-9);
+    expect(relErr(res.values.m1__gm, 8 * res.values.m1__id)).toBeLessThan(1e-9);
     expect(res.checks.find((c) => c.id === 'gm-identity')!.status).toBe('pass');
     expect(res.feasible).toBe(true);
   });
@@ -733,7 +752,10 @@ describe('tier-2: the regions the mirror and bias devices declare', () => {
       ['compliance'],
     ],
     'beta-multiplier-bias.json': [
-      { '': (r) => r.values.V_dm2 - r.values.I_bias * r.values.R_bias },
+      {
+        '': (r) => r.values.V_dm2 - r.values.I_bias * r.values.R_bias,
+        mpm: (r) => r.values.VDD - r.values.m1__vgs,
+      },
       [],
     ],
     'degenerated-current-mirror.json': [

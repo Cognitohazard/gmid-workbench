@@ -1781,6 +1781,9 @@ export interface SizingReport {
    *  bias moves needs the geometry, and re-evaluating the authored L expression at the new
    *  bias is exactly what "fixed" forbids. */
   L: number;
+  /** The characterization width [m] of the table it was sized on (`# W:`), which W scales. Present
+   *  on a sizing that succeeded. */
+  W0?: number;
   vgs: number;
   id: number;
   /** The operating-point coordinates the table was sliced at before sizing (per bias
@@ -2810,6 +2813,8 @@ export interface SheetSweep2 {
   rangeEnds?: RangeEndReport[][][];
   /** Each cell's verdict, `[yi][xi]`: the verdict a run of the sheet at those values reads. */
   verdicts: DesignVerdict[][];
+  /** Each cell's failing hard check whose margin may be read (bindingCheck), `[yi][xi]`; null in a
+   *  feasible or undetermined cell, and where no such check fails. */
   binding: (string | null)[][];
   /** Each cell's limiting check, `[yi][xi]`: the hard check with the smallest finite relative
    *  margin (limitingCheck), whatever its status, with that margin; where the range is checked,

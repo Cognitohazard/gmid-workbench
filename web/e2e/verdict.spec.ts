@@ -101,10 +101,10 @@ test('verdict reason: a failed item of a block is told in its card, and the badg
   await loadDemo(page);
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, 'SC settling to OTA spec');
+  await pickSheet(sp, 'CS amp, current-source load');
   // A drain voltage the demo table does not hold (it ends at 1.2 V): block in's device is
   // outside its table.
-  const vds = sp.locator('.svar[data-param="vds_in"] .num');
+  const vds = sp.locator('.svar[data-param="V_out"] .num');
   await vds.fill('1.5');
   await vds.blur();
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
