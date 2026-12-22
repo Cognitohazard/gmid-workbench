@@ -2512,8 +2512,8 @@ const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 /** A device as a sentence names it, without quotation marks. */
 const deviceWords = (d: string): string => deviceName(d).replace(/"/g, '');
 
-/** Each block that does not close: both claims of each failing loop — the report's entries, and the
- *  warning, which names the statements of each such loop and what to do about them. */
+/** Each block that does not close: the report's entries, with every loop of it, and the warning,
+ *  which gives both claims of the loop that misses by the most and what to do. */
 function closureWarnings(
   walk: WalkResult,
   seeds: ReadonlyMap<string, number>,
@@ -2539,7 +2539,7 @@ function closureWarnings(
       chords: blk.chords.map((c) => ({ relation: c.rel.label, residual: c.residual })),
       seeds: blk.wires.filter((w) => seeds.has(w)),
     });
-    const claims = failing.map((c) => {
+    const claim = (c: (typeof failing)[number]): string => {
       const rest = c.cycle.filter((r) => r !== c.rel).flatMap((r) => statementOf(r) ?? []);
       const one = c.cycle.filter((r) => r.terminal);
       const t = one.length === 1 ? one[0].terminal : undefined;
@@ -2554,9 +2554,24 @@ function closureWarnings(
         `${rest.length > 1 ? 'put' : 'puts'} ${puts(c.rel, c.rel.value + c.residual)}. ` +
         `The difference is ${volts(Math.abs(c.residual))}, and the limit is ${volts(tol)}.${estimate}`
       );
-    });
+    };
+    // The loop that misses by the most is told in full. Of the others, the reader needs how many
+    // there are, and the statements that every loop reads: a wrong one is usually among them.
+    const [worst, ...others] = [...failing].sort(
+      (x, y) => Math.abs(y.residual) - Math.abs(x.residual),
+    );
+    const shared = worst.cycle
+      .filter((r) => others.every((c) => c.cycle.includes(r)))
+      .flatMap((r) => statementOf(r) ?? []);
+    const more = others.length
+      ? ` ${others.length} more ${others.length > 1 ? 'loops do' : 'loop does'} not close.` +
+        (shared.length
+          ? ` ${capital(andList(shared))} ${shared.length > 1 ? 'are' : 'is'} in ` +
+            `${others.length > 1 ? `all ${failing.length}` : 'both'} loops.`
+          : '')
+      : '';
     messages.push(
-      `The wiring does not close, so the sizes do not belong to one circuit. ${claims.join(' ')} ` +
+      `The wiring does not close, so the sizes do not belong to one circuit. ${claim(worst)}${more} ` +
         `Derive one of these voltages from the others, or let the engine solve the voltage of a ` +
         `node on the loop.`,
     );

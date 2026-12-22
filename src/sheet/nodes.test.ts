@@ -362,18 +362,16 @@ describe('the inverter with a held input: both gate claims, and the rank count',
     expect(chords.find((c) => c.relation === 'p.gs')!.residual).toBeCloseTo(vn + vp - 1.8, 12);
     expect(chords.find((c) => c.relation === 'p.ds')!.residual).toBeCloseTo(0, 12);
     expect(r.nodes!.state).toBe('checked-with-findings');
-    // Both claims, each with what it reads along: no value is chosen for the shared gate's partner.
-    // The loop through the output closes, so the message leaves out its devices' vds.
+    // Both claims of the loop that misses by the most, each with what it reads along: no value is
+    // chosen for the shared gate's partner. The other loop is counted, with the statement that both
+    // read. The loop through the output closes, so the message leaves out its devices' vds.
     const [raised] = nodesWarnings(r);
-    expect(raised.message).toContain(
-      `The voltage that the sheet imposes on node in puts node in at 0.7\u00a0V. ` +
-        `The vgs of n puts node in at ${volts(vn)}. The difference is ${volts(0.7 - vn)}, ` +
-        `and the limit is 10\u00a0mV.`,
-    );
     expect(raised.message).toContain(
       `The vgs of p puts node in ${volts(vp)} below node vdd. ` +
         `The voltage that the sheet imposes on node vdd and the vgs of n put node in ` +
-        `${volts(1.8 - vn)} below node vdd.`,
+        `${volts(1.8 - vn)} below node vdd. The difference is ${volts(1.8 - vn - vp)}, ` +
+        `and the limit is 10\u00a0mV. 1 more loop does not close. The vgs of n is in both loops. ` +
+        `Derive one of these voltages from the others, `,
     );
     expect(raised.message).not.toMatch(/vds|disputed/);
     expect(raised.message).toMatch(/Derive one of these voltages from the others, or .*\.$/);
