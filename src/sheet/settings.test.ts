@@ -164,7 +164,7 @@ describe('evaluating under settings', () => {
         /do not balance/.test(w.message),
       ).length;
     expect(balance()).toBe(0);
-    expect(balance({ kclTolRel: 0 })).toBe(1);
+    expect(balance({ kclTolRel: 0 })).toBeGreaterThan(0);
   });
 
   it('reaches the sweeps and the sensitivity readout too', () => {

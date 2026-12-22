@@ -6,7 +6,8 @@
 
 import type { DeviceTable, Grid } from '../types';
 import { conditionOf } from '../condition';
-import { sliceGrid, orient, interp1, offHull } from '../grid';
+import { orient, interp1, offHull } from '../grid';
+import { fineGrid, sliceGrid } from '../read';
 import type { Oriented } from '../grid';
 import {
   DERIVED_FORMS,
@@ -56,7 +57,7 @@ const percentOf = (pct: number): string =>
   pct > 0 && pct < 1e-3 ? 'under 0.001%' : `${Number(pct.toPrecision(2))}%`;
 
 /**
- * Collapse the named axes of a table — fixing each at a coordinate (interpolated
+ * Collapse the named axes of a table — fixing each at a coordinate (read
  * by sliceGrid, clamped at the edges) — into a lower-dimensional table, keeping
  * identity and metadata. Lets a consumer reduce an N-D table to the shape a tool
  * needs (e.g. an [l × vgs] table for sizeDevice) without hand-rebuilding the type.
@@ -85,7 +86,7 @@ export interface FamilyCurves {
  *
  * `expr` is any expression over the base namespace + constants (e.g. "gm/id",
  * "gm*gds", "2*id/gm"). `fixed` carries the coordinate for each extra axis (vds,
- * vsb, …) — a slider value; coordinates between nodes are interpolated by
+ * vsb, …) — a slider value; coordinates between table points are read by
  * sliceGrid. Throws on a missing axis or an invalid expression. Non-finite
  * expression points pass through as NaN — the consumer decides how to render gaps.
  */
@@ -199,16 +200,21 @@ export function familyCurvesXY(
   // makes a ratio such as gm/gds give none.
   let total = 0;
   let dropped = 0;
+  let points = 0;
   // The side that gave no number first, and a column it reads that is zero there.
   let missingSide: string | undefined;
   let zeroAt: string | undefined;
   const has = (n: string): boolean => grid.quantities.has(n) || n in scalars;
   const readX = leafColumns(cx.names, has).filter((n) => grid.quantities.has(n));
   const readY = leafColumns(cy.names, has).filter((n) => grid.quantities.has(n));
+  // Table points along vgs are close enough together for straight lines. Along any other axis the
+  // read bends visibly between them, so a curve there takes every point of the read.
   const curveAt = (at: Record<string, number>): Oriented => {
-    const g = sliceGrid(grid, at);
+    const slice = sliceGrid(grid, at);
+    const g = sweepName === 'vgs' ? slice : fineGrid(slice);
     const xs = evalColumn(g, cx, scalars);
     const ys = evalColumn(g, cy, scalars);
+    points = Math.max(points, xs.length);
     for (let i = 0; i < xs.length; i++) {
       total++;
       const yOk = Number.isFinite(ys[i]);
@@ -269,7 +275,7 @@ export function familyCurvesXY(
     if (c.xmin < lo) lo = c.xmin;
     if (c.xmax > hi) hi = c.xmax;
   }
-  const M = lattice > 0 ? lattice : sweepAxis.values.length;
+  const M = lattice > 0 ? lattice : points;
   const span = hi - lo;
   const x = new Float64Array(M);
   for (let j = 0; j < M; j++) x[j] = M > 1 && span > 0 ? lo + (j * span) / (M - 1) : lo;
@@ -550,7 +556,7 @@ export function overlayCurvesXY(
   for (let j = 0; j < M; j++) x[j] = M > 1 && span > 0 ? lo + (j * span) / (M - 1) : lo;
 
   // double-resample (familyCurvesXY's own lattice → union x) — second-order error on
-  // already-piecewise-linear curves, fine for an overlay; resample from native orient() if exactness ever matters.
+  // piecewise-linear curves, fine for an overlay; resample from native orient() if exactness ever matters.
   const lines: Float64Array[] = [];
   const meta: OverlayLine[] = [];
   const famSet = new Set<number>();
@@ -629,7 +635,7 @@ export function invertX(
   for (const a of grid.axes) {
     if (a.name !== sweepName) at[a.name] = fixed[a.name] ?? a.values[0];
   }
-  const slice = sliceGrid(grid, at);
+  const slice = fineGrid(sliceGrid(grid, at));
   const sweepVals = slice.axes.find((a) => a.name === sweepName)?.values ?? sweepAxis.values;
   const xs = evalColumn(slice, compileExpr(xExpr), metaScalars(table.meta));
   const o = orient(xs, sweepVals); // ascending by X; ny = matching sweep coordinate

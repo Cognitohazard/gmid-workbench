@@ -20,6 +20,7 @@ import {
 } from '../namespace';
 import { DEFAULT_CORNER, DEFAULT_TEMP_C, GAMMA_DEFAULT_LABEL, thermalScalars } from '../constants';
 import { unreadHeader } from '../parse';
+import { storedReads } from '../read';
 import { UNIT_SPACE } from '../units';
 import { createEngine } from '../expr';
 
@@ -156,6 +157,10 @@ export interface FallbackNote {
   /** The value that header held when it was present but could not be read (`125C`); absent when
    *  the file had no such header. */
   readonly unread?: string;
+  /** Set where the read between table points draws this quantity through its own column instead of
+   *  through a ratio: the ratio, and how many points of the table hold no positive value of it
+   *  (see storedReads). */
+  readonly drawn?: { readonly points: number; readonly ratio: string };
 }
 
 /**
@@ -213,6 +218,20 @@ export function identityNotes(meta: TableMeta): FallbackNote[] {
   return out;
 }
 
+/** What the ratio each quantity is drawn through between table points is called (READ_PER). */
+const RATIO_NAME: Readonly<Record<string, string>> = { gm: 'gm/ID', gds: 'gm/gds' };
+
+/** One note for each quantity read between table points from its own column, because the ratio it is
+ *  otherwise drawn through has no value at some point of the table. */
+const drawnNotes = (grid: Grid): FallbackNote[] =>
+  storedReads(grid).map(({ quantity, points }) => ({
+    quantity,
+    missing: [],
+    form: 'a curve through its own column between table points',
+    drawn: { points, ratio: RATIO_NAME[quantity] },
+    says: `${RATIO_NAME[quantity]} between table points is less exact`,
+  }));
+
 /**
  * Everything a figure read on `table` falls back on: the derived quantities it computes by a
  * lesser form (derivedFallbacks, against its metadata scalars) and the identity fields its file
@@ -220,7 +239,11 @@ export function identityNotes(meta: TableMeta): FallbackNote[] {
  * its kT is taken at. What a sizing carries and what a device's noise line states.
  */
 export function tableFallbacks(table: DeviceTable): FallbackNote[] {
-  return [...derivedFallbacks(table.grid, metaScalars(table.meta)), ...identityNotes(table.meta)];
+  return [
+    ...derivedFallbacks(table.grid, metaScalars(table.meta)),
+    ...drawnNotes(table.grid),
+    ...identityNotes(table.meta),
+  ];
 }
 
 /** A fallback note as one sentence: the quantity, the form it was read by, the column (or header)
@@ -231,7 +254,9 @@ export function fallbackMessage(n: FallbackNote): string {
       ? `its ${n.header} header reads "${n.unread}", which could not be read`
       : n.header
         ? `the table has no ${n.header} header`
-        : `the table has no ${n.missing.join(' or ')} column`;
+        : n.drawn
+          ? `the table holds ${n.drawn.points} point${n.drawn.points === 1 ? '' : 's'} above vds = 0 where ${n.drawn.ratio} is not a positive number`
+          : `the table has no ${n.missing.join(' or ')} column`;
   return `${n.quantity} is read as ${n.form} because ${why} — ${n.says}`;
 }
 
@@ -275,6 +300,7 @@ export function noiseSourceLabel(source: NoiseSource): string {
 export function noiseLabel(source: NoiseSource, fallbacks: readonly FallbackNote[] = []): string {
   const byColumn = new Map<string, string[]>();
   const assumed = new Set<string>();
+  const drawn = new Set<string>();
   for (const f of fallbacks) {
     if (f.header) {
       // A value taken in place of a header: stated as the value assumed — the temperature as the
@@ -282,6 +308,10 @@ export function noiseLabel(source: NoiseSource, fallbacks: readonly FallbackNote
       assumed.add(
         f.quantity === 'T' ? `at ${f.form} (assumed)` : `${f.quantity} ${f.form} (assumed)`,
       );
+      continue;
+    }
+    if (f.drawn) {
+      drawn.add(f.quantity);
       continue;
     }
     if (source === 'estimated' && f.quantity === 'gamma') continue;
@@ -293,6 +323,7 @@ export function noiseLabel(source: NoiseSource, fallbacks: readonly FallbackNote
   return [
     noiseSourceLabel(source),
     ...[...byColumn].map(([column, qs]) => `no ${column} column: ${qs.join(', ')}`),
+    ...(drawn.size ? [`read from its own column: ${[...drawn].join(', ')}`] : []),
     ...assumed,
   ].join(' · ');
 }

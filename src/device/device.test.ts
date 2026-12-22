@@ -10,7 +10,8 @@ import {
 } from './index';
 import { lookup } from '../lookup';
 import { fixTable } from '../series';
-import { makeGrid, sliceGrid } from '../grid';
+import { makeGrid } from '../grid';
+import { sliceGrid } from '../read';
 import type { DeviceTable } from '../types';
 import {
   generateDemoDevice,
@@ -269,14 +270,15 @@ describe('the sized device reads γ from the table where it carries thermal nois
   it('carries the measured γ at every width, and its γ-model noise is the measured noise', () => {
     const a = sizeDevice({ table: measured, L, gm_id: 12, id: 20e-6 });
     const b = sizeDevice({ table: measured, L, gm_id: 12, id: 80e-6 });
-    expect(a.quantities.gamma).toBeCloseTo(2 * GAMMA_DEFAULT, 12);
-    expect(b.quantities.gamma).toBeCloseTo(a.quantities.gamma, 12); // intensive
+    expect(a.quantities.gamma).toBeCloseTo(2 * GAMMA_DEFAULT, 6);
+    expect(b.quantities.gamma).toBeCloseTo(a.quantities.gamma, 6); // intensive
     expect(a.quantities.vnth_m / a.quantities.vnth).toBeCloseTo(1, 12);
     // What the sizer's own readout computes from it: √2 above the γ = 1 estimate.
     const gmb = a.quantities.gmb;
-    expect(thermalNoise(a.gm, a.quantities.gamma, measured.meta.temp, gmb)).toBeCloseTo(
-      Math.sqrt(4 * PHYS.k * PHYS.T * 2 * GAMMA_DEFAULT * (a.gm + gmb)) / a.gm,
-      18,
+    const want = Math.sqrt(4 * PHYS.k * PHYS.T * 2 * GAMMA_DEFAULT * (a.gm + gmb)) / a.gm;
+    expect(thermalNoise(a.gm, a.quantities.gamma, measured.meta.temp, gmb) / want).toBeCloseTo(
+      1,
+      6,
     );
     // Sized on a table that carries every column the noise definitions read, nothing fell back.
     expect(a.fallbacks).toEqual([]);
@@ -339,7 +341,7 @@ describe('a stored column with a derived name is re-derived at the sized width',
     expect(own.quantities.ro).toBeCloseTo(1 / own.quantities.gds, 6);
     expect(own.quantities.ro).toBe(plain.quantities.ro);
     expect(own.quantities.vnth).toBe(plain.quantities.vnth);
-    expect(own.quantities.vnth / own.quantities.vnth_m).toBeCloseTo(1, 12);
+    expect(own.quantities.vnth / own.quantities.vnth_m).toBeCloseTo(1, 6);
   });
 });
 
@@ -506,7 +508,7 @@ describe('sizeDevice — pass-through columns', () => {
     const res = sizeDevice({ table, L, gm_id: 12, id: 20e-6 });
     expect(res.feasible).toBe(true);
     expect(res.W / w0).not.toBeCloseTo(1, 1); // sized well away from w0, so a rescale would show
-    expect(res.quantities.ueff).toBeCloseTo(ueffAt({ l: L, vds: 0.6, vgs: res.vgs }), 12);
+    expect(res.quantities.ueff / ueffAt({ l: L, vds: 0.6, vgs: res.vgs })).toBeCloseTo(1, 6);
     expect(res.quantities.ueff).toBe(lookup(table, { l: L, vgs: res.vgs }).values.ueff);
     expect(res.quantities.w0).toBe(w0);
   });
@@ -573,7 +575,7 @@ describe('a pass-through column named like something the engine means is read as
     expect(res.quantities.table__k).toBe(1);
     expect(res.quantities.table__w0).toBe(7);
     expect(res.quantities.w0).toBe(plain.meta.W);
-    expect(res.quantities.ueff).toBe(3);
+    expect(res.quantities.ueff).toBeCloseTo(3, 12);
     expect(res.passthrough.sort()).toEqual(['table__k', 'table__w0', 'ueff']);
   });
 
@@ -851,8 +853,9 @@ describe('sizeDevice — spec-first binds (fT, intrinsic gain, V*)', () => {
 //   gm(vgs, vds) = GM0             * (1 + vds/VA_GM)  [S at the characterization width]
 //   ⇒ gm/ID     = (GM0/ID_SLOPE) * (1/vgs) * (1 + vds/VA_GM)/(1 + vds/VA_ID)
 //
-// Every column is bilinear in (vgs, vds), so the grid's multilinear interpolation reproduces
-// it EXACTLY, and gm/ID is strictly decreasing in vgs, so the inverse lookup is unambiguous.
+// Every column is linear in vds, and the table has two vds points, one of them 0, so the read between
+// them is a straight line that reproduces each column EXACTLY at every stored vgs. gm/ID is strictly
+// decreasing in vgs, so the inverse lookup is unambiguous.
 // It is not a physical model and is not meant to be: it is the smallest device on which the
 // two ways of writing a mirror give different currents, and both currents are closed form.
 const GT_ID_SLOPE = 1e-5; // A per volt of vgs, at the characterization width

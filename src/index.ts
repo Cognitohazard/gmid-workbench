@@ -6,6 +6,8 @@ export * from './constants';
 export * from './namespace';
 export * from './units';
 export * from './grid';
+export { diodeGrid, fineGrid, interpolate, sliceGrid, storedReads } from './read';
+export type { DiodeFold, StoredRead } from './read';
 export * from './parse';
 export * from './import';
 export * from './qa';

@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { table as simpleTable } from './library.fixtures';
 import { ekvTable } from '../demo/ekv.fixtures';
-import { bracketGrid, diodeGrid, makeGrid, sliceGrid } from '../grid';
+import { makeGrid } from '../grid';
+import { diodeGrid, sliceGrid } from '../read';
 import { lookup, lookupByGmId, lookupByQuantity } from '../lookup';
 import type { DeviceTable } from '../types';
-import { BIAS_AXES } from './types';
 import { CONSTANT, shownWay, type Way } from './direction';
 import {
   deviceDirection,
@@ -23,16 +23,12 @@ const DEVICES: [string, () => DeviceTable][] = [
 
 const L = 5e-7;
 
-/** The table as the engine reads a device at `point`: cut to the length, folded for a diode, the
- *  bias axes sliced in the engine's order. */
-function engineTable(t: DeviceTable, point: Record<string, number>, diode: boolean): DeviceTable {
-  let grid = bracketGrid(t.grid, 'l', L);
-  if (diode) grid = diodeGrid(grid).grid;
-  for (const axis of BIAS_AXES)
-    if (axis in point && grid.axes.some((a) => a.name === axis && a.values.length > 1))
-      grid = sliceGrid(grid, { [axis]: point[axis] });
-  return { ...t, grid };
-}
+/** The table as the engine reads a device at `point`: folded for a diode, then sliced. */
+const engineTable = (
+  t: DeviceTable,
+  point: Record<string, number>,
+  diode: boolean,
+): DeviceTable => ({ ...t, grid: sliceGrid(diode ? diodeGrid(t.grid).grid : t.grid, point) });
 
 /** `n + 1` evenly spaced values from `lo` to `hi`. */
 const steps = (lo: number, hi: number, n = 36): number[] =>
@@ -57,14 +53,15 @@ function plantGm(t: DeviceTable, vsb: number, k: number): DeviceTable {
   return { ...t, grid: { ...t.grid, quantities } };
 }
 
-/** A small table over [l, vsb, vgs] (and vds where given) from gm and id at each vsb node. */
+/** A small table over [l, vsb, vgs] (and vds where given) from gm and id at each vsb node. Its steps
+ *  are so small that the read adds no point between them, so a check sees these values alone. */
 function synthetic(
   gm: readonly (readonly number[])[],
   id: readonly (readonly number[])[],
   vds?: readonly number[],
 ): DeviceTable {
-  const vgs = [0.1, 0.2, 0.3, 0.4];
-  const vsb = gm.map((_, k) => k * 0.1);
+  const vgs = [0.1, 0.106, 0.112, 0.118];
+  const vsb = gm.map((_, k) => k * 0.015);
   const reps = vds ? vds.length : 1;
   const flat = (c: readonly (readonly number[])[]): number[] =>
     Array.from({ length: reps }, () => c.flat()).flat();
@@ -99,7 +96,7 @@ const along = (
     gmId: g,
     diode: false,
     axis: 'vsb',
-    range: [0, 0.1],
+    range: [0, 0.015],
     fixed: {},
     ...more,
   });
@@ -207,15 +204,16 @@ describe.each(DEVICES)('the gate voltage at a fixed gm/ID, on %s', (_, make) => 
       table: t,
       L,
       gmId,
-      diode: true,
+      diode: false,
       axis: 'vsb',
       range: [0, 0.9],
-      fixed: {},
+      fixed: { vds: 0.6 },
     });
     expect(r.shown).toBe(false);
     if (r.shown || r.reason.kind !== 'table-mixed') throw new Error('expected a mixed table');
     expect(r.reason).toMatchObject({ device: 'in', quantity: 'gm_id', axis: 'vsb' });
-    expect(r.reason.example).toMatchObject({ from: 0.5, to: 0.55 });
+    expect(r.reason.example.from).toBeGreaterThanOrEqual(0.5);
+    expect(r.reason.example.to).toBeLessThanOrEqual(0.55);
     const [a, b] = r.reason.example.values;
     expect(b).toBeLessThan(a);
     expect(r.reason.falling).toBeGreaterThan(0);
@@ -247,7 +245,7 @@ describe.each(DEVICES)('the gate voltage at a fixed gm/ID, on %s', (_, make) => 
     });
   });
 
-  it('refuses gm/ID along vds, where the table both rises and falls', () => {
+  it('refuses gm/ID along vds where the table both rises and falls, and reads a level one', () => {
     const r = gateAtGmIdAlongAxis({
       device: 'in',
       table: make(),
@@ -258,7 +256,11 @@ describe.each(DEVICES)('the gate voltage at a fixed gm/ID, on %s', (_, make) => 
       range: [0.2, 1.0],
       fixed: { vsb: 0.3 },
     });
-    expect(r).toMatchObject({ shown: false, reason: { kind: 'table-mixed', axis: 'vds' } });
+    // The simple device's gm/ID does not depend on vds. Its table holds that to rounding, which the
+    // check counts as level.
+    expect(r).toMatchObject(
+      make === ekvTable ? { shown: false, reason: { kind: 'table-mixed', axis: 'vds' } } : CONSTANT,
+    );
   });
 });
 
@@ -295,13 +297,13 @@ describe('the gate voltage at a fixed gm/ID, on tables built to fail', () => {
         kind: 'table-crossing',
         device: 'M1',
         axis: 'vsb',
-        between: [0, 0.1],
+        between: [0, 0.015],
         at: {},
-        vgs: [0.2, 0.3],
+        vgs: [0.106, 0.112],
       },
     });
-    // The crossing is real: gm/ID at vsb = 0.05 is out of order there.
-    const half = sliceGrid(t.grid, { vsb: 0.05 });
+    // The crossing is real: gm/ID at vsb = 7.5 mV is out of order there.
+    const half = sliceGrid(t.grid, { vsb: 0.0075 });
     const f = (j: number) => half.quantities.get('gm')![j] / half.quantities.get('id')![j];
     expect(f(2)).toBeGreaterThan(f(1));
   });
@@ -313,8 +315,8 @@ describe('the gate voltage at a fixed gm/ID, on tables built to fail', () => {
       reason: {
         kind: 'table-dropped',
         device: 'M1',
-        vgs: 0.4,
-        present: { vsb: 0.1 },
+        vgs: 0.118,
+        present: { vsb: 0.015 },
         absent: { vsb: 0 },
       },
     });
@@ -333,7 +335,12 @@ describe('the gate voltage at a fixed gm/ID, on tables built to fail', () => {
     );
     expect(along(t, 1.5)).toEqual({
       shown: false,
-      reason: { kind: 'table-id-not-positive', device: 'M1', at: { vsb: 0, vgs: 0.4 }, value: -1 },
+      reason: {
+        kind: 'table-id-not-positive',
+        device: 'M1',
+        at: { vsb: 0, vgs: 0.118 },
+        value: -1,
+      },
     });
   });
 
@@ -346,22 +353,22 @@ describe('the gate voltage at a fixed gm/ID, on tables built to fail', () => {
         device: 'M1',
         quantity: 'gm_id',
         at: { vsb: 0 },
-        vgs: [0.2, 0.3],
+        vgs: [0.106, 0.112],
         values: [1, 1],
       },
     });
   });
 
   it('refuses a diode whose diagonal leaves the stored vds', () => {
-    const t = synthetic([gmLo, gmHi], [ones, ones], [0, 0.25]);
+    const t = synthetic([gmLo, gmHi], [ones, ones], [0, 0.11]);
     expect(along(t, 1.5, { diode: true })).toEqual({
       shown: false,
       reason: {
         kind: 'table-reach',
         device: 'M1',
         axis: 'vds',
-        asked: [0.1, 0.4],
-        held: [0, 0.25],
+        asked: [0.1, 0.118],
+        held: [0, 0.11],
       },
     });
   });
