@@ -8,7 +8,7 @@ import { type Axis, type DeviceTable, type Grid, LookupError, LookupRangeError }
 import { BASE_KEYS, engineNameReason, passthroughKeys, passthroughName } from '../namespace';
 import { orient, orientFrom, interp1, offHull, type Fold, type Oriented } from '../grid';
 import { dropBesideGaps, fineGrid, interpolate, sliceGrid } from '../read';
-import { formatQuantity } from '../units';
+import { formatQuantity, andList } from '../units';
 import {
   DERIVED_FORMS,
   cannotBindText,
@@ -442,7 +442,7 @@ export const gmIdCeiling = (table: DeviceTable, L: number): number =>
   sliceCurve(table, lengthSlice(table, L), 'gm_id').xmax;
 
 /** A curve over vgs oriented for inversion, and its turns where it is read from strong inversion. */
-type BiasCurve = Oriented & { readonly folds?: readonly Fold[] };
+export type BiasCurve = Oriented & { readonly folds?: readonly Fold[] };
 
 /** Whether the first point of a vgs sweep carries more current than the last: the end of the sweep
  *  in strong inversion, on a table of either sign. */
@@ -502,15 +502,15 @@ export function foldNote(
 ): string | undefined {
   const slice = lengthSlice(table, L);
   const folds = sliceCurve(table, slice, 'gm_id').folds?.filter(isFold) ?? [];
-  const at = `At L = ${sig3(slice.L, 'm')} this table`;
-  if (folds.some(({ turn, dip }) => gmId >= dip && gmId <= turn.x)) {
+  const at = `At L = ${sig3(slice.L, 'm')}`;
+  if (folds.some(({ turn, dip }) => gmId > dip && gmId <= turn.x)) {
     const found = crossings(slice.grid, vgsColumn(table, slice.grid, 'gm_id'), gmId);
     // The device's own point is given as it was read, which can differ in the last digit.
     const own = found.reduce((a, v) => (Math.abs(v - vgs) < Math.abs(a - vgs) ? v : a));
-    const list = found.map((v) => sig3(v === own ? vgs : v, 'V'));
+    const list = andList(found.map((v) => sig3(v === own ? vgs : v, 'V')));
     return (
-      `${at} gives gm/ID = ${sig3(gmId, '1/V')} at ${found.length} gate voltages, ` +
-      `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}. ` +
+      `${at}, this table gives gm/ID = ${sig3(gmId, '1/V')} at ${found.length} gate voltages. ` +
+      `They are ${list}. ` +
       `This device is at ${sig3(vgs, 'V')}${placed ? ', the nearest to strong inversion' : ''}.`
     );
   }
@@ -518,12 +518,13 @@ export function foldNote(
   if (!past) return undefined;
   const id = (v: number): number => interpolate(slice.grid, { vgs: v }, ['id']).id;
   const { turn, dip } = past;
+  const peak = sig3(turn.x, '1/V');
+  // The peak is rounded, so the fix gives no gm/ID: one read off this text could be past it.
   return (
-    `${at}'s gm/ID rises to ${sig3(turn.x, '1/V')} at VGS = ${sig3(turn.y, 'V')}, ` +
-    `falls to ${sig3(dip, '1/V')}, and then rises again. ` +
-    `This device is past that fall, at VGS = ${sig3(vgs, 'V')}. ` +
-    `It is ${Number((id(turn.y) / id(vgs)).toPrecision(2))} times as wide as a device with the ` +
-    `same current at gm/ID = ${sig3(turn.x, '1/V')}.`
+    `This device is ${Number((id(turn.y) / id(vgs)).toPrecision(2))} times as wide as one with ` +
+    `the same current at gm/ID = ${peak}. ` +
+    `${at}, gm/ID in this table rises to ${peak}, falls to ${sig3(dip, '1/V')} and rises again. ` +
+    `Lower gm/ID below that peak for a narrower device.`
   );
 }
 

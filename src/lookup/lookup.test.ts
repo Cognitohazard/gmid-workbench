@@ -3,6 +3,7 @@ import { lookup, lookupByGmId, lookupByQuantity } from './index';
 import { fixTable, invertX } from '../series';
 import { foldedDemo, foldedPmos, leakyDemo } from './fold.fixtures';
 import { makeGrid } from '../grid';
+import { standardProblems } from '../sheet/describe';
 import { type Axis, type DeviceTable, LookupError } from '../types';
 import { generateDemoDevice, scaleQuantities, withColumns, withoutColumns } from '../demo';
 import { importMostab } from '../import';
@@ -272,6 +273,7 @@ describe('lookupByGmId (inverse)', () => {
 });
 
 describe('gm/ID that several gate voltages give', () => {
+  const sentences = (text: string): string[] => text.split(/(?<=\.) /);
   const folded = foldedDemo();
   const L = folded.grid.axes[0].values[0];
   /** The turn nearest strong inversion: the greatest gm/ID from there to the bottom of the dip. */
@@ -306,9 +308,11 @@ describe('gm/ID that several gate voltages give', () => {
   it('names each gate voltage that gives it, and the one used', () => {
     const { at, warnings } = lookupByGmId(folded, 20, L);
     expect(warnings).toEqual([
-      'At L = 180\u00a0nm this table gives gm/ID = 20\u00a01/V at 3 gate voltages, 433\u00a0mV, ' +
-        '328\u00a0mV and 285\u00a0mV. This device is at 433\u00a0mV, the nearest to strong inversion.',
+      'At L = 180\u00a0nm, this table gives gm/ID = 20\u00a01/V at 3 gate voltages. ' +
+        'They are 433\u00a0mV, 328\u00a0mV and 285\u00a0mV. ' +
+        'This device is at 433\u00a0mV, the nearest to strong inversion.',
     ]);
+    expect(sentences(warnings[0]).flatMap(standardProblems)).toEqual([]);
     for (const vgs of [at.vgs, 0.328, 0.285])
       expect(lookup(folded, { l: L, vgs }, ['gm_id']).values.gm_id).toBeCloseTo(20, 0);
     // Below the dip one gate voltage gives a gm/ID, and nothing is said.
@@ -327,7 +331,11 @@ describe('gm/ID that several gate voltages give', () => {
     expect(past.values.gm_id).toBeCloseTo(25, 1);
     expect(past.at.vgs).toBeLessThan(0.28);
     expect(past.warnings).toHaveLength(1);
-    const times = Number(/It is (\d+) times as wide/.exec(past.warnings[0])![1]);
+    expect(past.warnings[0]).toMatch(
+      /^This device is \d+ times as wide as one with the same current at gm\/ID = 22\.5\u00a01\/V\. At L = 180\u00a0nm, gm\/ID in this table rises to 22\.5\u00a01\/V, falls to [\d.]+\u00a01\/V and rises again\. Lower gm\/ID below that peak for a narrower device\.$/,
+    );
+    expect(sentences(past.warnings[0]).flatMap(standardProblems)).toEqual([]);
+    const times = Number(/is (\d+) times as wide/.exec(past.warnings[0])![1]);
     const j = (vgs: number): number => lookup(folded, { l: L, vgs }, ['id']).values.id;
     expect(times / (j(node) / j(past.at.vgs))).toBeCloseTo(1, 1);
   });

@@ -585,9 +585,13 @@ test('one gm/ID at several gate voltages: the Sizer and the charts say which one
   await page.goto('/');
   await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-folded.mostab.csv');
   await confirmImport(page);
-  await expect(page.locator('.grid .panel').first().locator('.pwarn')).toContainText(
-    'On 4 of 4 curves, gm/ID falls and rises again',
-  );
+  const note = page.locator('.grid .panel').first().locator('.pwarn');
+  await expect(note).toContainText('several VGS give the same gm/ID');
+  // A phone has no tooltip, so the note shows all of its text there.
+  await page.setViewportSize({ width: 400, height: 900 });
+  await expect(note).toContainText('so it has a step.');
+  expect(await note.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+  await page.setViewportSize({ width: 1280, height: 720 });
 
   await page.locator('[data-view="sizer"]').click();
   const sizer = page.locator('aside.sizer');
