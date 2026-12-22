@@ -2260,7 +2260,7 @@ function outsideTableText(d: OutsideTableData, ref?: ItemRef): Line[] {
 }
 
 /** What a check requires, by its operator; an operator no entry lists is quoted as written. */
-const requires = (op: string): Line =>
+export const requires = (op: string): Line =>
   op in REQUIRES ? t`${REQUIRES[op as CheckOp]}` : t`a value related by ${ex(op)} to`;
 
 const REQUIRES: Record<CheckOp, string> = {
@@ -3142,6 +3142,29 @@ export function verdictText(
     }
   return distinctLines(lines);
 }
+
+/** Everything a verdict rests on, in full, for a reader that names the verdict itself: what the run
+ *  imposed or could not size, then the text of each other failed item with its detail and its fix.
+ *  `items` are the items of the run, or of the range end, that the verdict is about. */
+export const verdictReason = (
+  v: Verdict<string>,
+  items: readonly Item[] | undefined,
+): readonly Line[] =>
+  distinctLines([
+    ...verdictText(v, [], { lead: false }),
+    ...v.failed
+      .filter((f) => !unresolvedDevice(f) && !holdWaitsOn(f, v.failed))
+      .flatMap((f) => findingLines(describe(failedItem(f), [], { end: f.end, list: items }))),
+  ]);
+
+/** A failed item of a verdict as the item it is, for its own text. */
+export const failedItem = (f: Verdict<string>['failed'][number]): Item => ({
+  kind: f.kind,
+  path: f.path,
+  name: f.name,
+  status: 'failed',
+  cause: f.cause,
+});
 
 /** The device a failed block names that has no table to size on, as the resolver names it: the
  *  one cause whose fix is loading a table (see NotReadData.device). */

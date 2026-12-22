@@ -203,3 +203,23 @@ test('the picker without a nominal names where to designate one, and that is whe
   await expect(go).not.toHaveAttribute('aria-disabled', 'true');
   await expect(go).toContainText('at ss · −40 °C');
 });
+
+test('picker: where two tables claim the nominal condition, the blocked search says so', async ({
+  page,
+}) => {
+  // Two tables of one device at one condition: nothing chooses between them.
+  await page.goto('/');
+  await page
+    .locator('.load input[type=file]')
+    .setInputFiles(['demo-coarse', 'demo-tt-alt'].map((f) => `e2e/fixtures/${f}.mostab.csv`));
+  await confirmImport(page);
+  await page.locator('[data-view="picker"]').click();
+  const pk = page.locator('aside.picker');
+  const twice =
+    'More than one table of the device nmos_demo claims tt · 27 °C. Remove all but one of them.';
+  await expect(pk.locator('[data-blocked="nominal"]')).toContainText(twice);
+  const go = pk.locator('.go .pbtn');
+  await expect(go).toHaveAttribute('aria-disabled', 'true');
+  const why = await go.getAttribute('aria-describedby');
+  await expect(page.locator(`[id="${why}"]`)).toContainText(twice);
+});

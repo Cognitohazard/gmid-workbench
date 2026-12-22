@@ -5,6 +5,7 @@
   // rankCandidates owns the order and the honesty rules that go with showing results in one.
   // What is here is the entry form, the queue that keeps the page responsive, and the cell text.
   import {
+    andList,
     marginSpeaksFor,
     pickTopology,
     preflightCondition,
@@ -13,11 +14,15 @@
     conditionIssueText,
     conditionKeyOf,
     conditionText,
+    conditionWords,
+    deviceProblemText,
     lineText,
+    nm,
     SPEC_FIELDS,
     checkLabelOf,
     formatQuantity,
     paramLabelOf,
+    upperFirst,
     type CharacterizedDevice,
     type DeviceLookup,
     type PickerCandidate,
@@ -43,7 +48,7 @@
     type SpecFieldView,
   } from './pickerSpec';
   import { lookOf } from './verdict';
-  import { SEARCHABLE_SHEETS } from './library';
+  import { NOT_SEARCHED_TITLES, SEARCHABLE_SHEETS } from './library';
   import { tableUid } from './dashboard';
   import { sheetRefIndex } from './sheetlib.svelte';
   import { pickerBudget, solverSettings } from './solver.svelte';
@@ -134,6 +139,13 @@
   // The condition every candidate is searched at: the primary device's designated nominal.
   const primary = $derived(bench.primary);
   const nominalTable = $derived(primary?.nominal);
+  /** Where more than one table claims the nominal condition: that, and its fix. */
+  const twice = $derived.by(() => {
+    if (!primary?.ambiguousAt) return undefined;
+    const at = conditionWords(primary, primary.ambiguousAt);
+    const [what, fix] = deviceProblemText('ambiguous', nm(primary.device), at);
+    return `${lineText(upperFirst(what))}. ${lineText(fix)}`;
+  });
   const nominalKey = $derived<ConditionKey | undefined>(
     nominalTable ? conditionKeyOf(nominalTable.id) : undefined,
   );
@@ -320,6 +332,7 @@
   let showNames = $state(false);
   const docAt = (path: string): SheetDoc | undefined =>
     SEARCHABLE_SHEETS.find((s) => s.path === path)?.doc;
+  const titleAt = (path: string): string => docAt(path)?.title ?? path;
   /** A library sheet a block references, for a check inside it. */
   const refDoc = (ref: string): SheetDoc | undefined => {
     const hit = refs.get(ref);
@@ -352,7 +365,8 @@
     if (!c.worstMargin) return 'no hard check could be measured at this point';
     const at = checkName(c.path, c.worstMargin.id);
     if (marginSpeaksFor(c)) return `worst hard-check margin at this point: ${at}`;
-    return `The checks that could be evaluated read ${pct(c.worstMargin.marginPct)} at ${at}. The search found no ${VERDICT_WORDS.feasible} design, and no check names the reason.`;
+    // No requirement fails here, so the margin of one that passes says nothing about the reason.
+    return `This margin is not shown, because no requirement fails at this point. The smallest margin is ${pct(c.worstMargin.marginPct)}, at ${at}. The column “What limits it” gives the reason that the sheet has no ${VERDICT_WORDS.feasible} design.`;
   }
 
   /** Quiescent current, qualified when the back-off ended on the author's slider floor: that
@@ -506,7 +520,8 @@
     <p>
       Searched: the {total} amplifier and buffer sheets. Application sheets translate a spec into amplifier
       requirements rather than answering one, and mirror and bias sheets answer a different question in
-      a different vocabulary — neither is searched here.
+      a different vocabulary — neither is searched here. {andList(NOT_SEARCHED_TITLES)} are not searched
+      either, because they have no supply current of their own.
     </p>
     <p>
       The search moves the author's design choices only. The input common mode (CM_dc) is a spec the
@@ -559,12 +574,16 @@
   {#if primary && !nominalTable}
     <div class="empty-state" data-blocked="nominal">
       <h3>Nothing to search yet</h3>
-      <p>
-        <b>{primary.device}</b> is loaded at {primary.keys.length}
-        {primary.keys.length === 1 ? 'condition' : 'conditions'} and none is designated nominal. The search
-        always asks about the nominal condition, so designate one: pick it in the header's Conditions
-        chips, then choose “Make … the nominal condition” from their … menu.
-      </p>
+      {#if twice}
+        <p>{twice}</p>
+      {:else}
+        <p>
+          <b>{primary.device}</b> is loaded at {primary.keys.length}
+          {primary.keys.length === 1 ? 'condition' : 'conditions'} and none is designated nominal. The
+          search always asks about the nominal condition, so designate one: pick it in the header's Conditions
+          chips, then choose “Make … the nominal condition” from their … menu.
+        </p>
+      {/if}
     </div>
   {/if}
 
@@ -576,7 +595,8 @@
         class="btn primary pbtn"
         use:disabledWhy={nominalTable
           ? null
-          : 'designate a nominal condition first, from the Conditions chips in the header'}
+          : (twice ??
+            'designate a nominal condition first, from the Conditions chips in the header')}
         onclick={run}
         >Search {total} sheets{#if nominalTable}{` at ${conditionText(nominalTable)}`}{/if}</button
       >
@@ -592,10 +612,13 @@
     >
   </div>
   {#each crashed as c (c.path)}
-    <p class="fail">{c.path} could not be evaluated at all: {c.why}</p>
+    <p class="fail">
+      The search of {titleAt(c.path)} stopped on an error in the app, so it has no row. The error reads
+      “{c.why}”.
+    </p>
   {/each}
   {#each unsearched as u (u.path)}
-    <p class="fail" data-unsearched={u.path}>{u.path} could not be searched: {u.why}</p>
+    <p class="fail" data-unsearched={u.path}>{titleAt(u.path)} is not searched. {u.why}</p>
   {/each}
   {#if opened}
     <p class="hint" data-opened>{opened} — opened in the Sheets view.</p>

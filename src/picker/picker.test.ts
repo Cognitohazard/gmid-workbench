@@ -291,12 +291,12 @@ describe('the search', () => {
     expect(c.knobs).toEqual({});
     // The WHOLE disclosure, pinned verbatim. A `toContain` on the check name would pass on a
     // cause that reads as a design property, which is the exact failure this golden exists to
-    // catch: the stop has to come first, both budget numbers have to be quotable, and the
-    // margin has to be labelled as belonging to the last point the search reached.
+    // catch: the stop has to come first, with the limit that caused it, and the requirement has
+    // to be labelled as read at the last point the search reached.
     expect(c.cause).toBe(
-      'the budget admitted no search round — no choice was ever scanned, so no design point ' +
-        "other than the sheet's own was tried (the limits were 20 evaluations and 1500\u00a0ms); " +
-        'at the last point searched, gain fails by −80\u00a0%: 31.9\u00a0dB against at least 46.02\u00a0dB',
+      "The limit of 20 evaluations ended the search before it tried a value other than the sheet's " +
+        'own. At the last point searched, gain is 31.9\u00a0dB, and the requirement is at least ' +
+        '46.02\u00a0dB. Raise the limit, or relax the requirement.',
     );
   });
 
@@ -310,10 +310,11 @@ describe('the search', () => {
     expect(c.verdict).toBe('did-not-close');
     expect(c.budgetExhausted).toBe(true);
     expect(c.evals).toBe(8); // 1 screening + one 7-point scan, no ranking
-    expect(c.cause).toContain('the search stopped when its budget ran out, after 8 evaluations');
-    expect(c.cause).toContain('the limits were 8 evaluations and 1500\u00a0ms');
-    // A scan DID happen here, so the no-round wording would be false.
-    expect(c.cause).not.toContain('admitted no search round');
+    expect(c.cause).toContain(
+      'The search stopped after 8 evaluations, because the next step would pass its limit of 8.',
+    );
+    // A scan DID happen here, so the wording of a search that tried nothing would be false.
+    expect(c.cause).not.toContain('ended the search before');
   });
 
   // The wall-clock half of the budget contract. An injected counting clock is as deterministic
@@ -335,8 +336,9 @@ describe('the search', () => {
     expect(c.budgetExhausted).toBe(true);
     expect(c.budget.msBudget).toBe(10);
     expect(c.elapsedMs).toBeGreaterThan(0);
-    expect(c.cause).toContain('its budget ran out');
-    expect(c.cause).toContain('the limits were 200 evaluations and 10\u00a0ms');
+    // The limit that ended it is the one named: the time, with 200 evaluations still allowed.
+    expect(c.cause).toMatch(/^The search stopped at its time limit of 10\u00a0ms, after /);
+    expect(c.cause).not.toContain('200');
     // The clock stopped it well inside the evaluation cap — the two budgets are independent,
     // and whichever trips first ends the search.
     expect(c.evals).toBeLessThan(c.budget.evalBudget);
@@ -365,9 +367,10 @@ describe('the search', () => {
     );
     expect(withClock.verdict).toBe('did-not-close');
     expect(withClock.budgetExhausted).toBe(true);
-    expect(withClock.cause).toContain('the search stopped when its budget ran out');
-    expect(withClock.cause).toContain('the limits were 200 evaluations and 60\u00a0ms');
-    expect(withClock.cause).toContain('at the last point searched, offset fails by');
+    expect(withClock.cause).toMatch(
+      /^The search stopped at its time limit of 60\u00a0ms, after \d+ evaluations\. /,
+    );
+    expect(withClock.cause).toContain('At the last point searched, offset is ');
     // Not "cannot close": the same sheet and the same spec close when the clock is not the
     // thing bounding the search.
     expect(withClock.evals).toBeLessThan(withEvals.evals);
@@ -391,8 +394,8 @@ describe('the search', () => {
     expect(looser.worstMargin?.id).toBe('swing');
     expect(looser.worstMargin?.marginPct).toBeCloseTo(-0.0575, 3);
     for (const c of [tight, looser]) {
-      expect(c.cause?.startsWith('the search stopped when its budget ran out')).toBe(true);
-      expect(c.cause).toContain('at the last point searched');
+      expect(c.cause).toMatch(/^The search stopped after \d+ evaluations, because /);
+      expect(c.cause).toContain('At the last point searched, ');
       const hand = runSheet(
         withParams(sheet('otas/telescopic-cascode-ota.json'), c.knobs),
         table,
@@ -411,8 +414,11 @@ describe('the search', () => {
     const c = pick('stages/cascode-cs-amp.json', {});
     expect(c.verdict).toBe('did-not-close');
     expect(c.budgetExhausted).toBe(false);
-    expect(c.cause).toContain('reached its cap of 8 rounds');
-    expect(c.cause).toContain('at the last point searched, gain fails by');
+    expect(c.cause).toContain('The search stopped at its limit of 8 rounds.');
+    expect(c.cause).toContain('At the last point searched, gain is ');
+    expect(c.cause).toMatch(
+      /Open the sheet to continue from this point, or relax the requirement\.$/,
+    );
     // The search got the gain within a few percent of closing without reaching it — a
     // statement about this search, and about nothing else.
     expect(c.bindingCheck?.id).toBe('gain-spec');
@@ -537,6 +543,25 @@ describe('the search', () => {
     expect(c.cause).toContain('No value of x from 0 to 10 makes y equal to Target.');
   });
 
+  // A requirement that gives no number leaves the verdict undetermined, and no check fails. The
+  // cause is then why the requirement gives none, never a verdict the engine did not reach.
+  it('gives the reason of an undetermined sheet with no failing check', () => {
+    const doc: SheetDoc = {
+      title: 'undefined-name',
+      polarity: 'n',
+      params: [{ name: 'k', value: 1, min: 0, max: 9, role: 'choice' }],
+      equations: [{ name: 'y', expr: '2*k' }],
+      checks: [{ id: 'gain-spec', kind: 'spec', lhs: 'nope', op: '>=', rhs: '1' }],
+    };
+    const c = pickTopology({}, { path: 'synthetic/undefined-name', doc }, table, undefined, {});
+    expect(c.sheetVerdict).toBe('undetermined');
+    expect(c.bindingCheck).toBeUndefined();
+    expect(c.cause).toBe(
+      'The left side of gain-spec reads nope, and the sheet does not define nope. Define nope, ' +
+        'or change gain-spec.',
+    );
+  });
+
   // The other half of that: the incumbent is scored from a full result and a move from a sweep,
   // so the two readings of the objective must agree about which points have no design — if only
   // one demoted them, every sample would outrank the point the search is standing on (or none
@@ -584,10 +609,10 @@ describe('the search', () => {
       { refs: REFS },
     );
     expect(c.verdict).toBe('could-not-be-searched');
-    expect(c.cause).toContain('no adjustable design choices');
-    expect(c.cause).toContain('impossible fails by');
-    // Nothing was searched, so there is no "last point searched" to speak of.
-    expect(c.cause).not.toContain('at the last point searched');
+    expect(c.cause).toBe(
+      'The sheet has no design choice with a range to search. impossible is 1\u00a0V, and the ' +
+        'requirement is at most 20\u00a0mV.',
+    );
   });
 
   // The distinct third verdict. This sheet is infeasible with NO failing check anywhere: its solve
@@ -640,7 +665,7 @@ describe('the search', () => {
     expect(c.cause).toMatch(
       /^The device of this sheet cannot be sized\. .* asks for a source-body voltage of 0\.3\u00a0V\./,
     );
-    expect(c.cause).not.toContain('budget fails by');
+    expect(c.cause).not.toContain('budget is ');
     expect(c.bindingCheck).toBeUndefined();
     expect(c.worstMargin).toBeUndefined();
     expect(c.evals).toBe(1);

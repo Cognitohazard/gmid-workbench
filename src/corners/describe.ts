@@ -19,6 +19,7 @@ import {
   designLine,
   designReason,
   entryReason,
+  failedItem,
   incompleteText,
   lineText,
   nm,
@@ -29,7 +30,7 @@ import {
   quantityText,
   standardProblems,
   t,
-  unresolvedDevice,
+  verdictReason,
   verdictText,
   withheldClause,
   VERDICT_WORDS,
@@ -39,7 +40,6 @@ import {
   marginText,
 } from '../sheet/describe';
 import {
-  holdWaitsOn,
   type DesignVerdict,
   type SizedVerdict,
   type Item,
@@ -291,15 +291,6 @@ const failedClauses = (failed: Verdict<string>['failed']): Line =>
     ),
   );
 
-/** A failed item of a verdict as the item it is, for its own text. */
-const asItem = (f: Verdict<string>['failed'][number]): Item => ({
-  kind: f.kind,
-  path: f.path,
-  name: f.name,
-  status: 'failed',
-  cause: f.cause,
-});
-
 /** What a range end sets, in words: "sets CM_dc to 1 V", with the unit the sheet gives the param. */
 function setsText(set: Readonly<Record<string, number>>, doc?: SheetDoc): Line {
   const unit = (n: string): string | undefined => doc?.params.find((p) => p.name === n)?.unit;
@@ -330,7 +321,7 @@ function verdictLines(
     case 'no-operating-point':
     case 'infeasible': {
       const first = v.failed[0];
-      const line = first ? findingLines(describe(asItem(first)))[0] : undefined;
+      const line = first ? findingLines(describe(failedItem(first)))[0] : undefined;
       return line ? [t`${head}.`, line] : [t`${head}.`];
     }
     case 'undetermined':
@@ -466,12 +457,7 @@ export function pointReason(place: PointPlace): Said {
   if (v?.verdict === 'compliant' || v?.verdict === 'feasible') return said([]);
   if (v) {
     const at = index === 0 ? run.result : run.result?.rangeEnds?.[index - 1];
-    return said([
-      ...verdictText(v, [], { lead: false }),
-      ...v.failed
-        .filter((f) => !unresolvedDevice(f) && !holdWaitsOn(f, v.failed))
-        .flatMap((f) => findingLines(describe(asItem(f), [], { end: f.end, list: at?.items }))),
-    ]);
+    return said(verdictReason(v, at?.items));
   }
   if (noDesignToCheck(run)) return said([upperFirst(t`${noDesignClause(base)}.`)]);
   if (index > 0 && run.result) {
