@@ -95,6 +95,68 @@ test('settings: every solver setting resets alone, and all reset together', asyn
   expect(errors).toEqual([]);
 });
 
+test('settings: a value past a limit is refused with the limit, and the old value stays', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const dlg = await openSettings(page, 'solver');
+  for (const [key, value, kept, why] of [
+    ['solveTolRel', '1e-30', '1e-6', 'the lowest value is '],
+    ['solveSweeps', '100000', '6', 'the highest value is '],
+    ['evalBudget', '0', '200', 'the lowest value is '],
+  ] as const) {
+    const row = dlg.locator(`[data-setting="${key}"]`);
+    const field = row.locator('input');
+    await expect(field).toHaveValue(kept);
+    await field.fill(value);
+    await field.press('Enter');
+    await expect(field).toHaveAttribute('aria-invalid', 'true');
+    await expect(dlg.locator('.field-reason')).toContainText(why);
+    await expect(dlg.locator('.field-reason')).toContainText(`; still ${kept}`);
+    await expect(row.locator('[data-changed]')).toHaveCount(0);
+    await field.fill(kept);
+    await field.press('Enter');
+    await expect(field).not.toHaveAttribute('aria-invalid', 'true');
+  }
+});
+
+test('a change that the browser does not store is named, until it is stored or dismissed', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await loadDemo(page);
+  const line = page.locator('[data-save-failed]');
+  await expect(line).toHaveCount(0);
+  // The storage fills: every write of the layout is refused from here on.
+  await page.evaluate(() => {
+    const w = window as unknown as { full: boolean };
+    w.full = true;
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (k: string, v: string) {
+      if (w.full && k.startsWith('gmid.dash')) throw new DOMException('full', 'QuotaExceededError');
+      write.call(this, k, v);
+    };
+  });
+  await addSheet(page);
+  await expect(line).toContainText(
+    'This browser did not store your last change to the dashboard layout with its sheets.',
+  );
+  // Dismissed, it stays away while the same item is refused.
+  await line.getByRole('button', { name: 'dismiss' }).click();
+  await expect(line).toHaveCount(0);
+  await addSheet(page);
+  await expect(line).toHaveCount(0);
+  // A write that succeeds ends it, and the next refusal is said again.
+  await page.evaluate(() => ((window as unknown as { full: boolean }).full = false));
+  await addSheet(page);
+  await page.evaluate(() => ((window as unknown as { full: boolean }).full = true));
+  await addSheet(page);
+  await expect(line).toBeVisible();
+  await page.evaluate(() => ((window as unknown as { full: boolean }).full = false));
+  await addSheet(page);
+  await expect(line).toHaveCount(0);
+});
+
 test('settings: deleting the only table leaves an empty bench, and it stays gone after a reload', async ({
   page,
 }) => {

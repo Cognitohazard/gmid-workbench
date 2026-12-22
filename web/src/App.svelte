@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte';
   import {
+    andList,
     conditionKeyOf,
     dimensionName,
     conditionOf,
@@ -70,7 +71,9 @@
     removeJSON,
     saveJSON,
     SIZER_KEY,
+    KEY_LABELS,
     storedKey,
+    watchSaves,
   } from './storage';
   import SettingsPanel, {
     type SettingsSection,
@@ -461,7 +464,7 @@
   // its sheets up to the current keys — and is then left alone for that earlier build.
   // Bumped to .v4 when the sheets left the tabs for a list of their own: a build from before reads
   // a layout in the new shape as one with no sheets and saves it back that way.
-  const DASH_KEY = storedKey('gmid.dash.v4', 'the dashboard layout, with the sheets on it');
+  const DASH_KEY = storedKey('gmid.dash.v4', 'the dashboard layout with its sheets');
   /** The earlier slots, newest first, each read only while every later one is empty. */
   const DASH_KEYS_BEFORE = [
     storedKey(
@@ -564,6 +567,21 @@
    *  shown as stored when the browser refused the copy, nor as session only while its stored copy
    *  is still there. */
   let storeFailed = $state<string[]>([]);
+  /** The keys whose last change the browser did not store, until it stores one or the designer
+   *  dismisses the line. A key dismissed stays quiet until a write of it succeeds. */
+  let saveFailed = $state<string[]>([]);
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-reactive bookkeeping, never rendered
+  const saveQuiet = new Set<string>();
+  // Written from inside the effects that save, which must not come to depend on it.
+  watchSaves((key, stored) =>
+    untrack(() => {
+      if (stored) {
+        saveQuiet.delete(key);
+        if (saveFailed.includes(key)) saveFailed = saveFailed.filter((k) => k !== key);
+      } else if (!saveQuiet.has(key) && !saveFailed.includes(key))
+        saveFailed = [...saveFailed, key];
+    }),
+  );
   // The latest retention change asked for, per table uid. Writes complete in the order they were
   // asked for, but an outcome that arrives after a newer change to the same table no longer
   // describes it.
@@ -1314,6 +1332,7 @@
     storeSkipped = [];
     storeFailed = [];
     storeUnsaved = [];
+    saveFailed = [];
   }
 
   // ── Settings: one panel from the ⚙, with Stored data listing everything this browser keeps.
@@ -2414,6 +2433,23 @@
   <div class="qa warning" data-store-failed>
     {storeFailed.join(' · ')}
     <button class="btn" onclick={() => (storeFailed = [])}>dismiss</button>
+  </div>
+{/if}
+{#if saveFailed.length}
+  <!-- A change that lives in this tab alone. What the browser stored before stays there. -->
+  <div class="qa warning" data-save-failed>
+    This browser did not store your last change to {andList(
+      saveFailed.map((k) => KEY_LABELS[k] ?? k),
+    )}. Its storage is full or turned off. A reload brings back the last version that it stored, if
+    there is one.
+    <button class="btn" onclick={() => openSettings('stored')}>Stored data</button>
+    <button
+      class="btn"
+      onclick={() => {
+        for (const k of saveFailed) saveQuiet.add(k);
+        saveFailed = [];
+      }}>dismiss</button
+    >
   </div>
 {/if}
 {#if conditionNotes.length}

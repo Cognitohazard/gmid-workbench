@@ -777,7 +777,9 @@ and it opens again on the tables that the bench holds.
 The rows are grouped by the process that their file declares. Each row shows the file, the
 process, the device, the polarity and the value in each dimension. It ends with a count of the
 data-quality findings, as in `3 warnings, 1 error among them` (`qaSummary` in `importscreen.ts`).
-A click on the count lists the findings under the row, each with the code of its rule. A clean
+A click on the count lists the findings under the row, each with the code of its rule. A file that
+is not imported has a line of its own, which names the file, the lines or the column at fault, and
+the fix (`notImported` in `importscreen.ts`). A clean
 table reads ✓ and `no warnings`. The importer names a table after its file when the file gives no
 device name. If you clear the device name of a row, Confirm refuses that row with the reason
 `a table needs a device name` (`withDevice` in `src/condition.ts`). Each field of the row is then
@@ -787,13 +789,16 @@ refused.
 The settings panel (`SettingsPanel.svelte`) has four sections. They are Stored data, Solver,
 Appearance and Export. Stored data lists each stored item with its size and its own delete button.
 The button that deletes everything asks for confirmation in place, and it puts the focus on Cancel.
+When the browser refuses to store a change, a line under the header names what it did not store
+(`watchSaves` in `storage.ts`). The line stays until the browser stores that item or you dismiss it.
 Appearance sets the theme to follow the system, or to light or dark.
 
 The Solver section lists the seven settings of the engine and the two bounds of the Picker, each
 with its default (`SolverSettings.svelte`). The browser stores only a value that differs from its
 default, so a bench at its defaults stores nothing (`solver.svelte.ts`). Each setting has its own
 Reset button, and one more button resets them all. The settings of the engine are counts and
-tolerances, never a time, so a sheet gives the same result on every machine. The Picker also stops
+tolerances, never a time, so a sheet gives the same result on every machine. A field refuses a value
+past its limit, keeps the old value and gives the limit. The Picker also stops
 the search of each sheet after a time that you set, so its results can depend on the machine. No
 setting chooses a search strategy.
 

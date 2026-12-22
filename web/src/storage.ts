@@ -1,7 +1,8 @@
 // One place for the "persist a small JSON blob in localStorage, tolerate corrupt/blocked
 // storage" pattern shared by the dashboard layout and the appearance settings. Keeping the
 // try/catch + parse/sanitize/fallback idiom in a single spot stops the two callers from
-// drifting (e.g. file:// with storage blocked, quota errors — all swallowed the same way).
+// drifting (e.g. file:// with storage blocked, quota errors — a refused write is told to one
+// watcher, and the app goes on without it).
 
 /** Read + sanitize a stored value, or the fallback. `parse` coerces the untrusted parsed JSON
  *  and may return null to reject it; corrupt/unavailable storage also yields the fallback.
@@ -49,22 +50,35 @@ export function readJSON(
   }
 }
 
-/** Persist a value as JSON (best-effort; quota / unavailable storage is non-fatal). */
+let onSave: (key: string, stored: boolean) => void = () => {};
+
+/** Have `f` told of every write, and whether the browser took it. The bench says which changes a
+ *  reload would lose. */
+export function watchSaves(f: (key: string, stored: boolean) => void): void {
+  onSave = f;
+}
+
+/** Persist a value as JSON. A write that the browser refuses (a full or unavailable storage)
+ *  leaves the earlier stored value in place and is told to the watcher. */
 export function saveJSON(key: string, value: unknown): void {
+  let stored = true;
   try {
     localStorage.setItem(key, JSON.stringify(value));
   } catch {
-    // quota / unavailable — ignore
+    stored = false;
   }
+  onSave(key, stored);
 }
 
-/** Delete a stored key (best-effort, like saveJSON). */
+/** Delete a stored key. Unavailable storage holds nothing to delete, so only a delete that was
+ *  done is told to the watcher: nothing earlier is left to come back after a reload. */
 export function removeJSON(key: string): void {
   try {
     localStorage.removeItem(key);
   } catch {
-    // unavailable — ignore
+    return;
   }
+  onSave(key, true);
 }
 
 /** What each localStorage key holds, in words, for the list of stored data in Settings. Filled
