@@ -1064,7 +1064,7 @@
       family {cfg.family}: this device does not sweep it, so one curve is drawn; the panel keeps it
       for a device that does
     </p>{/if}
-  {#if built.ov?.warning}<p class="pwarn" title={built.ov.warning}>! {built.ov.warning}</p>{/if}
+  {#if built.ov?.warning}<p class="pwarn wrap">! {built.ov.warning}</p>{/if}
   {#if scaleNote}<p class="pwarn" data-scale-note title={scaleNote}>! {scaleNote}</p>{/if}
   {#if overlaid && display && mode !== 'discrete'}<p class="pwarn wrap" data-overlay-hidden>
       ! {mode === 'sample' ? 'The sample' : 'The color scale'} shows one table, so the overlay is hidden.

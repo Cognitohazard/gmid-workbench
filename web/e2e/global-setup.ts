@@ -9,6 +9,7 @@ import {
   toMostabCsv,
 } from '../../src/demo/index';
 import { importMostab, type DeviceTable } from '../../src/index';
+import { foldedDemo } from '../../src/lookup/fold.fixtures';
 
 // The app boots empty, so the e2e suite loads the demo device from a file. We regenerate it here
 // (rather than commit a multi-megabyte blob) so the fixture always tracks the oracle.
@@ -68,6 +69,13 @@ export default function globalSetup(): void {
     { id: 0.5, gm: 0.5, gmb: 0.5, sth: 0.5 },
   );
   writeFixture({ ...half, id: { ...half.id, device: 'nmos_half' } }, 'demo-half.mostab.csv');
+  // The same device with one gm/ID at several gate voltages, for the tests of what the Sizer and the
+  // charts say there.
+  const folded = foldedDemo(0.3, { vds: { min: 0.3, max: 1.2, step: 0.3 } });
+  writeFixture(
+    { ...folded, id: { ...folded.id, device: 'nmos_folded' } },
+    'demo-folded.mostab.csv',
+  );
   // The same device at six lengths (body-grounded, vds in coarse steps), for the viewer's series
   // rules: four lengths to a chart, so the fifth and sixth open a second chart.
   const six = generateDemoDevice({

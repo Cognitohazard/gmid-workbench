@@ -20,6 +20,7 @@ import { fixTable } from '../series';
 import { makeGrid } from '../grid';
 import { diodeGrid } from '../read';
 import { lookup } from '../lookup';
+import { foldedDemo } from '../lookup/fold.fixtures';
 import { derivedFallbacks, fallbackMessage } from '../derive';
 import {
   evaluateSheet,
@@ -2119,6 +2120,30 @@ describe('bias declared in the givens (vds/vsb)', () => {
     ]);
     // And nothing is read off the table as it is any more.
     expect(res.warnings.some((w) => /as-is/.test(w.message))).toBe(false);
+  });
+
+  it('a device where gm/ID has several gate voltages is sized, and the sheet says so', () => {
+    const doc = boundDoc({
+      params: [
+        { name: 'L', value: 1.8e-7, unit: 'm', role: 'choice' },
+        { name: 'gm_id', value: 20, unit: '1/V', role: 'choice' },
+        { name: 'I_D', value: 1e-5, unit: 'A', role: 'spec' },
+      ],
+      givens: { L: 'L', id: 'I_D', gm_id: 'gm_id', vds: '0.6' },
+      equations: [],
+      checks: [],
+    });
+    const res = evaluateSheet(doc, foldedDemo(0.3, { vds: { min: 0, max: 1.2, step: 0.3 } }));
+    expect(res.sizing?.ok).toBe(true);
+    expect(res.warnings).toEqual([
+      {
+        rule: 'sheet-givens',
+        severity: 'warning',
+        message: expect.stringMatching(/gives gm\/ID = 20\u00a01\/V at 3 gate voltages/),
+        location: 'givens',
+      },
+    ]);
+    expect(evaluateSheet(doc, dev).warnings).toEqual([]);
   });
 
   it('an out-of-hull declaration is a read beyond the table: the device is not sized', () => {

@@ -143,6 +143,67 @@ export function orient(xs: Float64Array, ys: Float64Array): Oriented {
 // from the X expression, not a real gap — clamp it in rather than return NaN.
 const EDGE_SNAP_REL = 1e-9;
 
+/** A stretch where a curve read from one end turns back before it goes on (see orientFrom). */
+export interface Fold {
+  /** Where X turns back, and Y there. */
+  readonly turn: { readonly x: number; readonly y: number };
+  /** The X that it turns back to. */
+  readonly dip: number;
+}
+
+/**
+ * One curve oriented for inversion where X can turn back along the sweep: at each X, the Y that a
+ * walk from the `end` of the sweep meets first. X rises along that walk (`way` 1) or falls (-1).
+ * Where X turns back, the walk passes over the points up to the place where X is past the turn
+ * again, and Y jumps there. So interp1 never gives a Y between the two sides of a turn. X runs from
+ * its value at that end to the furthest value it reaches, and `folds` lists each turn in the order
+ * of the walk.
+ */
+export function orientFrom(
+  xs: Float64Array,
+  ys: Float64Array,
+  end: 'first' | 'last',
+  way: 1 | -1,
+): Oriented & { readonly folds: readonly Fold[] } {
+  const nx: number[] = [];
+  const ny: number[] = [];
+  const folds: Fold[] = [];
+  let dip = NaN; // the furthest X has turned back since the last point kept
+  let [px, py] = [NaN, NaN]; // the point before
+  for (let k = 0; k < xs.length; k++) {
+    const i = end === 'first' ? k : xs.length - 1 - k;
+    const [x, y] = [xs[i], ys[i]];
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    const m = nx.length - 1;
+    if (m >= 0 && way * (x - nx[m]) <= 0) {
+      if (!(way * (x - dip) >= 0)) dip = x;
+    } else {
+      if (dip === dip) {
+        const turn = nx[m];
+        folds.push({ turn: { x: turn, y: ny[m] }, dip });
+        // The jump. An X past the turn by rounding only is the turn, as at the ends of a curve
+        // (interp1), and the far side starts at the next number.
+        const edge = turn + way * Math.abs(turn) * EDGE_SNAP_REL;
+        const after = edge + way * Math.abs(edge) * Number.EPSILON;
+        if (way * (x - after) > 0) {
+          nx.push(edge, after);
+          ny.push(ny[m], py + ((y - py) * (turn - px)) / (x - px));
+        }
+        dip = NaN;
+      }
+      nx.push(x);
+      ny.push(y);
+    }
+    [px, py] = [x, y];
+  }
+  if (way < 0) {
+    nx.reverse();
+    ny.reverse();
+  }
+  const n = nx.length;
+  return { nx, ny, xmin: n ? nx[0] : NaN, xmax: n ? nx[n - 1] : NaN, mono: true, folds };
+}
+
 /**
  * Whether `v` lies outside an ascending axis's range by more than float rounding — the same
  * tolerance `interp1` snaps in. An expression such as `0.3 - (0.1 + 0.2)` lands a few ULP below
