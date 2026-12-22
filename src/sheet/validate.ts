@@ -1365,7 +1365,7 @@ function dcInputProblems(doc: SheetDoc): QAWarning[] {
         `sheet's own components determine it, but it types a value for now instead of deriving it)`,
       location: param,
       symbol: param,
-      about: { kind: 'decision', decision: 'missing', names: [param] },
+      about: { kind: 'decision', decision: 'missing', names: [param], sizes: devices },
     })),
     ...cycles.map(({ device, via }): QAWarning => ({
       rule: 'sheet-dc-inputs',
@@ -2149,6 +2149,7 @@ function checkProblems(doc: SheetDoc): QAWarning[] {
         severity: 'error',
         message: `duplicate check id "${r.id}" — results are keyed by id, so one of them would silently shadow the other in sweeps and the binding-check badge`,
         location: r.id,
+        about: { kind: 'entry', field: 'id', value: r.id, problem: 'duplicate' },
       });
     }
     checkIds.add(r.id);

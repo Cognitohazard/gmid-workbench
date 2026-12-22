@@ -477,6 +477,13 @@ A table is one characterization of one device at one condition, from one mostab 
 the raw outputs of the simulator on a complete grid. See
 [Scope: one file, one table](mostab-format.md#scope-one-file-one-table).
 
+## Table error
+
+The table error of a number is an estimate of how far the number can be off because a device is read
+between the stored points of its table. The real error can be smaller or larger. A number has a mark
+when its table error is over 1 %, and a check also when its margin is smaller than the table error of
+that margin. The function is `tableErrors`. See [Table error](sheet-format.md#table-error).
+
 ## Table range
 
 The table range is the set of values that the table of a device holds on each axis. The engine never

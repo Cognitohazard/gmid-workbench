@@ -10,8 +10,10 @@
     preflightCondition,
     projectingResolver,
     rankCandidates,
+    conditionIssueText,
     conditionKeyOf,
     conditionText,
+    lineText,
     SPEC_FIELDS,
     checkLabelOf,
     formatQuantity,
@@ -154,7 +156,13 @@
     index: ReturnType<typeof sheetRefIndex>,
     deviceOf: DeviceLookup,
   ): string | undefined {
-    return preflightCondition(sheet.doc, primaryDevice, key, deviceOf, index).issues[0]?.message;
+    const [issue] = preflightCondition(sheet.doc, primaryDevice, key, deviceOf, index).issues;
+    return (
+      issue &&
+      conditionIssueText(issue, key, primaryDevice, undefined, deviceOf.nameOf)
+        .lines.map(lineText)
+        .join(' ')
+    );
   }
 
   /** Commit a field: what was typed is read in the field's display unit and stored as the SI

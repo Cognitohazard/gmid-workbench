@@ -132,6 +132,9 @@ export interface NotDeterminedData {
     readonly name: string;
     readonly fields: readonly RelationField[];
   }[];
+  /** For a typed voltage that carries no class: the devices whose sizing reads it, by block path
+   *  (`givens` for the sheet's own). */
+  readonly sizes?: readonly string[];
   /** For findings of the netlist check: each finding, in the order raised, with its problem and
    *  the wires and devices it is about (devices by block path, `givens` for the sheet's own); for
    *  a selector, the param. */

@@ -1367,9 +1367,11 @@ test('design sheet: a stored sheet from before DC-input classes is kept, and say
     'data-verdict',
     'not-calculated',
   );
-  await expect(sheet.locator('.sissue', { hasText: '"V_d"' }).first()).toContainText(
-    'carries no class',
-  );
+  await expect(
+    sheet.locator('.sissue', {
+      hasText: 'The sheet does not mark V_d as independent or assumed.',
+    }),
+  ).toHaveCount(1);
 
   expect(errors).toEqual([]);
 });
@@ -1407,7 +1409,9 @@ test('design sheet: a stored sheet that fails validation is kept, opens with its
     'data-verdict',
     'not-calculated',
   );
-  await expect(sheet.locator('.sissue').first()).toContainText('duplicate check id "ib-range"');
+  await expect(
+    sheet.locator('.sissue', { hasText: 'Two checks have the scripting name ib-range.' }),
+  ).toHaveCount(1);
 
   await removeFromLibrary(page, 'dup-check');
   const stored = await page.evaluate(() => localStorage.getItem('gmid.sheets.v2'));
