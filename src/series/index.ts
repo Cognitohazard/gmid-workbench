@@ -7,8 +7,8 @@
 import type { DeviceTable, Grid } from '../types';
 import { conditionOf } from '../condition';
 import { orient, interp1, offHull } from '../grid';
+import { type BiasCurve, isFold, orientBias } from '../lookup';
 import { fineGrid, sliceGrid } from '../read';
-import type { Oriented } from '../grid';
 import {
   DERIVED_FORMS,
   compileExpr,
@@ -18,7 +18,7 @@ import {
   metaScalars,
 } from '../derive';
 import { BASE_QUANTITIES } from '../namespace';
-import { formatQuantity } from '../units';
+import { formatQuantity, andList } from '../units';
 
 /** Why a chart draws no curve where X does not move along the sweep, and what to do instead. */
 export const constantXText = (xExpr: string, sweepName: string): string =>
@@ -28,6 +28,18 @@ export const constantXText = (xExpr: string, sweepName: string): string =>
  *  there that is zero, where one is. */
 export const notDrawnText = (n: number, of: number, yExpr: string, zero?: string): string =>
   `${n} of ${of} points are not drawn: ${yExpr} has no value there${zero ? ` (${zero} is 0)` : ''}`;
+
+/** What a chart against gm/ID or V* draws where the table's gm/ID turns back toward weak inversion.
+ *  `at` holds the family values of the curves that do, and is empty on a chart with no family. The
+ *  values are written as the buttons that pick the curves write them. */
+export const foldedText = (famName: string, at: readonly number[]): string => {
+  const base = BASE_QUANTITIES.find((q) => q.key === famName);
+  const where = andList(at.map((v) => formatQuantity(v, base?.unit)));
+  return (
+    `${where ? `At ${base ? famName.toUpperCase() : famName} = ${where}, several` : 'Several'} VGS ` +
+    `give the same gm/ID. The curve shows the one nearest strong inversion, so it has a step.`
+  );
+};
 
 /** Why a chart is drawn on a linear scale where a logarithmic one was asked: how many values are
  *  zero or negative. */
@@ -209,7 +221,7 @@ export function familyCurvesXY(
   const readY = leafColumns(cy.names, has).filter((n) => grid.quantities.has(n));
   // Table points along vgs are close enough together for straight lines. Along any other axis the
   // read bends visibly between them, so a curve there takes every point of the read.
-  const curveAt = (at: Record<string, number>): Oriented => {
+  const curveAt = (at: Record<string, number>): BiasCurve => {
     const slice = sliceGrid(grid, at);
     const g = sweepName === 'vgs' ? slice : fineGrid(slice);
     const xs = evalColumn(g, cx, scalars);
@@ -230,11 +242,12 @@ export function familyCurvesXY(
           : (yOk ? readX : readY).find((n) => g.quantities.get(n)?.[i] === 0);
       }
     }
-    return orient(xs, ys);
+    if (sweepName !== 'vgs') return orient(xs, ys);
+    return orientBias(g, xExpr, xs, ys);
   };
 
   let famValues: Float64Array;
-  const curves: Oriented[] = [];
+  const curves: BiasCurve[] = [];
   if (famName === null) {
     const at: Record<string, number> = {};
     fixOthers(at, sweepName); // every non-sweep axis fixed (no family held out)
@@ -283,11 +296,18 @@ export function familyCurvesXY(
   // Non-fatal hint: X varies, but so little that the curves squash into a sliver (e.g.
   // gm/ID against an L sweep — gm/ID barely depends on length at a fixed bias).
   const relSpan = span / (Math.abs(hi) + Math.abs(lo) + Number.EPSILON);
+  const folded = curves.map((c) => c.folds?.some(isFold) ?? false);
   const warning = [
     !degenerate && relSpan < NEAR_TOL
       ? `X (${xExpr}) varies only ${percentOf(relSpan * 100)} along the ${sweepName} sweep — nearly constant, so curves pile up. Sweep an axis X varies with (e.g. vgs).`
       : '',
     dropped ? notDrawnText(dropped, total, missingSide ?? yExpr, zeroAt) : '',
+    folded.includes(true)
+      ? foldedText(
+          famName ?? '',
+          [...famValues].filter((_, k) => folded[k]),
+        )
+      : '',
   ]
     .filter(Boolean)
     .join(' · ');
@@ -638,7 +658,8 @@ export function invertX(
   const slice = fineGrid(sliceGrid(grid, at));
   const sweepVals = slice.axes.find((a) => a.name === sweepName)?.values ?? sweepAxis.values;
   const xs = evalColumn(slice, compileExpr(xExpr), metaScalars(table.meta));
-  const o = orient(xs, sweepVals); // ascending by X; ny = matching sweep coordinate
+  // Ascending by X; ny = matching sweep coordinate.
+  const o = sweepName === 'vgs' ? orientBias(slice, xExpr, xs, sweepVals) : orient(xs, sweepVals);
   const v = interp1(o.nx, o.ny, xValue);
   return Number.isFinite(v) ? v : null;
 }

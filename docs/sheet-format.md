@@ -245,6 +245,21 @@ A gate voltage outside the table's swept range is **a read beyond the table**, t
 out-of-range `L`, and so is an `ft` or `gm/ID` the inversion cannot reach on the slice: the device
 is not sized (see [A read beyond the table](#a-read-beyond-the-table)).
 
+Some tables give one `gm/ID` at several gate voltages. From strong inversion, `gm/ID` rises, falls a
+little, and then rises again toward weak inversion. The sky130 `pfet_01v8` does this at short
+lengths. A device sized by `gm_id`, by `vstar`, or by `gm` and `id` then sits at the gate voltage
+nearest strong inversion. That point carries the most current, so it gives the smallest width.
+
+The device carries a warning in two cases:
+
+- Its `gm/ID` is one that several gate voltages give. The warning lists them and names the one that
+  the device sits at. A device sized by any other pair gets this warning too.
+- Its `gm/ID` is above the first peak. Only a far smaller current gives that `gm/ID`, so the warning
+  says how many times wider the device is than one at the peak.
+
+A fall of 0.5 % or less gives no warning. A `gm/ID` that falls toward the end of the sweep and never
+passes its peak again gives none either, because leakage does that in a valid table.
+
 So legal givens are:
 
 - one operating-point quantity + one size quantity — e.g. `ft` + `id`, the classic
@@ -332,8 +347,8 @@ wherever the device is read:
   the table, the choice is differenced on the other side if both of its probes stay on the table. A
   slope is never computed from a probe read at the table's edge.
 - **In a search**, a probe that reads beyond the table has no value. An end of the range that
-  does is stepped inward to the nearest point that evaluates, halving until that point is placed
-  to within the search's tolerance there (see [Solver settings](#solver-settings); `inwardSteps` caps the count). A root found
+  does is stepped inward to a point that evaluates (see
+  [An end that gives no number](#an-end-that-gives-no-number)). A root found
   on the table is a valid answer; finding no crossing in what is left proves nothing about the
   stretch stepped past, so the search is no answer (`endsRead: false`), never a failure of the
   design.
@@ -1618,7 +1633,7 @@ sheet panel marks its header whenever any differs from its default.
 | `solveTolRel` | `1e-6` | `1e-12`–`1e-2` | How close a solved parameter must land to its root, as a fraction of the root's value. It is never more than this fraction of the span of the range. Where the range reaches zero, it is this fraction of the span wherever the root lies. |
 | `solveSweeps` | `6` | `1`–`20` | How many sweeps a set of three or more solved parameters that read each other gets before the solve reports that they did not settle. A pair is found by a search inside a search and takes no sweeps. For example, the cascode-compensated two-stage OTA's tail node, output split and cascode node form one set, which settles in two sweeps on the demo device. |
 | `solveEvaluations` | `10000` | `100`–`1000000` | How many evaluations one composed tree may spend on its searches before it stops and says the budget ran out. |
-| `inwardSteps` | `50` | `0`–`100` | The most times a search halves its way in from an end of its range where the relation does not evaluate. It stops sooner once the point found is within the search's tolerance there: about twenty halvings at the default, and about forty for a point near the low end of a range of six decades. |
+| `inwardSteps` | `50` | `0`–`100` | The most times a search halves its way in from an end of its range where the relation does not evaluate. It stops sooner where the relation changes sign, usually after one or two halvings. Otherwise it stops once the point found is within the search's tolerance there: about twenty halvings at the default, and about forty for a point near the low end of a range of six decades. |
 | `kclTolRel` | `1e-3` | `0`–`1` | How large a node's current sum may be, as a fraction of the largest current there, before the wiring check raises it. |
 | `closureTol` | `0.01` V | `0`–`1` V | How far apart two statements of one voltage may be — around a loop, or between two placements of one sizing — before the wiring check says they disagree. |
 | `nearMiss` | `0.05` | `0`–`1` | The relative margin below which a passing check reads `amber`. |
@@ -1671,24 +1686,44 @@ starting guess. Its honesty conditions are stated instead: `lhs − rhs` must ch
 range — or read within its tolerance of zero at an end, which is then the root — and must actually
 reach zero at the root.
 
-An end of the range where the relation does not evaluate — a device with no headroom there, a
-lookup out of range, a device its table cannot answer for — says the design has no operating point
-at that end, not that the search failed. The search halves its way in from that end toward the
-other, eight times, to the nearest point that evaluates (within 1/256 of the range of the edge),
-and searches what is left. This is silent: a search that then lands says nothing about it. Only a
-search that fails reports the range it actually searched and, where an end moved, why: `the
-searched range [0.23, 0.8] V (the relation does not evaluate below V_tail = 0.23 V: block "in":
-…)`.
+#### An end that gives no number
 
-A point inside the bracket where the relation does not evaluate — a band where a child's own solve
-finds nothing, say — is stepped round the same way. A sign change across the bracket is evidence of
-a root, so the search halves from that point toward each end of the bracket to the nearest point
-that evaluates, and goes on in a half that still changes sign. When neither half does, the two
-points it found still bracket the crossing, and halving may have stepped over a stretch that
-evaluates, so it searches between them once more. Only when a later probe falls back inside a
-stretch already stepped round, and neither half changes sign again, is the crossing taken to be
-out of reach; that is reported as the solve not settling, naming the stretch where the points tried
-do not evaluate, never as no solution.
+The relation can give no number at an end of the range. For example, a device has no headroom there,
+or its table holds no value for it. The design then has no operating point at that end, but the
+search has not failed. The search halves its way in from that end toward a point that evaluates.
+Where both ends give no number, it starts from the middle of the range and halves toward each end in
+turn.
+
+The search stops halving as soon as the relation changes sign between two points that evaluate. A
+root lies between those two points, so the search closes in on it from there. In a tail node's range,
+for example, this usually takes one or two halvings.
+
+If the relation does not change sign, the halving goes on to the edge of what evaluates. It places
+that edge to within the search's tolerance (see [Solver settings](#solver-settings); `inwardSteps`
+caps the count). The search then reads what is left of the range.
+
+The first sign change can also be a jump, or a gap where the relation gives no number. The search
+then runs again from the exact edges, so a jump or a gap near one end does not decide the result for
+the whole range.
+
+This is silent when the search finds a root. Only a search that fails reports the range that it read
+and, where an end moved, why. For example, it says "Below 0.23 V, the constraint of V_tail gives no
+number."
+
+A sign change shows that an odd number of roots lie between two points, and never shows how many. The
+search returns one of them, and no result says that it is the only one. With an even number of roots
+in the range, the relation has the same sign at both ends of what evaluates. The search then finds a
+root only if a halving lands between two of them. The root that it returns depends only on the range
+and the relation. To choose between several roots, type a range that holds only the one you want.
+
+A point inside the bracket can also give no number. For example, a child's own solve finds nothing
+in a band of values. A sign change across the bracket is evidence of a root, so the search steps
+round that point. It halves from the point toward each end of the bracket in turn, and goes on in a
+half that still changes sign. When neither half does, the two points that it found still bracket the
+crossing, and halving can have stepped over a stretch that evaluates. The search then looks between
+them once more. If a later probe falls inside the same stretch and neither half changes sign again,
+the crossing is out of reach. The result is then that the solve did not settle, never that no
+solution exists. It names the stretch where the points that the search tried give no number.
 
 ### Holding a width, solving the length
 
