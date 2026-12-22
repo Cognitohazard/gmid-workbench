@@ -21,6 +21,9 @@
 import type { Axis, Grid } from '../types';
 import { makeGrid, strides } from '../grid';
 import { axisRead, curveAt, locate, type AxisRead } from './axis';
+import { leftOut, type LeftOut, type Shift } from './shift';
+
+export { betweenPoints, type Between, type Shift, type ShiftBy } from './shift';
 
 /** How many pieces an interval between two stored points is divided into, by axis: at most `most`,
  *  and no more than bring the widest interval of the axis down to pieces of `width` (V). Straight
@@ -94,6 +97,48 @@ function put(p: Points, k: number, x: number): void {
 const valueOf = (p: Points, k: number): number =>
   p.ln[k] === p.ln[k] ? p.v[k] * Math.exp(p.ln[k]) : p.v[k];
 
+/**
+ * Draws one point of a curve at `r` into `out[k]`, and says whether it ran on the logarithms of the
+ * stored points: it does where they have one sign, unless `onValues` says that a logarithm among
+ * them has no meaning. The points are `b[ib]` and `c[ic]` at the ends of the interval, `a[ia]` below
+ * them and `e[ie]` above. This is the innermost loop of every read, so the places are plain
+ * arguments.
+ */
+function drawPoint(
+  r: AxisRead,
+  a: Points | undefined,
+  ia: number,
+  b: Points,
+  ib: number,
+  c: Points,
+  ic: number,
+  e: Points | undefined,
+  ie: number,
+  onValues: boolean,
+  out: Points,
+  k: number,
+): boolean {
+  const sign = b.v[ib];
+  // Past the ends of the axis, and where the table holds no value, there is no point.
+  const hasA = a !== undefined && r.below > 0 && a.v[ia] === a.v[ia];
+  const hasE = e !== undefined && r.above > 0 && e.v[ie] === e.v[ie];
+  const logs =
+    !onValues &&
+    b.ln[ib] === b.ln[ib] &&
+    c.ln[ic] === c.ln[ic] &&
+    c.v[ic] === sign &&
+    (!hasA || (a.ln[ia] === a.ln[ia] && a.v[ia] === sign)) &&
+    (!hasE || (e.ln[ie] === e.ln[ie] && e.v[ie] === sign));
+  if (logs) {
+    out.ln[k] = curveAt(r, hasA ? a.ln[ia] : NaN, b.ln[ib], c.ln[ic], hasE ? e.ln[ie] : NaN);
+    out.v[k] = sign;
+  } else {
+    const [yb, yc] = [valueOf(b, ib), valueOf(c, ic)];
+    put(out, k, curveAt(r, hasA ? valueOf(a, ia) : NaN, yb, yc, hasE ? valueOf(e, ie) : NaN));
+  }
+  return logs;
+}
+
 /** One quantity along the last axis, at one point of every other axis, over every point of it. */
 interface Line {
   readonly out: Float64Array;
@@ -144,16 +189,33 @@ class FineTable {
   readonly #drawn: readonly Kept<Points>[];
   readonly #lines = new Kept<Line>();
   readonly #one = points(1);
+  readonly #without = points(1);
   /** For each point along vds, whether its curve uses the point vds = 0. */
   readonly #usesZero: readonly boolean[];
   /** The quantities drawn through their own column in place of a ratio. */
   readonly #own: ReadonlySet<string>;
+  /** The shift this table reads with, the place of its axis among the axes (-1 for none), and the
+   *  table without it. */
+  readonly #shift: Shift | undefined;
+  readonly #shifted: number;
+  readonly unshifted: FineTable | undefined;
+  /** The stored point that the shift leaves out in each interval of its axis, where it does. */
+  readonly #leftOut: readonly (LeftOut | undefined)[];
   /** The number of the last read that used this table (see fineOf). */
   lastRead = 0;
 
-  constructor(stored: Grid) {
+  constructor(stored: Grid, shift?: Shift, unshifted?: FineTable) {
     this.#stored = stored;
-    this.axes = stored.axes.map(fineAxis);
+    this.axes = unshifted?.axes ?? stored.axes.map(fineAxis);
+    this.#shift = shift;
+    this.#shifted = this.axes.findIndex((a) => a.name === shift?.axis);
+    this.unshifted = unshifted;
+    const by = shift?.by;
+    const moved = stored.axes[this.#shifted];
+    this.#leftOut =
+      moved && by && by !== 'straight'
+        ? Array.from(moved.values.subarray(1), (_, i) => leftOut(moved, i, by))
+        : [];
     this.#last = this.axes.length - 1;
     this.#storedStep = strides(stored.shape);
     this.step = [...strides(this.axes.slice(0, -1).map((a) => a.values.length)), 0];
@@ -262,7 +324,7 @@ class FineTable {
     const p = this.#along(name, outer, this.#last - 1);
     const { i, t } = this.axes[this.#last].reads[f];
     if (t === 0 && !(this.#last === this.#vds && name.includes('/'))) return valueOf(p, i);
-    this.#draw(name, this.#last, f, [p, p, p, p], i, 1, this.#one, 0);
+    this.#draw(name, this.#last, f, [p, p, p, p, p, p], i, 1, this.#one, 0);
     return valueOf(this.#one, 0);
   }
 
@@ -271,6 +333,8 @@ class FineTable {
    * axes from `d` + 1 to the last but one are on the stored points that `outer` names.
    */
   #along(name: string, outer: number, d: number): Points {
+    // Up to the shifted axis, the curves are the unshifted table's.
+    if (this.unshifted && d < this.#shifted) return this.unshifted.#along(name, outer, d);
     if (d < 0) {
       let at = 0;
       for (let e = 0; e < this.#last; e++)
@@ -290,8 +354,10 @@ class FineTable {
     if (kept) return kept;
     const n = this.#stored.shape[this.#last];
     const last = this.#stored.shape[d] - 1;
-    const near = [i - 1, i, i + 1, i + 2].map((k) =>
-      k < 0 || k > last ? undefined : this.#along(name, first + k * step, d - 1),
+    const near = [i - 2, i - 1, i, i + 1, i + 2, i + 3].map((k, n) =>
+      k < 0 || k > last || ((n === 0 || n === 5) && d !== this.#shifted)
+        ? undefined
+        : this.#along(name, first + k * step, d - 1),
     );
     const out = points(n);
     for (let k = 0; k < n; k++) this.#draw(name, d, f, near, k, 0, out, k);
@@ -299,9 +365,10 @@ class FineTable {
   }
 
   /**
-   * Draws one point of a curve along axis `d` into `out[k]`, on the logarithms of the stored points
-   * it uses where they have one sign. Those are at `at` in each of `near`, and `apart` further on in
-   * each than in the one before: the point below the interval, its two ends, the point above.
+   * Draws one point of a curve along axis `d` into `out[k]`. `near` holds the curves through the
+   * stored points around it, from two below the interval to two above (`undefined` where the axis
+   * ends, and for the outer two where this table does not shift the axis). A point is at `at` in
+   * each, and `apart` further on in each than in the one before.
    */
   #draw(
     name: string,
@@ -319,39 +386,76 @@ class FineTable {
     const zero = d === this.#vds && this.#usesZero[f];
     if (zero && name.includes('/')) return put(out, k, NaN);
     const r = this.axes[d].reads[f];
-    const a = near[0];
-    const b = near[1];
-    const c = near[2];
-    const e = near[3];
-    const ia = at - apart;
-    const ic = at + apart;
-    const ie = at + 2 * apart;
-    const sign = b!.v[at];
-    // Past the ends of the axis, and where the table holds no value, there is no point.
-    const hasA = r.below > 0 && a!.v[ia] === a!.v[ia];
-    const hasE = r.above > 0 && e!.v[ie] === e!.v[ie];
-    const logs =
-      !zero &&
-      b!.ln[at] === b!.ln[at] &&
-      c!.ln[ic] === c!.ln[ic] &&
-      c!.v[ic] === sign &&
-      (!hasA || (a!.ln[ia] === a!.ln[ia] && a!.v[ia] === sign)) &&
-      (!hasE || (e!.ln[ie] === e!.ln[ie] && e!.v[ie] === sign));
-    if (logs) {
-      out.ln[k] = curveAt(r, hasA ? a!.ln[ia] : NaN, b!.ln[at], c!.ln[ic], hasE ? e!.ln[ie] : NaN);
-      out.v[k] = sign;
-    } else
-      put(
-        out,
-        k,
-        curveAt(
-          r,
-          hasA ? valueOf(a!, ia) : NaN,
-          valueOf(b!, at),
-          valueOf(c!, ic),
-          hasE ? valueOf(e!, ie) : NaN,
-        ),
+    const [, a, b, c, e] = near;
+    const [ia, ic, ie] = [at - apart, at + apart, at + 2 * apart];
+    const logs = drawPoint(r, a, ia, b!, at, c!, ic, e, ie, zero, out, k);
+    if (d === this.#shifted) this.#move(name, r, near, at, apart, logs, out, k);
+  }
+
+  /** Moves `out[k]`, the point of a curve along the shifted axis at `r`, as this table's shift says.
+   *  It moves in the space the curve was drawn in: the logarithms (`logs`) or the values. The other
+   *  arguments are #draw's. */
+  #move(
+    name: string,
+    r: AxisRead,
+    near: readonly (Points | undefined)[],
+    at: number,
+    apart: number,
+    logs: boolean,
+    out: Points,
+    k: number,
+  ): void {
+    const { i, t } = r;
+    const y = (p: Points, q: number): number => (logs ? p.ln[q] : valueOf(p, q));
+    const now = y(out, k);
+    let by: number;
+    if (this.#shift!.by === 'straight')
+      by = (1 - t) * y(near[2]!, at) + t * y(near[3]!, at + apart) - now;
+    else {
+      const left = this.#leftOut[i];
+      if (!left) return;
+      const miss = this.#miss(
+        name,
+        left,
+        near.slice(left.j - i),
+        at + (left.j - i) * apart,
+        apart,
+        logs,
       );
+      by = miss * left.share * 4 * t * (1 - t);
+    }
+    // Where the table lacks a value the miss needs, there is nothing to move by.
+    if (by !== by) return;
+    if (logs) out.ln[k] = now + by;
+    else put(out, k, now + by);
+  }
+
+  /**
+   * What the curve `name` gives for a stored point that it is drawn without, less the stored value,
+   * on the logarithms (`logs`) or on the values. NaN where the table lacks a value it needs. `near`
+   * holds the curves through the stored points from two below the point to two above it, and the
+   * point is at `at`.
+   */
+  #miss(
+    name: string,
+    { j, read }: LeftOut,
+    near: readonly (Points | undefined)[],
+    at: number,
+    apart: number,
+    logs: boolean,
+  ): number {
+    const { values } = this.#stored.axes[this.#shifted];
+    const isZero = (q: number): boolean => this.#shifted === this.#vds && values[q] === 0;
+    // A ratio has no point at vds = 0, and a current there no logarithm (see #draw).
+    const ratio = name.includes('/');
+    const a = ratio && isZero(j - 2) ? undefined : near[0];
+    const e = ratio && isZero(j + 2) ? undefined : near[4];
+    const zero = !ratio && [j - 2, j - 1, j + 1, j + 2].some(isZero);
+    const [ia, ib, ic, ie] = [at - 2 * apart, at - apart, at + apart, at + 2 * apart];
+    const one = this.#without;
+    drawPoint(read, a, ia, near[1]!, ib, near[3]!, ic, e, ie, zero, one, 0);
+    const p = near[2]!;
+    return logs ? one.ln[0] - p.ln[at] : valueOf(one, 0) - valueOf(p, at);
   }
 
   /** The stored points of a column, or of one column per another, along the last axis from the
@@ -366,6 +470,20 @@ class FineTable {
   }
 }
 
+/** Each grid that reads as another one with a shift (shiftedGrid). */
+const SHIFTED = new WeakMap<Grid, { readonly of: Grid; readonly shift: Shift }>();
+
+/**
+ * A stored grid that holds the same points as `grid` and reads between them with one shift: every
+ * curve along the axis of `shift` is moved by its own miss (see shift.ts), and the curves along the
+ * later axes run through the moved points.
+ */
+export function shiftedGrid(grid: Grid, shift: Shift): Grid {
+  const out: Grid = { ...grid };
+  SHIFTED.set(out, { of: grid, shift });
+  return out;
+}
+
 const FINE = new WeakMap<Grid, FineTable>();
 /** Every table that a read has used. */
 const TABLES = new Set<WeakRef<FineTable>>();
@@ -377,10 +495,14 @@ let reads = 0;
 function fineOf(stored: Grid): FineTable {
   let fine = FINE.get(stored);
   if (!fine) {
-    FINE.set(stored, (fine = new FineTable(stored)));
+    const s = SHIFTED.get(stored);
+    fine = s ? new FineTable(stored, s.shift, fineOf(s.of)) : new FineTable(stored);
+    FINE.set(stored, fine);
     TABLES.add(new WeakRef(fine));
   }
-  fine.lastRead = ++reads;
+  reads++;
+  // A shifted table reads the curves of the table without the shift too.
+  for (let t: FineTable | undefined = fine; t; t = t.unshifted) t.lastRead = reads;
   if (reads % KEEP_READS === 0)
     for (const ref of TABLES) {
       const table = ref.deref();
@@ -402,7 +524,8 @@ const STORED_READS = new WeakMap<Grid, readonly StoredRead[]>();
 
 /** The quantities of `grid` drawn through their own columns in place of the ratio in READ_PER. */
 export function storedReads(grid: Grid): readonly StoredRead[] {
-  const { stored } = originOf(grid);
+  const read = originOf(grid).stored;
+  const stored = SHIFTED.get(read)?.of ?? read;
   let out = STORED_READS.get(stored);
   if (!out) {
     const dVds = stored.axes.findIndex((a) => a.name === 'vds');
