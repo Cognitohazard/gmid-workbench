@@ -4,7 +4,10 @@
 * inputs differentially, so v(out) is the differential gain directly. What the sheet reports,
 * to compare with what this deck prints:
 *
-*   Av 53.04 (gm_pair * Rout)   GBW 8.492 MHz (gm_pair / (2 pi CL))   PM 89.70 deg
+*   Av 53.04 (gm_pair * Rout)   p_out 160.11 kHz (1 / (2 pi Rout CL))   GBW 8.492 MHz (Av * p_out)
+*   p_mir 819.2 MHz   z_mir 1638 MHz   PM 90.78 deg (the output pole and the mirror doublet at GBW)
+*
+* f_3db is the output pole, and pm_deg is 180 deg plus the phase at the unity-gain frequency.
 *
 * The circuit section below is identical in ota_op.cir, ota_ac.cir and ota_noise.cir.
 .param mc_mm_switch=0
