@@ -2509,6 +2509,7 @@
        rest of the batch loaded, one line for each. -->
   <div class="qa error">
     {#each importErrors as e, i (i)}<p><b>{e.name}</b> {e.what}. {e.why}</p>{/each}
+    <button class="btn" onclick={() => (importErrors = [])}>dismiss</button>
   </div>
 {/if}
 {#if device}
@@ -3282,11 +3283,11 @@
   .qa.error,
   .qa.warning {
     background: none;
+    font-family: var(--sans);
   }
   .qa.error {
     display: block;
     color: var(--fail);
-    font-family: var(--sans);
   }
   .qa.error p {
     margin: 0;
