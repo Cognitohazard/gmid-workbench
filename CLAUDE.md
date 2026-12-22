@@ -31,17 +31,9 @@ Tools (`tools/`, no system numpy):
 - `uv run --with numpy python3 tools/medwatt2mostab.py --trust-pickle <file.npz> -o out/` — converts a medwatt or mosplot `.npz` file to mostab CSV
 - `uv run --with numpy python3 tools/test_medwatt2mostab.py` — the self-test of the converter
 
-Web work is done only when all of these are true:
-
-- The core tests pass.
-- `npm run typecheck`, `npm run lint` and `npm run format:check` are clean.
-- `svelte-check` is clean.
-- The whole e2e suite passes.
-- The offline build succeeds.
-
 A UI change follows `docs/ui.md`, the list of the decisions about the user interface. A new UI decision updates that file in the same pull request.
 
-`CONTRIBUTING.md` gives the steps that bring a change to `main`. These steps include the local checks, the review, the CI tiers and the integration batches. Follow them.
+`CONTRIBUTING.md` gives the steps that bring a change to `main`. These steps include the local checks and the browser tests that the author runs, the review, the CI tiers and the integration batches. Follow them.
 
 ## Layout
 
@@ -138,7 +130,7 @@ The calls, the rulings, the roadmap and the known faults are on the private dire
 
 ## Writing for a reader with no context
 
-Write each document, comment, commit message and message to another agent for a capable reader who knows the field but not this project or its history. Each sentence must give that reader something that they need and do not already know.
+These rules cover each document, comment, commit message, pull request, private page and text on the screen. They also cover each reply, question and message to the maintainer or to another agent. Text on the screen also follows `docs/ui.md`. Write each of them for a capable reader who knows the field but not this project or its history. Each sentence must give that reader something that they need and do not already know.
 
 - State what is true now. Do not compare it with an earlier version, ruling or wording, because the reader never saw them. A ruling keeps its date, but it states its content without the history behind it.
 - State what happens. Write a negative only when it forbids an action that a contributor could plausibly take, or corrects a belief that the reader could plausibly hold.
@@ -173,6 +165,8 @@ Do not use these in committed text:
 Where the field has a standard term, use it, for example Kirchhoff's current law or KCL, degrees of freedom, or saturation. Do not write an invented paraphrase. Plain words mean no internal jargon. It does not mean that you avoid terms that an analog designer already knows.
 
 The names of competitors or libraries are correct when they identify real artifacts, for example "mostab format" or "medwatt `.npz`".
+
+Public text names no person and links to no private page, because commits and pull requests stay public after the work ends. Leave out personal names, links to claude.ai sessions, projects and private pages, and the attribution lines and trailers that a tool adds by default. The repository's `.claude/settings.json` turns off the commit trailer, the pull request line and the session link that Claude Code adds.
 
 ## Project tour (the page that the maintainer reads)
 
