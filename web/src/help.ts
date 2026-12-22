@@ -131,6 +131,8 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
     'Size this block against a specific loaded device — load the other table first (Load tables in the header; loaded tables accumulate, and the Viewer row’s Device select lists every device), then pick it here (e.g. the PMOS table for a mirror load). Left unset, a block inherits its parent’s device: the active device for a block on the sheet itself, the enclosing block’s for one nested inside another. A block inside a referenced sheet belongs to that sheet and cannot be rebound here — detach the reference to make it local.',
   // design-sheet vocabulary (check kinds, statuses, composition, bias, param roles)
   checkKind: `A physical or spec requirement is hard, and a ${VERDICT_WORDS.feasible} design meets every hard requirement. An advisory requirement is shown and never decides the verdict.`,
+  withinTableError:
+    'The check holds, but its margin is smaller than the estimated table error of the margin. The table is too coarse at this point to decide the check.',
   amber:
     'The check holds but by less than the near-miss margin (5\u00a0% unless the solver settings say otherwise) — a near-miss worth a look. A spec set by its own givens snaps to amber instead of coin-flipping pass/fail on rounding.',
   checkNa: `A side of this check has no number, so the check is ${VERDICT_WORDS['not-calculated']}. It never counts as a pass. A hard requirement with no number leaves the verdict ${VERDICT_WORDS.undetermined}, unless a different hard requirement fails.`,

@@ -18,8 +18,10 @@
 import {
   pdkOf,
   namedBindings,
+  sameCondition,
   tableAt,
   type CharacterizedDevice,
+  type ConditionRun,
   type DeviceTable,
   type SheetRefHit,
   type SheetRefIndex,
@@ -40,8 +42,17 @@ import {
   type WorkerReady,
 } from './sheetjobs';
 
-/** The order queued jobs run in: the verdict first, because everything on the panel reads it. */
-const PRIORITY: readonly JobKind[] = ['run', 'sens', 'props', 'sweep', 'sweep2'];
+/** The order queued jobs run in: the verdict first, because everything on the panel reads it. The
+ *  device of an error is asked for by a click, so it comes before the errors still to calculate. */
+const PRIORITY: readonly JobKind[] = [
+  'run',
+  'sens',
+  'props',
+  'sweep',
+  'sweep2',
+  'errordevice',
+  'errors',
+];
 
 /** How long a superseded job may keep running before it is cancelled, in ms, counted from when
  *  its worker had loaded. About what an ordinary sheet takes, and well under the seconds a large
@@ -69,6 +80,7 @@ interface Pending {
   bench: Bench;
   primary: CharacterizedDevice;
   refs: SheetRefIndex;
+  runs?: readonly ConditionRun[];
   deliver: (result: unknown, answered: Answered<JobKind>) => void;
   fail: (error: string) => void;
 }
@@ -107,17 +119,20 @@ function plainRefs(refs: SheetRefIndex): [string, SheetRefHit][] {
   ]);
 }
 
-/** A number per sheet library the page has built, so a request can name the one it means
- *  without serializing it. */
-const refsIds = new WeakMap<SheetRefIndex, number>();
-let nextRefsId = 0;
-const refsId = (refs: SheetRefIndex): number => {
-  let id = refsIds.get(refs);
-  if (id === undefined) refsIds.set(refs, (id = ++nextRefsId));
+/** A number per object the page has built (a sheet library, the answer of a run), so a request can
+ *  name the one it means without serializing it. */
+const ids = new WeakMap<object, number>();
+let nextId = 0;
+const idOf = (of: object): number => {
+  let id = ids.get(of);
+  if (id === undefined) ids.set(of, (id = ++nextId));
   return id;
 };
 
 export class SheetEvaluator {
+  /** Which tables the worker keeps between jobs: every table of the devices the sheet reads, or
+   *  only the ones the job evaluates. */
+  readonly #keeps: 'devices' | 'job';
   #worker: Worker | null = null;
   /** No worker could be started here, so jobs run on the page. */
   #inline = false;
@@ -139,6 +154,10 @@ export class SheetEvaluator {
    *  panel update. */
   #busy = $state.raw<readonly JobKind[]>([]);
 
+  constructor(keeps: 'devices' | 'job' = 'devices') {
+    this.#keeps = keeps;
+  }
+
   /** Whether a job of `kind` (or, with no kind, any job) is waiting or running. */
   busy(kind?: JobKind): boolean {
     return kind === undefined ? this.#busy.length > 0 : this.#busy.includes(kind);
@@ -158,13 +177,19 @@ export class SheetEvaluator {
    */
   request<K extends JobKind, A = undefined>(
     job: JobOf<K>,
-    ctx: { bench: Bench; primary: CharacterizedDevice; refs: SheetRefIndex; about?: A },
+    ctx: {
+      bench: Bench;
+      primary: CharacterizedDevice;
+      refs: SheetRefIndex;
+      runs?: readonly ConditionRun[];
+      about?: A;
+    },
     deliver: (result: JobResults[K], answered: Answered<K, A>) => void,
     fail: (error: string) => void = () => {},
   ): void {
     if (this.#disposed) return;
     const snap = $state.snapshot(job) as SheetJob;
-    const key = `${JSON.stringify(snap)}|${ctx.bench.revision}|${refsId(ctx.refs)}`;
+    const key = `${JSON.stringify(snap)}|${ctx.bench.revision}|${idOf(ctx.refs)}|${ctx.runs ? idOf(ctx.runs) : ''}`;
     const { about, ...bench } = ctx;
     const done = this.#done.get(job.kind);
     if (done?.key === key) {
@@ -228,6 +253,12 @@ export class SheetEvaluator {
       this.#settle();
     };
     kill();
+  }
+
+  /** Give back the memory of the worker while there is nothing to run. The next job starts
+   *  another. */
+  release(): void {
+    if (!this.#running && !this.#queue.size) this.#restart();
   }
 
   /** Stop all work, because the panel has been closed. */
@@ -339,7 +370,8 @@ export class SheetEvaluator {
       this.#settle();
       return;
     }
-    const bench = { primary: job.primary, deviceOf: job.bench.deviceOf, refs: job.refs };
+    const { primary, refs, runs } = job;
+    const bench = { primary, deviceOf: job.bench.deviceOf, refs, runs };
     this.#finish(
       job,
       jobReply(id, () => runJob(job.job, bench)),
@@ -371,8 +403,6 @@ export class SheetEvaluator {
       bindings.push([list[0], d.deviceUid]);
       devices.set(d.deviceUid, d);
     }
-    // The worker keeps only the tables of the devices this sheet reads, so a panel holds a copy
-    // of what it evaluates rather than of the whole bench.
     const outlines = [...devices.values()].map((d): DeviceOutline => ({
       // The members the nominal rule set aside are for the bench's own display (the QA list), not for a run.
       ...$state.snapshot({
@@ -384,22 +414,27 @@ export class SheetEvaluator {
       conditions: d.conditions.map(tableUid),
       nominal: d.nominal === undefined ? undefined : tableUid(d.nominal),
     }));
+    const conditions = jobConditions(p.job);
+    const evaluated = [...devices.values()].flatMap((d) =>
+      conditions.flatMap((key) => tableAt(d, key) ?? []),
+    );
+    // The worker keeps only the tables of the devices this sheet reads, so a panel holds a copy
+    // of what it evaluates rather than of the whole bench.
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- scratch for one message
-    const kept = new Set(outlines.flatMap((o) => o.conditions));
+    const kept = new Set(
+      this.#keeps === 'job' ? evaluated.map(tableUid) : outlines.flatMap((o) => o.conditions),
+    );
     for (const uid of [...this.#sent]) if (!kept.has(uid)) this.#sent.delete(uid);
     // Of those, it is sent in full only the ones this job evaluates — each device's table at each
     // condition the job asks about — and an outline of each other one it does not hold: a job at
     // one condition of a nine-condition device copies one table, not nine.
     const tables: [string, DeviceTable][] = [];
-    for (const d of devices.values())
-      for (const key of jobConditions(p.job)) {
-        const t = tableAt(d, key);
-        if (!t) continue;
-        const uid = tableUid(t);
-        if (this.#sent.has(uid)) continue;
-        tables.push([uid, plainTable(t)]);
-        this.#sent.add(uid);
-      }
+    for (const t of evaluated) {
+      const uid = tableUid(t);
+      if (this.#sent.has(uid)) continue;
+      tables.push([uid, plainTable(t)]);
+      this.#sent.add(uid);
+    }
     const outlined: [string, DeviceTable][] = [];
     for (const d of devices.values())
       for (const t of d.conditions) {
@@ -410,11 +445,15 @@ export class SheetEvaluator {
       id,
       job: p.job,
       tables,
+      keep: [...kept],
       outlines: outlined,
       devices: outlines,
       primary: p.primary.deviceUid,
       bindings,
       ...(byPolarity ? { byPolarity } : {}),
+      ...(p.runs
+        ? { runs: p.runs.filter((r) => conditions.some((k) => sameCondition(k, r.key))) }
+        : {}),
     };
     if (this.#refsSent !== p.refs) {
       req.refs = plainRefs(p.refs);

@@ -11,6 +11,7 @@ import {
 } from './index';
 import {
   TABLE_ERROR_LIMIT,
+  sizingTableErrors,
   tableErrorDevice,
   tableErrorMarked,
   tableErrorMarks,
@@ -21,7 +22,9 @@ import {
 } from './tableerror';
 import { withCondition } from '../condition';
 import { generateDemoDevice, signedMirrorDemo } from '../demo';
+import { sizeDevice } from '../device';
 import { interpolate, shiftedGrid, type ShiftBy } from '../read';
+import { fixTable } from '../series';
 import { treeCheckResults, type SheetDoc } from '../sheet';
 import { loadLibrary, notACircuit, REFS } from '../sheet/library.fixtures';
 import type { DeviceTable } from '../types';
@@ -429,6 +432,48 @@ describe('the device that causes most of an error', () => {
   });
 });
 
+describe('a transistor sized by itself', () => {
+  const bias = { vds: 0.5, vsb: 0.4 };
+  const pair = { L: 7e-7, gm_id: 12, id: 2e-5 };
+  const widthOn = (table: DeviceTable): number =>
+    sizeDevice({ ...pair, table: fixTable(table, bias) }).W;
+
+  it('has the error of its width where the pair that sizes it is held', () => {
+    const { values, reads, gaps } = sizingTableErrors({ ...pair, table: coarse }, bias)!;
+    const change = (axis: string, by: ShiftBy): number =>
+      widthOn({ ...coarse, grid: shiftedGrid(coarse.grid, { axis, by }) }) - widthOn(coarse);
+    const along = (axis: string): number =>
+      largest(
+        change(axis, 'near'),
+        change(axis, 'far'),
+        ...(axis === 'l' ? [change(axis, 'straight')] : []),
+      );
+    expect(gaps).toEqual([]);
+    expect(values.W.error).toBeGreaterThan(0);
+    expect(values.W.error).toBeCloseTo(along('l') + along('vds') + along('vsb'), 15);
+    for (const held of ['gm_id', 'id', 'gm']) expect(values[held].error, held).toBeLessThan(1e-12);
+    expect(reads.map((r) => [r.axis, r.at])).toEqual([
+      ['l', 7e-7],
+      ['vds', 0.5],
+      ['vsb', 0.4],
+    ]);
+  });
+
+  it('has the errors of the numbers that the caller calculates from it', () => {
+    const { values } = sizingTableErrors({ ...pair, table: coarse }, bias, (r) => ({
+      area: r.W * pair.L,
+    }))!;
+    expect(values.area.error).toBeCloseTo(values.W.error * pair.L, 18);
+  });
+
+  it('has none at stored points, and no estimate where the pair can’t be met', () => {
+    const stored = { table: coarse, ...pair, L: 5e-7 };
+    const { values } = sizingTableErrors(stored, { vds: 0.4, vsb: 0.3 })!;
+    expect(values.W.error).toBe(0);
+    expect(sizingTableErrors({ ...stored, gm_id: 500 }, bias)).toBeUndefined();
+  });
+});
+
 describe('a library sheet', () => {
   it('has the numbers of its corner check under its errors, and one entry for each point', () => {
     const { doc } = loadLibrary().find((s) => s.file === 'otas/differential-pair-tail.json')!;
@@ -437,6 +482,9 @@ describe('a library sheet', () => {
     const errors = tableErrors(doc, dev, SS, none, REFS, TT, { runs });
     expect(errors.map((p) => p.rangeEnd)).toEqual(runs[1].points.map((p) => p.rangeEnd));
     expect(errors.length).toBeGreaterThan(1);
+    const only = (points: 'centre' | 'ends'): PointTableErrors[] =>
+      tableErrors(doc, dev, SS, none, REFS, TT, { runs, points });
+    expect([...only('centre'), ...only('ends')]).toEqual(errors);
     for (const p of errors) {
       expect(p.gaps.filter((g) => g.why === 'no-design' || g.why === 'no-answer')).toEqual([]);
       expect(Object.keys(p.checks).length).toBeGreaterThan(0);

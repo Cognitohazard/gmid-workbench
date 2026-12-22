@@ -2520,8 +2520,9 @@ centre.values.GBW; // { error, most }: the error in Hz, and the axis that gives 
 ```
 
 It gives one entry for each point of the run at that condition, in the same order: the centre, then
-each range end. It can take up to eight evaluations of the sheet for each point. On the open sky130
-tables a library sheet takes between a few milliseconds and 7 seconds at one condition.
+each range end. The option `points` asks for the `'centre'` or for the `'ends'` alone. The estimate
+can take up to eight evaluations of the sheet for each point. On the open sky130 tables a library
+sheet takes between a few milliseconds and 7 seconds at one condition.
 
 | Field | Meaning |
 |-|-|
@@ -2538,6 +2539,15 @@ snap](#zero-margin-snap-and-the-fix-then-test-pitfall) is rounding noise, and it
 `tableErrorDevice` finds the device that causes most of one error. It shifts one device at a time,
 and it names the device without which the least of the error remains. That remainder must be less
 than half of the error. In a matched pair two large errors can cancel, and it then names none.
+
+`sizingTableErrors` does the same for one transistor that `sizeDevice` sizes, without a sheet. It
+holds the two quantities that size the transistor, so the width `W` has a table error there. It takes
+the whole table and the voltages of the sizing:
+
+```js
+const errors = sizingTableErrors({ table, L: 5e-7, gm_id: 15, id: 20e-6 }, { vds: 0.55, vsb: 0.1 });
+errors.values.W; // { error, most }: the error in metres
+```
 
 ### Which numbers are marked
 
