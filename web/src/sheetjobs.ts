@@ -15,12 +15,16 @@ import {
   sweepSheet,
   sweepSheet2,
   tableAt,
+  tableErrorDevice,
+  tableErrors,
   type CharacterizedDevice,
   type ConditionKey,
   type ConditionRun,
   type ConditionSweep,
   type DeviceLookup,
   type DeviceTable,
+  type PointTableErrors,
+  type ReadBetween,
   type Settings,
   type SheetDoc,
   type SheetRefHit,
@@ -28,6 +32,7 @@ import {
   type SheetSensitivity,
   type SheetSweep2,
   type PropertySensitivities,
+  type TableErrorOf,
 } from '@gmid/mostab-core';
 
 /**
@@ -40,7 +45,11 @@ import {
  *  - `sens`: the sensitivity readout at one condition — how each check and each result moves with
  *    each decision of the designer;
  *  - `props`: how each result leans on each small-signal property of each device, at one
- *    condition, with the design held.
+ *    condition, with the design held;
+ *  - `errors`: how far the results at one condition can be off because of the spacing of the table
+ *    points (`tableErrors`), at the centre of the condition or at the ends of the operating range;
+ *  - `errordevice`: the device that causes most of one of those errors (`tableErrorDevice`).
+ * The last two are about the result of a `run`, which they take from the bench (JobBench.runs).
  * A condition is always read off the primary device, and every other binding is projected to it.
  * Every job carries the solver settings it runs under, so a changed setting is a different job.
  */
@@ -79,7 +88,25 @@ export type SheetJob =
       params?: readonly string[];
       settings: Settings;
     }
-  | { kind: 'props'; doc: SheetDoc; at: ConditionKey; settings: Settings };
+  | { kind: 'props'; doc: SheetDoc; at: ConditionKey; settings: Settings }
+  | {
+      kind: 'errors';
+      doc: SheetDoc;
+      at: ConditionKey;
+      base: ConditionKey;
+      points: 'centre' | 'ends';
+      settings: Settings;
+    }
+  | {
+      kind: 'errordevice';
+      doc: SheetDoc;
+      at: ConditionKey;
+      base: ConditionKey;
+      /** The errors of the point, with the one asked about. */
+      errors: PointTableErrors;
+      of: TableErrorOf;
+      settings: Settings;
+    };
 
 export type JobKind = SheetJob['kind'];
 
@@ -90,6 +117,8 @@ export function jobConditions(job: SheetJob): ConditionKey[] {
     case 'run':
       return job.base ? [...job.keys, job.base] : [...job.keys];
     case 'sweep':
+    case 'errors':
+    case 'errordevice':
       return job.base ? [job.at, job.base] : [job.at];
     case 'sweep2':
     case 'sens':
@@ -105,6 +134,8 @@ export interface JobResults {
   sweep2: SheetSweep2 | null;
   sens: SheetSensitivity[] | null;
   props: PropertySensitivities | null;
+  errors: PointTableErrors[];
+  errordevice: ReadBetween | undefined;
 }
 
 /** Everything a job reads besides itself: the device the panel belongs to, how a sheet's device
@@ -113,10 +144,15 @@ export interface JobBench {
   primary: CharacterizedDevice;
   deviceOf: DeviceLookup;
   refs: SheetRefIndex;
+  /** The answered run that a job is about, where it is about one. */
+  runs?: readonly ConditionRun[];
 }
 
 /** Run one job. Never throws on a well-formed job: the core calls it makes do not. */
-export function runJob(job: SheetJob, { primary, deviceOf, refs }: JobBench): JobResults[JobKind] {
+export function runJob(
+  job: SheetJob,
+  { primary, deviceOf, refs, runs }: JobBench,
+): JobResults[JobKind] {
   const at = (key: ConditionKey): DeviceTable | undefined => tableAt(primary, key);
   const { settings } = job;
   switch (job.kind) {
@@ -180,6 +216,24 @@ export function runJob(job: SheetJob, { primary, deviceOf, refs }: JobBench): Jo
           })
         : null;
     }
+    case 'errors':
+      return tableErrors(job.doc, primary, job.at, deviceOf, refs, job.base, {
+        settings,
+        runs,
+        points: job.points,
+      });
+    case 'errordevice':
+      return tableErrorDevice(
+        job.doc,
+        primary,
+        job.at,
+        deviceOf,
+        refs,
+        job.base,
+        job.errors,
+        job.of,
+        { settings, runs },
+      );
   }
 }
 
@@ -198,9 +252,10 @@ export interface DeviceOutline extends Omit<
 export interface JobRequest {
   id: number;
   job: SheetJob;
-  /** Tables the job evaluates (jobConditions) that the worker does not hold yet, by id. The worker
-   *  keeps only the tables the request's devices hold, and drops any other. */
+  /** Tables the job evaluates (jobConditions) that the worker does not hold yet, by id. */
   tables: [string, DeviceTable][];
+  /** The ids of the tables that the worker keeps. It drops any other. */
+  keep: string[];
   /** Every other table of the request's devices that the worker does not hold, as an outline: its
    *  identity and axes, with no columns. Projection reads that much of every condition of a
    *  device (`tableAt` matches identities, `canProjectAt` compares axes); the job evaluates only
@@ -208,6 +263,8 @@ export interface JobRequest {
   outlines: [string, DeviceTable][];
   /** The sheet library, when it changed since the worker last received it. */
   refs?: [string, SheetRefHit][];
+  /** The runs that the job is about, at the conditions it evaluates (JobBench.runs). */
+  runs?: ConditionRun[];
   /** The primary device and every device a binding in the sheet names. */
   devices: DeviceOutline[];
   primary: string;

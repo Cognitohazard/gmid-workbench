@@ -21,6 +21,7 @@
     constrained as isConstrained,
     engineSolved,
     limitingCheck,
+    hasDesign,
     choiceKnobs,
     tightestRequirement,
     treeCheckResults,
@@ -98,6 +99,7 @@
     type Item,
     type ItemRef,
     type Line,
+    type Segment,
     type Verdict,
     VERDICT_WORDS,
     verdictText,
@@ -118,6 +120,7 @@
     parentSaysWhy,
     checkLabelOf,
     checkUnitOf,
+    checkDisplayUnit,
     paramLabelOf,
     checkSideText,
     formatDisplay,
@@ -176,6 +179,16 @@
   import { copyText, download } from './export';
   import { SheetEvaluator, type Answered, type JobOf } from './sheetEvaluator.svelte';
   import type { JobKind, JobResults } from './sheetjobs';
+  import {
+    errorHost,
+    type ErrorMark as Mark,
+    type ErrorPoint,
+    type Marked,
+  } from './errorHost.svelte';
+  import { gapText, typeset } from './errortext';
+  import ErrorMark from './ErrorMark.svelte';
+  import ErrorReason from './ErrorReason.svelte';
+  import Why from './Why.svelte';
   import { disabledWhy } from './disabled';
   import { outsideValues, spanText as outsideSpan, updateBlockAt } from './processswitch';
 
@@ -567,9 +580,21 @@
   // sheet is picked here, and the title still catches a sheet replaced from outside the panel. So
   // picking another sheet does not show the previous one's verdict while the new one is
   // evaluated, while an edit keeps the last verdict on screen until the next arrives.
+  /** Everything the run reads. It is a new object when any of it changes, so an answer that was asked
+   *  about this object is about the inputs as they are now. */
+  const asking = $derived({
+    slot: sheetSlot,
+    doc: cut,
+    keys,
+    base: baseKey,
+    settings: solver,
+    primary,
+    refs,
+    tables: bench.revision,
+  });
   let runsAnswer = $state.raw<{
     runs: ConditionRun[];
-    answered: Answered<'run', number>;
+    answered: Answered<'run', typeof asking>;
   } | null>(null);
   $effect(() => {
     const base = baseKey;
@@ -582,13 +607,13 @@
         runsAnswer = r && { runs: r.result, answered: r.answered };
         if (r) evalError = null;
       },
-      sheetSlot,
+      asking,
     );
   });
   const runs = $derived(
     primary &&
       runsAnswer &&
-      runsAnswer.answered.about === sheetSlot &&
+      runsAnswer.answered.about.slot === sheetSlot &&
       runsAnswer.answered.job.doc.title === cfg.title
       ? runsAnswer.runs
       : [],
@@ -621,6 +646,125 @@
       : (runs.find((r) => r.design === 'sized') ?? runs[0]),
   );
   const refKey = $derived(refRun?.key);
+
+  // ── The table errors: how far each number can be off because of the spacing of the table points.
+  // They are calculated after the result is on the screen (errorHost.svelte.ts), and only for a
+  // result of the inputs as they are now, so an old mark never stands beside a new number.
+  /** While a slider is dragged, each step is a new result, so the errors wait for the last one. The
+   *  drag ends where the pointer is let go (svelte:window): a slider that is back at its first value
+   *  gives no change event. */
+  let dragging = $state(false);
+  const errors = errorHost({
+    question: () =>
+      primary && runs.length && runsAnswer?.answered.about === asking
+        ? { bench, primary, refs, job: runsAnswer.answered.job, runs }
+        : undefined,
+    first: () => refKey,
+    paused: () => dragging,
+    pointName: (key, rangeEnd) => worstAt(key, rangeEnd),
+  });
+  /** The point whose numbers the detail shows. */
+  const shownPoint = $derived<ErrorPoint | undefined>(refKey && { key: refKey });
+  /** A check as its marks name and write it. */
+  const checkAs = (id: string): Marked => {
+    const c = cfg.checks.find((q) => q.id === id);
+    return {
+      what: `the ${escapeHtml(checkLabelOf(rr.doc, id))}`,
+      unit: checkUnitOf(rr.doc, id),
+      display: c && checkDisplayUnit(rr.doc, c),
+    };
+  };
+  /** A check of this sheet at one point of a run. */
+  const checkAt = ({ key, rangeEnd }: ErrorPoint, id: string): CheckResult | undefined => {
+    const res = runs.find((r) => sameCondition(r.key, key))?.result;
+    const at = rangeEnd === undefined ? res : res?.rangeEnds?.find((e) => e.name === rangeEnd);
+    return at && treeCheckResults(at).get(id);
+  };
+  type MarkedLine = readonly (Segment & { readonly mark?: Mark; readonly about?: string })[];
+  /** A line that quotes a check of this sheet at a point, with the marks of its value and of its
+   *  limit after each. A line that quotes them in other words stays as it is. */
+  const markLine = (l: Line, point: ErrorPoint | undefined, place: string): MarkedLine => {
+    const k = l.findIndex((s) => s.ref?.kind === 'requirement' && !s.ref.path.length);
+    const check = point && k >= 0 ? checkAt(point, l[k].ref!.name) : undefined;
+    if (!check) return l;
+    const marks = errors.check(place, point, check, checkAs(check.id));
+    const label = checkLabelOf(rr.doc, check.id);
+    const out: (Segment & { mark?: Mark; about?: string })[] = l.slice(0, k + 1);
+    let rest = l.slice(k + 1);
+    for (const [v, mark, about] of [
+      [check.lhsValue, marks.lhs, label],
+      [check.rhsValue, marks.rhs, `the limit of ${label}`],
+    ] as const) {
+      const text = checkSideText(rr.doc, check.id, v);
+      const i = rest.findIndex((s) => s.kind === 'text' && s.text.includes(text));
+      if (i < 0) return l;
+      const end = rest[i].text.indexOf(text) + text.length;
+      out.push(...rest.slice(0, i), {
+        kind: 'text',
+        text: rest[i].text.slice(0, end),
+        mark,
+        about,
+      });
+      rest = [{ kind: 'text', text: rest[i].text.slice(end) }, ...rest.slice(i + 1)];
+    }
+    return [...out, ...rest];
+  };
+  const marksIn = (l: MarkedLine): Mark[] => l.flatMap((s) => s.mark ?? []);
+  /** What a margin that is smaller than its table error says after it, for a check of any depth. */
+  const withinNote = (point: ErrorPoint, id: string): string => {
+    const check = checkAt(point, id);
+    const w = check && errors.check('', point, check, checkAs(id)).within;
+    return w ? `within its table error of ${w.error}` : '';
+  };
+  const isShown = (p: ErrorPoint): boolean =>
+    refKey !== undefined && sameCondition(p.key, refKey) && p.rangeEnd === undefined;
+  /** What the headings of the numbers say about their errors: of every number (`all`), and of the
+   *  numbers of the point on the screen (`here`). A missing mark says that an error is small, so a
+   *  heading says when it is only not known yet. */
+  const errorState = $derived.by(() => {
+    const none = { all: '', here: '' } as const;
+    const stale =
+      runs.length > 0 &&
+      runsAnswer?.answered.about !== asking &&
+      !!sizedItems &&
+      hasDesign(sizedItems);
+    if (stale) return { all: 'calculating', here: 'calculating' } as const;
+    if (errors.state === 'none' || !shownPoint) return none;
+    const why =
+      errors.failed !== undefined
+        ? `The calculation stopped: ${errors.failed}.`
+        : errors.points.some((p) => isShown(p) && p.errors.gaps.some((g) => g.why === 'no-answer'))
+          ? 'The engine evaluated the sized design a second time, and that evaluation gave no result.'
+          : undefined;
+    if (why)
+      return {
+        all: 'failed',
+        here: errors.failed && errors.has(shownPoint) ? '' : 'failed',
+        why,
+      } as const;
+    return {
+      all: errors.state === 'calculating' ? 'calculating' : '',
+      here: errors.has(shownPoint) ? '' : 'calculating',
+    } as const;
+  });
+  /** The mark of a quantity of the sheet's own device, in the row that says how it is sized. */
+  const ownMark = (k: string, v: number): Mark | undefined =>
+    errors.value(`own:${k}`, shownPoint, k, v, { what: qLabel(k), unit: QUANTITY_UNIT.get(k) });
+  const ERROR_UNKNOWN = `table error ${VERDICT_WORDS['not-calculated']}`;
+  /** What the errors leave out, each said once. A note that is only about other points than the one
+   *  on the screen names them. */
+  const errorNotes = $derived.by((): string[] => {
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- scratch for one derivation
+    const by = new Map<string, ErrorPoint[]>();
+    for (const p of errors.points)
+      for (const text of p.errors.gaps.flatMap((g) => gapText(g) ?? []))
+        by.set(text, [...(by.get(text) ?? []), p]);
+    return [...by].map(([text, at]) =>
+      at.some(isShown)
+        ? text
+        : `At ${at.map((p) => worstAt(p.key, p.rangeEnd)).join('; ')}: ${text}`,
+    );
+  });
   const evaluated = $derived(refRun?.state === 'evaluated');
   /** Which blocks a missing device sizes, as the load prompt says it. */
   const blocksWords = (blocks: readonly string[]): string =>
@@ -1379,21 +1523,32 @@
   /** The row's detail in one line. The verdict has its own cell, so a condition with no margin to
    *  read gives its reason here, and any other gives its margins. The rest of the reason is one
    *  click away (runDetail). */
-  const runSummary = (r: ConditionRun): string => {
+  const runSummary = (r: ConditionRun): { text: string; within?: string }[] => {
     if (r.design === 'sized' && loadContext(r.result?.verdict?.verdict))
-      return `${capital(VERDICT_WORDS.undetermined)}${loadContext(r.result?.verdict?.verdict)}`;
+      return [
+        {
+          text: `${capital(VERDICT_WORDS.undetermined)}${loadContext(r.result?.verdict?.verdict)}`,
+        },
+      ];
     if (unread(r)) {
       const [why] = pointLines(r, r.points[0]);
-      return why ? lineText(why) : '';
+      return why ? [{ text: lineText(why) }] : [];
     }
     const { centre, end } = rowPoints(r);
-    const endText = end
-      ? `${endName(end.pt.rangeEnd ?? '')}: ${end.at && pointState(end.pt) === 'does-not-comply' ? `${checkIdText(end.at.id)} ${pct(end.at.marginPct)}` : pointWord(end.pt)}`
-      : '';
-    const centreText = centre
-      ? `${end ? 'with its design values: ' : ''}${checkIdText(centre.id)} ${pct(centre.marginPct)}`
-      : '';
-    return [endText, centreText].filter(Boolean).join(' · ');
+    /** A check with its margin, and the table error of that margin where it is the larger. */
+    const margin = (c: { id: string; marginPct: number }, rangeEnd?: string, lead = '') => ({
+      text: `${lead}${checkIdText(c.id)} ${pct(c.marginPct)}`,
+      within: withinNote({ key: r.key, rangeEnd }, c.id),
+    });
+    const lead = end ? `${endName(end.pt.rangeEnd ?? '')}: ` : '';
+    return [
+      ...(!end
+        ? []
+        : end.at && pointState(end.pt) === 'does-not-comply'
+          ? [margin(end.at, end.pt.rangeEnd, lead)]
+          : [{ text: `${lead}${pointWord(end.pt)}` }]),
+      ...(centre ? [margin(centre, undefined, end ? 'with its design values: ' : '')] : []),
+    ];
   };
   /** The note a run that held the design carries for each device whose current it held as an
    *  ideal source (RangeEndReport / ConditionRun `assumedSource`): that device's givens name
@@ -2524,6 +2679,10 @@
     };
   });
 
+  /** The unit a value of this sheet is calculated in, by its name. */
+  const unitOf = (name: string): string | undefined =>
+    (cfg.equations.find((q) => q.name === name) ?? cfg.params.find((q) => q.name === name))?.unit;
+
   // One-click handoff of the EVALUATED numbers (name/value lines, engineering
   // notation): every computed value plus each child's, already child__-prefixed —
   // the recipe exports as JSON, the answers copy as text.
@@ -2538,7 +2697,10 @@
     if (!result || restoreLost?.length) return; // the button is disabled in both states
     const rows = Object.entries(result.values)
       .filter(([, v]) => typeof v === 'number' && Number.isFinite(v))
-      .map(([k, v]) => `${k}\t${formatEng(v as number)}`);
+      .map(([k, v]) => {
+        const mark = errors.value('', shownPoint, k, v, { what: '', unit: unitOf(k) });
+        return `${k}\t${formatEng(v)}${mark ? ` ${mark.text.replace(/\u00a0/g, ' ')} table error` : ''}`;
+      });
     const head = [
       `# ${cfg.title}`,
       `# ${feasText}${refKey && !multi ? ` · at ${condText(refKey)}` : ''}`,
@@ -2547,6 +2709,8 @@
       ...warnLines.map((w) => `# warning: ${w}`),
       ...rangeNotes.map((n) => `# note: ${n}`),
       ...boundGroups.map((g) => `# note: ${boundNote(g)}`),
+      ...errorNotes.map((n) => `# note: ${n}`),
+      ...(errorState.here ? [`# ${ERROR_UNKNOWN}`] : []),
     ];
     copyText([...head, ...rows].join('\n'), (on) => (copied = on));
   }
@@ -2655,10 +2819,25 @@
     result?.ranges?.find((r) => r.param === name);
 
   // Every figure is kept, so the same value at sibling corners reads to the same figures.
-  const rangeEndSolved = (e: RangeEndReport): string =>
-    Object.entries(e.solved)
-      .map(([k, v]) => `${paramLabelOf(cfg, k)} ${paramValueText(k, v, true)}`)
-      .join(' · ');
+  const rangeEndSolved = (e: RangeEndReport): { name: string; text: string; mark?: Mark }[] =>
+    Object.entries(e.solved).map(([name, v]) => {
+      const p = cfg.params.find((q) => q.name === name);
+      return {
+        name,
+        text: `${paramLabelOf(cfg, name)} ${paramValueText(name, v, true)}`,
+        mark: errors.value(`end:${e.name}.${name}`, endPoint(e), name, v, {
+          what: `the ${escapeHtml(paramLabelOf(cfg, name))} at ${escapeHtml(endName(e.name))}`,
+          unit: p?.unit,
+          display: p?.displayUnit,
+        }),
+      };
+    });
+  /** A range end of the condition on the screen, as a point. */
+  const endPoint = (e: RangeEndReport): ErrorPoint | undefined =>
+    refKey && { key: refKey, rangeEnd: e.name };
+  /** The reason line of a range end, with the marks of the values it quotes. */
+  const endLine = (e: RangeEndReport, l: Line): MarkedLine =>
+    markLine(l, endPoint(e), `end:${e.name}`);
   /** What a range-end chip says beside its verdict: where the sized design's bias landed, where it
    *  is compliant there; otherwise why, in the core's words — the reason for its verdict, or, at an
    *  end the engine did not calculate, the end's own text. */
@@ -3046,10 +3225,13 @@
    *  sticky result column. */
   let sheetHeight = $state(0);
   let topHeight = $state(0);
+  const noteCount = $derived(
+    rangeNotes.length + restatedWarnings.length + boundGroups.length + errorNotes.length,
+  );
   /** What each tab holds now, after its label: the swept values, whether the sensitivities
    *  were calculated, and the count of notes. */
   const tabState = $derived.by((): Record<Tab, string> => {
-    const notes = rangeNotes.length + restatedWarnings.length + boundGroups.length;
+    const notes = noteCount;
     return {
       design: '',
       sweep: active ? (twoD ? `${activeLabel} × ${paramLabelOf(cfg, active2)}` : activeLabel) : '',
@@ -3095,6 +3277,8 @@
   );
 </script>
 
+<svelte:window onpointerup={() => (dragging = false)} onpointercancel={() => (dragging = false)} />
+
 {#snippet paramRow(p: SheetVar)}
   {@const key = `param:${p.name}`}
   {@const out = engineSolved(p) ? undefined : outsideMarks.get(p.name)}
@@ -3115,6 +3299,13 @@
   <!-- The unit the field is read in: its display unit where it has one, spelled as a reader
        writes it beside the label (the field keeps the spelling it is typed in). -->
   {@const unitShown = shownUnit(p.unit, p.displayUnit) || undefined}
+  {@const mark = engineSolved(p)
+    ? errors.value(key, shownPoint, p.name, result?.values[p.name], {
+        what: p.label ? `the ${escapeHtml(p.label)}` : qLabel(p.name),
+        unit: p.unit,
+        display: p.displayUnit,
+      })
+    : undefined}
   <div class="sfield">
     <div
       class="svar fld"
@@ -3171,7 +3362,7 @@
             p.unit,
             p.displayUnit,
           )}
-      />
+      /><ErrorMark {mark} about={paramLabel(p)} />
       {#if isSweepable(p)}
         <!-- A range of a decade or more, all above zero, moves in equal ratios; any other range in
              equal steps. -->
@@ -3187,8 +3378,10 @@
           value={log ? Math.log10(Math.max(p.value, p.min)) : p.value}
           oninput={(e) => {
             const x = +(e.currentTarget as HTMLInputElement).value;
+            dragging = true;
             setParam(p.name, log ? 10 ** x : x);
           }}
+          onchange={() => (dragging = false)}
         />
       {/if}
       {#if out}
@@ -3197,6 +3390,7 @@
         >
       {/if}
     </div>
+    <ErrorReason {mark} />
     {#if engineSolved(p)}
       {@const r = searchOf(p.name)}
       {#if r}
@@ -3262,6 +3456,27 @@
   {/if}
 {/snippet}
 
+<!-- What a heading says while the errors of the numbers under it are not known: that they are being
+     calculated, or that they were not, with why. -->
+{#snippet errorLine(of: 'all' | 'here', inSummary = false)}
+  {@const { ready, of: total } = errors.progress}
+  {#if errorState[of] === 'calculating'}
+    <span class="x" data-table-error-state="calculating"
+      >· calculating table error{of === 'all' && total > 1
+        ? ` · ${ready} of ${total} conditions`
+        : ''}</span
+    >
+  {:else if errorState[of] === 'failed'}
+    <span class="x" data-table-error-state="failed"
+      >· {ERROR_UNKNOWN}
+      {#if !inSummary}<Why
+          text={errorState.why ?? ''}
+          about="is the table error missing"
+        />{/if}</span
+    >
+  {/if}
+{/snippet}
+
 <!-- One line of an item text: its words as text; names, expressions and values in code font; a
      name that names a row this panel draws, a link to that row. -->
 <!-- A line of the engine's text. A check of this sheet is quoted by its label, as its row names
@@ -3288,8 +3503,11 @@
     )}{:else if r.status === 'na' && r.detail}{r.detail}{/if}
 {/snippet}
 
-{#snippet line(l: Line)}
-  {#each l as seg, k (k)}{#if seg.kind === 'text'}{seg.text}{:else if seg.ref && linkable.has(itemKey(seg.ref))}<button
+{#snippet line(l: MarkedLine)}
+  {#each l as seg, k (k)}{#if seg.kind === 'text'}{seg.text}<ErrorMark
+        mark={seg.mark}
+        about={seg.about ?? ''}
+      />{:else if seg.ref && linkable.has(itemKey(seg.ref))}<button
         type="button"
         class="iref"
         class:lab={segLabel(seg) !== seg.text}
@@ -3300,12 +3518,20 @@
 
 <!-- A sized device's full operating point, collapsed: every table quantity at its point. -->
 {#snippet opPoint(pt: Record<string, number>, name: string)}
+  {@const rows = pointRows(pt).map(([k, v]) => ({
+    k,
+    v,
+    mark: errors.value(`point:${name}.${k}`, shownPoint, name ? `${name}.${k}` : k, pt[k], {
+      what: `${qLabel(k)} of ${name ? escapeHtml(name) : 'this sheet’s device'}`,
+      unit: QUANTITY_UNIT.get(k),
+    }),
+  }))}
   <details class="sop" data-op-point={name}>
     <summary title={CONTROL_HELP.operatingPoint}>{name || 'this sheet’s device'}</summary>
-    <div class="sopgrid">
-      {#each pointRows(pt) as [k, v] (k)}<span class="sopq">{@html qLabel(k)}</span><span
-          class="sopv">{v}</span
-        >{/each}
+    <div class="sopgrid" class:marked={rows.some((r) => r.mark)}>
+      {#each rows as { k, v, mark } (k)}<span class="sopq">{@html qLabel(k)}</span><span
+          class="sopv">{v}<ErrorMark {mark} about={k} /></span
+        ><ErrorReason {mark} />{/each}
     </div>
   </details>
 {/snippet}
@@ -3396,6 +3622,14 @@
   {@const look = lookOf(bv)}
   {@const why = c ? blockLines(c, within) : []}
   {@const bkey = `block:${within.join('.')}`}
+  {@const at = within.join('.')}
+  <!-- The width is held while the error is estimated, so only the current can carry a mark. -->
+  {@const blockMark = (k: string, v: number | undefined, place = k) =>
+    errors.value(`block:${at}.${place}`, shownPoint, `${at}.${k}`, v, {
+      what: `${qLabel(k)} of ${escapeHtml(at)}`,
+      unit: QUANTITY_UNIT.get(k),
+    })}
+  {@const idMark = blockMark('id', c?.sizing?.ok ? c.sizing.id : undefined, 'row')}
   <div
     class="suse"
     data-verdict={bv ?? 'not-calculated'}
@@ -3464,7 +3698,7 @@
         {#if c?.sizing?.ok}
           <span class="susebind"
             >W {formatQuantity(c.sizing.W, 'm')} · I<sub>D</sub>
-            {formatQuantity(c.sizing.id, 'A')}</span
+            {formatQuantity(c.sizing.id, 'A')}<ErrorMark mark={idMark} about="id of {at}" /></span
           >
         {:else if !c || c.sizing}
           <span class="v-none">— {VERDICT_WORDS['not-calculated']}</span>
@@ -3533,6 +3767,7 @@
         {/if}
       </span>
     </div>
+    <ErrorReason mark={idMark} />
     <!-- The rest of the block opens from its row: what the device is, why its verdict is what it
          is, the bias it was sized at, its operating point and the values it hands up. -->
     <div class="bdetail" hidden={!opened.has(bkey)}>
@@ -3546,10 +3781,15 @@
         </div>
       {/if}
       {#if c?.sizing?.ok && c.sizing.bias}
+        {@const mark = blockMark('vgs', c.sizing.vgs, 'bias')}
         <p class="sbias" title={biasHelp(c.sizing.assumed)}>
           V<sub>GS</sub>
-          {formatQuantity(c.sizing.vgs, 'V')} · @ {biasStr(c.sizing.bias, c.sizing.assumed)}
+          {formatQuantity(c.sizing.vgs, 'V')}<ErrorMark {mark} about="vgs of {at}" /> · @ {biasStr(
+            c.sizing.bias,
+            c.sizing.assumed,
+          )}
         </p>
+        <ErrorReason {mark} />
       {/if}
 
       <!-- A referenced block's givens belong to the library sheet — no in-place bias editor
@@ -3559,9 +3799,15 @@
       {#if c && Object.keys(c.provides).length}
         <div class="prov" title={CONTROL_HELP.provide}>
           {#each Object.entries(c.provides) as [k, v]}<code
-              >{@html qFormula(joinProvide(c.name, k))}={provideText(k, v)}</code
+              >{@html qFormula(joinProvide(c.name, k))}={provideText(k, v)}<ErrorMark
+                mark={blockMark(k, v)}
+                about="{k} of {at}"
+              /></code
             >{/each}
         </div>
+        {#each Object.entries(c.provides) as [k, v] (k)}<ErrorReason
+            mark={blockMark(k, v)}
+          />{/each}
       {/if}
     </div>
     {#if c?.blocks?.length}
@@ -3835,11 +4081,12 @@
           {#if agg.worst || agg.onLimit.length}
             <p class="scap" title={CONTROL_HELP.compliance} data-worst>
               {#if agg.worst}
+                {@const note = withinNote(agg.worst, agg.worst.id)}
                 {worstScope}: {checkIdText(agg.worst.id)}
                 {marginWords(agg.worst.marginPct)} at {pointName(
                   agg.worst.key,
                   agg.worst.rangeEnd,
-                )}.
+                )}{#if note}<span class="within">, {note}</span>{/if}.
               {/if}
               {#if agg.onLimit.length}
                 <span data-on-limit>On its limit: {onLimitText}.</span>
@@ -3848,7 +4095,11 @@
           {/if}
         {:else}
           {@const v = shownVerdict?.verdict}
-          {@const [lead, rest] = splitLead(reasonLines)}
+          {@const [lead, rest] = splitLead(reasonLines).map((ls, i) =>
+            ls.map((l, k) => markLine(l, shownPoint, `verdict:${i}.${k}`)),
+          )}
+          {@const tight = tightest && markLine(tightest, shownPoint, 'verdict')}
+          {@const sentence = [...lead, ...(!lead.length && tight ? [tight] : [])]}
           <!-- The verdict word and the condition lead once; the engine's reason follows. -->
           {#snippet leadLine()}
             <p class="slead">
@@ -3860,15 +4111,17 @@
                   : v === 'compliant'
                     ? ' with its design values'
                     : ' at the design point'}{#if v === 'feasible' && tightest};
-                  <span data-tightest>{@render line(tightest)}</span>{/if}.{:else}.{/if}
+                  <span data-tightest>{@render line(tight ?? [])}</span>{/if}.{:else}.{/if}
               {#if v === 'feasible' || v === 'compliant'}{@render openCornerLines()}{/if}
             </p>
+            {#each sentence.flatMap(marksIn) as mark, k (k)}<ErrorReason {mark} />{/each}
             <!-- Everything past the lead — the search steps, a run that did not complete — is one
                click away, so the verdict stays a few lines and the controls follow it. -->
             {#if rest.length || partialRun}
               <details class="swhy srest" data-why>
                 <summary>why</summary>
-                {#each rest as l, k (k)}<p>{@render line(l)}</p>{/each}
+                {#each rest as l, k (k)}<p>{@render line(l)}</p>
+                  {#each marksIn(l) as mark, i (i)}<ErrorReason {mark} />{/each}{/each}
                 {#if partialRun}
                   <p class="snotev sissue" data-not-evaluated={condLabel(partialRun.key)}>
                     {PARTIAL_VALUES}
@@ -4198,8 +4451,14 @@
                 <!-- The sized device, as each block's row reads its own. -->
                 <span class="susebind bind" data-sized
                   >W {formatQuantity(result.sizing.W, 'm')} · V<sub>GS</sub>
-                  {formatQuantity(result.sizing.vgs, 'V')} · I<sub>D</sub>
-                  {formatQuantity(result.sizing.id, 'A')}</span
+                  {formatQuantity(result.sizing.vgs, 'V')}<ErrorMark
+                    mark={ownMark('vgs', result.sizing.vgs)}
+                    about="vgs"
+                  /> · I<sub>D</sub>
+                  {formatQuantity(result.sizing.id, 'A')}<ErrorMark
+                    mark={ownMark('id', result.sizing.id)}
+                    about="id"
+                  /></span
                 >
                 {#if biasText}
                   <span class="sbias" title={biasHelp(result.sizing?.assumed)}>at {biasText}</span>
@@ -4207,6 +4466,10 @@
               {/if}
               {@render biasCtl(cfg.givens, result.sizing, [])}
             </div>
+            {#if result.sizing.ok}
+              <ErrorReason mark={ownMark('vgs', result.sizing.vgs)} />
+              <ErrorReason mark={ownMark('id', result.sizing.id)} />
+            {/if}
           {/if}
           <!-- Outside the evaluated gate: these carry each block's device choice, which is exactly what
            a designer reaches for when a condition was refused for want of one. -->
@@ -4344,7 +4607,7 @@
                   : refKey
                     ? `at ${condText(refKey)}`
                     : 'at the sizing condition'}</span
-              >
+              >{@render errorLine('all')}
             </div>
             <div class="sscroll">
               <table class="srules ct" role={ROLE.table}>
@@ -4361,9 +4624,22 @@
                         {@const note = noteOf(r)}
                         {@const w = worstByCheck?.get(r.id)}
                         {@const worstFails = w !== undefined && w.marginPct < 0}
+                        {@const wcheck = w && checkAt(w, r.id)}
+                        {@const marks = errors.check(
+                          `check:${r.id}`,
+                          shownPoint,
+                          r,
+                          checkAs(r.id),
+                          w && wcheck && { ...w, check: wcheck },
+                        )}
                         <!-- Over several corners the mark follows the worst case: a check that holds
-                           here and fails at another corner reads as failing. -->
-                        {@const shown = worstFails ? 'fail' : r.status}
+                           here and fails at another corner reads as failing. A margin that is smaller
+                           than its table error reads as a near miss. -->
+                        {@const shown = worstFails
+                          ? 'fail'
+                          : marks.within && r.status === 'pass'
+                            ? 'amber'
+                            : r.status}
                         {@const key = `check:${r.id}`}
                         <tr
                           role={ROLE.row}
@@ -4379,7 +4655,9 @@
                               class="g {STATUS_GLYPH[shown]}"
                               data-mark={shown}
                               title={shown === 'amber'
-                                ? CONTROL_HELP.amber
+                                ? marks.within
+                                  ? CONTROL_HELP.withinTableError
+                                  : CONTROL_HELP.amber
                                 : shown === 'na'
                                   ? CONTROL_HELP.checkNa
                                   : undefined}>{CHIP[shown]}</span
@@ -4398,11 +4676,13 @@
                             >
                           {:else}
                             <td role={ROLE.cell} class="m rnum"
-                              >{checkSideText(rr.doc, r.id, r.lhsValue)} / {checkSideText(
-                                rr.doc,
-                                r.id,
-                                r.rhsValue,
-                              )}</td
+                              >{checkSideText(rr.doc, r.id, r.lhsValue)}<ErrorMark
+                                mark={marks.lhs}
+                                about={checkLabelOf(rr.doc, r.id)}
+                              /> / {checkSideText(rr.doc, r.id, r.rhsValue)}<ErrorMark
+                                mark={marks.rhs}
+                                about="the limit of {checkLabelOf(rr.doc, r.id)}"
+                              /></td
                             >
                             <td role={ROLE.cell} class="m rmar" class:neg={r.marginPct < 0}
                               >{pct(r.marginPct)}</td
@@ -4431,9 +4711,21 @@
                                 class:neg={worstFails}
                                 title={worstByCheck ? CONTROL_HELP.worstAt : undefined}
                                 data-worst-at={r.id}>{@render worstText(r, w)}</span
+                              >{/if}{#if marks.within}<span
+                                class="rsworst within"
+                                data-within-error={r.id}
+                                >margin {marks.within.margin} is within its table error of {marks
+                                  .within.error}</span
                               >{/if}</td
                           >
                         </tr>
+                        {#if marks.lhs?.open || marks.rhs?.open}
+                          <tr class="rnoterow {g.cls}" role={ROLE.row} data-error-row={r.id}>
+                            <td role={ROLE.cell} colspan="4"
+                              ><ErrorReason mark={marks.lhs} /><ErrorReason mark={marks.rhs} /></td
+                            >
+                          </tr>
+                        {/if}
                         {#if opened.has(key)}
                           <tr class="rnoterow" role={ROLE.row} data-note={r.id}>
                             <td role={ROLE.cell} colspan="4">
@@ -4501,6 +4793,7 @@
                 </span>
                 {#each res.rangeEnds as e (e.name)}
                   {@const lines = rangeEndLines(e)}
+                  {@const solved = rangeEndSolved(e)}
                   {@const v = e.verdict?.verdict}
                   {@const look = lookOf(v)}
                   <span
@@ -4521,13 +4814,26 @@
                         e.checks,
                       )}{/if}
                     {endName(e.name)}{#if rangeEndMark(e)}&nbsp;{rangeEndMark(e)}{/if}
-                    {#if v === 'compliant'}{#if rangeEndSolved(e)}<i>· {rangeEndSolved(e)}</i
-                        >{/if}{:else if lines.length}<i
-                        >· {@render line(v ? lines[0] : unnamedEnd(lowerLead(lines[0]), e.name))}</i
+                    {#if v === 'compliant'}{#each solved as s (s.name)}<i
+                          >· {s.text}<ErrorMark mark={s.mark} about={s.name} />&nbsp;</i
+                        >{/each}{:else if lines.length}<i
+                        >· {@render line(
+                          v ? endLine(e, lines[0]) : unnamedEnd(lowerLead(lines[0]), e.name),
+                        )}</i
                       >{/if}
                   </span>
                 {/each}
               </div>
+              {#each res.rangeEnds as e (e.name)}
+                {@const v = e.verdict?.verdict}
+                {#if v === 'compliant'}
+                  {#each rangeEndSolved(e) as s (s.name)}<ErrorReason mark={s.mark} />{/each}
+                {:else if v}
+                  {#each rangeEndLines(e).slice(0, 1) as l, i (i)}
+                    {#each marksIn(endLine(e, l)) as mark, k (k)}<ErrorReason {mark} />{/each}
+                  {/each}
+                {/if}
+              {/each}
               <!-- Over several conditions the count takes every condition's corners, so the list names
                  them all: each other condition's, grouped under it, in the words of its own run. -->
               {#if runs.length > 1}
@@ -4612,7 +4918,11 @@
                               >{/if}corners comply{/if}</td
                         >{/if}
                       <td role={ROLE.cell} class="ccd"
-                        >{#if notes.length}≈&nbsp;{/if}{summary}{#if detail.length || notes.length}
+                        >{#if notes.length}≈&nbsp;{/if}{#each summary as s, k (k)}{k
+                            ? ' · '
+                            : ''}{s.text}{#if s.within}<span class="within" data-within-error
+                              >{` ${s.within}`}</span
+                            >{/if}{/each}{#if detail.length || notes.length}
                           <details class="swhy cwhy">
                             <summary>why</summary>
                             {#each detail as l, k (k)}<p>{@render line(l)}</p>{/each}
@@ -5070,10 +5380,17 @@
           <details class="svalues" data-values>
             <summary class="gh"
               ><span class="glabel">Values</span><span class="x">· {cfg.equations.length}</span
-              ></summary
+              >{@render errorLine('here', true)}</summary
             >
             <div class="srows">
               {#each cfg.equations as eq}
+                {@const mark = errors.value(
+                  `value:${eq.name}`,
+                  shownPoint,
+                  eq.name,
+                  noNumber(eq.name) ? undefined : res.values[eq.name],
+                  { what: qLabel(eq.name), unit: eq.unit },
+                )}
                 <div class="srow" data-item={itemKey({ kind: 'value', path: [], name: eq.name })}>
                   <span class="seq"
                     ><b>{@html qLabel(eq.name)}</b> = {@html qFormula(eq.expr)} =
@@ -5084,9 +5401,10 @@
                     {:else}
                       <span class="sval"
                         >{formatDisplay(res.values[eq.name], eq.unit, undefined, false, true)}</span
-                      >
+                      ><ErrorMark {mark} about={eq.name} />
                     {/if}</span
                   >
+                  <ErrorReason {mark} />
                   {#if eq.note}{@render clamp(`eq:${eq.name}`, mathText(eq.note), 'snote')}{/if}
                 </div>
               {/each}
@@ -5129,7 +5447,7 @@
             <div class="gh">
               <span class="glabel">Operating points</span><span class="x"
                 >· {pointCount} {pointCount === 1 ? 'device' : 'devices'}</span
-              >
+              >{@render errorLine('here')}
             </div>
             <!-- The sheet's own device, where the design is sized: its full operating point. -->
             {#if res.sizing?.ok && refRun?.design === 'sized'}
@@ -5144,13 +5462,14 @@
          read as n-channel — and the verdict stands. -->
       <!-- The engine's own notes, one click away: the range-end notes, and the warnings that
            restate a finding the verdict and the rows already tell. -->
-      {#if rangeNotes.length || restatedWarnings.length || boundGroups.length}
+      {#if noteCount}
         <details class="swhy snotes-more" data-range-notes>
-          <summary
-            >notes · {rangeNotes.length + restatedWarnings.length + boundGroups.length}</summary
-          >
+          <summary>notes · {noteCount}</summary>
           {#each restatedWarnings as w, k (k)}<p class="pwarn">{w}</p>{/each}
           {#each rangeNotes as n, k (k)}<p class="pinfo">{n}</p>{/each}
+          {#each errorNotes as n, k (k)}<p class="pinfo" data-table-error-note>
+              {@html typeset(n)}
+            </p>{/each}
           {#each boundGroups as g (g.name)}{@const w = boundWords(g)}
             <p class="pinfo" data-bound-note>
               {w.who.split(' ')[0]}
@@ -5812,6 +6131,9 @@
     font-weight: 400;
     color: var(--faint);
   }
+  .gh .x[data-table-error-state] {
+    color: var(--muted);
+  }
   .glabel {
     font: var(--t-head);
     font-size: var(--head);
@@ -6240,6 +6562,14 @@
     grid-template-columns: repeat(auto-fill, 5rem 6.5rem);
     column-gap: var(--s-1);
   }
+  /* Room for the table error beside a value. */
+  .sopgrid.marked {
+    grid-template-columns: repeat(auto-fill, 5rem 10rem);
+    grid-auto-flow: dense; /* the values after an open reason stay beside the one it explains */
+  }
+  .sopgrid :global(.terrwhy) {
+    grid-column: 1 / -1;
+  }
   .sopv {
     font-family: var(--mono);
   }
@@ -6322,6 +6652,12 @@
   }
   .rsworst.neg {
     color: var(--fail);
+  }
+  .within {
+    color: var(--near);
+  }
+  .rnoterow :global(.terrwhy) {
+    padding: 0;
   }
   @container (max-width: 40rem) {
     .srules td.rbar .bar {

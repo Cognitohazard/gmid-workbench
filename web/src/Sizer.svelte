@@ -21,8 +21,14 @@
     availabilityOf,
     missingShort,
     widthCopies,
+    sizingTableErrors,
+    tableErrorMarked,
   } from '@gmid/mostab-core';
   import { markedNoiseLabel } from './approx';
+  import ErrorMark from './ErrorMark.svelte';
+  import ErrorReason from './ErrorReason.svelte';
+  import type { ErrorMark as Mark } from './errorHost.svelte';
+  import { errorText, gapText, reasonHtml, typeset } from './errortext';
   import Help from './Help.svelte';
   import { CONTROL_HELP } from './help';
   import { axisUnit, markNames, qLabel, unavailableNames } from './labels';
@@ -206,7 +212,7 @@
     }
     const query = { table: sizingTable, L: sizeL, ...supplied };
     try {
-      return { result: sizeDevice(query) };
+      return { result: sizeDevice(query), supplied };
     } catch (e) {
       // Every per-length failure raises the same design question — then at which length
       // DOES this bind work? — whether the target was out of the slice's reach or the curve
@@ -323,28 +329,28 @@
   const tableFlicker = $derived(
     sizingTable.grid.quantities.has('sfl') && sizingTable.grid.quantities.has('sth'),
   );
-  const fcoAuto = $derived.by(
-    (): { value?: number; from: 'point' | 'header' | 'generic'; note?: string } => {
-      const header = device.meta.FCO;
-      const next = (note?: string) =>
-        header !== undefined
-          ? { value: header, from: 'header' as const, ...(note ? { note } : {}) }
-          : { value: FCO_GENERIC, from: 'generic' as const, ...(note ? { note } : {}) };
-      if (!tableFlicker) return next();
-      const r = sizing.result;
-      if (!r) return { from: 'point' }; // read once a point is sized
-      const v = r.quantities.fco;
-      if (v !== undefined && Number.isFinite(v) && v >= 0)
-        return header !== undefined
-          ? {
-              value: v,
-              from: 'point',
-              note: `the device’s # FCO: header (${formatQuantity(header, 'Hz')}) is not used: the table’s own corner at the sized point is`,
-            }
-          : { value: v, from: 'point' };
-      return next('the table’s own corner, sfl/sth, is not defined at the sized point');
-    },
-  );
+  const fcoAutoAt = (
+    r: SizeResult | undefined,
+  ): { value?: number; from: 'point' | 'header' | 'generic'; note?: string } => {
+    const header = device.meta.FCO;
+    const next = (note?: string) =>
+      header !== undefined
+        ? { value: header, from: 'header' as const, ...(note ? { note } : {}) }
+        : { value: FCO_GENERIC, from: 'generic' as const, ...(note ? { note } : {}) };
+    if (!tableFlicker) return next();
+    if (!r) return { from: 'point' }; // read once a point is sized
+    const v = r.quantities.fco;
+    if (v !== undefined && Number.isFinite(v) && v >= 0)
+      return header !== undefined
+        ? {
+            value: v,
+            from: 'point',
+            note: `the device’s # FCO: header (${formatQuantity(header, 'Hz')}) is not used: the table’s own corner at the sized point is`,
+          }
+        : { value: v, from: 'point' };
+    return next('the table’s own corner, sfl/sth, is not defined at the sized point');
+  };
+  const fcoAuto = $derived(fcoAutoAt(sizing.result));
   const inFco = $derived(
     fcoTyped ?? (fcoAuto.value !== undefined ? fieldText(fcoAuto.value, 'Hz') : ''),
   );
@@ -358,7 +364,9 @@
     return v === undefined ? text : fieldText(v, unit);
   };
   /** The corner the band integral reads: the typed one, else the table's, header's or generic. */
-  const fcInUse = $derived(fcoTyped !== null ? parseNum(fcoTyped, 'Hz') : fcoAuto.value);
+  const fcAt = (r: SizeResult | undefined): number | undefined =>
+    fcoTyped !== null ? parseNum(fcoTyped, 'Hz') : fcoAutoAt(r).value;
+  const fcInUse = $derived(fcAt(sizing.result));
   /** Where the corner in the field comes from, in the words the noise lines and the copied report
    *  state it in. */
   const fcoSource = $derived(
@@ -396,9 +404,7 @@
     return fcoAuto.note && `${fcoAuto.note}.`;
   });
 
-  const mism = $derived.by(() => {
-    const r = sizing.result;
-    if (!r) return null;
+  const mismatchOf = (r: SizeResult) => {
     // Parse like every sibling field (engineering notation); undefined = not provided → hide.
     const avthUi = parseNum(inAvth, AVTH_UNIT);
     const abetaUi = parseNum(inAbeta, ABETA_UNIT);
@@ -414,7 +420,8 @@
     } catch {
       return null;
     }
-  });
+  };
+  const mism = $derived(sizing.result ? mismatchOf(sizing.result) : null);
 
   // Where the thermal density's γ comes from on this table: its own noise, or the estimate — and
   // whether a missing column (gmb) made the noise figures fall back to a lesser form, or a missing
@@ -425,22 +432,21 @@
   // Input-referred thermal-noise density (at the sized gm) and the total integrated
   // RMS over the band share the thermal floor, so compute it once. rms is null on an
   // invalid band; the whole object is null until a geometry is sized.
-  const noise = $derived.by(() => {
-    if (!sizing.result) return null;
+  const noiseOf = (r: SizeResult) => {
     // The sized gmb where the table has one; without it the density is vnth_m's fallback form,
     // which the label above and the sizing's own notes say.
     const density = thermalNoise(
-      sizing.result.gm,
-      sizing.result.quantities.gamma,
+      r.gm,
+      r.quantities.gamma,
       tableTempC(sizingTable),
-      sizing.result.quantities.gmb,
+      r.quantities.gmb,
     );
     // The core owns the band/PSD preconditions (0 < fLo < fHi, fc ≥ 0, sth ≥ 0 — the
     // last is violable via a bad table gamma column, which QA warns about but never
     // blocks) and throws on violation. Catch → density-only readout, same style as
     // the sizing derived above; empty inputs skip the call without an exception.
     // The table's corner at full precision; the field shows it in engineering notation.
-    const fc = fcInUse;
+    const fc = fcAt(r);
     const fLo = parseNum(inFlo, 'Hz');
     const fHi = parseNum(inFhi, 'Hz');
     if (fc === undefined || fLo === undefined || fHi === undefined) {
@@ -451,7 +457,60 @@
     } catch {
       return { density, rms: null };
     }
-  });
+  };
+  const noise = $derived(sizing.result ? noiseOf(sizing.result) : null);
+
+  // How far each number above can be off because of the spacing of the table points. This is a few
+  // dozen sizings of one transistor, which takes milliseconds, so it comes with the result.
+  const tableErrors = $derived(
+    sizing.result &&
+      sizingTableErrors({ table: device, L: sizeL, ...sizing.supplied }, sizingFixed, (r) => {
+        const n = noiseOf(r);
+        const m = mismatchOf(r);
+        return { density: n.density, ...(n.rms === null ? {} : { rms: n.rms }), ...m };
+      }),
+  );
+  /** The marks whose reason is open, for the errors they explain. New errors close them. */
+  let opened = $state.raw<{ of: unknown; places: readonly string[] }>({ of: null, places: [] });
+  const openPlaces = $derived(opened.of === tableErrors ? opened.places : []);
+  /** The mark of a number by its name in the errors, where its table error is large enough for one.
+   *  `what` is its name as safe HTML. A number that shows twice opens its reason at one `place`. */
+  function markOf(
+    name: string,
+    value: number | undefined,
+    what: string,
+    unit?: string,
+    place = name,
+  ): Mark | undefined {
+    const error = tableErrors?.values[name];
+    if (!tableErrors || !error || value === undefined || !tableErrorMarked(value, error))
+      return undefined;
+    const { reads, gaps } = tableErrors;
+    const open = openPlaces.includes(place);
+    return {
+      text: `±\u00a0${errorText(value, error, { unit })}`,
+      near: false,
+      open,
+      toggle: () =>
+        (opened = {
+          of: tableErrors,
+          places: open ? openPlaces.filter((p) => p !== place) : [...openPlaces, place],
+        }),
+      lines: () =>
+        reasonHtml({
+          what,
+          value,
+          error,
+          unit,
+          reads,
+          gaps,
+          device: reads.find((r) => r.axis === error.most?.axis),
+          alone: true,
+        }),
+    };
+  }
+  /** What the errors leave out, under the result. */
+  const errorNotes = $derived((tableErrors?.gaps ?? []).flatMap((g) => gapText(g, true) ?? []));
   // Publish the sized gm/ID so every gm/ID-axis chart can mark the bound point;
   // cleared when the solution goes away or the sizer closes (unmount teardown).
   $effect(() => {
@@ -519,6 +578,11 @@
     const r = sizing.result;
     if (!r) return;
     const line = (k: string, v: string) => `${k}\t${v}`;
+    /** A copied number with its table error, where it has a mark. */
+    const off = (name: string, v: number | undefined): string => {
+      const mark = markOf(name, v, '');
+      return mark ? ` ${mark.text.replace(/\u00a0/g, ' ')} table error` : '';
+    };
     const rows = [
       line(
         'device',
@@ -532,7 +596,7 @@
       ),
       line('L', `${formatEng(sizeL)}m`),
       ...Object.entries(sizingFixed).map(([k, v]) => line(k, `${formatEng(v)}${axisUnit(k)}`)),
-      line('W', `${formatEng(r.W)}m`),
+      line('W', `${formatEng(r.W)}m${off('W', r.W)}`),
       ...(copies
         ? [
             line(
@@ -541,29 +605,52 @@
             ),
           ]
         : []),
-      line('vgs', `${formatEng(r.vgs)}V`),
-      line('gm/ID', formatEng(r.gm_id)),
-      line('ID', `${formatEng(r.id)}A`),
-      line('gm', `${formatEng(r.gm)}S`),
+      line('vgs', `${formatEng(r.vgs)}V${off('vgs', r.vgs)}`),
+      line('gm/ID', `${formatEng(r.gm_id)}${off('gm_id', r.gm_id)}`),
+      line('ID', `${formatEng(r.id)}A${off('id', r.id)}`),
+      line('gm', `${formatEng(r.gm)}S${off('gm', r.gm)}`),
       line(
         'fT',
-        readout('ft', (v) => `${formatEng(v)}Hz`),
+        readout('ft', (v) => `${formatEng(v)}Hz${off('ft', v)}`),
       ),
-      line('gm/gds', readout('gm_gds', formatEng)),
+      line(
+        'gm/gds',
+        readout('gm_gds', (v) => `${formatEng(v)}${off('gm_gds', v)}`),
+      ),
       ...(noise?.density != null
-        ? [line('vn_th', `${formatEng(noise.density)}V/rtHz (noise: ${noiseFrom})`)]
+        ? [
+            line(
+              'vn_th',
+              `${formatEng(noise.density)}V/rtHz${off('density', noise.density)} (noise: ${noiseFrom})`,
+            ),
+          ]
         : []),
       ...(noise?.rms != null
         ? [
             line(
               'vn_rms',
-              `${formatEng(noise.rms)}V (f_co ${formatEng(fcInUse ?? NaN)}Hz, ${fcoSource})`,
+              `${formatEng(noise.rms)}V${off('rms', noise.rms)} (f_co ${formatEng(fcInUse ?? NaN)}Hz, ${fcoSource})`,
             ),
           ]
         : []),
-      ...(mism ? [line('sigma_Vth', sigmaText(`${formatEng(mism.sigmaVth)}V`, ['avth']))] : []),
       ...(mism
-        ? [line('sigma_Vos', sigmaText(`${formatEng(mism.sigmaVos)}V`, ['avth', 'abeta']))]
+        ? [
+            line(
+              'sigma_Vth',
+              sigmaText(`${formatEng(mism.sigmaVth)}V${off('sigmaVth', mism.sigmaVth)}`, ['avth']),
+            ),
+          ]
+        : []),
+      ...(mism
+        ? [
+            line(
+              'sigma_Vos',
+              sigmaText(`${formatEng(mism.sigmaVos)}V${off('sigmaVos', mism.sigmaVos)}`, [
+                'avth',
+                'abeta',
+              ]),
+            ),
+          ]
         : []),
     ];
     copyText(rows.join('\n'), (on) => (copied = on));
@@ -576,6 +663,7 @@
   {@const st = stateOf(k)}
   {@const r = sizing.result}
   {@const v = r ? solvedOf(r, k) : undefined}
+  {@const mark = st === 'solved' ? markOf(k, v, qLabel(k), BIND_UNIT[k]) : undefined}
   <div class="row" data-bind={k} data-state={st}>
     <label
       class="fld"
@@ -613,7 +701,9 @@
         title="release this value">×</button
       >
     {/if}
+    <ErrorMark {mark} about={BIND_NAME[k]} />
   </div>
+  <ErrorReason {mark} />
   {#if st === 'bad'}
     <div class="rng bad" role="alert">{reasonOf(bind[k], BIND_UNIT[k])}</div>
   {/if}
@@ -621,12 +711,27 @@
 
 <!-- A quantity only the sizer works out: always read-only. -->
 {#snippet outField(label: string, unit: string, v: number | undefined, key: string)}
+  {@const mark = markOf(key, v, label, unit)}
   <div class="row" data-out={key}>
     <label class="fld solved">
       <span class="k">{@html label} <span class="u">{unit}</span></span>
       <input value={v === undefined ? '' : fieldText(v, unit)} placeholder="—" readonly />
     </label>
+    <ErrorMark {mark} about={key} />
   </div>
+  <ErrorReason {mark} />
+{/snippet}
+
+<!-- A number of the result with its table error. One with no unit is a share, written in percent. -->
+{#snippet figure(name: string, v: number, what: string, unit?: string)}
+  {@const mark = markOf(name, v, what, unit)}
+  <dd>
+    {unit ? formatQuantity(v, unit) : `${Number((v * 100).toPrecision(4))}\u00a0%`}<ErrorMark
+      {mark}
+      about={name}
+    />
+  </dd>
+  {#if mark?.open}<dd class="why"><ErrorReason {mark} /></dd>{/if}
 {/snippet}
 
 <aside class="sizer">
@@ -840,15 +945,27 @@
   <div class="gh">Result</div>
   {#if sizing.result}
     {@const r = sizing.result}
+    {@const wMark = markOf('W', r.W, 'W', 'm', 'result W')}
+    {@const gmIdMark = markOf('gm_id', r.gm_id, qLabel('gm_id'), '1/V', 'result gm_id')}
     <p class="feas {r.feasible ? 'ok' : 'bad'}">
       <span class="g {r.feasible ? 'ok' : 'fail'}">{r.feasible ? '✓' : '✗'}</span>
-      <b class="v">W = {formatQuantity(r.W, 'm')} · L = {formatQuantity(sizeL, 'm')}</b>
+      <b class="v"
+        >W = {formatQuantity(r.W, 'm')}<ErrorMark mark={wMark} about="W" /> · L = {formatQuantity(
+          sizeL,
+          'm',
+        )}</b
+      >
     </p>
     <p class="ceil">
-      g<sub>m</sub>/I<sub>D</sub> = {formatQuantity(r.gm_id)} is {r.gm_id <= r.ceiling
-        ? 'below'
-        : 'above'} the table’s ceiling of {formatQuantity(r.ceiling)} at this length.
+      g<sub>m</sub>/I<sub>D</sub> = {formatQuantity(r.gm_id)}<ErrorMark
+        mark={gmIdMark}
+        about="gm/ID"
+      /> is {r.gm_id <= r.ceiling ? 'below' : 'above'} the table’s ceiling of {formatQuantity(
+        r.ceiling,
+      )} at this length.
     </p>
+    <ErrorReason mark={wMark} />
+    <ErrorReason mark={gmIdMark} />
     {#if copies}
       <dl class="sz">
         <dt>as copies <Help text={CONTROL_HELP.copies} /></dt>
@@ -864,10 +981,10 @@
            the body-effect term was left out for want of a gmb column. -->
       <dl class="noise">
         <dt>v<sub>n,th</sub> <small title={CONTROL_HELP.noiseSource}>{noiseFrom}</small></dt>
-        <dd>{formatQuantity(noise.density, 'V/√Hz')}</dd>
+        {@render figure('density', noise.density, 'v<sub>n,th</sub>', 'V/√Hz')}
         {#if noise.rms !== null}
           <dt>v<sub>n,rms</sub> <small data-rms-from>band · {fcoFrom}</small></dt>
-          <dd>{formatQuantity(noise.rms, 'V')}</dd>
+          {@render figure('rms', noise.rms, 'v<sub>n,rms</sub>', 'V')}
         {/if}
       </dl>
       {#if noise.rms !== null && fcoNote}
@@ -877,16 +994,17 @@
     {#if mism}
       <dl class="budget">
         <dt>σ(V<sub>th</sub>)</dt>
-        <dd>{formatQuantity(mism.sigmaVth, 'V')}</dd>
+        {@render figure('sigmaVth', mism.sigmaVth, 'σ(V<sub>th</sub>)', 'V')}
         <dt>σ(V<sub>os</sub>) pair</dt>
-        <dd>{formatQuantity(mism.sigmaVos, 'V')}</dd>
+        {@render figure('sigmaVos', mism.sigmaVos, 'σ(V<sub>os</sub>)', 'V')}
         <dt>σ(I)/I</dt>
-        <dd>{`${Number((mism.sigmaIrel * 100).toPrecision(4))}\u00a0%`}</dd>
+        {@render figure('sigmaIrel', mism.sigmaIrel, 'σ(I)/I')}
       </dl>
       {#if matchNote}
         <ul class="warns" data-match-note><li>{@html matchNote}</li></ul>
       {/if}
     {/if}
+    {#each errorNotes as n (n)}<p class="hint" data-table-error-note>{@html typeset(n)}</p>{/each}
     <div class="acts">
       <button
         class="btn copy"
@@ -909,6 +1027,7 @@
   /* Beside the charts the sizer is an 18rem column; hosted on its own (a full-width tab) it takes
      the width it is given. Its fields lay out by that width, not the window's. */
   .sizer {
+    --beside: 5rem; /* the column beside a field */
     flex: 0 0 18rem;
     min-width: 0;
     container-type: inline-size;
@@ -968,7 +1087,13 @@
   .fields {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
+    grid-auto-flow: dense;
     gap: var(--s-1);
+  }
+  /* The reason of a table error takes the full width under its row, and the next field moves up beside
+     the one it belongs to. */
+  .fields > :global(.terrwhy) {
+    grid-column: 1 / -1;
   }
   @container (min-width: 64rem) {
     .fields {
@@ -976,13 +1101,17 @@
       column-gap: var(--s-4);
     }
   }
+  /* A field, and beside it the control that releases it or the table error of its value. Every row
+     keeps that second column, so all fields have the same right edge. */
   .row {
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) var(--beside);
     align-items: center;
+    justify-items: start;
     gap: var(--s-1);
   }
   .row .fld {
-    flex: 1;
+    justify-self: stretch;
     justify-content: space-between;
     min-width: 0;
   }
@@ -992,10 +1121,6 @@
   .fld input {
     width: 6.75rem;
   }
-  /* The release control sits beside a typed field; an untyped row keeps the same right edge. */
-  .row:not(:has(.rel)) .fld {
-    margin-right: calc(var(--h-field) + var(--s-1));
-  }
   .rel {
     width: var(--h-field);
     height: var(--h-field);
@@ -1004,7 +1129,7 @@
   }
   .rng {
     text-align: right;
-    margin-right: calc(var(--h-field) + var(--s-1));
+    margin-right: calc(var(--beside) + var(--s-1));
   }
   .band {
     display: flex;
@@ -1054,6 +1179,11 @@
     margin: 0;
     text-align: right;
     white-space: nowrap;
+  }
+  .noise dd.why,
+  .budget dd.why {
+    grid-column: 1 / -1;
+    text-align: left;
   }
   .acts {
     margin-top: var(--s-3);

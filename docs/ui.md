@@ -286,6 +286,58 @@ can tell them apart without colour:
   open question and not a warning.
 - `.v-none` shows — for a result that the engine did not calculate.
 
+### The table error
+
+A device is usually read between two stored points of its table, so a number can be off by a small
+amount. A number whose estimated [table error](sheet-format.md#table-error) is over 1 % shows it
+(`ErrorMark.svelte`). For example, a gain reads `58.49 dB ± 0.1 dB / 49.54 dB`. A number with no mark
+has an error of 1 % or less.
+
+The mark follows its value and comes before the limit of a check. Its text obeys these rules
+(`errortext.ts`):
+
+- The error is in percent of the value. A value in dB has its error in dB.
+- An error that is larger than its value is in the unit of the value, for example
+  `1.997 fF ± 11 fF`. A percentage says little there, because even the sign of the value is not
+  certain. A value of zero follows the same rule.
+- It has at most two significant digits, and none past the last digit of the value.
+- No-break spaces join the sign, the number and the unit.
+- `≈` never marks a table error, because it marks a simplified circuit or a lesser form of a
+  definition.
+
+The mark is a button in `--muted` with a dotted underline (`.terr`). It opens its reason in place
+under the row (`ErrorReason.svelte`), and `aria-expanded` gives its state. The reason gives the size of
+the error, where most of it comes from, and what to add to the table. It names a transistor only when
+less than half of the error remains without it. It names none until that calculation ends.
+
+A margin can be smaller than its own table error, so the table can't decide the check. The mark is
+then in `--near`, also where the error is under 1 %. The second line of the row says
+`margin +0.4 % is within its table error of 1.1 %`. When the row shows the worst corner, the margin
+and the error are of that corner. A check that passes this way reads `!`, as a near miss does. The
+verdict and the ✗ of a check that fails stay the same.
+
+The marks come after the numbers, because an estimate can take seconds. It runs in a worker of its
+own, so it never delays a result (`errorHost.svelte.ts`). These rules hold during that time:
+
+- A change of any input removes every mark, every open reason and every line about a margin at once.
+  An old mark never stays beside a new number.
+- The headings of the checks, the values and the operating points say `calculating table error`.
+  Without it, a missing mark would read as a small error. Over several conditions the heading of the
+  checks counts them, as in `2 of 5 conditions`.
+- The condition on the screen comes first. During a drag of a slider nothing starts.
+- When the calculation fails, the headings say `table error not calculated`, and `why` gives the
+  reason.
+
+Marks show in the check rows, the verdict sentence, the values, the operating points, the solved
+fields, the cards of the blocks, the corners and the Sizer. A copied result writes the error as text,
+for example `± 1.1 % table error`. The charts and the map have no marks. What the estimate leaves out
+is a line in the notes of the sheet, and an open reason repeats it. It is not a data-quality warning,
+because the table is valid.
+
+The Sizer holds the two quantities that you type, so its width has a table error. The estimate for
+one transistor takes milliseconds, so the marks come with the result. Each field has a column beside
+it for the control that releases it or for its mark.
+
 ### The sheet panel
 
 The head row holds the sheet selector, the title, the verdict badge, the count of compliant corners,
