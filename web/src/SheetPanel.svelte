@@ -181,6 +181,7 @@
   import type { JobKind, JobResults } from './sheetjobs';
   import {
     errorHost,
+    type CheckMarks,
     type ErrorMark as Mark,
     type ErrorPoint,
     type Marked,
@@ -710,11 +711,11 @@
     return [...out, ...rest];
   };
   const marksIn = (l: MarkedLine): Mark[] => l.flatMap((s) => s.mark ?? []);
-  /** What a margin that is smaller than its table error says after it, for a check of any depth. */
-  const withinNote = (point: ErrorPoint, id: string): string => {
+  /** A margin that is smaller than its table error, and that error, for a check of any depth. Text
+   *  that gives both takes the margin from here, because its digits keep it the smaller one. */
+  const withinAt = (point: ErrorPoint, id: string): CheckMarks['within'] => {
     const check = checkAt(point, id);
-    const w = check && errors.check('', point, check, checkAs(id)).within;
-    return w ? `within its table error of ${w.error}` : '';
+    return check && errors.check('', point, check, checkAs(id)).within;
   };
   const isShown = (p: ErrorPoint): boolean =>
     refKey !== undefined && sameCondition(p.key, refKey) && p.rangeEnd === undefined;
@@ -723,11 +724,7 @@
    *  heading says when it is only not known yet. */
   const errorState = $derived.by(() => {
     const none = { all: '', here: '' } as const;
-    const stale =
-      runs.length > 0 &&
-      runsAnswer?.answered.about !== asking &&
-      !!sizedItems &&
-      hasDesign(sizedItems);
+    const stale = runs.length > 0 && runsAnswer?.answered.about !== asking && sizedDesign;
     if (stale) return { all: 'calculating', here: 'calculating' } as const;
     if (errors.state === 'none' || !shownPoint) return none;
     const why =
@@ -1343,6 +1340,8 @@
   /** The items of the run that sized the design: what a checked condition with no design to check
    *  waits on. */
   const sizedItems = $derived(runs.find((r) => r.design === 'sized')?.result?.items);
+  /** Whether there is a sized design. Without one no number has a table error. */
+  const sizedDesign = $derived(!!sizedItems && hasDesign(sizedItems));
   /** Why a point does not comply or gives no answer, the first line first: at the condition shown a
    *  range end reads as its chip does, and every other point reads the core's text for it. */
   const pointLines = (r: ConditionRun, pt: CompliancePoint): readonly Line[] => {
@@ -1410,9 +1409,10 @@
       ? 'Worst check off its limit'
       : 'Worst check',
   );
-  /** How far a margin sits from its limit, in words: misses it, or clears it, by that much. */
-  const marginWords = (m: number): string => {
-    const p = pct(Math.abs(m)).replace('+', '');
+  /** How far a margin sits from its limit, in words: misses it, or clears it, by that much. `text`
+   *  is the margin as written. */
+  const marginWords = (m: number, text = pct(m)): string => {
+    const p = text.replace(/^[+−]/, '');
     if (p === '—') return m < 0 ? 'misses its limit' : 'clears its limit';
     if (p === '0\u00a0%') return m < 0 ? 'exactly misses its limit' : 'sits exactly on its limit';
     return m < 0 ? `misses its limit by ${p}` : `clears its limit by ${p}`;
@@ -1523,7 +1523,7 @@
   /** The row's detail in one line. The verdict has its own cell, so a condition with no margin to
    *  read gives its reason here, and any other gives its margins. The rest of the reason is one
    *  click away (runDetail). */
-  const runSummary = (r: ConditionRun): { text: string; within?: string }[] => {
+  const runSummary = (r: ConditionRun): { text: string; within?: CheckMarks['within'] }[] => {
     if (r.design === 'sized' && loadContext(r.result?.verdict?.verdict))
       return [
         {
@@ -1536,10 +1536,13 @@
     }
     const { centre, end } = rowPoints(r);
     /** A check with its margin, and the table error of that margin where it is the larger. */
-    const margin = (c: { id: string; marginPct: number }, rangeEnd?: string, lead = '') => ({
-      text: `${lead}${checkIdText(c.id)} ${pct(c.marginPct)}`,
-      within: withinNote({ key: r.key, rangeEnd }, c.id),
-    });
+    const margin = (c: { id: string; marginPct: number }, rangeEnd?: string, lead = '') => {
+      const within = withinAt({ key: r.key, rangeEnd }, c.id);
+      return {
+        text: `${lead}${checkIdText(c.id)} ${within?.margin ?? pct(c.marginPct)}`,
+        within,
+      };
+    };
     const lead = end ? `${endName(end.pt.rangeEnd ?? '')}: ` : '';
     return [
       ...(!end
@@ -3477,6 +3480,12 @@
   {/if}
 {/snippet}
 
+<!-- Beside numbers that the estimate does not cover: without it, a missing mark would read as a
+     small error. -->
+{#snippet notCovered(what: string)}
+  <Why text="The estimate does not cover {what}." about="is there no table error of {what}" />
+{/snippet}
+
 <!-- One line of an item text: its words as text; names, expressions and values in code font; a
      name that names a row this panel draws, a link to that row. -->
 <!-- A line of the engine's text. A check of this sheet is quoted by its label, as its row names
@@ -3492,15 +3501,23 @@
 {/snippet}
 
 <!-- Where a check is tightest over every point measured; a check not calculated gives its
-     reason instead. -->
+     reason instead. `within` is set where that margin is smaller than its table error. -->
 {#snippet worstText(
   r: CheckResult,
   w: { marginPct: number; key: ConditionKey; rangeEnd?: string } | undefined,
+  within: CheckMarks['within'],
 )}
-  {#if w}worst {pct(w.marginPct)} at {worstAt(
+  {#if w}worst {within?.margin ?? pct(w.marginPct)} at {worstAt(
       w.key,
       w.rangeEnd,
-    )}{:else if r.status === 'na' && r.detail}{r.detail}{/if}
+    )}{@render withinNote(within, r.id)}{:else if r.status === 'na' && r.detail}{r.detail}{/if}
+{/snippet}
+
+<!-- What follows a margin that is smaller than its table error. -->
+{#snippet withinNote(within: CheckMarks['within'], id = '')}
+  {#if within}<span class="within" data-within-error={id}
+      >, within its table error of {within.error}</span
+    >{/if}
 {/snippet}
 
 {#snippet line(l: MarkedLine)}
@@ -3528,7 +3545,7 @@
   }))}
   <details class="sop" data-op-point={name}>
     <summary title={CONTROL_HELP.operatingPoint}>{name || 'this sheet’s device'}</summary>
-    <div class="sopgrid" class:marked={rows.some((r) => r.mark)}>
+    <div class="sopgrid">
       {#each rows as { k, v, mark } (k)}<span class="sopq">{@html qLabel(k)}</span><span
           class="sopv">{v}<ErrorMark {mark} about={k} /></span
         ><ErrorReason {mark} />{/each}
@@ -4081,12 +4098,12 @@
           {#if agg.worst || agg.onLimit.length}
             <p class="scap" title={CONTROL_HELP.compliance} data-worst>
               {#if agg.worst}
-                {@const note = withinNote(agg.worst, agg.worst.id)}
+                {@const within = withinAt(agg.worst, agg.worst.id)}
                 {worstScope}: {checkIdText(agg.worst.id)}
-                {marginWords(agg.worst.marginPct)} at {pointName(
+                {marginWords(agg.worst.marginPct, within?.margin)} at {pointName(
                   agg.worst.key,
                   agg.worst.rangeEnd,
-                )}{#if note}<span class="within">, {note}</span>{/if}.
+                )}{@render withinNote(within, agg.worst.id)}.
               {/if}
               {#if agg.onLimit.length}
                 <span data-on-limit>On its limit: {onLimitText}.</span>
@@ -4710,8 +4727,8 @@
                                 class="rsworst"
                                 class:neg={worstFails}
                                 title={worstByCheck ? CONTROL_HELP.worstAt : undefined}
-                                data-worst-at={r.id}>{@render worstText(r, w)}</span
-                              >{/if}{#if marks.within}<span
+                                data-worst-at={r.id}>{@render worstText(r, w, marks.within)}</span
+                              >{/if}{#if marks.within && !w}<span
                                 class="rsworst within"
                                 data-within-error={r.id}
                                 >margin {marks.within.margin} is within its table error of {marks
@@ -4920,9 +4937,9 @@
                       <td role={ROLE.cell} class="ccd"
                         >{#if notes.length}≈&nbsp;{/if}{#each summary as s, k (k)}{k
                             ? ' · '
-                            : ''}{s.text}{#if s.within}<span class="within" data-within-error
-                              >{` ${s.within}`}</span
-                            >{/if}{/each}{#if detail.length || notes.length}
+                            : ''}{s.text}{@render withinNote(
+                            s.within,
+                          )}{/each}{#if detail.length || notes.length}
                           <details class="swhy cwhy">
                             <summary>why</summary>
                             {#each detail as l, k (k)}<p>{@render line(l)}</p>{/each}
@@ -5001,11 +5018,13 @@
           {#if result}
             {@const res = result}
             {#if delivered.length}
-              <p class="sdelivered" title={CONTROL_HELP.deliveredCurrent} data-delivered>
+              <div class="sdelivered" title={CONTROL_HELP.deliveredCurrent} data-delivered>
                 current delivered at each imposed voltage: {delivered
                   .map((x) => `${x.wire}${UNIT_SPACE}${formatQuantity(x.current, 'A')}`)
-                  .join(' · ')}
-              </p>
+                  .join(' · ')}{#if sizedDesign}{` · ${ERROR_UNKNOWN}`}{@render notCovered(
+                    'these currents',
+                  )}{/if}
+              </div>
             {/if}
             <!-- The simplified circuit, solved beside the design and reported apart from it: a step
                toward the design, not the design, so its own panel follows all of the design's detail. -->
@@ -5413,7 +5432,9 @@
         {/if}
         {#if wireRows.length}
           <details class="swires" data-wires>
-            <summary title={CONTROL_HELP.wireLevels}>node voltages</summary>
+            <summary title={CONTROL_HELP.wireLevels}
+              >node voltages{#if sizedDesign}{` · ${ERROR_UNKNOWN}`}{/if}</summary
+            >
             <table>
               <tbody>
                 {#each wireRows as [w, l] (w)}
@@ -5440,6 +5461,9 @@
                 {/each}
               </tbody>
             </table>
+            {#if sizedDesign}<div class="wnote">
+                {ERROR_UNKNOWN}{@render notCovered('node voltages')}
+              </div>{/if}
           </details>
         {/if}
         {#if (res.sizing?.ok && refRun?.design === 'sized') || blockPoints.length}
@@ -6559,12 +6583,9 @@
   }
   .sopgrid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, 5rem 6.5rem);
+    /* A value has room for its table error, which comes later, so no value moves then. */
+    grid-template-columns: repeat(auto-fill, 5rem minmax(10rem, 1fr));
     column-gap: var(--s-1);
-  }
-  /* Room for the table error beside a value. */
-  .sopgrid.marked {
-    grid-template-columns: repeat(auto-fill, 5rem 10rem);
     grid-auto-flow: dense; /* the values after an open reason stay beside the one it explains */
   }
   .sopgrid :global(.terrwhy) {
@@ -6581,7 +6602,8 @@
     font-family: var(--mono);
     white-space: nowrap;
   }
-  .swires .wfloat {
+  .swires .wfloat,
+  .swires .wnote {
     color: var(--muted);
   }
 

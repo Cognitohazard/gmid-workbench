@@ -2519,8 +2519,9 @@ centre.values.GBW; // { error, most }: the error in Hz, and the axis that gives 
 ```
 
 It gives one entry for each point of the run at that condition, in the same order: the centre, then
-each range end. The option `points` asks for the `'centre'` or for the `'ends'` alone. It can take up to eight evaluations of the sheet for each point. On the open sky130
-tables a library sheet takes between a few milliseconds and 7 seconds at one condition.
+each range end. The option `points` asks for the `'centre'` or for the `'ends'` alone. The estimate
+can take up to eight evaluations of the sheet for each point. On the open sky130 tables a library
+sheet takes between a few milliseconds and 7 seconds at one condition.
 
 | Field | Meaning |
 |-|-|

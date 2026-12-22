@@ -5,19 +5,27 @@
 // The table has few bias steps, so that its numbers are off by more than 1 %. The common-gate stage
 // is one transistor on it, and its drain and its source are both between two steps.
 
+import { readFileSync } from 'node:fs';
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { addSheet, confirmImport, copyResults, pickSheet, sheetTab } from './helpers';
 
-async function loadFewSteps(page: Page) {
-  await page
-    .locator('.load input[type=file]')
-    .setInputFiles('e2e/fixtures/demo-few-steps.mostab.csv');
+const FEW_STEPS = readFileSync('e2e/fixtures/demo-few-steps.mostab.csv', 'utf8');
+
+/** The table with few bias steps, once for each corner. The corners have the same numbers. */
+async function loadFewSteps(page: Page, corners: readonly string[] = ['tt']) {
+  await page.locator('.load input[type=file]').setInputFiles(
+    corners.map((c) => ({
+      name: `demo-few-steps-${c}.mostab.csv`,
+      mimeType: 'text/csv',
+      buffer: Buffer.from(FEW_STEPS.replace('# corner: tt', `# corner: ${c}`)),
+    })),
+  );
   await confirmImport(page);
 }
 
-async function open(page: Page, title: string) {
+async function open(page: Page, title: string, corners?: readonly string[]) {
   await page.goto('/');
-  await loadFewSteps(page);
+  await loadFewSteps(page, corners);
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, title);
@@ -68,6 +76,15 @@ test('table error: the text of a mark, on each side of 100 % and in dB', async (
         reads: [{ device: 'in', axis: 'l', at: 3.5e-7, points: [2.5e-7, 5e-7] }],
         gaps: [{ why: 'two-points', axis: 'vsb', table: 'nmos', devices: ['in'] }],
       }),
+      named: m.sourceLines({ axis: 'l', by: 'near' }, [], {
+        device: 'in',
+        axis: 'l',
+        at: 3.5e-7,
+        points: [2.5e-7, 5e-7],
+      })[0],
+      gaps: [['in'], ['in', 'tail'], ['givens', 'in']].map((devices) =>
+        m.gapText({ why: 'first-step', axis: 'vsb', table: 'nmos', devices, step: 0.3 }),
+      ),
     };
   });
   expect(texts).toEqual({
@@ -90,6 +107,13 @@ test('table error: the text of a mark, on each side of 100 % and in dB', async (
       'Most of it comes from reading the length between table points.',
       'Add a length of 350\u00a0nm to the table.',
       'The table error leaves out V<sub>SB</sub>, because the nmos table has 2 points in V<sub>SB</sub>.',
+    ],
+    named:
+      'Most of it comes from transistor in, whose length of 350\u00a0nm is between table points at 250\u00a0nm and 500\u00a0nm.',
+    gaps: [
+      'The table error leaves out V_SB of transistor in, because its V_SB is below the first table step of 300\u00a0mV.',
+      'The table error leaves out V_SB of transistors in and tail, because their V_SB is below the first table step of 300\u00a0mV.',
+      'The table error leaves out V_SB of this sheet’s device and transistor in, because their V_SB is below the first table step of 300\u00a0mV.',
     ],
   });
 });
@@ -123,6 +147,7 @@ test('table error: a mark follows its value, and opens its reason under the row'
   await expect(reason).toContainText('The estimated table error of the gain is 0.');
   await expect(reason).toContainText('this sheet’s device, whose V');
   await expect(reason).toContainText(/Add a V(DS|SB) step between .+ and .+ to the table\./);
+  await expect(reason).toContainText('The estimate keeps every width, leaves out a stored point');
   await expect(reason).toContainText('The real error can be smaller or larger.');
   await mark.click();
   await expect(reason).toHaveCount(0);
@@ -224,6 +249,81 @@ test('table error: a margin inside its own error reads as a near miss, with the 
   await expect(row.locator('[data-table-error="within"]')).toHaveCount(1);
 });
 
+test('table error: a margin has the same digits in the row, the worst check and the corner table', async ({
+  page,
+}) => {
+  const sp = await open(page, 'Common gate', ['tt', 'ss']);
+  await setField(sp, 'gm_id', '14');
+  await setField(sp, 'Rin_target', '10k');
+  await setField(sp, 'Av_target', '21.79');
+  await sp.getByRole('button', { name: /^all conditions/ }).click();
+  await errorsReady(sp);
+
+  // The row says the margin once, with the corner where it is smallest.
+  const sub = sp.locator('[data-check-sub="gain-spec"]');
+  const text = /worst \+([\d.]+)\u00a0% at (?:tt|ss), within its table error of ([\d.]+)\u00a0%$/;
+  await expect(sub).toHaveText(text);
+  const [, margin, error] = (await sub.innerText()).match(text)!;
+  expect(+margin).toBeLessThan(+error);
+  // In whole percent the margin would read as the larger of the two.
+  expect(Math.round(+margin)).toBeGreaterThan(+error);
+
+  const within = `within its table error of ${error}\u00a0%`;
+  await expect(sp.locator('[data-worst]')).toContainText(
+    new RegExp(`gain\\s+clears its limit by ${margin}\\u00a0% at .+, ${within}\\.`),
+  );
+  // The same corner in the corner table.
+  const corner = (await sub.innerText()).match(/ at (tt|ss),/)![1];
+  await expect(sp.locator(`[data-corner-row^="${corner}"]`)).toContainText(
+    `gain +${margin}\u00a0%, ${within}`,
+  );
+});
+
+test('table error: node voltages and delivered currents say that they have none', async ({
+  page,
+}) => {
+  const sp = await open(page, 'Common gate');
+  await errorsReady(sp);
+  const delivered = sp.locator('[data-delivered]');
+  await expect(delivered).toContainText('· table error not calculated');
+  await delivered.getByText('why', { exact: true }).click();
+  await expect(delivered).toContainText('The estimate does not cover these currents.');
+
+  await sheetTab(sp, 'details');
+  const nodes = sp.locator('[data-wires]');
+  await expect(nodes.locator('> summary')).toHaveText('node voltages · table error not calculated');
+  await nodes.locator('> summary').click();
+  await nodes.getByText('why', { exact: true }).click();
+  await expect(nodes).toContainText('The estimate does not cover node voltages.');
+});
+
+test('table error: a value of an operating point keeps its column when the marks arrive', async ({
+  page,
+}) => {
+  // Hold back each job that estimates the errors, until the test lets it go.
+  await page.addInitScript(() => {
+    const held: (() => void)[] = [];
+    Object.assign(window, { letGo: () => held.splice(0).forEach((f) => f()) });
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (this: Worker, m: { job?: { kind: string } }) {
+      if (m.job?.kind === 'errors') held.push(() => post.call(this, m));
+      else post.call(this, m);
+    };
+  });
+  const sp = await open(page, 'Common gate');
+  await expect(sp.locator('[data-table-error-state="calculating"]').first()).toBeVisible();
+  await sheetTab(sp, 'details');
+  const point = sp.locator('[data-op-point=""]');
+  await point.locator('summary').click();
+  const columns = () =>
+    point.locator('.sopv').evaluateAll((vs) => vs.map((v) => (v as HTMLElement).offsetLeft));
+  const before = await columns();
+  expect(before.length).toBeGreaterThan(10);
+  await page.evaluate(() => (window as unknown as { letGo: () => void }).letGo());
+  await expect(point.locator('[data-table-error]').first()).toBeVisible();
+  expect(await columns()).toEqual(before);
+});
+
 test('table error: a calculation that fails says so, and the result stays', async ({ page }) => {
   // Take the sheet out of every job that estimates the errors, so that the job fails.
   await page.addInitScript(() => {
@@ -282,6 +382,7 @@ test('table error: the sizer marks what it works out, and not what is typed', as
   await expect(reason).toHaveCount(1);
   await expect(reason).toContainText('The estimated table error of W is ');
   await expect(reason).toContainText(/Most of it comes from reading V(DS|SB) at \d+\u00a0mV, /);
+  await expect(reason).toContainText('The estimate keeps the two values you set, leaves out');
 
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   await sizer.getByRole('button', { name: 'Copy sizing' }).click();

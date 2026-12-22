@@ -28,7 +28,14 @@ import {
 } from '@gmid/mostab-core';
 import { untrack } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
-import { errorText, reasonHtml, withinTexts, type WithinError, type Written } from './errortext';
+import {
+  errorText,
+  estimateLine,
+  reasonHtml,
+  withinTexts,
+  type WithinError,
+  type Written,
+} from './errortext';
 import type { Bench } from './families';
 import { SheetEvaluator, type JobOf } from './sheetEvaluator.svelte';
 
@@ -74,6 +81,8 @@ export interface ErrorMark {
   readonly toggle: () => void;
   /** The reason, line by line, as safe HTML. */
   readonly lines: () => readonly string[];
+  /** What the estimate is, under the reason. */
+  readonly estimate: string;
 }
 
 export interface CheckMarks {
@@ -281,6 +290,7 @@ export function errorHost(o: ErrorHostOpts): ErrorHost {
           gaps: m.asked.errors.gaps,
           device: now?.devices.get(askedId(m.asked)) ?? undefined,
         }),
+      estimate: estimateLine(),
     };
   }
 

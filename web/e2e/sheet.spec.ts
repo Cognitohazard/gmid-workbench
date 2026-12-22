@@ -2686,7 +2686,7 @@ test('design sheet: each device’s operating point, the current at each imposed
   // Every wire's voltage and how it was found: an imposed wire, or the devices it was reached through.
   await sheetTab(sp, 'details');
   const wires = sp.locator('[data-wires]');
-  await wires.locator('summary').click();
+  await wires.locator('> summary').click();
   await expect(wires.locator('[data-wire="gnd"]')).toContainText('ground');
   await expect(wires.locator('[data-wire="tail"] .wvia')).toContainText(/^from /);
   await expect(wires.locator('[data-wire="tail"] .wlevel')).toContainText(/\u00a0m?V$/);

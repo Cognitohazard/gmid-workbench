@@ -112,9 +112,15 @@ export const typeset = (text: string): string =>
 const andWords = (xs: readonly string[]): string =>
   xs.length < 2 ? (xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
 
-/** A device as a sentence names it. */
-const deviceWord = (device: string, alone = false): string =>
-  alone ? 'this transistor' : device === OWN_DEVICE ? 'this sheet’s device' : device;
+/** Devices as a sentence names them: `transistor in`, `transistors in and tail`. */
+function devicesWord(devices: readonly string[], alone = false): string {
+  if (alone) return 'this transistor';
+  const named = devices.filter((d) => d !== OWN_DEVICE);
+  return andWords([
+    ...(named.length < devices.length ? ['this sheet’s device'] : []),
+    ...(named.length ? [`transistor${named.length > 1 ? 's' : ''} ${andWords(named)}`] : []),
+  ]);
+}
 
 /** Where most of an error comes from, and what to add to the table. `device` is the read that
  *  causes most of it, where one does. `alone` is for one transistor that has no name. */
@@ -131,7 +137,7 @@ export function sourceLines(
     ? `reading ${axis === 'l' ? 'the length' : word} between table points`
     : alone
       ? `reading ${axis === 'l' ? 'the length' : word} at ${at(device.at, axis)}, between table points at ${range}`
-      : `${deviceWord(device.device)}, whose ${word} of ${at(device.at, axis)} is between table points at ${range}`;
+      : `${devicesWord([device.device])}, whose ${word} of ${at(device.at, axis)} is between table points at ${range}`;
   // A length between two stored ones may not help, because a model changes at certain lengths. The
   // length that a device uses always does.
   const lengths = device
@@ -148,10 +154,12 @@ export function sourceLines(
   return [`Most of it comes from ${from}.`, add];
 }
 
-/** What the estimate is, under each reason. */
-export const ESTIMATE_LINE =
-  'The estimate leaves out a stored point, reads it from its neighbours and scales the difference ' +
-  'to the table spacing. The real error can be smaller or larger.';
+/** What the estimate is, under each reason. What it keeps decides which numbers have an error: a
+ *  sheet keeps its widths, and the sizer keeps what is typed. `alone` is for the sizer. */
+export const estimateLine = (alone = false): string =>
+  `The estimate keeps ${alone ? 'the two values you set' : 'every width'}, leaves out a stored ` +
+  'point, reads it from its neighbours and scales the difference to the table spacing. The real ' +
+  'error can be smaller or larger.';
 
 /** What an estimate leaves out, as a note. Undefined for a point with no estimate at all, which has
  *  no number to describe. `alone` is for one transistor that has no name. */
@@ -165,7 +173,7 @@ export function gapText(gap: TableErrorGap, alone = false): string | undefined {
     case 'first-step': {
       const word = axisWord(gap.axis);
       return (
-        `The table error leaves out ${word} of ${andWords(gap.devices.map((d) => deviceWord(d, alone)))}, because ` +
+        `The table error leaves out ${word} of ${devicesWord(gap.devices, alone)}, because ` +
         `${gap.devices.length === 1 ? 'its' : 'their'} ${word} is below the first table step of ` +
         `${at(Math.abs(gap.step), gap.axis)}.`
       );

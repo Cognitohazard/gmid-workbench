@@ -28,7 +28,7 @@
   import ErrorMark from './ErrorMark.svelte';
   import ErrorReason from './ErrorReason.svelte';
   import type { ErrorMark as Mark } from './errorHost.svelte';
-  import { errorText, gapText, reasonHtml, typeset } from './errortext';
+  import { errorText, estimateLine, gapText, reasonHtml, typeset } from './errortext';
   import Help from './Help.svelte';
   import { CONTROL_HELP } from './help';
   import { axisUnit, markNames, qLabel, unavailableNames } from './labels';
@@ -460,8 +460,8 @@
   };
   const noise = $derived(sizing.result ? noiseOf(sizing.result) : null);
 
-  // How far each number above can be off because of the spacing of the table points. This is a few
-  // dozen sizings of one transistor, which takes milliseconds, so it comes with the result.
+  // How far each number above can be off because of the spacing of the table points. This is one
+  // sizing, and up to nine on shifted tables. It takes milliseconds, so it comes with the result.
   const tableErrors = $derived(
     sizing.result &&
       sizingTableErrors({ table: device, L: sizeL, ...sizing.supplied }, sizingFixed, (r) => {
@@ -507,6 +507,7 @@
           device: reads.find((r) => r.axis === error.most?.axis),
           alone: true,
         }),
+      estimate: estimateLine(true),
     };
   }
   /** What the errors leave out, under the result. */
