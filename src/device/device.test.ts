@@ -170,7 +170,10 @@ describe('sizeDevice (bind-any-2)', () => {
     const offL = 5e-6; // above the demo's max L (2 µm); locate() clamps to the nearest node
     const res = sizeDevice({ table, L: offL, gm_id: 15, id: 1e-6 });
     expect(res.warnings.length).toBeGreaterThan(0);
-    expect(res.warnings.some((w) => /L range/.test(w))).toBe(true);
+    expect(res.warnings).toContain(
+      'L = 5\u00a0µm is outside the table, which holds lengths from 180\u00a0nm to 2\u00a0µm. ' +
+        'The device is sized at L = 2\u00a0µm.',
+    );
 
     // An in-range L (an exact node) raises no such warning.
     const inL = table.grid.axes[0].values[1];
@@ -1005,7 +1008,10 @@ describe('sizeDevice — a bound gate-source voltage', () => {
         (w) => !/ needs the /.test(w) && !r.fallbacks.map(fallbackMessage).includes(w),
       );
     expect(clampNotes(res)).toHaveLength(1);
-    expect(clampNotes(res)[0]).toMatch(/vgs 1\.3\u00a0V is outside .*\[0\.05, 1\].*clamped/);
+    expect(clampNotes(res)[0]).toBe(
+      'vgs = 1.3\u00a0V is outside the table, which holds vgs from 50\u00a0mV to 1\u00a0V. The ' +
+        'operating point is read at vgs = 1\u00a0V.',
+    );
 
     // Below the hull too, and the sizing runs — a clamp is not an infeasibility.
     const low = sizeDevice({ table, L: GT_L, vgs: -0.2, W: GT_W0 });
