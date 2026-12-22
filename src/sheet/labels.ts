@@ -56,9 +56,9 @@ export function paramLabelOf(doc: Pick<SheetDoc, 'params'> | undefined, name: st
 
 /** A check of `doc` by id (a range-end-qualified id names its own check), in the designer's
  *  words; its id where the sheet gives none or has no such check. A check inside a block is named
- *  by its path (`nmir_r.region`): its label in the block's sheet, after the block's name, and a
- *  region check as the region of that block. A block that only references a sheet is
- *  read through `resolve`, where the reader gives one. */
+ *  by its path (`nmir_r.region`): its label in the block's sheet, after the block's name, and the
+ *  region check that the engine adds as the region of that block. A block that only references a
+ *  sheet is read through `resolve`, where the reader gives one. */
 export function checkLabelOf(
   doc: Pick<SheetDoc, 'checks'> | undefined,
   id: string,
@@ -71,14 +71,14 @@ export function checkLabelOf(
   if (parts.length < 2) return own;
   const path = parts.slice(0, -1);
   const last = parts[parts.length - 1];
-  if (last === REGION_CHECK_ID) return `region of ${path.join('.')}`;
   let at: Pick<SheetDoc, 'checks' | 'blocks'> | undefined = doc;
   for (const name of path) {
     const b = at?.blocks?.find((q) => q.name === name);
     at = b?.doc ?? (b?.ref !== undefined ? resolve?.(b.ref) : undefined);
   }
   const inner = at?.checks.find((q) => q.id === last);
-  return inner ? `${checkLabel(inner)} of ${path.join('.')}` : own;
+  if (inner) return `${checkLabel(inner)} of ${path.join('.')}`;
+  return last === REGION_CHECK_ID ? `region of ${path.join('.')}` : own;
 }
 
 /** The unit a check of `doc` is measured in, by id (checkUnit). */

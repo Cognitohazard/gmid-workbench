@@ -4920,6 +4920,45 @@ describe('givens region — the region a device must operate in', () => {
     const { region: _region, ...plainDiode } = diode.givens!;
     expect(errors({ ...diode, givens: plainDiode, checks })).toEqual([]);
   });
+
+  /** A requirement that a sheet writes itself, under the name of the engine's check. */
+  const ownRegion: SheetDoc['checks'] = [
+    { id: 'region', kind: 'spec', lhs: 'vgs', op: '>=', rhs: '5' },
+  ];
+
+  it('says why a check of the sheet cannot have the name of the check the engine adds, and the fix', () => {
+    const old = device(undefined, '0.6', '12', { checks: ownRegion });
+    const res = runSheet(old, dev);
+    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(shown(res)).toEqual({
+      lines: [
+        'Check region has the scripting name of a check that the engine adds.',
+        'That check tests the region of the device of this sheet.',
+      ],
+      fix: 'Give check region a different scripting name.',
+    });
+    const parent = boundDoc({
+      params: [],
+      givens: undefined,
+      blocks: [{ name: 'm1', doc: { ...old, formatVersion: undefined, nodes: undefined } }],
+    });
+    expect(shown(runSheet(parent, dev), 'm1')).toEqual({
+      lines: [
+        'Check m1.region has the scripting name of a check that the engine adds.',
+        'That check tests the region of transistor m1.',
+      ],
+      fix: 'Give check m1.region a different scripting name.',
+    });
+  });
+
+  it('describes a check of the sheet named region as the sheet writes it, where the engine adds none', () => {
+    const res = runSheet(device('none', '0.6', '12', { checks: ownRegion }), dev);
+    expect(res.verdict?.verdict).toBe('non-compliant');
+    const { lines, fix } = shown(res);
+    expect(lines[0]).toBe('region fails.');
+    expect(lines[1]).toMatch(/^vgs is 0\.\d+, and region requires at least 5\.$/);
+    expect(fix).toBeUndefined();
+  });
 });
 
 describe('operating range — the sized design asked at each range end, apart from feasibility', () => {

@@ -2078,6 +2078,7 @@ function givensProblems(doc: SheetDoc, wiredAsDiode: boolean): QAWarning[] {
           'the device must operate in — rename the authored check, or drop it in favour of the ' +
           'region',
         location: REGION_CHECK_ID,
+        about: { kind: 'entry', field: 'id', value: REGION_CHECK_ID, problem: 'reserved' },
       });
   }
 

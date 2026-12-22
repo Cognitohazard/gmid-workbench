@@ -14,7 +14,6 @@ import {
   AXES_LOCATION,
   blockMessage,
   FORMAT_VERSION,
-  REGION_CHECK_ID,
   SIMPLIFICATION_NAMES,
   type CheckOp,
   type SimplificationName,
@@ -1401,8 +1400,8 @@ const PARAM_FIELD: Readonly<Record<string, string>> = {
 };
 
 /** The lines of one field of an entry that is not well formed: a class on a param the engine solves
- *  names the conflict, with the relation that solves it, and its fix; any other field gives its
- *  one line. */
+ *  names the conflict, with the relation that solves it, and its fix; a name that belongs to a check
+ *  the engine adds says what that check tests; any other field gives its one line. */
 function fieldLines(
   entry: NonNullable<NotReadData['entry']>,
   where: string,
@@ -1425,6 +1424,13 @@ function fieldLines(
           t`Remove the mark or the solve-for entry.`,
         ];
   if (entry === 'simplification') return declarationLines(where, f);
+  // The region check is the one check the engine adds. The location is the path of the device's
+  // sheet, then the id.
+  if (f.problem === 'reserved')
+    return [
+      t`Check ${nm(where)} has the scripting name of a check that the engine adds.`,
+      t`That check tests the region of ${regionPart({ path: where.split('.').slice(0, -1) })}.`,
+    ];
   const line = fieldLine(entry, where, f);
   return line && [line];
 }
@@ -1481,6 +1487,7 @@ function fieldLine(
     case 'not-evaluated':
     case 'not-typed':
     case 'triode':
+    case 'reserved':
       return undefined;
   }
 }
@@ -2262,25 +2269,20 @@ export const defaultRegionText = (ref: ItemRef, cause?: Cause): readonly Line[] 
 };
 
 /** The part a region check tests. */
-const regionPart = (ref: ItemRef | undefined): Line =>
+const regionPart = (ref: Pick<ItemRef, 'path'> | undefined): Line =>
   ref?.path.length ? partName(ref.path.join('.')) : t`the device of this sheet`;
 
 function failsText(d: FailsData, ref?: ItemRef): Line[] {
   // The check of a region requirement: its sides are the engine's, from the region, so the text
-  // names the part it tests. Its unit is given only where the data hold it.
-  if (ref?.kind === 'requirement' && ref.name === REGION_CHECK_ID) {
+  // names the part it tests. A sheet's own check of the same name has no region here, and reads as
+  // any other check does.
+  if (d.region) {
     const part = regionPart(ref);
-    if (d.region)
-      return [
-        t`The region check of ${part} fails.`,
-        t`The drain-source voltage of ${part} is ${quantityText(d.lhs, d.unit)}, and ${d.region === 'triode' ? 'the triode region' : 'saturation'} needs ${requires(d.text.op)} ${quantityText(d.rhs, d.unit)}.`,
-        ...marginLine(d),
-        ...(d.regionByDefault ? [defaultRegionLine(part)] : []),
-      ];
     return [
       t`The region check of ${part} fails.`,
-      t`The region check of ${part} reads ${quantityText(d.lhs, d.unit)}, and it needs ${requires(d.text.op)} ${quantityText(d.rhs, d.unit)}.`,
+      t`The drain-source voltage of ${part} is ${quantityText(d.lhs, d.unit)}, and ${d.region === 'triode' ? 'the triode region' : 'saturation'} needs ${requires(d.text.op)} ${quantityText(d.rhs, d.unit)}.`,
       ...marginLine(d),
+      ...(d.regionByDefault ? [defaultRegionLine(part)] : []),
     ];
   }
   const check: Line = ref ? itemName(ref) : t`the check`;
@@ -2473,6 +2475,7 @@ function notReadFix(d: NotReadData): Line | undefined {
   if (d.entry === 'param' && f.problem === 'not-a-number')
     return t`Give ${n} a number as its ${PARAM_FIELD[f.name] ?? f.name}.`;
   if (f.problem === 'sign') return t`Set ${n} to +1 or −1.`;
+  if (f.problem === 'reserved') return t`Give check ${n} a different scripting name.`;
   return undefined;
 }
 
