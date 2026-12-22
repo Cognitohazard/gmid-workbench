@@ -200,16 +200,21 @@ export function familyCurvesXY(
   // makes a ratio such as gm/gds give none.
   let total = 0;
   let dropped = 0;
+  let points = 0;
   // The side that gave no number first, and a column it reads that is zero there.
   let missingSide: string | undefined;
   let zeroAt: string | undefined;
   const has = (n: string): boolean => grid.quantities.has(n) || n in scalars;
   const readX = leafColumns(cx.names, has).filter((n) => grid.quantities.has(n));
   const readY = leafColumns(cy.names, has).filter((n) => grid.quantities.has(n));
+  // Table points along vgs are close enough together for straight lines. Along any other axis the
+  // read bends visibly between them, so a curve there takes every point of the read.
   const curveAt = (at: Record<string, number>): Oriented => {
-    const g = sliceGrid(grid, at);
+    const slice = sliceGrid(grid, at);
+    const g = sweepName === 'vgs' ? slice : fineGrid(slice);
     const xs = evalColumn(g, cx, scalars);
     const ys = evalColumn(g, cy, scalars);
+    points = Math.max(points, xs.length);
     for (let i = 0; i < xs.length; i++) {
       total++;
       const yOk = Number.isFinite(ys[i]);
@@ -270,7 +275,7 @@ export function familyCurvesXY(
     if (c.xmin < lo) lo = c.xmin;
     if (c.xmax > hi) hi = c.xmax;
   }
-  const M = lattice > 0 ? lattice : sweepAxis.values.length;
+  const M = lattice > 0 ? lattice : points;
   const span = hi - lo;
   const x = new Float64Array(M);
   for (let j = 0; j < M; j++) x[j] = M > 1 && span > 0 ? lo + (j * span) / (M - 1) : lo;

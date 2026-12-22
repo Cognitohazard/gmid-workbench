@@ -13,6 +13,7 @@ import {
   fixTable,
 } from './index';
 import { generateDemoDevice, signedMirrorDemo } from '../demo';
+import { interp1 } from '../grid';
 import { lookup } from '../lookup';
 import { UT } from '../constants';
 
@@ -147,6 +148,24 @@ describe('familyCurvesXY (X as an expression, parametric in a sweep)', () => {
     // id/w differs per L (specific current ∝ W/L) — the curves are not collapsed.
     const mid = fc.x.length >> 1;
     expect(fc.lines[0][mid]).not.toBeCloseTo(fc.lines[fc.lines.length - 1][mid], 6);
+  });
+
+  it('draws a sweep of any axis but vgs through the numbers a lookup reads between table points', () => {
+    const t = generateDemoDevice({
+      vds: { min: 0, max: 1.2, step: 0.2 },
+      vsb: { min: 0, max: 0.9, step: 0.3 },
+    });
+    const at = { l: 5e-7, vds: 0.6, vsb: 0.3, vgs: 0.5 };
+    // Halfway between two table points of each axis, where a straight line is furthest off.
+    for (const [sweep, mid] of [
+      ['vds', 0.3],
+      ['vsb', 0.15],
+      ['l', 1.5e-6],
+    ] as const) {
+      const { x, lines } = familyCurvesXY(t, sweep, 'id', sweep, null, at);
+      const read = lookup(t, { ...at, [sweep]: mid }, ['id']).values.id;
+      expect(Math.abs(interp1([...x], [...lines[0]], mid) / read - 1), sweep).toBeLessThan(1e-3);
+    }
   });
 
   it('degenerate when X is ~constant along the sweep (gm/ID vs a vds sweep)', () => {

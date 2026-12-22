@@ -101,6 +101,18 @@ describe('interpolate', () => {
   });
 });
 
+describe('several tables', () => {
+  it('are read in turn as each is read alone', () => {
+    // More tables than keep their curves, so every read of the second round starts afresh.
+    const same = (): Grid => edited(coarse, 'id', () => {}).grid;
+    const grids = Array.from({ length: 7 }, same);
+    const at = { l: 7e-7, vds: 0.44, vsb: 0.2, vgs: 0.523 };
+    const alone = interpolate(coarse.grid, at);
+    for (let round = 0; round < 2; round++)
+      for (const g of grids) expect(interpolate(g, at)).toEqual(alone);
+  });
+});
+
 describe('slices', () => {
   const at = { l: 7.7e-7, vds: 0.4321, vsb: 0.123 };
 

@@ -16,7 +16,7 @@
 // The curve is not linear in the stored values, so the order of the axes matters. Every read takes
 // them in the grid's own order (l, vds, vsb, vgs), whichever of them a caller fixes first.
 //
-// An extra point is computed when a read first needs it, and kept with the table.
+// An extra point is computed when a read first needs it. The few tables read last keep theirs.
 
 import type { Axis, Grid } from '../types';
 import { makeGrid, strides } from '../grid';
@@ -112,15 +112,16 @@ class Kept<T> {
     return this.#by.get(name)?.get(outer);
   }
   set(name: string, outer: number, value: T): T {
-    if (this.#size >= CAP) {
-      this.#by.clear();
-      this.#size = 0;
-    }
+    if (this.#size >= CAP) this.clear();
     let m = this.#by.get(name);
     if (!m) this.#by.set(name, (m = new Map()));
     m.set(outer, value);
     this.#size++;
     return value;
+  }
+  clear(): void {
+    this.#by.clear();
+    this.#size = 0;
   }
 }
 
@@ -137,7 +138,8 @@ class FineTable {
   readonly #last: number;
   readonly #vds: number;
   readonly #vgs: number;
-  readonly #columns = new Map<string, Points>();
+  /** The stored points the curves are drawn through, by the index of the first one of a row. */
+  readonly #storedPoints = new Kept<Points>();
   /** The curves already drawn along each axis but the last, at the stored points of the axes after. */
   readonly #drawn: readonly Kept<Points>[];
   readonly #lines = new Kept<Line>();
@@ -163,6 +165,13 @@ class FineTable {
         )
       : [];
     this.#own = new Set(storedReads(stored).map((q) => q.quantity));
+  }
+
+  /** Lets go of every curve and line. A later read computes what it needs again. */
+  drop(): void {
+    this.#storedPoints.clear();
+    for (const kept of this.#drawn) kept.clear();
+    this.#lines.clear();
   }
 
   /** The value of the line `name` (a column, or a column on the diode diagonal) at point `f` of the
@@ -264,9 +273,9 @@ class FineTable {
       let at = 0;
       for (let e = 0; e < this.#last; e++)
         at += this.axes[e].reads[this.#indexOf(outer, e)].i * this.#storedStep[e];
-      const col = this.#column(name);
-      const n = this.#stored.shape[this.#last];
-      return { ln: col.ln.subarray(at, at + n), v: col.v.subarray(at, at + n) };
+      return (
+        this.#storedPoints.get(name, at) ?? this.#storedPoints.set(name, at, this.#row(name, at))
+      );
     }
     const f = this.#indexOf(outer, d);
     const { i, t } = this.axes[d].reads[f];
@@ -343,25 +352,32 @@ class FineTable {
       );
   }
 
-  /** The stored points of a column, or of one column per another. */
-  #column(name: string): Points {
-    let p = this.#columns.get(name);
-    if (!p) {
-      const [key, per] = name.split('/');
-      const x = this.#stored.quantities.get(key)!;
-      const y = per ? this.#stored.quantities.get(per)! : undefined;
-      p = points(x.length);
-      for (let k = 0; k < x.length; k++) put(p, k, y ? x[k] / y[k] : x[k]);
-      this.#columns.set(name, p);
-    }
+  /** The stored points of a column, or of one column per another, along the last axis from the
+   *  stored point `at`. */
+  #row(name: string, at: number): Points {
+    const [key, per] = name.split('/');
+    const x = this.#stored.quantities.get(key)!;
+    const y = per ? this.#stored.quantities.get(per)! : undefined;
+    const p = points(this.#stored.shape[this.#last]);
+    for (let k = 0; k < p.v.length; k++) put(p, k, y ? x[at + k] / y[at + k] : x[at + k]);
     return p;
   }
 }
 
 const FINE = new WeakMap<Grid, FineTable>();
+/** The tables whose curves and lines are kept, the last one read first. A design is evaluated at one
+ *  condition at a time, on one table for each kind of device, so the last few tables hold nearly
+ *  everything it reads again. */
+const RECENT: WeakRef<FineTable>[] = [];
+const RECENT_CAP = 4;
 function fineOf(stored: Grid): FineTable {
   let fine = FINE.get(stored);
   if (!fine) FINE.set(stored, (fine = new FineTable(stored)));
+  if (RECENT[0]?.deref() !== fine) {
+    const at = RECENT.findIndex((r) => r.deref() === fine);
+    RECENT.unshift(at < 0 ? new WeakRef(fine) : RECENT.splice(at, 1)[0]);
+    if (RECENT.length > RECENT_CAP) RECENT.pop()!.deref()?.drop();
+  }
   return fine;
 }
 
