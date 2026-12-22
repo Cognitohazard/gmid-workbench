@@ -31,6 +31,7 @@ import {
   CAUSE_NAMES,
   causeMessage,
   describe,
+  fixOf,
   incompleteMessage,
   incompleteText,
   notAskedText,
@@ -1303,6 +1304,30 @@ group('the texts of the data an item now carries', () => {
     );
     expect(rowReason(list({ why: 'not-defined', sides: { lhs: 'typo' } }))).toBe(
       'Not calculated, because the left side reads typo, and the sheet does not define typo.',
+    );
+    const syntax = (expression: string, at?: number, problem = 'Expected expression'): Item =>
+      list({ why: 'syntax', side: 'lhs', syntax: { expression, at, problem } });
+    expect(rowReason(syntax('Av**', 3))).toBe(
+      'Not calculated, because the left side has a syntax error at character 4 of Av**.',
+    );
+    check(syntax('Av**', 3), ['The left side of gain has a syntax error at character 4 of Av**.']);
+    expect(lineText(fixOf((syntax('Av**', 3) as { cause: Cause }).cause, syntax('Av**'))!)).toBe(
+      'Correct the left side of check gain.',
+    );
+    expect(rowReason(syntax(''))).toBe('Not calculated, because the left side is empty.');
+    const compares = failed('requirement', 'gain', {
+      kind: 'not-read',
+      data: {
+        why: 'field',
+        where: 'gain',
+        message: '',
+        entry: 'check',
+        field: { name: 'op', value: '~~', problem: 'operator' },
+      },
+    });
+    expect(rowReason(compares)).toBe(
+      'Not calculated, because the check compares its two sides with ~~. A check compares with ' +
+        '>=, <= or ==.',
     );
     expect(
       rowReason({

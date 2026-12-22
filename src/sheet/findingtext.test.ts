@@ -490,6 +490,60 @@ describe('the verdict over a block that cannot be read', () => {
     expect(res.items?.find((i) => i.name === 'V_x')?.status).toBe('failed');
   });
 
+  it('lists the block that cannot be sized, and not the hold that waits on it through the device', () => {
+    const d = EXAMPLES.find((x) => x.title === 'NMOS cascode (gain-boosted output)')!;
+    const doc = {
+      ...d,
+      blocks: d.blocks?.map((b) => (b.name === 'cs' ? { ...b, device: 'no-vds' } : b)),
+    };
+    const res = runSheet(doc, table, (b) => (b === 'no-vds' ? generateDemoDevice() : undefined));
+    const errors = res.warnings.filter((w) => w.severity === 'error').map((w) => w.message);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatch(/^Transistor cs cannot be sized\. /);
+    // The hold reads the device of the sheet, which waits on the block, so its record names the block.
+    expect(res.items?.find((i) => i.name === 'V_x')).toMatchObject({
+      status: 'failed',
+      cause: { data: { by: { kind: 'device', path: ['cs'] } } },
+    });
+    expect(verdictText(res.verdict!).map(lineText)).toEqual([
+      'The verdict is undetermined, because transistor cs cannot be sized.',
+    ]);
+  });
+
+  it('names a held value whose relation waits on the value itself, or on another held value', () => {
+    const held = (params: SheetDoc['params'], equations: SheetDoc['equations']): SheetDoc => ({
+      title: 'held',
+      nodes: 'none',
+      description: '',
+      polarity: 'n',
+      formatVersion: 2,
+      params,
+      equations,
+      checks: [],
+    });
+    const x = { name: 'X', value: 0.2, unit: 'V', min: 0, max: 0.4 };
+    const y = { name: 'Y', value: 0.1, unit: 'V', min: 0, max: 0.4 };
+    const said = (doc: SheetDoc): string[] =>
+      verdictText(runSheet(doc, table, () => table).verdict!).map(lineText);
+    expect(said(held([{ ...x, hold: 'X + a' }], [{ name: 'a', expr: 'sqrt(-X)' }]))).toEqual([
+      'The verdict is undetermined, because the engine could not calculate X.',
+    ]);
+    expect(
+      said(
+        held(
+          [
+            { ...x, hold: 'X + b' },
+            { ...y, hold: 'Y + c' },
+          ],
+          [
+            { name: 'b', expr: 'sqrt(-Y)' },
+            { name: 'c', expr: 'b + X' },
+          ],
+        ),
+      ).join(' '),
+    ).toMatch(/could not calculate [XY]/);
+  });
+
   it('withholds a solved param whose relation reads such a block, and what reads that param', () => {
     const d = EXAMPLES.find((x) => x.title === 'NMOS cascode (gain-boosted output)')!;
     const doc = {

@@ -599,7 +599,28 @@ function readerOf(
  *  list was made. */
 export const resolveWithheld = (list: readonly Item[]): Item[] => {
   const items = list.map((i) => onWhatStoppedIt(i, list));
-  return resolveIn(items);
+  return onWhatHoldsWait(resolveIn(items));
+};
+
+/** A hold gives no number because of the item it reads. Where that item itself waits on another,
+ *  the hold's record names that other, so a reader is told the cause and not a consequence of it.
+ *  Another hold is not that cause: the item may wait on this very hold, and two holds may wait on
+ *  each other, so the record then keeps the item that the hold reads. */
+const onWhatHoldsWait = (items: readonly Item[]): Item[] => {
+  const failedHold = (i: Item | undefined): boolean =>
+    i?.status === 'failed' && i.cause.kind === 'cannot-evaluate' && !!i.cause.data.hold;
+  const itemOf = (r: ItemRef): Item | undefined =>
+    items.find((x) => x.kind === r.kind && fullName(x) === fullName(r));
+  return items.map((i) => {
+    if (i.status !== 'failed' || i.cause.kind !== 'cannot-evaluate' || !i.cause.data.hold) return i;
+    const read = i.cause.data.by && itemOf(i.cause.data.by);
+    const cause =
+      read?.status === 'withheld' ? read.on.find((r) => !failedHold(itemOf(r))) : undefined;
+    if (!cause) return i;
+    const { kind, path, name } = cause;
+    const data = { ...i.cause.data, by: { kind, path, name } };
+    return { ...i, cause: { kind: 'cannot-evaluate', data } };
+  });
 };
 
 /** A search that nothing of its range evaluates, stopped by an item that failed in the final
@@ -731,8 +752,8 @@ function equationCause(
   };
 }
 
-/** Why a check gives no number: which side gave none; where a side reads a name that no entry
- *  declares, that name; and for the check of a region requirement, what left it without two
+/** Why a check gives no number: which side gave none; where a side does not parse, the first such
+ *  side and where it stops; where a side reads a name that no entry declares, that name; and for the check of a region requirement, what left it without two
  *  numbers. */
 function requirementCause(
   r: { id: string; lhsValue: number; rhsValue: number; detail?: string; byDefault?: true },
@@ -759,6 +780,26 @@ function requirementCause(
         }
       : undefined;
   const failing = check ? [...(l ? [] : [check.lhs]), ...(rr ? [] : [check.rhs])] : [];
+  for (const at of ['lhs', 'rhs'] as const) {
+    const expression = check && !region ? check[at] : undefined;
+    const syntax =
+      expression === undefined
+        ? undefined
+        : expression.trim()
+          ? syntaxAt(expression)
+          : { problem: 'empty' };
+    if (expression !== undefined && syntax)
+      return {
+        kind: 'cannot-evaluate',
+        data: {
+          why: 'syntax',
+          name: r.id,
+          reason: r.detail ?? '',
+          side: at,
+          syntax: { expression, ...syntax },
+        },
+      };
+  }
   return {
     kind: 'cannot-evaluate',
     data: {
@@ -1043,6 +1084,7 @@ const decisionCause = (
             : 'decision-missing',
     names: d.names,
     message: w.message,
+    ...(d.sizes ? { sizes: d.sizes } : {}),
     ...stage,
   },
 });

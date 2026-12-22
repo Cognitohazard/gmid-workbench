@@ -1242,6 +1242,15 @@ function fieldLines(
 /** The device a finding about its givens is located at (`givens`, or `bias.givens` in a block). */
 const deviceAt = (where: string): Line => partName(where.replace(/\.?givens$/, ''));
 
+/** What the validation says of an entry whose finding holds no data on what is wrong with it, where
+ *  the item's own line says only that the entry is not well formed. */
+export const entryReason = (c: Cause): Line | undefined => {
+  if (c.kind !== 'not-read' || c.data.why !== 'field' || !c.data.entry || c.data.field)
+    return undefined;
+  const said = upperFirst(t`${c.data.message}`);
+  return /[.!?]$/.test(c.data.message) ? said : t`${said}.`;
+};
+
 /** The names a finding about a device's pair of quantities holds. */
 const pairOf = (f: NonNullable<NotReadData['field']>): string[] =>
   Array.isArray(f.value) ? f.value.map(String) : [];
@@ -1351,6 +1360,8 @@ function fieldLine(
       return entry === 'check' && has
         ? t`Check ${n} compares its two sides with ${v}. A check compares with >=, <= or ==.`
         : undefined;
+    case 'duplicate':
+      return entry === 'check' ? t`Two checks have the scripting name ${n}.` : undefined;
     case 'no-sheet':
       return undefined;
     case 'not-evaluated':
@@ -1439,6 +1450,12 @@ function notDeterminedText(d: NotDeterminedData, ref?: ItemRef): Line[] {
   const each = (f: (n: Segment) => Line): Line[] => d.names.map((n) => f(nm(n)));
   switch (d.why) {
     case 'decision-missing':
+      // A voltage the sheet types, with no word on whether the designer chose it.
+      if (d.sizes?.length)
+        return d.names.flatMap((n) => [
+          t`${nm(n)} sets a voltage of ${andLines(d.sizes!.map(deviceAt))}.`,
+          t`The sheet does not mark ${nm(n)} as independent or assumed.`,
+        ]);
       return [head, ...each((n) => t`No statement sets ${n}.`)];
     // A solved or held param with no range: in the words of the warnings about what reads it.
     case 'range-missing':
@@ -2101,7 +2118,9 @@ function cannotEvaluateText(d: CannotEvaluateData, ref?: ItemRef): Line[] {
           ]
         : [];
     });
-  // A check names the side that gave no number.
+  // A check names the side that does not parse, or that gave no number.
+  if (d.why === 'syntax' && d.side && d.side !== 'both')
+    return syntaxLines(t`The ${SIDE_WORD[d.side]} side of ${subject}`, d.syntax);
   const head =
     d.side === 'both'
       ? t`neither side of ${subject} gives a number.`
@@ -2136,6 +2155,7 @@ function cannotEvaluateText(d: CannotEvaluateData, ref?: ItemRef): Line[] {
 
 /** Where the parser refuses an expression, and why, as far as each is known. */
 const syntaxLines = (subject: Line, s: CannotEvaluateData['syntax']): Line[] => {
+  if (s && !s.expression.trim()) return [t`${subject} is empty.`];
   const why = s ? syntaxReason(s.problem) : undefined;
   return [
     s?.at !== undefined && !atEnd(s)
@@ -2500,6 +2520,8 @@ function notReadFix(d: NotReadData): Line | undefined {
   if (f.problem === 'sign') return t`Set ${n} to +1 or −1.`;
   if (d.entry === 'check' && f.problem === 'operator')
     return t`Give check ${n} one of these three comparisons.`;
+  if (d.entry === 'check' && f.problem === 'duplicate')
+    return t`Give each check its own scripting name.`;
   if (f.problem === 'reserved') return t`Give check ${n} a different scripting name.`;
   return undefined;
 }
@@ -2508,6 +2530,8 @@ function notDeterminedFix(d: NotDeterminedData, at: readonly string[] = []): Lin
   const names = andLines(d.names.map((n) => [nm(n)]));
   switch (d.why) {
     case 'decision-missing':
+      if (d.sizes?.length)
+        return t`Mark ${names} independent where you choose it, or assumed where the circuit sets it.`;
       return d.names.length
         ? t`Set ${names} by a typed value, a tie to another device, an equation or a range.`
         : undefined;
@@ -2605,7 +2629,9 @@ function cannotEvaluateFix(d: CannotEvaluateData, ref?: ItemRef): Line | undefin
     case 'not-defined':
       return t`Define ${nm(d.name)}, or change ${subject}.`;
     case 'syntax':
-      return t`Correct the syntax of ${subject}.`;
+      return d.side && d.side !== 'both'
+        ? t`Correct the ${SIDE_WORD[d.side]} side of check ${subject}.`
+        : t`Correct the syntax of ${subject}.`;
     case 'no-column':
       return t`Load a table that holds a column for ${nm(d.name)}.`;
     case 'no-sweep':
@@ -2934,9 +2960,12 @@ export function rowReason(item: Item, list?: readonly Item[]): string {
       .replace(`${NAME} is not calculated`, 'Not calculated')
       .replace(NAME, 'The check'),
   );
-  const lead = first.startsWith('Not calculated')
-    ? first
-    : `Not calculated, because ${first.charAt(0).toLowerCase()}${first.slice(1)}`;
+  // The text of an entry the engine cannot read names the check itself ("Check gain compares …").
+  const named = `Check ${item.name} `;
+  const said = first.startsWith(named) ? `The check ${first.slice(named.length)}` : first;
+  const lead = said.startsWith('Not calculated')
+    ? said
+    : `Not calculated, because ${said.charAt(0).toLowerCase()}${said.slice(1)}`;
   return [lead, ...rest].join(' ');
 }
 

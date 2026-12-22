@@ -33,6 +33,8 @@
     selectedRange,
     namingRangeEnds,
     pointCheck,
+    pointReason,
+    pointState,
     pointBinding,
     worstPointByCheck,
     RANGE_END_SEP,
@@ -1132,7 +1134,7 @@
   });
   const feasClass = $derived(
     holding
-      ? POINT_CLASS[checkedCentre?.state ?? 'not-run']
+      ? POINT_CLASS[checkedCentre ? pointState(checkedCentre) : 'not-run']
       : agg.verdict
         ? VERDICT_CLASS[agg.verdict.verdict]
         : FEAS_CLASS[agg.feasibility],
@@ -1140,7 +1142,9 @@
   /** Whether the badge names the check that binds: on a verdict that fails — the design
    *  infeasible where it is sized, or the sized design not complying in a corner check. */
   const namesBinding = $derived(
-    holding ? checkedCentre?.state === 'does-not-comply' : agg.feasibility === 'infeasible',
+    holding
+      ? !!checkedCentre && pointState(checkedCentre) === 'does-not-comply'
+      : agg.feasibility === 'infeasible',
   );
   /** The DC wiring check's verdict on the run shown, in a few words and the badge's class — none
    *  for a sheet that says it is not a circuit or names no wiring (see NodesReport.state). */
@@ -1192,54 +1196,59 @@
    *  operating point. */
   const pointName = (key: ConditionKey, rangeEnd: string | undefined): string =>
     `${condText(key)}, ${rangeEnd === undefined ? 'with its design values' : endName(rangeEnd)}`;
-  /** Why a point gave no answer, as the corner lists say it: at the condition shown a range end
-   *  gives its own first line; elsewhere the point's own reason. */
-  const pointReason = (r: ConditionRun, pt: CompliancePoint): Line | string | undefined => {
+  /** The items of the run that sized the design: what a checked condition with no design to check
+   *  waits on. */
+  const sizedItems = $derived(runs.find((r) => r.design === 'sized')?.result?.items);
+  /** Why a point does not comply or gives no answer, the first line first: at the condition shown a
+   *  range end reads as its chip does, and every other point reads the core's text for it. */
+  const pointLines = (r: ConditionRun, pt: CompliancePoint): readonly Line[] => {
     const here = refKey !== undefined && sameCondition(r.key, refKey);
     const e = here ? result?.rangeEnds?.find((x) => x.name === pt.rangeEnd) : undefined;
-    const own = e ? rangeEndLines(e)[0] : undefined;
-    return own ?? (pt.error ? namingRangeEnds(pt.error, endNames) : undefined);
+    if (e) return rangeEndLines(e);
+    return pointReason({
+      run: r,
+      index: r.points.indexOf(pt),
+      device: primary,
+      doc: rr.doc,
+      nameBinding: describeBinding,
+      base: sizedItems,
+    }).lines;
   };
   /** The corners that gave no answer, with why. A feasible or compliant headline still says them:
    *  the verdict is the one where the design was sized, and a corner reads on its own terms, but a
    *  corner left undetermined is not a corner that holds. Points of one condition that share a
    *  reason are said once, the whole condition named where every point shares it. Holding the
    *  design at a condition, the headline is about that condition only. */
-  const openCorners = $derived.by(
-    (): { key: string; where: string; why: Line | string | undefined }[] =>
-      runs
-        .filter((r) => !holding || (refKey !== undefined && sameCondition(r.key, refKey)))
-        .flatMap((r) => {
-          // eslint-disable-next-line svelte/prefer-svelte-reactivity -- grouping scratch, discarded on return
-          const groups = new Map<
-            string,
-            { pts: CompliancePoint[]; why: Line | string | undefined }
-          >();
-          for (const pt of r.points.filter((q) => q.state === 'no-answer')) {
-            const why = pointReason(r, pt);
-            const k = why === undefined ? '' : typeof why === 'string' ? why : lineText(why);
-            const g = groups.get(k) ?? { pts: [], why };
-            g.pts.push(pt);
-            groups.set(k, g);
-          }
-          const single = runs.length === 1 || holding;
-          const place = (pt: CompliancePoint): string =>
-            single && pt.rangeEnd !== undefined
-              ? endName(pt.rangeEnd)
-              : pointName(r.key, pt.rangeEnd);
-          return [...groups.entries()].map(([k, g]) => ({
-            key: `${conditionKeyId(r.key)}|${k}`,
-            where:
-              g.pts.length === r.points.length && r.points.length > 1
-                ? condText(r.key)
-                : g.pts.map(place).join('; '),
-            why: g.why,
-          }));
-        }),
+  const openCorners = $derived.by((): { key: string; where: string; why: Line | undefined }[] =>
+    runs
+      .filter((r) => !holding || (refKey !== undefined && sameCondition(r.key, refKey)))
+      .flatMap((r) => {
+        // eslint-disable-next-line svelte/prefer-svelte-reactivity -- grouping scratch, discarded on return
+        const groups = new Map<string, { pts: CompliancePoint[]; why: Line | undefined }>();
+        for (const pt of r.points.filter((q) => pointState(q) === 'no-answer')) {
+          const [why] = pointLines(r, pt);
+          const k = why === undefined ? '' : lineText(why);
+          const g = groups.get(k) ?? { pts: [], why };
+          g.pts.push(pt);
+          groups.set(k, g);
+        }
+        const single = runs.length === 1 || holding;
+        const place = (pt: CompliancePoint): string =>
+          single && pt.rangeEnd !== undefined
+            ? endName(pt.rangeEnd)
+            : pointName(r.key, pt.rangeEnd);
+        return [...groups.entries()].map(([k, g]) => ({
+          key: `${conditionKeyId(r.key)}|${k}`,
+          where:
+            g.pts.length === r.points.length && r.points.length > 1
+              ? condText(r.key)
+              : g.pts.map(place).join('; '),
+          why: g.why,
+        }));
+      }),
   );
   /** Whether a reason already ends its sentence. */
-  const endsSentence = (why: Line | string): boolean =>
-    (typeof why === 'string' ? why : lineText(why)).trimEnd().endsWith('.');
+  const endsSentence = (why: Line): boolean => lineText(why).trimEnd().endsWith('.');
   /** The hard checks sitting exactly on their limit, each with every point where it sits there.
    *  The tightest-margin line skips a zero, so these are named beside it. */
   const onLimitText = $derived(
@@ -1275,9 +1284,18 @@
       ? checkLabelOf(rr.doc, id)
       : `${checkLabelOf(rr.doc, id.slice(at + RANGE_END_SEP.length))} at ${endName(id.slice(0, at))}`;
   };
-  /** One point's state in words, with why where it has no check outcomes to read. */
-  const pointText = (pt: CompliancePoint): string =>
-    pointWord(pt) + (pt.error ? ` — ${namingRangeEnds(pt.error, endNames)}` : '');
+  /** The one reason that every point of a condition gives where the engine ran none of them. */
+  const sharedReason = (r: ConditionRun): Line | undefined => {
+    if (r.result) return undefined;
+    const whys = r.points.map((pt) => pointLines(r, pt)[0]);
+    const [first] = whys;
+    return first && whys.every((l) => l && lineText(l) === lineText(first)) ? first : undefined;
+  };
+  /** One point's verdict, with why in a sentence. */
+  const pointText = (r: ConditionRun, pt: CompliancePoint): string => {
+    const [why] = pointLines(r, pt);
+    return `${capital(pointWord(pt))}.${why ? ` ${lineText(why)}` : ''}`;
+  };
   /** The compliance badge's tooltip: what compliance is, then every point that does not comply,
    *  has no answer or was not run, each named where it is. */
   const complianceTitle = $derived(
@@ -1285,17 +1303,17 @@
       CONTROL_HELP.compliance,
       ...runs.flatMap((r) =>
         r.points
-          .filter((pt) => pt.state !== 'complies')
-          .map((pt) => `${pointName(r.key, pt.rangeEnd)}: ${pointText(pt)}`),
+          .filter((pt) => pointState(pt) !== 'complies')
+          .map((pt) => `${pointName(r.key, pt.rangeEnd)}: ${pointText(r, pt)}`),
       ),
     ].join('\n\n'),
   );
   /** Where each check comes closest to failing, over every point measured — a column of the
    *  check rows whenever there is more than one point to read. */
 
-  /** How many points a check's worst value is taken over: those measured, not those that were
-   *  not run or gave no answer. */
-  const measuredCorners = $derived(agg.compliance.complies + agg.compliance.doesNotComply);
+  /** How many points a check's worst value is taken over: those whose margins were read, not those
+   *  that were not run or gave no answer. */
+  const measuredCorners = $derived(agg.marginPoints.read);
   const worstByCheck = $derived(hasCompliance ? worstPointByCheck(runs) : null);
 
   /** One condition's own answers, for the breakdown. Each is the run's own verdict beside its
@@ -1308,67 +1326,74 @@
   const designCell = (r: ConditionRun): string => (r.state !== 'evaluated' ? '' : sizedWords(r));
   /** The centre: the sized run answers feasibility in its own words, a held one compliance. */
   const centreCell = (r: ConditionRun): string => {
-    const at = r.points[0].state;
+    const at = pointState(r.points[0]);
     // The run's own verdict, in the core's words: the design's where it was sized there.
     const v = runVerdict(r);
     if (v) return `${lookOf(v).glyph} ${VERDICT_WORDS[v]}`;
     return `${POINT_MARK[at]} ${pointWord(r.points[0])}`;
   };
   /** How many of the row's corners comply — the design point and each range end, the same
-   *  corners the "corners checked" total counts — with the worst outcome's mark: the count
+   *  corners the count beside the selection holds — with the worst outcome's mark: the count
    *  before "corners comply", or '' where the row has no range ends. */
   const rowCornerCount = (r: ConditionRun): string => {
     if (r.points.length < 2) return '';
     const worst = (['does-not-comply', 'no-answer', 'not-run', 'complies'] as const).find((st) =>
-      r.points.some((e) => e.state === st),
+      r.points.some((e) => pointState(e) === st),
     )!;
-    const ok = r.points.filter((e) => e.state === 'complies').length;
+    const ok = r.points.filter((e) => pointState(e) === 'complies').length;
     return `${POINT_MARK[worst]} ${ok} of ${r.points.length}`;
   };
   /** The range cell's tooltip: each range end of the row, named, with its answer. */
   const rangeTitle = (r: ConditionRun): string =>
     r.points
       .slice(1)
-      .map((pt) => `${endName(pt.rangeEnd ?? '')}: ${pointText(pt)}`)
+      .map((pt) => `${endName(pt.rangeEnd ?? '')}: ${pointText(r, pt)}`)
       .join('\n');
   /** A row's verdict: the design's where it was sized there, else its centre's own. */
   const runVerdict = (r: ConditionRun): AnyVerdict | undefined =>
     r.design === 'sized' ? r.result?.verdict?.verdict : r.points[0].verdict?.verdict;
   const runClass = (r: ConditionRun): string => {
     const v = runVerdict(r);
-    return v ? VERDICT_CLASS[v] : POINT_CLASS[r.points[0].state];
+    return v ? VERDICT_CLASS[v] : POINT_CLASS[pointState(r.points[0])];
   };
   /** A condition as the corner table writes it: its corner, then its temperature. */
   const condCell = (key: ConditionKey): string => {
     const parts = Object.entries(key).map(([k, v]) => conditionPartText(k, v));
     return parts.length ? parts.join(CONDITION_SEP) : condText(key);
   };
-  /** The row's detail in one line, from the run's own records: the range end that fails worst or
-   *  has no answer, with its state, and what binds at the design point. The engine's full text
-   *  for the row (runDetail) is one click away. */
+  /** What a row reports: the check that binds at the design point, where its margin was read
+   *  there (pointCheck), and the range end that fails worst, else the first with no verdict that
+   *  passes. */
+  const rowPoints = (r: ConditionRun) => {
+    const ends = r.points
+      .map((pt, i) => ({ pt, at: pt.rangeEnd === undefined ? undefined : pointCheck(r, i) }))
+      .filter(({ pt }) => pt.rangeEnd !== undefined && pointState(pt) !== 'complies');
+    const failing = ends
+      .filter((e) => pointState(e.pt) === 'does-not-comply' && e.at)
+      .sort((x, y) => x.at!.marginPct - y.at!.marginPct);
+    return { centre: pointCheck(r, 0), end: failing[0] ?? ends[0] };
+  };
+  /** Whether a row's own point has no margin to report, so that the row gives the reason. */
+  const unread = (r: ConditionRun): boolean =>
+    pointState(r.points[0]) !== 'complies' && !pointCheck(r, 0);
+  /** The row's detail in one line. The verdict has its own cell, so a condition with no margin to
+   *  read gives its reason here, and any other gives its margins. The rest of the reason is one
+   *  click away (runDetail). */
   const runSummary = (r: ConditionRun): string => {
     if (r.design === 'sized' && loadContext(r.result?.verdict?.verdict))
       return `${capital(VERDICT_WORDS.undetermined)}${loadContext(r.result?.verdict?.verdict)}`;
-    // A run the engine started reads its centre's own word; one refused before it, not calculated.
-    if (r.state === 'not-evaluated' && r.points[0].state !== 'does-not-comply')
-      return r.result ? pointWord(r.points[0]) : POINT_TEXT['not-run'];
-    if (r.points[0].error) return pointWord(r.points[0]);
-    // Read as the checks table reads a margin: only where the centre was measured (pointCheck).
-    const b = pointCheck(r, 0);
-    const ends = r.points
-      .map((pt, i) => ({ pt, at: pt.rangeEnd === undefined ? undefined : pointCheck(r, i) }))
-      .filter(({ pt }) => pt.rangeEnd !== undefined && pt.state !== 'complies');
-    const failing = ends
-      .filter((e) => e.pt.state === 'does-not-comply' && e.at)
-      .sort((x, y) => x.at!.marginPct - y.at!.marginPct);
-    const end = failing[0] ?? ends[0];
+    if (unread(r)) {
+      const [why] = pointLines(r, r.points[0]);
+      return why ? lineText(why) : '';
+    }
+    const { centre, end } = rowPoints(r);
     const endText = end
-      ? `${endName(end.pt.rangeEnd ?? '')}: ${end.at && end.pt.state === 'does-not-comply' ? `${checkIdText(end.at.id)} ${pct(end.at.marginPct)}` : pointWord(end.pt)}`
+      ? `${endName(end.pt.rangeEnd ?? '')}: ${end.at && pointState(end.pt) === 'does-not-comply' ? `${checkIdText(end.at.id)} ${pct(end.at.marginPct)}` : pointWord(end.pt)}`
       : '';
-    const centre = b
-      ? `${end ? 'with its design values: ' : ''}${checkIdText(b.id)} ${pct(b.marginPct)}`
+    const centreText = centre
+      ? `${end ? 'with its design values: ' : ''}${checkIdText(centre.id)} ${pct(centre.marginPct)}`
       : '';
-    return [endText, centre].filter(Boolean).join(' · ');
+    return [endText, centreText].filter(Boolean).join(' · ');
   };
   /** The note a run that held the design carries for each device whose current it held as an
    *  ideal source (RangeEndReport / ConditionRun `assumedSource`): that device's givens name
@@ -1397,32 +1422,12 @@
           ...rowNoiseNotes(r),
         ]
       : rowNoiseNotes(r);
-  /** The one-line reason: what stopped a refused condition, else why its centre has no check to
-   *  read, else what binds (or is closest to binding) there, else the first range end that is
-   *  not complying. */
-  const runDetail = (r: ConditionRun): string => {
-    if (r.state === 'not-evaluated' && r.points[0].state !== 'does-not-comply')
-      return r.issues.map((i) => explainRef(namingRangeEnds(i.message, endNames))).join(' · ');
-    if (r.points[0].error) return namingRangeEnds(r.points[0].error, endNames);
-    // Read as the checks table reads a margin: only where the centre was measured (pointCheck).
-    const b = pointCheck(r, 0);
-    // The range end the row reports: the one failing worst, else the first without an answer —
-    // said with its own margin, so a number beside a corner's name is that corner's.
-    const ends = r.points
-      .map((pt, i) => ({ pt, i, at: pt.rangeEnd === undefined ? undefined : pointCheck(r, i) }))
-      .filter(({ pt }) => pt.rangeEnd !== undefined && pt.state !== 'complies');
-    const failing = ends
-      .filter((e) => e.pt.state === 'does-not-comply' && e.at)
-      .sort((x, y) => x.at!.marginPct - y.at!.marginPct);
-    const end = failing[0] ?? ends[0];
-    const endText = end
-      ? `${end.at ? `${checkIdText(end.at.id)} ${pct(end.at.marginPct)} at ` : ''}` +
-        `${endName(end.pt.rangeEnd ?? '')}: ${pointText(end.pt)}`
-      : '';
-    const centre = b
-      ? `${end ? 'with its design values: ' : ''}${checkIdText(b.id)} ${pct(b.marginPct)}`
-      : '';
-    return [endText, centre].filter(Boolean).join(' · ');
+  /** The rest of a row's reason, behind its "why": the detail and the fix of the condition's own
+   *  reason, or the whole reason of the range end that the row names with no margin. */
+  const runDetail = (r: ConditionRun): readonly Line[] => {
+    if (unread(r)) return pointLines(r, r.points[0]).slice(1);
+    const { end } = rowPoints(r);
+    return end && !end.at ? pointLines(r, end.pt) : [];
   };
 
   // ── The corner selection control. It edits the bench's one selection (bench.setCorners), so
@@ -1499,6 +1504,12 @@
     'does-not-comply': 'non-compliant',
     'no-answer': 'undetermined',
     'not-run': 'not-calculated',
+  };
+  /** The verdict a corner chip reads, which is how the count beside the badge counts the point: its
+   *  own word where it does not comply, so "no operating point" is said as such. */
+  const cornerVerdict = (pt: CompliancePoint | undefined): AnyVerdict | 'not-calculated' => {
+    const at = pt ? pointState(pt) : 'not-run';
+    return (at === 'does-not-comply' && pt?.verdict?.verdict) || POINT_WORD[at];
   };
   /** An operating axis's ends and its design value (`VDD at 1.62 V, 1.8 V (design) and 1.98 V`):
    *  an end typed as a number or as a param the engine does not solve reads that value; any other
@@ -3261,9 +3272,7 @@
   {#each openCorners as c (c.key)}<span class="sl" data-open-corner
       >At {c.where}, the result is {VERDICT_WORDS.undetermined}.</span
     >{#if c.why}<span class="sl" data-open-reason
-        >{#if typeof c.why === 'string'}{c.why}{:else}{@render line(
-            c.why,
-          )}{/if}{#if !endsSentence(c.why)}.{/if}</span
+        >{@render line(c.why)}{#if !endsSentence(c.why)}.{/if}</span
       >{/if}{/each}
 {/snippet}
 
@@ -3276,7 +3285,7 @@
   {#if w}worst {pct(w.marginPct)} at {worstAt(
       w.key,
       w.rangeEnd,
-    )}{:else if r.status === 'na' && r.detail}{r.detail}{:else if worstByCheck}—{/if}
+    )}{:else if r.status === 'na' && r.detail}{r.detail}{/if}
 {/snippet}
 
 {#snippet line(l: Line)}
@@ -3900,8 +3909,8 @@
        calculated before it stopped, said as such. -->
     {#if refRun && refRun.state === 'not-evaluated' && !refRun.result}
       <div class="snotev" data-not-evaluated={condLabel(refRun.key)}>
-        {#each refRun.issues as issue}
-          <p class="sissue">{explainRef(issue.message)}</p>
+        {#each pointLines(refRun, refRun.points[0]) as l, k (k)}
+          <p class="sissue">{@render line(l)}</p>
         {/each}
       </div>
     {/if}
@@ -4308,7 +4317,7 @@
                   </label>
                 {/each}
                 <span class="scount" data-corner-count
-                  >{cornerCount} {cornerCount === 1 ? 'corner' : 'corners'} checked</span
+                  >{cornerCount} {cornerCount === 1 ? 'corner' : 'corners'}</span
                 >
                 {#if leftOut.length}
                   <span class="scount" data-corner-left-out>{leftOut.join('; ')}</span>
@@ -4417,7 +4426,7 @@
                         >
                           <td role={ROLE.cell} class="name rsub" colspan="4"
                             ><span class="m req rrel">{@html checkRelationHtml(r)}</span
-                            >{#if worstByCheck || (r.status === 'na' && r.detail)}<span
+                            >{#if w || (r.status === 'na' && r.detail)}<span
                                 class="rsworst"
                                 class:neg={worstFails}
                                 title={worstByCheck ? CONTROL_HELP.worstAt : undefined}
@@ -4448,15 +4457,12 @@
             {#if res.rangeEnds?.length}
               <!-- The design point's entry reads the same point the compliance count reads. -->
               {@const dpt = refRun?.points[0]}
-              <!-- A centre with no answer whose design verdict is decided reads that verdict. -->
-              {@const dv = !dpt
-                ? 'not-calculated'
-                : dpt.state === 'no-answer' && dpt.verdict
-                  ? dpt.verdict.verdict
-                  : POINT_WORD[dpt.state]}
+              {@const dv = cornerVerdict(dpt)}
               {@const dlook = lookOf(dv === 'not-calculated' ? undefined : dv)}
               {@const dline =
-                dpt?.state === 'complies' ? undefined : dpt?.error ? undefined : reasonLines[0]}
+                !dpt || pointState(dpt) === 'complies'
+                  ? undefined
+                  : (reasonLines[0] ?? pointLines(refRun!, dpt)[0])}
               <!-- An advisory never decides a corner's verdict, but one that fails there is said beside
                  it, with the advisory check's mark, so "compliant" never hides it. -->
               <!-- Every corner chip reads one way: its verdict, then a "·" before the next segment. -->
@@ -4491,9 +4497,7 @@
                       >· blocks {[...missingDevices, ...missingTypes]
                         .flatMap((m) => m.blocks)
                         .join(', ')}</i
-                    >{:else if dline}<i>{@render line(dline)}</i>{:else if dpt?.error}<i
-                      >{dpt.error}</i
-                    >{/if}
+                    >{:else if dline}<i>· {@render line(dline)}</i>{/if}
                 </span>
                 {#each res.rangeEnds as e (e.name)}
                   {@const lines = rangeEndLines(e)}
@@ -4517,8 +4521,9 @@
                         e.checks,
                       )}{/if}
                     {endName(e.name)}{#if rangeEndMark(e)}&nbsp;{rangeEndMark(e)}{/if}
-                    {#if v === 'compliant'}<i>{rangeEndSolved(e)}</i>{:else if lines.length}<i
-                        >{@render line(v ? lines[0] : unnamedEnd(lowerLead(lines[0]), e.name))}</i
+                    {#if v === 'compliant'}{#if rangeEndSolved(e)}<i>· {rangeEndSolved(e)}</i
+                        >{/if}{:else if lines.length}<i
+                        >· {@render line(v ? lines[0] : unnamedEnd(lowerLead(lines[0]), e.name))}</i
                       >{/if}
                   </span>
                 {/each}
@@ -4527,10 +4532,15 @@
                  them all: each other condition's, grouped under it, in the words of its own run. -->
               {#if runs.length > 1}
                 {#each runs.filter((r) => !refKey || !sameCondition(r.key, refKey)) as r (conditionKeyId(r.key))}
+                  {@const shared = sharedReason(r)}
                   <div class="sedges" data-corners-at={condLabel(r.key)}>
                     <span class="glabel">at {condText(r.key)}</span>
+                    {#if shared}<span class="sshared" data-shared-reason
+                        >{@render line(shared)}</span
+                      >{/if}
                     {#each r.points as pt (pt.rangeEnd ?? '')}
-                      {@const w = POINT_WORD[pt.state]}
+                      {@const w = cornerVerdict(pt)}
+                      {@const [why] = pointLines(r, pt)}
                       {@const lk = lookOf(w === 'not-calculated' ? undefined : w)}
                       <span
                         class="sedge"
@@ -4549,7 +4559,7 @@
                         {pt.rangeEnd !== undefined
                           ? endName(pt.rangeEnd)
                           : designPointName(r.result?.values ?? {})}
-                        {#if pt.error}<i>{namingRangeEnds(pt.error, endNames)}</i>{/if}
+                        {#if why && !shared}<i>· {@render line(why)}</i>{/if}
                       </span>
                     {/each}
                   </div>
@@ -4602,10 +4612,11 @@
                               >{/if}corners comply{/if}</td
                         >{/if}
                       <td role={ROLE.cell} class="ccd"
-                        >{#if notes.length}≈&nbsp;{/if}{summary}{#if (detail && detail !== summary) || notes.length}
+                        >{#if notes.length}≈&nbsp;{/if}{summary}{#if detail.length || notes.length}
                           <details class="swhy cwhy">
                             <summary>why</summary>
-                            {#each [detail, ...notes].filter(Boolean) as d, k (k)}<p>{d}</p>{/each}
+                            {#each detail as l, k (k)}<p>{@render line(l)}</p>{/each}
+                            {#each notes as d, k (k)}<p>{d}</p>{/each}
                           </details>{/if}</td
                       >
                     </tr>
@@ -5388,6 +5399,16 @@
     color: var(--muted);
   }
   .simposedat {
+    font-size: var(--head);
+    color: var(--muted);
+  }
+  /* The count of corners can be longer than a narrow panel is wide, so it wraps. */
+  .compb {
+    height: auto;
+    min-height: var(--h-chip);
+    white-space: normal;
+  }
+  .sshared {
     font-size: var(--head);
     color: var(--muted);
   }

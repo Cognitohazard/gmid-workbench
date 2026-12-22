@@ -2149,7 +2149,6 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
     const runs = runConditions(follower([-0.5, 0.8], { VG: 0.4 }), device, [tt], () => undefined);
     expect(runs[0].points[0]).toEqual({
       state: 'no-answer',
-      error: message,
       verdict: runs[0].result?.verdict,
     });
     expect(runs[0].result?.verdict?.verdict).toBe('undetermined');
