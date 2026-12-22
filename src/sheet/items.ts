@@ -1514,8 +1514,17 @@ export function standingFindings(
   const both = (a: QAWarning, b: QAWarning): boolean => {
     if (a.rule !== 'sheet-provide-coverage' || a.symbol === undefined) return false;
     if (a.symbol !== b.symbol || above(a) !== above(b)) return false;
-    const kind = b.rule === 'sheet-undeclared' ? itemOf(b)?.kind : undefined;
-    return b.rule === 'sheet-structure' || kind === 'value' || kind === 'requirement';
+    if (b.rule === 'sheet-structure') return true;
+    const item = b.rule === 'sheet-undeclared' ? itemOf(b) : undefined;
+    // The text of a check can name two values, one for each side, so each needs its own finding.
+    return (
+      (item?.kind === 'value' || item?.kind === 'requirement') &&
+      undefinedNamesIn(item).every(
+        (n) =>
+          n === undefined ||
+          pre.some((p) => p.rule === a.rule && p.symbol === n && above(p) === above(a)),
+      )
+    );
   };
   // Where that name leaves the whole design open, the finding of the sheet tells it, together with
   // what else the gate found, and validation's is left out.

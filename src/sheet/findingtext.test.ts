@@ -834,6 +834,20 @@ describe('the verdict over a block that cannot be read', () => {
     expect(tellsFinding(other, r.items!, said[0])).toBe(false);
   });
 
+  it('keeps each name that a check reads and nothing defines', () => {
+    const run = (rhs: string): string[] => {
+      const doc = cloneDoc(sheet('stages/cascode-cs-amp.json'));
+      doc.checks.push({ id: 'extra', kind: 'spec', lhs: 'cb__qq', op: '>=', rhs });
+      return runSheet(doc, table, undefined, REFS)
+        .warnings.filter((w) => /cb__qq|nothing_z|load__qq/.test(w.message))
+        .map((w) => w.rule);
+    };
+    // Only the finding of the check names the right side, which no block could provide.
+    expect(run('nothing_z')).toEqual(['sheet-provide-coverage', 'sheet-undeclared']);
+    // Each side is a value that a block does not provide, so each has its own finding.
+    expect(run('load__qq')).toEqual(['sheet-provide-coverage', 'sheet-provide-coverage']);
+  });
+
   it('tells a loop that sets a node voltage twice in the text of the sheet', () => {
     const doc: SheetDoc = {
       title: 'two on a loop',
