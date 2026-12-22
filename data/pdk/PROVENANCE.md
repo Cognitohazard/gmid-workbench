@@ -41,7 +41,10 @@ Each table is a full grid over:
   then the coarser step to the supply: 0.2 V for sky130, VDD/12 for gf180mcu (0.275 V
   for the 3.3 V devices, 0.5 V for the 6 V ones). Negative for PMOS.
 - **`vsb`:** 0, 0.3, 0.6 and 0.9 V.
-- **`L`:** per device, from its minimum length to 2 µm.
+- **`L`:** 5 to 15 lengths per device, from its minimum length to 2 µm. The lists are in
+  `tools/gen_gmid.py`. The PDK models are fitted in bins of length, and a quantity bends at
+  the edge between two bins. The lengths are placed where the error between stored lengths
+  was largest, so they are closest together below 0.6 µm on the sky130 1.8 V devices.
 
 **Noise.** `sth` and `sfl` come from a single-frequency ngspice noise analysis at 1 Hz at
 every grid point: the squares of the device's channel thermal-noise and flicker-noise
@@ -85,4 +88,4 @@ noise analyses (rather than being the original files) also satisfies Apache-2.0 
   caveat carries through to data derived from it.
 
 First generated 2026-06-30 with ngspice-42; regenerated with ngspice-42 to add the noise
-columns and the 25 mV drain-voltage steps.
+columns, the 25 mV drain-voltage steps and more lengths.
