@@ -113,7 +113,7 @@
     failsBrief,
     tightestBrief,
     findingLines,
-    findingMessage,
+    tellsFinding,
     holdWaitsOn,
     parentSaysWhy,
     checkLabelOf,
@@ -375,21 +375,29 @@
       ? `${message} — user/${held.name} is in your library but not offered: its stored copy could not be read whole (${(held.lost ?? []).join(', ')})`
       : message;
   };
-  /** The findings that the verdict and its "why" tell in full (toldInFull), in the words of their
-   *  items. Over several conditions the verdict line has no "why", so it tells none of them. */
-  const toldFindings = $derived.by((): ReadonlySet<string> => {
+  /** The findings that the verdict and its "why" tell in full (toldInFull, tellsFinding). Over
+   *  several conditions the verdict line has no "why", so it tells none of them. */
+  const toldFindings = $derived.by((): ReadonlySet<QAWarning> => {
+    const items = result?.items ?? [];
     const failed = multi ? [] : (shownVerdict?.failed ?? []);
-    const items = failed.filter(toldInFull).map((f) => itemAt(result?.items, f));
-    return new Set(
-      items.flatMap((i) =>
-        i ? [findingMessage(describeItem(i, [], { list: result?.items }))] : [],
-      ),
-    );
+    const told = failed.filter(toldInFull).flatMap((f) => itemAt(items, f) ?? []);
+    return new Set(allWarn.filter((w) => told.some((i) => tellsFinding(i, items, w))));
   });
-  /** Whether a warning sits with the notes and not in the banner: the verdict tells it, or it says
-   *  how much waits on a finding. */
+  /** Whether the load prompt names the block that a warning is about, with what to load or to bind
+   *  it to. */
+  const isPrompted = (w: QAWarning): boolean => {
+    if (w.rule !== 'sheet-block' || firstRun || !w.location) return false;
+    const { location } = w;
+    return (
+      missingDevices.some((m) => m.blocks.includes(location)) ||
+      missingTypes.some((m) => m.blocks.includes(location)) ||
+      unchosenTypes.some((m) => m.blocks.includes(location))
+    );
+  };
+  /** Whether a warning sits with the notes and not in the banner: the verdict or the load prompt
+   *  tells it, or it says how much waits on a finding. */
   const isRestated = (w: QAWarning): boolean =>
-    w.rule === 'sheet-follow-on' || toldFindings.has(w.message);
+    w.rule === 'sheet-follow-on' || toldFindings.has(w) || isPrompted(w);
   const restatedWarnings = $derived(
     allWarn.filter(isRestated).map((w) => explainRef(namingRangeEnds(w.message, endNames))),
   );
@@ -407,22 +415,27 @@
   /** Warnings that say the same thing of several blocks, folded into one line that names every
    *  block: the same rule and the same words once the block's name is taken out. A line that opens
    *  on the block ("block "ld" names no device…") opens on all of them ("blocks "ldr" and "ld":
-   *  each names no device…"); any other names the others after it. */
+   *  each names no device…", "Blocks ldr and ld are not calculated…"); any other names the others
+   *  after it. */
   function foldByBlock(ws: readonly { message: string; rule: string; location?: string }[]) {
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- grouping scratch, discarded on return
     const groups = new Map<string, { first: string; names: string[] }>();
     for (const w of ws) {
-      const quoted = w.location !== undefined ? `"${w.location}"` : undefined;
-      const key =
-        quoted && w.message.includes(quoted)
-          ? `${w.rule}|${w.message.split(quoted).join('\u0000')}`
-          : `${w.rule}|${w.message}|${groups.size}`;
+      const opening = `Block ${w.location} is `;
+      const named = w.message.startsWith(opening) ? opening : `"${w.location}"`;
+      const about = w.location !== undefined && w.message.includes(named);
+      const key = about
+        ? `${w.rule}|${w.message.split(named).join('\u0000')}`
+        : `${w.rule}|${w.message}|${groups.size}`;
       const g = groups.get(key) ?? { first: w.message, names: [] };
-      if (quoted && w.message.includes(quoted)) g.names.push(w.location as string);
+      if (about) g.names.push(w.location as string);
       groups.set(key, g);
     }
     return [...groups.values()].map(({ first, names }) => {
       if (names.length < 2) return first;
+      const opening = `Block ${names[0]} is `;
+      if (first.startsWith(opening))
+        return `Blocks ${andWords(names)} are ${first.slice(opening.length)}`;
       const lead = `block "${names[0]}" `;
       const all = andWords(names.map((n) => `"${n}"`));
       return first.startsWith(lead)
@@ -435,8 +448,9 @@
   // range end is the circuit behaving as drawn, not a fault — and an author claiming that range
   // should still see it. So is a device read as n-channel because its sheet declares no polarity:
   // a default the result rests on, said where it is taken. Their own quiet line, in the core's
-  // words. The blocks bound by their channel type follow them (boundGroups), one line per device.
-  const INFO_RULES = new Set(['sheet-range', 'sheet-polarity']);
+  // words. So is a comparison that the wiring check left out. The blocks bound by their channel type
+  // follow them (boundGroups), one line per device.
+  const INFO_RULES = new Set(['sheet-range', 'sheet-polarity', 'sheet-nodes']);
   const rangeNotes = $derived(
     allWarn
       .filter((w) => w.severity === 'info' && INFO_RULES.has(w.rule))
@@ -1314,13 +1328,21 @@
       ? !!checkedCentre && pointState(checkedCentre) === 'does-not-comply'
       : agg.feasibility === 'infeasible',
   );
+  /** Whether a clean wiring check left out a comparison of placements, of this sheet or of a block
+   *  that runs its own check: placements at different voltages are a finding, so one of a clean
+   *  report that is not shown to share its point was not compared. */
+  const partlyChecked = (r: Pick<SheetBlockReport, 'nodes' | 'blocks'>): boolean =>
+    !!r.nodes?.placements.some((p) => !p.shared) || !!r.blocks?.some(partlyChecked);
   /** The DC wiring check's verdict on the run shown, in a few words and the badge's class — none
    *  for a sheet that says it is not a circuit or names no wiring (see NodesReport.state). */
   const wiring = $derived.by((): { text: string; cls: string } | null => {
     const n = result?.nodes;
     if (!n || n.state === 'not-applicable') return null;
     if (n.state === 'not-evaluated') return { text: 'wiring not checked', cls: 'skip' };
-    if (n.state === 'checked-clean') return { text: 'wiring clean', cls: 'ok' };
+    if (n.state === 'checked-clean')
+      return partlyChecked({ nodes: n, blocks: result?.blocks })
+        ? { text: 'wiring partly checked', cls: 'skip' }
+        : { text: 'wiring clean', cls: 'ok' };
     return {
       text: `${n.findings} wiring ${n.findings === 1 ? 'finding' : 'findings'}`,
       cls: 'warn',
@@ -2716,7 +2738,8 @@
       `# ${feasText}${refKey && !multi ? ` · at ${condText(refKey)}` : ''}`,
       ...runCaveats(result, rr.doc).sentences.map((c) => `# rests on: ${c}`),
       ...(unscaled.length ? [`# at w0, not scaled: ${unscaled.join(', ')}`] : []),
-      ...warnLines.map((w) => `# warning: ${w}`),
+      // The text has no "why" and no load prompt, so it lists what the banner leaves to them.
+      ...[...warnLines, ...restatedWarnings].map((w) => `# warning: ${w}`),
       ...rangeNotes.map((n) => `# note: ${n}`),
       ...boundGroups.map((g) => `# note: ${boundNote(g)}`),
       ...errorNotes.map((n) => `# note: ${n}`),
@@ -5466,7 +5489,8 @@
                     <td class="wname">{group.join(', ')}</td>
                     <td class="wlevel">—</td>
                     <td class="wvia"
-                      >not determined: no node the sheet holds reaches {group.length === 1
+                      >not determined: neither ground nor an imposed voltage reaches {group.length ===
+                      1
                         ? 'it'
                         : 'them'}</td
                     >

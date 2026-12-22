@@ -883,12 +883,12 @@ group('the texts of a finding with no item of its own', () => {
         { problem: 'one-terminal', wires: ['lone'] },
         [
           'Only one terminal names node lone.',
-          'A node joins two terminals or more, or the sheet holds its voltage, or it is a port.',
+          'A node joins two terminals or more, or the sheet imposes its voltage, or it is a port.',
         ],
       ],
       [
         { problem: 'level-unnamed', wires: ['zz'] },
-        ['The sheet holds the voltage of node zz, but no terminal, component or port names zz.'],
+        ['The sheet imposes a voltage on node zz, but no terminal, component or port names it.'],
       ],
       [
         { problem: 'unwired', devices: ['givens', 'tail'] },
@@ -980,11 +980,11 @@ group('the texts of a finding with no item of its own', () => {
         },
         [
           'The sheet cannot impose V_out_dc on node out.',
-          'V_out_dc is marked assumed, and a node voltage the sheet holds cannot read an assumed value.',
+          'V_out_dc is marked assumed, and an imposed node voltage cannot read an assumed value.',
           'The node voltage reads V_tail, which the engine solves, so it is derived.',
           'The node voltage reads V_s, which the engine calculates again in a corner check, so it is derived.',
           'Hold the gate node of transistor casc at the expression of its hold.',
-          'k has no mark, and a node voltage the sheet holds reads only values marked independent.',
+          'k has no mark, and an imposed node voltage reads only values marked independent.',
           'nope names nothing on the sheet.',
           'qa and qb read each other, so the node voltage never gives a number.',
           'qa, qb and qc read each other in a loop, so the node voltage never gives a number.',
@@ -1794,7 +1794,7 @@ group('the texts that name the value a field holds', () => {
         }),
       ).lines.slice(1);
     expect(net({ problem: 'level-refused', wires: ['vinp'], level: 'CM_dc + V_tail' })).toEqual([
-      'The sheet holds node vinp at CM_dc + V_tail, but a node voltage can read only numbers, specs and choices.',
+      'The sheet imposes CM_dc + V_tail on node vinp, but a node voltage can read only numbers, specs and choices.',
     ]);
     expect(net({ problem: 'level-gate', wires: ['x'], devices: ['ld'], level: 'vg' })).toEqual([
       'The sheet cannot impose vg on node x, because that value is an ideal bias for the gate of transistor ld only.',

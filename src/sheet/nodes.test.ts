@@ -21,6 +21,7 @@ import {
   unwiredDevices,
   wiringRefusal,
   type WalkRelation,
+  volts,
 } from './nodes';
 import { cornerCheckDoc } from './coverage';
 import { REFS, sheet, table as libraryTable, twoWayVgs } from './library.fixtures';
@@ -348,6 +349,9 @@ const vgsOf = (r: SheetResult, name: string): number =>
 const idOf = (r: SheetResult, name: string): number =>
   r.blocks!.find((b) => b.name === name)!.sizing!.id;
 
+/** A voltage difference under a volt, as the loop warning gives it. */
+const millivolts = (v: number): string => `${Number((v * 1e3).toPrecision(4))}\u00a0mV`;
+
 describe('the inverter with a held input: both gate claims, and the rank count', () => {
   it('reports the two loops through the shared gate with both claims, and the output balance as an identity', () => {
     // Worked on the canonical tree (from gnd): the chord levels.in reads V_in - n.vgs, the chord
@@ -361,13 +365,20 @@ describe('the inverter with a held input: both gate claims, and the rank count',
     expect(chords.find((c) => c.relation === 'p.gs')!.residual).toBeCloseTo(vn + vp - 1.8, 12);
     expect(chords.find((c) => c.relation === 'p.ds')!.residual).toBeCloseTo(0, 12);
     expect(r.nodes!.state).toBe('checked-with-findings');
-    // Both claims, each with what it reads along: no value is chosen for the shared gate's partner.
+    // Both claims of the loop that misses by the most, each with what it reads along: no value is
+    // chosen for the shared gate's partner. The other loop is counted, with the statement that both
+    // read. The loop through the output closes, so the message leaves out its devices' vds.
     const [raised] = nodesWarnings(r);
-    expect(raised.message).toContain('levels.in holds in at 0.7\u00a0V, while gnd, n.gs put it at');
-    expect(raised.message).toContain('p.gs states V(in) - V(vdd) =');
     expect(raised.message).toContain(
-      'Imposed gnd at 0\u00a0V, in at 0.7\u00a0V, vdd at 1.8\u00a0V, disputed by levels.in, p.gs',
+      `The gate-source voltage of transistor p puts node in ${volts(vp)} below node vdd. ` +
+        `The imposed voltage of node vdd and the gate-source voltage of transistor n put it ` +
+        `${volts(1.8 - vn)} below. The difference is ${millivolts(1.8 - vn - vp)}, ` +
+        `and the limit is 10\u00a0mV. 1 more loop does not close. ` +
+        `The gate-source voltage of transistor n is in both loops. ` +
+        `Derive one of these voltages from the others, `,
     );
+    expect(raised.message).not.toMatch(/drain-source|disputed/);
+    expect(raised.message).toMatch(/Derive one of these voltages from the others, or .*\.$/);
     expect(r.nodes!.tainted).toEqual(['out']);
   });
 
@@ -509,7 +520,9 @@ describe('the source follower: an ideal bias, a held drain, a derived source', (
     expect(chords.find((c) => c.relation === 'm.ds')!.residual).toBeCloseTo(0, 12);
     const [raised] = nodesWarnings(r);
     expect(raised.message).toContain(
-      `m.gs states V(in) - V(out) = ${Number(vgs.toPrecision(4))}\u00a0V, while gnd, levels.in, m.bs put it at 0.5\u00a0V`,
+      `The gate-source voltage of transistor m puts node in ${millivolts(vgs)} above node out. ` +
+        `The imposed voltage of node in and the source-body voltage of that device put it ` +
+        `500\u00a0mV above.`,
     );
     expect(r.nodes!.levels.out).toBeUndefined();
     expect(r.nodes!.tainted).toEqual(['out']);
@@ -1003,8 +1016,29 @@ describe('placements of one sizing', () => {
     const r = runSheet(doc, t);
     expect(r.nodes!.placements[0]).toMatchObject({ device: 'm', shared: false });
     expect(r.nodes!.placements[0].reason).toContain('no trusted voltage');
-    expect(nodesWarnings(r).some((w) => w.message.startsWith('the wiring does not close'))).toBe(
+    // The comparison that did not run is said, and is no finding against the wiring.
+    const said = r.warnings.filter((w) => w.rule === 'sheet-nodes');
+    expect(said.filter((w) => w.severity === 'info').map((w) => w.message)).toEqual([
+      'The wiring check does not compare the placements of transistor m, because the wiring ' +
+        'reaches node t only through a loop that does not close. Correct that loop first.',
+    ]);
+    expect(r.nodes!.findings).toBe(said.filter((w) => w.severity !== 'info').length);
+    expect(nodesWarnings(r).some((w) => w.message.startsWith('The wiring does not close'))).toBe(
       true,
+    );
+  });
+
+  it('says that both terminals of a voltage are on one node, where the sheet still gives it a voltage', () => {
+    const doc = withEstimate(
+      pair({ d: 't', g: 'i2', s: 't', b: 'gnd' }, { i1: 'V_cm', i2: 'V_cm', o1: 'V_o', o2: 'V_o' }),
+    );
+    const r = runSheet(doc, t);
+    const said = nodesWarnings(r).find((w) => w.message.startsWith('The wiring does not close'));
+    expect(said?.message).toContain(
+      'The drain and the source of transistor m are both on node t, but its drain-source voltage is ',
+    );
+    expect(said?.message).toMatch(
+      /Correct the nodes, or the drain-source voltage of transistor m at placement 1\.$/,
     );
   });
 
@@ -1536,7 +1570,10 @@ describe('what the check raises, counted once', () => {
     };
     const r = evaluateSheet(doc, t);
     expect(r.nodes!.floating).toEqual([['p', 'q', 'r']]);
-    expect(nodesWarnings(r).some((w) => w.message.startsWith('nodes p, q, r float'))).toBe(true);
+    expect(nodesWarnings(r).map((w) => w.message)).toContain(
+      'Nodes p, q and r float, because neither ground nor an imposed voltage reaches them. Impose a ' +
+        'voltage on one of them, or connect one to a node that has a voltage.',
+    );
   });
 
   it('does not walk a run with no answer: a device that did not size leaves no design to check', () => {

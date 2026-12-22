@@ -10,6 +10,7 @@ import {
   formatQuantity,
   sheetFormat,
   sheetRefusal,
+  inWordsOfCause,
   validateSheet,
   type SheetDoc,
   type SheetRefIndex,
@@ -191,7 +192,9 @@ export function importSheetJSON(filename: string, text: string): string | null {
   // sheet" (parseable expressions, resolvable names, sane givens). Fail closed on
   // errors at the door — a broken sheet in the library would otherwise resolve into
   // every document that references it.
-  const bad = validateSheet(doc).filter((w) => w.severity === 'error');
+  const bad = validateSheet(doc)
+    .filter((w) => w.severity === 'error')
+    .map((w) => inWordsOfCause(w, doc));
   if (bad.length) {
     const others = bad.length - 1;
     return (

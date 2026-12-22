@@ -41,12 +41,13 @@ import {
   rowReason,
   structureMessage,
   structureProblems,
-  textOf,
+  validationText,
   waitingLines,
 } from './describe';
 import {
   failsCause,
   holdWaitsOn,
+  pointerTo,
   endEntryNotWellFormed,
   sizedVerdictOf,
   sheetVerdictOf,
@@ -63,6 +64,7 @@ import {
   type Item,
   type ItemKind,
   type ItemRef,
+  type UnevaluableAt,
   type WithheldOn,
 } from './states';
 
@@ -100,7 +102,7 @@ const onOf = (items: readonly Item[], ref: ItemRef): WithheldOn => {
   const hit = items.find(
     (i) => i.kind === ref.kind && i.name === ref.name && i.path.join('.') === ref.path.join('.'),
   );
-  return { ...ref, cause: hit?.status === 'failed' ? hit.cause.kind : 'cannot-evaluate' };
+  return hit?.status === 'failed' ? pointerTo(hit) : { ...ref, cause: 'cannot-evaluate' };
 };
 
 /** The search items a failed solve leaves: each param a failure names, failed with its cause — or,
@@ -527,7 +529,7 @@ function readerOf(
   };
   const dependency = (i: Item): WithheldOn =>
     i.status === 'failed'
-      ? { kind: i.kind, path: i.path, name: i.name, cause: i.cause.kind }
+      ? pointerTo(i)
       : i.status === 'withheld' && i.on[0]
         ? i.on[0]
         : { kind: i.kind, path: i.path, name: i.name, cause: 'cannot-evaluate' };
@@ -618,9 +620,7 @@ export function noValueOn(items: readonly Item[], name: string): WithheldOn | un
       .map((l) => first(open('device'), [l]) ?? first(open('sheet'), [l]))
       .find((i) => i);
   if (item?.status === 'withheld') return item.on[0];
-  return item?.status === 'failed'
-    ? { kind: item.kind, path: item.path, name: item.name, cause: item.cause.kind }
-    : undefined;
+  return item?.status === 'failed' ? pointerTo(item) : undefined;
 }
 
 /** The list with each of this sheet's withheld items, and each of its blocks' own sheet items,
@@ -658,8 +658,9 @@ const onWhatHoldsWait = (items: readonly Item[]): Item[] => {
  *  item that is itself withheld stays failed, since that item may be waiting on this very search. */
 function onWhatStoppedIt(i: Item, list: readonly Item[]): Item {
   if (i.kind !== 'search' || i.status !== 'failed' || i.cause.kind !== 'cannot-evaluate') return i;
-  const at = i.cause.data.unevaluable?.at.where;
-  const by = at && at !== 'one-point' ? i.cause.data.by : undefined;
+  const at = i.cause.data.unevaluable?.at;
+  const by =
+    at && at.where !== 'one-point' ? (unloadedAtEach(at, list) ?? i.cause.data.by) : undefined;
   // A requirement stops nothing from evaluating: a search is never withheld on one.
   if (!by || by.kind === 'requirement') return i;
   const target = list.find(
@@ -671,9 +672,25 @@ function onWhatStoppedIt(i: Item, list: readonly Item[]): Item {
     path: i.path,
     name: i.name,
     status: 'withheld',
-    on: [{ kind: target.kind, path: target.path, name: target.name, cause: target.cause.kind }],
+    on: [pointerTo(target)],
   };
 }
+
+/** The first block with no table that fails at every value a search tried, in a range where nothing
+ *  evaluates. No trial value changes it, so it is what stops the search, whatever else fails at one
+ *  of the values. */
+const unloadedAtEach = (at: UnevaluableAt, list: readonly Item[]): ItemRef | undefined =>
+  at.where === 'nowhere' && at.points.length
+    ? list.find(
+        (x) =>
+          x.status === 'failed' &&
+          x.cause.kind === 'not-read' &&
+          x.cause.data.device !== undefined &&
+          at.points.every((p) =>
+            p.failed?.some((f) => f.ref.kind === x.kind && fullName(f.ref) === fullName(x)),
+          ),
+      )
+    : undefined;
 
 const resolveIn = (items: readonly Item[]): Item[] =>
   items.map((i) =>
@@ -702,7 +719,7 @@ function resolveOn(items: readonly Item[], o: WithheldOn, depth = 0): WithheldOn
   const hit = hits.find((i) => i.status === 'failed') ?? hits[0];
   if (!hit) return o;
   const ref = { kind: hit.kind, path: hit.path, name: hit.name };
-  if (hit.status === 'failed') return { ...ref, cause: hit.cause.kind };
+  if (hit.status === 'failed') return pointerTo(hit);
   // A withheld item: what it waits on, resolved in turn, as the parent names it. A chain is
   // followed as far as the list goes, never round a loop.
   if (hit.status === 'withheld' && hit.on[0] && fullName(hit.on[0]) !== name) {
@@ -725,8 +742,7 @@ function resolveOn(items: readonly Item[], o: WithheldOn, depth = 0): WithheldOn
         i.path.length >= hit.path.length &&
         hit.path.every((p, k) => i.path[k] === p),
     );
-    if (inside && inside.status === 'failed')
-      return { kind: inside.kind, path: inside.path, name: inside.name, cause: inside.cause.kind };
+    if (inside && inside.status === 'failed') return pointerTo(inside);
   }
   return o.frame !== undefined ? o : { ...ref, cause: o.cause };
 }
@@ -1126,9 +1142,19 @@ const decisionCause = (
  * never reaches here; a rule whose errors already have their item is covered where it is raised.
  */
 export const FINDING_CAUSES: Readonly<Record<string, FindingRead>> = {
-  'sheet-format': (w, _ref, stage) => ({
+  // A key that the format does not read is on what holds it: the sheet, a block or a param.
+  'sheet-format': (w, ref, stage) => ({
     kind: 'not-read',
-    data: { why: 'format', where: w.location ?? '', message: w.message, ...stage },
+    data: {
+      why: 'format',
+      where: w.location ?? '',
+      message: w.message,
+      ...fieldOf(w),
+      ...(entryOf(w) && (ref.kind !== 'sheet' || ref.path.length)
+        ? { entry: ref.kind === 'sheet' ? ('block' as const) : ('param' as const) }
+        : {}),
+      ...stage,
+    },
   }),
   'sheet-ref': (w, _ref, stage) => ({
     kind: 'not-read',
@@ -1173,6 +1199,7 @@ export const FINDING_CAUSES: Readonly<Record<string, FindingRead>> = {
     const finding: NetlistAbout = n ?? {
       problem: 'other',
       ...(w.location ? { where: w.location } : {}),
+      said: w.message,
     };
     return {
       kind: 'not-determined',
@@ -1389,6 +1416,29 @@ const ITEM_RULE: Readonly<Record<ItemKind, string>> = {
 /** The rules of the findings that say why an item failed: those, and the structure gate's. */
 const TELLS_ITEM: ReadonlySet<string> = new Set([...SAID_BY_ITEM, 'sheet-structure']);
 
+/** The names that a failed item's text says nothing defines. */
+function undefinedNamesIn(item: Item): readonly (string | undefined)[] {
+  if (item.status !== 'failed') return [];
+  const { cause } = item;
+  if (cause.kind === 'not-determined')
+    return (cause.data.structure ?? []).flatMap((p) => (p.why === 'unresolved' ? p.names : []));
+  if (cause.kind === 'cannot-evaluate' && cause.data.why === 'not-defined')
+    return [cause.data.name, cause.data.sides?.lhs, cause.data.sides?.rhs];
+  return [];
+}
+
+/** Whether the text of a failed item tells a finding of the same list in full: it holds the words
+ *  of the finding, or it names the value that the finding says a block does not provide. */
+export function tellsFinding(item: Item, items: readonly Item[], w: QAWarning): boolean {
+  if (findingMessage(describe(item, [], { list: items })).includes(w.message)) return true;
+  return (
+    w.rule === 'sheet-provide-coverage' &&
+    w.symbol !== undefined &&
+    (w.location ?? '').split('.').slice(0, -1).join('.') === item.path.join('.') &&
+    undefinedNamesIn(item).includes(w.symbol)
+  );
+}
+
 /** The findings of a run that stand on their own, in the words of the item each one is about: those
  *  of its validation (`pre`) that its evaluation does not repeat, then those of its evaluation. One
  *  that says why an item waiting on another was not calculated follows from that other, and so does
@@ -1429,12 +1479,19 @@ export function standingFindings(
       error: prior?.error === true || w.severity === 'error',
     });
   }
+  // What validation found, in the words of its cause. The evaluation that refuses the same entry
+  // raises the same message, and takes the same words, so the list has the finding once.
+  const found = pre.map((w) => inWordsOfCause(w, doc));
+  const inThoseWords = (w: QAWarning): QAWarning => {
+    const k = pre.findIndex((p) => p.message === w.message);
+    return k < 0 ? w : { ...w, message: found[k].message };
+  };
   const own = warnings.flatMap((w) => {
     if (followed(w)) return [];
     const { cause: _cause, ...rest } = w;
     const item = SAID_BY_ITEM.has(w.rule) && !isNote(w) ? itemOf(w) : undefined;
     const words = item && said.get(item);
-    if (!words) return [rest];
+    if (!words) return [inThoseWords(rest)];
     if (words.first !== w) return [];
     return [
       {
@@ -1450,14 +1507,39 @@ export function standingFindings(
       w.severity === 'error' ? (followed(w) ?? []).map((r) => [key(r), byKey.get(key(r))]) : [],
     ),
   );
+  // A value that a block does not provide: validation names the block and what reads the value. The
+  // structure gate, and the evaluation of an equation or a check, find the same of the same name, so
+  // validation's finding stands for them.
+  const above = (w: QAWarning): string => (w.location ?? '').split('.').slice(0, -1).join('.');
+  const both = (a: QAWarning, b: QAWarning): boolean => {
+    if (a.rule !== 'sheet-provide-coverage' || a.symbol === undefined) return false;
+    if (a.symbol !== b.symbol || above(a) !== above(b)) return false;
+    if (b.rule === 'sheet-structure') return true;
+    const item = b.rule === 'sheet-undeclared' ? itemOf(b) : undefined;
+    // The text of a check can name two values, one for each side, so each needs its own finding.
+    return (
+      (item?.kind === 'value' || item?.kind === 'requirement') &&
+      undefinedNamesIn(item).every(
+        (n) =>
+          n === undefined ||
+          pre.some((p) => p.rule === a.rule && p.symbol === n && above(p) === above(a)),
+      )
+    );
+  };
+  // Where that name leaves the whole design open, the finding of the sheet tells it, together with
+  // what else the gate found, and validation's is left out.
+  const toldBySheet = (w: QAWarning): boolean =>
+    own.some((o) => {
+      const item = o.rule === 'sheet-solve' ? itemOf(o) : undefined;
+      return item?.kind === 'sheet' && tellsFinding(item, items, w);
+    });
+  const tellsRoot = (w: QAWarning): boolean => TELLS_ITEM.has(w.rule) && roots.has(keyOf(w));
   const listed = [
-    ...withoutRestated(
-      pre.map((w) => inWordsOfCause(w, doc)),
-      own,
-    ),
-    ...own,
+    ...withoutRestated(found, own).filter((w) => !toldBySheet(w)),
+    ...own.filter((w) => !pre.some((p) => both(p, w))),
   ].map((w): QAWarning =>
-    w.severity === 'warning' && TELLS_ITEM.has(w.rule) && roots.has(keyOf(w))
+    w.severity === 'warning' &&
+    (tellsRoot(w) || own.some((o) => both(w, o) && (o.severity === 'error' || tellsRoot(o))))
       ? { ...w, severity: 'error' }
       : w,
   );
@@ -1482,19 +1564,21 @@ export function standingFindings(
  *  not defined. */
 const isNote = (w: QAWarning): boolean => w.severity !== 'error' && w.rule !== 'sheet-undeclared';
 
-/** A validation finding in the words of its cause, where it says which field of an entry is wrong
- *  and how, or that a device states no drain voltage; any other finding as validation wrote it. */
-function inWordsOfCause(w: QAWarning, doc: SheetDoc): QAWarning {
-  if (w.about?.kind !== 'entry') return w;
+/** A validation finding in the words of its cause, where its data say what is wrong and how, or that
+ *  a device states no drain voltage; any other finding as validation wrote it. A reader with no run
+ *  to look at, such as the import of a file, reads a finding through this function too. */
+export function inWordsOfCause(w: QAWarning, doc: SheetDoc): QAWarning {
   const ref = aboutRef(doc, w) ?? locate(doc, w.location);
-  if (w.about.problem === 'no-drain')
+  if (w.about?.kind === 'entry' && w.about.problem === 'no-drain')
     return { ...w, message: gapsMessage([{ axis: 'vds' }], false, false, ref) };
   if (w.severity !== 'error') return w;
   const covered = FINDING_CAUSES[w.rule] === 'covered' ? UNCOVERED[w.rule] : undefined;
-  const cause = covered?.(w, ref, stageOf('validation')) ?? findingCause(w, ref, 'validation');
-  return cause.kind === 'not-read' && cause.data.field
-    ? { ...w, message: findingMessage(textOf(cause, ref)) }
-    : w;
+  const cause = withStatements(
+    covered?.(w, ref, stageOf('validation')) ?? findingCause(w, ref, 'validation'),
+    doc,
+  );
+  const message = validationText(cause, ref);
+  return message === undefined ? w : { ...w, message };
 }
 
 /**
@@ -1571,9 +1655,8 @@ export function aboutTheSheet(doc: SheetDoc | undefined, w: QAWarning): boolean 
  *  solved. */
 export function notCalculated(design: readonly Item[]): Item[] {
   const on: WithheldOn[] = design.flatMap((i): WithheldOn[] => {
-    const ref = { kind: i.kind, path: i.path, name: i.name };
     return i.status === 'failed' && i.cause.kind !== 'fails'
-      ? [{ ...ref, frame: 'design', cause: i.cause.kind }]
+      ? [{ ...pointerTo(i), frame: 'design' }]
       : [];
   });
   return [{ kind: 'sheet', path: [], name: '', status: 'withheld', on }];

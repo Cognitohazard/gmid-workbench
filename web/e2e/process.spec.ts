@@ -237,7 +237,7 @@ test('a value outside the new tables turns amber; a missing polarity leaves bloc
   // The engine's message names that device the way the app names a device, never by its stored
   // key.
   await expect(
-    sp.getByText(/block "ldr": device "pmos_demo · demo_c" has no table loaded/).first(),
+    sp.getByText('Load pmos_demo · demo_c: blocks ldr and ld are sized on it.').first(),
   ).toBeVisible();
   expect(await sp.innerText()).not.toContain('family:');
   // A block's device label is read whole: the box is at least as wide as the name it shows, at

@@ -189,7 +189,7 @@ export interface EntryAbout {
  *  pair of quantities that does not size a device; givens that state no drain voltage; a flag that
  *  is not true or false; a region that is not saturation, triode or none; a region on a device that
  *  is diode-connected; a name that belongs to a check the engine adds; a name that two entries
- *  have. */
+ *  have; a key that no sheet format reads; a key that only a later format than the sheet's reads. */
 export type EntryProblem =
   | 'duplicate'
   | 'not-a-number'
@@ -208,7 +208,9 @@ export type EntryProblem =
   | 'flag'
   | 'region'
   | 'diode'
-  | 'reserved';
+  | 'reserved'
+  | 'earlier-key'
+  | 'later-key';
 
 /** The problems of the netlist check that name the wires or devices they are about. */
 export type NetlistProblem =
@@ -242,8 +244,10 @@ export interface NetlistAbout {
   readonly diodeFlag?: boolean;
   /** For a level the sheet gives a wire that cannot hold it: the level, as written. */
   readonly level?: string;
-  /** For a problem that names no wire or device (`other`): where its finding is located. */
+  /** For a problem that names no wire or device (`other`): where its finding is located, and what
+   *  the finding says. */
   readonly where?: string;
+  readonly said?: string;
   /** For a placement that is not well formed: which fault it is (PlacementFault). */
   readonly placement?: PlacementFault;
   /** For a level the sheet gives a wire that cannot hold it: why, one entry for each reason. */

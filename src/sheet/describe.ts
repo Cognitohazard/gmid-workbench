@@ -13,6 +13,7 @@ import {
   AXES_LOCATION,
   FORMAT_VERSION,
   SIMPLIFICATION_NAMES,
+  splitProvide,
   type CheckOp,
   type SimplificationName,
   type SimplificationRead,
@@ -46,7 +47,7 @@ import type {
   Verdict,
   WithheldOn,
 } from './states';
-import { holdWaitsOn, rootsFirst, verdictOf } from './states';
+import { holdWaitsOn, pointerTo, rootsFirst, verdictOf } from './states';
 import { incompleteOn } from './states';
 import type { StructureFinding, StructureProblem } from './gate';
 import type { NoNumber } from './nonumber';
@@ -331,7 +332,8 @@ export interface FindingText {
 }
 
 /** The lines of a finding's text that advise a change. A finding that names its fix gives its text
- *  without them as `body`, so a reader that shows the fix reads the advice once. */
+ *  without them, and without a line that is the fix, as `body`, so a reader that shows the fix reads
+ *  the advice once. */
 const ADVICE = new WeakSet<Line>();
 const advice = (l: Line): Line => {
   ADVICE.add(l);
@@ -356,7 +358,9 @@ export const findingLines = (f: FindingText): readonly Line[] =>
 export const findingMessage = (f: FindingText): string => findingLines(f).map(lineText).join(' ');
 
 const finding = (name: string, segments: readonly Line[], fix?: Line): FindingText => {
-  const body = fix ? segments.filter((l) => !ADVICE.has(l)) : segments;
+  const body = fix
+    ? segments.filter((l) => !ADVICE.has(l) && lineText(l) !== lineText(fix))
+    : segments;
   return {
     name,
     segments,
@@ -470,14 +474,18 @@ const itemName = (r: ItemRef): Line => {
 
 /** The first letter of a sentence made capital where the engine's own word opens it ("Transistor in",
  *  "The device"); a name from the sheet keeps the case the sheet writes it in. */
-export const upperFirst = (l: Line): Line => {
+export const upperFirst = (l: Line): Line =>
+  l[0]?.kind === 'text' && /^(the|transistor|block|neither|no|more) /.test(l[0].text)
+    ? capitalized(l)
+    : l;
+
+/** A line with its first letter a capital, whatever the word. A name that opens it stays as it is
+ *  written. */
+const capitalized = (l: Line): Line => {
   const [first, ...rest] = l;
-  if (first?.kind !== 'text' || !/^(the|transistor|block|neither|no|more) /.test(first.text))
-    return l;
-  return [
-    { kind: 'text', text: first.text.charAt(0).toUpperCase() + first.text.slice(1) },
-    ...rest,
-  ];
+  return first?.kind === 'text'
+    ? [{ kind: 'text', text: first.text.charAt(0).toUpperCase() + first.text.slice(1) }, ...rest]
+    : l;
 };
 
 /** Whether a side is a single name, which a sentence can quote; a longer expression is named by
@@ -1188,6 +1196,7 @@ function notReadText(d: NotReadData): Line[] {
       ),
     ];
   const where = d.where.replace(/"/g, '');
+  if (d.why === 'format' && d.field) return keyLines(keyHolder(d), d.field);
   const reason =
     d.why === 'format'
       ? d.declared !== undefined
@@ -1212,6 +1221,25 @@ function notReadText(d: NotReadData): Line[] {
       ? [t`This app reads format version ${String(FORMAT_VERSION)} and sheets with no version.`]
       : [];
   return [t`The engine cannot read the sheet.`, reason, ...reads];
+}
+
+/** What holds a key that the format of the sheet does not read: a block, a param or the sheet. */
+const keyHolder = (d: NotReadData): Line =>
+  d.entry === 'block'
+    ? t`block ${nm(d.where)}`
+    : d.entry === 'param'
+      ? [nm(d.where)]
+      : t`the sheet`;
+
+/** A key that the format of the sheet does not read. */
+function keyLines(holder: Line, f: NonNullable<NotReadData['field']>): Line[] {
+  const [key, two] = [nm(f.name), String(FORMAT_VERSION)];
+  return f.problem === 'earlier-key'
+    ? [t`${holder} has the key ${key}, and no sheet format reads it.`]
+    : [
+        t`${holder} has the key ${key}, and only format version ${two} reads it.`,
+        t`The sheet gives no format version.`,
+      ];
 }
 
 /** What is wrong with one entry of the sheet, as far as its rule's finding says. The finding does
@@ -1279,6 +1307,38 @@ export const entryReason = (c: Cause): Line | undefined => {
   const said = upperFirst(t`${c.data.message}`);
   return /[.!?]$/.test(c.data.message) ? said : t`${said}.`;
 };
+
+/** The message of a validation finding from the text of its cause: what is wrong, then the fix,
+ *  without the line that says only what kind of finding it is. `ref` is the item it is about, and
+ *  the text opens with the block that holds it where no line names that block. Undefined where the
+ *  cause holds no data on the problem, so its text says less than the validation does. */
+export function validationText(c: Cause, ref: ItemRef): string | undefined {
+  const told =
+    c.kind === 'not-read'
+      ? c.data.field !== undefined
+      : c.kind === 'not-determined' &&
+        (c.data.why === 'netlist'
+          ? !!c.data.netlist?.length
+          : c.data.why === 'decision-missing'
+            ? !!c.data.sizes?.length
+            : c.data.why === 'decision-twice'
+              ? !!c.data.statements?.length
+              : c.data.why === 'range-missing');
+  if (!told) return undefined;
+  const lines = findingLines(textOf(c, ref)).filter((l) => !SETTING.has(l));
+  const at = ref.path.join('.');
+  const named = lines.some(
+    (l) =>
+      l.some((s) => s.kind === 'name' && (s.text === at || s.text.startsWith(`${at}.`))) ||
+      lineText(l).startsWith(`Block ${at}: `),
+  );
+  return [
+    ...(at && !named ? [t`The problem is in block ${blockSegment(ref.path)}.`] : []),
+    ...lines,
+  ]
+    .map(lineText)
+    .join(' ');
+}
 
 /** The names a finding about a device's pair of quantities holds. */
 const pairOf = (f: NonNullable<NotReadData['field']>): string[] =>
@@ -1555,7 +1615,17 @@ function notDeterminedText(d: NotDeterminedData, ref?: ItemRef): Line[] {
         return selectorLead(d.netlist[0], ref?.path ?? []);
       // Each finding of the netlist check gives its own lines, in the order raised.
       if (d.netlist?.length)
-        return [head, ...distinctLines(d.netlist.flatMap((n) => netlistLines(n, ref?.path ?? [])))];
+        return [
+          head,
+          ...distinctLines(
+            d.netlist.flatMap((n) => {
+              const lines = netlistLines(n, ref?.path ?? []);
+              // One finding has its fix as the fix of the item; several have each its own here.
+              const fix = d.netlist!.length > 1 ? netlistFix(n, ref?.path ?? []) : undefined;
+              return fix ? [...lines, fix] : lines;
+            }),
+          ),
+        ];
       return [
         head,
         d.names.length
@@ -1577,6 +1647,21 @@ export const structureMessage = (fs: readonly StructureFinding[]): string =>
 export const structureProblems = (fs: readonly StructureFinding[]): StructureProblem[] =>
   fs.map((f) => ({ ...f, fix: lineText(upperFirst(structureFix(f))) }));
 
+/** What gives a value to names that the sheet does not define, as the start of a sentence. A name
+ *  that is read from a block, such as `load__gm`, is defined only by a value the block provides. */
+const defineLine = (ns: readonly string[]): Line => {
+  const own = ns.filter((n) => !splitProvide(n));
+  return capitalized(
+    andLines([
+      ...(own.length ? [t`define ${andLines(own.map((n) => [nm(n)]))}`] : []),
+      ...ns.flatMap((n) => {
+        const from = splitProvide(n);
+        return from ? [t`provide ${nm(from[1])} from a block named ${nm(from[0])}`] : [];
+      }),
+    ]),
+  );
+};
+
 /** What the designer does to remove one problem of the structure gate. */
 function structureFix(f: StructureFinding): Line {
   const names = (ns: readonly string[], join: 'and' | 'or'): Line =>
@@ -1587,9 +1672,9 @@ function structureFix(f: StructureFinding): Line {
     );
   switch (f.why) {
     case 'unresolved':
-      return f.column
-        ? t`Define ${names(f.names, 'and')}, change ${names(f.relations, 'or')}, or evaluate on a table with a column of that name.`
-        : t`Define ${names(f.names, 'and')}, or change ${names(f.relations, 'or')}.`;
+      return f.column && !f.names.some(splitProvide)
+        ? t`${defineLine(f.names)}, change ${names(f.relations, 'or')}, or evaluate on a table with a column of that name.`
+        : t`${defineLine(f.names)}, or change ${names(f.relations, 'or')}.`;
     case 'over':
       return f.relations.length > 1
         ? t`Remove one of the relations of ${names(f.relations, 'and')}, or write it in terms of a value only it reads.`
@@ -1677,11 +1762,11 @@ function netlistLines(n: NetlistAbout, at: readonly string[] = []): Line[] {
     case 'one-terminal':
       return [
         t`Only one terminal names node ${wire}.`,
-        t`A node joins two terminals or more, or the sheet holds its voltage, or it is a port.`,
+        t`A node joins two terminals or more, or the sheet imposes its voltage, or it is a port.`,
       ];
     case 'level-unnamed':
       return [
-        t`The sheet holds the voltage of node ${wire}, but no terminal, component or port names ${wire}.`,
+        t`The sheet imposes a voltage on node ${wire}, but no terminal, component or port names it.`,
       ];
     case 'unwired':
       return [t`The sheet names no nodes for ${andLines(parts)}.`];
@@ -1702,13 +1787,19 @@ function netlistLines(n: NetlistAbout, at: readonly string[] = []): Line[] {
             ...refusedLines(n.refused),
           ]
         : [
-            t`The sheet holds node ${wire} at ${ex(n.level ?? '')}, but a node voltage can read only numbers, specs and choices.`,
+            t`The sheet imposes ${ex(n.level ?? '')} on node ${wire}, but a node voltage can read only numbers, specs and choices.`,
           ];
     case 'level-gate':
       return [
         t`The sheet cannot impose ${ex(n.level ?? '')} on node ${wire}, because that value is an ideal bias for the gate of ${part} only.`,
       ];
     case 'other':
+      // Its clauses, each as a sentence.
+      if (n.said)
+        return n.said
+          .replace(/"/g, '')
+          .split(/ — |; /)
+          .map((c) => capitalized(t`${c.trim()}${/[.!?]$/.test(c.trim()) ? '' : '.'}`));
       return n.where
         ? [t`The netlist check reports a problem at ${nm(n.where.replace(/"/g, ''))}.`]
         : [t`The netlist check reports a problem in the wiring of the sheet.`];
@@ -1763,9 +1854,36 @@ function selectorLead(n: NetlistAbout, at: readonly string[]): Line[] {
   ];
 }
 
-/** The change that resolves one finding of the netlist check about a selector. */
-function selectorFix(n: NetlistAbout, at: readonly string[] = []): Line | undefined {
-  if (n.problem !== 'selector') return undefined;
+/** The change that resolves one finding of the netlist check, where its data name one. */
+function netlistFix(n: NetlistAbout, at: readonly string[] = []): Line | undefined {
+  const wire = nm(n.wires?.[0] ?? '');
+  switch (n.problem) {
+    case 'short':
+      return t`Put the drain and the source on different nodes.`;
+    case 'wire-name':
+      return t`Rename node ${wire}.`;
+    case 'one-terminal':
+      return t`Correct the name ${wire}, or connect a second terminal to the node.`;
+    case 'level-unnamed':
+      return t`Correct the name ${wire}, or remove its voltage.`;
+    case 'unwired':
+      return t`Give each transistor its nodes, or declare that the sheet is not a circuit.`;
+    case 'diode-flag':
+      return t`Remove the diode flag, because the nodes give the connection.`;
+    case 'level-gate':
+      return LEVEL_FIX;
+    case 'selector':
+      return selectorFix(n, at);
+    default:
+      return undefined;
+  }
+}
+
+/** What may set the voltage that a sheet imposes on a node. */
+const LEVEL_FIX = t`Write the node voltage as a number, or from values marked independent.`;
+
+/** The change that resolves a selector its tables contradict. */
+function selectorFix(n: NetlistAbout, at: readonly string[]): Line | undefined {
   const s = nm(n.param ?? '');
   if (n.tables && new Set(n.tables.map((x) => x.sign)).size > 1)
     return t`Size the devices that read ${s} on tables of one convention, or give each its own selector.`;
@@ -1781,9 +1899,7 @@ function selectorFix(n: NetlistAbout, at: readonly string[] = []): Line | undefi
 function refusedLines(rs: readonly LevelRefusal[]): Line[] {
   const lines = rs.flatMap(refusalLines);
   const onlyHeld = rs.every((r) => r.reason === 'class' && r.cls === 'hold' && r.device);
-  return onlyHeld
-    ? lines
-    : [...lines, t`Write the node voltage as a number, or from values marked independent.`];
+  return onlyHeld ? lines : [...lines, LEVEL_FIX];
 }
 
 /** One reason a level cannot hold a wire, as the clause after "because". */
@@ -1821,7 +1937,7 @@ function refusalLines(r: LevelRefusal): Line[] {
       switch (r.cls) {
         case 'assumed':
           return [
-            t`${nm(r.name)} is marked assumed, and a node voltage the sheet holds cannot read an assumed value.`,
+            t`${nm(r.name)} is marked assumed, and an imposed node voltage cannot read an assumed value.`,
           ];
         case 'solved':
           return [
@@ -1837,7 +1953,7 @@ function refusalLines(r: LevelRefusal): Line[] {
           ];
         case 'unclassified':
           return [
-            t`${nm(r.name)} has no mark, and a node voltage the sheet holds reads only values marked independent.`,
+            t`${nm(r.name)} has no mark, and an imposed node voltage reads only values marked independent.`,
           ];
       }
       break;
@@ -2514,9 +2630,17 @@ const unevaluableFix = (at: UnevaluableAt): Line | undefined => {
 function notReadFix(d: NotReadData): Line | undefined {
   if (d.device) return UNRESOLVED_TEXT[d.device.problem](nm(d.device.name), d.device.candidates)[1];
   const where = d.where.replace(/"/g, '');
-  // A sheet in a format this app does not read: whether a newer app or a damaged file wrote it,
-  // the data do not say, so no change is named.
-  if (d.why === 'format') return undefined;
+  if (d.why === 'format')
+    switch (d.field?.problem) {
+      case 'earlier-key':
+        return t`Write the nodes of ${keyHolder(d)} under the key ${nm('nodes')}, and remove ${nm(d.field.name)}.`;
+      case 'later-key':
+        return t`Set the key ${nm('formatVersion')} of the sheet to ${String(FORMAT_VERSION)}.`;
+      // A sheet in a format this app does not read: whether a newer app or a damaged file wrote
+      // it, the data do not say, so no change is named.
+      default:
+        return undefined;
+    }
   if (d.why === 'reference')
     return where
       ? t`Change the reference of block ${nm(where)} to a sheet that the library holds.`
@@ -2547,6 +2671,15 @@ function notReadFix(d: NotReadData): Line | undefined {
   if (d.entry === 'param' && f.problem === 'not-a-number')
     return t`Give ${n} a number as its ${PARAM_FIELD[f.name] ?? f.name}.`;
   if (f.problem === 'sign') return t`Set ${n} to +1 or −1.`;
+  if ((d.entry === 'range-end' || d.entry === 'block') && f.key !== undefined)
+    switch (f.problem) {
+      case 'unknown-name':
+        return t`Correct the name ${nm(f.key)}, or remove it from ${d.entry === 'block' ? t`block ${n}` : t`range end ${n}`}.`;
+      case 'solved':
+        return t`Remove ${nm(f.key)} from range end ${n}.`;
+      case 'syntax':
+        return t`Correct the expression of ${nm(f.key)}.`;
+    }
   if (d.entry === 'check' && f.problem === 'operator')
     return t`Give check ${n} one of these three comparisons.`;
   if (d.entry === 'check' && f.problem === 'duplicate')
@@ -2578,9 +2711,8 @@ function notDeterminedFix(d: NotDeterminedData, at: readonly string[] = []): Lin
         ? t`Move the search range of ${nm(r.name)} inside ${spanText(r.wires[0], r.wires[1], r.unit)}.`
         : undefined;
     }
-    // A selector is the one netlist finding whose data name its change.
     case 'netlist':
-      return d.netlist?.length === 1 ? selectorFix(d.netlist[0], at) : undefined;
+      return d.netlist?.length === 1 ? netlistFix(d.netlist[0], at) : undefined;
     case 'loop':
     case 'operating-range':
       return undefined;
@@ -2619,7 +2751,7 @@ function cannotEvaluateFix(d: CannotEvaluateData, ref?: ItemRef): Line | undefin
     if (d.why === 'no-sweep' || d.why === 'no-bias')
       return gapsFix(d.gaps ?? gapsNamed(d.name), d.why);
     if (d.given && d.why === 'not-defined')
-      return t`Define ${nm(d.name)}, or change ${nm(d.given.quantity)} of ${subject}.`;
+      return t`${defineLine([d.name])}, or change ${nm(d.given.quantity)} of ${subject}.`;
     if (d.given && d.why === 'syntax')
       return t`Correct the syntax of ${nm(d.given.quantity)} of ${subject}.`;
     if (d.given && d.why === 'no-column')
@@ -2646,17 +2778,17 @@ function cannotEvaluateFix(d: CannotEvaluateData, ref?: ItemRef): Line | undefin
   if (d.rangeEnd && d.why === 'syntax')
     return t`Correct the expression that range end ${nm(d.rangeEnd.name)} sets ${nm(d.rangeEnd.param)} to.`;
   if (d.rangeEnd && d.why === 'not-defined')
-    return t`Define ${nm(d.name)}, or change the expression that range end ${nm(d.rangeEnd.name)} sets ${nm(d.rangeEnd.param)} to.`;
+    return t`${defineLine([d.name])}, or change the expression that range end ${nm(d.rangeEnd.name)} sets ${nm(d.rangeEnd.param)} to.`;
   if (d.region?.byDefault && d.region.missing === 'vdsat')
     return t`Load a table that holds a column for ${nm('vdsat')}, or set ${nm('region')} of ${regionPart(ref)} to none.`;
   if (d.rangeEnd || d.region) return undefined;
   if (d.sides && (d.sides.lhs || d.sides.rhs)) {
     const undefinedNames = [d.sides.lhs, d.sides.rhs].filter((n): n is string => !!n);
-    return t`Define ${andLines(undefinedNames.map((n) => [nm(n)]))}, or change ${subject}.`;
+    return t`${defineLine(undefinedNames)}, or change ${subject}.`;
   }
   switch (d.why) {
     case 'not-defined':
-      return t`Define ${nm(d.name)}, or change ${subject}.`;
+      return t`${defineLine([d.name])}, or change ${subject}.`;
     case 'syntax':
       return d.side && d.side !== 'both'
         ? t`Correct the ${SIDE_WORD[d.side]} side of check ${subject}.`
@@ -2679,15 +2811,45 @@ const parentGivesNo = (inputs: readonly string[] | undefined): Line =>
     ? t`its parent sheet gives it no value for ${andLines(inputs.map((n) => [nm(n)]))}`
     : t`its parent sheet gives it no value`;
 
+/** Why a block, or the sheet's own device where there is none, has no table to size on, and what to
+ *  do: the message of the evaluation. */
+export const noTableMessage = (
+  block: string | undefined,
+  d: Omit<NonNullable<NotReadData['device']>, 'binding'>,
+): string => {
+  const [why, fix] = UNRESOLVED_TEXT[d.problem](nm(d.name), d.candidates);
+  const what =
+    block === undefined
+      ? t`The device of this sheet is not sized`
+      : t`Block ${nm(block)} is not calculated`;
+  return lineText(t`${what}, because ${why}. ${fix}`);
+};
+
+/** The clause of an item whose device gives no table to size it on. */
+const noTableClause = (why: UnresolvedDevice, n: Line): Line => {
+  switch (why) {
+    case 'not-loaded':
+    case 'not-at-condition':
+    case 'no-type':
+      return t`${n} has no table`;
+    case 'ambiguous':
+      return t`${n} has more than one table for the condition`;
+    case 'unchosen':
+      return t`${n} names no device, and more than one is loaded`;
+    case 'incompatible':
+      return t`the tables of ${n} do not sweep the same axes`;
+  }
+};
+
 /** The clause a withheld item's sentence gives for the failed item it depends on: one for each
  *  cause, so the not-proved cause never reads as a proof. */
 export function withheldClause(r: WithheldOn): Line {
   if (r.frame === 'parent') return parentGivesNo(r.inputs);
-  if (r.frame === 'design')
-    return withheldClause({ kind: r.kind, path: r.path, name: r.name, cause: r.cause });
+  if (r.frame === 'design') return withheldClause({ ...r, frame: undefined });
   const n = itemName(r);
   switch (r.cause) {
     case 'not-read':
+      if (r.device) return noTableClause(r.device, n);
       return r.kind !== 'sheet'
         ? t`the engine cannot read ${n}`
         : r.path.length
@@ -2797,8 +2959,8 @@ export function designLine(i: Item): Line {
     const specific = describe(i).segments[1];
     if (specific) return t`At the design point, ${lowerFirst(specific)}`;
   }
-  const kind = i.status === 'failed' ? i.cause.kind : 'cannot-evaluate';
-  return t`At the design point, ${withheldClause({ ...ref, cause: kind })}.`;
+  const on = i.status === 'failed' ? pointerTo(i) : { ...ref, cause: 'cannot-evaluate' as const };
+  return t`At the design point, ${withheldClause(on)}.`;
 }
 
 /** The lines of a range end the engine does not calculate. With the design point's list: the reason,
@@ -2841,8 +3003,7 @@ export function waitingLines(items: readonly Item[]): Line[] {
     // A block waits on its parent in the parent's words; counted here, it waits on the same item
     // as everything else that does, where the pointer says which.
     const [on] = i.on;
-    const { kind, path, name, cause } = on;
-    const reason = withheldClause(cause ? ({ kind, path, name, cause } as WithheldOn) : on);
+    const reason = withheldClause(on.cause ? { ...on, frame: undefined } : on);
     const key = lineText(reason);
     const g = byReason.get(key) ?? { reason, counts: new Map<string, number>() };
     const word = COUNTED[i.kind][1];
@@ -3004,8 +3165,7 @@ const failedClause = (f: ItemRef & { readonly cause: Cause; readonly end?: strin
     ? t`the entry of range end ${nm(f.end)} is not well formed`
     : f.cause.kind === 'not-determined' && f.cause.data.why === 'range-missing'
       ? t`${andLines(f.cause.data.names.map((n) => [nm(n)]))}${f.path.length ? t` in block ${blockSegment(f.path)}` : ''} ${f.cause.data.names.length > 1 ? 'have' : 'has'} no range to search`
-      : (selectorClause(f.cause) ??
-        withheldClause({ kind: f.kind, path: f.path, name: f.name, cause: f.cause.kind }));
+      : (selectorClause(f.cause) ?? withheldClause(pointerTo(f)));
 
 /** The failed items that say why a sample has no design (SampleStop), the cause of the others first:
  *  a hold that waits on another of them says nothing of its own. */
@@ -3542,7 +3702,7 @@ export function simplifiedText(r: SimplifiedReport, opts: { tables?: boolean } =
   for (const i of r.items) {
     if (i.status !== 'failed') continue;
     const ref = { kind: i.kind, path: i.path, name: i.name };
-    lines.push(t`${withheldClause({ ...ref, cause: i.cause.kind })} on the simplified circuit.`);
+    lines.push(t`${withheldClause(pointerTo(i))} on the simplified circuit.`);
     lines.push(...textOf(i.cause, ref).segments);
     // A proof on this circuit is about this circuit: the full circuit keeps couplings it drops.
     if (i.cause.kind === 'no-solution')

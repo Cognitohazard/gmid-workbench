@@ -9,6 +9,7 @@
 
 import type { LevelRefusal, QAWarning } from '../types';
 import { compileExpr } from '../derive';
+import { andList } from '../units';
 import { displayConversion } from '../units/display';
 import { checkUnit } from './labels';
 import { CONSTANTS } from '../constants';
@@ -386,14 +387,25 @@ function provideCoverage(doc: SheetDoc): QAWarning[] {
       const block = blocks.get(blockName);
       if (block && !block.doc) continue; // ref-only: its provides are unknown until resolution
       reported.add(name);
+      const reads = (x: unknown): boolean => typeof x === 'string' && namesOf(x).includes(name);
+      const readers = [
+        ...doc.equations.filter((e) => reads(e.expr)).map((e) => e.name),
+        ...doc.checks.filter((c) => reads(c.lhs) || reads(c.rhs)).map((c) => c.id),
+        ...doc.params
+          .filter((p) => solvedDeps(p).includes(name) || (holds(p) && reads(p.hold)))
+          .map((p) => p.name),
+      ];
+      const who = readers.length ? andList(readers) : 'The sheet';
+      const read = `${who} ${readers.length > 1 ? 'read' : 'reads'} ${name}`;
+      const change = readers.length ? `change ${andList(readers)}` : `change what reads ${name}`;
       out.push({
         rule: 'sheet-provide-coverage',
         severity: 'warning',
         message: block
-          ? `an expression reads "${name}", which block "${blockName}" does not provide — a block ` +
-            `exposes only the scalars its provides name, so this resolves to no value`
-          : `an expression reads "${name}", but no block is named "${blockName}" — the name ` +
-            `resolves to no value`,
+          ? `${read}, and block ${blockName} does not provide ${split[1]}. ` +
+            `Add ${split[1]} to the values that ${blockName} provides, or ${change}.`
+          : `${read}, and the sheet has no block named ${blockName}. ` +
+            `Correct the name of the block, or ${change}.`,
         location: blockName,
         symbol: name,
       });
@@ -975,6 +987,23 @@ export function exprRoots(
   };
   for (const [name, r] of inDocumentOrder(levels, roots)) out.roots[classOf(r.p)].push(name);
   return out;
+}
+
+/** The blocks and devices that the relation of the solved param `name` of the top level reads, by
+ *  their paths: directly, or through the other solved params that it reads. */
+export function devicesReadBy(doc: SheetDoc, name: string): ReadonlySet<string> {
+  const devices = new Set<string>();
+  const params = [name];
+  // Each solved param that a relation reads joins the list that this loop goes through.
+  for (const residual of params) {
+    const p = doc.params.find((x) => x.name === residual);
+    const relation = p && solvedRelation(p);
+    if (!relation) continue;
+    const reads = exprRoots(doc, '', `(${relation.lhs}) - (${relation.rhs})`, { residual });
+    for (const d of reads.crossings.device) devices.add(d);
+    for (const q of reads.constraints) if (!params.includes(q)) params.push(q);
+  }
+  return devices;
 }
 
 /** What one expression rests on, for deciding where it may be written (see exprProvenance). Every

@@ -42,16 +42,6 @@ export type UnresolvedDevice =
   /** The same, where several are: the designer binds it to one (`candidates`). */
   | 'unchosen';
 
-/** How the engine says, in a block's message, why its device gives no table. */
-export const UNRESOLVED_WORDS: Record<UnresolvedDevice, string> = {
-  'not-loaded': 'has no table loaded',
-  'not-at-condition': 'has no table loaded at this condition',
-  ambiguous: 'has more than one table that claims this condition',
-  incompatible: 'has tables that do not sweep the same axes',
-  'no-type': 'no device of that type is loaded',
-  unchosen: 'several devices of that type are loaded; bind it to one',
-};
-
 /** A sheet that could not be read: an unknown format, a reference that does not resolve, a field
  *  that is malformed. `message` is the reading code's own sentence (see describe.ts). */
 export interface NotReadData {
@@ -571,9 +561,14 @@ export type Status =
 
 export type Item = ItemRef & Status;
 
-/** A failed item a withheld one depends on, with the kind of its cause. */
+/** A failed item a withheld one depends on, with the kind of its cause, and with why its device
+ *  gives no table where that is the cause (NotReadData.device). */
 export type WithheldOn =
-  | (ItemRef & { readonly cause: CauseName; readonly frame?: undefined })
+  | (ItemRef & {
+      readonly cause: CauseName;
+      readonly device?: UnresolvedDevice;
+      readonly frame?: undefined;
+    })
   /** An item of the parent sheet, named as the parent names it: a block that is not evaluated
    *  waits on what its parent did not give it. Its cause is read in the parent's list, which
    *  resolves the reference; the block's own list carries none. */
@@ -589,7 +584,22 @@ export type WithheldOn =
   | (ItemRef & {
       readonly frame: 'design';
       readonly cause: CauseName;
+      readonly device?: UnresolvedDevice;
     });
+
+/** The pointer that an item waiting on a failed one keeps. */
+export const pointerTo = (
+  f: ItemRef & { readonly cause: Cause },
+): ItemRef & { readonly cause: CauseName; readonly device?: UnresolvedDevice } => {
+  const device = f.cause.kind === 'not-read' ? f.cause.data.device?.problem : undefined;
+  return {
+    kind: f.kind,
+    path: f.path,
+    name: f.name,
+    cause: f.cause.kind,
+    ...(device ? { device } : {}),
+  };
+};
 
 // ── Mapping today's search outcomes to causes, in one place ───────────────────────────────────
 

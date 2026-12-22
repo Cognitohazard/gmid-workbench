@@ -1833,7 +1833,8 @@ test('design sheet: a sweep that stops on an error is named, and the message goe
   await expect(said).toHaveText(
     /The sweep stopped on an error in the app: “out of memory”\. Change a value or reload the page to run it again\.$/,
   );
-  await expect(sp.locator('[data-warnings]')).not.toContainText('stopped on an error');
+  // The load prompt tells what this sheet waits on, so the sheet can have no warnings at all.
+  await expect(sp.locator('[data-warnings]', { hasText: 'stopped on an error' })).toHaveCount(0);
   await expect(sp.locator('[data-sweeping]')).toHaveCount(0);
   await expect(sp.locator('[data-busy]')).toHaveCount(0);
   // It is asked for once: the failure does not start it again.
@@ -2097,7 +2098,7 @@ test('design sheet: an imported netlist survives import and reload (still checke
   await expect(
     page.locator('.sheet .pwarn', { hasText: 'The wiring sets a node voltage' }),
   ).toHaveCount(1);
-  const warn = page.locator('.sheet .pwarn', { hasText: 'the wiring does not close' });
+  const warn = page.locator('.sheet .pwarn', { hasText: 'The wiring does not close' });
   await expect(warn).toContainText('does not close');
   // The wiring check's verdict sits beside the feasibility badge: one finding, the loop.
   await expect(page.locator('.sheet [data-wiring]')).toHaveText('1 wiring finding');
@@ -2123,13 +2124,138 @@ test('design sheet: an imported netlist survives import and reload (still checke
   );
   await expectInLibrary(page, 'empty-wiring', false);
 
+  // A wire on a node that nothing else reaches is an error of the wiring. The import refuses the
+  // sheet with the problem and what to change, in the words that the sheet panel uses.
+  await load.setInputFiles({
+    name: 'misspelt-node.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(wiredSheet({ d: 'out', g: 'g', s: 'gnd', b: 'gnd2' })),
+  });
+  await expect(page.locator('.qa.error')).toContainText(
+    'is not imported. Only one terminal names node gnd2.',
+  );
+  await expect(page.locator('.qa.error')).toContainText(
+    'Correct the name gnd2, or connect a second terminal to the node.',
+  );
+  await expectInLibrary(page, 'misspelt-node', false);
+
   // And again after a reload, which restores the sheet through the same sanitizer.
   await page.reload();
-  await expect(page.locator('.sheet .pwarn', { hasText: 'the wiring does not close' })).toHaveCount(
+  await expect(page.locator('.sheet .pwarn', { hasText: 'The wiring does not close' })).toHaveCount(
     1,
   );
 
   expect(errors).toEqual([]);
+});
+
+test('design sheet: the wiring line says when a comparison is left out, and the banner leaves out what the verdict tells', async ({
+  page,
+  context,
+}) => {
+  await page.goto('/');
+  await loadDemo(page);
+
+  // One device in two placements on a pair, with every node a port or held by the levels given.
+  const pair = (title: string, more: object): string =>
+    JSON.stringify({
+      title,
+      polarity: 'n',
+      formatVersion: 2,
+      params: [
+        { name: 'V_cm', value: 1, class: 'independent' },
+        { name: 'V_o', value: 1.3, class: 'independent' },
+        { name: 'V_o2', value: 1, class: 'independent' },
+      ],
+      equations: [],
+      checks: [],
+      blocks: [
+        {
+          name: 'm',
+          doc: {
+            title: 'half',
+            polarity: 'n',
+            params: [],
+            givens: { L: '1e-6', id: '1e-5', gm_id: '12', vds: '0.9', vsb: '0.4' },
+            equations: [],
+            checks: [],
+          },
+          nodes: [
+            { d: 'o1', g: 'i1', s: 't', b: 'b' },
+            { d: 'o2', g: 'i2', s: 't', b: 'b' },
+          ],
+        },
+      ],
+      ...more,
+    });
+  const load = page.locator('.load input[type=file]');
+  const file = (name: string, text: string) => ({
+    name,
+    mimeType: 'application/json',
+    buffer: Buffer.from(text),
+  });
+  await load.setInputFiles(
+    file('open-pair.json', pair('Open pair', { ports: ['o1', 'o2', 'i1', 'i2', 't', 'b'] })),
+  );
+  await addSheet(page);
+  await pickSheet(page, 'Open pair');
+  // No node has a voltage, so the two placements are not compared: the line is not green.
+  const sp = page.locator('.grid .panel').last();
+  await expect(sp.locator('[data-wiring]')).toHaveText('wiring partly checked');
+  await expect(sp.locator('[data-wiring]')).toHaveClass(/\bskip\b/);
+  await sp.getByRole('tab', { name: /Details/ }).click();
+  await sp.locator('summary', { hasText: /^notes/ }).click();
+  await expect(sp.getByText(/does not compare the placements of transistor m/)).toBeVisible();
+
+  // With the two drains held apart, the wiring sets a node voltage twice. The verdict's "why" tells
+  // that in full, so the banner holds only what the verdict does not tell.
+  const half = {
+    title: 'half',
+    polarity: 'n',
+    params: [
+      { name: 'vd', value: 0.6 },
+      { name: 'vs', value: 0.4 },
+    ],
+    givens: { L: '1e-6', id: '1e-5', gm_id: '12', vds: 'vd', vsb: 'vs' },
+    equations: [],
+    checks: [],
+    provides: ['vgs'],
+  };
+  const { params } = JSON.parse(pair('', {}));
+  await load.setInputFiles(
+    file(
+      'pair-apart.json',
+      pair('Pair apart', {
+        params: [
+          ...params,
+          { name: 'm_vgs_cm', value: 0.5, solveFor: 'm__vgs', min: 0.2, max: 1.5 },
+        ],
+        blocks: [
+          {
+            name: 'm',
+            doc: half,
+            params: { vd: 'V_o - V_cm + m_vgs_cm', vs: 'V_cm - m_vgs_cm' },
+            nodes: [
+              { d: 'o1', g: 'i1', s: 't', b: 'gnd' },
+              { d: 'o2', g: 'i2', s: 't', b: 'gnd' },
+            ],
+          },
+        ],
+        levels: { i1: 'V_cm', i2: 'V_cm', o1: 'V_o', o2: 'V_o2' },
+      }),
+    ),
+  );
+  await pickSheet(sp, 'Pair apart');
+  const banner = sp.locator('[data-warnings]');
+  await expect(banner).toContainText('The wiring does not close');
+  await expect(banner).not.toContainText('The wiring sets a node voltage');
+  await expect(sp.locator('[data-verdict-sentence]')).toContainText('do not determine one design');
+
+  // The copied text has no "why", so it lists that finding too.
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await copyResults(sp);
+  const text = await page.evaluate(() => navigator.clipboard.readText());
+  expect(text).toContain('# warning: The wiring sets a node voltage');
+  expect(text).toContain('# warning: The wiring does not close');
 });
 
 test('design sheet: a format this app does not read is refused at import, and a stored copy opens with the refusal alone', async ({
