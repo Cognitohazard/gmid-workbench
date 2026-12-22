@@ -6,7 +6,8 @@
 // forms — gm/gds = (gm/ID)·VA with VA = VA_PER_L·L — never read back off the engine.
 
 import { conditionOf } from '../condition';
-import { lineText, verdictText } from '../sheet/describe';
+import { findingLines, lineText, verdictText } from '../sheet/describe';
+import { conditionIssueText, issueFindings, pointReason } from './describe';
 import { describe, it, expect } from 'vitest';
 import {
   generateDemoDevice,
@@ -38,6 +39,7 @@ import {
 } from '../sheet';
 import { EXAMPLES } from '../sheet/examples';
 import type {
+  BindingNamer,
   CheckResult,
   DesignVerdict,
   SizedVerdict,
@@ -119,7 +121,11 @@ function soleDevice(tables: DeviceTable[]): CharacterizedDevice {
 
 const key = (corner: string, temp = 27): ConditionKey => ({ corner, temp });
 
-/** The points as the corners module read them before each carried its verdict. */
+/** Why the design has no passing verdict at one point of a run, as the lines a reader is shown.
+ *  `base` is the run that sized the design. */
+const why = (run: ConditionRun, index = 0, base?: ConditionRun): string[] =>
+  pointReason({ run, index, base: base?.result?.items }).lines.map(lineText);
+/** The points without their verdicts. */
 const reading = (points: readonly CompliancePoint[]): Omit<CompliancePoint, 'verdict'>[] =>
   points.map(({ verdict: _verdict, ...p }) => p);
 /** The verdict beside each point: a design verdict at the centre of the condition the design is
@@ -729,19 +735,24 @@ describe('runCondition', () => {
     expect(run.state).toBe('not-evaluated');
     if (run.state !== 'not-evaluated') return;
     expect(run.issues.map((i) => i.kind)).toEqual(['absent-condition']);
-    expect(run.issues[0].message).toContain('ff');
+    expect(why(run)).toEqual([
+      'The device nmos_demo has no table at ff\u00a0·\u00a027\u00a0°C, so the engine did not run this condition.',
+      'Load a table of nmos_demo at ff\u00a0·\u00a027\u00a0°C.',
+    ]);
     expect(run.result).toBeUndefined();
   });
 
-  it('names a condition as the table there names it, filled-in fields marked, in every refusal', () => {
+  it('says beside every refusal what the engine assumes of the condition it names', () => {
     // The primary's tt@27 is a file that declared neither corner nor temperature.
-    const assumed = 'tt\u00a0·\u00a027\u00a0°C (corner and temperature assumed)';
     const device = soleDevice([
       retag(dev, 'tt', 27, { filled: ['corner', 'temp'] }),
       retag(dev, 'ss', -40),
     ]);
-    // A child characterized only at ss@-40 has no table at tt: the condition it lacks is named as
-    // the primary's table names it.
+    const notes = [
+      'The engine assumes 27\u00a0°C, because the table of nmos_demo states no temperature.',
+      'The engine assumes the corner tt, because the table of nmos_demo states no corner.',
+    ];
+    // A child characterized only at ss@-40 has no table at tt.
     const child = tailDevice(retag(dev, 'ss', -40));
     const deviceOf = (b: string): CharacterizedDevice | undefined =>
       b === 'tail-binding' ? child : undefined;
@@ -749,10 +760,12 @@ describe('runCondition', () => {
     const at = runCondition(doc, device, key('tt'), deviceOf);
     expect(at.state).toBe('not-evaluated');
     if (at.state !== 'not-evaluated') return;
-    expect(at.issues[0].message).toBe(
-      `block "tailblk": "nch_tail" is not characterized at ${assumed}`,
+    const said = conditionIssueText(at.issues[0], at.key, device);
+    expect(said.lines.map(lineText)[0]).toBe(
+      'The device nch_tail has no table at tt\u00a0·\u00a027\u00a0°C, so the engine did not run this condition.',
     );
-    // Sized there, the design is not evaluated, and held at ss it says where it was to be sized.
+    expect(said.notes.map(lineText)).toEqual(notes);
+    // Sized there, the design is not evaluated, so there is none to check at ss.
     const runs = runConditions(
       doc,
       device,
@@ -764,10 +777,7 @@ describe('runCondition', () => {
     const held = runs.find((r) => sameCondition(r.key, key('ss', -40)));
     expect(held?.state).toBe('not-evaluated');
     if (held?.state !== 'not-evaluated') return;
-    expect(held.issues[0].message).toBe(
-      `the design point has no design at ${assumed}, where it is sized, so there is nothing to hold here`,
-    );
-    // Two tables claiming one condition are named by the device's own table there.
+    expect(why(held, 0, runs[0])).toEqual(['The design point is undetermined.']);
     const twice = soleDevice([
       retag(dev, 'tt', 27, { filled: ['temp'] }),
       retag(dev, 'tt', 27, { filled: ['temp'] }),
@@ -775,9 +785,11 @@ describe('runCondition', () => {
     const dup = runCondition(gainDoc(20), twice, key('tt'), noDevices);
     expect(dup.state).toBe('not-evaluated');
     if (dup.state !== 'not-evaluated') return;
-    expect(dup.issues[0].message).toContain(
-      'several loaded tables claim "nmos_demo" at tt\u00a0·\u00a027\u00a0°C (assumed)',
+    const two = conditionIssueText(dup.issues[0], dup.key, twice);
+    expect(two.lines.map(lineText)[0]).toBe(
+      'More than one table of the device nmos_demo claims tt\u00a0·\u00a027\u00a0°C, so the engine did not run this condition.',
     );
+    expect(two.notes.map(lineText)).toEqual(notes.slice(0, 1));
   });
 
   it('sizes around the sheet’s own device where more than one table claims the condition', () => {
@@ -871,7 +883,6 @@ describe('runCondition', () => {
       missing: 'condition',
       block: 'tailblk',
     });
-    expect(mixed.issues[0].message).toContain('tailblk');
 
     // Loaded, but with no table here: the verdict says so, and names that condition's fix.
     expect(verdictText(mixed.result!.verdict!).map(lineText)).toEqual([
@@ -1014,7 +1025,7 @@ describe('runCondition', () => {
     // The design is sized around the block, as runSheet sizes it on the same resolver; the issue
     // stays on the run, naming the block.
     expect(run.issues.map((i) => i.kind)).toEqual(['ambiguous-condition', 'runtime-evaluation']);
-    expect(run.issues[0].message).toContain('tailblk');
+    expect(run.issues[0]).toMatchObject({ device: 'nch_tail', block: 'tailblk' });
     const script = runSheet(
       withTail('tail-binding'),
       tableAt(primary, key('tt')),
@@ -1151,26 +1162,25 @@ describe('runCondition', () => {
     // A named child nothing answers to, reported in the run's words rather than the caller's.
     const missing = preflightCondition(withTail('tail-binding'), primary, key('tt'), noDevices);
     expect(missing.issues.map((i) => i.kind)).toEqual(['absent-condition']);
-    expect(missing.issues[0].message).toBe(
-      'block "tailblk" names device "tail-binding", which is not loaded',
+    const [notLoaded] = missing.issues;
+    const text = (nameOf?: BindingNamer): string =>
+      lineText(conditionIssueText(notLoaded, key('tt'), primary, undefined, nameOf).lines[0]);
+    expect(text()).toBe(
+      'Block tailblk names the device tail-binding, and no table of tail-binding is loaded.',
     );
-    // A lookup that says how it names a binding has the message in its words; the issue still
-    // carries the binding as stored, for a caller that matches on it.
+    // A lookup that says how it names a binding gives the text those words; the issue carries the
+    // binding as stored, for a caller that matches on it.
     const namedLookup = Object.assign((): undefined => undefined, {
       nameOf: (b: string) => `the ${b} device`,
     });
+    expect(text(namedLookup.nameOf)).toBe(
+      'Block tailblk names the device the tail-binding device, and no table of the tail-binding device is loaded.',
+    );
     const named = preflightCondition(withTail('tail-binding'), primary, key('tt'), namedLookup);
-    expect(named.issues[0].message).toBe(
-      'block "tailblk" names device "the tail-binding device", which is not loaded',
-    );
-    expect(named.issues[0].kind === 'absent-condition' && named.issues[0].device).toBe(
-      'tail-binding',
-    );
-    // A whole run reads the same, so the words do not depend on which path refused it.
+    expect(named.issues).toEqual(missing.issues);
+    // A whole run carries the same issue, so the words do not depend on which path refused it.
     const run = runCondition(withTail('tail-binding'), primary, key('tt'), namedLookup);
-    expect(run.state === 'not-evaluated' && run.issues[0].message).toBe(
-      'block "tailblk" names device "the tail-binding device", which is not loaded',
-    );
+    expect(run.state === 'not-evaluated' && run.issues[0]).toEqual(notLoaded);
     // The table resolver built from the lookup names a binding the same way, for the evaluator's
     // own message about a block device that has no table; without a namer it has none.
     expect(projectingResolver(namedLookup, key('tt')).nameOf?.('x')).toBe('the x device');
@@ -1517,7 +1527,9 @@ describe('runCondition', () => {
     expect(other.state === 'not-evaluated' && other.issues.map((i) => i.kind)).toEqual([
       'assumed-level',
     ]);
-    expect(other.state === 'not-evaluated' && other.issues[0].message).toContain('V_d');
+    expect(why(other)).toEqual([
+      'The engine does not hold the design at tt\u00a0·\u00a085\u00a0°C, because V_d is marked assumed.',
+    ]);
 
     // Feasibility holds nothing fixed, so it still reports. Compliance has no answer anywhere —
     // asked and declined, which is not the same as never asked.
@@ -1530,7 +1542,7 @@ describe('runCondition', () => {
       notRun: 0,
       total: 2,
     });
-    expect(base.points[0].error).toContain('V_d');
+    expect(why(base).join(' ')).toContain('V_d');
 
     expect(ask('independent').map((r) => r.state === 'evaluated' && r.design)).toEqual([
       'sized',
@@ -1565,7 +1577,7 @@ describe('runCondition', () => {
     expect(ss.state).toBe('not-evaluated');
     expect(ss.points).toHaveLength(1);
     expect(ss.points[0].state).toBe('no-answer');
-    expect(ss.points[0].error).toMatch(
+    expect(why(ss).join(' ')).toMatch(
       /^The device of this sheet asks for a drain current of 20\u00a0µA\. The table holds drain currents from /,
     );
     expect(ss.points[0].outside?.map((r) => [r.device, r.quantity])).toEqual([['givens', 'id']]);
@@ -1607,7 +1619,7 @@ describe('runCondition', () => {
     expect(ss.design).toBe('checked');
     expect(ss.points).toHaveLength(1);
     expect(ss.points[0].state).toBe('no-answer');
-    expect(ss.points[0].error).toBe(
+    expect(why(ss).join(' ')).toBe(
       'The device of this sheet cannot be sized. The table holds only one drain-source voltage, ' +
         '0.6\u00a0V. The sheet asks for a drain-source voltage of 0.9\u00a0V. Load a table that ' +
         'holds a drain-source voltage of 0.9\u00a0V.',
@@ -1671,7 +1683,7 @@ describe('runCondition', () => {
 
     expect(ss.state).toBe('not-evaluated');
     expect(ss.points[0].state).toBe('no-answer');
-    expect(ss.points[0].error).toBe(
+    expect(why(ss).join(' ')).toBe(
       'Transistor pair cannot be sized. The table holds only one source-body voltage, ' +
         '0.3\u00a0V. The sheet asks for a source-body voltage of 0\u00a0V. Load a table that holds ' +
         'a source-body voltage of 0\u00a0V.',
@@ -1710,7 +1722,7 @@ describe('runCondition', () => {
     expect(ss.points[0].outside).toEqual([
       { device: 'givens', quantity: 'vds', asked: 1, held: [0, expect.closeTo(0.8, 12)] },
     ]);
-    expect(ss.points[0].error).toMatch(
+    expect(why(ss).join(' ')).toMatch(
       /^The device of this sheet asks for a drain-source voltage of 1\u00a0V\. The table holds drain-source voltages from 0\u00a0V to 0\.8\u00a0V\./,
     );
     const agg = aggregateConditionRuns(runs);
@@ -1887,7 +1899,7 @@ describe('runCondition', () => {
       [undefined, 'no-answer'],
       ['hi', 'no-answer'],
     ]);
-    expect(ss.points[0].error).toMatch(
+    expect(why(ss).join(' ')).toMatch(
       /^No value of x from 0 to 10 makes the left side equal to the right side\./,
     );
   });
@@ -1959,7 +1971,7 @@ describe('runCondition', () => {
     const deep = runCondition(nested, primary, key('tt'), noDevices);
     expect(deep.state).toBe('not-evaluated');
     if (deep.state !== 'not-evaluated') return;
-    expect(deep.issues[0].message).toContain('mid.deep');
+    expect(deep.issues[0]).toMatchObject({ kind: 'absent-condition', block: 'mid.deep' });
 
     const refs = buildSheetRefIndex([
       {
@@ -1971,8 +1983,7 @@ describe('runCondition', () => {
     const viaRef = runCondition(byRef, primary, key('tt'), noDevices, refs);
     expect(viaRef.state).toBe('not-evaluated');
     if (viaRef.state !== 'not-evaluated') return;
-    expect(viaRef.issues[0].kind).toBe('absent-condition');
-    expect(viaRef.issues[0].message).toContain('cm.ref-child');
+    expect(viaRef.issues[0]).toMatchObject({ kind: 'absent-condition', block: 'cm.ref-child' });
   });
 
   it('refuses a sheet whose reference does not resolve, before any device is projected', () => {
@@ -2049,12 +2060,12 @@ describe('runCondition', () => {
     expect(run.state).toBe('not-evaluated');
     if (run.state !== 'not-evaluated') return;
     expect(run.issues.map((i) => i.kind)).toEqual(['runtime-evaluation']);
-    expect(run.issues[0].message).toMatch(NO_DRAIN);
+    expect(why(run).join(' ')).toMatch(NO_DRAIN);
     expect(run.result?.sizing?.ok).toBe(false);
     expect(run.result?.sizing?.error).toMatch(NO_DRAIN);
     expect(run.result?.sizing?.needs).toEqual(['vds']);
     // Asked, and not answered: neither a design that fails nor one that was never run.
-    expect(reading(run.points)).toEqual([{ state: 'no-answer', error: run.issues[0].message }]);
+    expect(reading(run.points)).toEqual([{ state: 'no-answer' }]);
 
     // The same for a block: its own report carries the axis, under the block's name.
     const tail = withTail('tail-binding');
@@ -2063,11 +2074,9 @@ describe('runCondition', () => {
     expect(inBlock.state).toBe('not-evaluated');
     expect(inBlock.result?.sizing?.ok).toBe(true);
     expect(inBlock.result?.blocks?.[0].sizing?.needs).toEqual(['vds']);
-    expect(inBlock.state === 'not-evaluated' && inBlock.issues.map((i) => i.message)).toEqual([
-      expect.stringMatching(
-        /^Transistor tailblk cannot be sized\. The sheet states no drain-source voltage\./,
-      ),
-    ]);
+    expect(why(inBlock).join(' ')).toMatch(
+      /^Transistor tailblk cannot be sized\. The sheet states no drain-source voltage\./,
+    );
   });
 
   it('refuses a run that did not complete, even though a hard check also failed', () => {
@@ -2088,10 +2097,22 @@ describe('runCondition', () => {
     expect(run.issues.map((i) => i.kind)).toEqual(['runtime-evaluation']);
     expect(run.result?.checks.find((r) => r.id === 'impossible')?.status).toBe('fail');
     expect(run.result?.feasible).toBe(false);
-    // Asked, and it could not be answered — with the solver's reason, never the failing check's.
+    // The run gave no complete answer, and says why. The requirement that fails still decides the
+    // verdict of the point, so the point is counted as one that does not comply, for that reason.
     expect(run.points).toHaveLength(1);
     expect(run.points[0].state).toBe('no-answer');
-    expect(run.points[0].error).toMatch(/^No value of x from 0 to 10 makes y equal to T\./);
+    expect(issueFindings(run).flatMap(findingLines).map(lineText)[0]).toBe(
+      'No value of x from 0 to 10 makes y equal to T.',
+    );
+    expect(verdicts(run.points)).toEqual(['non-compliant']);
+    expect(why(run)[0]).toBe('impossible fails.');
+    expect(aggregateConditionRuns([run]).compliance).toEqual({
+      complies: 0,
+      doesNotComply: 1,
+      noAnswer: 0,
+      notRun: 0,
+      total: 1,
+    });
   });
 
   it('separates a design that is feasible from a range end it does not comply at', () => {
@@ -2143,7 +2164,7 @@ describe('runCondition', () => {
       ['lo', 'no-answer'],
     ]);
     // The end's own reason travels with its point.
-    expect(run.points[1].error).toMatch(/^No value of x from 0 to 10 makes y equal to T\./);
+    expect(why(run, 1).join(' ')).toMatch(/^No value of x from 0 to 10 makes y equal to T\./);
   });
 
   it('gives a refused condition one not-run point per point it was not asked at', () => {
@@ -2162,7 +2183,9 @@ describe('runCondition', () => {
       [undefined, 'not-run'],
       ['lo', 'not-run'],
     ]);
-    expect(run.points[0].error).toBe(run.state === 'not-evaluated' ? run.issues[0].message : '');
+    // Each point says what stopped the condition.
+    expect(why(run)[0]).toMatch(/^The device nmos_demo has no table at ff/);
+    expect(why(run, 1)).toEqual(why(run));
   });
 
   it('does not report the primary twice when a child is bound to the primary device', () => {
@@ -2267,13 +2290,11 @@ const ran = (
   points: [
     {
       state: centre,
-      ...(centreError === undefined ? {} : { error: centreError }),
       verdict: verdictIn(centre, design === 'sized'),
     },
     ...ends.map((e) => ({
       rangeEnd: e.name,
       state: e.state,
-      ...(e.error === undefined ? {} : { error: e.error }),
       ...(e.verdict ? { verdict: e.verdict } : {}),
     })),
   ],
@@ -2305,10 +2326,9 @@ const refusedAt = (
       kind: 'absent-condition',
       device: 'demo',
       missing: 'condition',
-      message: 'not characterized',
     },
   ],
-  points: Array.from({ length: points }, () => ({ state, error: 'not characterized' })),
+  points: Array.from({ length: points }, () => ({ state })),
   ...(result ? { result } : {}),
 });
 

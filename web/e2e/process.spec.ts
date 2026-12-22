@@ -612,9 +612,7 @@ test('a corner the new process names differently is matched by the pick, remembe
   // demo_d holds pmos_demo at typical only: at slow the loads read no table, so that condition is
   // not evaluated, and the panel names the block whose device lacks it.
   const sp = page.locator('.grid .panel').last();
-  await expect(
-    sp.getByText(/block "ldr": "pmos_demo" is not characterized at slow/).first(),
-  ).toBeAttached();
+  await expect(sp.getByText(/The device pmos_demo has no table at slow/).first()).toBeAttached();
 
   // The pick is stored data, and the next switch takes it without a question.
   await openSettings(page, 'stored');

@@ -731,8 +731,8 @@ function equationCause(
   };
 }
 
-/** Why a check gives no number: which side gave none; where a side reads a name that no entry
- *  declares, that name; and for the check of a region requirement, what left it without two
+/** Why a check gives no number: which side gave none; where a side does not parse, the first such
+ *  side and where it stops; where a side reads a name that no entry declares, that name; and for the check of a region requirement, what left it without two
  *  numbers. */
 function requirementCause(
   r: { id: string; lhsValue: number; rhsValue: number; detail?: string; byDefault?: true },
@@ -759,6 +759,26 @@ function requirementCause(
         }
       : undefined;
   const failing = check ? [...(l ? [] : [check.lhs]), ...(rr ? [] : [check.rhs])] : [];
+  for (const at of ['lhs', 'rhs'] as const) {
+    const expression = check && !region ? check[at] : undefined;
+    const syntax =
+      expression === undefined
+        ? undefined
+        : expression.trim()
+          ? syntaxAt(expression)
+          : { problem: 'empty' };
+    if (expression !== undefined && syntax)
+      return {
+        kind: 'cannot-evaluate',
+        data: {
+          why: 'syntax',
+          name: r.id,
+          reason: r.detail ?? '',
+          side: at,
+          syntax: { expression, ...syntax },
+        },
+      };
+  }
   return {
     kind: 'cannot-evaluate',
     data: {

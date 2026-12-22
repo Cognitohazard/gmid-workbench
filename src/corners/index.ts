@@ -113,7 +113,6 @@ import {
   sweepOf,
   sweepable,
   treeCheckResults,
-  unfinishedBecause,
   withParams,
   withoutRange,
   validateSheet,
@@ -131,12 +130,7 @@ import {
   type UnresolvedDevice,
 } from '../sheet/states';
 import { notCalculated, withFindings } from '../sheet/items';
-import {
-  assumedLevelRefusal,
-  cornerCheckDoc,
-  withNominalRange,
-  type SizedHardware,
-} from '../sheet/coverage';
+import { cornerCheckDoc, withNominalRange, type SizedHardware } from '../sheet/coverage';
 import { unwalkedReport } from '../sheet/nodes';
 
 // --- condition identity --------------------------------------------------------
@@ -624,11 +618,11 @@ export type ConditionIssueKind =
   | 'invalid-sheet-or-ref'
   | 'runtime-evaluation'
   | 'no-design'
-  | 'assumed-level';
+  | 'assumed-level'
+  | 'unrecorded-hold';
 
 /**
- * Why a condition was not evaluated, as data a text can be written from. `message` is the old
- * sentence, kept until the fields that read it are removed; nothing new reads it.
+ * Why a condition was not evaluated, as data. Its text is conditionIssueText's (./describe.ts).
  *  - `absent-condition`: a device the run needs is not there. `missing: 'device'` — a block names a
  *    device that is not loaded (`block` is the block's path); `missing: 'condition'` — the device
  *    has no table at this condition (`block`, where a block asked for it). Where blocks ask,
@@ -644,8 +638,9 @@ export type ConditionIssueKind =
  *    where the design is sized, gives no design (hasDesign); `on` is each item it rests on, the
  *    pointers a range end not calculated carries (notCalculated).
  *  - `assumed-level`: the design rests on the levels `names`, classed assumed.
+ *  - `unrecorded-hold`: the design run recorded no gate voltage to hold the levels `names` at.
  */
-export type ConditionIssue = { readonly message: string } & (
+export type ConditionIssue =
   | {
       readonly kind: 'absent-condition';
       readonly device: string;
@@ -675,7 +670,7 @@ export type ConditionIssue = { readonly message: string } & (
       readonly on: readonly ItemRef[];
     }
   | { readonly kind: 'assumed-level'; readonly names: readonly ItemRef[] }
-);
+  | { readonly kind: 'unrecorded-hold'; readonly names: readonly ItemRef[] };
 
 /** An item's reference, without its status. */
 const refOf = (i: ItemRef): ItemRef => ({ kind: i.kind, path: i.path, name: i.name });
@@ -706,13 +701,9 @@ export interface CompliancePoint {
    *  (RangeEndReport.corner). */
   readonly corner?: CornerKey;
   readonly state: PointState;
-  /** Why the point has no check outcomes to read, when it has none: the refusal, the solver's
-   *  message, the table's reach. Absent where the point's checks were measured — a point that
-   *  does not comply because a check fails names the check in its run's result instead. */
-  readonly error?: string;
   /** The devices this point read beyond their tables (see OutsideTable): the same records the
-   *  run's result carries, so a reader decides from the fields and never from `error`. Absent
-   *  where every device was read on its table. Such a point is `no-answer`. */
+   *  run's result carries. Absent where every device was read on its table. Such a point is
+   *  `no-answer`. */
   readonly outside?: readonly OutsideTable[];
   /** What the design is at this point, from the run's items: at the centre of the condition the
    *  design is sized at, its design verdict; at the centre of a checked condition and at every range
@@ -852,7 +843,7 @@ function preflightBindings(
   deviceOf: DeviceLookup,
 ): ConditionPreflight {
   const issues: ConditionIssue[] = [];
-  const primary = memberFor(primaryDevice, key, 'the primary device', issues);
+  const primary = memberFor(primaryDevice, key, issues);
   // Each binding is asked once, and its issue names every block that names it.
   const blocksOf = new Map<string, string[]>();
   for (const b of bindings) blocksOf.set(b.binding, [...(blocksOf.get(b.binding) ?? []), b.path]);
@@ -866,14 +857,13 @@ function preflightBindings(
         missing: 'device',
         block: b.path,
         blocks,
-        message: `block "${b.path}" names device "${deviceOf.nameOf?.(b.binding) ?? b.binding}", which is not loaded`,
       });
       continue;
     }
     // A child bound to the primary's own device was already preflighted above; a second
     // issue for the same missing condition would list one problem twice.
     if (device.deviceUid === primaryDevice.deviceUid) continue;
-    memberFor(device, key, `block "${b.path}"`, issues, primaryDevice, blocks);
+    memberFor(device, key, issues, blocks);
   }
   return { primary, issues };
 }
@@ -931,7 +921,6 @@ function prepareRun(doc: SheetDoc, refs?: SheetRefIndex): PreparedRun {
   const blockers = errors.map((w): ConditionIssue => ({
     kind: 'invalid-sheet-or-ref',
     on: withFindings([], [w], resolved.doc, 'validation', { uncovered: true }).map(refOf),
-    message: w.message,
   }));
   return {
     doc: resolved.doc,
@@ -1052,15 +1041,7 @@ function runSet(
   };
   const at = base ?? (keys.length === 1 ? keys[0] : undefined);
   if (at === undefined)
-    return keys.map((key) =>
-      declined(key, 'not-run', {
-        kind: 'no-design',
-        reason: 'no-base',
-        message:
-          'several conditions are asked about and none is designated nominal — the design ' +
-          'has to be sized at one condition before it can be checked at the others',
-      }),
-    );
+    return keys.map((key) => declined(key, 'not-run', { kind: 'no-design', reason: 'no-base' }));
 
   // The design's own run alone keeps each device's full operating point (see
   // RunOptions.operatingPoint): a checked condition reads the same devices elsewhere.
@@ -1090,7 +1071,6 @@ function runSet(
         reason: 'no-design-at-base',
         base: at,
         on: sizedItems ? designOn(sizedItems) : [],
-        message: `the design point has no design at ${conditionTextIn(primaryDevice, at)}, where it is sized, so there is nothing to hold here`,
       },
     };
   else if (prepared.assumptions.length)
@@ -1099,7 +1079,6 @@ function runSet(
       issue: {
         kind: 'assumed-level',
         names: prepared.assumptions.map(valueRef),
-        message: assumedLevelRefusal(prepared.assumptions),
       },
     };
   else held = withNominalRange(cornerCheckDoc(prepared.doc, sized.result), sized.result);
@@ -1195,8 +1174,7 @@ export function sweepAtCondition(
   return { ...sweep, key, base, design };
 }
 
-/** A condition nothing was evaluated at: every one of its points in the one `state`, for the
- *  first reason given. */
+/** A condition nothing was evaluated at: every one of its points in the one `state`. */
 function refused(
   prepared: PreparedRun,
   key: ConditionKey,
@@ -1205,7 +1183,6 @@ function refused(
   issues: readonly ConditionIssue[],
   pointed?: readonly Item[],
 ): ConditionRun {
-  const error = issues[0]?.message;
   const items =
     prepared.items && issues.some((i) => i.kind === 'invalid-sheet-or-ref')
       ? prepared.items
@@ -1214,7 +1191,6 @@ function refused(
     ...(end === undefined ? {} : { rangeEnd: end.name }),
     ...(end?.corner ? { corner: end.corner } : {}),
     state,
-    ...(error === undefined ? {} : { error }),
   });
   const ends = rangePoints(prepared.doc);
   const nodes = state === 'no-answer' ? unwalkedReport(prepared.doc) : undefined;
@@ -1261,11 +1237,7 @@ function runPrepared(
   // A hold the base run recorded no value for has nothing to be held at (see cornerCheckDoc).
   if (held?.unrecorded.length)
     return refused(prepared, key, design, 'no-answer', [
-      {
-        kind: 'runtime-evaluation',
-        on: held.unrecorded.map(valueRef),
-        message: `no gate bias was recorded for the fixed ${held.unrecorded.join(', ')}`,
-      },
+      { kind: 'unrecorded-hold', names: held.unrecorded.map(valueRef) },
     ]);
 
   // `runSheet`'s two halves, with its validation pass already in hand: the doc is resolved and
@@ -1329,9 +1301,7 @@ function runPrepared(
       ? result.sizedVerdict
       : result.verdict;
   const centre: CompliancePoint = {
-    ...(outcome
-      ? { state: outcome.state, ...(outcome.error === undefined ? {} : { error: outcome.error }) }
-      : { state: 'no-answer' as const, error: runtimeIssues(result)[0].message }),
+    state: outcome?.state ?? 'no-answer',
     ...(outside.length ? { outside } : {}),
     ...(verdict ? { verdict } : {}),
   };
@@ -1341,7 +1311,6 @@ function runPrepared(
       rangeEnd: e.name,
       ...(e.corner ? { corner: e.corner } : {}),
       state: e.state,
-      ...(e.error === undefined ? {} : { error: e.error }),
       ...(e.outside ? { outside: e.outside } : {}),
       ...(e.verdict ? { verdict: e.verdict } : {}),
     })),
@@ -1356,7 +1325,7 @@ function runPrepared(
       state: 'not-evaluated',
       key,
       design,
-      issues: [...unbound, ...runtimeIssues(result)],
+      issues: [...unbound, runtimeIssue(result)],
       points,
       ...ends,
       result,
@@ -1377,59 +1346,31 @@ function runPrepared(
  *  statement of the three projection refusals, shared by the run transition and by any caller
  *  that must ask the question before evaluating (the picker preflights with it, so it never
  *  ranks a candidate the sheet panel would then refuse). `undefined` means the device has a
- *  unique, compatible table at the condition.
- *
- *  Conditions are named as conditionLabelIn names them, so a field a file did not declare stays
- *  marked: by the device's own table there, or — where it has none — by the table of `asked`,
- *  the device whose condition the run is (the primary a child is projected for). */
+ *  unique, compatible table at the condition. */
 export function canProjectAt(
   device: CharacterizedDevice,
   key: ConditionKey,
-  asked: CharacterizedDevice = device,
 ): ConditionIssue | undefined {
-  if (new Set(device.conditions.map(axisSignature)).size > 1) {
-    return {
-      kind: 'incompatible-table',
-      device: device.device,
-      message: `the loaded characterizations of "${device.device}" do not sweep the same axes, so no condition of this device projects until the imports agree`,
-    };
-  }
-  if (device.duplicates.some((d) => sameCondition(d, key))) {
-    return {
-      kind: 'ambiguous-condition',
-      device: device.device,
-      message: `several loaded tables claim "${device.device}" at ${conditionTextIn(device, key)} — remove all but one of them, or replace it explicitly`,
-    };
-  }
-  if (!tableAt(device, key)) {
-    return {
-      kind: 'absent-condition',
-      device: device.device,
-      missing: 'condition',
-      message: `"${device.device}" is not characterized at ${conditionTextIn(asked, key)}`,
-    };
-  }
+  if (new Set(device.conditions.map(axisSignature)).size > 1)
+    return { kind: 'incompatible-table', device: device.device };
+  if (device.duplicates.some((d) => sameCondition(d, key)))
+    return { kind: 'ambiguous-condition', device: device.device };
+  if (!tableAt(device, key))
+    return { kind: 'absent-condition', device: device.device, missing: 'condition' };
   return undefined;
 }
 
-/** The device's table at `key`, or `undefined` with the refusal appended to `issues`, said in
- *  terms of `where` the sheet asked for it, and naming the condition as `asked` does where the
- *  device has no table there (see canProjectAt). */
+/** The device's table at `key`, or `undefined` with the refusal appended to `issues`, naming the
+ *  `blocks` that ask for it (none for the sheet's own device). */
 function memberFor(
   device: CharacterizedDevice,
   key: ConditionKey,
-  where: string,
   issues: ConditionIssue[],
-  asked: CharacterizedDevice = device,
   blocks?: readonly string[],
 ): DeviceTable | undefined {
-  const issue = canProjectAt(device, key, asked);
+  const issue = canProjectAt(device, key);
   if (issue) {
-    issues.push({
-      ...issue,
-      ...(blocks === undefined ? {} : { block: blocks[0], blocks }),
-      message: `${where}: ${issue.message}`,
-    });
+    issues.push({ ...issue, ...(blocks === undefined ? {} : { block: blocks[0], blocks }) });
     return undefined;
   }
   return tableAt(device, key);
@@ -1455,14 +1396,14 @@ const unresolvedOf = (kind: ConditionIssue['kind']): UnresolvedDevice =>
       ? 'incompatible'
       : 'not-at-condition';
 
-/** Why an evaluation did not complete, from the result itself (see unfinishedBecause). Each issue
- *  points at the failed items whose number is not there (incompleteOn), whose own text says why. */
-const runtimeIssues = (res: SheetResult): ConditionIssue[] => {
-  const on = incompleteOn(res.items ?? [])
+/** That an evaluation did not complete: the failed items whose number is not there (incompleteOn),
+ *  whose own text says why. */
+const runtimeIssue = (res: SheetResult): ConditionIssue => ({
+  kind: 'runtime-evaluation',
+  on: incompleteOn(res.items ?? [])
     .filter((i) => i.status === 'failed')
-    .map(refOf);
-  return unfinishedBecause(res).map((message) => ({ kind: 'runtime-evaluation', on, message }));
-};
+    .map(refOf),
+});
 
 // --- one verdict over checked points --------------------------------------------
 
@@ -1605,6 +1546,15 @@ export interface ConditionAggregate {
   }[];
 }
 
+/** How a point is counted: a requirement that fails there decides it, whatever else the run could
+ *  not calculate, so such a point does not comply although its run gave no complete answer. */
+export function pointState(point: CompliancePoint): PointState {
+  const v = point.verdict?.verdict;
+  return v === 'non-compliant' || v === 'infeasible' || v === 'no-operating-point'
+    ? 'does-not-comply'
+    : point.state;
+}
+
 /**
  * Fold per-condition runs into what a header can honestly say: feasibility and compliance,
  * answered apart, neither inferred from the other. A design that is feasible and loses a range
@@ -1638,7 +1588,7 @@ export function aggregateConditionRuns(runs: readonly ConditionRun[]): Condition
   } as const;
   for (const r of unique)
     for (const pt of r.points) {
-      compliance[BUCKET[pt.state]]++;
+      compliance[BUCKET[pointState(pt)]]++;
       compliance.total++;
     }
   const checkedPoints = {

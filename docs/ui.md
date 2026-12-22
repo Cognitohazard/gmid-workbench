@@ -321,6 +321,11 @@ end of the operating range. Each chip shows the verdict glyph, the verdict word,
 of the point. The count of compliant points includes the design point. That count is a chip with a
 neutral outline (`.compb`) and no status colour, because the chips already show which points fail.
 
+A chip that does not comply gives its reason after the name, in one line. The reason is the first
+line of `pointReason` in `src/corners/describe.ts`, so the panel and a script give the same words. A
+corner where a requirement fails is non-compliant, although other values there are unknown. The
+chips, the count and the corner table all read it so (`pointState` in `src/corners/index.ts`).
+
 An advisory check never changes the verdict of a corner. If one fails at a corner, the chip says so
 after its verdict, as in `✓ compliant · ✗ 1 advisory fails` (`advisoryFails` in
 `SheetPanel.svelte`). Those words are in muted ink, as an advisory row is, because they decide
@@ -333,6 +338,10 @@ The corner table (`.scorntab`) has one row for each condition. It scrolls sidewa
 there, so each row names its own axes, as in `✗ 0 of 3 CM_dc corners comply` (`.caxes`). Each
 table declares its ARIA roles (`ROLE` in `SheetPanel.svelte`), so a screen reader still reads a
 restyled table as a table.
+
+The verdict of a condition has its own cell, so the detail never repeats the verdict word. The detail
+gives the margin of the requirement that binds. Where no margin was read, it gives the reason. The
+detail lines of the reason and its fix open from `why`. A row with nothing more to say has no `why`.
 
 When you check the design at one condition and it is sized at another, the block cards show that
 sized design. A block card never reads compliant while the corner row does not. A block whose own

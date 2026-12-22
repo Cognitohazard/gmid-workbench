@@ -1,17 +1,19 @@
 import { describe as group, expect, it } from 'vitest';
 import { generateDemoDevice, scaleQuantities } from '../demo';
 import { lineText, standardProblems, textOf, type Line } from '../sheet/describe';
-import { runSheet, type SheetDoc } from '../sheet';
+import { runSheet, type SheetDoc, type SizedVerdict, type Verdict } from '../sheet';
 import { REFS, sheet, table } from '../sheet/library.fixtures';
 import type { DeviceTable, TableMeta } from '../types';
 import {
   aggregateConditionRuns,
   conditionLabelIn,
   groupDevices,
+  pointState,
   runCondition,
   runConditions,
   tableAt,
   type CharacterizedDevice,
+  type CompliancePoint,
   type ConditionAggregate,
   type ConditionIssue,
   type ConditionKey,
@@ -24,6 +26,7 @@ import {
   endCountText,
   checkedPointsText,
   issueFindings,
+  pointReason,
   pointText,
   tightestText,
   worstAtText,
@@ -501,13 +504,71 @@ group('the margins', () => {
   });
 });
 
+group('why a point has no verdict that passes', () => {
+  /** The reason of each point of a run, by its range end. */
+  const reasons = (run: ConditionRun, doc: SheetDoc, base?: ConditionRun): string[][] =>
+    run.points.map((_, index) =>
+      lines(pointReason({ run, index, device: libraryDevice, doc, base: base?.result?.items })),
+    );
+  const file = 'otas/five-transistor-ota.json';
+
+  it('gives the text of each item that the verdict rests on, and nothing where it complies', () => {
+    const doc = sheet(file);
+    const [base] = runConditions(doc, libraryDevice, [tt], noDevices, REFS, tt);
+    base.points.forEach((p, k) => {
+      const said = reasons(base, doc)[k];
+      const failed = p.verdict?.failed ?? [];
+      if (!failed.length) return expect(said).toEqual([]);
+      for (const f of failed) expect(said.join(' ')).toContain(f.name);
+    });
+  });
+
+  it('gives each point of a condition that was not run what stopped it', () => {
+    const doc = sheet(file);
+    const sf = key('sf', 27);
+    const runs = runConditions(doc, libraryDevice, [tt, sf], noDevices, REFS, tt);
+    const all = reasons(runs[1], doc, runs[0]);
+    expect(all.length).toBeGreaterThan(1);
+    for (const said of all)
+      expect(said).toEqual([
+        'The device nmos_demo has no table at sf\u00a0·\u00a027\u00a0°C, so the engine did not run this condition.',
+        'Load a table of nmos_demo at sf\u00a0·\u00a027\u00a0°C.',
+      ]);
+    // The sentence of a range end carries it too.
+    expect(lines(pointText({ run: runs[1], index: 1, device: libraryDevice, doc }))[1]).toBe(
+      all[1][0],
+    );
+  });
+
+  it('says that the design point has no design where a condition waits on it', () => {
+    const doc = sheet(file);
+    doc.params.find((q) => q.name === 'gm_id_in')!.value = 60;
+    const runs = runConditions(doc, libraryDevice, [tt, key('ff', -40)], noDevices, REFS, tt);
+    for (const said of reasons(runs[1], doc, runs[0]))
+      expect(said).toEqual(['The design point is undetermined.']);
+    // At the condition where the design is sized, a range end waits on the design point.
+    expect(reasons(runs[0], doc, runs[0])[1]).toEqual(['The design point is undetermined.']);
+  });
+
+  it('counts a point where a requirement fails as one that does not comply, whatever is unknown', () => {
+    const point = (state: CompliancePoint['state'], verdict?: string): CompliancePoint => ({
+      state,
+      ...(verdict ? { verdict: { verdict, failed: [] } as unknown as Verdict<SizedVerdict> } : {}),
+    });
+    expect(pointState(point('no-answer', 'non-compliant'))).toBe('does-not-comply');
+    expect(pointState(point('no-answer', 'no-operating-point'))).toBe('does-not-comply');
+    expect(pointState(point('no-answer', 'undetermined'))).toBe('no-answer');
+    expect(pointState(point('no-answer'))).toBe('no-answer');
+    // A point is never counted as one that complies on its verdict alone.
+    expect(pointState(point('no-answer', 'compliant'))).toBe('no-answer');
+  });
+});
+
 group('why a condition was not run', () => {
   const issue = (i: ConditionIssue) => lines(conditionIssueText(i, ss, device));
 
   it('says what is missing, and the one action that answers it', () => {
-    expect(
-      issue({ kind: 'absent-condition', device: 'nmos_demo', missing: 'condition', message: '' }),
-    ).toEqual([
+    expect(issue({ kind: 'absent-condition', device: 'nmos_demo', missing: 'condition' })).toEqual([
       'The device nmos_demo has no table at ss\u00a0·\u00a0125\u00a0°C, so the engine did not run this condition.',
       'Load a table of nmos_demo at ss\u00a0·\u00a0125\u00a0°C.',
     ]);
@@ -517,20 +578,29 @@ group('why a condition was not run', () => {
         device: 'nch_tail',
         missing: 'device',
         block: 'tailblk',
-        message: '',
       }),
     ).toEqual([
       'Block tailblk names the device nch_tail, and no table of nch_tail is loaded.',
       'So the engine did not run this condition.',
       'Load a table of nch_tail at ss\u00a0·\u00a0125\u00a0°C.',
     ]);
+    // A device that a block names, loaded without a table here: the blocks sized on it are named.
+    const blocks = (names: string[]) =>
+      issue({
+        kind: 'absent-condition',
+        device: 'nch_tail',
+        missing: 'condition',
+        block: names[0],
+        blocks: names,
+      })[1];
+    expect(blocks(['tailblk'])).toBe('Block tailblk is sized on nch_tail.');
+    expect(blocks(['tailblk', 'bias'])).toBe('Blocks tailblk and bias are sized on nch_tail.');
     // The caller says how a binding is written; the binding as stored is the default above.
     const unbound: ConditionIssue = {
       kind: 'absent-condition',
       device: 'family:tail',
       missing: 'device',
       block: 'tailblk',
-      message: '',
     };
     const named = (b: string) => (b === 'family:tail' ? 'nch_tail · pdk' : b);
     expect(lines(conditionIssueText(unbound, ss, device, undefined, named))).toEqual([
@@ -541,34 +611,31 @@ group('why a condition was not run', () => {
     expect(issue(unbound)[0]).toBe(
       'Block tailblk names the device family:tail, and no table of family:tail is loaded.',
     );
-    expect(issue({ kind: 'ambiguous-condition', device: 'nmos_demo', message: '' })).toEqual([
+    expect(issue({ kind: 'ambiguous-condition', device: 'nmos_demo' })).toEqual([
       'More than one table of the device nmos_demo claims ss\u00a0·\u00a0125\u00a0°C, so the engine did not run this condition.',
       'Remove all but one of them.',
     ]);
-    expect(issue({ kind: 'incompatible-table', device: 'nmos_demo', message: '' })).toEqual([
+    expect(issue({ kind: 'incompatible-table', device: 'nmos_demo' })).toEqual([
       'The tables of the device nmos_demo do not sweep the same axes, so the engine runs none of its conditions.',
       'Load tables of nmos_demo that sweep the same axes.',
     ]);
-    expect(
-      issue({ kind: 'no-design', reason: 'no-design-at-base', base: tt, on: [], message: '' }),
-    ).toEqual([
+    expect(issue({ kind: 'no-design', reason: 'no-design-at-base', base: tt, on: [] })).toEqual([
       'The engine did not run ss\u00a0·\u00a0125\u00a0°C, because the design point has no design.',
     ]);
-    expect(issue({ kind: 'no-design', reason: 'no-base', message: '' })).toEqual([
-      'The sheet names no condition to size the design at, so the engine did not run ss\u00a0·\u00a0125\u00a0°C.',
+    expect(issue({ kind: 'no-design', reason: 'no-base' })).toEqual([
+      'No condition is chosen for sizing the design, so the engine did not run ss\u00a0·\u00a0125\u00a0°C.',
       'Choose the condition at which the engine sizes the design.',
     ]);
     expect(
       issue({
         kind: 'assumed-level',
         names: [{ kind: 'value', path: [], name: 'V_d' }],
-        message: '',
       }),
     ).toEqual([
       'The engine does not hold the design at ss\u00a0·\u00a0125\u00a0°C, because V_d is marked assumed.',
     ]);
-    expect(issue({ kind: 'runtime-evaluation', on: [], message: '' })).toEqual([]);
-    expect(issue({ kind: 'invalid-sheet-or-ref', on: [], message: '' })).toEqual([]);
+    expect(issue({ kind: 'runtime-evaluation', on: [] })).toEqual([]);
+    expect(issue({ kind: 'invalid-sheet-or-ref', on: [] })).toEqual([]);
   });
 
   it('gives a sheet that does not validate the text the sheet itself shows', () => {

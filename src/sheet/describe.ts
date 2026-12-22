@@ -2101,7 +2101,9 @@ function cannotEvaluateText(d: CannotEvaluateData, ref?: ItemRef): Line[] {
           ]
         : [];
     });
-  // A check names the side that gave no number.
+  // A check names the side that does not parse, or that gave no number.
+  if (d.why === 'syntax' && d.side && d.side !== 'both')
+    return syntaxLines(t`The ${SIDE_WORD[d.side]} side of ${subject}`, d.syntax);
   const head =
     d.side === 'both'
       ? t`neither side of ${subject} gives a number.`
@@ -2136,6 +2138,7 @@ function cannotEvaluateText(d: CannotEvaluateData, ref?: ItemRef): Line[] {
 
 /** Where the parser refuses an expression, and why, as far as each is known. */
 const syntaxLines = (subject: Line, s: CannotEvaluateData['syntax']): Line[] => {
+  if (s && !s.expression.trim()) return [t`${subject} is empty.`];
   const why = s ? syntaxReason(s.problem) : undefined;
   return [
     s?.at !== undefined && !atEnd(s)
@@ -2605,7 +2608,9 @@ function cannotEvaluateFix(d: CannotEvaluateData, ref?: ItemRef): Line | undefin
     case 'not-defined':
       return t`Define ${nm(d.name)}, or change ${subject}.`;
     case 'syntax':
-      return t`Correct the syntax of ${subject}.`;
+      return d.side && d.side !== 'both'
+        ? t`Correct the ${SIDE_WORD[d.side]} side of check ${subject}.`
+        : t`Correct the syntax of ${subject}.`;
     case 'no-column':
       return t`Load a table that holds a column for ${nm(d.name)}.`;
     case 'no-sweep':
@@ -2934,9 +2939,12 @@ export function rowReason(item: Item, list?: readonly Item[]): string {
       .replace(`${NAME} is not calculated`, 'Not calculated')
       .replace(NAME, 'The check'),
   );
-  const lead = first.startsWith('Not calculated')
-    ? first
-    : `Not calculated, because ${first.charAt(0).toLowerCase()}${first.slice(1)}`;
+  // The text of an entry the engine cannot read names the check itself ("Check gain compares …").
+  const named = `Check ${item.name} `;
+  const said = first.startsWith(named) ? `The check ${first.slice(named.length)}` : first;
+  const lead = said.startsWith('Not calculated')
+    ? said
+    : `Not calculated, because ${said.charAt(0).toLowerCase()}${said.slice(1)}`;
   return [lead, ...rest].join(' ');
 }
 
