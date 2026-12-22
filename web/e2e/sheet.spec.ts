@@ -1833,7 +1833,8 @@ test('design sheet: a sweep that stops on an error is named, and the message goe
   await expect(said).toHaveText(
     /The sweep stopped on an error in the app: “out of memory”\. Change a value or reload the page to run it again\.$/,
   );
-  await expect(sp.locator('[data-warnings]')).not.toContainText('stopped on an error');
+  // The load prompt tells what this sheet waits on, so the sheet can have no warnings at all.
+  await expect(sp.locator('[data-warnings]', { hasText: 'stopped on an error' })).toHaveCount(0);
   await expect(sp.locator('[data-sweeping]')).toHaveCount(0);
   await expect(sp.locator('[data-busy]')).toHaveCount(0);
   // It is asked for once: the failure does not start it again.
