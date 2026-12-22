@@ -8,6 +8,7 @@ import {
   type ConditionSweep,
   type DeviceTable,
   type SheetDoc,
+  VERDICT_WORDS,
 } from '@gmid/mostab-core';
 import { generateDemoDevice } from '../../src/demo';
 import {
@@ -86,7 +87,7 @@ describe('the sentences under a sweep', () => {
     const hatch = [pastTable(s, w.hi)];
     const said = windowSentences(s, s.windows!, hatch, names);
     expect(said.map(sentenceText)).toEqual([
-      'The sheet is feasible for VD from 0.4 V to 1.2 V.',
+      `The sheet is ${VERDICT_WORDS.feasible} for VD from 0.4 V to 1.2 V.`,
       'Above 1.2 V, the device of this sheet is outside its table.',
     ]);
     // An edge is one point, which the sentence names, so the text behind it does not.
@@ -101,7 +102,7 @@ describe('the sentences under a sweep', () => {
     expect(s.windows).toEqual([]);
     const hatch = [pastTable(s, 1.2)];
     expect(windowSentences(s, [], hatch, names).map(sentenceText)).toEqual([
-      'No value of VD from 0.4 V to 1.6 V gives a feasible design.',
+      `No value of VD from 0.4 V to 1.6 V gives a ${VERDICT_WORDS.feasible} design.`,
       'gain-spec fails at 9 of the 13 swept values.',
     ]);
     const [why, ...more] = hatchedSentences(s, [], hatch, names);
@@ -127,7 +128,7 @@ describe('the sentences under a sweep', () => {
     expect(s.design).toBe('checked');
     const [first, above] = windowSentences(s, s.windows!, [], names).map(sentenceText);
     expect(first).toBe(
-      'With the design sized at tt, the design is compliant for VD from 0.4 V to 1.2 V.',
+      `With the design sized at tt, the design is ${VERDICT_WORDS.compliant} for VD from 0.4 V to 1.2 V.`,
     );
     expect(above).toBe(
       'Above 1.2 V, there is no design to check, because at tt the device of this sheet is outside its table.',
