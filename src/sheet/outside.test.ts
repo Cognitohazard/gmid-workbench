@@ -8,10 +8,10 @@
 import { describe, it, expect } from 'vitest';
 import { generateDemoDevice } from '../demo';
 import { ekvTable } from '../demo/ekv.fixtures';
-import { outsideTableMessage } from './describe';
+import { outsideMessage } from './describe';
 import { runSheet, sheetSensitivities, sweepSheet, withParams } from './index';
 import { sheet, REFS, table as demoTable } from './library.fixtures';
-import { followOnSummary, outsideIn, type SheetDoc } from './types';
+import { outsideIn, type SheetDoc } from './types';
 
 const dev = generateDemoDevice({
   vds: { min: 0, max: 1.2, step: 0.05 },
@@ -57,9 +57,10 @@ describe('a read beyond the table at the design point', () => {
     expect(res.sizing?.ok).toBe(false);
     const record = { device: 'givens', quantity: 'vds', asked: 1.3, held: [0, 1.2] as const };
     expect(res.sizing?.outside).toEqual([{ ...record, held: [0, expect.closeTo(1.2, 12)] }]);
-    expect(res.sizing?.error).toBe(outsideTableMessage(res.sizing!.outside![0]));
+    expect(res.sizing?.error).toBe(outsideMessage(res.sizing!.outside![0]));
+    // The finding adds the value on the sheet that sets the drain voltage.
     expect(res.warnings.filter((w) => w.severity === 'error').map((w) => w.message)).toEqual([
-      res.sizing?.error,
+      res.sizing?.error?.replace('Load a table', 'Change VD, or load a table'),
     ]);
     expect(outsideIn(res)).toEqual(res.sizing?.outside);
   });
@@ -71,10 +72,17 @@ describe('a read beyond the table at the design point', () => {
     // What reads no device is still evaluated and shown.
     expect(res.values.room).toBeCloseTo(0.5, 12);
     expect(res.checks.find((c) => c.id === 'room-spec')?.status).toBe('pass');
-    expect(res.checks.find((c) => c.id === 'gain-spec')?.status).toBe('na');
-    // The findings that follow from the device are folded under it.
-    const summary = followOnSummary(res.warnings);
-    expect(summary?.message).toMatch(/follows? from the sheet's own device, which is not sized/);
+    for (const id of ['gain-spec', 'region'])
+      expect(res.checks.find((c) => c.id === id)).toMatchObject({
+        status: 'na',
+        detail: 'Not calculated, because the device of this sheet is outside its table.',
+      });
+    // What waits on the device is one line, not a finding for each: the gain, its requirement and
+    // the saturation that the engine requires.
+    expect(res.warnings.filter((w) => w.rule === 'sheet-follow-on').map((w) => w.message)).toEqual([
+      '1 value and 2 requirements are not calculated, because the device of this sheet is outside ' +
+        'its table.',
+    ]);
   });
 
   it('has no answer: never feasible, never complies, never fails', () => {
@@ -94,7 +102,11 @@ describe('a read beyond the table at the design point', () => {
     const r = runSheet(parent, dev);
     expect(outsideIn(r).map((o) => [o.device, o.quantity, o.asked])).toEqual([['amp', 'vds', 1.3]]);
     expect(r.point?.state).toBe('no-answer');
-    expect(r.point?.error).toBe(`block "amp": ${res.sizing?.error}`);
+    expect(r.point?.error).toBe(
+      'Transistor amp asks for a drain-source voltage of 1.3\u00a0V. The table holds drain-source ' +
+        'voltages from 0\u00a0V to 1.2\u00a0V. Load a table of transistor amp that holds a ' +
+        'drain-source voltage of 1.3\u00a0V.',
+    );
     expect(r.withheld?.twice).toBe('amp');
     expect(r.values.amp__room).toBeCloseTo(0.5, 12);
   });
@@ -142,7 +154,9 @@ describe('a sensitivity at the edge of the table', () => {
     // and the entry says why.
     const [row] = sheetSensitivities(device(1.2), dev, undefined, { params: ['VD'] });
     expect(row.outside?.map((r) => r.quantity)).toEqual(['vds']);
-    expect(row.error).toMatch(/reads a device beyond its table .* differenced on the other side/);
+    expect(row.error).toMatch(
+      /^The evaluation at VD = 1\.212\u00a0V reads a device beyond its table, so it is not used\. .* The slope is taken on the other side instead\.$/,
+    );
     const gain = row.checks.find((c) => c.id === 'gain-spec')!;
     expect(Number.isFinite(gain.dMarginPerUnit)).toBe(true);
     expect(gain.dMarginPerUnit).not.toBe(0);
@@ -167,7 +181,9 @@ describe('a search one end of whose range is beyond the table', () => {
     const short = runSheet(doc, demoTable, undefined, REFS);
     expect(short.point?.state).toBe('no-answer');
     expect(short.solve).toMatchObject({ kind: 'not-settled' });
-    expect(short.point?.error).toMatch(/vds = 1\.2\d*\u00a0V is above what the table holds/);
+    expect(short.point?.error).toMatch(
+      /Load a table of transistor in that holds drain-source voltages above 1\.2\u00a0V\.$/,
+    );
     const full = runSheet(doc, ekvTable(), undefined, REFS);
     expect(full.solve).toEqual({ kind: 'settled' });
     expect(outsideIn(full)).toEqual([]);

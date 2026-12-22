@@ -5,19 +5,16 @@
 
 import { describe, it, expect } from 'vitest';
 import { generateDemoDevice } from '../demo';
-import {
-  evaluateSheet,
-  runSheet,
-  followOnSummary,
-  cornerCheckOutcome,
-  withheldIn,
-  withParams,
-} from './index';
+import { evaluateSheet, runSheet, cornerCheckOutcome, withheldIn, withParams } from './index';
 import { loadLibrary, table, REFS } from './library.fixtures';
 import { lineText, textOf, verdictText } from './describe';
 import type { SheetDoc, SheetResult, SheetVar } from './types';
 
 const dev = generateDemoDevice({ vds: { min: 0, max: 1.2, step: 0.3 } });
+
+/** The lines that say how much waits on each failed item. */
+const waiting = (r: SheetResult): string[] =>
+  r.warnings.filter((w) => w.rule === 'sheet-follow-on').map((w) => w.message);
 
 /** A child that sizes a device on the current it is given and provides its width. */
 const child: SheetDoc = {
@@ -303,7 +300,7 @@ describe('a failed top-level search withholds what it did not find', () => {
     expect(x?.status).not.toBe('failed');
   });
 
-  it('says an unsearched param read directly was not searched, and why', () => {
+  it('says that nothing determines an unsearched param, where a check reads it directly', () => {
     const doc: SheetDoc = {
       title: 'read directly',
       polarity: 'n',
@@ -320,8 +317,8 @@ describe('a failed top-level search withholds what it did not find', () => {
     };
     for (const res of [runSheet(doc), evaluateSheet(doc)])
       expect(res.checks.map((c) => c.detail)).toEqual([
-        'the left side: "x" has no value: it has no range to search — give it a finite min < max',
-        'the left side: "y" has no value: its relation does not read "y", so it was not searched',
+        'Not calculated, because the statements do not determine x.',
+        'Not calculated, because the statements do not determine y.',
       ]);
   });
 
@@ -367,17 +364,19 @@ describe('a failed top-level search withholds what it did not find', () => {
       checks: [{ id: 'c', kind: 'physical', lhs: 'G', op: '>=', rhs: '0' }],
     };
     for (const res of [runSheet(doc), evaluateSheet(doc)]) {
-      const said = res.warnings.filter((w) => w.rule === 'sheet-undeclared').map((w) => w.message);
-      expect(said).toEqual([
-        'equation "G": "Av" has no value: it follows from "x", whose relation does not read "x"',
-        'check "c" lhs: "G" has no value: it follows from "x", whose relation does not read "x"',
+      expect(res.withheld).toMatchObject({ Av: 'x', G: 'x' });
+      expect(res.checks[0].detail).toBe(
+        'Not calculated, because the statements do not determine x.',
+      );
+      // The refusal is the one error: nothing that reads x is a finding of its own.
+      expect(res.warnings.filter((w) => w.severity === 'error').map((w) => w.message)).toEqual([
+        'param "x": its relation k - (2) does not read x, so it cannot single x out — write the ' +
+          'relation in terms of the param it solves',
       ]);
-      expect(res.warnings.some((w) => /did not find|did not land/.test(w.message))).toBe(false);
     }
-    expect(runSheet(doc).warnings.find((w) => w.rule === 'sheet-follow-on')?.message).toBe(
-      '2 findings follow from a solved param whose relation does not read it, so it was not ' +
-        'searched — "x" (2): write the relation in terms of the param it solves and these clear with it',
-    );
+    expect(waiting(runSheet(doc))).toEqual([
+      '2 values and 1 requirement are not calculated, because the statements do not determine x.',
+    ]);
     // One the solve does not refuse says nothing of a refusal: imposed, it takes its value, and with
     // no range its declaration problem is what the solve reports, in its own words.
     const imposed = evaluateSheet(doc, undefined, undefined, { imposed: { x: 0.5 } });
@@ -388,19 +387,14 @@ describe('a failed top-level search withholds what it did not find', () => {
       ...doc,
       params: [{ name: 'x', value: 0, designConstraint: { lhs: 'k', rhs: '2' } }, doc.params[1]],
     };
-    for (const res of [runSheet(rangeless), evaluateSheet(rangeless)]) {
-      expect(res.warnings.filter((w) => /whose relation does not read/.test(w.message))).toEqual(
-        [],
-      );
-      // Never searched, so never "did not find" or "did not land": it has no range to search.
-      expect(res.warnings.some((w) => /did not find|did not land/.test(w.message))).toBe(false);
-      expect(
-        res.warnings.filter((w) => w.rule === 'sheet-undeclared').map((w) => w.message),
-      ).toEqual([
-        'equation "G": "Av" has no value: it follows from "x", which has no range to search — give it a finite min < max',
-        'check "c" lhs: "G" has no value: it follows from "x", which has no range to search — give it a finite min < max',
-      ]);
-    }
+    // Never searched, so nothing says that a search did not find it: it has no range to search.
+    expect(
+      evaluateSheet(rangeless)
+        .warnings.filter((w) => w.severity === 'error')
+        .map((w) => w.message),
+    ).toEqual([
+      'solved param "x" needs finite min < max — they are the range it is searched in, not slider bounds',
+    ]);
     // Its own item says the same: no range to search, and how to give it one.
     const own = runSheet(rangeless).items?.find(
       (i) => i.kind === 'search' && i.name === 'x' && i.status === 'failed',
@@ -411,39 +405,17 @@ describe('a failed top-level search withholds what it did not find', () => {
       'The verdict is undetermined, because x has no range to search.',
     ]);
     expect(said?.fix && lineText(said.fix)).toBe('Give x a finite min < max.');
-    expect(runSheet(rangeless).warnings.find((w) => w.rule === 'sheet-follow-on')?.message).toBe(
-      '2 findings follow from a solved param that has no range to search, so it was not ' +
-        'searched — "x" (2): give it a finite min < max and these clear with it',
-    );
-    // Two refused, beside a search that ran and failed: each kept in its own words.
-    const warnings = [
-      { rule: 'r', severity: 'error' as const, message: 'm', cause: 'x' },
-      { rule: 'r', severity: 'error' as const, message: 'm', cause: 'y' },
-      { rule: 'r', severity: 'error' as const, message: 'm', cause: 'z' },
-    ];
-    expect(
-      followOnSummary(warnings, new Set(['x', 'y', 'z']), { x: 'not-read', y: 'not-read' })
-        ?.message,
-    ).toBe(
-      '1 finding follows from a solved param whose search did not land — "z" (1): what reads it ' +
-        'is withheld until the search lands; 2 findings follow from solved params whose relations ' +
-        'do not read them, so they were not searched — "x" (1), "y" (1): write each relation in ' +
-        'terms of the param it solves and these clear with it',
-    );
+    expect(waiting(runSheet(rangeless))).toEqual([
+      '2 values and 1 requirement are not calculated, because the statements do not determine x.',
+    ]);
   });
 
-  it('says what follows from the failed search apart from what follows from a block', () => {
+  it('says what waits on the failed search in one line, under its cause', () => {
     const res = runSheet(sheet(solved), dev);
-    const line = res.warnings.find((w) => w.rule === 'sheet-follow-on');
-    expect(line?.message).toMatch(/from a solved param whose search did not land — "x" \(\d+\)/);
-    expect(line?.message).not.toMatch(/blocks? whose outputs were withheld/);
-    // A block cause keeps its own words.
-    expect(
-      followOnSummary([{ rule: 'r', severity: 'error', message: 'm', cause: 'bias' }])?.message,
-    ).toBe(
-      '1 finding follows from a block whose outputs were withheld — "bias" (1): fix what that ' +
-        'block reports and this clears with it',
-    );
+    expect(waiting(res)).toEqual([
+      '3 values, 1 requirement and 1 block are not calculated, because x has no solution in its ' +
+        'search range.',
+    ]);
   });
 });
 

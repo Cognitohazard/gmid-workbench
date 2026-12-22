@@ -113,7 +113,7 @@ export function devicePropertySensitivities(
   const baseOutside = outsideIn(base);
   if (baseOutside.length)
     return empty(
-      `The sheet reads a device beyond its table at its own values (${baseOutside.map(outsideMessage).join('; ')}).`,
+      `At its own values the sheet reads a device beyond its table. ${baseOutside.map(outsideMessage).join(' ')}`,
     );
   if (!isComplete(base)) return empty('The sheet does not evaluate at its own values.');
   const imposed = solvedValuesIn(r.doc, base);

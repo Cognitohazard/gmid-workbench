@@ -331,9 +331,10 @@ needs to know:
   operating points are unchanged; figures derived from them may differ.
 - **A block whose inputs failed is not evaluated.** When a block's override does not resolve, the
   block reports no sizing and no checks instead of a design sized on its own defaults. A finding
-  that follows from a block whose outputs were withheld carries that block's path as `cause`, and a
-  `sheet-follow-on` info line leads the list. A finding that validation and evaluation state in the
-  same words is reported once.
+  that follows from a block whose outputs were withheld is not listed. The block's own finding is,
+  and one `sheet-follow-on` info line for each failed item says how many values, requirements and
+  transistors wait on it. The item of each says what it waits on. A finding that validation and
+  evaluation state in the same words is reported once.
 - **A failed search leaves no number.** When a solve fails, the solved params it did not find, and
   everything that reads them, are absent from `values` and listed in `withheld` with the param each
   traces back to; a check that reads one is `na`, and a block's report does the same for its own

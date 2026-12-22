@@ -2035,7 +2035,9 @@ describe('operating-range honesty on the demo table', () => {
     expect(res.feasible).toBe(true);
     const hi = res.rangeEnds?.find((e) => e.name === 'CM_dc=hi');
     expect(hi?.state).toBe('no-answer'); // asked, and nothing landed — not "never asked"
-    expect(hi?.error).toMatch(/does not change sign/);
+    expect(hi?.error).toMatch(
+      /^V_tail, V_nmir and out_share depend on each other\. One search found no solution /,
+    );
     expect(hi?.solved).toEqual({}); // a bracket end is never reported as a landing
     expect(res.complies).toBe(false);
   });

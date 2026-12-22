@@ -73,8 +73,8 @@ group('an equation that reads a name no entry declares', () => {
   it('gives no point to differentiate around, in both sensitivity views', () => {
     const knobs = sheetSensitivities(ghost, table, undefined, { refs: REFS, params: ['gm_id_in'] });
     expect(knobs.map((k) => k.error)).toEqual([
-      'the sheet does not evaluate at its own values, so there is no point to differentiate ' +
-        'around — fix the evaluation first',
+      'The sheet does not evaluate at its own values, so there is no point to differentiate ' +
+        'around.',
     ]);
     expect(
       sheetSensitivities(soft(ota), table, undefined, { refs: REFS, params: ['gm_id_in'] })[0]

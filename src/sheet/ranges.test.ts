@@ -129,7 +129,7 @@ describe('a length that states no range', () => {
     expect(r.point?.state).toBe('no-answer');
     expect(r.verdict?.verdict).toBe('undetermined');
     expect(r.solve && 'message' in r.solve ? r.solve.message : '').toMatch(
-      /No length the table holds reaches the target/,
+      /^No value of L_d makes W of block d equal to W_diode\. The engine searched the lengths that the table holds, .* Load a table that holds a wider range of lengths\.$/,
     );
   });
 });

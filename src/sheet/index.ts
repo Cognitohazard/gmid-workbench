@@ -12,7 +12,6 @@ import {
   outsideIn,
   sweepable,
   stands,
-  withValidation,
   treeCheckResults,
   withoutRange,
   rangePoints,
@@ -52,6 +51,7 @@ import {
   isNotCalculated,
   notCalculated,
   withFindings,
+  withValidation,
 } from './items';
 import {
   isComplete,
@@ -279,7 +279,7 @@ export function runSheet(
   // Each block's own list is the run's list, validation's findings included, under its path.
   const blocks = blockLists(r.doc, items, res.blocks, false);
   return {
-    ...withValidation([...pre, ...bound], res),
+    ...withValidation([...pre, ...bound], res, r.doc, items),
     feasible: res.feasible && !pre.some((w) => w.severity === 'error'),
     assumptions,
     ...(rangeEnds ? { rangeEnds } : {}),

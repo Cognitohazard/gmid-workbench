@@ -279,10 +279,10 @@ describe('the structure gate', () => {
     const res = evaluateSheet(parent);
     expect(res.withheld?.kid__x).toBe('kid');
     expect(item(res, 'y')?.status).toBe('withheld');
-    // What the parent cannot read follows from the block, as for any output a block withholds.
-    expect(res.warnings.filter((w) => w.rule === 'sheet-undeclared').map((w) => w.cause)).toEqual([
-      'kid',
-    ]);
+    // What the parent cannot read follows from the block, as for any output a block withholds, so it
+    // is no finding of its own.
+    expect(res.withheld?.y).toBe('kid');
+    expect(res.warnings.filter((w) => w.rule === 'sheet-undeclared')).toEqual([]);
   });
 
   it('keeps its finding on the equations it is about beside a failure of something else', () => {
