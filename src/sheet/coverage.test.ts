@@ -451,7 +451,7 @@ describe('a gate on a shared node keeps its supply in a corner check', () => {
 
   const flagged = (doc: SheetDoc): string[] =>
     validateSheet(doc)
-      .filter((w) => w.rule === 'sheet-held-current')
+      .filter((w) => w.rule === 'sheet-ideal-current')
       .map((w) => `${w.severity} ${w.location}`);
   /** The inverter with the PMOS handed a different current expression. */
   const pCurrent = (doc: SheetDoc, id: string): SheetDoc => ({
@@ -471,9 +471,9 @@ describe('a gate on a shared node keeps its supply in a corner check', () => {
     expect(v.p__id).toBe(2e-5);
     expect(Math.abs(v.n__vgs + v.p__vgs - VDD)).toBeGreaterThan(0.01);
     expect(flagged(inverter())).toEqual(['warning p']);
-    const said = validateSheet(inverter()).find((w) => w.rule === 'sheet-held-current');
-    expect(said?.message).toMatch(/hold that balances the two currents/);
-    expect(said?.message).toMatch(/mirror copy of a reference gets the reference's width and gate/);
+    const said = validateSheet(inverter()).find((w) => w.rule === 'sheet-ideal-current');
+    expect(said?.message).toMatch(/a hold that balances its current against its series partner/);
+    expect(said?.message).toMatch(/the width and gate voltage of the reference that it copies/);
     expect(flagged(inverter('I_bias - p__id'))).toEqual([]);
     // A current the sheet types as its own param is no different from one read off a partner.
     expect(flagged(pCurrent(inverter(), 'I_bias'))).toEqual(['warning p']);
@@ -501,7 +501,7 @@ describe('a gate on a shared node keeps its supply in a corner check', () => {
     const pDoc = inverter().blocks?.find((b) => b.name === 'p')?.doc as SheetDoc;
     expect(flagged(pDoc)).toEqual(['warning givens']);
     expect(
-      validateSheet(inverter('I_bias - p__id')).filter((w) => w.rule === 'sheet-held-current'),
+      validateSheet(inverter('I_bias - p__id')).filter((w) => w.rule === 'sheet-ideal-current'),
     ).toEqual([]);
   });
 
@@ -956,7 +956,7 @@ describe('range-end runs re-bias the design instead of re-sizing it', () => {
     warnings.filter((w) => w.rule === 'sheet-ideal-bias').map((w) => `${w.location}: ${w.message}`);
   const approx = (v: number): string => quantityText(v, 'V', 4);
 
-  it('names each gate a hold keeps at its nominal value in every corner check, once per gate', () => {
+  it('names each gate a hold keeps at its design-point value in every corner check, once per gate', () => {
     // Two devices, each with a node under its gate: two gates the corner checks keep where the design point
     // put them, where a real bias branch would move them with the corner. Each corner check says so
     // once per gate — the range end and a checked condition alike — and the design point never does.
@@ -977,7 +977,7 @@ describe('range-end runs re-bias the design instead of re-sizing it', () => {
     expect(res.feasible).toBe(true);
     expect(idealBiases(res.warnings)).toEqual([]);
     const note = (p: string, dev: string, hold: string): string =>
-      `${p}: the gate of "${dev}" has an ideal bias at its nominal value, ${approx(res.holdValues![p])} (the hold ` +
+      `${p}: the gate of "${dev}" has an ideal bias at its design-point value, ${approx(res.holdValues![p])} (the hold ` +
       `of "${p}", ${hold}) — a real bias branch would move it with the corner or condition, so ` +
       `the figures at this point are approximate`;
     const end = res.rangeEnds![0];
@@ -1014,7 +1014,7 @@ describe('range-end runs re-bias the design instead of re-sizing it', () => {
     expect(idealBiases(res.warnings)).toEqual([]);
     expect(idealBiases(res.rangeEnds![0].warnings)).toEqual([
       expect.stringMatching(
-        /^k\.X: block "k": the gate of "m" has an ideal bias at its nominal value, /,
+        /^k\.X: block "k": the gate of "m" has an ideal bias at its design-point value, /,
       ),
     ]);
   });

@@ -101,7 +101,7 @@ describe('the operating point of each device', () => {
 });
 
 describe('the current delivered at each imposed node', () => {
-  it('is what the source holding the node delivers, at an imposed node every current leaves or enters', () => {
+  it('is what the source that imposes it delivers, at an imposed node every current leaves or enters', () => {
     const res = runSheet(fiveT, table, undefined, REFS);
     const balance = res.nodes?.balance ?? [];
     const at = (w: string) => balance.find((b) => b.wire === w)!;

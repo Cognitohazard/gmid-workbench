@@ -236,7 +236,7 @@ is `formatQuantity` and `formatDisplay` in `src/units/`, and `valueText` and `fi
 - A name stays on one line with its value. No-break spaces join the name, the equals sign and the
   value, as in `CM_dc = 1.7 V` (`rangeEndNames` in `src/sheet/types.ts`). The name of the design
   point and the line that undoes a click on the map follow the same rule. So does the current
-  delivered at an imposed node, as in `vdd 38.96 µA`.
+  delivered at a node with an imposed voltage, as in `vdd 38.96 µA`.
 
 The screen names a quantity or a check by its label in the words of the designer, with its unit. The
 names of table quantities are typeset, for example with a subscript (`qLabel` in `labels.ts`). The
@@ -295,7 +295,7 @@ Four tabs divide the rest of the panel:
 - Design holds the design column and the result column. The design column has the choices first,
   then the targets, the spec, the simplification, the operating range and the composed blocks. The
   result column has the condition controls, the checks, the corners, the wiring line, the noise
-  source and the current that each imposed node delivers.
+  source and the current that each node with an imposed voltage delivers.
 - Sweep holds the sweep control, the margin chart and the map in two dimensions.
 - Sensitivity holds the ranking first, then the results by choice and the results by device
   property.
@@ -629,7 +629,7 @@ reason that the engine gave (`SpiceExport.svelte`). The Copy and Download button
 and the refusal shows as their reason.
 
 The netlist keeps the node names of the sheet, and it writes gnd as `0` (`spiceText` in
-`src/sheet/spice.ts`). The circuit can balance the current of an imposed node itself, as at an output
+`src/sheet/spice.ts`). The circuit can balance the current of a node with an imposed voltage itself, as at an output
 between an n-channel drain and a p-channel drain. That node then gets a comment with its level in
 place of a source, because a source there would fight the circuit. The file holds ASCII only, and
 each comment wraps at 80 columns, because a simulator reads the file. A box adds the operating

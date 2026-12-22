@@ -234,9 +234,9 @@ export function cornerCheckShape(doc: SheetDoc): SheetDoc {
  * not a current balance, which holds no gate): the gate stays at the value its hold expression
  * took at the design point, standing in for a bias line that does not move, while the bias branch
  * of a real circuit would move it with the corner. One warning per ideal bias anywhere in the tree,
- * attributed to the block path of the sheet that declares the hold. Read off the held document
+ * attributed to the block path of the sheet that declares the hold. Read off the corner-check document
  * (cornerCheckDoc), where each hold is the design constraint `held` marks and its `rhs` is the
- * nominal value; a document no hold was rewritten in yields none, so the design point never
+ * design-point value; a document no hold was rewritten in yields none, so the design point never
  * carries one.
  */
 export function idealBiasWarnings(doc: SheetDoc): QAWarning[] {
@@ -253,7 +253,7 @@ export function idealBiasWarnings(doc: SheetDoc): QAWarning[] {
           rule: 'sheet-ideal-bias',
           severity: 'warning',
           message:
-            `the gate of ${deviceName(device)} has an ideal bias at its nominal value, ` +
+            `the gate of ${deviceName(device)} has an ideal bias at its design-point value, ` +
             `${Number.isFinite(v) ? quantityText(v, 'V', 4) : rhs} (the hold of ` +
             `"${p.name}", ${lhs}) — a real bias branch would move it with the corner or ` +
             `condition, so the figures at this point are approximate`,

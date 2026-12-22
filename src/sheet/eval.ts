@@ -3302,7 +3302,7 @@ interface NodeOptions extends EvaluateOptions {
  * top's own walk (withNodes) — so a solver probe's intermediate value is never a wiring
  * disagreement, and a point with no sized design reports not-evaluated rather than findings (see
  * withoutWalk). A call at the top of a tree (no budget passed) starts the tree's evaluation budget.
- * A sized design (`opts.cornerCheck`) also says, once per gate a hold keeps at its nominal value, that the
+ * A sized design (`opts.cornerCheck`) also says, once per gate a hold keeps at its design-point value, that the
  * figures rest on that gate not moving (idealBiasWarnings).
  */
 function evaluateNode(
@@ -6740,7 +6740,7 @@ function runRangeEnd(
   // stands (a hold that does not evaluate fails it), so this is the closed door behind that.
   if (held.unrecorded.length)
     return unanswered(
-      `range end "${rangeEnd.name}": no nominal value was recorded for the hold expression of ` +
+      `range end "${rangeEnd.name}": no design-point value was recorded for the hold expression of ` +
         held.unrecorded.join(', '),
       {
         kind: 'not-determined',
@@ -6748,7 +6748,7 @@ function runRangeEnd(
           why: 'operating-range',
           names: [rangeEnd.name],
           unrecorded: [...held.unrecorded],
-          message: `no nominal value was recorded for the hold expression of ${held.unrecorded.join(', ')}`,
+          message: `no design-point value was recorded for the hold expression of ${held.unrecorded.join(', ')}`,
         },
       },
     );

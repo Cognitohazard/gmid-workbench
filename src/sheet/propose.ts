@@ -565,7 +565,7 @@ function imposedLevelDrafts(s: Draft, w: Wires): void {
           why: `${text} is classed independent, and a node voltage the sheet holds is the designer's to state`,
         });
         // An output the application holds: currents arrive and leave there, and the check reports
-        // what the source holding it supplies — which is the circuit's own balance at that wire.
+        // what the source that imposes it supplies — which is the circuit's own balance at that wire.
         const flows = members.flatMap((x) => {
           const [dev, t] = x.split('.');
           const pol = s.devices.find((q) => q.name === dev)?.polarity;
@@ -575,7 +575,7 @@ function imposedLevelDrafts(s: Draft, w: Wires): void {
           s.out.notes.push(
             `${s.where}node ${name} has the imposed voltage ${text}, and currents ` +
               `arrive and leave there: the check will report the current at that node, as what an ` +
-              `ideal source holding it supplies`,
+              `ideal source that imposes it supplies`,
           );
       } else if (verdict.kind === 'ideal-bias')
         s.out.levels.push({

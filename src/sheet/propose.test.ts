@@ -296,7 +296,7 @@ describe('the drafts for library sheets', () => {
     ]);
     expect(p.notes).toContain(
       'node out_dc has the imposed voltage V_out_dc, and currents arrive and leave there: the check will report ' +
-        'the current at that node, as what an ideal source holding it supplies',
+        'the current at that node, as what an ideal source that imposes it supplies',
     );
     expect(p.notes.some((n) => n.startsWith('node vdd has an imposed voltage'))).toBe(false);
     expect(p.notes.some((n) => n.includes('node tail sits at V_tail, which is derived'))).toBe(

@@ -261,16 +261,13 @@ function unsettledGates(doc: SheetDoc, top: boolean): QAWarning[] {
       );
     if (literal || read.has(name('id')) || read.has(name('vgs'))) return;
     out.push({
-      rule: 'sheet-held-current',
+      rule: 'sheet-ideal-current',
       severity: 'warning',
       message:
-        `${who} is given a gate voltage and a current ("${id}") and no width, so in a corner check ` +
-        `it keeps its width and that current, and its gate voltage is read separately ` +
-        `from the node it was sized on. Say which it is: a series partner on a shared gate gets a ` +
-        `hold that balances the two currents, on the typed current that sets them ("hold": ` +
-        `"<that param> - ${name('id')}", with ${name('id')} available), and then keeps its ` +
-        `gate voltage; a mirror copy of a reference gets the reference's width and gate voltage ` +
-        `(W and vgs), so its current follows the data`,
+        `In a corner check, ${who} keeps the current ${id} as an ideal current source, because ` +
+        `it has a gate voltage and a current but no width. Give it a hold that balances its ` +
+        `current against its series partner, or give it the width and gate voltage of the ` +
+        `reference that it copies.`,
       location,
     });
   };
@@ -278,7 +275,7 @@ function unsettledGates(doc: SheetDoc, top: boolean): QAWarning[] {
     ask(
       doc.givens,
       undefined,
-      deviceName('givens'),
+      'the device of this sheet',
       'givens',
       doc.givens?.diode === true || structuralDiode(doc),
     );
@@ -286,7 +283,7 @@ function unsettledGates(doc: SheetDoc, top: boolean): QAWarning[] {
     ask(
       block.doc?.givens,
       block,
-      `block "${block.name}"`,
+      `transistor ${block.name}`,
       block.name,
       !!block.doc &&
         (block.doc.givens?.diode === true || structuralDiode(block.doc, blockWires(doc, block))),

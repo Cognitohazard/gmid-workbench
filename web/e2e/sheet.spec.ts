@@ -2633,7 +2633,7 @@ test('design sheet: a drain voltage beyond the table is not sized, and says what
   expect(errors).toEqual([]);
 });
 
-test('design sheet: each device’s operating point, the current at each imposed node, the node voltages and where each solved value was searched', async ({
+test('design sheet: each device’s operating point, the current at each imposed voltage, the node voltages and where each solved value was searched', async ({
   page,
 }) => {
   const errors: string[] = [];
@@ -2670,7 +2670,7 @@ test('design sheet: each device’s operating point, the current at each imposed
   // enters at vdd leaves at ground. Listed per wire, not added up.
   const delivered = sp.locator('[data-delivered]');
   await expect(delivered).toContainText(
-    /^current delivered at each imposed node: .*gnd\u00a0−[\d.]+\u00a0µA.*vdd\u00a0[\d.]+\u00a0µA/,
+    /^current delivered at each imposed voltage: .*gnd\u00a0−[\d.]+\u00a0µA.*vdd\u00a0[\d.]+\u00a0µA/,
   );
   // On a narrow window each wire stays on one line with its current, and each current with its
   // unit: the readout wraps only between the pairs.

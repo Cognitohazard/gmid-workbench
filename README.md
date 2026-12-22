@@ -320,7 +320,7 @@ needs to know:
   makes a range end `no-answer`: finding none is not shown to be no solution.
 - **A sized design keeps a device's gate only when the sheet says so.** A device given a gate voltage
   and a current and no width keeps its width and current in a corner check unless a `hold` balances its current;
-  validation warns (`sheet-held-current`) where nothing says which, except for a diode connection.
+  validation warns (`sheet-ideal-current`) where nothing says which, except for a diode connection.
 - **Library sheets changed shape.** Bias references and cascode bias branches are drawn as child
   sheets, and `provides` nothing read were dropped: a sheet that includes a library sheet by
   reference and reads one of its outputs should check the name still exists.

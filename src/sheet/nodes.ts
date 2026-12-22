@@ -2653,7 +2653,7 @@ function currentBalance(
           `two devices`,
       );
     // An imposed wire where currents arrive and leave — an output the application holds — hides an
-    // imbalance in the source holding it. A rail, where every current flows the same way, is the
+    // imbalance in the source that imposes it. A rail, where every current flows the same way, is the
     // supply current, and a wire a voltage element sets is that element's current: both are
     // reported above and not raised.
     else if (!held.sourced.has(w) && mixed)

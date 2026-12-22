@@ -2162,7 +2162,7 @@ Because an ideal bias stands in for a bias line that never moves, every run of t
 each range end, and each process condition other than the one the design is sized at — carries
 one `sheet-ideal-bias` warning per gate a `hold` keeps, naming the device, the value and the hold:
 
-    the gate of "casc_n" has an ideal bias at its nominal value, 0.987 V (the hold of "V_a", V_a + casc_n__vgs) — a real bias branch would move it with the corner or condition, so the figures at this point are approximate
+    the gate of "casc_n" has an ideal bias at its design-point value, 0.987 V (the hold of "V_a", V_a + casc_n__vgs) — a real bias branch would move it with the corner or condition, so the figures at this point are approximate
 
 The design point carries none, nor does a hold that balances two currents (below), which holds
 no gate. A child's ideal bias is reported at its block path. The panel shows the warning on the
@@ -2198,7 +2198,7 @@ and its current and input voltage follow the condition.
 |-|-|
 | a hold that reads a device's current does not read zero at the design point (`2*I_bias - p__id`) | the run fails closed: a current balance must be zero where the design is sized, and the message says what it read |
 | in a corner check, the hold param reaches no current but the balanced device's own | validation error — solving it to the balance would move nothing but its own number; give the param to the device it programs |
-| a no-width device given a gate voltage and a current that is not a number, and no hold on its sheet reads its `id` (a balance) or its `vgs` (its gate held on a node) | `sheet-held-current` warning, naming both ways out: a series partner on a shared gate gets a balance; a mirror copy of a reference gets the reference's width and gate voltage (`W`, `vgs`), so its current follows the data |
+| a no-width device given a gate voltage and a current that is not a number, and no hold on its sheet reads its `id` (a balance) or its `vgs` (its gate kept on a node) | `sheet-ideal-current` warning: in a corner check the device keeps its typed current as an ideal current source. It names both ways out: a series partner on a shared gate gets a hold that balances the two currents, on the typed current that sets them (`"hold": "<that param> - <device>__id"`); a mirror copy of a reference gets the reference's width and gate voltage (`W`, `vgs`), so its current follows the data |
 
 The warning is raised for blocks, through the parent's overrides, and for the sheet's own device at
 the top of a tree; a child's own device is asked about from its parent's block, where the holds

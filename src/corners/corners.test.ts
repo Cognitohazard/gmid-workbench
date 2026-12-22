@@ -1444,7 +1444,7 @@ describe('runCondition', () => {
     expect(b.state === 'evaluated' && b.assumedSource).toBeUndefined();
   });
 
-  it('says, once per ideal bias, that a checked condition keeps that gate at its nominal value', () => {
+  it('says, once per ideal bias, that a checked condition keeps that gate at its design-point value', () => {
     // The cascode example holds its cascode's gate (the node under it plus its gate-source
     // voltage). At the condition it is sized at nothing is held, so nothing is said; at the other
     // condition the gate stays at the base run's value where a real bias branch would move it,
@@ -1473,7 +1473,7 @@ describe('runCondition', () => {
     expect(ss.state === 'evaluated' && ss.design).toBe('checked');
     const gate = tt.result!.holdValues!.V_x;
     expect(notes(ss)).toEqual([
-      `the gate of this sheet's own device has an ideal bias at its nominal value, ` +
+      `the gate of this sheet's own device has an ideal bias at its design-point value, ` +
         `${quantityText(gate, 'V', 4)} (the hold of "V_x", V_x + vgs) — a real bias branch ` +
         `would move it with the corner or condition, so the figures at this point are approximate`,
     ]);

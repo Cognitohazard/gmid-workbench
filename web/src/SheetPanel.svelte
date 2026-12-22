@@ -1389,7 +1389,7 @@
             `to model the real source`,
         ]
       : [];
-  /** A row's notes. On a held row: that its figures rest on a gate held at its nominal value — the
+  /** A row's notes. On a held row: that its figures rest on a gate at its design-point value — the
    *  warning a range-end chip carries in its tooltip, here on the row of the condition it was held
    *  at — and on a current held as an ideal source. On any row: where its noise figures come from,
    *  when that is not what the noise line above the detail says (rowNoiseNotes). */
@@ -2685,7 +2685,7 @@
    *  the chip must show why the point has no answer. */
   const rangeEndWarns = (e: RangeEndReport): QAWarning[] =>
     e.warnings.filter((w) => w.severity !== 'info');
-  /** A diagnostic's mark: ≈ for a gate held at its nominal value, which makes the figures
+  /** A diagnostic's mark: ≈ for a gate at its design-point value, which makes the figures
    *  approximate, and ! for any other warning. */
   const warnMark = (w: QAWarning): string => (w.rule === 'sheet-ideal-bias' ? '≈' : '!');
   /** A range-end chip's mark: ! when the run carries a warning, else ≈ when its figures are
@@ -4618,7 +4618,7 @@
           <!-- The values the run imposed instead of solving. An imposed value is not a fault. -->
           {#if imposedLines.length}
             <div class="simposed" data-imposed-values>
-              <span class="glabel">imposed</span>
+              <span class="glabel">Imposed</span>
               {#each imposedLines as l, k (k)}<p>{@render line(l)}</p>{/each}
             </div>
           {/if}
@@ -4682,7 +4682,7 @@
             {@const res = result}
             {#if delivered.length}
               <p class="sdelivered" title={CONTROL_HELP.deliveredCurrent} data-delivered>
-                current delivered at each imposed node: {delivered
+                current delivered at each imposed voltage: {delivered
                   .map((x) => `${x.wire}${UNIT_SPACE}${formatQuantity(x.current, 'A')}`)
                   .join(' · ')}
               </p>
