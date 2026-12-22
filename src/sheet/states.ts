@@ -173,9 +173,14 @@ export interface CannotEvaluateData {
    *  beyond its table. */
   readonly by?: ItemRef;
   readonly outside?: OutsideTable;
-  /** For the check a declared region adds: the device it tests, and what gave no number: the
-   *  device, which is not sized, or its drain-source voltage or vdsat. */
-  readonly region?: { readonly device: string; readonly missing: 'device' | 'vds' | 'vdsat' };
+  /** For the check of a region requirement: the device it tests, and what gave no number: the
+   *  device, which is not sized, or its drain-source voltage or vdsat. `byDefault` where the sheet
+   *  states no region, so the requirement is the default one, saturation. */
+  readonly region?: {
+    readonly device: string;
+    readonly missing: 'device' | 'vds' | 'vdsat';
+    readonly byDefault?: true;
+  };
   /** For a device refused for want of a vds sweep: the drain voltage was asked for by a declared
    *  simplification, not by the device's own connection. */
   readonly bySimplification?: true;
@@ -432,9 +437,11 @@ export interface FailsData {
   readonly hard: boolean;
   /** The unit of the two sides, where the sheet declares one for a name either side is. */
   readonly unit?: string;
-  /** For the check a declared region adds: the region. Its left side is the magnitude of the
+  /** For the check of a region requirement: the region. Its left side is the magnitude of the
    *  device's drain-source voltage, its right side the device's vdsat, both in volts. */
   readonly region?: Region;
+  /** The sheet states no region for the device, so `region` is the default one, saturation. */
+  readonly regionByDefault?: true;
 }
 
 /** The closed list of causes, each with its data. */
@@ -1014,12 +1021,14 @@ export const failsCause = (r: {
   marginPct: number;
   unit?: string;
   region?: Region;
+  regionByDefault?: true;
 }): Cause => ({
   kind: 'fails',
   data: {
     text: r.text,
     ...(r.unit !== undefined ? { unit: r.unit } : {}),
     ...(r.region !== undefined ? { region: r.region } : {}),
+    ...(r.regionByDefault ? { regionByDefault: true as const } : {}),
     lhs: r.lhsValue,
     rhs: r.rhsValue,
     margin: r.margin,

@@ -591,7 +591,8 @@ function gmSheet(
           { name: 'Ib', value: 1e-5, min: 2e-6, max: 5e-5, unit: 'A' },
           ...checks.map((c) => ({ name: 'lim_' + c.n, value: c.g, unit: 'S', role: 'spec' })),
         ],
-        givens: { L: 'L', id: 'Ib', gm_id: '12', vds: '0.9' },
+        // No region requirement, so the chart draws the checks below and no other.
+        givens: { L: 'L', id: 'Ib', gm_id: '12', vds: '0.9', region: 'none' },
         nodes: { d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
         levels: { out: '0.9' },
         ports: ['in'],
@@ -801,7 +802,8 @@ test('margin chart: where the names fall back to the key, the key says each clip
           { name: 'Ib', value: 1e-5, min: 2e-6, max: 5e-5, unit: 'A' },
           ...checks.map((c) => ({ name: 'lim_' + c.n, value: c.g, unit: 'S', role: 'spec' })),
         ],
-        givens: { L: 'L', id: 'Ib', gm_id: '12', vds: '0.9' },
+        // No region requirement, so the chart draws the checks below and no other.
+        givens: { L: 'L', id: 'Ib', gm_id: '12', vds: '0.9', region: 'none' },
         nodes: { d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
         levels: { out: '0.9' },
         ports: ['in'],

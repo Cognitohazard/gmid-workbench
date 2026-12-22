@@ -185,7 +185,8 @@ export interface EntryAbout {
  *  the engine solves, so the field cannot set it; an expression that does not parse; a sign that is
  *  not +1 or -1; a convention not known; a reference to no sheet; an operator not known; a
  *  simplification the engine does not evaluate yet; an expression that reads a value that is not
- *  typed; a simplification that would read a device declared in triode at its own gate voltage. */
+ *  typed; a simplification that would read a device declared in triode at its own gate voltage; a
+ *  name that belongs to a check the engine adds. */
 export type EntryProblem =
   | 'not-a-number'
   | 'unknown-name'
@@ -197,7 +198,8 @@ export type EntryProblem =
   | 'operator'
   | 'not-evaluated'
   | 'not-typed'
-  | 'triode';
+  | 'triode'
+  | 'reserved';
 
 /** The problems of the netlist check that name the wires or devices they are about. */
 export type NetlistProblem =

@@ -54,6 +54,7 @@ import {
   PROVIDE_SEP,
   REGIONS,
   REGION_CHECK_ID,
+  engineChecks,
   CHECK_KINDS,
   CHECK_OPS,
   joinProvide,
@@ -2029,7 +2030,8 @@ function givensProblems(doc: SheetDoc, wiredAsDiode: boolean): QAWarning[] {
     // run on, so it is said here with no table in hand, in the words the sizing fails on. A
     // warning, not an error: the sizing is what refuses the device, and a sheet that is still
     // run reaches it — where the report names the axis to state, so the fix is offered in place.
-    const drain = drainProblem(wiredAsDiode ? { ...doc.givens, diode: true } : doc.givens);
+    const asWired = wiredAsDiode ? { ...doc.givens, diode: true } : doc.givens;
+    const drain = drainProblem(asWired);
     if (drain) {
       out.push({ rule: 'sheet-givens', severity: 'warning', message: drain, location: 'givens' });
     }
@@ -2042,41 +2044,42 @@ function givensProblems(doc: SheetDoc, wiredAsDiode: boolean): QAWarning[] {
         location: 'givens',
       });
     }
-    // A region names the check the engine adds; any other word would add none, silently.
+    // A region sets the check the engine adds, and `none` leaves it out; any other word would be a
+    // requirement that nothing tests.
     const region: unknown = doc.givens.region;
-    if (region !== undefined) {
-      if (typeof region !== 'string' || !REGIONS.has(region))
-        out.push({
-          rule: 'sheet-givens',
-          severity: 'error',
-          message: 'given region must be "saturation" or "triode"',
-          location: 'givens',
-        });
-      else if (doc.givens.diode === true || wiredAsDiode)
-        out.push({
-          rule: 'sheet-givens',
-          severity: 'error',
-          message:
-            (doc.givens.diode === true
-              ? 'the givens declare a region beside a diode connection'
-              : 'the givens declare a region, and the nodes put the gate on the drain — a diode ' +
-                'connection') +
-            ' — the drain is the gate, so whether vds clears vdsat is not a question the design ' +
-            'leaves open. Drop region',
-          location: 'givens',
-        });
-      // The region check is reported under its own id beside the authored ones, and results are
-      // keyed by id (see engineChecks).
-      if (doc.checks.some((r) => r.id === REGION_CHECK_ID))
-        out.push({
-          rule: 'sheet-check',
-          severity: 'error',
-          message:
-            `check id "${REGION_CHECK_ID}" is the id of the check the givens' region adds — ` +
-            'rename the authored check, or drop it in favour of the region',
-          location: REGION_CHECK_ID,
-        });
-    }
+    if (region !== undefined && (typeof region !== 'string' || !REGIONS.has(region)))
+      out.push({
+        rule: 'sheet-givens',
+        severity: 'error',
+        message: 'given region must be "saturation", "triode" or "none"',
+        location: 'givens',
+      });
+    else if (region !== undefined && region !== 'none' && asWired.diode === true)
+      out.push({
+        rule: 'sheet-givens',
+        severity: 'error',
+        message:
+          (doc.givens.diode === true
+            ? 'the givens declare a region beside a diode connection'
+            : 'the givens declare a region, and the nodes put the gate on the drain — a diode ' +
+              'connection') +
+          ' — the drain is the gate, so whether vds clears vdsat is not a question the design ' +
+          'leaves open. Drop region',
+        location: 'givens',
+      });
+    // The region check is reported under its own id beside the authored ones, and results are
+    // keyed by id (see engineChecks).
+    if (engineChecks(asWired).length && doc.checks.some((r) => r.id === REGION_CHECK_ID))
+      out.push({
+        rule: 'sheet-check',
+        severity: 'error',
+        message:
+          `check id "${REGION_CHECK_ID}" is the id of the check the engine adds for the region ` +
+          'the device must operate in — rename the authored check, or drop it in favour of the ' +
+          'region',
+        location: REGION_CHECK_ID,
+        about: { kind: 'entry', field: 'id', value: REGION_CHECK_ID, problem: 'reserved' },
+      });
   }
 
   // A param or equation named like a constant shadows it: every expression of the sheet that
