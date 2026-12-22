@@ -30,6 +30,8 @@ import {
   type SheetRefEntry,
   type SheetVar,
 } from '../sheet';
+import type { DeviceResolver } from '../sheet/eval';
+import type { DeviceTable } from '../types';
 import {
   marginSpeaksFor,
   NOT_SEARCHABLE,
@@ -674,6 +676,34 @@ describe('the search', () => {
     const searched = pickTopology({}, { path: 'synthetic/refused', doc }, table, undefined, {});
     expect(searched.verdict).not.toBe('could-not-be-searched');
     expect(searched.evals).toBeGreaterThan(1);
+  });
+
+  // Every other finding of the run follows from the missing table, so the cause gives that alone.
+  it('says which device type has no table loaded, and nothing that follows from it', () => {
+    const nmos: DeviceTable = {
+      ...table,
+      id: { ...table.id, device: 'nch' },
+      meta: { ...table.meta, polarity: { device: 'n', signedInput: false } },
+    };
+    const onlyNmos: DeviceResolver = Object.assign(
+      (name: string) => (name === 'nch' ? nmos : undefined),
+      {
+        byPolarity: (p: 'n' | 'p') => (p === 'n' ? ['nch'] : []),
+        nameOf: (name: string) => name,
+      },
+    );
+    const c = pickTopology(
+      {},
+      { path: 'otas/five-transistor-ota', doc: sheet('otas/five-transistor-ota.json') },
+      nmos,
+      onlyNmos,
+      { refs: REFS },
+    );
+    expect(c.verdict).toBe('could-not-be-searched');
+    expect(c.cause).toBe(
+      'No p-channel device is loaded, and blocks ldr and ld declare that type. Load a p-channel table.',
+    );
+    expect(c.evals).toBe(1);
   });
 });
 
