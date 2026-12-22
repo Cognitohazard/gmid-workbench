@@ -302,16 +302,38 @@
       ),
     ].join('\n'),
   );
-  /** The error from a job that could not run at all, shown with the warnings. */
-  let evalError = $state<string | null>(null);
-  const failed = (e: string): void => {
-    evalError = `evaluation failed: ${e}`;
+  /** The jobs that this panel asks for itself. The jobs of the table errors are asked for, and their
+   *  failures said, by the error marks (errorHost). */
+  type PanelJob = Exclude<JobKind, 'errors' | 'errordevice'>;
+  /** What each kind of job gives, as the subject of a sentence. */
+  const JOB_WORDS: Record<PanelJob, string> = {
+    run: 'The evaluation of this sheet',
+    sweep: 'The sweep',
+    sweep2: 'The map',
+    sens: 'The sensitivity readout',
+    props: 'The readout of the device properties',
   };
+  /** The jobs that stopped before they gave an answer, each as the sentences of its line in the
+   *  error banner. An entry stays until a job of its kind answers, or is no longer asked for. */
+  let jobErrors = $state.raw<Partial<Record<PanelJob, string>>>({});
+  const failed = (kind: PanelJob, e: string): void => {
+    jobErrors = {
+      ...untrack(() => jobErrors),
+      [kind]: `${JOB_WORDS[kind]} stopped on an error in the app: “${e}”. Change a value or reload the page to run it again.`,
+    };
+  };
+  const stoppedLines = $derived(Object.values(jobErrors));
+  const answered = (kind: PanelJob): void =>
+    untrack(() => {
+      if (!(kind in jobErrors)) return;
+      const { [kind]: _over, ...rest } = jobErrors;
+      jobErrors = rest;
+    });
   /** Used by every evaluation below: request `job` and pass its answer to `answer`, with the
    *  request it answers — what each site reads to tell whether the answer still belongs on screen.
    *  `about` is what the request is about beyond its job (see SheetEvaluator.request). When there is
    *  no job (nothing to evaluate), withdraw the request and clear the answer. */
-  function ask<K extends JobKind, A = undefined>(
+  function ask<K extends PanelJob, A = undefined>(
     kind: K,
     job: JobOf<K> | undefined,
     answer: (r: { result: JobResults[K]; answered: Answered<K, A> } | null) => void,
@@ -319,14 +341,18 @@
   ): void {
     if (!job || !primary || refusal) {
       evaluator.cancel(kind);
+      answered(kind);
       answer(null);
       return;
     }
     evaluator.request(
       job,
       { bench, primary, refs, about },
-      (result, answered) => answer({ result, answered }),
-      failed,
+      (result, from) => {
+        answered(kind);
+        answer({ result, answered: from });
+      },
+      (e) => failed(kind, e),
     );
   }
 
@@ -419,11 +445,7 @@
 
   // Onboarding hints lead the same list the diagnostics land in — they are the likeliest cause of
   // the diagnostics below them, and they already name the remedy.
-  const warnLines = $derived.by((): string[] => [
-    ...(evalError ? [evalError] : []),
-    ...signHints,
-    ...shownWarnings,
-  ]);
+  const warnLines = $derived.by((): string[] => [...signHints, ...shownWarnings]);
 
   // Onboarding guard: a child bound to a signed-PMOS table while its companion
   // `<child>_sign` param still reads +1 is the most common dead-on-arrival state for
@@ -612,7 +634,6 @@
         : undefined,
       (r) => {
         runsAnswer = r && { runs: r.result, answered: r.answered };
-        if (r) evalError = null;
       },
       asking,
     );
@@ -1892,13 +1913,14 @@
       },
       // The design the readout is about: the snapshot is shown while it is the one on screen.
       { bench, primary, refs, about: { doc, dev, focus } },
-      (rows, answered) => {
+      (rows, from) => {
         sensFor = null;
-        snap = { ...answered.about, rows: rows ?? [] };
+        answered('sens');
+        snap = { ...from.about, rows: rows ?? [] };
       },
       (e) => {
         sensFor = null;
-        failed(e);
+        failed('sens', e);
       },
     );
   }
@@ -1942,13 +1964,14 @@
     evaluator.request(
       { kind: 'props', doc, at: refKey, settings: solver },
       { bench, primary, refs, about: { doc, dev } },
-      (view, answered) => {
+      (view, from) => {
         propsFor = null;
-        if (view) propsSnap = { ...answered.about, view };
+        answered('props');
+        if (view) propsSnap = { ...from.about, view };
       },
       (e) => {
         propsFor = null;
-        failed(e);
+        failed('props', e);
       },
     );
   }
@@ -2634,7 +2657,7 @@
       return refused('Part of the design is withheld, so no design was found.');
     // The netlist names each block's device as the run bound it (bindDeclaredPolarity).
     const net: SizedNetlist = sizedNetlist(boundBy(rrCut).doc, result);
-    if (!net.circuit) return refused('This sheet is not a circuit: it names no wiring.');
+    if (!net.circuit) return refused(net.noCircuit ?? 'This sheet is not a circuit.');
     const unsized = net.devices.filter((d) => !d.sized).map((d) => d.path || 'the sheet’s device');
     if (unsized.length) return refused(`Not every device is sized: ${unsized.join(', ')}.`);
     const clashes = spiceNameClashes(net);
@@ -4173,6 +4196,16 @@
         {#each pointLines(refRun, refRun.points[0]) as l, k (k)}
           <p class="sissue">{@render line(l)}</p>
         {/each}
+      </div>
+    {/if}
+    <!-- A calculation that stopped is an action that failed, not a problem of the sheet: it has a
+       banner of its own, before the sheet's warnings. -->
+    {#if stoppedLines.length}
+      <div class="banner err sstopped" role="alert" data-stopped>
+        <span class="g fail" aria-hidden="true">✗</span>
+        <div class="swarnlist">
+          {#each stoppedLines as l (l)}<p>{l}</p>{/each}
+        </div>
       </div>
     {/if}
     <!-- What went wrong around the sheet: unresolved references, a block bound to a device of the

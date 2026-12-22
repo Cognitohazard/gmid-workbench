@@ -129,7 +129,11 @@ test('sensitivity: the margin column names its unit and reads one way; values ca
   // The notes name columns as the table does, and one line names every table that lacks the
   // same columns.
   await expect(
-    props.locator('p[data-note]', { hasText: 'No formula reads' }).first().locator('sub').first(),
+    props
+      .locator('p[data-note]', { hasText: 'Nothing here moves with' })
+      .first()
+      .locator('sub')
+      .first(),
   ).toBeVisible();
   await expect(props.locator('p[data-note]', { hasText: /^The tables of / })).toHaveCount(1);
   await expect(props.locator('p[data-note]', { hasText: /^The table of / })).toHaveCount(0);
@@ -144,7 +148,11 @@ test('sensitivity: the margin column names its unit and reads one way; values ca
   await props.locator('[data-show-names]').click();
   await expect(props.locator('th[data-row="gain-spec"]')).toHaveText('gain-spec');
   await expect(
-    props.locator('p[data-note]', { hasText: 'No formula reads' }).first().locator('code').first(),
+    props
+      .locator('p[data-note]', { hasText: 'Nothing here moves with' })
+      .first()
+      .locator('code')
+      .first(),
   ).toBeVisible();
   await expect(props.locator('th[data-column="cgg"]').first()).toHaveText('cgg');
 });

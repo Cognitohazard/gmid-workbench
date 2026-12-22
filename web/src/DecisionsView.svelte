@@ -5,7 +5,7 @@
   // full evaluations of the design, sized and solved again. A cell with no number opens its reason
   // on a click, so the reason is reachable by keyboard and by touch, not only under a pointer. Rows
   // and columns are named as the sheet panel names them; a click shows the scripting names.
-  import { paramLabelOf, type SheetDoc, type SheetSensitivity } from '@gmid/mostab-core';
+  import { andList, paramLabelOf, type SheetDoc, type SheetSensitivity } from '@gmid/mostab-core';
   import { CONTROL_HELP } from './help';
   import { isRatioZero, qLabel, rowLabels, signedRatio } from './labels';
   import Why from './Why.svelte';
@@ -28,6 +28,8 @@
   // The requirements' own rows are the sensitivity table's (SensitivityView); this view keeps the
   // named results.
   const knobs = $derived(rows.filter((r) => r.results.length));
+  /** The knobs with no column here: the sensitivity table above gives each one's reason. */
+  const dropped = $derived(rows.filter((r) => !r.results.length).map((r) => knobName(r.param)));
   const results = $derived(knobs[0]?.results.map((r) => r.name) ?? []);
   /** Each row's readable name, no two alike: a block's value reads as the quantity of that block. */
   const rowNames = $derived(rowLabels(results));
@@ -67,8 +69,11 @@
       >
     </div>
     <p class="scap">
-      Each cell gives how many percent a result moves when the decision above it is 1&nbsp;% larger.
+      Each cell gives how many percent a result moves when the choice above it is 1&nbsp;% larger.
       The design is sized and solved again for every cell.
+      {#if dropped.length}<span data-dropped
+          >There is no column for {andList(dropped)}. The sensitivity table gives the reason.</span
+        >{/if}
     </p>
     <div class="stable">
       <table>

@@ -117,6 +117,10 @@ describe('sizedNetlist', () => {
     const { doc, res } = run('applications/gm-c-filter-pole.json');
     const net = sizedNetlist(doc, res);
     expect(net.circuit).toBe(false);
+    expect(net.noCircuit).toBe(
+      'The sheet is declared as not a circuit (nodes: none). Give its nodes to ' +
+        'write a netlist.',
+    );
     expect(net.devices).toEqual([]);
     expect(net.figures.length).toBe(doc.equations.length);
   });

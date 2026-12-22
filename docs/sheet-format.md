@@ -2639,7 +2639,8 @@ voltage and current, and every solved value, imposed so nothing is searched agai
 each named result and each requirement's left side. It reads the sheet's formulas. It does not
 size or solve the circuit again, so it is not what the hardware does when a property changes: a
 real change of gds moves the operating point, and that is not in these numbers. A cell that is
-exactly 0 means the formula does not read the property. Solved values, and requirements that no
+exactly 0 means that the row does not move with the property. Its formula does not read the property,
+or reads it where it has no effect, as the smaller side of a `max()`. Solved values, and requirements that no
 property moves (requirements on voltages and regions), are refused as rows, with the reason. A
 property the table does not hold is refused as a column, by name. `solvedReads` lists each solved
 value whose own relation reads a small-signal property: held here, it would move with that

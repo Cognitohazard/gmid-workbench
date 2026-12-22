@@ -15,6 +15,7 @@
 // When no worker can be started at all, the same jobs run on the page instead. The page is less
 // responsive then, but the answers are the same.
 
+import { untrack } from 'svelte';
 import {
   pdkOf,
   namedBindings,
@@ -287,7 +288,9 @@ export class SheetEvaluator {
 
   #mark(): void {
     const busy = PRIORITY.filter((k) => this.#queue.has(k) || this.#running?.kind === k);
-    if (busy.join() !== this.#busy.join()) this.#busy = busy;
+    // Read untracked: a job is asked for inside an effect, which would otherwise run again each time
+    // the busy state changes, and so ask again without end for a job that keeps failing.
+    if (busy.join() !== untrack(() => this.#busy).join()) this.#busy = busy;
   }
 
   #spawn(): Worker | null {

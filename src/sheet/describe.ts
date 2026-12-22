@@ -338,6 +338,14 @@ const advice = (l: Line): Line => {
   return l;
 };
 
+/** The lines that say what the engine did, or what kind of finding this is, before the line that
+ *  gives the cause. A reader with room for one sentence passes over them (see verdictBrief). */
+const SETTING = new WeakSet<Line>();
+const setting = (l: Line): Line => {
+  SETTING.add(l);
+  return l;
+};
+
 /** A finding's lines as a reader shows them: where it names its fix, the text without its own
  *  advice and then the fix, so the change reads once; else its whole text. The app and a script
  *  read a finding through this one rule. */
@@ -1110,8 +1118,8 @@ function unevaluableLines(m: SearchData, at: UnevaluableAt): Line[] {
   const span = spanText(m.searched[0], m.searched[1], m.unit);
   if (at.where === 'nowhere')
     return [
-      t`The engine searched ${unknownName(m)} ${span}.`,
-      ...relationLine(m),
+      setting(t`The engine searched ${unknownName(m)} ${span}.`),
+      ...relationLine(m).map(setting),
       t`${relationName(m)} gives no number at any value that the engine tried.`,
       ...nestedLines(m),
       ...stoppedBy(m, at.points),
@@ -1467,7 +1475,7 @@ function entryLine(entry: NonNullable<NotReadData['entry']>, where: string): Lin
 }
 
 function notDeterminedText(d: NotDeterminedData, ref?: ItemRef): Line[] {
-  const head = t`The statements of the sheet do not determine one design.`;
+  const head = setting(t`The statements of the sheet do not determine one design.`);
   const each = (f: (n: Segment) => Line): Line[] => d.names.map((n) => f(nm(n)));
   switch (d.why) {
     case 'decision-missing':
@@ -2260,7 +2268,7 @@ function outsideTableText(d: OutsideTableData, ref?: ItemRef): Line[] {
 }
 
 /** What a check requires, by its operator; an operator no entry lists is quoted as written. */
-const requires = (op: string): Line =>
+export const requires = (op: string): Line =>
   op in REQUIRES ? t`${REQUIRES[op as CheckOp]}` : t`a value related by ${ex(op)} to`;
 
 const REQUIRES: Record<CheckOp, string> = {
@@ -3143,6 +3151,61 @@ export function verdictText(
   return distinctLines(lines);
 }
 
+/** Everything a verdict rests on, in full, for a reader that names the verdict itself: what the run
+ *  imposed or could not size, then the text of each other failed item with its detail and its fix.
+ *  `items` are the items of the run, or of the range end, that the verdict is about. */
+export const verdictReason = (
+  v: Verdict<string>,
+  items: readonly Item[] | undefined,
+): readonly Line[] =>
+  distinctLines([
+    ...verdictText(v, [], { lead: false }),
+    ...v.failed
+      .filter((f) => !unresolvedDevice(f) && !holdWaitsOn(f, v.failed))
+      .flatMap((f) => findingLines(describe(failedItem(f), [], { end: f.end, list: items }))),
+  ]);
+
+/** Why a verdict is what it is, for a place with room for a few lines: the whole reason where it
+ *  takes `chars` characters or fewer, else one cause and its fix. `cut` says that the run's own
+ *  text gives more, and `fix` that a fix is part of the text. Empty where the verdict names no
+ *  item. */
+export function verdictBrief(
+  v: Verdict<string>,
+  items: readonly Item[] | undefined,
+  chars: number,
+): { text: string; fix: boolean; cut: boolean } {
+  const roots = rootsFirst(v.failed).filter((f) => !holdWaitsOn(f, v.failed));
+  // A requirement with no number follows from the item that it reads, so another item comes first.
+  const first = roots.find((f) => f.kind !== 'requirement') ?? roots[0];
+  // A block with no table to size on is the root of what else gives no number, and its line holds
+  // its fix.
+  const unloaded = v.failed.some(unresolvedDevice);
+  if (!first || unloaded) {
+    const [line, ...rest] = verdictText(v, [], { lead: false });
+    return { text: line ? lineText(line) : '', fix: unloaded, cut: rest.length > 0 };
+  }
+  const said = describe(failedItem(first), [], { end: first.end, list: items });
+  const whole = findingLines(said).map(lineText).join(' ');
+  if (roots.length === 1 && whole.length <= chars)
+    return { text: whole, fix: said.fix !== undefined, cut: false };
+  const causes = said.body.filter((l) => !SETTING.has(l));
+  const [cause] = causes.length ? causes : said.body;
+  return {
+    text: [cause, said.fix].flatMap((l) => (l ? [lineText(l)] : [])).join(' '),
+    fix: said.fix !== undefined,
+    cut: roots.length > 1 || causes.length > 1,
+  };
+}
+
+/** A failed item of a verdict as the item it is, for its own text. */
+export const failedItem = (f: Verdict<string>['failed'][number]): Item => ({
+  kind: f.kind,
+  path: f.path,
+  name: f.name,
+  status: 'failed',
+  cause: f.cause,
+});
+
 /** The device a failed block names that has no table to size on, as the resolver names it: the
  *  one cause whose fix is loading a table (see NotReadData.device). */
 export const unloadedDevice = (f: { readonly cause: Cause }): string | undefined => {
@@ -3248,6 +3311,15 @@ export function incompleteText(
   const why = missing.filter((i) => i.status === 'failed').map((i) => describe(i));
   return why.length ? why : [finding('', [t`The evaluation did not complete.`])];
 }
+
+/** Why a run is not complete, as one paragraph: the sentences of incompleteText. */
+export const incompleteReason = (
+  items: readonly Item[] | undefined,
+  options: DescribeOptions = {},
+): string =>
+  distinctLines(incompleteText(items ?? [], options).flatMap(findingLines))
+    .map(lineText)
+    .join(' ');
 
 /** incompleteText as one string, where one is needed (a thrown error, a refusal to a script): each
  *  finding's name, then each of its lines, one to a line; empty where nothing is incomplete. */

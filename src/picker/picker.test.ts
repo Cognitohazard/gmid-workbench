@@ -30,6 +30,8 @@ import {
   type SheetRefEntry,
   type SheetVar,
 } from '../sheet';
+import type { DeviceResolver } from '../sheet/eval';
+import type { DeviceTable } from '../types';
 import {
   marginSpeaksFor,
   NOT_SEARCHABLE,
@@ -291,12 +293,11 @@ describe('the search', () => {
     expect(c.knobs).toEqual({});
     // The WHOLE disclosure, pinned verbatim. A `toContain` on the check name would pass on a
     // cause that reads as a design property, which is the exact failure this golden exists to
-    // catch: the stop has to come first, both budget numbers have to be quotable, and the
-    // margin has to be labelled as belonging to the last point the search reached.
+    // catch: the stop has to come first, with the limit that caused it, and the requirement has
+    // to be labelled as read at the point where the search stands.
     expect(c.cause).toBe(
-      'the budget admitted no search round — no choice was ever scanned, so no design point ' +
-        "other than the sheet's own was tried (the limits were 20 evaluations and 1500\u00a0ms); " +
-        'at the last point searched, gain fails by −80\u00a0%: 31.9\u00a0dB against at least 46.02\u00a0dB',
+      "The search stopped at its limit of 20 evaluations. With the sheet's own choices, gain fails: " +
+        'it is 31.9\u00a0dB, and at least 46.02\u00a0dB is required. Raise its limit in the solver settings.',
     );
   });
 
@@ -310,10 +311,12 @@ describe('the search', () => {
     expect(c.verdict).toBe('did-not-close');
     expect(c.budgetExhausted).toBe(true);
     expect(c.evals).toBe(8); // 1 screening + one 7-point scan, no ranking
-    expect(c.cause).toContain('the search stopped when its budget ran out, after 8 evaluations');
-    expect(c.cause).toContain('the limits were 8 evaluations and 1500\u00a0ms');
-    // A scan DID happen here, so the no-round wording would be false.
-    expect(c.cause).not.toContain('admitted no search round');
+    // Moving to the best sample takes one evaluation more, so the numbers are still those of the
+    // sheet's own choices, and the text says so.
+    expect(c.knobs).toEqual({});
+    expect(c.cause).toMatch(
+      /^The search stopped at its limit of 8 evaluations\. With the sheet's own choices, gain fails: /,
+    );
   });
 
   // The wall-clock half of the budget contract. An injected counting clock is as deterministic
@@ -335,8 +338,9 @@ describe('the search', () => {
     expect(c.budgetExhausted).toBe(true);
     expect(c.budget.msBudget).toBe(10);
     expect(c.elapsedMs).toBeGreaterThan(0);
-    expect(c.cause).toContain('its budget ran out');
-    expect(c.cause).toContain('the limits were 200 evaluations and 10\u00a0ms');
+    // The limit that ended it is the one named: the time, with 200 evaluations still allowed.
+    expect(c.cause).toMatch(/^The search stopped at its time limit of 10\u00a0ms\. /);
+    expect(c.cause).not.toContain('200');
     // The clock stopped it well inside the evaluation cap — the two budgets are independent,
     // and whichever trips first ends the search.
     expect(c.evals).toBeLessThan(c.budget.evalBudget);
@@ -365,9 +369,9 @@ describe('the search', () => {
     );
     expect(withClock.verdict).toBe('did-not-close');
     expect(withClock.budgetExhausted).toBe(true);
-    expect(withClock.cause).toContain('the search stopped when its budget ran out');
-    expect(withClock.cause).toContain('the limits were 200 evaluations and 60\u00a0ms');
-    expect(withClock.cause).toContain('at the last point searched, offset fails by');
+    expect(withClock.cause).toMatch(
+      /^The search stopped at its time limit of 60\u00a0ms\. .*, offset fails: it is /,
+    );
     // Not "cannot close": the same sheet and the same spec close when the clock is not the
     // thing bounding the search.
     expect(withClock.evals).toBeLessThan(withEvals.evals);
@@ -391,8 +395,7 @@ describe('the search', () => {
     expect(looser.worstMargin?.id).toBe('swing');
     expect(looser.worstMargin?.marginPct).toBeCloseTo(-0.0575, 3);
     for (const c of [tight, looser]) {
-      expect(c.cause?.startsWith('the search stopped when its budget ran out')).toBe(true);
-      expect(c.cause).toContain('at the last point searched');
+      expect(c.cause).toMatch(/^The search stopped at its limit of \d+ evaluations\. There, /);
       const hand = runSheet(
         withParams(sheet('otas/telescopic-cascode-ota.json'), c.knobs),
         table,
@@ -411,8 +414,9 @@ describe('the search', () => {
     const c = pick('stages/cascode-cs-amp.json', {});
     expect(c.verdict).toBe('did-not-close');
     expect(c.budgetExhausted).toBe(false);
-    expect(c.cause).toContain('reached its cap of 8 rounds');
-    expect(c.cause).toContain('at the last point searched, gain fails by');
+    expect(c.cause).toMatch(
+      /^The search stopped at its limit of 8 rounds\. There, gain fails: it is .* is required\. Open the sheet to continue from this point\.$/,
+    );
     // The search got the gain within a few percent of closing without reaching it — a
     // statement about this search, and about nothing else.
     expect(c.bindingCheck?.id).toBe('gain-spec');
@@ -537,6 +541,25 @@ describe('the search', () => {
     expect(c.cause).toContain('No value of x from 0 to 10 makes y equal to Target.');
   });
 
+  // A requirement that gives no number leaves the verdict undetermined, and no check fails. The
+  // cause is then why the requirement gives none, never a verdict the engine did not reach.
+  it('gives the reason of an undetermined sheet with no failing check', () => {
+    const doc: SheetDoc = {
+      title: 'undefined-name',
+      polarity: 'n',
+      params: [{ name: 'k', value: 1, min: 0, max: 9, role: 'choice' }],
+      equations: [{ name: 'y', expr: '2*k' }],
+      checks: [{ id: 'gain-spec', kind: 'spec', lhs: 'nope', op: '>=', rhs: '1' }],
+    };
+    const c = pickTopology({}, { path: 'synthetic/undefined-name', doc }, table, undefined, {});
+    expect(c.sheetVerdict).toBe('undetermined');
+    expect(c.bindingCheck).toBeUndefined();
+    expect(c.cause).toBe(
+      'The left side of gain-spec reads nope, and the sheet does not define nope. Define nope, ' +
+        'or change gain-spec.',
+    );
+  });
+
   // The other half of that: the incumbent is scored from a full result and a move from a sweep,
   // so the two readings of the objective must agree about which points have no design — if only
   // one demoted them, every sample would outrank the point the search is standing on (or none
@@ -584,10 +607,45 @@ describe('the search', () => {
       { refs: REFS },
     );
     expect(c.verdict).toBe('could-not-be-searched');
-    expect(c.cause).toContain('no adjustable design choices');
-    expect(c.cause).toContain('impossible fails by');
-    // Nothing was searched, so there is no "last point searched" to speak of.
-    expect(c.cause).not.toContain('at the last point searched');
+    expect(c.cause).toBe(
+      "The sheet has no design choice with a range to search. With the sheet's own choices, " +
+        'impossible fails: it is 1\u00a0V, and at most 20\u00a0mV is required. Give a choice a range.',
+    );
+  });
+
+  // A miss smaller than the digits shown would read as two equal numbers.
+  it('adds the margin where both sides of a failing requirement print the same', () => {
+    const doc: SheetDoc = {
+      title: 'near',
+      polarity: 'n',
+      params: [{ name: 'A', value: 0.99998, role: 'spec' }],
+      equations: [],
+      checks: [{ id: 'c1', kind: 'spec', lhs: 'A', op: '>=', rhs: '1' }],
+    };
+    const c = pickTopology({}, { path: 'synthetic/near', doc }, table, undefined, {});
+    expect(c.cause).toContain('c1 fails: it is 1, and at least 1 is required. The margin is ');
+    expect(c.cause).toMatch(/The margin is \u22120\.002\u00a0%\./);
+  });
+
+  // A cell has room for one cause and one fix. A supply too low for the sheets gives the longest
+  // reasons: a set of searches where nothing evaluates, and stacks of blocks that do not fit.
+  it('keeps each reason to one cause and one fix, and says where to read the rest', () => {
+    const at = (file: string) => pick(file, { VDD: 0.5 }, 60);
+    const set = at('otas/five-transistor-ota.json');
+    expect(set.cause).toBe(
+      'The constraint of V_tail gives no number at any value that the engine tried. ' +
+        'Open the sheet for the full reason.',
+    );
+    // A requirement of a block has the block's own label, and both of its sides.
+    const stack = at('multistage/fd-telescopic-ota.json');
+    expect(stack.bindingCheck?.id).toBe('cbp.stack-fits');
+    expect(stack.cause).toMatch(
+      / stack above ground of cbp fails: it is \u2212633\.3\u00a0mV, and at least 0\u00a0V is required\. /,
+    );
+    for (const c of [set, stack, at('otas/folded-cascode-ota.json')]) {
+      expect(c.cause!.length).toBeLessThan(280);
+      expect(c.cause).toMatch(/ Open the sheet for the full reason\.$/);
+    }
   });
 
   // The distinct third verdict. This sheet is infeasible with NO failing check anywhere: its solve
@@ -640,7 +698,7 @@ describe('the search', () => {
     expect(c.cause).toMatch(
       /^The device of this sheet cannot be sized\. .* asks for a source-body voltage of 0\.3\u00a0V\./,
     );
-    expect(c.cause).not.toContain('budget fails by');
+    expect(c.cause).not.toContain('budget is ');
     expect(c.bindingCheck).toBeUndefined();
     expect(c.worstMargin).toBeUndefined();
     expect(c.evals).toBe(1);
@@ -649,6 +707,34 @@ describe('the search', () => {
     const searched = pickTopology({}, { path: 'synthetic/refused', doc }, table, undefined, {});
     expect(searched.verdict).not.toBe('could-not-be-searched');
     expect(searched.evals).toBeGreaterThan(1);
+  });
+
+  // Every other finding of the run follows from the missing table, so the cause gives that alone.
+  it('says which device type has no table loaded, and nothing that follows from it', () => {
+    const nmos: DeviceTable = {
+      ...table,
+      id: { ...table.id, device: 'nch' },
+      meta: { ...table.meta, polarity: { device: 'n', signedInput: false } },
+    };
+    const onlyNmos: DeviceResolver = Object.assign(
+      (name: string) => (name === 'nch' ? nmos : undefined),
+      {
+        byPolarity: (p: 'n' | 'p') => (p === 'n' ? ['nch'] : []),
+        nameOf: (name: string) => name,
+      },
+    );
+    const c = pickTopology(
+      {},
+      { path: 'otas/five-transistor-ota', doc: sheet('otas/five-transistor-ota.json') },
+      nmos,
+      onlyNmos,
+      { refs: REFS },
+    );
+    expect(c.verdict).toBe('could-not-be-searched');
+    expect(c.cause).toBe(
+      'No p-channel device is loaded, and blocks ldr and ld declare that type. Load a p-channel table.',
+    );
+    expect(c.evals).toBe(1);
   });
 });
 
