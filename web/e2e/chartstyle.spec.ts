@@ -201,8 +201,19 @@ test('viewer: thirteen lengths open on four, each other one has a button, and ei
   });
   expect(lefts.length).toBeGreaterThan(1);
   expect(new Set(lefts).size).toBe(1);
+  // With two charts the buttons are grouped by chart, in order of length inside each group, also
+  // where a length took a place that another left.
+  await chips.filter({ hasText: '400\u00a0nm' }).click();
+  await chips.filter({ hasText: '1.4\u00a0µm' }).click();
+  await chips.filter({ hasText: '165\u00a0nm' }).click();
+  await expect(slots.locator('[data-chip-section="chart 1"] .schip')).toHaveText([
+    '150\u00a0nm',
+    '1\u00a0µm',
+    '1.4\u00a0µm',
+    '2\u00a0µm',
+  ]);
   // With eight on, one line says why the others cannot be used, and each of them points at it.
-  for (const l of ['165\u00a0nm', '180\u00a0nm', '220\u00a0nm', '250\u00a0nm'])
+  for (const l of ['180\u00a0nm', '220\u00a0nm', '250\u00a0nm'])
     await chips.filter({ hasText: l }).click();
   await expect(p0.locator('canvas')).toHaveCount(2);
   const why = 'all 8 curves are in use: hide one to show another';
@@ -225,7 +236,13 @@ test('viewer: all lengths at once take a logarithmic colour scale, and the choic
   const p0 = page.locator('.grid .panel').first();
   const view = p0.locator('.plegend button');
   await expect(view).toHaveText('all curves');
-  await view.click();
+  // The button's other name does not push the panel's actions onto a second row, on any chart.
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const rows = () =>
+    page.locator('.grid .ptools').evaluateAll((els) => els.map((e) => e.clientHeight));
+  const before = await rows();
+  for (const b of await page.locator('.grid .plegend button').all()) await b.click();
+  expect(await rows()).toEqual(before);
   await expect(view).toHaveText('pick curves');
   await expect(p0.locator('[data-slots]')).toHaveCount(0);
   await expect(p0.locator('.cbar .clabel')).toHaveText('L, log');
@@ -268,8 +285,19 @@ test('viewer: an overlay is drawn for the lengths that are on, and hidden on the
   await expect(p0.locator('[data-overlay-hidden]')).toHaveText(
     '! The color scale shows one table, so the overlay is hidden. Pick curves to show it.',
   );
+  // The heading, which the exported image repeats, does not claim the overlay either.
+  await expect(p0.locator('.pslice')).not.toContainText('overlaid');
+  // In the table view, too, the note reads whole.
+  await p0.getByRole('button', { name: 'table', exact: true }).click();
+  await expect(p0.locator('.ptable')).toBeVisible();
+  const cut = await p0
+    .locator('[data-overlay-hidden]')
+    .evaluate((e) => e.scrollHeight - e.clientHeight);
+  expect(cut).toBeLessThanOrEqual(1);
+  await p0.getByRole('button', { name: 'chart', exact: true }).click();
   await view.click();
   await expect(p0.locator('[data-chart-key] > span')).toHaveCount(8);
+  await expect(p0.locator('.pslice')).toContainText('+ 1 overlaid');
 });
 
 test('viewer: a ticked table with no curve at the lengths that are on is named', async ({
@@ -290,7 +318,7 @@ test('viewer: a ticked table with no curve at the lengths that are on is named',
   await expect(note).toHaveCount(0);
   for (const l of ['1\u00a0µm', '2\u00a0µm'])
     await p0.locator('[data-slots] .schip.on', { hasText: l }).click();
-  await expect(note).toHaveText('! nmos_demo: no curve at the L values that are on');
+  await expect(note).toHaveText('! nmos_demo has no curve at the L values that are on.');
 });
 
 test('margin chart: lines styled by check kind, and the span the engine could not calculate is hatched', async ({

@@ -590,15 +590,16 @@
   const sliceParts = $derived(
     Object.entries(pinned).map(([k, v]) => ({ k, v: formatQuantity(v, axisUnit(k)) })),
   );
+  /** The device, with how many tables are drawn over it: none where the view hides the overlay. */
+  const deviceText = $derived(
+    device.id.device + (overlaid && mode === 'discrete' ? ` + ${overlays.length} overlaid` : ''),
+  );
   const sliceText = $derived(
-    [
-      device.id.device + (overlaid ? ` + ${overlays.length} overlaid` : ''),
-      ...sliceParts.map((p) => `${qPlain(p.k)} ${p.v}`),
-    ].join(' · '),
+    [deviceText, ...sliceParts.map((p) => `${qPlain(p.k)} ${p.v}`)].join(' · '),
   );
 
   /** The length switches, grouped by the chart each length is drawn in where there are two,
-   *  then those switched off. */
+   *  then those switched off; each group in order of value. */
   const chipSections = $derived.by((): { label: string; values: number[] }[] => {
     const d = display;
     if (!d?.slots) return [];
@@ -611,9 +612,7 @@
     return [
       ...charts.map((n) => ({
         label: `chart ${n}`,
-        values: on
-          .filter((v) => numberOf(v) === n)
-          .sort((a, b) => slots.indexOf(a) - slots.indexOf(b)),
+        values: on.filter((v) => numberOf(v) === n),
       })),
       ...(off.length ? [{ label: 'off', values: off }] : []),
     ];
@@ -1055,8 +1054,7 @@
     <div class="phead" data-chart-head>
       <span class="ptitle">{chartTitle}</span>
       <span class="pslice"
-        >{device.id
-          .device}{#if overlaid}{` + ${overlays.length} overlaid`}{/if}{#each sliceParts as p (p.k)}&nbsp;·
+        >{deviceText}{#each sliceParts as p (p.k)}&nbsp;·
           {@html qLabel(p.k)}{` ${p.v}`}{/each}</span
       >
     </div>
@@ -1073,7 +1071,9 @@
       {famCount <= PICK_MAX ? 'Pick curves to show it.' : ''}
     </p>{/if}
   {#if display?.undrawn.length}<p class="pwarn wrap" data-overlay-undrawn>
-      ! {display.undrawn.join(', ')}: no curve at the {qPlain(display.famName)} values that are on
+      ! {display.undrawn.join(', ')}
+      {display.undrawn.length > 1 ? 'have' : 'has'} no curve at the {qPlain(display.famName)} values that
+      are on.
     </p>{/if}
   <!-- Per-table failures (e.g. one overlay degenerate) — only while others still draw; a fully
        undrawable panel reports through .perr above. -->
@@ -1305,8 +1305,11 @@
   .tiny {
     padding: 0 0.3rem;
   }
+  /* As wide as the family it names, so the panel's actions stay on the row with either name of the
+     view button. */
   .fam {
     font: inherit;
+    field-sizing: content;
   }
   .ovmenu {
     position: relative;
@@ -1367,6 +1370,12 @@
     border-radius: 4px;
     padding: 0 0.35rem;
     line-height: 1.4;
+  }
+  /* The table view fills the panel's height, so a note never gives up its own to it. */
+  .perr,
+  .pwarn,
+  .pnote {
+    flex: none;
   }
   .perr,
   .pwarn {

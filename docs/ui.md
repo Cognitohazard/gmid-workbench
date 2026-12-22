@@ -392,9 +392,10 @@ tell the series apart without colour. A fifth series opens a second chart. A cha
 its place, and so its look, while it stays on the screen.
 
 A family is the set of curves that one swept axis gives, for example one curve for each channel
-length. Each value of the family has a button, in order, and a click turns its curve on or off. The
-buttons wrap onto more rows, and each row starts under the first button. When eight curves are on,
-one line says why you cannot turn on another.
+length. Each value of the family has a button, in order, and a click turns its curve on or off. With
+two charts, the buttons are grouped by chart, then come the values that are off. Each group is in
+order. The buttons wrap onto more rows, and each row starts under the first button. When eight
+curves are on, one line says why you cannot turn on another.
 
 A chart opens with four curves. When the family has more than four values, the four spread evenly
 from the smallest value to the largest (`openingValues` in `familyscale.ts`). They are always values
