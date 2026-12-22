@@ -48,7 +48,7 @@ export const UNRESOLVED_WORDS: Record<UnresolvedDevice, string> = {
   'not-at-condition': 'has no table loaded at this condition; load one',
   ambiguous: 'has more than one table that claims this condition; keep one',
   incompatible: 'has tables that do not sweep the same axes',
-  'no-type': 'no device of that type is loaded; load a table of one',
+  'no-type': 'no device of that type is loaded; load a table of that type',
   unchosen: 'several devices of that type are loaded; bind it to one',
 };
 

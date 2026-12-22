@@ -1069,7 +1069,7 @@ describe('runCondition', () => {
       'The verdict is undetermined, because more than one table of the device nch_tail claims this condition, and block tailblk is sized on it. Remove all but one of them.',
     ]);
     expect(res.warnings.map((w) => w.message)).toContain(
-      'block "tailblk": device "nch_tail" has more than one table that claims this condition',
+      'block "tailblk": device "nch_tail" has more than one table that claims this condition; keep one',
     );
     const run = runCondition(withTail('tail-binding'), primary, key('tt'), () => three);
     expect(run.result?.verdict).toEqual(res.verdict);
