@@ -675,6 +675,11 @@ You can also sort by current. Feasible sheets then come first, and each group is
 quiescent current. A sheet that reads fewer than two of your fields, or none when you give one,
 answers a different question. So it goes in a separate table, and it is not ranked.
 
+The column "What limits it" gives its reason in this order: what ended the search, the requirement
+at the last point searched, then what to change. The end of the search comes first, because the
+numbers after it belong to that point and move when the limit moves. Where no requirement fails,
+the reason is the sheet's own, as its panel gives it, and the margin cell shows a dash.
+
 ### Banners and prompts
 
 A banner (`.banner`) sits at the top of the panel that it concerns. Choose its kind by what it
