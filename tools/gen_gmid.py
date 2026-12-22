@@ -96,19 +96,34 @@ NOISE_OMIT = {"sky130_fd_pr__nfet_g5v0d10v5": {"sth"}}
 # analog-sizing flavors only; native/zero-Vt devices (nfet_*_nvt) are excluded
 # because they ship as discrete fixed-geometry ESD models, not continuously
 # sizable transistors, so they cannot carry a gm/ID L-sweep.
+#
+# Lengths: a PDK model is a set of bins, each fitted over its own span of lengths, so a
+# quantity runs smoothly along L inside a bin and bends at the edge between two bins. Each
+# list below holds the edges that bend it most and at least one length inside each bin wider
+# than 0.1 um, placed where a sweep of 28 to 46 lengths showed the largest error between
+# stored lengths. The sky130 1.8 V devices need the most lengths: their bins are narrow
+# (edges at 0.18, 0.25, 0.5 and 1 um), and inside one of them gm/gds can rise fourfold.
+_L_SKY130_1V8 = [0.15, 0.165, 0.18, 0.22, 0.25, 0.28, 0.4, 0.5, 0.56, 0.7, 1.0, 1.4, 2.0]
+# The high-Vt pfet's gm/gds more than doubles from 0.5 to 0.53 um, so it takes two more there.
+_L_SKY130_PFET_HVT = sorted([*_L_SKY130_1V8, 0.45, 0.52])
+_L_SKY130_PFET_LVT = [0.35, 0.4, 0.5, 0.65, 1.0, 1.2, 1.5, 2.0]
+_L_SKY130_5V = [0.5, 0.57, 0.7, 0.8, 1.0, 1.4, 2.0]
+_L_GF180_3V3 = [0.28, 0.32, 0.4, 0.5, 0.7, 1.0, 1.4, 2.0]
+_L_GF180_6V = [0.6, 0.75, 1.0, 1.4, 2.0]
+
 MATRIX = {
     "sky130": {
         "pdk": SKY130, "W_um": 1.0,
         "corners": ["tt", "ss", "ff"], "temps": [27.0, -40.0, 125.0],
         "vsb": [0.0, 0.3, 0.6, 0.9], "vds_step": lambda vdd: 0.2,
         "devices": [
-            ("sky130_fd_pr__nfet_01v8", "n", 1.8, [0.15, 0.18, 0.25, 0.5, 1.0, 2.0]),
-            ("sky130_fd_pr__pfet_01v8", "p", 1.8, [0.15, 0.18, 0.25, 0.5, 1.0, 2.0]),
-            ("sky130_fd_pr__nfet_01v8_lvt", "n", 1.8, [0.15, 0.18, 0.25, 0.5, 1.0, 2.0]),
-            ("sky130_fd_pr__pfet_01v8_lvt", "p", 1.8, [0.35, 0.5, 1.0, 2.0]),  # lvt pfet min L = 0.35u
-            ("sky130_fd_pr__pfet_01v8_hvt", "p", 1.8, [0.15, 0.18, 0.25, 0.5, 1.0, 2.0]),  # completes the 1.8V Vt triad
-            ("sky130_fd_pr__nfet_g5v0d10v5", "n", 5.0, [0.5, 0.7, 1.0, 2.0]),  # 5V-gate/10.5V-drain I/O NMOS (min L 0.5u)
-            ("sky130_fd_pr__pfet_g5v0d10v5", "p", 5.0, [0.5, 0.7, 1.0, 2.0]),  # 5V-gate/10.5V-drain I/O PMOS
+            ("sky130_fd_pr__nfet_01v8", "n", 1.8, _L_SKY130_1V8),
+            ("sky130_fd_pr__pfet_01v8", "p", 1.8, _L_SKY130_1V8),
+            ("sky130_fd_pr__nfet_01v8_lvt", "n", 1.8, _L_SKY130_1V8),
+            ("sky130_fd_pr__pfet_01v8_lvt", "p", 1.8, _L_SKY130_PFET_LVT),  # min L 0.35u
+            ("sky130_fd_pr__pfet_01v8_hvt", "p", 1.8, _L_SKY130_PFET_HVT),  # completes the 1.8V Vt triad
+            ("sky130_fd_pr__nfet_g5v0d10v5", "n", 5.0, _L_SKY130_5V),  # 5V-gate/10.5V-drain I/O NMOS (min L 0.5u)
+            ("sky130_fd_pr__pfet_g5v0d10v5", "p", 5.0, _L_SKY130_5V),  # 5V-gate/10.5V-drain I/O PMOS
         ],
     },
     "gf180": {
@@ -116,10 +131,10 @@ MATRIX = {
         "corners": ["typical", "ss", "ff"], "temps": [27.0, -40.0, 125.0],
         "vsb": [0.0, 0.3, 0.6, 0.9], "vds_step": lambda vdd: vdd / 12.0,
         "devices": [
-            ("nfet_03v3", "n", 3.3, [0.28, 0.5, 1.0, 2.0]),
-            ("pfet_03v3", "p", 3.3, [0.28, 0.5, 1.0, 2.0]),
-            ("nfet_06v0", "n", 6.0, [0.6, 1.0, 2.0]),
-            ("pfet_06v0", "p", 6.0, [0.6, 1.0, 2.0]),
+            ("nfet_03v3", "n", 3.3, _L_GF180_3V3),
+            ("pfet_03v3", "p", 3.3, _L_GF180_3V3),
+            ("nfet_06v0", "n", 6.0, _L_GF180_6V),
+            ("pfet_06v0", "p", 6.0, _L_GF180_6V),
         ],
     },
 }
