@@ -67,7 +67,9 @@ Each kind of fact is written in one file. Other files link to that file and do n
 - `README.md` — the vision and the planned tool, for a circuit designer
 - `CLAUDE.md` — the architecture rules and the writing rules
 - `CONTRIBUTING.md` — the checks, the reviews and the CI runs that bring a change to `main`
+- `docs/engine.md` — one evaluation of a sheet from start to end, for a designer
 - `docs/sheet-format.md` — how to write each key of a sheet, and what the engine does with it
+- `docs/sheet-format-updates.md` — how to update a sheet or a script that was written for an earlier format
 - `docs/terms.md` — the meaning of each project term, with its word on the screen and its key in the sheet file
 - `docs/ui.md` — the decisions about the user interface, the design language and the rules for text on the screen
 - `docs/mostab-format.md` — the CSV format of the device tables

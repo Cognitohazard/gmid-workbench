@@ -2,21 +2,27 @@
 
 > **Work in progress.** The sheet format and the scripting interface still change between versions.
 
-With gm/ID Workbench, you design an analog circuit with your own hand-analysis equations, and the engine evaluates them on simulated transistor tables. The design is then as accurate as the simulation and as easy to explain as hand analysis.
+With gm/ID Workbench, you design an analog circuit with your own hand-analysis equations, and the engine evaluates them on simulated transistor tables.
 
-With no simulator in the loop, a new spec, a different gm/ID or a move to another process gives you a new design in one click. It comes back sized to meet every spec at every corner, across process, temperature and supply, and it shows where the margin is tightest.
+Much of analog design, especially small-signal design, can already be done with hand equations. They fall short only because simple hand models of a transistor do not match modern processes. Here, you write each equation in its most general form, with quantities that a transistor exposes, such as gm, gds and capacitance. Their values come from tables that a simulator makes one time for each process. You decide what each equation includes.
+
+The engine calculates the design forward, from your targets and choices to the sizes and the results. Nothing is sampled at random, so you can trace each number back to a decision of yours. With no simulator in the loop, a new spec, a different gm/ID or another process gives you a new design in one click.
+
+In the [planned version](#what-is-planned), the design comes back sized to meet every spec at every corner, across process, temperature and supply. The planned version also proves from your equations what a circuit can and cannot achieve, so you do not need a sweep to find out.
 
 ## The design workflow
 
-**Hand analysis and simulation each have a limit.** Hand analysis gives insight, because each result is an equation that shows its causes. Its square-law and similar device models do not describe modern short-channel transistors well. A simulator is accurate, but each iteration is slow, and it shows numbers without their reasons. gm/ID design reads device behaviour from simulated tables, so it keeps the accuracy of the simulator and the insight of equations.
+**You write the equations in their general form.** The intrinsic gain of a transistor stays `gm/gds`, and you never replace `gds` with a hand model such as λ·ID. The engine reads both quantities from the table, at the drain and body voltages that the transistor has in your circuit. The usual gm/ID charts assume one value for each of these voltages. No device model stands between your equations and the data, so each quantity is as accurate as the simulator that made the tables. You know the constraints of your circuit, so you can leave out a term on purpose. The engine evaluates exactly what you wrote.
 
-**You write the design as your own equations.** The equations read device quantities, such as gm/ID, `fT`, `gds` and the capacitances, that the tables give at each operating point. No device model stands between your equations and the data, so each quantity is as accurate as the simulator that made the tables. You decide what each equation includes, because you know the constraints of your circuit. You can leave out a term on purpose, and the engine evaluates exactly what you wrote.
+**The engine checks that the design is fully determined before it evaluates it.** It proves this from the structure of the sheet that holds your equations. Each degree of freedom must be set exactly once, by a value, a relation or a named search. If a part of the sheet has a problem, the engine withholds everything that depends on it. The result then names the problem and its fix.
 
-**The design loop needs no simulator.** A simulator writes the tables once for each process. After that, a design is a forward evaluation of explicit equations and table lookups. It needs no simultaneous solve of the circuit. When you change a value, the engine evaluates the whole design again.
+**The design is calculated forward.** Suppose an amplifier needs a gain-bandwidth product of 10 MHz into a 2 pF load. Your equation `gm = 2*pi*GBW*CL` gives a gm of 126 µS. You choose a gm/ID of 12 S/A, so the transistor carries 10.5 µA. The table gives the current per micrometre of width at that gm/ID and at the length you chose, and the width follows. A larger design is a longer chain of the same steps. When you change a value, the engine evaluates the whole chain again, and the same sheet and tables always give the same design.
 
-**The engine finds a bias point that depends on itself with a bracketed search.** Some node voltages depend on themselves through the tables. An example is the tail node of a differential pair. `V_tail` equals the input common mode `V_cm` less the `vgs` of the input pair. The table gives that `vgs` at the bias point of the pair, and that bias point depends on `V_tail` for two reasons. The first is the body effect, because the `vsb` of the pair is `V_tail` itself. The second is the drain voltage of the pair, because its `vds` is the drain voltage less `V_tail`. `V_tail` is then on both sides of its equation, and no explicit formula gives it. The sheet marks such a value as solved and states the relation that it must satisfy.
+**The design loop needs no simulator.** A simulator writes the tables once for each process. You need it again only to confirm the final design, and the SPICE export writes the netlist for that run.
 
-A solver that starts from a guess follows the local slope of the relation, so it can jump, cycle or stall. Table data makes this worse, because interpolation puts kinks in the slopes. A device that leaves saturation also changes its slope sharply. A bracketed search needs only a continuous relation and a sign change between two bounds, for example ground and `V_cm` for `V_tail`. Once it has a bracket, it closes on the root. 
+**The engine searches a range for a value that depends on itself.** Some node voltages depend on themselves through the tables. An example is the tail node of a differential pair. `V_tail` equals the input common mode `V_cm` less the `vgs` of the input pair. The table gives that `vgs` at the bias point of the pair, and that bias point depends on `V_tail` for two reasons. The first is the body effect, because the `vsb` of the pair is `V_tail` itself. The second is the drain voltage of the pair, because its `vds` is the drain voltage less `V_tail`. `V_tail` is then on both sides of its equation, and no explicit formula gives it. The sheet marks such a value as solved and states the relation that it must satisfy. The engine then finds the value with a bracketed search between two bounds, and does not iterate from a guess.
+
+A solver that starts from a guess follows the local slope of the relation, so it can jump, cycle or stall. Table data makes this worse, because interpolation puts kinks in the slopes. A device that leaves saturation also changes its slope sharply. A bracketed search needs only a continuous relation and a sign change between two bounds, for example ground and `V_cm` for `V_tail`. Once it has a bracket, it closes on the root.
 
 A failed solve from a guess also cannot tell "no solution" from "bad guess". A bracketed search always ends in one of three ways. It finds the root. Or it proves that no root exists, because the relation is monotonic across the range. Or it reports undetermined, with the reason. That is why the engine can report a design as infeasible.
 
@@ -33,29 +39,35 @@ Two further effects of a guess are minor:
 
 These minor effects remain only where a circuit has two valid states, such as a latch.
 
-**The engine checks that the design is fully determined before it evaluates it.** It proves this from the structure of the sheet, so each number traces back to a design decision. Each degree of freedom must be set exactly once, by a value, a relation or a named search. If a part of the sheet has a problem, the engine withholds everything that depends on it. The result then names the problem and its fix.
-
 **Each verdict says exactly what the engine showed.** Feasible means that the engine found a design that meets each requirement. Non-compliant means that a requirement fails. Infeasible means that the engine proved that no design exists. Undetermined means that the engine found no design and did not prove that none exists, and the result gives the reason.
 
-**The engine sizes at the nominal corner and verifies the fixed sizes at the other corners.** It verifies the same W and L at each process corner and temperature that you load. It also verifies them at each end of the operating range, such as the supply limits or the input common-mode range. At each point, the engine finds the operating point again. The result gives the worst-case margin of each spec and the corner where it occurs.
+**The engine sizes at the nominal corner and verifies the fixed sizes at the other corners.** It verifies the same W and L at each process corner and temperature that you load. It also verifies them at each end of the operating range, such as the supply limits or the input common-mode range. At each point, the engine finds the operating point again. The result gives the worst-case margin of each spec and the corner where it occurs. The [planned version](#what-is-planned) sizes one design for every corner.
 
-**Designs are hierarchical.** A sheet can include other sheets as building blocks, so you can build a library of analog blocks and reuse it. For example, a differential pair and a current mirror are building blocks of an op amp. The op amp is in turn a building block of a larger design. A design moves to a new spec when you change its values, and to a new process when it reads that process's tables. A simulator only confirms the final design, and the SPICE export writes its netlist.
+**Designs are hierarchical.** A sheet can include other sheets as building blocks, so you can build a library of analog blocks and reuse it. For example, a differential pair and a current mirror are building blocks of an op amp. The op amp is in turn a building block of a larger design. A design moves to a new spec when you change its values, and to a new process when it reads that process's tables.
 
 **Engineers and code agents use the same engine.** The app and a Node script call the same core, so they give the same answer for the same sheet.
 
 **Your data stays on your machine.** Characterization data is often under a non-disclosure agreement. The app runs fully in the browser and makes no network request after the page loads. It ships as one self-contained HTML file that you can open offline, or put on any static web server.
 
-Two features are not built yet. One is a choice given as a range with a preferred end, with the window that all requirements allow. The other is a search of the open choices for the best value of a target, with a proved upper limit on that value. [docs/engine.md](docs/engine.md) follows one evaluation from start to end. [docs/sheet-format.md](docs/sheet-format.md) gives the full rules of the engine.
+[docs/engine.md](docs/engine.md) follows one evaluation from start to end. [docs/sheet-format.md](docs/sheet-format.md) gives the full rules of the engine.
 
 ## What the app does
 
 - The viewer plots gm/ID design charts from the tables of any simulator, with any derived quantity or your own expression.
-- The sizer reads a device at an operating point, and sizes a transistor from any two requirements at a length you choose.
+- The sizer reads a transistor at an operating point, or sizes it from two requirements, such as gm and gm/ID.
 - The sheet panel evaluates a design sheet, and a sweep of one choice shows where the design is feasible.
 - The picker searches the library of 45 sheets for an amplifier topology that meets a specification that you type.
 - The SPICE export writes a sized design as a netlist that ngspice runs as written.
 - The noise and matching figures give thermal and flicker noise and Pelgrom mismatch on the sized geometry.
 - The importer checks the quality of each table, and it shows each problem as a warning.
+
+## What is planned
+
+These features are not built yet:
+
+- **A choice given as a range.** You give a range for a choice and say which end you prefer, for example the shortest length. The engine removes each value that a requirement on that quantity rules out, and it picks the value nearest to the preferred end. If no value is left, it names the requirements that conflict.
+- **One design for every corner.** The engine sizes the circuit so that it meets each spec at every process corner, temperature and supply limit.
+- **Proof of what a circuit can achieve.** You leave some choices open and name a target, such as the gain or the power. The tool searches those choices for the best value of the target, and it proves a limit that no choice can pass. A spec beyond that limit has no design.
 
 ## Quick start
 
@@ -121,7 +133,7 @@ The tables are large, and the script makes them again. The repository therefore 
 
 ## SPICE export
 
-The **SPICE netlist…** button of a sheet writes the evaluated design as an ngspice netlist. The export writes a netlist only for a design that the engine found, and it states the verdict in the header. For any other result, it gives the engine's reason. When each table declares sky130 or gf180mcu in its `# pdk:` header, the netlist loads that process's models at the corner and temperature of the design. Otherwise, it writes generic `M` cards. The netlist holds the sized devices and the components and sources that the sheet draws. It adds a loop for each node that feedback outside the sheet holds. It runs an operating point and an AC sweep, and prints the results. [Simulating the wiring](docs/sheet-format.md#simulating-the-wiring) gives the details.
+The **SPICE netlist…** button of a sheet writes the evaluated design as an ngspice netlist. The export writes a netlist only for a design that the engine found, and it states the verdict in the header. For any other result, it gives the engine's reason. When each table declares sky130 or gf180mcu in its `# pdk:` header, the netlist loads that process's models at the corner and temperature of the design. Otherwise, it writes generic `M` cards. The netlist holds the sized devices and the components and sources that the sheet draws. It adds a loop for each node whose voltage is set by feedback outside the sheet. It runs an operating point and an AC sweep, and prints the results. [Simulating the wiring](docs/sheet-format.md#simulating-the-wiring) gives the details.
 
 ## Scripting the core
 
