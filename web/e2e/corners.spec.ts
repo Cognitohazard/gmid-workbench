@@ -459,7 +459,7 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
     'Complies at 1 of 2 corners · 1 non-compliant',
   );
   // Every check row says where that check is tightest over the points measured: the gain target
-  // is missed where the design is held, at its own operating point.
+  // is missed in a corner check, at its own operating point.
   await expect(sp.locator('[data-worst-at="gain-spec"]')).toContainText(
     /^worst −\d+\u00a0% at ss\u00a0·\u00a0−40\u00a0°C$/,
   );
@@ -570,9 +570,7 @@ test('sheet panel: the badge over several conditions holds the verdict word of t
   await expect(badge).not.toContainText('offset-spec');
 });
 
-test('sheet panel: a block card where the design is held agrees with the held row', async ({
-  page,
-}) => {
+test('sheet panel: a block card in a corner check agrees with the held row', async ({ page }) => {
   test.slow();
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(String(e)));
@@ -926,7 +924,7 @@ test('sheet panel: the sweep chart is drawn at one condition — sized there, or
   await expect(sp.locator('.skey')).not.toContainText('ss · −40 °C');
   // Picked at the other condition, the nominal design is checked unchanged at ss.
   await sp.locator('[data-sweep-at]').selectOption({ label: 'ss · −40 °C, sized at tt' });
-  await expect(caption).toHaveAttribute('data-sweep-design', 'held', { timeout: 30_000 });
+  await expect(caption).toHaveAttribute('data-sweep-design', 'checked', { timeout: 30_000 });
   await expect(caption).toContainText(
     'margin at ss · −40 °C for the hardware sized at tt, built once and kept as gm/ID changes',
   );
@@ -951,7 +949,7 @@ test('sheet panel: the sweep chart is drawn at one condition — sized there, or
     'ss · −40 °C, with the hardware sized at tt',
   );
   await sheetTab(sp, 'sweep');
-  await expect(caption).toHaveAttribute('data-sweep-design', 'held', { timeout: 30_000 });
+  await expect(caption).toHaveAttribute('data-sweep-design', 'checked', { timeout: 30_000 });
   await expect(caption).toContainText('margin at ss · −40 °C for the hardware sized at tt');
 
   // The selection is bench state: it survives a reload.
@@ -966,9 +964,13 @@ test('sheet panel: the sweep chart is drawn at one condition — sized there, or
   );
 
   await sheetTab(sp2, 'sweep');
-  await expect(sp2.locator('[data-sweep-caption]')).toHaveAttribute('data-sweep-design', 'held', {
-    timeout: 30_000,
-  });
+  await expect(sp2.locator('[data-sweep-caption]')).toHaveAttribute(
+    'data-sweep-design',
+    'checked',
+    {
+      timeout: 30_000,
+    },
+  );
   await sp2.locator('.pchart').scrollIntoViewIfNeeded();
   await sp2.screenshot({ path: `${SCREENS}/sweep-held.png` });
   expect(errors).toEqual([]);

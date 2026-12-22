@@ -9,8 +9,8 @@ import { resolvedSheet } from './resolve';
 import { sheetSensitivities } from './sensitivity';
 import { devicePropertySensitivities } from './properties';
 import { givesValue, unreadValues } from './items';
-import { OPEN_RULINGS, heldVerdictOf, isComplete, marginReadable, verdictOf } from './states';
-import { holdHardware } from './coverage';
+import { OPEN_RULINGS, sizedVerdictOf, isComplete, marginReadable, verdictOf } from './states';
+import { cornerCheckDoc } from './coverage';
 import { incompleteText, standardProblems } from './describe';
 import {
   stands,
@@ -378,7 +378,7 @@ group('each sample of a sweep', () => {
     status: marginPct < 0 ? 'fail' : 'pass',
   });
 
-  it('carries a held design’s verdict, passes where it is compliant, and gaps where none is given', () => {
+  it('carries a sized design’s verdict, passes where it is compliant, and gaps where none is given', () => {
     const verdicts = ['compliant', undefined, 'non-compliant'] as const;
     let i = 0;
     const s = sweepOf(
@@ -457,29 +457,31 @@ group('each sample of a sweep', () => {
   });
 });
 
-group('the result of a held run', () => {
-  it('carries the held verdict its own list gives, as the corners module computes it today', () => {
+group('the result of a corner check', () => {
+  it('carries the sized-design verdict its own list gives, as the corners module computes it today', () => {
     const doc = withoutRange(resolvedSheet(ota, REFS).doc);
     const base = evaluateSheet(doc, table, undefined);
-    const held = holdHardware(doc, base);
-    const res = evaluateSheet(held.doc, table, undefined, { held: true });
-    expect(res.heldVerdict).toBeDefined();
-    expect(res.heldVerdict).toEqual(heldVerdictOf(res.items ?? [], unreadValues(held.doc)));
+    const held = cornerCheckDoc(doc, base);
+    const res = evaluateSheet(held.doc, table, undefined, { cornerCheck: true });
+    expect(res.sizedVerdict).toBeDefined();
+    expect(res.sizedVerdict).toEqual(sizedVerdictOf(res.items ?? [], unreadValues(held.doc)));
     // A run that is not held carries none.
-    expect(base.heldVerdict).toBeUndefined();
+    expect(base.sizedVerdict).toBeUndefined();
   });
 
-  it('gives each block of a held run the held design’s verdict, and the design run the design’s', () => {
+  it('gives each block of a corner check the sized design’s verdict, and the design run the design’s', () => {
     const doc = withoutRange(resolvedSheet(ota, REFS).doc);
     const base = evaluateSheet(doc, table, undefined);
-    const res = evaluateSheet(holdHardware(doc, base).doc, table, undefined, { held: true });
+    const res = evaluateSheet(cornerCheckDoc(doc, base).doc, table, undefined, {
+      cornerCheck: true,
+    });
     expect(res.blocks?.length).toBeGreaterThan(0);
     for (const b of res.blocks ?? []) {
       expect(b.verdict, b.name).toBeUndefined();
-      expect(b.heldVerdict?.verdict, b.name).toBe('compliant');
+      expect(b.sizedVerdict?.verdict, b.name).toBe('compliant');
     }
     for (const b of base.blocks ?? []) {
-      expect(b.heldVerdict, b.name).toBeUndefined();
+      expect(b.sizedVerdict, b.name).toBeUndefined();
       expect(b.verdict?.verdict, b.name).toBe('feasible');
     }
   });

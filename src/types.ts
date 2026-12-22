@@ -241,7 +241,7 @@ export interface NetlistAbout {
 
 /** Why a level cannot hold a wire (NetlistAbout `refused`), one entry for each name the level's
  *  expression itself reads and may not: a param marked other than independent (assumed, solved by
- *  the engine, re-solved where the design is held, or with no mark), with, for one a hold re-solves,
+ *  the engine, re-solved in a corner check, or with no mark), with, for one a hold re-solves,
  *  the device whose gate the hold keeps; a name that names nothing on the sheet; a quantity of a
  *  device; an equation; an analysis. A name that only stands for another (a block param its parent
  *  overrides, a scalar a child provides) is followed to what it stands for; a loop of such names is
@@ -250,7 +250,7 @@ export type LevelRefusal =
   | {
       readonly reason: 'class';
       readonly name: string;
-      readonly cls: 'assumed' | 'solved' | 'held' | 'unclassified';
+      readonly cls: 'assumed' | 'solved' | 'hold' | 'unclassified';
       /** For a param a hold re-solves: the device whose gate the hold keeps, as findings name it. */
       readonly device?: string;
     }

@@ -24,7 +24,7 @@ designer writes as equations and choices, and the engine evaluates it from the t
 searches the library of sheets for a circuit that meets your specification.
 
 The sheet panel starts with the verdict. The four verdicts are feasible, non-compliant, infeasible
-and undetermined, and `CLAUDE.md` defines each one. The engine can also check a held design, which
+and undetermined, and `CLAUDE.md` defines each one. The engine can also check a sized design, which
 is a design with fixed sizes, at a different condition. That check gives its own verdict, for
 example compliant when each requirement holds at that condition. Under the verdict, four tabs divide
 the panel. The Design tab has two columns. The design column holds the choices, and
@@ -100,7 +100,7 @@ sentence, because no picture can say why a search found no root.
 **Use the status colours only for a state.** Each of the four status colours marks one kind of
 state:
 
-- `--ok` marks a feasible design, or a held design that is compliant.
+- `--ok` marks a feasible design, or a sized design that is compliant.
 - `--fail` marks a non-compliant design.
 - `--und` marks an undetermined result.
 - `--near` marks a value at or past a limit, for example a value outside the range of the tables. It
@@ -175,7 +175,7 @@ with its meaning, in the same pull request.
    (`approx.ts`). A dotted underline under a word is a different mark. It means that a click on the
    word explains it. This serves motivations 1 and 2.
 
-6. **Each glyph has one meaning.** ✓ marks a feasible design or a compliant held design, ✗ a
+6. **Each glyph has one meaning.** ✓ marks a feasible design or a compliant sized design, ✗ a
    non-compliant one, ⊘ a proof that no design exists, ? an undetermined result and — a result that
    the engine did not calculate (`verdict.ts`). ≈ marks an approximation. ! marks a value at or past
    a limit, and a warning, for example of the data-quality checks. A circled i marks a note. A glyph
@@ -236,7 +236,7 @@ is `formatQuantity` and `formatDisplay` in `src/units/`, and `valueText` and `fi
 - A name stays on one line with its value. No-break spaces join the name, the equals sign and the
   value, as in `CM_dc = 1.7 V` (`rangeEndNames` in `src/sheet/types.ts`). The name of the design
   point and the line that undoes a click on the map follow the same rule. So does the current
-  delivered at a held node, as in `vdd 38.96 µA`.
+  delivered at an imposed node, as in `vdd 38.96 µA`.
 
 The screen names a quantity or a check by its label in the words of the designer, with its unit. The
 names of table quantities are typeset, for example with a subscript (`qLabel` in `labels.ts`). The
@@ -274,10 +274,10 @@ The badge beside the sheet title (`.vbadge`) gets its look from `verdict.ts`. Wh
 several conditions, the badge is `.feasb`. The five looks differ in glyph, border and fill, so you
 can tell them apart without colour:
 
-- `.v-ok` shows ✓ for a feasible design or a compliant held design.
+- `.v-ok` shows ✓ for a feasible design or a compliant sized design.
 - `.v-fail` shows ✗ for a non-compliant design.
 - `.v-proved` shows ⊘ in a ring of ink. It marks a proof, either that no design exists or that a
-  held design has no operating point.
+  sized design has no operating point.
 - `.v-open` shows ? with a grey dashed border for an undetermined result, because the result is an
   open question and not a warning.
 - `.v-none` shows — for a result that the engine did not calculate.
@@ -295,7 +295,7 @@ Four tabs divide the rest of the panel:
 - Design holds the design column and the result column. The design column has the choices first,
   then the targets, the spec, the simplification, the operating range and the composed blocks. The
   result column has the condition controls, the checks, the corners, the wiring line, the noise
-  source and the current that each held node delivers.
+  source and the current that each imposed node delivers.
 - Sweep holds the sweep control, the margin chart and the map in two dimensions.
 - Sensitivity holds the ranking first, then the results by choice and the results by device
   property.
@@ -331,9 +331,9 @@ table declares its ARIA roles (`ROLE` in `SheetPanel.svelte`), so a screen reade
 restyled table as a table.
 
 When you check the design at one condition and it is sized at another, the block cards show that
-held design. A block card never reads compliant while the corner row does not. A block whose own
+sized design. A block card never reads compliant while the corner row does not. A block whose own
 requirements hold then shows the verdict of the row, and its card says why (`cardVerdict` in
-`SheetPanel.svelte`). The held hardware complies only as a whole, so a block cannot comply by
+`SheetPanel.svelte`). The sized hardware complies only as a whole, so a block cannot comply by
 itself.
 
 The `Check at` control selects the conditions at which the panel checks the design. Its three
@@ -629,7 +629,7 @@ reason that the engine gave (`SpiceExport.svelte`). The Copy and Download button
 and the refusal shows as their reason.
 
 The netlist keeps the node names of the sheet, and it writes gnd as `0` (`spiceText` in
-`src/sheet/spice.ts`). The circuit can balance the current of a held node itself, as at an output
+`src/sheet/spice.ts`). The circuit can balance the current of an imposed node itself, as at an output
 between an n-channel drain and a p-channel drain. That node then gets a comment with its level in
 place of a source, because a source there would fight the circuit. The file holds ASCII only, and
 each comment wraps at 80 columns, because a simulator reads the file. A box adds the operating
@@ -736,7 +736,7 @@ place:
 - `resolve` becomes gives a number.
 - `bracket` becomes the search range.
 
-A message keeps a word of the code that is also a word of the designer, for example node, held,
+A message keeps a word of the code that is also a word of the designer, for example node, imposed,
 sweep, range end and tolerance.
 
 A message also follows these rules, and the tests do not check them:

@@ -8,7 +8,7 @@
 import type { OutsideTable, QAWarning } from '../types';
 import type {
   DesignVerdict,
-  HeldVerdict,
+  SizedVerdict,
   Item,
   RelationField,
   UnresolvedDevice,
@@ -143,7 +143,7 @@ export interface SheetVar {
    *
    * At the nominal run the param is an ordinary input: it keeps its typed value, it can be edited
    * and swept, and the engine reports what the held expression evaluates to (the gate bias the
-   * design needs; see SheetResult.held). Wherever the hardware is held — a range end's
+   * design needs; see SheetResult.held). In every corner check — a range end's
    * fixed-hardware run — the roles swap: the expression is held at that nominal value and the
    * param is re-solved, by the same search a `designConstraint` uses on [min, max]. That is what
    * silicon does: a bias line holds the gate, and the node under it moves with the condition.
@@ -157,11 +157,11 @@ export interface SheetVar {
    * hardware. An inverter's bias is typed into its NMOS, and the PMOS on the same gate is given
    * that current and the gate voltage the supply leaves. `"hold": "I_bias - p__id"` — a hold that
    * reads a device's current, a current balance (see balancedBy) — says two things: that the
-   * PMOS's gate is the fixed thing, so where the design is held it keeps its gate voltage and reads
-   * its current from the table (see holdHardware, heldOnGate); and that the bias is then whatever
+   * PMOS's gate is the fixed thing, so in a corner check it keeps its gate voltage and reads
+   * its current from the table (see cornerCheckDoc, idealBiasOnGate); and that the bias is then whatever
    * the two devices agree on. The balance must read zero at the design point, as it does by
    * construction, or the run fails closed; validation requires the param to reach another device's
-   * current where the design is held.
+   * current in a corner check.
    */
   hold?: string;
   /**
@@ -288,7 +288,7 @@ export function holds(p: SheetVar): p is SheetVar & { hold: string } {
 
 /** A `hold` param as the design constraint a fixed-hardware run solves: the held expression against
  *  `rhs`, the value it took at the nominal run. The one spelling of that rewrite, shared by every
- *  held run (holdHardware) and by the held document validation reads (heldShape). */
+ *  corner check (cornerCheckDoc) and by the held document validation reads (cornerCheckShape). */
 export function holdAsConstraint(p: SheetVar & { hold: string }, rhs: string): SheetVar {
   const { hold, ...rest } = p;
   return { ...rest, designConstraint: { lhs: hold, rhs, held: true } };
@@ -314,7 +314,7 @@ function holdReads(doc: SheetDoc, p: SheetVar, key: string): string[] {
  * The devices whose CURRENT a param's `hold` reads: a block of `doc`, by name (`<block>__id`), or
  * the sheet's own device, as '' (`id`, where the sheet sizes one). A hold that reads one is a
  * current balance (see SheetVar.hold) — the declaration that a device given a gate voltage and a
- * current keeps the gate voltage where the design is held (see holdHardware). Empty for a hold
+ * current keeps the gate voltage in a corner check (see cornerCheckDoc). Empty for a hold
  * that reads no current, and for an expression that does not parse.
  */
 export function balancedBy(doc: SheetDoc, p: SheetVar): string[] {
@@ -323,13 +323,13 @@ export function balancedBy(doc: SheetDoc, p: SheetVar): string[] {
 }
 
 /**
- * The device whose gate a param's `hold` keeps fixed where the design is held: the sheet's own
+ * The device whose gate a param's `hold` keeps fixed in a corner check: the sheet's own
  * (`givens`, for a hold that reads `vgs`) or a block's (`<block>__vgs`) — the first such name the
  * hold reads. Undefined for a param with no hold, for a hold that balances a current (see
  * balancedBy), and for one that reads no gate-source voltage. One statement of the rule, read by
  * validation (which wires a hold may be held on) and by the wiring proposal (which it drafts).
  */
-export function heldGateOf(doc: SheetDoc, p: SheetVar): string | undefined {
+export function idealBiasOf(doc: SheetDoc, p: SheetVar): string | undefined {
   if (balancedBy(doc, p).length) return undefined;
   const [first] = holdReads(doc, p, 'vgs');
   return first === undefined ? undefined : first || 'givens';
@@ -343,9 +343,9 @@ export const balancesOf = (doc: SheetDoc): ReadonlySet<string> =>
  * Whether the device `doc` sizes is held at its width and its GATE VOLTAGE where the design is
  * held, rather than at its width and its current: it is given a gate voltage and no width, and a
  * hold balances its current — its own sheet's (`id`), or, for a block, its parent's
- * (`parentBalances`). One statement of the rule, read by holdHardware and by validation alike.
+ * (`parentBalances`). One statement of the rule, read by cornerCheckDoc and by validation alike.
  */
-export function heldOnGate(doc: SheetDoc, parentBalances: boolean): boolean {
+export function idealBiasOnGate(doc: SheetDoc, parentBalances: boolean): boolean {
   const g = doc.givens;
   return (
     !!g && g.W === undefined && g.vgs !== undefined && (parentBalances || balancesOf(doc).has(''))
@@ -429,7 +429,7 @@ export function constraintIssue(
    *  the range is for. */
   const needsRange = (
     need: readonly { p: SheetVar; why?: string }[],
-    kind: 'solved' | 'held',
+    kind: 'solved' | 'hold',
     purpose: [string, string],
   ) => {
     const many = need.length > 1;
@@ -483,9 +483,9 @@ export function constraintIssue(
     );
   const loose = rangeless(held);
   if (loose.length)
-    return needsRange(loose, 'held', [
-      'the range it is re-solved in where the hardware is held',
-      'the range each is re-solved in where the hardware is held',
+    return needsRange(loose, 'hold', [
+      'the range it is re-solved in during a corner check',
+      'the range each is re-solved in during a corner check',
     ]);
   const shapeless = held.find((p) => additiveCoefficient(p.hold, p.name) === undefined);
   if (shapeless)
@@ -552,7 +552,7 @@ export interface SheetGivens {
   vstar?: string;
   /**
    * The device's GATE-SOURCE VOLTAGE, given rather than reported. It is an operating-point
-   * quantity like the ones above — it pins where on the curve the device sits and says
+   * quantity like the ones above — it fixes where on the curve the device sits and says
    * nothing about its size — but the spec it states is structural rather than a target: two
    * devices whose gates are one wire and whose sources are one node are at one vgs, whatever
    * the table, the corner or the temperature. `{ W: "K*ref__W", vgs: "ref__vgs" }` is a
@@ -1012,7 +1012,7 @@ export function withParams(doc: SheetDoc, o: Record<string, number>): SheetDoc {
 const SAME_STRUCTURE = new WeakMap<SheetDoc, SheetDoc>();
 
 /** Record that `derived` differs from `origin` only in its params' typed values: a block's document
- *  with the values its parent sets, a sweep's sample, a range end's held design at that end. */
+ *  with the values its parent sets, a sweep's sample, a range end's sized design at that end. */
 export function sameStructure(derived: SheetDoc, origin: SheetDoc): void {
   SAME_STRUCTURE.set(derived, SAME_STRUCTURE.get(origin) ?? origin);
 }
@@ -1277,7 +1277,7 @@ export interface SheetDoc {
   /** Small-signal analyses asked for by name (see SheetAnalysis). */
   analyses?: SheetAnalysis[];
   /**
-   * The held wires a negative-feedback loop outside the sheet holds, each with the port that loop
+   * The imposed wires a negative-feedback loop outside the sheet holds, each with the port that loop
    * drives: `{ "out": "vinn" }` says the application holds `out` at its level by driving `vinn`, so
    * a rise at `out` raises `vinn`. Read by the SPICE export, which writes that loop; the sizing
    * does not read it.
@@ -1345,7 +1345,7 @@ export const EARLIER_BLOCK_KEYS: readonly string[] = ['wiring'];
 /**
  * Every authored expression in a doc, in one flat list: the givens, constrained and solved params,
  * the equations, both sides of every check, each block's param overrides,
- * each range end's setting, each axis's two ends, each held level, and each element value and analysis frequency
+ * each range end's setting, each axis's two ends, each imposed level, and each element value and analysis frequency
  * written as an expression. Lives HERE for the same reason the key sets above do: a consumer
  * keeping its own copy of which fields hold expressions goes silently stale the day a field
  * is added — so a new expression-bearing field joins this walk in the same edit that adds it
@@ -1407,13 +1407,13 @@ export interface SheetBlockReport {
   checks: CheckResult[];
   blocks?: SheetBlockReport[];
   /** This block's own held expressions at this run (see SheetResult.held). */
-  held?: Record<string, number>;
+  holdValues?: Record<string, number>;
   /** The block's device as the parent's wiring walk reads it — present where the parent's block
    *  names the wires it sits on (see SheetResult.terminals). */
   terminals?: DevicePoint;
   /** The block's own wiring check, where it has one (see SheetResult.nodes). */
   nodes?: NodesReport;
-  /** The block's held levels and element values, where its wiring joins its parent's walk (see
+  /** The block's imposed levels and element values, where its wiring joins its parent's walk (see
    *  SheetResult.wiringValues). */
   wiringValues?: WiringValues;
   /** How the block's own solved params came out (see SheetResult.solve). */
@@ -1421,20 +1421,20 @@ export interface SheetBlockReport {
   /** The values the block's own solved params came out at, by name; absent where it solves none
    *  (see solvedValuesIn). */
   solved?: Record<string, number>;
-  /** The block's own solved params held at given values instead of solved (see
-   *  SheetResult.pinned). */
-  pinned?: string[];
+  /** The block's own solved params imposed at given values instead of solved (see
+   *  SheetResult.imposed). */
+  imposed?: string[];
   /** This block's items with their statuses (SheetResult.items), named within the block. */
   items?: Item[];
   /** The block's verdict where it is designed (the design point of a run that sizes it), read from
    *  its own items and its own document as the sheet's is (designVerdict). Its items are the run's
-   *  list under the block's path (blockLists). Absent where the block's hardware is held, and where
+   *  list under the block's path (blockLists). Absent in a corner check of the block, and where
    *  it was not calculated: its own sheet item is withheld. */
   verdict?: Verdict;
-  /** The held design's verdict of the block where its hardware is held (a range end, a run that
-   *  holds the design), formed as a range end's is (heldVerdictOf). Exactly one of `verdict` and
-   *  `heldVerdict` is present on a block that was calculated. */
-  heldVerdict?: Verdict<HeldVerdict>;
+  /** The sized design's verdict of the block in a corner check (a range end, a run that
+   *  holds the design), formed as a range end's is (sizedVerdictOf). Exactly one of `verdict` and
+   *  `sizedVerdict` is present on a block that was calculated. */
+  sizedVerdict?: Verdict<SizedVerdict>;
   /** How the simplified circuit reads the block's device, on a sheet whose tree declares a
    *  simplification: the declaration covering it (`read`; null where none does) and whether the
    *  device is diode-connected as stated, so the declaration leaves it as it is. Present only on a
@@ -1443,7 +1443,7 @@ export interface SheetBlockReport {
   simplification?: { read: SimplificationRead | null; diode: boolean };
 }
 
-/** What a sheet whose wiring joins its parent's walk evaluated its own held levels and element
+/** What a sheet whose wiring joins its parent's walk evaluated its own imposed levels and element
  *  values to, in its own scope — the numbers the parent's walk cannot read itself. A level or an
  *  element that did not evaluate is absent. */
 export interface WiringValues {
@@ -1495,12 +1495,12 @@ export type NodesState =
 
 /**
  * One sheet's DC wiring check: the relations its netlist states (each placement's gate, drain and
- * body voltage above its source; each held wire's level), checked for consistency after sizing.
+ * body voltage above its source; each imposed wire's level), checked for consistency after sizing.
  * Every number here is a reading of the sized design; none is fed back into it.
  */
 export interface NodesReport {
   state: NodesState;
-  /** Every wire reached from a seed (`gnd` and each held wire) through blocks that close, with the
+  /** Every wire reached from a seed (`gnd` and each imposed wire) through blocks that close, with the
    *  level it is reported at and the relations it was derived along. A seed is reported at its
    *  authored level. */
   levels: Record<string, { level: number; seed: boolean; via: string[] }>;
@@ -1532,7 +1532,7 @@ export interface NodesReport {
   };
   /**
    * The signed current residual at every wire a drain or source terminal sits on: the sum of the
-   * currents flowing INTO the wire, from the devices and from ideal current sources. At a held wire
+   * currents flowing INTO the wire, from the devices and from ideal current sources. At an imposed wire
    * (`held`) it is the current the ideal source holding the wire takes, so that source supplies its
    * negative. A wire an element of unknown current touches (a resistor, a voltage source), or a port
    * of the sheet the walk runs on, is not summed.
@@ -1540,9 +1540,9 @@ export interface NodesReport {
   balance: {
     wire: string;
     residual: number;
-    held: boolean;
+    imposed: boolean;
     branches: { terminal: string; current: number }[];
-    /** At a held wire, not one a voltage element sets, where every current flows the same way:
+    /** At an imposed wire, not one a voltage element sets, where every current flows the same way:
      *  the current the source holding the wire delivers into it, the negative of `residual`
      *  (positive where current leaves the source, as at a supply; negative where it returns, as at
      *  ground). Such a wire may be a supply, ground, or an output the application holds — the
@@ -1579,7 +1579,7 @@ export interface RangeEndReport {
   corner?: CornerKey;
   /**
    * Which of FOUR outcomes this range end reached. `complies` / `does-not-comply` are verdicts
-   * about the held design, measured at this end. The other two are not verdicts and must never
+   * about the sized design, measured at this end. The other two are not verdicts and must never
    * be shown as one:
    *
    * - `not-run`: the question was never put, because the base run produced no design to hold
@@ -1621,7 +1621,7 @@ export interface RangeEndReport {
   items?: Item[];
   /** The end's verdict, from its items (endVerdict). Absent where the engine did not calculate
    *  the end. `state` is still written beside it. */
-  verdict?: Verdict<HeldVerdict>;
+  verdict?: Verdict<SizedVerdict>;
 }
 
 /** A range end's outcome — one compliance point's. `not-run` and `no-answer` are first-class
@@ -1890,14 +1890,14 @@ export interface SheetResult {
    * finished run, after every override and solve. A fixed-hardware run holds each expression at
    * this value. Absent when the sheet holds nothing; a child's own are on its report.
    */
-  held?: Record<string, number>;
+  holdValues?: Record<string, number>;
   /** This sheet's own device as its parent's wiring walk reads it (see DevicePoint). Present only
    *  where the parent's block names the wires the device sits on. */
   terminals?: DevicePoint;
   /** The sheet's DC wiring check (see NodesReport). Absent on a sheet that declares no wiring, and on
    *  one whose wiring joins its parent's walk (its parent's report covers it). */
   nodes?: NodesReport;
-  /** This sheet's held levels and element values, where its wiring joins its parent's walk (see
+  /** This sheet's imposed levels and element values, where its wiring joins its parent's walk (see
    *  WiringValues). */
   wiringValues?: WiringValues;
   /** This run as one point of the compliance question (see pointOutcome): set on a top-level
@@ -1930,23 +1930,23 @@ export interface SheetResult {
    *  StructureProblem in gate.ts): what each withholds is in `withheld` under the gate's cause, the
    *  empty string. Absent where the sheet's statements determine one design. */
   structure?: readonly StructureFinding[];
-  /** This sheet's own solved params that the evaluation held at given values instead of solving
-   *  (see EvaluateOptions.pinned), by name; a block's are on its report. Their relations were not
+  /** This sheet's own solved params that the evaluation imposed at given values instead of solving
+   *  (see EvaluateOptions.imposed), by name; a block's are on its report. Their relations were not
    *  checked, so the verdict of such a run does not show that they hold. Absent where none was. */
-  pinned?: string[];
+  imposed?: string[];
   /** Every item of this evaluation with its status — the sheet first, then its values, its
    *  searches, its device, its equations and checks, and each block's items under its name (see
    *  states.ts) — and the verdict they give. The fields above are today's readings of the same
    *  outcome; nothing reads these yet. */
   items?: Item[];
   verdict?: Verdict;
-  /** The held verdict of a held run (EvaluateOptions.held), from its own list, in a held design's
+  /** The sized-design verdict of a corner check (EvaluateOptions.held), from its own list, in a sized design's
    *  words, written as a range end's is (endVerdict). Absent on any other run, and where the run's
    *  list is one sheet item that is not ok. `verdict` is still written beside it. */
-  heldVerdict?: Verdict<HeldVerdict>;
+  sizedVerdict?: Verdict<SizedVerdict>;
   /** The sheet solved on its simplified circuit, beside this result and never part of it (see
    *  SimplifiedReport). Present only on a run of a sheet whose tree declares a simplification and
-   *  solves something; absent on held runs, range ends and runs that hold solved values. */
+   *  solves something; absent on corner checks, range ends and runs that hold solved values. */
   simplified?: SimplifiedReport;
 }
 
@@ -2022,7 +2022,7 @@ export interface SimplificationRead {
  * `outcome` is whether every solved param of the tree was found on the simplified circuit. `items`
  * are that solve's search and device items, kept here so the result's own verdict rules never read
  * them: only the place for a proof on the simplified circuit does (withSimplifiedProof). `values` holds each
- * solved param found there, named as EvaluateOptions.pinned names it. `cost` reads each of the top
+ * solved param found there, named as EvaluateOptions.imposed names it. `cost` reads each of the top
  * sheet's relations on the full circuit with every solved param held at those values: what the
  * simplification costs.
  */
@@ -2069,7 +2069,7 @@ export interface SimplifiedReport {
     unsized?: { device: string; outside?: OutsideTable }[];
     /** The params of `from` and `middle` that are members of a group of more than two, searched
      *  while the others of their group are held. A param searched alone, and a member of a pair
-     *  (a search inside a search), reads no held value of its own. */
+     *  (a search inside a search), reads no imposed value of its own. */
     grouped: string[];
   };
   /** Each device the cost evaluation could not size, by its path (empty for the sheet's own), with
@@ -2150,7 +2150,7 @@ export type SolveFailure = Exclude<SolveOutcome, { kind: 'settled' }>;
  *  - `step`: the bracket closed on a step — the relation crosses its target without touching it
  *    (a table edge or a fold);
  *  - `undetermined`: the relation does not single the param out — it reads the same at both ends
- *    and the middle, or, for a node under a held gate, the rest of the expression cancels the
+ *    and the middle, or, for a node under an ideal bias, the rest of the expression cancels the
  *    node's own term.
  */
 export type NoSolutionWhy = 'no-crossing' | 'step' | 'undetermined';
@@ -2341,7 +2341,7 @@ export function withoutRange(doc: SheetDoc): SheetDoc {
  *  for a report that carries them already gathered (RangeEndReport.outside), those — each
  *  with `device` set to the device's path as findings name it — `givens` for the sheet's own
  *  device, `stage1.load` for a child's — in tree order. Empty when every device was read on its
- *  table. A run with any has no answer: the design point, a held run, a range end and a condition
+ *  table. A run with any has no answer: the design point, a corner check, a range end and a condition
  *  run alike. */
 export const outsideIn = (
   res: TreeSizings & { outside?: readonly OutsideTable[] },
@@ -2365,7 +2365,7 @@ export function devicesIn<T>(
   return out;
 }
 
-/** Every solved value of one evaluation's tree, keyed as EvaluateOptions.pinned reads them: the
+/** Every solved value of one evaluation's tree, keyed as EvaluateOptions.imposed reads them: the
  *  top sheet's own by name, a block's by its path (`amp.V_x`). Pinning them all holds that design
  *  while something else moves, with no search. Only the top sheet's own params are read from
  *  `doc`; each block's come from its report (SheetBlockReport.solved). */
@@ -2387,14 +2387,14 @@ export function solvedValuesIn(
   return out;
 }
 
-/** Every solved param held at a given value anywhere in one evaluation's tree (see
- *  SheetResult.pinned), by path as EvaluateOptions.pinned keys it. */
-export function pinnedIn(res: Pick<SheetResult, 'pinned' | 'blocks'>): string[] {
-  const out = [...(res.pinned ?? [])];
+/** Every solved param imposed at a given value anywhere in one evaluation's tree (see
+ *  SheetResult.imposed), by path as EvaluateOptions.imposed keys it. */
+export function imposedIn(res: Pick<SheetResult, 'imposed' | 'blocks'>): string[] {
+  const out = [...(res.imposed ?? [])];
   const walk = (blocks: readonly SheetBlockReport[] | undefined, path: string): void => {
     for (const b of blocks ?? []) {
       const at = childPath(path, b.name);
-      for (const n of b.pinned ?? []) out.push(childPath(at, n));
+      for (const n of b.imposed ?? []) out.push(childPath(at, n));
       walk(b.blocks, at);
     }
   };
@@ -2713,8 +2713,8 @@ export interface SheetSweepCheck {
 
 /**
  * One stretch of a swept knob's range where every hard check passes (on a held sweep: where the
- * held design complies), with the knob's other params where they are. An edge between two samples
- * is pinned by halving the gap between them (WINDOW_EDGE_STEPS times) and is the last passing
+ * sized design complies), with the knob's other params where they are. An edge between two samples
+ * is located by halving the gap between them (WINDOW_EDGE_STEPS times) and is the last passing
  * value found, so the window never claims a value that fails. `below` and `above` name the hard
  * checks that fail just past each edge, by tree path; empty where none does — the design did not
  * size or a solve did not land there — and absent where the window runs to the end of the range.
@@ -2750,7 +2750,7 @@ export interface SheetSweep {
   x: number[];
   checks: SheetSweepCheck[];
   feasible: boolean[];
-  /** Where the knob passes, its edges pinned between samples — present only when asked for (see
+  /** Where the knob passes, its edges located between samples — present only when asked for (see
    *  SweepOptions.windows), since each edge costs a few more evaluations. */
   windows?: SweepWindow[];
   /**
@@ -2763,9 +2763,9 @@ export interface SheetSweep {
    *  written beside it. */
   complete: boolean[];
   /** Each sample's verdict, parallel to `x`: a design's where the design is sized at the sample, a
-   *  held design's where it is held there; null where the sampler gives none. A pass window is where
+   *  sized design's in a corner check there; null where the sampler gives none. A pass window is where
    *  it is feasible or compliant and the sample is complete. */
-  verdicts: (DesignVerdict | HeldVerdict | null)[];
+  verdicts: (DesignVerdict | SizedVerdict | null)[];
   /** Each sample's reads beyond a table (see OutsideTable, outsideIn), parallel to `x`: empty where
    *  every device was read on its table. A sample with any is the mark of a point the table does
    *  not answer for — its device is not sized, the margins that read it are null, and it is never

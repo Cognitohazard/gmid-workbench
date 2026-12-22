@@ -82,7 +82,7 @@ export interface PropertySensitivities {
  * How each named result and each requirement's left side moves when one small-signal property of
  * one device is 1 % larger, for every sized device and every such property its table holds: a
  * central difference of two evaluations with the property `PROPERTY_FACTOR` times larger and
- * smaller, every solved value of the design pinned (EvaluateOptions.pinned) so nothing is searched
+ * smaller, every solved value of the design imposed (EvaluateOptions.imposed) so nothing is searched
  * again. Two evaluations per column on top of the base one; an on-demand readout.
  *
  * One sizing placed twice is one device here: its property moves in both placements together, so
@@ -116,7 +116,7 @@ export function devicePropertySensitivities(
       `The sheet reads a device beyond its table at its own values (${baseOutside.map(outsideMessage).join('; ')}).`,
     );
   if (!isComplete(base)) return empty('The sheet does not evaluate at its own values.');
-  const pinned = solvedValuesIn(r.doc, base);
+  const imposed = solvedValuesIn(r.doc, base);
 
   // Rows. The solved values are held, so they cannot move; a requirement whose two sides no
   // property moves is a requirement on voltages or regions, refused below once the probes show it.
@@ -153,7 +153,7 @@ export function devicePropertySensitivities(
       const at = (factor: number): SheetResult =>
         evaluateSheet(probeDoc, table, resolveDevice, {
           settings,
-          pinned,
+          imposed,
           perturb: { device, key, factor },
         });
       const up = at(PROPERTY_FACTOR);

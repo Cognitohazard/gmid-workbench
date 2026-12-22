@@ -310,7 +310,7 @@ test('sheet panel: a corner chip says an advisory fails there, and keeps its ver
   await expect(chip).toContainText('compliant · ✗ 1 advisory fails ·');
 });
 
-test('a held design that complies with a corner open says its requirements hold with its design values', async ({
+test('a sized design that complies with a corner open says its requirements hold with its design values', async ({
   page,
 }) => {
   await page.goto('/');
@@ -345,7 +345,7 @@ test('a held design that complies with a corner open says its requirements hold 
     'ss · −40\u00a0°C, with the hardware sized at tt',
   );
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'compliant');
-  // The held design is not the design point it was sized at: its requirements hold with its
+  // The sized design is not the design point it was sized at: its requirements hold with its
   // design values, and the open corner is said apart.
   const lead = sp.locator('[data-verdict-sentence] .slead');
   await expect(lead).toContainText(

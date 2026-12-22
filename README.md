@@ -318,8 +318,8 @@ needs to know:
 - **A solved node voltage is searched where its wiring allows.** The author's range first, then
   the range the wiring puts the node in; a solved node voltage with no crossing anywhere there
   makes a range end `no-answer`: finding none is not shown to be no solution.
-- **A held design keeps a device's gate only when the sheet says so.** A device given a gate voltage
-  and a current and no width is held at its width and current unless a `hold` balances its current;
+- **A sized design keeps a device's gate only when the sheet says so.** A device given a gate voltage
+  and a current and no width keeps its width and current in a corner check unless a `hold` balances its current;
   validation warns (`sheet-held-current`) where nothing says which, except for a diode connection.
 - **Library sheets changed shape.** Bias references and cascode bias branches are drawn as child
   sheets, and `provides` nothing read were dropped: a sheet that includes a library sheet by
@@ -346,7 +346,7 @@ needs to know:
   `SizeResult.clamped` (axis names) are replaced by `outside`, a list of records
   `{ device, quantity, asked, held: [lo, hi] }`; `clampedIn` is replaced by `outsideIn`, which returns
   those records. A range end, a process condition's compliance point, a sweep sample and a
-  sensitivity entry carry the same records as `outside`. A held device whose current would need a gate
+  sensitivity entry carry the same records as `outside`. A device in a corner check whose current would need a gate
   voltage past its table is now `no-answer` where it was `does-not-comply`.
 - **A lookup returns what it read and where.** `lookup`, `lookupByQuantity` and `lookupByGmId`
   return `{ values, at, clamped, warnings }` instead of the bare quantities: read `r.values.gm_id`

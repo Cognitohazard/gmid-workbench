@@ -71,7 +71,7 @@ decides who reviews it:
 - **A change that can alter a result.** The engine architect reviews it. A change can alter a
   result when it changes how the engine orders, searches, proves or withholds, or a verdict rule.
   It can also change what the interface gives the engine, such as a table, resolver, condition,
-  binding, pinned or swept value. It can change which verdict, value, reason or fix is shown. It
+  binding, imposed or swept value. It can change which verdict, value, reason or fix is shown. It
   can also change how a value is read or written in storage, a stored format or its migration, or
   CI. Such a change is high-risk when it can alter a result without a test failing. For a high-risk
   change, the architect re-runs the evidence and tries to construct inputs that break the claims

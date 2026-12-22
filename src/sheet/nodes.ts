@@ -8,7 +8,7 @@
 //  - the structural diode: a placement whose gate and drain share a wire is diode-connected, and
 //    is sized on the table's vds = vgs diagonal exactly as `diode: true` is;
 //  - the DC walk, run on every evaluated sheet that declares wiring: each placement states its
-//    gate, drain and body voltages above its source, each held wire its level; the walk finds
+//    gate, drain and body voltages above its source, each imposed wire its level; the walk finds
 //    where those statements close into loops, reports each loop's residual, and derives every
 //    other wire's level FOR CHECKING. Kirchhoff's laws are stated and propagated in one bounded
 //    pass: nothing here iterates, nothing is solved, and no level it derives is fed back into
@@ -107,7 +107,7 @@ export const KCL_TOL_REL = DEFAULT_SETTINGS.kclTolRel;
 const wireOk = (w: unknown): w is string =>
   typeof w === 'string' && IDENTIFIER.test(w) && !w.includes(PROVIDE_SEP);
 
-/** The reference wire every held level is measured from. Spelt so it sorts before every wire name
+/** The reference wire every imposed level is measured from. Spelt so it sorts before every wire name
  *  and cannot be one. */
 export const REF = '(ref)';
 
@@ -309,7 +309,7 @@ const AXIS_GIVENS = ['vgs', 'vds', 'vsb'] as const;
 const isSelector = (doc: SheetDoc, p: SheetVar | undefined): boolean =>
   !!p && p.convention === 'axis-sign' && formatOf(doc) === 2;
 
-/** Whether a document carries wiring keys of its own: its own device's wires, a held level, an
+/** Whether a document carries wiring keys of its own: its own device's wires, an imposed level, an
  *  element, or a block it wires (`nodes`) or connects through ports — read without regard to its
  *  format. */
 function carriesWiring(doc: SheetDoc): boolean {
@@ -514,13 +514,13 @@ interface LintContext {
   ) => void;
   err: (message: string, location: string, about?: NetlistAbout) => void;
   /** Every wire named at this level, with what names it and how — the incidence rule counts
-   *  terminals, element ends and a block's port map, and exempts held wires and ports; the gate
+   *  terminals, element ends and a block's port map, and exempts imposed wires and ports; the gate
    *  rule asks whether anything but gates touches a wire. */
   touches: Map<string, { by: string; gate: boolean }[]>;
   touch: (w: string, by: string, gate?: boolean) => void;
   /** Reports a misspelt wire and says so; false for a wire spelt as one. */
   badWire: (w: unknown, where: string, location: string, device?: string) => boolean;
-  held: Set<string>;
+  imposed: Set<string>;
   ports: Set<string>;
   elementNames: Set<string>;
 }
@@ -762,7 +762,7 @@ function portProblems(ctx: LintContext): void {
   }
 }
 
-/** Held wires: spelt, not gnd, and named by something on the sheet. */
+/** Imposed wires: spelt, not gnd, and named by something on the sheet. */
 function levelProblems(ctx: LintContext): void {
   const { err } = ctx;
   const levels: unknown = ctx.doc.levels;
@@ -774,7 +774,7 @@ function levelProblems(ctx: LintContext): void {
       continue;
     }
     if (ctx.badWire(w, 'levels', 'levels')) continue;
-    ctx.held.add(w);
+    ctx.imposed.add(w);
     if (typeof e !== 'string' || !parses(e))
       err(`levels "${w}": the node voltage must be an expression that parses`, 'levels');
     if (!ctx.touches.has(w) && !ctx.ports.has(w))
@@ -791,12 +791,12 @@ function feedbackProblems(ctx: LintContext): void {
   const fb: unknown = ctx.doc.feedback;
   if (fb === undefined) return;
   if (!isObject(fb)) {
-    ctx.err('feedback must map each held node to the port the loop drives', 'feedback');
+    ctx.err('feedback must map each imposed node to the port the loop drives', 'feedback');
     return;
   }
   const drivenBy = new Map<string, string>();
   for (const [w, input] of Object.entries(fb)) {
-    if (!ctx.held.has(w))
+    if (!ctx.imposed.has(w))
       ctx.err(
         `feedback: "${w}" is not a node this sheet holds — a loop outside the sheet holds a node ` +
           `listed in levels`,
@@ -825,12 +825,12 @@ function feedbackProblems(ctx: LintContext): void {
  *  something holds it, drives it (a diode, a bias device, a port to whatever does), or the sheet is
  *  missing that device. */
 function incidenceProblems(ctx: LintContext): void {
-  const open = (w: string): boolean => w !== GROUND && !ctx.held.has(w) && !ctx.ports.has(w);
+  const open = (w: string): boolean => w !== GROUND && !ctx.imposed.has(w) && !ctx.ports.has(w);
   for (const [w, by] of ctx.touches)
     if (open(w) && by.length < 2)
       ctx.err(
         `node ${w} is named by one terminal only (${by[0].by}) — a node joins two terminals or ` +
-          `more, or is held in levels, or is a port; a misspelt name is the usual cause`,
+          `more, or has an imposed voltage in levels, or is a port; a misspelt name is the usual cause`,
         'nodes',
         { problem: 'one-terminal', wires: [w] },
       );
@@ -874,7 +874,7 @@ function analysisProblems(ctx: LintContext): void {
     ...(doc.givens ? DEVICE_NAMES : []),
     ...ctx.blocks.flatMap((b) => (b ? providedNames(b) : [])),
   ]);
-  const wires = new Set([...ctx.touches.keys(), ...ctx.held, ...ctx.ports, GROUND]);
+  const wires = new Set([...ctx.touches.keys(), ...ctx.imposed, ...ctx.ports, GROUND]);
   for (const [i, a] of analyses.entries()) {
     const where = `analysis ${isObject(a) && typeof a.name === 'string' ? `"${a.name}"` : i}`;
     if (!isObject(a)) {
@@ -982,7 +982,7 @@ function selectorDeclProblems(ctx: LintContext): void {
  * The structural lints on one document's netlist (format version 2 only; validation recurses
  * into children). Shapes and spelling only — every wire named, nothing misspelt, no short, the
  * diode flag agreeing with the wires — so a sheet is never reported as wiring-checked when its
- * wiring could not be read. Whether a held level may be held at all is a question about the
+ * wiring could not be read. Whether an imposed level may be held at all is a question about the
  * whole tree and is asked by validation (see levelEligibility); everything that needs numbers is
  * the DC walk's.
  */
@@ -1034,7 +1034,7 @@ export function nodesProblems(doc: SheetDoc): QAWarning[] {
       );
       return true;
     },
-    held: new Set(),
+    imposed: new Set(),
     ports: new Set(),
     elementNames: new Set(),
   };
@@ -1566,7 +1566,7 @@ function spanBlock(
 }
 
 /**
- * The walk over a set of relations and seeds (gnd and each held wire, at the level it is held
+ * The walk over a set of relations and seeds (gnd and each imposed wire, at the level it is held
  * at). Pure, and independent of the order the relations arrive in.
  *
  * The relation graph (wires plus the virtual reference) is decomposed into biconnected blocks —
@@ -2371,12 +2371,12 @@ interface Carrier {
   name: string;
 }
 
-/** What the walk's sheets hold: each held level as an anchor to the reference, each voltage
+/** What the walk's sheets hold: each imposed level as an anchor to the reference, each voltage
  *  element as a relation, the current-carrying elements for the balance, and the ports. */
 interface Anchors {
   anchors: WalkRelation[];
   elementRels: WalkRelation[];
-  heldWires: Set<string>;
+  imposedWires: Set<string>;
   /** Wires a voltage element holds against another. */
   sourced: Set<string>;
   carriers: Carrier[];
@@ -2386,7 +2386,7 @@ interface Anchors {
   ownPorts: Set<string>;
 }
 
-/** Held levels, voltage sources, and what the current balance needs to know of the elements, each
+/** Imposed levels, voltage sources, and what the current balance needs to know of the elements, each
  *  level and element value read from the evaluation report of the sheet that has it. */
 function levelAnchors(
   levels: readonly WalkLevel[],
@@ -2397,7 +2397,7 @@ function levelAnchors(
   const out: Anchors = {
     anchors: [],
     elementRels: [],
-    heldWires: new Set([GROUND]),
+    imposedWires: new Set([GROUND]),
     sourced: new Set(),
     carriers: [],
     openPorts: new Set(),
@@ -2416,11 +2416,11 @@ function levelAnchors(
     for (const [w, e] of Object.entries(isObject(held) ? held : {})) {
       if (w === GROUND || !wireOk(w)) continue;
       const wire = lv.rename(w);
-      out.heldWires.add(wire);
+      out.imposedWires.add(wire);
       const v = lv.report?.wiringValues?.levels[w];
       if (v === undefined) {
         unresolved.push(
-          `${where(`levels "${w}"`)}: its voltage did not evaluate, so the node is not held`,
+          `${where(`levels "${w}"`)}: its voltage did not evaluate, so the node voltage is not imposed`,
         );
         continue;
       }
@@ -2496,7 +2496,7 @@ function levelAnchors(
   return out;
 }
 
-/** Each block that does not close: both claims of each failing loop, and the held wires it
+/** Each block that does not close: both claims of each failing loop, and the imposed wires it
  *  disputes — the report's entries and the warning that says it. */
 function closureWarnings(
   walk: WalkResult,
@@ -2527,7 +2527,7 @@ function closureWarnings(
             `of ${deviceName(t.device)}'s current (${t.pair === 'gs' ? 'gm' : t.pair === 'ds' ? 'gds' : 'gmb'}/ID times ` +
             `the residual — a linearization).`
           : '';
-      // A held level is read as the wire it holds; any other relation as the difference it states.
+      // An imposed level is read as the wire it holds; any other relation as the difference it states.
       const claim =
         c.rel.a === REF
           ? `${c.rel.label} holds ${c.rel.b} at ${volts(-c.rel.value)}, while ${loop.join(', ')} put it at ${volts(-path)}`
@@ -2536,7 +2536,7 @@ function closureWarnings(
       return `${claim} (residual ${volts(c.residual)}).${estimate}`;
     });
     const held = seedsIn.length
-      ? ` Held ${seedsIn.map((w) => `${show(w)} at ${volts(seeds.get(w) as number)}`).join(', ')}, disputed by ` +
+      ? ` Imposed ${seedsIn.map((w) => `${show(w)} at ${volts(seeds.get(w) as number)}`).join(', ')}, disputed by ` +
         `${failing.map((c) => c.rel.label).join(', ')}.`
       : '';
     messages.push(
@@ -2627,18 +2627,18 @@ function currentBalance(
       .sort((x, y) => cmp(x.terminal, y.terminal));
     const residual = branches.reduce((sum, b) => sum + b.current, 0);
     // A wire a level or a voltage element holds: what does not balance is what its source supplies.
-    const isHeld = held.heldWires.has(w) || held.sourced.has(w);
-    // At a held wire where every current flows the same way, what does not balance is the current
+    const isImposed = held.imposedWires.has(w) || held.sourced.has(w);
+    // At an imposed wire where every current flows the same way, what does not balance is the current
     // the source holding the wire delivers: a supply's or ground's, or an output's the application
     // holds with one device on it — the netlist does not say which. Where currents both arrive and
     // leave, a sum is an imbalance the source hides (raised below); a wire a voltage element sets
     // carries that element's current.
     const mixed = branches.some((b) => b.current > 0) && branches.some((b) => b.current < 0);
-    const delivers = isHeld && !held.sourced.has(w) && !mixed;
+    const delivers = isImposed && !held.sourced.has(w) && !mixed;
     balance.push({
       wire: w,
       residual,
-      held: isHeld,
+      imposed: isImposed,
       branches,
       ...(delivers ? { delivered: -residual } : {}),
     });
@@ -2646,19 +2646,19 @@ function currentBalance(
     if (!(Math.abs(residual) > tolRel * largest)) continue;
     const listed = branches.map((b) => `${b.terminal} ${amps(b.current)}`).join(', ');
     const share = `${percentText((100 * Math.abs(residual)) / largest)} of the largest; reported past ${percentText(100 * tolRel)}`;
-    if (!isHeld)
+    if (!isImposed)
       messages.push(
         `the currents at node ${w} do not balance: ${listed} sum to ${amps(residual)} ` +
           `flowing into the node (${share}) — a current with nowhere to go, or one current given to ` +
           `two devices`,
       );
-    // A held wire where currents arrive and leave — an output the application holds — hides an
+    // An imposed wire where currents arrive and leave — an output the application holds — hides an
     // imbalance in the source holding it. A rail, where every current flows the same way, is the
     // supply current, and a wire a voltage element sets is that element's current: both are
     // reported above and not raised.
     else if (!held.sourced.has(w) && mixed)
       messages.push(
-        `node ${w} is held, and the currents its devices meet there do not balance: an ideal source ` +
+        `node ${w} has an imposed voltage, and the currents its devices meet there do not balance: an ideal source ` +
           `supplies ${amps(-residual)} (${listed}; ${share}) — the source holding ` +
           `the node makes up a current the devices do not agree on`,
       );
@@ -2723,7 +2723,7 @@ export const childFindingsOf = (res: { blocks?: readonly SheetBlockReport[] }): 
  * The walk over one sheet and every sheet whose wiring joins it: their relations, the walk, then
  * the warnings, the rank count, the current balance and the placement rule, as one report.
  * `ownPoint` is the walk's own device as its own evaluation read it; every other device's point,
- * held level and element value comes from the evaluation report of the sheet that has it. The
+ * imposed level and element value comes from the evaluation report of the sheet that has it. The
  * walk's own sheet is read the same way, through a report carrying its device point and its held
  * levels and element values (wiringValuesOf) — which reads an element only by its name, as
  * validation requires every element to have. Its tolerances are `settings.closureTol` and
@@ -2769,7 +2769,7 @@ export function nodesCheck(
         label: GROUND,
       }),
     );
-  // Seeds: gnd at 0 where it is in the walk, and each held wire at its level — the canonically
+  // Seeds: gnd at 0 where it is in the walk, and each imposed wire at its level — the canonically
   // first statement of it, where several sheets hold one wire.
   const seeds = new Map<string, number>();
   if (grounded) seeds.set(GROUND, 0);
@@ -2840,7 +2840,7 @@ export function nodesCheck(
 // The wires a solved param sits between
 // ---------------------------------------------------------------------------------------------
 
-/** How many levels one wire keeps, each read along a different path from gnd or a held wire (see
+/** How many levels one wire keeps, each read along a different path from gnd or an imposed wire (see
  *  solvedWiring) — the shortest paths first. A loop that does not close by its forms alone (a
  *  relation a solve makes hold) would otherwise give a wire a new form on every turn around it. */
 const FORMS_PER_WIRE = 8;
@@ -2870,13 +2870,13 @@ export interface SolvedWiring {
   /** Each solved param that is the level of a wire, by name. */
   wires: Map<string, SolvedWire>;
   /** Each wire's level as the wiring states it: linear forms over the sheet's params and its
-   *  devices' quantities, each read along a path of relations from gnd or a held wire, the
+   *  devices' quantities, each read along a path of relations from gnd or an imposed wire, the
    *  shortest first and at most FORMS_PER_WIRE of them. */
   forms: Map<string, Poly[]>;
-  /** Each held wire (`levels`), by its name in the walk: the expression it is held at and the
+  /** Each imposed wire (`levels`), by its name in the walk: the expression it is held at and the
    *  block path of the sheet that holds it, so a caller can read that expression against the
-   *  document it evaluates — a gate held at a hold's value where the design is held. */
-  held: Map<string, { expr: string; path: string[] }>;
+   *  document it evaluates — a gate held at a hold's value in a corner check. */
+  imposed: Map<string, { expr: string; path: string[] }>;
 }
 
 /** A loop of the wiring whose statements are all fixed before anything is searched: wires one
@@ -2884,7 +2884,7 @@ export interface SolvedWiring {
 export interface StatedTwice {
   /** The wires the loop runs through, by name, gnd included where it is on it. */
   wires: string[];
-  /** The statements around the loop, as the wiring check labels them: a held level
+  /** The statements around the loop, as the wiring check labels them: an imposed level
    *  (`levels.out`), a placement's terminal pair (`in.ds`, `givens.gs`), an element by its name.
    *  Ground, the reference, is none. */
   relations: string[];
@@ -3040,7 +3040,7 @@ export function lengthsSetBy(doc: SheetDoc, atoms: readonly string[]): Map<strin
  * read from the netlist and the givens alone, before anything is evaluated: which of them is the
  * level of a wire, and which wires the devices on that wire put it between. A solved param is the
  * level of a wire when the wiring states that wire's level, along some path of relations from gnd
- * or a held wire, as exactly that param — the pair's source whose body bias is `V_tail` on a
+ * or an imposed wire, as exactly that param — the pair's source whose body bias is `V_tail` on a
  * grounded body, a diode's drain whose drain-source voltage from the supply is `VDD - V_nmir`. The
  * relations are the walk's own (a device's gate, drain and body voltage above its source, a held
  * wire's level, a voltage element), as linear forms; a p device's voltages take their direction
@@ -3065,7 +3065,7 @@ export function solvedWiring(
 }
 
 /** The readings solvedWiring has made, by what each read (wiringSignature), the most recent last.
- *  A sweep evaluates one structure at every sample, and a held design's runs share theirs, so a
+ *  A sweep evaluates one structure at every sample, and a sized design's runs share theirs, so a
  *  reading is made once per structure rather than once per solve; the oldest goes past
  *  WIRING_READS_KEPT. The readings are never modified once made. */
 const WIRING_READS = new Map<string, SolvedWiring>();
@@ -3139,15 +3139,15 @@ function readSolvedWiring(
         { a: n.b, b: n.s, sym: scale(f.bs, signs.k) },
       );
   }
-  // Each held wire's level, and each voltage element, as the walk reads them (see levelAnchors).
-  const heldWires = new Map<string, { expr: string; path: string[] }>();
+  // Each imposed wire's level, and each voltage element, as the walk reads them (see levelAnchors).
+  const imposedWires = new Map<string, { expr: string; path: string[] }>();
   for (const lv of levels) {
     const held: unknown = lv.doc.levels;
     for (const [w, e] of Object.entries(isObject(held) ? held : {}))
       if (w !== GROUND && wireOk(w) && typeof e === 'string') {
         rels.push({ a: lv.rename(w), b: REF, sym: linearForm(sym.srcIn(e, lv.chain)) });
-        if (!heldWires.has(lv.rename(w)))
-          heldWires.set(lv.rename(w), { expr: e, path: lv.chain.map((b) => b.name) });
+        if (!imposedWires.has(lv.rename(w)))
+          imposedWires.set(lv.rename(w), { expr: e, path: lv.chain.map((b) => b.name) });
       }
     for (const e of Array.isArray(lv.doc.elements) ? lv.doc.elements : []) {
       if (!isObject(e) || e.kind !== 'V' || !Array.isArray(e.between)) continue;
@@ -3212,7 +3212,7 @@ function readSolvedWiring(
       [...m.entries()].sort(([x], [y]) => cmp(x, y)).map(([, v]) => v);
     wires.set(q, { wires: on, below: sorted(below), above: sorted(above) });
   }
-  return { wires, forms, held: heldWires };
+  return { wires, forms, imposed: imposedWires };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -3365,7 +3365,7 @@ export function withNodes(
   };
 }
 
-/** A sheet's held levels and element values, evaluated in its own finished scope (see
+/** A sheet's imposed levels and element values, evaluated in its own finished scope (see
  *  WiringValues). */
 function wiringValuesOf(doc: SheetDoc, res: SheetResult): WiringValues {
   const scope = scalarScope(res.values);

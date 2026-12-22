@@ -35,8 +35,8 @@ import { identifiersOf, type StructureRelation, type StructureUnknown } from './
 export type ProofReason =
   | ExpressionReason
   | TableReason
-  /** The search is of a hold: a held design is not checked. */
-  | { readonly kind: 'held' }
+  /** The search is of a hold: a sized design is not checked. */
+  | { readonly kind: 'hold' }
   /** The stretch searched is not the whole range the wiring allows. */
   | { readonly kind: 'range' }
   /** The unknown is settled together with others by repetition. */

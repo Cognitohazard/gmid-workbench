@@ -9,7 +9,7 @@ import { additiveCoefficient } from '../expr';
 import { dcInputs, EXAMPLES, exprRoots, runSheet, validateSheet } from './index';
 import { reachedGivens } from './validate';
 import { searchOrder } from './structure';
-import { heldShape } from './coverage';
+import { cornerCheckShape } from './coverage';
 import { holdAsConstraint, holds, rangePoints } from './types';
 import { GIVENS_FLAGS, type SheetGivens, type SheetDoc, type SheetVar } from './types';
 import { loadLibrary, REFS, sheet, table, notACircuit } from './library.fixtures';
@@ -414,18 +414,18 @@ describe('hold — a node under a gate is stated at the nominal run and re-solve
       .filter((w) => w.severity === 'error')
       .map((w) => w.message);
 
-  it('classes a held node `held`: no authored class is asked for, and it is no assumption', () => {
+  it('classes a node under a gate `hold`: no authored class is asked for, and it is no assumption', () => {
     // X feeds the givens, so it is a DC input; the hold is what says where it comes from.
     const doc = onNode({ hold: 'X + vgs' });
     doc.params = doc.params.map((p) => (p.name === 'vd' ? { ...p, class: 'independent' } : p));
     expect(errors(doc)).toEqual([]);
     const r = dcInputs(doc);
-    expect(r.held).toEqual(['X']);
+    expect(r.hold).toEqual(['X']);
     expect(r.unclassified).toEqual([]);
     expect(r.assumed).toEqual([]);
   });
 
-  it('refuses a class on a held node, and a hold beside a design constraint or a solveFor', () => {
+  it('refuses a class on a node under a gate, and a hold beside a design constraint or a solveFor', () => {
     expect(errors(onNode({ hold: 'X + vgs', class: 'assumed' }))).toContainEqual(
       expect.stringMatching(/param "X" carries hold, so its class is derived/),
     );
@@ -440,7 +440,7 @@ describe('hold — a node under a gate is stated at the nominal run and re-solve
 
   it('needs a range to re-solve the node in', () => {
     expect(errors(onNode({ hold: 'X + vgs', min: undefined }))).toContainEqual(
-      expect.stringMatching(/held param "X" needs finite min < max/),
+      expect.stringMatching(/hold param "X" needs finite min < max/),
     );
   });
 
@@ -462,7 +462,7 @@ describe('hold — a node under a gate is stated at the nominal run and re-solve
       expect(errors(onNode({ hold: bad }))).toContainEqual(expect.stringMatching(shape));
   });
 
-  it('refuses a range end that sets a held node', () => {
+  it('refuses a range end that sets a node under a gate', () => {
     // A range end re-solves the node; an override there would be thrown away.
     const doc = onNode({ hold: 'X + vgs' });
     doc.operatingRange = [{ name: 'hi', set: { X: '0.3' } }];
@@ -471,10 +471,10 @@ describe('hold — a node under a gate is stated at the nominal run and re-solve
     );
   });
 
-  it('groups held nodes that are held through each other into one set, and refuses nothing', () => {
-    // Two nodes each held through the other's device: X through a quantity biased from Y, Y
-    // through an equation that reads X. Typed, the sheet evaluates; held, the two depend on each
-    // other, and a held run settles them together by repeated sweeps.
+  it('groups nodes under a gate that depend on each other into one set, and refuses nothing', () => {
+    // Two nodes each re-solved through the other's device: X through a quantity biased from Y, Y
+    // through an equation that reads X. Typed, the sheet evaluates; in a corner check, the two depend on each
+    // other, and a corner check settles them together by repeated sweeps.
     const doc = notACircuit(
       leaf({ vds: 'vd - X', vsb: 'Y' }, [
         { name: 'X', value: 0.2, unit: 'V', min: 0, max: 0.4, hold: 'X + vgs' },
@@ -557,7 +557,7 @@ describe('hold — the solve order is checked on the document a range end really
     // there the cascode reads no tail at all: two sets of one, the node, then the tail.
     expect(errors(stack({ hold: 'V_a + casc__vgs' }))).toEqual([]);
     expect(searchOrder(stack({ hold: 'V_a + casc__vgs' }))).toEqual([['V_tail']]);
-    expect(searchOrder(heldShape(stack({ hold: 'V_a + casc__vgs' })))).toEqual([
+    expect(searchOrder(cornerCheckShape(stack({ hold: 'V_a + casc__vgs' })))).toEqual([
       ['V_a'],
       ['V_tail'],
     ]);
@@ -596,7 +596,7 @@ describe('hold — the solve order is checked on the document a range end really
     };
     expect(errors(doc)).toEqual([]);
     expect(searchOrder(doc)).toEqual([['P']]);
-    expect(searchOrder(heldShape(doc))).toEqual([['P']]);
+    expect(searchOrder(cornerCheckShape(doc))).toEqual([['P']]);
   });
 
   it('counts a held expression among the expressions a sheet reads', () => {
@@ -812,7 +812,7 @@ const backward = (doc: SheetDoc, p: string): boolean => {
     ...r.independent,
     ...r.assumed,
     ...r.solved,
-    ...r.held,
+    ...r.hold,
     ...r.unclassified.map((u) => u.param),
   ].includes(p);
 };

@@ -1208,7 +1208,7 @@ test('design sheet: an imported hold survives import and reload, and its gate bi
     mimeType: 'application/json',
     buffer: Buffer.from(
       JSON.stringify({
-        title: 'Held node',
+        title: 'Node under a gate',
         polarity: 'n',
         params: [
           { name: 'X', value: 0.2, min: 0, max: 1, hold: 'X + B' },
@@ -1221,12 +1221,12 @@ test('design sheet: an imported hold survives import and reload, and its gate bi
   });
 
   await addSheet(page);
-  await pickSheet(page, 'Held node');
-  const held = page.locator('.sheet').first().locator('[data-held]');
+  await pickSheet(page, 'Node under a gate');
+  const held = page.locator('.sheet').first().locator('[data-hold-values]');
   await expect(held).toContainText('holds X + B at 0.3');
 
   await page.reload();
-  await expect(page.locator('.sheet').first().locator('[data-held]')).toContainText(
+  await expect(page.locator('.sheet').first().locator('[data-hold-values]')).toContainText(
     'holds X + B at 0.3',
   );
 
@@ -1277,7 +1277,7 @@ test('design sheet: an imported design constraint survives import and reload (no
 });
 
 /** A one-device sheet whose drain bias is the voltage param `V_d`, given DC-level class `cls`
- *  (none when omitted). The drain wire is a port rather than a held wire: a level an assumed
+ *  (none when omitted). The drain wire is a port rather than an imposed wire: a level an assumed
  *  param states may not hold a wire, and the drain bias here is the assumption under test. */
 const vdSheet = (title: string, cls?: string) => ({
   title,
@@ -1608,7 +1608,7 @@ test('operating range: chips report each range end; an end the solve cannot reac
   expect(t0!.split('\n')[0]).not.toBe(t1!.split('\n')[0]);
 
   // The strip and the sweep legend both name the QUESTION a range end answers. A chip says
-  // whether the held design complies at that end; the curve says by how much. Locked here
+  // whether the sized design complies at that end; the curve says by how much. Locked here
   // because the words are the whole point of keeping the two questions apart, and prose drifts
   // silently.
   await expect(sp.locator('.sedges .glabel')).toHaveText('corners');
@@ -2035,7 +2035,7 @@ test('design sheet: an imported netlist survives import and reload (still checke
 
   await addSheet(page);
   await pickSheet(page, 'Wired gate');
-  // The held gate and the device's typed gm/ID set the gate wire twice: the structure gate says so
+  // The ideal bias and the device's typed gm/ID set the gate wire twice: the structure gate says so
   // before evaluation, and the wiring check reports the loop it reads at the design.
   await expect(
     page.locator('.sheet .pwarn', { hasText: 'The wiring sets a node voltage' }),
@@ -2633,7 +2633,7 @@ test('design sheet: a drain voltage beyond the table is not sized, and says what
   expect(errors).toEqual([]);
 });
 
-test('design sheet: each device’s operating point, the current at each held node, the node voltages and where each solved value was searched', async ({
+test('design sheet: each device’s operating point, the current at each imposed node, the node voltages and where each solved value was searched', async ({
   page,
 }) => {
   const errors: string[] = [];
@@ -2666,11 +2666,11 @@ test('design sheet: each device’s operating point, the current at each held no
   await expect(pair.locator('.sopv').first()).toBeVisible();
   await sheetTab(sp, 'design');
 
-  // The current the source at each held wire delivers, read from the current balance: what
+  // The current the source at each imposed wire delivers, read from the current balance: what
   // enters at vdd leaves at ground. Listed per wire, not added up.
   const delivered = sp.locator('[data-delivered]');
   await expect(delivered).toContainText(
-    /^current delivered at each held node: .*gnd\u00a0−[\d.]+\u00a0µA.*vdd\u00a0[\d.]+\u00a0µA/,
+    /^current delivered at each imposed node: .*gnd\u00a0−[\d.]+\u00a0µA.*vdd\u00a0[\d.]+\u00a0µA/,
   );
   // On a narrow window each wire stays on one line with its current, and each current with its
   // unit: the readout wraps only between the pairs.
@@ -2678,7 +2678,7 @@ test('design sheet: each device’s operating point, the current at each held no
   expect(await splitAcrossLines(delivered, /\w+\s[-\u2212]?[\d.]+\s[pnµm]?A/g)).toEqual([]);
   await page.setViewportSize({ width: 1280, height: 720 });
 
-  // Every wire's voltage and how it was found: a held wire, or the devices it was reached through.
+  // Every wire's voltage and how it was found: an imposed wire, or the devices it was reached through.
   await sheetTab(sp, 'details');
   const wires = sp.locator('[data-wires]');
   await wires.locator('summary').click();

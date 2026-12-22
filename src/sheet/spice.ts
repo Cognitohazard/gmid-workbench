@@ -1,6 +1,6 @@
 // The sized netlist: one evaluated sheet read back as a circuit a simulator can be given — every
 // sized device as instances on named wires with its width, length and channel type, every element
-// with its value, every held level, the top sheet's ports with the level the sheet assigns them, and
+// with its value, every imposed level, the top sheet's ports with the level the sheet assigns them, and
 // the figures the sheet reports, by their sheet names, to compare with what the simulator prints.
 //
 // It reads a document and its finished result and nothing else: no table, no evaluation, no
@@ -12,7 +12,7 @@
 // `spiceText` writes that record as an ngspice netlist: a header comment with the verdict and the
 // condition, the process's models at the condition's corner, one instance per placement of each
 // sized device in the form its process takes (spiceprocess.ts), the elements as drawn, a voltage
-// source for every held level and port the circuit on the sheet does not drive itself, the
+// source for every imposed level and port the circuit on the sheet does not drive itself, the
 // feedback loop the sheet says holds a wire, and an operating point and an AC sweep. It adds no
 // arithmetic: every number in the text is one the record holds.
 
@@ -107,8 +107,8 @@ export interface NetlistWiring {
   closureError: number;
   floating: string[][];
   tainted: string[];
-  /** The current each held wire's source supplies, and each unbalanced wire's residual [A]. */
-  balance: { wire: string; residual: number; held: boolean }[];
+  /** The current each imposed wire's source supplies, and each unbalanced wire's residual [A]. */
+  balance: { wire: string; residual: number; imposed: boolean }[];
   findings: number;
 }
 
@@ -129,9 +129,9 @@ export interface SizedNetlist {
    *  wiring derives for each (absent where the walk gives it none). */
   ports: { wire: string; level?: number }[];
   /** Every wire a device, element, level or port names, with the level the walk reports. */
-  wires: Record<string, { level?: number; held: boolean }>;
-  /** The held wires the top sheet says a feedback loop outside it holds, each with the port that
-   *  loop drives (SheetDoc.feedback); only entries naming a held wire and a port. */
+  wires: Record<string, { level?: number; imposed: boolean }>;
+  /** The imposed wires the top sheet says a feedback loop outside it holds, each with the port that
+   *  loop drives (SheetDoc.feedback); only entries naming an imposed wire and a port. */
   feedback: { wire: string; input: string }[];
   /** Every param of the top sheet at its value in this run. */
   params: Record<string, number>;
@@ -341,7 +341,10 @@ export function sizedNetlist(doc: SheetDoc, res: SheetResult): SizedNetlist {
   const name = (w: string): void => {
     if (wires[w]) return;
     const lvl = walked[w]?.level;
-    wires[w] = { ...(lvl !== undefined ? { level: lvl } : {}), held: held.has(w) || w === GROUND };
+    wires[w] = {
+      ...(lvl !== undefined ? { level: lvl } : {}),
+      imposed: held.has(w) || w === GROUND,
+    };
   };
   for (const dev of devices) for (const p of dev.placements) [p.d, p.g, p.s, p.b].forEach(name);
   for (const el of elements) el.between.forEach(name);
@@ -375,7 +378,7 @@ export function sizedNetlist(doc: SheetDoc, res: SheetResult): SizedNetlist {
       balance: res.nodes.balance.map((b) => ({
         wire: b.wire,
         residual: b.residual,
-        held: b.held,
+        imposed: b.imposed,
       })),
       findings: res.nodes.findings,
     },
@@ -638,17 +641,17 @@ function processOf(
  * - Each element is a card of its kind (`I`, `V`, `R`, `C`) named by its own name; an `I` or `V`
  *   is written between its wires in the record's order, which is SPICE's (current from the first
  *   node through the source to the second; V(first) − V(second) = value).
- * - Each held level and each top-sheet port is held by a voltage source to ground at its level,
+ * - Each imposed level and each top-sheet port is held by a voltage source to ground at its level,
  *   unless the circuit drawn balances that wire's current itself: current reaches the wire, and the
  *   wiring report's balance leaves nothing for a source to supply there (or, for a wire it does not
  *   balance, current reaches it from both directions, as at an output between an n and a p drain).
  *   A source there would fight the circuit, so the level is a comment instead. A port with no level
  *   is a comment.
- * - A held node the sheet says feedback outside it holds (`feedback`) is held by a loop that
+ * - An imposed node the sheet says feedback outside it holds (`feedback`) is held by a loop that
  *   stands for that feedback: the port it names sits at its own level plus a large gain times the
  *   wire's departure from its level, read through an inductor and a capacitor large enough that
  *   the loop is closed at DC and open at any frequency the sweep reaches. A comment says it is the
- *   sheet's assumption. A held wire the circuit balances that the sheet names no loop for has a
+ *   sheet's assumption. An imposed wire the circuit balances that the sheet names no loop for has a
  *   comment saying the run needs one.
  * - The one port whose source is the input carries `AC 1`; where the ports leave more than one
  *   candidate, or none, a comment says no AC source is written.
@@ -824,7 +827,7 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
       if (port) portSources.set(w, card);
     }
   };
-  for (const l of net.levels) source(l.wire, l.value, `held by the sheet (${l.expr})`, false);
+  for (const l of net.levels) source(l.wire, l.value, `imposed by the sheet (${l.expr})`, false);
   for (const p of net.ports) source(p.wire, p.level, 'a port', true);
 
   for (const { wire: w, input: x } of loops) {
@@ -856,7 +859,7 @@ export function spiceText(net: SizedNetlist, opts: SpiceTextOptions = {}): strin
     note(
       inputs.length
         ? `no AC source is written: the sheet does not say which of its ports (${inputs.join(', ')}) is the input; add AC 1 to the source that drives it`
-        : 'no AC source is written: no port of the sheet is held by a source here',
+        : 'no AC source is written: no port of the sheet has an imposed voltage here',
     );
 
   // Pad every field but a card's last into columns, so the cards read as a table.

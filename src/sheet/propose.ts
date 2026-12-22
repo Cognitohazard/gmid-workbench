@@ -27,7 +27,7 @@ import {
   childPath,
   cloneDoc,
   deviceName,
-  heldGateOf,
+  idealBiasOf,
   holds,
   isObject,
   joinProvide,
@@ -72,7 +72,7 @@ export interface LevelDraft {
   at: string;
   wire: string;
   expr: string;
-  held: 'held' | 'held-gate';
+  as: 'imposed' | 'ideal-bias';
   why: string;
 }
 
@@ -387,11 +387,11 @@ function draftFromGivens(s: Draft): void {
   }
 }
 
-/** A hold on a node under a gate (see heldGateOf): the node is that device's source, and its gate
- *  is held at the hold expression where the design is held — a block's device or the sheet's own. */
+/** A hold on a node under a gate (see idealBiasOf): the node is that device's source, and its gate
+ *  is held at the hold expression in a corner check — a block's device or the sheet's own. */
 function draftFromHolds(s: Draft): void {
   for (const q of s.doc.params) {
-    const dev = heldGateOf(s.doc, q);
+    const dev = idealBiasOf(s.doc, q);
     if (!dev || !holds(q) || !s.names.has(dev)) continue;
     const read = namesOf(q.hold);
     if (read.length !== 2 || !read.includes(q.name)) continue;
@@ -401,7 +401,7 @@ function draftFromHolds(s: Draft): void {
       s,
       `${dev}.g`,
       q.hold,
-      `the hold on ${q.name} keeps ${who}'s gate at ${q.hold} where the design is held`,
+      `the hold on ${q.name} keeps ${who}'s gate at ${q.hold} in a corner check`,
     );
   }
 }
@@ -545,8 +545,8 @@ function deviceDrafts(s: Draft, w: Wires): void {
   }
 }
 
-/** Held wires: a class written at a param the designer states, or at a hold expression. */
-function heldLevelDrafts(s: Draft, w: Wires): void {
+/** Imposed wires: a class written at a param the designer states, or at a hold expression. */
+function imposedLevelDrafts(s: Draft, w: Wires): void {
   for (const members of w.ordered) {
     const name = w.wire.get(members[0]) as string;
     if (name === GROUND) continue;
@@ -556,12 +556,12 @@ function heldLevelDrafts(s: Draft, w: Wires): void {
       if (l.foreign || (!isBareParam(text, s.doc) && !isHold)) continue;
       if (s.out.levels.some((x) => x.at === s.level && x.wire === name)) break;
       const verdict = levelEligibility(s.top, s.level, text);
-      if (verdict.kind === 'held') {
+      if (verdict.kind === 'imposed') {
         s.out.levels.push({
           at: s.level,
           wire: name,
           expr: text,
-          held: 'held',
+          as: 'imposed',
           why: `${text} is classed independent, and a node voltage the sheet holds is the designer's to state`,
         });
         // An output the application holds: currents arrive and leave there, and the check reports
@@ -573,21 +573,21 @@ function heldLevelDrafts(s: Draft, w: Wires): void {
         });
         if (flows.includes(1) && flows.includes(-1))
           s.out.notes.push(
-            `${s.where}node ${name} is held at ${text}, and currents ` +
+            `${s.where}node ${name} has the imposed voltage ${text}, and currents ` +
               `arrive and leave there: the check will report the current at that node, as what an ` +
               `ideal source holding it supplies`,
           );
-      } else if (verdict.kind === 'held-gate')
+      } else if (verdict.kind === 'ideal-bias')
         s.out.levels.push({
           at: s.level,
           wire: name,
           expr: text,
-          held: 'held-gate',
-          why: `the gate a hold on ${verdict.hold} keeps fixed where the design is held, derived at the design point`,
+          as: 'ideal-bias',
+          why: `the gate a hold on ${verdict.hold} keeps fixed in a corner check, derived at the design point`,
         });
       else
         s.out.notes.push(
-          `${s.where}node ${name} sits at ${text}, which is derived, not held: ${verdict.problems[0]}`,
+          `${s.where}node ${name} sits at ${text}, which is derived, not imposed: ${verdict.problems[0]}`,
         );
       break;
     }
@@ -611,23 +611,23 @@ function singleTerminalDrafts(s: Draft, w: Wires): void {
     const terminal = members[0].replace('givens.', 'own.').replace('.@', ' node ');
     if (level && !level.foreign) {
       const verdict = levelEligibility(s.top, s.level, level.text);
-      if (verdict.kind === 'held') {
+      if (verdict.kind === 'imposed') {
         s.out.levels.push({
           at: s.level,
           wire: name,
           expr: level.text,
-          held: 'held',
-          why: `${terminal} is the only terminal on it, and the draft places it at ${level.text}, which may be held`,
+          as: 'imposed',
+          why: `${terminal} is the only terminal on it, and the draft places it at ${level.text}, which may be imposed`,
         });
         s.out.notes.push(
-          `${s.where}node ${name} has one terminal (${terminal}): held at ${level.text}, the voltage ` +
+          `${s.where}node ${name} has one terminal (${terminal}): imposed voltage ${level.text}, the voltage ` +
             `the draft placed it at, so it is not read as a misspelt name`,
         );
         continue;
       }
     }
     const why = level
-      ? `it sits at ${level.text}, which cannot be held`
+      ? `it sits at ${level.text}, which cannot be imposed`
       : 'nothing on the sheet places its voltage';
     if (s.level !== '') {
       s.out.ports.push({
@@ -684,7 +684,7 @@ function portMapDrafts(s: Draft, w: Wires): void {
     if (held && s.out.levels.some((l) => l.at === ps.child && l.wire === ps.cw.wire)) {
       s.out.levels = s.out.levels.filter((l) => !(l.at === ps.child && l.wire === ps.cw.wire));
       s.out.notes.push(
-        `in "${ps.child}": node ${ps.cw.wire} is not held there after all — it is node ` +
+        `in "${ps.child}": node ${ps.cw.wire} has no imposed voltage there after all — it is node ` +
           `${wire} ${s.level ? `of "${s.level}"` : 'of the top sheet'}, which holds it`,
       );
     }
@@ -764,7 +764,7 @@ function proposeLevel(
   );
   const w = nameWires(s);
   deviceDrafts(s, w);
-  heldLevelDrafts(s, w);
+  imposedLevelDrafts(s, w);
   singleTerminalDrafts(s, w);
   portMapDrafts(s, w);
   children.set(
@@ -885,7 +885,7 @@ function docAt(doc: SheetDoc, at: string): SheetDoc | undefined {
 
 /**
  * A format-version-2 copy of `doc` carrying the proposal: each device's nodes (a sheet's own on
- * its `nodes`, a child's on its block), the held levels, the ports, each block's port map and the
+ * its `nodes`, a child's on its block), the imposed levels, the ports, each block's port map and the
  * selector marks, with no block keeping the earlier gate `wiring` no format reads. A sheet that
  * composes a child stating wiring states wiring itself and maps the child's ports, so every sheet
  * above one the draft wired is brought to format version 2 too, its block given a port map — an
@@ -953,7 +953,7 @@ export function applyWiringProposal(doc: SheetDoc, proposal: WiringProposal): Sh
 }
 
 /** The proposal as text for an author to read: each device's four wires with how sure the draft is and why,
- *  the held levels, the ports, and the notes. */
+ *  the imposed levels, the ports, and the notes. */
 export function formatWiringProposal(p: WiringProposal): string {
   const lines = [`Wiring proposal for "${p.title}"`];
   for (const d of p.devices) {
@@ -965,7 +965,7 @@ export function formatWiringProposal(p: WiringProposal): string {
   lines.push('  levels:');
   if (!p.levels.length) lines.push('      (none)');
   for (const l of p.levels)
-    lines.push(`      ${l.at ? `${l.at}: ` : ''}${l.wire} = ${l.expr} (${l.held}: ${l.why})`);
+    lines.push(`      ${l.at ? `${l.at}: ` : ''}${l.wire} = ${l.expr} (${l.as}: ${l.why})`);
   lines.push('  ports:');
   if (!(p.ports ?? []).length) lines.push('      (none)');
   for (const q of p.ports ?? []) lines.push(`      ${q.at ? `${q.at}: ` : ''}${q.wire} (${q.why})`);

@@ -35,7 +35,7 @@ import {
   balancesOf,
   blockOverride,
   engineSolved,
-  heldOnGate,
+  idealBiasOnGate,
   holds,
   namesOf,
   splitProvide,
@@ -500,7 +500,7 @@ interface Bound {
   unplaced: boolean;
 }
 
-/** Whether the parent's own holds balance this level's device current (see heldOnGate). */
+/** Whether the parent's own holds balance this level's device current (see idealBiasOnGate). */
 const parentBalances = (lv: Level): boolean =>
   !!lv.parent && !!lv.block && balancesOf(lv.parent.doc).has(lv.block.name);
 
@@ -553,7 +553,7 @@ function algebra(b: Builder, lv: Level): void {
  * the operating point, so the gate voltage reads it and the bias; the width reads the extensive
  * given at that point; every other quantity reads the gate voltage and the bias, and the width
  * too when it scales with the width. In verify mode the givens are first rewritten the way a
- * fixed-hardware run rewrites them (see holdHardware): the geometry fixed, the operating-point
+ * fixed-hardware run rewrites them (see cornerCheckDoc): the geometry fixed, the operating-point
  * target dropped, a tied gate or an authored current kept, a current nobody authored fixed.
  */
 function device(b: Builder, lv: Level): void {
@@ -571,7 +571,7 @@ function device(b: Builder, lv: Level): void {
   const fixed = new Set<string>();
   if (b.mode === 'verify' && g.W === undefined) {
     fixed.add('L').add('W');
-    if (heldOnGate(lv.doc, parentBalances(lv))) supplied = ['vgs'];
+    if (idealBiasOnGate(lv.doc, parentBalances(lv))) supplied = ['vgs'];
     else if (g.id !== undefined) supplied = ['id'];
     else {
       supplied = [];

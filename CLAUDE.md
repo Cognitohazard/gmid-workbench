@@ -88,7 +88,7 @@ The calls, the rulings, the roadmap and the known faults are on the private dire
     - Non-compliant means that a requirement fails, whatever is still unknown.
     - Infeasible means that the engine proved that no design exists.
     - Undetermined means that the engine found no design and did not prove that none exists. The result gives the reason.
-  - A held design is a design with fixed sizes. The engine checks it at a different condition, for example at a process corner or at an end of its operating range. Its verdict is compliant, non-compliant, no operating point (proved) or undetermined. Compliant means that each requirement is satisfied at that condition.
+  - A sized design is a design with fixed sizes. A corner check evaluates it at a different condition, for example at a process corner or at an end of its operating range. Its verdict is compliant, non-compliant, no operating point (proved) or undetermined. Compliant means that each requirement is satisfied at that condition.
   - Requirements combine by three-valued logic, in which each requirement is satisfied, fails or is unknown. If one requirement fails, it decides the verdict. If the engine cannot evaluate a requirement, the verdict is undetermined, unless a different requirement fails.
 
   The lookup tables keep the engine in this scope, because the engine reads device behaviour from no other source.

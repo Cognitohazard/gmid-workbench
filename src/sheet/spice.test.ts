@@ -63,7 +63,7 @@ describe('sizedNetlist', () => {
     ]);
   });
 
-  it('carries the held levels, the ports at the level the walk derives, and the figures by name', () => {
+  it('carries the imposed levels, the ports at the level the walk derives, and the figures by name', () => {
     const { doc, res } = run('otas/five-transistor-ota.json');
     const net = sizedNetlist(doc, res);
     expect(net.levels.map((l) => [l.wire, l.value])).toEqual([
@@ -74,8 +74,8 @@ describe('sizedNetlist', () => {
       { wire: 'vinp', level: res.nodes!.levels.vinp.level },
       { wire: 'vinn', level: res.nodes!.levels.vinn.level },
     ]);
-    expect(net.wires.tail).toEqual({ level: res.nodes!.levels.tail.level, held: false });
-    expect(net.wires.out.held).toBe(true);
+    expect(net.wires.tail).toEqual({ level: res.nodes!.levels.tail.level, imposed: false });
+    expect(net.wires.out.imposed).toBe(true);
     // The feedback the sheet says holds its output, through the inverting input.
     expect(net.feedback).toEqual([{ wire: 'out', input: 'vinn' }]);
     const fig = (n: string) => net.figures.find((f) => f.name === n);
@@ -315,7 +315,7 @@ describe('spiceText', () => {
     expect(cs.find((c) => c[0] === 'Vout')).toBeUndefined();
     expect(cs.some((c) => c[0].includes('loop'))).toBe(false);
     expect(text).toContain(
-      '* out is held by the sheet (V_out_dc) at 900 mV; the circuit balances its\n' +
+      '* out is imposed by the sheet (V_out_dc) at 900 mV; the circuit balances its\n' +
         '*   current, so no source is written. Where feedback outside the sheet holds it,\n' +
         '*   the run needs that loop, and the sheet does not say which input closes it\n' +
         '*   (feedback)',
@@ -344,7 +344,7 @@ describe('spiceText', () => {
   it('names every card once, without case', () => {
     const { doc, res } = run('otas/five-transistor-ota.json');
     const net = sizedNetlist(doc, res);
-    // An element whose card name a held wire's source would take.
+    // An element whose card name an imposed wire's source would take.
     const clash = {
       ...net,
       elements: [...net.elements, { ...net.elements[0], name: 'VDD', kind: 'V' as const }],

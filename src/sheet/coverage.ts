@@ -5,7 +5,7 @@
 // still works at the ends of its claimed range (which must not).
 //
 // Pure and structural: nothing here evaluates, and the only expressions read are the `hold`s,
-// for the names of the device currents they balance (see heldOnGate). The mechanism
+// for the names of the device currents they balance (see idealBiasOnGate). The mechanism
 // is entirely "rewrite the givens, then let the existing machinery run" — the solved-param search,
 // the vds subtractions, the (W, id) inversion and the (W, vgs) read all already re-settle a fixed
 // device at a new bias, so no new solver appears anywhere in this file. Internal to the engine —
@@ -21,8 +21,8 @@ import {
   blockPath,
   constrained,
   deviceName,
-  heldGateOf,
-  heldOnGate,
+  idealBiasOf,
+  idealBiasOnGate,
   holdAsConstraint,
   holds,
   MAX_BLOCK_DEPTH,
@@ -39,7 +39,7 @@ import type {
 } from './types';
 
 /** The three quantities a range end holds fixed: the geometry, and a current the author wrote. */
-export const HELD_AT_A_RANGE_END: ReadonlySet<string> = new Set(['W', 'L', 'id']);
+export const KEPT_IN_A_CORNER_CHECK: ReadonlySet<string> = new Set(['W', 'L', 'id']);
 
 /** Every bindable quantity EXCEPT the pair transformed givens end up holding. Fixing the
  *  hardware replaces all of them with the width the base run solved, so none may survive into a
@@ -49,11 +49,11 @@ export const HELD_AT_A_RANGE_END: ReadonlySet<string> = new Set(['W', 'L', 'id']
  *  silently is the dangerous direction, and it is the one a hand-copied list takes.
  *
  *  `vgs` is in this set although a given vgs CAN describe fixed hardware across a condition — a
- *  gate on a shared wire. Whether it does is the sheet's to declare (see heldOnGate), and where it
+ *  gate on a shared wire. Whether it does is the sheet's to declare (see idealBiasOnGate), and where it
  *  is declared holdGivens puts it back after this set is cleared, in place of the current; dropping
  *  it here keeps the rule "nothing survives unless holdGivens says so" free of exceptions. */
 const OPERATING_POINT_KEYS: readonly (keyof SheetGivens)[] = BINDABLE.filter(
-  (k) => !HELD_AT_A_RANGE_END.has(k),
+  (k) => !KEPT_IN_A_CORNER_CHECK.has(k),
 );
 
 /**
@@ -72,23 +72,23 @@ function numExpr(v: number): string {
 interface SizingTree {
   sizing?: SizingReport;
   blocks?: readonly SheetBlockReport[];
-  held?: Record<string, number>;
+  holdValues?: Record<string, number>;
 }
 
 /** The transformed document plus the blocks whose current the transformation had to ASSUME (see
  *  RangeEndReport.assumedSource). Returned together because the assumption is made where the
  *  rewrite happens and is invisible afterwards — the transformed givens look exactly like
  *  authored ones. */
-export interface HeldHardware {
+export interface SizedHardware {
   doc: SheetDoc;
   assumedSource: string[];
   /** The `hold` params (by block path) the base run recorded no value for, left as authored. A
    *  caller must not report a run of this document as fixed hardware while any are listed. */
-  unheld: string[];
+  unrecorded: string[];
 }
 
 /**
- * A held design with its claimed operating range fixed at the numbers the base run resolved it
+ * A sized design with its claimed operating range fixed at the numbers the base run resolved it
  * to. The range describes the APPLICATION — the input levels and loads the circuit is promised
  * to work across — which does not move with the silicon. An end's set reads only numbers,
  * constants and typed params (validation's `sheet-range` rule), so every set is a number here. An
@@ -96,9 +96,9 @@ export interface HeldHardware {
  * the same way everywhere.
  */
 export function withNominalRange(
-  held: HeldHardware,
+  held: SizedHardware,
   base: { rangeEnds?: readonly Pick<RangeEndReport, 'name' | 'set' | 'corner'>[] },
-): HeldHardware {
+): SizedHardware {
   if (!base.rangeEnds) return held;
   const reports = new Map(base.rangeEnds.map((r) => [r.name, r]));
   const ends = held.doc.operatingRange;
@@ -175,8 +175,8 @@ export const assumedLevelRefusal = (assumed: readonly string[]): string =>
  *    (`VDD - n__vgs`, an inverter's PMOS) from a gate voltage typed as an operating point, so the
  *    sheet says which: a `hold` on its sheet that reads this device's current (`I_bias - p__id`,
  *    on the typed current that sets the branch) is that declaration, and it is also what fixes
- *    the current there — zero at the design point by construction, and solved back to zero where
- *    the design is held (see heldOnGate, balancedBy). Without one, a gate voltage is an
+ *    the current there — zero at the design point by construction, and solved back to zero in
+ *    a corner check (see idealBiasOnGate, balancedBy). Without one, a gate voltage is an
  *    operating-point spec like any other, and the device falls under the next rule.
  *  - **no `W`, an authored `id`** ⇒ hold the geometry (W and L) numerically, drop the operating-
  *    point spec, and KEEP the authored current. The current expression is the hardware in the
@@ -202,20 +202,20 @@ export const assumedLevelRefusal = (assumed: readonly string[]): string =>
  * per block — including the ones it killed — so the indices align, while names can duplicate on a
  * document that reached the engine without validation.
  */
-export function holdHardware(doc: SheetDoc, base: SizingTree): HeldHardware {
-  const out: HeldHardware = { doc, assumedSource: [], unheld: [] };
+export function cornerCheckDoc(doc: SheetDoc, base: SizingTree): SizedHardware {
+  const out: SizedHardware = { doc, assumedSource: [], unrecorded: [] };
   out.doc = holdNode(doc, base, '', out);
   return out;
 }
 
 /**
  * The document a fixed-hardware run of `doc` would evaluate, in SHAPE only: every device's givens
- * and every `hold` rewritten exactly as holdHardware rewrites them, against placeholder numbers.
+ * and every `hold` rewritten exactly as cornerCheckDoc rewrites them, against placeholder numbers.
  * For asking a structural question of that document before any run exists — validation reads it
- * to check that a current balance's param reaches a current where the design is held. Not for
+ * to check that a current balance's param reaches a current in a corner check. Not for
  * evaluation.
  */
-export function heldShape(doc: SheetDoc): SheetDoc {
+export function cornerCheckShape(doc: SheetDoc): SheetDoc {
   const shape = (d: SheetDoc | undefined, name = ''): SheetBlockReport => ({
     name,
     title: '',
@@ -223,37 +223,37 @@ export function heldShape(doc: SheetDoc): SheetDoc {
     provides: {},
     checks: [],
     ...(d?.givens ? { sizing: { ok: true, W: 1, L: 1, vgs: 0, id: 1 } } : {}),
-    held: Object.fromEntries((d?.params ?? []).filter(holds).map((p) => [p.name, 0])),
+    holdValues: Object.fromEntries((d?.params ?? []).filter(holds).map((p) => [p.name, 0])),
     blocks: (d?.blocks ?? []).map((u) => shape(u.doc, u.name)),
   });
-  return holdHardware(doc, shape(doc)).doc;
+  return cornerCheckDoc(doc, shape(doc)).doc;
 }
 
 /**
- * What a held run says about each gate a `hold` keeps where the design is held (see heldGateOf —
+ * What a corner check says about each gate a `hold` keeps in a corner check (see idealBiasOf —
  * not a current balance, which holds no gate): the gate stays at the value its hold expression
  * took at the design point, standing in for a bias line that does not move, while the bias branch
- * of a real circuit would move it with the corner. One warning per held gate anywhere in the tree,
+ * of a real circuit would move it with the corner. One warning per ideal bias anywhere in the tree,
  * attributed to the block path of the sheet that declares the hold. Read off the held document
- * (holdHardware), where each hold is the design constraint `held` marks and its `rhs` is the
+ * (cornerCheckDoc), where each hold is the design constraint `held` marks and its `rhs` is the
  * nominal value; a document no hold was rewritten in yields none, so the design point never
  * carries one.
  */
-export function heldGateWarnings(doc: SheetDoc): QAWarning[] {
+export function idealBiasWarnings(doc: SheetDoc): QAWarning[] {
   const out: QAWarning[] = [];
   const visit = (d: SheetDoc, path: string[]): void => {
     for (const p of Array.isArray(d.params) ? d.params : []) {
       if (!constrained(p) || p.designConstraint.held !== true) continue;
       const { lhs, rhs } = p.designConstraint;
-      const device = heldGateOf(d, { ...p, hold: lhs });
+      const device = idealBiasOf(d, { ...p, hold: lhs });
       if (!device) continue;
       const v = Number(rhs);
       out.push(
         prefixBlockPath(path, {
-          rule: 'sheet-held-gate',
+          rule: 'sheet-ideal-bias',
           severity: 'warning',
           message:
-            `the gate of ${deviceName(device)} is kept at its nominal value, ` +
+            `the gate of ${deviceName(device)} has an ideal bias at its nominal value, ` +
             `${Number.isFinite(v) ? quantityText(v, 'V', 4) : rhs} (the hold of ` +
             `"${p.name}", ${lhs}) — a real bias branch would move it with the corner or ` +
             `condition, so the figures at this point are approximate`,
@@ -273,11 +273,17 @@ function holdNode(
   doc: SheetDoc,
   base: SizingTree,
   path: string,
-  out: HeldHardware,
+  out: SizedHardware,
   parentBalances = false,
 ): SheetDoc {
   const givens = doc.givens
-    ? holdGivens(doc.givens, base.sizing, path, out.assumedSource, heldOnGate(doc, parentBalances))
+    ? holdGivens(
+        doc.givens,
+        base.sizing,
+        path,
+        out.assumedSource,
+        idealBiasOnGate(doc, parentBalances),
+      )
     : undefined;
   const balanced = balancesOf(doc);
   const blocks = doc.blocks?.map((block, i) =>
@@ -288,9 +294,9 @@ function holdNode(
   // (SheetVar.hold). A current balance becomes one the same way, against the zero it read.
   const params = doc.params.map((p) => {
     if (!holds(p)) return p;
-    const v = base.held?.[p.name];
+    const v = base.holdValues?.[p.name];
     if (v === undefined || !Number.isFinite(v)) {
-      out.unheld.push(`${path}${p.name}`);
+      out.unrecorded.push(`${path}${p.name}`);
       return p;
     }
     return holdAsConstraint(p, numExpr(v));
@@ -307,7 +313,7 @@ function holdBlock(
   block: SheetBlock,
   child: SheetBlockReport | undefined,
   path: string,
-  out: HeldHardware,
+  out: SizedHardware,
   balanced: boolean,
 ): SheetBlock {
   // A block with no embedded doc never sized (validation names it); there is nothing to hold and

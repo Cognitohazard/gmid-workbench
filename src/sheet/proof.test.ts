@@ -7,7 +7,7 @@ import { evaluateSheet, runSheet } from './index';
 import { REFS, sheet, table } from './library.fixtures';
 import { ekvTable } from '../demo/ekv.fixtures';
 import { causeMessage, describe as describeItem, standardProblems, textOf } from './describe';
-import { holdHardware } from './coverage';
+import { cornerCheckDoc } from './coverage';
 import { analyzeStructure } from './structure';
 import { walkRelation, type WalkInput } from './proof';
 import { verdictOf, type Cause, type Item } from './states';
@@ -264,9 +264,9 @@ describe('a full circuit proved to have no solution', () => {
 
     // The hardware of a design that has a solution, asked where it has none.
     const base = evaluateSheet(follower(0.6), table, undefined);
-    const held = holdHardware(follower(0.2), base);
-    const h = evaluateSheet(held.doc, table, undefined, { held: true });
-    expect(h.heldVerdict?.verdict).toBe('no-operating-point');
+    const held = cornerCheckDoc(follower(0.2), base);
+    const h = evaluateSheet(held.doc, table, undefined, { cornerCheck: true });
+    expect(h.sizedVerdict?.verdict).toBe('no-operating-point');
     expect(searchCause(h.items, 'V_s').kind).toBe('no-solution');
   });
 
