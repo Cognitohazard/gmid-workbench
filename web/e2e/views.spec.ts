@@ -31,13 +31,15 @@ test('the QA summary is one line that opens and closes on click', async ({ page 
   await expect(page.locator('[data-qa] .qalist [data-rule]')).toHaveCount(1);
   // The four findings, one per length, read as one line that lists the lengths, quantities
   // typeset and lengths in engineering notation; the rule's code is data, not words.
-  const line = qa.locator('.qalist .w[data-rule="no-saturation"]');
+  const line = qa.locator('.qalist .w[data-rule="gds-never-falls"]');
   await expect(line).toHaveCount(1);
   await expect(line).toHaveText(
-    'igds never falls along VDS at L = 180\u00a0nm, 500\u00a0nm, 1\u00a0µm, 2\u00a0µm: the device may not reach saturation',
+    'igds does not fall at any step of VDS at L = 180\u00a0nm, 500\u00a0nm, 1\u00a0µm, 2\u00a0µm. In a ' +
+      'real transistor it falls, so the gds column is probably wrong. A simple model with a ' +
+      'constant gds also gives this result. Check that the gds column holds the output conductance.',
   );
   await expect(line.locator('sub').first()).toHaveText('ds');
-  await expect(qa.locator('.qalist')).not.toContainText('no-saturation');
+  await expect(qa.locator('.qalist')).not.toContainText('gds-never-falls');
   await expect(qa.locator('.qalist')).not.toContainText('e-7');
 
   await toggle.click();

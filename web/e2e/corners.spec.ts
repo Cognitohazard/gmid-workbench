@@ -373,7 +373,9 @@ test('staged import: one selection is one transaction — superseded, duplicated
   await load(page, 'not-mostab.csv', 'sample.mostab.csv', 'single-l.mostab.csv');
   await expect(deviceOptions(page)).toHaveCount(2);
   await expect(page.locator('.qa.error')).toContainText('not-mostab.csv');
-  await expect(page.locator('.qa.error')).toContainText('missing required column');
+  await expect(page.locator('.qa.error')).toContainText(
+    'is not imported. The file has no vgs, id or gm column.',
+  );
   // Order is the selection's, not whichever read finished first.
   const names = await deviceOptions(page).allInnerTexts();
   expect(names[0]).toContain('nch_lvt');

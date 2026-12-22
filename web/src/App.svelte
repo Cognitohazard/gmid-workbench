@@ -55,7 +55,10 @@
     applyRows,
     blocksBoundTo,
     followCornerKeys,
+    notImported,
     rowOf,
+    sentence,
+    type ImportNote,
     type ImportRow,
   } from './importscreen';
   import { CONTROL_HELP } from './help';
@@ -410,7 +413,8 @@
     tables = [...tables, ...restored.map((r) => r.item)];
     if (wasEmpty) select(Math.min(Math.max(bootReg?.active ?? 0, 0), restored.length - 1));
   });
-  let importError = $state<string | null>(null);
+  /** What an import did not do, a line for each file or table it is about. */
+  let importErrors = $state<ImportNote[]>([]);
   /** A stored table that could not be restored: its storage key, the device it names (or the key
    *  when it names none), why, and when it was imported if the record says. Kept as stored, shown
    *  under the header and in Settings > Stored data with a control that deletes it, so nothing
@@ -906,7 +910,7 @@
             : {
                 kind: 'failed',
                 name: file.name,
-                error: result.errors.map((e) => `${e.kind}: ${e.message}`).join(' · '),
+                error: result.errors.map((e) => e.message).join(' '),
               };
         } catch (e) {
           return { kind: 'failed', name: file.name, error: (e as Error).message };
@@ -918,20 +922,20 @@
     // Sheets go to the library at once; device tables wait on the import screen, where the
     // designer sees each one's device and condition and can change them before anything joins
     // the bench.
-    const errors: string[] = [];
+    const errors: ImportNote[] = [];
     const failed: { name: string; error: string }[] = [];
     const rows: ImportRow[] = [];
     for (const s of staged) {
       if (s.kind === 'failed') {
         failed.push({ name: s.name, error: s.error });
-        errors.push(`${s.name}: ${s.error}`);
+        errors.push(notImported(s.name, s.error));
       } else if (s.kind === 'sheet') {
         const err = importSheetJSON(s.name, s.text);
-        if (err) errors.push(`${s.name}: ${err}`);
+        if (err) errors.push(notImported(s.name, err));
       } else for (const t of s.tables) rows.push(rowOf(s.name, t, dimensions, s.warnings));
     }
     if (!rows.length) {
-      importError = errors.length ? errors.join(' · ') : null;
+      importErrors = errors;
       return;
     }
     screen = { mode: 'new', rows, failed, errors, stored, importedAt };
@@ -945,7 +949,7 @@
         rows: ImportRow[];
         failed: { name: string; error: string }[];
         /** What the selection could not import, said once the batch is committed. */
-        errors: string[];
+        errors: ImportNote[];
         stored: boolean;
         importedAt: number;
       }
@@ -975,7 +979,10 @@
       if (first) {
         if (JSON.stringify(first.table.meta.filled) !== JSON.stringify(t.meta.filled))
           errors.push(
-            `${row.name}: the same table as ${first.file}, which declares ${first.table.meta.filled?.length ? 'less' : 'more'} of its identity — only ${first.file} is loaded`,
+            notImported(
+              row.name,
+              `It holds the same table as ${first.file}, which declares ${first.table.meta.filled?.length ? 'less' : 'more'} of its device and condition.`,
+            ),
           );
         return;
       }
@@ -1008,7 +1015,7 @@
     if (first >= 0) select(first);
     // AFTER select(), which clears the error line: a batch that loaded three files and lost
     // one must still say which one, and say it by name.
-    importError = errors.length ? errors.join(' · ') : null;
+    importErrors = errors;
     // A session-only import is never written; it deletes any stored copy of the same table (an
     // earlier import kept it), so nothing of it is left in the browser after this.
     for (const d of incoming) void retain(d, replacedStored.has(tableUid(d.table)));
@@ -1194,7 +1201,7 @@
     before: readonly ConditionDimension[],
     after: readonly ConditionDimension[],
     skip: ReadonlySet<string>,
-  ): string[] {
+  ): ImportNote[] {
     const live = after.map((d) => dimensionName(d.name));
     const removed = before.map((d) => dimensionName(d.name)).filter((n) => !live.includes(n));
     const rows = tables
@@ -1202,10 +1209,15 @@
       .map((d) => rowOf(deviceKey(d.table), d.table, after));
     if (!rows.length) return [];
     const applied = applyRows(rows, after, removed);
-    const errs = applied.rows.flatMap((r) => (r.error ? [`${r.name}: ${r.error}`] : []));
+    const kept = (name: string, why: string): ImportNote => ({
+      name,
+      what: 'keeps its condition',
+      why: sentence(why),
+    });
+    const errs = applied.rows.flatMap((r) => (r.error ? [kept(r.name, r.error)] : []));
     if (errs.length) return errs;
     return applyConditions(applied.rows, applied.tables as DeviceTable[]).flatMap((e, i) =>
-      e ? [`${rows[i].name}: ${e}`] : [],
+      e ? [kept(rows[i].name, e)] : [],
     );
   }
 
@@ -1213,7 +1225,7 @@
   // across the swap; only the auto-generated canonical panels are re-seeded for the new device
   // (reseatDashboard). QA follows automatically — `warnings` is derived from the active device.
   function select(i: number): void {
-    importError = null;
+    importErrors = [];
     activeIdx = i;
     overlayIdx = [];
     // First device seeds the dashboard (restoring any saved layout); later swaps reseat the live one.
@@ -1298,7 +1310,7 @@
     dashboard = null;
     layoutLost = null;
     view = 'viewer';
-    importError = null;
+    importErrors = [];
     storeSkipped = [];
     storeFailed = [];
     storeUnsaved = [];
@@ -1345,7 +1357,7 @@
       layoutLost = null;
       screen = null;
       conditionNotes = [];
-      importError = null;
+      importErrors = [];
       view = 'viewer';
       // The registry is saved only while the bench holds a table: say here that it holds none.
       saveJSON(REG_KEY, { v: REGISTRY_VERSION, order: [], active: 0, nominalByFamily, dimensions });
@@ -2429,13 +2441,13 @@
       commitImport(batch, rows, imported);
       if (JSON.stringify(before) !== JSON.stringify(dims)) {
         const errs = reconditionLoaded(before, dims, new Set(imported.map(tableUid)));
-        if (errs.length) importError = [importError, ...errs].filter(Boolean).join(' · ');
+        importErrors = [...importErrors, ...errs];
       }
       return rows.map(() => undefined);
     }}
     oncancel={() => {
       // What the selection could not import is said even when the batch is not.
-      importError = s.errors.length ? s.errors.join(' · ') : null;
+      importErrors = s.errors;
       screen = null;
     }}
   />
@@ -2456,10 +2468,12 @@
     oncancel={() => (screen = null)}
   />
 {/if}
-{#if importError}
+{#if importErrors.length}
   <!-- One selection can partly succeed: the files that failed are named here even when the
-       rest of the batch loaded, so the line says "not imported", not "the import failed". -->
-  <div class="qa error">not imported — {importError}</div>
+       rest of the batch loaded, one line for each. -->
+  <div class="qa error">
+    {#each importErrors as e, i (i)}<p><b>{e.name}</b> {e.what}. {e.why}</p>{/each}
+  </div>
 {/if}
 {#if device}
   <!-- A finding's mark: a glyph for an error or a warning, a circled letter for a note. Each sits
@@ -3234,7 +3248,12 @@
     background: none;
   }
   .qa.error {
+    display: block;
     color: var(--fail);
+    font-family: var(--sans);
+  }
+  .qa.error p {
+    margin: 0;
   }
   /* A sentence with an action in it, not a row of findings. */
   .qa.warning {

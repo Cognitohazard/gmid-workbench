@@ -339,32 +339,32 @@ describe('validate: monotonicity', () => {
   });
 });
 
-// --- saturation (info) -------------------------------------------------------
+// --- gds along vds (info) -------------------------------------------------------
 
-describe('validate: saturation', () => {
+describe('validate: gds along vds', () => {
   it('emits an info when gds never falls along vds in a slice', () => {
     const l = [1e-7];
     const vds = [0.1, 0.2, 0.3];
     const vgs = [0.5];
-    // axes order: l, vds, vgs -> gds rising monotonically (never saturates)
+    // axes order: l, vds, vgs -> gds rising monotonically
     const gdsCol = [1e-6, 2e-6, 3e-6]; // rising along vds, never falls
     const t = makeTable([axis('l', l), axis('vds', vds), axis('vgs', vgs)], {
       gds: gdsCol,
       gm: [1, 1, 1],
       id: [1, 1, 1],
     });
-    const info = validate(t).find((x) => x.rule === 'no-saturation');
+    const info = validate(t).find((x) => x.rule === 'gds-never-falls');
     expect(info).toBeDefined();
     expect(info?.severity).toBe('info');
   });
 
-  it('does not emit no-saturation when gds falls', () => {
+  it('does not emit gds-never-falls when gds falls', () => {
     const l = [1e-7];
     const vds = [0.1, 0.2, 0.3];
     const vgs = [0.5];
     const gdsCol = [3e-6, 2e-6, 1e-6]; // falls along vds
     const t = makeTable([axis('l', l), axis('vds', vds), axis('vgs', vgs)], { gds: gdsCol });
-    expect(validate(t).some((x) => x.rule === 'no-saturation')).toBe(false);
+    expect(validate(t).some((x) => x.rule === 'gds-never-falls')).toBe(false);
     expect(validate(t).some((x) => x.rule === 'not-checked')).toBe(false);
   });
 
@@ -378,14 +378,12 @@ describe('validate: saturation', () => {
       {
         rule: 'not-checked',
         severity: 'info',
-        message:
-          'not checked: whether the device reaches saturation (gds falling along its sweep) — ' +
-          'the table has no gds column',
+        message: 'not checked: whether gds falls along vds — ' + 'the table has no gds column',
         location: 'gds',
       },
     ]);
     // A skipped check is not a passed one, and not a failed one either.
-    expect(validate(t).some((x) => x.rule === 'no-saturation')).toBe(false);
+    expect(validate(t).some((x) => x.rule === 'gds-never-falls')).toBe(false);
   });
 
   it('records the check as not run along a sweep of one value', () => {
@@ -398,8 +396,7 @@ describe('validate: saturation', () => {
     expect(skipped.map((x) => [x.location, x.message])).toEqual([
       [
         'vds',
-        'not checked: whether the device reaches saturation (gds falling along its sweep) — ' +
-          'the table holds vds at a single value',
+        'not checked: whether gds falls along vds — ' + 'the table holds vds at a single value',
       ],
     ]);
   });
@@ -408,13 +405,12 @@ describe('validate: saturation', () => {
   // value, and the polarity the table declares (none by default).
   const alongVds = (values: number[], gds: number[], meta: TableMeta = {}) =>
     makeTable([axis('l', [1e-6]), axis('vds', values), axis('vgs', [0.9])], { gds }, meta);
-  const flagged = (t: DeviceTable) => validate(t).some((x) => x.rule === 'no-saturation');
+  const flagged = (t: DeviceTable) => validate(t).some((x) => x.rule === 'gds-never-falls');
   const skipped = (t: DeviceTable) =>
     validate(t)
       .filter((x) => x.rule === 'not-checked')
       .map((x) => [x.location, x.message]);
-  const NOT_CHECKED =
-    'not checked: whether the device reaches saturation (gds falling along its sweep) — ';
+  const NOT_CHECKED = 'not checked: whether gds falls along vds — ';
   const nPol: TableMeta = { polarity: { device: 'n', signedInput: false } };
   const pPol: TableMeta = { polarity: { device: 'p', signedInput: true } };
 
@@ -430,7 +426,7 @@ describe('validate: saturation', () => {
   });
 
   it('flags a signed PMOS slice whose gds never falls with |vds|', () => {
-    // Rising with |vds|: read ascending from -1.8 it falls, which must not pass for saturation.
+    // Rising with |vds|: read ascending from -1.8 it falls, which must not pass.
     expect(flagged(alongVds(neg, [...falling]))).toBe(true);
   });
 
@@ -508,12 +504,7 @@ describe('validate: saturation', () => {
         vgsOnly([-1.2, -0.9, -0.6, -0.3], [1e-6, 3e-7, 2e-8, 1e-9]),
       ]) {
         expect(flagged(t)).toBe(false);
-        expect(skipped(t)).toEqual([
-          [
-            'vds',
-            NOT_CHECKED + 'the table has no vds axis, so saturation cannot be judged from gds',
-          ],
-        ]);
+        expect(skipped(t)).toEqual([['vds', NOT_CHECKED + 'the table has no vds axis']]);
       }
     });
   });
@@ -521,9 +512,9 @@ describe('validate: saturation', () => {
   it('says nothing about a check the demo table can run', () => {
     const swept = generateDemoDevice({ vds: { min: 0.3, max: 1.2, step: 0.05 } });
     expect(validate(swept).some((x) => x.rule === 'not-checked')).toBe(false);
-    // The default demo device sweeps no vds, so the saturation check is the one it cannot run.
+    // The default demo device sweeps no vds, so the check of gds along vds is the one it cannot run.
     expect(skipped(generateDemoDevice())).toEqual([
-      ['vds', NOT_CHECKED + 'the table has no vds axis, so saturation cannot be judged from gds'],
+      ['vds', NOT_CHECKED + 'the table has no vds axis'],
     ]);
   });
 });
