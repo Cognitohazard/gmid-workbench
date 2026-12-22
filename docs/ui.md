@@ -797,10 +797,9 @@ The Solver section lists the seven settings of the engine and the two bounds of 
 with its default (`SolverSettings.svelte`). The browser stores only a value that differs from its
 default, so a bench at its defaults stores nothing (`solver.svelte.ts`). Each setting has its own
 Reset button, and one more button resets them all. The settings of the engine are counts and
-tolerances, never a time, so a sheet gives the same result on every machine. A field refuses a value
-past its limit, keeps the old value and gives the limit. The Picker also stops
+tolerances, never a time, so a sheet gives the same result on every machine. The Picker also stops
 the search of each sheet after a time that you set, so its results can depend on the machine. No
-setting chooses a search strategy.
+setting chooses a search strategy. A value past a limit is refused, and the reason gives the limit.
 
 ## Layout
 

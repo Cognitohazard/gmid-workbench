@@ -139,7 +139,9 @@ test('a change that the browser does not store is named, until it is stored or d
   });
   await addSheet(page);
   await expect(line).toContainText(
-    'This browser did not store your last change to the dashboard layout with its sheets.',
+    'This browser did not store your last change to the dashboard layout with its sheets. Its ' +
+      'storage is full or turned off, so a reload loses the change. Delete stored data to make ' +
+      'room, or allow storage in the browser. Then make the change again.',
   );
   // Dismissed, it stays away while the same item is refused.
   await line.getByRole('button', { name: 'dismiss' }).click();

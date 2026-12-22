@@ -109,7 +109,6 @@ export {
   sheetFormat,
   structuralDiodes,
   unreadFormat,
-  unreadFormatIn,
   unwiredDevices,
   wiredDiode,
   wiringRefusal,

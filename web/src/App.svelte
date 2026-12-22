@@ -2440,8 +2440,8 @@
   <div class="qa warning" data-save-failed>
     This browser did not store your last change to {andList(
       saveFailed.map((k) => KEY_LABELS[k] ?? k),
-    )}. Its storage is full or turned off. A reload brings back the last version that it stored, if
-    there is one.
+    )}. Its storage is full or turned off, so a reload loses the change. Delete stored data to make
+    room, or allow storage in the browser. Then make the change again.
     <button class="btn" onclick={() => openSettings('stored')}>Stored data</button>
     <button
       class="btn"

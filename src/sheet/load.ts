@@ -6,7 +6,13 @@
 // Pure; zero DOM.
 
 import { inCurrentKeys } from './legacy';
-import { carriedBlockWiring, carriedConvention, carriedDocWiring, sheetFormat } from './nodes';
+import {
+  carriedBlockWiring,
+  carriedConvention,
+  carriedDocWiring,
+  formatOf,
+  sheetFormat,
+} from './nodes';
 import {
   BLOCK_KEYS,
   CHECK_KEYS,
@@ -15,6 +21,7 @@ import {
   DOC_KEYS,
   EARLIER_BLOCK_KEYS,
   EQUATION_KEYS,
+  FORMAT_VERSION,
   GIVENS_FLAGS,
   GIVENS_KEYS,
   GIVENS_WORDS,
@@ -24,7 +31,9 @@ import {
   OPERATING_AXIS_KEYS,
   SIMPLIFICATION_KEYS,
   VAR_KEYS,
+  childPath,
   cloneDoc,
+  isObject,
   type CheckKind,
   type CheckOp,
   type ParamClass,
@@ -75,6 +84,39 @@ function carriedSimplifications(
     return [];
   });
   return out.length ? { simplifications: out } : {};
+}
+
+/** The keys of which every sheet has at least one. */
+const SHEET_KEYS = ['params', 'equations', 'checks', 'blocks', 'givens'] as const;
+
+const NOT_A_SHEET = 'The file is not a sheet. Load a sheet file.';
+
+/**
+ * Why a parsed file cannot be read as a sheet at all, in sentences for an import: it holds nothing
+ * that a sheet holds, or it — or a child embedded in it — is in a format this app does not read or
+ * writes one key under both of its names. Undefined for a file that sanitizeSheet can rebuild.
+ */
+export function sheetRefusal(raw: unknown, path = '', depth = 0): string | undefined {
+  if (!isObject(raw)) return path ? undefined : NOT_A_SHEET;
+  const which = path ? `Block ${path}` : 'The sheet';
+  if (formatOf(raw) === 'unknown')
+    return (
+      `${which} has format version ${JSON.stringify(raw.formatVersion)}. This app reads format ` +
+      `version ${FORMAT_VERSION} and sheets with no version. Save the sheet in format version ` +
+      `${FORMAT_VERSION}, or use a version of the app that reads it.`
+    );
+  const { doc, both } = inCurrentKeys(raw);
+  if (both.length)
+    return `${which} has both ${both[0]}, which are two names of one key. Keep one of them.`;
+  if (!path && !SHEET_KEYS.some((k) => doc[k] !== undefined)) return NOT_A_SHEET;
+  if (depth > MAX_BLOCK_DEPTH || !Array.isArray(doc.blocks)) return undefined;
+  for (const b of doc.blocks) {
+    if (!isObject(b)) continue;
+    const name = typeof b.name === 'string' && b.name ? b.name : '?';
+    const refused = sheetRefusal(b.doc, childPath(path, name), depth + 1);
+    if (refused) return refused;
+  }
+  return undefined;
 }
 
 /**

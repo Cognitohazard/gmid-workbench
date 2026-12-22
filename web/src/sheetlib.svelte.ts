@@ -9,7 +9,7 @@ import {
   buildSheetRefIndex,
   formatQuantity,
   sheetFormat,
-  unreadFormatIn,
+  sheetRefusal,
   validateSheet,
   type SheetDoc,
   type SheetRefIndex,
@@ -166,29 +166,25 @@ export function importSheetJSON(filename: string, text: string): string | null {
   try {
     parsed = JSON.parse(text);
   } catch (e) {
-    return `The file is not valid JSON. The browser reports "${e instanceof Error ? e.message : String(e)}".`;
+    return `The file is not valid JSON. The browser reports "${e instanceof Error ? e.message : String(e)}". Correct the file there.`;
   }
-  // A document in a format this app does not read — the sheet, or a child embedded in it — is
+  // A document that cannot be read as a sheet at all — the file, or a child embedded in it — is
   // refused for that alone: its JSON is fine, and nothing else in it is read.
-  const unread = unreadFormatIn(parsed);
-  if (unread) return sentence(unread);
+  const refused = sheetRefusal(parsed);
+  if (refused) return refused;
   const lost: string[] = [];
-  const doc = sanitizeSheet(parsed, lost);
-  // An object that is refused outright writes a key under both of its names, and the loader
-  // names the two.
-  if (!doc)
-    return lost.length
-      ? `The file has both ${lost[0]}. Keep one of them.`
-      : 'The file is not a sheet.';
+  const doc = sanitizeSheet(parsed, lost)!;
   // Sanitization DROPS malformed pieces — tolerable when rescuing our own persisted
   // state, but at the import door a dropped check would let the sheet validate cleanly
   // and read feasible WITHOUT that check. Fail closed instead.
   if (lost.length) {
     const others = lost.length - 1;
     return (
-      `The app cannot read ${lost[0]} in this file. ` +
-      (others ? `It cannot read ${others} other ${others === 1 ? 'part' : 'parts'} either. ` : '') +
-      'Correct the file.'
+      `The app cannot read ${lost[0]}. A sheet has no such key, or its value is of the wrong ` +
+      'kind. Correct or remove it.' +
+      (others
+        ? ` The app cannot read ${others} other ${others === 1 ? 'key' : 'keys'} either.`
+        : '')
     );
   }
   // Shape sanitization says "it is a sheet"; core validation says "it is a COHERENT
@@ -206,8 +202,8 @@ export function importSheetJSON(filename: string, text: string): string | null {
   const name = filename.replace(/\.json$/i, '').trim();
   if (!validSheetName(name)) {
     return name
-      ? 'The file name becomes the name of the sheet, and that name cannot contain "/".'
-      : 'The file name becomes the name of the sheet, and this file has no name.';
+      ? 'The file name becomes the name of the sheet, and that name cannot contain "/". Rename the file.'
+      : 'The file name becomes the name of the sheet, and this file has no name. Rename the file.';
   }
   const i = store.sheets.findIndex((s) => s.name === name);
   if (i >= 0) store.sheets[i] = { name, doc };

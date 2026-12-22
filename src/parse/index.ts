@@ -243,15 +243,17 @@ function fail(...errors: ImportError[]): ImportResult {
   return { ok: false, errors };
 }
 
-/** Two axis values closer than this part of the axis's range are one value written two ways: no
- *  sweep steps so finely. */
+/** Two axis values closer than this part of the axis's range are close enough to be one value
+ *  written two ways: no sweep steps so finely. */
 const SAME_VALUE = 1e-6;
 
 /** The rows of a file against the grid their axis values span. */
 interface GridRows {
   readonly keys: readonly AxisKey[];
-  /** Each axis column as the file's header names it; one read with its sign turned, by its key. */
+  /** Each axis column as the file's header names it. */
   readonly names: readonly string[];
+  /** Whether the file holds the axis with the opposite sign (a vbs column, read as vsb). */
+  readonly turned: readonly boolean[];
   /** Each axis's distinct values, ascending. */
   readonly values: readonly (readonly number[])[];
   /** The grid point of each row, as its index in row-major order. */
@@ -267,25 +269,29 @@ interface GridRows {
  */
 function gridDefect(g: GridRows): ImportError {
   const { points, values } = g;
+  const st = strides(values.map((v) => v.length));
   const total = values.reduce((n, v) => n * v.length, 1);
   const order = Array.from(points, (_, r) => r).sort((a, b) => points[a] - points[b] || a - b);
   const repeats = order.flatMap((r, k) =>
     k > 0 && points[r] === points[order[k - 1]] ? [[order[k - 1], r]] : [],
   );
 
-  /** A grid point as the file names it: "L = 30 nm and VGS = 0.3 V". */
-  const at = (point: number): string => {
-    const parts: string[] = [];
-    let rest = point;
-    for (let d = values.length - 1; d >= 0; d--) {
-      const v = values[d][rest % values[d].length];
-      rest = Math.floor(rest / values[d].length);
-      parts.unshift(
-        `${g.names[d]} = ${formatQuantity(v, BASE_QUANTITIES.find((q) => q.key === g.keys[d])?.unit)}`,
-      );
-    }
-    return andList(parts);
+  /** The position of a grid point along axis `d`. */
+  const along = (point: number, d: number): number => Math.floor(point / st[d]) % values[d].length;
+  /** A value of axis `d` with the sign it has in the file. */
+  const inFile = (d: number, i: number): number => (g.turned[d] ? 0 - values[d][i] : values[d][i]);
+  const text = (d: number, i: number, digits: number): string =>
+    formatQuantity(inFile(d, i), BASE_QUANTITIES.find((q) => q.key === g.keys[d])?.unit, digits);
+  /** The same with enough digits to tell it from the values beside it. */
+  const distinct = (d: number, i: number): string => {
+    const beside = [i - 1, i + 1].filter((k) => k in values[d]);
+    let digits = 4;
+    while (digits < 17 && beside.some((k) => text(d, k, digits) === text(d, i, digits))) digits++;
+    return text(d, i, digits);
   };
+  /** A grid point as the file names it: "L = 30 nm and VGS = 0.3 V". */
+  const at = (point: number): string =>
+    andList(g.names.map((name, d) => `${name} = ${distinct(d, along(point, d))}`));
   if (repeats.length) {
     const [[a, b]] = repeats;
     const more = repeats.length - 1;
@@ -298,14 +304,22 @@ function gridDefect(g: GridRows): ImportError {
       `line ${g.lineOf(b)}`,
     );
   }
+  // Two close values are one value written two ways where no sweep holds both of them. A fine sweep
+  // with a line missing holds both in its other lines.
+  const filled = new Set(points);
   for (const [d, vals] of values.entries()) {
     const near = (vals[vals.length - 1] - vals[0]) * SAME_VALUE;
-    const k = vals.findIndex((v, i) => i > 0 && v - vals[i - 1] < near);
+    const k = vals.findIndex(
+      (v, i) =>
+        i > 0 &&
+        (v - vals[i - 1] < near || text(d, i, 4) === text(d, i - 1, 4)) &&
+        !points.some((p) => along(p, d) === i && filled.has(p - st[d])),
+    );
     if (k > 0)
       return err(
         'incomplete-grid',
-        `The column ${g.names[d]} holds ${vals[k - 1]} and ${vals[k]}, which are almost equal. ` +
-          'They are read as two values. Write the same number in both places.',
+        `The column ${g.names[d]} holds ${inFile(d, k - 1)} and ${inFile(d, k)}, which are almost ` +
+          'equal. They are read as two values. Write the same number in both places.',
       );
   }
   const gap = order.findIndex((r, k) => points[r] !== k);
@@ -521,7 +535,7 @@ export function parseMostabCsv(text: string | Uint8Array, hints?: ImportHints): 
   }
 
   if (headerLine === undefined) {
-    return fail(err('empty', 'The file has no header row, which names its columns.'));
+    return fail(err('empty', 'The file has no header row, which names its columns. Add it.'));
   }
 
   const delim = detectDelimiter(headerLine);
@@ -642,7 +656,8 @@ export function parseMostabCsv(text: string | Uint8Array, hints?: ImportHints): 
     return fail(
       gridDefect({
         keys: presentAxisKeys,
-        names: axisCol.map((c) => (headers[c].negate ? headers[c].key : rawHeaders[c].trim())),
+        names: axisCol.map((c) => rawHeaders[c].trim()),
+        turned: axisCol.map((c) => headers[c].negate),
         values: presentAxisKeys.map((k) => axisValues.get(k)!),
         points,
         lineOf,
