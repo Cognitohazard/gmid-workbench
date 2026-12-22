@@ -79,7 +79,7 @@ describe.each(DEVICES)('a search forced to fail, on %s', (_, tableOf) => {
     expect(lines).toContain('CM_in minus CM_dc only rises with V_tail, so its size only shrinks.');
     expect(lines).toContain('It is below zero at both ends, so no solution exists.');
     expect(causeMessage(c)).toMatch(
-      /so no solution exists\. Transistor in was read at the table's resolution, /,
+      /so no solution exists\. Transistor in was checked at \d+ source-body voltages by /,
     );
   });
 
