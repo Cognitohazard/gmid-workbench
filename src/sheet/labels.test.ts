@@ -94,6 +94,11 @@ describe('labels and units of a sheet', () => {
     } as unknown as SheetDoc;
     expect(checkLabelOf(doc, 'amp.gain-spec')).toBe('gain of amp');
     expect(checkLabelOf(doc, 'amp.region')).toBe('region of amp');
+    // A block's own check of that name keeps the label its sheet gives it.
+    const own = { ...inner, checks: [{ ...inner.checks[0], id: 'region', label: 'overdrive' }] };
+    expect(
+      checkLabelOf({ ...doc, blocks: [{ name: 'amp', doc: own }] } as never, 'amp.region'),
+    ).toBe('overdrive of amp');
     expect(checkLabelOf(doc, 'lib.gain-spec')).toBe('lib.gain-spec');
     expect(checkLabelOf(doc, 'lib.gain-spec', () => inner as unknown as SheetDoc)).toBe(
       'gain of lib',

@@ -195,7 +195,7 @@ describe('the device-property view: which property each formula leans on', () =>
 
   it('refuses a requirement on voltages or regions, and keeps one that reads a property', () => {
     expect(view.rows.checks).toEqual(['gain-spec']);
-    expect(view.refused.map((x) => x.name)).toEqual(['headroom']);
+    expect(view.refused.map((x) => x.name)).toEqual(['headroom', 'region']);
     expect(view.refused[0].why).toMatch(/^headroom reads no small-signal property/);
     expect(col('gds').checks).toEqual([{ id: 'gain-spec', relPerPct: expect.closeTo(-1, 9) }]);
   });

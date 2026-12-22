@@ -382,8 +382,9 @@ resolves again before each evaluation. The sheet file writes `ref`. See
 
 ## Region
 
-The region of a device is the region of operation that it must stay in, saturation or triode. The
-sheet file writes `region` in the givens, and the engine adds a physical check with the id `region`.
+The region of a device is the region of operation that it must stay in, saturation or triode.
+Saturation is the default. The sheet file writes `region` in the givens for triode, or for no
+requirement. The engine tests the region with a physical check whose id is `region`.
 See [The region](sheet-format.md#the-region-region).
 
 ## Requirement

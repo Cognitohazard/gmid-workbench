@@ -56,6 +56,7 @@ import {
   prefixBlockPath,
   prefixBlockWarning,
   REGION_CHECK_ID,
+  regionRequirement,
   lastSolveFailure,
   isConstantName,
   namesOf,
@@ -1126,7 +1127,7 @@ function sideWhy(
  *  comparison that authored checks and the engine's own region check share. A pass by a relative
  *  margin under `nearMiss` reads amber. */
 function classify(
-  check: Pick<CheckResult, 'id' | 'kind' | 'op' | 'text'>,
+  check: Pick<CheckResult, 'id' | 'kind' | 'op' | 'text' | 'byDefault'>,
   lhs: number | undefined,
   rhs: number | undefined,
   nearMiss: number,
@@ -1192,7 +1193,7 @@ function classify(
 }
 
 /**
- * The check a declared region adds to its device (see SheetGivens.region): `abs(vds) >= vdsat` in
+ * The check of a device's region requirement (see regionRequirement): `abs(vds) >= vdsat` in
  * saturation, `abs(vds) <= vdsat` in triode, with the stated drain voltage and the sizing's vdsat.
  * A physical check like any authored one, so it gates feasibility, sweeps and compliance the same
  * way. Everything that leaves it without two numbers — no vdsat column, a device that did not
@@ -1210,25 +1211,30 @@ function regionCheck(
   point: RegionPoint,
   nearMiss: number,
 ): CheckResult {
-  const op: CheckOp = b.region === 'triode' ? '<=' : '>=';
+  const required = regionRequirement(b);
+  const region = required?.region;
+  const op: CheckOp = region === 'triode' ? '<=' : '>=';
   const check = {
     id: REGION_CHECK_ID,
     kind: 'physical' as const,
     op,
     text: `abs(vds) ${op} vdsat`,
+    ...(required?.byDefault ? { byDefault: true as const } : {}),
   };
-  const na = (detail: string): CheckResult => ({
-    ...classify(check, undefined, undefined, nearMiss),
+  // `vds` is the drain-source voltage where the check has one, so that the result shows which of
+  // its two sides is missing.
+  const na = (detail: string, vds?: number): CheckResult => ({
+    ...classify(check, vds, undefined, nearMiss),
     detail,
   });
-  if (b.region !== 'saturation' && b.region !== 'triode')
-    return na(`region "${String(b.region)}" is neither saturation nor triode`);
+  if (region !== 'saturation' && region !== 'triode')
+    return na(`region "${String(region)}" is neither saturation nor triode`);
   if (b.diode === true) return na('a diode connection ties vds to vgs, so it declares no region');
   if (!sizing?.ok) return na('the device was not sized');
   if (point.vds === undefined || !Number.isFinite(point.vds))
     return na('the drain-source voltage the givens state is not known');
   if (point.vdsat === undefined || !Number.isFinite(point.vdsat))
-    return na('the table has no vdsat column');
+    return na('the table has no vdsat column', Math.abs(point.vds));
   // A stated drain voltage the table does not hold — beyond its sweep, or pointing against its vds
   // axis (a reversed device, drain and source the other way round) — never gets here: the device
   // is not sized on it (SizingReport.outside).
@@ -2931,8 +2937,8 @@ function evaluateOnce(
     values[equation.name] = r;
   }
 
-  // 5. Checks → signed margins, then the checks the engine adds (engineChecks): the region the
-  //    givens declare, which is this device's own.
+  // 5. Checks → signed margins, then the checks the engine adds (engineChecks): the region this
+  //    device must operate in.
   const { nearMiss } = node.settings;
   const checks = doc.checks.map((check) =>
     evalCheck(check, values, scope, warn, nearMiss, (src) => sideWhy(src, values, noValue)),
