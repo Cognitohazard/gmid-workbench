@@ -1493,9 +1493,25 @@ export function standingFindings(
     a.symbol !== undefined &&
     a.symbol === b.symbol &&
     above(a) === above(b);
+  // Where that name leaves the whole design open, the finding of the sheet tells it, together with
+  // what else the gate found, and validation's is left out.
+  const toldBySheet = (w: QAWarning): boolean =>
+    w.rule === 'sheet-provide-coverage' &&
+    own.some((o) => {
+      const item = o.rule === 'sheet-solve' ? itemOf(o) : undefined;
+      return (
+        item?.kind === 'sheet' &&
+        item.path.join('.') === above(w) &&
+        item.status === 'failed' &&
+        item.cause.kind === 'not-determined' &&
+        item.cause.data.structure?.some(
+          (x) => x.why === 'unresolved' && x.names.includes(w.symbol as string),
+        ) === true
+      );
+    });
   const tellsRoot = (w: QAWarning): boolean => TELLS_ITEM.has(w.rule) && roots.has(keyOf(w));
   const listed = [
-    ...withoutRestated(found, own),
+    ...withoutRestated(found, own).filter((w) => !toldBySheet(w)),
     ...own.filter((w) => !pre.some((p) => both(p, w))),
   ].map((w): QAWarning =>
     w.severity === 'warning' && (tellsRoot(w) || own.some((o) => both(w, o) && tellsRoot(o)))

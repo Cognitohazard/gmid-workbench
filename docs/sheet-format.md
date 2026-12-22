@@ -1262,7 +1262,7 @@ Each loop that does not close, each floating group (one that reaches a port is c
 and is not raised), each relation the check could not form (a device that did not size), each
 current imbalance and each placement list at different voltages is a `sheet-nodes` **warning**. For a
 failing loop, the warning gives both voltages that the loop states, the statements that each one was
-read along, the difference and the limit. Voltages are quoted in volts and currents with an SI prefix (`10 µA`). A warning never changes feasibility, and nothing is repaired: which of the two statements
+read along, the difference and the limit. Voltages and currents are quoted with an SI prefix (`397.4 mV`, `10 µA`). A warning never changes feasibility, and nothing is repaired: which of the two statements
 is not the circuit is the author's to say. The problems with the netlist itself — a misspelt node,
 a short, a node voltage that may not be imposed, a flag the nodes contradict, a selector the table
 contradicts — are errors.

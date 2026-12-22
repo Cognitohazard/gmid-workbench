@@ -725,7 +725,9 @@ processes. Each action appears only when it applies. A switch never changes a ty
 whose value is outside the tables of the new process takes the `--near` colour.
 
 If a device of the design has no loaded table, the verdict line starts with the action. A bold
-`Load` names the device, and a Load tables button follows (`data-load-prompt`).
+`Load` names the device, and a Load tables button follows (`data-load-prompt`). The finding of a
+block that this line names goes to the notes, because the line already says what to load
+(`isPrompted` in `SheetPanel.svelte`).
 
 A block can declare its channel type and name no device. Where the tables declare a process, the
 bench counts only the devices of the active process. If exactly one loaded device has that type, the
@@ -867,6 +869,9 @@ rule, because one rule can carry several findings. When the panel checks several
 verdict line has no `why`, so the banner holds every finding. An item inside a block is told in full
 on the card of that block, so its finding stays in the banner. A block with an input that the sheet
 gives no number is told in the verdict, because the reason is an expression of the sheet.
+
+A sheet that is not imported gives its first error with the cause and the fix. The words are those
+that the panel uses for the same error (`inWordsOfCause` in `src/sheet/items.ts`).
 
 A check row names its check. If the check has no number, the reason in the row starts with `Not
 calculated, because` and does not repeat the name.

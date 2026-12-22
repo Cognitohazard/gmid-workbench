@@ -2123,6 +2123,21 @@ test('design sheet: an imported netlist survives import and reload (still checke
   );
   await expectInLibrary(page, 'empty-wiring', false);
 
+  // A wire on a node that nothing else reaches is an error of the wiring. The import refuses the
+  // sheet with the problem and what to change, in the words that the sheet panel uses.
+  await load.setInputFiles({
+    name: 'misspelt-node.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(wiredSheet({ d: 'out', g: 'g', s: 'gnd', b: 'gnd2' })),
+  });
+  await expect(page.locator('.qa.error')).toContainText(
+    'is not imported. Only one terminal names node gnd2.',
+  );
+  await expect(page.locator('.qa.error')).toContainText(
+    'Correct the name gnd2, or connect a second terminal to the node.',
+  );
+  await expectInLibrary(page, 'misspelt-node', false);
+
   // And again after a reload, which restores the sheet through the same sanitizer.
   await page.reload();
   await expect(page.locator('.sheet .pwarn', { hasText: 'The wiring does not close' })).toHaveCount(

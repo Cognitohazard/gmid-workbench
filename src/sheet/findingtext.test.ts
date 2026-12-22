@@ -796,6 +796,17 @@ describe('the verdict over a block that cannot be read', () => {
     ]);
   });
 
+  it('says once that a block does not provide the value that a solved param reads', () => {
+    const doc = cloneDoc(sheet('stages/cascode-cs-amp.json'));
+    const { name } = placed(doc);
+    doc.params.push({ name: 'w0', value: 1, min: 0.5, max: 2, solveFor: `${name}__nothere` });
+    const said = runSheet(doc, table, undefined, REFS).warnings.filter((w) =>
+      w.message.includes('nothere'),
+    );
+    expect(said.map((w) => [w.rule, w.severity])).toEqual([['sheet-solve', 'error']]);
+    expect(said[0].message).toContain(`Nothing defines ${name}__nothere, which w0 reads.`);
+  });
+
   it('names a block with no table only where the relation of the search reads it', () => {
     // The device of block a is outside its table at every value of x. Block z has no table.
     const leaf = (polarity: 'n' | 'p', vds: number): SheetDoc => ({
