@@ -140,3 +140,67 @@ test('verdict reason: a requirement that fails inside a block is named under the
   await link.click();
   await expect(sp.locator('.suse[data-block="cbn"]')).toHaveClass(/sflash/);
 });
+
+test('a device whose sheet states no region: the verdict says that saturation is the default', async ({
+  page,
+}) => {
+  const params = [
+    { name: 'L', value: 5e-7, unit: 'm' },
+    { name: 'I_bias', value: 1e-5, unit: 'A' },
+    { name: 'V_out', value: 0.1, unit: 'V', class: 'independent' },
+  ];
+  const givens = { L: 'L', id: 'I_bias', gm_id: '10', vds: 'V_out' };
+  const nodes = { d: 'out', g: 'in', s: 'gnd', b: 'gnd' };
+  const circuit = {
+    polarity: 'n',
+    formatVersion: 2,
+    params,
+    levels: { out: 'V_out' },
+    ports: ['in'],
+    equations: [],
+    checks: [],
+  };
+  const own = { ...circuit, title: 'Own device in triode', givens, nodes };
+  const inBlock = {
+    ...circuit,
+    title: 'Block device in triode',
+    blocks: [
+      {
+        name: 'in1',
+        params: { L: 'L', I_bias: 'I_bias', V_out: 'V_out' },
+        nodes,
+        doc: { title: 'device', polarity: 'n', params, givens, equations: [], checks: [] },
+      },
+    ],
+  };
+  await page.goto('/');
+  await loadDemo(page);
+  await page.locator('.load input[type=file]').setInputFiles(
+    [own, inBlock].map((d) => ({
+      name: `${d.title}.json`,
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(d)),
+    })),
+  );
+  await addSheet(page);
+  const sheet = page.locator('.sheet').first();
+  for (const [title, part] of [
+    [inBlock.title, 'transistor in1'],
+    [own.title, 'the device of this sheet'],
+  ]) {
+    await pickSheet(page, title);
+    await expect(sheet.locator('[data-feasibility]')).toHaveAttribute(
+      'data-verdict',
+      'non-compliant',
+    );
+    const why = sheet.locator('[data-why]');
+    await why.locator('summary').click();
+    await expect(why).toContainText(
+      `The sheet states no region for ${part}, so the engine requires saturation.`,
+    );
+    await expect(why).toContainText(`Set region of ${part} to triode or none`);
+  }
+  // The check of the sheet's own device has a row, and its note says the same.
+  await sheet.locator('[data-note-toggle="region"]').click();
+  await expect(sheet.locator('[data-note="region"]')).toContainText('The sheet states no region');
+});

@@ -270,6 +270,10 @@ If a corner is undetermined, the sentence names the corner and gives its reason,
 corner leaves the result unknown. Only the first line shows. The other lines open from `why`, so the
 controls stay close under the verdict.
 
+A device whose sheet states no region has a check that its author did not write. When that check
+decides the verdict, `why` says that saturation is the default and how the sheet changes it. The note
+of the check row says the same, also when the check passes.
+
 The badge beside the sheet title (`.vbadge`) gets its look from `verdict.ts`. When the panel checks
 several conditions, the badge is `.feasb`. The five looks differ in glyph, border and fill, so you
 can tell them apart without colour:
@@ -758,8 +762,10 @@ A message also follows these rules, and the tests do not check them:
 
 The fix is one sentence that starts with a verb and names what to change. An example is
 `Widen the search range of V_x.` A check that fails has no fix, because the designer chooses which
-requirement or decision to change. A proof that no solution exists has no fix, because no change to
-the search finds one.
+requirement or decision to change. The one exception is a region check on a device whose sheet states
+no region. The designer did not write that requirement, so the text says that saturation is the
+default, and the fix names the key that changes it. A proof that no solution exists has no fix,
+because no change to the search finds one.
 
 A fix never proposes a value that the engine has not confirmed. It names the quantity and the
 direction of the change instead, as `Widen` does in the example. A number in a fix comes from the

@@ -2109,14 +2109,15 @@ function cannotEvaluateText(d: CannotEvaluateData, ref?: ItemRef): Line[] {
       t`Range end ${nm(d.rangeEnd.name)} sets ${nm(d.rangeEnd.param)} to ${ex(d.rangeEnd.expression)}.`,
       t`At the design point, ${ex(d.rangeEnd.expression)} gives no number.`,
     ];
-  // A region check: the engine wrote its two sides from the region the device declares.
+  // A region check: the engine wrote its two sides from the region the device must operate in.
   if (d.region) {
-    const device = ref?.path.length ? partName(ref.path.join('.')) : partName(d.region.device);
+    const device = regionPart(ref);
     return d.region.missing === 'device'
       ? [t`The engine cannot test the region of ${device}, because ${device} is not sized.`]
       : [
           t`The engine cannot test the region of ${device}.`,
           t`${deviceQuantity(d.region.missing)} of ${device} gives no number.`,
+          ...(d.region.byDefault ? [defaultRegionLine(device)] : []),
         ];
   }
   // A check that reads a name no entry declares: one sentence for each side that does.
@@ -2238,16 +2239,43 @@ export function failsBrief(d: FailsData, ref: ItemRef, side: (v: number) => stri
   return t`${itemName(ref)} ${side(d.lhs)} against ${requires(d.text.op)} ${side(d.rhs)}${margin}`;
 }
 
+/** Why a device whose sheet states no region has a region check at all. */
+const defaultRegionLine = (part: Line): Line =>
+  t`The sheet states no region for ${part}, so the engine requires saturation.`;
+
+/** How a sheet asks for something other than the default region requirement. */
+const defaultRegionFix = (part: Line): Line =>
+  t`Set ${nm('region')} of ${part} to triode or none if the design does not need saturation.`;
+
+/** Whether a finding is about a region requirement that the sheet does not state. */
+export const isDefaultRegion = (c: Cause): boolean =>
+  c.kind === 'fails'
+    ? c.data.regionByDefault === true
+    : c.kind === 'cannot-evaluate' && c.data.region?.byDefault === true;
+
+/** Where the region check `ref` comes from on a device whose sheet states no region, and what
+ *  changes it: for a reader that shows the check apart from its full text. `cause` is what is
+ *  wrong with the check, where something is. */
+export const defaultRegionText = (ref: ItemRef, cause?: Cause): readonly Line[] => {
+  const part = regionPart(ref);
+  return [defaultRegionLine(part), (cause && fixOf(cause, ref)) ?? defaultRegionFix(part)];
+};
+
+/** The part a region check tests. */
+const regionPart = (ref: ItemRef | undefined): Line =>
+  ref?.path.length ? partName(ref.path.join('.')) : t`the device of this sheet`;
+
 function failsText(d: FailsData, ref?: ItemRef): Line[] {
-  // The check a declared region adds: its sides are the engine's, from the region, so the text
+  // The check of a region requirement: its sides are the engine's, from the region, so the text
   // names the part it tests. Its unit is given only where the data hold it.
   if (ref?.kind === 'requirement' && ref.name === REGION_CHECK_ID) {
-    const part = ref.path.length ? partName(ref.path.join('.')) : t`the device of this sheet`;
+    const part = regionPart(ref);
     if (d.region)
       return [
         t`The region check of ${part} fails.`,
         t`The drain-source voltage of ${part} is ${quantityText(d.lhs, d.unit)}, and ${d.region === 'triode' ? 'the triode region' : 'saturation'} needs ${requires(d.text.op)} ${quantityText(d.rhs, d.unit)}.`,
         ...marginLine(d),
+        ...(d.regionByDefault ? [defaultRegionLine(part)] : []),
       ];
     return [
       t`The region check of ${part} fails.`,
@@ -2327,8 +2355,11 @@ export function fixOf(c: Cause, ref?: ItemRef): Line | undefined {
       return m ? t`Narrow the search range of ${unknownName(m)}.` : undefined;
     }
     case 'statement-false':
-    case 'fails':
       return undefined;
+    // The designer chooses which requirement or decision to change. A region requirement that the
+    // sheet does not state is the engine's default, so its fix says where the sheet states one.
+    case 'fails':
+      return c.data.regionByDefault ? defaultRegionFix(regionPart(ref)) : undefined;
     case 'not-read':
       return notReadFix(c.data);
     case 'not-determined':
@@ -2524,6 +2555,8 @@ function cannotEvaluateFix(d: CannotEvaluateData, ref?: ItemRef): Line | undefin
     return t`Correct the expression that range end ${nm(d.rangeEnd.name)} sets ${nm(d.rangeEnd.param)} to.`;
   if (d.rangeEnd && d.why === 'not-defined')
     return t`Define ${nm(d.name)}, or change the expression that range end ${nm(d.rangeEnd.name)} sets ${nm(d.rangeEnd.param)} to.`;
+  if (d.region?.byDefault && d.region.missing === 'vdsat')
+    return t`Load a table that holds a column for ${nm('vdsat')}, or set ${nm('region')} of ${regionPart(ref)} to none.`;
   if (d.rangeEnd || d.region) return undefined;
   if (d.sides && (d.sides.lhs || d.sides.rhs)) {
     const undefinedNames = [d.sides.lhs, d.sides.rhs].filter((n): n is string => !!n);

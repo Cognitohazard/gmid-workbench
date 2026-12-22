@@ -47,7 +47,7 @@ import { ueffAt, demoCsvWith, importOne, withUeff } from '../import/passthrough.
 import type { DeviceTable } from '../types';
 import type { SheetDoc, SheetResult, SheetVar } from './types';
 import { notACircuit, REFS } from './library.fixtures';
-import { describe as describeItem } from './describe';
+import { describe as describeItem, lineText, standardProblems } from './describe';
 
 // The demo device characterized over drain voltage. Every sized device states its drain voltage,
 // so every document here that sizes one does — 0.6 V, unless the test is about another — and
@@ -1195,7 +1195,8 @@ describe('sweepSheet — feasibility curve', () => {
     expect(sw.x.length).toBe(21);
     expect(sw.x[0]).toBeCloseTo(6, 9); // the example's gm/ID slider spans 6..18
     expect(sw.x[20]).toBeCloseTo(18, 9);
-    expect(sw.checks.map((r) => r.id)).toEqual(doc.checks.map((r) => r.id)); // parallel, in order
+    // Parallel, in order: the authored checks, then the region check the engine adds.
+    expect(sw.checks.map((r) => r.id)).toEqual([...doc.checks.map((r) => r.id), 'region']);
 
     // V* ≈ 2/(gm/ID) falls as gm/ID rises, so the headroom margin shrinks monotonically and
     // crosses zero — the whole point of the view (the efficiency↔headroom trade made visible).
@@ -4603,8 +4604,9 @@ describe('a solve reads only a child whose own solve landed', () => {
   });
 });
 
-describe('givens region — the saturation or triode check a device declares', () => {
-  /** A device at gm/ID `gmId` with its drain at `vds`, declaring `region`. */
+describe('givens region — the region a device must operate in', () => {
+  /** A device at gm/ID `gmId` with its drain at `vds`, stating `region`, or none where it is
+   *  undefined. */
   const device = (
     region: unknown,
     vds: string,
@@ -4617,10 +4619,26 @@ describe('givens region — the saturation or triode check a device declares', (
         { name: 'I', value: 10e-6 },
         { name: 'V_d', value: Number(vds), class: 'independent', unit: 'V' },
       ],
-      givens: { L: 'L', id: 'I', gm_id: gmId, vds: 'V_d', region: region as 'saturation' },
+      givens: {
+        L: 'L',
+        id: 'I',
+        gm_id: gmId,
+        vds: 'V_d',
+        ...(region !== undefined ? { region: region as 'saturation' } : {}),
+      },
       ...extra,
     });
   const region = (res: SheetResult) => res.checks.find((c) => c.id === 'region');
+  /** What a reader is shown for the region check of the block at `path`, or of the sheet itself. */
+  const shown = (res: SheetResult, ...path: string[]) => {
+    const item = res.items?.find(
+      (i) => i.kind === 'requirement' && i.name === 'region' && i.path.join() === path.join(),
+    );
+    const text = describeItem(item!);
+    for (const l of [...text.segments, ...(text.fix ? [text.fix] : [])])
+      expect(standardProblems(l)).toEqual([]);
+    return { lines: text.lines, fix: text.fix && lineText(text.fix) };
+  };
 
   it('adds a physical check that |vds| clears vdsat, read from the sizing, and it passes in saturation', () => {
     const res = runSheet(device('saturation', '0.6'), dev);
@@ -4718,6 +4736,131 @@ describe('givens region — the saturation or triode check a device declares', (
     expect(r?.detail).toBe('the table has no vdsat column');
     expect(res.feasible).toBe(false);
     expect(res.warnings.filter((w) => w.severity === 'error')).toEqual([]);
+    expect(res.verdict?.verdict).toBe('undetermined');
+    // The side the check does have is shown, and the missing one is the one that is named.
+    expect(r?.lhsValue).toBe(0.6);
+    expect(shown(res)).toEqual({
+      lines: [
+        'The engine cannot test the region of the device of this sheet.',
+        'vdsat of the device of this sheet gives no number.',
+      ],
+      fix: undefined,
+    });
+  });
+
+  it('requires saturation of a device that states no region, exactly as one that states it', () => {
+    for (const vds of ['0.6', '0.1']) {
+      const stated = runSheet(device('saturation', vds), dev);
+      const omitted = runSheet(device(undefined, vds), dev);
+      expect(region(omitted), vds).toEqual({ ...region(stated), byDefault: true });
+      expect(omitted.verdict?.verdict, vds).toEqual(stated.verdict?.verdict);
+      expect(omitted.feasible, vds).toBe(stated.feasible);
+    }
+    expect(runSheet(device(undefined, '0.6'), dev).verdict?.verdict).toBe('feasible');
+    expect(runSheet(device(undefined, '0.1'), dev).verdict?.verdict).toBe('non-compliant');
+  });
+
+  it('says that saturation is the default where a sheet that states no region fails on it', () => {
+    const omitted = shown(runSheet(device(undefined, '0.1'), dev));
+    expect(omitted.lines[0]).toBe('The region check of the device of this sheet fails.');
+    expect(omitted.lines.at(-1)).toBe(
+      'The sheet states no region for the device of this sheet, so the engine requires saturation.',
+    );
+    expect(omitted.fix).toBe(
+      'Set region of the device of this sheet to triode or none if the design does not need saturation.',
+    );
+    // A sheet that states saturation asked for it, so nothing is said about a default.
+    const stated = shown(runSheet(device('saturation', '0.1'), dev));
+    expect(stated.lines).toEqual(omitted.lines.slice(0, -1));
+    expect(stated.fix).toBeUndefined();
+  });
+
+  it('leaves a sheet that states no region undetermined on a table with no vdsat column, with both ways out', () => {
+    const table = withoutColumns(dev, ['vdsat']);
+    const res = runSheet(device(undefined, '0.6'), table);
+    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(shown(res)).toEqual({
+      lines: [
+        'The engine cannot test the region of the device of this sheet.',
+        'vdsat of the device of this sheet gives no number.',
+        'The sheet states no region for the device of this sheet, so the engine requires saturation.',
+      ],
+      fix: 'Load a table that holds a column for vdsat, or set region of the device of this sheet to none.',
+    });
+    expect(runSheet(device('none', '0.6'), table).verdict?.verdict).toBe('feasible');
+  });
+
+  it('adds no check where the sheet states that it requires no region', () => {
+    for (const vds of ['0.6', '0.1']) {
+      const res = runSheet(device('none', vds), dev);
+      expect(region(res), vds).toBeUndefined();
+      expect(res.verdict?.verdict, vds).toBe('feasible');
+    }
+    const swept = device('none', '0.6');
+    swept.params[2] = { ...swept.params[2], min: 0.05, max: 1.2 };
+    expect(sweepSheet(swept, 'V_d', dev, 3).checks).toEqual([]);
+  });
+
+  it('adds no check to a diode-connected device, by its flag or by its wires alone', () => {
+    const params = [
+      { name: 'L', value: 0.5e-6, min: 0.2e-6, max: 1e-6 },
+      { name: 'I', value: 10e-6 },
+    ];
+    const flagged = boundDoc({ params, givens: { L: 'L', id: 'I', gm_id: '12', diode: true } });
+    const wired: SheetDoc = {
+      ...flagged,
+      formatVersion: 2,
+      givens: { L: 'L', id: 'I', gm_id: '12' },
+      nodes: { d: 'g', g: 'g', s: 'gnd', b: 'gnd' },
+      ports: ['g'],
+    };
+    for (const doc of [flagged, wired]) {
+      const res = runSheet(doc, dev);
+      expect(res.sizing?.ok).toBe(true);
+      expect(region(res)).toBeUndefined();
+      expect(res.verdict?.verdict).toBe('feasible');
+      expect(sweepSheet(doc, 'L', dev, 3).checks).toEqual([]);
+    }
+  });
+
+  it('requires saturation of a device in a block, and names the block', () => {
+    // The block's sheet is in the format before the netlist, as an embedded copy may be.
+    const child = device(undefined, '0.1');
+    const parent = boundDoc({
+      params: [],
+      givens: undefined,
+      blocks: [
+        {
+          name: 'm1',
+          doc: { ...child, formatVersion: undefined, nodes: undefined },
+        },
+      ],
+    });
+    const res = runSheet(parent, dev);
+    expect(res.verdict?.verdict).toBe('non-compliant');
+    const { lines, fix } = shown(res, 'm1');
+    expect(lines[0]).toBe('The region check of transistor m1 fails.');
+    expect(lines.at(-1)).toBe(
+      'The sheet states no region for transistor m1, so the engine requires saturation.',
+    );
+    expect(fix).toBe(
+      'Set region of transistor m1 to triode or none if the design does not need saturation.',
+    );
+  });
+
+  it('tells a range end and a sweep that leave the default region why', () => {
+    const doc = device(undefined, '0.6', '12', {
+      operatingRange: [{ name: 'low-drain', set: { V_d: '0.1' } }],
+    });
+    const res = runSheet(doc, dev);
+    expect(res.feasible).toBe(true);
+    const [end] = res.rangeEnds!;
+    expect(end.state).toBe('does-not-comply');
+    const failed = end.items!.find((i) => i.kind === 'requirement' && i.name === 'region')!;
+    expect(describeItem(failed).lines.at(-1)).toMatch(/^The sheet states no region for /);
+    doc.params[2] = { ...doc.params[2], min: 0.05, max: 1.2 };
+    const curve = sweepSheet(doc, 'V_d', dev, 5).checks.find((c) => c.id === 'region');
+    expect(curve?.marginPct.map((m) => (m ?? NaN) > 0)).toEqual([false, true, true, true, true]);
   });
 
   it('rides a sweep and a range end like an authored physical check', () => {
@@ -4746,8 +4889,10 @@ describe('givens region — the saturation or triode check a device declares', (
         .map((w) => w.message);
     expect(errors(device('saturation', '0.6'))).toEqual([]);
     expect(errors(device('triode', '0.6'))).toEqual([]);
+    expect(errors(device('none', '0.6'))).toEqual([]);
+    expect(errors(device(undefined, '0.6'))).toEqual([]);
     expect(errors(device('linear', '0.6'))).toEqual([
-      'given region must be "saturation" or "triode"',
+      'given region must be "saturation", "triode" or "none"',
     ]);
     const diode = boundDoc({
       params: [
@@ -4761,12 +4906,19 @@ describe('givens region — the saturation or triode check a device declares', (
     ]);
     // Evaluated anyway, the region reads na — a hard check that cannot be read — never a pass.
     expect(region(evaluateSheet(diode, dev))?.status).toBe('na');
-    const named = device('saturation', '0.6', '12', {
-      checks: [{ id: 'region', kind: 'advisory', lhs: '1', op: '>=', rhs: '0' }],
-    });
-    expect(errors(named)).toEqual([
-      expect.stringMatching(/^check id "region" is the id of the check/),
-    ]);
+    // `none` asks for nothing, so it is allowed where the question does not arise.
+    expect(errors({ ...diode, givens: { ...diode.givens!, region: 'none' } })).toEqual([]);
+    // The id is taken wherever the engine adds the check, stated or by default.
+    const checks: SheetDoc['checks'] = [
+      { id: 'region', kind: 'advisory', lhs: '1', op: '>=', rhs: '0' },
+    ];
+    for (const which of ['saturation', undefined])
+      expect(errors(device(which, '0.6', '12', { checks }))).toEqual([
+        expect.stringMatching(/^check id "region" is the id of the check/),
+      ]);
+    expect(errors(device('none', '0.6', '12', { checks }))).toEqual([]);
+    const { region: _region, ...plainDiode } = diode.givens!;
+    expect(errors({ ...diode, givens: plainDiode, checks })).toEqual([]);
   });
 });
 

@@ -57,7 +57,7 @@ export function paramLabelOf(doc: Pick<SheetDoc, 'params'> | undefined, name: st
 /** A check of `doc` by id (a range-end-qualified id names its own check), in the designer's
  *  words; its id where the sheet gives none or has no such check. A check inside a block is named
  *  by its path (`nmir_r.region`): its label in the block's sheet, after the block's name, and a
- *  declared region check as the region of that block. A block that only references a sheet is
+ *  region check as the region of that block. A block that only references a sheet is
  *  read through `resolve`, where the reader gives one. */
 export function checkLabelOf(
   doc: Pick<SheetDoc, 'checks'> | undefined,
