@@ -20,6 +20,7 @@
     NO_LENGTH_SWEEP,
     availabilityOf,
     missingShort,
+    widthCopies,
   } from '@gmid/mostab-core';
   import { markedNoiseLabel } from './approx';
   import Help from './Help.svelte';
@@ -491,17 +492,17 @@
     } else el.value = fieldText(sharedBias[axis] ?? 0, unit);
   }
 
-  // Finger realization of the sized W (the width-scaling caveat: realize table-derived
-  // widths as fingers of the characterization width). The count is ROUNDED, so the
-  // realized width can differ materially from the sized W at small counts — it is
-  // always shown, and copied, with its deviation.
-  const fingers = $derived.by(() => {
+  // The sized W as copies in parallel near the characterization width, the layout the SPICE
+  // export writes (widthCopies): m copies of W/m, so the total is the sized W. Each copy differs
+  // from the table width where W is not a whole multiple of it, and that deviation is shown.
+  const copies = $derived.by(() => {
     const r = sizing.result;
     const wc = device.meta.W;
     if (!r || wc === undefined || r.W / wc < 1.5) return null;
-    const nf = Math.round(r.W / wc);
-    const pct = ((nf * wc) / r.W - 1) * 100;
-    return { nf, wc, W: nf * wc, pctText: `${pct >= 0 ? '+' : '−'}${Math.abs(pct).toFixed(1)}%` };
+    const m = widthCopies(r.W, wc);
+    const each = r.W / m;
+    const pct = (each / wc - 1) * 100;
+    return { m, each, pctText: `${pct >= 0 ? '+' : '−'}${Math.abs(pct).toFixed(1)}%` };
   });
 
   // One-click handoff of the sized numbers (engineering notation, one name per line —
@@ -532,11 +533,11 @@
       line('L', `${formatEng(sizeL)}m`),
       ...Object.entries(sizingFixed).map(([k, v]) => line(k, `${formatEng(v)}${axisUnit(k)}`)),
       line('W', `${formatEng(r.W)}m`),
-      ...(fingers
+      ...(copies
         ? [
             line(
-              'fingers',
-              `${fingers.nf} x ${formatEng(fingers.wc)}m = ${formatEng(fingers.W)}m (${fingers.pctText} vs sized W)`,
+              'copies',
+              `${copies.m} x ${formatEng(copies.each)}m = ${formatEng(r.W)}m (each ${copies.pctText} vs table W)`,
             ),
           ]
         : []),
@@ -848,11 +849,12 @@
         ? 'below'
         : 'above'} the table’s ceiling of {formatQuantity(r.ceiling)} at this length.
     </p>
-    {#if fingers}
+    {#if copies}
       <dl class="sz">
-        <dt>as fingers <Help text={CONTROL_HELP.fingers} /></dt>
+        <dt>as copies <Help text={CONTROL_HELP.copies} /></dt>
         <dd>
-          {fingers.nf} × {formatQuantity(fingers.wc, 'm')} = {formatQuantity(fingers.W, 'm')} ({fingers.pctText})
+          {copies.m} × {formatQuantity(copies.each, 'm')} = {formatQuantity(r.W, 'm')} (each {copies.pctText}
+          vs table W)
         </dd>
       </dl>
     {/if}

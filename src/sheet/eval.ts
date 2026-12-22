@@ -1048,6 +1048,7 @@ function runSizing(
     ok: true,
     W: res.W,
     L,
+    W0: res.quantities.w0,
     vgs: res.vgs,
     id: res.id,
     noise: noiseSource(table.grid),

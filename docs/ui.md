@@ -487,6 +487,11 @@ quantities that you type keep the accent tint and the accent edge of `.fld.chang
 quantity shows in a solved field. To type in a solved field, you first clear one of your two
 quantities.
 
+Where the sized width is at least 1.5 table widths, the Sizer shows it as copies in parallel, in the
+same layout that the SPICE export writes: m copies of W/m, so the total is the sized width
+(`widthCopies`). The line also shows how far each copy is from the table width, because the table
+describes a device at that width.
+
 A sheet can declare a parameter as an axis-sign selector (`"convention": "axis-sign"`). The value
 is the sign of the vgs axis of the table that its devices are sized on, whatever the sheet types.
 The field then shows that sign on the sunk ground with no edge, and you cannot type there

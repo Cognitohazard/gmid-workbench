@@ -1429,14 +1429,20 @@ top sheet's ports at the voltages its wiring derives, and the sheet's figures by
 - where every sized device's table declares one process in its `# pdk:` header (`sky130` or
   `gf180mcu`, or a variant such as `sky130B`), that process's model library at the condition's
   corner and the condition's temperature, and each placement as the process calls its devices: an
-  `X` subcircuit instance with `L`, `W` and `nf=1`, in bare microns for sky130 and in `u`-suffixed
-  microns for gf180mcu, the forms the table generator's decks use (`src/sheet/spiceprocess.ts`
-  holds them). The model paths are relative to `PDK_ROOT`, the directory the open PDKs are
-  installed in; ngspice reads no environment variable in an include, so it finds them through its
+  `X` subcircuit instance with `L`, `W`, `nf=1` and `m`, in bare microns for sky130 and in
+  `u`-suffixed microns for gf180mcu, the forms the table generator's decks use
+  (`src/sheet/spiceprocess.ts` holds them). The model paths are relative to `PDK_ROOT`, the
+  directory the open PDKs are installed in; ngspice reads no environment variable in an include, so it finds them through its
   `sourcepath`, set once in `.spiceinit`: `set sourcepath = ( /path/to/PDK_ROOT )`; gf180mcu's
   sectioned library also needs `set ngbehavior=hsa` there, which the netlist says. A table that
   declares no process, or a mix of them, keeps the generic form, one `M` card with `W` and `L` in
-  micrometres, and the header says why;
+  micrometres and `m`, and the header says why;
+- each transistor as `m` copies in parallel, each near the width its table was characterized at
+  (`# W:`). The table scales its values by width as such copies do, and a single wide device does
+  not: on sky130 one 10 µm finger carries up to 1.8 times the current that the 1 µm table predicts.
+  `m` is the sized width over the table width, rounded to the nearest whole number and at least 1,
+  and each copy is the sized width over `m`, so the total is the sized width. A header line states
+  this rule;
 - the resistors, capacitors and sources as drawn, and a voltage source for each held node and port that the circuit drawn
   does not drive from both sides (an output between two drains is left to the circuit and named in
   a comment);
