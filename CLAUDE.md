@@ -1,6 +1,14 @@
 # gm/ID Workbench
 
-gm/ID Workbench is a browser platform for the design of analog circuits from device characterization tables. A simulator makes the tables one time for each process. After that, the design loop needs no simulator, and the designer uses simulation only for the final confirmation. The designer writes a design as equations and decisions about device quantities from those tables. Before the engine evaluates a design, it checks that the design is fully determined. A design can contain smaller designs, so you can build a library of analog blocks on the platform.
+gm/ID Workbench is a browser platform for the design of analog circuits from device characterization tables.
+
+Designers can already do much of analog design with hand equations, especially small-signal design. Simple hand models of a transistor do not match modern processes. So the designer writes each equation in its most general form, with quantities that a device exposes, such as gm, gds and capacitance. The designer does not expand these quantities into a device model. Their values come from lookup tables, which a simulator makes one time for each process. The designer decides what each equation includes.
+
+The designer writes a design as a sheet, which holds equations and decisions about device quantities. Before the engine evaluates a sheet, it checks that the design is fully determined. The engine then calculates the design forward, from the targets and choices of the designer to the sizes and the results. It evaluates each equation in the direction that the designer wrote it. It samples nothing at random, so each number follows from the sheet and the tables. Sometimes a value depends on itself. The designer then marks it as solved, and the engine searches a range for it. When several such values depend on one another, the engine can repeat the searches a fixed number of times.
+
+The design loop needs no simulator, and the designer uses simulation only for the final confirmation. A design can contain smaller designs, so you can build a library of analog blocks on the platform.
+
+A further aim is mostly not built. It is to prove from the equations and the device trends what a design can and cannot achieve. The designer then does not need a sweep to find out.
 
 The app also contains a gm/ID characterization viewer for data from any simulator, an expression and lookup engine, and a transistor-sizing tool. The app runs fully in the browser. It ships as a hosted static site and as one self-contained HTML file for offline or air-gapped use.
 
