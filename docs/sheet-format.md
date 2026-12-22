@@ -2475,6 +2475,91 @@ exactly — an author reading a green chip should know what it is and is not a s
   device, so the check reports the base value unchanged and passes. A green ceiling chip on a
   range end says the ceiling held at the centre, not that it was re-checked there.
 
+## Table error
+
+A device is usually read between the stored points of its table, along a smooth curve through them.
+The curve is not exact there, so each result of a sheet can be off by a small amount. The table error
+is an estimate of that amount, made from the table alone. The real error can be smaller or larger.
+The table error only adds to a result. It never changes a number, the status of a check or a verdict.
+
+### How it is estimated
+
+Take one stored point out of the table and read it back from the points around it. The difference
+from the stored value is the miss of that point. The read of a device spans a smaller gap than the
+one the missing point leaves, so only a share of the miss counts. The engine then evaluates the sized
+design on a table whose curves are all moved by their share. The change of a result is its table
+error. The widths and the lengths are held, as in a corner check, so they have no table error.
+
+For a read between two stored points that are `h` apart, at the fraction `t` of the way:
+
+- Each of the two points gives one shift, `miss * (h/w)^q * 4*t*(1 - t)`. Here `w` is the distance
+  between the two neighbours of the point that is left out. At a stored point the shift is zero.
+- `q` is 2 along `vds`, `vsb` and `vgs`. It is 1 along the length, and in the first and the last
+  interval of every axis. The first and the last point of an axis can't be left out.
+- Along the length there is a third shift, which replaces the curve with a straight line between the
+  two points.
+- A curve is drawn on the logarithm of a quantity, and its miss is taken there too. Where the column
+  changes sign, both are on the value. `gm` and `gds` are drawn through `gm/id` and `gds/gm`, so
+  each of these ratios has a miss of its own.
+- One shift moves every quantity of every device at once, so errors that cancel in the circuit
+  cancel in the estimate.
+
+The table error of a result along one axis is its largest change over the shifts of that axis. The
+axes then add. The axis `vgs` counts only where its steps are wider than 40 mV.
+
+### What a script gets (`tableErrors`)
+
+`tableErrors` takes what `runConditions` takes, for one condition. The design is sized at the base
+condition and held at the condition asked about:
+
+```js
+const [device] = groupDevices([table]);
+const [centre] = tableErrors(sheet, device, conditionKeyOf(table.id), () => undefined);
+centre.values.GBW; // { error, most }: the error in Hz, and the axis that gives most of it
+```
+
+It gives one entry for each point of the run at that condition, in the same order: the centre, then
+each range end. It can take up to eight evaluations of the sheet for each point. On the open sky130
+tables a library sheet takes between a few milliseconds and 7 seconds at one condition.
+
+| Field | Meaning |
+|-|-|
+| `rangeEnd` | The name of the range end. The centre has none. |
+| `values` | The table error of each value of the sheet, by name. A value of a block has the path of the block before it, for example `tail.id`. |
+| `checks` | The table error of each check: of the left side (`lhs`), of the right side (`rhs`) and of the `margin`. The errors of the two sides can cancel or add, so the margin has its own. |
+| `reads` | Each device that is read between two stored points of an axis: `{ device, axis, at, points }`. |
+| `gaps` | What the errors at this point leave out, and why (see [No estimate](#no-estimate)). |
+
+One table error is `{ error, most }`. `error` is in the unit of the value. `most` names the axis that
+gives most of it, and the shift of that axis. A change within the [zero-margin
+snap](#zero-margin-snap-and-the-fix-then-test-pitfall) is rounding noise, and it gives `error: 0`.
+
+`tableErrorDevice` finds the device that causes most of one error. It shifts one device at a time,
+and it names a device when less than half of the error remains without it. In a matched pair two
+large errors can cancel, and it then names none.
+
+### Which numbers are marked
+
+`tableErrorMarked` and `tableErrorMarks` say which numbers deserve a mark, by two rules:
+
+- A number is marked when its table error is over 1 % of it. For a number in dB, the error is
+  compared as the ratio it stands for, and 1 % is 0.086 dB.
+- A check is also marked when its margin is smaller than the table error of that margin
+  (`within: true`), however small the error is. The table can't decide such a check. Example: a gain
+  margin misses its limit by 0.29 % with a table error of 0.38 %.
+
+### No estimate
+
+An error that is left out is never written as zero. `gaps` names each case, with its reason in `why`:
+
+| `why` | Meaning |
+|-|-|
+| `two-points` | The `axis` of this `table` has two stored points, and the estimate needs three. The errors leave out that axis for these `devices`. |
+| `first-step` | These `devices` have a drain-source voltage between 0 and the first stored point (`step`). The estimate was not tested there, so the errors leave out `vds` for them. |
+| `no-result` | The sized design gives no result on a table shifted along this `axis`. The errors leave out that axis. |
+| `no-answer` | The point has no answer, so there is no number to estimate the error of. |
+| `no-design` | The sheet has no sized design. |
+
 ## Sweeps
 
 Two views trace a sheet across parameter ranges (both need finitely-bounded slider params):

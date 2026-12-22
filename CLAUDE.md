@@ -52,7 +52,7 @@ A UI change follows `docs/ui.md`, the list of the decisions about the user inter
 - `namespace.ts` — the canonical base quantities, the standard definitions of derived quantities, and the header aliases
 - `parse/` → `import/` — parses mostab CSV. Each import goes through one function, `importMostab`.
 - `grid/` — dense N-dimensional grid on `Float64Array`
-- `read/` — reads a table between its stored points along a smooth curve, and takes slices of it
+- `read/` — reads a table between its stored points along a smooth curve, takes slices of it, and shifts a read by its estimated error
 - `expr/` — a small expression engine on top of jsep. `derive/` — derived quantities, calculated with `expr/`
 - `lookup/` — forward lookup of an operating point, and inverse lookup from gm/ID to vgs
 - `device/` — sizing from any two given quantities, mismatch (Pelgrom), and thermal and integrated noise
