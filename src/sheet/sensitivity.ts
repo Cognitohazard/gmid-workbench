@@ -36,7 +36,7 @@ import { validateSheet } from './validate';
 import { resolvedSheet, type SheetRefIndex } from './resolve';
 import { givesValue } from './items';
 import { isComplete } from './states';
-import { outsideMessage, quantityText } from './describe';
+import { incompleteReason, outsideMessage, quantityText } from './describe';
 
 /**
  * Default perturbation, as a FRACTION of the knob's own value. A fraction rather than an
@@ -53,7 +53,8 @@ export const SENSITIVITY_REL_STEP = 1e-2;
  * the same tree the badge does. `params` names the knobs to probe (default: every 'choice'
  * param — the author's implementation knobs, which is what "what should I turn" means).
  * `absStep` supplies a step for a knob sitting at 0 with no bounded range: the engine refuses to
- * invent one, because the invented scale would set the answer.
+ * invent one, because the invented scale would set the answer. The reason such a knob gives names
+ * the fix on the sheet, a range.
  *
  * `check` names the outcome the caller actually wants ranked, and it is a COST declaration as
  * much as a filter: range ends are re-run per probe only when the named check lives on one
@@ -90,13 +91,13 @@ function select(doc: SheetDoc, names?: readonly string[]): Selected[] {
   if (!names) return choiceKnobs(doc).map((p) => ({ name: p.name, param: p }));
   return names.map((name) => {
     const p = doc.params.find((q) => q.name === name);
-    if (!p) return { name, error: `"${name}" is not a param of this sheet` };
+    if (!p) return { name, error: `The sheet has no value named ${name}.` };
     if (engineSolved(p))
       return {
         name,
         error:
-          `the engine solves "${name}" by searching its range, so its authored value is never ` +
-          `read — perturbing it measures nothing about the design`,
+          `The engine solves ${name}, so the value stored for it has no effect. Probe a choice ` +
+          `that its constraint reads.`,
       };
     return { name, param: p };
   });
@@ -118,10 +119,7 @@ function stepFor(p: SheetVar, absStep?: number): number | string {
     if (Number.isFinite(h) && h > 0) return h;
   }
   if (absStep !== undefined && Number.isFinite(absStep) && absStep > 0) return absStep;
-  return (
-    `"${p.name}" is 0 with no finite [min, max] to scale a step from — pass an absolute step ` +
-    `(opts.absStep) to say what a small move means for this choice`
-  );
+  return `${p.name} is zero and has no range, so the size of a small step is not known. Give ${p.name} a range.`;
 }
 
 /**
@@ -170,10 +168,7 @@ export function sheetSensitivities(
     r.warnings.some((w) => w.severity === 'error') ||
     validateSheet(r.doc).some((w) => w.severity === 'error')
   ) {
-    return dead(
-      'the sheet does not validate — a derivative around a structurally broken design would ' +
-        'describe nothing',
-    );
+    return dead('The sheet does not validate, so there is no design to probe.');
   }
 
   // Only a check that lives ON a point of the operating range is worth asking a point for, and then
@@ -206,13 +201,13 @@ export function sheetSensitivities(
   if (!isComplete(base)) {
     return dead(
       'The sheet does not evaluate at its own values, so there is no point to differentiate ' +
-        'around.',
+        `around. ${incompleteReason(base.items)}`,
     );
   }
   if (endBroke(base)) {
     return dead(
-      `the range end "${end}" has no check outcomes at these values, so there is nothing there ` +
-        `to differentiate`,
+      `Range end ${end} is not calculated at these values, so its checks have no slope. ` +
+        incompleteReason(base.rangeEnds?.find((e) => e.name === end)?.items, { end }),
     );
   }
   const baseChecks = treeCheckResults(base);
@@ -220,7 +215,7 @@ export function sheetSensitivities(
 
   return picked.map((s) => {
     const p = s.param;
-    if (!p) return none(s.name, NaN, s.error ?? 'this choice cannot be probed');
+    if (!p) return none(s.name, NaN, s.error ?? `The sheet has no value named ${s.name}.`);
 
     const h = stepFor(p, opts.absStep);
     if (typeof h === 'string') return none(p.name, p.value, h);
@@ -241,8 +236,8 @@ export function sheetSensitivities(
       return none(
         p.name,
         p.value,
-        `a ${h} step does not fit inside [${p.min}, ${p.max}] — the range is too narrow to ` +
-          `difference across at this step`,
+        `A step of ${quantityText(h, p.unit)} does not fit in the range of ${p.name}, from ` +
+          `${quantityText(lo, p.unit, 4)} to ${quantityText(hi, p.unit, 4)}. Widen that range.`,
       );
     }
 

@@ -5566,7 +5566,9 @@ describe('sheetSensitivities — which choice moves which margin', () => {
   it('says so when the step does not fit inside the bounds at all', () => {
     // Neither direction has room for the two probes a second-order difference needs.
     const s = sheetSensitivities(linear({ value: 1, min: 0.995, max: 1.005 }));
-    expect(s[0].error).toMatch(/too narrow to difference across/);
+    expect(s[0].error).toBe(
+      'A step of 0.01 does not fit in the range of a, from 0.995 to 1.005. Widen that range.',
+    );
     expect(s[0].checks).toEqual([]);
   });
 
@@ -5658,7 +5660,9 @@ describe('sheetSensitivities — which choice moves which margin', () => {
     // Pointed at the end that has no answer, it says so in those words — the sheet itself
     // evaluates, so "the sheet does not evaluate" would be false.
     const [hi] = sheetSensitivities(doc, undefined, undefined, { check: 'hi@node-floor' });
-    expect(hi.error).toMatch(/the range end "hi" has no check outcomes/);
+    expect(hi.error).toMatch(
+      /^Range end hi is not calculated at these values, so its checks have no slope\. ./,
+    );
   });
 
   it('probes the author choices by default and never a param the engine solves', () => {
@@ -5676,8 +5680,10 @@ describe('sheetSensitivities — which choice moves which margin', () => {
     expect(sheetSensitivities(doc).map((s) => s.param)).toEqual(['a']);
     // Asked for by name, it is still refused — with the reason, not silently.
     const asked = sheetSensitivities(doc, undefined, undefined, { params: ['e', 'ghost'] });
-    expect(asked[0].error).toMatch(/the engine solves "e"/);
-    expect(asked[1].error).toMatch(/"ghost" is not a param/);
+    expect(asked[0].error).toMatch(
+      /^The engine solves e, so the value stored for it has no effect\./,
+    );
+    expect(asked[1].error).toBe('The sheet has no value named ghost.');
     expect(asked.every((s) => s.checks.length === 0)).toBe(true);
   });
 
@@ -5689,7 +5695,9 @@ describe('sheetSensitivities — which choice moves which margin', () => {
     const unbounded = sheetSensitivities(
       linear({ value: 0, min: undefined, max: undefined }, '-1'),
     );
-    expect(unbounded[0].error).toMatch(/pass an absolute step/);
+    expect(unbounded[0].error).toBe(
+      'a is zero and has no range, so the size of a small step is not known. Give a a range.',
+    );
     expect(unbounded[0].checks).toEqual([]);
 
     const told = sheetSensitivities(

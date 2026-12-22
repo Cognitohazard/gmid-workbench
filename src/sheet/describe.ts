@@ -3272,6 +3272,15 @@ export function incompleteText(
   return why.length ? why : [finding('', [t`The evaluation did not complete.`])];
 }
 
+/** Why a run is not complete, as one paragraph: the sentences of incompleteText. */
+export const incompleteReason = (
+  items: readonly Item[] | undefined,
+  options: DescribeOptions = {},
+): string =>
+  distinctLines(incompleteText(items ?? [], options).flatMap(findingLines))
+    .map(lineText)
+    .join(' ');
+
 /** incompleteText as one string, where one is needed (a thrown error, a refusal to a script): each
  *  finding's name, then each of its lines, one to a line; empty where nothing is incomplete. */
 export const incompleteMessage = (items: readonly Item[], options: DescribeOptions = {}): string =>

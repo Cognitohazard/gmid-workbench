@@ -119,7 +119,10 @@
       else
         blocked.push({
           row,
-          why: whyText(row.error ?? `no response to ${checkText(focus.id)} was recorded`),
+          why: whyText(
+            row.error ??
+              `${checkText(focus.id)} gives no margin when ${knobText(row.param)} changes.`,
+          ),
         });
     }
     probed.sort((a, b) => b.mag - a.mag);

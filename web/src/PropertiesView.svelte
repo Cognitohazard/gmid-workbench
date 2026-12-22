@@ -53,13 +53,10 @@
     showNames ? name : (rowNames[group].get(name)?.plain ?? name);
 
   const held = $derived(view.columns.filter((c) => !c.error));
-  /** The columns some formula reads; the others are named in one sentence per device. */
+  /** The columns some row moves with, or has no number for; the others, where every row stays
+   *  exactly where it was, are named in one sentence per device. */
   const read = $derived(
-    held.filter(
-      (c) =>
-        c.results.some((r) => r.relPerPct !== 0 && r.relPerPct !== undefined) ||
-        c.checks.some((r) => r.relPerPct !== 0 && r.relPerPct !== undefined),
-    ),
+    held.filter((c) => [...c.results, ...c.checks].some((r) => r.relPerPct !== 0)),
   );
   /** Column groups by device, in tree order. */
   const groups = $derived.by(() => {
@@ -71,7 +68,7 @@
     }
     return out;
   });
-  /** One sentence per device listing what nothing reads, what its table lacks, or that one sizing
+  /** One sentence per device listing what nothing moves with, what its table lacks, or that one sizing
    *  stands in several places. */
   /** A column key as the notes write it: its symbol, or the scripting name the toggle shows. */
   const keyHtml = (k: string): string => (showNames ? `<code>${escapeHtml(k)}</code>` : qLabel(k));
@@ -79,7 +76,7 @@
     const ks = keys.map(keyHtml);
     return ks.length > 1 ? `${ks.slice(0, -1).join(', ')} ${last} ${ks[ks.length - 1]}` : ks[0];
   };
-  /** The notes under the table, as markup: what no formula reads, per device; what the tables
+  /** The notes under the table, as markup: what no row moves with, per device; what the tables
    *  lack, one line for every device that lacks the same columns; what could not be read; and one
    *  sizing that stands in several places. */
   const notes = $derived.by(() => {
@@ -90,10 +87,10 @@
     for (const d of devices) {
       const of = view.columns.filter((c) => c.device === d);
       const unread = of.filter((c) => !c.error && !read.includes(c)).map((c) => c.key);
-      const missing = of.filter((c) => c.error?.includes('holds no')).map((c) => c.key);
-      const broken = of.filter((c) => c.error && !c.error.includes('holds no'));
+      const missing = of.filter((c) => c.notInTable).map((c) => c.key);
+      const broken = of.filter((c) => c.error && !c.notInTable);
       const who = escapeHtml(deviceWords(d));
-      if (unread.length) out.push(`No formula reads ${listHtml(unread, 'or')} of ${who}.`);
+      if (unread.length) out.push(`Nothing here moves with ${listHtml(unread, 'or')} of ${who}.`);
       if (missing.length) {
         const key = missing.join(' ');
         lacking[key] = [...(lacking[key] ?? []), deviceWords(d)];
@@ -127,7 +124,8 @@
     what: string,
   ): { text: string; why: string; zero: boolean } {
     const of = `${showNames ? c.key : qPlain(c.key)} of ${deviceWords(c.device)}`;
-    if (row?.relPerPct === 0) return { text: '·', why: `${what} does not read ${of}.`, zero: true };
+    if (row?.relPerPct === 0)
+      return { text: '·', why: `${what} does not move with ${of}.`, zero: true };
     if (row?.relPerPct !== undefined)
       return {
         text: signed(row.relPerPct),
@@ -174,8 +172,8 @@
     This view reads the sheet’s formulas. It does not size or solve the circuit again, so it is not
     what the hardware does when a property changes: a real change of gds moves the operating point,
     and that is not in these numbers. Each cell gives how many percent a result moves when that one
-    property of that one device is 1&nbsp;% larger; a dot marks a formula that does not read it. A
-    requirement’s cell is for its left side, and a cell marked R is for its right side, where only
+    property of that one device is 1&nbsp;% larger; a dot marks a result that does not move with it.
+    A requirement’s cell is for its left side, and a cell marked R is for its right side, where only
     that side moves.
   </p>
   {#if view.error}
@@ -269,7 +267,9 @@
         </table>
       </div>
     {:else}
-      <p class="snote">No formula on this sheet reads a small-signal property of any device.</p>
+      <p class="snote">
+        No result or requirement of this sheet moves with a small-signal property of any device.
+      </p>
     {/if}
     {#each notes as n}<p class="snote" data-note>{@html n}</p>{/each}
   {/if}

@@ -302,11 +302,29 @@
       ),
     ].join('\n'),
   );
-  /** The error from a job that could not run at all, shown with the warnings. */
-  let evalError = $state<string | null>(null);
-  const failed = (e: string): void => {
-    evalError = `evaluation failed: ${e}`;
+  /** What each kind of job gives, as the subject of a sentence. */
+  const JOB_WORDS: Record<JobKind, string> = {
+    run: 'The evaluation of this sheet',
+    sweep: 'The sweep',
+    sweep2: 'The map',
+    sens: 'The sensitivity readout',
+    props: 'The readout of the device properties',
   };
+  /** The jobs that stopped before they gave an answer, each as the sentences shown with the
+   *  warnings. An entry stays until a job of its kind answers, or is no longer asked for. */
+  let jobErrors = $state.raw<Partial<Record<JobKind, string>>>({});
+  const failed = (kind: JobKind, e: string): void => {
+    jobErrors = {
+      ...jobErrors,
+      [kind]: `${JOB_WORDS[kind]} stopped on an error in the app. Change a value, or reload the page, to run it again. The error reads “${e}”.`,
+    };
+  };
+  const answered = (kind: JobKind): void =>
+    untrack(() => {
+      if (!(kind in jobErrors)) return;
+      const { [kind]: _over, ...rest } = jobErrors;
+      jobErrors = rest;
+    });
   /** Used by every evaluation below: request `job` and pass its answer to `answer`, with the
    *  request it answers — what each site reads to tell whether the answer still belongs on screen.
    *  `about` is what the request is about beyond its job (see SheetEvaluator.request). When there is
@@ -319,14 +337,18 @@
   ): void {
     if (!job || !primary || refusal) {
       evaluator.cancel(kind);
+      answered(kind);
       answer(null);
       return;
     }
     evaluator.request(
       job,
       { bench, primary, refs, about },
-      (result, answered) => answer({ result, answered }),
-      failed,
+      (result, from) => {
+        answered(kind);
+        answer({ result, answered: from });
+      },
+      (e) => failed(kind, e),
     );
   }
 
@@ -420,7 +442,7 @@
   // Onboarding hints lead the same list the diagnostics land in — they are the likeliest cause of
   // the diagnostics below them, and they already name the remedy.
   const warnLines = $derived.by((): string[] => [
-    ...(evalError ? [evalError] : []),
+    ...Object.values(jobErrors),
     ...signHints,
     ...shownWarnings,
   ]);
@@ -612,7 +634,6 @@
         : undefined,
       (r) => {
         runsAnswer = r && { runs: r.result, answered: r.answered };
-        if (r) evalError = null;
       },
       asking,
     );
@@ -1892,13 +1913,14 @@
       },
       // The design the readout is about: the snapshot is shown while it is the one on screen.
       { bench, primary, refs, about: { doc, dev, focus } },
-      (rows, answered) => {
+      (rows, from) => {
         sensFor = null;
-        snap = { ...answered.about, rows: rows ?? [] };
+        answered('sens');
+        snap = { ...from.about, rows: rows ?? [] };
       },
       (e) => {
         sensFor = null;
-        failed(e);
+        failed('sens', e);
       },
     );
   }
@@ -1942,13 +1964,14 @@
     evaluator.request(
       { kind: 'props', doc, at: refKey, settings: solver },
       { bench, primary, refs, about: { doc, dev } },
-      (view, answered) => {
+      (view, from) => {
         propsFor = null;
-        if (view) propsSnap = { ...answered.about, view };
+        answered('props');
+        if (view) propsSnap = { ...from.about, view };
       },
       (e) => {
         propsFor = null;
-        failed(e);
+        failed('props', e);
       },
     );
   }

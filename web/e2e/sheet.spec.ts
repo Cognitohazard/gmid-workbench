@@ -1799,6 +1799,44 @@ test('design sheet: where no worker can be started, the sheet is evaluated on th
   expect(errors).toEqual([]);
 });
 
+test('design sheet: a sweep that stops on an error is named, and the message goes when it runs', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    // The first sweep a worker is asked for stops it, as running out of memory does.
+    const Real = window.Worker;
+    let stops = 1;
+    window.Worker = class extends Real {
+      postMessage(m: unknown, ...rest: unknown[]): void {
+        if ((m as { job?: { kind?: string } }).job?.kind === 'sweep' && stops-- > 0)
+          this.dispatchEvent(new ErrorEvent('error', { message: 'out of memory' }));
+        else (super.postMessage as (...a: unknown[]) => void)(m, ...rest);
+      }
+    };
+  });
+
+  await page.goto('/');
+  await loadDemo(page);
+  await addSheet(page);
+  const sp = page.locator('.grid .panel').last();
+  await pickSheet(sp, '5T OTA');
+  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', /./);
+  await expect(sp.locator('[data-busy]')).toHaveCount(0);
+  await sheetTab(sp, 'sweep');
+  await sp.locator('.swsel select').selectOption('gm_id_in');
+  const said = sp.getByText(
+    'The sweep stopped on an error in the app. Change a value, or reload the page, to run it ' +
+      'again. The error reads “out of memory”.',
+  );
+  await expect(said).toBeVisible();
+  // The verdict is another job's answer, and stands.
+  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', /./);
+
+  await sp.locator('.swsel select').selectOption('CM_dc');
+  await expect(sp.locator('.pchart canvas')).toBeVisible({ timeout: 60_000 });
+  await expect(said).toHaveCount(0);
+});
+
 test('operating range: a range end that was not run reads as a question nobody asked, not a failure', async ({
   page,
 }) => {
