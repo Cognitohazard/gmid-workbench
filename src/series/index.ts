@@ -7,6 +7,7 @@
 import type { DeviceTable, Grid } from '../types';
 import { conditionOf } from '../condition';
 import { orient, interp1, offHull } from '../grid';
+import { isFold, orientBias } from '../lookup';
 import { fineGrid, sliceGrid } from '../read';
 import type { Oriented } from '../grid';
 import {
@@ -28,6 +29,12 @@ export const constantXText = (xExpr: string, sweepName: string): string =>
  *  there that is zero, where one is. */
 export const notDrawnText = (n: number, of: number, yExpr: string, zero?: string): string =>
   `${n} of ${of} points are not drawn: ${yExpr} has no value there${zero ? ` (${zero} is 0)` : ''}`;
+
+/** What a chart against gm/ID or V* draws where the table's gm/ID turns back toward weak inversion:
+ *  on how many of its curves that is. */
+export const foldedText = (n: number, of: number): string =>
+  `${of === 1 ? 'gm/ID' : `On ${n} of ${of} curves, gm/ID`} falls and rises again toward weak ` +
+  `inversion. Where several VGS give the same X, the curve shows the one nearest strong inversion.`;
 
 /** Why a chart is drawn on a linear scale where a logarithmic one was asked: how many values are
  *  zero or negative. */
@@ -201,6 +208,7 @@ export function familyCurvesXY(
   let total = 0;
   let dropped = 0;
   let points = 0;
+  let folded = 0;
   // The side that gave no number first, and a column it reads that is zero there.
   let missingSide: string | undefined;
   let zeroAt: string | undefined;
@@ -230,7 +238,10 @@ export function familyCurvesXY(
           : (yOk ? readX : readY).find((n) => g.quantities.get(n)?.[i] === 0);
       }
     }
-    return orient(xs, ys);
+    if (sweepName !== 'vgs') return orient(xs, ys);
+    const o = orientBias(g, xExpr, xs, ys);
+    if (o.folds?.some(isFold)) folded++;
+    return o;
   };
 
   let famValues: Float64Array;
@@ -288,6 +299,7 @@ export function familyCurvesXY(
       ? `X (${xExpr}) varies only ${percentOf(relSpan * 100)} along the ${sweepName} sweep — nearly constant, so curves pile up. Sweep an axis X varies with (e.g. vgs).`
       : '',
     dropped ? notDrawnText(dropped, total, missingSide ?? yExpr, zeroAt) : '',
+    folded ? foldedText(folded, curves.length) : '',
   ]
     .filter(Boolean)
     .join(' · ');
@@ -638,7 +650,8 @@ export function invertX(
   const slice = fineGrid(sliceGrid(grid, at));
   const sweepVals = slice.axes.find((a) => a.name === sweepName)?.values ?? sweepAxis.values;
   const xs = evalColumn(slice, compileExpr(xExpr), metaScalars(table.meta));
-  const o = orient(xs, sweepVals); // ascending by X; ny = matching sweep coordinate
+  // Ascending by X; ny = matching sweep coordinate.
+  const o = sweepName === 'vgs' ? orientBias(slice, xExpr, xs, sweepVals) : orient(xs, sweepVals);
   const v = interp1(o.nx, o.ny, xValue);
   return Number.isFinite(v) ? v : null;
 }

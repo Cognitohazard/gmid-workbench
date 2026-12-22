@@ -14,7 +14,8 @@ import {
 } from './index';
 import { generateDemoDevice, signedMirrorDemo } from '../demo';
 import { interp1 } from '../grid';
-import { lookup } from '../lookup';
+import { lookup, lookupByGmId } from '../lookup';
+import { foldedDemo } from '../lookup/fold.fixtures';
 import { UT } from '../constants';
 
 describe('familyCurves', () => {
@@ -264,6 +265,29 @@ describe('familyCurvesXY (X as an expression, parametric in a sweep)', () => {
     expect(subsample(f, 1, [])).toEqual([0]);
     expect(subsample(f, 1, [0.5])).toEqual([50]);
     expect(subsample(f, 1).every(Number.isInteger)).toBe(true);
+  });
+
+  it('draws and inverts one gm/ID at the gate voltage nearest strong inversion', () => {
+    const folded = foldedDemo();
+    const L = lAxis.values[0];
+    for (const [x, y] of [
+      ['gm_id', 'id_w'],
+      ['gm/id', 'id/w'],
+      ['vstar', 'id_w'],
+    ]) {
+      const fc = familyCurvesXY(folded, x, y, 'vgs', 'l');
+      expect(fc.degenerate).toBe(false);
+      expect(fc.warning).toMatch(/^On 4 of 4 curves, gm\/ID falls and rises again/);
+      // The current density runs one way along X, with no point from the far side of the fold.
+      const line = Array.from(fc.lines[0]).filter(Number.isFinite);
+      const way = x === 'vstar' ? 1 : -1;
+      for (let j = 1; j < line.length; j++)
+        expect(way * (line[j] - line[j - 1])).toBeGreaterThan(0);
+    }
+    // The cursor reads the point the sizer sizes at.
+    const at = lookupByGmId(folded, 20, L).at.vgs;
+    expect(invertX(folded, 'gm_id', 20, 'vgs', { l: L })).toBeCloseTo(at, 9);
+    expect(familyCurvesXY(dev, 'gm_id', 'id_w', 'vgs', 'l').warning).toBe('');
   });
 
   it('invertX recovers the sweep coordinate where X hits a value (gm/ID → vgs)', () => {

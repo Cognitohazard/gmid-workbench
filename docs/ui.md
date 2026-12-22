@@ -533,6 +533,11 @@ whose buttons are on. If a table that you tick has no curve at those values, a n
 colour scale and the sample draw only the table that the bench reads, and a note then says that the
 overlay is hidden.
 
+A chart against gm/ID or V\* draws one value for each X. Where a table gives one gm/ID at several
+gate voltages, the curve shows the one nearest strong inversion, and the cursor reads the same point.
+It is the point that the Sizer uses. The curve then drops steeply past the first peak of gm/ID. A note
+under the chart says on how many of its curves this is (`foldedText` in `src/series/index.ts`).
+
 A row of controls above the charts shows only in the Viewer (`.viewbar` in `App.svelte`). It holds
 the device selector, the source details, the bias fields, the sweep and a Charts menu with the tabs
 and the panels. The Sizer has no such row, because its own bias fields set the bias that the sizing

@@ -579,6 +579,30 @@ test('near-constant X (gm/ID swept over L) draws with a non-fatal warning', asyn
   await expect(p0.locator('canvas')).toBeVisible(); // non-fatal — the chart still draws
 });
 
+test('one gm/ID at several gate voltages: the Sizer and the charts say which one they read', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.locator('.load input[type=file]').setInputFiles('e2e/fixtures/demo-folded.mostab.csv');
+  await confirmImport(page);
+  await expect(page.locator('.grid .panel').first().locator('.pwarn')).toContainText(
+    'On 4 of 4 curves, gm/ID falls and rises again',
+  );
+
+  await page.locator('[data-view="sizer"]').click();
+  const sizer = page.locator('aside.sizer');
+  const gmId = sizer.locator('[data-bind="gm_id"] input');
+  const warns = sizer.locator('.warns').first();
+  await gmId.fill('20');
+  await sizer.locator('[data-bind="id"] input').fill('10u');
+  await expect(warns).toContainText('at 3 gate voltages');
+  await expect(warns).toContainText('the nearest to strong inversion');
+  await gmId.fill('25');
+  await expect(warns).toContainText('times as wide');
+  await gmId.fill('12');
+  await expect(sizer.locator('.warns').filter({ hasText: 'gate voltages' })).toHaveCount(0);
+});
+
 test('a panel that does not fan L exposes an L bias slider (no silent first-L bias)', async ({
   page,
 }) => {

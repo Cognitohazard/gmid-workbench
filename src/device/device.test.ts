@@ -9,6 +9,7 @@ import {
   integratedNoise,
 } from './index';
 import { lookup } from '../lookup';
+import { foldedDemo } from '../lookup/fold.fixtures';
 import { fixTable } from '../series';
 import { makeGrid } from '../grid';
 import { sliceGrid } from '../read';
@@ -1053,5 +1054,39 @@ describe('sizeDevice — a bound gate-source voltage', () => {
     expect(pRes.W).toBeCloseTo(nRes.W, 12);
     expect(pRes.gm_id).toBeCloseTo(nRes.gm_id, 12);
     expect(pRes.warnings).toEqual([]);
+  });
+});
+
+describe('sizeDevice where one gm/ID has several gate voltages', () => {
+  const table = foldedDemo();
+  const L = table.grid.axes[0].values[0];
+  const id = 1e-5;
+
+  it('sizes from the one nearest strong inversion, however gm/ID is given, and says so', () => {
+    const at = sizeDevice({ table, L, id, gm_id: 20 });
+    expect(at.warnings.join()).toMatch(/at 3 gate voltages.*the nearest to strong inversion/);
+    for (const q of [{ gm: 20 * id }, { vstar: 2 / 20 }]) {
+      const r = sizeDevice({ table, L, id, ...q });
+      expect(r.W / at.W).toBeCloseTo(1, 2);
+      expect(r.warnings).toEqual(at.warnings);
+    }
+    // The width grows smoothly with gm/ID up to where gm/ID turns back, near 22.5 1/V.
+    let before = sizeDevice({ table, L, id, gm_id: 15 }).W;
+    for (let g = 15.25; g < 22.5; g += 0.25) {
+      const { W } = sizeDevice({ table, L, id, gm_id: g });
+      expect(W / before).toBeGreaterThan(1);
+      expect(W / before).toBeLessThan(1.2);
+      before = W;
+    }
+  });
+
+  it('says so of a device placed there by another quantity, and calls no point the nearest', () => {
+    for (const q of [{ vgs: 0.33 }, { id: lookup(table, { l: L, vgs: 0.33 }).values.id }]) {
+      const r = sizeDevice({ table, L, W: table.meta.W!, ...q });
+      expect(r.warnings).toHaveLength(1);
+      expect(r.warnings[0]).toMatch(/at 3 gate voltages.*This device is at 330\u00a0mV\.$/);
+    }
+    // A device in deeper weak inversion that no gm/ID placed there has one bias point.
+    expect(sizeDevice({ table, L, W: table.meta.W!, vgs: 0.1 }).warnings).toEqual([]);
   });
 });

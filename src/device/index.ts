@@ -12,6 +12,7 @@ import {
   SizingQuantityError,
 } from '../types';
 import {
+  foldNote,
   gmIdCeiling,
   lookup,
   lookupByGmId,
@@ -426,6 +427,11 @@ export function sizeDevice(q: SizeQuery): SizeResult {
   const ceiling = gmIdCeiling(q.table, L);
   const feasible = gm_id <= ceiling;
   const vgs = point.vgs;
+  // A device where the table gives one gm/ID at several gate voltages is said to be there, however
+  // it was sized: the pair that placed it on its gm/ID is a gm/ID, a V*, or a gm and an ID.
+  const byGmId = selector === 'gm_id' || selector === 'vstar' || (!selector && q.W === undefined);
+  const fold = foldNote(q.table, L, vgs, gm_id, byGmId);
+  if (fold) warnings.push(fold);
   const id_w = point.id / Wchar; // current per unit width [A/m], width-invariant
 
   // Rescale the operating point from the characterization width to the sized width

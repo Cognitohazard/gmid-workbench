@@ -245,6 +245,21 @@ A gate voltage outside the table's swept range is **a read beyond the table**, t
 out-of-range `L`, and so is an `ft` or `gm/ID` the inversion cannot reach on the slice: the device
 is not sized (see [A read beyond the table](#a-read-beyond-the-table)).
 
+Some tables give one `gm/ID` at several gate voltages. From strong inversion, `gm/ID` rises, falls a
+little, and then rises again toward weak inversion. The sky130 `pfet_01v8` does this at short
+lengths. A device sized by `gm_id`, by `vstar`, or by `gm` and `id` then sits at the gate voltage
+nearest strong inversion. That point carries the most current, so it gives the smallest width.
+
+The device carries a warning in two cases:
+
+- Its `gm/ID` is one that several gate voltages give. The warning lists them and names the one that
+  the device sits at. A device sized by any other pair gets this warning too.
+- Its `gm/ID` is above the first peak. Only a far smaller current gives that `gm/ID`, so the warning
+  says how many times wider the device is than one at the peak.
+
+A fall of 0.5 % or less gives no warning. A `gm/ID` that falls toward the end of the sweep and never
+passes its peak again gives none either, because leakage does that in a valid table.
+
 So legal givens are:
 
 - one operating-point quantity + one size quantity — e.g. `ft` + `id`, the classic
