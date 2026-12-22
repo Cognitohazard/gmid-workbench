@@ -220,6 +220,9 @@ test('picker: where two tables claim the nominal condition, the blocked search s
   await expect(pk.locator('[data-blocked="nominal"]')).toContainText(twice);
   const go = pk.locator('.go .pbtn');
   await expect(go).toHaveAttribute('aria-disabled', 'true');
+  // The panel gives the device, the condition and the fix, so the button gives only the reason.
   const why = await go.getAttribute('aria-describedby');
-  await expect(page.locator(`[id="${why}"]`)).toContainText(twice);
+  await expect(page.locator(`[id="${why}"]`)).toHaveText(
+    'more than one table claims the nominal condition',
+  );
 });
