@@ -3263,7 +3263,7 @@ export interface EvaluateOptions {
   operatingPoint?: boolean;
   /** Solved params imposed at given values, so the evaluation is one pass with no search: by name for
    *  the top sheet's own, by block path for a block's (`amp.V_x`, see childPath). An imposed param is
-   *  not an unknown; it takes the value as an authored one would. Pinning every solved value of a
+   *  not an unknown; it takes the value as an authored one would. Imposing every solved value of a
    *  result (see solvedValuesIn) holds that design while something else is moved. */
   imposed?: Readonly<Record<string, number>>;
   /** One small-signal property of one device taken `factor` times larger, everything else about
@@ -3497,7 +3497,7 @@ function withImposedMarks(doc: SheetDoc, res: SheetResult, held: readonly string
 const BALANCE_TOL_REL = 1e-6;
 
 /** The finished run with each of the doc's `hold` expressions evaluated against it (see
- *  SheetResult.held). One that does not evaluate fails the run: a fixed-hardware run would have
+ *  SheetResult.holdValues). One that does not evaluate fails the run: a corner check would have
  *  nothing to hold it at. So does a current balance (a hold that reads a device's current, see
  *  balancedBy) that is not zero here: held at whatever it read, it would carry an offset between
  *  the two currents to every condition the design is asked about, and the declaration that the
@@ -6519,7 +6519,7 @@ const unrunEnd = (
 });
 
 /**
- * What one evaluation of a HELD design amounts to, as an answer to "does it still work here":
+ * What one evaluation of a SIZED design in a corner check amounts to, as an answer to "does it still work here":
  * the classification every compliance point shares, whether "here" is a range end or another
  * process condition.
  *

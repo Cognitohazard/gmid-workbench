@@ -50,8 +50,8 @@ import { solvedRelation } from './validate';
 import { resolvedSheet, type SheetRefIndex } from './resolve';
 import { structuralDiodes } from './nodes';
 
-/** Which design the graph describes: the one sized at the design point, or that design held at
- *  its geometry and re-biased (the form a range end or another process condition evaluates). */
+/** Which design the graph describes: the one sized at the design point, or the sized design in a
+ *  corner check, kept at its geometry and re-biased at a range end or another condition. */
 export type StructureMode = 'size' | 'verify';
 
 export type UnknownKind = 'param' | 'equation' | 'device';
@@ -553,7 +553,7 @@ function algebra(b: Builder, lv: Level): void {
  * the operating point, so the gate voltage reads it and the bias; the width reads the extensive
  * given at that point; every other quantity reads the gate voltage and the bias, and the width
  * too when it scales with the width. In verify mode the givens are first rewritten the way a
- * fixed-hardware run rewrites them (see cornerCheckDoc): the geometry fixed, the operating-point
+ * corner check rewrites them (see cornerCheckDoc): the geometry fixed, the operating-point
  * target dropped, a tied gate or an authored current kept, a current nobody authored fixed.
  */
 function device(b: Builder, lv: Level): void {

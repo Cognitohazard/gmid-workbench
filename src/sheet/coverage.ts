@@ -209,7 +209,7 @@ export function cornerCheckDoc(doc: SheetDoc, base: SizingTree): SizedHardware {
 }
 
 /**
- * The document a fixed-hardware run of `doc` would evaluate, in SHAPE only: every device's givens
+ * The document a corner check of `doc` would evaluate, in SHAPE only: every device's givens
  * and every `hold` rewritten exactly as cornerCheckDoc rewrites them, against placeholder numbers.
  * For asking a structural question of that document before any run exists — validation reads it
  * to check that a current balance's param reaches a current in a corner check. Not for
@@ -339,7 +339,7 @@ function holdGivens(
   if (!report?.ok) return b;
   // Dropped by key rather than by a written-out list of fields: OPERATING_POINT_KEYS is derived
   // from the device module's own selector list, so a selector added to the namespace is dropped
-  // here automatically instead of surviving into a fixed-hardware run because a hand-copied list
+  // here automatically instead of surviving into a corner check because a hand-copied list
   // went stale.
   const out: SheetGivens = { ...b };
   for (const k of OPERATING_POINT_KEYS) delete out[k];

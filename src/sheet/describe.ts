@@ -1009,7 +1009,7 @@ function proofReasonLines(d: SearchData, r: ProofReason): Line[] {
     case 'unknown-name':
       return [t`The engine cannot follow ${nm(r.name)}.`];
     case 'hold':
-      return [t`The engine does not check the direction of an imposed value.`];
+      return [t`The engine does not check the direction of a value that a hold sets.`];
     case 'range':
       return [t`The search did not cover the whole physical range of ${U}.`];
     case 'group':

@@ -123,7 +123,7 @@ A sheet is one JSON object (the GUI edits and persists it verbatim). Its fields:
 | `nodes` | object, list, or `"none"`, optional | The nodes the sheet's own device sits on, or `"none"` for a sheet that is not a circuit (see [Wiring](#wiring-nodes-levels)). |
 | `levels` | object, optional | The nodes the sheet holds, each at the voltage an expression gives it (see [Node voltages the sheet holds](#voltages-the-sheet-imposes-levels)). |
 | `elements`, `ports`, `analyses` | optional | Components other than transistors (resistors, capacitors, ideal sources), the nodes a parent may connect, and small-signal analyses: accepted and shape-checked, not yet read (see [Components, ports and analyses](#components-ports-and-analyses)). |
-| `feedback` | object, optional | The imposed nodes a feedback loop outside the sheet holds, each with the port that loop drives (see [Feedback outside the sheet](#feedback-outside-the-sheet-feedback)). Read by the SPICE export. |
+| `feedback` | object, optional | The nodes with an imposed voltage that a feedback loop outside the sheet holds, each with the port that loop drives (see [Feedback outside the sheet](#feedback-outside-the-sheet-feedback)). Read by the SPICE export. |
 
 Evaluation runs in one pass: seed the params, compose any children, size the device, evaluate
 the equations in order, then run the checks. Everything a check or an equation can reference —
@@ -1183,7 +1183,7 @@ propagates what they determine in one pass; it never solves for a value that wou
 
 - **Blocks and loops.** The relations split into blocks — the parts that stay connected when any
   one node is removed; the split is unique, so it depends on nothing but the netlist. In each
-  block a spanning tree is grown from the block's first imposed node (by name), taking relations in a
+  block a spanning tree is grown from the block's first node with an imposed voltage (by name), taking relations in a
   fixed canonical order — the two nodes, the kind, then the device and terminal pair — so the
   verdict never depends on the order anything was written in. Each relation the tree leaves out
   closes a loop, which has a [residual](terms.md#residual).
@@ -1195,10 +1195,10 @@ propagates what they determine in one pass; it never solves for a value that wou
   closes, a voltage read along another path can differ by more than 10 mV; each derived voltage is
   reported
   with the relations it was derived along.
-- **Node voltages.** An imposed node is always reported at its imposed voltage. Every other node
-  is derived from the first imposed node (by name) that reaches it through blocks that close. A node a
-  imposed node reaches only through a block that does not close is [tainted](terms.md#tainted-node)
-  and given no value. A group of nodes that no imposed node reaches is a
+- **Node voltages.** A node with an imposed voltage is always reported at its imposed voltage. Every other node
+  is derived from the first node with an imposed voltage (by name) that reaches it through blocks that close. A node that
+  a node with an imposed voltage reaches only through a block that does not close is [tainted](terms.md#tainted-node)
+  and given no value. A group of nodes that no node with an imposed voltage reaches is a
   [floating](terms.md#floating-node) group.
 - **Currents.** At every node a drain or source terminal sits on, the check sums the currents
   flowing into the node — an n device draws its current in at the drain and returns it at the
@@ -1208,7 +1208,7 @@ propagates what they determine in one pass; it never solves for a value that wou
   tolerance; below it is what interpolation between table nodes cannot resolve) is raised: a
   current with nowhere to go, or one current given to two
   devices, as when one drawn input transistor carries half a tail current whose other half no device
-  draws. At an imposed node the sum is what the ideal source holding it supplies. Where currents arrive
+  draws. At a node with an imposed voltage the sum is what the ideal source that imposes it supplies. Where currents arrive
   and leave — an output the application holds — a sum past 0.1 % is raised as "an ideal source
   supplies X A": the devices do not agree on the current there, and holding the node hides it.
   Where every current flows the same way — a supply rail, ground — the sum is the supply current,
@@ -1248,7 +1248,7 @@ contradicts — are errors.
 The result carries the check as `nodes`: `state` (`checked-clean`, `checked-with-findings`,
 `not-applicable` for `"nodes": "none"`, or `not-evaluated`, below), every derived node voltage with
 its path, the tainted and floating nodes, each block that did not close with its residuals, the rank
-counts and their constraints, every current sum (at an imposed node where every current flows one way, with the current its source
+counts and their constraints, every current sum (at a node with an imposed voltage where every current flows one way, with the current its source
 delivers as `delivered`),
 and the placement verdicts. A composed child whose
 wiring joins its parent's is covered by the parent's report; one that runs its own check (its parent
@@ -1443,13 +1443,13 @@ top sheet's ports at the voltages its wiring derives, and the sheet's figures by
   `m` is the sized width over the table width, rounded to the nearest whole number and at least 1,
   and each copy is the sized width over `m`, so the total is the sized width. A header line states
   this rule;
-- the resistors, capacitors and sources as drawn, and a voltage source for each imposed node and port that the circuit drawn
+- the resistors, capacitors and sources as drawn, and a voltage source for each node with an imposed voltage and each port that the circuit drawn
   does not drive from both sides (an output between two drains is left to the circuit and named in
   a comment);
 - for each node the sheet's `feedback` names, a loop that holds it at its voltage at DC and opens at
   AC: the port it names sits at its own voltage plus a gain of 1000 times the node's departure from
   its voltage, read through a 1 TH inductor and a 1 TF capacitor. A comment says it is the sheet's
-  assumption. An imposed node the circuit balances that names no loop is a comment saying the run needs
+  assumption. A node with an imposed voltage the circuit balances that names no loop is a comment saying the run needs
   one;
 - `AC 1` on the one port left to drive, `.op`, an AC sweep from 1 Hz to 10 GHz, and a control
   block that runs them, prints the operating point and, with a loop, the gain at 1 Hz and the
@@ -1708,7 +1708,7 @@ A solved parameter that is a node voltage — a tail node, a cascode's source, a
 be searched over the range the wiring puts that node in, where the wiring can read one. Its
 `min` and `max` are searched first, as written; where they hold no root the circuit allows — none at
 all, or only one outside the wiring's range — the search runs over the whole wiring range. The parameter is a node voltage when the wiring states that node's voltage,
-along some path of relations from `gnd` or an imposed node, as exactly the parameter: the input pair's
+along some path of relations from `gnd` or a node with an imposed voltage, as exactly the parameter: the input pair's
 source whose body bias is `V_tail` on a grounded body, a diode's drain whose drain-source voltage
 from the supply is `VDD - V_nmir`. The relations are the wiring check's own (a device's gate, drain
 and body voltage above its source, an imposed voltage, a voltage source), read from the netlist
@@ -2632,7 +2632,7 @@ silently repairs one.
     not a circuit says `"nodes": "none"`. A diode connection is the gate on the drain node; two
     devices on a shared gate are on one node, not two nodes typed at one voltage. Backstop: the
     wiring check reports every loop the netlist closes that does not close within 10 mV, with both
-    claims, every node no imposed node reaches, and every current sum that does not balance (see
+    claims, every node no node with an imposed voltage reaches, and every current sum that does not balance (see
     [Wiring](#wiring-nodes-levels)); a sheet that names no wiring and does not say `"none"` is
     refused (see [Every sheet names its wiring](#every-sheet-names-its-wiring)).
 

@@ -132,7 +132,7 @@ export interface SheetVar {
    * several params; ones that depend on each other are settled by repeating the one-unknown
    * searches a fixed number of times (see searchOrder in structure.ts, and SOLVE_SWEEPS in eval.ts).
    *
-   * `held` is set by the engine, never authored: it marks the constraint a fixed-hardware run
+   * `held` is set by the engine, never authored: it marks the constraint a corner check
    * generates from a `hold` (see below), and validation refuses a document that writes it.
    */
   designConstraint?: { lhs: string; rhs: string; held?: boolean };
@@ -143,8 +143,8 @@ export interface SheetVar {
    *
    * At the nominal run the param is an ordinary input: it keeps its typed value, it can be edited
    * and swept, and the engine reports what the held expression evaluates to (the gate bias the
-   * design needs; see SheetResult.held). In every corner check — a range end's
-   * fixed-hardware run — the roles swap: the expression is held at that nominal value and the
+   * design needs; see SheetResult.holdValues). In every corner check, at a range end or another
+   * condition, the roles swap: the expression is kept at that design-point value and the
    * param is re-solved, by the same search a `designConstraint` uses on [min, max]. That is what
    * silicon does: a bias line holds the gate, and the node under it moves with the condition.
    *
@@ -281,12 +281,12 @@ export function constrained(
   return typeof p.designConstraint?.lhs === 'string' && typeof p.designConstraint?.rhs === 'string';
 }
 
-/** Type guard: a param whose named expression is held where the hardware is (see SheetVar.hold). */
+/** Type guard: a param whose named expression a corner check keeps fixed (see SheetVar.hold). */
 export function holds(p: SheetVar): p is SheetVar & { hold: string } {
   return typeof p.hold === 'string' && p.hold !== '';
 }
 
-/** A `hold` param as the design constraint a fixed-hardware run solves: the held expression against
+/** A `hold` param as the design constraint a corner check solves: the hold expression against
  *  `rhs`, the value it took at the nominal run. The one spelling of that rewrite, shared by every
  *  corner check (cornerCheckDoc) and by the held document validation reads (cornerCheckShape). */
 export function holdAsConstraint(p: SheetVar & { hold: string }, rhs: string): SheetVar {
@@ -340,8 +340,8 @@ export const balancesOf = (doc: SheetDoc): ReadonlySet<string> =>
   new Set((Array.isArray(doc.params) ? doc.params : []).flatMap((p) => balancedBy(doc, p)));
 
 /**
- * Whether the device `doc` sizes is held at its width and its GATE VOLTAGE where the design is
- * held, rather than at its width and its current: it is given a gate voltage and no width, and a
+ * Whether the device `doc` sizes is kept at its width and its GATE VOLTAGE in a corner check,
+ * rather than at its width and its current: it is given a gate voltage and no width, and a
  * hold balances its current — its own sheet's (`id`), or, for a block, its parent's
  * (`parentBalances`). One statement of the rule, read by cornerCheckDoc and by validation alike.
  */
@@ -1406,7 +1406,7 @@ export interface SheetBlockReport {
   provides: Record<string, number>;
   checks: CheckResult[];
   blocks?: SheetBlockReport[];
-  /** This block's own held expressions at this run (see SheetResult.held). */
+  /** This block's own held expressions at this run (see SheetResult.holdValues). */
   holdValues?: Record<string, number>;
   /** The block's device as the parent's wiring walk reads it — present where the parent's block
    *  names the wires it sits on (see SheetResult.terminals). */
@@ -1887,7 +1887,7 @@ export interface SheetResult {
   /**
    * What each of THIS sheet's `hold` expressions evaluated to, by param name — for a node under a
    * cascode's gate, the gate bias the design needs; for a current balance, zero. Read from the
-   * finished run, after every override and solve. A fixed-hardware run holds each expression at
+   * finished run, after every override and solve. A corner check keeps each expression at
    * this value. Absent when the sheet holds nothing; a child's own are on its report.
    */
   holdValues?: Record<string, number>;
@@ -1940,7 +1940,7 @@ export interface SheetResult {
    *  outcome; nothing reads these yet. */
   items?: Item[];
   verdict?: Verdict;
-  /** The sized-design verdict of a corner check (EvaluateOptions.held), from its own list, in a sized design's
+  /** The sized-design verdict of a corner check (EvaluateOptions.cornerCheck), from its own list, in a sized design's
    *  words, written as a range end's is (endVerdict). Absent on any other run, and where the run's
    *  list is one sheet item that is not ok. `verdict` is still written beside it. */
   sizedVerdict?: Verdict<SizedVerdict>;
@@ -2366,7 +2366,7 @@ export function devicesIn<T>(
 }
 
 /** Every solved value of one evaluation's tree, keyed as EvaluateOptions.imposed reads them: the
- *  top sheet's own by name, a block's by its path (`amp.V_x`). Pinning them all holds that design
+ *  top sheet's own by name, a block's by its path (`amp.V_x`). Imposing them all keeps that design
  *  while something else moves, with no search. Only the top sheet's own params are read from
  *  `doc`; each block's come from its report (SheetBlockReport.solved). */
 export function solvedValuesIn(
