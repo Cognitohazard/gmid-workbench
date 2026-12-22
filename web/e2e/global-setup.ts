@@ -70,6 +70,17 @@ export default function globalSetup(): void {
     vds: { min: 0.3, max: 1.2, step: 0.3 },
   });
   writeFixture({ ...six, id: { ...six.id, device: 'nmos_six' } }, 'demo-six-l.mostab.csv');
+  // The same device at thirteen lengths, spaced as a characterized process has them, at tt and at
+  // ss: too many to draw at once, so each length has a button, and the colour scale shows them all.
+  const many = generateDemoDevice({
+    lengths: [0.15, 0.165, 0.18, 0.22, 0.25, 0.28, 0.4, 0.5, 0.56, 0.7, 1, 1.4, 2].map(
+      (l) => l * 1e-6,
+    ),
+    vds: { min: 0.3, max: 1.2, step: 0.3 },
+  });
+  const manyL = (t: DeviceTable): DeviceTable => ({ ...t, id: { ...t.id, device: 'nmos_many' } });
+  writeFixture(manyL(many), 'demo-many-l.mostab.csv');
+  writeFixture(manyL(cornerCondition(many, 'ss', -40, { gds: 2 })), 'demo-many-l-ss.mostab.csv');
   // The same oracle recast as a signed-convention PMOS table (negative vgs/vds axes),
   // for the cross-polarity overlay test.
   writeFixture(signedMirrorDemo(demo), 'pmos-demo.mostab.csv');

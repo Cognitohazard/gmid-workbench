@@ -243,12 +243,13 @@ export function tableUid(t: DeviceTable): string {
 }
 
 /**
- * How a panel renders a MANY-valued family (small families always use the discrete
- * palette + per-curve legend). Absent ⇒ colorbar. `include` is a list of family VALUES
+ * How a panel renders a MANY-valued family (small families always have a button for each value).
+ * Up to PICK_MAX values: picked curves with buttons, unless the mode is 'colorbar'. Above that: the
+ * colour scale, unless the mode is 'sample'. `include` is a list of family VALUES
  * to always keep when sampling (snapped to the nearest node, so it survives device swaps).
  */
 export interface LegendConfig {
-  mode: 'colorbar' | 'sample';
+  mode: 'pick' | 'colorbar' | 'sample';
   count: number; // sample: how many curves to draw
   include: number[]; // sample: family values to always include
 }
@@ -279,10 +280,10 @@ export interface Panel {
   render: 'chart' | 'table' | 'sheet';
   xScale?: Scale; // axis scale; absent ⇒ defaultScale(xExpr)
   yScale?: Scale; // axis scale; absent ⇒ defaultScale(yExpr)
-  legend?: LegendConfig; // dense-family display; absent ⇒ colorbar
+  legend?: LegendConfig; // many-valued family display; absent ⇒ picked curves, or the colour scale above PICK_MAX
   // The family values drawn, by series slot: slot k takes hue, dash and marker k mod 4 and sits
   // in chart ⌊k/4⌋; null is an empty slot, so switching a value off repaints no other. Absent ⇒
-  // every value of a small family, in order.
+  // four values spread over the family (openingValues).
   slots?: (number | null)[];
   sheet?: SheetDoc; // render === 'sheet': the authored leaf design-sheet, stored verbatim
   sheetSweep?: string; // render === 'sheet': the param the feasibility view sweeps; '' = card only
@@ -530,7 +531,7 @@ const uid = (): string => crypto.randomUUID();
 /** The most family values a panel draws at once: two charts of four series. */
 export const MAX_SLOTS = 8;
 
-/** Coerce untrusted saved series slots, or undefined (⇒ every value, in order). */
+/** Coerce untrusted saved series slots, or undefined (⇒ the opening values). */
 function sanitizeSlots(v: unknown): (number | null)[] | undefined {
   if (!Array.isArray(v)) return undefined;
   const seen = new Set<number>();
@@ -543,7 +544,7 @@ function sanitizeSlots(v: unknown): (number | null)[] | undefined {
   return out.some((x) => x !== null) ? out : undefined;
 }
 
-/** Coerce an untrusted saved legend config, or undefined (⇒ default colorbar). */
+/** Coerce an untrusted saved legend config, or undefined (⇒ the default for its family's size). */
 function sanitizeLegend(v: unknown): LegendConfig | undefined {
   if (!v || typeof v !== 'object') return undefined;
   const o = v as Record<string, unknown>;
@@ -552,7 +553,8 @@ function sanitizeLegend(v: unknown): LegendConfig | undefined {
   const include = Array.isArray(o.include)
     ? o.include.filter((x): x is number => Number.isFinite(x)).slice(0, 32)
     : [];
-  return { mode: o.mode === 'sample' ? 'sample' : 'colorbar', count, include };
+  const mode = o.mode === 'sample' || o.mode === 'pick' ? o.mode : 'colorbar';
+  return { mode, count, include };
 }
 
 /**
