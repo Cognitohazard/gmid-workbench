@@ -17,7 +17,14 @@ import type { DeviceTable } from '../types';
 import { noiseLabel } from '../derive';
 import { blockWires } from '../sheet/nodes';
 import { isComplete } from '../sheet/states';
-import { lineText, requires, VERDICT_WORDS, verdictReason } from '../sheet/describe';
+import {
+  lineText,
+  requires,
+  unresolvedDevice,
+  VERDICT_WORDS,
+  verdictReason,
+  verdictText,
+} from '../sheet/describe';
 import { checkLabelOf, checkSideText } from '../sheet/labels';
 import { marginText } from '../sheet/quantity';
 import { UNIT_SPACE } from '../units';
@@ -435,9 +442,9 @@ function beats(f: boolean, s: number, bf: boolean, bs: number): boolean {
 
 /**
  * Why this evaluation is not feasible, in sentences: EVERY reason that applies, not the first one
- * found. A failing check names itself; so does an error-severity warning; and when neither
- * applies the cause is the sheet's own account of its verdict, for example a requirement that reads
- * a name the sheet does not define. Never returns a blank — an empty cause beside a red verdict
+ * found. A failing check names itself, and an error-severity warning beside it is told too. Where
+ * no check fails, the cause is the sheet's own account of its verdict, for example a requirement
+ * that reads a name the sheet does not define, or a block whose device is not loaded. Never returns a blank — an empty cause beside a red verdict
  * reads as a defect in the tool. With `searched`, the text says that it describes the last point
  * the search reached.
  */
@@ -460,9 +467,16 @@ function causeOf(res: SheetResult, doc: SheetDoc, searched: boolean): string {
   } else if (searched) {
     parts.push(`${at}the verdict is ${VERDICT_WORDS[res.verdict?.verdict ?? 'not-calculated']}.`);
   }
+  // A block with no table to size on is the root of what else gives no number, so it is told alone.
+  const why =
+    b || !res.verdict
+      ? []
+      : res.verdict.failed.some(unresolvedDevice)
+        ? verdictText(res.verdict, [], { lead: false })
+        : verdictReason(res.verdict, res.items);
   const w = res.warnings.find((x) => x.severity === 'error');
-  if (w) parts.push(w.message);
-  else if (!b && res.verdict) parts.push(...verdictReason(res.verdict, res.items).map(lineText));
+  if (why.length) parts.push(...why.map(lineText));
+  else if (w) parts.push(w.message);
   if (parts.length > 0) return parts.join(' ');
   return `The verdict is ${VERDICT_WORDS[res.verdict?.verdict ?? 'not-calculated']}.`;
 }

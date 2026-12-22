@@ -302,8 +302,11 @@
       ),
     ].join('\n'),
   );
+  /** The jobs that this panel asks for itself. The jobs of the table errors are asked for, and their
+   *  failures said, by the error marks (errorHost). */
+  type PanelJob = Exclude<JobKind, 'errors' | 'errordevice'>;
   /** What each kind of job gives, as the subject of a sentence. */
-  const JOB_WORDS: Record<JobKind, string> = {
+  const JOB_WORDS: Record<PanelJob, string> = {
     run: 'The evaluation of this sheet',
     sweep: 'The sweep',
     sweep2: 'The map',
@@ -312,14 +315,14 @@
   };
   /** The jobs that stopped before they gave an answer, each as the sentences shown with the
    *  warnings. An entry stays until a job of its kind answers, or is no longer asked for. */
-  let jobErrors = $state.raw<Partial<Record<JobKind, string>>>({});
-  const failed = (kind: JobKind, e: string): void => {
+  let jobErrors = $state.raw<Partial<Record<PanelJob, string>>>({});
+  const failed = (kind: PanelJob, e: string): void => {
     jobErrors = {
-      ...jobErrors,
+      ...untrack(() => jobErrors),
       [kind]: `${JOB_WORDS[kind]} stopped on an error in the app. Change a value, or reload the page, to run it again. The error reads “${e}”.`,
     };
   };
-  const answered = (kind: JobKind): void =>
+  const answered = (kind: PanelJob): void =>
     untrack(() => {
       if (!(kind in jobErrors)) return;
       const { [kind]: _over, ...rest } = jobErrors;
@@ -329,7 +332,7 @@
    *  request it answers — what each site reads to tell whether the answer still belongs on screen.
    *  `about` is what the request is about beyond its job (see SheetEvaluator.request). When there is
    *  no job (nothing to evaluate), withdraw the request and clear the answer. */
-  function ask<K extends JobKind, A = undefined>(
+  function ask<K extends PanelJob, A = undefined>(
     kind: K,
     job: JobOf<K> | undefined,
     answer: (r: { result: JobResults[K]; answered: Answered<K, A> } | null) => void,

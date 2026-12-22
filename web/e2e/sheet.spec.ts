@@ -1803,13 +1803,17 @@ test('design sheet: a sweep that stops on an error is named, and the message goe
   page,
 }) => {
   await page.addInitScript(() => {
-    // The first sweep a worker is asked for stops it, as running out of memory does.
+    // Every sweep of gm/ID stops the worker it is sent to, as running out of memory does.
     const Real = window.Worker;
-    let stops = 1;
+    let asked = 0;
+    Object.assign(window, { sweepsAsked: () => asked });
     window.Worker = class extends Real {
       postMessage(m: unknown, ...rest: unknown[]): void {
-        if ((m as { job?: { kind?: string } }).job?.kind === 'sweep' && stops-- > 0)
-          this.dispatchEvent(new ErrorEvent('error', { message: 'out of memory' }));
+        const { job } = m as { job?: { kind?: string; param?: string } };
+        if (job?.kind === 'sweep' && job.param === 'gm_id_in' && ++asked)
+          setTimeout(() =>
+            this.dispatchEvent(new ErrorEvent('error', { message: 'out of memory' })),
+          );
         else (super.postMessage as (...a: unknown[]) => void)(m, ...rest);
       }
     };
@@ -1829,6 +1833,12 @@ test('design sheet: a sweep that stops on an error is named, and the message goe
       'again. The error reads “out of memory”.',
   );
   await expect(said).toBeVisible();
+  await expect(sp.locator('[data-sweeping]')).toHaveCount(0);
+  await expect(sp.locator('[data-busy]')).toHaveCount(0);
+  // It is asked for once: the failure does not start it again.
+  expect(
+    await page.evaluate(() => (window as unknown as { sweepsAsked: () => number }).sweepsAsked()),
+  ).toBe(1);
   // The verdict is another job's answer, and stands.
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', /./);
 
