@@ -1,12 +1,13 @@
-// Forward + inverse operating-point lookup. Interpolates a device table's stored
-// columns at a point in axis-space, then evaluates derived quantities from the
-// interpolated base scalars (dogfooding the expression engine). The inverse path
+// Forward + inverse operating-point lookup. Reads a device table's stored
+// columns at a point in axis-space (see read/), then evaluates derived quantities from
+// those base scalars (dogfooding the expression engine). The inverse path
 // recovers vgs from a target value of any stored or derived quantity (gm/ID, fT,
 // intrinsic gain, …) along a fixed-L slice. Pure, deterministic, zero DOM imports.
 
 import { type Axis, type DeviceTable, type Grid, LookupError, LookupRangeError } from '../types';
 import { BASE_KEYS, engineNameReason, passthroughKeys, passthroughName } from '../namespace';
-import { interpolate, sliceGrid, orient, interp1, offHull, type Oriented } from '../grid';
+import { orient, interp1, offHull, type Oriented } from '../grid';
+import { dropBesideGaps, fineGrid, interpolate, sliceGrid } from '../read';
 import { formatQuantity } from '../units';
 import {
   DERIVED_FORMS,
@@ -156,15 +157,15 @@ function settlePoint(
 }
 
 /**
- * Forward lookup: multilinearly interpolate the stored columns at `point` (axis-space),
- * then evaluate any requested derived quantity from the interpolated base scalars.
+ * Forward lookup: read the stored columns at `point` (axis-space), then evaluate any
+ * requested derived quantity from the base scalars read there.
  *
  * When `keys` is omitted the result holds every present base column, every pass-through
  * column under the name it is read by (see passthroughName: `table__k` for a column called `k`),
  * and every standard derived quantity computable from those bases
  * by a form that reads them — a stand-in that reads nothing (γ on a table without `sth`) is not a
  * reading of the table, and is answered only when asked for by name. Requested derived keys are
- * evaluated from the interpolated scalars (NOT re-interpolated), so vstar = 2/(gm/id) etc. stay
+ * evaluated from those scalars (NOT read separately), so vstar = 2/(gm/id) etc. stay
  * self-consistent at the point. Each is computed by the form the table reads it by, which is not
  * always its definition: derivedFallbacks names the quantities that fell back, and why.
  *
@@ -182,7 +183,7 @@ export function lookup(
   const settled = settlePoint(grid, point, 'lookup');
   const at = settled.at;
 
-  // Interpolate every present stored column once (one corner walk), then split the pass-through
+  // Read every present stored column once, then split the pass-through
   // columns back out: they are reported, but they stay out of the scope the derived layer reads.
   // A derived definition names only base quantities and constants, so the one thing a
   // pass-through could do there is shadow a constant — a column called `k` would silently
@@ -355,9 +356,9 @@ export const NO_LENGTH_SWEEP =
  * a vds or vsb still live the interpolation would silently take that axis's first node
  * instead of saying the operating point was never pinned.
  *
- * Checked on the UNSLICED grid, which is equivalent to checking the slice — `sliceGrid`
- * carries the remaining axes' `values` by reference, so they are the same arrays — and
- * lets a caller fail before paying for a slice it cannot use. Returns the vgs axis,
+ * Checked on the UNSLICED grid, which is equivalent to checking the slice, because a slice
+ * keeps every other axis the table sweeps. A caller can then fail before paying for a slice it
+ * cannot use. Returns the vgs axis,
  * which every caller needs next.
  *
  * Both halves of sizing share this: the inverse path here, and the forward read at a
@@ -415,7 +416,7 @@ function lengthSlice(table: DeviceTable, L: number): LengthSlice {
     return hit;
   }
   if (byL.size >= LENGTH_SLICES_PER_TABLE) byL.delete(byL.keys().next().value as number);
-  const made: LengthSlice = { grid: sliceGrid(table.grid, { l: L }), curves: new Map() };
+  const made: LengthSlice = { grid: fineGrid(sliceGrid(table.grid, { l: L })), curves: new Map() };
   byL.set(L, made);
   return made;
 }
@@ -434,11 +435,9 @@ export function gmIdCeiling(table: DeviceTable, L: number): number {
     throw new Error('sizeDevice: slice is missing gm and/or id columns for the ceiling');
   }
   let max = -Infinity;
-  for (let i = 0; i < gm.length; i++) {
-    if (id[i] === 0) continue; // undefined ratio; skip (mirrors qa/validate's ceiling scan)
-    const r = gm[i] / id[i];
-    if (Number.isFinite(r) && r > max) max = r; // skip ±∞/NaN so they can't pin the ceiling
-  }
+  // A point with id = 0 has no gm/ID and is skipped (mirrors qa/validate's ceiling scan).
+  const gmId = gm.map((g, i) => (id[i] === 0 ? NaN : g / id[i]));
+  for (const r of dropBesideGaps(slice.grid, gmId)) if (Number.isFinite(r) && r > max) max = r;
   slice.ceiling = max;
   return max;
 }
@@ -451,13 +450,13 @@ export function gmIdCeiling(table: DeviceTable, L: number): number {
  */
 function invertOnSlice(table: DeviceTable, L: number, key: string, target: number): number {
   const grid = table.grid;
-  const vgs = operatingPointAxis(grid, 'inverse lookup', `bracket ${key}`).values;
+  operatingPointAxis(grid, 'inverse lookup', `bracket ${key}`);
 
   // Collapse the l axis at L, leaving a slice grid whose remaining axes include vgs.
   const slice = lengthSlice(table, L);
 
   // Every other axis is degenerate (the guard above), so the column IS the curve over the
-  // vgs lattice — one value per node, in order.
+  // vgs points — one value for each, in order.
   //
   // Invert curve → vgs with the SAME monotone bracket-and-interpolate kernel the
   // cursor (series.invertX) uses, so endpoint/ULP handling is identical. orient
@@ -467,7 +466,8 @@ function invertOnSlice(table: DeviceTable, L: number, key: string, target: numbe
   // key the table cannot compute throws here every time, and is never stored.
   let o = slice.curves.get(key);
   if (!o) {
-    o = orient(sliceColumn(table, slice.grid, key), vgs);
+    const column = dropBesideGaps(slice.grid, sliceColumn(table, slice.grid, key));
+    o = orient(column, slice.grid.quantities.get('vgs')!);
     slice.curves.set(key, o);
   }
   // The sizer is a guardrail: fail closed on any uninvertible slice rather than let

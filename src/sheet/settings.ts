@@ -71,7 +71,7 @@ export interface Settings {
   /**
    * How large a wire's current residual may be, as a fraction of the largest current meeting
    * there, before the wiring check raises it as a warning. Below about 0.1 % the sizer cannot tell
-   * two currents apart — it interpolates between table nodes to roughly that resolution — so a
+   * two currents apart — it reads between table points to roughly that resolution — so a
    * smaller residual says nothing a table can resolve. Every residual is reported in the check's
    * data whatever its size; this decides only which ones are raised.
    */

@@ -17,7 +17,8 @@ import { PHYS } from '../constants';
 import { importMostab } from '../import';
 import { sizeDevice, integratedNoise, mismatch } from '../device';
 import { fixTable } from '../series';
-import { diodeGrid, makeGrid } from '../grid';
+import { makeGrid } from '../grid';
+import { diodeGrid } from '../read';
 import { lookup } from '../lookup';
 import { derivedFallbacks, fallbackMessage } from '../derive';
 import {
@@ -1077,8 +1078,8 @@ describe('thermal noise from the table when it carries it, and the result says w
     const res = runSheet(doc, measured);
     expect(res.sizing?.noise).toBe('measured');
     const v = res.values;
-    expect(v.gamma).toBeCloseTo(2, 12);
-    expect(v.vn / v.vnth).toBeCloseTo(1, 12);
+    expect(v.gamma).toBeCloseTo(2, 6);
+    expect(v.vn / v.vnth).toBeCloseTo(1, 6);
     // The author's formula divides by the sizing's honoured gm, the namespace keys by the gm the
     // point re-derives: the two differ by the interpolation residual (~0.1 %), not by γ.
     expect(v.sv_own / v.svth_m).toBeCloseTo(1, 2);
@@ -1446,10 +1447,9 @@ describe('pass-through columns reach the sheet scope', () => {
     expect(res.warnings.filter((w) => /ueff/.test(w.message))).toEqual([]);
     const child = res.blocks![0];
     expect(child.sizing?.ok).toBe(true);
-    expect(child.provides.ueff).toBeCloseTo(
-      ueffAt({ l: 0.5e-6, vds: 0.6, vgs: child.sizing!.vgs }),
-      27,
-    );
+    expect(
+      child.provides.ueff / ueffAt({ l: 0.5e-6, vds: 0.6, vgs: child.sizing!.vgs }),
+    ).toBeCloseTo(1, 6);
     expect(res.values.cs__ueff).toBe(child.provides.ueff);
     expect(res.values.U_twice).toBe(2 * child.provides.ueff);
     expect(res.checks[0].status).toBe('pass');

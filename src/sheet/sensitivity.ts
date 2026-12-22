@@ -43,7 +43,7 @@ import { outsideMessage } from './describe';
  * absolute step because the core is SI throughout — a knob is as likely to be a capacitance
  * (~1e-15 F) as a gm/ID (~15) — so only a relative move means the same thing to both. 1% is
  * small enough that a smooth margin is locally linear over it, and large enough to sit well
- * above the ~0.1% the sizer resolves an operating point to between grid nodes, below which a
+ * above the ~0.05% the sizer resolves an operating point to between table points, below which a
  * difference would measure interpolation noise instead of the design.
  */
 export const SENSITIVITY_REL_STEP = 1e-2;

@@ -371,6 +371,9 @@ def deck(net: dict, pl: dict) -> str:
                 f"rcm_{w} cmi_{w} 0 1e15",
                 f"v0_{w} g0_{w} 0 dc {num(d['level'])}",
                 f"e_{w} {node(w)} g0_{w} cmi_{w} 0 1",
+                # The operating point is searched from the sheet's own level. From 0 V the search can
+                # end where the integrator is far outside the supplies and the load carries nothing.
+                f".nodeset v(cmi_{w})=0",
             ]
         elif d["kind"] == "boost":
             lines += [

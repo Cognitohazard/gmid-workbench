@@ -914,9 +914,9 @@ function checkLine(c: TableCheckRecord): Line {
   const part = upperFirst(partName(c.device));
   if (c.check === 'gm/ID along one bias axis') {
     const [axis] = Object.keys(c.moving);
-    return t`${part} was read at the table's resolution, ${String(c.nodes[axis])} ${quantityWords(axis).many} by ${String(c.nodes.vgs)} gate-source voltages.`;
+    return t`${part} was checked at ${String(c.nodes[axis])} ${quantityWords(axis).many} by ${String(c.nodes.vgs)} gate-source voltages, table points included.`;
   }
-  return t`${part} was read at the table's resolution, on every drain-current point its range covers.`;
+  return t`${part} was checked at every table point in its drain-current range, and between them.`;
 }
 
 /** Why a search over the physical range, both ends read, is not a proof: the first condition that

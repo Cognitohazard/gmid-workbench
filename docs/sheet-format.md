@@ -596,14 +596,14 @@ evaluated AT a claimed range end: the design constraint's solve lands `CM_in` wi
 tolerance (at most 10⁻⁶ of its stated range's span, stretched by the relation's slope — microvolts on a
 volt-scale node) of the very value `cm-not-below` compares it against. Without the snap either verdict would
 coin-flip; with it, both read as a deterministic `amber`. The threshold sits two orders below the
-~0.1% the sizer resolves between grid nodes, so a check "failing" by less than the data can
+~0.05% the sizer resolves between table points, so a check "failing" by less than the data can
 distinguish is read for what it is: sitting on the boundary.
 
 A bound **operating-point** quantity (`gm_id`, `ft`, `gm_gds`, `av0`, `vstar`) reads back as
 exactly the value you asked for, so a check restating it behaves the same way. Be aware of what
-that number means: the operating point is recovered by inverting a curve sampled at the `VGS`
-grid nodes, while the rest of the point is interpolated from the raw columns and re-derived.
-Between nodes those two routes differ — by around 0.1% for a ratio on a 10 mV grid — so the
+that number means: the operating point is recovered by inverting a curve sampled at a few points
+in each `VGS` step, while the rest of the point is read from the raw columns and re-derived.
+Between those points the two routes differ — by up to 0.05% for a ratio on a 10 mV grid — so the
 sized device sits that far from the target, well inside the data's own resolution but not at
 it exactly. If that margin matters for your design, characterize on a finer `VGS` step.
 
@@ -1205,7 +1205,7 @@ propagates what they determine in one pass; it never solves for a value that wou
   source, a p device the other way, and a resistor or source as below — and reports the signed
   sum. One terminal alone on a node is its whole current: a device whose current has nowhere to go.
   At a node nothing holds, a sum past 0.1 % of the largest current there (the current-balance
-  tolerance; below it is what interpolation between table nodes cannot resolve) is raised: a
+  tolerance; below it is what a read between table points cannot resolve) is raised: a
   current with nowhere to go, or one current given to two
   devices, as when one drawn input transistor carries half a tail current whose other half no device
   draws. At a node with an imposed voltage the sum is what the ideal source that imposes it supplies. Where currents arrive
@@ -1685,7 +1685,7 @@ with the diode's block sized from its current and drop — `"params": { "L": "L_
 "V": "V_B3_set" }` into givens `{ "L": "L", "id": "I", "vgs": "V", "diode": true }` — and `W` among
 its `provides`. On the sheet that sizes the diode itself the relation reads its own `W`. At a fixed
 current and drop the width the table asks for grows with the length, so the search has one crossing
-to find; a length between two characterized lengths is read by interpolation along the length axis.
+to find; a length between two characterized lengths is read on a smooth curve through the characterized lengths.
 Change `V_B3_set` and the length is found again, with the width where the layout put it. `min` and
 `max` may be left out: a length is searched over the lengths its table holds (see
 [A solved parameter with no range](#a-solved-parameter-with-no-range)). Either way, a drop that needs
@@ -2395,7 +2395,7 @@ exactly — an author reading a green chip should know what it is and is not a s
 - **The geometry is exact; the small-signal numbers read off it are not.** Rewritten givens
   re-read `gm` from the table at the sized width instead of honouring the ratio the author
   wrote, so a range-end `gm` — and every quantity derived from it — sits an interpolation
-  residual below the base's, about 0.1% on the demo model, even where nothing about the condition
+  residual away from the base's, up to about 0.05% on the demo model, even where nothing about the condition
   changed. Read a base-against-end comparison with that floor already under it.
 - **The authored current expression IS the hardware model.** `I_f = pcs__id - in__id`
   re-evaluates at the range end, and that difference is the folding node's current law. The one

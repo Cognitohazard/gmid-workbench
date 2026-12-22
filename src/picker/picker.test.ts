@@ -387,7 +387,7 @@ describe('the search', () => {
     // each number is the margin OF is checked beside it: the sheet evaluated by itself at the
     // knobs that cut left standing binds on the same check by the same amount.
     expect(tight.worstMargin?.id).toBe('offset-spec');
-    expect(tight.worstMargin?.marginPct).toBeCloseTo(-0.0921, 3);
+    expect(tight.worstMargin?.marginPct).toBeCloseTo(-0.0915, 3);
     expect(looser.worstMargin?.id).toBe('swing');
     expect(looser.worstMargin?.marginPct).toBeCloseTo(-0.0575, 3);
     for (const c of [tight, looser]) {

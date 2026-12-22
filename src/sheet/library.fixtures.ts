@@ -67,12 +67,12 @@ export const REFS: SheetRefIndex = buildSheetRefIndex(libraryEntries());
 // step, so each slice is the body-grounded one moved along vgs by whole grid steps. A body bias
 // that falls ON a slice is therefore read to the grid's own precision, and most of the node
 // levels the library types (0.3, 0.4, 0.45, 0.55 V) do. One between two slices — a tail node
-// the engine solved — is interpolated, which a golden that hinges on it sees as up to about
-// 0.2 mV of gate voltage. Both ranges reach past everything the library asks for, at its
-// defaults and at every range end: the largest body bias is 0.76 V (the folded cascode's input
-// pair at the top of its common-mode range) and the largest drain-source voltage 1.19 V (the
-// current-mirror OTA's PMOS output device whose drain is the NMOS diode's node,
-// one diode drop above ground under a 1.8 V supply). A library test holds the table to that.
+// the engine solved — is read on a smooth curve between them. Both ranges reach past everything
+// the library asks for, at its defaults and at every range end: the largest body bias is 0.76 V
+// (the folded cascode's input pair at the top of its common-mode range) and the largest drain-
+// source voltage 1.19 V (the current-mirror OTA's PMOS output device whose drain is the NMOS
+// diode's node, one diode drop above ground under a 1.8 V supply). A library test holds the
+// table to that.
 export const table = generateDemoDevice({
   vds: { min: 0, max: 1.2, step: 0.05 },
   vsb: { min: 0, max: 0.9, step: 0.05 },

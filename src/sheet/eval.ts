@@ -29,7 +29,8 @@ import {
 import { additiveCoefficient, createEngine, scalarScope, syntaxAt } from '../expr';
 import { BINDABLE, bindProblem, sizeDevice, type SizeQuery, type SizeResult } from '../device';
 import { fixTable } from '../series';
-import { bracketGrid, diodeGrid, offHull } from '../grid';
+import { offHull } from '../grid';
+import { diodeGrid } from '../read';
 import {
   BIAS_AXES,
   MAX_BLOCK_DEPTH,
@@ -258,7 +259,7 @@ const NO_WARN = (): void => {};
  * the check compares it against (at most Settings.solveTolRel x the stated range's span, stretched
  * by the relation's slope — microvolts on a volt-scale node, ~1e-6 relative). Without the snap
  * either verdict is a coin flip. 1e-5 covers the constraint case with margin while staying two
- * orders below the ~0.1% the sizer resolves between grid nodes — a check "failing" by
+ * orders below the ~0.05% the sizer resolves between table points — a check "failing" by
  * less than the data can distinguish is not failing, it is sitting on the boundary,
  * and the snap reads it as the deterministic near-miss (amber) that it is.
  */
@@ -370,32 +371,16 @@ function evalFinite(
 }
 
 /**
- * The table a device is sized on, cut down in three cached steps. Sizing reads a table at one
- * length and one bias point, and a solver probe sizes every device again at a drain voltage that is
- * new almost every time, so what each step costs, and what it can reuse, decides how long an
- * evaluation takes:
+ * The table a device is sized on, as slices kept for the next sizing that reads the same ones: along
+ * the diode diagonal (diodeFolded) for a device that is diode-connected, then at the bias point
+ * (atBias). A slice computes a column when it is asked for, from points kept with the stored table
+ * (see read/), so a solver probe at a new drain voltage computes only what it reads.
  *
- *  1. at the device's length (atLength): the table cut to the one or two length nodes that length
- *     reads (bracketGrid). A document states its lengths, so a whole evaluation reads a table at
- *     a handful of them, and on a table whose first axis is the length the cut is a view into it
- *     rather than a copy;
- *  2. along the diode diagonal (diodeFolded), for a device that is diode-connected: once per cut;
- *  3. at the bias point (atBias): every bias axis the givens fix, sliced in turn, on the table
- *     from step 1 or 2. Only the finished slice is kept — the intermediate one after the first
- *     axis would only be read again at the same drain voltage, which is exactly what does not
- *     recur.
- *
- * Every step is pure, so a hit is the same table the step would build. Cutting to the length
- * first changes no number: the nodes it leaves out are exactly those the length interpolation
- * weights by zero, so each later slice computes every cell from the same values in the same order
- * (see bracketGrid). Each cache is held weakly by the table it was cut from, so it goes with that
- * table. The length and bias caches are also bounded, least recently used first out, because a
- * sweep asks for a new length or bias point with every sample, as a solver probe asks for a new
- * drain voltage. The bias cache's hits are mostly devices sized one after another at the same
- * point (the two sides of a pair), so a short memory keeps nearly all of them.
+ * Each cache is held weakly by the table it was cut from, so it goes with that table. The bias cache
+ * is also bounded, least recently used first out, because a solver probe asks for a new drain
+ * voltage each time. Its hits are mostly devices sized one after another at the same point (the two
+ * sides of a pair), so a short memory keeps nearly all of them.
  */
-const AT_LENGTH = new WeakMap<DeviceTable, Map<number, DeviceTable>>();
-const AT_LENGTH_CAP = 8;
 const AT_BIAS = new WeakMap<DeviceTable, Map<string, DeviceTable>>();
 const AT_BIAS_CAP = 16;
 
@@ -423,22 +408,15 @@ function remembered<K, T>(
   return out;
 }
 
-/** The table cut to the length nodes sizing at `L` reads (step 1 above). */
-const atLength = (t: DeviceTable, L: number): DeviceTable =>
-  remembered(AT_LENGTH, t, L, AT_LENGTH_CAP, () => {
-    const grid = bracketGrid(t.grid, 'l', L);
-    return grid === t.grid ? t : { ...t, grid };
-  });
-
-/** The table sliced at each `[axis, value]` in turn (step 3 above). */
+/** The table sliced at each `[axis, value]`. */
 const atBias = (t: DeviceTable, steps: readonly (readonly [string, number])[]): DeviceTable =>
   steps.length === 0
     ? t
     : remembered(AT_BIAS, t, steps.map(([a, v]) => `${a}=${v}`).join('|'), AT_BIAS_CAP, () =>
-        steps.reduce((out, [axis, v]) => fixTable(out, { [axis]: v }), t),
+        fixTable(t, Object.fromEntries(steps)),
       );
 
-/** The diode diagonal (step 2 above). Carries the fold's own clamp report along with the table,
+/** The table along the diode diagonal. Carries the fold's own clamp report along with the table,
  *  so a caller cannot hold one without the other. */
 const DIODE_FOLD = new WeakMap<DeviceTable, { table: DeviceTable; clamped: boolean }>();
 function diodeFolded(t: DeviceTable): { table: DeviceTable; clamped: boolean } {
@@ -952,15 +930,7 @@ function runSizing(
     if (refused) lacking.push(refused);
   }
 
-  const sliced = applyGivensBias(
-    b,
-    atLength(table, L),
-    values,
-    scope,
-    warn,
-    lacking,
-    bySimplification,
-  );
+  const sliced = applyGivensBias(b, table, values, scope, warn, lacking, bySimplification);
   if ('error' in sliced) {
     const refused = fail(sliced.error, sliced, sliced.from);
     if (bySimplification && sliced.unswept?.includes('vds')) refused.report.bySimplification = true;
@@ -980,12 +950,9 @@ function runSizing(
   outside.push(...sliced.outside);
   if (outside.length) return beyond(outside);
 
-  // The sized table holds only the lengths L reads; the table's own range is the one an off-hull
-  // length is judged and reported against.
   const q: SizeQuery = {
     table: sliced.table,
     L,
-    ...(lAxis ? { lengths: lAxis.values } : {}),
     ...(perturb ? { perturb } : {}),
   };
   for (const k of supplied) {

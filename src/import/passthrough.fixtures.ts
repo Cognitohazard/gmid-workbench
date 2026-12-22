@@ -10,9 +10,8 @@ import { importMostab } from './index';
 import type { DeviceTable } from '../types';
 
 /**
- * The pass-through column's value at a grid point: affine in every axis, so multilinear
- * interpolation reproduces it exactly anywhere inside the grid and a test can predict the value
- * between nodes in closed form.
+ * The pass-through column's value at a grid point: affine in every axis, so a test knows the
+ * value anywhere inside the grid in closed form, and the read between points comes close to it.
  */
 export function ueffAt(p: { l: number; vds: number; vgs: number }): number {
   return 0.04 - 0.01 * p.vgs + 0.002 * p.vds + 1e3 * p.l;

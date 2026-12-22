@@ -856,7 +856,7 @@ describe('range-end runs re-bias the design instead of re-sizing it', () => {
     expect(vds - mBase.bias!.vds).toBeCloseTo(BODY_FACTOR * 0.4, 6);
     const at = res.rangeEnds?.[0].blocks?.[1].provides;
     expect(at!.gm_id).toBeGreaterThan(10); // exactly 10 if the device had re-sized instead
-    expect(relErr(at!.gds, gdsOf(ID, L, vds))).toBeLessThan(1e-9);
+    expect(relErr(at!.gds, gdsOf(ID, L, vds))).toBeLessThan(1e-6);
   });
 
   it('re-reads gm at a range end, so even an end that moves nothing is not bit-identical', () => {
