@@ -490,6 +490,26 @@ describe('the verdict over a block that cannot be read', () => {
     expect(res.items?.find((i) => i.name === 'V_x')?.status).toBe('failed');
   });
 
+  it('lists the block that cannot be sized, and not the hold that waits on it through the device', () => {
+    const d = EXAMPLES.find((x) => x.title === 'NMOS cascode (gain-boosted output)')!;
+    const doc = {
+      ...d,
+      blocks: d.blocks?.map((b) => (b.name === 'cs' ? { ...b, device: 'no-vds' } : b)),
+    };
+    const res = runSheet(doc, table, (b) => (b === 'no-vds' ? generateDemoDevice() : undefined));
+    const errors = res.warnings.filter((w) => w.severity === 'error').map((w) => w.message);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatch(/^Transistor cs cannot be sized\. /);
+    // The hold reads the device of the sheet, which waits on the block, so its record names the block.
+    expect(res.items?.find((i) => i.name === 'V_x')).toMatchObject({
+      status: 'failed',
+      cause: { data: { by: { kind: 'device', path: ['cs'] } } },
+    });
+    expect(verdictText(res.verdict!).map(lineText)).toEqual([
+      'The verdict is undetermined, because transistor cs cannot be sized.',
+    ]);
+  });
+
   it('withholds a solved param whose relation reads such a block, and what reads that param', () => {
     const d = EXAMPLES.find((x) => x.title === 'NMOS cascode (gain-boosted output)')!;
     const doc = {

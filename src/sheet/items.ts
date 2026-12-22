@@ -599,8 +599,21 @@ function readerOf(
  *  list was made. */
 export const resolveWithheld = (list: readonly Item[]): Item[] => {
   const items = list.map((i) => onWhatStoppedIt(i, list));
-  return resolveIn(items);
+  return onWhatHoldsWait(resolveIn(items));
 };
+
+/** A hold gives no number because of the item it reads. Where that item itself waits on another,
+ *  the hold's record names that other, so a reader is told the cause and not a consequence of it. */
+const onWhatHoldsWait = (items: readonly Item[]): Item[] =>
+  items.map((i) => {
+    if (i.status !== 'failed' || i.cause.kind !== 'cannot-evaluate' || !i.cause.data.hold) return i;
+    const { by } = i.cause.data;
+    const read = by && items.find((x) => x.kind === by.kind && fullName(x) === fullName(by));
+    if (read?.status !== 'withheld' || !read.on[0]) return i;
+    const { kind, path, name } = read.on[0];
+    const data = { ...i.cause.data, by: { kind, path, name } };
+    return { ...i, cause: { kind: 'cannot-evaluate', data } };
+  });
 
 /** A search that nothing of its range evaluates, stopped by an item that failed in the final
  *  list, is withheld on that item: the failure is that item's, counted once. One stopped by an
