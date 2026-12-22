@@ -1134,7 +1134,7 @@
   });
   const feasClass = $derived(
     holding
-      ? POINT_CLASS[checkedCentre?.state ?? 'not-run']
+      ? POINT_CLASS[checkedCentre ? pointState(checkedCentre) : 'not-run']
       : agg.verdict
         ? VERDICT_CLASS[agg.verdict.verdict]
         : FEAS_CLASS[agg.feasibility],
@@ -1142,7 +1142,9 @@
   /** Whether the badge names the check that binds: on a verdict that fails — the design
    *  infeasible where it is sized, or the sized design not complying in a corner check. */
   const namesBinding = $derived(
-    holding ? checkedCentre?.state === 'does-not-comply' : agg.feasibility === 'infeasible',
+    holding
+      ? !!checkedCentre && pointState(checkedCentre) === 'does-not-comply'
+      : agg.feasibility === 'infeasible',
   );
   /** The DC wiring check's verdict on the run shown, in a few words and the badge's class — none
    *  for a sheet that says it is not a circuit or names no wiring (see NodesReport.state). */
@@ -1301,7 +1303,7 @@
       CONTROL_HELP.compliance,
       ...runs.flatMap((r) =>
         r.points
-          .filter((pt) => pt.state !== 'complies')
+          .filter((pt) => pointState(pt) !== 'complies')
           .map((pt) => `${pointName(r.key, pt.rangeEnd)}: ${pointText(r, pt)}`),
       ),
     ].join('\n\n'),
@@ -1324,7 +1326,7 @@
   const designCell = (r: ConditionRun): string => (r.state !== 'evaluated' ? '' : sizedWords(r));
   /** The centre: the sized run answers feasibility in its own words, a held one compliance. */
   const centreCell = (r: ConditionRun): string => {
-    const at = r.points[0].state;
+    const at = pointState(r.points[0]);
     // The run's own verdict, in the core's words: the design's where it was sized there.
     const v = runVerdict(r);
     if (v) return `${lookOf(v).glyph} ${VERDICT_WORDS[v]}`;
@@ -1338,7 +1340,7 @@
     const worst = (['does-not-comply', 'no-answer', 'not-run', 'complies'] as const).find((st) =>
       r.points.some((e) => pointState(e) === st),
     )!;
-    const ok = r.points.filter((e) => e.state === 'complies').length;
+    const ok = r.points.filter((e) => pointState(e) === 'complies').length;
     return `${POINT_MARK[worst]} ${ok} of ${r.points.length}`;
   };
   /** The range cell's tooltip: each range end of the row, named, with its answer. */
@@ -1352,7 +1354,7 @@
     r.design === 'sized' ? r.result?.verdict?.verdict : r.points[0].verdict?.verdict;
   const runClass = (r: ConditionRun): string => {
     const v = runVerdict(r);
-    return v ? VERDICT_CLASS[v] : POINT_CLASS[r.points[0].state];
+    return v ? VERDICT_CLASS[v] : POINT_CLASS[pointState(r.points[0])];
   };
   /** A condition as the corner table writes it: its corner, then its temperature. */
   const condCell = (key: ConditionKey): string => {
@@ -1365,15 +1367,15 @@
   const rowPoints = (r: ConditionRun) => {
     const ends = r.points
       .map((pt, i) => ({ pt, at: pt.rangeEnd === undefined ? undefined : pointCheck(r, i) }))
-      .filter(({ pt }) => pt.rangeEnd !== undefined && pt.state !== 'complies');
+      .filter(({ pt }) => pt.rangeEnd !== undefined && pointState(pt) !== 'complies');
     const failing = ends
-      .filter((e) => e.pt.state === 'does-not-comply' && e.at)
+      .filter((e) => pointState(e.pt) === 'does-not-comply' && e.at)
       .sort((x, y) => x.at!.marginPct - y.at!.marginPct);
     return { centre: pointCheck(r, 0), end: failing[0] ?? ends[0] };
   };
   /** Whether a row's own point has no margin to report, so that the row gives the reason. */
   const unread = (r: ConditionRun): boolean =>
-    r.points[0].state !== 'complies' && !pointCheck(r, 0);
+    pointState(r.points[0]) !== 'complies' && !pointCheck(r, 0);
   /** The row's detail in one line. The verdict has its own cell, so a condition with no margin to
    *  read gives its reason here, and any other gives its margins. The rest of the reason is one
    *  click away (runDetail). */
@@ -1386,7 +1388,7 @@
     }
     const { centre, end } = rowPoints(r);
     const endText = end
-      ? `${endName(end.pt.rangeEnd ?? '')}: ${end.at && end.pt.state === 'does-not-comply' ? `${checkIdText(end.at.id)} ${pct(end.at.marginPct)}` : pointWord(end.pt)}`
+      ? `${endName(end.pt.rangeEnd ?? '')}: ${end.at && pointState(end.pt) === 'does-not-comply' ? `${checkIdText(end.at.id)} ${pct(end.at.marginPct)}` : pointWord(end.pt)}`
       : '';
     const centreText = centre
       ? `${end ? 'with its design values: ' : ''}${checkIdText(centre.id)} ${pct(centre.marginPct)}`
@@ -1503,12 +1505,12 @@
     'no-answer': 'undetermined',
     'not-run': 'not-calculated',
   };
-  /** The verdict a corner chip reads: the point's own where it does not comply, so that a
-   *  requirement that fails is said although other values are unknown. */
-  const cornerVerdict = (pt: CompliancePoint | undefined): AnyVerdict | 'not-calculated' =>
-    pt?.verdict && pt.state !== 'complies'
-      ? pt.verdict.verdict
-      : POINT_WORD[pt?.state ?? 'not-run'];
+  /** The verdict a corner chip reads, which is how the count beside the badge counts the point: its
+   *  own word where it does not comply, so "no operating point" is said as such. */
+  const cornerVerdict = (pt: CompliancePoint | undefined): AnyVerdict | 'not-calculated' => {
+    const at = pt ? pointState(pt) : 'not-run';
+    return (at === 'does-not-comply' && pt?.verdict?.verdict) || POINT_WORD[at];
+  };
   /** An operating axis's ends and its design value (`VDD at 1.62 V, 1.8 V (design) and 1.98 V`):
    *  an end typed as a number or as a param the engine does not solve reads that value; any other
    *  end is quoted as typed. */
@@ -4458,7 +4460,7 @@
               {@const dv = cornerVerdict(dpt)}
               {@const dlook = lookOf(dv === 'not-calculated' ? undefined : dv)}
               {@const dline =
-                !dpt || dpt.state === 'complies'
+                !dpt || pointState(dpt) === 'complies'
                   ? undefined
                   : (reasonLines[0] ?? pointLines(refRun!, dpt)[0])}
               <!-- An advisory never decides a corner's verdict, but one that fails there is said beside

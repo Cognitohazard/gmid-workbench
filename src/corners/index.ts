@@ -1546,13 +1546,15 @@ export interface ConditionAggregate {
   }[];
 }
 
-/** How a point is counted: a requirement that fails there decides it, whatever else the run could
- *  not calculate, so such a point does not comply although its run gave no complete answer. */
+/** How a point is counted, in agreement with its verdict. A requirement that fails there decides it,
+ *  so such a point does not comply although its run gave no complete answer. An undetermined point
+ *  gives no answer although each of its checks passes, for example where an equation reads a name
+ *  that nothing defines. */
 export function pointState(point: CompliancePoint): PointState {
   const v = point.verdict?.verdict;
-  return v === 'non-compliant' || v === 'infeasible' || v === 'no-operating-point'
-    ? 'does-not-comply'
-    : point.state;
+  if (v === 'non-compliant' || v === 'infeasible' || v === 'no-operating-point')
+    return 'does-not-comply';
+  return v === 'undetermined' ? 'no-answer' : point.state;
 }
 
 /**

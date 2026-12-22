@@ -594,8 +594,32 @@ group('why a point has no verdict that passes', () => {
     expect(pointState(point('no-answer', 'no-operating-point'))).toBe('does-not-comply');
     expect(pointState(point('no-answer', 'undetermined'))).toBe('no-answer');
     expect(pointState(point('no-answer'))).toBe('no-answer');
+    // The run completed and each check passes or fails, but the verdict rests on something unknown.
+    expect(pointState(point('complies', 'undetermined'))).toBe('no-answer');
+    expect(pointState(point('does-not-comply', 'undetermined'))).toBe('no-answer');
     // A point is never counted as one that complies on its verdict alone.
     expect(pointState(point('no-answer', 'compliant'))).toBe('no-answer');
+  });
+
+  it('counts a corner as undetermined where an equation reads a name that nothing defines', () => {
+    const doc: SheetDoc = {
+      title: 'one device',
+      nodes: 'none',
+      description: '',
+      polarity: 'n',
+      formatVersion: 2,
+      params: [{ name: 'V', value: 0.5, unit: 'V', class: 'independent' }],
+      givens: { L: '0.5u', id: '10u', gm_id: '10', vds: 'V' },
+      equations: [{ name: 'bw', expr: 'gm/nosuch' }],
+      checks: [{ id: 'gm-floor', kind: 'spec', lhs: 'gm', op: '>=', rhs: '1u' }],
+    };
+    const runs = runConditions(doc, device, [tt, ss], noDevices, undefined, tt);
+    expect(runs.map((r) => r.points[0].verdict?.verdict)).toEqual(['undetermined', 'undetermined']);
+    expect(aggregateConditionRuns(runs).compliance).toMatchObject({ complies: 0, noAnswer: 2 });
+    for (const r of runs)
+      expect(pointReason({ run: r, index: 0, device }).lines.map(lineText).join(' ')).toContain(
+        'nosuch',
+      );
   });
 });
 

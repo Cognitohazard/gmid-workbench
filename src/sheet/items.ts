@@ -603,17 +603,25 @@ export const resolveWithheld = (list: readonly Item[]): Item[] => {
 };
 
 /** A hold gives no number because of the item it reads. Where that item itself waits on another,
- *  the hold's record names that other, so a reader is told the cause and not a consequence of it. */
-const onWhatHoldsWait = (items: readonly Item[]): Item[] =>
-  items.map((i) => {
+ *  the hold's record names that other, so a reader is told the cause and not a consequence of it.
+ *  Another hold is not that cause: the item may wait on this very hold, and two holds may wait on
+ *  each other, so the record then keeps the item that the hold reads. */
+const onWhatHoldsWait = (items: readonly Item[]): Item[] => {
+  const failedHold = (i: Item | undefined): boolean =>
+    i?.status === 'failed' && i.cause.kind === 'cannot-evaluate' && !!i.cause.data.hold;
+  const itemOf = (r: ItemRef): Item | undefined =>
+    items.find((x) => x.kind === r.kind && fullName(x) === fullName(r));
+  return items.map((i) => {
     if (i.status !== 'failed' || i.cause.kind !== 'cannot-evaluate' || !i.cause.data.hold) return i;
-    const { by } = i.cause.data;
-    const read = by && items.find((x) => x.kind === by.kind && fullName(x) === fullName(by));
-    if (read?.status !== 'withheld' || !read.on[0]) return i;
-    const { kind, path, name } = read.on[0];
+    const read = i.cause.data.by && itemOf(i.cause.data.by);
+    const cause =
+      read?.status === 'withheld' ? read.on.find((r) => !failedHold(itemOf(r))) : undefined;
+    if (!cause) return i;
+    const { kind, path, name } = cause;
     const data = { ...i.cause.data, by: { kind, path, name } };
     return { ...i, cause: { kind: 'cannot-evaluate', data } };
   });
+};
 
 /** A search that nothing of its range evaluates, stopped by an item that failed in the final
  *  list, is withheld on that item: the failure is that item's, counted once. One stopped by an

@@ -510,6 +510,40 @@ describe('the verdict over a block that cannot be read', () => {
     ]);
   });
 
+  it('names a held value whose relation waits on the value itself, or on another held value', () => {
+    const held = (params: SheetDoc['params'], equations: SheetDoc['equations']): SheetDoc => ({
+      title: 'held',
+      nodes: 'none',
+      description: '',
+      polarity: 'n',
+      formatVersion: 2,
+      params,
+      equations,
+      checks: [],
+    });
+    const x = { name: 'X', value: 0.2, unit: 'V', min: 0, max: 0.4 };
+    const y = { name: 'Y', value: 0.1, unit: 'V', min: 0, max: 0.4 };
+    const said = (doc: SheetDoc): string[] =>
+      verdictText(runSheet(doc, table, () => table).verdict!).map(lineText);
+    expect(said(held([{ ...x, hold: 'X + a' }], [{ name: 'a', expr: 'sqrt(-X)' }]))).toEqual([
+      'The verdict is undetermined, because the engine could not calculate X.',
+    ]);
+    expect(
+      said(
+        held(
+          [
+            { ...x, hold: 'X + b' },
+            { ...y, hold: 'Y + c' },
+          ],
+          [
+            { name: 'b', expr: 'sqrt(-Y)' },
+            { name: 'c', expr: 'b + X' },
+          ],
+        ),
+      ).join(' '),
+    ).toMatch(/could not calculate [XY]/);
+  });
+
   it('withholds a solved param whose relation reads such a block, and what reads that param', () => {
     const d = EXAMPLES.find((x) => x.title === 'NMOS cascode (gain-boosted output)')!;
     const doc = {
