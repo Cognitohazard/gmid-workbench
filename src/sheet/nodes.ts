@@ -31,7 +31,7 @@ import type {
 } from '../types';
 import { compileExpr, metaScalars } from '../derive';
 import { scalarScope, type ExprNode as Node } from '../expr';
-import { andList, formatQuantity } from '../units';
+import { UNIT_SPACE, andList, formatQuantity } from '../units';
 import { percentText, quantityText } from './quantity';
 import { CONSTANTS } from '../constants';
 import {
@@ -46,6 +46,7 @@ import {
   MAX_BLOCK_DEPTH,
   META_PUBLISHED,
   NODE_KEYS,
+  OWN_DEVICE,
   PARAM_CONVENTIONS,
   PATH_SEP,
   PROVIDE_SEP,
@@ -2493,24 +2494,47 @@ function levelAnchors(
   return out;
 }
 
+/** The voltage of a transistor that a relation of each terminal pair states. */
+const PAIR_WORDS = {
+  gs: 'gate-source voltage',
+  ds: 'drain-source voltage',
+  bs: 'source-body voltage',
+} as const;
+
+/** The terminals that each pair is between. */
+const PAIR_ENDS = {
+  gs: 'gate and the source',
+  ds: 'drain and the source',
+  bs: 'source and the body',
+} as const;
+
 /** A statement of the wiring in words: a device's voltage, the voltage the sheet imposes on a node,
- *  or a component. The ground relation states nothing of its own. */
-const statementOf = (r: WalkRelation): string | undefined => {
+ *  or a component. The ground relation states nothing of its own. A device that is `named` already
+ *  is "that device". */
+const statementOf = (r: WalkRelation, named?: string): string | undefined => {
   if (r.kind === RELATION_KINDS.ground) return undefined;
   if (r.kind === RELATION_KINDS.anchor)
-    return `the voltage that the sheet imposes on node ${r.a === REF ? r.b : r.a}`;
+    return `the imposed voltage of node ${r.a === REF ? r.b : r.a}`;
   if (!r.terminal) return `component ${r.label}`;
+  const { pair, device } = r.terminal;
   const placement = /\[(\d+)\]\.\w+$/.exec(r.label);
   return (
-    `the v${r.terminal.pair === 'bs' ? 'sb' : r.terminal.pair} of ${deviceWords(r.terminal.device)}` +
+    `the ${PAIR_WORDS[pair]} of ${device === named ? 'that device' : deviceWords(device)}` +
     (placement ? ` at placement ${placement[1]}` : '')
   );
 };
 
 const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
-/** A device as a sentence names it, without quotation marks. */
-const deviceWords = (d: string): string => deviceName(d).replace(/"/g, '');
+/** A device as a sentence names it. */
+const deviceWords = (d: string): string =>
+  d === OWN_DEVICE ? 'the device of this sheet' : `transistor ${d}`;
+
+/** Voltages as differences, all in one unit: millivolts where the largest is under a volt. */
+const differences = (...vs: number[]): string[] =>
+  Math.max(...vs.map(Math.abs)) < 1
+    ? vs.map((v) => `${quantityText(v * 1e3, undefined, 4)}${UNIT_SPACE}mV`)
+    : vs.map(volts);
 
 /** Each block that does not close: the report's entries, with every loop of it, and the warning,
  *  which gives both claims of the loop that misses by the most and what to do. */
@@ -2521,15 +2545,19 @@ function closureWarnings(
 ): { disputes: NodesReport['disputes']; messages: string[] } {
   const disputes: NodesReport['disputes'] = [];
   const messages: string[] = [];
-  /** Where a loop puts node `a`, `v` above `b`; the reference is at zero. */
-  const puts = (r: WalkRelation, v: number): string =>
-    r.a === REF
-      ? `node ${r.b} at ${volts(-v)}`
-      : r.b === REF
-        ? `node ${r.a} at ${volts(v)}`
-        : v === 0
-          ? `node ${r.a} at the voltage of node ${r.b}`
-          : `node ${r.a} ${volts(Math.abs(v))} ${v > 0 ? 'above' : 'below'} node ${r.b}`;
+  /** Where the two parts of a loop put one node: against ground, or `v` above another node. */
+  const puts = (r: WalkRelation, v: readonly [number, number]): readonly [string, string] => {
+    if (r.a === REF || r.b === REF) {
+      const [node, sign] = r.a === REF ? [r.b, -1] : [r.a, 1];
+      return [`node ${node} at ${volts(sign * v[0])}`, `it at ${volts(sign * v[1])}`];
+    }
+    const by = differences(Math.abs(v[0]), Math.abs(v[1]));
+    const side = (k: 0 | 1): string =>
+      v[k] === 0
+        ? `at the voltage of node ${r.b}`
+        : `${by[k]} ${v[k] > 0 ? 'above' : 'below'}${k ? '' : ` node ${r.b}`}`;
+    return [`node ${r.a} ${side(0)}`, `it ${side(1)}`];
+  };
   for (const blk of walk.blocks) {
     if (blk.consistent) continue;
     const failing = blk.chords.filter((c) => Math.abs(c.residual) > tol);
@@ -2540,7 +2568,23 @@ function closureWarnings(
       seeds: blk.wires.filter((w) => seeds.has(w)),
     });
     const claim = (c: (typeof failing)[number]): string => {
-      const rest = c.cycle.filter((r) => r !== c.rel).flatMap((r) => statementOf(r) ?? []);
+      const [apart, limit] = differences(Math.abs(c.residual), tol);
+      const missed = `The difference is ${apart}, and the limit is ${limit}.`;
+      // Both ends on one node: the statement alone is the loop.
+      if (c.rel.a === c.rel.b) {
+        const [value] = differences(Math.abs(c.rel.value));
+        const t = c.rel.terminal;
+        return t
+          ? `The ${PAIR_ENDS[t.pair]} of ${deviceWords(t.device)} are both on node ${c.rel.a}, but its ` +
+              `${PAIR_WORDS[t.pair]} is ${value}. ${missed}`
+          : `Both ends of ${statementOf(c.rel)} are on node ${c.rel.a}, but its voltage is ${value}. ${missed}`;
+      }
+      const others = c.cycle.filter((r) => r !== c.rel);
+      // "That device" is clear only where the sentence names no other one.
+      const own = c.rel.terminal?.device;
+      const only = others.every((r) => !r.terminal || r.terminal.device === own) ? own : undefined;
+      const rest = others.flatMap((r) => statementOf(r, only) ?? []);
+      const [first, second] = puts(c.rel, [c.rel.value, c.rel.value + c.residual]);
       const one = c.cycle.filter((r) => r.terminal);
       const t = one.length === 1 ? one[0].terminal : undefined;
       const estimate =
@@ -2549,10 +2593,10 @@ function closureWarnings(
             `${percentText(100 * t.sensitivity * Math.abs(c.residual))}.`
           : '';
       return (
-        `${capital(statementOf(c.rel) ?? 'ground')} puts ${puts(c.rel, c.rel.value)}. ` +
+        `${capital(statementOf(c.rel) ?? 'ground')} puts ${first}. ` +
         `${capital(rest.length ? andList(rest) : 'the rest of the loop')} ` +
-        `${rest.length > 1 ? 'put' : 'puts'} ${puts(c.rel, c.rel.value + c.residual)}. ` +
-        `The difference is ${volts(Math.abs(c.residual))}, and the limit is ${volts(tol)}.${estimate}`
+        `${rest.length > 1 ? 'put' : 'puts'} ${second}. ` +
+        `${missed}${estimate}`
       );
     };
     // The loop that misses by the most is told in full. Of the others, the reader needs how many
@@ -2572,8 +2616,10 @@ function closureWarnings(
       : '';
     messages.push(
       `The wiring does not close, so the sizes do not belong to one circuit. ${claim(worst)}${more} ` +
-        `Derive one of these voltages from the others, or let the engine solve the voltage of a ` +
-        `node on the loop.`,
+        (worst.rel.a === worst.rel.b
+          ? `Correct the nodes, or ${statementOf(worst.rel)}.`
+          : `Derive one of these voltages from the others, or let the engine solve the voltage of a ` +
+            `node on the loop.`),
     );
   }
   return { disputes, messages };
@@ -2723,10 +2769,15 @@ function placementRule(
         reason: `placement ${lost} has a terminal on a node with no trusted voltage, so the placements cannot be shown to share one operating point`,
       });
       const wire = TERMINALS.map((t) => dev.wires[lost][t]).find((w) => at(w) === undefined);
+      // A node that a failing loop leaves with no voltage gets one when the loop closes; a floating
+      // node needs one of its own.
       unchecked.push(
-        `The wiring check does not compare the placements of ${deviceWords(dev.name)}, because the ` +
-          `wiring gives no single voltage for node ${wire}. Impose a voltage on the node, or connect ` +
-          `it to a node that has one.`,
+        `The wiring check does not compare the placements of ${deviceWords(dev.name)}, because ` +
+          (walk.tainted.includes(wire as string)
+            ? `the wiring reaches node ${wire} only through a loop that does not close. Correct that ` +
+              `loop first.`
+            : `the wiring gives no voltage for node ${wire}. Impose a voltage on the node, or ` +
+              `connect it to a node that has one.`),
       );
       continue;
     }

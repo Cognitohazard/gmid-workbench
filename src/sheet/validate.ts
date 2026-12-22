@@ -986,6 +986,23 @@ export function exprRoots(
   return out;
 }
 
+/** The blocks and devices that the relation of the solved param `name` of the top level reads, by
+ *  their paths: directly, or through the other solved params that it reads. */
+export function devicesReadBy(doc: SheetDoc, name: string): ReadonlySet<string> {
+  const devices = new Set<string>();
+  const params = [name];
+  // Each solved param that a relation reads joins the list that this loop goes through.
+  for (const residual of params) {
+    const p = doc.params.find((x) => x.name === residual);
+    const relation = p && solvedRelation(p);
+    if (!relation) continue;
+    const reads = exprRoots(doc, '', `(${relation.lhs}) - (${relation.rhs})`, { residual });
+    for (const d of reads.crossings.device) devices.add(d);
+    for (const q of reads.constraints) if (!params.includes(q)) params.push(q);
+  }
+  return devices;
+}
+
 /** What one expression rests on, for deciding where it may be written (see exprProvenance). Every
  *  name is qualified by block path; devices are named as warnings name them. */
 export interface ExprProvenance {

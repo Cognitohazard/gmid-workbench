@@ -47,7 +47,7 @@ import type {
   Verdict,
   WithheldOn,
 } from './states';
-import { holdWaitsOn, rootsFirst, verdictOf } from './states';
+import { holdWaitsOn, pointerTo, rootsFirst, verdictOf } from './states';
 import { incompleteOn } from './states';
 import type { StructureFinding, StructureProblem } from './gate';
 import type { NoNumber } from './nonumber';
@@ -332,7 +332,8 @@ export interface FindingText {
 }
 
 /** The lines of a finding's text that advise a change. A finding that names its fix gives its text
- *  without them as `body`, so a reader that shows the fix reads the advice once. */
+ *  without them, and without a line that is the fix, as `body`, so a reader that shows the fix reads
+ *  the advice once. */
 const ADVICE = new WeakSet<Line>();
 const advice = (l: Line): Line => {
   ADVICE.add(l);
@@ -357,7 +358,9 @@ export const findingLines = (f: FindingText): readonly Line[] =>
 export const findingMessage = (f: FindingText): string => findingLines(f).map(lineText).join(' ');
 
 const finding = (name: string, segments: readonly Line[], fix?: Line): FindingText => {
-  const body = fix ? segments.filter((l) => !ADVICE.has(l)) : segments;
+  const body = fix
+    ? segments.filter((l) => !ADVICE.has(l) && lineText(l) !== lineText(fix))
+    : segments;
   return {
     name,
     segments,
@@ -1305,6 +1308,38 @@ export const entryReason = (c: Cause): Line | undefined => {
   return /[.!?]$/.test(c.data.message) ? said : t`${said}.`;
 };
 
+/** The message of a validation finding from the text of its cause: what is wrong, then the fix,
+ *  without the line that says only what kind of finding it is. `ref` is the item it is about, and
+ *  the text opens with the block that holds it where no line names that block. Undefined where the
+ *  cause holds no data on the problem, so its text says less than the validation does. */
+export function validationText(c: Cause, ref: ItemRef): string | undefined {
+  const told =
+    c.kind === 'not-read'
+      ? c.data.field !== undefined
+      : c.kind === 'not-determined' &&
+        (c.data.why === 'netlist'
+          ? !!c.data.netlist?.length
+          : c.data.why === 'decision-missing'
+            ? !!c.data.sizes?.length
+            : c.data.why === 'decision-twice'
+              ? !!c.data.statements?.length
+              : c.data.why === 'range-missing');
+  if (!told) return undefined;
+  const lines = findingLines(textOf(c, ref)).filter((l) => !SETTING.has(l));
+  const at = ref.path.join('.');
+  const named = lines.some(
+    (l) =>
+      l.some((s) => s.kind === 'name' && (s.text === at || s.text.startsWith(`${at}.`))) ||
+      lineText(l).startsWith(`Block ${at}: `),
+  );
+  return [
+    ...(at && !named ? [t`The problem is in block ${blockSegment(ref.path)}.`] : []),
+    ...lines,
+  ]
+    .map(lineText)
+    .join(' ');
+}
+
 /** The names a finding about a device's pair of quantities holds. */
 const pairOf = (f: NonNullable<NotReadData['field']>): string[] =>
   Array.isArray(f.value) ? f.value.map(String) : [];
@@ -1727,11 +1762,11 @@ function netlistLines(n: NetlistAbout, at: readonly string[] = []): Line[] {
     case 'one-terminal':
       return [
         t`Only one terminal names node ${wire}.`,
-        t`A node joins two terminals or more, or the sheet holds its voltage, or it is a port.`,
+        t`A node joins two terminals or more, or the sheet imposes its voltage, or it is a port.`,
       ];
     case 'level-unnamed':
       return [
-        t`The sheet holds the voltage of node ${wire}, but no terminal, component or port names ${wire}.`,
+        t`The sheet imposes a voltage on node ${wire}, but no terminal, component or port names it.`,
       ];
     case 'unwired':
       return [t`The sheet names no nodes for ${andLines(parts)}.`];
@@ -1752,7 +1787,7 @@ function netlistLines(n: NetlistAbout, at: readonly string[] = []): Line[] {
             ...refusedLines(n.refused),
           ]
         : [
-            t`The sheet holds node ${wire} at ${ex(n.level ?? '')}, but a node voltage can read only numbers, specs and choices.`,
+            t`The sheet imposes ${ex(n.level ?? '')} on node ${wire}, but a node voltage can read only numbers, specs and choices.`,
           ];
     case 'level-gate':
       return [
@@ -1835,12 +1870,17 @@ function netlistFix(n: NetlistAbout, at: readonly string[] = []): Line | undefin
       return t`Give each transistor its nodes, or declare that the sheet is not a circuit.`;
     case 'diode-flag':
       return t`Remove the diode flag, because the nodes give the connection.`;
+    case 'level-gate':
+      return LEVEL_FIX;
     case 'selector':
       return selectorFix(n, at);
     default:
       return undefined;
   }
 }
+
+/** What may set the voltage that a sheet imposes on a node. */
+const LEVEL_FIX = t`Write the node voltage as a number, or from values marked independent.`;
 
 /** The change that resolves a selector its tables contradict. */
 function selectorFix(n: NetlistAbout, at: readonly string[]): Line | undefined {
@@ -1859,9 +1899,7 @@ function selectorFix(n: NetlistAbout, at: readonly string[]): Line | undefined {
 function refusedLines(rs: readonly LevelRefusal[]): Line[] {
   const lines = rs.flatMap(refusalLines);
   const onlyHeld = rs.every((r) => r.reason === 'class' && r.cls === 'hold' && r.device);
-  return onlyHeld
-    ? lines
-    : [...lines, t`Write the node voltage as a number, or from values marked independent.`];
+  return onlyHeld ? lines : [...lines, LEVEL_FIX];
 }
 
 /** One reason a level cannot hold a wire, as the clause after "because". */
@@ -1899,7 +1937,7 @@ function refusalLines(r: LevelRefusal): Line[] {
       switch (r.cls) {
         case 'assumed':
           return [
-            t`${nm(r.name)} is marked assumed, and a node voltage the sheet holds cannot read an assumed value.`,
+            t`${nm(r.name)} is marked assumed, and an imposed node voltage cannot read an assumed value.`,
           ];
         case 'solved':
           return [
@@ -1915,7 +1953,7 @@ function refusalLines(r: LevelRefusal): Line[] {
           ];
         case 'unclassified':
           return [
-            t`${nm(r.name)} has no mark, and a node voltage the sheet holds reads only values marked independent.`,
+            t`${nm(r.name)} has no mark, and an imposed node voltage reads only values marked independent.`,
           ];
       }
       break;
@@ -2633,6 +2671,15 @@ function notReadFix(d: NotReadData): Line | undefined {
   if (d.entry === 'param' && f.problem === 'not-a-number')
     return t`Give ${n} a number as its ${PARAM_FIELD[f.name] ?? f.name}.`;
   if (f.problem === 'sign') return t`Set ${n} to +1 or −1.`;
+  if ((d.entry === 'range-end' || d.entry === 'block') && f.key !== undefined)
+    switch (f.problem) {
+      case 'unknown-name':
+        return t`Correct the name ${nm(f.key)}, or remove it from ${d.entry === 'block' ? t`block ${n}` : t`range end ${n}`}.`;
+      case 'solved':
+        return t`Remove ${nm(f.key)} from range end ${n}.`;
+      case 'syntax':
+        return t`Correct the expression of ${nm(f.key)}.`;
+    }
   if (d.entry === 'check' && f.problem === 'operator')
     return t`Give check ${n} one of these three comparisons.`;
   if (d.entry === 'check' && f.problem === 'duplicate')
@@ -2764,15 +2811,45 @@ const parentGivesNo = (inputs: readonly string[] | undefined): Line =>
     ? t`its parent sheet gives it no value for ${andLines(inputs.map((n) => [nm(n)]))}`
     : t`its parent sheet gives it no value`;
 
+/** Why a block, or the sheet's own device where there is none, has no table to size on, and what to
+ *  do: the message of the evaluation. */
+export const noTableMessage = (
+  block: string | undefined,
+  d: Omit<NonNullable<NotReadData['device']>, 'binding'>,
+): string => {
+  const [why, fix] = UNRESOLVED_TEXT[d.problem](nm(d.name), d.candidates);
+  const what =
+    block === undefined
+      ? t`The device of this sheet is not sized`
+      : t`Block ${nm(block)} is not calculated`;
+  return lineText(t`${what}, because ${why}. ${fix}`);
+};
+
+/** The clause of an item whose device gives no table to size it on. */
+const noTableClause = (why: UnresolvedDevice, n: Line): Line => {
+  switch (why) {
+    case 'not-loaded':
+    case 'not-at-condition':
+    case 'no-type':
+      return t`${n} has no table`;
+    case 'ambiguous':
+      return t`${n} has more than one table for the condition`;
+    case 'unchosen':
+      return t`${n} names no device, and more than one is loaded`;
+    case 'incompatible':
+      return t`the tables of ${n} do not sweep the same axes`;
+  }
+};
+
 /** The clause a withheld item's sentence gives for the failed item it depends on: one for each
  *  cause, so the not-proved cause never reads as a proof. */
 export function withheldClause(r: WithheldOn): Line {
   if (r.frame === 'parent') return parentGivesNo(r.inputs);
-  if (r.frame === 'design')
-    return withheldClause({ kind: r.kind, path: r.path, name: r.name, cause: r.cause });
+  if (r.frame === 'design') return withheldClause({ ...r, frame: undefined });
   const n = itemName(r);
   switch (r.cause) {
     case 'not-read':
+      if (r.device) return noTableClause(r.device, n);
       return r.kind !== 'sheet'
         ? t`the engine cannot read ${n}`
         : r.path.length
@@ -2882,8 +2959,8 @@ export function designLine(i: Item): Line {
     const specific = describe(i).segments[1];
     if (specific) return t`At the design point, ${lowerFirst(specific)}`;
   }
-  const kind = i.status === 'failed' ? i.cause.kind : 'cannot-evaluate';
-  return t`At the design point, ${withheldClause({ ...ref, cause: kind })}.`;
+  const on = i.status === 'failed' ? pointerTo(i) : { ...ref, cause: 'cannot-evaluate' as const };
+  return t`At the design point, ${withheldClause(on)}.`;
 }
 
 /** The lines of a range end the engine does not calculate. With the design point's list: the reason,
@@ -2926,8 +3003,7 @@ export function waitingLines(items: readonly Item[]): Line[] {
     // A block waits on its parent in the parent's words; counted here, it waits on the same item
     // as everything else that does, where the pointer says which.
     const [on] = i.on;
-    const { kind, path, name, cause } = on;
-    const reason = withheldClause(cause ? ({ kind, path, name, cause } as WithheldOn) : on);
+    const reason = withheldClause(on.cause ? { ...on, frame: undefined } : on);
     const key = lineText(reason);
     const g = byReason.get(key) ?? { reason, counts: new Map<string, number>() };
     const word = COUNTED[i.kind][1];
@@ -3089,8 +3165,7 @@ const failedClause = (f: ItemRef & { readonly cause: Cause; readonly end?: strin
     ? t`the entry of range end ${nm(f.end)} is not well formed`
     : f.cause.kind === 'not-determined' && f.cause.data.why === 'range-missing'
       ? t`${andLines(f.cause.data.names.map((n) => [nm(n)]))}${f.path.length ? t` in block ${blockSegment(f.path)}` : ''} ${f.cause.data.names.length > 1 ? 'have' : 'has'} no range to search`
-      : (selectorClause(f.cause) ??
-        withheldClause({ kind: f.kind, path: f.path, name: f.name, cause: f.cause.kind }));
+      : (selectorClause(f.cause) ?? withheldClause(pointerTo(f)));
 
 /** The failed items that say why a sample has no design (SampleStop), the cause of the others first:
  *  a hold that waits on another of them says nothing of its own. */
@@ -3627,7 +3702,7 @@ export function simplifiedText(r: SimplifiedReport, opts: { tables?: boolean } =
   for (const i of r.items) {
     if (i.status !== 'failed') continue;
     const ref = { kind: i.kind, path: i.path, name: i.name };
-    lines.push(t`${withheldClause({ ...ref, cause: i.cause.kind })} on the simplified circuit.`);
+    lines.push(t`${withheldClause(pointerTo(i))} on the simplified circuit.`);
     lines.push(...textOf(i.cause, ref).segments);
     // A proof on this circuit is about this circuit: the full circuit keeps couplings it drops.
     if (i.cause.kind === 'no-solution')

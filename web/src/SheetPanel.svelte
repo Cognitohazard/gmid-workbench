@@ -386,10 +386,21 @@
       ),
     );
   });
-  /** Whether a warning sits with the notes and not in the banner: the verdict tells it, or it says
-   *  how much waits on a finding. */
+  /** Whether the load prompt names the block that a warning is about, with what to load or to bind
+   *  it to. */
+  const isPrompted = (w: QAWarning): boolean => {
+    if (w.rule !== 'sheet-block' || firstRun || !w.location) return false;
+    const { location } = w;
+    return (
+      missingDevices.some((m) => m.blocks.includes(location)) ||
+      missingTypes.some((m) => m.blocks.includes(location)) ||
+      unchosenTypes.some((m) => m.blocks.includes(location))
+    );
+  };
+  /** Whether a warning sits with the notes and not in the banner: the verdict or the load prompt
+   *  tells it, or it says how much waits on a finding. */
   const isRestated = (w: QAWarning): boolean =>
-    w.rule === 'sheet-follow-on' || toldFindings.has(w.message);
+    w.rule === 'sheet-follow-on' || toldFindings.has(w.message) || isPrompted(w);
   const restatedWarnings = $derived(
     allWarn.filter(isRestated).map((w) => explainRef(namingRangeEnds(w.message, endNames))),
   );
@@ -407,22 +418,27 @@
   /** Warnings that say the same thing of several blocks, folded into one line that names every
    *  block: the same rule and the same words once the block's name is taken out. A line that opens
    *  on the block ("block "ld" names no device…") opens on all of them ("blocks "ldr" and "ld":
-   *  each names no device…"); any other names the others after it. */
+   *  each names no device…", "Blocks ldr and ld are not calculated…"); any other names the others
+   *  after it. */
   function foldByBlock(ws: readonly { message: string; rule: string; location?: string }[]) {
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- grouping scratch, discarded on return
     const groups = new Map<string, { first: string; names: string[] }>();
     for (const w of ws) {
-      const quoted = w.location !== undefined ? `"${w.location}"` : undefined;
-      const key =
-        quoted && w.message.includes(quoted)
-          ? `${w.rule}|${w.message.split(quoted).join('\u0000')}`
-          : `${w.rule}|${w.message}|${groups.size}`;
+      const opening = `Block ${w.location} is `;
+      const named = w.message.startsWith(opening) ? opening : `"${w.location}"`;
+      const about = w.location !== undefined && w.message.includes(named);
+      const key = about
+        ? `${w.rule}|${w.message.split(named).join('\u0000')}`
+        : `${w.rule}|${w.message}|${groups.size}`;
       const g = groups.get(key) ?? { first: w.message, names: [] };
-      if (quoted && w.message.includes(quoted)) g.names.push(w.location as string);
+      if (about) g.names.push(w.location as string);
       groups.set(key, g);
     }
     return [...groups.values()].map(({ first, names }) => {
       if (names.length < 2) return first;
+      const opening = `Block ${names[0]} is `;
+      if (first.startsWith(opening))
+        return `Blocks ${andWords(names)} are ${first.slice(opening.length)}`;
       const lead = `block "${names[0]}" `;
       const all = andWords(names.map((n) => `"${n}"`));
       return first.startsWith(lead)
@@ -435,8 +451,9 @@
   // range end is the circuit behaving as drawn, not a fault — and an author claiming that range
   // should still see it. So is a device read as n-channel because its sheet declares no polarity:
   // a default the result rests on, said where it is taken. Their own quiet line, in the core's
-  // words. The blocks bound by their channel type follow them (boundGroups), one line per device.
-  const INFO_RULES = new Set(['sheet-range', 'sheet-polarity']);
+  // words. So is a comparison that the wiring check left out. The blocks bound by their channel type
+  // follow them (boundGroups), one line per device.
+  const INFO_RULES = new Set(['sheet-range', 'sheet-polarity', 'sheet-nodes']);
   const rangeNotes = $derived(
     allWarn
       .filter((w) => w.severity === 'info' && INFO_RULES.has(w.rule))

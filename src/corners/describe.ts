@@ -40,6 +40,7 @@ import {
   marginText,
 } from '../sheet/describe';
 import {
+  pointerTo,
   type DesignVerdict,
   type SizedVerdict,
   type Item,
@@ -283,13 +284,7 @@ function failsClause(failed: Verdict<string>['failed']): Line {
 /** The clause each failed item gives its verdict ("the engine found no solution for V_tail"),
  *  distinct, joined as a list. */
 const failedClauses = (failed: Verdict<string>['failed']): Line =>
-  andLines(
-    distinct(
-      failed.map((f) =>
-        withheldClause({ kind: f.kind, path: f.path, name: f.name, cause: f.cause.kind }),
-      ),
-    ),
-  );
+  andLines(distinct(failed.map((f) => withheldClause(pointerTo(f)))));
 
 /** What a range end sets, in words: "sets CM_dc to 1 V", with the unit the sheet gives the param. */
 function setsText(set: Readonly<Record<string, number>>, doc?: SheetDoc): Line {

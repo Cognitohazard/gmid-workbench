@@ -7,7 +7,7 @@ import { ekvTable } from '../demo/ekv.fixtures';
 import { generateDemoDevice } from '../demo';
 import type { DeviceTable } from '../types';
 import { REFS, loadLibrary, sheet, table } from './library.fixtures';
-import { evaluateSheet, resolveSheetRefs, runSheet } from './index';
+import { evaluateSheet, inWordsOfCause, resolveSheetRefs, runSheet, validateSheet } from './index';
 import { EXAMPLES } from './examples';
 import {
   describe as describeItem,
@@ -50,6 +50,10 @@ const lists = (res: SheetResult): { where: string; items: readonly Item[] }[] =>
   { where: 'design point', items: res.items ?? [] },
   ...(res.rangeEnds ?? []).map((e) => ({ where: `range end ${e.name}`, items: e.items ?? [] })),
 ];
+
+/** The first block of a sheet that is on nodes of its own. */
+const placed = (d: SheetDoc): SheetBlock =>
+  (d.blocks ?? []).find((b) => b.nodes !== undefined) as SheetBlock;
 
 /** Every string anywhere in a value: the result's messages, notes, warnings and errors. */
 function strings(x: unknown, path: string, out: [string, string][]): [string, string][] {
@@ -324,9 +328,6 @@ describe('the fix, from a sheet’s own statements', () => {
         ]),
     );
   };
-  const placed = (d: SheetDoc): SheetBlock =>
-    (d.blocks ?? []).find((b) => b.nodes !== undefined) as SheetBlock;
-
   it('a key that no format reads: what holds it, and the key to write in its place', () => {
     let name = '';
     const said = statements((d) => {
@@ -359,7 +360,7 @@ describe('the fix, from a sheet’s own statements', () => {
     });
     expect(said['']).toEqual([
       'The statements of the sheet do not determine one design.',
-      'The sheet holds the voltage of node nowhere, but no terminal, component or port names nowhere.',
+      'The sheet imposes a voltage on node nowhere, but no terminal, component or port names it.',
       'Correct the name nowhere, or remove its voltage.',
     ]);
   });
@@ -738,6 +739,117 @@ describe('the verdict over a block that cannot be read', () => {
     const res = runSheet(twice, table, undefined, REFS);
     expect(res.values.tail__id).toBeDefined();
     expect(res.withheld?.tail__id).toBeUndefined();
+  });
+
+  it('gives an error of validation the same words where nothing runs, as at an import', () => {
+    /** The errors that validation finds in the sheet after an edit, as the import says them. */
+    const errors = (edit: (d: SheetDoc) => void): string[] => {
+      const doc = cloneDoc(resolveSheetRefs(sheet('stages/cascode-cs-amp.json'), REFS).doc);
+      edit(doc);
+      return validateSheet(doc)
+        .filter((w) => w.severity === 'error')
+        .map((w) => inWordsOfCause(w, doc).message);
+    };
+    expect(
+      errors((d) => {
+        d.levels = { ...(typeof d.levels === 'object' ? d.levels : {}), nowhere: '0.4' };
+      }),
+    ).toEqual([
+      'The sheet imposes a voltage on node nowhere, but no terminal, component or port names it. ' +
+        'Correct the name nowhere, or remove its voltage.',
+    ]);
+    expect(
+      errors((d) => {
+        Object.assign(placed(d), { wiring: { g: 'x' } });
+      })[0],
+    ).toMatch(/^Block \w+ has the key wiring, and no sheet format reads it\. Write the nodes of /);
+    // A problem inside a block names the block, because its nodes are named only there.
+    const inner = (d: SheetDoc): SheetBlock =>
+      (d.blocks ?? []).find((b) => b.doc?.nodes !== undefined) as SheetBlock;
+    let name = '';
+    const inside = errors((d) => {
+      name = inner(d).name;
+      Object.assign(inner(d).doc as SheetDoc, { levels: { nowhere: '0.4' } });
+    });
+    expect(inside[0]).toMatch(new RegExp(`^The problem is in block ${name}\\. The sheet imposes `));
+    // A problem that validation gives no data on keeps the words of validation.
+    expect(
+      errors((d) => {
+        d.blocks = [...(d.blocks ?? []), (d.blocks ?? [])[0]];
+      })[0],
+    ).toMatch(/^duplicate block name/);
+  });
+
+  it('says once that a block does not provide a value', () => {
+    const doc = cloneDoc(sheet('stages/cascode-cs-amp.json'));
+    const { name } = placed(doc);
+    doc.equations.push({ name: 'extra', expr: `${name}__nothere * 2` });
+    const said = runSheet(doc, table, undefined, REFS).warnings.filter((w) =>
+      w.message.includes('nothere'),
+    );
+    expect(said.map((w) => [w.rule, w.message])).toEqual([
+      [
+        'sheet-provide-coverage',
+        `extra reads ${name}__nothere, and block ${name} does not provide nothere. ` +
+          `Add nothere to the values that ${name} provides, or change extra.`,
+      ],
+    ]);
+  });
+
+  it('names a block with no table only where the relation of the search reads it', () => {
+    // The device of block a is outside its table at every value of x. Block z has no table.
+    const leaf = (polarity: 'n' | 'p', vds: number): SheetDoc => ({
+      title: polarity,
+      polarity,
+      params: [{ name: 'v', value: vds }],
+      givens: { gm_id: '12', id: '1e-5', L: '5e-7', vds: 'v', vsb: '0' },
+      provides: ['gm', 'gds'],
+      equations: [],
+      checks: [],
+    });
+    const run = (y: string, vds: string) => {
+      const doc: SheetDoc = {
+        title: 'one search',
+        polarity: 'n',
+        formatVersion: 2,
+        nodes: 'none',
+        params: [
+          { name: 'x', value: 0.5, min: 0.2, max: 1, designConstraint: { lhs: 'y', rhs: '0.01' } },
+        ],
+        equations: [{ name: 'y', expr: y }],
+        checks: [],
+        // Block z comes first, so the order of the blocks does not choose what stopped the search.
+        blocks: [
+          { name: 'z', doc: leaf('p', 0.9) },
+          { name: 'a', doc: leaf('n', 0.9), params: { v: vds } },
+        ],
+      };
+      const items =
+        evaluateSheet(
+          doc,
+          { ...table, meta: { ...table.meta, polarity: { device: 'n', signedInput: false } } },
+          Object.assign(() => undefined, { byPolarity: () => [] }),
+        ).items ?? [];
+      const x = items.find((i) => i.kind === 'search' && i.name === 'x') as Item;
+      return {
+        x,
+        text: findingLines(describeItem(x, [], { list: items }))
+          .map(lineText)
+          .join(' '),
+      };
+    };
+    const unread = run('a__gds/a__gm*x', 'x + 30');
+    expect(unread.x.status).toBe('failed');
+    expect(unread.text).toContain('transistor a');
+    expect(unread.text).not.toMatch(/p-channel|block z/);
+    const read = run('a__gds/a__gm*x + 0*z__gm', 'x + 30');
+    expect(read.x).toMatchObject({
+      status: 'withheld',
+      on: [{ kind: 'sheet', path: ['z'], cause: 'not-read', device: 'no-type' }],
+    });
+    expect(read.text).toBe(
+      'x is not calculated, because block z has no table. Load a p-channel table.',
+    );
   });
 
   it('names the device to load and no search, where a set reads a block with no table', () => {

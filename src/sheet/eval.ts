@@ -73,6 +73,7 @@ import {
   unitOfSides,
   stands,
   providedNames,
+  splitProvide,
   unfinishedBecause,
   withParams,
   rangePoints,
@@ -116,6 +117,7 @@ import {
   notReadByItsRelation,
   notReadMessage,
   paramsOfTree,
+  devicesReadBy,
   solvedRelation,
   spelled,
   type OpenRanges,
@@ -124,7 +126,6 @@ import { DEFAULT_SETTINGS, settingsFrom, type Settings } from './settings';
 import {
   hasDesign,
   noSolutionCause,
-  UNRESOLVED_WORDS,
   type Cause,
   type SizedVerdict,
   type Item,
@@ -143,6 +144,7 @@ import {
 import {
   causeMessage,
   gapsMessage,
+  noTableMessage,
   outsideMessage,
   refusedIn,
   stepsOf,
@@ -841,7 +843,7 @@ function runSizing(
 
   if (!table)
     return unresolved
-      ? fail(`device "${unresolved.name}" ${UNRESOLVED_WORDS[unresolved.problem]}`, { unresolved })
+      ? fail(noTableMessage(undefined, unresolved), { unresolved })
       : fail('no device to size against');
 
   const supplied = BINDABLE.filter((k) => b[k] !== undefined);
@@ -1695,11 +1697,13 @@ function evalBlocks(
       // "of this process" only where the tables declare one: else the bench is the whole scope.
       const name = `${polarity}-channel device${process ? ' of this process' : ''}`;
       const problem = candidates.length ? 'unchosen' : 'no-type';
-      notEvaluated(
-        `block "${block.name}" declares polarity ${polarity} and names no device: ${UNRESOLVED_WORDS[problem]}`,
-        { binding: '', name, problem, ...(candidates.length ? { candidates } : {}) },
-        true,
-      );
+      const device = {
+        binding: '',
+        name,
+        problem,
+        ...(candidates.length ? { candidates } : {}),
+      } as const;
+      notEvaluated(noTableMessage(block.name, device), device, true);
       continue;
     }
     let childTable = table;
@@ -1708,11 +1712,8 @@ function evalBlocks(
       if (childTable === undefined) {
         const named = resolveDevice?.nameOf?.(block.device) ?? block.device;
         const problem = resolveDevice?.whyNot?.(block.device) ?? 'not-loaded';
-        notEvaluated(
-          `block "${block.name}": device "${named}" ${UNRESOLVED_WORDS[problem]}`,
-          { binding: block.device, name: named, problem },
-          true,
-        );
+        const device = { binding: block.device, name: named, problem };
+        notEvaluated(noTableMessage(block.name, device), device, true);
         continue;
       }
     }
@@ -2752,13 +2753,26 @@ function evaluateOnce(
   // 3b. A structural problem confined to equations leaves the design standing: it is said here, and
   //     each equation it is about fails with it (itemsOf). One that reaches the design is the
   //     solve's failure instead.
-  if (node.gated && !node.gated.device && !node.gated.design)
-    warn({
-      rule: 'sheet-structure',
-      severity: 'warning',
-      message: structureMessage(node.gated.problems),
-      location: node.gated.problems[0]?.relations[0] ?? '',
-    });
+  //     A value that a block does not provide has a finding of its own, by its name, because the
+  //     sheet's validation finds the same (standingFindings).
+  if (node.gated && !node.gated.device && !node.gated.design) {
+    const raise = (problems: readonly StructureFinding[], symbol?: string): void => {
+      if (problems.length)
+        warn({
+          rule: 'sheet-structure',
+          severity: 'warning',
+          message: structureMessage(problems),
+          location: problems[0].relations[0] ?? '',
+          ...(symbol !== undefined ? { symbol } : {}),
+        });
+    };
+    const provided = (f: StructureFinding): string | undefined =>
+      f.why === 'unresolved' && f.names.length === 1 && splitProvide(f.names[0])
+        ? f.names[0]
+        : undefined;
+    raise(node.gated.problems.filter((f) => provided(f) === undefined));
+    for (const f of node.gated.problems) if (provided(f) !== undefined) raise([f], provided(f));
+  }
 
   // 4. Author equations, in document order. An equation that cannot RESOLVE (missing quantity,
   //    parse error) is skipped with a plain warning — graceful degradation for optional
@@ -5161,19 +5175,26 @@ function failedAt(doc: SheetDoc, res: SheetResult): { ref: ItemRef; cause: Cause
 }
 
 /** A point a search tried that gave no number, as UnevaluableAt holds it. */
-const unevaluablePoint = (doc: SheetDoc, p: Probe): UnevaluablePoint => ({
+const unevaluablePoint = (s: Searcher, p: Probe): UnevaluablePoint => ({
   x: p.x,
   reason: p.why ?? '',
-  failed: stoppedAt(doc, p),
+  failed: stoppedAt(s, p),
 });
 
 /** What stopped a probe that gave no number (failedAt). For the outer search of a pair whose inner
  *  search found nothing at the probe: the inner member's search item, with that search's cause. The
  *  probe's evaluation is the inner search's last trial, so an item that failed there says nothing
  *  about the outer relation. The exception is an inner search whose relation gave no number, which
- *  the items of its evaluation explain. */
-function stoppedAt(doc: SheetDoc, p: Probe): { ref: ItemRef; cause: Cause }[] {
-  return innerStopped(p) ?? failedAt(doc, p.res);
+ *  the items of its evaluation explain. A block with no table fails in every evaluation of the
+ *  sheet, so it is one of them only where the relation reads it. */
+function stoppedAt(s: Searcher, p: Probe): { ref: ItemRef; cause: Cause }[] {
+  const inner = innerStopped(p);
+  if (inner) return inner;
+  const failed = failedAt(s.doc, p.res);
+  const noTable = (c: Cause): boolean => c.kind === 'not-read' && c.data.device !== undefined;
+  if (!failed.some((f) => noTable(f.cause))) return failed;
+  const read = devicesReadBy(s.doc, s.u.p.name);
+  return failed.filter((f) => !noTable(f.cause) || read.has(f.ref.path.join(PATH_SEP)));
 }
 
 /** The inner search's failure at a probe of a pair's outer search (see stoppedAt), as the item
@@ -5206,7 +5227,7 @@ function ends(
     if (inner) return { reason: why, failed: inner };
     const outside = outsideIn(bad.res)[0];
     if (outside) return { reason: why, outside };
-    const [failed] = stoppedAt(s.doc, bad);
+    const [failed] = stoppedAt(s, bad);
     return { reason: why, ...(failed ? { failed } : {}) };
   };
   if (lo.g === undefined || hi.g === undefined) {
@@ -5221,7 +5242,7 @@ function ends(
         return s.fail(
           unevaluableCause(
             s.data(),
-            { where: 'nowhere', points: [lo, mid, hi].map((p) => unevaluablePoint(s.doc, p)) },
+            { where: 'nowhere', points: [lo, mid, hi].map((p) => unevaluablePoint(s, p)) },
             lo.why as string,
             outside,
           ),
@@ -5412,7 +5433,7 @@ function stepAround(
         ends: stretch,
         between: [Math.min(pb.x, pc.x), Math.max(pb.x, pc.x)],
         reason: nearB.why,
-        points: [next, nearB.bad, nearC.bad].map((p) => unevaluablePoint(s.doc, p)),
+        points: [next, nearB.bad, nearC.bad].map((p) => unevaluablePoint(s, p)),
       },
       nearB.why,
       outside,

@@ -1504,7 +1504,7 @@ describe('a parent that composes a child stating wiring states its own and maps 
         .filter((w) => w.rule === 'sheet-nodes' && w.severity === 'error')
         .map((w) => w.message),
     ).toEqual([
-      expect.stringMatching(/^block "a": the child states wiring and this sheet states none/),
+      expect.stringMatching(/^Block a: the child states wiring and this sheet states none/),
     ]);
     expect(r.feasible).toBe(false);
     const mapped = { ...byRef, blocks: [{ name: 'a', ref: 'lib/cs', ports: { in: null } }] };
@@ -1622,7 +1622,9 @@ describe('a child result read back from its tree is walked as the settled tree h
     // finding against it: said once, on the settled tree, however many probes read the result back.
     expect(r.nodes?.state).toBe('checked-with-findings');
     expect(wiring(r)).toHaveLength(1);
-    expect(wiring(r)[0].message).toMatch(/^The wiring does not close, .* The vgs of b puts node /);
+    expect(wiring(r)[0].message).toMatch(
+      /^The wiring does not close, .* The gate-source voltage of transistor b puts node /,
+    );
     const ref = evaluateSheet(fixedAt(parent, r), t, (id) => (id === 'still' ? t : undefined));
     for (const name of ['a', 'b']) {
       expect(reportOf(r, name)).toBe(reportOf(ref, name));

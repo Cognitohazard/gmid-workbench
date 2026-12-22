@@ -1327,7 +1327,8 @@ describe('composition — blocks and the scalars they provide', () => {
       missing.warnings.some(
         (w) =>
           w.severity === 'error' &&
-          /block "k": device "missing" has no table loaded/.test(w.message),
+          w.message ===
+            'Block k is not calculated, because no table of missing is loaded. Load a table of missing.',
       ),
     ).toBe(true);
 
@@ -1336,10 +1337,11 @@ describe('composition — blocks and the scalars they provide', () => {
       nameOf: (id: string) => `the ${id} device`,
     });
     const said = runSheet(parent('missing'), dev, named).warnings.map((w) => w.message);
-    expect(
-      said.some((m) => /block "k": device "the missing device" has no table loaded/.test(m)),
-    ).toBe(true);
-    expect(said.some((m) => m.includes('"missing"'))).toBe(false);
+    expect(said).toContain(
+      'Block k is not calculated, because no table of the missing device is loaded. ' +
+        'Load a table of the missing device.',
+    );
+    expect(said.some((m) => m.includes('of missing'))).toBe(false);
   });
 
   it('a named-but-unresolved device fails even a BINDLESS child closed (not vacuously feasible)', () => {
@@ -1366,9 +1368,7 @@ describe('composition — blocks and the scalars they provide', () => {
     const res = runSheet(parent, dev, () => undefined);
     expect(res.blocks![0].feasible).toBe(false);
     expect(res.feasible).toBe(false);
-    expect(res.warnings.some((w) => /device "missing" has no table loaded/.test(w.message))).toBe(
-      true,
-    );
+    expect(res.warnings.some((w) => /no table of missing is loaded/.test(w.message))).toBe(true);
   });
 
   it('fails closed on a broken param override (no silent fallback to the child default)', () => {
@@ -5985,8 +5985,8 @@ describe('a block whose inputs failed', () => {
     // The one error is m's own: what follows from it is no finding of its own.
     const root = res.warnings.filter((w) => w.severity === 'error');
     expect(root.map((w) => w.message)).toEqual([
-      'block "m": solved params "I" and "G" need finite min < max — they are the range each is ' +
-        'searched in, not slider bounds',
+      'The problem is in block m. I has no range to search. G has no range to search. ' +
+        'Give I and G a finite min < max.',
     ]);
     // The lines ahead of the rest say how much follows from it, and name m.
     const waiting = res.warnings.filter((w) => w.rule === 'sheet-follow-on');
@@ -6127,9 +6127,9 @@ describe('a block whose inputs failed', () => {
 
   it('says a refused solve once, naming every param it refuses', () => {
     const res = runSheet(notACircuit(unranged), dev);
-    const said = res.warnings.filter((w) => /need finite min < max/.test(w.message));
+    const said = res.warnings.filter((w) => /a finite min < max/.test(w.message));
     expect(said).toHaveLength(1);
-    expect(said[0].message).toMatch(/"I" and "G"/);
+    expect(said[0].message).toMatch(/Give I and G a finite/);
     expect(res.solve).toMatchObject({ kind: 'not-settled', unknowns: ['I', 'G'] });
   });
 });
