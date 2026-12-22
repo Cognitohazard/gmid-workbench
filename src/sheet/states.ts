@@ -44,11 +44,11 @@ export type UnresolvedDevice =
 
 /** How the engine says, in a block's message, why its device gives no table. */
 export const UNRESOLVED_WORDS: Record<UnresolvedDevice, string> = {
-  'not-loaded': 'has no table loaded',
-  'not-at-condition': 'has no table loaded at this condition',
-  ambiguous: 'has more than one table that claims this condition',
+  'not-loaded': 'has no table loaded; load one',
+  'not-at-condition': 'has no table loaded at this condition; load one',
+  ambiguous: 'has more than one table that claims this condition; keep one',
   incompatible: 'has tables that do not sweep the same axes',
-  'no-type': 'no device of that type is loaded',
+  'no-type': 'no device of that type is loaded; load a table of one',
   unchosen: 'several devices of that type are loaded; bind it to one',
 };
 

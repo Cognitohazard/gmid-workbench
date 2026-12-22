@@ -63,6 +63,7 @@ import {
   type Item,
   type ItemKind,
   type ItemRef,
+  type UnevaluableAt,
   type WithheldOn,
 } from './states';
 
@@ -658,8 +659,9 @@ const onWhatHoldsWait = (items: readonly Item[]): Item[] => {
  *  item that is itself withheld stays failed, since that item may be waiting on this very search. */
 function onWhatStoppedIt(i: Item, list: readonly Item[]): Item {
   if (i.kind !== 'search' || i.status !== 'failed' || i.cause.kind !== 'cannot-evaluate') return i;
-  const at = i.cause.data.unevaluable?.at.where;
-  const by = at && at !== 'one-point' ? i.cause.data.by : undefined;
+  const at = i.cause.data.unevaluable?.at;
+  const by =
+    at && at.where !== 'one-point' ? (unloadedAtEach(at, list) ?? i.cause.data.by) : undefined;
   // A requirement stops nothing from evaluating: a search is never withheld on one.
   if (!by || by.kind === 'requirement') return i;
   const target = list.find(
@@ -674,6 +676,22 @@ function onWhatStoppedIt(i: Item, list: readonly Item[]): Item {
     on: [{ kind: target.kind, path: target.path, name: target.name, cause: target.cause.kind }],
   };
 }
+
+/** The first block with no table that fails at every value a search tried, in a range where nothing
+ *  evaluates. No trial value changes it, so it is what stops the search, whatever else fails at one
+ *  of the values. */
+const unloadedAtEach = (at: UnevaluableAt, list: readonly Item[]): ItemRef | undefined =>
+  at.where === 'nowhere' && at.points.length
+    ? list.find(
+        (x) =>
+          x.status === 'failed' &&
+          x.cause.kind === 'not-read' &&
+          x.cause.data.device !== undefined &&
+          at.points.every((p) =>
+            p.failed?.some((f) => f.ref.kind === x.kind && fullName(f.ref) === fullName(x)),
+          ),
+      )
+    : undefined;
 
 const resolveIn = (items: readonly Item[]): Item[] =>
   items.map((i) =>
@@ -1126,9 +1144,19 @@ const decisionCause = (
  * never reaches here; a rule whose errors already have their item is covered where it is raised.
  */
 export const FINDING_CAUSES: Readonly<Record<string, FindingRead>> = {
-  'sheet-format': (w, _ref, stage) => ({
+  // A key that the format does not read is on what holds it: the sheet, a block or a param.
+  'sheet-format': (w, ref, stage) => ({
     kind: 'not-read',
-    data: { why: 'format', where: w.location ?? '', message: w.message, ...stage },
+    data: {
+      why: 'format',
+      where: w.location ?? '',
+      message: w.message,
+      ...fieldOf(w),
+      ...(entryOf(w) && (ref.kind !== 'sheet' || ref.path.length)
+        ? { entry: ref.kind === 'sheet' ? ('block' as const) : ('param' as const) }
+        : {}),
+      ...stage,
+    },
   }),
   'sheet-ref': (w, _ref, stage) => ({
     kind: 'not-read',
@@ -1173,6 +1201,7 @@ export const FINDING_CAUSES: Readonly<Record<string, FindingRead>> = {
     const finding: NetlistAbout = n ?? {
       problem: 'other',
       ...(w.location ? { where: w.location } : {}),
+      said: w.message,
     };
     return {
       kind: 'not-determined',

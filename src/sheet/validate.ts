@@ -9,6 +9,7 @@
 
 import type { LevelRefusal, QAWarning } from '../types';
 import { compileExpr } from '../derive';
+import { andList } from '../units';
 import { displayConversion } from '../units/display';
 import { checkUnit } from './labels';
 import { CONSTANTS } from '../constants';
@@ -386,14 +387,22 @@ function provideCoverage(doc: SheetDoc): QAWarning[] {
       const block = blocks.get(blockName);
       if (block && !block.doc) continue; // ref-only: its provides are unknown until resolution
       reported.add(name);
+      const reads = (x: unknown): boolean => typeof x === 'string' && namesOf(x).includes(name);
+      const readers = [
+        ...doc.equations.filter((e) => reads(e.expr)).map((e) => e.name),
+        ...doc.checks.filter((c) => reads(c.lhs) || reads(c.rhs)).map((c) => c.id),
+      ];
+      const who = readers.length ? andList(readers) : 'The sheet';
+      const read = `${who} ${readers.length > 1 ? 'read' : 'reads'} ${name}`;
+      const change = readers.length ? `change ${andList(readers)}` : `change what reads ${name}`;
       out.push({
         rule: 'sheet-provide-coverage',
         severity: 'warning',
         message: block
-          ? `an expression reads "${name}", which block "${blockName}" does not provide — a block ` +
-            `exposes only the scalars its provides name, so this resolves to no value`
-          : `an expression reads "${name}", but no block is named "${blockName}" — the name ` +
-            `resolves to no value`,
+          ? `${read}, and block ${blockName} does not provide ${split[1]}. ` +
+            `Add ${split[1]} to the values that ${blockName} provides, or ${change}.`
+          : `${read}, and the sheet has no block named ${blockName}. ` +
+            `Correct the name of the block, or ${change}.`,
         location: blockName,
         symbol: name,
       });

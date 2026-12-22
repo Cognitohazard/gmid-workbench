@@ -31,7 +31,7 @@ import type {
 } from '../types';
 import { compileExpr, metaScalars } from '../derive';
 import { scalarScope, type ExprNode as Node } from '../expr';
-import { formatQuantity } from '../units';
+import { andList, formatQuantity } from '../units';
 import { percentText, quantityText } from './quantity';
 import { CONSTANTS } from '../constants';
 import {
@@ -226,8 +226,14 @@ const present = (obj: unknown, keys: readonly string[]): string[] =>
  */
 export function formatProblems(doc: SheetDoc): QAWarning[] {
   const out: QAWarning[] = [];
-  const err = (message: string, location: string): void => {
-    out.push({ rule: 'sheet-format', severity: 'error', message, location });
+  const err = (message: string, location: string, about?: EntryAbout): void => {
+    out.push({
+      rule: 'sheet-format',
+      severity: 'error',
+      message,
+      location,
+      ...(about ? { about } : {}),
+    });
   };
   const format = formatOf(doc);
   if (format === 'unknown') {
@@ -238,13 +244,18 @@ export function formatProblems(doc: SheetDoc): QAWarning[] {
   const params = Array.isArray(doc.params) ? doc.params : [];
   for (const b of blocks)
     for (const k of present(b, EARLIER_BLOCK_KEYS))
-      err(`block "${b.name}": ${earlierKeyFix(k)}`, b.name);
+      err(`block "${b.name}": ${earlierKeyFix(k)}`, b.name, {
+        kind: 'entry',
+        field: k,
+        problem: 'earlier-key',
+      });
   if (format === 'earlier') {
     const later = (key: string, where: string, location: string): void =>
       err(
         `${where}"${key}" belongs to format version ${FORMAT_VERSION} — add "formatVersion": ` +
           `${FORMAT_VERSION} to this document to use it`,
         location,
+        { kind: 'entry', field: key, problem: 'later-key' },
       );
     for (const k of present(doc, WIRING_DOC_KEYS)) later(k, '', k);
     for (const b of blocks)
@@ -2122,12 +2133,15 @@ const reportAt = (res: WalkLevel['report'], at: readonly number[]): WalkLevel['r
   at.reduce<WalkLevel['report']>((r, i) => r?.blocks?.[i], res);
 
 /** Why a device's relations could not be formed. */
-const whyUnread = (givens: SheetGivens, sized: boolean | undefined): string =>
-  sized === false
-    ? 'the device did not size'
-    : givens.vds === undefined && givens.diode !== true
-      ? 'its givens state no drain voltage'
-      : 'a drain or body voltage its givens state did not evaluate';
+const whyUnread = (givens: SheetGivens, sized: boolean | undefined): string => {
+  if (sized === false) return 'the device is not sized';
+  if (givens.vds === undefined && givens.diode !== true) return 'the sheet gives it no vds';
+  const read = [
+    ...(givens.diode === true ? [] : ['vds']),
+    ...(givens.vsb === undefined ? [] : ['vsb']),
+  ];
+  return `its ${read.join(' or its ')} gives no number`;
+};
 
 /**
  * The devices one walk reads — the walk's own sheet's and every sheet whose wiring joins it, each
@@ -2205,15 +2219,15 @@ function physicalSign(pt: Pick<DevicePoint, 'polarity' | 'axis'>, who: string): 
   if (pt.polarity === 'p') {
     if (pt.axis === undefined)
       return (
-        `${who}: its table's vgs axis holds both signs, so the direction of a p ` +
-        `device's voltages on it cannot be read`
+        `the wiring check leaves out ${who}, because it is p-channel and its table holds vgs of ` +
+        `both signs. Load a table whose vgs runs one way`
       );
     return pt.axis === -1 ? 1 : -1;
   }
   if (pt.axis === -1)
     return (
-      `${who}: it declares polarity n, but its table's vgs axis holds no ` +
-      `positive value — a signed p export`
+      `the wiring check leaves out ${who}, because it is n-channel and its table holds no positive ` +
+      `vgs. Bind it to an n-channel table`
     );
   return 1;
 }
@@ -2309,8 +2323,8 @@ function deviceRelations(
   names: OpaqueNames,
 ): WalkRelation[] | string {
   const pt = dev.point;
-  if (!pt) return `${deviceName(dev.name)}: ${dev.why}`;
-  const signs = terminalSigns(pt, deviceName(dev.name));
+  if (!pt) return `the wiring check leaves out ${deviceWords(dev.name)}, because ${dev.why}`;
+  const signs = terminalSigns(pt, deviceWords(dev.name));
   if (typeof signs === 'string') return signs;
   const { m, k } = signs;
   const { gs: vgsForm, ds: vdsForm, bs: vsbForm } = terminalForms(dev, sym, names, pt.axis);
@@ -2403,7 +2417,7 @@ function levelAnchors(
       const v = lv.report?.wiringValues?.levels[w];
       if (v === undefined) {
         unresolved.push(
-          `${where(`levels "${w}"`)}: its voltage did not evaluate, so the node voltage is not imposed`,
+          `the wiring check does not impose the voltage of node ${where(w)}, because it gives no number`,
         );
         continue;
       }
@@ -2439,7 +2453,7 @@ function levelAnchors(
           out.sourced.add(from).add(to);
           if (known === undefined) {
             unresolved.push(
-              `${where(`component "${String(e.name)}"`)}: its value did not evaluate`,
+              `the wiring check leaves out component ${where(String(e.name))}, because its value gives no number`,
             );
             break;
           }
@@ -2479,55 +2493,72 @@ function levelAnchors(
   return out;
 }
 
-/** Each block that does not close: both claims of each failing loop, and the imposed wires it
- *  disputes — the report's entries and the warning that says it. */
+/** A statement of the wiring in words: a device's voltage, the voltage the sheet imposes on a node,
+ *  or a component. The ground relation states nothing of its own. */
+const statementOf = (r: WalkRelation): string | undefined => {
+  if (r.kind === RELATION_KINDS.ground) return undefined;
+  if (r.kind === RELATION_KINDS.anchor)
+    return `the voltage that the sheet imposes on node ${r.a === REF ? r.b : r.a}`;
+  if (!r.terminal) return `component ${r.label}`;
+  const placement = /\[(\d+)\]\.\w+$/.exec(r.label);
+  return (
+    `the v${r.terminal.pair === 'bs' ? 'sb' : r.terminal.pair} of ${deviceWords(r.terminal.device)}` +
+    (placement ? ` at placement ${placement[1]}` : '')
+  );
+};
+
+const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** A device as a sentence names it, without quotation marks. */
+const deviceWords = (d: string): string => deviceName(d).replace(/"/g, '');
+
+/** Each block that does not close: both claims of each failing loop — the report's entries, and the
+ *  warning, which names the statements of each such loop and what to do about them. */
 function closureWarnings(
   walk: WalkResult,
   seeds: ReadonlyMap<string, number>,
   tol: number,
 ): { disputes: NodesReport['disputes']; messages: string[] } {
-  const show = (w: string): string => (w === REF ? 'ref' : w);
   const disputes: NodesReport['disputes'] = [];
   const messages: string[] = [];
+  /** Where a loop puts node `a`, `v` above `b`; the reference is at zero. */
+  const puts = (r: WalkRelation, v: number): string =>
+    r.a === REF
+      ? `node ${r.b} at ${volts(-v)}`
+      : r.b === REF
+        ? `node ${r.a} at ${volts(v)}`
+        : v === 0
+          ? `node ${r.a} at the voltage of node ${r.b}`
+          : `node ${r.a} ${volts(Math.abs(v))} ${v > 0 ? 'above' : 'below'} node ${r.b}`;
   for (const blk of walk.blocks) {
     if (blk.consistent) continue;
     const failing = blk.chords.filter((c) => Math.abs(c.residual) > tol);
-    const seedsIn = blk.wires.filter((w) => seeds.has(w));
     disputes.push({
       relations: blk.relations.map((r) => r.label),
       closureError: blk.closureError,
       chords: blk.chords.map((c) => ({ relation: c.rel.label, residual: c.residual })),
-      seeds: seedsIn,
+      seeds: blk.wires.filter((w) => seeds.has(w)),
     });
     const claims = failing.map((c) => {
-      const loop = c.cycle.filter((r) => r !== c.rel).map((r) => r.label);
-      const path = c.rel.value + c.residual;
+      const rest = c.cycle.filter((r) => r !== c.rel).flatMap((r) => statementOf(r) ?? []);
       const one = c.cycle.filter((r) => r.terminal);
       const t = one.length === 1 ? one[0].terminal : undefined;
       const estimate =
         t?.sensitivity !== undefined
-          ? ` Read as a current, that is about ${percentText(100 * t.sensitivity * Math.abs(c.residual))} ` +
-            `of ${deviceName(t.device)}'s current (${t.pair === 'gs' ? 'gm' : t.pair === 'ds' ? 'gds' : 'gmb'}/ID times ` +
-            `the residual — a linearization).`
+          ? ` To first order, this changes the current of ${deviceWords(t.device)} by ` +
+            `${percentText(100 * t.sensitivity * Math.abs(c.residual))}.`
           : '';
-      // An imposed level is read as the wire it holds; any other relation as the difference it states.
-      const claim =
-        c.rel.a === REF
-          ? `${c.rel.label} holds ${c.rel.b} at ${volts(-c.rel.value)}, while ${loop.join(', ')} put it at ${volts(-path)}`
-          : `${c.rel.label} states V(${show(c.rel.a)}) - V(${show(c.rel.b)}) = ${volts(c.rel.value)}, while ` +
-            `${loop.join(', ')} put it at ${volts(path)}`;
-      return `${claim} (residual ${volts(c.residual)}).${estimate}`;
+      return (
+        `${capital(statementOf(c.rel) ?? 'ground')} puts ${puts(c.rel, c.rel.value)}. ` +
+        `${capital(rest.length ? andList(rest) : 'the rest of the loop')} ` +
+        `${rest.length > 1 ? 'put' : 'puts'} ${puts(c.rel, c.rel.value + c.residual)}. ` +
+        `The difference is ${volts(Math.abs(c.residual))}, and the limit is ${volts(tol)}.${estimate}`
+      );
     });
-    const held = seedsIn.length
-      ? ` Imposed ${seedsIn.map((w) => `${show(w)} at ${volts(seeds.get(w) as number)}`).join(', ')}, disputed by ` +
-        `${failing.map((c) => c.rel.label).join(', ')}.`
-      : '';
     messages.push(
-      `the wiring does not close around ${blk.relations.map((r) => r.label).join(', ')}: closure error ` +
-        `${volts(blk.closureError)} against a tolerance of ${volts(tol)}. ${claims.join(' ')}${held} ` +
-        `The netlist and the sizing describe the same nodes, so one of these statements is not the ` +
-        `circuit: give a device on a shared gate node the other's vgs, solve the node with a ` +
-        `designConstraint or solveFor, or keep the relation as an explicit check`,
+      `The wiring does not close, so the sizes do not belong to one circuit. ${claims.join(' ')} ` +
+        `Derive one of these voltages from the others, or let the engine solve the voltage of a ` +
+        `node on the loop.`,
     );
   }
   return { disputes, messages };
@@ -2656,9 +2687,10 @@ function placementRule(
   devices: readonly WiredDevice[],
   walk: WalkResult,
   tol: number,
-): { placements: NodesReport['placements']; messages: string[] } {
+): { placements: NodesReport['placements']; messages: string[]; unchecked: string[] } {
   const placements: NodesReport['placements'] = [];
   const messages: string[] = [];
+  const unchecked: string[] = [];
   for (const dev of devices) {
     if (dev.wires.length < 2 || !dev.point) continue;
     const at = (w: string): number | undefined => walk.levels.get(w)?.level;
@@ -2675,6 +2707,12 @@ function placementRule(
         shared: false,
         reason: `placement ${lost} has a terminal on a node with no trusted voltage, so the placements cannot be shown to share one operating point`,
       });
+      const wire = TERMINALS.map((t) => dev.wires[lost][t]).find((w) => at(w) === undefined);
+      unchecked.push(
+        `The wiring check does not compare the placements of ${deviceWords(dev.name)}, because the ` +
+          `wiring gives no single voltage for node ${wire}. Impose a voltage on the node, or connect ` +
+          `it to a node that has one.`,
+      );
       continue;
     }
     const first = points[0] as number[];
@@ -2695,7 +2733,7 @@ function placementRule(
         `by W and vgs`,
     );
   }
-  return { placements, messages };
+  return { placements, messages, unchecked };
 }
 
 /** The findings the blocks below a result reported in their own wiring checks. */
@@ -2772,7 +2810,7 @@ export function nodesCheck(
         `levels, or connect ${group.length > 1 ? 'them' : 'it'} to a node the sheet holds`,
     );
   }
-  for (const u of unresolved) raise(`a relation is not formed — ${u}`);
+  for (const u of unresolved) raise(`${capital(u)}.`);
   const currents = currentBalance(devices, held, walk, kclTolRel);
   for (const m of currents.messages) raise(m);
   const shared = placementRule(devices, walk, closureTol);
@@ -2816,7 +2854,11 @@ export function nodesCheck(
     findings,
     notes,
   };
-  return { report, warnings: unique };
+  // What the check could not compare is no finding against the wiring, so it is not counted.
+  const unchecked = shared.unchecked.map((message): QAWarning => {
+    return { rule: 'sheet-nodes', severity: 'info', message, location: 'nodes' };
+  });
+  return { report, warnings: [...unique, ...unchecked] };
 }
 
 // ---------------------------------------------------------------------------------------------

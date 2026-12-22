@@ -1810,8 +1810,12 @@ describe('validateSheet — composition', () => {
     };
     const w = validateSheet(doc).filter((x) => x.rule === 'sheet-provide-coverage');
     expect(w.map((x) => x.symbol)).toEqual(['kid__gds', 'kdi__gm']);
-    expect(w[0].message).toMatch(/block "kid" does not provide/);
-    expect(w[1].message).toMatch(/no block is named "kdi"/);
+    expect(w.map((x) => x.message)).toEqual([
+      'b reads kid__gds, and block kid does not provide gds. ' +
+        'Add gds to the values that kid provides, or change b.',
+      'c reads kdi__gm, and the sheet has no block named kdi. ' +
+        'Correct the name of the block, or change c.',
+    ]);
   });
 
   it('says so when a sheet with no givens claims to expose a name that does not exist', () => {

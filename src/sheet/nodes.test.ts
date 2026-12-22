@@ -21,6 +21,7 @@ import {
   unwiredDevices,
   wiringRefusal,
   type WalkRelation,
+  volts,
 } from './nodes';
 import { cornerCheckDoc } from './coverage';
 import { REFS, sheet, table as libraryTable, twoWayVgs } from './library.fixtures';
@@ -362,12 +363,20 @@ describe('the inverter with a held input: both gate claims, and the rank count',
     expect(chords.find((c) => c.relation === 'p.ds')!.residual).toBeCloseTo(0, 12);
     expect(r.nodes!.state).toBe('checked-with-findings');
     // Both claims, each with what it reads along: no value is chosen for the shared gate's partner.
+    // The loop through the output closes, so the message leaves out its devices' vds.
     const [raised] = nodesWarnings(r);
-    expect(raised.message).toContain('levels.in holds in at 0.7\u00a0V, while gnd, n.gs put it at');
-    expect(raised.message).toContain('p.gs states V(in) - V(vdd) =');
     expect(raised.message).toContain(
-      'Imposed gnd at 0\u00a0V, in at 0.7\u00a0V, vdd at 1.8\u00a0V, disputed by levels.in, p.gs',
+      `The voltage that the sheet imposes on node in puts node in at 0.7\u00a0V. ` +
+        `The vgs of n puts node in at ${volts(vn)}. The difference is ${volts(0.7 - vn)}, ` +
+        `and the limit is 10\u00a0mV.`,
     );
+    expect(raised.message).toContain(
+      `The vgs of p puts node in ${volts(vp)} below node vdd. ` +
+        `The voltage that the sheet imposes on node vdd and the vgs of n put node in ` +
+        `${volts(1.8 - vn)} below node vdd.`,
+    );
+    expect(raised.message).not.toMatch(/vds|disputed/);
+    expect(raised.message).toMatch(/Derive one of these voltages from the others, or .*\.$/);
     expect(r.nodes!.tainted).toEqual(['out']);
   });
 
@@ -509,7 +518,9 @@ describe('the source follower: an ideal bias, a held drain, a derived source', (
     expect(chords.find((c) => c.relation === 'm.ds')!.residual).toBeCloseTo(0, 12);
     const [raised] = nodesWarnings(r);
     expect(raised.message).toContain(
-      `m.gs states V(in) - V(out) = ${Number(vgs.toPrecision(4))}\u00a0V, while gnd, levels.in, m.bs put it at 0.5\u00a0V`,
+      `The vgs of m puts node in ${Number(vgs.toPrecision(4))}\u00a0V above node out. ` +
+        `The voltage that the sheet imposes on node in and the vsb of m put node in ` +
+        `0.5\u00a0V above node out.`,
     );
     expect(r.nodes!.levels.out).toBeUndefined();
     expect(r.nodes!.tainted).toEqual(['out']);
@@ -1003,7 +1014,15 @@ describe('placements of one sizing', () => {
     const r = runSheet(doc, t);
     expect(r.nodes!.placements[0]).toMatchObject({ device: 'm', shared: false });
     expect(r.nodes!.placements[0].reason).toContain('no trusted voltage');
-    expect(nodesWarnings(r).some((w) => w.message.startsWith('the wiring does not close'))).toBe(
+    // The comparison that did not run is said, and is no finding against the wiring.
+    const said = r.warnings.filter((w) => w.rule === 'sheet-nodes');
+    expect(said.filter((w) => w.severity === 'info').map((w) => w.message)).toEqual([
+      expect.stringMatching(
+        /^The wiring check does not compare the placements of m, because the wiring gives no single voltage for node \w+\. Impose/,
+      ),
+    ]);
+    expect(r.nodes!.findings).toBe(said.filter((w) => w.severity !== 'info').length);
+    expect(nodesWarnings(r).some((w) => w.message.startsWith('The wiring does not close'))).toBe(
       true,
     );
   });

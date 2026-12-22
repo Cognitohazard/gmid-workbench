@@ -379,7 +379,7 @@ describe('a gate on a shared node keeps its supply in a corner check', () => {
     expect(relErr(held.nodes!.closureError, Math.abs(parted))).toBeLessThan(1e-9);
     expect(
       held.warnings.some(
-        (w) => w.rule === 'sheet-nodes' && w.message.startsWith('the wiring does not close'),
+        (w) => w.rule === 'sheet-nodes' && w.message.startsWith('The wiring does not close'),
       ),
     ).toBe(true);
   });

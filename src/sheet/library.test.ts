@@ -1695,7 +1695,7 @@ describe('sheet library: the netlist', () => {
     const miss = vdd - Math.abs(wrong.values.ldr__vgs) - wrong.values.V_out_dc;
     expect(miss).toBeGreaterThan(NODE_TOL);
     expect(relErr(wrong.nodes!.closureError, miss)).toBeLessThan(1e-6);
-    expect(nodesWarnings(wrong).some((m) => m.startsWith('the wiring does not close'))).toBe(true);
+    expect(nodesWarnings(wrong).some((m) => m.startsWith('The wiring does not close'))).toBe(true);
     // The gain-boosted OTA's pair placed twice, with the second transistor's drain moved onto the
     // PMOS internal node: one sizing then claims two drain-source voltages. The loop through that
     // drain does not close, and the placements cannot be shown at one operating point.
@@ -1719,7 +1719,7 @@ describe('sheet library: the netlist', () => {
     const vds = split.values.V_a - split.values.V_tail;
     const drop = split.values.V_br - split.values.V_tail;
     expect(relErr(split.nodes!.closureError, drop - vds)).toBeLessThan(1e-6);
-    expect(nodesWarnings(split).some((m) => m.startsWith('the wiring does not close'))).toBe(true);
+    expect(nodesWarnings(split).some((m) => m.startsWith('The wiring does not close'))).toBe(true);
   });
 });
 

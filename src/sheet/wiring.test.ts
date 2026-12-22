@@ -1622,7 +1622,7 @@ describe('a child result read back from its tree is walked as the settled tree h
     // finding against it: said once, on the settled tree, however many probes read the result back.
     expect(r.nodes?.state).toBe('checked-with-findings');
     expect(wiring(r)).toHaveLength(1);
-    expect(wiring(r)[0].message).toMatch(/^the wiring does not close .* disputed by b\.gs\./);
+    expect(wiring(r)[0].message).toMatch(/^The wiring does not close, .* The vgs of b puts node /);
     const ref = evaluateSheet(fixedAt(parent, r), t, (id) => (id === 'still' ? t : undefined));
     for (const name of ['a', 'b']) {
       expect(reportOf(r, name)).toBe(reportOf(ref, name));
