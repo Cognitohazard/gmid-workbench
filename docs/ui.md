@@ -389,8 +389,27 @@ decided cell fails, the caption says both.
 When a chart in the Viewer shows a few series, it holds four at most (`Panel.svelte`). Each of the
 four places has its own colour, dash and marker (`SERIES`, `SLOT_DASH`, `SLOT_MARKER`), so you can
 tell the series apart without colour. A fifth series opens a second chart. A channel length keeps
-its place, and so its look, while it stays on the screen. When a chart shows a dense family of
-curves, it takes their colours from the viridis colormap (`colourOf` in `Panel.svelte`).
+its place, and so its look, while it stays on the screen.
+
+A family is the set of curves that one swept axis gives, for example one curve for each channel
+length. Each value of the family has a button, in order, and a click turns its curve on or off. The
+buttons wrap onto more rows, and each row starts under the first button. When eight curves are on,
+one line says why you cannot turn on another.
+
+A chart opens with four curves. When the family has more than four values, the four spread evenly
+from the smallest value to the largest (`openingValues` in `familyscale.ts`). They are always values
+that the table stores. Lengths spread by their logarithm, because a table stores short lengths closer
+together. For example, a table with 13 lengths from 0.15 µm to 2 µm opens on 0.15, 0.4, 1 and 2 µm. A
+choice that you make stays with the panel.
+
+A family with 9 to 16 values (`PICK_MAX`) also has a button that says what a click shows. `all curves`
+draws every value in one chart on a colour scale, and `pick curves` goes back to the buttons. A family
+with more than 16 values has no buttons. It opens on the colour scale, and you can change to a sample
+of its curves. Only the table that the bench reads sets the view, so an overlay never changes it.
+
+The colour scale is the viridis colormap (`colourOf` in `Panel.svelte`). For lengths it is
+logarithmic, so the short lengths do not all take one colour. Its title is then `L, log`, and the bar
+also names one stored length near its middle.
 
 The colormap uses only the stretch whose colours hold a contrast of 3:1 against the ground of the
 theme (`viridisSpan` in `colormap.ts`). On a light ground, it stops before its light yellow end. On
@@ -402,9 +421,10 @@ on the margin chart. Where they do not fit, a key under the chart names them.
 Each chart panel has an `overlay…` menu (`Panel.svelte`). It lists each condition of each loaded
 device, and a device with several conditions also has a box for all of them. Each table that you
 tick is drawn dashed on every chart, and the table that the bench reads stays solid. The key and
-the labels then name the condition or the device of each line. With an overlay, a chart whose
-family has more than eight curves (`LARGE_FAMILY`) draws only the table that the bench reads. A
-note on the chart then says why.
+the labels then name the condition or the device of each line. The overlay is drawn for the values
+whose buttons are on. If a table that you tick has no curve at those values, a note names it. The
+colour scale and the sample draw only the table that the bench reads, and a note then says that the
+overlay is hidden.
 
 A row of controls above the charts shows only in the Viewer (`.viewbar` in `App.svelte`). It holds
 the device selector, the source details, the bias fields, the sweep and a Charts menu with the tabs
