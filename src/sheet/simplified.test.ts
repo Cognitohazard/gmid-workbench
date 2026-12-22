@@ -725,57 +725,67 @@ describe.each(DEVICES)(
   },
 );
 
+/** Each line of the simplified circuit's report meets the message standard, and one that quotes
+ *  a value says which circuit it is about. */
+const expectApart = (s: NonNullable<SheetResult['simplified']>): readonly string[] => {
+  const { lines, segments } = simplifiedText(s);
+  expect(lines).toContain('These values are not the design, which is solved on the full circuit.');
+  for (const l of lines.filter((x) => / = \d/.test(x))) expect(l).toMatch(/simplified circuit/);
+  for (const l of segments) expect(standardProblems(l), lineText(l)).toEqual([]);
+  return lines;
+};
+
 describe.each(DEVICES)(
   'the full circuit started from the simplified values, on %s',
   (device, tableOf) => {
     const simple = device === 'the simple device';
 
-    it('shows both circuits apart where they disagree, and presents no simplified value as the design', () => {
+    it('decides by the full circuit where both have a solution', () => {
+      // On the realistic device, the full circuit has its tail at 0.827 V with the input pair in
+      // triode. CM_in only rises with V_tail there, so this is its one solution.
       const doc = withValues({ ...fiveT(), simplifications: BARE }, { CM_dc: 1.6 });
       const r = runSheet(doc, tableOf(), undefined, REFS);
       const s = r.simplified!;
       expect(s.outcome).toBe('found');
       expect(s.values.V_tail).toBeCloseTo(simple ? 0.861 : 0.799, 3);
       expect(s.start?.from).toEqual(['V_tail', 'mir_err']);
-      const lines = simplifiedText(s).lines;
-      expect(lines).toContain(
-        'These values are not the design, which is solved on the full circuit.',
-      );
-      // Every line that quotes a simplified value says the circuit it is about.
-      for (const l of lines.filter((x) => / = \d/.test(x))) expect(l).toMatch(/simplified circuit/);
-      for (const l of simplifiedText(s).segments)
-        expect(standardProblems(l), lineText(l)).toEqual([]);
-      const tail = r.items!.find((i) => i.kind === 'search' && i.name === 'V_tail')!;
-      if (simple) {
-        // Both circuits have a solution; the full one decides, as it does with nothing declared.
-        expect(r.values.V_tail).toBeCloseTo(0.866, 3);
-        expect(r.verdict?.verdict).toBe('non-compliant');
-        // The pair is a search inside a search, which repeats nothing.
-        expect(lines.filter((l) => /repetition/.test(l))).toEqual([]);
-      } else {
-        // The simplified circuit has a tail node; the full circuit has none found. Both are said,
-        // each about its own circuit, and the verdict is the full circuit's.
-        expect(tail.status === 'failed' && tail.cause.kind).toBe('no-crossing');
-        expect(r.verdict?.verdict).toBe('undetermined');
-        expect(lines).toContain('The full circuit did not find every value.');
-        const reasons = verdictText(r.verdict!).map(lineText).join(' ');
-        expect(reasons).not.toMatch(/0\.799/);
-        expect(describeItem(tail).lines.join(' ')).not.toMatch(/0\.799|simplified/);
-        // A member held where it started says so, where that start is the simplified circuit's value.
-        if (tail.status === 'failed' && tail.cause.kind === 'no-crossing') {
-          const given = [{ name: 'mir_err', value: 0, start: 'simplified' as const }];
-          const held: Item = {
-            ...tail,
-            cause: { ...tail.cause, data: { ...tail.cause.data, given } },
-          };
-          expect(describeItem(held).lines).toContain(
-            'The engine kept mir_err at 0, its value on the simplified circuit, during this search.',
-          );
-        }
-      }
+      const lines = expectApart(s);
+      expect(r.values.V_tail).toBeCloseTo(simple ? 0.866 : 0.827, 3);
+      expect(r.verdict?.verdict).toBe('non-compliant');
+      // The pair is a search inside a search, which repeats nothing.
+      expect(lines.filter((l) => /repetition/.test(l))).toEqual([]);
     });
   },
 );
+
+describe('a full circuit with no solution found beside a simplified one that has one', () => {
+  it('shows both circuits apart where only the simplified one has a solution, and presents no simplified value as the design', () => {
+    // On the realistic device, the common mode that the full circuit can take ends below 1.65 V.
+    const doc = withValues({ ...fiveT(), simplifications: BARE }, { CM_dc: 1.65 });
+    const r = runSheet(doc, ekvTable(), undefined, REFS);
+    const s = r.simplified!;
+    expect(s.outcome).toBe('found');
+    expect(s.values.V_tail).toBeCloseTo(0.838, 3);
+    const lines = expectApart(s);
+    // Both are said, each about its own circuit, and the verdict is the full circuit's.
+    const tail = r.items!.find((i) => i.kind === 'search' && i.name === 'V_tail')!;
+    if (tail.status !== 'failed' || tail.cause.kind !== 'no-crossing')
+      throw new Error('the full circuit found a tail node');
+    expect(r.verdict?.verdict).toBe('undetermined');
+    expect(lines).toContain('The full circuit did not find every value.');
+    const quoted = new RegExp(s.values.V_tail.toFixed(3).replace('.', '\\.'));
+    expect(lines.join(' ')).toMatch(quoted);
+    expect(verdictText(r.verdict!).map(lineText).join(' ')).not.toMatch(quoted);
+    expect(describeItem(tail).lines.join(' ')).not.toMatch(quoted);
+    expect(describeItem(tail).lines.join(' ')).not.toMatch(/simplified/);
+    // A member held where it started says so, where that start is the simplified circuit's value.
+    const given = [{ name: 'mir_err', value: 0, start: 'simplified' as const }];
+    const held: Item = { ...tail, cause: { ...tail.cause, data: { ...tail.cause.data, given } } };
+    expect(describeItem(held).lines).toContain(
+      'The engine kept mir_err at 0, its value on the simplified circuit, during this search.',
+    );
+  });
+});
 
 describe('the full circuit held at the simplified values, where its wiring allows them', () => {
   // These run on the simple device, where the cases were found.

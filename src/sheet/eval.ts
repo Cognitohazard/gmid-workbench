@@ -4828,16 +4828,31 @@ const outOfBudget = (f: SolveFailure): boolean => f.kind === 'not-settled' && f.
  *  - not settled: nothing of the range could be evaluated, the sign changes across a stretch
  *    inside the bracket that does not evaluate, the shared budget ran out (here or in a child a
  *    probe evaluated), or the probe backstop was hit.
- * An end where the relation does not evaluate is stepped inward, to within the search's tolerance
- * (at most Settings.inwardSteps halvings), before any
- * of that, and a point inside the bracket that does not evaluate is stepped round the same way,
- * silently; a failure's message quotes the range actually searched. `also` are the other members
- * of a set searched together; a message says where they stood, because an answer about this
- * unknown is an answer at those values.
+ * An end where the relation does not evaluate is stepped inward by halving before any of that, and a
+ * point inside the bracket that does not evaluate is stepped round the same way, silently. The
+ * halving stops at the first point where the relation has changed sign, because the root then lies
+ * between that point and the one before it. A search that fails after such a stop, for example at a
+ * step or a gap, runs again with each halving taken to the edge of what evaluates, to within the
+ * search's tolerance (at most Settings.inwardSteps halvings). Its outcome is then that of the whole
+ * range, which its message quotes.
+ * `also` are the other members of a set searched together; a message says where they stood, because
+ * an answer about this unknown is an answer at those values.
  */
 function search(ctx: SolveContext, u: Unknown, also: readonly Unknown[], nest?: Unknown): Found {
   const s = searcher(ctx, u, also, nest);
-  const { tol } = s;
+  const found = searchWith(ctx, s, also, nest);
+  if (found.ok || !s.stoppedShort() || outOfBudget(found.failure)) return found;
+  return searchWith(ctx, searcher(ctx, u, also, nest, true), also, nest);
+}
+
+/** One run of a search (see search), with the halvings inward that `s` takes. */
+function searchWith(
+  ctx: SolveContext,
+  s: Searcher,
+  also: readonly Unknown[],
+  nest?: Unknown,
+): Found {
+  const { u, tol } = s;
 
   const found = ends(s);
   if ('ok' in found) return found;
@@ -5025,9 +5040,12 @@ interface Searcher {
   probe(x: number): Probe | undefined;
   /** How many probes the search has taken. */
   probes(): number;
-  /** Halve from `bad`, where the relation does not evaluate, toward `good`, where it does: the
-   *  evaluating point nearest the edge, and why the nearest failing one failed. */
-  inward(bad: Probe, good: Probe): { at: Probe; why: string; bad: Probe } | undefined;
+  /** Halve each of `from` between its `bad` point and its `at` point, a halving of each in turn, to
+   *  the edge of what evaluates. All of them stop at the first sign change that one of them crosses
+   *  (see Inward). Undefined when the budget ran out. */
+  inward(...from: readonly Inward[]): Inward[] | undefined;
+  /** Whether a halving inward stopped at a sign change, before the edge. */
+  stoppedShort(): boolean;
   /** The relation's slope at `p`, read from one more probe a tolerance away toward `toward`.
    *  Undefined when that point does not evaluate; null when the budget ran out. */
   slopeAt(p: Probe, toward: number): number | undefined | null;
@@ -5040,6 +5058,19 @@ interface Searcher {
   /** The shared budget ran out. */
   exhausted(): Found;
 }
+
+/** A halving toward the edge of what evaluates: the nearest point to the edge that does (`at`) and
+ *  the nearest that does not (`bad`). Where the last halving crossed a sign change, `before` is the
+ *  point it left, so `before` and `at` bracket a root. */
+interface Inward {
+  at: Probe;
+  bad: Probe;
+  before?: Probe;
+}
+
+/** Whether the relation changes sign between two points that evaluate, or is zero at the first. */
+const crosses = (p: Probe, q: Probe): boolean =>
+  p.g === 0 || (p.g as number) > 0 !== (q.g as number) > 0;
 
 /** Why an end of a search was stepped in from the end of its range: the evaluation's own words,
  *  and the read beyond a table that stopped it, where one did. */
@@ -5055,11 +5086,14 @@ function searcher(
   u: Unknown,
   also: readonly Unknown[],
   nest?: Unknown,
+  /** Take each halving inward to the edge, past any sign change. */
+  toEdge = false,
 ): Searcher {
   const name = u.p.name;
   const { solveTolRel, inwardSteps, solveEvaluations } = ctx.settings;
   const tol = (x: number): number => tolAt(u, x, solveTolRel);
   let probes = 0;
+  let stopped = false;
   let last: SheetResult | undefined;
   /** A failed search, carrying `at` — the evaluation that shows why — or else the last one. */
   const fail = (cause: Cause, at?: Probe): Found => {
@@ -5117,18 +5151,30 @@ function searcher(
     tol,
     probe,
     probes: () => probes,
-    inward(bad, good) {
-      // Each midpoint becomes the new `good` when it evaluates and the new `bad` when it does not,
+    stoppedShort: () => stopped,
+    inward(...from) {
+      // Each midpoint becomes the new `at` when it evaluates and the new `bad` when it does not,
       // until the two are no further apart than the search's own tolerance there: the edge of
       // what evaluates is then placed as finely as a root would be. `inwardSteps` only caps the
-      // count.
-      for (let k = 0; k < inwardSteps && Math.abs(bad.x - good.x) > tol(good.x); k++) {
-        const m = probe((bad.x + good.x) / 2);
-        if (!m) return undefined;
-        if (m.g === undefined) bad = m;
-        else good = m;
-      }
-      return { at: good, why: bad.why as string, bad };
+      // count. The halvings take turns because a root can lie toward either end of the range.
+      const near = from.map((f) => ({ ...f }));
+      const open = (n: Inward): boolean => Math.abs(n.bad.x - n.at.x) > tol(n.at.x);
+      for (let k = 0; k < inwardSteps && near.some(open); k++)
+        for (const n of near.filter(open)) {
+          const m = probe((n.bad.x + n.at.x) / 2);
+          if (!m) return undefined;
+          if (m.g === undefined) n.bad = m;
+          else {
+            const before = n.at;
+            n.at = m;
+            if (!toEdge && crosses(m, before)) {
+              n.before = before;
+              stopped = true;
+              return near;
+            }
+          }
+        }
+      return near;
     },
     slopeAt(p, toward) {
       // The local slope a tolerance in the param's terms is converted with.
@@ -5208,7 +5254,8 @@ const innerStopped = (p: Probe): { ref: ItemRef; cause: Cause }[] | undefined =>
 
 /** The two ends a search brackets between: the ends of the stated range, each stepped inward to
  *  the nearest point that evaluates where the relation does not evaluate there, with what each
- *  inward step found (`moved`). A failure when nothing of the range evaluates, or the budget runs
+ *  inward step found. Where a step inward stops at a sign change instead, the two ends are the two
+ *  points on either side of it. A failure when nothing of the range evaluates, or the budget runs
  *  out. A stretch stepped past was not read — a device there was read beyond its table, refused,
  *  or its block's own solve found nothing — so a search whose end moved has not read the range
  *  the circuit allows, and finding no crossing in what is left proves nothing about it. */
@@ -5224,7 +5271,8 @@ function ends(
   let hiStep: Step | undefined;
   /** Why an end was stepped in: the words of the point that failed, and the read beyond a table
    *  there, where there was one. */
-  const stepOf = (why: string, bad: Probe): Step => {
+  const stepOf = (bad: Probe): Step => {
+    const why = bad.why as string;
     const [inner] = innerStopped(bad) ?? [];
     if (inner) return { reason: why, failed: inner };
     const outside = outsideIn(bad.res)[0];
@@ -5252,18 +5300,21 @@ function ends(
         );
       }
     }
-    if (lo.g === undefined) {
-      const step = s.inward(lo, mid ?? hi);
-      if (!step) return s.exhausted();
-      lo = step.at;
-      loStep = stepOf(step.why, step.bad);
+    const at = mid ?? (lo.g === undefined ? hi : lo);
+    const near = s.inward(...[lo, hi].filter((e) => e.g === undefined).map((bad) => ({ at, bad })));
+    if (!near) return s.exhausted();
+    const nearLo = lo.g === undefined ? near[0] : undefined;
+    const nearHi = hi.g === undefined ? near[near.length - 1] : undefined;
+    if (nearLo) {
+      lo = nearLo.at;
+      loStep = stepOf(nearLo.bad);
     }
-    if (hi.g === undefined) {
-      const step = s.inward(hi, mid ?? lo);
-      if (!step) return s.exhausted();
-      hi = step.at;
-      hiStep = stepOf(step.why, step.bad);
+    if (nearHi) {
+      hi = nearHi.at;
+      hiStep = stepOf(nearHi.bad);
     }
+    if (nearLo?.before) hi = nearLo.before;
+    if (nearHi?.before) lo = nearHi.before;
   }
   return { lo, hi, stretch: [s.endOf(lo, loStep), s.endOf(hi, hiStep)] };
 }
@@ -5399,12 +5450,13 @@ function acceptClosed(
  *
  * A sign change across the bracket is evidence of a root, so a point inside it that does not
  * evaluate is a hole to step around, never a verdict. Halve from it toward each end of the bracket
- * to the nearest point that evaluates (to within the search's tolerance, each way), and go on in a half that
- * still changes sign — b's first. When neither does, the sign changes somewhere between the two
- * points found, and halving may have stepped over a stretch that evaluates (one stretch that does
- * not, then another): search between them once more, narrower than before. Only when a later probe
- * falls back inside a stretch already stepped round, with neither half changing sign again, is the
- * crossing taken to be out of reach — and that is not shown to be no solution.
+ * to the nearest point that evaluates (to within the search's tolerance), or to the first one
+ * across a sign change, and go on in a half that still changes sign — b's first. When neither
+ * does, the sign changes somewhere between the two points found, and halving may have stepped over
+ * a stretch that evaluates (one stretch that does not, then another): search between them once
+ * more, narrower than before. Only when a later probe falls back inside a stretch already stepped
+ * round, with neither half changing sign again, is the crossing taken to be out of reach — and
+ * that is not shown to be no solution.
  */
 function stepAround(
   s: Searcher,
@@ -5414,15 +5466,13 @@ function stepAround(
   c: Probe,
   stuck: [number, number] | undefined,
 ): Found | { half: [Probe, Probe]; stuck: [number, number] | undefined } {
-  const nearB = s.inward(next, b);
-  if (!nearB) return s.exhausted();
-  const nearC = s.inward(next, c);
-  if (!nearC) return s.exhausted();
+  const near = s.inward({ at: b, bad: next }, { at: c, bad: next });
+  if (!near) return s.exhausted();
+  const [nearB, nearC] = near;
   const [pb, pc] = [nearB.at, nearC.at];
-  const flips = (p: Probe, q: Probe): boolean =>
-    (p.g as number) === 0 || (p.g as number) > 0 !== (q.g as number) > 0;
-  if (pb !== b && flips(pb, b)) return { half: [b, pb], stuck };
-  if (pc !== c && flips(pc, c)) return { half: [pc, c], stuck };
+  const [beforeB, beforeC] = [nearB.before ?? b, nearC.before ?? c];
+  if (pb !== b && crosses(pb, beforeB)) return { half: [beforeB, pb], stuck };
+  if (pc !== c && crosses(pc, beforeC)) return { half: [pc, beforeC], stuck };
   if (!(stuck && next.x > stuck[0] && next.x < stuck[1]) && (pb !== b || pc !== c))
     // pb keeps b's sign and pc keeps c's, so they still bracket the crossing.
     return { half: [pb, pc], stuck: [Math.min(pb.x, pc.x), Math.max(pb.x, pc.x)] };
@@ -5434,10 +5484,10 @@ function stepAround(
         where: 'crossing',
         ends: stretch,
         between: [Math.min(pb.x, pc.x), Math.max(pb.x, pc.x)],
-        reason: nearB.why,
+        reason: nearB.bad.why as string,
         points: [next, nearB.bad, nearC.bad].map((p) => unevaluablePoint(s, p)),
       },
-      nearB.why,
+      nearB.bad.why as string,
       outside,
     ),
     next,
