@@ -2505,8 +2505,17 @@ test('design sheet: a run whose own search failed is still swept and mapped, eac
   await expect(map).toHaveAttribute('data-map-verdicts', /^feasible:\d+ undetermined:\d+$/);
   // The caption and the legend say the same as the cells: no cell with a design fails a
   // requirement, and the others are counted with their reason.
-  await expect(sp.locator('[data-map-caption]')).toHaveText(
-    /^No hard requirement fails in a cell that has a design\. In \d+ of the 441 cells, x has no solution in its search range\.$/,
+  const caption = sp.locator('[data-map-caption]');
+  await expect(caption).toHaveText(
+    /^No hard requirement fails in a cell that has a design\. In \d+ of the 441 cells, x has no solution in its search range\. why/,
+  );
+  // "why" opens the text of one of those cells, which it names, with the fix.
+  await caption.locator('[data-stop-why] summary').click();
+  await expect(caption.locator('[data-stop-why] p').first()).toHaveText(
+    /^This is the reason at goal\s=\s\S+ and Ib\s=\s.+\.$/,
+  );
+  await expect(caption.locator('[data-stop-why] p').last()).toHaveText(
+    'Widen the search range of x.',
   );
   await expect(sp.locator('[data-map-legend] [data-legend]')).toHaveText([
     /margin 0 to \+60\u00a0%, faint to strong$/,

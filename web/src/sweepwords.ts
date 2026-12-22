@@ -2,6 +2,7 @@
 // why a sample or a cell has no value. A reason is a clause that the core builds from the result
 // (stopClause, gapGroups), so it reads as the verdict of a single run does.
 import {
+  UNIT_SPACE,
   VERDICT_WORDS,
   gapGroups,
   lineText,
@@ -22,6 +23,10 @@ export interface Sentence {
   readonly clause?: Line;
   /** The sample the reason is read from: its item's own text opens with "why". */
   readonly stop?: SampleStop;
+  /** Where that sample is, for a sentence about more than one: "VD = 1.225 V". */
+  readonly at?: string;
+  /** The reasons that "why" lists, for a sentence that only counts them. */
+  readonly others?: readonly Sentence[];
 }
 
 /** How the panel names what a sweep holds. */
@@ -37,6 +42,18 @@ export interface SweepNames {
   /** The condition where that design was sized. */
   readonly sizedAt: string;
 }
+
+/** How the panel names the two parameters of a map and their values. */
+export interface MapNames {
+  readonly x: string;
+  readonly y: string;
+  readonly valueX: (v: number) => string;
+  readonly valueY: (v: number) => string;
+}
+
+/** A parameter at one of its values, kept on one line. */
+const pointText = (name: string, value: string): string =>
+  `${name}${UNIT_SPACE}=${UNIT_SPACE}${value}`;
 
 /** A stretch of the swept parameter. */
 interface Span {
@@ -55,12 +72,31 @@ const isHatched = (hatched: readonly Hatch[], i: number): boolean =>
 export const sentenceText = (s: Sentence): string =>
   s.clause ? `${s.text}${lineText(s.clause)}.` : s.text;
 
-/** The text that opens with a sentence's "why": its item's own, less the line that repeats the
- *  sentence's reason. */
+const textLine = (text: string): Line => [{ kind: 'text', text }];
+
+/** The text that opens with a sentence's "why": the other reasons it counts, or its item's own, less
+ *  the line that repeats the sentence's reason. A sentence about several samples first names the
+ *  one that the text describes. */
 export const whyLines = (s: Sentence): readonly Line[] => {
+  if (s.others)
+    return s.others.map((o) => [
+      ...textLine(o.text),
+      ...(o.clause ? [...o.clause, ...textLine('.')] : []),
+    ]);
   const said = s.clause && `${lineText(upperFirst(s.clause))}.`;
-  return s.stop ? stopLines(s.stop).filter((l) => lineText(l) !== said) : [];
+  const lines = s.stop ? stopLines(s.stop).filter((l) => lineText(l) !== said) : [];
+  return s.at && lines.length ? [textLine(`This is the reason at ${s.at}.`), ...lines] : lines;
 };
+
+/** The failed items of a sample that a result waits on, among those that the sample's verdict rests
+ *  on; undefined where it waits on none of them. */
+function stopOn(stop: SampleStop | null | undefined, on: SweepCurve['on'][number] | undefined) {
+  const failed = stop?.failed.filter(
+    (f) =>
+      !on || (f.kind === on.kind && f.name === on.name && f.path.join('.') === on.path.join('.')),
+  );
+  return failed?.length ? { failed } : undefined;
+}
 
 const listText = (items: readonly string[]): string =>
   items.length > 1
@@ -78,7 +114,12 @@ const clauseTexts = (stops: readonly (SampleStop | undefined)[]): ReadonlySet<st
   new Set(gapGroups(stops.map((stop) => ({ stop }))).map((g) => lineText(g.clause)));
 
 /** `lead`, then why there is no design: the design has none here, or none where it is sized. */
-const stopSentence = (lead: string, stop: SampleStop | undefined, n: SweepNames): Sentence => {
+const stopSentence = (
+  lead: string,
+  stop: SampleStop | undefined,
+  n: SweepNames,
+  at?: number,
+): Sentence => {
   const clause = stop && stopClause(stop);
   if (!clause) return { text: `${lead}, there is no design.` };
   return {
@@ -87,6 +128,7 @@ const stopSentence = (lead: string, stop: SampleStop | undefined, n: SweepNames)
       : `${lead}, `,
     clause,
     stop,
+    ...(at !== undefined ? { at: pointText(n.param, n.value(at)) } : {}),
   };
 };
 
@@ -121,12 +163,14 @@ function blockerSentences(s: ConditionSweep, hatched: readonly Hatch[], n: Sweep
   for (const id of s.failing.flat()) fails.set(id, (fails.get(id) ?? 0) + 1);
   const [check] = [...fails].sort((a, b) => b[1] - a[1]);
   const [gap] = gapGroups(
-    s.stops.map((stop, i) => ({ stop: isHatched(hatched, i) ? null : stop })),
+    s.stops.map((stop, i) => ({ stop: isHatched(hatched, i) ? null : stop, x: s.x[i] })),
   );
   const share = (count: number): string => shareText(count, s.x.length, 'swept value');
   return [
     ...(check ? [{ text: `${n.check(check[0])} fails at ${share(check[1])}.` }] : []),
-    ...(gap?.first.stop ? [stopSentence(`At ${share(gap.count)}`, gap.first.stop, n)] : []),
+    ...(gap?.first.stop
+      ? [stopSentence(`At ${share(gap.count)}`, gap.first.stop, n, gap.first.x)]
+      : []),
   ];
 }
 
@@ -199,7 +243,7 @@ export function hatchedSentences(
 ): Sentence[] {
   const groups = new Map<
     string,
-    { text: string; clause?: Line; stop?: SampleStop; spans: Span[] }
+    { text: string; clause?: Line; stop?: SampleStop; at?: string; spans: Span[] }
   >();
   for (const h of hatched) {
     const told = clauseTexts(
@@ -222,7 +266,7 @@ export function hatchedSentences(
       const g = groups.get(key) ?? {
         text,
         ...(clause ? { clause } : {}),
-        ...(stop && clause ? { stop } : {}),
+        ...(stop && clause ? { stop, at: pointText(n.param, n.value(s.x[spans[0].i])) } : {}),
         spans: [],
       };
       // The hatch runs on to the neighbour that has a design, so the outer ends are the span's own.
@@ -258,17 +302,16 @@ export function gapSentences(
     );
     if (!clause) return { text: `The curve has a gap ${where}, where ${curve.name} has no value.` };
     const on = curve.on[spans[0].i];
-    // The item the result waits on, among those that the sample's verdict rests on: its own text.
-    const failed = s.stops[spans[0].i]?.failed.filter(
-      (f) =>
-        !on || (f.kind === on.kind && f.name === on.name && f.path.join('.') === on.path.join('.')),
-    );
+    const stop = told.has(lineText(clause)) ? undefined : stopOn(s.stops[spans[0].i], on);
+    const oneSample = spans.length === 1 && spans[0].i === spans[0].j;
     // "r gives no number" says that the curve of r has a gap, and not why.
     const own = on?.kind === 'value' && !on.path.length && on.name === curve.name;
     return {
       text: `The curve has a gap ${where}, ${own ? 'where ' : `because ${unsized ? `at ${n.sizedAt} ` : ''}`}`,
       clause,
-      ...(failed?.length && !told.has(lineText(clause)) ? { stop: { failed } } : {}),
+      ...(stop
+        ? { stop, ...(oneSample ? {} : { at: pointText(n.param, n.value(s.x[spans[0].i])) }) }
+        : {}),
     };
   });
 }
@@ -276,26 +319,50 @@ export function gapSentences(
 /** The most reasons a map's caption names. */
 const MAP_REASONS = 3;
 
-/** Why cells of a map have no value: how many cells each of the most common reasons takes. On a map
- *  of one result these are the cells where it has no value, else those with no design. */
-export function mapSentences(map: SheetSweep2): Sentence[] {
+/** Why cells of a map have no value: how many cells each of the most common reasons takes, and the
+ *  others behind "why". On a map of one result these are the cells where it has no value, else those
+ *  with no design. */
+export function mapSentences(map: SheetSweep2, n: MapNames): Sentence[] {
   const open = map.stops.flatMap((row, yi) =>
     row
-      .map((stop, xi) => ({ stop, on: map.value?.on[yi][xi], z: map.value?.z[yi][xi] }))
+      .map((stop, xi) => ({
+        stop,
+        on: map.value?.on[yi][xi],
+        z: map.value?.z[yi][xi],
+        x: map.x[xi],
+        y: map.y[yi],
+      }))
       .filter((c) => (map.value ? c.z === null : c.stop)),
   );
-  const groups = gapGroups(open).slice(0, MAP_REASONS);
-  const rest = open.length - groups.reduce((sum, g) => sum + g.count, 0);
   const cells = map.x.length * map.y.length;
-  return [
-    ...groups.map(({ clause, count }) => ({
+  const reasons = gapGroups(open).map(({ clause, count, first }): Sentence & { count: number } => {
+    const stop = stopOn(first.stop, first.on ?? undefined);
+    return {
+      count,
       text: `In ${shareText(count, cells, 'cell')}, `,
       clause,
-    })),
-    ...(rest
+      ...(stop
+        ? {
+            stop,
+            at: `${pointText(n.x, n.valueX(first.x))} and ${pointText(n.y, n.valueY(first.y))}`,
+          }
+        : {}),
+    };
+  });
+  const total = (list: readonly { count: number }[]): number =>
+    list.reduce((sum, r) => sum + r.count, 0);
+  const others = reasons.slice(MAP_REASONS);
+  const unnamed = open.length - total(reasons);
+  const cellsText = (count: number): string => `${count} other ${count === 1 ? 'cell' : 'cells'}`;
+  return [
+    ...reasons.slice(0, MAP_REASONS),
+    ...(others.length
+      ? [{ text: `In ${cellsText(total(others))}, the reason is different.`, others }]
+      : []),
+    ...(unnamed
       ? [
           {
-            text: `In ${rest} other ${rest === 1 ? 'cell' : 'cells'}, the reason is different. Point at a cell to read its reason.`,
+            text: `In ${cellsText(unnamed)}, ${map.value ? `${map.value.name} has no value` : 'there is no design'}.`,
           },
         ]
       : []),

@@ -411,9 +411,10 @@ test('margin chart: lines styled by check kind, and the span the engine could no
   await expect(hatch).toContainText(
     /^The chart is hatched from 850\smV to \S+\sm?V and from \S+\sV to 1\.45\sV, because the engine found no solution for V_tail\./,
   );
-  // "why" opens the text of the search that failed there, with its fix.
+  // "why" opens the text of the search that failed at one value there, with its fix.
   const why = hatch.locator('[data-stop-why]').first();
   await why.locator('summary').click();
+  await expect(why).toContainText(/This is the reason at input CM\s=\s850\smV\./);
   await expect(why).toContainText('No value of V_tail makes');
   await expect(why).toContainText('Load a table of transistor tail');
 

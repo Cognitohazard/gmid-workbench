@@ -220,6 +220,9 @@ is `formatQuantity` and `formatDisplay` in `src/units/`, and `valueText` and `fi
   it looks like a unit. A value in `V/V` or `A/A` is a pure number.
 - A pure number uses an exponent only below 0.001 or from one million up, for example `2.5e-6`.
 - A gain with a display unit reads `23.52 dB`.
+- A number in `1/V` reads `9.002 /V` in a sentence or on a chart, and it has no prefix
+  (`valueWithUnit` in `labels.ts`). A unit alone reads `1/V`, for example in an axis title. A field
+  shows `12 1/V`, because you type and copy its text.
 - A field whose label gives the unit shows the number with its prefix only, for example `30 n`. In a
   field, `M` and `meg` mean mega, and `m` means milli.
 - On a linear axis, each tick uses the prefix of the largest tick, for example `0.85`, `0.9` and
@@ -392,7 +395,12 @@ that the engine builds from the result. The first sentence says where the sheet 
 example `The sheet is feasible for VD from 400 mV to 1.2 V.` A sentence for each edge inside the
 range then says what stops the design there. It names the requirements that fail, or the reason for
 no design, for example `Above 1.2 V, the device of this sheet is outside its table.` The marker
-`why` after a reason opens the text of the item that failed, with its fix.
+`why` after a reason opens the text of the item that failed, with its fix. That text is set in from
+the sentences, and the next sentence starts on its own line.
+
+An edge is one point, but a hatched span, a gap or a count covers several. The text behind their
+`why` describes one of these points, so it starts with that point, for example `This is the reason
+at VD = 1.225 V.`
 
 If no value is feasible, the sentences name the requirement that fails at the most values, with its
 count. A hatched span gets a sentence of its own only where no edge beside it gives the reason. The
@@ -410,9 +418,11 @@ the map then offers to undo that change.
 
 The caption under the map names each requirement that fails in a cell. It then counts the cells with
 no design for each reason, for example `In 276 of the 441 cells, the engine found no solution for
-V_tail.` It gives the three most common reasons and counts the cells of the others. On a map of one
-result, it counts the cells where the result has no value. A hover over such a cell gives its
-reason and the fix.
+V_tail.` The marker `why` after a reason opens the text and the fix for one of those cells, and the
+text starts with the two values of that cell. The caption gives the three most common reasons. It
+then counts the cells of the others, and `why` lists those reasons with their counts. On a map of
+one result, the caption counts the cells where the result has no value. A hover over a cell also
+gives its reason and the fix.
 
 ### Viewer charts
 

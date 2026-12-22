@@ -28,7 +28,8 @@
   import { viridis, viridisSpan, rgbOf } from './colormap';
   import { valueWithUnit } from './labels';
   import { pct } from './eng';
-  import { mapSentences, sentenceText } from './sweepwords';
+  import type { Snippet } from 'svelte';
+  import { mapSentences, type Sentence } from './sweepwords';
 
   let {
     map,
@@ -40,6 +41,7 @@
     onSet,
     xParam = {},
     yParam = {},
+    sentences,
   }: {
     map: SheetSweep2;
     /** Each swept param's unit and the display unit its field shows, if any: the axis, the cell
@@ -56,6 +58,8 @@
     checkText: (id: string) => string;
     /** Writes a cell's two values into the sheet. */
     onSet: (x: number, y: number) => void;
+    /** Writes sentences with their "why", as under the sweep. */
+    sentences: Snippet<[readonly Sentence[]]>;
   } = $props();
 
   /** The margin at which the fill reaches its darkest: more room than this reads alike. */
@@ -136,7 +140,7 @@
   );
 
   /** Why cells have no value or no design, and in how many. */
-  const openCells = $derived(mapSentences(map).map(sentenceText).join(' '));
+  const openCells = $derived(mapSentences(map, { x: xName, y: yName, valueX: fmtX, valueY: fmtY }));
 
   /** How many cells read each verdict, as "verdict:count" pairs, for a test to read what the
    *  canvas paints. */
@@ -462,7 +466,7 @@
       {#if valueSpan}
         Each cell is coloured by <b>{map.value.name}</b>, from
         {formatQuantity(valueSpan[0], map.value.unit)} (dark) to
-        {formatQuantity(valueSpan[1], map.value.unit)} (bright).{openCells
+        {formatQuantity(valueSpan[1], map.value.unit)} (bright).{openCells.length
           ? ' A grey cell has no value.'
           : ''} Click a cell to set the design to it.
       {:else}
@@ -517,8 +521,8 @@
       {xName}{#if xAxis.unit}&nbsp;({xAxis.unit}){/if}
     </div>
   </div>
-  {#if map.value && openCells}
-    <p class="cap" data-map-caption>{openCells}</p>
+  {#if map.value && openCells.length}
+    <div class="cap" data-map-caption>{@render sentences(openCells)}</div>
   {/if}
   {#if !map.value}
     <div class="legend" data-map-legend>
@@ -535,18 +539,18 @@
       {/each}
       <span data-legend="design"><i class="outline"></i>the design as set</span>
     </div>
-    <p class="cap" data-map-caption>
+    <div class="cap" data-map-caption>
       {#if failing.length === 1}
         The requirement that fails on this plane is {failing[0]}.
       {:else if failing.length}
         The requirements that fail on this plane are {failing.join(' and ')}.
-      {:else if openCells}
+      {:else if openCells.length}
         No hard requirement fails in a cell that has a design.
       {:else}
         No hard requirement fails on this plane.
       {/if}
-      {openCells}
-    </p>
+      {@render sentences(openCells)}
+    </div>
   {/if}
 </div>
 

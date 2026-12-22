@@ -3279,11 +3279,13 @@
 
 <!-- Sentences of a sweep in a row, each reason followed by its item's own text one click away. -->
 {#snippet sentences(list: readonly Sentence[])}
-  {#each list as s, k (k)}{k ? ' ' : ''}{s.text}{#if s.clause}{@render line(s.clause)}{s.stop
-        ? '. '
-        : '.'}{/if}{#if s.stop}<details class="swhy cwhy" data-stop-why>
+  {#each list as s, k (k)}{@const why = whyLines(s)}{k
+      ? ' '
+      : ''}{s.text}{#if s.clause}{@render line(s.clause)}.{/if}{why.length
+      ? ' '
+      : ''}{#if why.length}<details class="swhy cwhy stopwhy" data-stop-why>
         <summary>why</summary>
-        {#each whyLines(s) as l, i (i)}<p>{@render line(l)}</p>{/each}
+        {#each why as l, i (i)}<p>{@render line(l)}</p>{/each}
       </details>{/if}{/each}
 {/snippet}
 
@@ -4806,6 +4808,7 @@
             {styleVersion}
             checkText={checkIdText}
             onSet={setFromMap}
+            {sentences}
             xParam={cfg.params.find((p) => p.name === active) ?? {}}
             yParam={cfg.params.find((p) => p.name === active2) ?? {}}
           />
@@ -6635,9 +6638,16 @@
     width: 0.9rem;
     height: 0;
   }
+  /* The text behind a sentence's "why" is set in from the sentences, so the next one reads apart. */
+  .stopwhy[open] {
+    margin-bottom: var(--s-1);
+  }
+  .stopwhy p {
+    padding-left: var(--s-4);
+  }
   .feas {
     margin: 0;
-    font-family: var(--mono);
+    font-family: var(--sans);
     font-size: calc(0.78rem * var(--text-scale));
     color: var(--muted);
   }

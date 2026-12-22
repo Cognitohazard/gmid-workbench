@@ -606,24 +606,42 @@ function searchedLines(d: SearchData & NoSolutionRead): Line[] {
   return lines;
 }
 
-/** A side's values at the two ends of the stretch searched: named "the low end" and "the high
- *  end" where the search read its whole range, and by their values where it stepped in. */
-function endValues(
+/** An end of the stretch searched: by where the search stopped where it stepped in far enough to
+ *  matter, otherwise "the low end" or "the high end". */
+const endPlace = (d: SearchData & NoSolutionRead, k: 0 | 1): string =>
+  farStep(d, k)
+    ? `at ${apartText(d.ends[k].x, rangeGiven(d).span[k], d.unit)}`
+    : k === 0
+      ? 'at the low end'
+      : 'at the high end';
+
+/** A side's values at the two ends of the stretch searched. */
+const endValues = (
   d: SearchData & NoSolutionRead,
   side: Line,
   a: number,
   b: number,
   unit?: string,
-): Line {
-  const { span } = rangeGiven(d);
-  // An end the search stepped in from far enough to matter, by where it stopped; otherwise by name.
-  const at = (k: 0 | 1): string =>
-    farStep(d, k)
-      ? `at ${apartText(d.ends[k].x, span[k], d.unit)}`
-      : k === 0
-        ? 'at the low end'
-        : 'at the high end';
-  return t`${side} is ${quantityText(a, unit)} ${at(0)} and ${quantityText(b, unit)} ${at(1)}.`;
+): Line =>
+  t`${side} is ${quantityText(a, unit)} ${endPlace(d, 0)} and ${quantityText(b, unit)} ${endPlace(d, 1)}.`;
+
+/** The left side at each end, where the two sides read the same at one of them in every digit a
+ *  message quotes: how far apart they are there, since their values would read as a solution.
+ *  Undefined where the values tell the sides apart. */
+function nearlyEqualLines(
+  d: SearchData & NoSolutionRead,
+  lhs: Line,
+  rhs: Line,
+  unit?: string,
+): Line[] | undefined {
+  const near = d.ends.map((e) => quantityText(e.lhs, unit) === quantityText(e.rhs, unit));
+  if (!near.some(Boolean)) return undefined;
+  return d.ends.map((e, k) => {
+    const place = upperText(endPlace(d, k as 0 | 1));
+    return near[k]
+      ? t`${place}, ${lhs} is ${quantityText(Math.abs(e.lhs - e.rhs), unit, 2)} ${e.lhs > e.rhs ? 'above' : 'below'} ${rhs}.`
+      : t`${place}, ${lhs} is ${quantityText(e.lhs, unit)}.`;
+  });
 }
 
 /** The lines every failed search gives: what has no solution, the relation where its sides are
@@ -655,7 +673,10 @@ function searchLines(
     lines.push(...searchedLines(d));
   }
   // Where the left side is the unknown itself, its values at the ends are the range again.
-  if (d.relation.lhs.trim() !== d.unknown) lines.push(endValues(d, lhs, lo.lhs, hi.lhs, unit));
+  if (d.relation.lhs.trim() !== d.unknown)
+    lines.push(
+      ...(nearlyEqualLines(d, lhs, rhs, unit) ?? [endValues(d, lhs, lo.lhs, hi.lhs, unit)]),
+    );
   lines.push(
     d.relation.rhsFixed
       ? t`${rhs} is ${quantityText(lo.rhs, unit)}.`
