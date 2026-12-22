@@ -118,6 +118,7 @@ import {
   validateSheet,
   bindDeclaredPolarity,
 } from '../sheet';
+import { pointedAt } from '../sheet/describe';
 import { withValidation } from '../sheet/items';
 import { isHardCheck, rangePoints, type CornerKey, type RangePoint } from '../sheet/types';
 import {
@@ -128,6 +129,7 @@ import {
   marginReadable,
   type Item,
   type ItemRef,
+  type SampleStop,
   type UnresolvedDevice,
 } from '../sheet/states';
 import { notCalculated, withFindings } from '../sheet/items';
@@ -1152,11 +1154,9 @@ export function sweepAtCondition(
     // compliant where the design sized at `base` is held here. Completeness is the run's state.
     const own = run.points[0]?.verdict;
     const verdict = own?.verdict;
-    // A design that is not there at `base` was not checked here: that run says why.
-    const sizedAt = own ? undefined : runs.find((r) => sameCondition(r.key, base));
-    const unsized = stopOf(sizedAt?.points[0]?.verdict);
+    const sizedAt = runs.find((r) => sameCondition(r.key, base));
     return {
-      stop: own ? stopOf(own) : unsized && { ...unsized, unsized: true },
+      stop: own ? stopOf(own) : declinedStop(run, sizedAt),
       ...(run.result ? { res: run.result } : {}),
       feasible: verdict === (design === 'sized' ? 'feasible' : 'compliant'),
       stands: run.state === 'evaluated',
@@ -1178,6 +1178,25 @@ export function sweepAtCondition(
     range,
   );
   return { ...sweep, key, base, design };
+}
+
+/** Why a condition that the engine declined has no design: the items that validation refused, else
+ *  what the run at `base` rests on, because a design that is not there was not checked here. Where a
+ *  requirement decides that run's verdict, the items are those that leave it without a size. Null
+ *  where no item says why, as for a table that is not loaded at the condition. */
+function declinedStop(run: ConditionRun, sized: ConditionRun | undefined): SampleStop | null {
+  if (run.state !== 'not-evaluated') return null;
+  const itemsOn = (kind: 'invalid-sheet-or-ref' | 'no-design'): SampleStop['failed'] =>
+    run.issues
+      .flatMap((i) => (i.kind === kind && 'on' in i ? i.on : []))
+      .flatMap((r) => {
+        const i = pointedAt(r, run.items ?? []);
+        return i?.status === 'failed' ? [i] : [];
+      });
+  const refused = itemsOn('invalid-sheet-or-ref');
+  if (refused.length) return { failed: refused };
+  const failed = stopOf(sized?.points[0]?.verdict)?.failed ?? itemsOn('no-design');
+  return failed.length ? { failed, unsized: true } : null;
 }
 
 /** A condition nothing was evaluated at: every one of its points in the one `state`. */

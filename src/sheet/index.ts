@@ -606,7 +606,7 @@ export function sweepOf(
           name,
           unit: unit ?? '',
           y: Array<number | null>(filled).fill(null),
-          on: Array<WithheldOn | null>(filled).fill(null),
+          on: [],
         });
   };
   addNamed(NO_VALUES, 0);
@@ -624,6 +624,8 @@ export function sweepOf(
   };
   /** Each sample's failing hard checks. */
   const failedAt: string[][] = [];
+  /** Each sample's items. A curve that joins late reads the ones before it for its gap. */
+  const itemsAt: (readonly Item[])[] = [];
 
   for (let i = 0; i < pts; i++) {
     const t = v.min + ((v.max - v.min) * i) / (pts - 1);
@@ -637,11 +639,8 @@ export function sweepOf(
     beyond.push(res ? outsideIn(res) : []);
     stops.push(s.stop ?? null);
     if (res) addNamed(res, i);
-    for (const c of curves.values()) {
-      const y = sampleValue(res, c.name);
-      c.y.push(y);
-      c.on.push(y === null ? (noValueOn(res?.items ?? [], c.name) ?? null) : null);
-    }
+    itemsAt.push(res?.items ?? []);
+    for (const c of curves.values()) c.y.push(sampleValue(res, c.name));
     const byPath = new Map<string, CheckResult>();
     if (res) indexTreeResults(res.checks, res.blocks, '', byPath);
     failedAt.push(failingIn(byPath, res?.items));
@@ -659,6 +658,8 @@ export function sweepOf(
     // `runSheet` reports it.
     stood.push(!blocked && done);
   }
+  for (const c of curves.values())
+    c.on = c.y.map((y, i) => (y === null ? (noValueOn(itemsAt[i], c.name) ?? null) : null));
   const out: SheetSweep = {
     param,
     unit: v.unit ?? '',

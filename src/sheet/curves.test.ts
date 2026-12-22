@@ -12,7 +12,8 @@ import {
   sweepSheet2,
   withParams,
 } from './index';
-import { gapGroups, lineText } from './describe';
+import { gapGroups, lineText, stopClause } from './describe';
+import { noValueOn } from './items';
 import { loadLibrary, table, REFS } from './library.fixtures';
 import type { SheetDoc } from './types';
 
@@ -160,13 +161,27 @@ describe('the named results a sweep follows', () => {
     for (const c of sw.values)
       sw.x.forEach((x, i) => {
         if (c.y[i] !== null) return expect(c.on[i], `${c.name} at ${x}`).toBeNull();
-        // A value a block provides joins at the first sample that holds it: before it, only the
-        // sample's own cause is known.
-        const [why] = gapGroups([{ on: c.on[i], stop: sw.stops[i] }]);
+        // A value a block provides joins at the first sample that holds it, and the samples
+        // before it name their item too.
+        const [why] = gapGroups([{ on: c.on[i] }]);
         expect(lineText(why.clause), `${c.name} at ${x}`).toBe(
           'the engine found no solution for V_tail',
         );
       });
+  });
+
+  it('name what leaves the gaps before the first sample that has the value of a block', () => {
+    // CM_dc from 0.2 V: the first sample leaves the tail no voltage.
+    const low = {
+      ...doc,
+      params: doc.params.map((p) => (p.name === 'CM_dc' ? { ...p, min: 0.2, max: 1.2 } : p)),
+    };
+    const late = sweepSheet(low, 'CM_dc', table, 3, undefined, REFS);
+    const id = late.values.find((c) => c.name === 'tail__id')!;
+    expect(id.y.map((y) => y === null)).toEqual([true, false, false]);
+    expect(lineText(gapGroups([{ on: id.on[0] }])[0].clause)).toBe(
+      'the engine found no solution for V_tail',
+    );
   });
 
   it('are all gaps on a held sweep at a condition nothing was evaluated at', () => {
@@ -207,5 +222,101 @@ describe('the named results a sweep follows', () => {
         'VDD is not a named result of this sheet. A named result is one of its equations, a ' +
         'value it solves for, or a value one of its blocks provides.',
     });
+  });
+});
+
+describe('a corner sweep names why a sample has no design', () => {
+  const at = (corner: string) => ({
+    ...dev,
+    id: { device: dev.id.device, condition: { corner, temp: 27 } },
+  });
+  const [both] = groupDevices([at('tt'), at('ss')]);
+  const ss = { corner: 'ss', temp: 27 };
+  const sweep = (doc: SheetDoc) =>
+    sweepAtCondition(doc, 'VD', both, ss, () => undefined, undefined, {
+      base: { corner: 'tt', temp: 27 },
+      points: 14,
+    });
+
+  it('where a requirement fails at the base condition and the design has no size there', () => {
+    // `room` fails above 0.9 V, and the device leaves its table above 1.2 V.
+    const sw = sweep({
+      ...device,
+      checks: [{ id: 'room-spec', kind: 'spec', lhs: 'room', op: '>=', rhs: '0.9' }],
+    });
+    const past = sw.x.flatMap((x, i) => (x > 1.2001 ? [i] : []));
+    expect(past.length).toBeGreaterThan(0);
+    for (const i of past) {
+      expect(sw.stops[i]?.unsized).toBe(true);
+      expect(lineText(stopClause(sw.stops[i]!)!)).toBe(
+        'the device of this sheet is outside its table',
+      );
+    }
+    expect(sw.stops.slice(0, past[0]).every((s) => s === null)).toBe(true);
+  });
+
+  it('where validation refuses the sheet, as a sweep at the base condition does', () => {
+    const doc: SheetDoc = { ...device, checks: [...device.checks, ...device.checks] };
+    const plain = sweepSheet(doc, 'VD', dev, 14);
+    const sw = sweep(doc);
+    sw.stops.forEach((s, i) => {
+      expect(s?.unsized).toBeUndefined();
+      expect(lineText(stopClause(s!)!)).toBe(lineText(stopClause(plain.stops[i]!)!));
+    });
+  });
+});
+
+describe('what leaves a value of a block inside a block without a number', () => {
+  const givens = (id: string) => ({ L: '0.5u', id, gm_id: '10', vds: '0.5' });
+  const part = (over: Partial<SheetDoc>): SheetDoc => ({
+    title: 'part',
+    polarity: 'n',
+    formatVersion: 2,
+    nodes: 'none',
+    params: [],
+    equations: [],
+    checks: [],
+    ...over,
+  });
+  /** `a` holds a transistor and the block `in`; a zero for either leaves its drain current without
+   *  a number. */
+  const nested = (outer: number, inner: number): SheetDoc =>
+    part({
+      blocks: [
+        {
+          name: 'a',
+          params: { w: String(outer), x: String(inner) },
+          doc: part({
+            params: [
+              { name: 'w', value: 1 },
+              { name: 'x', value: 1 },
+            ],
+            givens: givens('10u*w/w'),
+            provides: ['in__gm', 'gm'],
+            blocks: [
+              {
+                name: 'in',
+                params: { q: 'x' },
+                doc: part({
+                  params: [{ name: 'q', value: 1 }],
+                  givens: givens('10u*q/q'),
+                  provides: ['gm'],
+                }),
+              },
+            ],
+          }),
+        },
+      ],
+    });
+  const on = (doc: SheetDoc, name: string) => {
+    const res = runSheet(doc, dev);
+    const why = noValueOn(res.items ?? [], name);
+    return why && [...why.path, why.kind].join('.');
+  };
+
+  it('is the transistor of the inner block, not the one around it', () => {
+    expect(on(nested(1, 0), 'a__in__gm')).toBe('a.in.device');
+    expect(on(nested(0, 0), 'a__in__gm')).toBe('a.in.device');
+    expect(on(nested(0, 1), 'a__gm')).toBe('a.device');
   });
 });
