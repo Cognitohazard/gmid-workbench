@@ -334,6 +334,36 @@ ${MODELS}`),
     expect(mirror('r')).toEqual([undefined, undefined, '2*M2.W']);
   });
 
+  it('ties the stage behind two followers whose wells are at their outputs', () => {
+    const followers = (
+      wells: [string, string],
+    ): string => `.subckt buffer inp inn outp outn vdd vss ib
+M1 vdd inp outp ${wells[0]} nch W=8u L=0.5u
+M2 vdd inn outn ${wells[1]} nch W=8u L=0.5u
+M3 outp ib vss vss nch W=2u L=1u
+M4 outn ib vss vss nch W=2u L=1u
+M5 vdd outp x vss nch W=4u L=0.5u
+M6 vdd outn x vss nch W=4u L=0.5u
+M7 x ib vss vss nch W=4u L=1u
+M8 ib ib vss vss nch W=2u L=1u
+.ends
+${MODELS}`;
+    for (const wells of [
+      ['outp', 'outn'],
+      ['vss', 'vss'],
+    ] as const)
+      expect(sized(sheet(`title\n${followers([...wells])}`)).map((t) => t.W)).toEqual([
+        undefined,
+        'M1.W',
+        'M8.W',
+        'M8.W',
+        undefined,
+        'M5.W',
+        '2*M8.W',
+        undefined,
+      ]);
+  });
+
   it('ties two transistors whose width and length are names without a value', () => {
     const result = sheetFromNetlist(`.subckt a x y inn inp tail
 M1 x inn tail 0 nch W={w1} L={l1}

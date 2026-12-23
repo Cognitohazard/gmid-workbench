@@ -25,6 +25,7 @@ import type {
   SpiceFile,
   Statement,
 } from '../../netlist/types';
+import { isSupply } from '../flat';
 import { grouped, matchesOf } from '../matched';
 import { unionFind } from '../nodes';
 import { spiceModelFacts, type SpiceModelFacts } from '../spiceprocess';
@@ -541,9 +542,9 @@ function transistorsIn(
   { nameOf, node, keep }: Names,
   held: ReadonlySet<string>,
 ): { sized: FileSized[]; stated: FromNetlist['stated'] } {
-  const isSupply = (key: string): boolean =>
-    held.has(key) || (ports.includes(key) && transistors.some((t) => t.nodes.b === key));
-  const { ties, lead } = tiesOf(transistors, isSupply);
+  const isHeld = (key: string): boolean =>
+    held.has(key) || (ports.includes(key) && isSupply(key, transistors));
+  const { ties, lead } = tiesOf(transistors, isHeld);
   const size = (quantity: 'L' | 'W', of: Transistor, value: number | undefined): string =>
     keep(quantityField(nameOf(of), quantity), value === undefined ? undefined : rounded(value));
   /** The length of each transistor that starts the ties of others, which they share. */

@@ -131,6 +131,23 @@ export const portsOf = ({ doc, rename }: FlatSheet): string[] =>
     typeof w === 'string' ? [rename(w)] : [],
   );
 
+/** Whether a node that something outside a circuit can hold is a supply: it carries the body of a
+ *  transistor and the drain of none of that type. The transistors on it tell what it is, whatever its
+ *  name. */
+export const isSupply = (
+  wire: string,
+  transistors: readonly {
+    readonly polarity: 'n' | 'p' | undefined;
+    readonly nodes: Pick<DeviceNodes, 'd' | 'b'>;
+  }[],
+): boolean =>
+  wire === GROUND ||
+  (['n', 'p'] as const).some(
+    (k) =>
+      transistors.some((t) => t.polarity === k && t.nodes.b === wire) &&
+      !transistors.some((t) => t.polarity === k && t.nodes.d === wire),
+  );
+
 /** One transistor of the flat circuit. */
 export interface FlatDevice {
   /** `givens` for the top sheet's own transistor; else the block path, dots between blocks. */
