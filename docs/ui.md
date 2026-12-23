@@ -763,12 +763,9 @@ quiescent current. A sheet that reads fewer than two of your fields, or none whe
 answers a different question. So it goes in a separate table, and it is not ranked.
 
 A field of the form matches a parameter of a sheet only when the name and the unit both agree. One
-name can carry two quantities, for example a noise density and an integrated noise voltage. A current
-that the search lowered to the lowest value the sheet allows reads as a bound, with `≤`, because
-that value is a limit of the search and not a need of the circuit.
-
-The list of library sheets shows no verdict. A verdict at the default values of a sheet is about a
-specification that the designer did not give, so it reads as a recommendation that nobody made.
+name can carry two quantities, for example a noise density and an integrated noise voltage. The
+quiescent current reads as a bound, with `≤`, when a current that the search can move sits at the
+lowest value the sheet allows. That value limits the search, so the circuit may need less.
 
 The column "What limits it" gives its reason in this order: what ended the search, one requirement
 that fails at the point it reached, then one fix. The end of the search comes first, because the
@@ -1022,7 +1019,9 @@ scroll box, so the page itself never scrolls and the tabs of the views stay in p
 panel width of 64 rem, the Design tab shows the design column and the result column side by side.
 The result column is sticky under the tabs. When the result is taller than the window, the result column scrolls by
 itself, so the checks stay beside the choices that you change. Below 64 rem, a Design and Result
-switch under the tabs shows one column at a time.
+switch under the tabs shows one column at a time. The menu of library sheets
+gives titles and no verdict. A verdict at the default values of a sheet is about a specification that
+the designer did not give, so it would read as a recommendation.
 
 A layout that the browser stored can hold sheets in its tabs. On load, those sheets move to the
 Sheets view in the order of the tabs (`sanitizeDashboard` in `dashboard.ts`). They come after the
