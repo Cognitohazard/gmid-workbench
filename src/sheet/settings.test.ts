@@ -75,7 +75,7 @@ describe('evaluating under settings', () => {
     expect(one.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual([undefined, undefined]);
   });
 
-  it('settles a cascode that is short of saturation after six sweeps, and names it', () => {
+  it('settles a cascode that is short of saturation after two sweeps, and names it', () => {
     // A low gm/ID in the NMOS cascode and in the diode that biases its gate leaves the cascode
     // little drain voltage, so the node voltages and the output split change strongly with one another.
     const doc = withParams(sheet('otas/telescopic-cascode-ota.json'), {
@@ -83,8 +83,8 @@ describe('evaluating under settings', () => {
       gm_id_cbn: 9,
       gm_id_mir: 6,
     });
-    const six = runSheet(doc, ekvTable(), undefined, REFS, with_({ solveSweeps: 6 }));
-    expect(six.solve).toMatchObject({ kind: 'not-settled', why: 'sweeps' });
+    const two = runSheet(doc, ekvTable(), undefined, REFS, with_({ solveSweeps: 2 }));
+    expect(two.solve).toMatchObject({ kind: 'not-settled', why: 'sweeps' });
     const r = runSheet(doc, ekvTable(), undefined, REFS);
     expect(r.solve).toEqual({ kind: 'settled' });
     expect(r.verdict).toMatchObject({

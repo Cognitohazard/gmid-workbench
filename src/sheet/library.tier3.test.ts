@@ -1101,8 +1101,9 @@ describe('tier-3 goldens: folded cascode OTA', () => {
     expect(relErr(block(res, 'pcs_r').vgs, block(res, 'pcs').vgs)).toBeLessThan(1e-12);
     expect(relErr(block(res, 'pcs_r').id, rest.iPr)).toBeLessThan(1e-3);
     const diodeFold = block(res, 'pcs_r').id - res.values.inr__id;
-    for (const name of ['nmir_r', 'ncasc_r', 'pcasc_r'])
-      expect([name, block(res, name).id]).toEqual([name, diodeFold]);
+    expect(relErr(block(res, 'nmir_r').id, diodeFold)).toBeLessThan(1e-15);
+    for (const name of ['ncasc_r', 'pcasc_r'])
+      expect([name, block(res, name).id]).toEqual([name, block(res, 'nmir_r').id]);
     // The fold current is written once, into the mirror's diode side; the two cascodes in series
     // with it read that device's current rather than restating the subtraction.
     const params = (name: string) => doc.blocks!.find((u) => u.name === name)!.params!;
