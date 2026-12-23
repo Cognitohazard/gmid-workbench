@@ -1,6 +1,6 @@
 # gm/ID Workbench
 
-> **Work in progress.** The sheet format and the scripting interface still change between versions.
+> **Work in progress.** This page describes the complete tool, and parts of it are still being built. The sheet format and the scripting interface still change between versions.
 
 gm/ID Workbench calculates an analog design from hand-analysis equations and simulated transistor tables. Each change to the design gives new sizes and results in one click.
 
@@ -10,7 +10,7 @@ Much of analog design can already be done with hand equations. They fall short o
 
 **The calculation runs forward, and nothing is sampled at random.** It goes from the targets and choices to the sizes and the results. A check first confirms that the design is fully determined, so each number traces back to a decision of the designer. A design can contain smaller designs, which makes a library of analog blocks possible.
 
-The same equations and tables make four more features possible. They are [planned](#what-is-planned) and not built yet:
+Four more features follow from the same equations and tables:
 
 - **Proof of what a circuit can reach.** Each choice gets a range of accepted values. The tool then proves from the equations a limit that no design in those ranges can exceed. If a spec is beyond the limit, the tool gives the smallest change of a spec that makes a design possible.
 - **The range left for each open choice.** A target can come first, before every choice is made. The tool shows the range that is left for each open choice, and each new choice narrows the others. The tool can also pick the value itself, at the preferred end of the range.
@@ -26,6 +26,8 @@ The same equations and tables make four more features possible. They are [planne
 **Each change evaluates the whole design again.** One changed value runs the whole chain, and the same sheet and tables always give the same design. A sweep of one choice, or a map of two, shows where the design is feasible. A sensitivity table shows which choice moves the tightest spec most. A simulator is needed again only to confirm the final design, and the SPICE export writes the netlist for that run.
 
 **A design must be fully determined before it is evaluated.** The tool proves this from the structure of the sheet. Each degree of freedom must be set exactly once, by a value, a relation or a named search. If a part of the sheet has a problem, everything that depends on it is withheld. The result then names the problem and its fix.
+
+**A target can come before the choices.** A sheet can state a target, such as a gain, while some choices are still open. The tool then shows the range that is left for each open choice, such as a length or a gm/ID. Each new choice narrows the other ranges. A choice can also have a preferred end, for example the shortest length. The tool then picks the value nearest to that end that meets every requirement, and it names the requirement that sets the value.
 
 **A value that depends on itself is found by a search across a range.** Some node voltages depend on themselves through the tables. An example is the tail node of a differential pair. `V_tail` equals the input common mode `V_cm` less the `vgs` of the input pair. The table gives that `vgs` at the bias point of the pair, and that bias point depends on `V_tail` for two reasons. The first is the body effect, because the `vsb` of the pair is `V_tail` itself. The second is the drain voltage of the pair, because its `vds` is the drain voltage less `V_tail`. `V_tail` is then on both sides of its equation, and no explicit formula gives it. The sheet marks such a value as solved and states the relation that it must satisfy. A bracketed search between two bounds then finds the value, with no iteration from a guess.
 
@@ -46,11 +48,15 @@ Two further effects of a guess are minor:
 
 These minor effects remain only where a circuit has two valid states, such as a latch.
 
-**Each verdict says exactly what was shown.** Feasible means that a design was found and that it meets each requirement. Non-compliant means that a requirement fails. Infeasible means that a proof shows that no design exists. Undetermined means that no design was found and that no proof excludes one, and the result gives the reason.
+**The tool proves what a circuit can and cannot reach.** The proof uses only the equations of the sheet and the tables. It gives a limit for a spec that no design in the accepted ranges can exceed. If the spec is beyond the limit, no design in those ranges meets it. The result then names the range that sets the limit, and it gives the smallest change of a spec that makes a design possible. A designer can also name a goal, such as the smallest total area. The tool then searches several choices together, and it gives the best design that it found beside the proved limit.
 
-**The design is sized at the nominal corner, and the fixed sizes are verified at the others.** The same W and L are verified at each process corner and temperature whose tables are loaded. They are also verified at each end of the operating range, such as the supply limits or the input common-mode range. The operating point is found again at each of these conditions. The result gives the worst-case margin of each spec and the corner where it occurs.
+**Each verdict says exactly what was shown.** Feasible means that a design was found and that it meets each requirement. Non-compliant means that a requirement fails. Infeasible means that a proof shows that no design exists. Borderline means that a miss is smaller than the error of the table, so the table cannot tell it from a pass. Undetermined means that no design was found and that no proof excludes one, and the result gives the reason.
+
+**The design is sized for every corner.** The tool sizes the circuit so that the same W and L meet every spec at each loaded process corner and temperature. This includes each end of the operating range, such as the supply limits or the input common-mode range. The operating point is found again at each of these conditions. The result gives the worst-case margin of each spec and the corner where it occurs. It also shows how far each choice can move before a spec fails at some corner. For random mismatch, it gives the one-sigma spread of each result.
 
 **Designs are hierarchical.** A sheet can include other sheets as building blocks, so a library of analog blocks can be built and reused. For example, a differential pair and a current mirror are building blocks of an op amp. The op amp is in turn a building block of a larger design. New values move a design to a new spec, and the tables of another process move it to that process.
+
+A block can also be chosen like a transistor. The table of a cascode pair, for example, is calculated once for each process from the tables of its transistors, with no new simulation. A larger design then reads the pair as one device, and the sizes inside it stay visible.
 
 **Engineers and code agents get the same answers.** The app and a Node script call the same core, so they give the same result for the same sheet.
 
@@ -61,35 +67,16 @@ These minor effects remain only where a circuit has two valid states, such as a 
 ## What the app does
 
 - The sheet panel evaluates a design sheet. A sweep of one choice or a map of two shows where the design is feasible.
-- The corner check verifies the sized design at each loaded corner and names the worst case.
-- The process switch moves the open designs to the tables of another process in one click.
+- A sheet holds each transistor as one line, as in SPICE. The tool takes the voltages and the current of the transistor from the wiring.
+- The process switch moves the open design to the tables of another process in one click.
 - The sizer reads a transistor at an operating point, or sizes it from two requirements, such as gm and gm/ID.
 - The picker searches the library of 45 sheets for an amplifier topology that meets a given specification.
 - The viewer plots gm/ID design charts from the tables of any simulator, with any derived quantity or typed expression.
-- The length search finds a channel length that meets the requirements of a sheet, from the short or the long end. It names the requirement that sets the length.
 - The noise and matching figures give thermal and flicker noise and Pelgrom mismatch on the sized geometry.
 - The SPICE export writes a sized design as a netlist that ngspice runs as written.
 - The netlist comparison lists where a sheet and a schematic differ in connections, device types, mirror ratios or exchanged inputs.
 - The importer checks the quality of each table, and it shows each problem as a warning.
 - The table error beside a result estimates how far the number can be off because a device sits between two points of the table.
-
-## What is planned
-
-These features are not built yet.
-
-**Proof of what a circuit can reach.** The proof uses only the equations of the sheet and the tables. If a spec is beyond the proved limit, the verdict is Infeasible, and the result names the range that sets the limit. The table has an error of its own, so a design can miss a spec by less than that error. The verdict is then Borderline, because the table cannot tell this miss from a pass.
-
-The designer can also name a goal, such as the smallest total area. The tool then searches several choices together, and it gives the best design that it found beside the proved limit.
-
-**The range left for each open choice.** A button calculates the ranges for the stated target. The app can already pick the value of one kind of choice, a channel length. The planned version does this for every choice.
-
-**One design for every corner.** The app sizes a circuit at one corner today, and it checks the same sizes at the other corners. The planned version uses all the corners when it sizes the circuit. It also shows how far each choice can move before the sized design fails a spec at some corner. For random mismatch, it gives the one-sigma spread of each result.
-
-**Blocks chosen like transistors.** The table of a block is calculated from the tables of its transistors, so a block needs no new simulation. A larger design reads the block as one device, and the sizes inside it stay visible. The library amplifiers get ports for their outputs and supplies. Each amplifier can then be a stage of a larger circuit.
-
-**Sheets and netlists.** Each transistor is written as one line, as in SPICE, and the tool takes its voltages and its current from the wiring. A sheet can start from the netlist of a schematic, or from an editor in the app. The tool also calculates the small-signal circuit of the netlist, and it shows the result beside the formula in the sheet. A difference shows the effect of a term that the formula leaves out.
-
-**Simulators and devices.** The SPICE export also writes HSPICE and Spectre netlists. A bipolar transistor gets its own simulated table, so a bandgap reference can be a sheet.
 
 ## Quick start
 
