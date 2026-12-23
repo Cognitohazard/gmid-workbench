@@ -1,13 +1,13 @@
 // The words for a mistake in a typed line, and the words on the buttons that correct it. A message
 // is one short sentence, because it stands under the field while the designer types.
-import { functionNames, type Fix, type Mistake, type Span } from '@gmid/mostab-core';
+import { functionNames, type Fix, type Mistake, type TextSpan } from '@gmid/mostab-core';
 import type { TypedName } from './ExpressionField.svelte';
 
 /** A message at a field: what is wrong, where, and the lines that a button puts in. */
 export interface MistakeWords {
   /** Two lines with the same mistake have the same one. */
   readonly kind: string;
-  readonly at: readonly Span[];
+  readonly at: readonly TextSpan[];
   readonly text: string;
   readonly fixes: readonly { readonly say: string; readonly line: string }[];
 }

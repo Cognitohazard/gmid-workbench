@@ -18,7 +18,7 @@
   // line with a mistake is not accepted: the text stays, the mistake is underlined, and the message
   // under the field has its correction as a button. The value in force changes only with a line that
   // can be read.
-  import { completionsAt, mistakeIn, type Completions, type Span } from '@gmid/mostab-core';
+  import { completionsAt, mistakeIn, type Completions, type TextSpan } from '@gmid/mostab-core';
   import { untrack } from 'svelte';
   import { qLabel } from './labels';
   import { mistakeWords, sentence, type MistakeWords } from './typingwords';
@@ -165,7 +165,7 @@
   }
 
   /** The line cut at the marked parts, for the underline behind the field. */
-  function parts(line: string, at: readonly Span[]): { text: string; marked: boolean }[] {
+  function parts(line: string, at: readonly TextSpan[]): { text: string; marked: boolean }[] {
     const out: { text: string; marked: boolean }[] = [];
     let end = 0;
     for (const s of at) {

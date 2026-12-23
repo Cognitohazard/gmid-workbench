@@ -16,12 +16,12 @@ import { CONSTANTS } from '../constants';
 import { readUnit, statedUnit } from './units';
 
 /** A part of a line, as character positions from 0. `to` is the position after its last one. */
-export interface Span {
+export interface TextSpan {
   readonly from: number;
   readonly to: number;
 }
 
-interface Token extends Span {
+interface Token extends TextSpan {
   readonly kind: 'number' | 'name' | 'sign';
   readonly text: string;
 }
@@ -63,7 +63,7 @@ const bare = (name: string): string => name.toLowerCase().replace(/[_.]/g, '');
 
 /** The names that complete the word at the cursor, best first, and the word that they replace. */
 export interface Completions {
-  readonly span: Span;
+  readonly span: TextSpan;
   readonly names: readonly string[];
 }
 
@@ -150,14 +150,14 @@ export interface Fix {
 export interface Mistake {
   readonly kind: 'missing-times' | 'function-input' | 'unknown-name' | 'syntax' | RefusedForm;
   /** The parts of the line that the mistake is about. */
-  readonly at: readonly Span[];
+  readonly at: readonly TextSpan[];
   /** The text of the first part, or the parser's description of a fault of syntax. */
   readonly word: string;
   readonly fixes: readonly Fix[];
 }
 
 /** `line` with `text` in place of each span; the spans are in order and apart. */
-function replaced(line: string, spans: readonly Span[], text: string): string {
+function replaced(line: string, spans: readonly TextSpan[], text: string): string {
   let out = '';
   let end = 0;
   for (const s of spans) {
@@ -198,11 +198,12 @@ const unitRefusal = (expr: string, unitOf: UnitOf): Refusal | undefined =>
   }).refused;
 
 /** `line` with brackets around each of `groups`, which can hold one another. */
-const inBrackets = (line: string, groups: readonly Span[]): string =>
+const inBrackets = (line: string, groups: readonly TextSpan[]): string =>
   line
     .split('')
     .map((c, i) => {
-      const count = (at: (g: Span) => number): number => groups.filter((g) => at(g) === i).length;
+      const count = (at: (g: TextSpan) => number): number =>
+        groups.filter((g) => at(g) === i).length;
       return '('.repeat(count((g) => g.from)) + c + ')'.repeat(count((g) => g.to - 1));
     })
     .join('');
@@ -216,7 +217,10 @@ const ENDS = /^(?:[,?:<>]|[<>=!]=|and|or)$/;
 
 /** The part of a line in which brackets for the `||` at `sign` can stand, as its operators and the
  *  values between them. A value holds its own brackets and powers. */
-function partsAround(tokens: readonly Token[], sign: number): (Span & { readonly op?: string })[] {
+function partsAround(
+  tokens: readonly Token[],
+  sign: number,
+): (TextSpan & { readonly op?: string })[] {
   const parts: { from: number; to: number; op?: string }[] = [];
   const outer: (typeof parts)[] = [];
   let found: typeof parts | undefined;
@@ -259,7 +263,10 @@ function bracketed(line: string, tokens: readonly Token[], sign: number, unitOf:
   const parts = partsAround(tokens, sign);
   const at = parts.findIndex((p) => p.from === sign);
   if (at < 0) return [];
-  const span = (from: number, to: number): Span => ({ from: parts[from].from, to: parts[to].to });
+  const span = (from: number, to: number): TextSpan => ({
+    from: parts[from].from,
+    to: parts[to].to,
+  });
   const all = span(0, parts.length - 1);
 
   /** The correction in which the operators `left` and `right` stay outside the brackets. */
@@ -305,7 +312,7 @@ export function mistakeIn(
   const isFunction = (t: Token): boolean =>
     t.kind === 'name' && !known.has(t.text) && functions.includes(t.text);
 
-  const gaps: Span[] = [];
+  const gaps: TextSpan[] = [];
   for (const [i, t] of tokens.entries()) {
     const next = tokens[i + 1];
     if (isFunction(t) && next?.text !== '(')
