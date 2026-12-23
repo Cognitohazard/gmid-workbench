@@ -14,10 +14,10 @@
     {
       "name": "CM_dc",
       "label": "input CM",
-      "value": 0.9,
+      "value": 0.88,
       "unit": "V",
       "role": "spec",
-      "note": "the common mode of the two inputs, here half of the supply. Both pairs must conduct at it. The engine finds no tail node for a pair that is off there",
+      "note": "the common mode of the two inputs, here where the two ranges meet on sky130 at the typical corner and 27 °C. Both pairs must conduct at it. The engine finds no tail node for a pair that is off there",
       "class": "independent"
     },
     {

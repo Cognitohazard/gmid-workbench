@@ -961,14 +961,13 @@ describe('tier4 goldens: Rail-to-rail input stage', () => {
   const gm = 20 * (20e-6 / 2);
 
   it('both pairs share one input common mode, and each tail node is one V_GS from it', () => {
-    // On one table both pairs have one gate-source voltage at one body bias. The body of each pair
-    // is at its own rail and the inputs are at half the supply, so the two tail nodes mirror each
-    // other about it.
+    // Both pairs are sized on one table, so only the body bias separates their gate-source
+    // voltages. The body of each pair is at its own rail.
     const { V_tail_n, V_tail_p, n__vgs, p__vgs } = res.values;
-    expect(V_tail_n + n__vgs).toBeCloseTo(0.9, 5);
-    expect(V_tail_p - p__vgs).toBeCloseTo(0.9, 5);
-    expect(V_tail_n + V_tail_p).toBeCloseTo(1.8, 5);
+    expect(V_tail_n + n__vgs).toBeCloseTo(0.88, 5);
+    expect(V_tail_p - p__vgs).toBeCloseTo(0.88, 5);
     expect(n__vgs).toBeCloseTo(vgsAtGmId(20) + BODY_FACTOR * V_tail_n, 3);
+    expect(p__vgs).toBeCloseTo(vgsAtGmId(20) + BODY_FACTOR * (1.8 - V_tail_p), 3);
   });
 
   it('the both-on total is the sum of the two pair transconductances', () => {
