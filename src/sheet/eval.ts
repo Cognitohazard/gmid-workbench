@@ -1060,7 +1060,7 @@ function evalCheck(
  *  comparison that authored checks and the engine's own region check share. A pass by a relative
  *  margin under `nearMiss` reads amber. */
 function classify(
-  check: Pick<CheckResult, 'id' | 'kind' | 'op' | 'text' | 'byDefault'>,
+  check: Pick<CheckResult, 'id' | 'kind' | 'op' | 'text' | 'byDefault' | 'region'>,
   lhs: number | undefined,
   rhs: number | undefined,
   nearMiss: number,
@@ -1152,6 +1152,7 @@ function regionCheck(
     op,
     text: `abs(vds) ${op} vdsat`,
     ...(required?.byDefault ? { byDefault: true as const } : {}),
+    ...(region === 'saturation' || region === 'triode' ? { region } : {}),
   };
   // `vds` is the drain-source voltage where the check has one, so that the result shows which of
   // its two sides is missing.

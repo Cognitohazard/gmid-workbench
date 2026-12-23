@@ -429,6 +429,13 @@ decides feasibility and has a margin, exactly as an authored physical check does
 binding or the limiting check. A sweep traces it, and the engine tests it again at every range end
 and at every condition.
 
+The margin of a saturation check is the [headroom](terms.md#headroom) of the transistor, in volts.
+`headroomOf` reads it from a result for each transistor that must be in saturation, blocks included,
+with the least headroom first. Each entry gives the headroom at the design point (`here`), and the
+least headroom over the design point and the range ends with its place (`worst`). `headroomOfRuns`
+does the same over several conditions. A transistor in triode and a diode-connected transistor are
+not in the list.
+
 Sometimes the check fails, or gives no number, on a sheet that states no region. The result then says
 that saturation is the default, and names the key that changes it. So a sheet that omits `region`
 never gets a different verdict without the reason.
@@ -841,8 +848,9 @@ The verdict also names the advisory requirements that did not decide it, those o
 - `notCalculated` lists each advisory requirement that gives no number.
 
 Each list is absent where it would be empty. The verdict of a range end or of a checked condition has
-the same two lists. `advisoryPoints` reads them over several runs. It lists each requirement once, at
-the design point if it is missed there, else at the point where it fails worst.
+the same two lists. `missedChecks` reads them over several runs, together with the critical checks
+that fail. It lists each check once, at the design point if it is missed there, else at the point
+where it fails worst. The critical checks come first.
 
 ## The width contract
 

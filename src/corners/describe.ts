@@ -37,7 +37,7 @@ import {
   type FindingText,
   type Line,
   findingLines,
-  marginText,
+  checkMarginText,
 } from '../sheet/describe';
 import {
   pointerTo,
@@ -469,10 +469,6 @@ const noDesignToCheck = (run: ConditionRun): boolean =>
 
 // --- the margins ---------------------------------------------------------------------------
 
-/** A relative margin as a reader reads it: percent, two significant digits, the true minus sign. */
-/** A margin in the one form every reader writes it (marginText). */
-const percent = marginText;
-
 type At = { readonly key: ConditionKey; readonly rangeEnd?: string };
 
 /** A point's place: "at ss 125 °C", "at ss 125 °C, range end cm-lo". */
@@ -555,7 +551,7 @@ export function tightestText(agg: ConditionAggregate, device?: CharacterizedDevi
   const w = agg.worst;
   if (w) {
     named.push(w.key);
-    const margin = t`${percent(w.marginPct)} ${placeText(device, w)}`;
+    const margin = t`${checkMarginText(w)} ${placeText(device, w)}`;
     const fails = w.status === 'fail';
     const subject = agg.onLimit.length
       ? fails
@@ -602,8 +598,8 @@ export function worstAtText(
   return {
     line:
       w.rangeEnd === undefined
-        ? t`${percent(w.marginPct)} at ${where}`
-        : t`${percent(w.marginPct)} at ${where}, ${nm(w.rangeEnd)}`,
+        ? t`${checkMarginText(w)} at ${where}`
+        : t`${checkMarginText(w)} at ${where}, ${nm(w.rangeEnd)}`,
     notes: notesOf(device, [w.key]),
   };
 }
