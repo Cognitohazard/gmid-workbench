@@ -10,7 +10,7 @@ import { sheetSensitivities } from './sensitivity';
 import { devicePropertySensitivities } from './properties';
 import { givesValue, unreadValues } from './items';
 import { OPEN_RULINGS, sizedVerdictOf, isComplete, marginReadable, verdictOf } from './states';
-import { cornerCheckDoc } from './coverage';
+import { heldDocument } from './lines.fixtures';
 import { incompleteText, standardProblems } from './describe';
 import {
   stands,
@@ -464,7 +464,7 @@ group('the result of a corner check', () => {
   it('carries the sized-design verdict its own list gives, as the corners module computes it today', () => {
     const doc = withoutRange(resolvedSheet(ota, REFS).doc);
     const base = evaluateSheet(doc, table, undefined);
-    const held = cornerCheckDoc(doc, base);
+    const held = heldDocument(doc, base);
     const res = evaluateSheet(held.doc, table, undefined, { cornerCheck: true });
     expect(res.sizedVerdict).toBeDefined();
     expect(res.sizedVerdict).toEqual(sizedVerdictOf(res.items ?? [], unreadValues(held.doc)));
@@ -475,7 +475,7 @@ group('the result of a corner check', () => {
   it('gives each block of a corner check the sized design’s verdict, and the design run the design’s', () => {
     const doc = withoutRange(resolvedSheet(ota, REFS).doc);
     const base = evaluateSheet(doc, table, undefined);
-    const res = evaluateSheet(cornerCheckDoc(doc, base).doc, table, undefined, {
+    const res = evaluateSheet(heldDocument(doc, base).doc, table, undefined, {
       cornerCheck: true,
     });
     expect(res.blocks?.length).toBeGreaterThan(0);

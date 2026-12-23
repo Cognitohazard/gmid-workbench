@@ -104,7 +104,7 @@ The calls, the rulings, the roadmap and the known faults are on the private dire
   The lookup tables keep the engine in this scope, because the engine reads device behaviour from no other source.
 
 - **Operating point and scale.** A design has an operating point and a scale. The operating point is each voltage, current density, gm/ID and length. Physics sets limits on all of these, so the engine can find where to search for them. The scale is each current, width, gm, mirror ratio and resistance. The designer chooses these, so only the designer can tell where to search for them.
-- **Degrees of design freedom.** After the engine applies the circuit connections (KCL and KVL) and the tables, each transistor has two degrees of design freedom. The designer sets each degree of freedom in one of four ways:
+- **Degrees of design freedom.** After the engine applies the circuit connections (KCL and KVL) and the tables, a circuit has two degrees of design freedom for each transistor. They belong to the circuit, so one transistor can take three and another one. Each resistor, each ideal source and each node that only gates connect to adds one, and so does each current that enters through a port. The designer sets each degree of freedom in one of four ways:
   1. Type a value.
   2. Tie it to a different device, for example the same length as the matched transistor.
   3. Write an equation that sets it.

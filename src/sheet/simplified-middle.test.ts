@@ -11,8 +11,8 @@ vi.mock('./structure', async (importOriginal) => {
   return {
     ...real,
     // Under a simplification only: the full circuit keeps its own order.
-    searchOrder: (...a: Parameters<typeof real.searchOrder>) => {
-      const sets = real.searchOrder(...a);
+    searchOrderOfLines: (...a: Parameters<typeof real.searchOrderOfLines>) => {
+      const sets = real.searchOrderOfLines(...a);
       return a[1]?.length ? [sets.flat()] : sets;
     },
   };

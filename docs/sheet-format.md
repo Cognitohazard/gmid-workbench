@@ -599,7 +599,9 @@ different units share one axis on a sweep chart.
 The `kind` decides whether a check **gates feasibility**:
 
 - **`physical`** — a hard physical floor (the design is unphysical if it fails), e.g.
-  `gm_id <= ceiling` or a saturation-headroom floor. Gates feasibility.
+  `gm_id <= ceiling` or a saturation-headroom floor. Gates feasibility. A block that only sizes
+  one transistor needs no `gm_id <= ceiling` check (see
+  [A block of one transistor](#a-block-of-one-transistor)).
 - **`spec`** — a hard application spec (the design misses its purpose if it fails), e.g.
   an input-noise or offset target. Gates feasibility.
 - **`advisory`** — a soft advisory (a near-miss heads-up). It is shown but **never blocks
@@ -891,6 +893,44 @@ that does not resolve to a finite number is an error (it does not fall back to t
 default — that would size a different design than authored). A child that errors or reads
 infeasible drags the parent's feasibility down, and its warnings roll up attributed to its
 block. Composition is depth-capped at 8.
+
+### A block of one transistor
+
+A block often embeds a small sheet that sizes one transistor and does nothing else. The engine reads
+such a block as one transistor of the parent. Each given of the small sheet becomes a statement in the
+names of the parent. In this block, the engine reads the current as `I_tail/2` and the drain-source
+voltage as `V_out - V_tail`:
+
+```json
+{
+  "name": "in",
+  "doc": {
+    "title": "Input device",
+    "polarity": "n",
+    "params": [
+      { "name": "Ix", "value": 1e-5 },
+      { "name": "vx", "value": 0.6 }
+    ],
+    "givens": { "L": "5e-7", "id": "Ix", "gm_id": "12", "vds": "vx" },
+    "equations": [],
+    "checks": [],
+    "provides": ["gm", "vgs"]
+  },
+  "params": { "Ix": "I_tail/2", "vx": "V_out - V_tail" }
+}
+```
+
+The result still reports the transistor as the block `in`, and the parent still reads `in__gm`. The
+small sheet needs no check that `gm/ID` is at or below `ceiling`. The engine does not size a
+transistor above the largest `gm/ID` of its table, and it says so. If the small sheet has this check,
+the engine leaves it out of the result.
+
+These blocks stay sheets of their own, and every check in them is reported:
+
+- The small sheet has equations, blocks, other checks or wiring of its own.
+- The engine searches for one of its params, picks it from a range or holds it in a corner check.
+- One of its givens reads a quantity of its own table or transistor, such as `T`, `UT`, `w` or `gm`.
+- The parent does not set one of its params, and that param has no number of its own.
 
 ### Naming a block's device
 
@@ -2600,11 +2640,12 @@ exactly — an author reading a green chip should know what it is and is not a s
   their authored operating-point spec, so the ceiling still gates them at a range end — unless that
   spec is a bound `vgs`, which reads the point out of the table exactly as rewritten givens do and
   is under the ceiling by construction for the same reason. Do not author a ceiling check on a
-  gate-tied device; it can only report a pass. The
-  sheet's own ceiling CHECK goes quiet in the same way and less visibly: it is authored against
-  the `gm/ID` param (`gm_id_in <= ceiling`), and at a range end that param no longer binds the
-  device, so the check reports the base value unchanged and passes. A green ceiling chip on a
-  range end says the ceiling held at the centre, not that it was re-checked there.
+  gate-tied device; it can only report a pass. A block that only sizes one transistor needs no
+  ceiling check at all (see [A block of one transistor](#a-block-of-one-transistor)). A ceiling
+  check on a sheet's own device is authored against the `gm/ID` param (`gm_id_in <= ceiling`). At a
+  range end that param no longer binds the device, so the check compares the base value with the
+  ceiling of the table at that end. Its status there says nothing about the `gm/ID` that the device
+  has at that end.
 
 ## Table error
 
@@ -2957,7 +2998,8 @@ input noise under target. The advisory check compares the *actual* GBW — which
 `cgg` loading — against the target, so it reports how much the gate capacitance eats the
 bandwidth without ever blocking feasibility. Sweeping `gm_id` traces every check's margin and
 shows the feasible window between the headroom floor (at high `gm/ID`) and the point where the
-device runs out of inversion ceiling.
+device runs out of inversion ceiling. A block that only sizes one transistor needs no
+`feasible-inversion` check (see [A block of one transistor](#a-block-of-one-transistor)).
 
 For a composed example — a cascode that stacks a child common-source input device and carries
 its provided drain current — and for evaluating any of these sheets from Node, see

@@ -54,7 +54,6 @@ import {
   WIRING_BLOCK_KEYS,
   WIRING_DOC_KEYS,
   WIRING_VAR_KEYS,
-  blockOverride,
   childPath,
   deviceName,
   isObject,
@@ -77,6 +76,26 @@ import {
   type SelectorSource,
   type WiringValues,
 } from './types';
+import {
+  belowOf,
+  blockWires,
+  formatOf,
+  isDiodePlacement,
+  isLine,
+  linesOf,
+  ownLine,
+  passedTo,
+  placeOf,
+  placementsOf,
+  membersOf,
+  transistorOf,
+  type LinedBlock,
+  type LinedSheet,
+  type Place,
+  type Member,
+  type TransistorLine,
+} from './lines';
+export { blockWires, formatOf, placementsOf, structuralDiode, wiredDiode } from './lines';
 import {
   add,
   atomPoly,
@@ -116,45 +135,8 @@ export const REF = '(ref)';
 // Placements
 // ---------------------------------------------------------------------------------------------
 
-/** The placements a `nodes` value carries — one, or a list — read without trusting its shape:
- *  undefined for `"none"`, for absence, and for anything that is not an object or a list of them.
- *  Members are whatever was written; validation is what names a malformed one. */
-export function placementsOf(n: unknown): DeviceNodes[] | undefined {
-  if (Array.isArray(n))
-    return n.every(isObject) && n.length ? (n as unknown as DeviceNodes[]) : undefined;
-  return isObject(n) ? [n as unknown as DeviceNodes] : undefined;
-}
-
-/** Whether one placement puts its gate on its drain wire. */
-const isDiodePlacement = (p: Record<string, unknown> | DeviceNodes): boolean =>
-  typeof p.g === 'string' && p.g === p.d;
-
-/** Whether `nodes` put every placement's gate on its drain wire — a diode connection stated by the
- *  wires themselves. False for a list that mixes the two, which validation refuses. */
-export function wiredDiode(n: unknown): boolean {
-  const ps = placementsOf(n);
-  return !!ps && ps.every(isDiodePlacement);
-}
-
-/** A block's `nodes` as its parent's format reads them: nothing, in a parent of the earlier format. */
-export const blockWires = (parent: SheetDoc, block: SheetBlock): unknown =>
-  formatOf(parent) === 2 ? block.nodes : undefined;
-
-/** The wires the device `doc` sizes sits on: its own document's `nodes`, else the composing
- *  block's (`byBlock`, read through blockWires) — the one statement of where a device's wires
- *  are written. */
-function deviceWires(doc: SheetDoc, byBlock?: unknown): DeviceNodes[] | undefined {
-  return (formatOf(doc) === 2 ? placementsOf(doc.nodes) : undefined) ?? placementsOf(byBlock);
-}
-
-/** Whether the device `doc` sizes is diode-connected by its wires alone: every placement puts its
- *  gate on its drain wire, and its givens say nothing about a diode connection. One predicate,
- *  read by the sizing (structuralDiodes) and by validation. */
-export const structuralDiode = (doc: SheetDoc, byBlock?: unknown): boolean =>
-  !!doc.givens && doc.givens.diode === undefined && wiredDiode(deviceWires(doc, byBlock));
-
-/** Whether a document wires its own device. */
-const wiresOwnDevice = (doc: SheetDoc): boolean =>
+/** Whether a sheet wires its own device. */
+const wiresOwnDevice = (doc: Pick<SheetDoc, 'formatVersion' | 'nodes'>): boolean =>
   formatOf(doc) === 2 && placementsOf(doc.nodes) !== undefined;
 
 /** Into a wire, the sign of a device's current at one terminal: an n device draws its current in at
@@ -165,13 +147,6 @@ export const currentInto = (polarity: 'n' | 'p' | undefined, t: 'd' | 's'): 1 | 
 // ---------------------------------------------------------------------------------------------
 // The format contract
 // ---------------------------------------------------------------------------------------------
-
-/** The format a document is written in: the earlier one (no version), 2, or one this engine does
- *  not read. */
-export function formatOf(doc: { formatVersion?: unknown }): 'earlier' | 2 | 'unknown' {
-  const v = doc.formatVersion;
-  return v === undefined ? 'earlier' : v === FORMAT_VERSION ? 2 : 'unknown';
-}
 
 /** That a format version is not one this app reads, and which ones it does: the one sentence every
  *  refusal of a format is written in. */
@@ -267,58 +242,27 @@ export function formatProblems(doc: SheetDoc): QAWarning[] {
   return out;
 }
 
-/**
- * The document with every structural diode stated as one: a device whose placements all put the
- * gate on the drain wire — its own `nodes`, or its block's — and whose givens say nothing about a
- * diode connection gets `diode: true`, so the sizing reads its table along the vds = vgs diagonal
- * BEFORE sizing, on the existing diode path. Only an absent flag is filled in: one the author
- * wrote stays as written, and validation reports it where it contradicts the wires. Returns the
- * same object where there is nothing to fill in, so a document without wiring — or in the earlier
- * format, which has none — passes through untouched. Structural, and applied wherever a document
- * is evaluated.
- */
-export function structuralDiodes(doc: SheetDoc): SheetDoc {
-  const walk = (d: SheetDoc, byBlock: unknown): SheetDoc => {
-    const givens =
-      d.givens && structuralDiode(d, byBlock) ? { ...d.givens, diode: true } : undefined;
-    let changed = givens !== undefined;
-    const blocks = Array.isArray(d.blocks)
-      ? d.blocks.map((b) => {
-          if (!b?.doc) return b;
-          const kid = walk(b.doc, blockWires(d, b));
-          if (kid === b.doc) return b;
-          changed = true;
-          return { ...b, doc: kid };
-        })
-      : d.blocks;
-    if (!changed) return d;
-    return { ...d, ...(givens ? { givens } : {}), ...(blocks ? { blocks } : {}) };
-  };
-  return walk(doc, undefined);
-}
-
 /** The bias-axis givens — the expressions a selector multiplies. */
 const AXIS_GIVENS = ['vgs', 'vds', 'vsb'] as const;
 
-/** Whether `p`, a param of `doc`, is a declared axis-sign selector (format version 2 only). */
-const isSelector = (doc: SheetDoc, p: SheetVar | undefined): boolean =>
+/** Whether `p`, a param of the sheet, is a declared axis-sign selector (format version 2 only). */
+const isSelector = (doc: Pick<SheetDoc, 'formatVersion'>, p: SheetVar | undefined): boolean =>
   !!p && p.convention === 'axis-sign' && formatOf(doc) === 2;
 
-/** Whether a document carries wiring keys of its own: its own device's wires, an imposed level, an
- *  element, or a block it wires (`nodes`) or connects through ports — read without regard to its
- *  format. */
-function carriesWiring(doc: SheetDoc): boolean {
+/** Whether a sheet carries wiring keys of its own: its own device's wires, an imposed level, an
+ *  element, or a transistor or block it wires (`nodes`) or connects through ports — read without
+ *  regard to its format. */
+function carriesWiring(doc: LinedSheet): boolean {
   return (
     placementsOf(doc.nodes) !== undefined ||
     (isObject(doc.levels) && Object.keys(doc.levels).length > 0) ||
     (Array.isArray(doc.elements) && doc.elements.length > 0) ||
-    (Array.isArray(doc.blocks) &&
-      doc.blocks.some((b) => b?.nodes !== undefined || b?.ports !== undefined))
+    membersOf(doc).some((b) => b.nodes !== undefined || (!isLine(b) && b.ports !== undefined))
   );
 }
 
-/** Whether a document states wiring of its own (see carriesWiring) in the format that has it. */
-const statesWiring = (doc: SheetDoc): boolean => formatOf(doc) === 2 && carriesWiring(doc);
+/** Whether a sheet states wiring of its own (see carriesWiring) in the format that has it. */
+const statesWiring = (doc: LinedSheet): boolean => formatOf(doc) === 2 && carriesWiring(doc);
 
 /**
  * Whether a child's wiring joins its parent's walk — one statement of the rule, read by the
@@ -330,7 +274,8 @@ const statesWiring = (doc: SheetDoc): boolean => formatOf(doc) === 2 && carriesW
  * the child's wiring joins a walk that does not run. A document in any format but version 2 states
  * no wiring and is never joined.
  */
-export const flattened = (child: SheetDoc | undefined): boolean => !!child && statesWiring(child);
+export const flattened = (child: LinedSheet | TransistorLine | undefined): boolean =>
+  !!child && !isLine(child) && statesWiring(child);
 
 // ---------------------------------------------------------------------------------------------
 // Carrying the netlist through a loader
@@ -653,9 +598,10 @@ function blockWiringProblems(ctx: LintContext): void {
     if (
       b.nodes === undefined &&
       b.ports === undefined &&
-      statesWiring(doc) &&
+      statesWiring(linesOf(doc)) &&
       doc.nodes !== 'none' &&
-      flattened(b.doc) &&
+      b.doc &&
+      flattened(linesOf(b.doc)) &&
       Array.isArray(theirs) &&
       theirs.length
     )
@@ -934,10 +880,11 @@ function selectorDeclProblems(ctx: LintContext): void {
   const params = Array.isArray(doc.params) ? doc.params : [];
   // The selectors of this sheet some bias axis reads: its own device's, or a child's through the
   // child's override.
+  const sheet = linesOf(doc);
   const read = new Set(
     [
-      ...selectorReads(doc, [], doc.givens),
-      ...ctx.blocks.flatMap((b) => (b?.doc ? selectorReads(doc, [b], b.doc.givens) : [])),
+      ...selectorReads(sheet, [], ownLine(sheet)),
+      ...membersOf(sheet).flatMap((b) => selectorReads(sheet, [b], transistorOf(b))),
     ]
       .filter((r) => r.chain.length === 0)
       .map((r) => r.name),
@@ -1053,10 +1000,11 @@ export function nodesProblems(doc: SheetDoc): QAWarning[] {
 interface TreeDevice {
   /** `givens` for the top sheet's own device, else its block path (PATH_SEP between blocks). */
   name: string;
-  givens: SheetGivens;
-  /** The blocks from the top sheet down to the sheet that sizes the device. */
-  chain: SheetBlock[];
-  /** The index of each of those blocks in its parent's `blocks` — where its evaluation report is. */
+  line: TransistorLine;
+  /** The members from the top sheet down to the device: its line, or the sheet it is the own device
+   *  of. */
+  chain: Member[];
+  /** The index of each of those members in its sheet's (membersOf) — where its evaluation report is. */
   at: number[];
   /** The placements: the sizing sheet's own `nodes`, else the composing block's (see deviceWires). */
   placements?: DeviceNodes[];
@@ -1069,26 +1017,33 @@ interface TreeDevice {
   placedIn: string;
 }
 
-/** Every sized device of `doc`'s tree in preorder (see TreeDevice) — the one enumeration of "a
+/** Every sized device of a sheet's tree in preorder (see TreeDevice) — the one enumeration of "a
  *  device's wires are its own `nodes`, otherwise its block's", read by the refusal of an unwired
  *  tree, by the walk, and by validation's held-gate rule. A document that declares
  *  `nodes: "none"` is not a circuit: nothing below it is listed, nor its own device unless the
  *  block composing it wires it. */
-function treeDevices(doc: SheetDoc): TreeDevice[] {
+function treeDevices(top: LinedSheet): TreeDevice[] {
   const out: TreeDevice[] = [];
-  const visit = (d: SheetDoc, chain: SheetBlock[], at: number[], parent?: SheetDoc): void => {
-    const none = formatOf(d) === 2 && d.nodes === 'none';
+  const visit = (
+    here: LinedSheet | TransistorLine,
+    chain: Member[],
+    at: number[],
+    parent?: LinedSheet,
+  ): void => {
+    const nodes = isLine(here) || formatOf(here) !== 2 ? undefined : here.nodes;
+    const none = nodes === 'none';
     const path = chain.map((b) => b.name).join(PATH_SEP);
     const block = chain[chain.length - 1];
     const blockRaw = parent && block ? blockWires(parent, block) : undefined;
     const byBlock = blockRaw !== undefined ? placementsOf(blockRaw) : undefined;
-    if (d.givens && !(none && !byBlock)) {
-      const own = formatOf(d) === 2 ? placementsOf(d.nodes) : undefined;
-      const written = (formatOf(d) === 2 && d.nodes !== undefined) || blockRaw !== undefined;
-      const ownWalk = !parent || flattened(d);
+    const { line, members } = placeOf(here);
+    if (line && !(none && !byBlock)) {
+      const own = placementsOf(nodes);
+      const written = nodes !== undefined || blockRaw !== undefined;
+      const ownWalk = !parent || flattened(here);
       out.push({
         name: path || 'givens',
-        givens: d.givens,
+        line,
         chain,
         at,
         written,
@@ -1102,19 +1057,20 @@ function treeDevices(doc: SheetDoc): TreeDevice[] {
                 .join(PATH_SEP),
       });
     }
-    if (none || chain.length >= MAX_BLOCK_DEPTH) return;
-    (Array.isArray(d.blocks) ? d.blocks : []).forEach((b, i) => {
-      if (b?.doc) visit(b.doc, [...chain, b], [...at, i], d);
+    if (isLine(here) || none || chain.length >= MAX_BLOCK_DEPTH) return;
+    members.forEach((b, i) => {
+      const below = belowOf(b);
+      if (below) visit(below, [...chain, b], [...at, i], here);
     });
   };
-  visit(doc, [], []);
+  visit(top, [], []);
   return out;
 }
 
 /** Every sized device in `doc`'s tree that names no wires, by block path (`givens` for the sheet's
  *  own; see treeDevices). */
 export const unwiredDevices = (doc: SheetDoc): string[] =>
-  treeDevices(doc)
+  treeDevices(linesOf(doc))
     .filter((d) => !d.placements && !d.written)
     .map((d) => d.name);
 
@@ -1162,11 +1118,11 @@ export function composedWiringProblems(doc: SheetDoc): QAWarning[] {
   const format = formatOf(doc);
   if (format === 'unknown') return [];
   const none = format === 2 && doc.nodes === 'none';
-  const own = statesWiring(doc);
+  const own = statesWiring(linesOf(doc));
   if (own && !none) return [];
   const out: QAWarning[] = [];
   for (const b of Array.isArray(doc.blocks) ? doc.blocks : []) {
-    if (!b?.doc || !statesWiring(b.doc)) continue;
+    if (!b?.doc || !statesWiring(linesOf(b.doc))) continue;
     const map = isObject(b.ports) ? b.ports : {};
     const unmapped = declaredPorts(b.doc).filter(
       (w) => !Object.prototype.hasOwnProperty.call(map, w),
@@ -1258,23 +1214,23 @@ function axesOf(table: DeviceTable | undefined): { axis?: 1 | -1; bodyAxis: 1 | 
 }
 
 /**
- * One sized device as the wiring walk reads it (see DevicePoint), from its sheet's finished
- * evaluation: the sized gate-source voltage, the drain and body voltages the givens state —
- * evaluated against the finished scope — and its current and sensitivities. Undefined when the
+ * One sized device as the wiring walk reads it (see DevicePoint), from its finished evaluation: the
+ * sized gate-source voltage, the drain and body voltages its line states — evaluated against the
+ * finished scope — and its current and sensitivities. Undefined when the
  * device did not size or a stated voltage does not evaluate. A diode connection's drain voltage is
  * its gate-source voltage.
  */
 function devicePoint(
-  doc: SheetDoc,
+  line: TransistorLine,
   res: SheetResult,
   table: DeviceTable | undefined,
 ): DevicePoint | undefined {
   const s = res.sizing;
-  const g = doc.givens;
-  if (!g || !s?.ok || !Number.isFinite(s.vgs) || !Number.isFinite(s.id)) return undefined;
+  if (!s?.ok || !Number.isFinite(s.vgs) || !Number.isFinite(s.id)) return undefined;
   const scope = scalarScope(res.values);
-  const vds = g.diode === true ? s.vgs : valueIn(g.vds, scope);
-  const vsb = g.vsb === undefined ? 0 : valueIn(g.vsb, scope);
+  const { vds: drain, vsb: body } = line.states;
+  const vds = line.diode === true ? s.vgs : valueIn(drain?.written, scope);
+  const vsb = body === undefined ? 0 : valueIn(body.written, scope);
   if (vds === undefined || vsb === undefined) return undefined;
   const sensitivities: Partial<Record<'gm' | 'gds' | 'gmb', number>> = {};
   for (const q of ['gm', 'gds', 'gmb'] as const)
@@ -1286,8 +1242,8 @@ function devicePoint(
     id: Math.abs(s.id),
     ...sensitivities,
     ...axesOf(table),
-    polarity: doc.polarity === 'p' ? 'p' : 'n',
-    ...(doc.polarity !== 'p' && doc.polarity !== 'n' ? { polarityAssumed: true as const } : {}),
+    polarity: line.polarity ?? 'n',
+    ...(line.polarity === undefined ? { polarityAssumed: true as const } : {}),
   };
 }
 
@@ -1728,20 +1684,20 @@ interface WiredDevice {
   /** Its placements' wires as the walk names them, through the port maps of the sheets it sits
    *  in. */
   wires: DeviceNodes[];
-  givens: SheetGivens;
+  line: TransistorLine;
   point?: DevicePoint;
   why?: string;
-  /** The blocks from the walk's sheet down to the sheet that sizes the device: where its own names
+  /** The members from the walk's sheet down to the device: where the names of its statements
    *  resolve. */
-  chain: SheetBlock[];
+  chain: Member[];
   /** The instance path of the sheet that declares the device's wires. */
   inst: string;
 }
 
 /** One sheet of the walk: the walk's own, or one whose wiring joins it (see flattened). */
 interface WalkLevel {
-  chain: SheetBlock[];
-  doc: SheetDoc;
+  chain: LinedBlock[];
+  doc: LinedSheet;
   report?: {
     blocks?: SheetBlockReport[];
     terminals?: DevicePoint;
@@ -1764,17 +1720,16 @@ interface WalkLevel {
  * the stated expression; an equation, and anything else, is an opaque term. Constants fold.
  */
 function symbolsOf(
-  root: SheetDoc,
+  root: LinedSheet,
   rootValues: Record<string, number>,
   ids?: Map<string, string>,
   literals?: Map<string, string>,
-  constantAt?: (name: string, chain: readonly SheetBlock[]) => number | null | undefined,
+  constantAt?: (name: string, chain: readonly Member[]) => number | null | undefined,
 ) {
-  const docAt = (chain: readonly SheetBlock[]): SheetDoc =>
-    chain.length ? (chain[chain.length - 1].doc as SheetDoc) : root;
-  /** A parent's override of `name` at the end of `chain` (see blockOverride). */
-  const overrideOf = (chain: readonly SheetBlock[], name: string): string | undefined =>
-    chain.length ? blockOverride(chain[chain.length - 1], name) : undefined;
+  const docAt = (chain: readonly Member[]): Place => placeAt(root, chain);
+  /** A parent's override of `name` at the end of `chain` (see passedTo). */
+  const overrideOf = (chain: readonly Member[], name: string): string | undefined =>
+    chain.length ? passedTo(chain[chain.length - 1], name) : undefined;
   const visiting = new Set<string>();
   const guarded = (key: string, read: () => Poly): Poly => {
     if (visiting.has(key)) return atomPoly(`cycle(${key})`);
@@ -1788,12 +1743,12 @@ function symbolsOf(
   /** A named constant's value where `chain` ends: the table's, for a scalar the level's table
    *  gives (`T`, `UT`); null where that table is not resolved, so the value is not known; else the
    *  expression scope's. */
-  const constantOf = (name: string, chain: readonly SheetBlock[]): number | null => {
+  const constantOf = (name: string, chain: readonly Member[]): number | null => {
     const v = constantAt?.(name, chain);
     return v === undefined ? CONSTANTS[name] : v;
   };
   /** Whether `name`, read where `chain` ends, is a named constant rather than a name of the sheet. */
-  const isConstant = (name: string, chain: readonly SheetBlock[]): boolean => {
+  const isConstant = (name: string, chain: readonly Member[]): boolean => {
     const d = docAt(chain);
     return (
       hasConstant(name) &&
@@ -1810,7 +1765,7 @@ function symbolsOf(
    *  their value: no decision of the designer's, the same wherever that value is written, so it
    *  cancels as a param's name does. A constant in a product or a quotient with anything else
    *  (`n*UT`) stays its number, and a term of numbers alone stays a number written here. */
-  const fromNode = (node: Node, chain: readonly SheetBlock[]): Poly => {
+  const fromNode = (node: Node, chain: readonly Member[]): Poly => {
     let p = normalize(node, (n) => resolve(n, chain));
     if (!literals) return p;
     let total = 0;
@@ -1852,11 +1807,11 @@ function symbolsOf(
     out.set(atom, c);
     return out;
   };
-  const srcIn = (src: string, chain: readonly SheetBlock[], place?: string): Poly => {
+  const srcIn = (src: string, chain: readonly Member[], place?: string): Poly => {
     const node = parseExpr(src);
     return keyed(node ? fromNode(node, chain) : normalizeSrc(src, (n) => resolve(n, chain)), place);
   };
-  const resolve = (name: string, chain: readonly SheetBlock[]): Poly | undefined => {
+  const resolve = (name: string, chain: readonly Member[]): Poly | undefined => {
     const d = docAt(chain);
     const pre = providePrefix(chain);
     const atom = (spelt: string, id: string): Poly => {
@@ -1874,8 +1829,9 @@ function symbolsOf(
     if (d.equations.some((e) => e.name === name)) return atom(`eq(${pre}${name})`, 'e:');
     const split = splitProvide(name);
     if (split) {
-      const kid = (Array.isArray(d.blocks) ? d.blocks : []).find((b) => b.name === split[0]);
-      if (kid?.doc && (kid.doc.provides ?? []).includes(split[1]))
+      const kid = d.members.find((b) => b.name === split[0]);
+      const below = kid && belowOf(kid);
+      if (below && placeOf(below).provides.includes(split[1]))
         return resolve(split[1], [...chain, kid]);
       return atomPoly(`sub(${pre}${name})`);
     }
@@ -1887,8 +1843,8 @@ function symbolsOf(
       // one the count can read.
       return v === null ? atomPoly(`unknown(${pre}${name})`) : constPoly(v);
     }
-    if (d.givens && DEVICE_NAMES.has(name)) {
-      const given = (d.givens as unknown as Record<string, unknown>)[name];
+    if (d.line && DEVICE_NAMES.has(name)) {
+      const given = d.line.states[name]?.written;
       if ((AXIS_GIVENS as readonly string[]).includes(name) && typeof given === 'string')
         return guarded(`${pre}#${name}`, () => srcIn(given, chain, givenPlace(chain, name)));
       return atom(`${pre}${name}`, 'd:');
@@ -1898,7 +1854,7 @@ function symbolsOf(
   };
   /** A param's value where `chain` ends: through each override up to the walk's sheet, whose
    *  evaluated values are known; a param nothing overrides below it is its own value. */
-  const valueAt = (name: string, chain: readonly SheetBlock[]): number | undefined => {
+  const valueAt = (name: string, chain: readonly Member[]): number | undefined => {
     const p = docAt(chain).params.find((q) => q.name === name);
     if (!p) return undefined;
     const over = overrideOf(chain, name);
@@ -1913,12 +1869,16 @@ function symbolsOf(
   return { srcIn, resolve, valueAt, docAt, overrideOf, keyed, fromNode };
 }
 
+/** The sheet or the line at the end of `chain`, whose names an expression there reads. */
+const placeAt = (root: LinedSheet, chain: readonly Member[]): Place =>
+  placeOf(chain.length ? (belowOf(chain[chain.length - 1]) as LinedSheet | TransistorLine) : root);
+
 /** Where a parent's override of `name` is written: the block entry at the end of `chain`. */
-const overridePlace = (chain: readonly SheetBlock[], name: string): string =>
+const overridePlace = (chain: readonly Member[], name: string): string =>
   `set ${levelPath(chain)}${name}`;
 
 /** Where a device's given `key` is written: the givens of the sheet at the end of `chain`. */
-const givenPlace = (chain: readonly SheetBlock[], key: string): string =>
+const givenPlace = (chain: readonly Member[], key: string): string =>
   `given ${levelPath(chain)}${key}`;
 
 /**
@@ -1967,7 +1927,7 @@ const hasConstant = (name: string): boolean =>
 const CONSTANT_SYMBOL = 'const__';
 
 /** A block chain as the structural analysis names its level: `''` at the top, `in.` below. */
-const levelPath = (chain: readonly SheetBlock[]): string =>
+const levelPath = (chain: readonly Member[]): string =>
   chain.map((b) => `${b.name}${PATH_SEP}`).join('');
 
 /**
@@ -1978,25 +1938,23 @@ const levelPath = (chain: readonly SheetBlock[]): string =>
  * value each takes.
  */
 function selectorReads(
-  root: SheetDoc,
-  chain: readonly SheetBlock[],
-  givens: SheetGivens | undefined,
-): { name: string; chain: readonly SheetBlock[] }[] {
-  const docAt = (c: readonly SheetBlock[]): SheetDoc =>
-    c.length ? (c[c.length - 1].doc as SheetDoc) : root;
+  root: LinedSheet,
+  chain: readonly Member[],
+  line: TransistorLine | undefined,
+): { name: string; chain: readonly Member[] }[] {
   const reads = (
     src: unknown,
-    c: readonly SheetBlock[],
-  ): { name: string; chain: readonly SheetBlock[] }[] =>
+    c: readonly Member[],
+  ): { name: string; chain: readonly Member[] }[] =>
     namesOf(src).flatMap((n) => {
-      const d = docAt(c);
+      const d = placeAt(root, c);
       const p = (Array.isArray(d.params) ? d.params : []).find((q) => q.name === n);
       if (!p) return [];
       if (isSelector(d, p)) return [{ name: n, chain: c }];
-      const over = c.length ? blockOverride(c[c.length - 1], n) : undefined;
+      const over = c.length ? passedTo(c[c.length - 1], n) : undefined;
       return over !== undefined ? reads(over, c.slice(0, -1)) : [];
     });
-  return givens ? AXIS_GIVENS.flatMap((k) => reads(givens[k], chain)) : [];
+  return line ? AXIS_GIVENS.flatMap((k) => reads(line.states[k]?.written, chain)) : [];
 }
 
 /**
@@ -2007,11 +1965,11 @@ function selectorReads(
 function selectorProblems(
   devices: readonly {
     name: string;
-    givens: SheetGivens;
+    line: TransistorLine;
     point?: Pick<DevicePoint, 'axis'>;
-    chain: SheetBlock[];
+    chain: Member[];
   }[],
-  root: SheetDoc,
+  root: LinedSheet,
   sym: ReturnType<typeof symbolsOf>,
 ): QAWarning[] {
   const out: QAWarning[] = [];
@@ -2023,7 +1981,7 @@ function selectorProblems(
     // that disagree are a conflict raised where the value is set: the check holds a selector only
     // to a table that records none, where the typed value is what the engine reads.
     if (pt.axis !== undefined) continue;
-    for (const r of selectorReads(root, dev.chain, dev.givens)) {
+    for (const r of selectorReads(root, dev.chain, dev.line)) {
       const v = sym.valueAt(r.name, r.chain);
       if (v === pt.axis || seen.has(r.name)) continue;
       seen.add(r.name);
@@ -2053,7 +2011,7 @@ function selectorProblems(
  * format, which declares no selectors.
  */
 export function selectorSources(
-  doc: SheetDoc,
+  doc: LinedSheet,
   table: DeviceTable | undefined,
   resolve: ((id: string) => DeviceTable | undefined) | undefined,
   depth = 0,
@@ -2061,10 +2019,15 @@ export function selectorSources(
   const declared = doc.params.filter((p) => isSelector(doc, p));
   if (!declared.length) return [];
   const reading = new Map<string, SelectorDevice[]>(declared.map((p) => [p.name, []]));
-  const visit = (d: SheetDoc, chain: SheetBlock[], t: DeviceTable | undefined): void => {
-    if (d.givens && t) {
+  const visit = (
+    here: LinedSheet | TransistorLine,
+    chain: Member[],
+    t: DeviceTable | undefined,
+  ): void => {
+    const { line, members } = placeOf(here);
+    if (line && t) {
       const device = chain.map((b) => b.name).join(PATH_SEP) || 'givens';
-      for (const r of selectorReads(doc, chain, d.givens)) {
+      for (const r of selectorReads(doc, chain, line)) {
         const list = r.chain.length === 0 ? reading.get(r.name) : undefined;
         if (list && !list.some((x) => x.device === device))
           list.push({ device, table: t.id.device, sign: axisDirection(t, 'vgs') });
@@ -2074,11 +2037,13 @@ export function selectorSources(
     // within the nesting limit, and whose binding resolves.
     if (depth + chain.length >= MAX_BLOCK_DEPTH) return;
     const seen = new Set<string>();
-    for (const b of Array.isArray(d.blocks) ? d.blocks : []) {
-      if (!b?.doc || !b.name?.trim() || seen.has(b.name) || formatOf(b.doc) === 'unknown') continue;
+    for (const b of members) {
+      const below = belowOf(b);
+      if (!below || !b.name?.trim() || seen.has(b.name)) continue;
+      if (!isLine(below) && formatOf(below) === 'unknown') continue;
       seen.add(b.name);
       const bt = b.device !== undefined ? resolve?.(b.device) : t;
-      if (bt) visit(b.doc, [...chain, b], bt);
+      if (bt) visit(below, [...chain, b], bt);
     }
   };
   visit(doc, [], table);
@@ -2096,13 +2061,13 @@ export function selectorSources(
 /** The levels of one walk: its own sheet and, recursively, every sheet whose wiring joins it.
  *  `res` gives each sheet's evaluation report; without it the levels say only how the walk names
  *  each sheet's wires. */
-function walkLevels(doc: SheetDoc, res?: WalkLevel['report']): WalkLevel[] {
+function walkLevels(doc: LinedSheet, res?: WalkLevel['report']): WalkLevel[] {
   const out: WalkLevel[] = [];
   const enroll = (lv: WalkLevel, depth: number): void => {
     out.push(lv);
     if (depth >= MAX_BLOCK_DEPTH) return;
-    (Array.isArray(lv.doc.blocks) ? lv.doc.blocks : []).forEach((b, i) => {
-      if (!b?.doc || !flattened(b.doc)) return;
+    for (const b of lv.doc.blocks) {
+      if (!b.doc || !flattened(b.doc)) continue;
       const chain = [...lv.chain, b];
       const prefix = providePrefix(chain);
       const declared: unknown = b.doc.ports;
@@ -2117,13 +2082,13 @@ function walkLevels(doc: SheetDoc, res?: WalkLevel['report']): WalkLevel[] {
         {
           chain,
           doc: b.doc,
-          report: lv.report?.blocks?.[i],
+          report: lv.report?.blocks?.[b.at],
           inst: childPath(lv.inst, b.name),
           rename,
         },
         depth + 1,
       );
-    });
+    }
   };
   enroll({ chain: [], doc, report: res, inst: '', rename: (w) => w }, 0);
   return out;
@@ -2134,13 +2099,10 @@ const reportAt = (res: WalkLevel['report'], at: readonly number[]): WalkLevel['r
   at.reduce<WalkLevel['report']>((r, i) => r?.blocks?.[i], res);
 
 /** Why a device's relations could not be formed. */
-const whyUnread = (givens: SheetGivens, sized: boolean | undefined): string => {
+const whyUnread = ({ states, diode }: TransistorLine, sized: boolean | undefined): string => {
   if (sized === false) return 'the device is not sized';
-  if (givens.vds === undefined && givens.diode !== true) return 'the sheet gives it no vds';
-  const read = [
-    ...(givens.diode === true ? [] : ['vds']),
-    ...(givens.vsb === undefined ? [] : ['vsb']),
-  ];
+  if (states.vds === undefined && diode !== true) return 'the sheet gives it no vds';
+  const read = [...(diode === true ? [] : ['vds']), ...(states.vsb === undefined ? [] : ['vsb'])];
   return `its ${read.join(' or its ')} gives no number`;
 };
 
@@ -2151,7 +2113,7 @@ const whyUnread = (givens: SheetGivens, sized: boolean | undefined): string => {
  * its block, the walk's own from `res` itself.
  */
 function collectDevices(
-  doc: SheetDoc,
+  doc: LinedSheet,
   levels: readonly WalkLevel[],
   res?: WalkLevel['report'],
 ): { devices: WiredDevice[]; unwired: string[] } {
@@ -2177,9 +2139,9 @@ function collectDevices(
         s: rename(n.s),
         b: rename(n.b),
       })),
-      givens: td.givens,
+      line: td.line,
       point,
-      why: point ? undefined : whyUnread(td.givens, report?.sizing?.ok),
+      why: point ? undefined : whyUnread(td.line, report?.sizing?.ok),
       chain: td.chain,
       inst: td.placedIn,
     });
@@ -2193,7 +2155,7 @@ function collectDevices(
 /** The gate wires of the device `device` (`givens`, or a block of `doc`) as `doc` names them — a
  *  child that wires itself through its port map — or undefined where its wires are not written in
  *  `doc`'s walk. */
-export function deviceGateWires(doc: SheetDoc, device: string): string[] | undefined {
+export function deviceGateWires(doc: LinedSheet, device: string): string[] | undefined {
   const { devices } = collectDevices(doc, walkLevels(doc));
   const dev = devices.find((d) => d.name === device);
   return dev ? [...new Set(dev.wires.map((n) => n.g))] : undefined;
@@ -2241,7 +2203,7 @@ function axisForm(
   names: OpaqueNames,
   axis: 1 | -1 | undefined,
   src: string | undefined,
-  chain: readonly SheetBlock[],
+  chain: readonly Member[],
   where: string,
   place: string,
 ): Poly {
@@ -2294,26 +2256,28 @@ function terminalSigns(
 }
 
 /** A device's gate, drain and body voltages as linear forms over params and device quantities, as
- *  its givens state them on a table whose vgs axis runs `axis` (see axisForm): a gate voltage the
- *  givens do not state is the device's own `vgs`, and a diode's drain voltage is its gate's. */
+ *  its line states them on a table whose vgs axis runs `axis` (see axisForm): a gate voltage the
+ *  line does not state is the device's own `vgs`, and a diode's drain voltage is its gate's. */
 function terminalForms(
-  dev: Pick<WiredDevice, 'name' | 'givens' | 'chain'>,
+  dev: Pick<WiredDevice, 'name' | 'line' | 'chain'>,
   sym: ReturnType<typeof symbolsOf>,
   names: OpaqueNames,
   axis: 1 | -1 | undefined,
 ): { gs: Poly; ds: Poly; bs: Poly } {
   const at = (key: string): string => `${deviceName(dev.name)} ${key}`;
-  const form = (src: string | undefined, key: string): Poly =>
-    axisForm(sym, names, axis, src, dev.chain, at(key), givenPlace(dev.chain, key));
-  const gs =
-    dev.givens.vgs !== undefined
-      ? form(dev.givens.vgs, 'vgs')
-      : atomPoly(`${providePrefix(dev.chain)}vgs`);
-  return {
-    gs,
-    ds: dev.givens.diode === true ? gs : form(dev.givens.vds, 'vds'),
-    bs: form(dev.givens.vsb, 'vsb'),
-  };
+  const { states, diode } = dev.line;
+  const form = (key: string): Poly =>
+    axisForm(
+      sym,
+      names,
+      axis,
+      states[key]?.written,
+      dev.chain,
+      at(key),
+      givenPlace(dev.chain, key),
+    );
+  const gs = states.vgs !== undefined ? form('vgs') : atomPoly(`${providePrefix(dev.chain)}vgs`);
+  return { gs, ds: diode === true ? gs : form('vds'), bs: form('vsb') };
 }
 
 /** A device's three relations per placement — its gate, drain and body voltage above its source —
@@ -2390,7 +2354,7 @@ interface Anchors {
  * every other component is a capacitor. That node is no port, has no imposed voltage, and touches no
  * transistor and no block. Both ends are then at one DC voltage, whatever the value.
  */
-export function resistorsWithoutDcCurrent(doc: SheetDoc): Set<string> {
+export function resistorsWithoutDcCurrent(doc: LinedSheet): Set<string> {
   const out = new Set<string>();
   const elements = (Array.isArray(doc.elements) ? doc.elements : []).filter(
     (e): e is SheetElement => isObject(e) && Array.isArray(e.between) && e.between.length === 2,
@@ -2399,8 +2363,8 @@ export function resistorsWithoutDcCurrent(doc: SheetDoc): Set<string> {
   const outside = new Set<unknown>([GROUND, ...(Array.isArray(doc.ports) ? doc.ports : [])]);
   for (const w of Object.keys(isObject(doc.levels) ? doc.levels : {})) outside.add(w);
   // A block is connected by its nodes, or by the map of its ports where it wires itself.
-  const blocks = Array.isArray(doc.blocks) ? doc.blocks : [];
-  for (const joins of [doc.nodes, ...blocks.flatMap((b) => [b?.nodes, b?.ports])])
+  const joined = [...doc.transistors, ...doc.blocks].map((b) => b.nodes);
+  for (const joins of [doc.nodes, ...joined, ...doc.blocks.map((b) => b.ports)])
     for (const at of Array.isArray(joins) ? joins : [joins])
       if (isObject(at)) for (const w of Object.values(at)) outside.add(w);
   for (const e of elements) {
@@ -2863,7 +2827,7 @@ export const childFindingsOf = (res: { blocks?: readonly SheetBlockReport[] }): 
  * `settings.kclTolRel`.
  */
 export function nodesCheck(
-  doc: SheetDoc,
+  doc: LinedSheet,
   res: SheetResult,
   ownPoint: DevicePoint | undefined,
   settings: Settings = DEFAULT_SETTINGS,
@@ -3044,12 +3008,12 @@ export interface StatedTwice {
  * sheet that runs no wiring check of its own.
  */
 export function statedTwice(
-  doc: SheetDoc,
-  tableAt: (chain: readonly SheetBlock[]) => DeviceTable | undefined,
+  doc: LinedSheet,
+  tableAt: (chain: readonly Member[]) => DeviceTable | undefined,
   fixed: (id: string) => boolean,
 ): StatedTwice[] {
   if (!statesWiring(doc) || doc.nodes === 'none') return [];
-  const zero = (d: SheetDoc): WalkLevel['report'] => {
+  const zero = (d: LinedSheet): WalkLevel['report'] => {
     const held: unknown = d.levels;
     return {
       wiringValues: {
@@ -3071,7 +3035,7 @@ export function statedTwice(
   // on; where the level names a table that is not resolved, it is not known (null). A constant no
   // table gives is the expression scope's.
   const named = tableAt([]) !== undefined;
-  const constantAt = (name: string, chain: readonly SheetBlock[]): number | null | undefined => {
+  const constantAt = (name: string, chain: readonly Member[]): number | null | undefined => {
     const table = tableAt(chain);
     if (!META_PUBLISHED.has(name)) return undefined;
     if (!table) return named || chain.some((b) => b.device !== undefined) ? null : undefined;
@@ -3082,14 +3046,13 @@ export function statedTwice(
   const names = new OpaqueNames();
   const rels: WalkRelation[] = [];
   for (const dev of collectDevices(doc, levels).devices) {
-    const owner = sym.docAt(dev.chain);
     const point: DevicePoint = {
       vgs: 0,
       vds: 0,
       vsb: 0,
       id: 0,
       ...axesOf(tableAt(dev.chain)),
-      polarity: owner.polarity === 'p' ? 'p' : 'n',
+      polarity: dev.line.polarity ?? 'n',
     };
     ids.set(`${providePrefix(dev.chain)}vgs`, `d:${levelPath(dev.chain)}vgs`);
     const formed = deviceRelations({ ...dev, point }, sym, names);
@@ -3154,20 +3117,23 @@ export function linearValue(
  * device it sets, so a caller can read the length axis of the table each is sized on. Read from the
  * givens alone; no table is needed to say which params set a length.
  */
-export function lengthsSetBy(doc: SheetDoc, atoms: readonly string[]): Map<string, SheetBlock[][]> {
-  const out = new Map<string, SheetBlock[][]>();
+export function lengthsSetBy(doc: LinedSheet, atoms: readonly string[]): Map<string, Member[][]> {
+  const out = new Map<string, Member[][]>();
   if (!atoms.length) return out;
   const want = new Map(atoms.map((a) => [canon(atomPoly(a)), a]));
   const sym = symbolsOf(doc, Object.fromEntries(doc.params.map((p) => [p.name, p.value])));
-  const walk = (d: SheetDoc, chain: SheetBlock[]): void => {
+  const walk = (here: LinedSheet | TransistorLine, chain: Member[]): void => {
     if (chain.length > MAX_BLOCK_DEPTH) return;
-    const L = d.givens?.L;
+    const { line, members } = placeOf(here);
+    const L = line?.states.L?.written;
     if (typeof L === 'string') {
       const atom = want.get(canon(sym.srcIn(L, chain)));
       if (atom !== undefined) out.set(atom, [...(out.get(atom) ?? []), chain]);
     }
-    for (const b of Array.isArray(d.blocks) ? d.blocks : [])
-      if (isObject(b) && b.doc) walk(b.doc, [...chain, b]);
+    for (const b of members) {
+      const below = belowOf(b);
+      if (below) walk(below, [...chain, b]);
+    }
   };
   walk(doc, []);
   return out;
@@ -3187,8 +3153,8 @@ export function lengthsSetBy(doc: SheetDoc, atoms: readonly string[]): Map<strin
  * sheet names no wiring.
  */
 export function solvedWiring(
-  doc: SheetDoc,
-  tableAt: (chain: readonly SheetBlock[]) => DeviceTable | undefined,
+  doc: LinedSheet,
+  tableAt: (chain: readonly Member[]) => DeviceTable | undefined,
   solved: readonly string[],
 ): SolvedWiring | undefined {
   if (!statesWiring(doc) || doc.nodes === 'none') return undefined;
@@ -3215,32 +3181,37 @@ const WIRING_READS_KEPT = 64;
  *  device is sized on, and the params solved. Param values, widths, currents, prose and checks are
  *  left out — nothing the reading depends on. */
 function wiringSignature(
-  doc: SheetDoc,
-  tableAt: (chain: readonly SheetBlock[]) => DeviceTable | undefined,
+  doc: LinedSheet,
+  tableAt: (chain: readonly Member[]) => DeviceTable | undefined,
   solved: readonly string[],
 ): string {
   const tables: string[] = [];
-  const visit = (d: SheetDoc, chain: SheetBlock[]): void => {
+  const visit = (here: LinedSheet | TransistorLine, chain: Member[]): void => {
     const a = axesOf(tableAt(chain));
     tables.push(`${chain.map((b) => b.name).join(PATH_SEP)}:${a.axis ?? 0}/${a.bodyAxis}`);
     if (chain.length >= MAX_BLOCK_DEPTH) return;
-    for (const b of Array.isArray(d.blocks) ? d.blocks : [])
-      if (b?.doc) visit(b.doc, [...chain, b]);
+    for (const b of placeOf(here).members) {
+      const below = belowOf(b);
+      if (below) visit(below, [...chain, b]);
+    }
   };
   visit(doc, []);
-  const AXES = ['vgs', 'vds', 'vsb', 'diode'];
   const shape = JSON.stringify(doc, function (this: unknown, k: string, v: unknown) {
-    if (k === 'givens' && isObject(v))
-      return Object.fromEntries(AXES.filter((a) => a in v).map((a) => [a, v[a]]));
-    if (k === 'params' && Array.isArray(v))
+    if (k === 'states') {
+      const states = v as TransistorLine['states'];
+      return AXIS_GIVENS.map((a) => states[a]?.written ?? null);
+    }
+    if ((k === 'params' || k === 'entries') && Array.isArray(v))
       return v.map((p: SheetVar) =>
-        isSelector(this as SheetDoc, p) ? [p.name, p.value] : (p?.name ?? null),
+        isSelector(this as LinedSheet, p) ? [p.name, p.value] : (p?.name ?? null),
       );
     if (k === 'equations' && Array.isArray(v)) return v.map((e: { name?: unknown }) => e?.name);
     if (
       k === 'description' ||
       k === 'note' ||
       k === 'title' ||
+      k === 'block' ||
+      k === 'region' ||
       k === 'checks' ||
       k === 'operatingRange' ||
       k === 'operatingAxes' ||
@@ -3254,8 +3225,8 @@ function wiringSignature(
 
 /** solvedWiring's reading itself, made once per structure. */
 function readSolvedWiring(
-  doc: SheetDoc,
-  tableAt: (chain: readonly SheetBlock[]) => DeviceTable | undefined,
+  doc: LinedSheet,
+  tableAt: (chain: readonly Member[]) => DeviceTable | undefined,
   solved: readonly string[],
 ): SolvedWiring {
   const levels = walkLevels(doc);
@@ -3264,7 +3235,7 @@ function readSolvedWiring(
   const rels: { a: string; b: string; sym: Poly }[] = [];
   const channels: { device: string; polarity: 'n' | 'p'; d: string; s: string }[] = [];
   for (const dev of collectDevices(doc, levels).devices) {
-    const polarity = sym.docAt(dev.chain).polarity === 'p' ? 'p' : 'n';
+    const polarity = dev.line.polarity ?? 'n';
     for (const n of dev.wires) channels.push({ device: dev.name, polarity, d: n.d, s: n.s });
     const axes = axesOf(tableAt(dev.chain));
     const signs = terminalSigns({ polarity, ...axes }, deviceName(dev.name));
@@ -3397,7 +3368,7 @@ const notEvaluated = (childFindings: number, note: string): NodesReport => ({
  * format that carries wiring keys says it was not read; one that states no wiring has nothing to
  * report. `childFindings` counts what the blocks below reported.
  */
-export function unwalkedReport(doc: SheetDoc, childFindings = 0): NodesReport | undefined {
+export function unwalkedReport(doc: LinedSheet, childFindings = 0): NodesReport | undefined {
   const format = formatOf(doc);
   if (format === 'earlier')
     return carriesWiring(doc) ? notEvaluated(childFindings, EARLIER_FORMAT_NOTE) : undefined;
@@ -3411,8 +3382,8 @@ export function unwalkedReport(doc: SheetDoc, childFindings = 0): NodesReport | 
  *  parentReports). */
 export function withoutWalk<
   T extends { blocks?: readonly SheetBlockReport[]; nodes?: NodesReport },
->(doc: SheetDoc, res: T, mode: WiringMode = STANDALONE): T {
-  if (parentReports(doc, mode)) return res;
+>(doc: LinedSheet | TransistorLine, res: T, mode: WiringMode = STANDALONE): T {
+  if (isLine(doc) || parentReports(doc, mode)) return res;
   const nodes = unwalkedReport(doc, childFindingsOf(res));
   return nodes ? { ...res, nodes } : res;
 }
@@ -3420,9 +3391,8 @@ export function withoutWalk<
 /** Whether a block's device reads a declared axis-sign selector of its parent through the block's
  *  overrides — so the parent asks for the device's operating point, to check the selector against
  *  the table the device is sized on. */
-export const readsParentSelector = (parent: SheetDoc, block: SheetBlock): boolean =>
-  !!block.doc?.givens &&
-  selectorReads(parent, [block], block.doc.givens).some((r) => r.chain.length === 0);
+export const readsParentSelector = (parent: LinedSheet, member: Member): boolean =>
+  selectorReads(parent, [member], transistorOf(member)).some((r) => r.chain.length === 0);
 
 /** How a node's parent asks for its wiring: `wired` — the parent's walk reads this sheet's device
  *  (the block names its wires, or the parent checks a selector against it); `flattened` — this
@@ -3438,7 +3408,7 @@ export const STANDALONE: WiringMode = { wired: false, flattened: false };
 /** Whether a node's own wiring report is its parent's to give: its wiring joins the parent's walk,
  *  or it is in the earlier format, which reads no wiring key, and the parent reads only its device
  *  point. The one rule withNodes and withoutWalk both leave a node's report out by. */
-const parentReports = (doc: SheetDoc, mode: WiringMode): boolean =>
+const parentReports = (doc: LinedSheet, mode: WiringMode): boolean =>
   mode.flattened || (mode.wired && formatOf(doc) === 'earlier');
 
 /**
@@ -3455,19 +3425,25 @@ const parentReports = (doc: SheetDoc, mode: WiringMode): boolean =>
  * tolerances from `settings`.
  */
 export function withNodes(
-  doc: SheetDoc,
+  doc: LinedSheet | TransistorLine,
   res: SheetResult,
   table: DeviceTable | undefined,
   mode: WiringMode,
   settings: Settings = DEFAULT_SETTINGS,
 ): SheetResult {
+  // A transistor line holds no wires of its own: its sheet's walk reads its point.
+  if (isLine(doc)) {
+    const point = mode.wired ? devicePoint(doc, res, table) : undefined;
+    return point ? { ...res, terminals: point } : res;
+  }
   const format = formatOf(doc);
   if (format === 'unknown') return res;
   const selectors =
     format === 2 && (Array.isArray(doc.params) ? doc.params : []).some((p) => isSelector(doc, p));
+  const own = ownLine(doc);
   const point =
-    doc.givens && (mode.wired || mode.flattened || wiresOwnDevice(doc) || selectors)
-      ? devicePoint(doc, res, table)
+    own && (mode.wired || mode.flattened || wiresOwnDevice(doc) || selectors)
+      ? devicePoint(own, res, table)
       : undefined;
   let out: SheetResult =
     (mode.wired || mode.flattened) && point ? { ...res, terminals: point } : res;
@@ -3482,16 +3458,15 @@ export function withNodes(
     if (doc.nodes === 'none') out = { ...out, nodes: notApplicable(childFindingsOf(res)) };
     const devices: {
       name: string;
-      givens: SheetGivens;
+      line: TransistorLine;
       point?: DevicePoint;
-      chain: SheetBlock[];
+      chain: Member[];
     }[] = [];
-    if (doc.givens && point && !mode.wired)
-      devices.push({ name: 'givens', givens: doc.givens, point, chain: [] });
-    (Array.isArray(doc.blocks) ? doc.blocks : []).forEach((b, i) => {
+    if (own && point && !mode.wired) devices.push({ name: 'givens', line: own, point, chain: [] });
+    membersOf(doc).forEach((b, i) => {
       const t = res.blocks?.[i]?.terminals;
-      if (b?.doc?.givens && t)
-        devices.push({ name: b.name, givens: b.doc.givens, point: t, chain: [b] });
+      const line = transistorOf(b);
+      if (line && t) devices.push({ name: b.name, line, point: t, chain: [b] });
     });
     warnings = devices.length ? selectorProblems(devices, doc, symbolsOf(doc, res.values)) : [];
   }
@@ -3505,7 +3480,7 @@ export function withNodes(
 
 /** A sheet's imposed levels and element values, evaluated in its own finished scope (see
  *  WiringValues). */
-function wiringValuesOf(doc: SheetDoc, res: SheetResult): WiringValues {
+function wiringValuesOf(doc: LinedSheet, res: SheetResult): WiringValues {
   const scope = scalarScope(res.values);
   const levels: Record<string, number> = {};
   const raw: unknown = doc.levels;

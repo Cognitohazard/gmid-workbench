@@ -3045,12 +3045,19 @@ describe('composition semantics (ratified)', () => {
   });
 
   it('a composed sweep traces descendant HARD checks with path-prefixed ids', () => {
-    const cascode = EXAMPLES.find((e) => e.title === 'NMOS cascode (gain-boosted output)')!;
+    const example = EXAMPLES.find((e) => e.title === 'NMOS cascode (gain-boosted output)')!;
+    const cascode: SheetDoc = {
+      ...example,
+      blocks: example.blocks!.map((b) => ({
+        ...b,
+        doc: { ...b.doc!, givens: { ...b.doc!.givens!, region: 'saturation' as const } },
+      })),
+    };
     const sw = sweepSheet(cascode, 'gm_id', devBias, 5);
     const ids = sw.checks.map((r) => r.id);
     expect(ids).toContain('cs-headroom'); // top-level check, untouched
-    expect(ids).toContain('cs.feasible-inversion'); // the child's own physical check, path-prefixed
-    const child = sw.checks.find((r) => r.id === 'cs.feasible-inversion')!;
+    expect(ids).toContain('cs.region'); // the child's own physical check, path-prefixed
+    const child = sw.checks.find((r) => r.id === 'cs.region')!;
     expect(child.marginPct.filter((m) => m !== null).length).toBeGreaterThan(0);
   });
 });

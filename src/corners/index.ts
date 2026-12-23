@@ -85,7 +85,6 @@ import type {
   NamedBinding,
   NodesReport,
   RunOptions,
-  SheetBlock,
   SheetBlockReport,
   SheetDoc,
   PointState,
@@ -104,9 +103,6 @@ import {
   bindingCheck,
   clampMargin,
   dcInputs,
-  evaluateSheet,
-  inheritedPolarityWarnings,
-  mixedProcessWarnings,
   limitingCheck,
   tightestRequirement,
   namedBindings,
@@ -118,7 +114,6 @@ import {
   withParams,
   withoutRange,
   validateSheet,
-  bindDeclaredPolarity,
 } from '../sheet';
 import { pointedAt } from '../sheet/describe';
 import { withValidation } from '../sheet/items';
@@ -137,6 +132,17 @@ import {
 import { notCalculated, withFindings } from '../sheet/items';
 import { cornerCheckDoc, withNominalRange, type SizedHardware } from '../sheet/coverage';
 import { unwalkedReport } from '../sheet/nodes';
+import { evaluateLines, inheritedPolarityWarnings, mixedProcessWarnings } from '../sheet/eval';
+import { bindLinesByPolarity } from '../sheet/polarity';
+import {
+  belowOf,
+  linesOf,
+  placeOf,
+  writtenOf,
+  type LinedSheet,
+  type Member,
+  type TransistorLine,
+} from '../sheet/lines';
 
 // --- condition identity --------------------------------------------------------
 
@@ -774,7 +780,7 @@ export type DeviceLookup = ((binding: string) => CharacterizedDevice | undefined
   readonly nameOf?: BindingNamer;
   /** The binding of each loaded device of a channel type in a process (the primary device's,
    *  pdkOf): what a block that declares its type and names no device is bound by
-   *  (bindDeclaredPolarity). */
+   *  (bindLinesByPolarity). */
   readonly byPolarity?: (polarity: 'n' | 'p', process: string) => readonly string[];
 };
 
@@ -896,19 +902,19 @@ interface PreparedRun {
 const channelOf = (d: CharacterizedDevice): 'n' | 'p' | undefined =>
   d.conditions.find((t) => t.meta.polarity)?.meta.polarity?.device;
 
-/** The document as the engine evaluates it for `primaryDevice` (bindDeclaredPolarity, which
- *  evaluateSheet applies): its blocks bound or withheld by declared channel type, so a run
+/** The sheet as the engine evaluates it for `primaryDevice` (bindLinesByPolarity, which every
+ *  evaluation applies): its blocks bound or withheld by declared channel type, so a run
  *  preflights the devices it will size on. */
 function boundForRun(
-  doc: SheetDoc,
+  doc: LinedSheet,
   primaryDevice: CharacterizedDevice,
   deviceOf: DeviceLookup,
-): SheetDoc {
+): LinedSheet {
   const byPolarity = deviceOf.byPolarity;
   const first = primaryDevice.conditions[0];
   if (!byPolarity || !first) return doc;
   const process = pdkOf(first);
-  return bindDeclaredPolarity(doc, channelOf(primaryDevice), {
+  return bindLinesByPolarity(doc, channelOf(primaryDevice), {
     byPolarity: (p) => byPolarity(p, process),
     polarityOf: (b) => {
       const d = deviceOf(b);
@@ -1099,7 +1105,7 @@ function heldFrom(
       issue: { kind: 'assumed-level', names: prepared.assumptions.map(valueRef) },
       items,
     };
-  return withNominalRange(cornerCheckDoc(prepared.doc, sized.result), sized.result);
+  return withNominalRange(cornerCheckDoc(linesOf(prepared.doc), sized.result), sized.result);
 }
 
 /** What one checked point of a design gives a search (PointProbe). */
@@ -1120,7 +1126,7 @@ export interface PointProbe {
    *  condition's own point and ends. */
   readonly points: readonly PointAt[];
   /** The tables that the devices below `chain` are sized on, one for each condition that has one. */
-  tables(chain: readonly SheetBlock[]): DeviceTable[];
+  tables(chain: readonly { readonly name: string }[]): DeviceTable[];
   /** The design with the params in `set` at those values, asked at `point` alone. */
   at(set: Readonly<Record<string, number>>, point: PointAt): ProbedPoint;
 }
@@ -1144,7 +1150,7 @@ export function pointProbe(
   const sizedAt = base ?? keys[0];
   const asked = [sizedAt, ...keys.filter((k) => !sameCondition(k, sizedAt))];
   const ends = rangePoints(prepared.doc).map((e) => e.name);
-  const bound = boundForRun(prepared.doc, primaryDevice, deviceOf);
+  const bound = boundForRun(linesOf(prepared.doc), primaryDevice, deviceOf);
   const run = (p: PreparedRun, key: ConditionKey, held?: SizedHardware, end?: EndAsked) =>
     runPrepared(p, primaryDevice, key, deviceOf, held, opts.settings, false, end);
 
@@ -1183,12 +1189,12 @@ export function pointProbe(
     points: asked.flatMap((key) => [{ key }, ...ends.map((rangeEnd) => ({ key, rangeEnd }))]),
     tables: (chain) => {
       // The table a chain is sized on is the one the last block that names a device is bound to.
-      let blocks = bound.blocks;
+      let at: LinedSheet | TransistorLine | undefined = bound;
       let device: CharacterizedDevice | undefined = primaryDevice;
       for (const { name } of chain) {
-        const b: SheetBlock | undefined = blocks?.find((q) => q.name === name);
+        const b: Member | undefined = at && placeOf(at).members.find((q) => q.name === name);
         if (b?.device !== undefined) device = deviceOf(b.device);
-        blocks = b?.doc?.blocks;
+        at = b && belowOf(b);
       }
       return asked.flatMap((key) => (device && tableAt(device, key)) ?? []);
     },
@@ -1341,7 +1347,7 @@ function refused(
     state,
   });
   const ends = rangePoints(prepared.doc);
-  const nodes = state === 'no-answer' ? unwalkedReport(prepared.doc) : undefined;
+  const nodes = state === 'no-answer' ? unwalkedReport(linesOf(prepared.doc)) : undefined;
   return {
     state: 'not-evaluated',
     key,
@@ -1371,9 +1377,9 @@ function runPrepared(
   if (prepared.blockers.length) return refused(prepared, key, design, 'not-run', prepared.blockers);
   // The devices preflighted are the ones the engine will size on: with the blocks it binds by
   // their declared channel type (boundForRun).
-  const toRun = held?.doc ?? prepared.doc;
+  const toRun = held?.doc ?? linesOf(prepared.doc);
   const runDoc = boundForRun(toRun, primaryDevice, deviceOf);
-  const bindings = runDoc === toRun ? prepared.bindings : namedBindings(runDoc).bindings;
+  const bindings = runDoc === toRun ? prepared.bindings : namedBindings(writtenOf(runDoc)).bindings;
   const { primary, issues } = preflightBindings(bindings, primaryDevice, key, deviceOf);
   // A device with no single table here, a block's or the sheet's own, does not stop the design
   // from being sized: the engine sizes the rest, withholds what reads that device, and says so in
@@ -1392,7 +1398,7 @@ function runPrepared(
   // `runSheet`'s two halves, with its validation pass already in hand: the doc is resolved and
   // validated above, so this is exactly what it would return — an error-free validation neither
   // blocks the verdict nor changes a warning.
-  const doc = held?.doc ?? prepared.doc;
+  const doc = held ? writtenOf(held.doc) : prepared.doc;
   // Where the sheet's own device gives no table, the engine is told why (DeviceResolver.ownDevice).
   const own =
     primary === undefined
@@ -1415,7 +1421,7 @@ function runPrepared(
           ownDevice: { name: ownName(), problem: unresolvedOf(own.kind) },
         })
       : projected;
-  const evaluated = evaluateSheet(doc, primary, resolve, {
+  const evaluated = evaluateLines(toRun, primary, resolve, {
     cornerCheck: held !== undefined,
     assumed: prepared.assumptions,
     settings,
@@ -1426,8 +1432,8 @@ function runPrepared(
   // with the tables this condition binds (see inheritedPolarityWarnings); so is a block bound to a
   // device of another process (mixedProcessWarnings).
   const bound = [
-    ...inheritedPolarityWarnings(doc, primary, resolve),
-    ...mixedProcessWarnings(doc, primary, resolve),
+    ...inheritedPolarityWarnings(toRun, primary, resolve),
+    ...mixedProcessWarnings(toRun, primary, resolve),
   ];
   const result: SheetResult = {
     ...withValidation([...prepared.warnings, ...bound], evaluated, doc, evaluated.items ?? []),

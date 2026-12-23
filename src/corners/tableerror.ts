@@ -15,9 +15,7 @@ import { betweenPoints, shiftedGrid, type Shift, type ShiftBy } from '../read';
 import {
   MARGIN_SNAP_REL,
   OWN_DEVICE,
-  bindDeclaredPolarity,
   devicesIn,
-  evaluateSheet,
   resolvedSheet,
   treeCheckResults,
   withParams,
@@ -33,7 +31,9 @@ import {
 import { sizeDevice, type SizeQuery, type SizeResult } from '../device';
 import { fixTable } from '../series';
 import { cornerCheckDoc } from '../sheet/coverage';
-import { channelLookup } from '../sheet/eval';
+import { channelLookup, evaluateLines } from '../sheet/eval';
+import { isLine, linesOf, mapMembers, belowOf, type LinedSheet } from '../sheet/lines';
+import { bindLinesByPolarity } from '../sheet/polarity';
 import { hasDesign } from '../sheet/states';
 import { childPath } from '../sheet/types';
 import { sameCondition } from '../condition';
@@ -152,7 +152,7 @@ function shifted(table: DeviceTable, shift: Shift): DeviceTable {
 class HeldDesign {
   /** The table of each device, by block path. */
   readonly tables = new Map<string, DeviceTable>();
-  readonly #doc: SheetDoc;
+  readonly #sheet: LinedSheet;
   /** The run that sized the design gave a value for each expression a corner check holds. */
   readonly #complete: boolean;
   readonly #options: TableErrorOptions;
@@ -165,28 +165,26 @@ class HeldDesign {
     options: TableErrorOptions,
   ) {
     this.#options = options;
-    const held = cornerCheckDoc(doc, sized);
+    const held = cornerCheckDoc(linesOf(doc), sized);
     this.#complete = held.unrecorded.length === 0;
-    const bound = bindDeclaredPolarity(
+    const bound = bindLinesByPolarity(
       withoutRange(held.doc),
       primary?.meta.polarity?.device,
       channelLookup(resolve, primary),
     ).doc;
-    // Each block is bound by its own path, so that one device can be given another table alone.
-    const own = (d: SheetDoc, path: string, table: DeviceTable | undefined): SheetDoc => {
+    // Each device is bound by its own path, so that one device can be given another table alone.
+    const own = (d: LinedSheet, path: string, table: DeviceTable | undefined): LinedSheet => {
       if (table) this.tables.set(path || OWN_DEVICE, table);
-      if (!Array.isArray(d.blocks)) return d;
-      return {
-        ...d,
-        blocks: d.blocks.map((b) => {
-          if (!b.doc) return b;
-          const at = childPath(path, b.name);
-          const t = b.device === undefined ? table : resolve(b.device);
-          return { ...b, device: at, doc: own(b.doc, at, t) };
-        }),
-      };
+      return mapMembers(d, (b) => {
+        if (!belowOf(b)) return b;
+        const at = childPath(path, b.name);
+        const t = b.device === undefined ? table : resolve(b.device);
+        if (!isLine(b)) return { ...b, device: at, doc: b.doc && own(b.doc, at, t) };
+        if (t) this.tables.set(at, t);
+        return { ...b, device: at };
+      });
     };
-    this.#doc = own(bound, '', primary);
+    this.#sheet = own(bound, '', primary);
   }
 
   /** The design with the params in `set` at those values, each device on the table that `tables`
@@ -197,7 +195,7 @@ class HeldDesign {
       const t = this.tables.get(device);
       return t && tables(device, t);
     };
-    const res = evaluateSheet(withParams(this.#doc, set), give(OWN_DEVICE), give, {
+    const res = evaluateLines(withParams(this.#sheet, set), give(OWN_DEVICE), give, {
       cornerCheck: true,
       operatingPoint: true,
       settings: this.#options.settings,

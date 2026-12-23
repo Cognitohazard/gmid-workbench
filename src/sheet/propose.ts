@@ -14,6 +14,7 @@
 
 import { levelEligibility, spelled } from './validate';
 import { currentInto, flattened, placementsOf, unionFind } from './nodes';
+import { idealBiasOf, linesOf } from './lines';
 import {
   DEVICE_NAMES,
   EARLIER_BLOCK_KEYS,
@@ -27,7 +28,6 @@ import {
   childPath,
   cloneDoc,
   deviceName,
-  idealBiasOf,
   holds,
   isObject,
   joinProvide,
@@ -390,8 +390,9 @@ function draftFromGivens(s: Draft): void {
 /** A hold on a node under a gate (see idealBiasOf): the node is that device's source, and its gate
  *  is held at the hold expression in a corner check — a block's device or the sheet's own. */
 function draftFromHolds(s: Draft): void {
+  const lines = linesOf(s.doc);
   for (const q of s.doc.params) {
-    const dev = idealBiasOf(s.doc, q);
+    const dev = idealBiasOf(lines, q);
     if (!dev || !holds(q) || !s.names.has(dev)) continue;
     const read = namesOf(q.hold);
     if (read.length !== 2 || !read.includes(q.name)) continue;
@@ -935,7 +936,7 @@ export function applyWiringProposal(doc: SheetDoc, proposal: WiringProposal): Sh
     for (const b of Array.isArray(d.blocks) ? d.blocks : []) {
       if (!b.doc) continue;
       connect(b.doc);
-      if (b.nodes === undefined && flattened(b.doc)) {
+      if (b.nodes === undefined && flattened(linesOf(b.doc))) {
         b.ports ??= {};
         d.formatVersion = FORMAT_VERSION;
       }

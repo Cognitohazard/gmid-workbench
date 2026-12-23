@@ -33,7 +33,7 @@ import {
   sheetSensitivities,
   validateSheet,
 } from './index';
-import { cornerCheckDoc } from './coverage';
+import { heldDocument } from './lines.fixtures';
 // The closed forms, from the module the library goldens share — not the fixtures that re-export
 // them, whose import walks sheets/ off disk and builds a demo table this suite does not use.
 import { gdsOf, relErr } from './library.math';
@@ -74,7 +74,7 @@ describe('the fixed-hardware transformation — decided on which givens are pres
   const hold = (
     givens: SheetDoc['givens'],
     r: SizingReport | undefined = report(),
-  ): SheetDoc['givens'] => cornerCheckDoc(doc(givens), { sizing: r }).doc.givens;
+  ): SheetDoc['givens'] => heldDocument(doc(givens), { sizing: r }).doc.givens;
 
   it('leaves width-first givens exactly as authored', () => {
     // Already fixed hardware. Its partner is how the sheet writes a gate tie, and under a move
@@ -97,7 +97,7 @@ describe('the fixed-hardware transformation — decided on which givens are pres
   });
 
   it('holds the current too when the sheet never said where it comes from, and says so', () => {
-    const p = cornerCheckDoc(doc({ L: 'L_p', gm: '2*pi*GBW*CL', gm_id: '10', vds: 'V_o' }), {
+    const p = heldDocument(doc({ L: 'L_p', gm: '2*pi*GBW*CL', gm_id: '10', vds: 'V_o' }), {
       sizing: report(),
     });
     expect(p.doc.givens).toEqual({ L: '5e-7', W: '0.000001194', id: '0.00002', vds: 'V_o' });
@@ -124,7 +124,7 @@ describe('the fixed-hardware transformation — decided on which givens are pres
       ...doc({ L: 'L_p', id: 'n__id', vgs: 'VDD - n__vgs', vds: 'V_o', region: 'saturation' }),
       params: [{ name: 'I_d', value: 2e-5, min: 1e-6, max: 1e-4, ...(hold ? { hold } : {}) }],
     });
-    const balanced = cornerCheckDoc(tied('I_d - id'), { sizing: report(), holdValues: { I_d: 0 } });
+    const balanced = heldDocument(tied('I_d - id'), { sizing: report(), holdValues: { I_d: 0 } });
     expect(balanced.doc.givens).toEqual({
       L: '5e-7',
       W: '0.000001194',
@@ -142,14 +142,14 @@ describe('the fixed-hardware transformation — decided on which givens are pres
       vds: 'V_o',
       region: 'saturation',
     };
-    expect(cornerCheckDoc(tied(), { sizing: report() }).doc.givens).toEqual(asBefore);
+    expect(heldDocument(tied(), { sizing: report() }).doc.givens).toEqual(asBefore);
     // A hold that reads no current declares nothing about one.
     expect(
-      cornerCheckDoc(tied('I_d + vgs'), { sizing: report(), holdValues: { I_d: 0 } }).doc.givens,
+      heldDocument(tied('I_d + vgs'), { sizing: report(), holdValues: { I_d: 0 } }).doc.givens,
     ).toEqual(asBefore);
     // Whatever a balanced gate voltage was paired with goes the same way, a transconductance
     // included.
-    const gm = cornerCheckDoc(
+    const gm = heldDocument(
       { ...tied('I_d - id'), givens: { L: 'L_p', gm: '1e-4', vgs: '0.6', vds: 'V_o' } },
       { sizing: report(), holdValues: { I_d: 0 } },
     );
@@ -219,7 +219,7 @@ describe('the fixed-hardware transformation — decided on which givens are pres
         checks: [],
       },
     ];
-    const out = cornerCheckDoc(parent, { blocks: kids }).doc;
+    const out = heldDocument(parent, { blocks: kids }).doc;
     expect(out.blocks?.map((u) => u.doc?.givens?.W)).toEqual(['0.000001', '0.000002']);
     expect(out.blocks?.map((u) => u.doc?.givens?.id)).toEqual(['I_a', 'I_b']);
   });
@@ -228,12 +228,12 @@ describe('the fixed-hardware transformation — decided on which givens are pres
     // Degrade, never invent — the same discipline the rest of the engine takes. The caller gates
     // on the base run standing, so this is defence rather than a path in normal use.
     const b = { L: 'L_p', gm_id: '10', id: 'I_d', vds: 'V_o' };
-    expect(cornerCheckDoc(doc(b), {}).doc.givens).toEqual(b); // no report at all
+    expect(heldDocument(doc(b), {}).doc.givens).toEqual(b); // no report at all
     expect(hold(b, report({ ok: false, W: NaN, L: NaN }))).toEqual(b);
   });
 
   it('touches nothing but the givens', () => {
-    const p = cornerCheckDoc(doc({ L: 'L_p', gm_id: '10', id: 'I_d', diode: true }), {
+    const p = heldDocument(doc({ L: 'L_p', gm_id: '10', id: 'I_d', diode: true }), {
       sizing: report(),
     }).doc;
     expect(p.params).toEqual([{ name: 'I_d', value: 2e-5 }]);
@@ -333,7 +333,7 @@ describe('a gate on a shared node keeps its supply in a corner check', () => {
   const cornerCheckRun = (doc: SheetDoc) => {
     const base = evaluateSheet(doc, dev, (id) => (id === 'pmos' ? dev : undefined));
     expect(stands(base)).toBe(true);
-    const held = cornerCheckDoc(doc, base);
+    const held = heldDocument(doc, base);
     return {
       base,
       held,
@@ -367,7 +367,7 @@ describe('a gate on a shared node keeps its supply in a corner check', () => {
     expect(base.nodes?.state).toBe('checked-clean');
     const pMoved = shiftedThreshold(dev, DPP);
     const held = evaluateSheet(
-      cornerCheckDoc(drawn, base).doc,
+      heldDocument(drawn, base).doc,
       nHeld,
       (id) => (id === 'pmos' ? pMoved : undefined),
       { cornerCheck: true },
@@ -425,7 +425,7 @@ describe('a gate on a shared node keeps its supply in a corner check', () => {
     const base = evaluateSheet(inverter('I_bias - p__id'), dev, (id) =>
       id === 'pmos' ? dev : undefined,
     );
-    const held = cornerCheckDoc(inverter('I_bias - p__id'), base);
+    const held = heldDocument(inverter('I_bias - p__id'), base);
     const asked = evaluateSheet(held.doc, nHeld, (id) => (id === 'pmos' ? pHeld : undefined), {
       cornerCheck: true,
     });
@@ -712,7 +712,7 @@ describe('a gate on a shared node keeps its supply in a corner check', () => {
     };
     expect(flagged(stack)).toEqual([]);
     const base = evaluateSheet(stack, dev);
-    const held = cornerCheckDoc(stack, base);
+    const held = heldDocument(stack, base);
     expect(held.doc.blocks?.[1].doc?.givens?.id).toBe('I_d');
     const res = evaluateSheet(held.doc, nHeld);
     expect(res.feasible).toBe(true);
@@ -735,7 +735,7 @@ describe('a gate on a shared node keeps its supply in a corner check', () => {
       checks: [],
     };
     const base = evaluateSheet(one, dev);
-    const res = evaluateSheet(cornerCheckDoc(one, base).doc, nHeld);
+    const res = evaluateSheet(heldDocument(one, base).doc, nHeld);
     expect(res.sizing?.ok).toBe(true);
     expect(res.sizing?.W).toBe(base.sizing?.W);
     expect(res.sizing?.id).toBe(2e-5);
@@ -988,7 +988,7 @@ describe('range-end runs re-bias the design instead of re-sizing it', () => {
     ]);
     // A checked condition is the same held document asked about on another table (corners/): the
     // same two notes, at its centre.
-    const asked = evaluateSheet(cornerCheckDoc(twoGates, res).doc, dev, undefined, {
+    const asked = evaluateSheet(heldDocument(twoGates, res).doc, dev, undefined, {
       cornerCheck: true,
     });
     expect(idealBiases(asked.warnings)).toEqual([
