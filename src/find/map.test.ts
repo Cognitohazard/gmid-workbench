@@ -346,10 +346,12 @@ describe('the designs of a map', () => {
     const last = choiceMap(['gmid', 'L_x'], doc, tt, undefined, undefined, undefined, undefined, {
       onRow: (r) => seen.push(r),
     });
-    expect(seen[0].rows.map((r) => r.x)).toEqual([12.5]);
-    expect(seen[0].rowsLeft).toBe(8);
+    // The axes come first, before any row.
+    expect(seen[0]).toMatchObject({ rows: [], rowsLeft: 9, x: { searched: { lo: 8, hi: 20 } } });
+    expect(seen[1].rows.map((r) => r.x)).toEqual([12.5]);
+    expect(seen[1].rowsLeft).toBe(8);
     expect(seen.every((s) => !s.smallest && !s.roomiest)).toBe(true);
-    expect(seen.map((s) => s.rows.length)).toEqual(seen.map((_, i) => i + 1));
+    expect(seen.map((s) => s.rows.length)).toEqual(seen.map((_, i) => i));
     expect(seen[seen.length - 1].rowsLeft).toBe(0);
     expect(last.rows.map((r) => r.x)).toEqual(seen[seen.length - 1].rows.map((r) => r.x));
   });

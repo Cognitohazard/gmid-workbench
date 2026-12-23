@@ -1,0 +1,257 @@
+// The words of the map of two choices: what fails beyond an edge, where it fails, the room of a design,
+// and what the map says where no design was found. No DOM.
+
+import {
+  GOAL,
+  UNIT_SPACE,
+  VERDICT_WORDS,
+  aggregateConditionRuns,
+  andLines,
+  checkMarginText,
+  choiceText,
+  gateArea,
+  missedChecks,
+  sameCondition,
+  checkDisplayUnit,
+  checkLabelOf,
+  checkSideText,
+  conditionWords,
+  displayConversion,
+  formatAxisTicks,
+  formatDisplay,
+  formatPlainTicks,
+  isPureNumberUnit,
+  limitName,
+  limitPlace,
+  lineText,
+  paramLabelOf,
+  parseEng,
+  spellUnit,
+  type CheckResult,
+  type ChoiceMap,
+  type ConditionRun,
+  type FindWords,
+  type Limit,
+  type SheetVar,
+} from '@gmid/mostab-core';
+import { ticksOf, type PlotAxis } from './mapshape';
+
+export interface MapWords extends FindWords {
+  /** The checks of the design on the sheet, by their tree key. */
+  readonly checks: ReadonlyMap<string, CheckResult>;
+}
+
+/** What fails beyond an edge. */
+export interface FailWords {
+  /** The transistor that fails, by its name in the sheet. */
+  readonly device?: string;
+  readonly text: string;
+}
+
+const RELATION: Record<string, string> = { '>=': '≥', '<=': '≤', '==': '=' };
+const LEAVES = { saturation: 'saturation', triode: 'the triode region' } as const;
+/** A label that starts with a plain word takes a capital at the start of a sentence, and a symbol stays
+ *  as it is. */
+const opening = (s: string): string =>
+  /^[a-z]{3,}(\s|$)/.test(s) ? s[0].toUpperCase() + s.slice(1) : s;
+
+const isNumber = (s: string): boolean => {
+  try {
+    return Number.isFinite(parseEng(s));
+  } catch {
+    return false;
+  }
+};
+
+/** The requirement of a limit and its target, where the sheet compares a result with a number. */
+function targetOf({ id }: Limit, w: MapWords): { check: CheckResult; limit: string } | undefined {
+  const own = w.doc.checks.find((c) => c.id === id);
+  const check = id === undefined ? undefined : w.checks.get(id);
+  if (!own || !check || check.op === '==') return undefined;
+  const rhs = own.rhs.trim();
+  const typed = isNumber(rhs) || w.doc.params.some((p) => p.name === rhs);
+  return typed ? { check, limit: checkSideText(w.doc, check.id, check.rhsValue) } : undefined;
+}
+
+/** What fails beyond an edge, in about four words: "Gain below 32 dB", "inr leaves saturation". */
+export function failWords(l: Limit, w: MapWords): FailWords {
+  const check = l.id === undefined ? undefined : w.checks.get(l.id);
+  if (check?.region) {
+    const device = l.id!.split('.').slice(0, -1).join('.');
+    const text = `leaves ${LEAVES[check.region]}`;
+    return device ? { device, text } : { text: opening(text) };
+  }
+  const target = targetOf(l, w);
+  return {
+    text: target
+      ? `${opening(checkLabelOf(w.doc, l.id!))} ${target.check.op === '>=' ? 'below' : 'above'} ${target.limit}`
+      : opening(lineText(limitName(l, w))),
+  };
+}
+
+/** The requirement of an edge, with the checked point where it fails first: "gain ≥ 32 dB · ff · 125 °C,
+ *  CM_dc = 1.35 V". The design point is not named. */
+export function edgeText(l: Limit, w: MapWords): string {
+  const target = targetOf(l, w);
+  const name = lineText(limitName(l, w));
+  const placed = w.keys.length > 1 || l.at.rangeEnd !== undefined;
+  return [
+    target ? `${name} ${RELATION[target.check.op]} ${target.limit}` : name,
+    ...(placed ? [lineText(limitPlace(l, w))] : []),
+  ].join(' · ');
+}
+
+/** The condition of a limit, where several are checked: "ff, 125 °C". */
+export const cornerText = (l: Limit, w: MapWords): string | undefined =>
+  w.keys.length > 1
+    ? lineText(conditionWords(w.device, l.at.key)).replace(/\s·\s/g, ', ')
+    : undefined;
+
+/** The edges in the order of their colours: the requirements as the sheet lists them, and then the
+ *  physical limits. */
+export function inSheetOrder<T extends { readonly id: string }>(
+  edges: readonly T[],
+  w: MapWords,
+): T[] {
+  const place = ({ id }: T): number => {
+    const k = w.doc.checks.findIndex((c) => c.id === id && c.kind === 'spec');
+    return k < 0 ? Infinity : k;
+  };
+  return [...edges].sort((a, b) => {
+    const [p, q] = [place(a), place(b)];
+    return p === q ? 0 : p - q;
+  });
+}
+
+/** Room as the designer reads it. A ratio `k` is the same step up and down, and the smaller of the two
+ *  in percent is the one down, so both values can move by at least this. */
+export const roomText = (k: number): string => {
+  const pct = Math.floor(100 * (1 - 1 / k) + 1e-6);
+  return pct > 0 ? `±${pct}${UNIT_SPACE}%` : `0${UNIT_SPACE}%`;
+};
+
+/** A gate area [m²] in square micrometres, with three digits: "5.56 µm²". */
+export const areaText = (m2: number): string => {
+  const v = m2 * 1e12;
+  return `${v >= 100 ? v.toFixed(0) : v.toPrecision(3)}${UNIT_SPACE}µm²`;
+};
+
+/** A value of the result that colours the map: a gate area, or a result in the unit that a check of the
+ *  sheet shows it in. */
+export function colourText(
+  v: number,
+  { name, unit }: { readonly name: string; readonly unit?: string },
+  w: MapWords,
+): string {
+  if (name === GOAL) return areaText(v);
+  const check = w.doc.checks.find((c) => c.lhs.trim() === name);
+  return formatDisplay(v, unit, check && checkDisplayUnit(w.doc, check), false, true);
+}
+
+/** What a finished map says where no pair passes. Undefined where one does, and while it runs. */
+export function noneText({ x, y, rows, rowsLeft }: ChoiceMap, w: MapWords): string | undefined {
+  for (const { name, searched, none } of [x, y])
+    if (!searched)
+      return none?.why === 'no-length'
+        ? `none found · no table holds a length in the range of ${paramLabelOf(w.doc, name)}`
+        : `none found · no range is given for ${paramLabelOf(w.doc, name)}`;
+  if (rowsLeft || rows.some((r) => r.pieces.length)) return undefined;
+  const why = rows.flatMap((r) => r.none ?? []);
+  if (why.some((n) => n.why === 'conflict')) return 'none found';
+  const names = [...new Set(why.flatMap((n) => ('by' in n ? [lineText(limitName(n.by, w))] : [])))];
+  // At each place that was tried, one of these fails.
+  return names.length ? `none found · ${eitherOf(names)} fails everywhere` : 'none found';
+}
+
+const eitherOf = (names: readonly string[]): string =>
+  names.length < 2
+    ? names.join('')
+    : `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`;
+
+/** The clear part and what limits it, for a reader who does not see the map: "L of in 394 nm to 2 µm,
+ *  L of ld 288 nm to 1.35 µm, limited by gain, offset and saturation of inr". */
+export function spokenMap(
+  map: ChoiceMap,
+  limits: readonly Limit[],
+  params: readonly [SheetVar | undefined, SheetVar | undefined],
+  w: MapWords,
+): string {
+  const names = [map.x, map.y].map((a) => paramLabelOf(w.doc, a.name));
+  const rows = map.rows.filter((r) => r.pieces.length);
+  if (!rows.length)
+    return `Map of ${names.join(' and ')}: ${noneText(map, w) ?? 'not calculated yet'}`;
+  const ends = rows.flatMap((r) => r.pieces.flatMap((p) => p.ends.map((e) => e.at)));
+  const spans = [
+    [rows[0].x, rows[rows.length - 1].x],
+    [Math.min(...ends), Math.max(...ends)],
+  ];
+  const by = [...new Set(limits.map((l) => lineText(limitName(l, w))))];
+  return [
+    ...names.map((n, i) => `${n} ${spans[i].map((v) => choiceText(v, params[i])).join(' to ')}`),
+    ...(by.length
+      ? [`limited by ${lineText(andLines(by.map((n) => [{ kind: 'text', text: n }])))}`]
+      : []),
+  ].join(', ');
+}
+
+/** The design at a place in a few words: its tightest requirement with the margin, and its gate area.
+ *  A design without a verdict says that. */
+export function placeText(runs: readonly ConditionRun[], w: MapWords): string {
+  const asked = runs.filter((r) => w.keys.some((k) => sameCondition(k, r.key)));
+  const { tightest, verdict } = aggregateConditionRuns(asked);
+  const result = (runs.find((r) => r.design === 'sized') ?? runs[0])?.result;
+  const area = result && gateArea(w.doc, result);
+  const said =
+    tightest && verdict?.verdict !== 'undetermined'
+      ? `${lineText(limitName({ id: tightest.id, at: tightest }, w))} ${checkMarginText(tightest)}`
+      : VERDICT_WORDS.undetermined;
+  return [said, ...(area === undefined ? [] : [areaText(area)])].join(' · ');
+}
+
+/** The other requirements that a design misses, after the one of the edge. */
+export function alsoText(runs: readonly ConditionRun[], id: string, w: MapWords): string {
+  const asked = runs.filter((r) => w.keys.some((k) => sameCondition(k, r.key)));
+  const others = missedChecks(asked)
+    .filter((m) => m.critical)
+    .map((m) => ({ id: [...m.ref.path, m.ref.name].join('.'), at: m.at }))
+    .filter((l) => l.id !== id);
+  return others.length
+    ? `also ${others.map((l) => lineText(limitName(l, w))).join(', ')}`
+    : 'nothing else fails here';
+}
+
+/** An axis of the map: its title with the unit, and its round values with their places. */
+export interface AxisWords {
+  readonly title: string;
+  readonly ticks: readonly { readonly at: number; readonly text: string }[];
+}
+
+/** The title and the ticks of the axis of a choice, at least `room` pixels apart, in the unit that its
+ *  field shows. */
+export function axisWords(
+  { name, searched }: ChoiceMap['x'],
+  p: SheetVar | undefined,
+  w: Pick<FindWords, 'doc'>,
+  axis: PlotAxis,
+  room: number,
+): AxisWords {
+  const label = paramLabelOf(w.doc, name);
+  if (!searched) return { title: label, ticks: [] };
+  const given = displayConversion(p?.unit, p?.displayUnit);
+  const { lo, hi, scale } = searched;
+  // A gain of zero has no decibels, so such an axis stays in its own unit.
+  const shown = given && [lo, hi].every((v) => Number.isFinite(given.to(v))) ? given : undefined;
+  const [a, b] = shown ? [shown.to(lo), shown.to(hi)] : [lo, hi];
+  const place = (v: number): number => axis.at(shown ? shown.from(v) : v);
+  const values = ticksOf(a, b, scale === 'log' && shown?.unit !== 'dB', place, room);
+  const plain = shown !== undefined || isPureNumberUnit(p?.unit) || p?.unit?.startsWith('1/');
+  const texts = (plain ? formatPlainTicks(values) : formatAxisTicks(values)).map((s) => s ?? '');
+  // Every tick has the prefix of the largest one, which the title carries with the unit.
+  const last = texts[texts.length - 1] ?? '';
+  const prefix = plain ? '' : (last.split(UNIT_SPACE)[1] ?? '');
+  const unit = shown ? spellUnit(shown.unit) : plain ? '' : `${prefix}${spellUnit(p?.unit ?? '')}`;
+  return {
+    title: unit ? `${label}, ${unit}` : label,
+    ticks: values.map((v, i) => ({ at: place(v), text: texts[i].split(UNIT_SPACE)[0] })),
+  };
+}

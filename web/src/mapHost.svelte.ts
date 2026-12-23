@@ -1,0 +1,231 @@
+// The map of two choices on a sheet panel: calculated when the designer asks for it, and kept while it
+// belongs to the sheet. And the design at one place of it.
+//
+// A map holds for any value of its two choices, so writing a place of it into the sheet keeps it. Any
+// other change clears it. After a stop, the rows that are finished stay.
+//
+// A map takes from tens of seconds to minutes, so it has a worker of its own: the feasible ranges and
+// the table errors do not wait for it. The worker ends when the map is cleared.
+//
+// Call once during component init (it registers $effect).
+
+import {
+  finds,
+  withParams,
+  type CharacterizedDevice,
+  type ChoiceMap,
+  type ConditionKey,
+  type ConditionRun,
+  type Settings,
+  type SheetDoc,
+  type SheetRefIndex,
+} from '@gmid/mostab-core';
+import { untrack } from 'svelte';
+import type { ErrorQuestion } from './errorHost.svelte';
+import { SheetEvaluator } from './sheetEvaluator.svelte';
+
+/** The names of the two choices, the one across first. */
+export type MapAxes = readonly [string, string];
+
+/** What a run of the sheet reads. */
+interface Inputs {
+  readonly doc: SheetDoc;
+  readonly keys: readonly ConditionKey[];
+  readonly base: ConditionKey | undefined;
+  readonly settings: Settings;
+  readonly primary: CharacterizedDevice | undefined;
+  readonly refs: SheetRefIndex;
+  /** The revision of the tables on the bench. */
+  readonly tables: string;
+}
+
+export interface MapHostOpts {
+  /** The answered run of the design. Undefined while there is none for the inputs as they are now, or
+   *  none whose verdict is decided. */
+  readonly question: () => ErrorQuestion | undefined;
+  readonly inputs: () => Inputs;
+  readonly axes: () => MapAxes | undefined;
+  /** The sheet as the designer wrote it, and how a changed one is stored. */
+  readonly sheet: () => SheetDoc;
+  readonly store: (doc: SheetDoc) => void;
+  readonly failed: (kind: 'map' | 'place', error: string) => void;
+  readonly answered: (kind: 'map' | 'place') => void;
+}
+
+export interface MapHost {
+  /** Whether a map can be calculated now. */
+  readonly ready: boolean;
+  /** The map as far as it is calculated. */
+  readonly map: ChoiceMap | undefined;
+  /** The sheet that it was calculated for. */
+  readonly doc: SheetDoc | undefined;
+  readonly running: boolean;
+  draw(): void;
+  stop(): void;
+  /** The runs of the design at a place, where it was the last one calculated. */
+  runsAt(x: number, y: number): readonly ConditionRun[] | undefined;
+  /** Calculate the design at a place, and then call `done`. A later call replaces one that runs. */
+  calculate(x: number, y: number, done?: () => void): void;
+  /** Write the two values of a place into the sheet. A choice that was found is typed from then on. */
+  use(x: number, y: number): void;
+  /** The place that was written last, while the sheet still has it. */
+  readonly used: { readonly x: number; readonly y: number } | undefined;
+  /** Put back what the sheet had before that. */
+  undo(): void;
+}
+
+/** What a map belongs to. */
+interface Subject {
+  readonly inputs: string;
+  /** The range typed for each choice that is given to the search. */
+  readonly ranges: readonly (string | undefined)[];
+  readonly on: readonly unknown[];
+}
+
+function subjectOf({ doc, keys, base, settings, primary, refs, tables }: Inputs, axes: MapAxes) {
+  const values = Object.fromEntries([
+    ...doc.params.filter(finds).map((p) => [p.name, p.found?.value ?? p.value] as const),
+    ...axes.map((name) => [name, 0] as const),
+  ]);
+  const range = (name: string): string | undefined => {
+    const p = doc.params.find((q) => q.name === name);
+    return p && finds(p) ? JSON.stringify(p.range ?? null) : undefined;
+  };
+  return {
+    inputs: JSON.stringify([axes, withParams(doc, values), keys, base, settings]),
+    ranges: axes.map(range),
+    on: [primary, refs, tables],
+  } satisfies Subject;
+}
+
+/** Whether a map of `was` is one of `now`. A choice that was found and is typed now keeps its map. */
+const holdsFor = (was: Subject, now: Subject | undefined): boolean =>
+  now !== undefined &&
+  was.inputs === now.inputs &&
+  was.on.every((v, i) => v === now.on[i]) &&
+  now.ranges.every((r, i) => r === undefined || r === was.ranges[i]);
+
+interface Drawn {
+  readonly subject: Subject;
+  readonly question: ErrorQuestion;
+  readonly axes: MapAxes;
+}
+
+export function mapHost(o: MapHostOpts): MapHost {
+  const evaluator = new SheetEvaluator('job');
+  $effect(() => () => evaluator.dispose());
+
+  const question = $derived(o.question());
+  const axes = $derived(o.axes());
+  const subject = $derived(axes && subjectOf(o.inputs(), axes));
+
+  let drawn = $state.raw<Drawn>();
+  let map = $state.raw<ChoiceMap>();
+  let running = $state(false);
+  let last = $state.raw<{ x: number; y: number; runs: readonly ConditionRun[] }>();
+  let written = $state.raw<{ from: SheetDoc; axes: MapAxes; x: number; y: number }>();
+  /** An edit since, or another pair of choices, ends the offer to undo. */
+  const used = $derived.by(() => {
+    if (!written || written.axes.join() !== axes?.join()) return undefined;
+    const { x, y } = written;
+    const has = (name: string, v: number): boolean =>
+      o.sheet().params.find((p) => p.name === name)?.value === v;
+    return has(written.axes[0], x) && has(written.axes[1], y) ? written : undefined;
+  });
+  const holds = $derived(drawn !== undefined && holdsFor(drawn.subject, subject));
+
+  const stop = (): void => {
+    evaluator.cancel('map');
+    o.answered('map');
+    running = false;
+  };
+  $effect(() => {
+    if (holds) return;
+    untrack(() => {
+      if (!drawn) return;
+      stop();
+      evaluator.cancel('place');
+      evaluator.release();
+      drawn = map = last = undefined;
+    });
+  });
+
+  return {
+    get ready() {
+      return question !== undefined && axes !== undefined;
+    },
+    get map() {
+      return holds ? map : undefined;
+    },
+    get doc() {
+      return holds ? drawn?.question.job.doc : undefined;
+    },
+    get running() {
+      return holds && running;
+    },
+    draw: () => {
+      if (!question || !axes || !subject) return;
+      const { bench, primary, refs, job } = question;
+      drawn = { subject, question, axes };
+      map = last = undefined;
+      running = true;
+      o.answered('map');
+      evaluator.request<'map'>(
+        { ...job, kind: 'map', param: axes[0], param2: axes[1] },
+        { bench, primary, refs, onProgress: (m) => (map = m) },
+        (m) => {
+          map = m;
+          running = false;
+        },
+        (e) => {
+          running = false;
+          o.failed('map', e);
+        },
+      );
+    },
+    stop,
+    runsAt: (x, y) => (last?.x === x && last.y === y ? last.runs : undefined),
+    calculate: (x, y, done) => {
+      if (!drawn || running) return;
+      if (last?.x === x && last.y === y) return done?.();
+      const { question: q, axes: names } = drawn;
+      evaluator.request<'place'>(
+        {
+          ...q.job,
+          kind: 'place',
+          doc: withParams(q.job.doc, { [names[0]]: x, [names[1]]: y }),
+        },
+        { bench: q.bench, primary: q.primary, refs: q.refs },
+        (runs) => {
+          o.answered('place');
+          last = { x, y, runs };
+          done?.();
+        },
+        (e) => o.failed('place', e),
+      );
+    },
+    use: (x, y) => {
+      if (!axes) return;
+      const from = o.sheet();
+      written = { from, axes, x, y };
+      o.store(withParams(from, { [axes[0]]: x, [axes[1]]: y }));
+    },
+    get used() {
+      return used;
+    },
+    undo: () => {
+      if (used) {
+        const { params, findOrder } = used.from;
+        const sheet = o.sheet();
+        o.store({
+          ...sheet,
+          params: sheet.params.map((p) =>
+            used.axes.includes(p.name) ? (params.find((q) => q.name === p.name) ?? p) : p,
+          ),
+          ...(findOrder ? { findOrder } : {}),
+        });
+      }
+      written = undefined;
+    },
+  };
+}

@@ -150,29 +150,15 @@ test('a group that did not settle offers the simplification that separates it, w
   await expect(sp.locator('[data-sheet-simplification]')).toHaveValue('bare');
 });
 
-test('an undetermined map cell set as the design says why in the verdict line', async ({
+test('a group that does not settle says why in the verdict line, and has no map', async ({
   page,
 }) => {
-  // The same construction: every cell's group does not settle, so every cell is undetermined.
-  test.setTimeout(240_000);
+  // The same construction: the group of the sheet does not settle in one search each.
   await page.addInitScript(() =>
     localStorage.setItem('gmid.solver', JSON.stringify({ solveSweeps: 1 })),
   );
   const sp = await onSheet(page, /undetermined/, CASCODE_COMP);
-  await sheetTab(sp, 'sweep');
-  await sp.locator('.swsel select').selectOption('gm_id_in');
-  await sp.locator('.swsel2 select').selectOption('L_in');
-  const cells = sp.locator('[data-sweep-map] .smapc');
-  await expect(cells).toHaveAttribute('data-map-verdicts', /^undetermined:\d+$/, {
-    timeout: 180_000,
-  });
-  await cells.click({ position: { x: 4, y: 4 } });
-  await expect(sp.locator('[data-map-set]')).toContainText(
-    'Set from the map: gm/ID of in\u00a0=\u00a0',
-  );
-  // The reason is in the verdict line itself, not only under the pointer.
-  await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'undetermined');
-  // In one sentence naming the pair, without the engine's own "the verdict is" lead.
+  // The reason is in the verdict line itself, in one sentence that names the group.
   await expect(sp.locator('[data-verdict-reason] .slead')).toHaveText(
     'Undetermined at tt: V_tail, out_share and V_casco read each other, and the engine could not settle them.',
     { timeout: 60_000 },
@@ -182,4 +168,11 @@ test('an undetermined map cell set as the design says why in the verdict line', 
     'The engine searched each of them once, and they still moved.',
   );
   await expect(sp.locator('[data-verdict-reason]')).not.toContainText('The verdict is');
+
+  // A map says where the verdict changes, so it waits for one.
+  await sheetTab(sp, 'sweep');
+  await sp.locator('.swsel select').selectOption('gm_id_in');
+  await sp.locator('.swsel2 select').selectOption('L_in');
+  await expect(sp.locator('[data-no-map]')).toBeVisible();
+  await expect(sp.locator('[data-map-plot]')).toHaveCount(0);
 });

@@ -8,6 +8,7 @@ export * from './lengths';
 export { feasibleRange, searchedRanges, type FeasibleRange, type RangeEnd } from './range';
 export {
   choiceMap,
+  roomAt,
   type ChoiceMap,
   type MapAxis,
   type MapDesign,

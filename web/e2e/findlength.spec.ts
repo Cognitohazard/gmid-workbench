@@ -4,7 +4,7 @@
 // back from the search. The numbers are the synthetic device's.
 
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { addSheet, loadDemo, loadDemoPair, pickSheet, sheetTab } from './helpers';
+import { addSheet, drawMap, loadDemo, loadDemoPair, pickSheet, sheetTab } from './helpers';
 
 const value = (sp: Locator, name: string) => sp.locator(`.svar[data-param="${name}"] .num`);
 const list = (sp: Locator, name: string) => sp.locator(`[data-prefer="${name}"]`);
@@ -254,7 +254,7 @@ test('two lengths are found one after the other, in the order the designer sets'
   await expect(why.locator('[data-find-start]')).toHaveCount(0);
 });
 
-test('a sweep and a map say at which found length they are', async ({ page }) => {
+test('a sweep says at which found length it is', async ({ page }) => {
   const sp = await ota(page);
   await list(sp, 'L_ld').selectOption('min');
   await expect(line(sp, 'L_ld')).toContainText('offset sets it');
@@ -290,15 +290,15 @@ test('a click on the map types a length that was found, and undo gives it back t
   await expect(line(sp, 'L')).toContainText('why');
   const found = await value(sp, 'L').inputValue();
 
-  await sheetTab(sp, 'sweep');
-  await sp.locator('.swsel select').selectOption('gm_id');
-  await sp.locator('.swsel2 select').selectOption('L');
-  const cells = sp.locator('[data-sweep-map] .smapc');
-  await expect(cells).toBeVisible({ timeout: 30_000 });
-  const box = (await cells.boundingBox())!;
-  await cells.click({ position: { x: box.width - 4, y: box.height - 4 } });
+  const map = await drawMap(sp, 'gm_id', 'L');
+  // The map moves the length itself, so it keeps no length that was found.
+  await expect(sp.locator('[data-kept-lengths]:visible')).toHaveCount(0);
+  const plot = map.locator('[data-map-plot]');
+  const box = (await plot.boundingBox())!;
+  await plot.click({ position: { x: box.width - 4, y: box.height - 4 } });
   await expect(list(sp, 'L')).toHaveValue('');
   await sp.locator('[data-map-set] button', { hasText: 'undo' }).click();
   await expect(list(sp, 'L')).toHaveValue('max');
   await expect(value(sp, 'L')).toHaveValue(found);
+  await expect(map.locator('[data-map-clear]')).toHaveCount(1);
 });

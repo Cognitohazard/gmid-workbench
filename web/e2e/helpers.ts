@@ -115,6 +115,16 @@ export async function sheetTab(
   await expect(button).toHaveAttribute('aria-selected', 'true');
 }
 
+/** Pick two choices in the Sweep tab, draw their map, and wait until each row is calculated. */
+export async function drawMap(panel: Locator, across: string, up: string) {
+  await sheetTab(panel, 'sweep');
+  await panel.locator('.swsel select').selectOption(across);
+  await panel.locator('.swsel2 select').selectOption(up);
+  await panel.locator('[data-draw-map]').click();
+  await expect(panel.locator('[data-draw-map]')).toHaveCount(0, { timeout: 120_000 });
+  return panel.locator('[data-choice-map]');
+}
+
 // Below a panel width of 64 rem, the Design tab shows one column at a time. Show the design
 // column or the result column.
 export async function sheetSide(panel: Locator, side: 'design' | 'result') {

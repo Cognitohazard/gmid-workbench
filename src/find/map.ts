@@ -34,6 +34,8 @@ export interface MapAxis {
   readonly name: string;
   /** The values that were searched. Absent where nothing gives the choice a range. */
   readonly searched?: SearchedRange;
+  /** The step that a length can be drawn in, where the choice is one [m]. */
+  readonly grid?: number;
   /** Why the range holds no value. */
   readonly none?: NoValue;
 }
@@ -118,7 +120,7 @@ export interface ChoiceMap {
 }
 
 export interface MapOptions extends Pick<RunOptions, 'settings'> {
-  /** Called with the map so far, each time a further row is done. */
+  /** Called with the map so far: before the first row, and each time a further row is done. */
   readonly onRow?: (map: ChoiceMap) => void;
 }
 
@@ -142,8 +144,37 @@ function placesOf(
 
 const axisOf = (name: string, place: Place | NoValue | undefined): MapAxis => ({
   name,
-  ...(!place ? {} : 'why' in place ? { none: place } : { searched: searchedIn(place) }),
+  ...(!place
+    ? {}
+    : 'why' in place
+      ? { none: place }
+      : { searched: searchedIn(place), ...(place.length ? { grid: place.length.grid } : {}) }),
 });
+
+/** The clear part of a map, where both choices are above zero, so that a ratio of them has a meaning. */
+function clearPartOf({ x, y, rows }: Pick<ChoiceMap, 'x' | 'y' | 'rows'>): ClearPart | undefined {
+  const [across, up] = [x.searched, y.searched];
+  if (!across || !up || !(across.lo > 0) || !(up.lo > 0)) return undefined;
+  return new ClearPart(
+    rows.map((r) => ({ x: r.x, pieces: r.pieces.map(spanOf) })),
+    readsOn(across.scale),
+    readsOn(up.scale),
+  );
+}
+
+/** The ratio by which both choices can move around a design at the same time, in any combination,
+ *  before a requirement fails: 1.14 is 14 % up and down. It is read from the rows of `map`, so it is 1
+ *  where the design is not in the clear part. Undefined where a value is not above zero, and outside the
+ *  map. */
+export function roomAt(
+  map: Pick<ChoiceMap, 'x' | 'y' | 'rows'>,
+  x: number,
+  y: number,
+): number | undefined {
+  const inside = ({ searched }: MapAxis, v: number): boolean =>
+    searched !== undefined && v >= searched.lo && v <= searched.hi;
+  return inside(map.x, x) && inside(map.y, y) ? clearPartOf(map)?.around(x, y) : undefined;
+}
 
 /** Whether the map can move a param: a choice, or any other param with a range that a sweep walks. */
 const movable = (doc: SheetDoc, name: string): SheetVar | undefined => {
@@ -250,6 +281,7 @@ class Mapping {
     });
 
   run(): ChoiceMap {
+    this.onRow?.(this.#map());
     const [x, y] = this.params.map((p) => p.value);
     if (Number.isFinite(x) && Number.isFinite(y)) this.#typed = this.#design(x, y);
     // Outwards from the design that the sheet has, so its surroundings come first.
@@ -262,10 +294,13 @@ class Mapping {
 
     const best = this.#best(this.#sorted());
     const smallest = best && this.#design(best.x, best.y);
-    const clear = this.#clearPart();
+    const area = { ...this.#axes(), rows: this.#sorted().map((r) => r.row) };
+    const clear = clearPartOf(area);
     const roomiest = clear && this.#roomiest(clear);
-    const withRoom = (d: MapDesign): MapDesign =>
-      d.by || !clear || !this.#within(d) ? d : { ...d, room: clear.around(d.x, d.y) };
+    const withRoom = (d: MapDesign): MapDesign => {
+      const room = d.by ? undefined : roomAt(area, d.x, d.y);
+      return room === undefined ? d : { ...d, room };
+    };
     const map = this.#map(true);
     return {
       ...map,
@@ -407,19 +442,6 @@ class Mapping {
   #pairs = (): MapPair[] =>
     this.#readings.tried().map(({ values, state }) => ({ ...this.#pair(values), state }));
 
-  #within = (d: MapDesign): boolean =>
-    [d.x, d.y].every((v, i) => {
-      const { lo, hi } = searchedIn(this.places[i]);
-      return v >= lo && v <= hi;
-    });
-
-  /** The clear part, where both choices are above zero, so that a ratio of them has a meaning. */
-  #clearPart(): ClearPart | undefined {
-    if (this.places.some((p) => !(searchedIn(p).lo > 0))) return undefined;
-    const rows = this.#sorted().map(({ row }) => ({ x: row.x, pieces: row.pieces.map(spanOf) }));
-    return new ClearPart(rows, readsOn(this.places[0].scale), readsOn(this.places[1].scale));
-  }
-
   /** The design with the most room. The rows give it, and its four corners are then asked at every
    *  point: it has the room at which all of them pass. */
   #roomiest(clear: ClearPart): MapDesign | undefined {
@@ -438,9 +460,13 @@ class Mapping {
     return undefined;
   }
 
+  #axes(): Pick<ChoiceMap, 'x' | 'y'> {
+    const [x, y] = this.places.map((p, i) => axisOf(this.params[i].name, p));
+    return { x, y };
+  }
+
   /** The map so far, with what ends each stretch to its sides once it is `finished`. */
   #map(finished = false): ChoiceMap {
-    const [x, y] = this.places.map((p, i) => axisOf(this.params[i].name, p));
     const rows = this.#sorted().map((r) => r.row);
     const withSides = (row: MapRow, i: number): MapRow => ({
       ...row,
@@ -458,8 +484,7 @@ class Mapping {
     };
     const area = span(clear.map((p) => p.area)).span;
     return {
-      x,
-      y,
+      ...this.#axes(),
       rows: drawn,
       rowsLeft: finished ? 0 : this.#left(),
       pairs,

@@ -6,6 +6,7 @@
 // No DOM and no Svelte: the worker bundle imports this file.
 
 import {
+  choiceMap,
   devicePropertySensitivities,
   feasibleRange,
   foundFor,
@@ -18,11 +19,11 @@ import {
   sheetSensitivities,
   sweepAtCondition,
   sweepSheet,
-  sweepSheet2,
   tableAt,
   tableErrorDevice,
   tableErrors,
   type CharacterizedDevice,
+  type ChoiceMap,
   type ConditionKey,
   type ConditionRun,
   type ConditionSweep,
@@ -40,7 +41,6 @@ import {
   type SheetRefHit,
   type SheetRefIndex,
   type SheetSensitivity,
-  type SheetSweep2,
   type SearchedRange,
   type PropertySensitivities,
   type TableErrorOf,
@@ -63,8 +63,9 @@ interface RunJob<K> {
  *  - `findwhy`: the same lengths with all their reasons, which cost more evaluations;
  *  - `sweep`: the 1-D margin chart at one condition — the design sized there at every sample, or,
  *    given a different `base`, sized at `base` and held there (`sweepAtCondition`);
- *  - `sweep2`: the 2-D feasibility map at one condition — like `sweep`, it checks the operating
- *    range only when `range` says so (the panel's switch, off by default);
+ *  - `map`: the map of two choices at the conditions of a run (`choiceMap`);
+ *  - `place`: one design of that map at the same conditions, through `runConditions`. Its sheet has the
+ *    two values typed;
  *  - `sens`: how each check and each result moves with each choice of the designer, at one condition
  *    (`sheetSensitivities`);
  *  - `searched`: where the feasible range of each choice is looked for, at the conditions of the run
@@ -87,6 +88,8 @@ export type SheetJob =
   | RunJob<'findwhy'>
   | RunJob<'searched'>
   | (RunJob<'feasible'> & { param: string })
+  | (RunJob<'map'> & { param: string; param2: string })
+  | RunJob<'place'>
   | {
       kind: 'sweep';
       doc: SheetDoc;
@@ -97,19 +100,6 @@ export type SheetJob =
       /** Whether each sample is also asked at every point of the operating range. */
       range: 'checked' | 'not-checked';
       settings: Settings;
-    }
-  | {
-      kind: 'sweep2';
-      doc: SheetDoc;
-      param: string;
-      param2: string;
-      at: ConditionKey;
-      points: number;
-      /** Whether each cell is also asked at every point of the operating range. */
-      range: 'checked' | 'not-checked';
-      settings: Settings;
-      /** One of the sheet's equations to keep at every cell (Sweep2Options.value). */
-      value?: string;
     }
   | {
       kind: 'sens';
@@ -156,13 +146,14 @@ export function jobConditions(job: SheetJob): ConditionKey[] {
     case 'findwhy':
     case 'searched':
     case 'feasible':
+    case 'map':
+    case 'place':
       return job.base ? [...job.keys, job.base] : [...job.keys];
     case 'sweep':
     case 'errors':
     case 'errordevice':
     case 'inputrange':
       return job.base ? [job.at, job.base] : [job.at];
-    case 'sweep2':
     case 'sens':
     case 'props':
       return [job.at];
@@ -176,14 +167,24 @@ export interface JobResults {
   findwhy: FindResult;
   searched: Map<string, SearchedRange | undefined>;
   feasible: FeasibleRange;
+  map: ChoiceMap;
+  place: ConditionRun[];
   sweep: ConditionSweep | null;
-  sweep2: SheetSweep2 | null;
   sens: SheetSensitivity[] | null;
   props: PropertySensitivities | null;
   errors: PointTableErrors[];
   errordevice: ReadBetween | undefined;
   inputrange: InputRange[];
 }
+
+/** What a job says while it runs: a search, each length that it evaluates, and a map, what it holds
+ *  after each row. */
+export interface JobSteps {
+  find: FindProgress;
+  findwhy: FindProgress;
+  map: ChoiceMap;
+}
+export type JobStep = JobSteps[keyof JobSteps];
 
 /** Everything a job reads besides itself: the device the panel belongs to, how a sheet's device
  *  binding is matched to a device, and the sheet library references resolve against. */
@@ -199,12 +200,12 @@ export interface JobBench {
  *  they reuse every length that it evaluated. */
 let searched: LengthsSearch | undefined;
 
-/** Run one job. Never throws on a well-formed job: the core calls it makes do not. `onProgress` hears
- *  of each length that a search evaluates. */
+/** Run one job. Never throws on a well-formed job: the core calls it makes do not. `onStep` hears what
+ *  the job says while it runs. */
 export function runJob(
   job: SheetJob,
   { primary, deviceOf, refs, runs }: JobBench,
-  onProgress?: (p: FindProgress) => void,
+  onStep?: (step: JobStep) => void,
 ): JobResults[JobKind] {
   const at = (key: ConditionKey): DeviceTable | undefined => tableAt(primary, key);
   const { settings } = job;
@@ -219,7 +220,7 @@ export function runJob(
     case 'findwhy': {
       const asked = [job.doc, primary, job.keys, deviceOf, refs, job.base] as const;
       if (job.kind === 'find' || searched?.result.for !== foundFor(...asked, { settings }))
-        searched = searchLengths(...asked, { settings, onProgress });
+        searched = searchLengths(...asked, { settings, onProgress: onStep });
       return job.kind === 'find' ? searched.result : searched.reasons();
     }
     case 'searched':
@@ -228,6 +229,19 @@ export function runJob(
       return feasibleRange(job.param, job.doc, primary, job.keys, deviceOf, refs, job.base, {
         settings,
       });
+    case 'map':
+      return choiceMap(
+        [job.param, job.param2],
+        job.doc,
+        primary,
+        job.keys,
+        deviceOf,
+        refs,
+        job.base,
+        { settings, onRow: onStep },
+      );
+    case 'place':
+      return runConditions(job.doc, primary, job.keys, deviceOf, refs, job.base, { settings });
     case 'sweep': {
       const t = at(job.at);
       if (!t) return null;
@@ -246,21 +260,6 @@ export function runJob(
         range: job.range,
       });
       return { ...sweep, key: job.at, base: job.at, design: 'sized' };
-    }
-    case 'sweep2': {
-      const t = at(job.at);
-      return t
-        ? sweepSheet2(
-            job.doc,
-            job.param,
-            job.param2,
-            t,
-            job.points,
-            projectingResolver(deviceOf, job.at),
-            undefined,
-            { settings, range: job.range, ...(job.value ? { value: job.value } : {}) },
-          )
-        : null;
     }
     case 'sens': {
       const t = at(job.at);
@@ -349,7 +348,7 @@ export type JobReply =
 /** What the worker says while job `id` runs, before its reply. */
 export interface JobProgress {
   id: number;
-  progress: FindProgress;
+  progress: JobStep;
 }
 
 /** The reply to job `id`: what `run` answers, or the error it threw. The one shape the worker and
