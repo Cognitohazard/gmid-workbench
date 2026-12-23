@@ -240,7 +240,7 @@
     {
       "name": "gm_id_cbn",
       "label": "gm/ID of cbn",
-      "value": 3.6,
+      "value": 3.3,
       "min": 2.5,
       "max": 12,
       "unit": "1/V",
@@ -248,9 +248,19 @@
       "note": "inversion level of the NMOS cascode bias diode. Its gate-source voltage is the NMOS cascodes' gate, so a lower gm/ID raises the gate and V_c under it, which gives the mirror more drain voltage and the output less swing"
     },
     {
+      "name": "L_cbn",
+      "label": "L of cbn",
+      "value": 2e-6,
+      "min": 0.18e-6,
+      "max": 2e-6,
+      "unit": "m",
+      "role": "choice",
+      "note": "length of the NMOS cascode bias diode. At a strong-inversion level a small current needs little width, and a long channel makes the diode wide enough to draw"
+    },
+    {
       "name": "I_cbn",
       "label": "current of cbn",
-      "value": 5e-6,
+      "value": 10e-6,
       "unit": "A",
       "role": "choice",
       "note": "the current the NMOS cascode bias diode is programmed to. A diode at a given inversion level sits at one gate-source voltage whatever its current, so this sets only its width",
@@ -259,12 +269,22 @@
     {
       "name": "gm_id_cbp",
       "label": "gm/ID of cbp",
-      "value": 3,
+      "value": 3.3,
       "min": 2.5,
       "max": 12,
       "unit": "1/V",
       "role": "choice",
       "note": "inversion level of the PMOS cascode bias diode. Its drop below the supply is the PMOS cascodes' gate, so a lower gm/ID lowers the gate and raises V_fold above it, which gives the pair more drain voltage and the folding sources less"
+    },
+    {
+      "name": "L_cbp",
+      "label": "L of cbp",
+      "value": 2e-6,
+      "min": 0.18e-6,
+      "max": 2e-6,
+      "unit": "m",
+      "role": "choice",
+      "note": "length of the PMOS cascode bias diode. At a strong-inversion level a small current needs little width, and a long channel makes the diode wide enough to draw"
     },
     {
       "name": "I_cbp",
@@ -365,13 +385,13 @@
     {
       "name": "cbn",
       "ref": "mirrors-bias/nmos-bias-reference",
-      "params": { "I_ref": "I_cbn", "L_ref": "L_casc", "gm_id_ref": "gm_id_cbn" },
+      "params": { "I_ref": "I_cbn", "L_ref": "L_cbn", "gm_id_ref": "gm_id_cbn" },
       "ports": { "vdd": "vdd", "vb": "vcn" }
     },
     {
       "name": "cbp",
       "ref": "mirrors-bias/pmos-bias-reference",
-      "params": { "VDD": "VDD", "I_ref": "I_cbp", "L_ref": "L_casc", "gm_id_ref": "gm_id_cbp" },
+      "params": { "VDD": "VDD", "I_ref": "I_cbp", "L_ref": "L_cbp", "gm_id_ref": "gm_id_cbp" },
       "ports": { "vdd": "vdd", "vb": "vcp" }
     },
     {

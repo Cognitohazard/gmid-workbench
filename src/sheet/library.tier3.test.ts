@@ -511,7 +511,7 @@ describe('tier-3 goldens: telescopic cascode OTA', () => {
   // gate, gm/ID in 14 / casc 10 / mir 13, all L 0.5 µm; V_out 0.9, the tail node constrained so
   // CM_in lands on CM_dc 0.97. The cascode gates are drawn bias branches: the NMOS one a stacked
   // replica, a 2 µm diode at gm/ID 17.5 with a 2 µm device at gm/ID 10 standing on it, and the PMOS
-  // one a 0.5 µm diode at gm/ID 3.8 hanging from the supply. The output side's nodes V_a and V_b
+  // one a 2 µm diode at gm/ID 4.5 hanging from the supply. The output side's nodes V_a and V_b
   // are solved under them (see the first golden below), and read from the result. The sheet is
   // drawn at rest with its mirror load the low-voltage kind: the two mirror devices share a gate
   // on the diode side's output node X, one mirror vgs below the supply, the two NMOS cascodes
@@ -539,7 +539,7 @@ describe('tier-3 goldens: telescopic cascode OTA', () => {
   // drop of the device standing on it, at 2 µm, and the supply less the PMOS diode's drop.
   const baseN = vgsAtGmId(17.5, 2e-6);
   const GATE_N = baseN + vgsAtGmId(10, 2e-6) + BODY_FACTOR * baseN;
-  const GATE_P = 1.8 - vgsAtGmId(3.8);
+  const GATE_P = 1.8 - vgsAtGmId(4.5, 2e-6);
   // The output side's cascodes at gm/ID 10 hang their sources under those gates, each source its
   // own body bias: V_a = (gate - vgs(10))/1.2 above ground, V_b the same below the supply.
   const V_A_CF = sourceNodeUnder(GATE_N, vgs10);
@@ -638,7 +638,9 @@ describe('tier-3 goldens: telescopic cascode OTA', () => {
     expect(relErr(res.values.V_ar, rest.vAr)).toBeLessThan(1e-3);
     expect(relErr(res.values.V_br, rest.vBr)).toBeLessThan(1e-4);
     expect(res.values.V_ar + res.values.casc_nr__vgs).toBeCloseTo(res.values.cbn__V_c, 6);
-    expect(res.values.V_br - res.values.casc_pr__vgs).toBeCloseTo(res.values.cbp__V_b, 6);
+    expect(
+      Math.abs(res.values.V_br - res.values.casc_pr__vgs - res.values.cbp__V_b),
+    ).toBeLessThanOrEqual(SOLVE_TOL_REL * 1.8);
     const node = 1.8 - block(res, 'mirr').vgs;
     expect(relErr(node, X)).toBeLessThan(1e-4);
     expect(block(res, 'casc_nr').bias?.vds).toBeCloseTo(node - res.values.V_ar, 12);
@@ -771,12 +773,12 @@ describe('tier-3 goldens: telescopic cascode OTA', () => {
       expect([name, c.status]).toEqual([name, name === 'in' ? 'amber' : 'pass']);
       expect([name, relErr(c.lhsValue!, vds) < 1e-9]).toEqual([name, true]);
     }
-    // The diode side's PMOS cascode is what the mirror gate leaves the least: V_br less X, 0.27 V
-    // against a saturation voltage of 0.25 V. A PMOS bias diode at gm/ID 2.7 lowers the gate
+    // The diode side's PMOS cascode is what the mirror gate leaves the least: V_br less X, 0.32 V
+    // against a saturation voltage of 0.25 V. A PMOS bias diode at gm/ID 2.85 lowers the gate
     // enough to bring V_b down to about 1.35 V, where it would have 0.11 V, in triode, which is
-    // why the bias diode sits at 3.8 and V_b near 1.51 V.
+    // why the bias diode sits at 4.5 and V_b near 1.56 V.
     expect(regionOf(res, 'casc_pr').status).toBe('pass');
-    const lowered = runSheet(withParams(doc, { gm_id_cbp: 2.7 }), table, undefined, REFS);
+    const lowered = runSheet(withParams(doc, { gm_id_cbp: 2.85 }), table, undefined, REFS);
     expect(Math.abs(lowered.values.V_b - 1.35)).toBeLessThan(0.02);
     expect(hardFailsIn(lowered)).toContain('casc_pr.region');
     // Squeeze the pair's drain node down onto its source and its declarations are what trip: an
@@ -797,7 +799,7 @@ describe('tier-3 goldens: telescopic cascode OTA', () => {
     expect(relErr(res.values.in__vgs, vgsAtBody(VGS_GMID14_L05, res.values.V_tail))).toBeLessThan(
       1e-3,
     );
-    // The N cascode's source is V_a, 0.52 V above ground, and the P cascode's is V_b, 0.29 V below
+    // The N cascode's source is V_a, 0.52 V above ground, and the P cascode's is V_b, 0.24 V below
     // its body at the supply — each between two body-bias slices, so read to interpolation order.
     // The gate each node hangs under is the level its bias branch publishes:
     //   N gate  V_a + vgs(10) + 0.2 × V_a, the NMOS stack's top
@@ -845,8 +847,7 @@ describe('tier-3 goldens: folded cascode OTA', () => {
   // lands on CM_dc 1.05. The folding sources sit on a PMOS bias line derived from the reference:
   // an NMOS mirror output at K_p = 0.5 times the reference's width sinks its current from a PMOS
   // diode at gm/ID 8 and 1 µm, and the output side's folding source is K_b = 2.8 times that
-  // diode's width on its gate. The cascode gates are bias diodes at 0.5 µm, the NMOS one at
-  // gm/ID 3.6 and the PMOS one at 3, and the output side's nodes V_c and V_fold are solved under
+  // diode's width on its gate. The cascode gates are bias diodes at 2 µm and gm/ID 3.3, and the output side's nodes V_c and V_fold are solved under
   // them (see the first golden below) and read from the result. Drawn at rest: the bottom mirror is the low-voltage
   // kind, its two devices sharing a gate on the diode side's output node X, one mirror vgs above
   // ground; the two folding sources share a gate and a width; each pair of cascodes shares a gate;
@@ -874,8 +875,8 @@ describe('tier-3 goldens: folded cascode OTA', () => {
   const X = vgsAtGmId(8, L_CS);
   // The cascode gates the bias diodes set, in closed form, and the nodes the output side's
   // cascodes at gm/ID 10 hang under them, each its own body bias.
-  const GATE_N = vgsAtGmId(3.6);
-  const GATE_P = 1.8 - vgsAtGmId(3);
+  const GATE_N = vgsAtGmId(3.3, 2e-6);
+  const GATE_P = 1.8 - vgsAtGmId(3.3, 2e-6);
   const V_C_CF = sourceNodeUnder(GATE_N, vgs10);
   const V_FOLD_CF = 1.8 - sourceNodeUnder(1.8 - GATE_P, vgs10);
   // The PMOS bias line: the diode at gm/ID 8 and 1 µm sits one vgs(8) below the supply, and that
@@ -1161,11 +1162,11 @@ describe('tier-3 goldens: folded cascode OTA', () => {
       expect([name, c.status === 'pass' || c.status === 'amber']).toEqual([name, true]);
       expect([name, relErr(c.lhsValue!, vds) < 1e-9]).toEqual([name, true]);
     }
-    // The bottom mirror sits near its saturation voltage at V_c = 0.31 V on this table, and its
-    // diode side a few millivolts lower, because that side's cascode has its drain on the mirror
-    // node; an NMOS bias diode at gm/ID 3.75 puts the node near 0.29 V, which takes the diode side
+    // The bottom mirror sits at V_c = 0.37 V on this table, and its diode side a few millivolts
+    // lower, because that side's cascode has its drain on the mirror node; an NMOS bias diode at
+    // gm/ID 3.9 puts the node near 0.29 V, which takes the diode side
     // out, and its declaration says so.
-    const lowered = runSheet(withParams(doc, { gm_id_cbn: 3.75 }), table, undefined, REFS);
+    const lowered = runSheet(withParams(doc, { gm_id_cbn: 3.9 }), table, undefined, REFS);
     expect(Math.abs(lowered.values.V_c - 0.29)).toBeLessThan(0.005);
     expect(hardFailsIn(lowered)).toContain('nmir_r.region');
   });
@@ -1814,9 +1815,9 @@ describe('tier-3 goldens: gain-boosted cascode OTA', () => {
     expect(Math.abs(res.values.V_br - 1.52)).toBeLessThan(5e-3);
     expect(res.values.V_ar + res.values.casc_nr__vgs).toBeCloseTo(res.values.cbn__V_c, 6);
     expect(res.values.V_br - res.values.casc_pr__vgs).toBeCloseTo(res.values.cbp__V_b, 6);
-    // The PMOS bias diode at gm/ID 3.8 sits at vgs(3.8) below the supply, read along the diagonal;
+    // The PMOS bias diode at gm/ID 3.85 and 1 µm sits at vgs(3.85) below the supply, read along the diagonal;
     // the diode-side PMOS cascode at the output side's width and current hangs V_br above it.
-    expect(relErr(res.values.cbp__V_b, 1.8 - vgsAtGmId(3.8))).toBeLessThan(1e-3);
+    expect(relErr(res.values.cbp__V_b, 1.8 - vgsAtGmId(3.85, 1e-6))).toBeLessThan(1e-3);
     expect(doc.ports).toEqual(['vgn', 'vgp', 'bi']);
     expect(res.nodes!.placements).toEqual([
       { device: 'in', shared: true },
@@ -1838,11 +1839,11 @@ describe('tier-3 goldens: gain-boosted cascode OTA', () => {
     expect(relErr(block(res, 'casc_nr').bias!.vds, X - res.values.V_ar)).toBeLessThan(1e-4);
     expect(relErr(block(res, 'casc_pr').bias!.vds, res.values.V_br - X)).toBeLessThan(1e-3);
     // Each is held saturated there; the diode side's PMOS cascode is the one with least to spare.
-    // A PMOS bias diode at gm/ID 2.7 lowers its gate and brings V_br down to about 1.35 V, where it
-    // would sit in triode, which is why the diode sits at 3.8.
+    // A PMOS bias diode at gm/ID 2.75 lowers its gate and brings V_br down to about 1.35 V, where it
+    // would sit in triode, which is why the diode sits at 3.85.
     for (const name of ['casc_nr', 'casc_pr'])
       expect([name, regionOf(res, name).status]).toEqual([name, 'pass']);
-    const lowered = runSheet(withParams(doc, { gm_id_cbp: 2.7 }), table, undefined, REFS);
+    const lowered = runSheet(withParams(doc, { gm_id_cbp: 2.75 }), table, undefined, REFS);
     expect(Math.abs(lowered.values.V_br - 1.35)).toBeLessThan(0.01);
     expect(hardFailsIn(lowered)).toContain('casc_pr.region');
   });

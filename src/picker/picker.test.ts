@@ -396,7 +396,7 @@ describe('the search', () => {
     expect(c.limit).toBe('evaluations');
     expect(c.budget.evalBudget).toBe(20);
     expect(c.budget.msBudget).toBeGreaterThan(0);
-    expect(c.evals).toBe(16);
+    expect(c.evals).toBe(18);
     expect(c.evals).toBeLessThanOrEqual(c.budget.evalBudget);
     // No clock was supplied, so the wall-clock cap was never in play and must not be reported
     // as if it had been.
@@ -412,8 +412,8 @@ describe('the search', () => {
     );
   });
 
-  // A budget too small to rank must still buy the search something. Ranking a 7-knob sheet
-  // reserves 15 evaluations; a scan costs 7. At a budget of 8 the ranking cannot be afforded,
+  // A budget too small to rank must still buy the search something. Ranking an 8-knob sheet
+  // reserves 17 evaluations; a scan costs 7. At a budget of 8 the ranking cannot be afforded,
   // and the search falls back to scanning unranked rather than giving up — which is the common
   // case on a real PDK table, where one evaluation costs ~180 ms and a wall-clock budget buys
   // a scan but not a ranking.
@@ -505,8 +505,8 @@ describe('the search', () => {
     // Where each search stopped is a SEARCH OUTCOME, recorded rather than derived by hand. What
     // each number is the margin OF is checked beside it: the sheet evaluated by itself at the
     // knobs that cut left standing binds on the same check by the same amount.
-    expect(tight.worstMargin?.marginPct).toBeCloseTo(-1.3143, 3);
-    expect(looser.worstMargin?.marginPct).toBeCloseTo(-1.0143, 3);
+    expect(tight.worstMargin?.marginPct).toBeCloseTo(-1.2972, 3);
+    expect(looser.worstMargin?.marginPct).toBeCloseTo(-0.9989, 3);
     for (const [c, at] of [
       [tight, "With the sheet's own choices"],
       [looser, 'There'],
