@@ -375,7 +375,7 @@ describe('the search', () => {
       undefined,
       REFS,
     );
-    expect(hand.feasible).toBe(true);
+    expect(hand.verdict?.verdict).toBe('feasible');
     expect(bindingCheck(hand)).toBeUndefined();
   });
 
@@ -601,8 +601,8 @@ describe('the search', () => {
   it('closes a sheet that is feasible where it is sized, whatever its range ends say', () => {
     const f = 'otas/current-mirror-ota.json';
     const own = runSheet(sheet(f), table, undefined, REFS);
-    expect(own.feasible).toBe(true);
-    expect(own.complies).toBe(false);
+    expect(own.verdict?.verdict).toBe('feasible');
+    expect(own.rangeEnds?.map((e) => e.verdict?.verdict)).toEqual(['compliant', 'undetermined']);
     const c = pick(f, ownTargets(f));
     expect(c.verdict).toBe('closed');
     expect(c.bindingCheck).toBeUndefined();

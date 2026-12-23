@@ -103,7 +103,7 @@ a short phrase, such as `gain sets it`. For example, a table error shows as `± 
 value, and no sentence says that the value may be wrong. Write a full sentence only for these
 things, and keep it short:
 
-- the verdict, and the answer that a chart or a map gives
+- the answer that a chart or a map gives
 - the reason why a result is undetermined or not calculated, which opens from `why` in a table cell
 - a proof that no design exists
 - a finding that the designer must fix, with the item, what is wrong with it and the fix
@@ -181,7 +181,8 @@ with its meaning, in the same pull request.
 
 4. **Hatching means that no number exists in that place, and dots mark a failure.** The margin chart
    hatches each span that the engine did not calculate, so a gap never looks like a margin. The bar
-   of a found length hatches the lengths that the search did not try. On a map, a cross-hatch marks a proof that no design exists, so that cell holds no design. Dots in the
+   of a found length hatches the lengths that the search did not try. The bar of the input range
+   hatches the part past the end of a table. On a map, a cross-hatch marks a proof that no design exists, so that cell holds no design. Dots in the
    `--fail` colour mark a non-compliant cell on a map, and the band below 0 under the physical
    limits on the margin chart. This serves motivation 1.
 
@@ -380,6 +381,46 @@ can tell them apart without colour:
   open question and not a warning.
 - `.v-none` shows — for a result that the engine did not calculate.
 
+### The input range
+
+The input range is a row of Physical limits, directly below the saturation of the transistors, on a
+sheet that has an [input common-mode voltage](sheet-format.md#input-range). It gives the voltages at which every
+transistor stays in saturation, for example `0.958 to 1.395 V / 1 to 1.25 V  +42 mV`. The second
+range is the one that the sheet asks for. The margin is the smaller distance between their ends. The
+row is a result and not a check, so it has no part in the verdict and in the counts of checks.
+
+The second line of the row is a bar from ground to the supply (`InputRangeBar.svelte`). It has the
+marks of the [bar of a found length](#a-length-found-from-the-requirements), which both bars take
+from `BarTrack.svelte`:
+
+- The clear part is the input range. In the grey part a transistor is out of saturation.
+- The hatched part was not calculated, because a table ends there or because the design gives no
+  answer.
+- A bracket is an end of the range. The name of the transistor that sets it stands outside the
+  bracket, and a click on the name opens the card of the transistor.
+- The line with two ends is the range that the sheet asks for.
+- The open diamond is the input voltage that the designer typed. A filled diamond marks only a value
+  that the app found.
+
+These rules hold for the row:
+
+- ✓ and ✗ say whether the range that the sheet asks for lies inside the input range. Over several
+  conditions they follow the worst one, and the second line names it, for example
+  `worst −30 mV at ss · −40 °C`.
+- An end that no transistor sets has no bracket. The word at that end of the bar is `ground` or
+  `supply`.
+- The end of a table is not an end of the circuit. The value then reads `≥ 1.775 V`, and the word on
+  the bar is `table`. When the sheet asks for more than the table holds, the row has no mark. Its
+  margin reads `not calculated`, and `why` names the end of the table.
+- When the two ends cross, no input voltage was found that works. The value reads `none found`, and
+  the whole bar is grey.
+- A sheet that asks for no range shows the input range alone, with no mark and no margin.
+- A check that compares the input voltage with an end of the range asked for has no row while it
+  holds, because the bar shows the same. When it fails, its row shows.
+- A name with no room outside its bracket goes on a line above the bar.
+- The row comes after the numbers, from the second worker of the panel (`inputRangeHost.svelte.ts`).
+  After an edit the old range stays in grey, with no mark, until the new one is known.
+
 ### The table error
 
 A device is usually read between two stored points of its table, so a number can be off by a small
@@ -427,8 +468,8 @@ table say it the same way. The margin has enough digits to read as the smaller o
 not rounded to 2 % beside an error of 1.7 % (`withinTexts`). A check that passes this way reads `!`, as
 a near miss does. The verdict and the ✗ of a check that fails stay the same.
 
-The marks come after the numbers, because an estimate can take seconds. It runs in a worker of its
-own, so it never delays a result (`errorHost.svelte.ts`). These rules hold during that time:
+The marks come after the numbers, because an estimate can take seconds. It runs in the second worker
+of the panel, so it never delays a result (`errorHost.svelte.ts`). These rules hold during that time:
 
 - A change of any input removes every mark, every open reason and every line about a margin at once.
   An old mark never stays beside a new number.
@@ -445,6 +486,18 @@ not a data-quality warning, because the table is valid.
 The estimate for one transistor takes milliseconds, so the marks of the Sizer come with the result.
 Each field has a column beside it for the control that releases it or for its mark. The operating
 points also keep room for the marks, so every value stays in its column when they arrive.
+
+### Units that do not agree
+
+If the units of an expression do not agree, the warnings of the sheet show one line. It names the
+entry and the two units, for example `p_out is in S, declared Hz`. It gives no fix, because either
+the expression or the declared unit can be wrong. It ends without a full stop, and names have
+subscripts, as in the rows. One fault gives one line, so an equation that reads the faulty one gets
+none.
+
+A missing unit is not a fault. One line in the notes covers the whole sheet, for example `CL has no
+unit · p_out, SR and component CL not checked`. It names at most three entries and then the count of
+the others. [Units](sheet-format.md#units-unit) says what the check compares.
 
 ### The sheet panel
 
@@ -566,8 +619,13 @@ check fails, the reason has the form of the line under the title, for example
 in `src/corners/describe.ts`, so the panel and a script give the same words. Where the engine ran no
 corner of a condition, the reason stands once, after the name of the condition (`sharedReason` in
 `SheetPanel.svelte`). A corner where a requirement fails is non-compliant, although other values
-there are unknown. The chips, the count and the corner table all read it so (`pointState` in
-`src/corners/index.ts`).
+there are unknown. The chips, the count and the corner table all read the verdict of the point
+(`verdictOf` in `SheetPanel.svelte`).
+
+A corner without a verdict shows the mark `—` and says what it waits for. For example, when a voltage
+of the sheet is classed `assumed`, the design point is undetermined and each corner of the operating
+range is not calculated. The count then reads `1 undetermined · 4 not calculated`, so the one place
+that needs a fix stands out.
 
 An advisory requirement never changes the verdict of a corner. If one fails at a corner, the chip
 says so after its verdict, as in `✓ compliant · ✗ 1 target missed` (`advisoryFails` in

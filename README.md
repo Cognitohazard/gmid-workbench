@@ -213,8 +213,8 @@ const sheet = {
 
 const out = runSheet(sheet, table);
 // The verdict: feasible, non-compliant, infeasible or undetermined, with the failed items it rests
-// on. `feasible` is still written beside it.
-console.log(out.verdict.verdict, out.feasible, out.values.W, out.checks);
+// on.
+console.log(out.verdict.verdict, out.values.W, out.checks);
 
 // Trace the gm_id choice across its [min, max] to map the feasibility region.
 const sweep = sweepSheet(sheet, 'gm_id', table);
@@ -266,7 +266,7 @@ import { withOverrides } from './dist/index.js';
 
 for (const L of [2e-6, 4e-6, 6e-6]) {
   const res = runSheet(withOverrides(sheet, { 'bias.L_MB5': L }, refs), table, resolve, refs);
-  console.log(L, res.verdict.verdict, res.feasible);
+  console.log(L, res.verdict.verdict);
 }
 ```
 
@@ -384,6 +384,25 @@ to the file its `ref` names.
 Since the sheet format reference of October 11 (38029f9), a script that builds or runs sheets
 needs to know:
 
+- **A result has one verdict.** Read `verdict.verdict` of a result where a script read `feasible`,
+  `complies` or `point`. It is `feasible`, `non-compliant`, `infeasible` or `undetermined`. The
+  screen shows the same word, except for a sheet that validation refuses. The screen writes
+  `not calculated` for that sheet, and `runSheet` gives it a verdict.
+  - A range end and a point of a condition run have `verdict` in place of `state`. Read `compliant`
+    for `complies`, `non-compliant` for `does-not-comply`, and `undetermined` for `no-answer`. A
+    fourth word, `no-operating-point`, means that the engine proved that there is none. A point that
+    was not calculated has no `verdict`. This replaces the function `pointState`.
+  - A block has `verdict` where it is sized and `sizedVerdict` in a corner check, in place of
+    `feasible`.
+  - A sweep and a map have `verdicts` in place of `feasible`. A sweep has `complete` in place of
+    `stands`, and one sample of it has `verdict` and `complete`.
+  - `aggregateConditionRuns` gives `verdict` in place of `feasibility`, and `checkedPoints` in place
+    of `compliance`. `checkedPoints` leaves out the design point.
+  - A sized netlist (`sizedNetlist`) has `verdict` in place of `feasible`.
+  - `verdict.missed` and `verdict.notCalculated` list the advisory requirements that fail, and those
+    that give no number.
+  - A script that tested `feasible` for true now tests `verdict.verdict === 'feasible'`. A sheet with
+    a mistyped name in an equation, or with a voltage classed `assumed`, reads `undetermined`.
 - **A solved param is searched in a range.** Every `solveFor`, `designConstraint` and `hold` param
   is searched between `min` and `max`; the stored value is never read as a starting point. A node's
   voltage or a device's length may leave them out and is searched in the range its wiring or its
@@ -398,7 +417,7 @@ needs to know:
   map for none).
 - **A solved node voltage is searched where its wiring allows.** The author's range first, then
   the range the wiring puts the node in; a solved node voltage with no crossing anywhere there
-  makes a range end `no-answer`: finding none is not shown to be no solution.
+  makes a range end undetermined: finding none is not shown to be no solution.
 - **A sized design keeps a device's gate only when the sheet says so.** A device given a gate voltage
   and a current and no width keeps its width and current in a corner check unless a `hold` balances its current;
   validation warns (`sheet-ideal-current`) where nothing says which, except for a diode connection.
@@ -423,13 +442,14 @@ needs to know:
   `undefined`. The params that read nothing not found are still searched, and what the failure
   does not touch is evaluated as before.
 - **A device read beyond its table is not sized.** Where a sheet asks a device's table for a bias,
-  length, gate voltage, or a gm/ID or current it does not hold, the device is not sized and the point
-  has no answer — never feasible, never `does-not-comply`. `SizingReport.clamped` and
+  length, gate voltage, or a gm/ID or current it does not hold, the device is not sized and the
+  verdict of the point is undetermined, unless a critical requirement that does not read the device
+  fails. `SizingReport.clamped` and
   `SizeResult.clamped` (axis names) are replaced by `outside`, a list of records
   `{ device, quantity, asked, held: [lo, hi] }`; `clampedIn` is replaced by `outsideIn`, which returns
   those records. A range end, a process condition's compliance point, a sweep sample and a
   sensitivity entry carry the same records as `outside`. A device in a corner check whose current would need a gate
-  voltage past its table is now `no-answer` where it was `does-not-comply`.
+  voltage past its table is undetermined there.
 - **A lookup returns what it read and where.** `lookup`, `lookupByQuantity` and `lookupByGmId`
   return `{ values, at, clamped, warnings }` instead of the bare quantities: read `r.values.gm_id`
   where a script read `r.gm_id` (which is now `undefined`). The point must name the table's axes

@@ -45,7 +45,6 @@
     namingRangeEnds,
     pointCheck,
     pointReason,
-    pointState,
     pointBinding,
     worstPointByCheck,
     headroomOfRuns,
@@ -61,6 +60,7 @@
     isPureNumberUnit,
     plainNumber,
     formatQuantity,
+    inputVoltage,
     UNIT_SPACE,
     displayConversion,
     operatingPointOf,
@@ -90,14 +90,12 @@
     type SheetBlockReport,
     type SolveRange,
     type RangeEndReport,
-    type PointState,
     type QAWarning,
     type SizingReport,
     type CheckMargin,
     type CheckResult,
     type CheckStatus,
     type SheetResult,
-    type ConditionAggregate,
     type ConditionKey,
     type CornerSelection,
     type SheetAxis,
@@ -130,6 +128,8 @@
     millivoltText,
     findingLines,
     tellsFinding,
+    unitsNotCheckedText,
+    DEVICE_NAMES,
     holdWaitsOn,
     parentSaysWhy,
     checkLabelOf,
@@ -173,6 +173,7 @@
     axisUnit,
     escapeHtml,
     declaredWords,
+    markNames,
     qLabel,
     mathText,
     mathPlain,
@@ -219,6 +220,8 @@
   import ErrorReason from './ErrorReason.svelte';
   import Why from './Why.svelte';
   import { disabledWhy } from './disabled';
+  import InputRangeBar from './InputRangeBar.svelte';
+  import { inputRangeHost } from './inputRangeHost.svelte';
   import LengthBar from './LengthBar.svelte';
   import LengthWhy from './LengthWhy.svelte';
   import { lengthSearch } from './lengthSearch.svelte';
@@ -327,9 +330,9 @@
       ),
     ].join('\n'),
   );
-  /** The jobs that this panel asks for itself. The jobs of the table errors are asked for, and their
-   *  failures said, by the error marks (errorHost). */
-  type PanelJob = Exclude<JobKind, 'errors' | 'errordevice'>;
+  /** The jobs that this panel asks for itself. The other jobs are asked for, and their failures said,
+   *  by the table errors (errorHost) and by the input range (inputRangeHost). */
+  type PanelJob = Exclude<JobKind, 'errors' | 'errordevice' | 'inputrange'>;
   /** What each kind of job gives, as the subject of a sentence. */
   const JOB_WORDS: Record<PanelJob, string> = {
     run: 'The evaluation of this sheet',
@@ -463,7 +466,7 @@
   const shownWarnings = $derived(
     foldByBlock(
       allWarn
-        .filter((w) => w.severity !== 'info' && !isRestated(w))
+        .filter((w) => w.severity !== 'info' && !isRestated(w) && w.rule !== 'sheet-units')
         .map((w) => ({ ...w, message: explainRef(namingRangeEnds(w.message, endNames)) })),
     ),
   );
@@ -518,6 +521,23 @@
   // Onboarding hints lead the same list the diagnostics land in — they are the likeliest cause of
   // the diagnostics below them, and they already name the remedy.
   const warnLines = $derived.by((): string[] => [...signHints, ...shownWarnings]);
+  // Units that do not agree, in the same list, and one note for what could not be checked. Each
+  // name in them is typeset as its own row is.
+  const unitLines = $derived(allWarn.filter((w) => w.rule === 'sheet-units').map((w) => w.message));
+  const unitsNote = $derived.by(() => unitsNotCheckedText(result?.unitsNotChecked ?? []));
+  const namesIn = (d: SheetDoc): string[] => [
+    ...[...d.params, ...d.equations].map((x) => x.name),
+    ...(d.blocks ?? []).flatMap((b) => (b.doc ? namesIn(b.doc) : [])),
+  ];
+  const unitNames = $derived.by(() =>
+    unitLines.length || unitsNote
+      ? [
+          ...DEVICE_NAMES,
+          ...namesIn(rr.doc),
+          ...(result?.unitsNotChecked ?? []).flatMap((u) => u.without),
+        ]
+      : [],
+  );
 
   // Onboarding guard: a child bound to a signed-PMOS table while its companion
   // `<child>_sign` param still reads +1 is the most common dead-on-arrival state for
@@ -753,16 +773,43 @@
   );
   const refKey = $derived(refRun?.key);
 
-  // ── The table errors: how far each number can be off because of the spacing of the table points.
-  // They are calculated after the result is on the screen (errorHost.svelte.ts), and only for a
-  // result of the inputs as they are now, so an old mark never stands beside a new number.
-  const errors = errorHost({
-    question: () =>
-      primary && runs.length && runsAnswer?.answered.about === asking
-        ? { bench, primary, refs, job: runsAnswer.answered.job, runs }
-        : undefined,
+  // ── What is calculated after the result is on the screen, in a second worker, and only for a result
+  // of the inputs as they are now.
+  const background = new SheetEvaluator('job');
+  $effect(() => () => background.dispose());
+  const answeredRun = $derived(
+    primary && runs.length && runsAnswer?.answered.about === asking
+      ? { bench, primary, refs, job: runsAnswer.answered.job, runs }
+      : undefined,
+  );
+  const after = {
+    evaluator: background,
+    question: () => answeredRun,
     first: () => refKey,
     paused: () => dragging || waiting,
+  };
+
+  // The input range: the input voltages at which every transistor stays in saturation.
+  const inputV = $derived(inputVoltage(cfg, refs));
+  const inputRange = inputRangeHost({
+    ...after,
+    has: () => inputV !== undefined,
+    sheet: () => sheetSlot,
+    keys: () => runs.filter((r) => r.result).map((r) => r.key),
+    where: (key, set) =>
+      [condText(key), ...Object.entries(set).map(([name, v]) => paramAt(name, v))].join(', '),
+  });
+  /** A check that compares the input voltage with an end of its asked range takes no row while it
+   *  holds, because the bar of the input range shows the same. */
+  const shownByInputRange = (r: CheckResult): boolean =>
+    inputV?.checks.includes(r.id) === true &&
+    r.status !== 'fail' &&
+    !((worstByCheck?.get(r.id)?.marginPct ?? 0) < 0);
+
+  // The table errors: how far each number can be off because of the spacing of the table points. An old
+  // mark never stands beside a new number.
+  const errors = errorHost({
+    ...after,
     pointName: (key, rangeEnd) => worstAt(key, rangeEnd),
   });
   /** The point whose numbers the detail shows. */
@@ -1362,6 +1409,12 @@
       ...blockPaths(result?.blocks).map((path) => itemKey({ kind: 'sheet', path, name: '' })),
     ]),
   );
+  /** The card of a transistor, by its block path. */
+  const cardOf = (device: string): ItemRef => ({
+    kind: 'sheet',
+    path: device.split('.'),
+    name: '',
+  });
   /** Brings the row an item text names into view, and marks it for a moment. The tab and the
    *  column that hold the row open first. */
   async function goToItem(e: MouseEvent, ref: ItemRef): Promise<void> {
@@ -1383,58 +1436,33 @@
     row.classList.add('sflash');
   }
 
-  // ── What the header may say. FEASIBILITY is one answer about the design where it was sized;
-  // COMPLIANCE is a count of points. Neither is inferred from the other, and a point that was
-  // not run or could not be answered is counted as exactly that — never as a pass, never as a
-  // failure.
-  /** A compliance point's state as a mark, in words, and as a colour class. */
-  const POINT_MARK: Record<PointState, string> = {
-    complies: '✓',
-    'does-not-comply': '✗',
-    'no-answer': '?',
-    'not-run': '–',
-  };
-  /** A point's state in the verdict words a design at a point reads: compliant, non-compliant,
-   *  undetermined, or not calculated where no verdict was reached. */
-  const POINT_TEXT: Record<PointState, string> = {
-    complies: VERDICT_WORDS.compliant,
-    'does-not-comply': VERDICT_WORDS['non-compliant'],
-    'no-answer': VERDICT_WORDS.undetermined,
-    'not-run': VERDICT_WORDS['not-calculated'],
-  };
-  /** The word of one point: its own verdict where the engine reached one (a checked point with no
-   *  operating point reads so), else its state's. */
-  const pointWord = (pt: CompliancePoint): string =>
-    pt.verdict ? VERDICT_WORDS[pt.verdict.verdict] : POINT_TEXT[pt.state];
-  const POINT_CLASS: Record<PointState, string> = {
-    complies: 'ok',
-    'does-not-comply': 'no',
-    'no-answer': 'skip',
-    'not-run': 'skip',
-  };
-  /** A verdict's look, as the single-condition badge reads it (lookOf): the badge over several
-   *  conditions and a corner row take the word's look, never another. */
-  const VERDICT_CLASS: Record<AnyVerdict, string> = {
+  // ── What the header may say. The verdict where the design was sized is one answer, and the count
+  // of corners is another. Neither is inferred from the other, and a corner that is undetermined or
+  // was not calculated is counted as exactly that, never as a pass and never as a failure.
+  type ShownVerdict = AnyVerdict | 'not-calculated';
+  /** A verdict's colour in the badge over several conditions, a corner row and its count. */
+  const VERDICT_CLASS: Record<ShownVerdict, 'ok' | 'no' | 'skip'> = {
     feasible: 'ok',
     compliant: 'ok',
     'non-compliant': 'no',
     infeasible: 'no',
     'no-operating-point': 'no',
     undetermined: 'skip',
+    'not-calculated': 'skip',
   };
-  const FEAS_CLASS: Record<ConditionAggregate['feasibility'], string> = {
-    feasible: 'ok',
-    infeasible: 'no',
-    'no-answer': 'skip',
-    'not-run': 'skip',
-  };
+  /** What a point reads: its verdict, or not calculated where it has none. */
+  const verdictOf = (pt: Pick<CompliancePoint, 'verdict'> | undefined): ShownVerdict =>
+    pt?.verdict?.verdict ?? 'not-calculated';
+  const passes = (pt: CompliancePoint): boolean => VERDICT_CLASS[verdictOf(pt)] === 'ok';
+  const fails = (pt: CompliancePoint): boolean => VERDICT_CLASS[verdictOf(pt)] === 'no';
+  const pointWord = (pt: CompliancePoint): string => VERDICT_WORDS[verdictOf(pt)];
   /** The centre of the one condition asked, while the hardware sized elsewhere is checked there. */
   const checkedCentre = $derived(holding ? refRun?.points[0] : undefined);
   /** The feasibility badge's words — stamped with the condition it was asked at whenever more
    *  than one condition is on the page, so no verdict there is unattributed; saying where the
    *  design was sized whenever that is not the nominal condition, so a design sized at a corner
    *  never reads as the nominal one; and, while the nominal design is checked at one condition,
-   *  saying so with the compliance answer there in place of a feasibility it was not asked. */
+   *  saying so with the verdict there. */
   const hardware = $derived(
     baseKey ? `the hardware sized at ${condText(baseKey)}` : 'the same hardware',
   );
@@ -1466,20 +1494,9 @@
       ? verdict + load
       : `${verdict} · sized at ${condText(agg.base)}${load}`;
   });
-  const feasClass = $derived(
-    holding
-      ? POINT_CLASS[checkedCentre ? pointState(checkedCentre) : 'not-run']
-      : agg.verdict
-        ? VERDICT_CLASS[agg.verdict.verdict]
-        : FEAS_CLASS[agg.feasibility],
-  );
-  /** Whether the badge names the check that binds: on a verdict that fails — the design
-   *  infeasible where it is sized, or the sized design not complying in a corner check. */
-  const namesBinding = $derived(
-    holding
-      ? !!checkedCentre && pointState(checkedCentre) === 'does-not-comply'
-      : agg.feasibility === 'infeasible',
-  );
+  const feasClass = $derived(VERDICT_CLASS[verdictOf(holding ? checkedCentre : agg)]);
+  /** Whether the badge names the check that binds: on a verdict that fails. */
+  const namesBinding = $derived(feasClass === 'no');
   /** Whether a clean wiring check left out a comparison of placements, of this sheet or of a block
    *  that runs its own check: placements at different voltages are a finding, so one of a clean
    *  report that is not shown to share its point was not compared. */
@@ -1503,29 +1520,41 @@
   /** Whether the sheet claims an operating range at all — read from the doc, so the range
    *  column is there even when no condition could be evaluated. */
   const hasRange = $derived(rangePoints(rrCut).length > 0);
-  /** Compliance is a question only once there is more than one point to ask it at: several
-   *  conditions, or a declared operating range. A lone centre is feasibility under another name. */
-  const hasCompliance = $derived(agg.compliance.total > 1);
+  /** The corners by what each reads: every checked point, and the point where the design was sized,
+   *  which is a corner too. */
+  const corners = $derived.by(() => {
+    const c = agg.checkedPoints;
+    const own = agg.base && verdictOf(agg);
+    return {
+      comply: c.compliant + Number(own === 'feasible'),
+      fail:
+        c.nonCompliant +
+        c.noOperatingPoint +
+        Number(own === 'non-compliant' || own === 'infeasible'),
+      open: c.undetermined + Number(own === 'undetermined'),
+      notCalculated: c.notCalculated + Number(own === 'not-calculated'),
+      total: c.total + Number(own !== undefined),
+    };
+  });
+  /** Corners are counted only where there is more than one: several conditions, or a declared
+   *  operating range. */
+  const hasCorners = $derived(corners.total > 1);
   /** The verdict sentence over several conditions, after its word: where the design was sized,
    *  and the count of points it complies at. */
   const multiLead = $derived(
     (agg.base ? ` at ${condText(agg.base)}` : '') +
-      (hasCompliance
-        ? `; it complies at ${agg.compliance.complies} of ${agg.compliance.total} corners`
-        : ''),
+      (hasCorners ? `; it complies at ${corners.comply} of ${corners.total} corners` : ''),
   );
   const complianceText = $derived.by(() => {
-    const { complies, doesNotComply, noAnswer, notRun, total } = agg.compliance;
+    const { comply, fail, open, notCalculated, total } = corners;
     const rest = [
-      doesNotComply ? `${doesNotComply} ${VERDICT_WORDS['non-compliant']}` : '',
-      noAnswer ? `${noAnswer} ${VERDICT_WORDS.undetermined}` : '',
-      notRun ? `${notRun} ${VERDICT_WORDS['not-calculated']}` : '',
+      fail ? `${fail} ${VERDICT_WORDS['non-compliant']}` : '',
+      open ? `${open} ${VERDICT_WORDS.undetermined}` : '',
+      notCalculated ? `${notCalculated} ${VERDICT_WORDS['not-calculated']}` : '',
     ].filter(Boolean);
     // Where no corner was decided, the count says so rather than read as none complying.
     const head =
-      complies + doesNotComply
-        ? `Complies at ${complies} of ${total} corners`
-        : `0 of ${total} corners decided`;
+      comply + fail ? `Complies at ${comply} of ${total} corners` : `0 of ${total} corners decided`;
     return [head, ...rest].join(' · ');
   });
 
@@ -1569,7 +1598,7 @@
       .flatMap((r) => {
         // eslint-disable-next-line svelte/prefer-svelte-reactivity -- grouping scratch, discarded on return
         const groups = new Map<string, { pts: CompliancePoint[]; why: Line | undefined }>();
-        for (const pt of r.points.filter((q) => pointState(q) === 'no-answer')) {
+        for (const pt of r.points.filter((q) => verdictOf(q) === 'undetermined')) {
           const [why] = pointLines(r, pt);
           const k = why === undefined ? '' : lineText(why);
           const g = groups.get(k) ?? { pts: [], why };
@@ -1626,7 +1655,7 @@
       CONTROL_HELP.compliance,
       ...runs.flatMap((r) =>
         r.points
-          .filter((pt) => pointState(pt) !== 'complies')
+          .filter((pt) => !passes(pt))
           .map((pt) => `${pointName(r.key, pt.rangeEnd)}: ${pointText(r, pt)}`),
       ),
     ].join('\n\n'),
@@ -1637,7 +1666,7 @@
   /** How many points a check's worst value is taken over: those whose margins were read, not those
    *  that were not run or gave no answer. */
   const measuredCorners = $derived(agg.marginPoints.read);
-  const worstByCheck = $derived(hasCompliance ? worstPointByCheck(runs) : null);
+  const worstByCheck = $derived(hasCorners ? worstPointByCheck(runs) : null);
   /** The transistors whose headroom is not known at any point. */
   const noHeadroom = $derived(headrooms.filter((d) => !d.worst));
   /** A transistor of the list by its path, and the sheet's own in words. */
@@ -1646,7 +1675,9 @@
    *  check, so one row stands for all of them, with the check of the one that has the least headroom.
    *  A check in a block has its tree key as its id. */
   const checkRows = (res: SheetResult, physical: boolean): CheckResult[] => {
-    const own = res.checks.filter((r) => (r.kind === 'physical') === physical);
+    const own = res.checks.filter(
+      (r) => (r.kind === 'physical') === physical && !shownByInputRange(r),
+    );
     const least = physical ? headrooms[0] : undefined;
     const check = least && treeCheckResults(res).get(least.id);
     if (!check) return own;
@@ -1664,24 +1695,25 @@
   const sizedWords = (r: ConditionRun): string =>
     r.design === 'sized' || !baseKey ? 'sized here' : `sized at ${condText(baseKey)}`;
   const designCell = (r: ConditionRun): string => (r.state !== 'evaluated' ? '' : sizedWords(r));
-  /** The centre: the sized run answers feasibility in its own words, a held one compliance. */
+  /** The centre: the run's own verdict, in the core's words. */
   const centreCell = (r: ConditionRun): string => {
-    const at = pointState(r.points[0]);
-    // The run's own verdict, in the core's words: the design's where it was sized there.
     const v = runVerdict(r);
-    if (v) return `${lookOf(v).glyph} ${VERDICT_WORDS[v]}`;
-    return `${POINT_MARK[at]} ${pointWord(r.points[0])}`;
+    return `${lookOf(v).glyph} ${VERDICT_WORDS[v ?? 'not-calculated']}`;
   };
   /** How many of the row's corners comply — the design point and each range end, the same
    *  corners the count beside the selection holds — with the worst outcome's mark: the count
    *  before "corners comply", or '' where the row has no range ends. */
   const rowCornerCount = (r: ConditionRun): string => {
     if (r.points.length < 2) return '';
-    const worst = (['does-not-comply', 'no-answer', 'not-run', 'complies'] as const).find((st) =>
-      r.points.some((e) => pointState(e) === st),
-    )!;
-    const ok = r.points.filter((e) => pointState(e) === 'complies').length;
-    return `${POINT_MARK[worst]} ${ok} of ${r.points.length}`;
+    const ok = r.points.filter(passes).length;
+    const worst = r.points.some(fails)
+      ? 'non-compliant'
+      : r.points.some((e) => verdictOf(e) === 'undetermined')
+        ? 'undetermined'
+        : ok < r.points.length
+          ? undefined
+          : 'compliant';
+    return `${lookOf(worst).glyph} ${ok} of ${r.points.length}`;
   };
   /** The range cell's tooltip: each range end of the row, named, with its answer. */
   const rangeTitle = (r: ConditionRun): string =>
@@ -1692,10 +1724,7 @@
   /** A row's verdict: the design's where it was sized there, else its centre's own. */
   const runVerdict = (r: ConditionRun): AnyVerdict | undefined =>
     r.design === 'sized' ? r.result?.verdict?.verdict : r.points[0].verdict?.verdict;
-  const runClass = (r: ConditionRun): string => {
-    const v = runVerdict(r);
-    return v ? VERDICT_CLASS[v] : POINT_CLASS[pointState(r.points[0])];
-  };
+  const runClass = (r: ConditionRun): string => VERDICT_CLASS[runVerdict(r) ?? 'not-calculated'];
   /** A condition as the corner table writes it: its corner, then its temperature. */
   const condCell = (key: ConditionKey): string => {
     const parts = Object.entries(key).map(([k, v]) => conditionPartText(k, v));
@@ -1707,15 +1736,14 @@
   const rowPoints = (r: ConditionRun) => {
     const ends = r.points
       .map((pt, i) => ({ pt, at: pt.rangeEnd === undefined ? undefined : pointCheck(r, i) }))
-      .filter(({ pt }) => pt.rangeEnd !== undefined && pointState(pt) !== 'complies');
+      .filter(({ pt }) => pt.rangeEnd !== undefined && !passes(pt));
     const failing = ends
-      .filter((e) => pointState(e.pt) === 'does-not-comply' && e.at)
+      .filter((e) => fails(e.pt) && e.at)
       .sort((x, y) => x.at!.marginPct - y.at!.marginPct);
     return { centre: pointCheck(r, 0), end: failing[0] ?? ends[0] };
   };
   /** Whether a row's own point has no margin to report, so that the row gives the reason. */
-  const unread = (r: ConditionRun): boolean =>
-    pointState(r.points[0]) !== 'complies' && !pointCheck(r, 0);
+  const unread = (r: ConditionRun): boolean => !passes(r.points[0]) && !pointCheck(r, 0);
   /** The row's detail in one line. The verdict has its own cell, so a condition with no margin to
    *  read gives its reason here, and any other gives its margins. The rest of the reason is one
    *  click away (runDetail). */
@@ -1743,7 +1771,7 @@
     return [
       ...(!end
         ? []
-        : end.at && pointState(end.pt) === 'does-not-comply'
+        : end.at && fails(end.pt)
           ? [margin(end.at, end.pt.rangeEnd, lead)]
           : [{ text: `${lead}${pointWord(end.pt)}` }]),
       ...(centre ? [margin(centre, undefined, end ? 'with its design values: ' : '')] : []),
@@ -1839,32 +1867,21 @@
       .map((a) => `${a} stays at its design value`),
     ...sheetEnds.filter((n) => selection.excludeEnds.includes(n)).map((n) => `${n} is not checked`),
   ]);
+  /** A param with its value at a point: `VDD = 1.62 V`. */
+  const paramAt = (name: string, v: number): string =>
+    `${name}${UNIT_SPACE}=${UNIT_SPACE}${formatQuantity(v, cfg.params.find((q) => q.name === name)?.unit)}`;
   /** The design point as the corners list names it: with the value each operating axis took in
    *  the run on screen. */
   const designPointName = (values: Record<string, number>): string =>
     [
       'design point',
-      ...sheetAxes.flatMap((a) =>
-        Number.isFinite(values[a])
-          ? [
-              `${a}${UNIT_SPACE}=${UNIT_SPACE}${formatQuantity(values[a], cfg.params.find((q) => q.name === a)?.unit)}`,
-            ]
-          : [],
-      ),
+      ...sheetAxes.flatMap((a) => (Number.isFinite(values[a]) ? [paramAt(a, values[a])] : [])),
     ].join(', ');
-  /** A point's compliance in the sized design's words, as the range ends read. */
-  const POINT_WORD: Record<PointState, AnyVerdict | 'not-calculated'> = {
-    complies: 'compliant',
-    'does-not-comply': 'non-compliant',
-    'no-answer': 'undetermined',
-    'not-run': 'not-calculated',
-  };
-  /** The verdict a corner chip reads, which is how the count beside the badge counts the point: its
-   *  own word where it does not comply, so "no operating point" is said as such. */
-  const cornerVerdict = (pt: CompliancePoint | undefined): AnyVerdict | 'not-calculated' => {
-    if (waiting) return 'not-calculated';
-    const at = pt ? pointState(pt) : 'not-run';
-    return (at === 'does-not-comply' && pt?.verdict?.verdict) || POINT_WORD[at];
+  /** The verdict a corner chip reads. The point where the design was sized is a corner among the
+   *  others, so where it is feasible it reads compliant, as they do. */
+  const cornerVerdict = (pt: CompliancePoint | undefined): ShownVerdict => {
+    const v = waiting ? 'not-calculated' : verdictOf(pt);
+    return v === 'feasible' ? 'compliant' : v;
   };
   /** An operating axis's ends and its design value (`VDD at 1.62 V, 1.8 V (design) and 1.98 V`):
    *  an end typed as a number or as a param the engine does not solve reads that value; any other
@@ -1999,7 +2016,7 @@
   };
   /** The critical check that a corner misses, the largest miss first. */
   const missAt = (r: ConditionRun | undefined, pt: CompliancePoint | undefined) => {
-    if (!r || !pt || pointState(pt) !== 'does-not-comply') return undefined;
+    if (!r || !pt) return undefined;
     const [m] = missedChecks([{ ...r, points: [pt] }]);
     return m?.critical ? m : undefined;
   };
@@ -2015,9 +2032,7 @@
   /** What a corner chip with no reasons under it takes from the table error: the digits of its margin. */
   const cornerMarks = (m: MissedCheck): CheckMarks => ({ within: withinAt(m.at, keyOf(m.ref)) });
   /** Whether every point of every condition complies. */
-  const allComply = $derived(
-    agg.compliance.total > 0 && agg.compliance.complies === agg.compliance.total,
-  );
+  const allComply = $derived(corners.total > 0 && corners.comply === corners.total);
 
   // ── Sensitivity readout: the missing half of a margin. A margin says how much room is left;
   // this says which knob moves it and how far, so an infeasible design comes with somewhere to
@@ -3029,9 +3044,10 @@
       ...runCaveats(result, rr.doc).sentences.map((c) => `# rests on: ${c}`),
       ...(unscaled.length ? [`# at w0, not scaled: ${unscaled.join(', ')}`] : []),
       // The text has no "why" and no load prompt, so it lists what the banner leaves to them.
-      ...[...warnLines, ...restatedWarnings].map((w) => `# warning: ${w}`),
+      ...[...warnLines, ...unitLines, ...restatedWarnings].map((w) => `# warning: ${w}`),
       ...(outdatedText ? [`# warning: ${outdatedText}`] : []),
       ...rangeNotes.map((n) => `# note: ${n}`),
+      ...(unitsNote ? [`# note: ${unitsNote}`] : []),
       ...boundGroups.map((g) => `# note: ${boundNote(g)}`),
       ...errorNotes.map((n) => `# note: ${n}`),
       ...(errorState.here ? [`# ${ERROR_UNKNOWN}`] : []),
@@ -3320,18 +3336,8 @@
     CONTROL_HELP.givensBias + (assumed?.length ? `\n\n${CONTROL_HELP.givensAssumed}` : '');
 
   /** The sized design's verdict at the one condition asked, as its row in the corner table reads
-   *  it: the centre's own verdict, else the word of its state. */
-  const POINT_VERDICT: Record<PointState, AnyVerdict | undefined> = {
-    complies: 'compliant',
-    'does-not-comply': 'non-compliant',
-    'no-answer': 'undetermined',
-    'not-run': undefined,
-  };
-  const heldRow = $derived(
-    checkedCentre
-      ? (checkedCentre.verdict?.verdict ?? POINT_VERDICT[checkedCentre.state])
-      : undefined,
-  );
+   *  it. */
+  const heldRow = $derived(checkedCentre?.verdict?.verdict);
   /** In a corner check, a block whose own requirements hold reads the row's verdict when
    *  the row does not comply, because the held hardware complies only as a whole. */
   const takesRow = (c: SheetBlockReport | undefined): boolean =>
@@ -3599,7 +3605,11 @@
   let sheetHeight = $state(0);
   let topHeight = $state(0);
   const noteCount = $derived(
-    rangeNotes.length + restatedWarnings.length + boundGroups.length + errorNotes.length,
+    rangeNotes.length +
+      restatedWarnings.length +
+      boundGroups.length +
+      errorNotes.length +
+      (unitsNote ? 1 : 0),
   );
   /** What each tab holds now, after its label: the swept values, whether the sensitivities
    *  were calculated, and the count of notes. */
@@ -4002,6 +4012,73 @@
     ) ?? r.detail}{/if}
 {/snippet}
 
+<!-- The input range: a row of the checks table that is a result, so it has no part in the verdict. Its
+     second line is a bar, and over several conditions also the point where the margin is smallest. -->
+{#snippet inputRangeRows(cls: string)}
+  {@const { row, worst, failed, progress } = inputRange}
+  {@const grey = inputRange.outdated || waiting}
+  {@const calculating = !inputRange.outdated && progress.ready < progress.of}
+  {@const none = failed !== undefined || (row && !row.value)}
+  {@const why = failed === undefined ? (row?.why ?? []) : [`The calculation stopped: ${failed}.`]}
+  {@const mark = grey ? undefined : none ? 'na' : inputRange.mark}
+  <tr role={ROLE.row} class={cls} class:outdated={grey} data-input-range={mark ?? ''}>
+    <td role={ROLE.cell} class="name"
+      ><span class="g {mark ? STATUS_GLYPH[mark] : ''}">{mark ? CHIP[mark] : ''}</span><button
+        type="button"
+        class="rid rnote"
+        aria-expanded={opened.has('input-range')}
+        onclick={() => toggleOpen('input-range')}>input range</button
+      ></td
+    >
+    {#if none}
+      <td role={ROLE.cell} class="m rnum na" colspan="4"
+        >— {VERDICT_WORDS['not-calculated']}{@render inputRangeWhy(why)}</td
+      >
+    {:else if !row}
+      <td role={ROLE.cell} class="m rnum na swaiting" colspan="4">calculating</td>
+    {:else}
+      <td role={ROLE.cell} class="m rnum">{row.value}{row.asked ? ` / ${row.asked}` : ''}</td>
+      {#if row.margin === undefined && why.length}
+        <td role={ROLE.cell} class="m rmar na" colspan="3"
+          >{row.asked ? VERDICT_WORDS['not-calculated'] : ''}{@render inputRangeWhy(why)}</td
+        >
+      {:else}
+        <td role={ROLE.cell} class="m rmar" class:neg={row.fails}
+          >{row.margin}{@render inputRangeWhy(why)}</td
+        >
+        <td role={ROLE.cell} class="rbar" colspan="2"></td>
+      {/if}
+    {/if}
+  </tr>
+  {#if !none && (row?.bar || calculating || worst.length)}
+    <tr role={ROLE.row} class="rsubrow {cls}" class:outdated={grey} data-input-range-sub>
+      <td role={ROLE.cell} class="name rsub" colspan="5"
+        >{#if row?.bar}<InputRangeBar
+            bar={row.bar}
+            outdated={grey}
+            canOpen={(device) => linkable.has(itemKey(cardOf(device)))}
+            onopen={(e, device) => goToItem(e, cardOf(device))}
+          />{/if}{#if calculating && progress.of > 1}calculating {progress.ready} of {progress.of} conditions{/if}{#each worst as w, i (w.text)}{i
+            ? ' · '
+            : ''}<span class:neg={w.fails}>{w.text}</span>{/each}</td
+      >
+    </tr>
+  {/if}
+  {#if opened.has('input-range')}
+    <tr class="rnoterow" role={ROLE.row}>
+      <td role={ROLE.cell} colspan="5">
+        <p class="snote">
+          The input common-mode voltages at which every transistor stays in saturation, with the
+          sizes of this design.
+        </p>
+        {#each row?.limits ?? [] as l (l)}<p class="snote">{l}</p>{/each}
+      </td>
+    </tr>
+  {/if}
+{/snippet}
+{#snippet inputRangeWhy(why: readonly string[])}
+  {#if why.length}<Why text={why.join(' ')} about="is a number of the input range missing" />{/if}
+{/snippet}
 <!-- The headroom of every transistor that must be in saturation: at the point on the screen, and the
      least over every corner measured, with that corner. -->
 {#snippet headroomList()}
@@ -4575,7 +4652,7 @@
               <span class="sheldat" data-badge-stamp>sized at {condText(agg.base)}</span>
             {/if}
           {/if}
-          {#if hasCompliance && !waiting}
+          {#if hasCorners && !waiting}
             <!-- A count, in a neutral outline: the rows below carry which corners fail. -->
             <span class="compb" title={complianceTitle} data-compliance>{complianceText}</span>
           {/if}
@@ -4827,11 +4904,14 @@
     {/if}
     <!-- What went wrong around the sheet: unresolved references, a block bound to a device of the
        other polarity, a wiring finding. Each line says what the verdict is read against. -->
-    {#if warnLines.length}
+    {#if warnLines.length || unitLines.length}
       <div class="banner warn swarns" data-warnings>
         <span class="g near" aria-hidden="true">!</span>
         <div class="swarnlist">
           {#each warnLines as w}<p class="pwarn" title={w}>{w}</p>{/each}
+          {#each unitLines as w}<p class="pwarn" title={w} data-units>
+              {@html markNames(w, unitNames, [])}
+            </p>{/each}
         </div>
       </div>
     {/if}
@@ -5231,7 +5311,8 @@
                 <tbody role={ROLE.rowgroup}>
                   {#each CHECK_GROUPS as g (g.label)}
                     {@const rows = checkRows(res, g.physical)}
-                    {#if rows.length}
+                    {@const ranged = g.physical && inputV !== undefined}
+                    {#if rows.length || ranged}
                       <tr class="grp" role={ROLE.row}
                         ><td role={ROLE.cell} colspan="4" title={CONTROL_HELP.checkKind}
                           >{g.label}</td
@@ -5239,6 +5320,9 @@
                           >{rows.some((r) => markable.has(r.id)) ? 'critical' : ''}</td
                         ></tr
                       >
+                      {#if ranged && rows[0]?.region !== 'saturation'}{@render inputRangeRows(
+                          g.cls,
+                        )}{/if}
                       {#each rows as r}
                         {@const note = noteOf(r)}
                         {@const w = worstByCheck?.get(r.id)}
@@ -5373,6 +5457,9 @@
                             </td>
                           </tr>
                         {/if}
+                        {#if ranged && r.region === 'saturation'}{@render inputRangeRows(
+                            g.cls,
+                          )}{/if}
                       {/each}
                     {/if}
                   {/each}
@@ -5385,17 +5472,16 @@
               {@const dv = cornerVerdict(dpt)}
               {@const dlook = lookOf(dv === 'not-calculated' ? undefined : dv)}
               {@const dline =
-                !dpt || waiting || unfound || pointState(dpt) === 'complies'
+                !dpt || waiting || unfound || passes(dpt)
                   ? undefined
                   : (reasonLines[0] ?? pointLines(refRun!, dpt)[0])}
               {@const dmiss = missAt(refRun, dpt)}
               <!-- An advisory target never decides a corner's verdict, but one that is missed there is
                  said beside it, with the mark of a miss, so "compliant" never hides it. -->
               <!-- Every corner chip reads one way: its verdict, then a "·" before the next segment. -->
-              {#snippet advisoryFails(checks: readonly CheckResult[])}
-                {@const n = checks.filter(
-                  (c) => c.kind === 'advisory' && c.status === 'fail',
-                ).length}
+              {#snippet advisoryFails(at: CompliancePoint['verdict'])}
+                {@const n =
+                  waiting || at?.verdict === 'undetermined' ? 0 : (at?.missed?.length ?? 0)}
                 {#if n}<span class="advf" data-advisory-fails={n}
                     ><span class="g fail">{CHIP.fail}</span>
                     {n}
@@ -5415,9 +5501,7 @@
                     {(loadContext(dv) ? capital : String)(VERDICT_WORDS[dv])}{loadContext(dv)}</span
                   >
                   ·
-                  {#if !waiting && (dpt?.state === 'complies' || dpt?.state === 'does-not-comply')}{@render advisoryFails(
-                      res.checks,
-                    )}{/if}
+                  {@render advisoryFails(dpt?.verdict)}
                   {designPointName(res.values)}
                   {#if missingDevices.length || missingTypes.length}<i data-load-short
                       >· blocks {[...missingDevices, ...missingTypes]
@@ -5447,9 +5531,7 @@
                         : ''}</span
                     >
                     ·
-                    {#if v && (e.state === 'complies' || e.state === 'does-not-comply')}{@render advisoryFails(
-                        e.checks,
-                      )}{/if}
+                    {@render advisoryFails(e.verdict)}
                     {endName(e.name)}{#if !waiting && rangeEndMark(e)}&nbsp;{rangeEndMark(e)}{/if}
                     {#if v === 'compliant'}{#each solved as s (s.name)}<i
                           >· {s.text}<ErrorMark mark={s.mark} about={s.name} />&nbsp;</i
@@ -5499,12 +5581,7 @@
                       >
                         <span class="vbadge {lk.cls}">{lk.glyph} {VERDICT_WORDS[w]}</span>
                         ·
-                        {#if !waiting && (pt.state === 'complies' || pt.state === 'does-not-comply')}{@render advisoryFails(
-                            (pt.rangeEnd === undefined
-                              ? r.result?.checks
-                              : r.result?.rangeEnds?.find((e) => e.name === pt.rangeEnd)?.checks) ??
-                              [],
-                          )}{/if}
+                        {@render advisoryFails(pt.verdict)}
                         {pt.rangeEnd !== undefined
                           ? endName(pt.rangeEnd)
                           : designPointName(r.result?.values ?? {})}
@@ -6148,6 +6225,9 @@
           <summary>notes · {noteCount}</summary>
           {#each restatedWarnings as w, k (k)}<p class="pwarn">{w}</p>{/each}
           {#each rangeNotes as n, k (k)}<p class="pinfo">{n}</p>{/each}
+          {#if unitsNote}<p class="pinfo" data-units-note>
+              {@html markNames(unitsNote, unitNames, [])}
+            </p>{/if}
           {#each errorNotes as n, k (k)}<p class="pinfo" data-table-error-note>
               {@html typeset(n)}
             </p>{/each}
@@ -7454,8 +7534,12 @@
   .rsworst::before {
     content: ' · ';
   }
-  .rsworst.neg {
+  .rsworst.neg,
+  .rsub .neg {
     color: var(--fail);
+  }
+  .srules tr.outdated :is(td, .neg) {
+    color: var(--muted);
   }
   .within {
     color: var(--near);
@@ -7519,6 +7603,9 @@
     .srules td.rnum,
     .srules td.rmar {
       text-align: left;
+    }
+    .srules td.rnum {
+      grid-column: 1;
     }
     .srules td.rbar {
       display: none;

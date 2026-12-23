@@ -230,7 +230,6 @@ export function cornerCheckShape(doc: LinedSheet): LinedSheet {
     return {
       name,
       title: '',
-      feasible: true,
       provides: {},
       checks: [],
       ...(line ? { sizing: { ok: true, W: 1, L: 1, vgs: 0, id: 1 } } : {}),

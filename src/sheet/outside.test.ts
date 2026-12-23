@@ -9,6 +9,7 @@ import { describe, it, expect } from 'vitest';
 import { generateDemoDevice } from '../demo';
 import { ekvTable } from '../demo/ekv.fixtures';
 import { gapGroups, lineText, outsideMessage, stopClause, stopFix, stopLines } from './describe';
+import { whyUnmeasured } from './eval';
 import { runSheet, sheetSensitivities, sweepSheet, withParams } from './index';
 import { sheet, REFS, table as demoTable } from './library.fixtures';
 import { outsideIn, type SheetDoc } from './types';
@@ -85,9 +86,9 @@ describe('a read beyond the table at the design point', () => {
     ]);
   });
 
-  it('has no answer: never feasible, never complies, never fails', () => {
-    expect(res.feasible).toBe(false);
-    expect(res.point).toEqual({ sized: false, state: 'no-answer', error: res.sizing?.error });
+  it('is undetermined, with the reason that the sizing of its device gives', () => {
+    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(whyUnmeasured(res)).toBe(res.sizing?.error);
   });
 
   it('names a block whose device was read beyond its table by its path, and withholds its outputs', () => {
@@ -101,8 +102,8 @@ describe('a read beyond the table at the design point', () => {
     };
     const r = runSheet(parent, dev);
     expect(outsideIn(r).map((o) => [o.device, o.quantity, o.asked])).toEqual([['amp', 'vds', 1.3]]);
-    expect(r.point?.state).toBe('no-answer');
-    expect(r.point?.error).toBe(
+    expect(r.verdict?.verdict).toBe('undetermined');
+    expect(whyUnmeasured(r)).toBe(
       'Transistor amp asks for a drain-source voltage of 1.3\u00a0V. The table holds drain-source ' +
         'voltages from 0\u00a0V to 1.2\u00a0V. Load a table of transistor amp that holds a ' +
         'drain-source voltage of 1.3\u00a0V.',
@@ -121,8 +122,8 @@ describe('a sweep across the edge of the table', () => {
       expect([sw.x[i], sw.outside[i].length > 0]).toEqual([sw.x[i], beyond]);
       if (beyond) {
         expect(sw.outside[i].map((r) => [r.quantity, r.asked])).toEqual([['vds', sw.x[i]]]);
-        expect(sw.feasible[i]).toBe(false);
-        expect(sw.stands[i]).toBe(false);
+        expect(sw.verdicts[i]).toBe('undetermined');
+        expect(sw.complete[i]).toBe(false);
       }
     }
   });
@@ -195,21 +196,21 @@ describe('a sensitivity at the edge of the table', () => {
 });
 
 describe('a search one end of whose range is beyond the table', () => {
-  it('finds a root that lies on the table, and gives no answer when the root lies beyond it', () => {
+  it('finds a root that lies on the table, and is undetermined when the root lies beyond it', () => {
     // The folded cascode at a low common mode: its tail node's root lies where the present table
     // cannot read the input pair (beyond 1.2 V of drain voltage). The search steps in from that end
-    // and finds no crossing in what is left — not shown to be the design's failure, so no answer.
+    // and finds no crossing in what is left — not shown to be the design's failure, so undetermined.
     // The full-range device reads that stretch and gives the design's own verdict.
     const doc = withParams(sheet('otas/folded-cascode-ota.json'), { CM_dc: 0.7 });
     const short = runSheet(doc, demoTable, undefined, REFS);
-    expect(short.point?.state).toBe('no-answer');
+    expect(short.verdict?.verdict).toBe('undetermined');
     expect(short.solve).toMatchObject({ kind: 'not-settled' });
-    expect(short.point?.error).toMatch(
+    expect(whyUnmeasured(short)).toMatch(
       /Load a table of transistor in that holds drain-source voltages above 1\.2\u00a0V\.$/,
     );
     const full = runSheet(doc, ekvTable(), undefined, REFS);
     expect(full.solve).toEqual({ kind: 'settled' });
     expect(outsideIn(full)).toEqual([]);
-    expect(full.point?.state).toBe('does-not-comply');
+    expect(full.verdict?.verdict).toBe('non-compliant');
   });
 });

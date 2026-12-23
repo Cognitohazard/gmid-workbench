@@ -3,6 +3,7 @@
 
 import {
   PATH_SEP,
+  rangeEndFinished,
   treeCheckResults,
   type CheckResult,
   type RangeEndReport,
@@ -33,7 +34,7 @@ export type RunChecks = {
 /** One run's own check outcomes whose margin may be read: its checks and its children's, and
  *  nothing from a range end. The binding and limiting checks answer about ONE run — the design
  *  where it was sized, or one range end handed in by itself — so a range end's failure is never
- *  named as the reason a feasible design is infeasible. A requirement whose item is withheld, or
+ *  named as a failure of the design point. A requirement whose item is withheld, or
  *  failed for a cause other than failing, has no margin, whatever number its outcome carries. */
 export const ownChecks = (res: RunChecks): Map<string, CheckResult> => {
   const all = treeCheckResults({ checks: res.checks, blocks: res.blocks });
@@ -41,10 +42,10 @@ export const ownChecks = (res: RunChecks): Map<string, CheckResult> => {
   return new Map([...all].filter(([id]) => readable(id)));
 };
 
-/** Whether the margins at a range end say something of the sized design there: the end ran, its
- *  verdict says what the design is, and its run is complete. */
+/** Whether the margins at a range end say something of the sized design there: the run of the end
+ *  finished (rangeEndFinished), its verdict says what the design is, and every number is there. An
+ *  end can finish and still lack a number, where another requirement fails. */
 export const endMeasured = (e: RangeEndReport): boolean => {
   const v = e.verdict?.verdict;
-  if (e.state === 'not-run' || e.error !== undefined) return false;
-  return (v === 'compliant' || v === 'non-compliant') && isComplete(e);
+  return rangeEndFinished(e) && (v === 'compliant' || v === 'non-compliant') && isComplete(e);
 };

@@ -33,24 +33,41 @@ instance a compliance point is about is simply whatever the current settings pro
 frozen reference design: turn a choice and a different instance is held, and each sample of a
 sweep holds its own sample's design.
 
-**The two answers are never folded into one.** A design that meets every spec where it is sized
-and fails at one end of its range is *feasible* and *does not comply there* — two facts, shown
-in two places. Feasibility is not lowered by anything that happens at a range end or at another
-condition, and compliance is not implied by feasibility. In results, `feasible` carries the
-first answer; `complies` and the per-range-end `state` carry the second.
+**The two answers are never folded into one.** A design that meets every requirement where it is
+sized and misses one at one end of its range is feasible, and it is non-compliant at that end. The
+result states both facts, in two places. Nothing that the engine calculates at a range end or at
+another condition changes the verdict of the design point. A feasible design is not shown to be
+compliant at any other point.
 
-**A compliance point has four possible outcomes, and only two of them are verdicts.**
+**Each point has one verdict, and the screen and a script read it from the same field.** The verdict
+of the design point is `verdict.verdict` in the result of a run. Each range end in `rangeEnds` has
+its own `verdict`, and so has each point of a condition run (`points`). A block has `verdict` where
+it is sized and `sizedVerdict` where its fixed sizes are checked. The samples of a sweep have their
+words in `verdicts`. The app evaluates a sheet with `runConditions`, so a script that calls it gets
+the words of the screen. That function evaluates nothing for a sheet that validation refuses, so
+there is no verdict, and the screen writes `not calculated`. `runSheet` evaluates what the problem
+does not touch. Its verdict for that sheet is undetermined, unless a critical requirement fails or
+the design is infeasible. The words where the design is sized differ from the words at a checked
+point, because the second question is about one fixed design:
 
-| outcome | meaning |
-|---|---|
-| `complies` | the sized design was measured at that point and every critical check holds |
-| `does-not-comply` | it was measured there and a critical check fails |
-| `no-answer` | the question was asked and could not be answered: a solve did not land — a search that found no crossing included, wherever its range came from (see [The range a node voltage is searched in](#the-range-a-node-voltage-is-searched-in)) — or did not settle, a device was asked for a point its table does not hold (see [A read beyond the table](#a-read-beyond-the-table)), or the design rests on a voltage classed `assumed` |
-| `not-run` | the question was never asked: there is no design to hold, or no table loaded at that condition |
+| where the design is sized | at a checked point | meaning |
+|---|---|---|
+| `feasible` | `compliant` | Each critical requirement is satisfied there. |
+| `non-compliant` | `non-compliant` | A critical requirement fails there. |
+| `infeasible` | `no-operating-point` | The engine proved that no design exists, or that the sized design has no operating point there. |
+| `undetermined` | `undetermined` | The engine did not find the answer and proved nothing. For example, a search found no crossing or did not settle (see [The range a node voltage is searched in](#the-range-a-node-voltage-is-searched-in)), a device was asked for a point that its table does not hold (see [A read beyond the table](#a-read-beyond-the-table)), or an expression gives no number. |
+| no `verdict` | no `verdict` | The engine did not calculate this point. The screen writes `not calculated`. |
 
-`no-answer` and `not-run` are never shown as a pass and never as a failure. A summary over many
-points is therefore a count, not a word — "complies at 5 of 9 points · 1 fail · 2 no answer · 1
-not run" — so it always says what happened to the points that did not comply.
+**Undetermined marks the point that has the problem, and not calculated marks each point that waits
+for it.** For example, take a sheet with four range ends in which a device rests on a voltage classed
+`assumed`. The design point is undetermined, because the sheet does not determine the design. The
+four range ends are not calculated, because there is no design to check there. Neither word is a
+pass or a failure. So a summary over many points is a count, for example `Complies at 5 of 9
+corners · 1 non-compliant · 2 undetermined · 1 not calculated`.
+
+**A verdict also names what does not decide it.** `verdict.missed` lists the advisory requirements
+that fail at the point, and `verdict.notCalculated` lists those that give no number. A script reads
+both lists there (see [Items, statuses and causes](#items-statuses-and-causes)).
 
 **Process corners add points; they do not add a third question.** The same sheet can be
 evaluated at any condition its device tables are loaded for. Which conditions to evaluate is a
@@ -95,12 +112,13 @@ promised to work across — and the application does not move with the silicon. 
 written as an expression (`VDD - 0.45`) is therefore resolved once, against the base run,
 and every condition is asked about that same number.
 
-Three things leave a condition's points without a verdict: several conditions with no nominal
-among the loaded tables to size at, or a nominal that did not evaluate (`not-run`: there is no
-design to hold); and a design that rests on a voltage classed `assumed` (`no-answer`: a typed
-guess held fixed while the conditions move says nothing about the hardware). The last applies
-to range ends too: a sheet with an assumed voltage reaching a device has no compliance answer
-at any point, though its feasibility still reports.
+Three things leave a condition's points without a verdict:
+
+- Several conditions are asked about, and none of the loaded tables is the nominal to size at.
+- The run at the nominal condition gave no design, so there is nothing to check elsewhere.
+- The design rests on a voltage classed `assumed`. A typed guess that stays fixed while the
+  conditions move says nothing about the hardware. This applies to the range ends too, and the
+  verdict of the design point is undetermined.
 
 ## The document model
 
@@ -117,7 +135,7 @@ A sheet is one JSON object (the GUI edits and persists it verbatim). Its fields:
 | `checks` | array | Named comparisons the design must satisfy (see [Checks](#checks-checks)). |
 | `blocks` | array, optional | Child sheets this sheet composes (see [Composition](#composition)). |
 | `provides` | array of string, optional | The names this sheet exposes to a parent. Inert to the engine at the top level, but load-bearing there as the sheet's declared interface (see [Port contracts](#port-contracts)). |
-| `operatingRange` | array, optional | The ends of the range the sheet claims to work across. A corner check evaluates the sized design at each one; the outcomes are its compliance, reported beside feasibility and never folded into it (see [The operating range](#the-operating-range-operatingrange)). |
+| `operatingRange` | array, optional | The ends of the range the sheet claims to work across. A corner check evaluates the sized design at each one; each end has its own verdict, beside the verdict of the design point (see [The operating range](#the-operating-range-operatingrange)). |
 | `operatingAxes` | array, optional | The givens the claim spans, each from a low end to a high end. Every corner of the box they span is one more point the sized design is asked at, ahead of the named ends (see [The operating axes](#the-operating-axes-operatingaxes)). |
 | `formatVersion` | `2`, optional | The document format. Absent: the earlier format, still read, though a sized device in it is refused until it is migrated (see [Every sheet names its wiring](#every-sheet-names-its-wiring)). `2`: the format with a netlist — the keys below (see [Wiring](#wiring-nodes-levels)). |
 | `nodes` | object, list, or `"none"`, optional | The nodes the sheet's own device sits on, or `"none"` for a sheet that is not a circuit (see [Wiring](#wiring-nodes-levels)). |
@@ -157,7 +175,7 @@ Each entry in `params` is a named scalar input:
 | `name` | string | The identifier used in expressions. |
 | `value` | number | The current value (SI units). |
 | `min`, `max` | number, optional | Bound the GUI slider **and** make the parameter sweepable. On a parameter the engine solves (`solveFor`, `designConstraint`, `hold`) they are instead the range it is searched in — required, except on a node's voltage and on a device's length, whose range the engine reads itself (see [A solved parameter with no range](#a-solved-parameter-with-no-range)). |
-| `unit` | string, optional | The unit the value is in, as the engine reads it (SI). |
+| `unit` | string, optional | The unit the value is in, as the engine reads it (SI). It is shown beside the value, and [the unit check](#units-unit) reads it. |
 | `label` | string, optional | The parameter in the designer's words (`"load capacitance"`, `"gain"`). Shown in place of `name`, which stays the scripting name expressions read and is shown on demand. Display only. |
 | `displayUnit` | string, optional | The unit the value is shown and typed in when it is not `unit`: `dB` for a gain in `V/V` (20·log10), a fixed prefix (`mV` for `V`), or a fixed prefix on the denominator (`V/µs` for `V/s`). The engine still reads the value in `unit`. Any other spelling is not a display unit of that quantity, and the value is shown in `unit`. Display only. |
 | `role` | `"spec"` \| `"choice"`, optional | Groups the parameter (see below). |
@@ -335,8 +353,9 @@ wherever the device is read:
 - **What reads the device is withheld**, with the device as the cause (`withheld`, a finding's
   `cause`: `givens` for the sheet's own device, the block's path one level up). Everything that does
   not read it is still evaluated and shown.
-- **The point has no answer** (`point.state: "no-answer"`), with the records' words as its error:
-  never `complies`, never feasible, never `does-not-comply`. The same holds at a range end, which
+- **The verdict of the point is undetermined**, with the records' words as its error. It is never a
+  pass. It is non-compliant only where a critical requirement that does not read the device fails.
+  The same holds at a range end, which
   carries the records as its own `outside`, at a process condition, whose compliance points carry
   them too, and for a device in a corner check whose fixed width would need a gate voltage past either end of
   the swept range to carry its current: the table does not show that the hardware fails there,
@@ -354,7 +373,7 @@ wherever the device is read:
   does is stepped inward to a point that evaluates (see
   [An end that gives no number](#an-end-that-gives-no-number)). A root found
   on the table is a valid answer; finding no crossing in what is left proves nothing about the
-  stretch stepped past, so the search is no answer (`endsRead: false`), never a failure of the
+  stretch stepped past, so the search proves nothing (`endsRead: false`), never a failure of the
   design.
 
 A forward `lookup` called directly — a chart, a script reading one point — still reads a coordinate
@@ -425,7 +444,7 @@ stay in triode:
 The check is one of the device's own results, with the id `region` and the kind `physical`. It is in
 the result also when the sheet does not write `region`. Here `vds` is the drain-source voltage that
 the givens state, and `vdsat` comes from the table at the operating point of the device. The check
-decides feasibility and has a margin, exactly as an authored physical check does. It can be the
+decides the verdict and has a margin, exactly as an authored physical check does. It can be the
 binding or the limiting check. A sweep traces it, and the engine tests it again at every range end
 and at every condition.
 
@@ -510,7 +529,7 @@ the difference is worth stating once.
 `gmb` is **data**. It is an optional base quantity like `gds` or `cgg`: present when the table
 carries it, absent otherwise. A sheet's own expression that reads it has no fallback: a sheet
 that writes `gm + gmb` on a table without a `gmb` column gets a skipped equation and a named
-warning, and any critical check reading that equation goes `na`, which fails feasibility closed. That
+warning, and any critical check reading that equation goes `na`, which leaves the verdict undetermined. That
 is on purpose — a `gmb = 0` assumption would make the same sheet compute different physics on
 different tables while both looked green, and would show a model zero where the tool promises
 data. Wherever the body terminal is not tied to the source, `gmb` belongs in the expression;
@@ -600,7 +619,7 @@ different units share one axis on a sweep chart.
 | `note` | string, optional | The check's physical meaning, for the next designer. |
 | `justification` | string, optional | A note that says why a requirement is advisory. |
 | `label` | string, optional | The check in the designer's words (`"gain"`, `"input headroom"`). Shown in place of `id`, which stays the scripting name and is shown on demand. Display only. |
-| `unit` | string, optional | The unit both sides are in. Needed only where neither side is a parameter or equation that states one; otherwise it is read from that side. Display only. |
+| `unit` | string, optional | The unit both sides are in. Needed only where neither side is a parameter or equation that states one; otherwise it is read from that side. The check compares each side with it (see [Units](#units-unit)). |
 | `displayUnit` | string, optional | The unit both sides are shown in, when not their own (see the parameter field). Where it is absent, a side that is a parameter with a `displayUnit` lends it: a gain checked against a target shown in dB is shown in dB. Display only. |
 
 ### Check kinds
@@ -695,20 +714,70 @@ Now the check `GBW >= GBW_target` tells you something: it fails by exactly the a
 `cgg` loads the output, which the given value hid. The design meets its target when `gm` has a margin
 for that load.
 
+## Units (`unit`)
+
+The app reads the unit of each expression on a sheet and compares it with the unit that the
+expression must have. If the two differ, the sheet gets a `sheet-units` warning in one line. The
+warning changes no value and no verdict. A script gets the same line from `validateSheet` and in the
+`warnings` of a result.
+
+| Expression | It must agree with | Example of the warning |
+|-|-|-|
+| An equation | its own `unit` | `p_out is in S, declared Hz` |
+| A sum or a difference in any expression | its other terms | `Cout adds F and S` |
+| A check, or a `designConstraint` | the other side, and the `unit` of the check | `gain compares V/V with Hz` |
+| A `solveFor` | the `unit` of its parameter | `relation of I_ref is in V, needs A` |
+| A given | the unit of the device quantity | `gm_id of in is in S, needs 1/V` |
+| A value for a block, a range end or an axis | the `unit` of the parameter that it sets | `vds_t of tail is in A, needs V` |
+| A level, a component value, the frequency of an analysis | V, the unit of the component, Hz | `node out is in A, needs V` |
+
+The unit of an expression follows from the units of what it reads. A parameter and an equation have
+the `unit` that they state. An equation that states none has the unit of its expression. The app
+has the unit of each device quantity and of each physical constant.
+
+Some units differ only in form, and they agree:
+
+- `S`, `A/V` and `1/Ω` are one unit, as are `Hz` and `1/s`.
+- Ratios, decibels and angles are pure numbers. So the check does not see a missing 2π between rad/s
+  and Hz.
+- A prefix counts. A value in V does not agree with `mV`. A typed power of ten can convert a prefix,
+  so `V_od*1e3` agrees with `V` and with `mV`.
+- The device quantities `sfl`, `svfl` and `vnfl` are noise densities at 1 Hz. So `svfl/svth` agrees with
+  `Hz`, and it also agrees with a pure number. The same is true for a power of it, such as
+  `(svfl/svth)^(1/0.84)`, which is the corner of a noise that falls as 1/f^0.84.
+
+A typed number takes the unit of what it is added to or compared with, so `vdsat + 0.05` is in V. In
+a product, a typed number can be a quantity without its unit, for example 300 K in `4*k*300*gm`. If
+that can explain a difference, the expression is listed as not checked.
+
+**Not checked.** A parameter without a `unit`, or with a unit that the app cannot read, can leave an
+expression open. The result lists each of these expressions in `unitsNotChecked`:
+
+```json
+{ "name": "p_out", "path": "", "without": ["CL"] }
+```
+
+`name` is the value that the expression gives, and `path` is the block that holds it. `without` lists
+the names and the typed numbers whose unit is missing. `unitsNotCheckedText` writes the list as the
+one line that the app shows: `CL has no unit · p_out and SR not checked`.
+
+The check compares units only. A wrong sign, a missing term or a wrong factor has the correct unit,
+so it gives no warning.
+
 ## Feasibility
 
-A sheet is **feasible** only when all of the following hold (it fails closed otherwise):
+The verdict of a sheet is feasible only when all of the following hold:
 
-- declared givens sized successfully, and the sizer's own verdict (`gm/ID` at or below the
-  data `ceiling`) held;
+- the declared givens gave a size, and `gm/ID` is at or below the `ceiling` of the data;
 - every critical check (`physical` and `spec`) is `pass` or `amber`;
 - every composed child is feasible;
-- no error-severity warning was raised (including structural validation errors).
+- no error was raised, and this includes the errors of validation.
 
-Advisory requirements are excluded from this aggregate. A sheet with no givens and no children is
-feasible whenever its critical checks hold. Nothing that happens at an end of the sheet's operating range
-enters it: that is compliance, a separate answer (see [The operating
-range](#the-operating-range-operatingrange)).
+When one of them does not hold, the failed items decide which other verdict the sheet has (see
+[Items, statuses and causes](#items-statuses-and-causes)). An advisory requirement never decides it.
+A sheet with no givens and no children is feasible whenever its critical checks hold. What the
+engine calculates at an end of the operating range does not enter the verdict, because that end has
+a verdict of its own (see [The operating range](#the-operating-range-operatingrange)).
 
 ## The structure gate
 
@@ -789,7 +858,7 @@ what reads it is withheld on it, the range ends are run, and a warning (`sheet-s
 was found. For a name declared twice, the finding is an error.
 A node voltage stated twice withholds nothing the evaluation computes: the design is evaluated and
 shown, and the wiring check reports both claims of the loop at it. The sheet's own item carries the
-problem and the same warning says what was found. The point has no answer, and no range end is
+problem and the same warning says what was found. The verdict is undetermined, and no range end is
 run, since the sheet stands by no design. A block's output that its own gate withholds is withheld in the parent as following from
 the block. A script (`runSheet`, `evaluateSheet`) gets the same result as the app. The result
 carries the problems the gate found at the sheet's own level as `structure`.
@@ -932,9 +1001,9 @@ evaluated *before* the parent's own givens. Two consequences:
 
 **Fail-closed overrides.** A param override is the parent explicitly supplying a value, so one
 that does not resolve to a finite number is an error (it does not fall back to the child's
-default — that would size a different design than authored). A child that errors or reads
-infeasible drags the parent's feasibility down, and its warnings roll up attributed to its
-block. Composition is depth-capped at 8.
+default — that would size a different design than authored). The items of a child
+count in the verdict of the parent, so a parent is feasible only where every child is. The warnings
+of a child roll up attributed to its block. Composition is depth-capped at 8.
 
 ### A block of one transistor
 
@@ -1065,8 +1134,8 @@ name is unique across the library — on a collision, qualify it with its folder
 (`multistage/stage2-current-source-load`; imported sheets live under `user/`). Sheets meant to
 be shared should use the qualified form, which stays valid no matter what is loaded next to
 them. Resolution is **fail-closed**: a ref that matches nothing, a bare name that has become
-ambiguous, or a circular reference is an error naming the problem, and the block reads
-infeasible — never a silent guess.
+ambiguous, or a circular reference is an error naming the problem. The block is then not evaluated,
+and the verdict of the sheet is undetermined.
 
 References resolve **live**, before every evaluation: edit the library sheet and every design
 referencing it re-sizes accordingly. The parent's `params` overrides are the customization
@@ -1393,8 +1462,8 @@ corner check read a device beyond its table or did not complete (see [The operat
 the same reason a block that did not size is skipped. Its report, and the report of every child in
 the tree that would have run its own check, is `not-evaluated`, with no node voltages and no findings:
 neither clean nor with findings, and nothing it would have read is reported as a wiring problem. A
-design sized under an assumed node voltage was sized: it is checked, although its compliance points have
-no answer.
+design sized under an assumed node voltage was sized: it is checked, although its verdict is
+undetermined and no range end is calculated.
 
 ### Components, ports and analyses
 
@@ -1693,10 +1762,10 @@ its own:
 
 | situation | result |
 |-|-|
-| the named target does not resolve to a finite number at either end of the range or at its middle | infeasible, `sheet-solve` error: the relation gives no number at any point the engine tried, and what gives none there |
+| the named target does not resolve to a finite number at either end of the range or at its middle | undetermined, `sheet-solve` error: the relation gives no number at any point the engine tried, and what gives none there |
 | `min`/`max` inverted, or missing where the parameter is neither a node's voltage nor a device's length | validation error — the range is required (see [A solved parameter with no range](#a-solved-parameter-with-no-range)), and evaluation fails closed in the same words |
 | a param solves for itself by name | validation error (the relation reads zero everywhere, and hides the loop) |
-| a param solves for itself through an equation, or its relation reads the same everywhere | infeasible, `sheet-solve` error: the difference between the two sides is the same at both ends of the range and at its middle, so no value of the param is singled out |
+| a param solves for itself through an equation, or its relation reads the same everywhere | undetermined, `sheet-solve` error: the difference between the two sides is the same at both ends of the range and at its middle, so no value of the param is singled out |
 | the parameter also carries `designConstraint` | validation error — one relation per parameter |
 
 The search's tolerance has no absolute floor, because the core is SI throughout. A solved
@@ -1990,7 +2059,7 @@ give, to the last digit, so the netlist changes no number there:
 | the author's `min`/`max` | searched | `from` |
 |-|-|-|
 | overlap or touch the wiring's range | the author's range as written; then, where it holds no root or only one outside the wiring's range, the whole wiring range. A root found outside the author's range is used, and the note says where it landed; one outside the wiring's range is dropped | `wiring` |
-| lie wholly outside it | nothing: an error names both ranges, the solve fails as declarations that cannot be solved as written (`malformed`), and the point has no answer | — |
+| lie wholly outside it | nothing: an error names both ranges, the solve fails as declarations that cannot be solved as written (`malformed`), and the verdict is undetermined | — |
 | (no wiring range is read) | the author's range | `author` |
 
 The check that the author's range lies outside the wiring's is made by the evaluation, not by
@@ -2002,7 +2071,7 @@ about the design — the circuit can put the node nowhere the search did not loo
 ends of that search read the design: each end is an end of the range itself, and neither end read a
 device beyond its table or had one refused. An end stepped in past a stretch that does not evaluate —
 a device read beyond its table there, a gap in the data, a block's own solve finding nothing — leaves
-the stretch beyond it unread; the failure is then no answer, and the message says why. The outcome
+the stretch beyond it unread; the verdict is then undetermined, and the message says why. The outcome
 carries this as `endsRead`.
 
 **The note.** Every result — and every range end's report — carries `ranges`: each solved
@@ -2079,14 +2148,17 @@ one not found is not found either. So the parameters found, and what reads only 
 values, and what reads none of the parameters not found is evaluated as it would be without them.
 Each failure is its own `sheet-solve` error; `solve` is the last of them.
 
-What a failure means for the point depends on where the range came from:
+The verdict of the point follows from the outcome of the search:
 
 | outcome | where the design is sized | in a corner check (a range end, another process condition) |
 |-|-|-|
-| settled and verified | the run stands; feasible where every critical check holds | complies where every critical check holds, else does not comply |
-| no crossing anywhere in the range the wiring read, both ends read | infeasible, and the point has no answer, with the solver's message as its error | no answer, with the solver's message as its error |
-| no crossing in a range that is the author's alone, or with an end not read; a step; an undetermined relation | infeasible, and the point has no answer | no answer |
-| did not settle — including a member of a set that found nothing where the others stood | infeasible, and the point has no answer | no answer |
+| settled and verified | feasible where every critical check holds | compliant where every critical check holds |
+| no crossing anywhere in the range the wiring gives, and the engine shows that the relation only rises or only falls there | infeasible | no operating point |
+| any other search with no crossing, a step, or a relation that does not single out a value | undetermined, with the message of the search as the error | undetermined, with the message of the search as the error |
+| did not settle, which includes a member of a set that found nothing where the others stood | undetermined | undetermined |
+
+A critical check that fails makes the point non-compliant, also where a search it does not read
+failed.
 
 A range the wiring reads holds every voltage the circuit can put the node at, but finding no crossing
 anywhere in it, even with both ends of the search read, shows only that the relation does not
@@ -2104,7 +2176,7 @@ operating point in a corner check. Where any of these fails, the result names th
 A range of the author's own may simply be in the wrong place, and a set's member that
 found nothing did so where the other members happened to stand, so neither says anything about the
 design either. A search with an end that read a device beyond its table, or had a device refused,
-— or stepped in past a stretch that does not evaluate — has no answer whatever the range (see [What no crossing means](#the-range-a-node-voltage-is-searched-in)).
+— or stepped in past a stretch that does not evaluate — is undetermined whatever the range (see [What no crossing means](#the-range-a-node-voltage-is-searched-in)).
 Validation adds:
 
 | situation | result |
@@ -2144,11 +2216,11 @@ A solved parameter may therefore state no `min` and `max` where it is one of two
   physical range, between the nodes its devices' channels join it to, read from the wiring of the
   whole tree as in
   [The range a node voltage is searched in](#the-range-a-node-voltage-is-searched-in). No crossing
-  anywhere there is no answer, as for any node voltage.
+  anywhere there leaves the verdict undetermined, as for any node voltage.
 - **A device's length** — a parameter that is exactly a device's `L`, read through every override
   above it. It is searched over the lengths its table holds. The shortest is the process's own
   minimum, so nothing below it can be built; the longest is only as far as the table reaches, so no
-  crossing anywhere in the range is no answer — re-export the table with longer lengths, or state
+  crossing anywhere in the range leaves the verdict undetermined — re-export the table with longer lengths, or state
   `min` and `max` — never the design failing.
 
 The result's `ranges` says which each was searched in (`from: "wiring"` or `"table"`, with no
@@ -2389,9 +2461,9 @@ parameter's own term is there to read. Any other relation is a `designConstraint
 | a range end sets the parameter | validation error — the range end re-solves it, so the override would be discarded |
 | a parent passes a value into a node its child holds | warning — the value is used at the design point, but a range end re-solves the node inside the child and the parent's own value does not follow. Hold the node on the parent |
 | the expression reads a name nothing on the sheet provides | the design point fails (nothing to hold it at), and validation names the name |
-| the hold expression does not evaluate at the design point | infeasible — there is nothing to hold it at |
-| at a range end, the expression barely moves across the range | that end is `no-answer`, "numerically unresolved" — the rest of the expression cancels the node's own term, so no node voltage is singled out |
-| at a range end, the node has no solution in the range it searched — the wiring's or the author's — or does not settle | that end is `no-answer`, with the search's own message |
+| the hold expression does not evaluate at the design point | undetermined — there is nothing to hold it at |
+| at a range end, the expression barely moves across the range | that end is undetermined, "numerically unresolved" — the rest of the expression cancels the node's own term, so no node voltage is singled out |
+| at a range end, the node has no solution in the range it searched — the wiring's or the author's — or does not settle | that end is undetermined, with the search's own message |
 
 A `hold` keeps the **design point's** gate voltage. A gate bias that itself moves with the
 condition — a replica that tracks the device — is a provided bias: write it as an expression and
@@ -2504,7 +2576,7 @@ value it took there, in axis order. A named end's name may therefore not contain
   one that reads its own, have no such order, and validation names both.
 - An axis may not move a param the engine solves or holds, nor one that is not a param.
 - Where an axis's low end lies above its high end at a corner, that corner claims no range and is
-  `no-answer`; the other corners still run.
+  undetermined; the other corners still run.
 - A design value outside its own axis is a warning, not an error: every corner still runs.
 - Any validation error in the axes withholds every corner. The design point keeps its own results,
   and the sheet reads as it does for a validation error about one range end (see below).
@@ -2513,12 +2585,13 @@ A sweep reports whether its samples were asked at these points (`range`: `checke
 `not-checked`); unchecked, each sample is the design point alone. A two-parameter map does the same,
 and checked, each cell carries its own corner results (`rangeEnds`).
 
-**Four outcomes, two of them verdicts.** Each range end reports a `state`:
+**Each range end has its own verdict.** `verdict.verdict` of the end is one of four words:
 
-- `complies` — the sized design was measured there and every critical check holds.
-- `does-not-comply` — it was measured there and a critical check fails; the failing checks are in
-  the end's own `checks`.
-- `no-answer` — the question was asked and could not be answered, and `error` says why:
+- `compliant` — the sized design was calculated there and every critical check holds.
+- `non-compliant` — a critical check fails there. The end's own `checks` hold the failing ones.
+- `no-operating-point` — the engine proved that the sized design has no operating point there (see
+  [The range a node voltage is searched in](#the-range-a-node-voltage-is-searched-in)).
+- `undetermined` — the engine did not find the answer, and `error` says why:
   - a solve found no solution in the range it searched — the author's or the wiring's (see
     [The range a node voltage is searched in](#the-range-a-node-voltage-is-searched-in)) — or did not settle: no
     tail-node position the search read produces `CM_lo`, or the solved params that read each other
@@ -2541,31 +2614,33 @@ and checked, each cell carries its own corner results (`rangeEnds`).
     did not land, or another device that then ran out of table, is a consequence and not a
     finding. Where the refused device hangs under a node the engine re-solves, the solver's
     message among that end's `warnings` says a device was not sized there. Where the same thing
-    happens at the design's own operating point the base run does not stand, and every end is
-    `not-run`;
+    happens at the design's own operating point the base run gives no design, and no end is
+    calculated;
   - in a corner check, a device's current density falls below the bottom of the swept `vgs` range: it would
-    sit at a gate voltage nobody characterized;
-  - the design rests on a voltage classed `assumed`. Then every range end is declined without
-    being evaluated.
-- `not-run` — the question was never asked, because the base run produced no design to hold.
-  The base run has a design when every device, search and sheet item is `ok` at every depth
-  (`hasDesign` in `src/sheet/states.ts`). A search that `imposed` sets to a given value counts as
-  `ok`, and each range end holds it at that value too. A value with no number, or a requirement
-  that fails, leaves the hardware in place, so the ends still run. A search that fails found no
-  design, and the result withholds what it did not find (see the solve outcomes above). So there is
-  no hardware to hold.
+    sit at a gate voltage nobody characterized.
+
+A range end that the engine did not calculate has no `verdict`, and the screen writes `not
+calculated`. There are three reasons:
+
+- The base run gave no design to check. The base run has a design when every device, search and
+  sheet item is `ok` at every depth (`hasDesign` in `src/sheet/states.ts`). A search that `imposed`
+  sets to a given value counts as `ok`, and each range end holds it at that value too. A value with
+  no number, or a requirement that fails, leaves the hardware in place, so the ends still run. A
+  search that fails found no design, and the result withholds what it did not find (see the solve
+  outcomes above). So there is no hardware to hold.
+- The design rests on a voltage classed `assumed`, so the base run does not determine the design.
+- The entry of the end is not valid, for example its `set` names a value that is not a parameter.
 
 A check FAILURE at the centre does not stop the range ends being run — a design that misses a
 spec is still a design, and whether it holds across its claimed range is still a real question.
-The result's `complies` is true when every range end reports `complies`, false when any does
-not — one with no answer included — and absent when the ends were not run because there was no
-design to hold. None of this moves `feasible`.
+No field of the result sums up the ends. A script that needs one word for all of them reads the
+verdict of each end, and the verdict of the design point stays its own.
 
 A validation error about one range end is a problem of the sheet, not an outcome at that end. That
 end is not calculated, and its own list carries the finding. The other ends keep their results
 (`runSheet` in `src/sheet/index.ts`). The verdict of the sheet then reads undetermined and names
 that end, unless a requirement fails or the design is infeasible (`sheetVerdictOf` in
-`src/sheet/states.ts`). `feasible` is false, as it is for every validation error. A validation
+`src/sheet/states.ts`). A validation
 error about the operating axes applies to every corner in the same way. A validation error about
 the sheet as a whole leaves every end not calculated.
 
@@ -2578,27 +2653,26 @@ the full landscape. Costs and semantics to know:
   range — the sheet's own run and each sample of a checked sweep or map — except where the base
   run did not stand, which costs one. A 21-point sweep of a sheet with a design constraint goes
   from ~0.6 s to ~1.8 s with two ends. A sweep or a map evaluates the range ends only when you
-  give `range: 'checked'`, because the default is `not-checked`. The topology picker answers
-  feasibility only, so it never evaluates a range end.
+  give `range: 'checked'`, because the default is `not-checked`. The topology picker reads the
+  design point only, so it never evaluates a range end.
 - A composed child's `operatingRange` is **not evaluated** (validation warns): in composition the
   parent typically drives the child's spec params, which would make the child's own range
   claim a fiction. Re-declare the claim on the parent if it should be asked there.
 - `set` may not target an engine-solved param (`designConstraint`/`solveFor`) — the solve would discard
   the override; validation refuses it.
-- The report carries the full story per range end: `state` (the four-way outcome above), `set`
+- The report carries the full story per range end: `verdict` (see above), `set`
   (the NUMERIC point that was asked about — the authored side may be an expression), `checks`
   and `blocks` (path-attributable outcomes), `solved` (where the engine-solved params landed;
   EMPTY whenever `error` is set, so a failed solve's probe is never reported as a landing), `warnings`
   (the run's own diagnostics, verbatim), `error` (present whenever the end's check outcomes are
   not findings about that point: the solver's message, the table's reach, the refusal), and
-  `assumedSource` (see the fidelity notes below). A `not-run` end carries no outcomes: nothing
-  ran.
+  `assumedSource` (see the fidelity notes below). An end that was not calculated carries no checks.
 - In the 1-D sweep each range end rides as one aggregate curve (legended `complies at cm-lo`):
   the sized design's worst critical-check margin there, per sample, SKIPPING margins that sit exactly
   on zero — the end's own range check is parked there by construction (the snap) and carries no
   headroom information. It is a compliance curve and never changes which samples are feasible.
   An end the design measurably fails without leaving a margin draws at the bottom clip; a
-  sample whose end was not run, or returned no answer, leaves a GAP in the curve, because there
+  sample whose end was not calculated, or is undetermined, leaves a GAP in the curve, because there
   is no margin to draw and the bottom clip would read as a failure.
 - Range-end curves move along EVERY sweep, including a sweep of a param a range end overrides
   (the canonical kit sweeps `CM_dc`, which both ends set). Each sample holds its own sample's
@@ -2677,7 +2751,7 @@ exactly — an author reading a green chip should know what it is and is not a s
   information.** For the same reason its `gm` drifts low, its operating point is read out of the
   table rather than requested, so `gm/ID` is at or below the data ceiling by construction — that
   data-trust signal, one of the things that gates an ordinary sizing, is structurally absent there.
-  The run's other diagnostics (a read beyond the table, which leaves the point unanswered) are what
+  The run's other diagnostics (a read beyond the table, which leaves the point undetermined) are what
   carry the trust question instead, which is why they ride the report verbatim. Width-first givens keep
   their authored operating-point spec, so the ceiling still gates them at a range end — unless that
   spec is a bound `vgs`, which reads the point out of the table exactly as rewritten givens do and
@@ -2781,15 +2855,93 @@ An error that is left out is never written as zero. `gaps` names each case, with
 | `two-points` | The `axis` of this `table` has two stored points, and the estimate needs three. The errors leave out that axis for these `devices`. |
 | `first-step` | These `devices` have a drain-source voltage between 0 and the first stored point (`step`). The estimate was not tested there, so the errors leave out `vds` for them. |
 | `no-result` | The sized design gives no result on a table shifted along this `axis`. The errors leave out that axis. |
-| `no-answer` | The point has no answer, so there is no number to estimate the error of. |
+| `no-answer` | The point is undetermined or not calculated, so there is no number to estimate the error of. |
 | `no-design` | The sheet has no sized design. |
+
+## Input range
+
+The input range of a sized design is the lowest and the highest input common-mode voltage at which
+every transistor stays in saturation. `inputRanges` calculates it and names the transistor that sets
+each end. The range is a result: it changes no number, no check and no verdict.
+
+A sheet has an input range when it solves a node for a typed input voltage. The relation of the solved
+node has a typed voltage alone on one side, for example `CM_in = CM_dc`. Its other side reads the
+gate-source voltage of a pair of devices, and the gates of the pair sit on two inputs. An input is a
+node with a port, or a node that `levels` holds at that typed voltage.
+
+### How it is calculated
+
+The widths, the lengths and the bias are held, as in a corner check. At an end of the range one
+transistor has `|V_DS| = V_DSAT`. So that relation takes the place of the one that solves the node,
+and the input voltage becomes a result. The same search then finds the node, between ground and the
+supply. The range is not swept, so the ends do not depend on a step size.
+
+- The transistors with their channel on the solved node are tried first.
+- The saturation checks of the evaluation at an end show whether another transistor is out of
+  saturation there. That one limits first, so its own end is found next.
+- On some sheets another search of the sheet has no answer while that relation is in place. The end is
+  then searched between two input voltages at which the design was already evaluated. The transistor is
+  in saturation at one of them and out of it at the other, and each trial evaluates the whole design.
+- Only a device whose region is saturation can set an end. A device that the sheet keeps in another
+  region cannot.
+- An end counts only when the design is also in saturation halfway from there to the typed input
+  voltage.
+- Where no transistor sets an end, the end is ground or the supply. Where a device is first read past
+  the end of its table, the end is the last input voltage before that.
+
+### What a script gets (`inputRanges`)
+
+`inputRanges` takes what `runConditions` takes, for one condition. The design is sized at the base
+condition and held at the condition asked about:
+
+```js
+const [device] = groupDevices([table]);
+const [range] = inputRanges(sheet, device, conditionKeyOf(table.id), () => undefined);
+range.low; // { value: 0.958, by: { kind: 'transistor', device: 'tail' } }
+range.margin; // 0.042: the smaller distance to the range that the sheet asks for, in volts
+```
+
+The list is empty for a sheet with no input common-mode voltage. It has one entry, or one for each
+value that the operating range sets beside the input voltage, for example each supply. One entry costs
+four to twelve evaluations of the sheet. On the open sky130 tables a library sheet takes between 40
+milliseconds and 3 seconds at one condition.
+
+| Field | Meaning |
+|-|-|
+| `input`, `typed` | The parameter that holds the typed input voltage, and its value. |
+| `set` | What the operating range sets beside the input voltage in this entry. |
+| `rails` | Ground and the supply, from `levels`. |
+| `low`, `high` | The two ends. When `low` is above `high`, no input voltage was found that keeps every transistor in saturation. |
+| `asked` | The range of the input voltage that the operating range states. |
+| `status` | `pass` when the asked range lies inside the ends, and `fail` when it does not. It is absent when nothing is asked, or when the known ends do not decide it. |
+| `margin` | The smaller distance from an end of the asked range to the end on that side. It is negative when the asked range goes past that end. |
+| `atLeast` | Set when the margin is taken from the end of a table, so the circuit has at least that much. |
+
+An end with a number says in `by` what sets it:
+
+| `by.kind` | Meaning |
+|-|-|
+| `transistor` | The `device` leaves saturation beyond the end. |
+| `rail` | No transistor does, up to the supply or down to ground. |
+| `table` | A device is read past the end of its table beyond this voltage. `outside` names the device, the axis and the values of the table. |
+
+An end without a number says why:
+
+| `why.kind` | Meaning |
+|-|-|
+| `out` | The `device` is out of saturation at the typed input voltage, and no input voltage was found where it enters saturation. |
+| `inside` | The `device` is out of saturation at the input voltage `at`, and the voltage where it leaves saturation was not found. |
+| `no-answer` | The design gives no answer there. `stop` lists the items that failed. |
+
+`inputVoltage` reads the sheet only. It gives the name of the input parameter and the ids of the checks
+that compare it with an end of the asked range.
 
 ## Sweeps
 
 Two views trace a sheet across parameter ranges (both need finitely-bounded slider params):
 
 - **One-parameter sweep** — walk one sweepable param across its `[min, max]` and, at each
-  sample, plot every check's relative margin plus the overall feasibility. This is the classic
+  sample, plot every check's relative margin plus the verdict (`verdicts`). This is the classic
   feasibility-region view: wherever every critical check's curve sits at or above zero, the design
   is feasible. In a composed sweep, each descendant block's critical checks ride along with
   path-prefixed ids (`cs.headroom`), so the constraint that actually binds is on the chart wherever
@@ -2800,12 +2952,12 @@ Two views trace a sheet across parameter ranges (both need finitely-bounded slid
   there — the numbers `sweepSheet` gives on that condition's tables. With another `base`, each
   sample sizes the design at `base` with the swept parameter at its value and holds it at `key` — widths,
   lengths, currents and gate biases fixed, the operating point re-settled, exactly as a condition
-  run holds it — so the curves are the sized design's margins there and its `feasible` reads
-  whether that design complies at its own operating point. The result says which (`design:
+  run holds it — so the curves are the sized design's margins there and its `verdicts` read
+  `compliant` where that design complies at its own operating point. The result says which (`design:
   "sized" | "checked"`).
 - **Two-parameter sweep** — the design-plane map over two params' ranges (the `gm_id × L` plane
   is the classic), answering questions a 1-D cut cannot: "what is the minimum `L` that stays
-  feasible across the whole `gm_id` range?" Each infeasible cell names the worst failing critical
+  feasible across the whole `gm_id` range?" Each non-compliant cell names the worst failing critical
   check (by tree path), so a child's constraint is attributed to the block it lives in.
 
 **Where a swept parameter passes.** A one-parameter sweep can also say where along the swept
@@ -2820,7 +2972,7 @@ that fails. Each edge inside the range names the critical checks that fail just 
 that found no solution. A spec written as an inequality is the
 author's to place inside its window: `p_2X >= floor` leaves `I_REF` a window whose lower edge is the
 current that puts the pole on its floor, and the parameter is set inside it, rounded the way the design
-needs. Pinning costs a few evaluations per edge, feasibility only, so a caller that scans many
+needs. Pinning costs a few evaluations per edge, at the design point only, so a caller that scans many
 parameters — the topology picker — leaves it off; the sheet panel asks for it on the parameter it
 charts. A
 stretch narrower than the sample spacing between two failing samples is not seen.
@@ -2923,8 +3075,8 @@ silently repairs one.
    re-checked on every run — on the design that run produced, with its devices fixed — and say
    in the note that the ends are checked exactly while the sweep owns the interior (see
    *The operating range*). Backstop: an end the design does not comply at is reported as
-   exactly that — beside feasibility, under a check id qualified with the end's name — and an
-   end that could not be answered is never counted as complying.
+   exactly that — beside the verdict of the design point, under a check id qualified with the end's
+   name — and an end that is undetermined or not calculated is never counted as complying.
 7. **Start each target as critical.** Write a target of the application as a `spec` check, so a
    design that misses it never reads feasible. The designer can clear its `critical` box (see
    *Check kinds*). An `==` check carries a tolerance. A critical check whose side cannot compute

@@ -21,6 +21,7 @@ export * from './netlist';
 export * from './picker';
 export * from './corners';
 export * from './corners/describe';
+export * from './corners/inputrange';
 export * from './corners/selection';
 export * from './corners/tableerror';
 export { tableContentHash } from './content';

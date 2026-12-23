@@ -92,7 +92,7 @@ for (const { path, doc } of entries) {
   writeFileSync(file, JSON.stringify(out, null, 2) + '\n');
   written++;
   console.log(
-    `${path.padEnd(44)} ${net.circuit ? 'circuit' : 'not a circuit'}  feasible=${net.feasible}  ` +
+    `${path.padEnd(44)} ${net.circuit ? 'circuit' : 'not a circuit'}  verdict=${net.verdict}  ` +
       `devices=${net.devices.length}  wiring=${net.wiring?.state ?? '-'}  errors=${net.errors.length}`,
   );
 }

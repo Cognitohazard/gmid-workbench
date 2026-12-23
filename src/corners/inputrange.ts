@@ -1,0 +1,668 @@
+// The input range of a sized design: the lowest and the highest input common-mode voltage at which
+// every transistor stays in saturation, and what sets each end.
+//
+// The sheet solves a node for a typed input voltage. At an end of the range one transistor has
+// |V_DS| = V_DSAT. So the sheet is asked the other way round: that relation takes the place of the
+// one that solves the node, the same search finds the node, and the input voltage is then a result.
+// The saturation checks of each such run show whether another transistor leaves saturation first.
+// Where another search of the sheet has no answer that way, the end is searched between two input
+// voltages at which the design is known.
+//
+// The range is a result. It never changes a number, a check or a verdict.
+//
+// Pure; zero DOM.
+
+import type { ConditionKey, OutsideTable } from '../types';
+import {
+  OWN_DEVICE,
+  headroomOf,
+  resolvedSheet,
+  type SheetDoc,
+  type SheetRefIndex,
+  type SheetResult,
+  type SheetVar,
+} from '../sheet';
+import {
+  isLine,
+  linesOf,
+  membersOf,
+  ownLine,
+  type LinedSheet,
+  type TransistorLine,
+} from '../sheet/lines';
+import { deviceGateWires, solvedWiring } from '../sheet/nodes';
+import type { Item, ItemKind, SampleStop, SearchEnd } from '../sheet/states';
+import {
+  PATH_SEP,
+  REGION_CHECK_ID,
+  engineSolved,
+  holds,
+  joinProvide,
+  namesOf,
+  rangePoints,
+  regionRequirement,
+  solvedRelation,
+  splitProvide,
+} from '../sheet/types';
+import { answered, evaluateHeld, heldAt, type HeldDesign, type HeldOptions } from './held';
+import type { CharacterizedDevice, DeviceLookup } from './index';
+
+/** What sets an end of the input range. */
+export type InputLimit =
+  /** The transistor, by its block path, that leaves saturation beyond the end. */
+  | { readonly kind: 'transistor'; readonly device: string }
+  /** No transistor does: the end is the supply, or ground. */
+  | { readonly kind: 'rail' }
+  /** No transistor does up to here, and beyond it a device is read past the end of its table. The
+   *  end of the circuit lies further out. */
+  | { readonly kind: 'table'; readonly outside: OutsideTable };
+
+/** Why an end of the input range has no number. */
+export type InputGap =
+  /** The transistor is out of saturation at the typed input voltage, and no input voltage was found
+   *  at which it enters saturation. So there is no range. */
+  | { readonly kind: 'out'; readonly device: string }
+  /** The transistor is out of saturation at the input voltage `at`, so the end lies further in. The
+   *  voltage where it leaves saturation was not found. */
+  | { readonly kind: 'inside'; readonly device: string; readonly at: number }
+  /** The design gives no answer where the end was looked for: the items that failed there. */
+  | { readonly kind: 'no-answer'; readonly stop: SampleStop };
+
+export type InputEnd =
+  | { readonly value: number; readonly by: InputLimit }
+  | { readonly value?: undefined; readonly why: InputGap };
+
+/** The input range of a sized design at one condition. */
+export interface InputRange {
+  /** The param that holds the typed input voltage. */
+  readonly input: string;
+  /** The typed input voltage. */
+  readonly typed: number;
+  /** What the operating range sets beside the input voltage, for example the supply. */
+  readonly set: Readonly<Record<string, number>>;
+  /** Ground and the supply. Absent where the design gives no answer at the typed input voltage. */
+  readonly rails?: readonly [number, number];
+  /** The ends. Where `low` is above `high`, no input voltage was found that keeps every transistor
+   *  in saturation. */
+  readonly low: InputEnd;
+  readonly high: InputEnd;
+  /** The range of the input voltage that the sheet asks for. Absent where it asks for none. */
+  readonly asked?: readonly [number, number];
+  /** Whether the asked range lies inside the ends. Absent where nothing is asked, or where the ends
+   *  that have a number do not decide it. */
+  readonly status?: 'pass' | 'fail';
+  /** The smaller distance from an end of the asked range to the end of the input range, negative
+   *  where it lies outside. Absent where `status` is, and where it fails at a voltage between the
+   *  ends (InputGap). */
+  readonly margin?: number;
+  /** The margin is at least this: the end it is taken from is the end of a table. */
+  readonly atLeast?: true;
+}
+
+/** The input common-mode voltage of a sheet, as the sheet states it. */
+export interface InputVoltage {
+  /** The param that holds the typed input voltage. */
+  readonly name: string;
+  /** The checks that compare it with an end of the range that the sheet asks for. The input range
+   *  shows the same comparison. */
+  readonly checks: readonly string[];
+}
+
+// --- the input of a sheet -------------------------------------------------------------------------
+
+/** The text of one side of a relation or a check, where the file writes one. */
+const textOf = (side: unknown): string => (typeof side === 'string' ? side.trim() : '');
+
+/** The input voltage of a sheet: a typed voltage, and the node the sheet solves for it. */
+interface Input {
+  readonly name: string;
+  /** The param the relation solves. */
+  readonly node: SheetVar;
+  /** The other side of the relation: the input voltage as the circuit gives it. */
+  readonly given: string;
+  readonly side: 'lhs' | 'rhs';
+}
+
+/** Every name an expression of the sheet reads, through the sheet's own equations. */
+function namesRead(sheet: LinedSheet, expr: string): ReadonlySet<string> {
+  const read = new Set<string>();
+  const visit = (e: string): void => {
+    for (const n of namesOf(e)) {
+      if (read.has(n)) continue;
+      read.add(n);
+      const eq = sheet.equations.find((q) => q.name === n);
+      if (eq) visit(eq.expr);
+    }
+  };
+  visit(expr);
+  return read;
+}
+
+/**
+ * The input voltage of a sheet: the typed voltage that a solved node must give at the gates of a
+ * differential pair. The relation of the node has that voltage alone on one side, and its other side
+ * reads the gate-source voltage of a pair, whose gates sit on two inputs. An input is a wire with a
+ * port, or a wire held at that voltage. Undefined where the sheet has no such voltage.
+ */
+function inputOf(sheet: LinedSheet): Input | undefined {
+  const { ports, levels } = sheet;
+  for (const node of sheet.params) {
+    const relation = solvedRelation(node);
+    if (!relation) continue;
+    for (const side of ['lhs', 'rhs'] as const) {
+      const name = textOf(relation[side]);
+      const typed = sheet.params.find((p) => p.name === name);
+      if (!typed || typed.unit !== 'V' || engineSolved(typed) || holds(typed)) continue;
+      const given = textOf(relation[side === 'lhs' ? 'rhs' : 'lhs']);
+      const gates = [...namesRead(sheet, given)].flatMap((n) => {
+        const [device, quantity] = splitProvide(n) ?? [OWN_DEVICE, n];
+        return quantity === 'vgs' ? (deviceGateWires(sheet, device) ?? []) : [];
+      });
+      const isInput = (w: string): boolean =>
+        ports?.includes(w) === true || textOf(levels?.[w]) === name;
+      if (new Set(gates).size > 1 && gates.every(isInput)) return { name, node, given, side };
+    }
+  }
+  return undefined;
+}
+
+// --- the transistors that must be in saturation ---------------------------------------------------
+
+/** One of them. */
+interface Candidate {
+  /** Its block path, or `givens` for the sheet's own. */
+  readonly device: string;
+  readonly line: TransistorLine;
+}
+
+function candidatesOf(sheet: LinedSheet, path: readonly string[] = []): Candidate[] {
+  const own = ownLine(sheet);
+  const at = (name: string): string => [...path, name].join(PATH_SEP);
+  const lines = [
+    ...(own ? [{ device: path.join(PATH_SEP) || OWN_DEVICE, line: own }] : []),
+    ...membersOf(sheet).flatMap((m) => (isLine(m) ? [{ device: at(m.name), line: m }] : [])),
+  ];
+  return [
+    ...lines.filter(({ line }) => regionRequirement(line)?.region === 'saturation'),
+    ...sheet.blocks.flatMap((b) => (b.doc ? candidatesOf(b.doc, [...path, b.name]) : [])),
+  ];
+}
+
+/** A name that nothing in the sheet has. */
+function freeName(sheet: LinedSheet, name: string): string {
+  const taken = [...sheet.params, ...sheet.equations].some((x) => x.name === name);
+  return taken ? freeName(sheet, `${name}_`) : name;
+}
+
+/** The sheet with one equation more: V_DS - V_DSAT of the transistor at `path`, and its name. Each
+ *  block on the way down hands the value up. */
+function withHeadroom(
+  sheet: LinedSheet,
+  path: readonly string[],
+  line: TransistorLine,
+): { sheet: LinedSheet; name: string } {
+  const name = freeName(sheet, 'headroom');
+  const [first, ...rest] = path;
+  const put = (s: LinedSheet, expr: string): { sheet: LinedSheet; name: string } => ({
+    sheet: { ...s, equations: [...s.equations, { name, expr, unit: 'V' }] },
+    name,
+  });
+  const vds = `abs(${line.states.vds!.expr})`;
+  if (first === undefined) return put(sheet, `${vds} - vdsat`);
+  const block = sheet.blocks.find((b) => b.name === first);
+  if (block?.doc) {
+    const below = withHeadroom(block.doc, rest, line);
+    const doc = { ...below.sheet, provides: [...(below.sheet.provides ?? []), below.name] };
+    const blocks = sheet.blocks.map((b) => (b === block ? { ...b, doc } : b));
+    return put({ ...sheet, blocks }, joinProvide(first, below.name));
+  }
+  const { doc } = line.block!;
+  const own = { ...line.block!, doc: { ...doc, provides: [...(doc.provides ?? []), 'vdsat'] } };
+  const transistors = sheet.transistors.map((t) => (t === line ? { ...t, block: own } : t));
+  return put({ ...sheet, transistors }, `${vds} - ${joinProvide(first, 'vdsat')}`);
+}
+
+// --- one evaluation -------------------------------------------------------------------------------
+
+/** One evaluation of the design: the input voltage, and V_DS - V_DSAT of each transistor that must
+ *  be in saturation, by block path. Where it has no answer: its items, which say why. */
+type Read =
+  | { readonly at: number; readonly headroom: ReadonlyMap<string, number> }
+  | { readonly at?: undefined; readonly items: readonly Item[] };
+
+function readOf(res: SheetResult | undefined, input: Input): Read {
+  const headroom = new Map(
+    headroomOf({ checks: res?.checks ?? [], blocks: res?.blocks, items: res?.items }).map(
+      ({ device, here }) => [device || OWN_DEVICE, here?.headroom ?? NaN] as const,
+    ),
+  );
+  const at = answered(res)?.values[input.name];
+  return at !== undefined && [at, ...headroom.values()].every(Number.isFinite)
+    ? { at, headroom }
+    : { items: res?.items ?? [] };
+}
+
+/** How far a saturation margin may read below zero at an end that was found, in volts: more than
+ *  the tolerance of the search, and less than any margin a designer reads. */
+const END_TOL = 1e-5;
+
+/** How closely V_DS and V_DSAT agree at a limit that `Limits.between` finds, in volts, and how many
+ *  input voltages it tries. */
+const LIMIT_TOL = 1e-6;
+const TRIES = 12;
+
+/** The step to a second input voltage, in volts, where the typed one is itself a limit. */
+const STEP = 1e-3;
+
+/** The transistors out of saturation in one evaluation, the furthest out first. */
+const outIn = (read: Read): string[] =>
+  read.at === undefined
+    ? []
+    : [...read.headroom]
+        .filter(([, v]) => v < -END_TOL)
+        .sort(([, a], [, b]) => a - b)
+        .map(([device]) => device);
+
+const NEEDED: ReadonlySet<ItemKind> = new Set(['sheet', 'device', 'search']);
+
+/** Why an evaluation has no answer: each failed item that a design needs, or each saturation check
+ *  without a number. */
+const noAnswer = (items: readonly Item[]): InputGap => ({
+  kind: 'no-answer',
+  stop: {
+    failed: items.flatMap((i) =>
+      i.status === 'failed' &&
+      (NEEDED.has(i.kind) || (i.name === REGION_CHECK_ID && i.cause.kind === 'cannot-evaluate'))
+        ? [{ kind: i.kind, path: i.path, name: i.name, cause: i.cause }]
+        : [],
+    ),
+  },
+});
+
+// --- the design at any input voltage ----------------------------------------------------------------
+
+type Side = 'low' | 'high';
+
+/** The held design with its node free to move from where the design has it. */
+class Design {
+  /** The design at the typed input voltage. */
+  readonly start: Read;
+  /** Ground and the supply. */
+  readonly rails: readonly [number, number];
+  readonly lines: ReadonlyMap<string, TransistorLine>;
+  readonly #node: number;
+
+  constructor(
+    readonly held: HeldDesign,
+    readonly input: Input,
+    /** What the operating range sets beside the input voltage. */
+    readonly set: Readonly<Record<string, number>>,
+  ) {
+    const res = evaluateHeld(held, set);
+    this.start = readOf(res, input);
+    this.lines = new Map(candidatesOf(held.sheet).map((c) => [c.device, c.line]));
+    this.#node = res?.values[input.node.name] ?? NaN;
+    const { levels: stated } = held.sheet;
+    const levels = Object.entries(res?.nodes?.levels ?? {}).flatMap(([wire, { level, seed }]) =>
+      seed && textOf(stated?.[wire]) !== input.name ? [level] : [],
+    );
+    this.rails = [Math.min(0, ...levels), Math.max(0, ...levels)];
+  }
+
+  /** The sheet with its node searched between ground and the supply, for the relation given, or for
+   *  its own. The author's search range suits the typed input voltage only. The range is as wide on
+   *  both sides of where the design has the node, because a search whose ends give no answer goes
+   *  on from the middle of its range. */
+  #searched(sheet: LinedSheet, relation?: SheetVar['designConstraint']): LinedSheet {
+    const [ground, supply] = this.rails;
+    const reach = Math.max(this.#node - ground, supply - this.#node);
+    const range = { min: this.#node - reach, max: this.#node + reach };
+    const params = sheet.params.map((p) => {
+      if (p.name !== this.input.node.name) return p;
+      if (!relation) return { ...p, ...range };
+      const { solveFor: _, ...node } = p;
+      return { ...node, ...range, designConstraint: relation };
+    });
+    return { ...sheet, params };
+  }
+
+  #read(sheet: LinedSheet, set: Readonly<Record<string, number>>): Read {
+    return readOf(evaluateHeld({ ...this.held, sheet }, set), this.input);
+  }
+
+  /** The design at an input voltage. */
+  at(value: number): Read {
+    return this.#read(this.#searched(this.held.sheet), { ...this.set, [this.input.name]: value });
+  }
+
+  /** The design where one transistor has V_DS = V_DSAT. The input voltage is then what the circuit
+   *  gives, in place of the typed value. */
+  atLimitOf(device: string): Read {
+    const { sheet } = this.held;
+    const path = device === OWN_DEVICE ? [] : device.split(PATH_SEP);
+    const wide = withHeadroom(sheet, path, this.lines.get(device)!);
+    const limited = this.#searched(wide.sheet, { lhs: wide.name, rhs: '0' });
+    const { name, given } = this.input;
+    return this.#read(
+      {
+        ...limited,
+        params: limited.params.filter((p) => p.name !== name),
+        equations: [...limited.equations, { name, expr: given, unit: 'V' }],
+      },
+      this.set,
+    );
+  }
+
+  /** The transistors whose channel joins the node to another one: their V_DS follows the node. */
+  onNode(): string[] {
+    const { sheet, tables } = this.held;
+    const node = this.input.node.name;
+    const wiring = solvedWiring(
+      sheet,
+      (chain) => tables.get(chain.map((b) => b.name).join(PATH_SEP) || OWN_DEVICE),
+      [node],
+    )?.wires.get(node);
+    return [...(wiring?.below ?? []), ...(wiring?.above ?? [])]
+      .map((d) => d.device)
+      .filter((d) => this.lines.has(d));
+  }
+}
+
+// --- the two ends ---------------------------------------------------------------------------------
+
+/** Where one transistor has V_DS = V_DSAT: `at` is the input voltage there, and `side` the end of
+ *  the range it limits. */
+interface Limit {
+  readonly device: string;
+  readonly side: Side;
+  readonly read: Read & { readonly at: number };
+}
+
+/** The limits found so far for a design. */
+class Limits {
+  readonly found: Limit[] = [];
+  readonly tried = new Set<string>();
+  constructor(
+    readonly design: Design,
+    readonly typed: number,
+  ) {}
+
+  has(device: string): boolean {
+    return this.found.some((l) => l.device === device);
+  }
+
+  /** Searches the limit of a transistor, once. The sheet's own searches run at each trial of that
+   *  search, and on some sheets one of them has no answer there. `between` is for those. */
+  find(device: string): void {
+    if (this.tried.has(device)) return;
+    this.tried.add(device);
+    const read = this.design.atLimitOf(device);
+    if (read.at === undefined) return;
+    // The transistor is in saturation on one side of its limit. The typed input voltage shows which,
+    // or one next to it where that is itself the limit.
+    const near = Math.abs(read.at - this.typed) < END_TOL;
+    const other = near ? this.design.at(this.typed + STEP) : this.design.start;
+    const saturated = other.at !== undefined && other.headroom.get(device)! >= 0;
+    const above = near || this.typed > read.at;
+    this.found.push({ device, side: above === saturated ? 'low' : 'high', read });
+  }
+
+  /**
+   * Searches the limit of a transistor that `find` did not find, and says whether it has one now. It
+   * lies between two input voltages where the design is known: `read` and the ones read before. The
+   * transistor is in saturation at one and out of it at the other, and the nearest such two are used.
+   *
+   * Each trial is the whole design at one input voltage. The next one is where a straight line through
+   * the two margins crosses zero. A margin that stays for a second trial counts half, so both sides
+   * close in.
+   */
+  between(device: string, read: Read): boolean {
+    if (this.has(device)) return false;
+    const known = [this.design.start, read, ...this.found.map((l) => l.read)].flatMap((r) =>
+      r.at === undefined ? [] : [{ at: r.at, by: r.headroom.get(device)! }],
+    );
+    const [pair] = known
+      .filter((k) => k.by >= 0)
+      .flatMap((on) => known.filter((k) => k.by < 0).map((off) => ({ on, off })))
+      .sort((a, b) => Math.abs(a.on.at - a.off.at) - Math.abs(b.on.at - b.off.at));
+    if (!pair) return false;
+    let { on, off } = pair;
+    const side = off.at > on.at ? 'high' : 'low';
+    let last: 'on' | 'off' | undefined;
+    for (let i = 0; i < TRIES; i++) {
+      const trial = this.design.at(on.at + ((off.at - on.at) * on.by) / (on.by - off.by));
+      if (trial.at === undefined) return false;
+      const by = trial.headroom.get(device)!;
+      if (Math.abs(by) < LIMIT_TOL) {
+        this.found.push({ device, side, read: trial });
+        return true;
+      }
+      const now = by > 0 ? 'on' : 'off';
+      const halved = last === now ? 0.5 : 1;
+      if (now === 'on')
+        [on, off] = [
+          { at: trial.at, by },
+          { ...off, by: off.by * halved },
+        ];
+      else
+        [on, off] = [
+          { ...on, by: on.by * halved },
+          { at: trial.at, by },
+        ];
+      last = now;
+    }
+    return false;
+  }
+
+  /** The innermost limit of one end, between ground and the supply. */
+  innermost(side: Side): Limit | undefined {
+    const [ground, supply] = this.design.rails;
+    return this.found
+      .filter((l) => l.side === side && l.read.at > ground && l.read.at < supply)
+      .sort((a, b) => (side === 'low' ? b.read.at - a.read.at : a.read.at - b.read.at))[0];
+  }
+
+  /** Whether a transistor is out of saturation at `at` because of its limit of the other end. */
+  passed(device: string, at: number, side: Side): boolean {
+    const limit = this.found.find((l) => l.device === device);
+    if (!limit || limit.side === side) return false;
+    return side === 'low' ? limit.read.at < at : limit.read.at > at;
+  }
+}
+
+/** The end where no transistor is known to limit, and the design there: the rail, or the last input
+ *  voltage before a device is read beyond its table. */
+function outermost(design: Design, side: Side): { end: InputEnd; read: Read } {
+  const rail = design.rails[side === 'low' ? 0 : 1];
+  const read = design.at(rail);
+  if (read.at !== undefined) return { end: { value: rail, by: { kind: 'rail' } }, read };
+  const why = noAnswer(read.items);
+  const { input } = design;
+  const search = read.items.find(
+    (i) => i.kind === 'search' && i.path.length === 0 && i.name === input.node.name,
+  );
+  const data = search?.status === 'failed' ? search.cause.data : undefined;
+  // The ends of the search are where the design still has an answer: here the one nearest the rail.
+  const given = (e: SearchEnd): number => (input.side === 'lhs' ? e.rhs : e.lhs);
+  const [stepped] = (data && 'ends' in data ? (data.ends ?? []) : [])
+    .filter((e) => e.stepped !== undefined)
+    .sort((x, y) => Math.abs(given(x) - rail) - Math.abs(given(y) - rail));
+  if (!stepped) return { end: { why }, read };
+  const last = given(stepped);
+  const there = design.at(last + (side === 'low' ? END_TOL : -END_TOL));
+  const outside = stepped.steppedOutside;
+  return there.at !== undefined && outside
+    ? { end: { value: there.at, by: { kind: 'table', outside } }, read: there }
+    : { end: { why }, read: there };
+}
+
+/**
+ * One end of the range: the innermost limit, where the evaluation at it shows every other transistor
+ * in saturation. One that is out of saturation there limits first, so its own limit is found next.
+ * One that is past its limit of the other end is out there too: the two ends then cross.
+ */
+function endOn(limits: Limits, side: Side): InputEnd {
+  const { design } = limits;
+  for (;;) {
+    const inner = limits.innermost(side);
+    const { end, read }: { end: InputEnd; read: Read } = inner
+      ? {
+          end: { value: inner.read.at, by: { kind: 'transistor', device: inner.device } },
+          read: inner.read,
+        }
+      : outermost(design, side);
+    const at = read.at ?? NaN;
+    const out = outIn(read).find((d) => d !== inner?.device && !limits.passed(d, at, side));
+    if (out === undefined) return end;
+    if (!limits.tried.has(out)) limits.find(out);
+    else if (!limits.between(out, read)) return { why: { kind: 'inside', device: out, at } };
+  }
+}
+
+/**
+ * The ends, each kept only where the design is also in saturation between them: at a voltage inside
+ * the range, which is the typed one where that is inside, and halfway from there to each end.
+ */
+function confirmed(
+  design: Design,
+  typed: number,
+  { low, high }: { readonly low: InputEnd; readonly high: InputEnd },
+): { low: InputEnd; high: InputEnd } {
+  const gapAt = (value: number): InputGap | undefined => {
+    const read = design.at(value);
+    if (read.at === undefined) return noAnswer(read.items);
+    const [device] = outIn(read);
+    return device === undefined ? undefined : { kind: 'inside', device, at: value };
+  };
+  const [lo, hi] = [low.value ?? -Infinity, high.value ?? Infinity];
+  const inside = lo <= typed && typed <= hi;
+  const middle = inside ? typed : (lo + hi) / 2;
+  if (lo > hi || !Number.isFinite(middle)) return { low, high };
+  const at = inside ? undefined : gapAt(middle);
+  if (at) return { low: { why: at }, high: { why: at } };
+  const kept = (end: InputEnd): InputEnd => {
+    const why = end.value === undefined ? undefined : gapAt((middle + end.value) / 2);
+    return why ? { why } : end;
+  };
+  return { low: kept(low), high: kept(high) };
+}
+
+/** The ends of the input range of a held design, with the params in `set` at those values. */
+function endsOf(
+  held: HeldDesign,
+  input: Input,
+  set: Readonly<Record<string, number>>,
+  typed: number,
+): Pick<InputRange, 'rails' | 'low' | 'high'> {
+  const design = new Design(held, input, set);
+  const { start, rails } = design;
+  const none = (why: InputGap) => ({ low: { why }, high: { why } });
+  if (start.at === undefined) return none(noAnswer(start.items));
+  const limits = new Limits(design, typed);
+  const out = outIn(start);
+  // The transistors on the node come next. Any other shows in the evaluation at an end.
+  for (const device of [...out, ...design.onNode()]) limits.find(device);
+  // One that is out at the typed input voltage can be in saturation at a limit found so far.
+  for (const device of out)
+    if (!limits.has(device) && !limits.between(device, start))
+      return { rails, ...none({ kind: 'out', device }) };
+  const ends = { low: endOn(limits, 'low'), high: endOn(limits, 'high') };
+  return { rails, ...confirmed(design, typed, ends) };
+}
+
+// --- the input range ------------------------------------------------------------------------------
+
+/** The distance from an end of the asked range to the end found on that side: negative where the
+ *  asked range goes past it, and `atLeast` where that end is the end of a table. Undefined where the
+ *  end has no number, or where the asked range goes past the end of a table. */
+function roomAt(
+  end: InputEnd,
+  asked: number,
+  side: Side,
+): { by: number; atLeast: boolean } | undefined {
+  if (end.value === undefined) return undefined;
+  const by = side === 'low' ? asked - end.value : end.value - asked;
+  const atLeast = end.by.kind === 'table';
+  return atLeast && by < 0 ? undefined : { by, atLeast };
+}
+
+/** Whether the asked range lies inside the ends, and by how much. */
+function comparison(
+  { low, high }: { readonly low: InputEnd; readonly high: InputEnd },
+  [from, to]: readonly [number, number],
+  typed: number,
+): Pick<InputRange, 'status' | 'margin' | 'atLeast'> {
+  const isOut = ({ value, why }: { value?: number; why?: InputGap }): boolean => {
+    const at = why?.kind === 'out' ? typed : why?.kind === 'inside' ? why.at : NaN;
+    return value === undefined && from <= at && at <= to;
+  };
+  if (isOut(low) || isOut(high)) return { status: 'fail' };
+  const rooms = [roomAt(low, from, 'low'), roomAt(high, to, 'high')];
+  const known = rooms.flatMap((r) => (r ? [r] : [])).sort((a, b) => a.by - b.by);
+  // An end without a number can't make a range pass, and it can't save one that fails.
+  if (!known.length || (known.length < rooms.length && known[0].by >= 0)) return {};
+  const [{ by, atLeast }] = known;
+  return { status: by < 0 ? 'fail' : 'pass', margin: by, ...(atLeast ? { atLeast } : {}) };
+}
+
+/** The input common-mode voltage of a sheet. Undefined where it has none. This reads the sheet only,
+ *  so it costs no evaluation. */
+export function inputVoltage(doc: SheetDoc, refs?: SheetRefIndex): InputVoltage | undefined {
+  const input = inputOf(linesOf(resolvedSheet(doc, refs).doc));
+  if (!input) return undefined;
+  const inputs = new Set([input.name, input.given]);
+  const ends = new Set(rangePoints(doc).map((p) => textOf(p.set[input.name])));
+  const checks = doc.checks.filter(({ lhs, rhs }) => {
+    const [l, r] = [textOf(lhs), textOf(rhs)];
+    return (inputs.has(l) && ends.has(r)) || (inputs.has(r) && ends.has(l));
+  });
+  return { name: input.name, checks: checks.map((c) => c.id) };
+}
+
+/**
+ * The input range of a sheet at one condition: the design sized at `base` (at `key` itself, where no
+ * base is given), as runConditions sizes it, and held at `key`. Empty where the sheet has no input
+ * common-mode voltage.
+ *
+ * There is one entry, or, where the operating range also moves another value, such as the supply,
+ * one for each of its values there. The input range that holds at all of them is their overlap.
+ *
+ * An entry costs four to twelve evaluations of the sized design. Pure.
+ */
+export function inputRanges(
+  doc: SheetDoc,
+  primaryDevice: CharacterizedDevice,
+  key: ConditionKey,
+  deviceOf: DeviceLookup,
+  refs?: SheetRefIndex,
+  base: ConditionKey = key,
+  options: HeldOptions = {},
+): InputRange[] {
+  const whole = resolvedSheet(doc, refs).doc;
+  const input = inputOf(linesOf(whole));
+  if (!input) return [];
+  const { run, sized, design } = heldAt(doc, primaryDevice, key, deviceOf, refs, base, options);
+  const typed = whole.params.find((p) => p.name === input.name)!.value;
+  const common = { input: input.name, typed };
+  if (!design?.complete || !run.result) {
+    const asked = design ? run : sized;
+    const items = asked.state === 'not-evaluated' ? asked.items : undefined;
+    const why = noAnswer(items ?? asked.result?.items ?? []);
+    return [{ ...common, set: {}, low: { why }, high: { why } }];
+  }
+  // The values the operating range sets for the input, by what it sets beside them.
+  const asks = new Map<string, { set: Readonly<Record<string, number>>; at: number[] }>();
+  for (const {
+    set: { [input.name]: at, ...set },
+  } of run.result.rangeEnds ?? []) {
+    if (at === undefined) continue;
+    const name = JSON.stringify(Object.entries(set).sort(([a], [b]) => (a < b ? -1 : 1)));
+    asks.set(name, { set, at: [...(asks.get(name)?.at ?? []), at] });
+  }
+  if (!asks.size) return [{ ...common, set: {}, ...endsOf(design, input, {}, typed) }];
+  return [...asks.values()].map(({ set, at }): InputRange => {
+    const asked = [Math.min(...at), Math.max(...at)] as const;
+    const ends = endsOf(design, input, set, typed);
+    return { ...common, set, ...ends, asked, ...comparison(ends, asked, typed) };
+  });
+}

@@ -129,6 +129,14 @@ describe('the length it finds', () => {
     expect(um(one(amp(gainAt(600 * nm))).value)).toBe(0.6);
   });
 
+  it('finds the length beside an equation that gives no number, and the verdict there is undetermined', () => {
+    const doc = amp(gainAt(612 * nm));
+    const typo = { ...doc, equations: [...doc.equations, { name: 'unread', expr: 'gm/gdz' }] };
+    expect(one(typo)).toEqual(one(doc));
+    const run = runConditions(withFindResult(typo, find(typo)), device, [TT], () => undefined)[0];
+    expect(run.points[0].verdict?.verdict).toBe('undetermined');
+    expect(run.points[0].verdict?.failed.map((i) => i.name)).toEqual(['unread']);
+  });
   it('starts from the longest length where that end is preferred', () => {
     const doc = amp(gainAt(612 * nm), [check('area', 'L_x', '<=', '1.234u')], { prefer: 'max' });
     const l = one(doc);
@@ -406,15 +414,16 @@ describe('several lengths', () => {
       runConditions(d, device, [TT], () => undefined)[0].points[0].verdict?.verdict;
 
     it('by a sweep: each sample is a design, with the other at the length found for it', () => {
-      const feasible = (name: string) => {
+      const verdicts = (name: string) => {
         const params = found.params.map((p) =>
           p.name === name ? { ...p, min: 400 * nm, max: 800 * nm } : p,
         );
-        return sweepSheet({ ...found, params }, name, demo(), 5).feasible;
+        return sweepSheet({ ...found, params }, name, demo(), 5).verdicts;
       };
       // The two add up to 1.2 µm or more from 700 nm and from 500 nm.
-      expect(feasible('L_x')).toEqual([false, false, false, true, true]);
-      expect(feasible('L_y')).toEqual([false, true, true, true, true]);
+      const [no, ok] = ['non-compliant', 'feasible'];
+      expect(verdicts('L_x')).toEqual([no, no, no, ok, ok]);
+      expect(verdicts('L_y')).toEqual([no, ok, ok, ok, ok]);
     });
 
     it('by an override: it leaves the order of the searches', () => {

@@ -120,8 +120,8 @@ describe('resolveSheetRefs', () => {
     expect(r.doc.blocks?.[0].doc).toBeUndefined();
 
     const res = runSheet(parent({ ref: 'blocks/nope' }), undefined, undefined, INDEX);
-    expect(res.feasible).toBe(false);
-    expect(res.blocks?.[0].feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('undetermined');
+    expect(res.blocks?.[0].verdict?.verdict).toBe('undetermined');
   });
 
   it('an ambiguous ref names every qualified candidate', () => {
@@ -205,21 +205,21 @@ describe('resolveSheetRefs', () => {
 describe('ref’d children under evaluation', () => {
   it('parent overrides flow into the resolved child and provides flow back', () => {
     const res = runSheet(parent({ ref: 'blocks/leaf' }), undefined, undefined, INDEX);
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     expect(res.values.c__y).toBe(6); // 2 · x_top(3)
     expect(res.values.z).toBe(7);
   });
 
   it('a ref-carrying doc evaluated WITHOUT an index fails closed', () => {
     const res = runSheet(parent({ ref: 'blocks/leaf' }));
-    expect(res.feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('undetermined');
     expect(res.warnings.some((w) => w.message.includes('unresolved reference'))).toBe(true);
   });
 
   it('a ref’d child’s hard checks ride a sweep with path-prefixed ids', () => {
     const sw = sweepSheet(parent({ ref: 'blocks/leaf' }), 'x_top', undefined, 5, undefined, INDEX);
     expect(sw.checks.map((r) => r.id)).toContain('c.r1');
-    expect(sw.feasible.every(Boolean)).toBe(true);
+    expect(sw.verdicts).toEqual(Array(5).fill('feasible'));
   });
 
   it('refs resolve once for a 2-D sweep, and an unresolvable ref blocks every cell', () => {
@@ -239,7 +239,7 @@ describe('ref’d children under evaluation', () => {
       undefined,
       INDEX,
     );
-    expect(ok.feasible.flat().every(Boolean)).toBe(true);
+    expect(ok.verdicts.flat()).toEqual(Array(9).fill('feasible'));
     const bad = sweepSheet2(
       twoParams({ ref: 'blocks/nope' }),
       'x_top',
@@ -249,7 +249,7 @@ describe('ref’d children under evaluation', () => {
       undefined,
       INDEX,
     );
-    expect(bad.feasible.flat().some(Boolean)).toBe(false);
+    expect(bad.verdicts.flat()).toEqual(Array(9).fill('undetermined'));
   });
 });
 
@@ -262,7 +262,7 @@ describe('flattenSheetDoc', () => {
     expect(JSON.stringify(flat.doc)).not.toContain('"ref"');
     // the flattened doc stands alone: same numbers with NO index supplied
     const res = runSheet(flat.doc);
-    expect(res.feasible).toBe(true);
+    expect(res.verdict?.verdict).toBe('feasible');
     expect(res.values.z).toBe(7);
   });
 

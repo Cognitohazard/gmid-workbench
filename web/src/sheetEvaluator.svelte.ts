@@ -48,7 +48,8 @@ import {
 /** The order queued jobs run in: the verdict first, because everything on the panel reads it. While a
  *  length is searched, that is the verdict's numbers at the earlier length. The reasons of a found
  *  length wait until everything else on the panel is there. The
- *  device of an error is asked for by a click, so it comes before the errors still to calculate. */
+ *  device of an error is asked for by a click, so it comes before the errors still to calculate. The
+ *  input range is one row and the errors are many jobs, so the row comes first. */
 const PRIORITY: readonly JobKind[] = [
   'run',
   'find',
@@ -58,6 +59,7 @@ const PRIORITY: readonly JobKind[] = [
   'sweep2',
   'findwhy',
   'errordevice',
+  'inputrange',
   'errors',
 ];
 

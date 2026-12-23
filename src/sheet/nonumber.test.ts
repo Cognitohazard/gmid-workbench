@@ -126,7 +126,7 @@ describe('a name of the sheet that the engine also gives a number', () => {
       );
       expect([r.values[n], r.values.z, r.values.twice]).toEqual([undefined, undefined, undefined]);
       expect(r.checks[0].status).toBe('na');
-      expect(r.feasible).toBe(false);
+      expect(r.verdict?.verdict).toBe('undetermined');
     }
   });
 
@@ -158,7 +158,6 @@ describe('a check with an operator the engine does not know', () => {
       dev,
     );
     expect(r.checks[0].status).toBe('na');
-    expect(r.feasible).toBe(false);
     expect(r.verdict?.verdict).toBe('undetermined');
     expect(errors(r)).toEqual([
       'Check c compares its two sides with =<. A check compares with >=, <= or ==. Give check c ' +
