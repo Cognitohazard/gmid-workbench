@@ -10,11 +10,11 @@ Much of analog design can already be done with hand equations. They fall short o
 
 **The calculation runs forward, and nothing is sampled at random.** It goes from the targets and choices to the sizes and the results. A check first confirms that the design is fully determined, so each number traces back to a decision of the designer. A design can contain smaller designs, which makes a library of analog blocks possible.
 
-Four more features follow from the same equations and tables:
+The same equations and tables make four more features possible:
 
 - **Proof of what a circuit can reach.** Each choice gets a range of accepted values. The tool then proves from the equations a limit that no design in those ranges can exceed. If a spec is beyond the limit, the tool gives the smallest change of a spec that makes a design possible.
 - **The range left for each open choice.** A target can come first, before every choice is made. The tool shows the range that is left for each open choice, and each new choice narrows the others. The tool can also pick the value itself, at the preferred end of the range.
-- **One design for every corner.** The circuit is sized so that the same W and L meet every spec across process, temperature and supply.
+- **One design for every corner.** Each process corner and temperature is another set of tables, so the same equations evaluate the same W and L at each one. The tool picks the open choices so that one design meets every spec across process, temperature and supply.
 - **Blocks chosen like transistors.** A block, such as a cascode pair, is characterized once for each process. A larger circuit then uses it in the same way as a transistor.
 
 ## The design workflow
@@ -52,7 +52,7 @@ These minor effects remain only where a circuit has two valid states, such as a 
 
 **Each verdict says exactly what was shown.** Feasible means that a design was found and that it meets each requirement. Non-compliant means that a requirement fails. Infeasible means that a proof shows that no design exists. Borderline means that a miss is smaller than the error of the table, so the table cannot tell it from a pass. Undetermined means that no design was found and that no proof excludes one, and the result gives the reason.
 
-**The design is sized for every corner.** The tool sizes the circuit so that the same W and L meet every spec at each loaded process corner and temperature. This includes each end of the operating range, such as the supply limits or the input common-mode range. The operating point is found again at each of these conditions. The result gives the worst-case margin of each spec and the corner where it occurs. It also shows how far each choice can move before a spec fails at some corner. For random mismatch, it gives the one-sigma spread of each result.
+**The design is sized for every corner.** Each process corner and temperature has its own tables. With W and L fixed, the same equations find the operating point again on each set of tables and give the results there. The tool picks the open choices so that every spec is met at each loaded corner. This includes each end of the operating range, such as the supply limits or the input common-mode range. The result gives the worst-case margin of each spec and the corner where it occurs. It also shows how far each choice can move before a spec fails at some corner. For random mismatch, it gives the one-sigma spread of each result.
 
 **Designs are hierarchical.** A sheet can include other sheets as building blocks, so a library of analog blocks can be built and reused. For example, a differential pair and a current mirror are building blocks of an op amp. The op amp is in turn a building block of a larger design. New values move a design to a new spec, and the tables of another process move it to that process.
 
