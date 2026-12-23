@@ -46,10 +46,15 @@ export {
   componentText,
   deviceTypeText,
   differenceTexts,
+  extraSummary,
   foundTexts,
+  namesText,
+  notComparedTexts,
+  portsSummary,
   sizeText,
   transistorName,
+  transistorsSummary,
   undecidedText,
 } from './describe';
-export type { DifferenceText } from './describe';
+export type { DifferenceRow, DifferenceText } from './describe';
 export { equationsAt } from './readers';

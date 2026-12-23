@@ -332,6 +332,9 @@ console.log(comparisonOutcome(compared, 'amp.spice').text);
 for (const d of differenceTexts(compared, sheet)) console.log(lineText(d.head)); // one sentence each
 ```
 
+Each difference also has `row`, which holds what differs, the sheet and the netlist as three short
+cells, such as `gate of ld`, `node mir` and `node ib`.
+
 For a sheet that includes others by reference, pass `resolvedSheet(sheet, refs).doc` in place of
 `sheet`. The fourth argument of `compareNetlist` takes the parts and the ports that you pair
 yourself: `{ parts: [['tail', 'XM1']], ports: [['vinp', 'plus']] }`. A node of the netlist is given

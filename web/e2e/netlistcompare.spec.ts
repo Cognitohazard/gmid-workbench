@@ -39,13 +39,13 @@ const ota = (
 const NAMED = 'vinp vinn out ib vdd vss';
 const OTHER = 'PLUS MINUS VOUT IB VDD VSS';
 
-/** A sheet panel with the 5T OTA on the demo tables. */
-async function fiveT(page: Page): Promise<Locator> {
+/** A sheet panel with a library sheet on the demo tables, the 5T OTA unless a test names another. */
+async function sheetPanel(page: Page, title = '5T OTA'): Promise<Locator> {
   await page.goto('/');
   await loadDemoPair(page);
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
-  await pickSheet(sp, '5T OTA');
+  await pickSheet(sp, title);
   await expect(sp.locator('[data-wiring]')).toHaveText('wiring clean');
   return sp;
 }
@@ -68,16 +68,33 @@ async function openAnother(page: Page, text: string, name = 'ota.spice') {
   await expect(dialog(page)).not.toHaveAttribute('data-netlist-dialog', 'open');
 }
 const port = (page: Page, name: string): Locator => dialog(page).locator(`[data-port="${name}"]`);
-/** Say that each demo device is the device of the netlist. */
+const question = (page: Page, of: 'device' | 'ports' | 'parts'): Locator =>
+  dialog(page).locator(`[data-question="${of}"]`);
+/** Say that each demo device is the device of the netlist. A question goes away with its answer. */
 async function sameDevices(page: Page) {
-  const asked = dialog(page).locator('[data-device-type]');
-  await expect(asked).toHaveCount(2);
-  for (const k of [0, 1]) await asked.nth(k).locator('[data-same-device="true"]').click();
+  await expect(question(page, 'device')).toHaveCount(2);
+  for (const left of [1, 0]) {
+    await question(page, 'device').first().locator('[data-same-device="true"]').click();
+    await expect(question(page, 'device')).toHaveCount(left);
+  }
 }
+/** A closed line of the result by its key, and the same line open. */
+const closed = (page: Page, key: string): Locator => dialog(page).locator(`[data-line="${key}"]`);
+async function opened(page: Page, key: string): Promise<Locator> {
+  const button = closed(page, key).locator('[data-closed-line]');
+  await expect(button).toHaveAttribute('aria-expanded', 'false');
+  await button.click();
+  await expect(button).toHaveAttribute('aria-expanded', 'true');
+  return closed(page, key);
+}
+/** The cells of the row of a difference. */
+const cells = (difference: Locator): Locator =>
+  difference.locator('[role="row"]').first().locator('[role="cell"]');
+const SAME = 'The sheet and the netlist are the same circuit.';
 
 test('a sheet is the circuit of the netlist that the app writes from it', async ({ page }) => {
   const errors = watchErrors(page);
-  const sp = await fiveT(page);
+  const sp = await sheetPanel(page);
   await expect(line(sp)).toHaveText('compare with a netlist');
   await sp.locator('.sexpmenu summary').click();
   await sp.locator('[data-spice-open]').click();
@@ -88,16 +105,15 @@ test('a sheet is the circuit of the netlist that the app writes from it', async 
   const dlg = dialog(page);
   await expect(dlg).toHaveAttribute('data-netlist-dialog', 'compared');
   await expect(dlg.locator('[data-difference]')).toHaveCount(0);
-  await expect(dlg.locator('[data-device-types]')).toHaveCount(0);
-  await expect(dlg.locator('[data-different]')).toContainText(
-    'The sheet and the netlist are the same circuit.',
-  );
-  await expect(dlg.locator('[data-port]')).toHaveCount(5);
+  await expect(dlg.locator('[data-no-difference]')).toHaveText(SAME);
+  // Nothing is asked, and each closed line says what was found.
+  await expect(dlg.locator('[data-question]')).toHaveCount(0);
+  await expect(closed(page, 'transistors')).toContainText('all 6 found, W and L equal in all 6');
+  await expect(closed(page, 'ports')).toContainText('all 5 found');
+  await expect(closed(page, 'ports')).not.toContainText('not checked');
+  await expect(dlg.locator('[data-port]')).toHaveCount(0);
+  await opened(page, 'ports');
   await expect(dlg.locator('[data-port-by="names"]')).toHaveCount(5);
-  await expect(dlg.locator('[data-same]')).toContainText(
-    'All 6 transistors of the sheet are found.',
-  );
-  await expect(dlg.locator('[data-same]')).toContainText('W and L are equal in all 6.');
 
   // Escape closes it and gives focus back to the line, which now carries the result.
   await page.keyboard.press('Escape');
@@ -116,9 +132,9 @@ test('a sheet is the circuit of the netlist that the app writes from it', async 
   expect(errors).toEqual([]);
 });
 
-test('each difference has its sentence, and names what to look at again', async ({ page }) => {
+test('each difference is a row that opens, and names what to look at again', async ({ page }) => {
   const errors = watchErrors(page);
-  const sp = await fiveT(page);
+  const sp = await sheetPanel(page);
   await openFile(
     page,
     sp,
@@ -134,22 +150,48 @@ test('each difference has its sentence, and names what to look at again', async 
   const dlg = dialog(page);
   const differences = dlg.locator('[data-difference]');
   await expect(differences).toHaveCount(2);
-  await expect(differences.nth(0)).toContainText('XM9 is only in the netlist.');
-  await expect(differences.nth(0)).toContainText('XM9 out en vss vss sky130_fd_pr__nfet_01v8');
-  await expect(differences.nth(0)).toContainText('It adds a drain at out.');
-  await expect(differences.nth(0)).toContainText(
-    /Look at .*Rout.* again, because they read a part there\./,
-  );
-  await expect(differences.nth(1)).toContainText(
-    /W of tail is 1\s× bias in the sheet and 2\s× bias in the netlist\./,
-  );
-  await expect(differences.nth(1)).toContainText('W = bias__W');
+  await expect(dlg.locator('[role="columnheader"]')).toHaveText([
+    '2 differences',
+    'sheet',
+    'netlist',
+  ]);
+  const [part, width] = [differences.nth(0), differences.nth(1)];
+  await expect(cells(part)).toHaveText([
+    /XM9$/,
+    'no such part',
+    'n-channel transistor',
+    /^look at .* and \d+ more results$/,
+  ]);
+  await expect(cells(width)).toHaveText([/W of tail$/, /^1\s× bias$/, /^2\s× bias$/]);
+
+  // A click anywhere on the row lands on its button, so the test has to force it on a cell. In the
+  // open row the full sentence takes the place of the short line.
+  const more = part.locator('[data-difference-more]');
+  await expect(more).toHaveCount(0);
+  await part.locator('[data-look]').click({ force: true });
+  await expect(more).toContainText('XM9 out en vss vss sky130_fd_pr__nfet_01v8');
+  await expect(more).toContainText('It adds a drain at out.');
+  await expect(more).toContainText(/Look at .*Rout.* again, because they read a part there\./);
+  await expect(part.locator('[data-look]')).toHaveCount(0);
+  // The keys open and close a row too.
+  const opener = width.locator('button');
+  await opener.focus();
+  await page.keyboard.press('Enter');
+  await expect(opener).toHaveAttribute('aria-expanded', 'true');
+  await expect(width).toContainText('W = bias__W');
+  await page.keyboard.press('Space');
+  await expect(opener).toHaveAttribute('aria-expanded', 'false');
+  await cells(width).nth(2).click({ force: true });
+  await expect(opener).toHaveAttribute('aria-expanded', 'true');
+
   // The load of the sheet is listed, and it does not count.
-  await expect(dlg.locator('[data-only-in="sheet"]')).toContainText('CL');
-  // A line that is not read is shown with its reason.
+  await expect(closed(page, 'extra')).toContainText('CL and iref of bias only in the sheet');
+  await expect((await opened(page, 'extra')).locator('[data-only-in="sheet"]')).toContainText('CL');
+  // A line that can hold a part and is not read stands in the open, with its reason.
   await expect(dlg.locator('[data-not-read]')).toContainText('M8 out en');
+  await expect(closed(page, 'unread')).toContainText(/1 can hold a part, \d+ describes? no part/);
   // The table of the pairs opens in place.
-  await dlg.locator('[data-show-pairs]').click();
+  await opened(page, 'transistors');
   await expect(dlg.locator('[data-pairs] tbody')).toHaveCount(6);
   await expect(dlg.locator('[data-pairs]')).toContainText('sky130_fd_pr__pfet_01v8');
   await expect(dlg.locator('[data-pairs]')).toContainText('nmos_demo');
@@ -166,16 +208,25 @@ test('each difference has its sentence, and names what to look at again', async 
   expect(errors).toEqual([]);
 });
 
-test('exchanged inputs show after a port is chosen', async ({ page }) => {
+test('the ports that only the circuit pairs are asked about once', async ({ page }) => {
   const errors = watchErrors(page);
-  const sp = await fiveT(page);
+  const sp = await sheetPanel(page);
   await openFile(page, sp, ota('PLUS MINUS VOUT IB VDD VSS'));
   const dlg = dialog(page);
   // The names of the netlist are its own, so the circuit alone pairs the ports.
   await expect(dlg.locator('[data-difference]')).toHaveCount(0);
-  await expect(dlg.locator('[data-unchecked]')).toContainText(
-    "vinp and vinn are paired from the connections alone, so exchanged names don't show. Confirm them under Ports.",
-  );
+  const asked = question(page, 'ports');
+  await expect(asked).toContainText(/Is \w+ the node \w+, \w+ the node \w+ and \w+ the node \w+\?/);
+  await expect(asked).toContainText(/vin[pn] the node (PLUS|MINUS)/);
+  await expect(closed(page, 'ports')).toContainText('all 5 found, 3 not checked');
+  await asked.locator('[data-ports-why]').click();
+  await expect(asked).toContainText('Only the connections pair these ports.');
+  // "no" opens the list of ports, with the focus on the first that is asked about.
+  await asked.locator('[data-ports-right="false"]').click();
+  await expect(dlg.locator('[data-port]')).toHaveCount(5);
+  await expect(
+    dlg.locator('[data-port-by="circuit"] select').filter({ has: page.locator(':scope:focus') }),
+  ).toHaveCount(1);
   for (const p of ['vinp', 'vinn']) {
     await expect(port(page, p)).toHaveAttribute('data-port-by', 'circuit');
     await expect(port(page, p)).toContainText('from the circuit, not checked');
@@ -187,25 +238,37 @@ test('exchanged inputs show after a port is chosen', async ({ page }) => {
   // The designer says that vinp is the other one.
   await port(page, 'vinp').locator('select').selectOption(other);
   await expect(dlg.locator('[data-difference]')).toHaveCount(1);
-  await expect(dlg.locator('[data-difference]')).toContainText('exchanged');
+  await expect(cells(dlg.locator('[data-difference]'))).toHaveText([
+    /vinp and vinn$/,
+    /^gates of inr? and inr?$/,
+    /^gates of inr? and inr?$/,
+  ]);
   await expect(port(page, 'vinp')).toContainText('your choice');
   // One choice settles both: vinn gets the node that vinp leaves.
   await expect(port(page, 'vinn')).toContainText('exchanged with vinp');
   await expect(port(page, 'vinn').locator('select')).toHaveValue(found);
-  await expect(dlg.locator('[data-unchecked]')).toContainText(
-    "out is paired from the connections alone, so a wrong name doesn't show. Confirm it under Ports.",
+  await expect(asked).toContainText('Is out the node VOUT?');
+  await expect(asked).toContainText(
+    'Only the connections pair this port, so a wrong name does not show.',
   );
   // Taken back, the circuit pairs it again.
   await port(page, 'vinp').locator('select').selectOption('');
   await expect(dlg.locator('[data-difference]')).toHaveCount(0);
 
-  await sameDevices(page);
-  // Confirmed as the circuit pairs them, the ports are checked.
-  while (await dlg.locator('[data-confirm]').count())
-    await dlg.locator('[data-confirm]').first().click();
-  await expect(dlg.locator('[data-unchecked]')).toHaveCount(0);
-  // The button that was used is gone, and the focus stays in the dialog, so Escape closes it.
-  await expect(port(page, 'vinn').locator('select')).toBeFocused();
+  // After an answer the focus moves to the next question, and after the last one to the first line.
+  const same = (k: number): Locator =>
+    question(page, 'device').nth(k).locator('[data-same-device="true"]');
+  await same(0).click();
+  await expect(question(page, 'device')).toHaveCount(1);
+  await expect(same(0)).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(asked.locator('[data-ports-right="true"]')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(asked).toHaveCount(0);
+  await expect(closed(page, 'transistors').locator('[data-closed-line]')).toBeFocused();
+  await expect(dlg.locator('[data-port-by="choice"]')).toHaveCount(3);
+  await expect(closed(page, 'ports')).not.toContainText('not checked');
+  await expect(dlg.locator('[data-no-difference]')).toHaveText(SAME);
   await page.keyboard.press('Escape');
   await expect(dlg).toHaveCount(0);
   await expect(line(sp)).toHaveText('✓ same circuit as ota.spice');
@@ -214,14 +277,14 @@ test('exchanged inputs show after a port is chosen', async ({ page }) => {
 
 test('a device that the names do not tell apart is asked about', async ({ page }) => {
   const errors = watchErrors(page);
-  const sp = await fiveT(page);
+  const sp = await sheetPanel(page);
   await openFile(page, sp, ota(NAMED));
   const dlg = dialog(page);
   // One question for each pair of names, with no answer in advance.
-  const asked = dlg.locator('[data-device-types]');
-  await expect(asked.locator('[data-device-type]')).toHaveCount(2);
-  await expect(asked).toContainText(
-    'Is nmos_demo in the sheet the same device as sky130_fd_pr__nfet_01v8 in the netlist?',
+  const asked = question(page, 'device');
+  await expect(asked).toHaveCount(2);
+  await expect(asked.first()).toContainText(
+    'Is nmos_demo the same device as sky130_fd_pr__nfet_01v8?',
   );
   await expect(asked.locator('[aria-pressed="true"]')).toHaveCount(0);
   await expect(dlg.locator('[data-difference]')).toHaveCount(0);
@@ -230,17 +293,23 @@ test('a device that the names do not tell apart is asked about', async ({ page }
 
   await line(sp).click();
   await sameDevices(page);
-  await expect(dlg.locator('[data-different]')).toContainText(
-    'The sheet and the netlist are the same circuit.',
+  await expect(dlg.locator('[data-no-difference]')).toHaveText(SAME);
+  // The answers are a closed line, where each can be changed.
+  const answers = closed(page, 'answers');
+  await expect(answers).toContainText(
+    'nmos_demo is sky130_fd_pr__nfet_01v8, pmos_twin is sky130_fd_pr__pfet_01v8',
   );
-  // The question stays, so an answer can be changed.
-  const nmos = asked.locator('[data-device-type="sky130_fd_pr__nfet_01v8"]');
+  await opened(page, 'answers');
+  const nmos = answers.locator('[data-device-type="sky130_fd_pr__nfet_01v8"]');
   await expect(nmos.locator('[data-same-device="true"]')).toHaveAttribute('aria-pressed', 'true');
   await nmos.locator('[data-same-device="false"]').click();
-  await expect(dlg.locator('[data-difference]')).toHaveCount(1);
-  await expect(dlg.locator('[data-difference]')).toContainText(
-    /are nmos_demo in the sheet and sky130_fd_pr__nfet_01v8 in the netlist\./,
-  );
+  await expect(nmos.locator('[data-same-device="false"]')).toBeFocused();
+  await expect(answers).toContainText('nmos_demo is not sky130_fd_pr__nfet_01v8');
+  await expect(cells(dlg.locator('[data-difference]'))).toHaveText([
+    /device of \w+ and 3 more$/,
+    'nmos_demo',
+    'sky130_fd_pr__nfet_01v8',
+  ]);
   await dlg.screenshot({ path: `${SCREENS}/netlist-device-types.png` });
   // The answer holds for the next file of the same schematic.
   await openAnother(page, ota(NAMED), 'again.spice');
@@ -250,11 +319,55 @@ test('a device that the names do not tell apart is asked about', async ({ page }
   expect(errors).toEqual([]);
 });
 
+test('parts that fit in two ways are asked about, and many ports are asked about together', async ({
+  page,
+}) => {
+  const errors = watchErrors(page);
+  const sp = await sheetPanel(page, 'Differential pair + tail');
+  // No name of the netlist is one of the sheet, so each input device can be either of the two.
+  const pair = `* a pair
+.subckt pair a b c d supply ground
+XA c a t ground sky130_fd_pr__nfet_01v8 L=0.5 W=12 nf=4 mult=1 m=1
+XB d b t ground sky130_fd_pr__nfet_01v8 L=0.5 W=12 nf=4 mult=1 m=1
+XT t r ground ground sky130_fd_pr__nfet_01v8 L=0.5 W=8 nf=2 mult=1 m=1
+XR r r ground ground sky130_fd_pr__nfet_01v8 L=0.5 W=8 nf=2 mult=1 m=1
+M1 c
+M2 c
+M3 c
+M4 c
+.ends
+.end`;
+  await openFile(page, sp, pair, 'pair.spice');
+  const dlg = dialog(page);
+  const parts = question(page, 'parts');
+  await expect(parts).toContainText('in (1) and in (2) can each be XA or XB.');
+  // Three of the lines that were not read stand in the open, and the closed line has all of them.
+  await expect(dlg.locator('[data-not-read] .remark')).toHaveCount(3);
+  await expect(dlg.locator('[data-not-read]')).toContainText(
+    '1 more is listed under Lines not read.',
+  );
+  await expect((await opened(page, 'unread')).locator('.remark')).toHaveCount(4);
+
+  await parts.locator('[data-decide]').first().selectOption('XB');
+  await expect(parts).toHaveCount(0);
+  // The next question has the focus. The four ports are counted, and their list is open.
+  await expect(question(page, 'device').locator('[data-same-device="true"]')).toBeFocused();
+  const ports = question(page, 'ports');
+  await expect(ports).toContainText('Are these 4 ports paired correctly?');
+  await expect(dlg.locator('[data-port-by="circuit"] select')).not.toHaveCount(0);
+  // The list stays open when a choice leaves fewer ports to ask about.
+  const first = dlg.locator('[data-port="vinp"] select');
+  await first.selectOption('a');
+  await expect(first).toBeVisible();
+  await expect(ports).not.toContainText('Are these 4 ports');
+  expect(errors).toEqual([]);
+});
+
 test('a model that nothing tells about is asked about, and pasted text is read', async ({
   page,
 }) => {
   const errors = watchErrors(page);
-  const sp = await fiveT(page);
+  const sp = await sheetPanel(page);
   // The picker is cancelled, and the text is pasted.
   await Promise.all([page.waitForEvent('filechooser'), line(sp).click()]);
   const dlg = dialog(page);
@@ -283,13 +396,15 @@ test('a model that nothing tells about is asked about, and pasted text is read',
 
   await expect(dlg).toHaveAttribute('data-netlist-dialog', 'compared');
   await expect(dlg.locator('[data-difference]')).toHaveCount(0);
-  await dlg.locator('[data-show-pairs]').click();
+  await opened(page, 'transistors');
   await expect(dlg.locator('[data-pairs]')).toContainText(/12\sµm/);
 
-  // The answers stand beside the result, and one of them is changed.
-  const answers = dlg.locator('[data-your-answers]');
+  // The answers are a closed line of the result, and one of them is changed.
+  const answers = closed(page, 'answers');
+  await expect(answers).toContainText('nch_lvt is n-channel, x33 is p-channel and 2 more');
+  await opened(page, 'answers');
   await expect(answers).toContainText(
-    'nch_lvt is n-channel. x33 is p-channel. L and W are in µm. W is the width of all fingers.',
+    'nch_lvt is n-channel, x33 is p-channel, L and W are in µm, W is the width of all fingers',
   );
   await dlg.locator('[data-change-answers]').click();
   await expect(dlg).toHaveAttribute('data-netlist-dialog', 'questions');
@@ -297,7 +412,7 @@ test('a model that nothing tells about is asked about, and pasted text is read',
   await expect(x33.locator('[data-answer="p"]')).toHaveAttribute('aria-pressed', 'true');
   await dlg.locator('[data-netlist-question="width"] [data-answer="one"]').click();
   await dlg.locator('[data-netlist-answer]').click();
-  await expect(answers).toContainText('W is the width of one finger.');
+  await expect(answers).toContainText('W is the width of one finger');
   await expect(dlg.locator('[data-pairs]')).toContainText(/48\sµm/);
   await sameDevices(page);
   await page.keyboard.press('Escape');
@@ -307,7 +422,7 @@ test('a model that nothing tells about is asked about, and pasted text is read',
 
 test('another circuit is said to be one, and the pairs that you make stay', async ({ page }) => {
   const errors = watchErrors(page);
-  const sp = await fiveT(page);
+  const sp = await sheetPanel(page);
   // The same OTA upside down: PMOS inputs, and NMOS loads.
   const flipped = ota('PLUS MINUS VOUT IB VSS VDD', {
     model: (type) => `sky130_fd_pr__${type === 'n' ? 'p' : 'n'}fet_01v8`,
@@ -350,8 +465,8 @@ test('a size that is missing on either side is not compared, and the line says s
   page,
 }) => {
   const errors = watchErrors(page);
-  const sp = await fiveT(page);
-  const found = 'All 6 transistors of the sheet are found.';
+  const sp = await sheetPanel(page);
+  const transistors = closed(page, 'transistors');
   // The netlist takes its sizes from a file that the app doesn't open.
   const named = ota(NAMED, {
     change: (l) =>
@@ -363,15 +478,18 @@ test('a size that is missing on either side is not compared, and the line says s
   });
   await openFile(page, sp, named);
   const dlg = dialog(page);
-  await expect(dlg.locator('[data-same]')).toContainText(found);
-  await expect(dlg.locator('[data-unknown]')).toContainText(
+  await expect(transistors).toContainText('all 6 found, sizes not compared');
+  const unknown = closed(page, 'unknown');
+  await expect(unknown).toContainText('w_xm1, w_xm2 and 4 more');
+  await opened(page, 'unknown');
+  await expect(unknown).toContainText(
     'The file gives no value for w_xm1, w_xm2 and 4 other names. Paste the lines that set them.',
   );
   // The library of the process sets no size, so it is not named.
-  await expect(dlg.locator('[data-unknown]')).toContainText(
+  await expect(unknown).toContainText(
     "The netlist also reads sizes.spice, which the app doesn't open.",
   );
-  await expect(dlg.locator('[data-notes]')).toHaveCount(0);
+  await expect(closed(page, 'notes')).toHaveCount(0);
   await sameDevices(page);
   await page.keyboard.press('Escape');
   await expect(line(sp)).toHaveText('same circuit as ota.spice, not all sizes compared');
@@ -389,8 +507,9 @@ test('a size that is missing on either side is not compared, and the line says s
   await line(sp).click();
   await openAnother(page, ota(NAMED));
   await expect(dlg.locator('[data-difference]')).toHaveCount(0);
-  await expect(dlg.locator('[data-same]')).toContainText(found);
-  await expect(dlg.locator('[data-same]')).toContainText(
+  await expect(transistors).toContainText(/all 6 found, .*sizes of \d not compared/);
+  await opened(page, 'transistors');
+  await expect(transistors).toContainText(
     /\d of 6 transistors have no W( or L)? yet, so their sizes are not compared\./,
   );
   await page.keyboard.press('Escape');
@@ -402,7 +521,7 @@ test('a size that is missing on either side is not compared, and the line says s
 for (const scheme of ['light', 'dark'] as const)
   test(`the comparison fits a phone and a desktop window, ${scheme}`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: scheme });
-    const sp = await fiveT(page);
+    const sp = await sheetPanel(page);
     await openFile(
       page,
       sp,
@@ -412,14 +531,17 @@ for (const scheme of ['light', 'dark'] as const)
       'a_long_name_of_a_netlist_that_wraps_on_a_phone.spice',
     );
     const dlg = dialog(page);
-    await dlg.locator('[data-show-pairs]').click();
-    const columns = dlg.locator('.col');
-    const boxes = () => Promise.all([0, 1].map(async (k) => (await columns.nth(k).boundingBox())!));
+    // Everything that opens is open, so each part of the screen is measured.
+    for (const b of await dlg.locator('[aria-expanded]').all()) await b.click();
     for (const width of [1280, 400]) {
       await page.setViewportSize({ width, height: 800 });
-      const [left, right] = await boxes();
-      if (width < 760) expect(right.y).toBeGreaterThanOrEqual(left.y + left.height);
-      else expect(right.x).toBeGreaterThanOrEqual(left.x + left.width);
+      // The three columns stand side by side at both widths.
+      const row = cells(dlg.locator('[data-difference]'));
+      const [what, sheet, netlist] = await Promise.all(
+        [0, 1, 2].map(async (k) => (await row.nth(k).boundingBox())!),
+      );
+      expect(sheet.x).toBeGreaterThanOrEqual(what.x + what.width);
+      expect(netlist.x).toBeGreaterThanOrEqual(sheet.x + sheet.width);
       // Neither the page nor the dialog scrolls sideways.
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
         width,
