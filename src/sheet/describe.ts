@@ -1283,6 +1283,7 @@ function fieldLines(
           t`${nm(where)} is marked ${f.value} and is also solved by a solve-for entry.`,
           t`Remove the mark or the solve-for entry.`,
         ];
+  if (entry === 'param' && SEARCH_FIELDS.has(f.name)) return searchFieldLines(where, f);
   if (entry === 'simplification') return declarationLines(where, f);
   if (entry === 'device') return deviceFieldLines(where, f);
   // The region check is the one check the engine adds. The location is the path of the device's
@@ -1294,6 +1295,50 @@ function fieldLines(
     ];
   const line = fieldLine(entry, where, f);
   return line && [line];
+}
+
+/** The fields that give a choice to the search, or say where and in which order it looks. */
+const SEARCH_FIELDS: ReadonlySet<string> = new Set(['prefer', 'range', 'findOrder']);
+
+/** What is wrong with a field that gives a choice to the search (SEARCH_FIELDS). */
+function searchFieldLines(where: string, f: NonNullable<NotReadData['field']>): Line[] | undefined {
+  const n = nm(where);
+  switch (f.problem) {
+    case 'preferred-end':
+      return [t`The preferred end of ${n} is ${val(f.value)}, and it must be min or max.`];
+    case 'solved':
+      return [t`${n} has a preferred end, and the engine already solves it.`];
+    case 'not-a-choice':
+      return [t`${n} has a preferred end, and the sheet does not mark it as a choice.`];
+    case 'not-a-length':
+      return [t`${n} has a preferred end, and it is not the length of a device.`];
+    case 'empty-range':
+      return [t`The range of ${n} holds no value.`];
+    case 'find-order':
+      return [t`The sheet does not name each value to find once in ${nm('findOrder')}.`];
+    default:
+      return undefined;
+  }
+}
+
+/** The change that corrects a field that gives a choice to the search (searchFieldLines). */
+function searchFieldFix(where: string, f: NonNullable<NotReadData['field']>): Line | undefined {
+  const n = nm(where);
+  switch (f.problem) {
+    case 'preferred-end':
+      return t`Set ${nm('prefer')} of ${n} to min or max.`;
+    case 'solved':
+    case 'not-a-length':
+      return t`Remove ${nm('prefer')} from ${n}.`;
+    case 'not-a-choice':
+      return t`Give ${n} the role choice, or remove ${nm('prefer')}.`;
+    case 'empty-range':
+      return t`Give ${n} a range whose minimum is not above its maximum.`;
+    case 'find-order':
+      return t`List each value that has a preferred end once in ${nm('findOrder')}.`;
+    default:
+      return undefined;
+  }
 }
 
 /** The device a finding about its givens is located at (`givens`, or `bias.givens` in a block). */
@@ -1546,6 +1591,8 @@ function notDeterminedText(d: NotDeterminedData, ref?: ItemRef): Line[] {
           t`The sheet does not mark ${nm(n)} as independent or assumed.`,
         ]);
       return [head, ...each((n) => t`No statement sets ${n}.`)];
+    case 'not-found':
+      return each((n) => t`No search has found a value for ${n}.`);
     // A solved or held param with no range: in the words of the warnings about what reads it.
     case 'range-missing':
       return each((n) => t`${n} has no range to search.`);
@@ -2404,8 +2451,10 @@ function marginLine(d: FailsData): Line[] {
 /**
  * The requirement a design that holds is closest to breaking, as the clause a feasible headline
  * adds after "every requirement holds": "the tightest is offset, 15.9 mV against at most 20 mV,
- * margin +20 %". The check's label never opens the clause, so it keeps the case the sheet writes it
- * in. `side` writes a value of the check's sides in the reader's display unit.
+ * margin +20 %". `at` names the end of the operating range it is tightest at: "the tightest is gain
+ * at CM_dc = 1.35 V, 32.06 dB against …". One that fails at that end, where the design point holds,
+ * says so. The check's label never opens the clause, so it keeps the case the sheet writes it in.
+ * `side` writes a value of the check's sides in the reader's display unit.
  */
 export function tightestBrief(
   c: {
@@ -2416,9 +2465,15 @@ export function tightestBrief(
   },
   ref: ItemRef,
   side: (v: number) => string,
+  at?: string,
 ): Line {
   const margin = Math.abs(c.rhs) > 0 ? t`, margin ${marginText(c.marginPct)}` : t``;
-  return t`the tightest is ${itemName(ref)}, ${side(c.lhs)} against ${requires(c.op)} ${side(c.rhs)}${margin}`;
+  const place = at === undefined ? '' : ` at ${at}`;
+  const lead =
+    c.marginPct < 0
+      ? t`the ${itemName(ref)} fails${place}`
+      : t`the tightest is ${itemName(ref)}${place}`;
+  return t`${lead}, ${side(c.lhs)} against ${requires(c.op)} ${side(c.rhs)}${margin}`;
 }
 
 /**
@@ -2649,6 +2704,7 @@ function notReadFix(d: NotReadData): Line | undefined {
   if (d.why !== 'field' || !d.entry || !f) return undefined;
   const n = nm(where);
   if (d.entry === 'device') return deviceFieldFix(f);
+  if (d.entry === 'param' && SEARCH_FIELDS.has(f.name)) return searchFieldFix(where, f);
   if (d.entry === 'param' && f.name === 'class' && f.problem === 'solved')
     return f.relation === 'designConstraint'
       ? t`Remove the mark or the constraint.`
@@ -2697,6 +2753,8 @@ function notDeterminedFix(d: NotDeterminedData, at: readonly string[] = []): Lin
       return d.names.length
         ? t`Set ${names} by a typed value, a tie to another device, an equation or a range.`
         : undefined;
+    case 'not-found':
+      return t`Change a requirement or another choice, or type a value for ${names}.`;
     case 'range-missing':
       return d.names.length ? t`Give ${names} a finite min < max.` : undefined;
     case 'decision-twice':
@@ -2856,6 +2914,7 @@ export function withheldClause(r: WithheldOn): Line {
           ? t`the engine cannot read block ${nm(r.path.join('.'))}`
           : t`the engine cannot read the sheet`;
     case 'not-determined':
+      if (r.unfound) return t`no value was found for ${n}`;
       return r.kind === 'sheet'
         ? t`the statements of ${n} do not determine one design`
         : t`the statements do not determine ${n}`;
@@ -2956,7 +3015,7 @@ export function designLine(i: Item): Line {
         ? t`At the design point, ${head}, for ${String(first.refused.length)} reasons.`
         : t`At the design point, ${head}, because ${refusalClause(first.refused[0])}.`;
     }
-    const specific = describe(i).segments[1];
+    const specific = i.cause.data.why !== 'not-found' && describe(i).segments[1];
     if (specific) return t`At the design point, ${lowerFirst(specific)}`;
   }
   const on = i.status === 'failed' ? pointerTo(i) : { ...ref, cause: 'cannot-evaluate' as const };

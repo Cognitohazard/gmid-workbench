@@ -1,0 +1,73 @@
+// The content of a loaded table as one short string: what a stored value that rests on a table is
+// compared by, and what the app's table identity is built from.
+//
+// Pure; zero DOM.
+
+import type { DeviceTable } from './types';
+import { conditionOf } from './condition';
+
+/** A 32-bit FNV-1a hash, fed text and columns in order. */
+export class ContentHash {
+  #h = 0x811c9dc5;
+
+  #step(x: number): void {
+    this.#h = Math.imul(this.#h ^ x, 0x01000193);
+  }
+
+  text(s: string): this {
+    for (let i = 0; i < s.length; i++) this.#step(s.charCodeAt(i));
+    return this;
+  }
+
+  column(a: Float64Array): this {
+    // byteLength is a multiple of 8, so a u32 view covers every byte; one step per
+    // 32-bit word instead of per byte keeps the megabyte-scale hash cheap at boot.
+    const w = new Uint32Array(a.buffer, a.byteOffset, a.byteLength >>> 2);
+    for (let i = 0; i < w.length; i++) this.#step(w[i]);
+    return this;
+  }
+
+  toString(): string {
+    return (this.#h >>> 0).toString(36);
+  }
+}
+
+/** A table's identity as its hash reads it. A condition with a text corner and a numeric
+ *  temperature spells them exactly as hashes did before conditions were records, so a stored table
+ *  keeps its hash; any other dimension is appended, in name order, only when present. A condition
+ *  without both spells all its entries, in name order, as JSON. */
+function identityOf(t: DeviceTable): string {
+  const device = t.id.device;
+  const byName = Object.entries(conditionOf(t.id)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const { corner, temp } = conditionOf(t.id);
+  if (typeof corner !== 'string' || typeof temp !== 'number')
+    return `${device}|${JSON.stringify(byName)}|`;
+  const rest = byName.filter(([n]) => n !== 'corner' && n !== 'temp');
+  return `${device}|${corner}|${temp}|${rest.length ? `${JSON.stringify(rest)}|` : ''}`;
+}
+
+const MEMO = new WeakMap<DeviceTable, string>();
+
+/**
+ * A hash of a table's identity, its metadata, and the full contents of every axis and quantity
+ * column: sampling would let two tables that differ only in the interior share one. Two imports of
+ * one file give one hash. A table is never modified once imported, so its hash is made once.
+ */
+export function tableContentHash(t: DeviceTable): string {
+  const hit = MEMO.get(t);
+  if (hit !== undefined) return hit;
+  // ALL metadata participates: two tables with identical grids but different scalar
+  // metadata (W, AVT, ABETA, fco, polarity, …) size and budget differently. Property order is stable
+  // for parsed and structured-clone-restored tables, so the JSON text is deterministic here.
+  // Except the record of which identity fields were filled in: two copies of one file, one that
+  // declares the corner `tt` (or the device name) it is read as and one that leaves it to the
+  // default, hold the same table. A declared temperature is different: it is metadata of its own
+  // (`meta.temp`), so a copy that declares `# temp: 27` has another hash.
+  const { filled: _filled, ...meta } = t.meta;
+  const h = new ContentHash().text(`${identityOf(t)}${JSON.stringify(meta)}`);
+  for (const a of t.grid.axes) h.text(`${a.name}:${a.values.length}`).column(a.values);
+  for (const [k, col] of t.grid.quantities) h.text(`${k}:${col.length}`).column(col);
+  const out = h.toString();
+  MEMO.set(t, out);
+  return out;
+}

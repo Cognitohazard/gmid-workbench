@@ -87,12 +87,13 @@ export interface NotReadData {
   readonly stage?: 'validation';
 }
 
-/** A sheet whose decisions do not determine one design: one missing, one made twice, or a level
- *  it marks as assumed. `names` are the params or wires involved. */
 /** A read beyond a device's table, with the value on the sheet that sets the quantity it asked
  *  for, where that is one value the designer types. */
 export type OutsideTableData = OutsideTable & { readonly setBy?: string };
 
+/** A sheet whose decisions do not determine one design: one missing, one made twice, a level it
+ *  marks as assumed, or a choice given to the search with no value found for it (`not-found`).
+ *  `names` are the params or wires involved. */
 export interface NotDeterminedData {
   readonly why:
     | 'decision-missing'
@@ -103,6 +104,7 @@ export interface NotDeterminedData {
     | 'netlist'
     | 'loop'
     | 'operating-range'
+    | 'not-found'
     | StructureWhy;
   readonly names: readonly string[];
   readonly message: string;
@@ -562,11 +564,13 @@ export type Status =
 export type Item = ItemRef & Status;
 
 /** A failed item a withheld one depends on, with the kind of its cause, and with why its device
- *  gives no table where that is the cause (NotReadData.device). */
+ *  gives no table where that is the cause (NotReadData.device). `unfound` where it is a choice with
+ *  no value found for it. */
 export type WithheldOn =
   | (ItemRef & {
       readonly cause: CauseName;
       readonly device?: UnresolvedDevice;
+      readonly unfound?: true;
       readonly frame?: undefined;
     })
   /** An item of the parent sheet, named as the parent names it: a block that is not evaluated
@@ -585,12 +589,17 @@ export type WithheldOn =
       readonly frame: 'design';
       readonly cause: CauseName;
       readonly device?: UnresolvedDevice;
+      readonly unfound?: true;
     });
 
 /** The pointer that an item waiting on a failed one keeps. */
 export const pointerTo = (
   f: ItemRef & { readonly cause: Cause },
-): ItemRef & { readonly cause: CauseName; readonly device?: UnresolvedDevice } => {
+): ItemRef & {
+  readonly cause: CauseName;
+  readonly device?: UnresolvedDevice;
+  readonly unfound?: true;
+} => {
   const device = f.cause.kind === 'not-read' ? f.cause.data.device?.problem : undefined;
   return {
     kind: f.kind,
@@ -598,6 +607,9 @@ export const pointerTo = (
     name: f.name,
     cause: f.cause.kind,
     ...(device ? { device } : {}),
+    ...(f.cause.kind === 'not-determined' && f.cause.data.why === 'not-found'
+      ? { unfound: true as const }
+      : {}),
   };
 };
 

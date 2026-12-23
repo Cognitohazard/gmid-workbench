@@ -7,8 +7,10 @@
 
 import {
   devicePropertySensitivities,
+  foundFor,
   projectingResolver,
   runConditions,
+  searchLengths,
   sameCondition,
   sheetSensitivities,
   sweepAtCondition,
@@ -23,6 +25,9 @@ import {
   type ConditionSweep,
   type DeviceLookup,
   type DeviceTable,
+  type FindProgress,
+  type FindResult,
+  type LengthsSearch,
   type PointTableErrors,
   type ReadBetween,
   type Settings,
@@ -35,9 +40,20 @@ import {
   type TableErrorOf,
 } from '@gmid/mostab-core';
 
+interface FindJob<K> {
+  kind: K;
+  doc: SheetDoc;
+  keys: ConditionKey[];
+  base?: ConditionKey;
+  settings: Settings;
+}
+
 /**
  * One evaluation the panel asks for. Each is exactly one core call:
  *  - `run`: the verdict — every asked condition, through `runConditions`;
+ *  - `find`: the lengths that the sheet gives to the search, at the conditions of its run
+ *    (`searchLengths`);
+ *  - `findwhy`: the same lengths with all their reasons, which cost more evaluations;
  *  - `sweep`: the 1-D margin chart at one condition — the design sized there at every sample, or,
  *    given a different `base`, sized at `base` and held there (`sweepAtCondition`);
  *  - `sweep2`: the 2-D feasibility map at one condition — like `sweep`, it checks the operating
@@ -55,6 +71,8 @@ import {
  */
 export type SheetJob =
   | { kind: 'run'; doc: SheetDoc; keys: ConditionKey[]; base?: ConditionKey; settings: Settings }
+  | FindJob<'find'>
+  | FindJob<'findwhy'>
   | {
       kind: 'sweep';
       doc: SheetDoc;
@@ -115,6 +133,8 @@ export type JobKind = SheetJob['kind'];
 export function jobConditions(job: SheetJob): ConditionKey[] {
   switch (job.kind) {
     case 'run':
+    case 'find':
+    case 'findwhy':
       return job.base ? [...job.keys, job.base] : [...job.keys];
     case 'sweep':
     case 'errors':
@@ -130,6 +150,8 @@ export function jobConditions(job: SheetJob): ConditionKey[] {
 /** What each kind of job answers with. */
 export interface JobResults {
   run: ConditionRun[];
+  find: FindResult;
+  findwhy: FindResult;
   sweep: ConditionSweep | null;
   sweep2: SheetSweep2 | null;
   sens: SheetSensitivity[] | null;
@@ -148,10 +170,16 @@ export interface JobBench {
   runs?: readonly ConditionRun[];
 }
 
-/** Run one job. Never throws on a well-formed job: the core calls it makes do not. */
+/** The last search that ran here. Its reasons are asked for after the verdict of what it found, and
+ *  they reuse every length that it evaluated. */
+let searched: LengthsSearch | undefined;
+
+/** Run one job. Never throws on a well-formed job: the core calls it makes do not. `onProgress` hears
+ *  of each length that a search evaluates. */
 export function runJob(
   job: SheetJob,
   { primary, deviceOf, refs, runs }: JobBench,
+  onProgress?: (p: FindProgress) => void,
 ): JobResults[JobKind] {
   const at = (key: ConditionKey): DeviceTable | undefined => tableAt(primary, key);
   const { settings } = job;
@@ -162,6 +190,13 @@ export function runJob(
         settings,
         operatingPoint: true,
       });
+    case 'find':
+    case 'findwhy': {
+      const asked = [job.doc, primary, job.keys, deviceOf, refs, job.base] as const;
+      if (job.kind === 'find' || searched?.result.for !== foundFor(...asked, { settings }))
+        searched = searchLengths(...asked, { settings, onProgress });
+      return job.kind === 'find' ? searched.result : searched.reasons();
+    }
     case 'sweep': {
       const t = at(job.at);
       if (!t) return null;
@@ -278,6 +313,12 @@ export interface JobRequest {
 
 export type JobReply =
   { id: number; ok: true; result: JobResults[JobKind] } | { id: number; ok: false; error: string };
+
+/** What the worker says while job `id` runs, before its reply. */
+export interface JobProgress {
+  id: number;
+  progress: FindProgress;
+}
 
 /** The reply to job `id`: what `run` answers, or the error it threw. The one shape the worker and
  *  the page reply in, so the two paths cannot report a failure differently. */

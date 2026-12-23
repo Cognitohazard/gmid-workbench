@@ -7,11 +7,12 @@
 // answers need no device table, so they are structural. Resolving identifiers against
 // the live value set stays evaluateSheet's job. DOM-free.
 
-import type { LevelRefusal, QAWarning } from '../types';
+import type { EntryAbout, LevelRefusal, QAWarning } from '../types';
 import { compileExpr } from '../derive';
 import { andList } from '../units';
 import { displayConversion } from '../units/display';
 import { checkUnit } from './labels';
+import { quantityText } from './quantity';
 import { CONSTANTS } from '../constants';
 
 /** The names of the constants every expression may read. */
@@ -46,6 +47,7 @@ import {
   MAX_BLOCK_DEPTH,
   docExpressions,
   engineSolved,
+  finds,
   holds,
   constrained,
   torn,
@@ -1942,7 +1944,8 @@ function noiseFormProblems(doc: SheetDoc): QAWarning[] {
 function paramProblems(doc: SheetDoc, open: OpenRanges | undefined): QAWarning[] {
   const out: QAWarning[] = [];
   for (const p of doc.params) {
-    if (!Number.isFinite(p.value)) {
+    // A choice with no value found for it is not a number (withFound): evaluation says so.
+    if (!Number.isFinite(p.value) && !(finds(p) && Number.isNaN(p.value))) {
       out.push({
         rule: 'sheet-param',
         severity: 'error',
@@ -2030,6 +2033,8 @@ function paramProblems(doc: SheetDoc, open: OpenRanges | undefined): QAWarning[]
       });
   }
 
+  out.push(...findProblems(doc));
+
   // Constrained params: one home for the structural checks (constraintProblem), so evaluation fails
   // closed on the SAME words this raises as an error — the bindProblem discipline. This also
   // catches a half-written constraint ({lhs} only), which the constrained() shape guard rejects and
@@ -2056,6 +2061,73 @@ function paramProblems(doc: SheetDoc, open: OpenRanges | undefined): QAWarning[]
       },
     });
   }
+  return out;
+}
+
+/** What is wrong with the values this sheet gives to the search (SheetVar.prefer), with a choice's
+ *  range, and with the order of the searches. */
+function findProblems(doc: SheetDoc): QAWarning[] {
+  const out: QAWarning[] = [];
+  const report = (
+    location: string,
+    field: string,
+    value: unknown,
+    problem: EntryAbout['problem'],
+    message: string,
+  ): void =>
+    void out.push({
+      rule: 'sheet-param',
+      severity: 'error',
+      message,
+      location,
+      about: { kind: 'entry', field, value, problem },
+    });
+  const given = doc.params.filter((p) => p.prefer !== undefined);
+  const lengths = lengthsSetBy(
+    doc,
+    given.map((p) => p.name),
+  );
+  for (const p of given) {
+    const say = (problem: EntryAbout['problem'], message: string): void =>
+      report(p.name, 'prefer', p.prefer, problem, `param "${p.name}" ${message}`);
+    if (!finds(p))
+      say('preferred-end', `prefers "${String(p.prefer)}" — it must be "min" or "max"`);
+    else if (engineSolved(p) || holds(p))
+      say('solved', 'is solved by the engine, so the search cannot set it — drop "prefer"');
+    else if (p.role !== 'choice')
+      say('not-a-choice', 'is given to the search and is not a choice — mark it "role": "choice"');
+    else if (!lengths.has(p.name))
+      say('not-a-length', "is given to the search and is no device's length — type its value");
+  }
+  for (const p of doc.params) {
+    const r: unknown = p.range;
+    if (r === undefined) continue;
+    const { min = -Infinity, max = Infinity } = isObject(r)
+      ? (r as { min?: number; max?: number })
+      : {};
+    if (!isObject(r) || !(min <= max))
+      report(p.name, 'range', r, 'empty-range', `param "${p.name}": its range holds no value`);
+    // The range is every value the designer accepts, so a typed value outside it contradicts it.
+    else if (!finds(p) && !engineSolved(p) && !holds(p) && (p.value < min || p.value > max))
+      out.push({
+        rule: 'sheet-param',
+        severity: 'warning',
+        message: `${p.name} is typed at ${quantityText(p.value, p.unit)}, outside the range that the sheet accepts for it`,
+        location: p.name,
+      });
+  }
+  const names = doc.params.filter(finds).map((p) => p.name);
+  const order: unknown = doc.findOrder;
+  const complete =
+    Array.isArray(order) && order.length === names.length && names.every((n) => order.includes(n));
+  if (order === undefined ? names.length > 1 : !complete)
+    report(
+      'findOrder',
+      'findOrder',
+      order,
+      'find-order',
+      `"findOrder" must name each value given to the search once: ${names.length ? quoted(names) : 'none is'}`,
+    );
   return out;
 }
 

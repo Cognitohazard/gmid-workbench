@@ -11,6 +11,7 @@ import {
   DEVICE_NAMES,
   engineSolved,
   failedParams,
+  finds,
   isConstantName,
   isHardCheck,
   namesOf,
@@ -91,6 +92,9 @@ function refOfCause(res: SheetResult, cause: string): ItemRef {
   if (cause === STRUCTURE) return { kind: 'sheet', path: [], name: '' };
   // An axis-sign selector whose tables disagree: its own item carries the conflict.
   if (res.selectors?.some((x) => x.name === cause && x.from === 'conflict'))
+    return { kind: 'value', path: [], name: cause };
+  // A choice with no value found for it: its own item says so.
+  if (res.warnings.some((w) => w.rule === 'sheet-find' && w.location === cause))
     return { kind: 'value', path: [], name: cause };
   return unfoundIn(res).has(cause)
     ? { kind: 'search', path: [], name: cause }
@@ -233,18 +237,27 @@ export function itemsOf(doc: SheetDoc, res: SheetResult): Item[] {
               path: [],
               name: p.name,
               status: 'failed',
-              // Validation's own finding, which every run of the sheet carries on this item.
-              cause: {
-                kind: 'not-read',
-                data: {
-                  why: 'field',
-                  where: p.name,
-                  message: `param "${p.name}" is not a finite number`,
-                  entry: 'param',
-                  field: { name: 'value', value: p.value, problem: 'not-a-number' },
-                  stage: 'validation',
-                },
-              },
+              cause: finds(p)
+                ? {
+                    kind: 'not-determined',
+                    data: {
+                      why: 'not-found',
+                      names: [p.name],
+                      message: `no value was found for "${p.name}"`,
+                    },
+                  }
+                : // Validation's own finding, which every run of the sheet carries on this item.
+                  {
+                    kind: 'not-read',
+                    data: {
+                      why: 'field',
+                      where: p.name,
+                      message: `param "${p.name}" is not a finite number`,
+                      entry: 'param',
+                      field: { name: 'value', value: p.value, problem: 'not-a-number' },
+                      stage: 'validation',
+                    },
+                  },
             },
       );
       continue;
@@ -1227,6 +1240,7 @@ export const FINDING_CAUSES: Readonly<Record<string, FindingRead>> = {
   'sheet-array': 'never-an-error',
   'sheet-assumption': 'never-an-error',
   'sheet-collision': 'never-an-error',
+  'sheet-find': 'covered',
   'sheet-eval': 'never-an-error',
   'sheet-follow-on': 'never-an-error',
   'sheet-ideal-current': 'never-an-error',

@@ -85,6 +85,7 @@ import type {
   NamedBinding,
   NodesReport,
   RunOptions,
+  SheetBlock,
   SheetBlockReport,
   SheetDoc,
   PointState,
@@ -107,6 +108,7 @@ import {
   inheritedPolarityWarnings,
   mixedProcessWarnings,
   limitingCheck,
+  tightestRequirement,
   namedBindings,
   outsideIn,
   resolvedSheet,
@@ -1060,38 +1062,159 @@ function runSet(
   const asked = keys.some((k) => sameCondition(k, at)) ? keys : [at, ...keys];
   if (asked.length === 1) return [sized];
 
-  // What stops the design being held anywhere else, when something does. A design that was not
-  // sized was never asked about (`not-run`); one resting on an assumed level was asked and is
-  // declined (`no-answer`).
-  let held: SizedHardware | undefined;
-  let refusal: { state: 'not-run' | 'no-answer'; issue: ConditionIssue } | undefined;
-  const sizedItems = sized.result?.items;
-  if (!sizedItems || !hasDesign(sizedItems))
-    refusal = {
+  const held = heldFrom(prepared, sized, at);
+  return asked.map((key): ConditionRun => {
+    if (sameCondition(key, at)) return sized;
+    if (!('issue' in held))
+      return runPrepared(prepared, primaryDevice, key, deviceOf, held, settings);
+    return declined(key, held.state, held.issue, held.items);
+  });
+}
+
+/** The design that the run at `at` sized, held for the other conditions; or what stops it being held
+ *  anywhere else. A design that was not sized was never asked about (`not-run`); one resting on an
+ *  assumed level was asked and is declined (`no-answer`). */
+function heldFrom(
+  prepared: PreparedRun,
+  sized: ConditionRun,
+  at: ConditionKey,
+):
+  | SizedHardware
+  | { state: 'not-run' | 'no-answer'; issue: ConditionIssue; items?: readonly Item[] } {
+  const items = sized.result?.items;
+  if (!sized.result || !items || !hasDesign(items))
+    return {
       state: 'not-run',
       issue: {
         kind: 'no-design',
         reason: 'no-design-at-base',
         base: at,
-        on: sizedItems ? designOn(sizedItems) : [],
+        on: items ? designOn(items) : [],
       },
+      items,
     };
-  else if (prepared.assumptions.length)
-    refusal = {
+  if (prepared.assumptions.length)
+    return {
       state: 'no-answer',
-      issue: {
-        kind: 'assumed-level',
-        names: prepared.assumptions.map(valueRef),
-      },
+      issue: { kind: 'assumed-level', names: prepared.assumptions.map(valueRef) },
+      items,
     };
-  else held = withNominalRange(cornerCheckDoc(prepared.doc, sized.result), sized.result);
-
-  return asked.map((key): ConditionRun => {
-    if (sameCondition(key, at)) return sized;
-    if (!refusal) return runPrepared(prepared, primaryDevice, key, deviceOf, held, settings);
-    return declined(key, refusal.state, refusal.issue, sizedItems);
-  });
+  return withNominalRange(cornerCheckDoc(prepared.doc, sized.result), sized.result);
 }
+
+/** What one checked point of a design gives a search (PointProbe). */
+export interface ProbedPoint {
+  /** Whether the point has an answer: every value of it was calculated. */
+  readonly answered: boolean;
+  /** Every check of the tree there, by its tree key (treeCheckResults). */
+  readonly checks: ReadonlyMap<string, CheckResult>;
+  /** The run the point was read from: where it has no answer, it says why. */
+  readonly run: ConditionRun;
+}
+
+/** One sheet asked one checked point at a time (see pointProbe). */
+export interface PointProbe {
+  /** The sheet as it is evaluated. */
+  readonly doc: SheetDoc;
+  /** Every checked point: the design point first, then the ends of its range, then each other
+   *  condition's own point and ends. */
+  readonly points: readonly PointAt[];
+  /** The tables that the devices below `chain` are sized on, one for each condition that has one. */
+  tables(chain: readonly SheetBlock[]): DeviceTable[];
+  /** The design with the params in `set` at those values, asked at `point` alone. */
+  at(set: Readonly<Record<string, number>>, point: PointAt): ProbedPoint;
+}
+
+/**
+ * The checked points of runConditions asked one at a time, for a search that rejects most of its
+ * trial values at one point and needs the others only where that one passes. Each point gives what
+ * runConditions gives there: the design is sized at `base`, and every other point holds it. The
+ * points of one set of values share its sized design and each condition's own point.
+ */
+export function pointProbe(
+  doc: SheetDoc,
+  primaryDevice: CharacterizedDevice,
+  keys: readonly ConditionKey[],
+  deviceOf: DeviceLookup,
+  refs?: SheetRefIndex,
+  base?: ConditionKey,
+  opts: Pick<RunOptions, 'settings'> = {},
+): PointProbe {
+  const prepared = prepareRun(doc, refs);
+  const sizedAt = base ?? keys[0];
+  const asked = [sizedAt, ...keys.filter((k) => !sameCondition(k, sizedAt))];
+  const ends = rangePoints(prepared.doc).map((e) => e.name);
+  const bound = boundForRun(prepared.doc, primaryDevice, deviceOf);
+  const run = (p: PreparedRun, key: ConditionKey, held?: SizedHardware, end?: EndAsked) =>
+    runPrepared(p, primaryDevice, key, deviceOf, held, opts.settings, false, end);
+
+  /** The design at one set of values: its run where it is sized, the design held from it, and each
+   *  condition's own point, each made once and only where it is asked for. */
+  const designAt = (set: Readonly<Record<string, number>>) => {
+    const here: PreparedRun = { ...prepared, doc: withParams(prepared.doc, set) };
+    const sized = run({ ...here, doc: withoutRange(here.doc) }, sizedAt);
+    let held: ReturnType<typeof heldFrom> | undefined;
+    const centres = new Map([[conditionKeyId(sizedAt), sized]]);
+    const centre = (key: ConditionKey): ConditionRun => {
+      const id = conditionKeyId(key);
+      let out = centres.get(id);
+      if (!out) {
+        held ??= heldFrom(here, sized, sizedAt);
+        out =
+          'issue' in held
+            ? refused(here, key, 'checked', held.state, [held.issue], held.items)
+            : run(here, key, { ...held, doc: withoutRange(held.doc) });
+        centres.set(id, out);
+      }
+      return out;
+    };
+    return ({ key, rangeEnd }: PointAt): ConditionRun => {
+      const own = centre(key);
+      if (rangeEnd === undefined || !own.result) return own;
+      const end = { rangePoint: rangeEnd, centre: own.result };
+      if (sameCondition(key, sizedAt)) return run(here, key, undefined, end);
+      return held && !('issue' in held) ? run(here, key, held, end) : own;
+    };
+  };
+  let last: { readonly id: string; readonly at: ReturnType<typeof designAt> } | undefined;
+
+  return {
+    doc: prepared.doc,
+    points: asked.flatMap((key) => [{ key }, ...ends.map((rangeEnd) => ({ key, rangeEnd }))]),
+    tables: (chain) => {
+      // The table a chain is sized on is the one the last block that names a device is bound to.
+      let blocks = bound.blocks;
+      let device: CharacterizedDevice | undefined = primaryDevice;
+      for (const { name } of chain) {
+        const b: SheetBlock | undefined = blocks?.find((q) => q.name === name);
+        if (b?.device !== undefined) device = deviceOf(b.device);
+        blocks = b?.doc?.blocks;
+      }
+      return asked.flatMap((key) => (device && tableAt(device, key)) ?? []);
+    },
+    at: (set, point) => {
+      const id = JSON.stringify(set);
+      if (last?.id !== id) last = { id, at: designAt(set) };
+      const made = last.at(point);
+      const { rangeEnd } = point;
+      const report =
+        rangeEnd === undefined
+          ? made.result
+          : made.result?.rangeEnds?.find((e) => e.name === rangeEnd);
+      const state = made.points.find((p) => p.rangeEnd === rangeEnd)?.state;
+      return {
+        answered: state === 'complies' || state === 'does-not-comply',
+        checks: report
+          ? treeCheckResults({ checks: report.checks, blocks: report.blocks })
+          : new Map(),
+        run: made,
+      };
+    },
+  };
+}
+
+/** One range end asked alone, of its condition's own point as already run (EvaluateOptions). */
+type EndAsked = { readonly rangePoint: string; readonly centre: SheetResult };
 
 /** A sweep taken at one condition, and whose design each sample measured (see
  *  sweepAtCondition). */
@@ -1241,6 +1364,7 @@ function runPrepared(
   held?: SizedHardware,
   settings?: Settings,
   operatingPoint = false,
+  end?: EndAsked,
 ): ConditionRun {
   const design = held ? 'checked' : 'sized';
   const prepared = given;
@@ -1296,6 +1420,7 @@ function runPrepared(
     assumed: prepared.assumptions,
     settings,
     ...(operatingPoint ? { operatingPoint: true } : {}),
+    ...end,
   });
   // As runSheet does: a block sized on a table of the other polarity is said once for this run,
   // with the tables this condition binds (see inheritedPolarityWarnings); so is a block bound to a
@@ -1559,6 +1684,14 @@ export interface ConditionAggregate {
     readonly key: ConditionKey;
     readonly rangeEnd?: string;
   } | null;
+  /** The requirement that is closest to breaking, or that fails worst, over those same points
+   *  (tightestRequirement), with the point that owns it. Absent where none has a margin to read. */
+  readonly tightest?: {
+    readonly id: string;
+    readonly marginPct: number;
+    readonly key: ConditionKey;
+    readonly rangeEnd?: string;
+  };
   /** The hard checks that sit exactly on their limit (a relative margin of exactly 0, which the
    *  near-zero snap gives any margin within one part in 1e5 of the limit) at some measured point,
    *  each with every such point, in run order and the centre before the range ends. `worst`
@@ -1641,6 +1774,7 @@ export function aggregateConditionRuns(runs: readonly ConditionRun[]): Condition
   const sizedVerdict = sizedVerdictOver(held);
   const verdict = sized?.points[0]?.verdict as Verdict<DesignVerdict> | undefined;
   let worst: ConditionAggregate['worst'] = null;
+  let tightest: ConditionAggregate['tightest'];
   const onLimit = new Map<string, { key: ConditionKey; rangeEnd?: string }[]>();
   const measured = measuredPoints(unique);
   for (const { run, point, at } of measured) {
@@ -1654,6 +1788,12 @@ export function aggregateConditionRuns(runs: readonly ConditionRun[]): Condition
         if (points) points.push(where);
         else onLimit.set(id, [where]);
       }
+    const tight = tightestRequirement(at);
+    if (tight) {
+      const marginPct = clampMargin(tight.marginPct);
+      if (!tightest || marginPct < tightest.marginPct)
+        tightest = { id: tight.id, marginPct, ...where };
+    }
     const limiting = limitingCheck(at);
     if (!limiting) continue;
     const marginPct = clampMargin(limiting.marginPct);
@@ -1673,6 +1813,7 @@ export function aggregateConditionRuns(runs: readonly ConditionRun[]): Condition
     marginPoints: unreadPoints(unique, measured),
     compliance,
     worst,
+    ...(tightest ? { tightest } : {}),
     onLimit: [...onLimit].map(([id, points]) => ({ id, points })),
   };
 }

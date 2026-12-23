@@ -51,6 +51,7 @@ Keys the importer interprets:
 | `pdk` | Process/technology namespace (device identity) | string | undeclared |
 | `W` (alias `width`) | Characterization channel width | number, m | — |
 | `polarity` (alias `type`) | Declared channel type; see [Sign conventions](#units-and-sign-conventions) | `n`/`nmos`/`nch`/`nfet`/`nmosfet` or `p`/`pmos`/`pch`/`pfet`/`pmosfet` | undeclared |
+| `drawing_grid` | The step that a channel length can be drawn in. A length that the app finds is a whole number of these steps (see [A length found from the requirements](sheet-format.md#a-length-found-from-the-requirements-prefer)) | number, m | 5e-9, and the result says so |
 | `simulator` | Producing simulator, free-form | string | — |
 | `date` | Export date, free-form | string | — |
 | `AVT` | Pelgrom threshold-mismatch constant | number, V·m | — |
