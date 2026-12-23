@@ -80,15 +80,21 @@ export function add(a: Poly, b: Poly, k = 1): Poly {
 /** The polynomial k·a. */
 export const scale = (a: Poly, k: number): Poly => add(new Map(), a, k);
 
-/** Past this many monomials a product is not expanded further: it becomes one opaque term. */
+/** Past this many monomials a product in an expression is not expanded further: it becomes one opaque
+ *  term. */
 const MAX_MONOMIALS = 64;
 
-function mul(a: Poly, b: Poly): Poly | undefined {
-  let out: Poly = new Map();
+/** The polynomial a·b, or undefined where it has more than `most` monomials. */
+export function mul(a: Poly, b: Poly, most = MAX_MONOMIALS): Poly | undefined {
+  const out: Poly = new Map();
   for (const [ma, ca] of a)
-    for (const [mb, cb] of b)
-      out = add(out, new Map([[keyOf([...factorsOf(ma), ...factorsOf(mb)]), ca * cb]]));
-  return out.size > MAX_MONOMIALS ? undefined : out;
+    for (const [mb, cb] of b) {
+      const key = keyOf([...factorsOf(ma), ...factorsOf(mb)]);
+      const c = (out.get(key) ?? 0) + ca * cb;
+      if (c === 0) out.delete(key);
+      else out.set(key, c);
+    }
+  return out.size > most ? undefined : out;
 }
 
 /** The constant a polynomial is, or undefined when it carries any other monomial. */

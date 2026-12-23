@@ -574,6 +574,21 @@ describe.each(DEVICES)('the device rules on the stored id column, on %s', (_, ma
         shown: false,
         reason: { kind: 'table-id-not-positive', at: { vds: 0 } },
       });
+      // Where a caller lets the current be 0 at vds = 0, the points above it decide the way.
+      expect(
+        idAcrossBox({
+          device: 'M1',
+          table: t,
+          L,
+          diode: false,
+          bias: { vds: [0, 0.3], vsb: [0, 0] },
+          vgs: [0.5, 0.7],
+          offAtZeroVds: true,
+        }),
+      ).toMatchObject({
+        shown: true,
+        ways: { vgs: { way: 'rising', strict: true }, vds: { way: 'rising', strict: true } },
+      });
     } else {
       expect(inverse.shown).toBe(true);
       expect(forward.shown).toBe(true);

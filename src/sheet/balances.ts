@@ -1,0 +1,190 @@
+// What Kirchhoff's current law says at each node of a flat circuit: which currents meet there, and
+// how the balance of a node changes with each node voltage. The check of the wiring adds up the
+// currents, and the check for a single operating point (onepoint.ts) reads the changes. It holds
+// names and no values. Pure; zero DOM.
+
+import { portsOf, type FlatCircuit, type FlatDevice, type FlatElement } from './flat';
+import { add, atomPoly, constPoly, scale, type Poly } from './linear';
+import { currentInto } from './nodes';
+import { GROUND, childPath, type DeviceNodes } from './types';
+
+/** A direct current at a node: the drain or source of a transistor, or one end of a component. */
+export type NodeCurrent = {
+  /** What carries it, as a message names it: `in.d`, `pair[1].s`, `rbias`. */
+  readonly terminal: string;
+  /** Which way it flows where the current of its part is positive: 1 into the node, -1 out of it. A
+   *  positive current of a component flows from its first node to its second. */
+  readonly into: 1 | -1;
+} & (
+  | {
+      readonly device: FlatDevice;
+      readonly on: DeviceNodes;
+      readonly end: 'd' | 's';
+      /** The placement, as a message names it: `in`, `pair[1]`. */
+      readonly placed: string;
+    }
+  | { readonly element: FlatElement }
+);
+
+/** The direct currents at each node. A capacitor carries none, and neither does a resistor in series
+ *  with one. */
+export function currentsAt({ devices, elements }: FlatCircuit): Map<string, NodeCurrent[]> {
+  const out = new Map<string, NodeCurrent[]>();
+  const put = (w: string, c: NodeCurrent): void => {
+    const list = out.get(w);
+    if (list) list.push(c);
+    else out.set(w, [c]);
+  };
+  for (const device of devices)
+    device.wires.forEach((on, i) => {
+      const placed = `${device.name}${device.wires.length > 1 ? `[${i}]` : ''}`;
+      for (const end of ['d', 's'] as const) {
+        const into = currentInto(device.line.polarity, end);
+        put(on[end], { terminal: `${placed}.${end}`, into, device, on, end, placed });
+      }
+    });
+  for (const e of elements) {
+    if (e.idle || e.element.kind === 'C') continue;
+    const terminal = childPath(e.sheet.inst, e.element.name);
+    put(e.from, { terminal, into: -1, element: e });
+    put(e.to, { terminal, into: 1, element: e });
+  }
+  return out;
+}
+
+/**
+ * The ports of a circuit that something outside feeds: the currents of the sheet can only flow one way
+ * there, or none flows there. Examples are a supply, the output of a mirror with one transistor on it,
+ * and an input that only gates connect to. Kirchhoff's current law gives the current that enters at such
+ * a port, and not its voltage.
+ *
+ * At any other port the currents can both arrive and leave. Such a port carries no current of its own,
+ * because nothing is connected to it, so its currents balance as at any other node. A resistor and a
+ * voltage source can carry a current either way. `currentOf` gives the value of a current source, and
+ * only its sign is read. The ports of a block are nodes of the sheet that places it, so they aren't
+ * listed.
+ */
+export function portsFedFromOutside(
+  flat: FlatCircuit,
+  currentOf: (source: FlatElement) => number | undefined,
+): Set<string> {
+  const currents = currentsAt(flat);
+  const ways = (c: NodeCurrent): readonly number[] => {
+    if ('device' in c) return [c.into];
+    if (c.element.element.kind !== 'I') return [1, -1];
+    return [c.into * Math.sign(currentOf(c.element) ?? 0)];
+  };
+  return new Set(
+    portsOf(flat.sheets[0]).filter((w) => {
+      const all = (currents.get(w) ?? []).flatMap(ways);
+      return !(all.includes(1) && all.includes(-1));
+    }),
+  );
+}
+
+/** The three slopes of the current of a transistor: with V_GS, with V_DS, and with V_SB, which lowers
+ *  it. */
+export type SlopeName = 'gm' | 'gds' | 'gmb';
+
+/** A slope that the balances read, and the placement of the transistor whose it is. */
+export interface Slope {
+  readonly slope: SlopeName;
+  readonly device: FlatDevice;
+  readonly on: DeviceNodes;
+  /** The placement, as a message names it: `in`, `pair[1]`. */
+  readonly placed: string;
+}
+
+/** A circuit, with what sets the voltages of its nodes from outside. */
+export interface DrivenCircuit {
+  readonly flat: FlatCircuit;
+  /** The nodes at the voltage of a source. */
+  readonly held: ReadonlySet<string>;
+  /** Each further statement about node voltages, as a form that is zero and is a straight line in node
+   *  voltages. For example, `out - 0.9` puts the node `out` at 0.9 V with no source. */
+  readonly lines: readonly Poly[];
+  /** The value of a current source, for its sign (portsFedFromOutside). */
+  readonly currentOf: (source: FlatElement) => number | undefined;
+}
+
+/** How the balances of a circuit change with its unknowns. */
+export interface BalanceChanges {
+  /** Each node that no source holds, and the current of each voltage source. */
+  readonly unknowns: readonly string[];
+  /** By node, the change of the current that leaves it per volt of each unknown. A voltage source and
+   *  each line that the caller adds has a row too, with the change of its difference. */
+  readonly rows: ReadonlyMap<string, ReadonlyMap<string, Poly>>;
+  /** The slope that each symbol of a row stands for. Any other symbol is the conductance of a resistor.
+   *  Every symbol stands for a positive number. */
+  readonly slopes: ReadonlyMap<string, Slope>;
+}
+
+/**
+ * The balances of a circuit, with each slope of a transistor as a symbol. A source takes any current, so
+ * a node that it holds has no balance. A port that something outside feeds has none either, so its
+ * voltage must be stated. `slopesOf` names the slopes that the table of a transistor has.
+ */
+export function balanceChanges(
+  { flat, held, lines, currentOf }: DrivenCircuit,
+  slopesOf: (device: FlatDevice) => ReadonlySet<SlopeName>,
+): BalanceChanges {
+  const known = (w: string): boolean => w === GROUND || held.has(w);
+  const fed = portsFedFromOutside(flat, currentOf);
+  const unknowns = new Set<string>();
+  const rows = new Map<string, Map<string, Poly>>();
+  const slopes = new Map<string, Slope>();
+  const change = (row: string, by: string, amount: Poly): void => {
+    if (known(by)) return;
+    unknowns.add(by);
+    const r = rows.get(row)!;
+    const sum = add(r.get(by) ?? new Map(), amount);
+    if (sum.size) r.set(by, sum);
+    else r.delete(by);
+  };
+
+  for (const { wires } of flat.devices)
+    for (const { d, g, s, b } of wires)
+      for (const w of [d, g, s, b]) if (!known(w)) unknowns.add(w);
+  for (const [w, currents] of currentsAt(flat)) {
+    if (known(w)) continue;
+    unknowns.add(w);
+    if (fed.has(w)) continue;
+    rows.set(w, new Map());
+    for (const c of currents) {
+      if ('device' in c) {
+        // For both channel types, a higher gate, drain or body voltage makes more current leave the
+        // drain node, and a higher source voltage less. At the source node it is the reverse.
+        const { device, on, placed } = c;
+        const k = c.end === 'd' ? 1 : -1;
+        const has = slopesOf(device);
+        for (const [slope, by] of [
+          ['gm', on.g],
+          ['gds', on.d],
+          ['gmb', on.b],
+        ] as const) {
+          if (!has.has(slope)) continue;
+          const symbol = `${slope}(${placed})`;
+          slopes.set(symbol, { slope, device, on, placed });
+          change(w, by, scale(atomPoly(symbol), k));
+          change(w, on.s, scale(atomPoly(symbol), -k));
+        }
+        continue;
+      }
+      const { element, from, to } = c.element;
+      if (element.kind === 'R') {
+        const g = atomPoly(`1/${c.terminal}`);
+        change(w, w, g);
+        change(w, w === from ? to : from, scale(g, -1));
+      } else if (element.kind === 'V') change(w, `i(${c.terminal})`, constPoly(-c.into));
+    }
+  }
+  const line = (row: string, form: Poly): void => {
+    rows.set(row, new Map());
+    for (const [w, c] of form) if (w !== '') change(row, w, constPoly(c));
+  };
+  for (const { element, sheet, from, to } of flat.elements)
+    if (element.kind === 'V')
+      line(`v(${childPath(sheet.inst, element.name)})`, add(atomPoly(from), atomPoly(to), -1));
+  lines.forEach((form, i) => line(`line(${i})`, form));
+  return { unknowns: [...unknowns], rows, slopes };
+}

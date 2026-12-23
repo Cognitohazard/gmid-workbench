@@ -125,6 +125,12 @@ export interface FlatSheet {
   readonly open: readonly string[];
 }
 
+/** The ports of a sheet, as the flat circuit names them. */
+export const portsOf = ({ doc, rename }: FlatSheet): string[] =>
+  (Array.isArray(doc.ports) ? (doc.ports as unknown[]) : []).flatMap((w) =>
+    typeof w === 'string' ? [rename(w)] : [],
+  );
+
 /** One transistor of the flat circuit. */
 export interface FlatDevice {
   /** `givens` for the top sheet's own transistor; else the block path, dots between blocks. */
