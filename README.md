@@ -2,88 +2,92 @@
 
 > **Work in progress.** The sheet format and the scripting interface still change between versions.
 
-With gm/ID Workbench, you design an analog circuit with your own hand-analysis equations, and the engine evaluates them on simulated transistor tables.
+gm/ID Workbench calculates an analog design from hand-analysis equations and simulated transistor tables. Each change to the design gives new sizes and results in one click.
 
-Much of analog design can already be done with hand equations. They fall short only because simple hand models of a transistor do not match modern processes. So you write each equation in its general form, with quantities such as gm, gds and capacitance. The tables give the values of these quantities at each operating point.
+Much of analog design can already be done with hand equations. They fall short only because simple hand models of a transistor do not match modern processes. Here, each equation stays in its general form, with quantities such as gm, gds and capacitance. The tables give the values of these quantities at each operating point, and the designer decides what each equation includes.
 
-The engine first checks that your design is fully determined. It then calculates the design forward, from your targets and choices to the sizes and the results. Nothing is sampled at random, so you can trace each number back to a decision of yours. No simulator is in the loop, so a new spec or another process gives you a new design in one click. A design can contain smaller designs, so you build a library of analog blocks.
+**Iteration is fast, because no simulator is in the loop.** A simulator makes the tables once for each process. After that, the whole circuit is sized and solved again for each new spec, gm/ID or supply voltage. One click also moves the design to another process whose tables are loaded. A finished design is therefore a starting point for the next one, with other goals or other conditions.
+
+**The calculation runs forward, and nothing is sampled at random.** It goes from the targets and choices to the sizes and the results. A check first confirms that the design is fully determined, so each number traces back to a decision of the designer. A design can contain smaller designs, which makes a library of analog blocks possible.
 
 The same equations and tables make four more features possible. They are [planned](#what-is-planned) and not built yet:
 
-- **Proof of what a circuit can reach.** You give the range of values that you accept for each choice. The tool proves from your equations a limit that no design in those ranges can exceed. If your spec is beyond the limit, the tool gives the smallest change of a spec that makes a design possible.
-- **The range left for each open choice.** You state a target before you make every choice. The tool shows the range that is left for each open choice, and each choice that you make narrows the others. The tool can also pick a value for you, at the end of the range that you prefer.
-- **One design for every corner.** The tool sizes the circuit so that the same W and L meet every spec across process, temperature and supply.
-- **Blocks that you choose like transistors.** The tool characterizes a block, such as a cascode pair, once for each process. You then choose the block for a larger circuit in the same way as you choose a transistor.
+- **Proof of what a circuit can reach.** Each choice gets a range of accepted values. The tool then proves from the equations a limit that no design in those ranges can exceed. If a spec is beyond the limit, the tool gives the smallest change of a spec that makes a design possible.
+- **The range left for each open choice.** A target can come first, before every choice is made. The tool shows the range that is left for each open choice, and each new choice narrows the others. The tool can also pick the value itself, at the preferred end of the range.
+- **One design for every corner.** The circuit is sized so that the same W and L meet every spec across process, temperature and supply.
+- **Blocks chosen like transistors.** A block, such as a cascode pair, is characterized once for each process. A larger circuit then uses it in the same way as a transistor.
 
 ## The design workflow
 
-**You write the equations in their general form.** The intrinsic gain of a transistor stays `gm/gds`, and you never replace `gds` with a hand model such as λ·ID. The engine reads both quantities from the table, at the drain and body voltages that the transistor has in your circuit. The usual gm/ID charts assume one value for each of these voltages. No device model stands between your equations and the data, so each quantity is as accurate as the simulator that made the tables. You know the constraints of your circuit, so you can leave out a term on purpose. The engine evaluates exactly what you wrote.
+**The equations stay in their general form.** A design is written as a sheet, which holds its equations and its choices. The intrinsic gain of a transistor stays `gm/gds` there, and no hand model such as λ·ID replaces `gds`. Both quantities come from the table, at the drain and body voltages that the transistor has in the circuit. The usual gm/ID charts assume one value for each of these voltages. No device model stands between the equations and the data, so each quantity is as accurate as the simulator that made the tables. A designer who knows the constraints of the circuit can leave out a term on purpose. The tool evaluates exactly what the sheet says.
 
-**The engine checks that the design is fully determined before it evaluates it.** It proves this from the structure of the sheet that holds your equations. Each degree of freedom must be set exactly once, by a value, a relation or a named search. If a part of the sheet has a problem, the engine withholds everything that depends on it. The result then names the problem and its fix.
+**The design is calculated forward.** Suppose an amplifier needs a gain-bandwidth product of 10 MHz into a 2 pF load. The equation `gm = 2*pi*GBW*CL` gives a gm of 126 µS. At a chosen gm/ID of 12 S/A, the transistor carries 10.5 µA. The table gives the current per micrometre of width at that gm/ID and at the chosen length, and the width follows. A larger design is a longer chain of the same steps.
 
-**The design is calculated forward.** Suppose an amplifier needs a gain-bandwidth product of 10 MHz into a 2 pF load. Your equation `gm = 2*pi*GBW*CL` gives a gm of 126 µS. You choose a gm/ID of 12 S/A, so the transistor carries 10.5 µA. The table gives the current per micrometre of width at that gm/ID and at the length you chose, and the width follows. A larger design is a longer chain of the same steps. When you change a value, the engine evaluates the whole chain again, and the same sheet and tables always give the same design.
+**Each change evaluates the whole design again.** One changed value runs the whole chain, and the same sheet and tables always give the same design. A sweep of one choice, or a map of two, shows where the design is feasible. A sensitivity table shows which choice moves the tightest spec most. A simulator is needed again only to confirm the final design, and the SPICE export writes the netlist for that run.
 
-**The design loop needs no simulator.** A simulator writes the tables once for each process. You need it again only to confirm the final design, and the SPICE export writes the netlist for that run.
+**A design must be fully determined before it is evaluated.** The tool proves this from the structure of the sheet. Each degree of freedom must be set exactly once, by a value, a relation or a named search. If a part of the sheet has a problem, everything that depends on it is withheld. The result then names the problem and its fix.
 
-**The engine searches a range for a value that depends on itself.** Some node voltages depend on themselves through the tables. An example is the tail node of a differential pair. `V_tail` equals the input common mode `V_cm` less the `vgs` of the input pair. The table gives that `vgs` at the bias point of the pair, and that bias point depends on `V_tail` for two reasons. The first is the body effect, because the `vsb` of the pair is `V_tail` itself. The second is the drain voltage of the pair, because its `vds` is the drain voltage less `V_tail`. `V_tail` is then on both sides of its equation, and no explicit formula gives it. The sheet marks such a value as solved and states the relation that it must satisfy. The engine then finds the value with a bracketed search between two bounds, and does not iterate from a guess.
+**A value that depends on itself is found by a search across a range.** Some node voltages depend on themselves through the tables. An example is the tail node of a differential pair. `V_tail` equals the input common mode `V_cm` less the `vgs` of the input pair. The table gives that `vgs` at the bias point of the pair, and that bias point depends on `V_tail` for two reasons. The first is the body effect, because the `vsb` of the pair is `V_tail` itself. The second is the drain voltage of the pair, because its `vds` is the drain voltage less `V_tail`. `V_tail` is then on both sides of its equation, and no explicit formula gives it. The sheet marks such a value as solved and states the relation that it must satisfy. A bracketed search between two bounds then finds the value, with no iteration from a guess.
 
 A solver that starts from a guess follows the local slope of the relation, so it can jump, cycle or stall. Table data makes this worse, because interpolation puts kinks in the slopes. A device that leaves saturation also changes its slope sharply. A bracketed search needs only a continuous relation and a sign change between two bounds, for example ground and `V_cm` for `V_tail`. Once it has a bracket, it closes on the root.
 
-A failed solve from a guess also cannot tell "no solution" from "bad guess". A bracketed search always ends in one of three ways. It finds the root. Or it proves that no root exists, because the relation is monotonic across the range. Or it reports undetermined, with the reason. That is why the engine can report a design as infeasible.
+A failed solve from a guess also cannot tell "no solution" from "bad guess". A bracketed search always ends in one of three ways. It finds the root. Or it proves that no root exists, because the relation is monotonic across the range. Or it reports undetermined, with the reason. That is why a design can be reported as infeasible.
 
-A guess must also lie close enough to the solution for the solver to converge. How close depends on the process and the corner, because the threshold voltage, the supply and the device curves all change. A guess that works on one process or corner can therefore fail on another. A design that converges at the typical corner can fail at a slow corner or at a supply limit. The engine's bracket for a node voltage comes from the voltages of its neighbouring nodes. Its bracket for a length comes from the lengths in the table. These brackets need no change when you move the design to another process or check another corner.
+A guess must also lie close enough to the solution for the solver to converge. How close depends on the process and the corner, because the threshold voltage, the supply and the device curves all change. A guess that works on one process or corner can therefore fail on another. A design that converges at the typical corner can fail at a slow corner or at a supply limit. Here, the bracket for a node voltage comes from the voltages of its neighbouring nodes. The bracket for a length comes from the lengths in the table. These brackets need no change when the design moves to another process or is checked at another corner.
 
-For a current, a ratio or a resistance, you give the range.
+For a current, a ratio or a resistance, the designer gives the range.
 
-A guess is not a design decision. It says nothing about the circuit, but it can change the result. A proof that the sheet is fully determined would then mean little, and a number could not be traced to your decisions. In this engine, every start comes from the sheet. A set of three or more linked unknowns starts from the solution of the simplified circuit, or from the middle of each range.
+A guess is not a design decision. It says nothing about the circuit, but it can change the result. A proof that the sheet is fully determined would then mean little, and a number could not be traced to a decision. Here, every start comes from the sheet. A set of three or more linked unknowns starts from the solution of the simplified circuit, or from the middle of each range.
 
 Two further effects of a guess are minor:
 
-- A different guess, or a start from the previous answer, can give a different operating point. Suppose a tool starts from the previous answer. It can give one point when you raise a bias current to a value, and another when you lower it to that value. A sweep up and a sweep down can then disagree, and so can the app and a script. The engine solves each evaluation and each sweep sample from the sheet alone.
-- A solver can report a wrong operating point with no warning. A check of the operating point catches most wrong points, such as the zero-current state of a self-biased current reference. The engine requires each device to stay in saturation, unless the sheet states a different region. A check cannot find the right point after it rejects a wrong one. The engine therefore accepts a node voltage only between its neighbouring nodes, and it searches your typed range first.
+- A different guess, or a start from the previous answer, can give a different operating point. Suppose a tool starts from the previous answer. It can give one point when a bias current is raised to a value, and another when the current is lowered to that value. A sweep up and a sweep down can then disagree, and so can the app and a script. Here, each evaluation and each sweep sample is solved from the sheet alone.
+- A solver can report a wrong operating point with no warning. A check of the operating point catches most wrong points, such as the zero-current state of a self-biased current reference. Each device must therefore stay in saturation, unless the sheet states a different region. A check cannot find the right point after it rejects a wrong one. A node voltage is therefore accepted only between its neighbouring nodes, and the range typed in the sheet is searched first.
 
 These minor effects remain only where a circuit has two valid states, such as a latch.
 
-**Each verdict says exactly what the engine showed.** Feasible means that the engine found a design that meets each requirement. Non-compliant means that a requirement fails. Infeasible means that the engine proved that no design exists. Undetermined means that the engine found no design and did not prove that none exists, and the result gives the reason.
+**Each verdict says exactly what was shown.** Feasible means that a design was found and that it meets each requirement. Non-compliant means that a requirement fails. Infeasible means that a proof shows that no design exists. Undetermined means that no design was found and that no proof excludes one, and the result gives the reason.
 
-**The engine sizes at the nominal corner and verifies the fixed sizes at the other corners.** It verifies the same W and L at each process corner and temperature that you load. It also verifies them at each end of the operating range, such as the supply limits or the input common-mode range. At each point, the engine finds the operating point again. The result gives the worst-case margin of each spec and the corner where it occurs.
+**The design is sized at the nominal corner, and the fixed sizes are verified at the others.** The same W and L are verified at each process corner and temperature whose tables are loaded. They are also verified at each end of the operating range, such as the supply limits or the input common-mode range. The operating point is found again at each of these conditions. The result gives the worst-case margin of each spec and the corner where it occurs.
 
-**Designs are hierarchical.** A sheet can include other sheets as building blocks, so you can build a library of analog blocks and reuse it. For example, a differential pair and a current mirror are building blocks of an op amp. The op amp is in turn a building block of a larger design. A design moves to a new spec when you change its values, and to a new process when it reads that process's tables.
+**Designs are hierarchical.** A sheet can include other sheets as building blocks, so a library of analog blocks can be built and reused. For example, a differential pair and a current mirror are building blocks of an op amp. The op amp is in turn a building block of a larger design. New values move a design to a new spec, and the tables of another process move it to that process.
 
-**Engineers and code agents use the same engine.** The app and a Node script call the same core, so they give the same answer for the same sheet.
+**Engineers and code agents get the same answers.** The app and a Node script call the same core, so they give the same result for the same sheet.
 
-**Your data stays on your machine.** Characterization data is often under a non-disclosure agreement. The app runs fully in the browser and makes no network request after the page loads. It ships as one self-contained HTML file that you can open offline, or put on any static web server.
+**The data stays on the user's machine.** Characterization data is often under a non-disclosure agreement. The app runs fully in the browser and makes no network request after the page loads. It ships as one self-contained HTML file, which opens offline or from any static web server.
 
-[docs/engine.md](docs/engine.md) follows one evaluation from start to end. [docs/sheet-format.md](docs/sheet-format.md) gives the full rules of the engine.
+[docs/engine.md](docs/engine.md) follows one evaluation from start to end. [docs/sheet-format.md](docs/sheet-format.md) gives the full rules of the evaluation.
 
 ## What the app does
 
-- The viewer plots gm/ID design charts from the tables of any simulator, with any derived quantity or your own expression.
+- The sheet panel evaluates a design sheet. A sweep of one choice or a map of two shows where the design is feasible.
+- The corner check verifies the sized design at each loaded corner and names the worst case.
+- The process switch moves the open designs to the tables of another process in one click.
 - The sizer reads a transistor at an operating point, or sizes it from two requirements, such as gm and gm/ID.
-- The sheet panel evaluates a design sheet, and a sweep of one choice shows where the design is feasible.
+- The picker searches the library of 45 sheets for an amplifier topology that meets a given specification.
+- The viewer plots gm/ID design charts from the tables of any simulator, with any derived quantity or typed expression.
 - The length search finds a channel length that meets the requirements of a sheet, from the short or the long end. It names the requirement that sets the length.
-- The picker searches the library of 45 sheets for an amplifier topology that meets a specification that you type.
-- The netlist comparison lists where a sheet and your schematic differ in connections, device types, mirror ratios or exchanged inputs.
-- The SPICE export writes a sized design as a netlist that ngspice runs as written.
 - The noise and matching figures give thermal and flicker noise and Pelgrom mismatch on the sized geometry.
-- The table error beside a result estimates how far the number can be off because a device sits between two points of the table.
+- The SPICE export writes a sized design as a netlist that ngspice runs as written.
+- The netlist comparison lists where a sheet and a schematic differ in connections, device types, mirror ratios or exchanged inputs.
 - The importer checks the quality of each table, and it shows each problem as a warning.
+- The table error beside a result estimates how far the number can be off because a device sits between two points of the table.
 
 ## What is planned
 
 These features are not built yet.
 
-**Proof of what a circuit can reach.** The proof uses only your equations and your tables. If a spec is beyond the proved limit, the verdict is Infeasible, and the result names the range that sets the limit. The table has an error of its own, so a design can miss a spec by less than that error. The verdict is then Borderline, because the table cannot tell this miss from a pass.
+**Proof of what a circuit can reach.** The proof uses only the equations of the sheet and the tables. If a spec is beyond the proved limit, the verdict is Infeasible, and the result names the range that sets the limit. The table has an error of its own, so a design can miss a spec by less than that error. The verdict is then Borderline, because the table cannot tell this miss from a pass.
 
-You can also name a goal, such as the smallest total area. The tool then searches several choices together, and it gives the best design that it found beside the proved limit.
+The designer can also name a goal, such as the smallest total area. The tool then searches several choices together, and it gives the best design that it found beside the proved limit.
 
-**The range left for each open choice.** You press a button, and the tool calculates the ranges for the target that you stated. The app can already pick the value of one kind of choice, a channel length. The planned version does this for every choice.
+**The range left for each open choice.** A button calculates the ranges for the stated target. The app can already pick the value of one kind of choice, a channel length. The planned version does this for every choice.
 
-**One design for every corner.** The app sizes a circuit at one corner today, and it checks the same sizes at the other corners. The planned version uses all the corners when it sizes the circuit.
+**One design for every corner.** The app sizes a circuit at one corner today, and it checks the same sizes at the other corners. The planned version uses all the corners when it sizes the circuit. It also shows how far each choice can move before the sized design fails a spec at some corner. For random mismatch, it gives the one-sigma spread of each result.
 
-**Blocks that you choose like transistors.** The tool calculates the table of a block from the tables of its transistors, so a block needs no new simulation. A larger design reads the block as one device, and you can still see the sizes inside it. The library amplifiers get ports for their outputs and supplies. Each amplifier can then be a stage of a larger circuit.
+**Blocks chosen like transistors.** The table of a block is calculated from the tables of its transistors, so a block needs no new simulation. A larger design reads the block as one device, and the sizes inside it stay visible. The library amplifiers get ports for their outputs and supplies. Each amplifier can then be a stage of a larger circuit.
 
-**Sheets and netlists.** You write each transistor as one line, as in SPICE. The tool takes the voltages and the current of the transistor from the wiring. You can start a sheet from the netlist of your schematic, or write it in an editor in the app. The tool also calculates the small-signal circuit of the netlist, and it shows the result beside your own formula. A difference shows the effect of a term that the formula leaves out.
+**Sheets and netlists.** Each transistor is written as one line, as in SPICE, and the tool takes its voltages and its current from the wiring. A sheet can start from the netlist of a schematic, or from an editor in the app. The tool also calculates the small-signal circuit of the netlist, and it shows the result beside the formula in the sheet. A difference shows the effect of a term that the formula leaves out.
 
 **Simulators and devices.** The SPICE export also writes HSPICE and Spectre netlists. A bipolar transistor gets its own simulated table, so a bandgap reference can be a sheet.
 
@@ -98,15 +102,15 @@ npm ci
 npm run build      # writes web/dist/index.html, with everything inline
 ```
 
-Open `web/dist/index.html` in a browser. You can copy the file to another machine, because it needs no server and no network.
+Open `web/dist/index.html` in a browser. The file also works on another machine, because it needs no server and no network.
 
-**The app starts empty, so you load your own tables.** Drag mostab CSV files onto the app, or use **Load tables**. Load one file for each device, corner and temperature. You can make tables in three ways:
+**The app starts with no tables.** Drag mostab CSV files onto the app, or use **Load tables**. Load one file for each device, corner and temperature. There are three ways to make tables:
 
 - Generate them from the sky130 or gf180mcu open PDK with `tools/gen_gmid.py` (see [Tables from an open PDK](#tables-from-an-open-pdk)).
 - Convert a medwatt or mosplot `.npz` file with `tools/medwatt2mostab.py` (see [Converting a medwatt or mosplot file](#converting-a-medwatt-or-mosplot-file)).
 - Write an exporter for your own simulator from [docs/mostab-format.md](docs/mostab-format.md).
 
-**Then open a view.** The app has four views. **Viewer** plots the tables. **Sizer** sizes one transistor from two requirements. **Sheets** opens a design sheet from the library or from a file. **Picker** searches the library for a topology that meets your specification.
+**Then open a view.** The app has four views. **Viewer** plots the tables. **Sizer** sizes one transistor from two requirements. **Sheets** opens a design sheet from the library or from a file. **Picker** searches the library for a topology that meets a given specification.
 
 ## Loading data
 
@@ -151,7 +155,7 @@ The tables are large, and the script makes them again. The repository therefore 
 
 ## SPICE export
 
-The **SPICE netlist…** button of a sheet writes the evaluated design as an ngspice netlist. The export writes a netlist only for a design that the engine found, and it states the verdict in the header. For any other result, it gives the engine's reason. When each table declares sky130 or gf180mcu in its `# pdk:` header, the netlist loads that process's models at the corner and temperature of the design. Otherwise, it writes generic `M` cards. The netlist holds the sized devices and the components and sources that the sheet draws. It adds a loop for each node whose voltage is set by feedback outside the sheet. It runs an operating point and an AC sweep, and prints the results. [Simulating the wiring](docs/sheet-format.md#simulating-the-wiring) gives the details.
+The **SPICE netlist…** button of a sheet writes the evaluated design as an ngspice netlist. The export writes a netlist only when the evaluation found a design, and it states the verdict in the header. For any other result, it gives the reason. When each table declares sky130 or gf180mcu in its `# pdk:` header, the netlist loads that process's models at the corner and temperature of the design. Otherwise, it writes generic `M` cards. The netlist holds the sized devices and the components and sources that the sheet draws. It adds a loop for each node whose voltage is set by feedback outside the sheet. It runs an operating point and an AC sweep, and prints the results. [Simulating the wiring](docs/sheet-format.md#simulating-the-wiring) gives the details.
 
 ## Scripting the core
 
@@ -164,7 +168,7 @@ npm run build      # writes dist/index.js and its type declarations
 
 Plain Node 20 or later can then import `dist/index.js`. Save the examples below as `example.mjs` in the repository root, and run `node example.mjs`. From another directory, import `dist/index.js` by its path. They read two tables, `nch_1v8__tt__27C.mostab.csv` and `pch_1v8__tt__27C.mostab.csv`, so use your own file names. The package entry, `@gmid/mostab-core`, is the TypeScript source for a bundler, and plain Node cannot load it. Build again after you change a file under `src/`.
 
-**Run a sheet on one table.** `runSheet` returns the verdict, the values and the checks. `sweepSheet` evaluates the sheet across the range of one choice, so you see where the design is feasible.
+**Run a sheet on one table.** `runSheet` returns the verdict, the values and the checks. `sweepSheet` evaluates the sheet across the range of one choice, which shows where the design is feasible.
 
 ```js
 import { importMostab, runSheet, sweepSheet } from './dist/index.js';
@@ -308,9 +312,9 @@ In a script, a block's `device` is any key that your resolver knows. The app rea
 
 ## Stored data and privacy
 
-The app makes no network request after the page loads, and it collects no telemetry. Your tables never leave the browser.
+The app makes no network request after the page loads, and it collects no telemetry. The tables never leave the browser.
 
-**The app keeps your bench in the browser.** It stores loaded tables in IndexedDB, so a reload restores them. The ⚙ button opens **Stored data**, which lists each stored table with its size and import date. There, you choose if new tables are kept after a reload or held for this session only. You can also change this for each table. **Delete** removes one table, **Remove every table** removes all of them, and **Delete everything stored** also removes the layout, the imported sheets and the settings. Sometimes the save of a table does not finish before the page closes. The app then says so after the reload, and asks you to load the file again. On a shared machine, delete the stored data before you leave.
+**The app keeps the bench in the browser.** It stores loaded tables in IndexedDB, so a reload restores them. The ⚙ button opens **Stored data**, which lists each stored table with its size and import date. There, you choose if new tables are kept after a reload or held for this session only. You can also change this for each table. **Delete** removes one table, **Remove every table** removes all of them, and **Delete everything stored** also removes the layout, the imported sheets and the settings. Sometimes the save of a table does not finish before the page closes. The app then says so after the reload, and asks you to load the file again. On a shared machine, delete the stored data before you leave.
 
 ## Development
 
@@ -341,7 +345,7 @@ npm run build      # the offline build, web/dist/index.html
 ## Contributing
 
 - [CONTRIBUTING.md](CONTRIBUTING.md) gives the checks and the review that bring a change to `main`.
-- [docs/sheet-format.md](docs/sheet-format.md) specifies design sheets and the rules of the engine.
+- [docs/sheet-format.md](docs/sheet-format.md) specifies design sheets and the rules of their evaluation.
 - [docs/mostab-format.md](docs/mostab-format.md) specifies the table format and how to write an exporter.
 - [tools/verify/README.md](tools/verify/README.md) compares the library sheets with ngspice simulations.
 
