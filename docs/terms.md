@@ -415,9 +415,9 @@ See [The region](sheet-format.md#the-region-region).
 
 A requirement is a check that states a target of the application, for example a limit on the noise.
 The number is its target. The designer marks each requirement as critical or advisory, with a box in
-its row of the group Requirements. The sheet file writes the check kind `spec` for a critical
-requirement and `advisory` for an advisory one. As an item kind, a requirement is any check (see [Item](#item)). See [Check
-kinds](sheet-format.md#check-kinds).
+its row of the group Requirements or under its field in the Picker. The sheet file writes the check
+kind `spec` for a critical requirement and `advisory` for an advisory one. As an item kind, a
+requirement is any check (see [Item](#item)). See [Check kinds](sheet-format.md#check-kinds).
 
 ## Residual
 

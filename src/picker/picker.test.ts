@@ -20,7 +20,7 @@ import {
   REFS,
   VGS_GMID10_L05,
 } from '../sheet/library.fixtures';
-import { generateDemoDevice } from '../demo';
+import { generateDemoDevice, withoutColumns } from '../demo';
 import {
   runSheet,
   bindingCheck,
@@ -33,13 +33,16 @@ import {
 import type { DeviceResolver } from '../sheet/eval';
 import type { DeviceTable } from '../types';
 import {
+  markTargets,
   marginSpeaksFor,
   NOT_SEARCHABLE,
   pickTopology,
   rankCandidates,
+  requirementOf,
   searchable,
   SEARCHABLE_GROUPS,
   SPEC_FIELDS,
+  type CriticalTargets,
   type PickerCandidate,
   type PickerSpec,
 } from './index';
@@ -52,9 +55,16 @@ const SEARCHABLE: SheetRefEntry[] = libraryEntries().filter((e) => searchable(e.
 /** One library sheet through the picker, by its on-disk `group/file.json` path, budgeted by
  *  evaluations only. The candidate reports the library id — the same path without the
  *  extension — which is what the app and the ref index key sheets by. */
-const pick = (file: string, spec: PickerSpec, evalBudget?: number) =>
-  pickTopology(spec, { path: file.replace(/\.json$/, ''), doc: sheet(file) }, table, undefined, {
+const pick = (
+  file: string,
+  spec: PickerSpec,
+  evalBudget?: number,
+  critical?: CriticalTargets,
+  on: DeviceTable = table,
+) =>
+  pickTopology(spec, { path: file.replace(/\.json$/, ''), doc: sheet(file) }, on, undefined, {
     refs: REFS,
+    ...(critical === undefined ? {} : { critical }),
     ...(evalBudget === undefined ? {} : { evalBudget }),
   });
 
@@ -119,6 +129,54 @@ describe('the spec vocabulary', () => {
         `${file} no longer clashes`,
       ).not.toHaveLength(0);
     }
+  });
+});
+
+describe('the requirement of a target', () => {
+  const TARGETS = SPEC_FIELDS.filter((f) => 'critical' in f).map((f) => f.name);
+
+  // The picker marks the requirement of a typed target as critical or advisory, and finds it by the
+  // name of the field alone on one side. A sheet with no such row would search without the target,
+  // and one with two would mark only the first.
+  it('is one row in each searchable sheet, for each target field that it takes', () => {
+    let rows = 0;
+    for (const { path, doc } of SEARCHABLE)
+      for (const name of TARGETS) {
+        if (!doc.params.some((p) => p.name === name)) continue;
+        const own = doc.checks.filter(
+          (c) => c.kind !== 'physical' && [c.lhs, c.rhs].some((e) => e.trim() === name),
+        );
+        expect(own, `${path} ${name}`).toHaveLength(1);
+        expect(requirementOf(doc, name)).toBe(own[0]);
+        rows += 1;
+      }
+    expect(rows).toBeGreaterThan(SEARCHABLE.length);
+  });
+
+  it('is not a physical limit that reads the name, and a condition has none', () => {
+    const ota = sheet('otas/five-transistor-ota.json');
+    for (const name of ['VDD', 'CL', 'CM_lo', 'CM_hi']) {
+      expect(ota.params.some((p) => p.name === name)).toBe(true);
+      expect(requirementOf(ota, name), name).toBeUndefined();
+    }
+  });
+
+  it('takes the mark of the designer over the kind in the sheet, and only where it is named', () => {
+    const ota = sheet('otas/five-transistor-ota.json');
+    const kinds = (d: SheetDoc) => Object.fromEntries(d.checks.map((c) => [c.id, c.kind]));
+    const before = kinds(ota);
+    expect(before['noise-spec']).toBe('advisory');
+    expect(before['gbw-spec']).toBe('spec');
+    // Unmarked, each target is as its field starts: noise advisory, and the others critical.
+    expect(kinds(markTargets(ota, TARGETS))).toEqual(before);
+    const marked = markTargets(ota, ['GBW_target', 'vn_target'], {
+      GBW_target: false,
+      vn_target: true,
+      Av_target: false,
+    });
+    expect(kinds(marked)).toEqual({ ...before, 'gbw-spec': 'advisory', 'noise-spec': 'spec' });
+    // The library sheet is shared, so it is not changed.
+    expect(kinds(ota)).toEqual(before);
   });
 });
 
@@ -752,6 +810,59 @@ describe('the search', () => {
   });
 });
 
+describe('a critical and an advisory target', () => {
+  const FAST: PickerSpec = {
+    VDD: 1.8,
+    CL: 2e-12,
+    Av_target: 15,
+    GBW_target: 100e6,
+    SR_target: 5e6,
+    vos_target: 0.04,
+  };
+  const OTA = 'otas/five-transistor-ota.json';
+
+  it('decide what the search works towards, and a missed advisory one is reported', () => {
+    const critical = pick(OTA, FAST);
+    expect(critical.verdict).toBe('closed');
+    expect(critical.missed).toBeUndefined();
+
+    const advisory = pick(OTA, FAST, undefined, { GBW_target: false });
+    expect(advisory.verdict).toBe('closed');
+    expect(advisory.sheetVerdict).toBe('feasible');
+    // GBW follows the current here, so the design that need not reach it takes far less.
+    expect(advisory.I_q!).toBeLessThan(critical.I_q! / 5);
+    expect(advisory.missed).toHaveLength(1);
+    const [miss] = advisory.missed!;
+    expect(miss).toMatchObject({ name: 'GBW_target', id: 'gbw-spec', target: 100e6 });
+    expect(miss.marginPct).toBeCloseTo(miss.value / 100e6 - 1, 9);
+
+    // The same point, evaluated on its own with the marks on its sheet, has the same verdict.
+    const doc = markTargets(sheet(OTA), advisory.specApplied, { GBW_target: false });
+    const hand = runSheet(withParams(doc, { ...FAST, ...advisory.knobs }), table, undefined, REFS);
+    expect(hand.verdict?.verdict).toBe('feasible');
+    expect(hand.values.GBW).toBe(miss.value);
+  });
+
+  it('are listed the worst first, and only where the designer typed them', () => {
+    const c = pick(OTA, { ...FAST, vn_target: 3e-9 }, undefined, { GBW_target: false });
+    expect(c.missed?.map((m) => m.name)).toEqual(['vn_target', 'GBW_target']);
+    expect(c.missed![0].marginPct).toBeLessThan(c.missed![1].marginPct);
+    // The sheet has a noise target of its own, which the designer did not ask for.
+    expect(pick(OTA, FAST).missed).toBeUndefined();
+    // As critical, the same noise target is what the search works towards.
+    const tight = pick(OTA, { ...FAST, vn_target: 3e-9 }, 60, { vn_target: true });
+    expect(tight.verdict).toBe('did-not-close');
+    expect(tight.missed).toBeUndefined();
+  });
+
+  it('report an advisory target that gives no number', () => {
+    const noCaps = withoutColumns(table, ['cgg', 'cgs', 'cgd', 'cgb', 'cdb', 'cdd', 'css', 'cbb']);
+    const c = pick(OTA, { PM_target: 45 }, 1, { PM_target: false }, noCaps);
+    expect(c.missed).toBeUndefined();
+    expect(c.notCalculated).toEqual([{ name: 'PM_target', id: 'pm-spec' }]);
+  });
+});
+
 describe('the current back-off', () => {
   // One scale factor across every current knob, so the topology's authored branch ratios
   // survive. On the Miller OTA that factor moves I1 alone: the second stage's load is a mirror
@@ -928,6 +1039,31 @@ describe('reading the results', () => {
         'failed',
       ]);
     }
+  });
+
+  it('puts a design that misses an advisory target below those that miss nothing', () => {
+    const miss = { name: 'GBW_target' as const, id: 'gbw-spec' };
+    const at = (marginPct: number, I_q: number): Partial<PickerCandidate> => ({
+      worstMargin: { id: 'r', marginPct },
+      I_q,
+    });
+    const all = [
+      candidate('failed', { ...at(-0.1, 1e-6), verdict: 'did-not-close' }),
+      candidate('misses', {
+        ...at(0.9, 2e-6),
+        missed: [{ ...miss, value: 1e6, target: 1e8, marginPct: -0.99 }],
+      }),
+      candidate('not known', { ...at(0.8, 3e-6), notCalculated: [miss] }),
+      candidate('meets all', at(0.01, 1e-4)),
+    ];
+    for (const key of ['margin', 'current'] as const)
+      for (const order of permutations(all))
+        expect(titles(rankCandidates(order, key).ranked), key).toEqual([
+          'meets all',
+          'misses',
+          'not known',
+          'failed',
+        ]);
   });
 
   // The margin order reads the verdicts in their order: feasible, non-compliant, infeasible,

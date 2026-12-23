@@ -821,12 +821,22 @@ The Picker has one primary button, which names its count and its condition, for 
 disabled and gives that reason. A line beside it gives the bounds of each search, for example
 `each sheet: 1500 ms or 200 evaluations, from Settings`. A button on that line opens those settings.
 
+Under each target that you type, a `critical` box says if the search must reach it. A target starts
+as critical, and the input noise starts as advisory. The box replaces the kind that the library sheet
+states for that requirement. An empty field has no box. The supply, the load and the input range have
+no box either, because they are conditions and not targets. The search works towards each critical
+target. `Open` passes the boxes to the new sheet, so that the sheet gives the verdict of the row
+(`markTargets` in `src/picker/index.ts`).
+
 By default, the results put the best margin first. Feasible sheets come first, then non-compliant
 sheets, each group in order of margin. Infeasible and undetermined sheets follow in order of title,
 because they have no margin that describes the design (`rankCandidates` in `src/picker/index.ts`).
 You can also sort by current. Feasible sheets then come first, and each group is in order of
-quiescent current. A sheet that reads fewer than two of your fields, or none when you give one,
-answers a different question. So it goes in a separate table, and it is not ranked.
+quiescent current. In both orders, a feasible design that misses an advisory target ranks below the
+designs that miss nothing. A design that has no number for such a target ranks there too, because
+nothing shows that it reaches the target. A sheet that reads fewer than two of your fields, or none
+when you give one, answers a different question. So it goes in a separate table, and it is not
+ranked.
 
 A field of the form matches a parameter of a sheet only when the name and the unit both agree. One
 name can carry two quantities, for example a noise density and an integrated noise voltage. The
@@ -837,12 +847,20 @@ The line under each verdict says how the search ended. A search that reached one
 "search ran out of time" or "search ran out of evaluations", because it left choices untried. The
 verdict above it belongs to the point that the search reached.
 
-The column "What limits it" gives its reason in this order: what ended the search, one requirement
-that fails at the point it reached, then one fix. The end of the search comes first, because the
-numbers after it belong to that point and move when the limit moves. Where no requirement fails,
-the reason is the sheet's own, and the margin cell shows a dash. A reason of the sheet takes at most
-220 characters. A longer one is cut to one cause and one fix, and ends with "Open the sheet for the
-full reason." The cell shows three lines until you click it.
+In the row of a feasible design, the column "What limits it" starts with the advisory target that the
+design misses, for example `✗ GBW 6.694 MHz / 100 MHz, advisory`. If it misses more than one, the row
+names the worst and adds a count such as `2 more`, which lists them all when you click it. A target
+with no number reads `noise not calculated, advisory`. The tightest critical requirement follows in
+a muted line. Only the targets that you typed are named, because the sheet has targets of its own
+that you did not ask for.
+
+Where the search found no feasible design, the column gives its reason in this order: what ended the
+search, one requirement that fails at the point it reached, then one fix. The advisory targets that
+the point misses follow the reason. The end of the search comes first, because the numbers after it
+belong to that point and move when the limit moves. Where no requirement fails, the reason is the
+sheet's own, and the margin cell shows a dash. A reason of the sheet takes at most 220 characters. A
+longer one is cut to one cause and one fix, and ends with "Open the sheet for the full reason." The
+cell shows three lines until you click it.
 
 ### Banners and prompts
 

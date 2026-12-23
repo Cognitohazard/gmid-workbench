@@ -210,6 +210,7 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
   // topology picker (design-type search)
   picker:
     'Which design-type to start from. Type the spec you have — supply, load, gain, bandwidth, slew, noise, offset, common-mode range — and every amplifier and buffer sheet in the library is searched against it on the active device: does it close, at what quiescent current, with which settings of its choices, and what binds it. A screening instrument, not an optimizer — it finds starting points that close and names their costs; the design still happens in the sheet. It answers whether a design closes, and nothing more. Whether a design you pick then holds across its operating range, or at other process conditions, is checked on its own sheet, where that one design is held fixed. Each field is optional: an empty box means "not my requirement", and the sheet keeps its own default.',
+  pickerCritical: `With the tick, a design that misses this target is ${VERDICT_WORDS['non-compliant']}. Without it, the target is advisory. The design can then be ${VERDICT_WORDS.feasible}, and its row names the miss.`,
   pickerMargin:
     'The worst margin of a critical requirement or a physical limit at the point reported — how much room the design has left where it is tightest, or how far it is from closing. A margin quoted on a sheet that did not close belongs to the last point the search reached, not to the design: it moves when the budget moves, so read the cause beside it before chasing the number.',
   pickerCaveats:
