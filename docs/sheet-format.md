@@ -429,6 +429,13 @@ decides feasibility and has a margin, exactly as an authored physical check does
 binding or the limiting check. A sweep traces it, and the engine tests it again at every range end
 and at every condition.
 
+The margin of a saturation check is the [headroom](terms.md#headroom) of the transistor, in volts.
+`headroomOf` reads it from a result for each transistor that must be in saturation, blocks included,
+with the least headroom first. Each entry gives the headroom at the design point (`here`), and the
+least headroom over the design point and the range ends with its place (`worst`). `headroomOfRuns`
+does the same over several conditions. A transistor in triode and a diode-connected transistor are
+not in the list.
+
 Sometimes the check fails, or gives no number, on a sheet that states no region. The result then says
 that saturation is the default, and names the key that changes it. So a sheet that omits `region`
 never gets a different verdict without the reason.
@@ -615,6 +622,11 @@ writes the kind into the open sheet. A requirement belongs to the sheet that sta
 requirement inside a block also decides the verdict of the parent, and the parent cannot change its
 kind.
 
+The Picker also has a `critical` box for each target that you type, and it writes the kind of the
+requirement that the target belongs to. It finds that requirement by the name of the parameter, which
+stands alone on one side. So write `GBW >= GBW_target`, and not `GBW / GBW_target >= 1`. Give each
+target one such requirement.
+
 If an advisory requirement gives no number, for example because the table lacks a column, it decides
 nothing either. The same is true for an equation that only advisory requirements read. A mistake in
 the sheet is different. A syntax error in an advisory requirement, or an undefined name in an
@@ -715,9 +727,10 @@ It reports six problems, each with its fix:
 - **a loop of definitions**: equations that are defined in terms of each other, which no forward
   evaluation computes;
 - **a relation left over**: more relations pin a set of solved parameters than the set has;
-- **a parameter declared twice**: two entries of one `params` list have the same `name`. The
-  engine does not choose one of the values, so the parameter and everything that reads it are
-  withheld. The finding gives the position of each entry in the list;
+- **a name declared twice**: two entries of the `params` and `equations` lists of one sheet have the
+  same `name`. The engine does not choose one of them, so the name and everything that reads it are
+  withheld. The finding gives the position of each entry in its list. Validation refuses the sheet
+  with the same finding, as an error, so the app does not import the file;
 - **a parameter nothing determines**: a solved parameter whose relation does not move with it. The
   analysis reads a device one quantity at a time, so it finds this where validation, which reads a
   device whole, does not: with gm/ID given, a current solved against the gate-source voltage reads
@@ -767,7 +780,8 @@ reaches a parameter the engine searches for leaves the sheet with no design: the
 reaches are not run, the sheet's own item carries the problem, and no range end is run. One
 confined to equations leaves the design standing: each equation it is about carries the problem,
 what reads it is withheld on it, the range ends are run, and a warning (`sheet-structure`) says what
-was found. A node voltage stated twice withholds nothing the evaluation computes: the design is evaluated and
+was found. For a name declared twice, the finding is an error.
+A node voltage stated twice withholds nothing the evaluation computes: the design is evaluated and
 shown, and the wiring check reports both claims of the loop at it. The sheet's own item carries the
 problem and the same warning says what was found. The point has no answer, and no range end is
 run, since the sheet stands by no design. A block's output that its own gate withholds is withheld in the parent as following from
@@ -834,8 +848,9 @@ The verdict also names the advisory requirements that did not decide it, those o
 - `notCalculated` lists each advisory requirement that gives no number.
 
 Each list is absent where it would be empty. The verdict of a range end or of a checked condition has
-the same two lists. `advisoryPoints` reads them over several runs. It lists each requirement once, at
-the design point if it is missed there, else at the point where it fails worst.
+the same two lists. `missedChecks` reads them over several runs, together with the critical checks
+that fail. It lists each check once, at the design point if it is missed there, else at the point
+where it fails worst. The critical checks come first.
 
 ## The width contract
 

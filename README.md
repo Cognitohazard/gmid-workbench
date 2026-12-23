@@ -32,7 +32,8 @@ You load transistor characterization tables (DC sweeps of `id`, `gm`, `gds`, …
 - **Topology picker** — type the spec you have (supply, load, gain, gain-bandwidth, slew,
   noise, offset, common-mode range) and every amplifier and buffer sheet in the library is
   searched against it on the loaded device: which design-types close, at what quiescent
-  current, with which choices, and what binds each one. Results carry their own
+  current, with which choices, and what binds each one. You mark each target as critical or
+  advisory, and a result names each advisory target that it misses. Results carry their own
   disclosures — how much of your spec each sheet could use, whether the search ran out of
   budget rather than the design failing, and whether a reported current is really the author's
   slider floor. Picking a result opens it as a new design sheet with the values found.

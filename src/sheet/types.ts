@@ -1814,7 +1814,29 @@ export interface CheckResult {
   /** The sheet does not state this requirement: it is the default region of a device, saturation
    *  (see regionRequirement). A reader is told so wherever the check decides the result. */
   byDefault?: true;
+  /** On the check of a device's region requirement: the region. Both its sides are voltages, so its
+   *  margin is one, and text gives it in millivolts (checkMarginText). */
+  region?: Region;
 }
+
+/** The margin of a check as text reads it: relative to its limit, and, for the check of a device's
+ *  region requirement, the region and the margin in volts. */
+export interface CheckMargin {
+  marginPct: number;
+  margin?: number;
+  region?: Region;
+}
+
+/** A check by its tree key (treeCheckResults), with its margin. */
+export interface NamedMargin extends CheckMargin {
+  id: string;
+}
+
+/** The margin of an outcome as text reads it. */
+export const marginOf = (c: CheckResult): CheckMargin => ({
+  marginPct: c.marginPct,
+  ...(c.region ? { region: c.region, margin: c.margin } : {}),
+});
 
 /**
  * The headline of the sized operating point for display, or an error when the sizing
@@ -2715,7 +2737,7 @@ export interface SheetSweep2 {
    *  margin (limitingCheck), whatever its status, with that margin; where the range is checked,
    *  the tighter of that and the worst readable margin at any range end (named `end@check`). Null
    *  where no hard check gave one. What a map shades a cell by, and names under the pointer. */
-  limiting: ({ id: string; marginPct: number } | null)[][];
+  limiting: (NamedMargin | null)[][];
   /** Why each cell has no design to measure, `[yi][xi]`; null where it has one. */
   stops: (SampleStop | null)[][];
   /** Each cell's reads beyond a table (see SheetSweep.outside): empty where every device was read

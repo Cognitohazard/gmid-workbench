@@ -103,7 +103,6 @@ import {
 } from './structure';
 import {
   STRUCTURE,
-  duplicateParams,
   readingSolved,
   structureGate,
   type StructureGate,
@@ -113,6 +112,7 @@ import { relationDirection, type ProofDirection, type ProofLevel, type ProofReas
 import { shownWay, type Shown } from './direction';
 import {
   dcInputs,
+  duplicateNames,
   openRanges,
   netlistRefused,
   notReadByItsRelation,
@@ -1060,7 +1060,7 @@ function evalCheck(
  *  comparison that authored checks and the engine's own region check share. A pass by a relative
  *  margin under `nearMiss` reads amber. */
 function classify(
-  check: Pick<CheckResult, 'id' | 'kind' | 'op' | 'text' | 'byDefault'>,
+  check: Pick<CheckResult, 'id' | 'kind' | 'op' | 'text' | 'byDefault' | 'region'>,
   lhs: number | undefined,
   rhs: number | undefined,
   nearMiss: number,
@@ -1152,6 +1152,7 @@ function regionCheck(
     op,
     text: `abs(vds) ${op} vdsat`,
     ...(required?.byDefault ? { byDefault: true as const } : {}),
+    ...(region === 'saturation' || region === 'triode' ? { region } : {}),
   };
   // `vds` is the drain-source voltage where the check has one, so that the result shows which of
   // its two sides is missing.
@@ -2416,7 +2417,7 @@ function structureGateOf(node: NodeRef, refused: readonly string[]): StructureGa
       unresolved: report.unresolved.filter((q) => !docless.some((pre) => q.startsWith(pre))),
     };
   const wiring = wiringFindings(node);
-  const duplicates = duplicateParams(doc.params);
+  const duplicates = duplicateNames(doc);
   // The common case, every library sheet: nothing to find.
   if (
     !duplicates.length &&
@@ -2886,11 +2887,15 @@ function evaluateOnce(
   //     A value that a block does not provide has a finding of its own, by its name, because the
   //     sheet's validation finds the same (standingFindings).
   if (node.gated && !node.gated.device && !node.gated.design) {
-    const raise = (problems: readonly StructureFinding[], symbol?: string): void => {
+    const raise = (
+      problems: readonly StructureFinding[],
+      symbol?: string,
+      severity: 'warning' | 'error' = 'warning',
+    ): void => {
       if (problems.length)
         warn({
           rule: 'sheet-structure',
-          severity: 'warning',
+          severity,
           message: structureMessage(problems),
           location: problems[0].relations[0] ?? '',
           ...(symbol !== undefined ? { symbol } : {}),
@@ -2900,7 +2905,10 @@ function evaluateOnce(
       f.why === 'unresolved' && f.names.length === 1 && splitProvide(f.names[0])
         ? f.names[0]
         : undefined;
-    raise(node.gated.problems.filter((f) => provided(f) === undefined));
+    // A name declared twice is refused by the sheet's validation, in the same words.
+    const twice = (f: StructureFinding): boolean => f.why === 'duplicate';
+    for (const f of node.gated.problems) if (twice(f)) raise([f], undefined, 'error');
+    raise(node.gated.problems.filter((f) => provided(f) === undefined && !twice(f)));
     for (const f of node.gated.problems) if (provided(f) !== undefined) raise([f], provided(f));
   }
 

@@ -9,8 +9,10 @@ import {
   formatDisplay,
   formatQuantity,
   marginText,
+  millivoltText,
   tableErrorShare,
   type ReadBetween,
+  type Region,
   type Shift,
   type TableError,
   type TableErrorGap,
@@ -70,28 +72,32 @@ export interface WithinError {
   readonly limit: number;
   readonly error: TableError;
   readonly unit?: string;
+  /** The region that the check requires of a transistor. Its margin reads in millivolts. */
+  readonly region?: Region;
 }
 
-/** The two as a row writes them, `+0.4 %` and `1.1 %`, with the digits that keep the margin the
- *  smaller of them. Against a limit of 0 there is no percentage, so both are in their own unit. */
-export function withinTexts({ margin, limit, error, unit }: WithinError): {
+/** The two as a row writes them, `+0.4 %` and `1.1 %`, or `+4 mV` and `6 mV` for the margin of a
+ *  region check, with the digits that keep the margin the smaller of them. Against a limit of 0
+ *  there is no percentage, so both are in their own unit. */
+export function withinTexts({ margin, limit, error, unit, region }: WithinError): {
   margin: string;
   error: string;
 } {
-  if (limit === 0) {
+  if (limit === 0 && !region) {
     const text = (v: number): string =>
       formatDisplay(Number(v.toPrecision(2)), unit, undefined, false, true);
     return { margin: text(margin), error: text(error.error) };
   }
-  const [m, e] = [margin, error.error].map((v) => (v / Math.abs(limit)) * 100);
+  const [m, e] = [margin, error.error].map((v) => (region ? v * 1e3 : (v / Math.abs(limit)) * 100));
   const read = (t: string): number => Math.abs(parseFloat(t.replace('−', '-')));
-  const plain = marginText(margin / Math.abs(limit));
-  const short = percent(e / 100);
+  const plain = region ? millivoltText(margin, true) : marginText(margin / Math.abs(limit));
+  const short = region ? millivoltText(error.error) : percent(e / 100);
   if (read(plain) < read(short)) return { margin: plain, error: short };
   let digits = 2;
   while (digits < 6 && Number(Math.abs(m).toPrecision(digits)) >= Number(e.toPrecision(digits)))
     digits++;
-  const text = (v: number): string => `${Number(v.toPrecision(digits))}${UNIT_SPACE}%`;
+  const text = (v: number): string =>
+    `${Number(v.toPrecision(digits))}${UNIT_SPACE}${region ? 'mV' : '%'}`;
   return { margin: `${m < 0 ? '−' : '+'}${text(Math.abs(m))}`, error: text(e) };
 }
 

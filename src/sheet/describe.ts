@@ -6,9 +6,16 @@ import type { AxisGap, LevelRefusal, NetlistAbout, OutsideTable, PlacementFault 
 import { OP_SELECTORS } from '../device';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
 import { UNIT_SPACE, andList, withMinus } from '../units';
-import { apartText, marginText, quantityText, sideText } from './quantity';
+import { apartText, checkMarginText, quantityText, sideText } from './quantity';
 
-export { marginText, quantityText, rangeText, residualText } from './quantity';
+export {
+  checkMarginText,
+  marginText,
+  millivoltText,
+  quantityText,
+  rangeText,
+  residualText,
+} from './quantity';
 import {
   AXES_LOCATION,
   FORMAT_VERSION,
@@ -1739,7 +1746,7 @@ function structureFix(f: StructureFinding): Line {
         ? t`Remove one of ${names(f.relations, 'and')}, or write one of them in terms of the others.`
         : t`Remove ${names(f.relations, 'or')}, or write one of them in terms of the other.`;
     case 'duplicate':
-      return (f.places?.length ?? 0) > 2
+      return (f.places?.length ?? 0) + (f.equationPlaces?.length ?? 0) > 2
         ? t`Keep one declaration of ${names(f.names, 'and')}, and remove or rename the others.`
         : t`Keep one declaration of ${names(f.names, 'and')}, and remove or rename the other.`;
   }
@@ -1770,9 +1777,15 @@ function structureLines(p: StructureFinding): Line[] {
       case 'wiring':
         return t`The wiring sets a node voltage on the loop through ${names} twice.`;
       case 'duplicate': {
-        const at = p.places ?? [];
+        const params = p.places ?? [];
+        const equations = p.equationPlaces ?? [];
+        const positions = (at: readonly number[]): string =>
+          `${at.length > 1 ? 'positions' : 'position'} ${andList(at.map(String))}`;
+        if (params.length && equations.length)
+          return t`The params list declares ${names} at ${positions(params)} and the equations list declares it at ${positions(equations)}, so no one value is the value of ${names}.`;
+        const at = params.length ? params : equations;
         const count = at.length === 2 ? 'twice' : `${at.length} times`;
-        return t`The params list declares ${names} ${count}, at positions ${andList(at.map(String))}, so no one value is the value of ${names}.`;
+        return t`The ${params.length ? 'params' : 'equations'} list declares ${names} ${count}, at ${positions(at)}, so no one value is the value of ${names}.`;
       }
     }
   })();
@@ -2445,38 +2458,7 @@ const REQUIRES: Record<CheckOp, string> = {
 /** The margin as a percentage of the limit; none against a limit of zero, where it would only
  *  repeat the value the line before gives. */
 function marginLine(d: FailsData): Line[] {
-  return Math.abs(d.rhs) > 0 ? [t`The margin is ${marginText(d.marginPct)}.`] : [];
-}
-
-/**
- * The requirement a design that holds is closest to breaking, as the clause a feasible headline
- * adds after "every requirement holds": "the tightest is offset, 15.9 mV against at most 20 mV,
- * margin +20 %". `at` names the end of the operating range it is tightest at: "the tightest is gain
- * at CM_dc = 1.35 V, 32.06 dB against …". One that fails at that end, where the design point holds,
- * says so. The check's label never opens the clause, so it keeps the case the sheet writes it in.
- * `side` writes a value of the check's sides in the reader's display unit. `critical` says that the
- * sheet has advisory requirements too, so the clause says which ones the tightest is taken over:
- * "the tightest critical one is offset, …".
- */
-export function tightestBrief(
-  c: {
-    readonly op: CheckOp;
-    readonly lhs: number;
-    readonly rhs: number;
-    readonly marginPct: number;
-  },
-  ref: ItemRef,
-  side: (v: number) => string,
-  at?: string,
-  critical = false,
-): Line {
-  const margin = Math.abs(c.rhs) > 0 ? t`, margin ${marginText(c.marginPct)}` : t``;
-  const place = at === undefined ? '' : ` at ${at}`;
-  const lead =
-    c.marginPct < 0
-      ? t`the ${itemName(ref)} fails${place}`
-      : t`the tightest ${critical ? 'critical one ' : ''}is ${itemName(ref)}${place}`;
-  return t`${lead}, ${side(c.lhs)} against ${requires(c.op)} ${side(c.rhs)}${margin}`;
+  return Math.abs(d.rhs) > 0 ? [t`The margin is ${checkMarginText(d)}.`] : [];
 }
 
 /**
@@ -2486,58 +2468,8 @@ export function tightestBrief(
  * reader shows by its label. The full statement (failsText) stays the item's own text.
  */
 export function failsBrief(d: FailsData, ref: ItemRef, side: (v: number) => string): Line {
-  const margin = Math.abs(d.rhs) > 0 ? t`, margin ${marginText(d.marginPct)}` : t``;
+  const margin = Math.abs(d.rhs) > 0 ? t`, margin ${checkMarginText(d)}` : t``;
   return t`${itemName(ref)} ${side(d.lhs)} against ${requires(d.text.op)} ${side(d.rhs)}${margin}`;
-}
-
-/** An advisory requirement a headline names: the requirement, its numbers where it is missed, and the
- *  place where it is read, absent at the design point. */
-export interface AdvisoryNamed {
-  readonly ref: ItemRef;
-  readonly fails?: Pick<FailsData, 'text' | 'lhs' | 'rhs'>;
-  readonly at?: string;
-}
-
-/**
- * The advisory targets that a design misses, as the clause a headline adds after its verdict and
- * "but". One is named with its value and its limit: "GBW misses its advisory target: 8.484 MHz
- * against at least 100 MHz". Two are named after their count, the second with its numbers only at
- * the design point. More give the count and the first, which is the worst. `also` writes the clause
- * as a sentence of its own, after one that names a failure: "an advisory target is missed too: …".
- * `side` writes a value of a requirement's sides in the reader's display unit.
- */
-export function missedTargets<T extends AdvisoryNamed>(
-  missed: readonly T[],
-  side: (of: T, v: number) => string,
-  also = false,
-): Line {
-  const place = (m: T): string => (m.at === undefined ? '' : ` at ${m.at}`);
-  const values = (m: T): Line =>
-    m.fails
-      ? t`${side(m, m.fails.lhs)} against ${requires(m.fails.text.op)} ${side(m, m.fails.rhs)}`
-      : [];
-  const full = (m: T): Line => t`${itemName(m.ref)}${place(m)}, ${values(m)}`;
-  const [first, second] = missed;
-  if (!first) return [];
-  if (!second)
-    return also
-      ? t`an advisory target is missed too: ${full(first)}`
-      : t`${itemName(first.ref)} misses its advisory target${place(first)}: ${values(first)}`;
-  const count = `${missed.length} advisory targets are missed${also ? ' too' : ''}`;
-  return missed.length > 2
-    ? t`${count}; the worst is ${full(first)}`
-    : t`${count}: ${full(first)}, and ${second.at === undefined ? full(second) : t`${itemName(second.ref)}${place(second)}`}`;
-}
-
-/** The advisory targets that give no number, as a clause: "the advisory target GBW is not
- *  calculated". */
-export function uncalculatedTargets(targets: readonly AdvisoryNamed[]): Line {
-  const names = andLines(
-    targets.map((m) => t`${itemName(m.ref)}${m.at === undefined ? '' : ` at ${m.at}`}`),
-  );
-  return targets.length > 1
-    ? t`the advisory targets ${names} are not calculated`
-    : t`the advisory target ${names} is not calculated`;
 }
 
 /** Why a device whose sheet states no region has a region check at all. */

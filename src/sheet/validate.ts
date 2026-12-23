@@ -20,7 +20,8 @@ const CONSTANT_NAMES: ReadonlySet<string> = new Set(Object.keys(CONSTANTS));
 import { createEngine, scalarScope } from '../expr';
 import { BINDABLE, bindProblem } from '../device';
 import { PER_WIDTH_KEYS, TABLE_AFFIX, affixedColumn } from '../namespace';
-import { gapsMessage } from './describe';
+import { gapsMessage, structureMessage } from './describe';
+import type { StructureFinding } from './gate';
 import { KEPT_IN_A_CORNER_CHECK, cornerCheckShape } from './coverage';
 import {
   blockWires,
@@ -1819,6 +1820,7 @@ export function validateSheet(
 
   // Which params of the tree may state no range is a question of the whole tree, asked at its top.
   const open = _depth === 0 ? openRanges(doc) : _open;
+  out.push(...duplicateProblems(doc));
   out.push(...paramProblems(doc, open));
   out.push(...givensProblems(doc, wiredAsDiode));
   out.push(...checkProblems(doc));
@@ -1953,6 +1955,41 @@ function noiseFormProblems(doc: SheetDoc): QAWarning[] {
   }
   return out;
 }
+
+/** Each name that more than one param or equation of `doc` has, as the finding that validation
+ *  refuses the sheet with and that the structure gate withholds the name's readers on. In the order
+ *  each name first appears, params before equations. A script can pass an entry with no name, which
+ *  no expression can read, so two of those are no such name. */
+export function duplicateNames(doc: Pick<SheetDoc, 'params' | 'equations'>): StructureFinding[] {
+  const at = new Map<string, { places: number[]; equationPlaces: number[] }>();
+  const declare = (name: unknown, list: 'places' | 'equationPlaces', k: number): void => {
+    if (typeof name !== 'string' || !name.trim()) return;
+    const d = at.get(name) ?? { places: [], equationPlaces: [] };
+    d[list].push(k + 1);
+    at.set(name, d);
+  };
+  doc.params.forEach((p, k) => declare(p.name, 'places', k));
+  doc.equations.forEach((e, k) => declare(e.name, 'equationPlaces', k));
+  return [...at]
+    .filter(([, d]) => d.places.length + d.equationPlaces.length > 1)
+    .map(([name, { places, equationPlaces }]) => ({
+      why: 'duplicate',
+      names: [name],
+      relations: equationPlaces.length ? [name] : [],
+      ...(places.length ? { places } : {}),
+      ...(equationPlaces.length ? { equationPlaces } : {}),
+    }));
+}
+
+/** A name that more than one param or equation of the sheet has. The evaluation withholds what reads
+ *  it and reports it in the same words. */
+const duplicateProblems = (doc: SheetDoc): QAWarning[] =>
+  duplicateNames(doc).map((finding) => ({
+    rule: 'sheet-structure',
+    severity: 'error',
+    message: structureMessage([finding]),
+    location: finding.names[0],
+  }));
 
 /** The params' own problems: each param on its own, then the solved params' structure. */
 function paramProblems(doc: SheetDoc, open: OpenRanges | undefined): QAWarning[] {

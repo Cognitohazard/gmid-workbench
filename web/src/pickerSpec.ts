@@ -11,9 +11,11 @@ import {
   displayConversion,
   formatQuantity,
   parseDisplay,
+  requirementOf,
   shownUnit,
   type SheetDoc,
   type SpecName,
+  type TargetName,
 } from '@gmid/mostab-core';
 import { fieldText, valueText } from './eng';
 import { SEARCHABLE_SHEETS } from './library';
@@ -35,22 +37,16 @@ export interface SpecFieldView {
   readonly note: string;
   /** True when the display unit scales the value, so the field says what it passes on. */
   readonly converted: boolean;
+  /** The field again where it is a target, which the designer marks as critical or advisory, with
+   *  how it starts. A condition, such as the supply, has none. */
+  readonly target?: { readonly name: TargetName; readonly critical: boolean };
 }
 
-/** The relation a sheet's requirement or advisory check states against a spec param: ≥ for a
- *  floor, ≤ for a ceiling. A physical check that reads the param (the common mode inside its
- *  range, a stack under the supply) says nothing of what it is a target for. */
+/** The relation that a sheet's requirement states against a field: ≥ for a floor, ≤ for a ceiling. */
 function relationOf(doc: SheetDoc, name: string): '≥' | '≤' | '' {
-  for (const c of doc.checks) {
-    if (c.kind === 'physical') continue;
-    const onRight = c.rhs.trim() === name;
-    const onLeft = c.lhs.trim() === name;
-    if (!onRight && !onLeft) continue;
-    if (c.op === '==') continue;
-    const floor = c.op === '>=';
-    return floor === onRight ? '≥' : '≤';
-  }
-  return '';
+  const c = requirementOf(doc, name);
+  if (!c) return '';
+  return (c.op === '>=') === (c.rhs.trim() === name) ? '≥' : '≤';
 }
 
 export const SPEC_VIEW: readonly SpecFieldView[] = SPEC_FIELDS.map((f) => {
@@ -73,6 +69,7 @@ export const SPEC_VIEW: readonly SpecFieldView[] = SPEC_FIELDS.map((f) => {
     // A prefix written into the unit (nV/√Hz for V/√Hz) reads the same number either way, so only
     // a display unit that changes the number gets a line.
     converted: c !== undefined && p?.displayUnit?.slice(1) !== f.unit,
+    ...('critical' in f ? { target: { name: f.name, critical: f.critical } } : {}),
   };
 });
 

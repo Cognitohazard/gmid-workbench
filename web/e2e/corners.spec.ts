@@ -465,12 +465,10 @@ test('sheet panel: the corner selection stamps every verdict and names what it c
   await expect(sp.locator('[data-worst-at="gain-spec"]')).toContainText(
     /^worst −\d+\u00a0% at ss\u00a0·\u00a0−40\u00a0°C$/,
   );
-  // The tightest margin over the set names its check; no hard check sits exactly on its limit
-  // here, so the line names none.
-  await expect(sp.locator('[data-worst]')).toContainText(
-    /^Worst check: \S+\s+misses its limit by \d+\u00a0% at /,
+  // The line under the title gives that miss with its condition, since the design holds at tt.
+  await expect(sp.locator('[data-verdict-sentence]')).toContainText(
+    /^\s*Feasible at tt\s+✗ gain [\d.]+\u00a0dB \/ [\d.]+\u00a0dB −\d+\u00a0% at ss, −40\u00a0°C/,
   );
-  await expect(sp.locator('[data-worst] [data-on-limit]')).toHaveCount(0);
   await sp.locator('.srules').screenshot({ path: `${SCREENS}/corner-worst-per-check.png` });
 
   // A child bound to a device that is not characterized at every condition: that condition is

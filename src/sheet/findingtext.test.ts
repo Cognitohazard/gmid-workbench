@@ -21,13 +21,17 @@ import {
   findingLines,
   fixOf,
   lineText,
-  missedTargets,
-  tightestBrief,
-  uncalculatedTargets,
   standardProblems,
   verdictText,
 } from './describe';
-import { marginText, quantityText, rangeText, residualText } from './quantity';
+import {
+  checkMarginText,
+  marginText,
+  millivoltText,
+  quantityText,
+  rangeText,
+  residualText,
+} from './quantity';
 import { incompleteOn, type Item } from './states';
 import {
   cloneDoc,
@@ -92,6 +96,27 @@ describe('numbers in finding text', () => {
     expect(marginText(0.00096)).toBe('+0.1\u00a0%');
     expect(marginText(-2e-16)).toBe('−<0.0001\u00a0%');
     expect(marginText(2e4)).toBe('—');
+  });
+
+  it('writes the headroom of a transistor in whole millivolts, with two digits below ten', () => {
+    expect(millivoltText(0.0317)).toBe('32\u00a0mV');
+    expect(millivoltText(0.111, true)).toBe('+111\u00a0mV');
+    expect(millivoltText(-0.0204, true)).toBe('−20\u00a0mV');
+    expect(millivoltText(1.24, true)).toBe('+1240\u00a0mV');
+    expect(millivoltText(0.00996)).toBe('10\u00a0mV');
+    expect(millivoltText(0.00312)).toBe('3.1\u00a0mV');
+    expect(millivoltText(-2e-16, true)).toBe('−<0.0001\u00a0mV');
+    expect(millivoltText(NaN)).toBe('—');
+  });
+
+  it('writes the margin of a region check in millivolts, and of every other check in percent', () => {
+    expect(checkMarginText({ marginPct: 0.7, margin: 0.111, region: 'saturation' })).toBe(
+      '+111\u00a0mV',
+    );
+    expect(checkMarginText({ marginPct: 0.7, margin: 0.012, region: 'triode' })).toBe(
+      '+12\u00a0mV',
+    );
+    expect(checkMarginText({ marginPct: 0.7, margin: 0.111 })).toBe('+70\u00a0%');
   });
 
   it('carries no raw float over every library sheet on both devices, at the design point and the range ends', () => {
@@ -499,85 +524,6 @@ describe('a run that gives no design', () => {
           if (!designed(r)) expect(stands(r), `${path} ${b.name} ${g}`).toBe(false);
         }
     }
-  });
-});
-
-describe('the tightest requirement of a design that holds', () => {
-  it("reads as a clause the label never opens, with the sides in the reader's unit", () => {
-    const line = tightestBrief(
-      { op: '<=', lhs: 0.0159, rhs: 0.02, marginPct: 0.2 },
-      { kind: 'requirement', path: [], name: 'offset-spec' },
-      (v) => `${(v * 1e3).toFixed(1)}\u00a0mV`,
-    );
-    expect(lineText(line)).toBe(
-      'the tightest is offset-spec, 15.9\u00a0mV against at most 20.0\u00a0mV, margin +20\u00a0%',
-    );
-    // The name is a segment the reader shows by the check's label.
-    expect(line.some((seg) => seg.ref?.name === 'offset-spec')).toBe(true);
-  });
-
-  it('names the end of the range it is tightest at, and says where it fails there', () => {
-    const at = (marginPct: number) =>
-      lineText(
-        tightestBrief(
-          { op: '>=', lhs: 40 * (1 + marginPct), rhs: 40, marginPct },
-          { kind: 'requirement', path: [], name: 'gain-spec' },
-          (v) => v.toFixed(1),
-          'CM_dc = 1.35 V',
-        ),
-      );
-    expect(at(0.05)).toBe(
-      'the tightest is gain-spec at CM_dc = 1.35 V, 42.0 against at least 40.0, margin +5\u00a0%',
-    );
-    expect(at(-0.05)).toBe(
-      'the gain-spec fails at CM_dc = 1.35 V, 38.0 against at least 40.0, margin −5\u00a0%',
-    );
-  });
-});
-
-describe('the advisory targets in a headline', () => {
-  const target = (name: string, lhs: number, rhs: number, at?: string, path: string[] = []) => ({
-    ref: { kind: 'requirement' as const, path, name },
-    fails: { text: { lhs: name, op: '>=' as const, rhs: 'limit' }, lhs, rhs },
-    ...(at === undefined ? {} : { at }),
-  });
-  const side = (_of: unknown, v: number): string => `${v} Hz`;
-  const gbw = target('GBW', 8, 100);
-  const room = target('headroom', 1, 2, 'CM = 1.35 V');
-  const text = (missed: (typeof gbw)[], also?: boolean): string =>
-    lineText(missedTargets(missed, side, also));
-
-  it('names one with its value, its limit and the end where it is missed', () => {
-    expect(text([gbw])).toBe('GBW misses its advisory target: 8 Hz against at least 100 Hz');
-    expect(text([room])).toBe(
-      'headroom misses its advisory target at CM = 1.35 V: 1 Hz against at least 2 Hz',
-    );
-  });
-
-  it('names two after their count, and of more only the first', () => {
-    expect(text([gbw, room])).toBe(
-      '2 advisory targets are missed: GBW, 8 Hz against at least 100 Hz, and headroom at CM = 1.35 V',
-    );
-    expect(text([gbw, room, target('noise', 1, 3)])).toBe(
-      '3 advisory targets are missed; the worst is GBW, 8 Hz against at least 100 Hz',
-    );
-    expect(text([])).toBe('');
-  });
-
-  it('reads as a sentence of its own after one that names a failure', () => {
-    expect(text([gbw], true)).toBe(
-      'an advisory target is missed too: GBW, 8 Hz against at least 100 Hz',
-    );
-    expect(text([gbw, room], true)).toBe(
-      '2 advisory targets are missed too: GBW, 8 Hz against at least 100 Hz, and headroom at CM = 1.35 V',
-    );
-  });
-
-  it('names each one that gives no number', () => {
-    expect(lineText(uncalculatedTargets([gbw]))).toBe('the advisory target GBW is not calculated');
-    expect(lineText(uncalculatedTargets([gbw, room]))).toBe(
-      'the advisory targets GBW and headroom at CM = 1.35 V are not calculated',
-    );
   });
 });
 
