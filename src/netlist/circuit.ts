@@ -5,7 +5,7 @@
 import { spiceModelFacts, type SpiceModelFacts } from '../sheet/spiceprocess';
 import { definitionOf, modelOf } from './parts';
 import { isTransistor } from './read';
-import { frameOf, lookUp, reading, type Frame } from './values';
+import { calledFrame, frameOf, lookUp, reading, type Frame } from './values';
 import type {
   CircuitElement,
   CircuitQuestion,
@@ -117,11 +117,12 @@ export function spiceCircuit(
   let reader: Statement | undefined;
   /** The value of `src`, which is `what` in a note. */
   const valued = (st: Statement, what: string, src: string, frame: Frame): CircuitValue => {
-    const { text, value, missing: names } = reading(src, frame);
+    const { text, value, missing: names, unsure } = reading(src, frame);
     if (value !== undefined) return { text, value };
     for (const n of names) missing.add(n);
     if (names.length) reader ??= st;
-    else note(st, `The app cannot calculate ${what} from its expression. Write it as a number.`);
+    else if (!unsure)
+      note(st, `The app cannot calculate ${what} from its expression. Write it as a number.`);
     return { text };
   };
 
@@ -232,7 +233,7 @@ export function spiceCircuit(
       const called = p.letter === 'X' ? definitionOf(p.model!, def) : undefined;
       // A subcircuit with a parameter m of its own uses it inside. Otherwise m counts copies.
       const copies =
-        own === undefined || called?.header.has('m')
+        own === undefined || called?.params.has('m')
           ? above
           : times(above, valued(p, `the number of copies of ${full}`, own, frame));
 
@@ -246,9 +247,9 @@ export function spiceCircuit(
           remark(out.unread, p, `${full} calls ${called.name} from inside ${called.name}.`);
           continue;
         }
-        const extra = [...p.given.keys()].find((k) => k !== 'm' && !called.header.has(k));
+        const extra = [...p.given.keys()].find((k) => k !== 'm' && !called.params.has(k));
         if (extra !== undefined)
-          note(p, `${full} gives the parameter ${extra}, and ${called.name} does not have it.`);
+          note(p, `${p.name} gives the parameter ${extra}, and ${called.name} does not have it.`);
         const map = new Map<string, string>();
         called.ports.forEach((port, i) => {
           const outer = nodeOf(p.nodes[i]);
@@ -262,8 +263,13 @@ export function spiceCircuit(
             );
           }
         });
-        const inside = frameOf(called, frame, p.given);
-        open(called, inside, `${full}.`, map, copies, new Set([...holders, called]));
+        const inside = calledFrame(called, frame, p.given, full);
+        for (const name of inside.unsure)
+          note(
+            p,
+            `${p.name} sets ${name} from a name that ${called.name} has too. Use another name in one of them.`,
+          );
+        open(called, inside.frame, `${full}.`, map, copies, new Set([...holders, called]));
         continue;
       }
 
@@ -315,7 +321,7 @@ export function spiceCircuit(
       for (const p of def.parts) {
         if (p.letter !== 'X' || definitionOf(p.model!, def) !== top) continue;
         const frame = def === root ? rootFrame : frameOf(def, rootFrame);
-        const other = [...top.header].find(([k, src]) => {
+        const other = [...top.params].find(([k, src]) => {
           const given = p.given.get(k);
           if (given === undefined || given === src) return false;
           const value = reading(given, frame).value;

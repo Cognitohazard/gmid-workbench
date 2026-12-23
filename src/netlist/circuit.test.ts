@@ -119,6 +119,62 @@ X2 a c mir`);
     near(opened('.param w=1u\nM1 a a 0 0 nch w={w} l=1u\n.param w=3u').transistors[0].W, 3e-6);
   });
 
+  it('take the value of a call over a .param line inside the subcircuit, as ngspice does', () => {
+    const c = opened(`.subckt line p
+.param r1=9k
+R1 p 0 {r1}
+.ends
+.subckt both p r1=5k
+.param r1=9k
+R1 p 0 {r1}
+.ends
+X1 a line r1=2k
+X2 a line
+X3 a both r1=2k
+X4 a both`);
+    expect(c.elements.map((e) => e.value?.value)).toEqual([2e3, 9e3, 2e3, 9e3]);
+    expect(notes(c)).toEqual([]);
+  });
+
+  it('stay without a number where a call reads a name that the subcircuit has too', () => {
+    const c = opened(`.param b=7k c=4k w=3k
+.subckt z p a=1k b=2k
+R1 p 0 {a}
+R2 p 0 {b+a}
+.ends
+.subckt same p a=1k c=4k
+R1 p 0 {a}
+.ends
+.subckt own p w=1k
+R1 p 0 {w}
+.ends
+.subckt default p w={w}
+R1 p 0 {w}
+.ends
+X1 n z a={b}
+X2 n z a={b} b={c}
+X3 n z a={c}
+X4 n same a={c}
+X5 n own w={w}
+X6 n default`);
+    expect(c.elements.map((e) => [e.name, e.value?.value, e.value?.text])).toEqual([
+      // ngspice reads a as 2k, the b of the subcircuit, and other simulators read it as 7k.
+      ['X1.R1', undefined, 'a of X1'],
+      ['X1.R2', undefined, '2000+(a of X1)'],
+      ['X2.R1', undefined, 'a of X2'],
+      ['X2.R2', undefined, '4000+(a of X2)'],
+      ['X3.R1', 4e3, '{a}'],
+      ['X3.R2', 6e3, '{b+a}'],
+      ['X4.R1', 4e3, '{a}'],
+      ['X5.R1', 3e3, '{w}'],
+      ['X6.R1', 3e3, '{w}'],
+    ]);
+    expect(notes(c)).toEqual([
+      'X1 sets a from a name that z has too. Use another name in one of them.',
+      'X2 sets a from a name that z has too. Use another name in one of them.',
+    ]);
+  });
+
   it('are scaled by the scale option, except in a process that states its own unit', () => {
     const c = opened(`.option scale=1u\nXM1 a a 0 0 ${NFET} W=2 L=1\nM2 a a 0 0 custom w=2 l=1`);
     for (const t of c.transistors) near(t.W, 2e-6);
@@ -345,6 +401,12 @@ X3 n 0 a r=2`);
     const c = opened('.subckt a p\nK1 p q\n.ends\nX1 n a\nX2 m a');
     expect(c.unread.map((u) => u.line)).toEqual([3]);
     expect(opened('.subckt a p\nK1 p q\n.ends\nR1 n 0 1').complete).toBe(true);
+  });
+
+  it('opens the first of two definitions with one name, as ngspice does, and is not complete', () => {
+    const c = opened('.subckt a p\nR1 p 0 1\n.ends\n.subckt a p\nR1 p 0 2\n.ends\nX1 n a');
+    expect(c.elements.map((e) => e.value?.value)).toEqual([1]);
+    expect(c.unread.map((u) => u.line)).toEqual([5]);
   });
 
   it('is not opened where the circuit would have too many parts', () => {

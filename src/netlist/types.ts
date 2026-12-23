@@ -156,8 +156,8 @@ export interface Definition {
   name: string;
   /** As written. */
   ports: string[];
-  /** The parameters of its header and of its `.param` lines, by name in lower case, as written. */
-  header: Map<string, string>;
+  /** Its parameters, by name in lower case, as written: those of its header, and those of its `.param`
+   *  lines, which win over the header. A call can give each of them another value. */
   params: Map<string, string>;
   /** Its `.model` lines: the model by name in lower case, with its type and the channel type. */
   models: Map<string, { type: string; polarity?: 'n' | 'p' }>;

@@ -167,7 +167,11 @@ X5
 .ends
 .if (a > 1)
 R3 a b 1
-.endif`);
+.endif
+,,
+=
+= 3
+.param = 3`);
     expect(checked(f)).toEqual([
       [2, 'M1 needs four nodes and a model.'],
       [3, 'M2 needs four nodes and a model.'],
@@ -189,6 +193,10 @@ R3 a b 1
         19,
         'The line stands between .if and .endif, which are not read. Keep only the lines that apply.',
       ],
+      [21, 'The line does not start with the name of a component.'],
+      [22, 'The line does not start with the name of a component.'],
+      [23, 'The line does not start with the name of a component.'],
+      [24, 'A parameter needs a name.'],
     ]);
   });
 
@@ -208,7 +216,7 @@ R3 a b 1
       't\n.subckt a p\nR1 p 0 1\n.ends\n.subckt A p\nR1 p 0 2\n.ends\n.subckt b p\nR1 p 0 3',
     );
     expect(checked(f)).toEqual([
-      [5, 'The file defines A twice, and the last definition is used.'],
+      [5, 'The file defines A twice, and the first definition is used.'],
       [8, 'The subcircuit b has no .ends line. Add it after its last part.'],
     ]);
   });

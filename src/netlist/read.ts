@@ -20,7 +20,6 @@ const MOVES = /^\.?(dc|tf|noise|alter)\s/i;
 const definition = (name: string, outer?: Definition): Definition => ({
   name,
   ports: [],
-  header: new Map(),
   params: new Map(),
   models: new Map(),
   parts: [],
@@ -202,15 +201,16 @@ export function readSpice(text: string): SpiceFile {
         }
         const sub = definition(name.text, def);
         sub.ports = plainOf(rest);
-        for (const w of rest) if (w.key !== undefined) sub.header.set(w.key, w.text);
+        for (const w of rest) if (w.key !== undefined) sub.params.set(w.key, w.text);
         lines.set(sub, []);
         const key = name.text.toLowerCase();
-        if (def.inner.has(key))
-          sub.unread.push({
+        const first = def.inner.get(key);
+        if (first)
+          first.unread.push({
             ...st,
-            reason: `The file defines ${name.text} twice, and the last definition is used.`,
+            reason: `The file defines ${name.text} twice, and the first definition is used.`,
           });
-        def.inner.set(key, sub);
+        else def.inner.set(key, sub);
         open.push({ def: sub, st });
         break;
       }
@@ -224,6 +224,8 @@ export function readSpice(text: string): SpiceFile {
         const stray = words.slice(1).find((w) => w.key === undefined);
         if (stray)
           unread(`The word ${stray.text} is not understood. Put an expression in quotation marks.`);
+        if (words.some((w) => w.key !== undefined && !/^[a-z_]/.test(w.key)))
+          unread('A parameter needs a name.');
         // A value with a word after it may be half of an expression, so it is not read.
         words.forEach((w, i) => {
           if (w.key !== undefined && !(words[i + 1] && words[i + 1].key === undefined))
@@ -240,7 +242,9 @@ export function readSpice(text: string): SpiceFile {
         }
         const p = /^p(mos|soi)/.test(type) || (type === 'vdmos' && /\bpchan\b/i.test(st.text));
         const mos = /^[np](mos|soi)|^vdmos$/.test(type);
-        def.models.set(name, { type, ...(mos ? { polarity: p ? 'p' : 'n' } : {}) });
+        // Of two models with one name, ngspice uses the first.
+        if (!def.models.has(name))
+          def.models.set(name, { type, ...(mos ? { polarity: p ? 'p' : 'n' } : {}) });
         break;
       }
       case '.global':
