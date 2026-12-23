@@ -232,7 +232,7 @@
     {
       "id": "device-fast-enough",
       "label": "device fT",
-      "kind": "advisory",
+      "kind": "spec",
       "lhs": "ft_in",
       "op": ">=",
       "rhs": "ft_margin*GBW_req",

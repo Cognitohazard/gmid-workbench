@@ -286,7 +286,7 @@
     {
       "id": "gbw-spec",
       "label": "GBW",
-      "kind": "advisory",
+      "kind": "spec",
       "lhs": "GBW",
       "op": ">=",
       "rhs": "GBW_target"
@@ -306,7 +306,7 @@
       "lhs": "vn_in",
       "op": "<=",
       "rhs": "vn_target",
-      "note": "reads each device's thermal noise from the table where the table carries it, and the gamma = 1 estimate where it does not; it stays advisory because a sheet cannot know which table it will be evaluated on, and the simulator owns noise sign-off"
+      "note": "thermal noise only. The check is advisory, because the value leaves out flicker noise, which can be the larger part inside the bandwidth. Each device's thermal noise comes from the table where the table carries it, and from the gamma = 1 estimate where it does not"
     },
     {
       "id": "offset-spec",

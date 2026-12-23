@@ -688,7 +688,7 @@
     {
       "id": "gbw-spec",
       "label": "GBW",
-      "kind": "advisory",
+      "kind": "spec",
       "lhs": "GBW",
       "op": ">=",
       "rhs": "GBW_target",
@@ -697,7 +697,7 @@
     {
       "id": "pm-spec",
       "label": "phase margin",
-      "kind": "advisory",
+      "kind": "spec",
       "lhs": "PM",
       "op": ">=",
       "rhs": "PM_target",
@@ -725,7 +725,7 @@
     {
       "id": "systematic-offset",
       "label": "systematic offset",
-      "kind": "advisory",
+      "kind": "spec",
       "lhs": "vos_sys",
       "op": "<=",
       "rhs": "vos_sys_target",

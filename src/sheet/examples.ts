@@ -35,6 +35,18 @@ const NMOS_GMID_SIZING: SheetDoc = {
       note: 'the capacitance the drain drives: with the GBW target it sets the gm',
     },
     {
+      name: 'gbw_margin',
+      label: 'GBW over-design',
+      value: 0.25,
+      min: 0,
+      max: 1,
+      unit: '1',
+      role: 'choice',
+      note:
+        'over-design factor on gm for parasitics and PVT. The gate capacitance of the device ' +
+        'loads the output too, so at 0 the stage misses its GBW target',
+    },
+    {
       name: 'L',
       label: 'length',
       value: 0.5e-6,
@@ -83,7 +95,13 @@ const NMOS_GMID_SIZING: SheetDoc = {
   ],
   // bind-any-2: gm from the spec, gm/ID the knob; ID is derived via gm = gm/ID · ID.
   // The operating point is pinned here so sizing never silently borrows the panel's bias.
-  givens: { L: 'L', gm: '2*pi*GBW_target*CL', gm_id: 'gm_id', vds: 'V_ds', vsb: '0' },
+  givens: {
+    L: 'L',
+    gm: '2*pi*GBW_target*CL*(1 + gbw_margin)',
+    gm_id: 'gm_id',
+    vds: 'V_ds',
+    vsb: '0',
+  },
   // The device's wires: drain held at the stated bias, gate the input port, source and body on
   // ground.
   nodes: { d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
@@ -112,10 +130,17 @@ const NMOS_GMID_SIZING: SheetDoc = {
       op: '>=',
       rhs: 'vstar_floor',
     },
-    // Soft advisory:
-    { id: 'gbw-margin', label: 'GBW', kind: 'advisory', lhs: 'GBW', op: '>=', rhs: 'GBW_target' },
-    // Self-adopted application spec (stands in for an absent consumer):
-    { id: 'noise-spec', label: 'noise', kind: 'spec', lhs: 'vn_in', op: '<=', rhs: 'vn_target' },
+    // A target that the designer types, so it decides the verdict:
+    { id: 'gbw-margin', label: 'GBW', kind: 'spec', lhs: 'GBW', op: '>=', rhs: 'GBW_target' },
+    // Thermal noise only, without flicker noise, so it advises:
+    {
+      id: 'noise-spec',
+      label: 'noise',
+      kind: 'advisory',
+      lhs: 'vn_in',
+      op: '<=',
+      rhs: 'vn_target',
+    },
   ],
 };
 
@@ -256,7 +281,15 @@ const NMOS_NOISE_MATCHING: SheetDoc = {
       op: '>=',
       rhs: 'vstar_floor',
     },
-    { id: 'noise-spec', label: 'noise', kind: 'spec', lhs: 'vn_int', op: '<=', rhs: 'vn_target' },
+    // A noise value from the table advises:
+    {
+      id: 'noise-spec',
+      label: 'noise',
+      kind: 'advisory',
+      lhs: 'vn_int',
+      op: '<=',
+      rhs: 'vn_target',
+    },
     {
       id: 'offset-spec',
       label: 'offset',
@@ -451,7 +484,7 @@ const NMOS_CASCODE: SheetDoc = {
       rhs: 'vstar_floor',
     },
     { id: 'gain-spec', label: 'gain', kind: 'spec', lhs: 'Av', op: '>=', rhs: 'Av_target' },
-    { id: 'gbw-margin', label: 'GBW', kind: 'advisory', lhs: 'GBW', op: '>=', rhs: 'GBW_target' },
+    { id: 'gbw-margin', label: 'GBW', kind: 'spec', lhs: 'GBW', op: '>=', rhs: 'GBW_target' },
   ],
 };
 

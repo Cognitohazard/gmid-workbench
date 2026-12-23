@@ -148,7 +148,7 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
   await expect(pk.locator('tr.v-closed [data-sheet-verdict]').first()).toHaveText('✓ feasible');
   await expect(pk.locator('tr.v-closed .vchip').first()).toContainText('search closed');
   await expect(pk.locator('tr.v-did-not-close .vchip').first()).toContainText(
-    'search did not close',
+    /^search (did not close|ran out of (time|evaluations)); verdict at the point it reached/,
   );
   for (const v of await pk
     .locator('tr.v-did-not-close')
@@ -278,6 +278,16 @@ test('topology picker: with no spec typed, every sheet is screened at its own va
   // ...and the coverage cell says what happened rather than reporting "0 of your 0".
   const cov = await pk.locator('tr.row td.cov').allInnerTexts();
   expect([...new Set(cov)]).toEqual(['defaults']);
+
+  // A search that the time limit stopped says so under its verdict, and only such a search does.
+  const stopped = pk.locator('tr.v-did-not-close');
+  const byTime = stopped.filter({ hasText: 'The search stopped at its time limit of 30\u00a0ms' });
+  const saysTime = stopped.filter({ hasText: 'search ran out of time' });
+  expect(await byTime.count()).toBeGreaterThan(0);
+  expect(await saysTime.count()).toBe(await byTime.count());
+  await expect(byTime.filter({ hasText: 'search ran out of time' })).toHaveCount(
+    await byTime.count(),
+  );
 
   // Typing a field after the run says so, instead of leaving the table looking like its answer.
   const vdd = pk.locator('input[data-spec="VDD"]');

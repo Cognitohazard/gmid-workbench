@@ -141,7 +141,7 @@
     {
       "id": "load-regulation",
       "label": "load regulation",
-      "kind": "advisory",
+      "kind": "spec",
       "lhs": "dVout_dI",
       "op": "<=",
       "rhs": "loadreg_target",
@@ -150,7 +150,7 @@
     {
       "id": "loop-gain",
       "label": "loop gain",
-      "kind": "advisory",
+      "kind": "spec",
       "lhs": "A_loop",
       "op": ">=",
       "rhs": "A_loop_min",
