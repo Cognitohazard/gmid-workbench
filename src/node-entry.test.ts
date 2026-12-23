@@ -68,4 +68,21 @@ describe('the core runs under plain Node, as the README says', () => {
     // The lookup example's clamp report: nothing off the table, so two empty lists.
     expect(out).toContain('[] []');
   });
+
+  it('the netlist example runs as written', () => {
+    const block = scriptingExamples().find((b) => b.includes('readSpice('));
+    expect(block).toBeDefined();
+    writeFileSync(
+      join(dir, 'amp.spice'),
+      'amplifier\n.subckt amp in out vss\nXM1 out in vss vss sky130_fd_pr__nfet_01v8 L=0.5 W=2\n.ends\n',
+    );
+    const script = `import { readFileSync } from 'node:fs';\n${block}`.replaceAll(
+      "'./dist/index.js'",
+      JSON.stringify(pathToFileURL(DIST).href),
+    );
+    writeFileSync(join(dir, 'netlist.mjs'), script);
+    const out = execFileSync(process.execPath, ['netlist.mjs'], { cwd: dir, encoding: 'utf8' });
+    expect(out).toContain("XM1 { d: 'out', g: 'in', s: 'vss', b: 'vss' } 0.000002 5e-7");
+    expect(out).toContain('[] [] []');
+  });
 });

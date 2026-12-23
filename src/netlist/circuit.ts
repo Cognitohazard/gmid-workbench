@@ -1,0 +1,350 @@
+// One circuit of a SPICE file as a flat list of parts: every subcircuit that the file defines is
+// opened, every node is named by one key, and every size is a number in SI units where the file and
+// the process determine it. What they do not determine is a question or a note, never a guess.
+
+import { spiceModelFacts, type SpiceModelFacts } from '../sheet/spiceprocess';
+import { definitionOf, modelOf } from './parts';
+import { isTransistor } from './read';
+import { frameOf, lookUp, reading, type Frame } from './values';
+import type {
+  CircuitElement,
+  CircuitQuestion,
+  CircuitRemark,
+  CircuitTransistor,
+  CircuitValue,
+  Definition,
+  PartLine,
+  SpiceCircuit,
+  SpiceFile,
+  Statement,
+} from './types';
+
+/** The most parts that a circuit is opened into. */
+const MAX_PARTS = 20000;
+
+/** The sizes that a transistor can have [m]. A length outside them was written in another unit. */
+const SIZE_RANGE = { L: [1e-9, 1e-3], W: [1e-9, 0.1] } as const;
+
+/** The parameters of a transistor whose meaning is the same in every process, the areas and distances
+ *  that no size depends on included. */
+const COMMON = /^(l|w|nf|ng|m|mult|ad|as|pd|ps|nrd|nrs|sa|sb|sd|sca|scb|scc|ic|temp|dtemp|off)$/;
+
+const ONE: CircuitValue = { text: '1', value: 1 };
+
+/** The product of two counts; a count that is one leaves the other as it is. */
+function times(a: CircuitValue, b: CircuitValue): CircuitValue {
+  if (a.value === 1) return b;
+  if (b.value === 1) return a;
+  const text = `${a.text} * ${b.text}`;
+  return a.value !== undefined && b.value !== undefined
+    ? { text, value: a.value * b.value }
+    : { text };
+}
+
+/** How many parts and calls `def` opens into, counted up to MAX_PARTS. */
+function partCount(def: Definition, open: ReadonlySet<Definition> = new Set()): number {
+  let n = 0;
+  for (const p of def.parts) {
+    const called = p.letter === 'X' ? definitionOf(p.model!, def) : undefined;
+    n += 1 + (called && !open.has(called) ? partCount(called, new Set([...open, def])) : 0);
+    if (n > MAX_PARTS) break;
+  }
+  return n;
+}
+
+/**
+ * Open the circuit `name` of a file (SpiceCircuitSummary.name). `facts` says what is known of a model
+ * that the file does not define; by default the process cards. To answer a question of the result, pass
+ * facts that hold the answer too. Undefined where the file has no such circuit.
+ */
+export function spiceCircuit(
+  file: SpiceFile,
+  name: string,
+  facts: (model: string) => SpiceModelFacts | undefined = spiceModelFacts,
+): SpiceCircuit | undefined {
+  const { root, globals } = file;
+  const top =
+    root.inner.get(name.toLowerCase()) ??
+    (name.toLowerCase() === root.name.toLowerCase() ? root : undefined);
+  if (!top) return undefined;
+
+  const out: SpiceCircuit = {
+    name: top.name,
+    ...(top === root ? { top: true as const } : {}),
+    ports: [],
+    nodes: [],
+    transistors: [],
+    elements: [],
+    others: [],
+    questions: [],
+    unread: [],
+    notes: [],
+    complete: true,
+  };
+  const remark = (to: CircuitRemark[], { line, text }: Statement, reason: string): void => {
+    if (!to.some((r) => r.line === line && r.reason === reason)) to.push({ line, text, reason });
+  };
+  const note = (st: Statement, reason: string): void => remark(out.notes, st, reason);
+
+  const known = new Set<string>();
+  const node = (key: string, as: string): string => {
+    if (!known.has(key)) out.nodes.push({ key, name: as });
+    known.add(key);
+    return key;
+  };
+  const isGlobal = (key: string): boolean => key === '0' || globals.has(key);
+  const keyOf = (raw: string): string => {
+    const key = raw.toLowerCase();
+    return key === 'gnd' ? '0' : key;
+  };
+
+  const questions = new Map<string, CircuitQuestion>();
+  const ask = (q: CircuitQuestion['ask'], model: string, part: string, example?: string): void => {
+    const id = `${q} ${model.toLowerCase()}`;
+    const open = questions.get(id);
+    if (open) open.parts.push(part);
+    else
+      questions.set(id, {
+        ask: q,
+        model,
+        parts: [part],
+        ...(example !== undefined ? { example } : {}),
+      });
+  };
+
+  /** The values that read each name without a value, with the line of the first. */
+  const missing = new Map<string, { st: Statement; what: string[] }>();
+  /** The value of `src`; what it lacks is noted as a fact about `what`. */
+  const valued = (st: Statement, what: string, src: string, frame: Frame): CircuitValue => {
+    const r = reading(src, frame);
+    for (const m of r.missing) {
+      const at = missing.get(m);
+      if (at) at.what.push(what);
+      else missing.set(m, { st, what: [what] });
+    }
+    if (r.value !== undefined) return { text: r.text, value: r.value };
+    if (!r.missing.length)
+      note(st, `The app cannot calculate ${what} from its expression. Write it as a number.`);
+    return { text: r.text };
+  };
+
+  const rootFrame = frameOf(root);
+  const scale = file.scale === undefined ? 1 : reading(file.scale, rootFrame).value;
+  /** The parameters, and the ports under a global name, that a note is already written for. */
+  const strange = new Set<string>();
+  const hidden = new Set<string>();
+
+  const transistor = (
+    p: PartLine,
+    def: Definition,
+    frame: Frame,
+    full: string,
+    nodes: string[],
+    copies: CircuitValue,
+  ): CircuitTransistor => {
+    const model = p.model!;
+    const stated = modelOf(model, def);
+    const fact = facts(model);
+    const polarity = stated?.polarity ?? fact?.polarity;
+    if (!polarity) ask('channel', model, full);
+
+    const sizeOf = (key: string, what: string): CircuitValue | undefined => {
+      const src = p.given.get(key);
+      return src === undefined ? undefined : valued(p, `${what} of ${full}`, src, frame);
+    };
+    const written = { L: sizeOf('l', 'L'), W: sizeOf('w', 'W') };
+    const fingers =
+      sizeOf('nf', 'the number of fingers') ?? sizeOf('ng', 'the number of fingers') ?? ONE;
+
+    const mult = p.given.get('mult');
+    if (mult !== undefined && !p.given.has('m') && reading(mult, frame).value !== 1)
+      note(
+        p,
+        `${full} has mult and no m, so it counts as one transistor. Write m for parallel copies.`,
+      );
+    if (!stated && !spiceModelFacts(model))
+      for (const k of p.given.keys())
+        if (!COMMON.test(k) && !strange.has(k)) {
+          strange.add(k);
+          note(p, `${full} has the parameter ${k}, and the app does not use it.`);
+        }
+
+    // The unit of L and W: what the process or the designer says, otherwise metres times the scale
+    // option, unless the sizes are then impossible.
+    const over = (k: 'L' | 'W'): boolean =>
+      written[k]?.value !== undefined && written[k].value * (scale ?? 1) > SIZE_RANGE[k][1];
+    let unit = fact?.unit ?? scale;
+    if (fact?.unit === undefined && (scale === undefined || over('L') || over('W'))) {
+      ask('unit', model, full, (written.L ?? written.W)?.text);
+      unit = undefined;
+    }
+    const size = (k: 'L' | 'W'): CircuitValue | undefined => {
+      const v = written[k];
+      if (!v || v.value === undefined || unit === undefined) return v && { text: v.text };
+      const metres = v.value * unit;
+      if (metres >= SIZE_RANGE[k][0] && metres <= SIZE_RANGE[k][1])
+        return { text: v.text, value: metres };
+      note(p, `${k} of ${full} is ${v.text}, and this process has no such size. Check its unit.`);
+      return { text: v.text };
+    };
+    const L = size('L');
+    let W = size('W');
+    // Simulators take W as the total of the fingers for a model that the file states itself.
+    const width = fact?.width ?? (stated ? 'all-fingers' : undefined);
+    if (W && fingers.value !== 1) {
+      if (!width) {
+        ask('width', model, full);
+        W = { text: W.text };
+      } else if (width === 'one-finger') W = times(W, fingers);
+    }
+    const [d, g, s, b] = nodes;
+    return {
+      name: full,
+      model,
+      ...(polarity ? { polarity } : {}),
+      nodes: { d, g, s, b },
+      ...(L ? { L } : {}),
+      ...(W ? { W } : {}),
+      fingers,
+      copies,
+      line: p.line,
+      text: p.text,
+    };
+  };
+
+  /** Add the parts of `def` to the result. `path` is the calls that lead to it, each with a dot,
+   *  `ports` the nodes that its ports stand for, and `above` the copies of those calls. */
+  const open = (
+    def: Definition,
+    frame: Frame,
+    path: string,
+    ports: ReadonlyMap<string, string>,
+    above: CircuitValue,
+    holders: ReadonlySet<Definition>,
+  ): void => {
+    for (const r of def.unread) remark(out.unread, r, r.reason);
+    const nodeOf = (raw: string): string => {
+      const key = keyOf(raw);
+      if (isGlobal(key)) return node(key, raw);
+      return ports.get(key) ?? node(path.toLowerCase() + key, path + raw);
+    };
+    for (const p of def.parts) {
+      const full = path + p.name;
+      const at = { line: p.line, text: p.text };
+      const own = p.given.get('m');
+      const called = p.letter === 'X' ? definitionOf(p.model!, def) : undefined;
+      // A subcircuit with a parameter m of its own uses it inside. Otherwise m counts copies.
+      const copies =
+        own === undefined || called?.header.has('m')
+          ? above
+          : times(above, valued(p, `the number of copies of ${full}`, own, frame));
+
+      if (called) {
+        if (called.ports.length !== p.nodes.length) {
+          const n = `${full} has ${counted(p.nodes.length, 'node')}, and ${called.name} has ${counted(called.ports.length, 'port')}.`;
+          remark(out.unread, p, n);
+          continue;
+        }
+        if (holders.has(called)) {
+          remark(out.unread, p, `${full} calls a subcircuit that holds it.`);
+          continue;
+        }
+        const extra = [...p.given.keys()].find((k) => k !== 'm' && !called.header.has(k));
+        if (extra !== undefined)
+          note(p, `${full} gives the parameter ${extra}, and ${called.name} does not have it.`);
+        const map = new Map<string, string>();
+        called.ports.forEach((port, i) => {
+          const outer = nodeOf(p.nodes[i]);
+          const key = keyOf(port);
+          map.set(key, outer);
+          if (isGlobal(key) && outer !== key && !hidden.has(`${called.name} ${key}`)) {
+            hidden.add(`${called.name} ${key}`);
+            note(
+              p,
+              `${port} is a global node, so ${called.name} uses it in place of its port ${port}.`,
+            );
+          }
+        });
+        const inside = frameOf(called, frame, p.given);
+        open(called, inside, `${full}.`, map, copies, new Set([...holders, called]));
+        continue;
+      }
+
+      const nodes = p.nodes.map(nodeOf);
+      const kind = p.model === undefined ? undefined : facts(p.model)?.kind;
+      if (isTransistor(p, def, kind)) {
+        out.transistors.push(transistor(p, def, frame, full, nodes, copies));
+        continue;
+      }
+      const letter = /[XN]/.test(p.letter) && (kind === 'R' || kind === 'C') ? kind : p.letter;
+      // A name in the place of the value of an R, C or L is a parameter where the file gives one, and
+      // otherwise a model.
+      const byName =
+        /[RCL]/.test(p.letter) &&
+        p.value === undefined &&
+        p.model !== undefined &&
+        !modelOf(p.model, def) &&
+        lookUp(p.model, frame) !== undefined;
+      const model = p.model === undefined || byName ? {} : { model: p.model };
+      const src = byName ? p.model : p.value;
+      if (/[RCLVI]/.test(letter) && nodes.length >= 2) {
+        out.elements.push({
+          name: full,
+          kind: letter as CircuitElement['kind'],
+          between: [nodes[0], nodes[1]],
+          ...(nodes.length > 2 ? { body: nodes.slice(2) } : {}),
+          ...model,
+          ...(src === undefined ? {} : { value: valued(p, `the value of ${full}`, src, frame) }),
+          ...(p.varies ? { varies: true as const } : {}),
+          copies,
+          ...at,
+        });
+      } else out.others.push({ name: full, kind: p.letter, nodes, ...model, copies, ...at });
+    }
+  };
+
+  if (partCount(top) > MAX_PARTS) {
+    remark(out.unread, top.parts[0], `${top.name || 'The top level'} has too many parts to open.`);
+    return { ...out, complete: false };
+  }
+  const ports = new Map(top.ports.map((raw) => [keyOf(raw), node(keyOf(raw), raw)]));
+  out.ports = [...ports.values()];
+  open(top, top === root ? rootFrame : frameOf(top, rootFrame), '', ports, ONE, new Set([top]));
+
+  // What a call gives the circuit is not seen when it is opened by itself.
+  if (top !== root)
+    for (const def of [root, ...root.inner.values()])
+      for (const p of def.parts) {
+        if (p.letter !== 'X' || definitionOf(p.model!, def) !== top) continue;
+        const own = [...p.given.keys()].find((k) => top.header.has(k));
+        if (own !== undefined)
+          note(
+            p,
+            `${p.name} gives ${top.name} its own ${own}. The sizes here use the one that ${top.name} states.`,
+          );
+      }
+  for (const [m, { st, what }] of missing) {
+    const [first, second, ...more] = what;
+    const who = !second
+      ? `${first} reads`
+      : more.length
+        ? `${first} and ${what.length - 1} other values read`
+        : `${first} and ${second} read`;
+    note(st, `${upperFirst(who)} ${m}, and the file gives ${m} no value.`);
+  }
+  const names = new Set<string>();
+  for (const p of [...out.transistors, ...out.elements, ...out.others]) {
+    const key = p.name.toLowerCase();
+    if (names.has(key))
+      note(p, `Two components have the name ${p.name}. Give one of them another name.`);
+    names.add(key);
+  }
+  out.questions = [...questions.values()];
+  out.notes.sort((a, b) => a.line - b.line);
+  out.unread.sort((a, b) => a.line - b.line);
+  out.complete = !out.unread.length;
+  return out;
+}
+
+const counted = (n: number, what: string): string => `${n} ${what}${n === 1 ? '' : 's'}`;
+const upperFirst = (s: string): string => s[0].toUpperCase() + s.slice(1);
