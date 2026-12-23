@@ -24,11 +24,11 @@
     {
       "name": "CMRR_target",
       "label": "CMRR",
-      "value": 1000,
+      "value": 31.6228,
       "unit": "V/V",
       "displayUnit": "dB",
       "role": "spec",
-      "note": "common-mode rejection target: 1000 is 60 dB. An example, to be replaced with the design's own spec"
+      "note": "common-mode rejection target: 31.6 is 30 dB, the range of a pair on a tail of one transistor when the output is read from one drain. An example, to be replaced with the design's own spec"
     },
     {
       "name": "GBW_target",
