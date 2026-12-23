@@ -4,9 +4,9 @@
 // the transistor sits on, and what the designer states about it, in the names of that sheet.
 //
 // linesOf converts a document, and writtenOf gives the document back. The modules that calculate
-// read the lines. The checks of what the designer wrote (validation, the wiring proposal, the
-// comparison with a schematic) read the document. A line keeps the values of its small sheet
-// under their own names (`entries`), because the results and the messages name them.
+// read the lines. The checks of what the designer wrote (validation, the comparison with a
+// schematic) read the document. A line keeps the values of its small sheet under their own names
+// (`entries`), because the results and the messages name them.
 //
 // Pure: no conversion changes its document. Zero DOM.
 
@@ -665,7 +665,7 @@ export function balancedBy(sheet: LinedSheet, p: SheetVar): string[] {
  * (`givens`, for a hold that reads `vgs`) or a block's (`<block>__vgs`) — the first such name the
  * hold reads. Undefined for a param with no hold, for a hold that balances a current (see
  * balancedBy), and for one that reads no gate-source voltage. One statement of the rule, read by
- * validation (which wires a hold may be held on) and by the wiring proposal (which it drafts).
+ * validation (which wires a hold may be held on) and by the corner check.
  */
 export function idealBiasOf(sheet: LinedSheet, p: SheetVar): string | undefined {
   if (balancedBy(sheet, p).length) return undefined;

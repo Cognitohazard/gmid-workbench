@@ -1,7 +1,6 @@
 // A small normal form for sheet expressions, for the places that compare expressions by what they
 // say rather than by how they are spelled: the voltages of the nodes (voltages.ts, forms.ts), whose
-// statements are linear forms over params and device quantities, and the wiring proposal (propose.ts),
-// which matches node levels written in different words.
+// statements are linear forms over params and device quantities.
 //
 // An expression becomes a polynomial over FACTORS: a factor is an atom the caller names (a param,
 // a device quantity) or an opaque term (a function call, a quotient by something that is not a
@@ -37,9 +36,9 @@ const keyOf = (factors: readonly string[]): string => {
  *  in evaluation) and an opaque unresolved term otherwise. */
 export type Resolver = (name: string) => Poly | undefined;
 
-// Parses by source string. A parse is read-only to every reader here (normalize, selectorRoot and
-// the proposal's printExpr only walk it), so one per distinct source is shared; the sources are a
-// document's own expressions, a small author-fixed set.
+// Parses by source string. A parse is read-only to every reader here (normalize and selectorRoot
+// only walk it), so one per distinct source is shared; the sources are a document's own
+// expressions, a small author-fixed set.
 const PARSE_CACHE = new Map<string, Node | null>();
 
 /** Parse an expression as the engine does — an engineering-notation literal (`100m`) is a number —

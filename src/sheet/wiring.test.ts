@@ -6,9 +6,8 @@
 import { describe, it, expect } from 'vitest';
 import { generateDemoDevice, signedMirrorDemo } from '../demo';
 import { makeGrid } from '../grid';
-import { nodesProblems } from './nodes';
+import { carriedBlockWiring, carriedConvention, carriedDocWiring, nodesProblems } from './nodes';
 import { sanitizeSheet } from './load';
-import { readFileSync } from 'node:fs';
 import { EARLIER_FORMAT_NOTE } from './wiring';
 import { buildSheetRefIndex } from './resolve';
 import { asRead, heldDocument } from './lines.fixtures';
@@ -23,12 +22,9 @@ import {
 import { aggregateConditionRuns, groupDevices, runConditions } from '../corners';
 import { sizedVerdictOf } from './states';
 import {
-  EXAMPLES,
   NO_ANSWER_NOTE,
-  applyWiringProposal,
   evaluateSheet,
   levelEligibility,
-  proposeWiring,
   resolvedSheet,
   runSheet,
   outsideIn,
@@ -980,9 +976,7 @@ describe('the loader: restore, save, reload', () => {
     expect(restored?.blocks?.[0]).toEqual(earlier.blocks[0]);
     expect(validateSheet(restored!).map((w) => w.message)).toContain(
       'block "b": "wiring" is not read in any format — a block\'s device names the nodes it sits on under ' +
-        '"nodes" in format version 2; a script can draft the nodes from the givens with ' +
-        'proposeWiring and write them into a format-version-2 copy with applyWiringProposal (see ' +
-        '"Scripting the core" in the README)',
+        '"nodes" in format version 2',
     );
   });
 
@@ -999,6 +993,52 @@ describe('the loader: restore, save, reload', () => {
         'kept as it was stored',
     ]);
     expect(sanitize(JSON.parse(JSON.stringify(restored)))).toEqual(v3);
+  });
+});
+
+describe('carrying the netlist through a loader', () => {
+  const raw = {
+    formatVersion: 2,
+    nodes: { d: 'o', g: 'i', s: 'gnd', b: 'gnd' },
+    levels: { i: 'V_in' },
+    elements: [{ name: 'R1', kind: 'R', between: ['o', 'vdd'], value: 1e3 }],
+    ports: ['o'],
+    analyses: [{ name: 'G', kind: 'gain', in: { i: 1 }, out: { o: 1 }, at: 1e3 }],
+    feedback: { o: 'i' },
+  };
+
+  it('keeps every netlist key as written', () => {
+    const lost: string[] = [];
+    expect(carriedDocWiring(raw, lost)).toEqual(raw);
+    expect(lost).toEqual([]);
+  });
+
+  it('records a piece it cannot carry instead of dropping it silently', () => {
+    const lost: string[] = [];
+    const out = carriedDocWiring(
+      { nodes: { d: 'o', g: 'i', s: 'gnd', b: 'gnd', x: 1 }, levels: [], feedback: { o: 2 } },
+      lost,
+    );
+    expect(out.nodes).toEqual({ d: 'o', g: 'i', s: 'gnd', b: 'gnd' });
+    expect(lost).toEqual(['nodes.x', 'levels', 'feedback.o']);
+    const blockLost: string[] = [];
+    expect(
+      carriedBlockWiring(
+        { nodes: [{ d: 'a', g: 'a', s: 'gnd', b: 'gnd' }], ports: { p: 3 } },
+        'blocks[0].',
+        blockLost,
+      ),
+    ).toEqual({
+      nodes: [{ d: 'a', g: 'a', s: 'gnd', b: 'gnd' }],
+      ports: {},
+    });
+    expect(blockLost).toEqual(['blocks[0].ports.p']);
+    const paramLost: string[] = [];
+    expect(carriedConvention({ convention: 'axis-sign' }, 'params[0].', paramLost)).toEqual({
+      convention: 'axis-sign',
+    });
+    expect(carriedConvention({ convention: 'sign' }, 'params[0].', paramLost)).toEqual({});
+    expect(paramLost).toEqual(['params[0].convention']);
   });
 });
 
@@ -1721,93 +1761,6 @@ describe('an ideal bias on the node a child that connects itself names through i
   });
 });
 
-describe('the proposal drafts a document validation reads', () => {
-  it('migrates the single-NMOS sheet: the drain held at the voltage the draft placed it at, the gate a port', () => {
-    const earlier: SheetDoc = {
-      title: 'Single NMOS gm/ID sizing',
-      polarity: 'n',
-      params: [
-        { name: 'GBW_target', value: 10e6, unit: 'Hz', role: 'spec' },
-        { name: 'CL', value: 2e-12, unit: 'F', role: 'spec' },
-        { name: 'gm_id', value: 12, min: 6, max: 18, unit: '1/V', role: 'choice' },
-        { name: 'L', value: 0.5e-6, unit: 'm', role: 'choice' },
-      ],
-      givens: { L: 'L', gm: '2*pi*GBW_target*CL', gm_id: 'gm_id', vds: '0.9' },
-      equations: [{ name: 'GBW', expr: 'gm/(2*pi*(cgg + CL))', unit: 'Hz' }],
-      checks: [{ id: 'inversion', kind: 'physical', lhs: 'gm_id', op: '<=', rhs: 'ceiling' }],
-    };
-    const p = proposeWiring(earlier);
-    const copy = applyWiringProposal(earlier, p);
-    expect(copy.nodes).toEqual({ d: 'own_d', g: 'own_g', s: 'gnd', b: 'gnd' });
-    expect(copy.levels).toEqual({ own_d: '0.9' });
-    expect(copy.ports).toEqual(['own_g']);
-    // The draft's marks stand: the gate is still a wire nothing named.
-    expect(p.devices[0].nodes.g.mark).toBe('unknown');
-    expect(p.notes.some((n) => n.startsWith('node own_g has one terminal (own.g)'))).toBe(true);
-    expect(validateSheet(copy).filter((w) => w.severity === 'error')).toEqual([]);
-    const demo = generateDemoDevice({ vds: { min: 0.1, max: 1.8, step: 0.1 } });
-    expect(runSheet(copy, demo).nodes?.state).toBe('checked-clean');
-  });
-
-  it("holds a child's lone drain at its voltage and makes its lone gate a port", () => {
-    const earlier: SheetDoc = {
-      title: 'one child',
-      polarity: 'n',
-      params: [vparam('V_d', 0.7)],
-      blocks: [
-        block(
-          'm',
-          leaf('n', { L: '1e-6', id: 'I', gm_id: '10', vds: 'vd' }, [
-            ['I', 1e-5],
-            ['vd', 0.6],
-          ]),
-          {
-            vd: 'V_d',
-          },
-        ),
-      ],
-      equations: [],
-      checks: [],
-    };
-    const copy = applyWiringProposal(earlier, proposeWiring(earlier));
-    expect(copy.blocks![0].nodes).toEqual({ d: 'd', g: 'm_g', s: 'gnd', b: 'gnd' });
-    expect(copy.levels).toEqual({ d: 'V_d' });
-    expect(copy.ports).toEqual(['m_g']);
-    expect(validateSheet(copy).filter((w) => w.severity === 'error')).toEqual([]);
-  });
-
-  it("drafts the ideal bias of a sheet's own device: the cascode example, written before the netlist", () => {
-    const earlier = JSON.parse(JSON.stringify(EXAMPLES[2])) as SheetDoc;
-    for (const k of ['formatVersion', 'nodes', 'levels', 'ports'] as const) delete earlier[k];
-    for (const b of earlier.blocks ?? []) delete b.nodes;
-    const p = proposeWiring(earlier);
-    const gate = p.devices.find((d) => d.device === 'givens')!.nodes.g.wire;
-    expect(p.levels).toContainEqual(
-      expect.objectContaining({ wire: gate, expr: 'V_x + vgs', as: 'ideal-bias' }),
-    );
-    const copy = applyWiringProposal(earlier, p);
-    expect(validateSheet(copy).filter((w) => w.severity === 'error')).toEqual([]);
-    expect(runSheet(copy, t).nodes?.state).toBe('checked-clean');
-  });
-
-  it('drops the earlier gate wiring from the copy, and says so: the inverter shipped before the netlist', () => {
-    const earlier = JSON.parse(
-      readFileSync(new URL('./fixtures/earlier-cmos-inverter-amp.json', import.meta.url), 'utf8'),
-    ) as SheetDoc;
-    expect(JSON.stringify(earlier)).toContain('"wiring"');
-    const p = proposeWiring(earlier);
-    expect(
-      p.notes.some((n) =>
-        n.startsWith('the earlier gate wiring on block "p" is read by no format'),
-      ),
-    ).toBe(true);
-    const copy = applyWiringProposal(earlier, p);
-    expect(JSON.stringify(copy)).not.toContain('"wiring"');
-    expect(JSON.stringify(earlier)).toContain('"wiring"');
-    expect(validateSheet(copy).filter((w) => w.rule === 'sheet-format')).toEqual([]);
-  });
-});
-
 describe('the corners and the wiring check read one classification', () => {
   // A drain bias the design assumes: the sizing stands, and the claim cannot be made.
   const assumedDrain: SheetDoc = {
@@ -2375,28 +2328,50 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
   });
 });
 
+/** The same design with its netlist taken away. The diode connections that the nodes state are first
+ *  written on the devices, so each device still reads what its line states. */
+const unwired = (doc: SheetDoc): SheetDoc => {
+  const strip = (d: SheetDoc): SheetDoc => {
+    const { nodes: _n, levels: _l, elements: _e, ports: _p, analyses: _a, ...rest } = d;
+    if (!rest.blocks) return rest;
+    const blocks = rest.blocks.map((b) => {
+      const { nodes: _bn, ports: _bp, ...kept } = b;
+      return kept.doc ? { ...kept, doc: strip(kept.doc) } : kept;
+    });
+    return { ...rest, blocks };
+  };
+  return { ...strip(asRead(doc)), nodes: 'none' };
+};
+
+describe('wiring changes no number', () => {
+  /** Expects the same result, each number within 1e-9 of its value. */
+  const same = (got: unknown, want: unknown, at: string): void => {
+    if (typeof got === 'number' && typeof want === 'number' && Number.isFinite(want))
+      expect(Math.abs(got - want), at).toBeLessThanOrEqual(1e-9 * Math.max(Math.abs(want), 1e-6));
+    else if (got && want && typeof got === 'object' && typeof want === 'object') {
+      expect(Object.keys(got), at).toEqual(Object.keys(want));
+      for (const [k, v] of Object.entries(got))
+        same(v, (want as Record<string, unknown>)[k], `${at} ${k}`);
+    } else expect(got, at).toEqual(want);
+  };
+
+  // A transistor of a wired sheet reads the voltages between its nodes, and one of a sheet with no
+  // netlist reads what its line states. The two agree, up to the rounding of a sum.
+  it('gives every library sheet the same values and checks with its netlist as without it', () => {
+    for (const { file, doc } of loadLibrary()) {
+      const wired = runSheet(doc, libraryTable, () => libraryTable, REFS);
+      const bare = runSheet(unwired(doc), libraryTable, () => libraryTable, REFS);
+      same(wired.values, bare.values, file);
+      same(wired.checks, bare.checks, file);
+    }
+  });
+});
+
 describe('every checked point of the library searches a range holding the root its author’s range finds', () => {
   // The same document with its wiring taken away searches every solved param in its author's
   // range alone, as the engine did before the wiring gave it a range. Wherever that search lands
   // at a checked point, the range the wired document searches there must hold the landing: a bound
   // the wire can cross would be the wiring claiming the circuit cannot go where it does go.
-  const unwired = (doc: SheetDoc): SheetDoc => {
-    const strip = (d: SheetDoc): SheetDoc => {
-      const { nodes: _n, levels: _l, elements: _e, ports: _p, analyses: _a, ...rest } = asRead(d);
-      return {
-        ...rest,
-        ...(d.blocks
-          ? {
-              blocks: d.blocks.map((b) => {
-                const { nodes: _bn, ports: _bp, ...kept } = b;
-                return kept.doc ? { ...kept, doc: strip(kept.doc) } : kept;
-              }),
-            }
-          : {}),
-      };
-    };
-    return { ...strip(doc), nodes: 'none' };
-  };
   const tt = { corner: 'tt', temp: 27 };
   const ss = { corner: 'ss', temp: -40 };
   const [device] = groupDevices([

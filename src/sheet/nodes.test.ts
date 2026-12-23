@@ -1281,9 +1281,7 @@ describe('the format contract', () => {
   it('refuses the earlier gate wiring in either format, as a key it names with the migration', () => {
     const fix =
       'block "b": "wiring" is not read in any format — a block\'s device names the nodes it sits on under ' +
-      '"nodes" in format version 2; a script can draft the nodes from the givens with proposeWiring ' +
-      'and write them into a format-version-2 copy with applyWiringProposal (see "Scripting the ' +
-      'core" in the README)';
+      '"nodes" in format version 2';
     for (const version of [{}, { formatVersion: 2 }]) {
       const doc = {
         ...plainDoc,
@@ -1506,9 +1504,6 @@ describe('the mandatory wiring rule', () => {
     expect(refusal.severity).toBe('error');
     expect(refusal.message).toContain("this sheet names no wiring for this sheet's own device");
     expect(refusal.message).toContain('wiring needs "formatVersion": 2');
-    // The app has no control that drafts wiring: the message names the functions a script calls.
-    expect(refusal.message).toContain('with proposeWiring');
-    expect(refusal.message).toContain('with applyWiringProposal');
     expect(wiringRefusal({ ...sized, formatVersion: 2, nodes: 'none' })).toEqual([]);
     expect(
       wiringRefusal({ ...sized, formatVersion: 2, nodes: { d: 'x', g: 'y', s: 'gnd', b: 'gnd' } }),
