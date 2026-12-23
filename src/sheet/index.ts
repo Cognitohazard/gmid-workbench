@@ -115,13 +115,12 @@ export { configEligibility, levelEligibility, validateSheet } from './validate';
 export { inWordsOfCause, tellsFinding } from './items';
 export { unitsNotCheckedText } from './units';
 // The netlist's public surface: the format contract, the structural diode, the refusal, and the
-// constants the DC wiring walk reports against. The walk itself runs inside every
+// constants the wiring check reports against. The check itself runs inside every
 // evaluation (see SheetResult.nodes).
+export { CLOSURE_NOTE, NO_ANSWER_NOTE } from './wiring';
 export {
-  CLOSURE_NOTE,
   KCL_TOL_REL,
   NODE_TOL,
-  NO_ANSWER_NOTE,
   carriedBlockWiring,
   carriedConvention,
   carriedDocWiring,
@@ -141,7 +140,6 @@ export * from './describe';
 export * from './sensitivity';
 export * from './properties';
 export * from './examples';
-export * from './propose';
 export * from './spice';
 export * from './axisreads';
 

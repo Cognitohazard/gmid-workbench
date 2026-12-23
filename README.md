@@ -358,27 +358,10 @@ wiring (no `formatVersion`) is still read, but a transistor in it is refused unt
 the nodes it sits on, and a solved param with no range is refused until it states one. Running it
 lists exactly what is missing, ahead of anything that follows from it.
 
-The core drafts the wiring from the givens — a draft to correct, since the earlier format never
-said which node a terminal sits on: only a diode connection is certain, and every other join is
-inferred from two terminals written at the same voltage. Resolve a sheet that includes others by
-reference first, so the draft covers its children:
-
-```js
-import {
-  applyWiringProposal,
-  formatWiringProposal,
-  proposeWiring,
-  resolvedSheet,
-} from './dist/index.js';
-
-const tree = resolvedSheet(oldSheet, refs).doc;
-const proposal = proposeWiring(tree);
-console.log(formatWiringProposal(proposal)); // each node marked certain, inferred or unknown
-const copy = applyWiringProposal(tree, proposal); // format version 2; the input is untouched
-```
-
-The copy holds every child inline; to keep a child in its own file, write each block's `doc` back
-to the file its `ref` names.
+Add `"formatVersion": 2`, and write the nodes of each transistor. The `nodes` of a sheet or of a
+block name them, and `levels` gives each node voltage that the designer imposes. A node that only
+one terminal names needs a voltage in `levels`, or a place in `ports`. The
+[sheet format reference](docs/sheet-format.md#wiring-nodes-levels) describes these keys.
 
 ### Breaking changes for core callers
 
@@ -416,6 +399,8 @@ needs to know:
   `elements` and `ports`. A sized device names the nodes it sits on, or the sheet declares
   `"nodes": "none"`; a sheet in the earlier format with a sized device is refused. A block's
   earlier gate `wiring` is read by no format.
+- **The core drafts no wiring.** `proposeWiring`, `applyWiringProposal` and `formatWiringProposal`
+  are removed. Write the nodes of an earlier sheet by hand.
 - **A parent of a child with its own wiring states wiring too.** A sheet that composes a child
   stating its own wiring maps every port the child declares through the block's `ports` (an empty
   map for none).
@@ -436,8 +421,17 @@ needs to know:
 - **The noise over a band needs the slope of the flicker noise.** `noise_rms`, and `integratedNoise`
   of the core, take the slope as their fifth argument. A call with four arguments gives no number and
   says what to add. Add `ef` of the device whose corner the call reads, for example `M1__ef`.
+- **A device of a circuit is calculated at the voltages of its nodes.** Its `vds`, `vsb` and `vgs` are
+  differences of node voltages, and `bias` in its sizing report holds them. A voltage that the givens
+  state is compared with the nodes where another statement gives the node. The sizes then follow the
+  nodes, and the wiring check raises a difference, or a voltage that gives no number. Where the givens
+  state no `vsb`, the device is read at the one of its nodes, so `assumed` does not list `vsb`.
+  - `terminals` of a result and of a block report, and the type `DevicePoint`, are gone. Read `bias`,
+    `vgs` and `id` of `sizing`.
+  - `runCaveats` takes the result alone.
 - **A block whose inputs failed is not evaluated.** When a block's override does not resolve, the
-  block reports no sizing and no checks instead of a design sized on its own defaults. A finding
+  block reports no sizing and no checks instead of a design sized on its own defaults. The exception
+  is a voltage of a device that its nodes give. A finding
   that follows from a block whose outputs were withheld is not listed. The block's own finding is,
   and one `sheet-follow-on` info line for each failed item says how many values, requirements and
   transistors wait on it. The item of each says what it waits on. A finding that validation and

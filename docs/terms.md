@@ -81,8 +81,8 @@ writes `"role": "choice"`. See [Parameters](sheet-format.md#parameters).
 ## Circuit sheet
 
 A circuit sheet is a sheet that names the nodes of each sized device, so it has a netlist. The
-engine checks the netlist after sizing and takes the physical range of each node voltage from it.
-See [Circuit sheets and equation-only
+engine calculates each device at the voltages of its nodes, and takes the physical range of each node
+voltage from the netlist. See [Circuit sheets and equation-only
 sheets](sheet-format.md#circuit-sheets-and-equation-only-sheets).
 
 ## Closure error
@@ -546,8 +546,8 @@ sizes a device outside it. See [Three ranges](sheet-format.md#three-ranges).
 
 ## Tainted node
 
-A tainted node is a node that an imposed voltage reaches only through a block of the netlist that
-does not close. The wiring check gives it no voltage. See
+A tainted node is a node whose voltage follows from a statement on a block of the netlist that does not
+close. The report of the wiring check gives no voltage for it. See
 [What the check reports](sheet-format.md#what-the-check-reports).
 
 ## Undetermined
@@ -577,6 +577,6 @@ failed items, nearest first. The screen shows it as `not calculated`, and the st
 ## Wiring
 
 The wiring of a sheet is its netlist. It names the node of each device terminal and the node
-voltages that the sheet holds. The engine checks it after sizing.
+voltages that the sheet holds. The voltages of each device are differences of its node voltages.
 The sheet file writes `nodes` and `levels`, in format version 2. See
 [Wiring](sheet-format.md#wiring-nodes-levels).

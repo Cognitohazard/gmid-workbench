@@ -27,7 +27,7 @@ import {
 } from './tablecheck';
 import { CONSTANTS } from '../constants';
 import type { DeviceTable } from '../types';
-import { DEVICE_NAMES, sheetScalars, type SizingReport } from './types';
+import { DEVICE_NAMES, isConstantName, sheetScalars, type SizingReport } from './types';
 import type { TransistorLine } from './lines';
 import { type StructureRelation, type StructureUnknown } from './structure';
 
@@ -107,17 +107,10 @@ export type ProofDirection =
     }
   | { readonly shown: false; readonly reason: ProofReason };
 
-/** One level of the sheet tree at the two ends of a search: what each end's evaluation holds for
- *  it, the table its device is sized on, and the line its device is read with. */
+/** The device of one level of the sheet tree: how each evaluation sized it, in the order of
+ *  `WalkInput.values`, the table it is sized on, and the line it is read with. */
 export interface ProofLevel {
-  readonly values: readonly [Readonly<Record<string, number>>, Readonly<Record<string, number>>];
-  readonly sizing: readonly [SizingReport | undefined, SizingReport | undefined];
-  /** The same level at other evaluations inside the stretch walked. A value the walk takes for a
-   *  constant must read the same there as at the two ends. */
-  readonly more?: readonly {
-    readonly values: Readonly<Record<string, number>>;
-    readonly sizing: SizingReport | undefined;
-  }[];
+  readonly sizing: readonly (SizingReport | undefined)[];
   readonly table?: DeviceTable;
   readonly line?: TransistorLine;
 }
@@ -130,6 +123,10 @@ export interface WalkInput {
   readonly unknown: string;
   /** The level at `path` (`''`, `in.`), or undefined where an end does not hold it. */
   readonly level: (path: string) => ProofLevel | undefined;
+  /** The value of an unknown (a graph id) at the low end and at the high end, and then at each other
+   *  evaluation inside the stretch walked. A value the walk takes for a constant must read the same
+   *  at all of them. */
+  readonly values: (id: string) => readonly (number | undefined)[];
   /** Other solved params of the node that move between the two ends, by graph id, each with the
    *  way it moves as the unknown rises. Every other solved param is held where it was found. */
   readonly moving?: ReadonlyMap<string, Shown>;
@@ -221,10 +218,7 @@ export function walkRelation(inp: WalkInput): WalkResult {
       case 'value':
         // A typed value is the same at both ends; one that is not was set by something the graph
         // does not see, and is not followed.
-        return level &&
-          [level.values[1], ...(level.more ?? []).map((m) => m.values)].some(
-            (v) => v[own] !== level.values[0][own],
-          )
+        return inp.values(id).some((v, _, [first]) => v !== first)
           ? notShown({ kind: 'unknown-name', name })
           : CONSTANT;
       case 'default':
@@ -243,45 +237,36 @@ export function walkRelation(inp: WalkInput): WalkResult {
    *  see, so it is not followed. */
   const settled = (
     d: Direction<ProofReason>,
-    ends: readonly [number, number],
+    values: readonly number[],
     name: string,
-    more: readonly number[] = [],
   ): Direction<ProofReason> =>
     d.shown &&
     d.way === 'constant' &&
-    [ends[1], ...more].some((v) => v !== ends[0] && !(Number.isNaN(v) && Number.isNaN(ends[0])))
+    values.some((v, _, [first]) => v !== first && !(Number.isNaN(v) && Number.isNaN(first)))
       ? notShown({ kind: 'unknown-name', name })
       : d;
 
   const expression = (rel: StructureRelation): Direction<ProofReason> => {
     if (rel.expr === undefined) return notShown({ kind: 'cycle', name: rel.about });
-    const level = inp.level(rel.at ?? rel.level);
-    if (!level) return notShown({ kind: 'block-search', name: rel.about });
-    const valueIn = (values: Readonly<Record<string, number>>, n: string): number => {
-      const v = values[n];
-      if (v !== undefined) return v;
-      return Object.prototype.hasOwnProperty.call(CONSTANTS, n) ? CONSTANTS[n] : NaN;
-    };
-    const endOf = (n: string, e: 0 | 1): number => valueIn(level.values[e], n);
     const names: Record<string, { dir: Direction<ProofReason>; ends: [number, number] }> = {};
-    const scalars = level.table ? sheetScalars(level.table.meta) : {};
     for (const n of namesOf(rel.expr)) {
       const bound = rel.binds?.[n];
-      const ends: [number, number] = [endOf(n, 0), endOf(n, 1)];
+      if (bound !== undefined) {
+        const values = inp.values(bound).map((v) => v ?? NaN);
+        names[n] = { dir: settled(walk(bound), values, n), ends: [values[0], values[1]] };
+        continue;
+      }
       // A name the graph does not bind is constant only where the engine reads it so: a constant,
-      // or a scalar of the table, the same at both ends. Anything else (a column the table passes
-      // through, a name the sizing writes) is not followed.
+      // or a scalar of the table. Anything else (a column the table passes through, a name the
+      // sizing writes) is not followed.
+      const scalar = rel.scalars?.[n] ?? { level: rel.at ?? rel.level, name: n };
+      const table = inp.level(scalar.level)?.table;
       const known =
-        Object.prototype.hasOwnProperty.call(CONSTANTS, n) ||
-        Object.prototype.hasOwnProperty.call(scalars, n);
+        (table && sheetScalars(table.meta)[scalar.name]) ??
+        (isConstantName(n) ? CONSTANTS[n] : undefined);
       names[n] = {
-        dir: settled(
-          bound ? walk(bound) : known ? CONSTANT : notShown({ kind: 'unknown-name', name: n }),
-          ends,
-          n,
-          (level.more ?? []).map((m) => valueIn(m.values, n)),
-        ),
-        ends,
+        dir: known === undefined ? notShown({ kind: 'unknown-name', name: n }) : CONSTANT,
+        ends: [known ?? NaN, known ?? NaN],
       };
     }
     return expressionDirection<ProofReason>(rel.expr, names);
@@ -303,45 +288,26 @@ export function walkRelation(inp: WalkInput): WalkResult {
         sizedFrom: from ?? 'other',
         moving: [],
       });
-    const sizedIn = (
-      k: string,
-      s: SizingReport | undefined,
-      values: Readonly<Record<string, number>>,
-    ): number =>
-      !s?.ok
-        ? NaN
-        : k === 'vgs' || k === 'id' || k === 'W' || k === 'L'
-          ? s[k]
-          : (values[k] ?? NaN);
-    const sized = (k: string, s: SizingReport, e: 0 | 1): number => sizedIn(k, s, level.values[e]);
-    const more = level.more ?? [];
     const motion = (
       k: string,
-      a: number,
-      b: number,
-      also: readonly number[],
-    ): InputMotion<ProofReason> => ({
-      dir: settled(walk(`d:${P}${k}`), [a, b], `${P}${k}`, also),
-      ends: [a, b],
-    });
+      read: (s: SizingReport, i: number) => number | undefined,
+    ): InputMotion<ProofReason> => {
+      const values = level.sizing.map((s, i) => (s?.ok ? (read(s, i) ?? NaN) : NaN));
+      return {
+        dir: settled(walk(`d:${P}${k}`), values, `${P}${k}`),
+        ends: [values[0], values[1]],
+      };
+    };
     const given: Record<string, InputMotion<ProofReason>> = {};
     for (const k of from.split('+'))
-      given[k] = motion(
-        k,
-        sized(k, s0, 0),
-        sized(k, s1, 1),
-        more.map((m) => sizedIn(k, m.sizing, m.values)),
+      given[k] = motion(k, (s, i) =>
+        k === 'vgs' || k === 'id' || k === 'W' ? s[k] : inp.values(`d:${P}${k}`)[i],
       );
     const bias: Record<string, InputMotion<ProofReason>> = {};
     const axes = new Set([...Object.keys(s0.bias ?? {}), ...Object.keys(s1.bias ?? {})]);
     for (const a of axes) {
       if (line.diode === true && a === 'vds') continue;
-      bias[a] = motion(
-        a,
-        s0.bias?.[a] ?? NaN,
-        s1.bias?.[a] ?? NaN,
-        more.map((m) => (m.sizing?.ok ? (m.sizing.bias?.[a] ?? NaN) : NaN)),
-      );
+      bias[a] = motion(a, (s) => s.bias?.[a]);
     }
     const r = deviceDirection<ProofReason>(
       {
@@ -349,12 +315,7 @@ export function walkRelation(inp: WalkInput): WalkResult {
         table: level.table,
         sizedFrom: from,
         diode: line.diode === true,
-        L: motion(
-          'L',
-          s0.L,
-          s1.L,
-          more.map((m) => (m.sizing?.ok ? m.sizing.L : NaN)),
-        ),
+        L: motion('L', (s) => s.L),
         givens: given,
         bias,
       },

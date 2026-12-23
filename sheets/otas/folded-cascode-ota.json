@@ -1,6 +1,6 @@
 {
   "title": "Folded cascode OTA",
-  "description": "A single-ended folded cascode, drawn at rest: the input pair steers current into two folding nodes, and a cascoded branch on each side carries what is left of each folding source's current down to a cascoded NMOS current mirror, whose output side is the high-impedance output. The feedback the application closes around it holds the output at $V_{out,dc}$, and the two inputs sit apart by whatever offset that takes. The mirror is the low-voltage kind: its two devices share a gate, and that gate is the diode side's output node — where the diode side's PMOS and NMOS cascodes meet — so that node sits one mirror $V_{GS}$ above ground while the output sits at $V_{out,dc}$. The two sides therefore do not sit at the same voltages, and every device below the tail is drawn on its own side. It is the branch-current bookkeeping showcase. The tail is drawn the way the circuit sets it: only the bias reference is programmed, with $I_{tail}$; the tail device shares its gate and width and delivers the programmed current less the mirror's drain-voltage error, and the pair's two transistors are one width, each carrying its own share of what the tail delivers. The folding current sources are mirror outputs of a PMOS bias line derived from the same reference, as one reference programs a whole chip's bias: an NMOS mirror output on the reference's gate node, $K_p$ times its width, sinks its current from a diode-connected PMOS, and the output side's folding source sits on that diode's gate at $K_b$ times its width. The PMOS gate node's voltage is solved, by a one-unknown search on that voltage, so that the NMOS device's drain voltage is the diode's, the one current both carry. The folding source's current, about $K_b K_p I_{tail}$, is read from the table at its own drain voltage, and its partner on the diode side shares its gate and width, so its current is read the same way at its own. On each side the cascoded branch carries the fold current, the folding source's current less the pair transistor's: on the output side that is $I_{fold}$; on the diode side it is what the mirror's diode side carries, and the mirror's output side shares its gate and width, so what it pulls from the output is read from the table at its own drain voltage. The share is solved by a design constraint so that the currents at the output node balance, and the difference between the two pair transistors' gate-source voltages is reported as the systematic offset. The fold current is a real design choice, set by the two ratios: it must be at least the input device's current, so that when slewing steers the whole tail current into one folding node the branch there never starves, but the folding current sources add input-referred noise, so more fold current trades noise for slew headroom. Gain is the pair's transconductance times the folded-cascode output resistance, read on the output side; unlike the telescopic it separates the input CM range from the output swing, at the cost of the extra branch current and its noise. The stack is parameterized by its NODES: the tail node is solved by a design constraint so the produced $CM_{in}$ equals $CM_{dc}$; the gates of the cascodes are bias lines both sides share, each a diode-connected device at a low inversion level carrying its own programmed current — an NMOS one strong-inversion $V_{GS}$ above ground for the NMOS cascodes, a PMOS one the same below the supply for the PMOS cascodes. The output side's folding node $V_{fold}$ and mirror-drain node $V_c$ are solved under those gates by design constraints, and so are the diode side's two nodes, so wherever the design is held the nodes move with the devices; the choices that place them are the bias diodes' inversion levels. Every bias gate is drawn, so the only ports are the two input gates, which the application drives. Every device $V_{DS}$ is a subtraction between adjacent nodes and every source-above-bulk device carries its true body bias, so the drops close each branch by construction.",
+  "description": "A single-ended folded cascode, drawn at rest: the input pair steers current into two folding nodes, and a cascoded branch on each side carries what is left of each folding source's current down to a cascoded NMOS current mirror, whose output side is the high-impedance output. The feedback the application closes around it holds the output at $V_{out,dc}$, and the two inputs sit apart by whatever offset that takes. The mirror is the low-voltage kind: its two devices share a gate, and that gate is the diode side's output node — where the diode side's PMOS and NMOS cascodes meet — so that node sits one mirror $V_{GS}$ above ground while the output sits at $V_{out,dc}$. The two sides therefore do not sit at the same voltages, and every device below the tail is drawn on its own side. It is the branch-current bookkeeping showcase. The tail is drawn the way the circuit sets it: only the bias reference is programmed, with $I_{tail}$; the tail device shares its gate and width and delivers the programmed current less the mirror's drain-voltage error, and the pair's two transistors are one width, each carrying its own share of what the tail delivers. The folding current sources are mirror outputs of a PMOS bias line derived from the same reference, as one reference programs a whole chip's bias: an NMOS mirror output on the reference's gate node, $K_p$ times its width, sinks its current from a diode-connected PMOS, and the output side's folding source sits on that diode's gate at $K_b$ times its width. The PMOS gate node's voltage is solved, by a one-unknown search on that voltage, so that the NMOS device's drain voltage is the diode's, the one current both carry. The folding source's current, about $K_b K_p I_{tail}$, is read from the table at its own drain voltage, and its partner on the diode side shares its gate and width, so its current is read the same way at its own. On each side the cascoded branch carries the fold current, the folding source's current less the pair transistor's: on the output side that is $I_{fold}$; on the diode side it is what the mirror's diode side carries, and the mirror's output side shares its gate and width, so what it pulls from the output is read from the table at its own drain voltage. The share is solved by a design constraint so that the currents at the output node balance, and the difference between the two pair transistors' gate-source voltages is reported as the systematic offset. The fold current is a real design choice, set by the two ratios: it must be at least the input device's current, so that when slewing steers the whole tail current into one folding node the branch there never starves, but the folding current sources add input-referred noise, so more fold current trades noise for slew headroom. Gain is the part of the pair's transconductance that passes the folding node times the folded-cascode output resistance, read on the output side; unlike the telescopic it separates the input CM range from the output swing, at the cost of the extra branch current and its noise. The stack is parameterized by its NODES: the tail node is solved by a design constraint so the produced $CM_{in}$ equals $CM_{dc}$; the gates of the cascodes are bias lines both sides share, each a diode-connected device at a low inversion level carrying its own programmed current — an NMOS one strong-inversion $V_{GS}$ above ground for the NMOS cascodes, a PMOS one the same below the supply for the PMOS cascodes. The output side's folding node $V_{fold}$ and mirror-drain node $V_c$ are solved under those gates by design constraints, and so are the diode side's two nodes, so wherever the design is held the nodes move with the devices; the choices that place them are the bias diodes' inversion levels. Every bias gate is drawn, so the only ports are the two input gates, which the application drives. Every device $V_{DS}$ is a subtraction between adjacent nodes and every source-above-bulk device carries its true body bias, so the drops close each branch by construction.",
   "polarity": "n",
   "params": [
     {
@@ -240,7 +240,7 @@
     {
       "name": "gm_id_cbn",
       "label": "gm/ID of cbn",
-      "value": 3.6,
+      "value": 3.3,
       "min": 2.5,
       "max": 12,
       "unit": "1/V",
@@ -248,9 +248,19 @@
       "note": "inversion level of the NMOS cascode bias diode. Its gate-source voltage is the NMOS cascodes' gate, so a lower gm/ID raises the gate and V_c under it, which gives the mirror more drain voltage and the output less swing"
     },
     {
+      "name": "L_cbn",
+      "label": "L of cbn",
+      "value": 2e-6,
+      "min": 0.18e-6,
+      "max": 2e-6,
+      "unit": "m",
+      "role": "choice",
+      "note": "length of the NMOS cascode bias diode. At a strong-inversion level a small current needs little width, and a long channel makes the diode wide enough to draw"
+    },
+    {
       "name": "I_cbn",
       "label": "current of cbn",
-      "value": 5e-6,
+      "value": 10e-6,
       "unit": "A",
       "role": "choice",
       "note": "the current the NMOS cascode bias diode is programmed to. A diode at a given inversion level sits at one gate-source voltage whatever its current, so this sets only its width",
@@ -259,12 +269,22 @@
     {
       "name": "gm_id_cbp",
       "label": "gm/ID of cbp",
-      "value": 3,
+      "value": 3.3,
       "min": 2.5,
       "max": 12,
       "unit": "1/V",
       "role": "choice",
-      "note": "inversion level of the PMOS cascode bias diode. Its drop below the supply is the PMOS cascodes' gate, so a lower gm/ID lowers the gate and raises V_fold above it, which gives the pair more drain voltage and the folding sources less"
+      "note": "inversion level of the PMOS cascode bias diode. Its drop below the supply is the PMOS cascodes' gate, so a lower gm/ID lowers the gate and V_fold with it, which gives the folding sources more drain voltage and the pair less"
+    },
+    {
+      "name": "L_cbp",
+      "label": "L of cbp",
+      "value": 2e-6,
+      "min": 0.18e-6,
+      "max": 2e-6,
+      "unit": "m",
+      "role": "choice",
+      "note": "length of the PMOS cascode bias diode. At a strong-inversion level a small current needs little width, and a long channel makes the diode wide enough to draw"
     },
     {
       "name": "I_cbp",
@@ -365,13 +385,13 @@
     {
       "name": "cbn",
       "ref": "mirrors-bias/nmos-bias-reference",
-      "params": { "I_ref": "I_cbn", "L_ref": "L_casc", "gm_id_ref": "gm_id_cbn" },
+      "params": { "I_ref": "I_cbn", "L_ref": "L_cbn", "gm_id_ref": "gm_id_cbn" },
       "ports": { "vdd": "vdd", "vb": "vcn" }
     },
     {
       "name": "cbp",
       "ref": "mirrors-bias/pmos-bias-reference",
-      "params": { "VDD": "VDD", "I_ref": "I_cbp", "L_ref": "L_casc", "gm_id_ref": "gm_id_cbp" },
+      "params": { "VDD": "VDD", "I_ref": "I_cbp", "L_ref": "L_cbp", "gm_id_ref": "gm_id_cbp" },
       "ports": { "vdd": "vdd", "vb": "vcp" }
     },
     {
@@ -943,13 +963,25 @@
       "name": "gm_pair",
       "expr": "(inr__gm*nmir__gm/nmir_r__gm + in__gm)/2",
       "unit": "S",
-      "note": "the pair's transconductance into the output node. Each pair transistor turns half the differential input into current, which its folding branch carries on unchanged: the diode-side half reaches the output through the bottom mirror, whose current gain is its output device's $g_m$ over its diode device's, and the output-side half arrives directly. It is either transistor's own $g_m$ where the two sides sit at the same voltages"
+      "note": "the pair's transconductance, before the cascode nodes take their share. Each pair transistor turns half the differential input into current, which goes into its folding node: the diode-side half reaches the output through the bottom mirror, whose current gain is its output device's $g_m$ over its diode device's, and the output-side half arrives directly. It is either transistor's own $g_m$ where the two sides sit at the same voltages"
     },
     {
       "name": "R_fold",
       "expr": "1/(pcs__gds + in__gds)",
       "unit": "ohm",
       "note": "the resistance under the output side's PMOS cascode: the folding current source's ro in parallel with the output-side pair transistor's, whose drain is on the same folding node"
+    },
+    {
+      "name": "k_fold",
+      "expr": "(pcasc__gm + pcasc__gmb + 1/pcasc__ro)/(pcasc__gm + pcasc__gmb + 1/pcasc__ro + 1/R_fold)",
+      "unit": "1",
+      "note": "the share of the pair's signal current that the PMOS cascode takes at the folding node. The current divides between the conductance into the cascode's source, gm + gmb + 1/ro, and 1/R_fold, the gds of the folding source and of the pair transistor. The diode side loses about the same share at its own folding node"
+    },
+    {
+      "name": "Gm_out",
+      "expr": "k_fold*gm_pair",
+      "unit": "S",
+      "note": "output transconductance: the part of the pair's signal current that reaches the output. The bottom mirror takes no further share. Its diode device's own gds raises the shared gate by as much as the output device's gds takes under its cascode"
     },
     {
       "name": "Rout_p",
@@ -964,6 +996,12 @@
       "note": "NMOS side, in the same form: the output-side NMOS cascode's ro times one plus its gm + gmb times the mirror output device's ro, plus that ro. The cascode's source is the mirror's drain, above its grounded bulk"
     },
     {
+      "name": "k_c",
+      "expr": "(ncasc__gm + ncasc__gmb + 1/ncasc__ro)/(ncasc__gm + ncasc__gmb + 1/ncasc__ro + 1/nmir__ro)",
+      "unit": "1",
+      "note": "the share of the bottom mirror's noise current that the NMOS cascode takes at its source. The rest returns through the gds of the mirror's output device"
+    },
+    {
       "name": "Rout",
       "expr": "par(Rout_p, Rout_n)",
       "unit": "ohm",
@@ -971,11 +1009,16 @@
     },
     {
       "name": "Av",
-      "expr": "gm_pair*Rout",
+      "expr": "Gm_out*Rout",
       "unit": "V/V",
-      "note": "folded-cascode gain: the pair's transconductance into the output resistance, both sides of which are read at the output node"
+      "note": "folded-cascode gain: the transconductance that reaches the output into the output resistance, both sides of which are read at the output node"
     },
-    { "name": "GBW", "expr": "gm_pair/(2*pi*CL)", "unit": "Hz" },
+    {
+      "name": "GBW",
+      "expr": "Gm_out/(2*pi*CL)",
+      "unit": "Hz",
+      "note": "the transconductance that reaches the output over 2π times the load. The drain capacitance of the output devices is left out"
+    },
     {
       "name": "SR",
       "expr": "tail__id/CL",
@@ -984,15 +1027,15 @@
     },
     {
       "name": "vn_in",
-      "expr": "sqrt(inr__vnth_m^2 + in__vnth_m^2 + ((pcs_r__vnth_m*pcs_r__gm*nmir__gm/nmir_r__gm)^2 + (pcs__vnth_m*pcs__gm)^2 + (nmir_r__vnth_m*nmir__gm)^2 + (nmir__vnth_m*nmir__gm)^2)/gm_pair^2)",
+      "expr": "sqrt(inr__vnth_m^2 + in__vnth_m^2 + ((pcs_r__vnth_m*pcs_r__gm*nmir__gm/nmir_r__gm)^2 + (pcs__vnth_m*pcs__gm)^2)/gm_pair^2 + (nmir_r__vnth_m^2 + nmir__vnth_m^2)*(k_c*nmir__gm/Gm_out)^2)",
       "unit": "V/sqrt(Hz)",
-      "note": "both pair transistors plus both folding sources and both mirror devices, each at its own density: a pair transistor's noise is in series with its own input; a folding source's or a mirror device's is a current at its folding node or at the output, referred back through the pair's transconductance. The diode side's two, its folding source and the mirror's diode device, reach the output through the bottom mirror, as the diode side's half of the signal does in gm_pair, so each is multiplied by the mirror's gain gm_nmir/gm_nmir_r (which leaves the diode device at gm_nmir). Each side is read separately because the two sides sit at different voltages; the folding sources are the price of the fold"
+      "note": "both pair transistors, both folding sources and both mirror devices, each at its own density. A pair transistor's noise is in series with its own input. A folding source's noise current enters the folding node beside the pair's signal and loses the same share there, so it is referred to the input through gm_pair. The diode side's source reaches the output through the bottom mirror, as that side's half of the signal does, so its current takes the mirror's gain gm_nmir/gm_nmir_r. A mirror device's noise current enters under the NMOS cascode, which passes the share k_c of it to the output, so it is referred to the input by k_c over Gm_out. Each side is read separately because the two sides sit at different voltages. The folding sources are the price of the fold"
     },
     {
       "name": "vos",
-      "expr": "sqrt((pelgrom_vos(avt, abeta, in__W, L_in, inr__gm/inr__id)^2 + pelgrom_vos(avt, abeta, in__W, L_in, in__gm/in__id)^2)/2 + (pelgrom_vos(avt, abeta, nmir_r__W, L_cs, gm_id_cs)*nmir_r__gm/gm_pair)^2 + (pelgrom_vos(avt, abeta, pcs__W, L_cs, pcs__gm/pcs__id)*pcs__gm/gm_pair)^2)",
+      "expr": "sqrt((pelgrom_vos(avt, abeta, in__W, L_in, inr__gm/inr__id)^2 + pelgrom_vos(avt, abeta, in__W, L_in, in__gm/in__id)^2)/2 + (pelgrom_vos(avt, abeta, nmir_r__W, L_cs, gm_id_cs)*k_c*nmir_r__gm/Gm_out)^2 + (pelgrom_vos(avt, abeta, pcs__W, L_cs, pcs__gm/pcs__id)*pcs__gm/gm_pair)^2)",
       "unit": "V",
-      "note": "random offset, 1 sigma: the input pair's offset plus the offsets of the output mirror and of the two folding sources, each referred through the pair's transconductance. Each pair transistor contributes half of a matched pair's variance at its own gm/ID — the two share a width but not a current. The mirror pair is read at its diode side, whose width the output side copies"
+      "note": "random offset, 1 sigma: the input pair's offset plus the offsets of the output mirror and of the two folding sources, each referred to the input along the path that its noise takes in vn_in. Each pair transistor contributes half of a matched pair's variance at its own gm/ID — the two share a width but not a current. The mirror pair is read at its diode side, whose width the output side copies"
     },
     {
       "name": "vos_sys",

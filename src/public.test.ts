@@ -26,7 +26,6 @@ const gain = 'gain-spec';
 
 const CALLS: Record<string, () => unknown> = {
   analyzeStructure: () => core.analyzeStructure(file, { refs: REFS, givensAt: (_path, g) => g }),
-  applyWiringProposal: () => core.applyWiringProposal(doc, core.proposeWiring(doc)),
   axisOrder: () => core.axisOrder(doc),
   bindDeclaredPolarity: () => core.bindDeclaredPolarity(doc, 'n', core.channelLookup(none, table)),
   checkDisplayUnit: () => core.checkDisplayUnit(doc, doc.checks[0]),
@@ -65,7 +64,6 @@ const CALLS: Record<string, () => unknown> = {
   paramLabelOf: () => core.paramLabelOf(doc, 'VDD'),
   pointProbe: () => core.pointProbe(file, device, [key], none, REFS, key),
   preflightCondition: () => core.preflightCondition(file, device, key, none, REFS),
-  proposeWiring: () => core.proposeWiring(doc),
   rangeEndNames: () => core.rangeEndNames(doc, res.rangeEnds ?? []),
   rangePoints: () => core.rangePoints(doc),
   requirementOf: () => core.requirementOf(doc, 'GBW_target'),
@@ -112,7 +110,7 @@ const CALLS: Record<string, () => unknown> = {
   choiceMap: () => core.choiceMap(['gm_id_in', 'L_in'], file, table, undefined, none, REFS),
   differenceTexts: () => core.differenceTexts(compared, doc),
   inWordsOfCause: () => core.inWordsOfCause(res.warnings[0], doc),
-  runCaveats: () => core.runCaveats(res, doc),
+  runCaveats: () => core.runCaveats(res),
   sameStructure: () => core.sameStructure(core.cloneDoc(doc), doc),
   structureOrigin: () => core.structureOrigin(doc),
   withVerdict: () => core.withVerdict(res.items, doc),

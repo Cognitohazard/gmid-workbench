@@ -140,7 +140,7 @@ ngspice-42; sky130A as built by open_pdks `c6d73a35`; tt corner, 27 °C; every s
 defaults (no range end, no other corner). All 37 library sheets that are circuits produced a deck
 and converged; the 8 that declare `"nodes": "none"` are not circuits and are not simulated. 413 of
 the 415 figures compared are within their band, and 36 sheets have every figure within band. Half of
-the figures compared as a ratio agree within 0.01 %, and nine in ten agree within 0.8 %.
+the figures compared as a ratio agree within 0.01 %, and nine in ten agree within 0.5 %.
 
 The switched-capacitor settling sheet is one of the sheets that are not circuits. Its feedback
 factor `beta` reads the gate capacitance of the input device that it sizes. A deck of that device
@@ -205,24 +205,31 @@ agrees within 0.5 % and `Rout` within 0.4 %.
 
 Within band but worth knowing:
 
-- **Gain and bandwidth hold the largest differences left.** The simulated gain is 4.4 % below the
-  sheet's on the two-stage OTA with cascode compensation, and 3.4 % below it on the current-mirror
-  OTA. The simulated `GBW` is 4.0 % low on the two-stage Miller OTA and 3.6 % low on the
-  current-mirror OTA. The gm and gds of every device agree within 0.6 %, except in the second stage
-  of the fully differential two-stage OTA. So most of what is left is in the formulas of the sheets,
-  and it is not traced further.
+- **Gain, bandwidth and noise agree within 0.8 % on every OTA**, with ideal boosters in the
+  gain-boosted one. An OTA sheet takes off the part of the signal current that returns through an
+  output conductance before it reaches the output, at a cascode's source or at a mirror's diode node.
+  Most of the difference left in `GBW` is the drain capacitance of the output devices, which adds to
+  the load in simulation and which those sheets leave out.
+- **`GBW` is the low-frequency gain times the −3 dB frequency, on the sheet and in simulation.** The
+  frequency where the gain reaches 1 also depends on the second pole and on any zero. On the
+  two-stage OTA with cascode compensation the gain reaches 1 at 6.39 MHz, above its `GBW` of
+  5.51 MHz, because the compensation makes a left-half-plane zero.
+- **The largest differences within a band are outside the gain of the OTAs.** The simulated
+  common-mode gain of the differential pair with a tail is 3.3 % low. On the cascode common-source
+  stage, `GBW` is 2.6 % low and the gain is 1.6 % low. The output resistance of the two feedback
+  followers is 2.0 % low.
 - **The fully differential two-stage OTA cannot hold its operating point with its common-mode gate
   pinned.** Its first-stage outputs are high-impedance nodes, set by the balance between the pair and
   a load whose gate (`vbp`) is pinned at the sheet's number. A small error in that level moves those
   nodes by 1.5 mV, and the second stage's current by 1.8 %. With an ideal common-mode loop on `vbp`
   (`[cmfb]`) those currents and voltages agree to the digits shown, and `vbp` settles within 0.1 mV
   of the sheet's value.
-- **Two levels the sheets solve sit outside the rails, and the simulation agrees with both.** The
-  cascode current mirror's reference stack needs 1.809 V under a 1.8 V supply, so its reference
-  current source would need −9 mV of headroom (the sheet's own `ref-stack-headroom` check says so);
-  the fully differential telescopic OTA's PMOS cascode bias puts its gate wire `vcp` at −52 mV, so
-  its current sink would sit below ground (its own `cbp.stack-fits` check fails). An ideal current
-  element goes there; a transistor would not.
+- **Two levels the sheets solve leave a current source almost no headroom or none, and the
+  simulation agrees with both.** The cascode current mirror's reference stack needs 1.792 V under a
+  1.8 V supply, so 8 mV is left for its reference current source. The fully differential telescopic
+  OTA's PMOS cascode bias puts its gate wire `vcp` at −52 mV, so its current sink would sit below
+  ground (its own `cbp.stack-fits` check fails). An ideal current element goes there; a transistor
+  would not.
 - **The source-degenerated common-source stage's `vn_in`** counts the degeneration
   resistor's noise as `4·k·T·R_s`, where the degenerated differential pair counts it with the factor
   ((gm + gmb)/gm)² that the body effect gives it.
@@ -340,28 +347,29 @@ directly, in one state, with nothing forced:
 | Input offset that holds `V_out_dc` (`vos_sys`)     | 4.768 mV           | 4.777 mV           | +0.2 %          |
 | Pair gm, output side / diode side                  | 107.62 / 107.15 µS | 107.56 / 107.12 µS | −0.1 % / 0.0 %  |
 | Pair gm/ID, output side / diode side               | 12.00 / 11.76      | 11.99 / 11.75      | 0.0 % / 0.0 %   |
-| Pair transconductance into the output (`gm_pair`)  | 106.61 µS          | 106.56 µS          | −0.1 %          |
+| Load mirror's current gain (`Ai`)                  | 0.9518             | 0.9517             | 0.0 %           |
+| Pair transconductance into the output (`gm_pair`)  | 104.80 µS          | 104.75 µS          | 0.0 %           |
 | Load VGS, both sides (`ldr__vgs`)                  | −1132.16 mV        | −1132.17 mV        | −0.01 mV        |
 | Load gm/ID, diode side / output side               | 8.00 / 8.01        | 8.00 / 8.01        | 0.0 %           |
 | Output gds, pair / load (`in__gds`, `ld__gds`)     | 1.3173 / 0.6708 µS | 1.3159 / 0.6709 µS | −0.1 % / 0.0 %  |
-| Low-frequency gain (`Av`)                          | 53.63              | 53.53              | −0.2 %          |
-| Output pole (`p_out`), the −3 dB frequency         | 158.20 kHz         | 155.58 kHz         | −1.7 %          |
-| Unity-gain frequency (`GBW`)                       | 8.484 MHz          | 8.326 MHz          | −1.9 %          |
-| Phase margin (`PM`)                                | 90.77°             | 90.70°             | −0.1°           |
+| Low-frequency gain (`Av`)                          | 53.57              | 53.53              | −0.1 %          |
+| Output pole (`p_out`), the −3 dB frequency         | 155.67 kHz         | 155.58 kHz         | −0.1 %          |
+| Unity-gain frequency (`GBW`)                       | 8.340 MHz          | 8.326 MHz          | −0.2 %          |
+| Phase margin (`PM`)                                | 90.76°             | 90.70°             | −0.1°           |
 | Input-referred thermal noise density (`vn_in`)     | 28.42 nV/√Hz       | 28.44 nV/√Hz       | +0.1 %          |
 
 Slew rate was not simulated; the sheet computes it as `tail__id/CL`, so it follows the
-tail current. The sheet puts the mirror pole `p_mir` at 818.9 MHz and its zero `z_mir` at
+tail current. The sheet puts the mirror pole `p_mir` at 777.2 MHz and its zero `z_mir` at
 twice that. The decks do not measure them by themselves. They measure only the phase that the
 loop loses at the unity-gain frequency, which includes them.
 
 Every current agrees within 0.01 %, every voltage and the offset within 0.01 mV, and every gm, gm/ID
-and output conductance within 0.1 %. The gain agrees within 0.2 %, the thermal noise within 0.1 %
-and the phase margin within 0.1°. The simulated output pole is 1.7 % below the sheet's, and the
-unity-gain frequency is 1.9 % below it for the same reason. The generated deck measures 511 kΩ at the
-output, where the sheet's `Rout` is 503 kΩ. The two output conductances give less than 0.1 points of
-that 1.7 % difference, and the rest is not traced. The thermal-noise row is read from the noise the
-tables store for each device, which is the simulator's own:
+and output conductance within 0.1 %. The gain, the output pole and the thermal noise agree within
+0.1 %, the unity-gain frequency within 0.2 % and the phase margin within 0.1°. The generated deck
+measures 511 kΩ at the output, as the sheet's `Rout` states. The mirror's current gain and the
+transconductance in the simulated column come from the equations of the sheet with the simulated gm
+and gds. The thermal-noise row is read from the noise the tables store for each device, which is the
+simulator's own:
 
 - **The thermal-noise figure agrees because it is the simulator's noise.** The simulated
   thermal floor is 28.44 nV/√Hz, flat from 1 Hz to beyond 10 MHz. It is read at 1 kHz as
@@ -401,7 +409,7 @@ tables store for each device, which is the simulator's own:
   simulated loop has lost 89.30° of phase. The output pole accounts for 88.93° of it. That is the
   arctangent of the simulated unity-gain frequency over the simulated −3 dB frequency. So 0.37° is
   left for the mirror node and everything else. The sheet's `PM` counts the output pole as
-  `atan(GBW/p_out)`, 88.93°, and the mirror doublet as 0.30°. The margin is above 90° because the
+  `atan(GBW/p_out)`, 88.93°, and the mirror doublet as 0.31°. The margin is above 90° because the
   DC gain is finite, so the output pole lags less than 90° at crossover.
 - **Interpolation is exact at the characterization width.** At the `nfet_width_op.cir`
   point the 1 µm device, scaled by its multiplier, matches the table lookup to 0.03 %
@@ -436,11 +444,12 @@ tables store for each device, which is the simulator's own:
 - **The 5T OTA meets its gain and bandwidth specs in simulation.** Gain is 53.5 against
   a target of 15, and the unity-gain frequency is 8.33 MHz against a target of 8 MHz.
   2π × 8.326 MHz × 2 pF is 104.6 µS of effective transconductance. The simulated pair
-  devices have 107.56 and 107.12 µS, and the mirror passes on the diode side's half of the
-  signal with a gain of 0.986 (71.85 µS over 72.90 µS), so the two halves give 106.56 µS,
-  the form the sheet's `gm_pair` takes; the effective figure is 1.8 % under it, and the rest
-  was not separated out. The sheet's `gm_pair` is
-  106.61 µS, so its `GBW` is 1.9 % above the simulated unity-gain frequency. The devices add only about 1 fF to the 2 pF load.
+  devices have 107.56 and 107.12 µS. The mirror passes on the diode side's half of the signal with a
+  gain of 0.952, which is 71.85 µS over the 75.50 µS at its diode node. The node carries the diode
+  device's gm of 72.90 µS and two output conductances, 0.58 µS of the diode device and 2.01 µS of
+  the pair device. The two halves then give 104.75 µS, 0.1 % above the effective figure. The
+  sheet's `gm_pair` is 104.80 µS, and its `GBW` is 0.2 % above the simulated unity-gain frequency.
+  The devices add only about 1 fF to the 2 pF load.
 - **Input-referred noise is two-sided.** The two pair devices contribute 17.25 and
   17.39 nV/√Hz of thermal noise at the input, and the two load devices 9.99 and
   10.42 nV/√Hz. All four together give 1.40× the density of one pair device and one

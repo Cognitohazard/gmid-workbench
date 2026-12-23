@@ -139,7 +139,7 @@ import {
 } from '../sheet/states';
 import { notCalculated, withFindings } from '../sheet/items';
 import { cornerCheckDoc, withNominalRange, type SizedHardware } from '../sheet/coverage';
-import { unwalkedReport } from '../sheet/nodes';
+import { unwalkedReport } from '../sheet/wiring';
 import {
   evaluateLines,
   inheritedPolarityWarnings,

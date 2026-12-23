@@ -35,28 +35,18 @@ import {
   isTyped,
   loopOf,
 } from './depends';
-import {
-  treeOf,
-  type Level,
-  type SheetTree,
-  partsOf,
-  reach,
-  relationsOf,
-  type StructureRelation,
-} from './structure';
+import { treeOf, type Level, type SheetTree, partsOf, reach } from './structure';
 import { unitProblems } from './units';
 import {
   blockWires,
   composedWiringProblems,
-  deviceGateWires,
-  flattened,
   formatOf,
   formatProblems,
   nodesProblems,
-  resistorsWithoutDcCurrent,
   structuralDiode,
   wiringRefusal,
 } from './nodes';
+import { flattened, gateNodesOf, resistorsWithoutDcCurrent } from './flat';
 import { balancedBy, idealBiasOf, isLine, linesOf, solvedRelation } from './lines';
 import {
   BIAS_AXES,
@@ -522,22 +512,17 @@ export function levelEligibility(
  */
 function levelReasons(tree: SheetTree, path: string, expr: string): LevelRefusal[] {
   const isAnalysis = analysesOf(tree);
-  const relations = relationsOf(tree.graph);
-  const passed = (id: string): StructureRelation | undefined => {
-    const x = relations.get(id);
-    return x?.kind === 'override' ? x : undefined;
-  };
   const unknown = (names: readonly string[]): LevelRefusal[] =>
     names.map((name) => ({ reason: isAnalysis(name) ? 'analysis' : 'unresolved', name }));
   const reasonsOf = (id: string): LevelRefusal[] => {
     const { kind, path: at, name } = partsOf(id);
     if (kind === 'equation') return [{ reason: 'equation', name: at + name }];
     if (kind === 'device') return [{ reason: 'device', device: blockPath(at) }];
-    const loop = tree.graph.cycles.find((c) => c.includes(id) && c.every(passed));
-    if (passed(id))
-      return loop
-        ? [{ reason: 'cycle', via: loopOf(tree, loop) }]
-        : unknown(passed(id)?.unplaced ?? []);
+    const passed = tree.passed(id);
+    if (passed) {
+      const loop = tree.graph.cycles.find((c) => c.includes(id) && c.every((x) => tree.passed(x)));
+      return loop ? [{ reason: 'cycle', via: loopOf(tree, loop) }] : unknown(passed.unplaced);
+    }
     // What a solved param's relation reads is read under the name, not by the level: the param's
     // class already says what it is.
     const lv = tree.levels.get(at) as Level;
@@ -552,7 +537,7 @@ function levelReasons(tree: SheetTree, path: string, expr: string): LevelRefusal
   };
   const reasons = namesOf(expr).flatMap((name) => {
     const { ids, unplaced } = tree.reads(name, path, false);
-    const read = reach(ids, (id) => Object.values(passed(id)?.binds ?? {}));
+    const read = reach(ids, (id) => Object.values(tree.passed(id)?.binds ?? {}));
     return [...unknown(unplaced), ...[...read].flatMap(reasonsOf)];
   });
   return [...new Map(reasons.map((r) => [JSON.stringify(r), r])).values()];
@@ -667,7 +652,7 @@ function treeNodesProblems(doc: SheetDoc): QAWarning[] {
           // one operating point, so one gate voltage holds them all) — as this sheet names them,
           // through the port map of a child that wires itself.
           const who = deviceName(verdict.device);
-          const gates = deviceGateWires(linesOf(sheet), verdict.device) ?? [];
+          const gates = gateNodesOf(treeOf(linesOf(sheet)).levels.values(), verdict.device) ?? [];
           if (!gates.includes(w))
             found.push({
               rule: 'sheet-nodes',
@@ -1034,7 +1019,7 @@ const NOISE_FIGURES = ['svth_m', 'vnth_m', 'svth', 'vnth'] as const;
 
 /**
  * A sheet that sizes a device and declares no channel type (or one that is neither n nor p) has
- * that device read as n-channel: the DC walk runs its current in at the drain and reads its
+ * that device read as n-channel: the check of the wiring runs its current in at the drain and reads its
  * voltages with the n signs, and a child naming no device is compared with its parent's table as
  * n. Said, never silent: an information finding where the key is absent, a warning where it is
  * present and unreadable. A sheet with no device of its own reads its polarity nowhere.
@@ -1138,7 +1123,9 @@ const duplicateProblems = (doc: SheetDoc): QAWarning[] =>
 /** The params' own problems: each param on its own, then the solved params' structure. */
 function paramProblems(doc: SheetDoc, open: ReadonlySet<SheetVar>): QAWarning[] {
   const out: QAWarning[] = [];
-  const { unread } = structureGates(treeOf(linesOf(doc)).graph);
+  const unread = doc.params.some(engineSolved)
+    ? structureGates(treeOf(linesOf(doc)).graph).unread
+    : undefined;
   for (const p of doc.params) {
     // A choice with no value found for it is not a number (withFound): evaluation says so.
     if (!Number.isFinite(p.value) && !(finds(p) && Number.isNaN(p.value))) {
@@ -1216,7 +1203,7 @@ function paramProblems(doc: SheetDoc, open: ReadonlySet<SheetVar>): QAWarning[] 
     }
     // A relation that never reads its own param cannot single it out: whatever it reads is the
     // same at every value of the param, so a search would land on `min` and call it found.
-    if (unread.has(p.name))
+    if (unread?.has(p.name))
       out.push({
         rule: 'sheet-param',
         severity: 'error',

@@ -25,6 +25,36 @@ import {
 
 const SCREENS = 'e2e/__screens__';
 
+/** One device in no circuit. The sheet states no body bias, so the device is sized at the default,
+ *  with the source at the body, and the result records that default as assumed. */
+const DEFAULT_BODY_BIAS = {
+  title: 'One device in no circuit',
+  polarity: 'n',
+  formatVersion: 2,
+  nodes: 'none',
+  params: [
+    { name: 'L_d', value: 5e-7, unit: 'm' },
+    { name: 'I_d', value: 1e-5, unit: 'A' },
+    { name: 'gm_id_d', value: 12, unit: '1/V' },
+    { name: 'V_ds', value: 0.6, unit: 'V', class: 'independent' },
+  ],
+  givens: { L: 'L_d', id: 'I_d', gm_id: 'gm_id_d', vds: 'V_ds' },
+  equations: [
+    { name: 'A0', expr: 'gm/gds' },
+    { name: 'f_t', expr: 'gm/(2*pi*cgg)', unit: 'Hz' },
+  ],
+  checks: [{ id: 'gain', kind: 'spec', lhs: 'A0', op: '>=', rhs: '1' }],
+};
+
+/** Imports a sheet document from a file, as the Load button does. */
+async function importSheet(page: Page, doc: object): Promise<void> {
+  await page.locator('.load input[type=file]').setInputFiles({
+    name: 'sheet.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(doc)),
+  });
+}
+
 test('design sheet: add, evaluate to a mix of pass/fail, recompute on edit, persist', async ({
   page,
 }) => {
@@ -453,7 +483,8 @@ test('design sheet: a table that lacks a sweep the sheet uses refuses the device
 
   // A device whose givens leave the body bias out is sized at the default the table was taken
   // at, and the bias is marked as assumed, as it is on a table that sweeps it.
-  await pickSheet(sp, 'Gm-C filter pole');
+  await importSheet(page, DEFAULT_BODY_BIAS);
+  await pickSheet(sp, DEFAULT_BODY_BIAS.title);
   await expect(sp.locator('.sbindrow .bind')).toContainText(/^W [\d.]+\u00a0[pnµm]?m · /);
   await expect(sp.locator('.sbindrow .sbias')).toContainText(/vsb 0\s*V\?/);
 
@@ -2456,12 +2487,13 @@ test('copy results: the pasted numbers carry the verdict and what they rest on',
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   // Its device leaves the body bias to the default, which the result records as assumed.
-  await pickSheet(sp, 'Gm-C filter pole');
+  await importSheet(page, DEFAULT_BODY_BIAS);
+  await pickSheet(sp, DEFAULT_BODY_BIAS.title);
   await expect(sp.locator('.sbindrow .bind')).toContainText(/^W [\d.]+\u00a0[pnµm]?m · /);
   await copyResults(sp);
   const text = await page.evaluate(() => navigator.clipboard.readText());
   const lines = text.split('\n');
-  expect(lines[0]).toBe('# Gm-C filter pole');
+  expect(lines[0]).toBe(`# ${DEFAULT_BODY_BIAS.title}`);
   expect(lines[1]).toMatch(/^# (in)?feasible/);
   expect(lines).toContain("# rests on: vsb left at its default: this sheet's own device");
   // The values follow the comment lines, one name and value per line.

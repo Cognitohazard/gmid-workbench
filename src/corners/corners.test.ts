@@ -25,6 +25,8 @@ import {
   table as libTable,
   notACircuit,
   twoWayVgs,
+  BODY_FACTOR,
+  gmIdDemo,
 } from '../sheet/library.fixtures';
 import { incompleteOn, isComplete, type Item } from '../sheet/states';
 import {
@@ -1791,6 +1793,56 @@ describe('runCondition', () => {
     expect(held).toBeGreaterThan(30);
   });
 
+  describe('a formula that needs gm/ID takes the gm/ID of the transistor at the condition it is read at', () => {
+    // A process that gives twice the current at each gate voltage. A transistor held at its width
+    // and current then sits closer to weak inversion there, at a higher gm/ID than the typed one.
+    const fast = retag(scaleQuantities(libTable, { id: 2, gm: 2, gds: 2, gmb: 2 }), 'ff', -40);
+    const both = soleDevice([retag(libTable, 'tt', 27), fast]);
+    const atBoth = (file: string): SheetResult[] =>
+      runConditions(
+        librarySheet(file),
+        both,
+        [key('tt'), key('ff', -40)],
+        noDevices,
+        REFS,
+        key('tt'),
+      ).map((r) => r.result!);
+    /** A block's transistor, with the gm/ID that the demo model has at its gate-source voltage. The
+     *  fast process scales gm and the current alike, so one closed form serves both. */
+    const transistor = (r: SheetResult, block: string) => {
+      const { vgs, id, W, L, bias } = r.blocks!.find((b) => b.name === block)!.sizing!;
+      return { gmId: gmIdDemo(vgs - BODY_FACTOR * (bias?.vsb ?? 0), L), id, W, L };
+    };
+
+    it.each([
+      ['mirrors-bias/simple-mirror.json', 'ref', 'irel_ref'],
+      ['mirrors-bias/cascode-current-mirror.json', 'ref', 'irel_ref'],
+      ['mirrors-bias/wide-swing-cascode-mirror.json', 'ref', 'irel_ref'],
+      ['mirrors-bias/degenerated-current-mirror.json', 'ref', 'irel_ref'],
+      ['mirrors-bias/matched-mirror-bank.json', 'unit', 'sigma_leg'],
+    ])('%s: the current spread of the reference transistor', (file, block, spread) => {
+      const [tt, ff] = atBoth(file);
+      for (const r of [tt, ff]) {
+        const { gmId, W, L } = transistor(r, block);
+        const { avt, abeta } = r.values;
+        const want = Math.hypot(gmId * avt, abeta) / Math.sqrt(2 * W * L);
+        expect(Math.abs(r.values[spread] / want - 1)).toBeLessThan(2e-3);
+      }
+      // The width is the same at both conditions, so the higher gm/ID alone raises the spread.
+      expect(ff.values[spread] / tt.values[spread]).toBeGreaterThan(1.1);
+    });
+
+    it('otas/degenerated-differential-pair.json: the linear range of the pair', () => {
+      const [tt, ff] = atBoth('otas/degenerated-differential-pair.json');
+      for (const r of [tt, ff]) {
+        const { gmId, id } = transistor(r, 'in');
+        const want = 2 / gmId + id * r.values.R_s;
+        expect(Math.abs(r.values.linrange / want - 1)).toBeLessThan(2e-3);
+      }
+      expect(ff.values.linrange).toBeLessThan(tt.values.linrange);
+    });
+  });
+
   it('fixes every range end at the base, not only the first', () => {
     // Two ends, both written against a typed param equal to the base's gain (36; the gain is 18
     // at the slow condition). Each must be asked at the base's number at both conditions: 31
@@ -2897,14 +2949,14 @@ describe('the verdict of a point beside its completeness', () => {
   it('reads a design that fails a requirement and is not complete as both', () => {
     // The matched mirror bank with its output rail at the top of its range: the output device is
     // asked for 1.6 V across it, above the 1.2 V the table holds, so it is not sized and what reads
-    // it is withheld, while the matching budget, which does not read it, fails outright. The verdict
-    // is non-compliant, since a requirement that fails decides it whatever else is unknown, and
-    // completeness says the run is not complete.
+    // it is withheld, while the matching budget, which does not read it, fails outright at a limit
+    // of 2 % of one element's current. The verdict is non-compliant, since a requirement that fails
+    // decides it whatever else is unknown, and completeness says the run is not complete.
     const doc0 = librarySheet('mirrors-bias/matched-mirror-bank.json');
     const max = doc0.params.find((p) => p.name === 'V_out')?.max;
     expect(max).toBe(1.6);
     const [run] = runConditions(
-      withParams(doc0, { V_out: 1.6 }),
+      withParams(doc0, { V_out: 1.6, match_target: 0.02 }),
       at(libTable),
       [tt],
       noDevices,

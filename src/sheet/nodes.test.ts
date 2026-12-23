@@ -1,28 +1,19 @@
-// The netlist and its DC wiring check. The walk is driven first with relations written by hand,
-// whose residuals, levels and verdicts are worked out on paper beside each test; then through
+// The netlist and its DC wiring check. The check is driven first with statements written by hand,
+// whose residuals, voltages and verdicts are worked out on paper beside each test; then through
 // documents, where the expected numbers are relations between quantities the sizing reports
 // (a residual is V_in less the device's own vgs, say), never values pasted from a run.
 
 import { describe, it, expect } from 'vitest';
 import { CONSTANTS } from '../constants';
 import { generateDemoDevice, signedMirrorDemo } from '../demo';
-import {
-  NO_ANSWER_NOTE,
-  REF,
-  RELATION_KINDS,
-  dcWalk,
-  dofOf,
-  formatProblems,
-  nodesProblems,
-  relation,
-  resistorsWithoutDcCurrent,
-  sheetFormat,
-  solvedWiring,
-  unwiredDevices,
-  wiringRefusal,
-  type WalkRelation,
-  volts,
-} from './nodes';
+import { REF, resistorsWithoutDcCurrent } from './flat';
+import { formatProblems, nodesProblems, sheetFormat, unwiredDevices, wiringRefusal } from './nodes';
+import { openCircuit } from './circuit';
+import type { Poly } from './linear';
+import { quantityText } from './quantity';
+import { wiringOf } from './ranges';
+import { STATEMENT_KINDS, chooseGivers, type NodePlan, type VoltageStatement } from './voltages';
+import { NO_ANSWER_NOTE, blocksOf, dofOf, nodeVoltages } from './wiring';
 import { linesOf } from './lines';
 import { asRead, heldDocument } from './lines.fixtures';
 import { REFS, sheet, table as libraryTable, twoWayVgs } from './library.fixtures';
@@ -35,6 +26,7 @@ import {
   validateSheet,
   evaluateSheet,
 } from './index';
+import type { DeviceTable } from '../types';
 import type {
   DeviceNodes,
   SheetBlock,
@@ -46,27 +38,64 @@ import type {
 } from './types';
 
 // ---------------------------------------------------------------------------------------------
-// The walk on relations written by hand
+// The check on statements written by hand
 // ---------------------------------------------------------------------------------------------
 
-const sym = (o: Record<string, number> = {}): Map<string, number> => new Map(Object.entries(o));
-/** V(from) - V(to) = value, an element-kind relation named `name`. */
-const tie = (from: string, to: string, value: number, name: string, s = {}): WalkRelation =>
-  relation(from, to, value, sym(s), {
-    kind: RELATION_KINDS.element,
-    inst: '',
-    tie: name,
-    label: name,
-  });
-/** An imposed wire: V(w) - V(ref) = level. */
-const held = (w: string, level: number, s = {}): WalkRelation =>
-  relation(w, REF, level, sym(s), {
-    kind: RELATION_KINDS.anchor,
-    inst: '',
-    tie: w,
-    label: `levels.${w}`,
-  });
-const seeds = (o: Record<string, number>): Map<string, number> => new Map(Object.entries(o));
+/** A statement V(a) - V(b) = value, with the terms that it reads. */
+interface Said extends VoltageStatement {
+  readonly value: number;
+}
+const said = (
+  a: string,
+  b: string,
+  value: number,
+  terms: Record<string, number>,
+  kind: 'element' | 'anchor' | 'ground',
+  tie: string,
+  label = tie,
+): Said => ({
+  a,
+  b,
+  value,
+  sign: 1,
+  form: new Map(Object.entries(terms)),
+  kind: STATEMENT_KINDS[kind],
+  inst: '',
+  tie,
+  label,
+});
+/** A component between two nodes. */
+const tie = (a: string, b: string, value: number, name: string, terms = {}): Said =>
+  said(a, b, value, terms, 'element', name);
+/** An imposed node: V(w) - V(ref) = value. */
+const held = (w: string, value: number, terms = {}): Said =>
+  said(w, REF, value, terms, 'anchor', w, `levels.${w}`);
+
+const TOL = 0.01;
+
+/** The check of a circuit with these statements only. */
+function checked(all: readonly Said[]) {
+  const plan: NodePlan = chooseGivers(
+    all,
+    new Map(),
+    () => ({ expr: '0', at: '', binds: {} }),
+    new Set<string>(),
+  );
+  const valueOf = (s: VoltageStatement): number => (s as Said).value;
+  const at = (w: string): number => {
+    const g = plan.givers.get(w);
+    if (!g?.by) return 0;
+    return at(g.from as string) + (g.wire === g.by.a ? 1 : -1) * valueOf(g.by);
+  };
+  const blocks = blocksOf(plan, valueOf);
+  const form = (s: VoltageStatement): Poly => s.form;
+  return {
+    plan,
+    blocks,
+    ...nodeVoltages(plan, blocks, TOL, at),
+    dof: dofOf(plan, blocks, form, () => undefined, TOL),
+  };
+}
 
 function permutations<T>(xs: readonly T[]): T[][] {
   if (xs.length <= 1) return [[...xs]];
@@ -75,28 +104,27 @@ function permutations<T>(xs: readonly T[]): T[][] {
   );
 }
 
-/** What a walk decided, reduced to what an order change must not move. */
-const verdict = (rels: WalkRelation[], s: Map<string, number>) => {
-  const w = dcWalk(rels, s);
+/** What the check decided, reduced to what an order change must not move. */
+const verdict = (all: readonly Said[]) => {
+  const { blocks, levels, tainted, floating } = checked(all);
   return {
-    blocks: w.blocks.map((b) => ({
-      relations: b.relations.map((r) => r.label),
-      chords: b.chords.map((c) => [c.rel.label, Number(c.residual.toFixed(12))]),
-      consistent: b.consistent,
+    blocks: blocks.map((b) => ({
+      statements: b.statements.map((s) => s.label),
+      loops: b.loops.map((l) => [l.by.label, Number(l.residual.toFixed(12))]),
+      closes: b.error <= TOL,
     })),
-    levels: [...w.levels].map(([k, v]) => [k, Number(v.level.toFixed(12)), v.via]),
-    tainted: w.tainted,
-    floating: w.floating,
+    levels: Object.entries(levels).map(([k, v]) => [k, Number(v.level.toFixed(12)), v.via]),
+    tainted,
+    floating,
   };
 };
 
-describe('the DC walk: blocks, a canonical basis, reported voltages', () => {
+describe('the check on statements written by hand: loops, and the voltages it reports', () => {
   it('reads three imposed nodes claiming one node at 0, 1 and 2 as one block that does not close, in every order', () => {
-    // p, q, r held at 0, 1, 2; x tied to each by V(x) - V(.) = 0. Sorted keys: (ref,p) (ref,q)
-    // (ref,r) (p,x) (q,x) (r,x). The tree grows from p, the first seed: ref at 0 through (ref,p),
-    // x at 0 through (p,x), then q at 1 and r at 2 through their levels. The chords are (q,x) and
-    // (r,x), with residuals phi(q) - phi(x) - 0 = 1 and phi(r) - phi(x) - 0 = 2.
-    const rels = [
+    // p, q, r held at 0, 1, 2; x tied to each by V(x) - V(.) = 0. The first statement in the order of
+    // names gives x: it is at 0, with p. The other two are left over, and each is compared with its two
+    // nodes: V(q) - V(x) = 1 and V(r) - V(x) = 2, where both statements say 0.
+    const all = [
       held('p', 0),
       held('q', 1),
       held('r', 2),
@@ -104,108 +132,126 @@ describe('the DC walk: blocks, a canonical basis, reported voltages', () => {
       tie('x', 'q', 0, 'xq'),
       tie('x', 'r', 0, 'xr'),
     ];
-    const first = verdict(rels, seeds({ p: 0, q: 1, r: 2 }));
+    const first = verdict(all);
     expect(first.blocks).toHaveLength(1);
-    expect(first.blocks[0].consistent).toBe(false);
-    expect(first.blocks[0].chords).toEqual([
+    expect(first.blocks[0].closes).toBe(false);
+    expect(first.blocks[0].loops).toEqual([
       ['xq', 1],
       ['xr', 2],
     ]);
-    // x sits only inside the block that does not close: it is given no value.
+    // x is given by a statement of a block that does not close: it has no value.
     expect(first.tainted).toEqual(['x']);
-    for (const order of permutations(rels))
-      expect(verdict(order, seeds({ r: 2, q: 1, p: 0 }))).toEqual(first);
+    for (const order of permutations(all)) expect(verdict(order)).toEqual(first);
   });
 
   it('keeps imposed nodes at their authored voltages and trusts a node beyond them through a bridge (a, b, c)', () => {
-    // Held a = 1, b = 0; a - b = 0.5; c - a = 0.25. Blocks: {ref, a, b} and the bridge {a, c}. From
-    // a: ref at -1 (V(a) - V(ref) = 1), b at -0.5 through a - b = 0.5; the chord (ref, b) reads
-    // phi(ref) - phi(b) - 0 = -1 + 0.5 = -0.5, so the closure error is 0.5 V. The bridge has no
-    // chord, closes, and puts c at 1 + 0.25.
-    const rels = [held('a', 1), held('b', 0), tie('a', 'b', 0.5, 'ab'), tie('c', 'a', 0.25, 'ca')];
-    const w = dcWalk(rels, seeds({ a: 1, b: 0 }));
-    const big = w.blocks.find((b) => b.wires.includes('b'))!;
-    expect(big.closureError).toBeCloseTo(0.5, 12);
-    expect(big.consistent).toBe(false);
-    const bridge = w.blocks.find((b) => b.wires.includes('c'))!;
-    expect(bridge.chords).toHaveLength(0);
-    expect(bridge.closureError).toBe(0);
-    expect(w.levels.get('a')).toEqual({ level: 1, seed: true, via: [] });
-    expect(w.levels.get('b')).toEqual({ level: 0, seed: true, via: [] });
-    expect(w.levels.get('c')?.level).toBeCloseTo(1.25, 12);
-    expect(w.levels.get('c')?.via).toEqual(['ca']);
+    // Held a = 1, b = 0; a - b = 0.5; c - a = 0.25. The statement a - b is left over: the nodes are 1 V
+    // apart, so it misses by 0.5 V. No loop reads c - a, so c is at 1 + 0.25.
+    const w = checked([
+      held('a', 1),
+      held('b', 0),
+      tie('a', 'b', 0.5, 'ab'),
+      tie('c', 'a', 0.25, 'ca'),
+    ]);
+    expect(w.blocks).toHaveLength(1);
+    expect(w.blocks[0].error).toBeCloseTo(0.5, 12);
+    expect(w.blocks[0].statements.map((s) => s.label)).not.toContain('ca');
+    expect(w.levels.a).toEqual({ level: 1, seed: true, via: [] });
+    expect(w.levels.b).toEqual({ level: 0, seed: true, via: [] });
+    expect(w.levels.c.level).toBeCloseTo(1.25, 12);
+    expect(w.levels.c.via).toEqual(['ca']);
     expect(w.tainted).toEqual([]);
   });
 
-  it('breaks a tie between parallel relations by name, never by the order they are written in', () => {
-    // Three relations between x (held at 0) and y. The first by key is the tree edge, the others
-    // chords with residual phi(x) - phi(y) - value. Named 0, 7.5, 15 mV in key order: y at 0 and
-    // residuals -7.5 and -15 mV, closure 15 mV, does not close. Named 7.5, 0, 15 mV: y at -7.5 mV
-    // and residuals +7.5 and -7.5 mV, closes.
-    const rels = (a: number, b: number, c: number): WalkRelation[] => [
+  it('breaks a tie between parallel statements by name, never by the order they are written in', () => {
+    // Three statements between x (held at 0) and y. The first by name gives y, and the others are left
+    // over, with residual V(x) - V(y) - value. Named 0, 7.5, 15 mV in that order: y at 0 and residuals
+    // -7.5 and -15 mV, so the block does not close. Named 7.5, 0, 15 mV: y at -7.5 mV and residuals
+    // +7.5 and -7.5 mV, so it closes.
+    const all = (a: number, b: number, c: number): Said[] => [
       held('x', 0),
       tie('x', 'y', a, 'E1'),
       tie('x', 'y', b, 'E2'),
       tie('x', 'y', c, 'E3'),
     ];
-    const open = verdict(rels(0, 0.0075, 0.015), seeds({ x: 0 }));
-    const closed = verdict(rels(0.0075, 0, 0.015), seeds({ x: 0 }));
-    expect(open.blocks.find((b) => b.relations.includes('E1'))?.consistent).toBe(false);
-    expect(closed.blocks.find((b) => b.relations.includes('E1'))?.consistent).toBe(true);
-    for (const order of permutations(rels(0, 0.0075, 0.015)))
-      expect(verdict(order, seeds({ x: 0 }))).toEqual(open);
-    for (const order of permutations(rels(0.0075, 0, 0.015)))
-      expect(verdict(order, seeds({ x: 0 }))).toEqual(closed);
+    const open = verdict(all(0, 0.0075, 0.015));
+    const closed = verdict(all(0.0075, 0, 0.015));
+    expect(open.blocks.map((b) => b.closes)).toEqual([false]);
+    expect(closed.blocks.map((b) => b.closes)).toEqual([true]);
+    for (const order of permutations(all(0, 0.0075, 0.015))) expect(verdict(order)).toEqual(open);
+    for (const order of permutations(all(0.0075, 0, 0.015))) expect(verdict(order)).toEqual(closed);
   });
 
-  it('reports an imposed node at its authored voltage, and enters the next block from it there', () => {
-    // a and b both held at 0, a - b = 7.5 mV: closes (residual 7.5 mV), and b's local potential is
-    // -7.5 mV. The bridge c - b = 0.1 starts from b's REPORTED level, 0, so c is at 0.1 V.
-    const rels = [
+  it('gives a node by the statement with the fewest others on the way to ground', () => {
+    // c and d are held, and c-x-y-d closes a loop. y has one statement to d, which is held, and one to
+    // x, which c gives. So d gives y, and the statement between x and y is compared: 1 - 0.5 is 0.5,
+    // y is at 2, and the statement says 0.5 where the nodes say -1.5.
+    const w = checked([
+      held('a', 0),
+      held('c', 1),
+      held('d', 2),
+      tie('c', 'x', 0.5, 'cx'),
+      tie('x', 'y', 0.5, 'xy'),
+      tie('d', 'y', 0, 'dy'),
+    ]);
+    expect(w.plan.givers.get('y')?.by?.label).toBe('dy');
+    expect(w.blocks.map((b) => b.loops.map((l) => l.by.label))).toEqual([['xy']]);
+    expect(w.blocks[0].loops[0].residual).toBeCloseTo(-2, 12);
+  });
+
+  it('closes a loop within the 10 mV tolerance and opens one past it', () => {
+    const closes = (miss: number): boolean =>
+      verdict([held('x', 0), tie('x', 'y', 0, 'E1'), tie('x', 'y', miss, 'E2')]).blocks[0].closes;
+    expect(closes(0.0095)).toBe(true);
+    expect(closes(0.0105)).toBe(false);
+  });
+
+  it('reports an imposed node at its authored voltage, and reads the next node from it there', () => {
+    // a and b both held at 0, a - b = 7.5 mV: closes (residual -7.5 mV), and b stays at 0. The
+    // statement c - b = 0.1 then puts c at 0.1 V.
+    const w = checked([
       held('a', 0),
       held('b', 0),
       tie('a', 'b', 0.0075, 'ab'),
       tie('c', 'b', 0.1, 'cb'),
-    ];
-    const w = dcWalk(rels, seeds({ a: 0, b: 0 }));
-    expect(w.blocks.every((b) => b.consistent)).toBe(true);
-    expect(w.levels.get('b')?.level).toBe(0);
-    expect(w.levels.get('c')?.level).toBeCloseTo(0.1, 12);
+    ]);
+    expect(w.blocks.every((b) => b.error <= TOL)).toBe(true);
+    expect(w.levels.b.level).toBe(0);
+    expect(w.levels.c.level).toBeCloseTo(0.1, 12);
   });
 
   it('trusts a node beyond a block that closes and taints one beyond a block that does not', () => {
     // p and q held, x tied to both, d hung off x by d - x = 0.2. With p = q = 0 the block closes
     // and d sits at 0.2; with q = 1 it does not, and both x and d are left without a value.
-    const rels = (q: number): WalkRelation[] => [
+    const all = (q: number): Said[] => [
       held('p', 0),
       held('q', q),
       tie('x', 'p', 0, 'xp'),
       tie('x', 'q', 0, 'xq'),
       tie('d', 'x', 0.2, 'dx'),
     ];
-    const good = dcWalk(rels(0), seeds({ p: 0, q: 0 }));
-    expect(good.levels.get('d')?.level).toBeCloseTo(0.2, 12);
-    const bad = dcWalk(rels(1), seeds({ p: 0, q: 1 }));
-    expect(bad.levels.has('d')).toBe(false);
+    expect(checked(all(0)).levels.d.level).toBeCloseTo(0.2, 12);
+    const bad = checked(all(1));
+    expect(bad.levels.d).toBeUndefined();
     expect(bad.tainted).toEqual(['d', 'x']);
   });
 
   it('reports a group no imposed node reaches as one floating degree of freedom', () => {
-    const w = dcWalk([held('a', 1), tie('u', 'v', 0.3, 'uv')], seeds({ a: 1 }));
+    const w = checked([held('a', 1), tie('u', 'v', 0.3, 'uv')]);
     expect(w.floating).toEqual([['u', 'v']]);
-    expect(w.levels.has('u')).toBe(false);
+    expect(w.levels.u).toBeUndefined();
   });
 
-  it('reads a relation from a node to itself as a loop of one: g == s states vgs = 0', () => {
+  it('reads a statement from a node to itself as a loop of one: g == s states vgs = 0', () => {
     // V(g) - V(g) = 0.5: residual 0 - 0.5. Within 10 mV of zero it closes.
-    const off = dcWalk([held('g', 0), tie('g', 'g', 0.5, 'gs', { m__vgs: 1 })], seeds({ g: 0 }));
-    const loop = off.blocks.find((b) => b.relations[0].label === 'gs')!;
-    expect(loop.chords[0].residual).toBe(-0.5);
-    expect(loop.consistent).toBe(false);
+    const off = checked([held('g', 0), tie('g', 'g', 0.5, 'gs', { m__vgs: 1 })]);
+    expect(off.blocks.map((b) => b.loops.map((l) => [l.by.label, l.residual]))).toEqual([
+      [['gs', -0.5]],
+    ]);
     // One real constraint, vgs = 0, proven.
-    expect(dofOf(off)).toMatchObject({ proven: 1, bound: 1 });
-    const on = dcWalk([held('g', 0), tie('g', 'g', 0.005, 'gs', { m__vgs: 1 })], seeds({ g: 0 }));
-    expect(on.blocks.every((b) => b.consistent)).toBe(true);
+    expect(off.dof).toMatchObject({ proven: 1, bound: 1 });
+    const on = checked([held('g', 0), tie('g', 'g', 0.005, 'gs', { m__vgs: 1 })]);
+    expect(on.blocks.every((b) => b.error <= TOL)).toBe(true);
   });
 });
 
@@ -213,20 +259,13 @@ describe('the rank count of the wiring constraints', () => {
   it('counts a = q, b = 2q, a = p, b = 2p as ONE constraint, kept while it holds', () => {
     // Held a = q and b = 2q; a and b also stand p and 2p above ground. Two loops, rows q - p and
     // 2q - 2p, of rank one. At p = q = 0.3 both hold, so the one constraint is kept as satisfied.
-    const g = relation(REF, 'gnd', 0, sym(), {
-      kind: RELATION_KINDS.ground,
-      inst: '',
-      tie: '',
-      label: 'gnd',
-    });
-    const rels = [
-      g,
+    const { dof } = checked([
+      said('gnd', REF, 0, {}, 'ground', '', 'gnd'),
       held('a', 0.3, { qq: 1 }),
       held('b', 0.6, { qq: 2 }),
       tie('a', 'gnd', 0.3, 'Ea', { pp: 1 }),
       tie('b', 'gnd', 0.6, 'Eb', { pp: 2 }),
-    ];
-    const dof = dofOf(dcWalk(rels, seeds({ gnd: 0, a: 0.3, b: 0.6 })));
+    ]);
     expect(dof.proven).toBe(1);
     expect(dof.bound).toBe(1);
     expect(dof.constraints).toHaveLength(1);
@@ -234,27 +273,35 @@ describe('the rank count of the wiring constraints', () => {
   });
 
   it('drops a loop whose equation reduces to zero: a symbolic identity is not a constraint', () => {
-    // Two relations stating the same thing between the same wires: the row is x - x.
-    const rels = [
+    // Two statements of the same thing between the same nodes: the row is x - x.
+    const { dof } = checked([
       held('a', 0),
       tie('a', 'b', 0.4, 'one', { x: 1 }),
       tie('a', 'b', 0.4, 'two', { x: 1 }),
-    ];
-    expect(dofOf(dcWalk(rels, seeds({ a: 0 })))).toMatchObject({
-      proven: 0,
-      bound: 0,
-      constraints: [],
-    });
+    ]);
+    expect(dof).toMatchObject({ proven: 0, bound: 0, constraints: [] });
   });
 
   it('counts a row with a term it cannot read under BOUND only, naming the term', () => {
-    const rels = [
+    const { dof } = checked([
       held('a', 0),
       tie('a', 'b', 0.4, 'one', { x: 1 }),
       tie('a', 'b', 0.4, 'two', { '~(odd)': 1 }),
-    ];
-    const dof = dofOf(dcWalk(rels, seeds({ a: 0 })));
+    ]);
     expect(dof).toMatchObject({ proven: 0, bound: 1, undecided: ['odd'] });
+  });
+
+  it('counts a linear row before rows with an unreadable term: PROVEN 1, not 0', () => {
+    // O1 = x + ~a, O2 = y + ~a, P = x - y. Taken in that order the two opaque rows span P and
+    // nothing is proven; the linear row first is proven, and only one opaque row survives it.
+    const { dof } = checked([
+      held('p', 0),
+      tie('p', 'q', 0, 'E0'),
+      tie('p', 'q', 0, 'E1', { x: 1, '~a': 1 }),
+      tie('p', 'q', 0, 'E2', { y: 1, '~a': 1 }),
+      tie('p', 'q', 0, 'E3', { x: 1, y: -1 }),
+    ]);
+    expect(dof).toMatchObject({ proven: 1, bound: 2 });
   });
 });
 
@@ -351,21 +398,24 @@ const vgsOf = (r: SheetResult, name: string): number =>
 const idOf = (r: SheetResult, name: string): number =>
   r.blocks!.find((b) => b.name === name)!.sizing!.id;
 
+/** A voltage as the loop warning gives it. */
+const volts = (v: number): string => quantityText(v, 'V', 4);
 /** A voltage difference under a volt, as the loop warning gives it. */
 const millivolts = (v: number): string => `${Number((v * 1e3).toPrecision(4))}\u00a0mV`;
 
 describe('the inverter with a held input: both gate claims, and the rank count', () => {
   it('reports the two loops through the shared gate with both claims, and the output balance as an identity', () => {
-    // Worked on the canonical tree (from gnd): the chord levels.in reads V_in - n.vgs, the chord
-    // p.gs reads n.vgs + p.vgs - VDD (the p device's physical vgs is -p.vgs on an N-style table),
-    // and the output loop V_out - VDD + (VDD - V_out) is zero.
+    // The sheet imposes in, vdd and gnd. What each gate says is left over, and is compared with them:
+    // V(gnd) - V(in) against -n.vgs, and V(in) - V(vdd) against -p.vgs (the p device's physical vgs is
+    // -p.vgs on an N-style table). The output loop V_out - VDD + (VDD - V_out) is zero.
     const r = runSheet(inverter(), t);
     const vn = vgsOf(r, 'n');
     const vp = vgsOf(r, 'p');
-    const chords = r.nodes!.disputes[0].chords;
-    expect(chords.find((c) => c.relation === 'levels.in')!.residual).toBeCloseTo(0.7 - vn, 12);
-    expect(chords.find((c) => c.relation === 'p.gs')!.residual).toBeCloseTo(vn + vp - 1.8, 12);
-    expect(chords.find((c) => c.relation === 'p.ds')!.residual).toBeCloseTo(0, 12);
+    expect(r.nodes!.disputes[0].chords).toEqual([
+      { relation: 'n.gs', residual: expect.closeTo(vn - 0.7, 12) },
+      { relation: 'p.gs', residual: expect.closeTo(vp - 1.1, 12) },
+      { relation: 'p.ds', residual: expect.closeTo(0, 12) },
+    ]);
     expect(r.nodes!.state).toBe('checked-with-findings');
     // Both claims of the loop that misses by the most, each with what it reads along: no value is
     // chosen for the shared gate's partner. The other loop is counted, with the statement that both
@@ -373,10 +423,12 @@ describe('the inverter with a held input: both gate claims, and the rank count',
     const [raised] = nodesWarnings(r);
     expect(raised.message).toContain(
       `The gate-source voltage of transistor p puts node in ${volts(vp)} below node vdd. ` +
-        `The imposed voltage of node vdd and the gate-source voltage of transistor n put it ` +
-        `${volts(1.8 - vn)} below. The difference is ${millivolts(1.8 - vn - vp)}, ` +
-        `and the limit is 10\u00a0mV. 1 more loop does not close. ` +
-        `The gate-source voltage of transistor n is in both loops. ` +
+        `The imposed voltage of node in and the imposed voltage of node vdd put it ` +
+        `${volts(1.1)} below. The difference is ${millivolts(1.1 - vp)}, ` +
+        `and the limit is 10\u00a0mV. To first order, this changes the current of transistor p by `,
+    );
+    expect(raised.message).toContain(
+      ` 1 more loop does not close. The imposed voltage of node in is in both loops. ` +
         `Derive one of these voltages from the others, `,
     );
     expect(raised.message).not.toMatch(/drain-source|disputed/);
@@ -672,8 +724,8 @@ describe('the structure gate: a node the wiring states twice', () => {
         relations: expect.arrayContaining(['levels.in', 'n.gs']),
       }),
       expect.objectContaining({
-        names: ['gnd', 'in', 'vdd'],
-        relations: expect.arrayContaining(['p.gs']),
+        names: ['in', 'vdd'],
+        relations: ['levels.in', 'levels.vdd', 'p.gs'],
       }),
     ]);
     expect(r.verdict?.verdict).toBe('undetermined');
@@ -1229,9 +1281,7 @@ describe('the format contract', () => {
   it('refuses the earlier gate wiring in either format, as a key it names with the migration', () => {
     const fix =
       'block "b": "wiring" is not read in any format — a block\'s device names the nodes it sits on under ' +
-      '"nodes" in format version 2; a script can draft the nodes from the givens with proposeWiring ' +
-      'and write them into a format-version-2 copy with applyWiringProposal (see "Scripting the ' +
-      'core" in the README)';
+      '"nodes" in format version 2';
     for (const version of [{}, { formatVersion: 2 }]) {
       const doc = {
         ...plainDoc,
@@ -1454,9 +1504,6 @@ describe('the mandatory wiring rule', () => {
     expect(refusal.severity).toBe('error');
     expect(refusal.message).toContain("this sheet names no wiring for this sheet's own device");
     expect(refusal.message).toContain('wiring needs "formatVersion": 2');
-    // The app has no control that drafts wiring: the message names the functions a script calls.
-    expect(refusal.message).toContain('with proposeWiring');
-    expect(refusal.message).toContain('with applyWiringProposal');
     expect(wiringRefusal({ ...sized, formatVersion: 2, nodes: 'none' })).toEqual([]);
     expect(
       wiringRefusal({ ...sized, formatVersion: 2, nodes: { d: 'x', g: 'y', s: 'gnd', b: 'gnd' } }),
@@ -1859,8 +1906,15 @@ describe('which node a solved param is the voltage of, and the nodes it sits bet
     ],
   };
 
+  /** What the netlist says about `solved`, with the p device on the table `onP`. */
+  const wiringAt = (d: SheetDoc, onP: DeviceTable, solved: string[]) => {
+    const blocks = d.blocks?.map((b) => (b.name === 'p' ? { ...b, device: 'onP' } : b));
+    const asked = { doc: linesOf({ ...d, blocks }), table: demo, resolveDevice: () => onP };
+    return wiringOf(openCircuit(asked), solved);
+  };
+
   it("reads the param's node through a p device's direction, and its neighbours by polarity", () => {
-    const read = solvedWiring(linesOf(doc), () => demo, ['V_x', 'V_y'])!;
+    const read = wiringAt(doc, demo, ['V_x', 'V_y'])!;
     expect(read.wires.get('V_x')).toEqual({
       wires: ['x'],
       below: [{ wire: 'gnd', device: 'n' }],
@@ -1888,33 +1942,28 @@ describe('which node a solved param is the voltage of, and the nodes it sits bet
           : { ...b, params: { vd: 'VDD - V_x' } },
       ),
     };
-    const read = solvedWiring(linesOf(viaP), ({ path }) => (path === 'p.' ? signed : demo), [
-      'V_x',
-    ])!;
+    const read = wiringAt(viaP, signed, ['V_x'])!;
     expect(read.wires.get('V_x')).toEqual({
       wires: ['x'],
       below: [{ wire: 'gnd', device: 'n' }],
       above: [{ wire: 'vdd', device: 'p' }],
     });
-    // Read on an N-style table instead, the selector at -1 contradicts the axis: the p device's
-    // drain sits at VDD + (VDD - V_x), so x is not V_x's level through it, and the n device's
-    // relation now names x as VDD - V_x — no wire is V_x's level.
-    expect(solvedWiring(linesOf(viaP), () => demo, ['V_x'])!.wires.has('V_x')).toBe(false);
+    // On an N-style table, the table sets the selector to +1 in place of the typed -1, so the node is
+    // the same.
+    expect(wiringAt(viaP, demo, ['V_x'])!.wires.get('V_x')?.wires).toEqual(['x']);
   });
 
   it('relates nothing through a device whose direction its table cannot give', () => {
     // A p device on a table whose vgs axis holds both signs: its voltages have no direction, so
     // nothing reached through it, and x is the level of V_x through the n device alone.
     const both = generateDemoDevice({ vgs: { min: -0.5, max: 1.8, step: 0.1 } });
-    const read = solvedWiring(linesOf(doc), ({ path }) => (path === 'p.' ? both : demo), ['V_x'])!;
+    const read = wiringAt(doc, both, ['V_x'])!;
     expect(read.wires.get('V_x')?.wires).toEqual(['x']);
-    expect(read.forms.get('x')?.length).toBeGreaterThan(0);
+    expect(read.forms('x').length).toBeGreaterThan(0);
   });
 
   it('reads nothing of a sheet that names no wiring', () => {
-    expect(
-      solvedWiring(linesOf({ ...doc, nodes: 'none', levels: undefined }), () => demo, ['V_x']),
-    ).toBe(undefined);
+    expect(wiringAt({ ...doc, nodes: 'none', levels: undefined }, demo, ['V_x'])).toBe(undefined);
   });
 });
 
@@ -1970,9 +2019,7 @@ describe("a device's polarity: compared with the table it inherits, and assumed 
     expect(info[0].message).toMatch(
       /^block "n": this sheet declares no polarity, so its device is read as n-channel/,
     );
-    // The walk reads it as n, and its current balance says so.
-    const n = r.blocks!.find((b) => b.name === 'n')!;
-    expect(n.terminals).toMatchObject({ polarity: 'n', polarityAssumed: true });
+    // The current balance reads it as n, and says so.
     expect(r.nodes!.notes.some((m) => m.startsWith('"n" declares no polarity'))).toBe(true);
     expect(declared.nodes!.notes.some((m) => m.includes('declares no polarity'))).toBe(false);
     // The assumption is n, so every number is the declared-n one.

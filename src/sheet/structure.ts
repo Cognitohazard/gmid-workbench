@@ -54,21 +54,45 @@ import {
   placeOf,
   restated,
   solvedRelation,
+  type SolvedStatement,
   type LinedSheet,
   type Place,
   type Member,
   type TransistorLine,
 } from './lines';
 import { resolvedSheet, type SheetRefIndex } from './resolve';
+import { flatCircuit, statesWiring } from './flat';
+import { formsOf, signsOf } from './forms';
+import { add, scale } from './linear';
+import {
+  STATEMENT_KINDS,
+  chooseGivers,
+  nameFor,
+  nodeId,
+  plainVoltage,
+  statementsOf,
+  type NodePlan,
+  type TerminalSigns,
+  type VoltageStatement,
+  type Written,
+} from './voltages';
 
-export type UnknownKind = 'param' | 'equation' | 'device';
+export type UnknownKind = 'param' | 'equation' | 'device' | 'node';
 
 export type RelationKind =
-  'value' | 'constraint' | 'equation' | 'override' | 'given' | 'diode' | 'default' | 'table';
+  | 'value'
+  | 'constraint'
+  | 'equation'
+  | 'override'
+  | 'given'
+  | 'diode'
+  | 'default'
+  | 'table'
+  | 'node';
 
 export interface StructureUnknown {
-  /** `p:`, `e:` or `d:` plus the qualified name, so a param and a device quantity of one name
-   *  stay apart. */
+  /** `p:`, `e:`, `d:` or `n:` plus the qualified name, so a param, a device quantity and a node of one
+   *  name stay apart. */
   id: string;
   kind: UnknownKind;
   /** The block path prefix the unknown belongs to: `''` at the top, `in.` for a child. */
@@ -203,6 +227,12 @@ export interface StructureOptions {
    *  read after the sizing. Without it, that holds for each quantity of a transistor, except where the
    *  param is what the sheet states for the quantity, and so has the same value. */
   gives?: (path: string, name: string) => boolean;
+  /** Which way the bias axes of the level's table run, by level path. Undefined where the level has no
+   *  table: its axes are then read as magnitudes. */
+  axes?: (path: string) => Parameters<typeof signsOf>[1] | undefined;
+  /** Whether validation refuses the netlist. The voltages of each transistor are then the typed ones,
+   *  and its nodes are only checked. */
+  refused?: boolean;
 }
 
 /** What the graph of a sheet whose transistors are lines takes (circuitGraph). */
@@ -349,7 +379,7 @@ export const COORDINATES: readonly string[] = ['L', 'vgs', 'vds', 'vsb', 'W', 'i
 /** What a name in an expression stands for. */
 export interface NameMeaning {
   /** `value` is a constant or a scalar of the table. `nothing` is a name that nothing provides. */
-  readonly kind: UnknownKind | 'value' | 'nothing';
+  readonly kind: 'param' | 'equation' | 'device' | 'value' | 'nothing';
   /** Its name at the place that has it, or that does not provide it. */
   readonly name: string;
   readonly at: Level;
@@ -397,7 +427,8 @@ function meaningOf(lv: Level, name: string, from: ReadAt): NameMeaning {
       if (!affix || affix === TABLE_AFFIX) return { ...m, kind: 'device' };
     }
     // A sheet provides what it has a value for, and a constant is no value of a sheet.
-    return m && (m.kind !== 'value' || META_PUBLISHED.has(m.name)) ? m : is('nothing');
+    if (m?.kind === 'value' && !META_PUBLISHED.has(m.name)) return { ...m, kind: 'nothing' };
+    return m ?? is('nothing');
   }
   if (lv.line && post && SIZED_META.has(name)) return is('device');
   if (META_PUBLISHED.has(name)) return is('value');
@@ -414,6 +445,10 @@ class Builder {
   /** Per level, the device quantities something reads, so each gets a table relation. */
   readonly refs = new Map<Level, Set<string>>();
   readonly assume: ReadonlySet<StructureAssumption>;
+  /** What gives each node of the netlist its voltage. */
+  nodes?: NodePlan;
+  /** The two nodes that give a voltage of a transistor, by the id of the voltage. */
+  readonly fromNodes = new Map<string, readonly [string, string]>();
   private readonly at: ReadonlyMap<string, Level>;
 
   constructor(
@@ -471,23 +506,38 @@ class Builder {
     return this.unknown(`d:${lv.path}${q}`, 'device', lv.path, `${lv.path}${q}`);
   }
 
+  node(wire: string): string {
+    return this.unknown(nodeId(wire), 'node', '', wire);
+  }
+
+  meaning(name: string, path: string, post = true): NameMeaning {
+    return meaningOf(this.at.get(path) as Level, name, { ...this.opts, post });
+  }
+
   /** What `expr` reads at `lv` (boundAt), each of it an unknown of the graph. */
   bound(lv: Level, expr: unknown, post: boolean, equation?: string): Bound {
     const { columns, gives } = this.opts;
     const read = boundAt(lv, expr, { post, equation, columns, gives }, (m) =>
-      this[m.kind as UnknownKind](m.at, m.name),
+      this[m.kind as 'param' | 'equation' | 'device'](m.at, m.name),
     );
     for (const n of read.unplaced) this.unresolved.add(n);
     return read;
   }
 }
 
+const KINDS: Readonly<Record<string, UnknownKind>> = {
+  p: 'param',
+  e: 'equation',
+  d: 'device',
+  n: 'node',
+};
+
 /** An unknown by its id: `d:amp.m1.gm` is the quantity `gm` at the level `amp.m1.`. */
 export const partsOf = (
   id: string,
 ): { readonly kind: UnknownKind; readonly path: string; readonly name: string } => {
   const path = sheetOf(id.slice(2));
-  const kind = id.startsWith('p:') ? 'param' : id.startsWith('e:') ? 'equation' : 'device';
+  const kind = KINDS[id[0]];
   return { kind, path, name: id.slice(2 + path.length) };
 };
 
@@ -543,7 +593,7 @@ function algebra(b: Builder, lv: Level): void {
     const solved = engineSolved(p);
     const u = b.param(lv, p.name, solved);
     if (solved) {
-      const rel = solvedRelation(p) as { lhs: string; rhs: string };
+      const rel = solvedRelation(p) as SolvedStatement;
       b.relation(
         `c:${P}${p.name}`,
         'constraint',
@@ -588,11 +638,19 @@ function algebra(b: Builder, lv: Level): void {
  * given at that point; every other quantity reads the gate voltage and the bias, and the width
  * too when it scales with the width.
  */
-function device(b: Builder, lv: Level, line: TransistorLine): void {
+function device(b: Builder, lv: Level, line: TransistorLine, wired?: Wired): void {
   const P = lv.path;
   const { states, diode } = b.opts.lineAt ? b.opts.lineAt(P, line) : line;
-  const given = (k: string): Bound =>
+  const typed = (k: string): Bound =>
     b.bound(b.levelAt(states[k]?.at ?? P) ?? lv, states[k]?.written, false);
+  /** What gives a quantity: the difference of two nodes for a voltage of a transistor that a netlist
+   *  places, except where a simplification types it, and else what the line states. */
+  const given = (k: string): Bound => {
+    const ends = states[k]?.at === undefined ? wired?.ends[k] : undefined;
+    if (!ends) return typed(k);
+    b.fromNodes.set(`d:${P}${k}`, ends);
+    return between(b, ends);
+  };
   const d = (q: string): string => b.device(lv, q);
   for (const q of COORDINATES) d(q);
 
@@ -603,7 +661,7 @@ function device(b: Builder, lv: Level, line: TransistorLine): void {
   if (diode === true) b.relation(`g:${P}diode`, 'diode', P, `${P}vds`, d('vds'), [d('vgs')]);
   else if (states.vds !== undefined)
     b.relation(`g:${P}vds`, 'given', P, `${P}vds`, d('vds'), given('vds'));
-  if (states.vsb !== undefined)
+  if (states.vsb !== undefined || wired)
     b.relation(`g:${P}vsb`, 'given', P, `${P}vsb`, d('vsb'), given('vsb'));
   else b.relation(`g:${P}vsb`, 'default', P, `${P}vsb`, d('vsb'), []);
 
@@ -641,7 +699,7 @@ function device(b: Builder, lv: Level, line: TransistorLine): void {
       const over = b.relations.find((r) => r.kind === 'override' && r.determines === id);
       return over ? over.reads.filter((u) => u !== id) : [id];
     });
-  const copied = (k: 'vgs' | 'W'): string[] => (placed.has(k) ? through(given(k).ids) : []);
+  const copied = (k: 'vgs' | 'W'): string[] => (placed.has(k) ? through(typed(k).ids) : []);
   const gateOf = copied('vgs').filter((u) => u.startsWith('d:') && u.endsWith('vgs'));
   const widthOf = copied('W');
   const reference = gateOf.length === 1 ? gateOf[0].slice(0, -'vgs'.length) : undefined;
@@ -679,10 +737,183 @@ function device(b: Builder, lv: Level, line: TransistorLine): void {
 function build(levels: readonly Level[], opts: LineStructureOptions): Builder {
   const b = new Builder(levels, opts);
   for (const lv of b.levels) algebra(b, lv);
+  const netlist = netlistOf(b);
   // Second pass: the table relations need every quantity anything reads, and a parent reads a
   // child's quantities through its provides.
-  for (const lv of b.levels) if (lv.line) device(b, lv, lv.line);
+  for (const lv of b.levels) if (lv.line) device(b, lv, lv.line, netlist?.wired.get(lv));
+  if (netlist) b.nodes = nodes(b, netlist);
   return b;
+}
+
+/** A transistor on its nodes: the two that each of its voltages lies between, the higher one first in
+ *  the direction that its table states the voltage. */
+interface Wired {
+  readonly gate: string;
+  readonly source: string;
+  /** The sign of its V_GS above the source. */
+  readonly sign: 1 | -1;
+  readonly ends: Readonly<Record<string, readonly [string, string]>>;
+}
+
+/** What the netlist of a sheet states, before anything is chosen from it. */
+interface Netlist {
+  readonly statements: readonly VoltageStatement[];
+  /** The unknown that each plain term of a form stands for. */
+  readonly ids: ReadonlyMap<string, string>;
+  readonly wired: ReadonlyMap<Level, Wired>;
+}
+
+/** The statements of the netlist, or undefined for a sheet that states no wiring. */
+function netlistOf(b: Builder): Netlist | undefined {
+  const top = b.levels[0].at as LinedSheet;
+  if (!statesWiring(top) || top.nodes === 'none') return undefined;
+  const flat = flatCircuit(b.levels);
+  // A transistor that states no drain voltage is not sized, so its voltages relate no nodes.
+  const signs = new Map<Level, TerminalSigns>();
+  for (const { at, line } of flat.devices) {
+    if (line.states.vds === undefined && line.diode !== true) continue;
+    const read = signsOf(line.polarity, b.opts.axes?.(at.path) ?? { axis: 1 });
+    if (typeof read !== 'string') signs.set(at, read);
+  }
+  const ids = new Map<string, string>();
+  const sym = formsOf(
+    { meaning: (n, path, post) => b.meaning(n, path, post) },
+    { ids, scalarsStay: true },
+  );
+  const statements = statementsOf(flat, sym, ids, (dev) => signs.get(dev.at));
+  // The quantities that a source reads, which get their table relations with all the others.
+  for (const { expr, kind } of statements)
+    if (expr && kind !== STATEMENT_KINDS.placement) b.bound(expr.at, expr.src, expr.post);
+  const wired = new Map<Level, Wired>();
+  for (const { at, wires } of flat.devices) {
+    const s = signs.get(at);
+    if (!s || b.opts.refused) continue;
+    const [n] = wires;
+    const ends = (a: string, z: string, sign: 1 | -1): readonly [string, string] =>
+      sign === 1 ? [a, z] : [z, a];
+    wired.set(at, {
+      gate: n.g,
+      source: n.s,
+      sign: s.m,
+      ends: { vgs: ends(n.g, n.s, s.m), vds: ends(n.d, n.s, s.m), vsb: ends(n.b, n.s, s.k) },
+    });
+  }
+  return { statements, ids, wired };
+}
+
+/** The difference of two node voltages, as a relation reads it. */
+function between(b: Builder, [high, low]: readonly [string, string]): Bound {
+  if (high === low) return { ids: [], expr: '0', at: '', binds: {}, scalars: {}, unplaced: [] };
+  const [x, y] = [b.node(high), b.node(low)];
+  const name = nameFor(x, new Set());
+  const binds = { [name]: x, [nameFor(y, new Set([name]))]: y };
+  const expr = Object.keys(binds).join(' - ');
+  return { ids: [x, y], expr, at: '', binds, scalars: {}, unplaced: [] };
+}
+
+/** Chooses what gives each node its voltage (chooseGivers), and writes a relation for each. */
+function nodes(b: Builder, { statements, ids, wired }: Netlist): NodePlan {
+  const known = new Follows(b.relations);
+  for (const u of b.unknowns.values()) if (u.solved) known.add(u.id);
+  const plan = chooseGivers(statements, ids, (src, at, post) => b.bound(at, src, post), known);
+  for (const giver of plan.givers.values())
+    b.relation(`n:${giver.wire}`, 'node', '', giver.wire, b.node(giver.wire), boundOf(giver));
+  differences(b, wired, plan, ids);
+  return plan;
+}
+
+const boundOf = (w: Written): Bound => ({
+  scalars: {},
+  unplaced: [],
+  ...w,
+  binds: { ...w.binds },
+  ids: Object.values(w.binds),
+});
+
+/**
+ * Writes each voltage of a transistor over what gives its two nodes, where the difference has a plain
+ * form. What the two nodes share cancels, so a V_DS on top of a searched node does not read it.
+ *
+ * Where a search finds the voltage of a node and the V_GS of a sized transistor sets it too, as at the
+ * diode of a mirror, the other gates on the node read that V_GS. The search finds the node for the
+ * V_DS that the transistor's current needs. A gate that the V_GS itself depends on reads the node.
+ */
+function differences(
+  b: Builder,
+  wired: Netlist['wired'],
+  { givers, left }: NodePlan,
+  ids: Netlist['ids'],
+): void {
+  const at = new Map(b.relations.map((x, i) => [x.determines, i]));
+  const reads = (id: string): readonly string[] | undefined => {
+    const i = at.get(id);
+    return i === undefined ? undefined : b.relations[i].reads.filter((v) => v !== id);
+  };
+  const write = (id: string, how: Written | undefined): void => {
+    const i = at.get(id);
+    if (i === undefined || !how) return;
+    const read = boundOf(how);
+    b.relations[i] = {
+      ...b.relations[i],
+      reads: [...new Set([id, ...read.ids])],
+      ...written(read),
+    };
+  };
+  for (const [lv, { ends }] of wired)
+    for (const [quantity, [high, low]] of Object.entries(ends)) {
+      const [x, y] = [givers.get(high), givers.get(low)];
+      if (x && y && x.root === y.root && b.fromNodes.has(`d:${lv.path}${quantity}`))
+        write(`d:${lv.path}${quantity}`, plainVoltage(add(x.form, y.form, -1), ids));
+    }
+  for (const [lv, { gate, source, sign }] of wired) {
+    const own = `d:${lv.path}vgs`;
+    const node = givers.get(gate);
+    const searched = Object.values(node?.binds ?? {}).some((id) => b.unknowns.get(id)?.solved);
+    if (!b.fromNodes.has(own) || !searched || node?.by?.gate) continue;
+    const by = left.find((s) => s.gate && s.a === gate && s.gate !== lv);
+    const [from, to] = [givers.get(by?.b ?? ''), givers.get(source)];
+    if (!by?.gate || !from || !to || from.root !== to.root) continue;
+    if (reach([`d:${by.gate.path}vgs`], reads).has(own)) continue;
+    write(own, plainVoltage(scale(add(add(from.form, by.form), to.form, -1), sign), ids));
+  }
+}
+
+/** The unknowns that have a value once some are known: those, and each that a relation gives from
+ *  them. */
+class Follows {
+  private readonly known = new Set<string>();
+  private readonly waits: { readonly gives: string; left: number }[] = [];
+  private readonly readers = new Map<string, number[]>();
+
+  constructor(relations: readonly StructureRelation[]) {
+    const now: string[] = [];
+    for (const { determines, reads } of relations) {
+      if (determines === null) continue;
+      const from = reads.filter((id) => id !== determines);
+      if (!from.length) now.push(determines);
+      for (const id of from) {
+        const list = this.readers.get(id);
+        if (list) list.push(this.waits.length);
+        else this.readers.set(id, [this.waits.length]);
+      }
+      this.waits.push({ gives: determines, left: from.length });
+    }
+    for (const id of now) this.add(id);
+  }
+
+  has(id: string): boolean {
+    return this.known.has(id);
+  }
+
+  add(id: string): void {
+    const queue = [id];
+    for (const next of queue) {
+      if (this.known.has(next)) continue;
+      this.known.add(next);
+      for (const i of this.readers.get(next) ?? [])
+        if (--this.waits[i].left === 0) queue.push(this.waits[i].gives);
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1020,6 +1251,13 @@ export function analyzeStructure(doc: SheetDoc, opts: StructureOptions = {}): St
 export const circuitGraph = (doc: LinedSheet, opts: LineStructureOptions = {}): CircuitGraph =>
   new SheetTree(doc, opts).graph;
 
+/** What the structure of a sheet gives. */
+interface Read {
+  readonly graph: CircuitGraph;
+  readonly nodes?: NodePlan;
+  readonly ends: ReadonlyMap<string, readonly [string, string]>;
+}
+
 /**
  * A sheet and its blocks: what each name in them stands for, and the graph of what depends on what.
  * A question about dependence asks these two, and reads no name by a rule of its own.
@@ -1028,7 +1266,7 @@ export class SheetTree {
   /** The sheet and each block and named transistor below it, by path, each after the one above. */
   readonly levels: ReadonlyMap<string, Level>;
   readonly top: Level;
-  private known?: CircuitGraph;
+  private known?: Read;
 
   constructor(
     doc: LinedSheet,
@@ -1042,8 +1280,29 @@ export class SheetTree {
   }
 
   get graph(): CircuitGraph {
-    return (this.known ??=
-      this.origin?.graph ?? analysed(build([...this.levels.values()], this.opts)).graph);
+    return this.read().graph;
+  }
+
+  /** What gives each node of the netlist its voltage. Undefined for a sheet that states no wiring. */
+  get nodes(): NodePlan | undefined {
+    return this.read().nodes;
+  }
+
+  /** Whether validation refuses the netlist, so that what it says is a finding already. */
+  get refused(): boolean {
+    return this.opts.refused === true;
+  }
+
+  /** The two nodes that give a voltage of a transistor, or undefined where its line gives it. */
+  endsOf(id: string): readonly [string, string] | undefined {
+    return this.read().ends.get(id);
+  }
+
+  private read(): Read {
+    if (this.known) return this.known;
+    if (this.origin) return (this.known = this.origin.read());
+    const b = build([...this.levels.values()], this.opts);
+    return (this.known = { graph: analysed(b).graph, nodes: b.nodes, ends: b.fromNodes });
   }
 
   /** What a name in an expression of the level at `path` stands for. `post` says whether the level's
@@ -1054,14 +1313,23 @@ export class SheetTree {
 
   /** Each name that an expression of the level at `path` reads, in the order of first use, with what
    *  it stands for. */
-  meanings(expr: unknown, path: string): ReadonlyMap<string, NameMeaning> {
-    return new Map(namesOf(expr).map((name) => [name, this.meaning(name, path)]));
+  meanings(expr: unknown, path: string, post = true): ReadonlyMap<string, NameMeaning> {
+    return new Map(namesOf(expr).map((name) => [name, this.meaning(name, path, post)]));
   }
 
   /** What an expression reads at the level at `path`: the unknowns, and the names that nothing
    *  provides, qualified. */
   reads(expr: unknown, path: string, post = true): Pick<Bound, 'ids' | 'binds' | 'unplaced'> {
     return boundAt(this.at(path), expr, { ...this.opts, post });
+  }
+
+  /** What the expression that a parent sets for a param reads, or undefined for an unknown that no
+   *  parent sets. */
+  passed(id: string): Pick<Bound, 'ids' | 'binds' | 'unplaced'> | undefined {
+    const { kind, path, name } = partsOf(id);
+    const { member, parent } = this.at(path);
+    const over = kind === 'param' && member ? passedTo(member, name) : undefined;
+    return over !== undefined && parent ? this.reads(over, parent.path, false) : undefined;
   }
 
   /** The level at `path`. A path that leads to no sheet is a place where no name has a meaning. */
@@ -1212,7 +1480,7 @@ function calculate(b: Builder, { sets }: Analysed): boolean {
     const u = b.unknowns.get(id) as StructureUnknown;
     const lv = b.levelAt(u.level);
     const p = lv?.params.find((q) => `p:${lv.path}${q.name}` === id);
-    if (!lv || !p || p.designConstraint?.held) continue;
+    if (!lv || !p || solvedRelation(p)?.field === 'hold') continue;
     for (const other of assignments(p)) {
       if (b.bound(lv, p.name, true).binds[p.name] !== id) continue;
       const value = b.bound(lv, other, true);

@@ -219,7 +219,7 @@ test('a feasible headline names each corner that gave no answer, and why', async
   // The line names the tightest of the Requirements group, the offset, though a physical limit
   // (the common mode, +10 %) is nearer its own.
   await expect(lead).toContainText(
-    /^\s*Feasible at tt\s+tightest offset \+19\u00a0%\s+least headroom \w+\s+\d+\u00a0mV/,
+    /^\s*Feasible at tt\s+tightest offset \+18\u00a0%\s+least headroom \w+\s+\d+\u00a0mV/,
   );
   const tight = lead.locator('[data-tightest]');
   await expect(tight.locator('[data-ref="requirement::offset-spec"]')).toHaveText('offset');

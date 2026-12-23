@@ -2910,7 +2910,7 @@
     const head = [
       `# ${cfg.title}`,
       `# ${feasText}${refKey && !multi ? ` · at ${condText(refKey)}` : ''}`,
-      ...runCaveats(result, rr.doc).sentences.map((c) => `# rests on: ${c}`),
+      ...runCaveats(result).sentences.map((c) => `# rests on: ${c}`),
       ...(unscaled.length ? [`# at w0, not scaled: ${unscaled.join(', ')}`] : []),
       // The text has no "why" and no load prompt, so it lists what the banner leaves to them.
       ...[...warnLines, ...unitLines, ...restatedWarnings].map((w) => `# warning: ${w}`),

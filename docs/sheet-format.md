@@ -341,8 +341,12 @@ point, so an undeclared or wrong bias can silently overstate intrinsic gain by o
 13 dB. Declaring `vds`/`vsb` in the givens makes the operating point an authored, persisted,
 sweepable part of the design rather than a hidden host-side slice.
 
-If the table has a live axis the givens do not declare, the axis takes its **namespace default**
-when the table characterizes that point — `vsb = 0`, source at bulk — and the coordinate is
+On a sheet that names its wiring, a stated `vds`, `vsb` or `vgs` is a statement about two nodes. The
+device is calculated at the differences of its node voltages (see
+[How a node gets its voltage](#how-a-node-gets-its-voltage)).
+
+If the table has a live axis that neither the givens nor the wiring states, the axis takes its
+**namespace default** when the table characterizes that point — `vsb = 0`, source at bulk — and the coordinate is
 reported as **assumed**, shown with a `?` beside it in the sizing line. `vds` has no honest
 default (it is set by the circuit node, not the device), so **every sized device states its
 drain voltage**: as `vds`, or as a diode connection (`diode: true`), which fixes the drain at
@@ -432,9 +436,9 @@ the givens alone the engine cannot tell the cases apart, because they describe a
 the nodes around it; it reports what it assumed and leaves the judgement to you. That is
 deliberately *not* a warning: about nine in ten of the library's sized devices leave `vsb`
 undeclared and are right to, and a warning at that hit rate teaches authors to ignore the channel.
-A sheet that names its wiring does say where the body is (see [Wiring](#wiring-nodes-levels)): a
-body on ground under a source the netlist puts above it, with `vsb` left at 0, is a loop that does
-not close, and the wiring check reports it.
+A sheet that names its wiring does say where the body is (see [Wiring](#wiring-nodes-levels)), and
+the device is calculated at the voltage between those two nodes. Where the source is above the body
+and the givens leave `vsb` at 0, the two do not agree, and the wiring check reports it.
 
 A device whose `vsb` depends on its own `VGS` — an input pair standing on a tail node — is a bias
 loop, so close it with a solved parameter (see [Closing a bias loop](#closing-a-bias-loop-solvefor)).
@@ -458,7 +462,7 @@ stay in triode:
 
 The check is one of the device's own results, with the id `region` and the kind `physical`. It is in
 the result also when the sheet does not write `region`. Here `vds` is the drain-source voltage that
-the givens state, and `vdsat` comes from the table at the operating point of the device. The check
+the device is calculated at, and `vdsat` comes from the table at the operating point of the device. The check
 decides the verdict and has a margin, exactly as an authored physical check does. It can be the
 binding or the limiting check. A sweep traces it, and the engine tests it again at every range end
 and at every condition.
@@ -1243,17 +1247,16 @@ The givens state each device's own operating point — the drain and body voltag
 node at two different gate voltages, write an inverter whose two gate voltages do not add up to
 the supply, or let one drawn device stand for two that sit at different drain voltages, with
 every check green. A sheet in format version 2 names its wiring: which node each terminal of each
-sized device sits on, and which node voltages the sheet holds. The engine then checks, after sizing, that
-the voltages and currents those names imply agree with each other.
+sized device sits on, and which node voltages the sheet holds. The engine then calculates each device
+at the voltages of its nodes. After the sizing it checks that everything else the sheet states about
+those nodes agrees with them, and that the currents at each node balance.
 
 The wiring is a **netlist of identities**. A node's name says which terminals share it; a node's
 voltage is never written beside it. Node voltages are *imposed* (supplies, references, inputs, a bias
-the application applies — listed in `levels`) or *derived*, for checking, from the devices on the
-node.
-Nothing the check derives is fed back into the design: the sizing is exactly what it would be
-without the netlist, except that a diode connection the nodes state is sized as one, and that a
-solved parameter that is a node voltage is searched over the range the wiring puts the node in
-where its own `min` and `max` hold no root the circuit allows (see
+the application applies — listed in `levels`) or *derived* from the devices on the node (see
+[How a node gets its voltage](#how-a-node-gets-its-voltage)). A solved parameter that is a node voltage
+is also searched over the range the wiring puts the node in, where its own `min` and `max` hold no root
+the circuit allows (see
 [The range a node voltage is searched in](#the-range-a-node-voltage-is-searched-in)).
 
 ### The format version (`formatVersion`)
@@ -1276,10 +1279,9 @@ that composes the block, and are read where that document is in format version 2
 
 A block's `wiring` — the gate and source declaration documents carried before the netlist — is read
 by no format. A block that still carries one is refused in either format, by name, with the
-migration: the nodes a block's device sits on are its `nodes` in format version 2, which a script
-can draft from the givens (see [The wiring proposal](#the-wiring-proposal)). A loader that rebuilds
-a document keeps a block's `wiring` as stored rather than dropping it, so a restored copy opens with
-that message and an import that carries one is refused saying what to write instead.
+migration: the nodes a block's device sits on are its `nodes` in format version 2. A loader that
+rebuilds a document keeps a block's `wiring` as stored rather than dropping it, so a restored copy
+opens with that message and an import that carries one is refused saying what to write instead.
 
 ### Naming the nodes (`nodes`)
 
@@ -1393,21 +1395,52 @@ the device whose `vgs` the hold reads — `"vbn": "V_a + casc_n__vgs"` where `ca
 `vbn`, or each gate node of a pair placed twice on the node — and is refused on any other node. A hold that balances two currents imposes no node. `gnd`
 is 0 and is not listed.
 
+### How a node gets its voltage
+
+Each node of the netlist has one voltage. The `vds`, `vgs` and `vsb` of each device are differences of
+these voltages, and the engine reads the table of the device at them.
+
+Every voltage that the sheet writes is a statement about two nodes. An imposed voltage or a voltage
+source holds a node. A `vds`, `vgs` or `vsb` in the givens puts a terminal above or below the source.
+Where the givens leave out `vgs`, the statement is the gate-source voltage that the sizing gives. Where
+they leave out `vsb`, it is a body at the voltage of its source.
+
+One statement gives each node its voltage, from a node that already has one. The engine takes the
+statements in this order, which is the order that a designer uses:
+
+1. ground;
+2. an imposed voltage, or a voltage source;
+3. a statement that puts the node at the value of one parameter, such as `V_tail`;
+4. the gate-source voltage that the sizing gives a device, which puts its source below or above its gate;
+5. any other voltage that the givens state;
+6. a body at the voltage of its source, where the givens state no `vsb`.
+
+Within one step, the engine first takes the statement that reads the fewest quantities. The next rule is
+the fewest statements between the node and the imposed one. The names of the nodes and the devices
+decide the rest, so the order of the file changes nothing. A statement that needs the node itself gives
+it only where no other statement can, as where an imposed voltage reads the width of a device on that
+node. The result then says that the values on the loop depend on one another.
+
+A statement that gives no node is left over. The wiring check compares it once with its two nodes. Where
+a typed voltage does not agree with them, the sizes are the ones at the node voltages. Where the
+gate-source voltage that the sizing gives does not agree, the sizes do not belong to one circuit. The
+check says which of the two it found. It also names a device with a statement that gives no number. A
+body at the voltage of its source is no statement of the sheet, so the check does not compare it.
+
+Two kinds of device keep the voltages that their givens state. One is a device whose table does not show
+which way its voltages run, such as a p-channel device on a table with `vgs` of both signs. The other is
+a device of a netlist that validation refuses. On the simplified circuit, a `vds` that a
+[declared simplification](#a-declared-simplification-simplifications) types replaces the difference of
+the nodes.
+
 ### What the check reports
 
-After the sheet is evaluated, every placement states three relations — its gate, drain and body
-voltage above its source, as the physical voltages its sizing and givens stand for — and every
-node the sheet holds one more: its voltage above a virtual reference. Kirchhoff's voltage law says those
-statements must agree around every loop they close. The check finds the loops, reports how far
-each misses, and derives every other node's voltage from the imposed ones. It states the laws and
-propagates what they determine in one pass; it never solves for a value that would make them hold.
+The statements that give no node are the ones to check, because Kirchhoff's voltage law says that all
+statements must agree around every loop. The check reports how far each loop misses. It never solves for
+a value that would make a loop close.
 
-- **Blocks and loops.** The relations split into blocks — the parts that stay connected when any
-  one node is removed; the split is unique, so it depends on nothing but the netlist. In each
-  block a spanning tree is grown from the block's first node with an imposed voltage (by name), taking relations in a
-  fixed canonical order — the two nodes, the kind, then the device and terminal pair — so the
-  verdict never depends on the order anything was written in. Each relation the tree leaves out
-  closes a loop, which has a [residual](terms.md#residual).
+- **Blocks and loops.** Each statement left over closes one loop, with the statements that give its two
+  nodes. The loop has a [residual](terms.md#residual). Loops that share a statement form a block.
 - **Closes, or does not.** A block closes when every residual is within 10 mV (the loop-closure
   tolerance, see [Solver settings](#solver-settings)) — the resolution bias plans are written to.
   Its [closure error](terms.md#closure-error) is the largest misfit of a loop in this canonical
@@ -1416,10 +1449,9 @@ propagates what they determine in one pass; it never solves for a value that wou
   closes, a voltage read along another path can differ by more than 10 mV; each derived voltage is
   reported
   with the relations it was derived along.
-- **Node voltages.** A node with an imposed voltage is always reported at its imposed voltage. Every other node
-  is derived from the first node with an imposed voltage (by name) that reaches it through blocks that close. A node that
-  a node with an imposed voltage reaches only through a block that does not close is [tainted](terms.md#tainted-node)
-  and given no value. A group of nodes that no node with an imposed voltage reaches is a
+- **Node voltages.** A node with an imposed voltage is always reported at its imposed voltage. Every
+  other node is reported with the statements that give its voltage. Where one of them is on a block that
+  does not close, the node is [tainted](terms.md#tainted-node) and its report gives no value. A group of nodes that no node with an imposed voltage reaches is a
   [floating](terms.md#floating-node) group.
 - **Currents.** At every node a drain or source terminal sits on, the check sums the currents
   flowing into the node — an n device draws its current in at the drain and returns it at the
@@ -1570,51 +1602,6 @@ as a node that `.op` leaves away from its voltage. The export reads the `feedbac
 writes; a block's own `feedback` describes that block on its own, and the sheet it sits in states
 the loops around itself.
 
-### The wiring proposal
-
-Writing the netlist for a sheet that predates it starts from a draft, made by three functions of the
-core that a script calls — the app has no control for them (see "Scripting the core" in the
-README). `proposeWiring(doc)` reads the sheet's givens, overrides and holds and drafts each device's
-four nodes and the node voltages the sheet holds; `formatWiringProposal` prints the draft for an author to read, and
-`applyWiringProposal` writes it into a format-version-2 copy — the input is untouched — which the
-author confirms or corrects and then imports. The draft is read from the givens alone; a block's
-earlier `wiring` is not read, and the copy drops it, with a note saying so. Each node is marked:
-
-- **certain** — only a diode connection: `diode: true` asserted a physical connection;
-- **inferred** — a shared `vgs` read as a shared gate and source, a body at its source's voltage (`vsb` left at 0), two terminals written at the same voltage (`vds =
-  V_out - V_tail` puts the drain on `V_out`'s node and the source on `V_tail`'s), a gate one gate-source
-  voltage from its source, a gate a `hold` keeps fixed. The same voltage is not the same node, so
-  every inferred join is a proposal to confirm;
-- **unknown** — a terminal nothing places, given a fresh name to confirm or replace.
-
-The draft reads a drain voltage as a node voltage only where it states one: a difference of two
-node voltages places both ends; one value places the drain when it is a bare name or a number — over ground, or
-above the source an n device's `vsb` places (an n device's `vsb`, read whole, is its source's voltage
-over a grounded body); any other single expression (`VDD - V_in + vgs_est`) places nothing and is
-noted. Where it holds an output the application holds — a node where currents arrive and leave — it
-notes that the check will report the current there. A hold on the node under a gate drafts that
-gate's node at an ideal bias, the hold expression, for a block's device and for the sheet's own alike.
-
-A node the draft leaves with one terminal would be a misspelt name to validation, so each is made
-something: imposed at the voltage the draft placed it at — a number, or the drain or body voltage that
-placed it — where that voltage may be imposed, and otherwise a port (`ports`) of the sheet it is on: at
-the top, the node the application connects; below it, a node the sheet above maps to one of its
-own. A note says which and why.
-
-A sub-sheet that composes devices of its own is drafted first, and the sheet above it then connects
-its nodes through the block's port map. A sub-sheet node placed at the same voltage as a node of the
-sheet above — a param the block overrides read as the override — is mapped onto that node
-(**inferred**); a port joined to nothing there is mapped to a new node of the sheet above
-(**unknown**), which is itself imposed or made a port in turn. Where the sheet above holds the node, the
-sub-sheet's own hold on it is dropped, so the voltage is stated once. Every sheet above one the draft
-connected is brought to format version 2, its block given a port map — an empty one where the child
-declares no ports — since a sheet that composes a child stating wiring states wiring itself. A child
-already in format version 2 that states its own wiring is connected through the ports it declares, which the
-draft leaves to the author. A child included by reference is drafted only once the sheet is resolved
-against its library (`resolvedSheet(doc, refs).doc`); an unresolved one is named in the notes, not
-passed over. The copy then holds every child inline; a script that keeps a child in a file of its
-own writes each block's `doc` back to the file its `ref` names.
-
 ### Every sheet names its wiring
 
 A sheet either names the nodes every sized device sits on, or declares `"nodes": "none"`. There is
@@ -1629,16 +1616,15 @@ checked against nothing.
 
 **What the earlier format now means.** A document with no format version is still read, but it
 cannot name a node, so a sized device in one is refused by this rule until the document is
-migrated: the refusal says so and names the two functions a script calls to draft the migration
-from the givens — `proposeWiring`, then `applyWiringProposal` for the format-version-2 copy to
-confirm (see [The wiring proposal](#the-wiring-proposal)). A block's earlier `wiring` is not read in
+migrated: the refusal says so. To migrate it, add `"formatVersion": 2` and write the nodes of each
+device (see [Naming the nodes](#naming-the-nodes-nodes)). A block's earlier `wiring` is not read in
 any format. An earlier-format child composed into a
 format-version-2 sheet is not refused: the block that composes it names its device's nodes.
 
 ### Circuit sheets and equation-only sheets
 
 A sheet either has a netlist or has none. A sheet that names the nodes of each sized device is a
-[circuit sheet](terms.md#circuit-sheet). The engine checks that netlist after sizing, and it takes
+[circuit sheet](terms.md#circuit-sheet). The engine calculates each device at the voltages of its nodes, and it takes
 the physical range of a solved node voltage from it. A sheet that declares `"nodes": "none"` is an
 [equation-only sheet](terms.md#equation-only-sheet).
 
@@ -1648,13 +1634,22 @@ runs in a range that the sheet states, or across the lengths that a table holds.
 no solution, its cause is `none-in-range` or `no-crossing`, and the verdict is undetermined. The
 sheet never reads infeasible (`noSolutionCause` in `src/sheet/states.ts`).
 
-Equation-only sheets exist because a static netlist contradicts a node that moves. At a moving node,
-the static currents do not balance, and that imbalance is what moves the node. A check of the static
-netlist reports the imbalance as an error. Switched, clocked and regenerating circuits all have such
-nodes. Examples in the library are the sampling switch, the StrongARM comparator and the
-switched-capacitor settling sheet. Their files are `sheets/stages/sampling-switch.json`,
-`sheets/applications/strongarm-comparator.json` and
-`sheets/applications/sc-settling-to-ota-spec.json`.
+A circuit with a moving node can still have a netlist, because the sheet can describe the circuit at
+one instant. The sheet holds the moving node in `levels`, at its voltage at that instant. The static
+currents at that node do not balance, and the difference is the current that charges the capacitor
+there. At a node that the sheet holds, the wiring check warns only where currents both arrive and
+leave and do not balance. Switched, clocked and regenerating circuits all have moving nodes. These
+sheets are examples:
+
+- `sheets/stages/sampling-switch.json` holds the output 50 mV above the input, near the end of the
+  settling.
+- `sheets/applications/strongarm-comparator.json` holds the two drains of the input pair one
+  integration swing below the supply, at the end of the integration phase.
+- `sheets/applications/sc-settling-to-ota-spec.json` holds the output of the amplifier at its
+  settled voltage.
+
+An equation-only sheet is for a device in no circuit, for example a check of one transistor at a
+typed bias. Each sheet of the library has a netlist.
 
 ### Simulating the wiring
 
@@ -2163,9 +2158,9 @@ below another placed above it. Degenerate cases: a node whose only neighbours ar
 between them at every point (the current-mirror OTA's `V_nmir` in a corner check, between ground and
 the supply); a
 node between two solved nodes is searched between the outer ends of where they can land; a node
-under an ideal bias is solved only in a corner check. Only the top sheet's own solved
-parameters are read this way — its wiring walk covers every node of the tree; a block's own solved
-parameters are searched in their authors' ranges.
+under an ideal bias is solved only in a corner check. A solved parameter of a block that states `min` and
+`max` is searched only between them. Where its root puts the node beyond the nodes around it, the root is
+refused, as at the top.
 
 **The author's range is searched first.** `min` and `max` pick which root is meant where there are
 several; they do not bound the answer — the region and saturation checks say what the design
@@ -2987,7 +2982,8 @@ each end. The range is a result: it changes no number, no check and no verdict.
 A sheet has an input range when it solves a node for a typed input voltage. The relation of the solved
 node has a typed voltage alone on one side, for example `CM_in = CM_dc`. Its other side reads the
 gate-source voltage of a pair of devices, and the gates of the pair sit on two inputs. An input is a
-node with a port, or a node that `levels` holds at that typed voltage.
+node with a port, or a node that `levels` holds at that typed voltage. A pair with an ideal current
+source on its source node has no input range, because that source works at any voltage.
 
 ### How it is calculated
 
