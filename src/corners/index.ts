@@ -927,7 +927,11 @@ function boundForRun(
 function prepareRun(doc: SheetDoc, refs?: SheetRefIndex): PreparedRun {
   const resolved = resolvedSheet(doc, refs);
   const warnings = validateSheet(resolved.doc);
-  const errors = [...resolved.warnings, ...warnings].filter((w) => w.severity === 'error');
+  // A name declared twice stops no run: the evaluation withholds what reads the name, and its
+  // result carries the same finding.
+  const errors = [...resolved.warnings, ...warnings].filter(
+    (w) => w.severity === 'error' && w.rule !== 'sheet-structure',
+  );
   // Each finding on the item it is about, with the cause the sheet gives it: the same function the
   // sheet's own run uses for validation's findings, from the findings alone.
   const blockers = errors.map((w): ConditionIssue => ({
