@@ -56,6 +56,8 @@ const CALLS: Record<string, () => unknown> = {
   formatOf: () => core.formatOf(doc),
   foundFor: () => core.foundFor(file, device, [key], none, REFS, key),
   foundIsCurrent: () => core.foundIsCurrent(doc, ''),
+  inputRanges: () => core.inputRanges(file, device, key, none, REFS),
+  inputVoltage: () => core.inputVoltage(file, REFS),
   levelEligibility: () => core.levelEligibility(doc, '', 'VDD'),
   markTargets: () => core.markTargets(doc, ['GBW_target'], { GBW_target: false }),
   namedBindings: () => core.namedBindings(file, REFS),

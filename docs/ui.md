@@ -181,7 +181,8 @@ with its meaning, in the same pull request.
 
 4. **Hatching means that no number exists in that place, and dots mark a failure.** The margin chart
    hatches each span that the engine did not calculate, so a gap never looks like a margin. The bar
-   of a found length hatches the lengths that the search did not try. On a map, a cross-hatch marks a proof that no design exists, so that cell holds no design. Dots in the
+   of a found length hatches the lengths that the search did not try. The bar of the input range
+   hatches the part past the end of a table. On a map, a cross-hatch marks a proof that no design exists, so that cell holds no design. Dots in the
    `--fail` colour mark a non-compliant cell on a map, and the band below 0 under the physical
    limits on the margin chart. This serves motivation 1.
 
@@ -380,6 +381,46 @@ can tell them apart without colour:
   open question and not a warning.
 - `.v-none` shows — for a result that the engine did not calculate.
 
+### The input range
+
+The input range is a row of Physical limits, directly below the saturation of the transistors, on a
+sheet that has an [input common-mode voltage](sheet-format.md#input-range). It gives the voltages at which every
+transistor stays in saturation, for example `0.958 to 1.395 V / 1 to 1.25 V  +42 mV`. The second
+range is the one that the sheet asks for. The margin is the smaller distance between their ends. The
+row is a result and not a check, so it has no part in the verdict and in the counts of checks.
+
+The second line of the row is a bar from ground to the supply (`InputRangeBar.svelte`). It has the
+marks of the [bar of a found length](#a-length-found-from-the-requirements), which both bars take
+from `BarTrack.svelte`:
+
+- The clear part is the input range. In the grey part a transistor is out of saturation.
+- The hatched part was not calculated, because a table ends there or because the design gives no
+  answer.
+- A bracket is an end of the range. The name of the transistor that sets it stands outside the
+  bracket, and a click on the name opens the card of the transistor.
+- The line with two ends is the range that the sheet asks for.
+- The open diamond is the input voltage that the designer typed. A filled diamond marks only a value
+  that the app found.
+
+These rules hold for the row:
+
+- ✓ and ✗ say whether the range that the sheet asks for lies inside the input range. Over several
+  conditions they follow the worst one, and the second line names it, for example
+  `worst −30 mV at ss · −40 °C`.
+- An end that no transistor sets has no bracket. The word at that end of the bar is `ground` or
+  `supply`.
+- The end of a table is not an end of the circuit. The value then reads `≥ 1.775 V`, and the word on
+  the bar is `table`. When the sheet asks for more than the table holds, the row has no mark. Its
+  margin reads `not calculated`, and `why` names the end of the table.
+- When the two ends cross, no input voltage was found that works. The value reads `none found`, and
+  the whole bar is grey.
+- A sheet that asks for no range shows the input range alone, with no mark and no margin.
+- A check that compares the input voltage with an end of the range asked for has no row while it
+  holds, because the bar shows the same. When it fails, its row shows.
+- A name with no room outside its bracket goes on a line above the bar.
+- The row comes after the numbers, from the second worker of the panel (`inputRangeHost.svelte.ts`).
+  After an edit the old range stays in grey, with no mark, until the new one is known.
+
 ### The table error
 
 A device is usually read between two stored points of its table, so a number can be off by a small
@@ -427,8 +468,8 @@ table say it the same way. The margin has enough digits to read as the smaller o
 not rounded to 2 % beside an error of 1.7 % (`withinTexts`). A check that passes this way reads `!`, as
 a near miss does. The verdict and the ✗ of a check that fails stay the same.
 
-The marks come after the numbers, because an estimate can take seconds. It runs in a worker of its
-own, so it never delays a result (`errorHost.svelte.ts`). These rules hold during that time:
+The marks come after the numbers, because an estimate can take seconds. It runs in the second worker
+of the panel, so it never delays a result (`errorHost.svelte.ts`). These rules hold during that time:
 
 - A change of any input removes every mark, every open reason and every line about a margin at once.
   An old mark never stays beside a new number.
