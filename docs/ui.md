@@ -880,17 +880,24 @@ The line under each verdict says how the search ended. A search that reached one
 "search ran out of time" or "search ran out of evaluations", because it left choices untried. The
 verdict above it belongs to the point that the search reached.
 
-In the row of a feasible design, the column "What limits it" starts with the advisory target that the
-design misses, for example `✗ GBW 6.694 MHz / 100 MHz, advisory`. If it misses more than one, the row
-names the worst and adds a count such as `2 more`, which lists them all when you click it. A target
-with no number reads `noise not calculated, advisory`. The tightest critical requirement follows in
-a muted line. The targets that you typed come first. A target that you did not type ends with
-`advisory (library value)`, for example `✗ linear range 192.8 mV / 250 mV, advisory (library value)`, so
-that you can tell where its number comes from.
+In the row of a feasible design, the column "What limits it" has up to three parts, in this order:
+
+1. The advisory target that you typed and that the design misses, for example
+   `✗ GBW 6.694 MHz / 100 MHz, advisory`. If it misses more than one, the row names the worst and adds
+   a count such as `2 more`, which lists them all when you click it. A target with no number reads
+   `noise not calculated, advisory`.
+2. The tightest critical requirement, for example `tightest: GBW`. It is muted when it follows a
+   missed target.
+3. The count of the library targets that the design misses, for example `✗ 2 library targets missed`.
+   A library target is one that you did not type. The count is a muted button with a dotted underline.
+   A click lists each target under it, for example `noise 60.58 nV/√Hz / 30 nV/√Hz`.
+
+The library targets come last and as a count, because you did not ask for them.
 
 Where the search found no feasible design, the column gives its reason in this order: what ended the
 search, one requirement that fails at the point it reached, then one fix. The advisory targets that
-the point misses follow the reason. The end of the search comes first, because the numbers after it
+the point misses follow the reason, those that you typed and then the count of the library targets.
+The end of the search comes first, because the numbers after it
 belong to that point and move when the limit moves. Where no requirement fails, the reason is the
 sheet's own, and the margin cell shows a dash. A reason of the sheet takes at most 220 characters. A
 longer one is cut to one cause and one fix, and ends with "Open the sheet for the full reason." The

@@ -301,7 +301,7 @@ test('topology picker: each typed target is critical or advisory, and the box ch
   const reached = await current();
 
   // As an advisory one, the design takes less current, and its row names the miss. The noise target
-  // is missed by more, so the row names it first, and a click on the count lists each miss.
+  // is missed by more, so the row names it first, and a click on the count lists both.
   await gbw.uncheck();
   await expect(pk.locator('[data-stale]')).toContainText('search again');
   await type('vn_target', '3');
@@ -309,7 +309,7 @@ test('topology picker: each typed target is critical or advisory, and the box ch
   await expect(ota).toHaveAttribute('data-verdict', 'feasible');
   expect(await current()).toBeLessThan(reached / 5);
   await expect(ota.locator('td.why')).toHaveText(
-    /^\s*✗\s*noise [\d.]+\u00a0nV\/√Hz \/ 3\u00a0nV\/√Hz, advisory\u00a0·\s*\d more\s*tightest: /,
+    /^\s*✗\s*noise [\d.]+\u00a0nV\/√Hz \/ 3\u00a0nV\/√Hz, advisory\u00a0·\s*1 more\s*tightest: /,
   );
   await ota.locator('[data-more]').click();
   await expect(ota.locator('[data-more]')).toHaveText('less');
@@ -318,12 +318,17 @@ test('topology picker: each typed target is critical or advisory, and the box ch
   );
 
   // The degenerated pair asks for a linear range, which has no field here. So that target is
-  // advisory, and its row says that the number is the library's.
+  // advisory, and the row counts it after its tightest requirement. A click lists it.
   const pair = pk.locator('tr.row[data-path="otas/degenerated-differential-pair"]');
   await expect(pair).toHaveAttribute('data-verdict', 'feasible');
-  await pair.locator('[data-more]').click();
+  const library = pair.locator('[data-library]');
+  await expect(library).toHaveText(/^✗ \d library targets? missed$/);
+  await expect(pair.locator('td.why')).toHaveText(/tightest: .*library targets? missed\s*$/);
+  await expect(pair.locator('[data-advisory="linrange-spec"]')).toHaveCount(0);
+  await library.click();
+  await expect(library).toHaveAttribute('aria-expanded', 'true');
   await expect(pair.locator('[data-advisory="linrange-spec"]')).toHaveText(
-    /^✗\s*linear range [\d.]+\u00a0m?V \/ [\d.]+\u00a0m?V, advisory \(library value\)$/,
+    /^linear range [\d.]+\u00a0m?V \/ [\d.]+\u00a0m?V$/,
   );
 
   // The sheet that the row opens has the same boxes, and so the same verdict. A target that was
