@@ -111,6 +111,21 @@ describe('an equation declared twice', () => {
     expect(res.values.half).toBeUndefined();
   });
 
+  it('leaves out entries whose name is empty or no text, which a script can pass', () => {
+    const named = (name: unknown): SheetDoc => ({
+      ...doc,
+      equations: [
+        ...doc.equations,
+        { name: name as string, expr: '1' },
+        { name: name as string, expr: '2' },
+      ],
+    });
+    for (const name of [undefined, '', 7]) {
+      expect(duplicateNames(named(name))).toEqual([]);
+      expect(() => runSheet(named(name), table, undefined, REFS)).not.toThrow();
+    }
+  });
+
   it('is refused inside a block, under the name of the block', () => {
     const beta = sheet('mirrors-bias/beta-multiplier-bias.json');
     const m1 = beta.blocks!.find((b) => b.name === 'm1')!.doc!;

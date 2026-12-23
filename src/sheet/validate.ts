@@ -1958,10 +1958,12 @@ function noiseFormProblems(doc: SheetDoc): QAWarning[] {
 
 /** Each name that more than one param or equation of `doc` has, as the finding that validation
  *  refuses the sheet with and that the structure gate withholds the name's readers on. In the order
- *  each name first appears, params before equations. */
+ *  each name first appears, params before equations. A script can pass an entry with no name, which
+ *  no expression can read, so two of those are no such name. */
 export function duplicateNames(doc: Pick<SheetDoc, 'params' | 'equations'>): StructureFinding[] {
   const at = new Map<string, { places: number[]; equationPlaces: number[] }>();
-  const declare = (name: string, list: 'places' | 'equationPlaces', k: number): void => {
+  const declare = (name: unknown, list: 'places' | 'equationPlaces', k: number): void => {
+    if (typeof name !== 'string' || !name.trim()) return;
     const d = at.get(name) ?? { places: [], equationPlaces: [] };
     d[list].push(k + 1);
     at.set(name, d);
