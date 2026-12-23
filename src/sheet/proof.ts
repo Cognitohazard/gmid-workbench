@@ -101,7 +101,7 @@ export type ProofDirection =
       /** The sheet also declares a simplification, and this proof is about its full circuit. */
       readonly fullCircuit?: true;
       /** The search is the outer one of a pair: the proof covers every value of `inner` that
-       *  solves its own relation (see the nested proof in eval.ts). */
+       *  solves its own relation (see the nested proof in search.ts). */
       readonly nested?: { readonly inner: string };
     }
   | { readonly shown: false; readonly reason: ProofReason };
