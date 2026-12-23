@@ -249,6 +249,12 @@ describe('the check of a file', () => {
     ],
     ['a list that is not one', { params: {} }, 'params is an object. It takes a list.', 'params'],
     [
+      'a logical operator as the name of a value',
+      { equations: [{ name: 'not', expr: '2' }] },
+      "not is a logical operator, so it can't be a name.",
+      'equations/0/name',
+    ],
+    [
       'an entry that is not one',
       { params: [5] },
       'entry 1 of params is 5. It takes an object.',

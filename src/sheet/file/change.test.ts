@@ -2,6 +2,7 @@
 // touches the file that it was given.
 
 import { describe, expect, it } from 'vitest';
+import { standardProblems } from '../describe';
 import {
   add,
   remove,
@@ -35,7 +36,12 @@ function made(change: Change): FileSheet {
   return frozen(change.file);
 }
 
-const refused = (change: Change): string => ('refused' in change ? change.refused : 'not refused');
+/** The reason of a refusal, which is a sentence for the screen. The names in it count as words. */
+function refused(change: Change): string {
+  if (!('refused' in change)) return 'not refused';
+  expect(standardProblems(change.refused.replace(/\w+(__|\.)\w+/g, 'x'))).toEqual([]);
+  return change.refused;
+}
 
 const ota = (): FileSheet => frozen(example('five-transistor-ota'));
 
@@ -406,11 +412,14 @@ describe('adding and removing', () => {
     expect(refused(add(file, 'elements', { ...R1, between: ['a', 'b'], name: 'M1' }))).toBe(
       'M1 is a part of the circuit already.',
     );
-    for (const name of ['M 1', '1M', 'M__1', 'a.b', 'or'])
+    for (const name of ['M 1', '1M', 'M__1', 'a.b'])
       expect(refused(add(file, 'transistors', { ...M2, name }))).toContain(
         `${name} can't be a name`,
       );
     expect(refused(add(file, 'transistors', { ...M2, d: 'a b' }))).toContain("can't be a name");
+    const operator = "or is a logical operator, so it can't be a name.";
+    expect(refused(add(file, 'transistors', { ...M2, name: 'or' }))).toBe(operator);
+    expect(refused(typeEquation(file, 'or = 2'))).toBe(operator);
   });
 
   it('leaves what reads a removed part, and a length that another one has', () => {

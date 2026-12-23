@@ -9,6 +9,7 @@
 //
 // Zero DOM.
 
+import { LOGIC_WORDS } from '../../expr';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../../namespace';
 import { BINDABLE } from '../../device';
 import {
@@ -301,6 +302,10 @@ const isNumber = (x: unknown): boolean => typeof x === 'number' && Number.isFini
 const isText = (x: unknown): boolean => typeof x === 'string';
 const isName = (x: unknown): boolean => typeof x === 'string' && x.trim() !== '';
 
+/** Why a value can't have the name of a logical operator. */
+export const reservedName = (name: string): string =>
+  `${name} is a logical operator, so it can't be a name.`;
+
 /** The first name of an expression that is written as the calculation writes it, `M1__gds`. */
 const joinedIn = (x: unknown): string | undefined =>
   typeof x === 'string' ? joinedNames(x)[0] : undefined;
@@ -308,7 +313,12 @@ const joinedIn = (x: unknown): string | undefined =>
 const NUMBER: Single = { takes: 'a number', is: isNumber };
 const TEXT: Single = { takes: 'text', is: isText };
 const NAME: Single = { takes: 'a name', is: isName };
-const VALUE_NAME: Single = { ...NAME, names: 'value' };
+const VALUE_NAME: Single = {
+  takes: 'a name',
+  names: 'value',
+  is: (x) => isName(x) && !LOGIC_WORDS.has(x as string),
+  fix: (x) => (isName(x) ? reservedName(x as string) : undefined),
+};
 const PART: Single = { ...NAME, names: 'part' };
 const NODE: Single = { ...NAME, names: 'node' };
 /** A value that can name a quantity of a transistor. It does so with a dot. */

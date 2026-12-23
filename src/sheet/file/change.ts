@@ -13,10 +13,12 @@
 //
 // Pure; zero DOM.
 
+import { LOGIC_WORDS } from '../../expr';
 import { namespaceUnit } from '../../namespace';
 import { GROUND, IDENTIFIER, PROVIDE_SEP, idSepProblem, isObject } from '../types';
 import {
   QUANTITIES,
+  reservedName,
   withTexts,
   type FileBlock,
   type FileCheck,
@@ -179,11 +181,8 @@ function readsOf(file: FileSheet, value: string): number {
   return found - count(namesIn(file, 'value'), value);
 }
 
-/** The words that an expression reads as logic. */
-const LOGIC: ReadonlySet<string> = new Set(['and', 'or', 'not']);
-
 const isLegal = (name: string): boolean =>
-  IDENTIFIER.test(name) && !name.includes(PROVIDE_SEP) && !LOGIC.has(name);
+  IDENTIFIER.test(name) && !name.includes(PROVIDE_SEP) && !LOGIC_WORDS.has(name);
 
 // ---------------------------------------------------------------------------------------------
 // What is refused
@@ -196,7 +195,9 @@ const isGone = (file: FileSheet, path: EntryPath): boolean =>
   path.some((step, i) => typeof step === 'number' && at(file, path.slice(0, i + 1)) === undefined);
 
 const illegal = (name: string): string =>
-  `${name} can't be a name. Use letters, digits and single _, and start with a letter.`;
+  LOGIC_WORDS.has(name)
+    ? reservedName(name)
+    : `${name} can't be a name. Use letters, digits and single _, and start with a letter.`;
 
 const TAKEN: Readonly<Record<Entries | 'node', (name: string) => string>> = {
   value: (name) => `${name} is defined already.`,

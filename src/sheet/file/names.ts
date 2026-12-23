@@ -5,6 +5,7 @@
 // These functions change names inside the text of an expression and leave the rest of it as the
 // designer wrote it. Pure; zero DOM.
 
+import { LOGIC_WORDS } from '../../expr';
 import { PROVIDE_SEP, splitProvide } from '../types';
 
 /** A name in an expression, and not the exponent of a number. */
@@ -37,17 +38,17 @@ export type NameKind = 'value' | 'part' | 'node';
 /**
  * An expression with each name in it replaced by what `to` gives for it. A name is that of a node in
  * `V(out)`, of a part in `M1.gm` or `bias.ref.W`, and else of a value or an equation. `quantity` is
- * what the expression reads of a part, such as `.ref.W`.
+ * what the expression reads of a part, such as `.ref.W`. The words `and`, `or` and `not` are no names.
  */
 export const withReads = (
   expr: string,
   to: (name: string, of: NameKind, quantity: string) => string,
 ): string =>
-  expr.replace(READ, (_, voltage?: string, node?: string, name?: string, quantity = '') =>
-    node
-      ? `${voltage}${to(node, 'node', '')}`
-      : `${to(name!, quantity ? 'part' : 'value', quantity)}${quantity}`,
-  );
+  expr.replace(READ, (text, voltage?: string, node?: string, name?: string, quantity = '') => {
+    if (node) return `${voltage}${to(node, 'node', '')}`;
+    if (LOGIC_WORDS.has(name!)) return text;
+    return `${to(name!, quantity ? 'part' : 'value', quantity)}${quantity}`;
+  });
 
 /** Something that stands in a longer expression without brackets: a name, a quantity, a number or the
  *  voltage of a node. */
