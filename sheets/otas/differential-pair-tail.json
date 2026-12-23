@@ -86,7 +86,7 @@
       "value": 1.0,
       "unit": "V",
       "role": "spec",
-      "note": "input CM range, low end — checked exactly at the low end of the CM_dc operating axis at every evaluation (on sky130 tt at the shipped choices the widest closing range is 0.99-1.53 V: below it the common-mode rejection misses its target, and above it the gain does. The tail device leaves saturation below 0.89 V, and the input device, its drain held at V_out_dc, leaves it above 1.63 V). The axis checks the ENDPOINT; the interior is the sweep's to show",
+      "note": "input CM range, low end — checked exactly at the low end of the CM_dc operating axis at every evaluation (on sky130 tt at the shipped choices the tail device leaves saturation below 0.89 V, the gain misses its target above 1.53 V, and the input device, its drain held at V_out_dc, leaves saturation above 1.63 V. The common-mode rejection misses its target across this range). The axis checks the ENDPOINT; the interior is the sweep's to show",
       "class": "independent"
     },
     {
@@ -300,7 +300,7 @@
             "rhs": "ceiling"
           }
         ],
-        "provides": ["gm", "gds", "vgs", "vdsat", "W", "id", "vnth_m", "cgg"]
+        "provides": ["gm", "gmb", "gds", "vgs", "vdsat", "W", "id", "vnth_m", "cgg"]
       },
       "params": {
         "I_half": "tail__id/2",
@@ -367,15 +367,15 @@
     },
     {
       "name": "Acm",
-      "expr": "tail__gds/(2*in__gm)",
+      "expr": "in__gm*tail__gds/(2*gds_load_est*(in__gm + in__gmb))",
       "unit": "V/V",
-      "note": "estimate: common-mode gain magnitude, set by the tail output conductance splitting between the two halves"
+      "note": "estimate: the common-mode gain to one drain. The tail node follows the input by gm/(gm + gmb), and half the current of the tail output conductance then flows in each load conductance. The output conductance of the input device is left out, because the tail raises its output resistance"
     },
     {
       "name": "CMRR",
       "expr": "Av/Acm",
       "unit": "V/V",
-      "note": "estimate: differential gain over common-mode gain; a real CMRR also depends on load and layout mismatch, so trust the sim"
+      "note": "estimate: the differential gain over the common-mode gain to one drain. The difference of two matched drains carries no common mode, so there the mismatch of the pair and the load sets the rejection"
     },
     {
       "name": "tail_headroom",
@@ -473,7 +473,7 @@
       "lhs": "CMRR",
       "op": ">=",
       "rhs": "CMRR_target",
-      "note": "an estimate: a longer tail L lowers the output conductance of the tail and raises the CMRR. A simulation confirms the number"
+      "note": "an estimate: a longer tail L lowers the output conductance of the tail and raises the CMRR. On sky130 tt, a tail of one transistor 2 µm long reaches about 40 dB at best in this common-mode range, so a target of 60 dB needs a cascoded tail"
     }
   ],
   "operatingAxes": [

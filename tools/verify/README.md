@@ -104,6 +104,7 @@ the gain the sheet reads (`boost__av0`), driving the cascode gates from the node
 | `vos_sys` | the input difference the servo settles at | 10 % or 0.5 mV |
 | The current a held wire's source supplies | a current hold's injected current, a held supply's current | 5 % of the largest current on the wire |
 | `Av` | the low-frequency gain magnitude (1 Hz) | 10 % |
+| `Acm` | the gain from the common mode of the inputs to one output (1 Hz) | 10 % |
 | `GBW` | the low-frequency gain times the −3 dB frequency | 10 % |
 | `PM` | 180° less the phase lost from 1 Hz to the unity-gain crossing | 5° |
 | `vn_in` | the thermal part of the input-referred density at 1 kHz: the total less every device's flicker term | 10 % |
@@ -134,8 +135,8 @@ Why these bands:
 
 ngspice-42; sky130A as built by open_pdks `c6d73a35`; tt corner, 27 °C; every sheet at its
 defaults (no range end, no other corner). All 37 library sheets that are circuits produced a deck
-and converged; the 8 that declare `"nodes": "none"` are not circuits and are not simulated. 412 of
-the 414 figures compared are within their band, and 36 sheets have every figure within band. Half of
+and converged; the 8 that declare `"nodes": "none"` are not circuits and are not simulated. 413 of
+the 415 figures compared are within their band, and 36 sheets have every figure within band. Half of
 the figures compared as a ratio agree within 0.01 %, and nine in ten agree within 0.8 %.
 
 The switched-capacitor settling sheet is one of the sheets that are not circuits. Its feedback
@@ -176,7 +177,7 @@ writes the circuit those decks were written for.
 | `multistage/two-stage-miller-ota` | 21/21 | — | — | — |
 | `otas/current-mirror-ota` | 24/24 | — | — | — |
 | `otas/degenerated-differential-pair` | 15/15 | — | — | — |
-| `otas/differential-pair-tail` | 13/13 | — | — | — |
+| `otas/differential-pair-tail` | 14/14 | — | — | — |
 | `otas/five-transistor-ota` | 18/18 | — | — | — |
 | `otas/folded-cascode-ota` | 34/34 | — | — | — |
 | `otas/gain-boosted-cascode-ota` | 22/24 | bi, vgn, vgp | a, b, bo | — |

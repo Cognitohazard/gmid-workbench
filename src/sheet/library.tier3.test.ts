@@ -359,9 +359,11 @@ describe('tier-3 goldens: differential pair + tail', () => {
   it('the common-mode gain is read off the tail device where it sits', () => {
     // The tail copies its reference's saturation current I_tail/(1 + vgs(10)/VA), and
     // gds = idSat/VA in the demo model, so its gds is I_tail/(VA + vgs(10)) whatever the tail
-    // node is. Over twice the pair's gm = 12 × (I_tail/2) × tailRatio, the programmed current
-    // and the reference's gate voltage both cancel: Acm = 1/(12·(VA + V_tail)) = 0.028711.
-    expect(relErr(res.values.Acm, 1 / (12 * (va(L) + vTail)))).toBeLessThan(1e-3);
+    // node is: 20 µA/3.110063 V = 6.4307 µS. The tail node follows the input by
+    // gm/(gm + gmb) = 1/(1 + BODY_FACTOR), and half of the tail's current flows in each 3 µS load:
+    // Acm = 6.4307/(2·3·1.2) = 0.89316.
+    const gdsTail = I_TAIL / (va(L) + VGS_GMID10_L05);
+    expect(relErr(res.values.Acm, gdsTail / (2 * 3e-6 * (1 + BODY_FACTOR)))).toBeLessThan(1e-3);
     expect(relErr(res.values.CMRR, res.values.Av / res.values.Acm)).toBeLessThan(1e-12);
   });
 });
