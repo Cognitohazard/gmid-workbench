@@ -487,6 +487,10 @@ export function sizeTransistor(line: TransistorLine, input: TransistorInput): Si
     ...(res.readerNotes.length
       ? { readerNotes: { table: device, notes: readerNotes(table, `table ${device}`) } }
       : {}),
+    minWidth: {
+      table: device,
+      ...(table.meta.minWidth !== undefined ? { smallest: table.meta.minWidth } : {}),
+    },
     ...(res.perturbed ? { perturbed: res.perturbed } : {}),
     ...(passthrough.length ? { passthrough } : {}),
     ...(Object.keys(at.bias).length ? { bias: at.bias } : {}),
@@ -494,10 +498,12 @@ export function sizeTransistor(line: TransistorLine, input: TransistorInput): Si
   };
   // The notes about fallback forms are a fact about the table, like `noise`, so they are carried
   // beside it on the report, once per device rather than once per warning list. So are the readout
-  // figures it could not compute, which a sheet reads only where it names them.
+  // figures it could not compute, which a sheet reads only where it names them. A width that is too
+  // small fails the check that the engine adds.
   const fellBack = new Set([
     ...res.fallbacks.map(fallbackMessage),
     ...res.unavailable,
+    ...(res.tooNarrow ? [res.tooNarrow] : []),
     ...res.readerNotes.map((n) => n.note),
   ]);
   return {

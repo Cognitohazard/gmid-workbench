@@ -543,6 +543,8 @@ export const REGIONS: ReadonlySet<string> = new Set<Region | 'none'>([
 
 /** The id of the check that a device's region requirement adds to it (see SheetGivens.region). */
 export const REGION_CHECK_ID = 'region';
+/** The id of the check that a device is wide enough to be drawn (TableMeta.minWidth). */
+export const MIN_WIDTH_CHECK_ID = 'min-width';
 
 /**
  * The region a device must operate in, and whether the sheet left it to the default, which is
@@ -560,18 +562,32 @@ export function regionRequirement(
   return givens.diode === true ? undefined : { region: 'saturation', byDefault: true };
 }
 
+/** The id of a check that the engine adds. */
+export type EngineCheckId = typeof REGION_CHECK_ID | typeof MIN_WIDTH_CHECK_ID;
+
 /**
- * The checks the engine adds to a sheet's own beside the authored ones, from its givens: today the
- * region check, where the device has a region requirement. Each is a physical check of that sheet,
- * so it gates, sweeps and complies like an authored one, and its id is reserved — an authored check
- * may not take it, because results are keyed by id. The one list the evaluation, the sweep's check
- * collection and validation read.
+ * The checks the engine adds to a sheet's own beside the authored ones, from its givens: the region
+ * check, where the device has a region requirement, and the check of the smallest width, on every
+ * device. The second has a result only where the table gives a smallest width, which no sheet says.
+ * Each is a physical check of that sheet, so it gates, sweeps and complies like an authored one, and
+ * its id is reserved — an authored check may not take it, because results are keyed by id. The one
+ * list the evaluation, the sweep's check collection and validation read.
  */
 export function engineChecks(
   givens: Pick<SheetGivens, 'region' | 'diode'> | undefined,
-): { id: string; kind: CheckKind }[] {
-  return regionRequirement(givens) ? [{ id: REGION_CHECK_ID, kind: 'physical' }] : [];
+): { id: EngineCheckId; kind: CheckKind }[] {
+  if (!givens) return [];
+  return [
+    ...(regionRequirement(givens) ? [{ id: REGION_CHECK_ID, kind: 'physical' } as const] : []),
+    { id: MIN_WIDTH_CHECK_ID, kind: 'physical' },
+  ];
 }
+
+/** Which of the checks that the engine adds to a sheet with these givens has this id, if any. */
+export const engineCheck = (
+  id: string,
+  givens: Pick<SheetGivens, 'region' | 'diode'> | undefined,
+): EngineCheckId | undefined => engineChecks(givens).find((c) => c.id === id)?.id;
 
 /** The bias axes the givens may declare — every namespace sweep axis except the inversion
  *  sweep (vgs) and the geometry axis (l). Derived from the axis flags so a table axis
@@ -1415,6 +1431,14 @@ export interface UnitsNotChecked {
   readonly without: readonly string[];
 }
 
+/** The tables that give no smallest width for their devices (SheetResult.widthsNotChecked). */
+export interface WidthsNotChecked {
+  /** Each table by its device name, once. */
+  readonly tables: readonly string[];
+  /** Whether they are all the tables that the sheet's devices are sized on. */
+  readonly all: boolean;
+}
+
 /** The unit of the value of each kind of element. */
 const ELEMENT_UNITS: Readonly<Record<string, string>> = { R: 'ohm', C: 'F', I: 'A', V: 'V' };
 
@@ -1819,6 +1843,9 @@ export interface CheckResult {
   /** On the check of a device's region requirement: the region. Both its sides are voltages, so its
    *  margin is one, and text gives it in millivolts (checkMarginText). */
   region?: Region;
+  /** This is the check of the smallest width that the engine adds. Its left side is the width of the
+   *  device, its right side the smallest width that its table gives, in metres. */
+  minWidth?: true;
 }
 
 /** The margin of a check as text reads it: relative to its limit, and, for the check of a device's
@@ -1923,6 +1950,10 @@ export interface SizingReport {
    *  readerNotes). A run says each one once for each table, where something reads such a figure
    *  (readerWarnings). Absent where the table owes nothing. */
   readerNotes?: { table: string; notes: ReaderNote[] };
+  /** The smallest width that the table this device was sized on gives (TableMeta.minWidth), with the
+   *  table. `smallest` is absent where the table gives none: the width of the device is then not
+   *  checked, and a run says so (SheetResult.widthsNotChecked). Present on a sizing that succeeded. */
+  minWidth?: { table: string; smallest?: number };
   /** The small-signal property this sizing took larger for a sensitivity reading (see
    *  EvaluateOptions.perturb): present only where it was applied. */
   perturbed?: { key: string; factor: number };
@@ -2002,6 +2033,9 @@ export interface SheetResult {
   /** The expressions of the sheet and its blocks whose units could not be checked, because a value
    *  states no unit. Set by a run that validates the sheet; absent where every one was checked. */
   unitsNotChecked?: readonly UnitsNotChecked[];
+  /** The tables that give no smallest width, so the widths of the devices sized on them were not
+   *  checked. Set by a run that validates the sheet; absent where every width was checked. */
+  widthsNotChecked?: WidthsNotChecked;
   /** This sheet's own solved params that the evaluation imposed at given values instead of solving
    *  (see EvaluateOptions.imposed), by name; a block's are on its report. Their relations were not
    *  checked, so the verdict of such a run does not show that they hold. Absent where none was. */

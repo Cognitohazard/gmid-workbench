@@ -70,7 +70,7 @@ import {
   PARAM_CLASSES,
   PROVIDE_SEP,
   REGIONS,
-  REGION_CHECK_ID,
+  MIN_WIDTH_CHECK_ID,
   engineChecks,
   CHECK_KINDS,
   CHECK_OPS,
@@ -1372,19 +1372,23 @@ function givensProblems(doc: SheetDoc, wiredAsDiode: boolean): QAWarning[] {
         location: 'givens',
         about: { kind: 'entry', field: 'region', value: region, problem: 'diode' },
       });
-    // The region check is reported under its own id beside the authored ones, and results are
-    // keyed by id (see engineChecks).
-    if (engineChecks(asWired).length && doc.checks.some((r) => r.id === REGION_CHECK_ID))
-      out.push({
-        rule: 'sheet-check',
-        severity: 'error',
-        message:
-          `check id "${REGION_CHECK_ID}" is the id of the check the engine adds for the region ` +
-          'the device must operate in — rename the authored check, or drop it in favour of the ' +
-          'region',
-        location: REGION_CHECK_ID,
-        about: { kind: 'entry', field: 'id', value: REGION_CHECK_ID, problem: 'reserved' },
-      });
+    // The checks the engine adds are reported under their own ids beside the authored ones, and
+    // results are keyed by id (see engineChecks).
+    for (const { id } of engineChecks(asWired))
+      if (doc.checks.some((r) => r.id === id))
+        out.push({
+          rule: 'sheet-check',
+          severity: 'error',
+          message:
+            `check id "${id}" is the id of the check the engine adds for ` +
+            (id === MIN_WIDTH_CHECK_ID
+              ? 'the smallest width the device can be drawn at — rename the authored check, or ' +
+                'drop it'
+              : 'the region the device must operate in — rename the authored check, or drop it in ' +
+                'favour of the region'),
+          location: id,
+          about: { kind: 'entry', field: 'id', value: id, problem: 'reserved' },
+        });
   }
 
   // A param or equation named like a constant shadows it: every expression of the sheet that

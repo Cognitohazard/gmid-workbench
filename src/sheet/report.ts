@@ -10,7 +10,7 @@ import { fallbackMessage, tableFallbacks } from '../derive';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
 import type { OutsideTable, QAWarning } from '../types';
 import { valuesAt, type Pass, type Reading } from './calculate';
-import { evalCheck, regionCheck } from './checks';
+import { addedChecks, evalCheck } from './checks';
 import { providesOf, type CircuitLevel, type UnreadBlock } from './circuit';
 import { structureMessage } from './describe';
 import { solveFailureOf } from './derived';
@@ -51,7 +51,6 @@ import {
   OWN_DEVICE,
   PATH_SEP,
   deviceName,
-  engineChecks,
   engineSolved,
   failedParams,
   finds,
@@ -543,8 +542,7 @@ export class Report {
       const warn = (w: QAWarning): void => say(w, names);
       for (const c of at.checks) checks.push(evalCheck(c, values, scope, warn, nearMiss));
     }
-    if (place.line && engineChecks(place.line).length)
-      checks.push(regionCheck(place.line, sized ?? {}, nearMiss));
+    if (place.line) checks.push(...addedChecks(place.line, table, sized ?? {}, nearMiss));
 
     // A temperature the table did not state, read by this sheet's own math. A device sized on the
     // table carries the note on its sizing (SizingReport.fallbacks). A sheet that sizes none here

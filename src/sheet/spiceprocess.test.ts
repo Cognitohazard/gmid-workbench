@@ -293,6 +293,29 @@ describe('each transistor as copies of its table’s width', () => {
     ]);
   });
 
+  it('writes no copy below the smallest width of the table, and says so', () => {
+    const smallest = 1.2e-6;
+    const limited = { ...table, meta: { ...table.meta, minWidth: smallest } };
+    const net = sizedNetlist(doc, runSheet(doc, limited));
+    expect(net.devices.map((d) => d.minWidth)).toEqual(net.devices.map(() => smallest));
+
+    const wide = on(1e-6);
+    const text = spiceText({
+      ...wide,
+      devices: wide.devices.map((d) => ({ ...d, minWidth: smallest })),
+    });
+    // The first is too narrow in itself. The others have 8 and 6 copies in place of 10 and 7.
+    expect(cardLines(text)).toEqual([
+      'Mbias vbn vbn 0 0 nmos W=1u L=0.5u m=1',
+      'Mtail tail vbn 0 0 nmos W=1.25u L=0.5u m=8',
+      'Min out vinn tail 0 nmos W=1.21667u L=0.5u m=6',
+    ]);
+    const said = (t: string): string => t.replace(/\n\*\s+/g, ' ');
+    const rule = 'm is never so large that a copy is below the smallest width of its table';
+    expect(said(text)).toContain(rule);
+    expect(said(spiceText(wide))).not.toContain(rule);
+  });
+
   it('writes one device of the full width where the table width is not known, and says so', () => {
     const text = spiceText(on(1e-6, false));
     expect(cardLines(text)).toEqual([

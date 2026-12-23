@@ -2692,6 +2692,12 @@
         {/each}
         {#if device.meta.W !== undefined}<dt>char. W</dt>
           <dd>{formatQuantity(device.meta.W, 'm')}</dd>{/if}
+        <dt>smallest width</dt>
+        <dd data-min-width>
+          {device.meta.minWidth === undefined
+            ? 'not given'
+            : formatQuantity(device.meta.minWidth, 'm')}
+        </dd>
         {#if device.meta.simulator}<dt>simulator</dt>
           <dd>{device.meta.simulator}</dd>{/if}
         {#if device.meta.date}<dt>date</dt>

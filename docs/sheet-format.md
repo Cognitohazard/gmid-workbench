@@ -493,6 +493,45 @@ A diode-connected device has no region check, because its drain is its gate. Thi
 belongs to the engine wherever it adds the check, so validation refuses an authored check with that
 id on the same sheet.
 
+### The smallest width (`min_width`)
+
+A process draws no channel below a smallest width. The table of a device states it in the header
+`min_width` (see [Metadata](mostab-format.md#metadata-lines)). The engine then adds a check to each
+transistor that is sized on that table:
+
+```
+W >= W_min
+```
+
+`W` is the sized width of the transistor. A wide transistor is drawn as `m` equal copies in parallel,
+each near the width that its table was characterized at. `m` is never so large that a copy is below
+the smallest width (see [Simulating the wiring](#simulating-the-wiring)). A transistor that is wide
+enough can thus always be drawn.
+
+The check has the id `min-width` and the kind `physical`, so a transistor that is too narrow makes the
+design non-compliant. A width on the limit passes. The check is on each device, whatever its
+`region`, and also on a diode-connected one. A typed `W` is checked like any other. A device with
+several placements has one width, so it has one check. Where the device is not sized, the check gives
+no number and reads `na`.
+
+The search for a length, the feasible range of a choice and the Picker take it as a requirement like
+any other. A low gm/ID needs little width, for example, so the check can set the low end of the
+range of a gm/ID.
+
+`widthsOf` gives the check of each transistor, blocks included, with the smallest margin first.
+
+A table without the header gives no check. The result then lists it in `widthsNotChecked`:
+
+```json
+{ "tables": ["nch_x"], "all": false }
+```
+
+`all` is true where no table of the design states a smallest width. `widthsNotCheckedText` writes the
+sentence that the app shows.
+
+The engine reserves the id `min-width` on each sheet that sizes its own device, so validation refuses
+an authored check with that id there.
+
 ## Equations (`equations`)
 
 Each entry in `equations` is a named author expression — an intermediate `let` or an output —
@@ -1677,8 +1716,9 @@ top sheet's ports at the voltages its wiring derives, and the sheet's figures by
   (`# W:`). The table scales its values by width as such copies do, and a single wide device does
   not: on sky130 one 10 µm finger carries up to 1.8 times the current that the 1 µm table predicts.
   `m` is the sized width over the table width, rounded to the nearest whole number and at least 1,
-  and each copy is the sized width over `m`, so the total is the sized width. A header line states
-  this rule;
+  and each copy is the sized width over `m`, so the total is the sized width. Where the table gives
+  a smallest width (`min_width`), `m` is never so large that a copy is below it. A header line
+  states this rule;
 - the resistors, capacitors and sources as drawn, and a voltage source for each node with an imposed voltage and each port that the circuit drawn
   does not drive from both sides (an output between two drains is left to the circuit and named in
   a comment);
@@ -3304,7 +3344,8 @@ drain on node `out`, imposed at `V_ds`, the gate on the input port `in`, and the
 on ground, so the wiring check confirms that the drain voltage the sizing read is the voltage the
 sheet holds node `out` at. The two physical checks
 enforce a physical `gm/ID` ceiling and a saturation-headroom floor. The engine adds a third, `region`,
-which checks that the device is in saturation at `V_ds`. The spec check compares the GBW with the
+which checks that the device is in saturation at `V_ds`. Where the table states a smallest width, the
+engine adds a fourth, `min-width`. The spec check compares the GBW with the
 target. The gate capacitance `cgg` of the sized device loads the output too, so a `gm` of exactly
 `2*pi*GBW_target*CL` misses the target. The factor `1 + gbw_margin` makes up for that. The
 advisory check compares the thermal noise with its target. It shows a miss and leaves the verdict
