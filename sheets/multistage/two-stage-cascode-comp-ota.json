@@ -954,7 +954,7 @@
     {
       "id": "gbw-spec",
       "label": "GBW",
-      "kind": "advisory",
+      "kind": "spec",
       "lhs": "GBW",
       "op": ">=",
       "rhs": "GBW_target",
@@ -963,7 +963,7 @@
     {
       "id": "pm-spec",
       "label": "phase margin",
-      "kind": "advisory",
+      "kind": "spec",
       "lhs": "PM",
       "op": ">=",
       "rhs": "PM_target",
@@ -972,20 +972,20 @@
     {
       "id": "gain-margin",
       "label": "gain margin",
-      "kind": "advisory",
+      "kind": "spec",
       "lhs": "gain_margin",
       "op": ">=",
       "rhs": "GM_target",
-      "note": "the gain margin meets its target. Advisory, like the phase margin: it is an estimate from the same poles and zero, and the simulator signs off on stability. At the defaults on the sky130 tables this estimate reads just under 6 dB, and the simulation found 4.5 dB; since the estimate runs 1.4 dB above the simulation, a pass by less than that may still fall short. Cc hardly moves the margin, here or in simulation: it follows the input pair's gm against the output-side cascode's gm + gmb, and in simulation the input pair's side moves it most (gm_id_in 8 with Cc 2 pF, which holds the bandwidth, gave 8.4 dB)"
+      "note": "the gain margin meets its target. Like the phase margin, it is an estimate from the same poles and zero, and a simulation confirms the stability. At the defaults on the sky130 tables this estimate reads just under 6 dB, and the simulation found 4.5 dB; since the estimate runs 1.4 dB above the simulation, a pass by less than that may still fall short. Cc hardly moves the margin, here or in simulation: it follows the input pair's gm against the output-side cascode's gm + gmb, and in simulation the input pair's side moves it most (gm_id_in 8 with Cc 2 pF, which holds the bandwidth, gave 8.4 dB)"
     },
     {
       "id": "loop-gain-peak",
       "label": "loop-gain peak",
-      "kind": "advisory",
+      "kind": "spec",
       "lhs": "loop_peak",
       "op": "<=",
       "rhs": "1",
-      "note": "the loop gain does not come back up to 1 after its first crossing, so the phase margin at that crossing is the whole story. Stated as the peak rather than as the margin at the last crossing because the peak follows from the pair the sheet already states, its wn and Q2, and the level above the zero, in closed form, while the last crossing is the largest root of a cubic in (w/wn)^2 and falls on the steep side of the pair, where the phase swings fastest and the margin is least certain (the estimate puts it at 19° near 33 MHz on sky130, the simulation 13° at 63.2 MHz). Advisory, like the two margins: an estimate that reads 1.7 dB under the simulation (1.69 against 2.06 at the defaults), and the simulator signs off on stability. By the same closed forms Q2 = Cc/(CL + Cc)*sqrt(gm2*CL/(gm_casc*C1_est)): the input pair's gm against the cascode's gm + gmb sets the level the pair lifts, as it sets the gain margin, and unlike the gain margin Cc moves the peak too, through Q2"
+      "note": "the loop gain does not come back up to 1 after its first crossing, so the phase margin at that crossing is the whole story. Stated as the peak rather than as the margin at the last crossing because the peak follows from the pair the sheet already states, its wn and Q2, and the level above the zero, in closed form, while the last crossing is the largest root of a cubic in (w/wn)^2 and falls on the steep side of the pair, where the phase swings fastest and the margin is least certain (the estimate puts it at 19° near 33 MHz on sky130, the simulation 13° at 63.2 MHz). Like the two margins, it is an estimate. It reads 1.7 dB under the simulation (1.69 against 2.06 at the defaults), so a design that fails here is likely to fail in the simulation too. By the same closed forms Q2 = Cc/(CL + Cc)*sqrt(gm2*CL/(gm_casc*C1_est)): the input pair's gm against the cascode's gm + gmb sets the level the pair lifts, as it sets the gain margin, and unlike the gain margin Cc moves the peak too, through Q2"
     },
     {
       "id": "input-sat-margin",
@@ -1000,7 +1000,7 @@
     {
       "id": "systematic-offset",
       "label": "systematic offset",
-      "kind": "advisory",
+      "kind": "spec",
       "lhs": "vos_sys",
       "op": "<=",
       "rhs": "vos_sys_target",

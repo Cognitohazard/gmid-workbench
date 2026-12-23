@@ -446,6 +446,29 @@ describe('sheet library: vetting lints', () => {
     expect(bare).toEqual([]);
   });
 
+  it('every check against a target that the designer types decides the verdict, except noise', () => {
+    // The noise values leave out flicker noise, or read it from a typed corner, so a miss there
+    // advises.
+    let seen = 0;
+    const offenders: string[] = [];
+    for (const { file, doc } of LIBRARY) {
+      walkDocs(doc, file, (d, path) => {
+        const typed = new Set(
+          d.params
+            .filter((p) => p.role === 'spec' && p.name.endsWith('_target'))
+            .map((p) => p.name),
+        );
+        for (const c of d.checks) {
+          if (!typed.has(c.lhs) && !typed.has(c.rhs)) continue;
+          seen++;
+          if (c.kind === 'advisory' && c.id !== 'noise-spec') offenders.push(`${path}: ${c.id}`);
+        }
+      });
+    }
+    expect(seen).toBeGreaterThan(0);
+    expect(offenders).toEqual([]);
+  });
+
   it('a current parameter programs at most one device', () => {
     // A programmed current sets ONE device. Every other device that carries it gets it from the
     // circuit — it sits in the same branch, takes its share at a node, or mirrors it through a

@@ -767,6 +767,10 @@ name can carry two quantities, for example a noise density and an integrated noi
 quiescent current reads as a bound, with `≤`, when a current that the search can move sits at the
 lowest value the sheet allows. That value limits the search, so the circuit may need less.
 
+The line under each verdict says how the search ended. A search that reached one of its limits reads
+"search ran out of time" or "search ran out of evaluations", because it left choices untried. The
+verdict above it belongs to the point that the search reached.
+
 The column "What limits it" gives its reason in this order: what ended the search, one requirement
 that fails at the point it reached, then one fix. The end of the search comes first, because the
 numbers after it belong to that point and move when the limit moves. Where no requirement fails,

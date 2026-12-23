@@ -189,7 +189,7 @@
     {
       "id": "gbw-margin",
       "label": "GBW",
-      "kind": "advisory",
+      "kind": "spec",
       "lhs": "GBW",
       "op": ">=",
       "rhs": "GBW_target",

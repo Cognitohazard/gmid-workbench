@@ -2942,9 +2942,9 @@ silently repairs one.
 ## A complete worked example
 
 A single-NMOS sizing sheet: fix `gm` from a bandwidth spec, use `gm/ID` as the efficiency choice,
-and let `ID` and `W` fall out of the lookup. The headroom floor is a physical check, the noise
-target a spec check, and the bandwidth comparison an advisory check computed from the *derived*
-GBW (so it is not a tautology on a given value):
+and let `ID` and `W` fall out of the lookup. The headroom floor is a physical check. The bandwidth
+target is a spec check, and it reads the GBW that the sized device gives, not the value that set
+`gm`. The noise target is an advisory check, because the number holds thermal noise only:
 
 ```json
 {
@@ -2955,6 +2955,8 @@ GBW (so it is not a tautology on a given value):
   "params": [
     { "name": "GBW_target", "value": 10000000, "unit": "Hz", "role": "spec" },
     { "name": "CL", "value": 2e-12, "unit": "F", "role": "spec", "note": "load capacitance" },
+    { "name": "gbw_margin", "value": 0.25, "min": 0, "max": 1, "unit": "1", "role": "choice",
+      "note": "over-design factor on gm for parasitics and PVT" },
     { "name": "L", "value": 5e-7, "min": 1.8e-7, "max": 2e-6, "unit": "m", "role": "choice" },
     { "name": "gm_id", "value": 12, "min": 6, "max": 18, "unit": "1/V", "role": "choice",
       "note": "inversion-level choice: high = efficient/slow, low = fast/thirsty" },
@@ -2964,7 +2966,7 @@ GBW (so it is not a tautology on a given value):
     { "name": "V_ds", "value": 0.6, "unit": "V", "role": "spec", "class": "independent",
       "note": "drain bias the sizing slices at; body-grounded, so vsb = 0" }
   ],
-  "givens": { "L": "L", "gm": "2*pi*GBW_target*CL", "gm_id": "gm_id", "vds": "V_ds", "vsb": "0" },
+  "givens": { "L": "L", "gm": "2*pi*GBW_target*CL*(1 + gbw_margin)", "gm_id": "gm_id", "vds": "V_ds", "vsb": "0" },
   "nodes": { "d": "out", "g": "in", "s": "gnd", "b": "gnd" },
   "levels": { "out": "V_ds" },
   "ports": ["in"],
@@ -2977,8 +2979,8 @@ GBW (so it is not a tautology on a given value):
     { "id": "feasible-inversion", "kind": "physical", "lhs": "gm_id", "op": "<=", "rhs": "ceiling",
       "note": "gm/ID cannot exceed the weak-inversion ceiling of the data" },
     { "id": "headroom", "kind": "physical", "lhs": "vstar", "op": ">=", "rhs": "vstar_floor" },
-    { "id": "gbw-margin", "kind": "advisory", "lhs": "GBW", "op": ">=", "rhs": "GBW_target" },
-    { "id": "noise-spec", "kind": "spec", "lhs": "vn_in", "op": "<=", "rhs": "vn_target" }
+    { "id": "gbw-margin", "kind": "spec", "lhs": "GBW", "op": ">=", "rhs": "GBW_target" },
+    { "id": "noise-spec", "kind": "advisory", "lhs": "vn_in", "op": "<=", "rhs": "vn_target" }
   ]
 }
 ```
@@ -2993,10 +2995,11 @@ drain on node `out`, imposed at `V_ds`, the gate on the input port `in`, and the
 on ground, so the wiring check confirms that the drain voltage the sizing read is the voltage the
 sheet holds node `out` at. The two physical checks
 enforce a physical `gm/ID` ceiling and a saturation-headroom floor. The engine adds a third, `region`,
-which checks that the device is in saturation at `V_ds`. The spec check holds the
-input noise under target. The advisory check compares the *actual* GBW — which includes the sized
-`cgg` loading — against the target, so it reports how much the gate capacitance eats the
-bandwidth without ever blocking feasibility. Sweeping `gm_id` traces every check's margin and
+which checks that the device is in saturation at `V_ds`. The spec check compares the GBW with the
+target. The gate capacitance `cgg` of the sized device loads the output too, so a `gm` of exactly
+`2*pi*GBW_target*CL` misses the target. The factor `1 + gbw_margin` makes up for that. The
+advisory check compares the thermal noise with its target. It shows a miss and leaves the verdict
+alone. Sweeping `gm_id` traces every check's margin and
 shows the feasible window between the headroom floor (at high `gm/ID`) and the point where the
 device runs out of inversion ceiling. A block that only sizes one transistor needs no
 `feasible-inversion` check (see [A block of one transistor](#a-block-of-one-transistor)).

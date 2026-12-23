@@ -177,7 +177,7 @@
     {
       "id": "preamp-gain",
       "label": "preamp gain",
-      "kind": "advisory",
+      "kind": "spec",
       "lhs": "A_pre",
       "op": ">=",
       "rhs": "A_pre_min",
@@ -186,7 +186,7 @@
     {
       "id": "recovery-delay",
       "label": "recovery delay",
-      "kind": "advisory",
+      "kind": "spec",
       "lhs": "tau_pre",
       "op": "<=",
       "rhs": "tau_budget",
