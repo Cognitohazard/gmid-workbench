@@ -21,7 +21,7 @@ import { createEngine, scalarScope } from '../expr';
 import { BINDABLE, bindProblem } from '../device';
 import { PER_WIDTH_KEYS, TABLE_AFFIX, affixedColumn } from '../namespace';
 import { gapsMessage, structureMessage } from './describe';
-import type { StructureFinding } from './gate';
+import { undeterminedBy, type StructureFinding } from './gate';
 import { unitProblems } from './units';
 import { KEPT_IN_A_CORNER_CHECK, cornerCheckShape } from './coverage';
 import {
@@ -44,6 +44,7 @@ import {
   idealBiasOnGate,
   linesOf,
   writtenOf,
+  solvedRelation,
   type Member,
 } from './lines';
 import {
@@ -63,7 +64,6 @@ import {
   holds,
   constrained,
   torn,
-  solvedRelation,
   constraintIssue,
   declarationWhy,
   statesDrain,
@@ -526,7 +526,7 @@ const DEVICE_QUANTITIES: ReadonlySet<string> = new Set(
 );
 
 /** The metadata scalars sizing writes over with the sized device's own — the per-width ones,
- *  which is the width `w` (eval.ts, runSizing). Read after a level's sizing, such a name is that
+ *  which is the width `w`. Read after a level's sizing, such a name is that
  *  level's device. */
 const SIZED_META: ReadonlySet<string> = new Set(
   [...META_PUBLISHED].filter((k) => PER_WIDTH_KEYS.has(k)),
@@ -721,24 +721,17 @@ type Roots = Map<string, { p: SheetVar; devices: Set<string> }>;
 /**
  * Walk the edges back under one policy from wherever the caller starts it — a device, or the names
  * of an expression — recording each root reached in `roots` and everything else in `found`: names
- * qualified by block path, devices named as warnings name them, and in `loop` the first open path
- * back to `origin`, as the names on it.
+ * qualified by block path, and devices named as warnings name them.
  *
  * A path is CLOSED once it has crossed a solved relation or a range end's `set`: past a solve, the
  * solve is what closes a loop, and a `set` is evaluated against the finished run, not inside it.
- * Each name and device is entered once per mode, open or closed, so a loop on an open path is never
- * hidden behind the same node reached closed first. Reaching a node already on the path is a
- * cycle, recorded with whether a solved relation or `set` lies on it, and not followed; reaching
- * `origin` again is a loop, kept only when the path is open. `self`, the solved param's own
+ * Each name and device is entered once per mode, open or closed. Reaching a node already on the
+ * path is a cycle, recorded with whether a solved relation or `set` lies on it, and not followed.
+ * `self`, the solved param's own
  * unknown, sets `selfRead` wherever it is reached in its own level — before any override of it is
  * looked at — and is followed no further.
  */
-function walkBack(
-  policy: TraversalPolicy,
-  roots: Roots,
-  origin?: Level,
-  self?: { lv: Level; name: string },
-) {
+function walkBack(policy: TraversalPolicy, roots: Roots, self?: { lv: Level; name: string }) {
   const found = {
     unresolved: new Set<string>(),
     device: new Set<string>(),
@@ -747,7 +740,6 @@ function walkBack(
     constraints: new Set<string>(),
     cycles: [] as { via: string[]; closed: boolean }[],
     selfRead: false,
-    loop: undefined as string[] | undefined,
   };
   const seen = new Set<string>();
   // One frame per name or device on the current path, plus a `crossed` marker while a solved
@@ -817,10 +809,6 @@ function walkBack(
 
   // `key`, when the givens name that quantity, narrows the device to the one expression giving it.
   const device = (lv: Level, key: string | undefined, closed: boolean): void => {
-    if (lv === origin && path.length > 0) {
-      if (!closed) found.loop ??= names(path);
-      return;
-    }
     const all = givensEdges(lv);
     const one = all.filter((e) => e.key === key);
     if (!enter(one.length ? `d${lv.path}#${key}` : `d${lv.path}`, closed)) return;
@@ -864,8 +852,7 @@ const inDocumentOrder = (levels: readonly Level[], roots: Roots) =>
  * solveFor. Names are qualified by block path below the top sheet (`stage1.V_out`) and listed in
  * document order. `unclassified` holds only the voltage roots (unit exactly `V`) that carry no
  * class — the ones the `sheet-dc-inputs` rule refuses — each with the devices whose sizing reads it
- * directly. `cycles` holds each device whose own sizing depends on its own operating point with no
- * engine-solved param on the loop.
+ * directly.
  */
 export interface DcInputs {
   independent: string[];
@@ -873,7 +860,6 @@ export interface DcInputs {
   solved: string[];
   hold: string[];
   unclassified: { param: string; devices: string[] }[];
-  cycles: { device: string; via: string[] }[];
 }
 
 /**
@@ -893,11 +879,6 @@ export interface DcInputs {
  *    expression, so a range end (`CM_lo`) is a DC input exactly as the centre it replaces is.
  * What is left are the ROOTS: params nobody overrides.
  *
- * A walk that comes back to the device it started from is a loop in the design's own bias. It is
- * legal only when an engine-solved param sits on it — the solve is what closes the loop — so only
- * the loops on an open path are reported. A range end's `set` is evaluated against the finished
- * base run, not inside it, so it cannot close a loop in that run and is walked as closed too.
- *
  * Structural and table-free: a bare name that is no param, equation or published child scalar is
  * read as the doc's own device quantity when the doc sizes a device and the name is one a sized
  * device carries (DEVICE_QUANTITIES). Pure: it reads the doc and returns a report.
@@ -905,12 +886,9 @@ export interface DcInputs {
 export function dcInputs(doc: SheetDoc): DcInputs {
   const levels = levelsOf(doc);
   const roots: Roots = new Map();
-  const cycles: DcInputs['cycles'] = [];
   for (const start of levels) {
     if (!start.doc.givens) continue;
-    const { device, found } = walkBack(PROVENANCE, roots, start);
-    device(start, undefined, false);
-    if (found.loop) cycles.push({ device: blockPath(start.path), via: found.loop });
+    walkBack(PROVENANCE, roots).device(start, undefined, false);
   }
 
   const out: DcInputs = {
@@ -919,7 +897,6 @@ export function dcInputs(doc: SheetDoc): DcInputs {
     solved: [],
     hold: [],
     unclassified: [],
-    cycles,
   };
   for (const [name, r] of inDocumentOrder(levels, roots)) {
     const cls = classOf(r.p);
@@ -956,7 +933,7 @@ export interface ExprRoots {
  * parent wires into them — and `constraints` holds the OTHER solved params of that level reached
  * (constrained, or carrying solveFor), never X: what this whole-device reading says the relation
  * waits on. The engine's search order does not read it; that is the structural analysis's
- * (searchOrder in structure.ts), which reads a device one quantity at a time. A solved param of a
+ * (searchSets in structure.ts), which reads a device one quantity at a time. A solved param of a
  * child is crossed rather than stopped at, because its value follows from what its relation reads.
  * `selfRead` says whether X itself was reached in its own level. A name that resolves to
  * nothing may be one only the live value set can place, such as a table's pass-through column, so
@@ -974,12 +951,7 @@ export function exprRoots(
   const lv = levelAt(levels, level);
   const roots: Roots = new Map();
   const self = typeof policy === 'object' && lv ? { lv, name: policy.residual } : undefined;
-  const { visit, found } = walkBack(
-    policy === 'provenance' ? PROVENANCE : RESIDUAL,
-    roots,
-    undefined,
-    self,
-  );
+  const { visit, found } = walkBack(policy === 'provenance' ? PROVENANCE : RESIDUAL, roots, self);
   for (const n of namesOf(expr)) {
     if (lv) visit(lv, n, false, true, '');
     else if (!isConstantName(n)) found.unresolved.add(`${path}${n}`);
@@ -999,23 +971,6 @@ export function exprRoots(
   };
   for (const [name, r] of inDocumentOrder(levels, roots)) out.roots[classOf(r.p)].push(name);
   return out;
-}
-
-/** The blocks and devices that the relation of the solved param `name` of the top level reads, by
- *  their paths: directly, or through the other solved params that it reads. */
-export function devicesReadBy(doc: SheetDoc, name: string): ReadonlySet<string> {
-  const devices = new Set<string>();
-  const params = [name];
-  // Each solved param that a relation reads joins the list that this loop goes through.
-  for (const residual of params) {
-    const p = doc.params.find((x) => x.name === residual);
-    const relation = p && solvedRelation(p);
-    if (!relation) continue;
-    const reads = exprRoots(doc, '', `(${relation.lhs}) - (${relation.rhs})`, { residual });
-    for (const d of reads.crossings.device) devices.add(d);
-    for (const q of reads.constraints) if (!params.includes(q)) params.push(q);
-  }
-  return devices;
 }
 
 /** What one expression rests on, for deciding where it may be written (see exprProvenance). Every
@@ -1378,22 +1333,12 @@ function treeNodesProblems(doc: SheetDoc): QAWarning[] {
   return out;
 }
 
-/** Validation's words for a solved param whose relation does not read it (notReadByItsRelation):
- *  the evaluation refuses the param in the same words, so a reader of both meets them once. */
-export function notReadMessage(p: SheetVar): string {
-  const rel = solvedRelation(p) as { lhs: string; rhs: string };
-  return (
-    `param "${p.name}": its relation ${rel.lhs} - (${rel.rhs}) does not read ${p.name}, so ` +
-    `it cannot single ${p.name} out — write the relation in terms of the param it solves`
-  );
-}
-
 /** Whether validation refuses the relation of the solved param `p` of `doc`'s top level as one that
  *  does not read `p` (`sheet-param`): only where the walk could place every name the relation
  *  reads, since a table column it cannot place might be the param's own device, and where every
  *  equation parses, since one that does not reads nothing the walk can see. A param that solves
  *  for itself by name is refused by its own rule. */
-export function notReadByItsRelation(doc: SheetDoc, p: SheetVar): boolean {
+function notReadByItsRelation(doc: SheetDoc, p: SheetVar): boolean {
   const rel = solvedRelation(p);
   if (!rel || p.solveFor === p.name) return false;
   if (doc.equations.some((e) => typeof e.expr !== 'string' || !parses(e.expr))) return false;
@@ -1403,38 +1348,24 @@ export function notReadByItsRelation(doc: SheetDoc, p: SheetVar): boolean {
 
 /**
  * The `sheet-dc-inputs` rule over a whole tree: every voltage the design's sizing rests on must
- * say whether the designer states it or the sheet assumes it, and no device may depend on its own
- * operating point without a solve closing the loop. Run once, at the top — the walk spans the
- * tree, so running it per level would report a child's overridden param as a root.
+ * say whether the designer states it or the sheet assumes it. Run once, at the top: the walk spans
+ * the tree, so running it per level would report a child's overridden param as a root.
  */
 function dcInputProblems(doc: SheetDoc): QAWarning[] {
-  const { unclassified, cycles } = dcInputs(doc);
-  return [
-    ...unclassified.map(({ param, devices }): QAWarning => ({
-      rule: 'sheet-dc-inputs',
-      severity: 'error',
-      message:
-        `voltage "${param}" feeds the sizing of ${devices.map(deviceName).join(', ')} but ` +
-        `carries no class — mark it "independent" (nothing on this sheet determines it, so the ` +
-        `designer states it: a supply, a reference, an input common mode, an applied bias, a ` +
-        `probe, an output held by a feedback loop outside the sheet, a voltage across a device ` +
-        `whose surroundings are not on the sheet) or "assumed" (this ` +
-        `sheet's own components determine it, but it types a value for now instead of deriving it)`,
-      location: param,
-      symbol: param,
-      about: { kind: 'decision', decision: 'missing', names: [param], sizes: devices },
-    })),
-    ...cycles.map(({ device, via }): QAWarning => ({
-      rule: 'sheet-dc-inputs',
-      severity: 'error',
-      message:
-        `the sizing of ${deviceName(device)} depends on its own operating point ` +
-        `(${via.join(' → ')}) and nothing solves the loop — name the estimate as a param and ` +
-        `close it with solveFor`,
-      location: device,
-      about: { kind: 'decision', decision: 'loop', names: [device] },
-    })),
-  ];
+  return dcInputs(doc).unclassified.map(({ param, devices }): QAWarning => ({
+    rule: 'sheet-dc-inputs',
+    severity: 'error',
+    message:
+      `voltage "${param}" feeds the sizing of ${devices.map(deviceName).join(', ')} but ` +
+      `carries no class — mark it "independent" (nothing on this sheet determines it, so the ` +
+      `designer states it: a supply, a reference, an input common mode, an applied bias, a ` +
+      `probe, an output held by a feedback loop outside the sheet, a voltage across a device ` +
+      `whose surroundings are not on the sheet) or "assumed" (this ` +
+      `sheet's own components determine it, but it types a value for now instead of deriving it)`,
+    location: param,
+    symbol: param,
+    about: { kind: 'decision', decision: 'missing', names: [param], sizes: devices },
+  }));
 }
 
 /** A list of givens keys as a warning spells them. */
@@ -1537,12 +1468,9 @@ function movedBy(
     }
   };
   close();
-  // The blocks, repeated until nothing more is reached. One pass in document order is enough
-  // while every link runs forward — a block's override may only read EARLIER siblings' provides.
-  // A solved or held param of this sheet is the link that runs backward: its relation can read a
-  // LATER block's provide (a tail node solved from the pair's gate voltage) and feed an EARLIER
-  // block (the tail device's drain). Each pass re-collects the blocks' own entries, and the last
-  // pass's are the ones kept.
+  // The blocks, repeated until nothing more is reached: a block can read what a later one provides,
+  // directly or through a param of this sheet. Each pass collects the blocks' own entries again, and
+  // the last pass's are the ones kept.
   let below: ReachedGivens[] = [];
   for (let grew = true; grew;) {
     const before = reached.size;
@@ -1583,7 +1511,7 @@ function movedBy(
     grew = reached.size > before;
   }
   out.push(...below);
-  // Pushed last, because a block's own givens evaluate after the children it composes.
+  // A sheet's own device is listed after the devices of its blocks.
   if (lv.doc.givens) out.push({ path: blockPath(lv.path), givens: lv.doc.givens, reached });
   return reached;
 }
@@ -2075,9 +2003,10 @@ function paramProblems(doc: SheetDoc, open: OpenRanges | undefined): QAWarning[]
       out.push({
         rule: 'sheet-param',
         severity: 'error',
-        message: notReadMessage(p),
+        // The evaluation refuses the param in the same words, so a reader of both meets them once.
+        message: structureMessage([undeterminedBy(p.name)]),
         location: p.name,
-        about: { kind: 'decision', decision: 'missing', names: [p.name] },
+        about: { kind: 'decision', decision: 'unmoved', names: [p.name] },
       });
   }
 
@@ -2276,15 +2205,13 @@ function givensProblems(doc: SheetDoc, wiredAsDiode: boolean): QAWarning[] {
     ),
   );
 
-  // A level that sizes a device merges everything the sizing publishes into its scope after its
-  // params are seeded (eval.ts, runSizing): every namespace quantity the table supports, the
-  // selectors, the ceiling, and the table scalars (`T`, `UT`, `w`) it re-reads at the sized
-  // width. A param of the same name is therefore overwritten wherever a device is sized — on a
-  // table that carries that quantity, which is not every table, so the same sheet reads the
-  // author's number on one table and the device's on another with nothing said. An equation of the
-  // same name runs after the sizing, so it replaces the device's value for every row after it. A
-  // param that IS the given of the same name (`gm_id: "gm_id"`) is exempt: the sizing writes back
-  // the number it was handed.
+  // At a level that sizes a device, what the sizing gives takes the name of a param in everything
+  // that reads the sized device: every namespace quantity the table supports, the selectors, the
+  // ceiling, and the table scalars (`T`, `UT`, `w`) it reads again at the sized width. That is so on a
+  // table that carries the quantity, which is not every table, so the same sheet reads the author's
+  // number on one table and the device's on another with nothing said. An equation of the same name
+  // takes the place of the device's value. A param that IS the given of the same name
+  // (`gm_id: "gm_id"`) is exempt: the sizing gives back the number it was handed.
   if (doc.givens) {
     const givens = doc.givens as unknown as Record<string, unknown>;
     out.push(
@@ -2736,9 +2663,9 @@ function axisProblems(doc: SheetDoc): QAWarning[] {
   return out;
 }
 
-/** The composition's problems: collisions with what the blocks provide, hand-tuned assumptions,
- *  forward references, each block's shape, and each embedded child's own findings, attributed to
- *  its block. `depth` is how deep `doc` sits in the tree. */
+/** The composition's problems: collisions with what the blocks provide, hand-tuned assumptions, each
+ *  block's shape, and each embedded child's own findings, attributed to its block. `depth` is how
+ *  deep `doc` sits in the tree. */
 function blockProblems(doc: SheetDoc, depth: number, open: OpenRanges | undefined): QAWarning[] {
   const out: QAWarning[] = [];
   if (doc.blocks) {
@@ -2760,14 +2687,8 @@ function blockProblems(doc: SheetDoc, depth: number, open: OpenRanges | undefine
 
     out.push(...assumptionEstimates(doc));
 
-    // Children evaluate in document order, and a block's param overrides may reference the
-    // provides of EARLIER siblings only. A forward (or self) reference is statically
-    // detectable here: the joined name can never be in scope when the override resolves.
-    for (let i = 0; i < doc.blocks.length; i++) {
-      const block = doc.blocks[i];
-      if (!block.params) continue;
-      const later = new Set(doc.blocks.slice(i).flatMap(providedNames));
-      for (const [k, expr] of Object.entries(block.params)) {
+    for (const block of doc.blocks) {
+      for (const k of Object.keys(block.params ?? {})) {
         // The child re-solves a held param in every corner check — a node under a gate,
         // or a current its balance fixes — so the value wired in here is honoured at the design
         // point and dropped at a range end, while this sheet goes on reading its own.
@@ -2782,16 +2703,6 @@ function blockProblems(doc: SheetDoc, depth: number, open: OpenRanges | undefine
             message: `block "${block.name}" override "${k}" sets ${what[0]} — a range end re-solves it inside the child, and this sheet's own value for it will not follow. Hold the ${what[1]} on this sheet instead`,
             location: block.name,
           });
-        }
-        for (const n of namesOf(expr)) {
-          if (later.has(n)) {
-            out.push({
-              rule: 'sheet-block-param',
-              severity: 'warning',
-              message: `block "${block.name}" override "${k}" references "${n}", which is provided by this or a LATER sibling — blocks evaluate in document order, so it will not resolve`,
-              location: block.name,
-            });
-          }
         }
       }
     }

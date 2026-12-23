@@ -179,7 +179,7 @@ describe('the fixed-hardware transformation — decided on which givens are pres
   });
 
   it('keys the tree by index, so two blocks of one name still get their own hardware', () => {
-    // evalBlocks pushes exactly one report per block, dead ones included, so the indices align —
+    // A result has exactly one report per block, also for one not evaluated, so the indices align,
     // while names can duplicate on a document that reached the engine without validation.
     const leaf = (id: string): SheetDoc => ({
       title: 'c',

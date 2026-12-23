@@ -4,13 +4,20 @@
 
 import { readsNoted, type NotedFigures, type ReaderNote } from '../derive';
 import type { QAWarning } from '../types';
-import { belowOf, isLine, membersOf, placeOf, type LinedSheet, type TransistorLine } from './lines';
+import {
+  belowOf,
+  isLine,
+  membersOf,
+  placeOf,
+  solvedRelation,
+  type LinedSheet,
+  type TransistorLine,
+} from './lines';
 import {
   OWN_DEVICE,
   blockMessage,
   childPath,
   namesOf,
-  solvedRelation,
   splitProvide,
   type SizingReport,
   type TreeSizings,

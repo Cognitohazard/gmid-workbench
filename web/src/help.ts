@@ -179,16 +179,16 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
   foundLength:
     'This length is found from the requirements of the sheet, so it takes no typing. To type it, choose “typed” in the list beside it.',
   solvedParam:
-    'The engine solves this value, so you cannot type it or sweep it. It stands for a result that the sheet calculates later, for example in a bias loop. The engine searches between the minimum and the maximum until the value and that result agree.',
+    'The tool finds this value, so you cannot type it or sweep it. It stands for a result of the sheet, for example in a bias loop. Where that result does not depend on this value, the tool calculates it. Otherwise it searches between the minimum and the maximum until the two agree.',
   constrainedParam:
-    'The engine solves this value, so you cannot type it or sweep it. At this value the constraint of the parameter holds. For example, the tail voltage puts the input common mode at CM_dc. The engine searches between the minimum and the maximum first. For a node voltage, it then searches the rest of the range that the node can take. To move this value, change the other side of the constraint.',
+    'The tool finds this value, so you cannot type it or sweep it. At this value the constraint of the parameter holds. For example, the tail voltage puts the input common mode at CM_dc. Where the constraint gives the value directly, the tool calculates it. Otherwise it searches between the minimum and the maximum first. For a node voltage, it then searches the rest of the range that the node can take. To move this value, change the other side of the constraint.',
   constraintNotMet:
     'The engine found no value for this parameter, so none is shown. The lines under the verdict say why, and what to change.',
   operatingRange: `Each chip checks this fixed design at one corner of the operating range: a corner of its axes, or a named end. A ${VERDICT_WORDS.compliant} corner meets every critical requirement and every physical limit. A ${VERDICT_WORDS['non-compliant']} corner fails one, and the chip names it. At an ${VERDICT_WORDS.undetermined} corner the engine has no answer, and a corner that is ${VERDICT_WORDS['not-calculated']} was not run. The chip says why.`,
   paramRole:
     'spec = the requirement (supply, load, targets) an adopter retargets freely; choice = the author’s decisions (gm/ID, L, bias current) tuned to meet it.',
   foundGroup:
-    'Values that nobody types: a search finds each one, for example the voltage of the tail node. The line under a value gives the range that was searched.',
+    'Nobody types these values. The tool finds each one, for example the voltage of the tail node. Where a search found the value, the line under it gives the range that was searched.',
   exampleSpec:
     'The specification this sheet opens with — supply, load and the targets it is checked against. Each target is a plausible number for a circuit of this class, chosen so the example evaluates; it is not a requirement of the circuit or of any application. Replace every one with your design’s own before reading a verdict as yours.',
   worstAt: `This is where the requirement comes closest to failing, or fails worst, over every corner measured. Only corners where the engine calculated every value are read.`,

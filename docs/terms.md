@@ -488,8 +488,8 @@ range end](sheet-format.md#what-the-same-design-means-at-a-range-end).
 
 ## Solved parameter
 
-A solved parameter is a parameter that the engine finds by a search, because it carries `solveFor`
-or `designConstraint`. A solved parameter cannot be swept. The screen lists it in the group `Found`
+A solved parameter is a parameter that carries `solveFor` or `designConstraint`, so the engine finds its
+value. It calculates the value where the relation states it, and searches for it otherwise. A solved parameter cannot be swept. The screen lists it in the group `Found`
 of the design column. See
 [Closing a bias loop](sheet-format.md#closing-a-bias-loop-solvefor).
 

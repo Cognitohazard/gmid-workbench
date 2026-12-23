@@ -1,0 +1,649 @@
+// One calculation of a circuit: every quantity of a sheet, of its blocks and of their transistors,
+// each one time, after all that it reads. The order comes from the graph of the circuit and from
+// nothing else, so neither the order of the entries in the file nor the blocks they lie in changes a
+// result. A value that the engine searches for is given to the calculation, which searches nothing.
+//
+// A quantity with no number gives none to what reads it. What stood in the way is read afterwards,
+// from the same order (report.ts). Pure; zero DOM.
+
+import { compileExpr, DERIVED_FORMS } from '../derive';
+import { BINDABLE } from '../device';
+import type { CompiledExpr } from '../types';
+import type { Circuit, CircuitLevel } from './circuit';
+import { solvedRelation } from './lines';
+import { NUMERIC_LITERAL } from './scalar';
+import {
+  identifiersOf,
+  tarjan,
+  widthInvariant,
+  type CircuitGraph,
+  type StructureRelation,
+} from './structure';
+import {
+  onLoop,
+  operatingPoint,
+  placement,
+  sizeTransistor,
+  type Sized,
+  type Stated,
+} from './transistor';
+import { isConstantName, joinProvide } from './types';
+
+// ---------------------------------------------------------------------------------------------
+// The order
+// ---------------------------------------------------------------------------------------------
+
+/** An expression with where the value of each name in it comes from. */
+export interface Reading {
+  readonly src: string;
+  /** The level that writes it. */
+  readonly level: string;
+  /** Every name in it, in the order it reads them. */
+  readonly names: readonly string[];
+  /** Each name that stands for a quantity of the circuit, with its place in the calculation, in the
+   *  order the expression reads them. */
+  readonly cells: ReadonlyMap<string, number>;
+  /** Each name that is a scalar of a level's table. */
+  readonly scalars: ReadonlyMap<string, { readonly level: string; readonly name: string }>;
+  /** The names it reads that stand for nothing. One is enough for it to give no number. */
+  readonly unplaced: readonly string[];
+  readonly literal?: number;
+  /** Absent for a bare number, and for an expression that does not parse. */
+  readonly compiled?: CompiledExpr;
+}
+
+/** One step of the calculation. */
+export type Step =
+  /** A param that nothing calculates: a typed value, or one the engine searches for. */
+  | { readonly kind: 'param'; readonly cell: number; readonly level: string; readonly name: string }
+  /** A param that an expression gives (what the parent sets, or a solved relation that is an
+   *  assignment), or an equation. */
+  | {
+      readonly kind: 'expression';
+      readonly of: 'param' | 'equation';
+      readonly cell: number;
+      readonly level: string;
+      readonly name: string;
+      readonly reading: Reading;
+    }
+  /** What a transistor's line states about one quantity. `also` is the quantity itself, where the
+   *  transistor reads it back through a loop. */
+  | {
+      readonly kind: 'statement';
+      readonly cell: number;
+      readonly level: string;
+      readonly name: string;
+      readonly reading: Reading;
+      readonly also?: number;
+    }
+  /** A transistor: its operating point and its size in one step. Where something between the two
+   *  reads the point, they are two steps. */
+  | {
+      readonly kind: 'transistor';
+      readonly part: 'whole' | 'point' | 'size';
+      readonly level: string;
+      readonly states: ReadonlyMap<string, number>;
+      readonly gives: ReadonlyMap<string, number>;
+    };
+
+/** The order in which a circuit is calculated. */
+export interface Order {
+  /** The place of each quantity, by its id in the graph. */
+  readonly cell: ReadonlyMap<string, number>;
+  /** The level that each place belongs to, as a path prefix. */
+  readonly levels: readonly string[];
+  readonly steps: readonly Step[];
+  /** The step that gives each place its value. */
+  readonly givenBy: ReadonlyMap<number, Step>;
+  /** The two sides of the relation of each solved param, by the path of the param. One that its
+   *  relation gives is `calculated`, and nothing searches for it. */
+  readonly sides: ReadonlyMap<
+    string,
+    { readonly lhs: Reading; readonly rhs: Reading; readonly calculated: boolean }
+  >;
+}
+
+const ORDERS = new WeakMap<CircuitGraph, Order>();
+
+/** The order in which `circuit` is calculated, read once for its graph. */
+export function orderOf(circuit: Circuit): Order {
+  let order = ORDERS.get(circuit.graph);
+  if (!order) ORDERS.set(circuit.graph, (order = makeOrder(circuit)));
+  return order;
+}
+
+/** How a quantity of a transistor is reached: as part of the whole, or of one of its two steps. */
+const partOf = (name: string): 'point' | 'size' => (widthInvariant(name) ? 'point' : 'size');
+
+/** The statements of a transistor's line that a part of it reads, of the quantities that `stated`
+ *  names. The point reads none about its scale, except on a line that binds no quantity free of the
+ *  width: the ratio of the two that it does bind places the point. */
+function statedFor(part: 'whole' | 'point' | 'size', stated: readonly string[]): readonly string[] {
+  const binds = (n: string): boolean => (BINDABLE as readonly string[]).includes(n);
+  return part === 'point' && stated.some((n) => binds(n) && widthInvariant(n))
+    ? stated.filter((n) => !binds(n) || widthInvariant(n))
+    : stated;
+}
+
+function makeOrder({ graph, levels }: Circuit): Order {
+  const cell = new Map<string, number>();
+  const at: string[] = [];
+  const add = (id: string, level: string): number => {
+    let i = cell.get(id);
+    if (i === undefined) {
+      cell.set(id, (i = cell.size));
+      at.push(level);
+    }
+    return i;
+  };
+  for (const u of graph.unknowns) add(u.id, u.level);
+  const place = (id: string): number => cell.get(id) as number;
+  const kind = new Map(graph.unknowns.map((u) => [u.id, u]));
+  /** A line's statement about a quantity, apart from the quantity as the sizing gives it back. */
+  const statement = (level: string, name: string): string => `s:${level}${name}`;
+
+  const reading = (src: string, x: StructureRelation): Reading => {
+    const cells = new Map<string, number>();
+    const scalars = new Map<string, { level: string; name: string }>();
+    const unplaced: string[] = [];
+    // The name of a constant stands for the quantity of the sheet that has that name, where one has.
+    const names = identifiersOf(src);
+    const from = { src, level: x.at ?? x.level, names, cells, scalars, unplaced };
+    if (NUMERIC_LITERAL.test(src) && Number.isFinite(Number(src)))
+      return { ...from, literal: Number(src) };
+    let compiled: CompiledExpr;
+    try {
+      compiled = compileExpr(src);
+    } catch {
+      return from;
+    }
+    const lv = levels.get(from.level);
+    for (const n of names) {
+      const id = x.binds?.[n];
+      const below = x.scalars?.[n];
+      if (id !== undefined) cells.set(n, place(id));
+      else if (below) scalars.set(n, below);
+      else if (lv && Object.hasOwn(lv.scalars, n)) scalars.set(n, { level: lv.path, name: n });
+      else if (!isConstantName(n)) unplaced.push(n);
+    }
+    return { ...from, compiled };
+  };
+
+  // What each step reads, before any order.
+  const steps = new Map<string, Step>();
+  const reads = new Map<string, string[]>();
+  const ids = (x: StructureRelation): string[] => Object.values(x.binds ?? {});
+  const states = new Map<string, Map<string, number>>();
+  const gives = new Map<string, Map<string, number>>();
+  for (const u of graph.unknowns)
+    if (u.kind === 'device') {
+      let of = gives.get(u.level);
+      if (!of) gives.set(u.level, (of = new Map()));
+      of.set(u.name.slice(u.level.length), place(u.id));
+    }
+  const param = (id: string): void => {
+    const u = kind.get(id)!;
+    const name = u.name.slice(u.level.length);
+    steps.set(id, { kind: 'param', cell: place(id), level: u.level, name });
+    reads.set(id, []);
+  };
+  for (const x of graph.relations) {
+    const id = x.determines;
+    if (id === null || (x.kind === 'value' && kind.has(id))) param(id ?? `p:${x.about}`);
+    else if (x.kind === 'given') {
+      const name = x.about.slice(x.level.length);
+      const s = statement(x.level, name);
+      add(s, x.level);
+      let of = states.get(x.level);
+      if (!of) states.set(x.level, (of = new Map()));
+      of.set(name, place(s));
+      const r = reading(x.expr as string, x);
+      steps.set(s, { kind: 'statement', cell: place(s), level: x.level, name, reading: r });
+      reads.set(s, ids(x));
+    } else if (x.expr !== undefined) {
+      const u = kind.get(id)!;
+      steps.set(id, {
+        kind: 'expression',
+        of: u.kind === 'equation' ? 'equation' : 'param',
+        cell: place(id),
+        level: u.level,
+        name: u.name.slice(u.level.length),
+        reading: reading(x.expr, x),
+      });
+      reads.set(id, ids(x));
+    }
+  }
+  const transistor = (level: string, part: 'whole' | 'point' | 'size'): string => {
+    const id = `${part}:${level}`;
+    if (!steps.has(id)) {
+      const of = states.get(level) ?? new Map<string, number>();
+      const given = [...(gives.get(level) ?? [])];
+      steps.set(id, {
+        kind: 'transistor',
+        part,
+        level,
+        states: of,
+        gives: new Map(
+          part === 'whole' ? given : given.filter(([n]) => !of.has(n) && partOf(n) === part),
+        ),
+      });
+      reads.set(
+        id,
+        statedFor(part, [...of.keys()]).map((n) => statement(level, n)),
+      );
+    }
+    return id;
+  };
+  for (const level of states.keys()) transistor(level, 'whole');
+
+  /** The step that gives a quantity, with the transistors of `split` in two steps. */
+  const giver = (id: string, split: ReadonlySet<string>): string => {
+    const u = kind.get(id);
+    if (u?.kind !== 'device') return id;
+    const name = u.name.slice(u.level.length);
+    if (!split.has(u.level)) return `whole:${u.level}`;
+    return states.get(u.level)?.has(name)
+      ? statement(u.level, name)
+      : transistor(u.level, partOf(name));
+  };
+  const sort = (nodes: readonly string[], split: ReadonlySet<string>): string[][] => {
+    const own = new Set(nodes);
+    return tarjan(
+      nodes,
+      new Map(
+        nodes.map((n) => [
+          n,
+          [...new Set((reads.get(n) ?? []).map((id) => giver(id, split)))].filter((v) =>
+            own.has(v),
+          ),
+        ]),
+      ),
+    );
+  };
+
+  const order: Step[] = [];
+  const NONE: ReadonlySet<string> = new Set();
+  /** The levels whose transistor is calculated in two steps. */
+  const inParts = new Set<string>();
+  for (const loop of sort([...steps.keys()], NONE)) {
+    if (loop.length === 1) {
+      order.push(steps.get(loop[0])!);
+      continue;
+    }
+    // Values that read each other through a transistor as a whole. Where they read its point, or
+    // what its line states, they need not wait on its size.
+    const split = new Set(
+      loop.flatMap((id) => {
+        const s = steps.get(id)!;
+        return s.kind === 'transistor' ? [s.level] : [];
+      }),
+    );
+    const parts = loop.flatMap((id) => {
+      const s = steps.get(id)!;
+      return s.kind !== 'transistor'
+        ? [id]
+        : [transistor(s.level, 'point'), transistor(s.level, 'size')];
+    });
+    for (const l of split) inParts.add(l);
+    // What still reads itself has no value: the first of it to be calculated reads one that has
+    // none yet.
+    for (const part of sort(parts, split)) order.push(...part.map((id) => steps.get(id)!));
+  }
+  // What a line states about a transistor in two steps is read back as soon as it is stated.
+  for (const [i, step] of order.entries()) {
+    if (step.kind !== 'statement' || !inParts.has(step.level)) continue;
+    const also = gives.get(step.level)?.get(step.name);
+    if (also !== undefined) order[i] = { ...step, also };
+  }
+
+  const sides = new Map<string, { lhs: Reading; rhs: Reading; calculated: boolean }>();
+  for (const x of graph.relations) {
+    if (x.kind !== 'constraint') continue;
+    const lv = levels.get(x.level);
+    const p = lv?.place.params.find((q) => `${x.level}${q.name}` === x.about);
+    const rel = p && solvedRelation(p);
+    if (!rel) continue;
+    const id = x.determines;
+    const both = id === null ? x : { ...x, binds: { ...x.binds, [p.name]: id } };
+    sides.set(x.about, {
+      lhs: reading(rel.lhs, both),
+      rhs: reading(rel.rhs, both),
+      calculated: id !== null,
+    });
+  }
+  const givenBy = new Map<number, Step>();
+  for (const step of order) {
+    if (step.kind === 'transistor') for (const c of step.gives.values()) givenBy.set(c, step);
+    else givenBy.set(step.cell, step);
+    if (step.kind === 'statement' && step.also !== undefined) givenBy.set(step.also, step);
+  }
+  return { cell, levels: at, steps: order, givenBy, sides };
+}
+
+// ---------------------------------------------------------------------------------------------
+// The calculation
+// ---------------------------------------------------------------------------------------------
+
+/** What holds for every calculation of one evaluation. */
+export interface Held {
+  /** Params held at given values, by path, whatever gives them otherwise. */
+  readonly imposed?: Readonly<Record<string, number>>;
+  /** One small-signal property of one transistor taken larger: `device` is the level of it, as a
+   *  path prefix. */
+  readonly perturb?: Readonly<{ level: string; key: string; factor: number }>;
+  /** Quantities that are not calculated, by their ids: the check before the calculation withholds
+   *  them. A transistor is withheld with any quantity of it. */
+  readonly withheld?: ReadonlySet<string>;
+  /** Each withheld transistor that waits on itself, by its level, with the quantities on the loop. */
+  readonly loops?: ReadonlyMap<string, readonly string[]>;
+  /** Why there is no table of the sheet's own transistor, where the caller said. */
+  readonly unresolved?: Sized['report']['unresolved'];
+}
+
+/** The values that the engine searches for, by path: each at the point a search tries, or where one
+ *  landed. A param that is not found has none. */
+export type Trial = Readonly<Record<string, number>>;
+
+/** One calculation. */
+export interface Pass {
+  readonly of: Calculation;
+  readonly trial: Trial;
+  readonly values: readonly (number | undefined)[];
+  /** Each transistor as sized, or why it is not, by its level. One that the check before the
+   *  calculation withholds is not here. */
+  readonly sized: ReadonlyMap<string, Sized>;
+  /** Each operating point that was read apart from the size, by the level of the transistor: one that
+   *  something between the two steps reads, or that of a transistor with no size. */
+  readonly points: ReadonlyMap<string, Sized>;
+}
+
+/** The value of `reading`, or undefined where it reads a quantity that has none, or gives none. An
+ *  infinite result is returned as it is. */
+export function valueOf(
+  reading: Reading,
+  { of, values }: Pick<Pass, 'of' | 'values'>,
+): number | undefined {
+  if (reading.literal !== undefined) return reading.literal;
+  if (reading.unplaced.length || !reading.compiled) return undefined;
+  for (const c of reading.cells.values()) if (values[c] === undefined) return undefined;
+  const scalar = (n: string): number | undefined => {
+    const s = reading.scalars.get(n);
+    return s && of.circuit.levels.get(s.level)?.scalars[s.name];
+  };
+  for (const n of reading.scalars.keys())
+    if (scalar(n) === undefined && !isConstantName(n)) return undefined;
+  try {
+    const v = reading.compiled.eval({
+      resolve: (n) => {
+        const c = reading.cells.get(n);
+        return c === undefined ? scalar(n) : values[c];
+      },
+    });
+    return typeof v === 'number' ? v : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** What leaves expressions without a number in a calculation. */
+export interface Missing {
+  /** The quantities with no number that they wait on, directly or through others, by their places. */
+  readonly cells: ReadonlySet<number>;
+  /** The transistors among them that give no number though everything they read has one, by level. */
+  readonly unsized: ReadonlySet<string>;
+}
+
+/** What leaves `readings` without a number in a calculation. */
+export function missingBehind(pass: Pass, readings: readonly Reading[]): Missing {
+  const { order } = pass.of;
+  const cells = new Set<number>();
+  const unsized = new Set<string>();
+  /** Whether one of the places read has no number. */
+  const visit = (read: Iterable<number>): boolean => {
+    let any = false;
+    for (const c of read) {
+      if (pass.values[c] !== undefined) continue;
+      any = true;
+      if (cells.has(c)) continue;
+      cells.add(c);
+      const step = order.givenBy.get(c);
+      if (step?.kind === 'expression' || step?.kind === 'statement')
+        visit(step.reading.cells.values());
+      else if (step?.kind === 'transistor') {
+        const [name] = [...step.gives].find(([, cell]) => cell === c) as [string, number];
+        const stated = statedFor(partOf(name), [...step.states.keys()]);
+        if (!visit(stated.map((n) => step.states.get(n) as number))) unsized.add(step.level);
+      }
+    }
+    return any;
+  };
+  for (const r of readings) visit(r.cells.values());
+  return { cells, unsized };
+}
+
+/** What a name of a transistor that is not sized still stands for: the param of that name that its
+ *  line states the quantity by, or the scalar of the table. */
+function unsized(name: string, level: CircuitLevel, stated: Stated): number | undefined {
+  const from = level.line?.states[name]?.written.trim();
+  return from === name && level.place.params.some((p) => p.name === name)
+    ? stated(name)
+    : own(level.scalars, name);
+}
+
+const VALUES = new WeakMap<Pass, Map<string, Readonly<Record<string, number>>>>();
+
+/** The numbers of one level by the names its sheet reads them by: the scalars of its table, its
+ *  params, what its blocks provide, the quantities of its transistor and its equations. Where two of
+ *  them have one name, the later one is what the name means, also where it has no number. */
+export function valuesAt(pass: Pass, path: string): Readonly<Record<string, number>> {
+  let known = VALUES.get(pass);
+  if (!known) VALUES.set(pass, (known = new Map()));
+  const hit = known.get(path);
+  if (hit) return hit;
+  const level = pass.of.circuit.levels.get(path);
+  const out: Record<string, number> = {};
+  known.set(path, out);
+  if (!level) return out;
+  const { cell } = pass.of.order;
+  const at = (id: string): number | undefined => pass.values[cell.get(id) as number];
+  const put = (name: string, v: number | undefined): void => {
+    if (v === undefined) delete out[name];
+    else out[name] = v;
+  };
+  Object.assign(out, level.scalars);
+  for (const p of level.place.params) put(p.name, at(`p:${path}${p.name}`));
+  for (const b of level.below) {
+    const inner = valuesAt(pass, b.path);
+    for (const key of b.place.provides)
+      if (Number.isFinite(own(inner, key))) out[joinProvide(b.member!.name, key)] = inner[key];
+  }
+  const sized = pass.sized.get(path)?.quantities;
+  const read = { ...pass.points.get(path)?.quantities, ...sized };
+  Object.assign(out, read);
+  const stated: Stated = (k) => at(`s:${path}${k}`);
+  if (!sized)
+    for (const n of level.names?.gives ?? [])
+      if (!Object.hasOwn(read, n)) put(n, unsized(n, level, stated));
+  for (const e of level.place.equations) put(e.name, at(`e:${path}${e.name}`));
+  return out;
+}
+
+const finite = (v: number | undefined): number | undefined =>
+  v !== undefined && Number.isFinite(v) ? v : undefined;
+
+/** Whether a quantity that a line states moves with a property of the same transistor. */
+const movesWith = (name: string, key: string): boolean =>
+  name === key ||
+  [...(DERIVED_FORMS.get(name) ?? [])].some((f) =>
+    f.compiled.names.some((n) => n !== name && movesWith(n, key)),
+  );
+
+/** A circuit ready to be calculated, with what holds for each calculation of it. */
+export class Calculation {
+  readonly order: Order;
+  private readonly inputs: readonly (readonly number[])[];
+  private readonly typed: ReadonlyMap<string, ReadonlyMap<string, number>>;
+
+  constructor(
+    readonly circuit: Circuit,
+    readonly held: Held = {},
+  ) {
+    this.order = orderOf(circuit);
+    this.inputs = this.order.steps.map((s) =>
+      s.kind === 'param'
+        ? []
+        : s.kind === 'transistor'
+          ? [...s.states.values()]
+          : [...s.reading.cells.values()],
+    );
+    this.typed = new Map(
+      [...circuit.levels].map(([path, lv]) => [path, new Map(typedIn(lv))] as const),
+    );
+  }
+
+  /** Every quantity with the searched values at `trial`. Only what depends on a value that differs
+   *  from the ones of `from` is calculated again. */
+  run(trial: Trial, from?: Pass): Pass {
+    const { steps, levels } = this.order;
+    const values: (number | undefined)[] = from ? [...from.values] : new Array(levels.length);
+    const moved = new Uint8Array(levels.length);
+    const sized = new Map(from?.sized);
+    const points = new Map(from?.points);
+    const pass = { of: this, trial, values, sized, points };
+    const put = (cell: number, v: number | undefined): void => {
+      if (from && Object.is(values[cell], v)) return;
+      values[cell] = v;
+      moved[cell] = 1;
+    };
+    steps.forEach((step, i) => {
+      if (from && step.kind !== 'param' && !this.inputs[i].some((c) => moved[c])) return;
+      const level = this.circuit.levels.get(step.level);
+      if (!level) return;
+      switch (step.kind) {
+        case 'param':
+          return put(
+            step.cell,
+            this.param(step, trial, this.typed.get(step.level)?.get(step.name)),
+          );
+        case 'expression': {
+          const v = this.withholds(step) ? undefined : finite(valueOf(step.reading, pass));
+          return put(step.cell, step.of === 'param' ? this.param(step, trial, v) : v);
+        }
+        case 'statement': {
+          const v = finite(valueOf(step.reading, pass));
+          put(step.cell, v);
+          if (step.also !== undefined) put(step.also, this.readBack(step, v));
+          return;
+        }
+        case 'transistor':
+          return this.transistor(step, level, pass, put);
+      }
+    });
+    return pass;
+  }
+
+  /** The value of a param: what the table of its transistors sets, what the run holds it at, what the
+   *  search gives it, and `given`, the value that the sheet gives it, in that order. */
+  private param(
+    { level, name }: { readonly level: string; readonly name: string },
+    trial: Trial,
+    given: number | undefined,
+  ): number | undefined {
+    const id = `${level}${name}`;
+    if (this.held.withheld?.has(`p:${id}`)) return undefined;
+    const selector = this.circuit.levels.get(level)?.selectors.find((s) => s.name === name);
+    if (selector?.from === 'conflict') return undefined;
+    if (selector?.from === 'table') return selector.value;
+    const imposed = own(this.held.imposed, id);
+    if (imposed === undefined && this.order.sides.get(id)?.calculated === false)
+      return finite(own(trial, id));
+    return finite(imposed ?? given);
+  }
+
+  private withholds(step: { readonly of: string; level: string; name: string }): boolean {
+    const { withheld } = this.held;
+    return withheld?.has(`${step.of === 'param' ? 'p' : 'e'}:${step.level}${step.name}`) === true;
+  }
+
+  /** What a loop reads of a quantity that a transistor's line states: the stated number. A property
+   *  that the run takes larger moves some of them, by a ratio that only the sizing gives. */
+  private readBack(
+    { level, name }: { readonly level: string; readonly name: string },
+    v: number | undefined,
+  ): number | undefined {
+    const { perturb } = this.held;
+    // A quantity that the sizing does not give back, such as V_DS, is no name to read.
+    if (!this.circuit.levels.get(level)?.names?.gives.has(name)) return undefined;
+    if (v === undefined || perturb?.level !== level) return v;
+    if (name === perturb.key) return v * perturb.factor;
+    return movesWith(name, perturb.key) ? undefined : v;
+  }
+
+  private transistor(
+    step: Extract<Step, { kind: 'transistor' }>,
+    level: CircuitLevel,
+    {
+      values,
+      sized,
+      points,
+    }: {
+      values: (number | undefined)[];
+      sized: Map<string, Sized>;
+      points: Map<string, Sized>;
+    },
+    put: (cell: number, v: number | undefined) => void,
+  ): void {
+    const { line, table, names, bySimplification } = level;
+    if (!line) return;
+    const stated: Stated = (k) => {
+      const c = step.states.get(k);
+      return c === undefined ? undefined : values[c];
+    };
+    const { perturb, unresolved, withheld, loops } = this.held;
+    const input = {
+      table,
+      stated,
+      bySimplification,
+      ...(names ? { columns: names.columns } : {}),
+      ...(perturb?.level === step.level
+        ? { perturb: { key: perturb.key, factor: perturb.factor } }
+        : {}),
+      ...(!table && unresolved ? { unresolved } : {}),
+    };
+    const loop = loops?.get(step.level);
+    const size =
+      step.part === 'point'
+        ? undefined
+        : loop
+          ? onLoop(loop)
+          : withheld?.has(`d:${step.level}W`)
+            ? undefined
+            : sizeTransistor(line, input);
+    // The point needs neither the width nor the current, so it is read also where one of the two is
+    // missing and the transistor has no size.
+    if (step.part === 'point' || (step.part === 'whole' && (!size || size.report.given))) {
+      const at = placement(line, stated);
+      if (at) points.set(step.level, operatingPoint(line, at, input));
+      else points.delete(step.level);
+    } else if (step.part === 'whole') points.delete(step.level);
+    const point = points.get(step.level);
+    if (size)
+      // A statement that waits on a point that was not read says nothing about the transistor.
+      sized.set(step.level, size.report.given && point && !point.report.ok ? point : size);
+    const read = step.part === 'point' ? point : size;
+    const given = read?.quantities ?? (step.part === 'whole' ? point?.quantities : undefined);
+    for (const [name, cell] of step.gives)
+      put(cell, own(given, name) ?? (read?.quantities ? undefined : unsized(name, level, stated)));
+  }
+}
+
+/** The finite values typed for the params of a level, by name. */
+const typedIn = ({ place }: CircuitLevel): [string, number][] =>
+  place.params.flatMap(
+    (p) => (Number.isFinite(p.value) ? [[p.name, p.value] as const] : []) as [string, number][],
+  );
+
+/** `rec[key]` where `rec` holds `key` itself, never what a plain object inherits: a param named
+ *  `constructor` or `toString` is no member of a record of values. */
+const own = (rec: Readonly<Record<string, number>> | undefined, key: string): number | undefined =>
+  rec && Object.hasOwn(rec, key) ? rec[key] : undefined;

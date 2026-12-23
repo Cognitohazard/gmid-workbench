@@ -27,6 +27,7 @@ import {
   linesOf,
   membersOf,
   ownLine,
+  solvedRelation,
   type LinedSheet,
   type TransistorLine,
 } from '../sheet/lines';
@@ -41,7 +42,6 @@ import {
   namesOf,
   rangePoints,
   regionRequirement,
-  solvedRelation,
   splitProvide,
 } from '../sheet/types';
 import { answered, evaluateHeld, heldAt, type HeldDesign, type HeldOptions } from './held';

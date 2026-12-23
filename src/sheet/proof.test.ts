@@ -157,7 +157,7 @@ describe.each(DEVICES)('a search forced to fail, on %s', (_, tableOf) => {
       params: base.params.map((p) => {
         if (p.name !== 'V_bp') return p;
         const { min: _min, max: _max, solveFor: _solveFor, ...rest } = p;
-        return { ...rest, designConstraint: { lhs: 'V_bp', rhs: 'pbias__V_b + 5' } } as SheetVar;
+        return { ...rest, designConstraint: { lhs: '2*V_bp', rhs: 'pbias__V_b + 5' } } as SheetVar;
       }),
     };
     const s = searchCause(
@@ -169,9 +169,9 @@ describe.each(DEVICES)('a search forced to fail, on %s', (_, tableOf) => {
       data: { direction: { shown: true, way: 'rising', strict: true, checks: [] } },
     });
     expectStandard(s);
-    // On the full circuit an end of its range is stepped in.
+    // On the full circuit the current of the bias device moves with the wire, which is no proof.
     const f = searchCause(runSheet(doc, tableOf(), undefined, REFS).items, 'V_bp');
-    expect(f).toMatchObject({ kind: 'no-crossing', data: { notProof: 'end-not-read' } });
+    expect(f.kind).toBe('no-crossing');
   });
 });
 
@@ -364,7 +364,9 @@ describe('a relation the walk cannot follow is not a proof', () => {
     expect(r.verdict?.verdict).toBe('undetermined');
     expect(searchCause(r.items, 'V_s')).toMatchObject({
       kind: 'no-crossing',
-      data: { direction: { shown: false, reason: { kind: 'unknown-name', name: 'bump' } } },
+      data: {
+        direction: { shown: false, reason: { kind: 'no-rule', device: '', quantity: 'bump' } },
+      },
     });
     // A design exists: a search range on the sheet finds it beside the peak.
     const ranged = withParams(doc, { V_s: { min: 0.2, max: 0.45 } });
@@ -384,7 +386,9 @@ describe('a relation the walk cannot follow is not a proof', () => {
     expect(r.verdict?.verdict).not.toBe('infeasible');
     expect(searchCause(r.items, 'V_s')).toMatchObject({
       kind: 'no-crossing',
-      data: { direction: { shown: false, reason: { kind: 'unknown-name', name: 'gds' } } },
+      data: {
+        direction: { shown: false, reason: { kind: 'no-rule', device: '', quantity: 'gds' } },
+      },
     });
   });
 
