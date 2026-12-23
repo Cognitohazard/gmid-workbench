@@ -187,6 +187,7 @@
   import DecisionsView from './DecisionsView.svelte';
   import SweepMap from './SweepMap.svelte';
   import SensitivityView from './SensitivityView.svelte';
+  import ValueField from './ValueField.svelte';
   import SpiceExport from './SpiceExport.svelte';
   import NetlistDialog from './NetlistDialog.svelte';
   import { NetlistCompare } from './netlistcompare.svelte';
@@ -3732,32 +3733,20 @@
       <!-- A solved param is found, not set: show where the search landed (the authored value is
            never read) and refuse edits, rather than offering a knob the next evaluation ignores.
            A solve that did not land has nothing to show, so it reads "—". -->
-      <input
-        class="num"
-        class:solved={locked}
-        type="text"
-        inputmode="text"
-        spellcheck="false"
+      <ValueField
+        value={p.value}
+        unit={p.unit}
+        display={p.displayUnit}
+        text={shown}
+        onSet={(v) => setParam(p.name, v)}
+        class={{ solved: locked, fromtable: fromTable, out: !!out }}
         aria-label="{paramLabel(p)}{unitShown ? ` (${unitShown})` : ''}"
         readonly={locked}
         aria-readonly={locked ? 'true' : undefined}
         aria-describedby={sel ? `${panelUid}-sel-${p.name}` : undefined}
-        class:fromtable={fromTable}
         tabindex={locked ? -1 : undefined}
-        class:out={!!out}
         title={sel ? selectorText(sel) : given ? CONTROL_HELP.foundLength : solvedHelp(p)}
-        use:fieldMark={p.value}
-        value={shown}
-        style:min-width={given || findable.has(p.name) ? undefined : `${shown.length + 2}ch`}
-        onchange={(e) =>
-          commitEng(
-            e.currentTarget,
-            p.value,
-            (v) => v != null && setParam(p.name, v),
-            false,
-            p.unit,
-            p.displayUnit,
-          )}
+        style={given || findable.has(p.name) ? undefined : `min-width: ${shown.length + 2}ch`}
       /><ErrorMark {mark} about={paramLabel(p)} />
       {#if given || findable.has(p.name)}
         <select
@@ -7027,7 +7016,7 @@
     white-space: nowrap;
   }
   /* The field look is the shared .fld; here only the panel's text scale. */
-  .svar .num {
+  .svar :global(.num) {
     flex: none;
     width: 6.5rem;
     font-size: var(--row);
@@ -7036,17 +7025,17 @@
   .vout {
     flex-basis: 100%;
   }
-  .svar .num.solved {
+  .svar :global(.num.solved) {
     cursor: default;
   }
   /* A selector a table sets is a reading, not a field: no edge, a sunken fill. */
-  .svar .num.fromtable {
+  .svar :global(.num.fromtable) {
     border-color: transparent;
     background: var(--sunk);
     cursor: default;
   }
   /* A length and the list that says who sets it stand on one line. */
-  .svar:has(.sprefer) .num {
+  .svar:has(.sprefer) :global(.num) {
     flex: 1 1 4.25rem;
     width: 4.25rem;
     max-width: 6.5rem;
@@ -7058,10 +7047,10 @@
     height: var(--h-field);
   }
   /* A length before the last edit, while the one that belongs to it is not known. */
-  .svar.stale .num {
+  .svar.stale :global(.num) {
     border: 1px dashed var(--field-edge);
   }
-  .svar.none .num {
+  .svar.none :global(.num) {
     font-style: italic;
   }
   .sfound {
