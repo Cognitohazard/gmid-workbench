@@ -5,14 +5,23 @@
 
 import { describe, it, expect } from 'vitest';
 import { withColumns } from '../demo';
-import { compileExpr } from '../derive';
-import { additiveCoefficient } from '../expr';
-import { dcInputs, EXAMPLES, exprRoots, runSheet, validateSheet } from './index';
-import { reachedGivens } from './validate';
-import { searchOrder } from './structure';
+import { additiveCoefficient, namesOf } from '../expr';
+import {
+  analyzeStructure,
+  EXAMPLES,
+  exprProvenance,
+  runSheet,
+  typedVoltages,
+  validateSheet,
+  type RootClass,
+} from './index';
+import { heldTreeOf, movedWith } from './depends';
+import { structureGates } from './gate';
+import { linesOf } from './lines';
+import { searchOrder, treeOf } from './structure';
 import { heldShape } from './lines.fixtures';
-import { holdAsConstraint, holds, rangePoints } from './types';
-import { GIVENS_FLAGS, type SheetGivens, type SheetDoc, type SheetVar } from './types';
+import { blockPath, holdAsConstraint, holds, rangePoints } from './types';
+import { type SheetGivens, type SheetDoc, type SheetVar } from './types';
 import { loadLibrary, REFS, sheet, table, notACircuit } from './library.fixtures';
 import { resolveSheetRefs } from './resolve';
 
@@ -169,6 +178,26 @@ const overriding = (child: SheetDoc, name: string): SheetDoc => ({
 const dcFindings = (doc: SheetDoc) =>
   validateSheet(doc).filter((w) => w.rule === 'sheet-dc-inputs' && w.severity === 'error');
 
+/** The params that the transistors of a sheet are sized from, by class and in the order of the file:
+ *  what each quantity that a transistor states rests on. */
+const inputs = (doc: SheetDoc): Record<RootClass, string[]> => {
+  const { levels } = treeOf(linesOf(doc));
+  const read = [...levels.values()].flatMap(({ path, line }) =>
+    Object.values(line?.states ?? {}).map(
+      (x) => exprProvenance(doc, (x?.at ?? path).slice(0, -1), x?.written ?? '').roots,
+    ),
+  );
+  const params = [...levels.values()].flatMap((lv) => lv.params.map((p) => `${lv.path}${p.name}`));
+  const of = (c: RootClass) => params.filter((p) => read.some((roots) => roots[c].includes(p)));
+  return {
+    independent: of('independent'),
+    assumed: of('assumed'),
+    solved: of('solved'),
+    hold: of('hold'),
+    unclassified: of('unclassified'),
+  };
+};
+
 /** The devices of a run that wait on themselves, each by the path of its block. */
 const looped = (doc: SheetDoc, on = table): string[] =>
   (runSheet(notACircuit(doc), on).items ?? []).flatMap((i) =>
@@ -194,6 +223,25 @@ describe('sheet-dc-inputs — every voltage a device is biased from carries a cl
     expect(errs[0].message).toMatch(/"m"/);
   });
 
+  it('names each device that an unclassified voltage feeds', () => {
+    // V_x is the drain voltage of a and of c. The drain of b is on the gate voltage that a is sized
+    // to, so V_x does not feed b.
+    const doc: SheetDoc = {
+      title: 't',
+      polarity: 'n',
+      params: [{ name: 'V_x', value: 0.9, unit: 'V' }],
+      equations: [],
+      checks: [],
+      blocks: [
+        { name: 'a', doc: leaf(), params: { vd: 'V_x' } },
+        { name: 'b', doc: leaf(), params: { vd: 'a__vgs' } },
+        { name: 'c', doc: leaf(), params: { I: 'a__id', vd: 'V_x' } },
+      ],
+    };
+    expect(dcFindings(doc)).toHaveLength(1);
+    expect(dcFindings(doc)[0].message).toMatch(/feeds the sizing of "a", "c" but/);
+  });
+
   it("names the sheet's own device when the root feeds the top-level givens", () => {
     const doc = leaf();
     const errs = dcFindings(doc);
@@ -217,7 +265,7 @@ describe('sheet-dc-inputs — every voltage a device is biased from carries a cl
       ],
     };
     expect(dcFindings(doc)).toEqual([]);
-    const r = dcInputs(doc);
+    const r = inputs(doc);
     expect(r.independent).toEqual(['VDD']);
     expect(r.assumed).toEqual(['V_out']);
     expect(r.solved).toEqual([]);
@@ -231,7 +279,8 @@ describe('sheet-dc-inputs — every voltage a device is biased from carries a cl
       checks: [{ id: 'r', kind: 'advisory', lhs: 'vd', op: '<=', rhs: 'V_spare' }],
     };
     expect(dcFindings(doc)).toEqual([]);
-    expect(dcInputs(doc).unclassified).toEqual([]);
+    expect(typedVoltages(doc).unclassified).toEqual([]);
+    expect(inputs(doc).unclassified).not.toContain('V_spare');
   });
 
   it('follows a grandchild back to a top-level param through two override hops', () => {
@@ -240,9 +289,8 @@ describe('sheet-dc-inputs — every voltage a device is biased from carries a cl
     expect(errs.map((w) => w.symbol)).toEqual(['VDD']);
     expect(errs[0].message).toMatch(/"mid\.leaf"/);
     // Classified: found, and the overridden params in between are not roots.
-    const r = dcInputs(overrideChain('independent'));
-    expect(r.independent).toEqual(['VDD']);
-    expect(r.unclassified).toEqual([]);
+    expect(inputs(overrideChain('independent')).independent).toEqual(['VDD']);
+    expect(typedVoltages(overrideChain('independent')).unclassified).toEqual([]);
   });
 
   it('a root the parent does not override is the child’s own, qualified by its path', () => {
@@ -277,7 +325,7 @@ describe('sheet-dc-inputs — every voltage a device is biased from carries a cl
 describe('sheet-dc-inputs — what the walk follows, and what it does not', () => {
   it('a value a range end substitutes is a DC input like the centre it replaces', () => {
     expect(dcFindings(rangeEndDoc({})).map((w) => w.symbol)).toEqual(['V_lo']);
-    expect(dcInputs(rangeEndDoc({ class: 'independent' })).independent).toEqual(['V_c', 'V_lo']);
+    expect(inputs(rangeEndDoc({ class: 'independent' })).independent).toEqual(['V_c', 'V_lo']);
     // An assumed range end is reported with the result, exactly as an assumed centre would be.
     expect(runSheet(rangeEndDoc({ class: 'assumed' }), table).assumptions).toEqual(['V_lo']);
   });
@@ -347,15 +395,15 @@ describe('sheet-dc-inputs — what the walk follows, and what it does not', () =
     };
     const expected = [{ param: 'c.V_r', devices: ['givens'] }];
     const viaEquation = viaChild('lvl', [{ name: 'lvl', expr: 'V_r + 0.1' }]);
-    expect(dcInputs(viaEquation).unclassified).toEqual(expected);
-    expect(dcInputs(viaChild('V_r', [])).unclassified).toEqual(expected);
+    expect(typedVoltages(viaEquation).unclassified).toEqual(expected);
+    expect(typedVoltages(viaChild('V_r', [])).unclassified).toEqual(expected);
   });
 });
 
 describe('sheet-dc-inputs — solved is derived, never authored', () => {
   it('a constrained param is solved, and the spec on the far side of the constraint is a DC input too', () => {
     expect(dcFindings(constrainedTail())).toEqual([]);
-    const r = dcInputs(constrainedTail());
+    const r = inputs(constrainedTail());
     expect(r.solved).toEqual(['V_tail']);
     expect(r.independent).toEqual(['CM']);
     expect(r.assumed).toEqual(['V_out']);
@@ -391,20 +439,20 @@ describe('sheet-dc-inputs — solved is derived, never authored', () => {
     // The engine searches k's source node V_s in its own range and ignores the override, so V_p
     // decides nothing. V_s is solved, and CM_k — the voltage the constraint aims
     // the source at — is the real input, unclassified here.
-    const r = dcInputs(overriding(constrainedSource(), 'V_s'));
-    expect(r.solved).toEqual(['k.V_s']);
-    expect(r.assumed).toEqual([]);
-    expect(r.unclassified.map((u) => u.param)).toEqual(['k.CM_k']);
+    const doc = overriding(constrainedSource(), 'V_s');
+    expect(inputs(doc).solved).toEqual(['k.V_s']);
+    expect(inputs(doc).assumed).toEqual([]);
+    expect(typedVoltages(doc).unclassified.map((u) => u.param)).toEqual(['k.CM_k']);
   });
 
   it('a parent override of a torn child param is ignored: the target behind it is the input', () => {
     // A solveFor param is searched in its own range like a constrained one, whatever is wired in.
     // So V_p is no input, V_x is solved, and V_up — which the target equation reads — must be
     // classified.
-    const r = dcInputs(overriding(tornDrain({}), 'V_x'));
-    expect(r.solved).toEqual(['k.V_x']);
-    expect(r.assumed).toEqual([]);
-    expect(r.unclassified.map((u) => u.param)).toEqual(['k.V_up']);
+    const doc = overriding(tornDrain({}), 'V_x');
+    expect(inputs(doc).solved).toEqual(['k.V_x']);
+    expect(inputs(doc).assumed).toEqual([]);
+    expect(typedVoltages(doc).unclassified.map((u) => u.param)).toEqual(['k.V_up']);
   });
 });
 
@@ -426,10 +474,8 @@ describe('hold — a node under a gate is stated at the nominal run and re-solve
     const doc = onNode({ hold: 'X + vgs' });
     doc.params = doc.params.map((p) => (p.name === 'vd' ? { ...p, class: 'independent' } : p));
     expect(errors(doc)).toEqual([]);
-    const r = dcInputs(doc);
-    expect(r.hold).toEqual(['X']);
-    expect(r.unclassified).toEqual([]);
-    expect(r.assumed).toEqual([]);
+    expect(inputs(doc).hold).toEqual(['X']);
+    expect(typedVoltages(doc)).toEqual({ assumed: [], unclassified: [] });
   });
 
   it('refuses a class on a node under a gate, and a hold beside a design constraint or a solveFor', () => {
@@ -694,7 +740,7 @@ describe('sheet-dc-inputs — a device may not depend on its own operating point
 
   it('is accepted when a solveFor closes it', () => {
     expect(looped(loop(true))).toEqual([]);
-    expect(dcInputs(loop(true)).solved).toEqual(['vgs_est']);
+    expect(inputs(loop(true)).solved).toEqual(['vgs_est']);
   });
 
   it('shows what the loop does not touch, and withholds what reads it', () => {
@@ -733,7 +779,7 @@ describe('sheet-dc-inputs — the solve relation is followed upstream', () => {
     // V_up is what actually decides where the torn V_x lands, so it needs a class like any other
     // input.
     expect(dcFindings(tornDrain({})).map((w) => w.symbol)).toEqual(['V_up']);
-    const r = dcInputs(tornDrain({ class: 'independent' }));
+    const r = inputs(tornDrain({ class: 'independent' }));
     expect(r.solved).toEqual(['V_x']);
     expect(r.independent).toEqual(['V_up']);
   });
@@ -741,7 +787,7 @@ describe('sheet-dc-inputs — the solve relation is followed upstream', () => {
 
 describe('sheet-dc-inputs — curated reference sheets', () => {
   const classes = (path: string) => {
-    const r = dcInputs(resolveSheetRefs(sheet(path), REFS).doc);
+    const r = inputs(resolveSheetRefs(sheet(path), REFS).doc);
     const sorted = (xs: string[]) => [...xs].sort();
     return {
       independent: sorted(r.independent),
@@ -814,58 +860,46 @@ describe('sheet-dc-inputs — curated reference sheets', () => {
   });
 });
 
-// dcInputs and reachedGivens read the same dependency links — equations, solved relations, block
-// overrides, child provides — one walked backwards from each device's givens, the other forwards
-// from a set of moved names, each under its own policy. This holds them to the same answer on the
-// question both can ask: does a top-level param reach any device's sizing?
+// Two questions follow the same links, which are equations, solved relations, what a sheet sets for a
+// block and what a block provides. One asks what the givens of a transistor rest on, and the other
+// what moves with a param. This holds the two to one answer: does a param of the top sheet reach the
+// sizing of any transistor?
 
-/** Every `<block path>.<givens key>:<name>` whose expression reads a name that moves with `moved`,
- *  by reachedGivens. */
-const forwardHits = (doc: SheetDoc, moved: string): string[] => {
-  return reachedGivens(doc, [moved]).flatMap(({ path, givens, reached }) =>
-    Object.entries(givens).flatMap(([k, v]) =>
-      !GIVENS_FLAGS.has(k) && typeof v === 'string'
-        ? compileExpr(v)
-            .names.filter((n) => reached.has(n))
-            .map((n) => `${path}.${k}:${n}`)
-        : [],
+/** Every `<block path>.<quantity>:<name>` whose statement reads a name that moves with `moved`. */
+const forwardHits = (doc: SheetDoc, moved: string, tree = treeOf(linesOf(doc))): string[] => {
+  const moves = movedWith(tree, [moved]);
+  return [...tree.levels.values()].flatMap(({ path, line }) =>
+    Object.entries(line?.states ?? {}).flatMap(([k, x]) =>
+      namesOf(x?.written)
+        .filter((n) => tree.reads(n, x?.at ?? path, false).ids.some((id) => moves.has(id)))
+        .map((n) => `${blockPath(path)}.${k}:${n}`),
     ),
   );
 };
 
 /** Forward reach of a top-level param, closed once through the range points (the corners of the
  *  operating axes and the named range ends). That closure is the one deliberate asymmetry between
- *  the walks: dcInputs follows a range point back into the expressions that set it, while
- *  reachedGivens starts from the param a range point sets and never reads what the setting is
- *  written in — so a param named only in a `set` or an axis end reaches when the param that point
- *  sets does. */
+ *  the two: a transistor rests on the expressions that set a range point, while a move starts from
+ *  the param that a range point sets. So a param named only in a `set` or an axis end reaches when
+ *  the param that the point sets does. */
 const forward = (doc: SheetDoc, p: string): boolean =>
   forwardHits(doc, p).length > 0 ||
   rangePoints(doc).some((e) =>
     Object.entries(e.set ?? {}).some(
-      ([q, x]) =>
-        typeof x === 'string' && compileExpr(x).names.includes(p) && forwardHits(doc, q).length > 0,
+      ([q, x]) => namesOf(x).includes(p) && forwardHits(doc, q).length > 0,
     ),
   );
 
-/** Backward reach: the param is one of dcInputs' roots, whatever its class. */
-const backward = (doc: SheetDoc, p: string): boolean => {
-  const r = dcInputs(doc);
-  return [
-    ...r.independent,
-    ...r.assumed,
-    ...r.solved,
-    ...r.hold,
-    ...r.unclassified.map((u) => u.param),
-  ].includes(p);
-};
+/** Backward reach: some transistor is sized from the param, whatever its class. */
+const backward = (doc: SheetDoc, p: string): boolean =>
+  Object.values(inputs(doc)).flat().includes(p);
 
 const bothWays = (doc: SheetDoc, p: string): [boolean, boolean] => [
   backward(doc, p),
   forward(doc, p),
 ];
 
-describe('dcInputs and reachedGivens agree on which top-level params reach a device', () => {
+describe('what a device rests on and what a param moves agree on which params reach a device', () => {
   const lib = (file: string) => resolveSheetRefs(sheet(file), REFS).doc;
 
   it('on every curated sheet and example, for every voltage or classed param', () => {
@@ -901,10 +935,12 @@ describe('dcInputs and reachedGivens agree on which top-level params reach a dev
     // from it.
     expect(bothWays(ota, 'CM_dc')).toEqual([true, true]);
     expect(forwardHits(ota, 'CM_dc')).toContain('tail.vds:vds_t');
-    // The programmed current enters the bias reference alone, and reaches the tail device as that
-    // reference's gate voltage — a mirror's shared gate, followed like any other link.
+    // The programmed current enters the bias reference alone. That reference is sized for its gm/ID,
+    // so its gate voltage does not follow the current. A corner check keeps its size, and there the
+    // current reaches the tail device through the gate voltage that the two share.
     expect(forwardHits(ota, 'I_tail')).toContain('bias.id:I_ref');
-    expect(forwardHits(ota, 'I_tail')).toContain('tail.vgs:vgs_t');
+    expect(forwardHits(ota, 'I_tail')).not.toContain('tail.vgs:vgs_t');
+    expect(forwardHits(ota, 'I_tail', heldTreeOf(ota))).toContain('tail.vgs:vgs_t');
     // The pair's two transistors hang from different nodes. The diode-side one has its drain on
     // the load's diode node, one load gate-source voltage below the supply, so the supply reaches
     // it there. Its current then decides how the tail current splits, and the split is what the
@@ -916,9 +952,8 @@ describe('dcInputs and reachedGivens agree on which top-level params reach a dev
     expect(forwardHits(ota, 'mir_err')).toEqual(
       expect.arrayContaining(['in.id:I_side', 'ldr.id:I_side']),
     );
-    // The diode-side one copies its partner's width, which is hardware this walk holds and so
-    // never reports as moved, and carries the rest of the tail current. The inversion level typed
-    // for the output-side one sets that one's gate-source voltage, which the common mode reads, so
+    // The diode-side one copies its partner's width and carries the rest of the tail current. The
+    // inversion level typed for the output-side one sets that one's gate-source voltage, which the common mode reads, so
     // it reaches the tail node and, through it, the current the diode-side one is handed.
     expect(forwardHits(ota, 'gm_id_in')).toEqual(
       expect.arrayContaining(['in.gm_id:gm_id_i', 'tail.vds:vds_t', 'inr.id:I_side']),
@@ -970,12 +1005,10 @@ describe('dcInputs and reachedGivens agree on which top-level params reach a dev
     expect(bothWays(ranged, 'V_lo')).toEqual([true, true]);
   });
 
-  it('an override of a constrained child param reaches nothing — a case reachedGivens does not model', () => {
-    // The engine ignores the override (it searches the value in its own range), so the
-    // parent's V_p reaches no device. Only the backward side is asserted: reachedGivens seeds a
-    // child param from any override that reads a moved name, constrained or not, and so reports V_p
-    // as reaching k's source — a known over-approximation in an advisory walk.
-    expect(backward(overriding(constrainedSource(), 'V_s'), 'V_p')).toBe(false);
+  it('an override of a constrained child param reaches nothing', () => {
+    // The engine ignores the override (it searches the value in its own range), so the parent's V_p
+    // reaches no device.
+    expect(bothWays(overriding(constrainedSource(), 'V_s'), 'V_p')).toEqual([false, false]);
   });
 });
 
@@ -1060,77 +1093,65 @@ describe('SheetResult.assumptions', () => {
     const doc = sheet('stages/cmos-inverter-amp.json');
     const res = runSheet(doc, table, undefined, REFS);
     expect(res.assumptions).toEqual([]);
-    const r = dcInputs(doc);
+    const r = inputs(resolveSheetRefs(doc, REFS).doc);
     expect(r.independent).toEqual(['VDD', 'V_out']);
     expect([...r.independent, ...r.assumed, ...r.solved]).not.toContain('V_in');
   });
 });
 
-// exprRoots under the residual reading: which OTHER solved params of its own level a solved
-// param's relation reads, the edges a level's solves are ordered and grouped by. Each expectation
-// follows the fixture's own expressions by hand.
+/** The leaf standing on P, which is searched so that `expr` is zero. Q and R are searched too: the
+ *  relation of Q reads R. The equation `rq` reads Q. */
+const searchedPair = (expr: string): SheetDoc => {
+  const searched = (name: string, lhs: string, rhs: string): SheetVar => ({
+    name,
+    value: 0.5,
+    min: 0,
+    max: 1,
+    unit: 'V',
+    designConstraint: { lhs, rhs },
+  });
+  return {
+    ...leaf({ vsb: 'P' }, [
+      searched('P', expr, '0'),
+      searched('Q', 'Q*Q', 'R'),
+      searched('R', 'R*R', '0.25'),
+    ]),
+    equations: [{ name: 'rq', expr: 'Q + 0.1' }],
+  };
+};
 
-/** A drain-biased leaf whose source node P is constrained against the equation rq, which reads the
- *  constrained Q; Q's own relation reads R. */
-const constraintPair = (): SheetDoc => ({
-  ...leaf({ vsb: 'P' }),
-  params: [
-    ...leaf().params,
-    {
+/** The solved params that the relation of `name` reads, itself left out. */
+const solvedReadBy = (doc: SheetDoc, name: string): string[] =>
+  analyzeStructure(doc)
+    .depends[`c:${name}`].map((id) => id.slice(2))
+    .filter((n) => n !== name);
+
+describe('what the relation of a solved param reads', () => {
+  it('is another solved param, directly or through an equation, and nothing behind it', () => {
+    // P + vgs - Q names Q itself, and P + vgs - rq reaches it through rq = Q + 0.1. Q is searched
+    // before P, so R, which the relation of Q reads, decides nothing more about P.
+    for (const expr of ['P + vgs - Q', 'P + vgs - rq'])
+      expect(solvedReadBy(searchedPair(expr), 'P')).toEqual(['Q']);
+  });
+
+  it('is a param with a target like one with a design constraint', () => {
+    // V_x solves for tgt, which reads V_x and the searched V_up. The relation of P reads V_x.
+    const doc = tornDrain({ min: 0, max: 1, designConstraint: { lhs: 'V_up^2', rhs: '0.49' } });
+    doc.equations = [{ name: 'tgt', expr: 'V_up - V_x^2' }];
+    doc.params.push({
       name: 'P',
-      value: 0.2,
+      value: 0.5,
       min: 0,
-      max: 0.8,
+      max: 1,
       unit: 'V',
-      designConstraint: { lhs: 'P + vgs', rhs: 'rq' },
-    },
-    { name: 'Q', value: 0.5, min: 0, max: 1, unit: 'V', designConstraint: { lhs: 'Q', rhs: 'R' } },
-    { name: 'R', value: 0.5, unit: 'V', class: 'independent' },
-  ],
-  equations: [{ name: 'rq', expr: 'Q + 0.1' }],
-});
-
-describe('exprRoots — the residual reading', () => {
-  const residual = (name: string) => ({ residual: name });
-
-  it('depends on another solved param it reads, directly or through an equation, and stops there', () => {
-    // P + vgs - Q names Q itself; P + vgs - rq reaches it through rq = Q + 0.1. Q is solved on the
-    // same level, so the walk records it and does not cross its relation: R, on Q's far side, is
-    // never reached.
-    for (const expr of ['P + vgs - Q', 'P + vgs - rq']) {
-      const r = exprRoots(constraintPair(), '', expr, residual('P'));
-      expect(r.constraints).toEqual(['Q']);
-      expect(r.roots.independent).not.toContain('R');
-    }
+      designConstraint: { lhs: 'P^2 + V_x', rhs: '1' },
+    });
+    expect(solvedReadBy(doc, 'P')).toEqual(['V_x']);
+    expect(searchOrder(doc)).toEqual([['V_up'], ['V_x'], ['P']]);
   });
 
-  it("reads its own level as it is solved: a parent's override there is a number, not an edge", () => {
-    // m's drain level vd is overridden by the parent as V_out - V_tail, and V_tail is the
-    // parent's constrained node — but a relation of m is read with a value for each param of m, so
-    // vd is a root of m's level and V_tail is no edge of it.
-    const r = exprRoots(constrainedTail(), 'm', 'vd', residual('vs'));
-    expect(r.constraints).toEqual([]);
-    expect(r.roots.unclassified).toEqual(['m.vd']);
-  });
-
-  it("crosses a child's solved param, provided or read through its device: the child solves it", () => {
-    // k publishes its constrained source node V_s, and foo — none of k's params or equations, so a
-    // column of the table read at k's operating point, which rests on the whole of k's givens,
-    // whose vsb is V_s. V_s follows from its own relation, so the walk crosses that relation instead
-    // of stopping: it is no unknown beside V_p.
-    const doc = overriding({ ...constrainedSource(), provides: ['foo', 'V_s'] }, 'vd');
-    const param = exprRoots(doc, '', 'k__V_s', residual('V_p'));
-    expect(param.constraints).toEqual([]);
-    expect(param.crossings.solved).toEqual(['k.V_s']);
-    const column = exprRoots(doc, '', 'k__foo', residual('V_p'));
-    expect(column.constraints).toEqual([]);
-    expect(column.crossings.solved).toEqual(['k.V_s']);
-    expect(column.unresolved).toEqual([]);
-  });
-
-  it('stops at a solveFor param of its own level exactly as at a constrained one', () => {
-    // P + V_x: V_x solves for tgt = V_up - 0.1, and V_up is constrained. Both are solved params of
-    // P's level, so the walk stops at the one P reads, V_x, and never reaches V_up behind it.
+  it('is nothing where the relations of the params it names say what each one equals', () => {
+    // V_up is 0.7 and V_x is V_up - 0.1, so only P is searched.
     const doc = tornDrain({ min: 0, max: 1, designConstraint: { lhs: 'V_up', rhs: '0.7' } });
     doc.params.push({
       name: 'P',
@@ -1140,168 +1161,65 @@ describe('exprRoots — the residual reading', () => {
       unit: 'V',
       designConstraint: { lhs: 'P + V_x', rhs: '1' },
     });
-    const r = exprRoots(doc, '', 'P + V_x', residual('P'));
-    expect(r.constraints).toEqual(['V_x']);
-    expect(r.crossings.solved).toEqual([]);
-    // The relations of V_up and V_x say what each one equals, so only P is searched.
+    expect(solvedReadBy(doc, 'P')).toEqual([]);
     expect(searchOrder(doc)).toEqual([['P']]);
   });
 
-  it('follows a quantity the givens name through that expression alone: a branch current is not its tail node', () => {
-    // m is given id as its param I, which the parent sets to I_tail/2; neither reads the
-    // constrained V_tail, although m's drain (V_out - V_tail) and source (V_tail) biases do. m's
-    // vgs is not given, so it rests on all of the givens, V_tail included.
-    const doc = constrainedTail();
-    doc.params.push(
-      { name: 'I_tail', value: 20e-6, unit: 'A', class: 'independent' },
-      { name: 'V_f', value: 0.9, unit: 'V', class: 'independent' },
+  it('is no value that an end of the operating range puts in the place of another', () => {
+    // The end `lo` sets V_c to V_lo in a run of its own. The sized design reads V_c alone.
+    const at = analyzeStructure(rangeEndDoc({})).relations.find((x) => x.about === 'V_c');
+    expect(at?.reads).toEqual(['p:V_c']);
+  });
+
+  it('is its own param, directly or through the device, or the param is not found from it', () => {
+    /** Whether the param at `path` is refused because its relation does not read it. */
+    const unread = (doc: SheetDoc, path: string) =>
+      structureGates(analyzeStructure(doc)).unread.has(path);
+    // The bias vsb of constrainedSource is V_s, so vgs alone reads V_s through the device.
+    const onSource = constrainedSource();
+    expect(unread(onSource, 'V_s')).toBe(false);
+    onSource.params = onSource.params.map((p) =>
+      p.name === 'V_s' ? { ...p, designConstraint: { lhs: 'vgs', rhs: 'CM_k' } } : p,
     );
-    doc.blocks![0].params!.I = 'I_tail/2';
-    const viaId = exprRoots(doc, '', 'V_f - m__id', residual('V_f'));
-    expect(viaId.constraints).toEqual([]);
-    expect(viaId.roots.independent).toEqual(['I_tail']);
-    expect(exprRoots(doc, '', 'V_f - m__vgs', residual('V_f')).constraints).toEqual(['V_tail']);
-  });
-
-  it("reads a sized level's `w` as its device's, and a given's `w` as the table's", () => {
-    // k's equation wu = w*1e6 is evaluated after k is sized, so its w is k's width, sized from the
-    // current I, which the parent sets from the constrained Q.
-    const doc: SheetDoc = {
-      title: 'p',
-      polarity: 'n',
-      params: [
+    expect(unread(onSource, 'V_s')).toBe(false);
+    // Here the device sits on Y: Y + vgs never reads X, and X + vgs does. A parent that sets X
+    // changes neither, because the relation finds X whatever the parent sets.
+    const onY = (lhs: string) =>
+      leaf({ vsb: 'Y' }, [
         {
-          name: 'Q',
-          value: 1,
-          min: 0.5,
-          max: 2,
+          name: 'X',
+          value: 0.5,
+          min: 0,
+          max: 1,
           unit: 'V',
-          designConstraint: { lhs: 'Q', rhs: '1' },
+          designConstraint: { lhs, rhs: '0.9' },
         },
-        { name: 'P', value: 1, unit: 'V' },
-      ],
-      equations: [],
-      checks: [],
-      blocks: [
-        {
-          name: 'k',
-          doc: {
-            ...withVd({ class: 'independent' }),
-            equations: [{ name: 'wu', expr: 'w*1e6' }],
-            provides: ['wu'],
-          },
-          params: { I: 'Q*1e-5' },
-        },
-      ],
-    };
-    expect(exprRoots(doc, '', 'P - k__wu', residual('P')).constraints).toEqual(['Q']);
-    // Here the top device is sized from the constrained Q. The override setting k's vd from w is
-    // evaluated before the top sizing, so it reads the table's width; the equation wu, after it,
-    // reads the device's — whichever of the two the walk meets first.
-    const top: SheetDoc = {
-      ...leaf({ id: 'Q*1e-5' }, [
-        {
-          name: 'Q',
-          value: 1,
-          min: 0.5,
-          max: 2,
-          unit: 'V',
-          designConstraint: { lhs: 'Q', rhs: '1' },
-        },
-        { name: 'P', value: 1, unit: 'V' },
-      ]),
-      equations: [{ name: 'wu', expr: 'w*1e6' }],
-      blocks: [{ name: 'k', doc: { ...leaf(), provides: ['vd'] }, params: { vd: 'w*1e5' } }],
-    };
-    expect(exprRoots(top, '', 'P + k__vd', residual('P')).constraints).toEqual([]);
-    for (const expr of ['P + wu', 'P + k__vd + wu', 'P + wu + k__vd'])
-      expect(exprRoots(top, '', expr, residual('P')).constraints).toEqual(['Q']);
-    // A given is evaluated before its device is sized: W = 4*w reads the table's width, so neither
-    // the device's vgs nor an equation reading the sized w comes back to the device itself.
-    const unit: SheetDoc = {
-      ...withVd({ class: 'independent' }),
-      givens: { L: 'L', W: '4*w', gm_id: '10', vds: 'vd' },
-      equations: [{ name: 'wu', expr: 'w*1e6' }],
-    };
-    for (const expr of ['vgs + wu', 'wu + vgs'])
-      expect(exprRoots(unit, '', expr, residual('vd')).cycles).toEqual([]);
-  });
-
-  it("ignores what one evaluation ignores: an override of a solved child param, a range end's set", () => {
-    // The engine searches V_s and V_x each in its own range whatever the parent wires, so the
-    // parent's assumed V_p decides neither. The lo range end's V_lo replaces V_c
-    // only in a run of its own, evaluated against the finished base run; the provenance reading
-    // counts it as an input like the centre it replaces.
-    for (const [child, key] of [
-      [constrainedSource(), 'V_s'],
-      [tornDrain({}), 'V_x'],
-    ] as const) {
-      const doc = overriding({ ...child, provides: [key] }, key);
-      expect(exprRoots(doc, '', `k__${key}`, residual('P')).roots.assumed).toEqual([]);
-    }
-    expect(exprRoots(rangeEndDoc({}), '', 'V_c', residual('vd')).roots.unclassified).toEqual([]);
-    expect(exprRoots(rangeEndDoc({}), '', 'V_c', 'provenance').roots.unclassified).toEqual([
-      'V_lo',
-    ]);
-  });
-
-  it('flags a read of its own param without making it an ordering edge', () => {
-    // constrainedSource constrains V_s with V_s + vgs, and its bias vsb is V_s: the residual reads
-    // V_s directly, and vgs alone reads it through the device.
-    const r = exprRoots(constrainedSource(), '', 'V_s + vgs', residual('V_s'));
-    expect(r.selfRead).toBe(true);
-    expect(r.constraints).toEqual([]);
-    expect(exprRoots(constrainedSource(), '', 'vgs', residual('V_s')).selfRead).toBe(true);
-    // Here the device sits on Y: Y + vgs never reads X, and X + vgs does — still so when the
-    // parent overrides X, because the read is of the level's own X, taken before its override.
-    const onY = leaf({ vsb: 'Y' }, [
-      { name: 'X', value: 0.5, unit: 'V' },
-      { name: 'Y', value: 0.2, unit: 'V' },
-    ]);
-    expect(exprRoots(onY, '', 'Y + vgs', residual('X')).selfRead).toBe(false);
-    expect(exprRoots(onY, '', 'X + vgs', residual('X')).selfRead).toBe(true);
-    expect(exprRoots(overriding(onY, 'X'), 'k', 'X + vgs', residual('X')).selfRead).toBe(true);
-  });
-
-  it('reports a name that resolves to nothing, apart from a constant, and fails closed on it', () => {
-    // k constrains its source node V_s and provides vgs and id, not vth; nope names nothing; pi is
-    // a constant, not a name. A name that resolves to nothing could stand for anything, so the
-    // relation depends on every other solved param of its own level: here the parent's W_p.
-    // k's V_s is a param of another level, so it is no such param.
-    const doc = overriding(constrainedSource(), 'vd');
-    doc.params.push({
-      name: 'W_p',
-      value: 1,
-      min: 0,
-      max: 2,
-      designConstraint: { lhs: 'W_p', rhs: '1' },
-    });
-    const r = exprRoots(doc, '', 'V_p + k__vth + nope + pi', residual('V_p'));
-    expect(r.unresolved).toEqual(['k__vth', 'nope']);
-    expect(r.constraints).toEqual(['W_p']);
-    expect(exprRoots(doc, '', 'V_p + pi', residual('V_p')).constraints).toEqual([]);
-    // Read from inside k against its own constrained V_s, the only solved param of that level is
-    // the relation's own, so there is no other for the unresolved name to stand for.
-    expect(exprRoots(doc, 'k', 'V_s + vgs + nope', residual('V_s')).constraints).toEqual([]);
-  });
-
-  it('reports a cycle and terminates', () => {
-    // a = b and b = a: the walk comes back to a through b, with no solve on the way.
-    const doc: SheetDoc = {
-      ...leaf({ vds: '0.6' }),
-      equations: [
-        { name: 'a', expr: 'b' },
-        { name: 'b', expr: 'a' },
-      ],
-    };
-    for (const policy of ['provenance', residual('vd')] as const)
-      expect(exprRoots(doc, '', 'a', policy).cycles).toEqual([
-        { via: ['a', 'b', 'a'], closed: false },
+        { name: 'Y', value: 0.2, unit: 'V' },
       ]);
+    expect(unread(onY('Y + vgs'), 'X')).toBe(true);
+    expect(unread(onY('X + vgs'), 'X')).toBe(false);
+    expect(unread(overriding(onY('X + vgs'), 'X'), 'k.X')).toBe(false);
+    expect(unread(overriding(onY('Y + vgs'), 'X'), 'k.X')).toBe(true);
+  });
+
+  it('withholds its param where it reads a name that resolves to nothing', () => {
+    // k provides vgs and id, not vth, and nope names nothing. The param W_p reads neither.
+    const withheld = (lhs: string): string[] => {
+      const doc = overriding(constrainedSource(), 'vd');
+      const searched = { value: 1, min: 0, max: 2 };
+      doc.params.push(
+        { name: 'P', ...searched, designConstraint: { lhs, rhs: '1' } },
+        { name: 'W_p', ...searched, designConstraint: { lhs: 'W_p^2', rhs: '1' } },
+      );
+      return [...structureGates(analyzeStructure(doc)).withheld.keys()];
+    };
+    expect(withheld('P + k__vth')).toEqual(['p:P']);
+    expect(withheld('P + nope')).toEqual(['p:P']);
+    expect(withheld('P + pi')).toEqual([]);
   });
 });
 
-describe('exprRoots — the provenance reading', () => {
+describe('exprProvenance', () => {
   it('returns a param no givens read by its class, unclassified when it has none', () => {
     // V_spare feeds only a check, so it is no DC input — but an expression that reads it rests on
     // it.
@@ -1313,9 +1231,9 @@ describe('exprRoots — the provenance reading', () => {
       ],
       checks: [{ id: 'r', kind: 'advisory', lhs: 'vd', op: '<=', rhs: 'V_spare' }],
     });
-    expect(dcInputs(spare()).unclassified).toEqual([]);
-    expect(exprRoots(spare(), '', 'V_spare', 'provenance').roots.unclassified).toEqual(['V_spare']);
-    expect(exprRoots(spare('independent'), '', 'V_spare', 'provenance').roots.independent).toEqual([
+    expect(typedVoltages(spare()).unclassified).toEqual([]);
+    expect(exprProvenance(spare(), '', 'V_spare').roots.unclassified).toEqual(['V_spare']);
+    expect(exprProvenance(spare('independent'), '', 'V_spare').roots.independent).toEqual([
       'V_spare',
     ]);
   });
@@ -1333,11 +1251,149 @@ describe('exprRoots — the provenance reading', () => {
         { name: 'k', doc: { ...withVd({ class: 'independent' }), provides: ['vd', 'vgs'] } },
       ],
     };
-    const param = exprRoots(doc, '', 'k__vd', 'provenance');
-    const device = exprRoots(doc, '', 'k__vgs', 'provenance');
+    const param = exprProvenance(doc, '', 'k__vd');
+    const device = exprProvenance(doc, '', 'k__vgs');
     expect(param.roots.independent).toEqual(['k.vd']);
     expect(device.roots.independent).toEqual(['k.vd']);
     expect(param.crossings.device).toEqual([]);
     expect(device.crossings.device).toEqual(['k']);
+  });
+
+  it("follows a param that a parent sets to what the parent's expression reads", () => {
+    // The parent sets the drain level vd of m as V_out - V_tail, and V_tail is the parent's solved
+    // node.
+    const { roots } = exprProvenance(constrainedTail(), 'm', 'vd');
+    expect(roots.solved).toEqual(['V_tail']);
+    expect(roots.assumed).toEqual(['V_out']);
+    expect(roots.unclassified).not.toContain('m.vd');
+  });
+
+  it("crosses a child's solved param, provided or read through its device", () => {
+    // k publishes its constrained source node V_s, and foo. No param or equation of k is named foo,
+    // so it is a column of k's table. It is read at k's operating point and so rests on the whole of
+    // k's givens, whose vsb is V_s.
+    const doc = overriding({ ...constrainedSource(), provides: ['foo', 'V_s'] }, 'vd');
+    for (const expr of ['k__V_s', 'k__foo']) {
+      const { crossings, unresolved } = exprProvenance(doc, '', expr);
+      expect(crossings.solved).toEqual(['k.V_s']);
+      expect(unresolved).toEqual([]);
+    }
+  });
+
+  it('follows a quantity the givens name through that expression alone: a branch current is not its tail node', () => {
+    // m is given id as its param I, which the parent sets to I_tail/2; neither reads the
+    // constrained V_tail, although m's drain (V_out - V_tail) and source (V_tail) biases do. m's
+    // vgs is not given, so it rests on all of the givens, V_tail included.
+    const doc = constrainedTail();
+    doc.params.push({ name: 'I_tail', value: 20e-6, unit: 'A', class: 'independent' });
+    doc.blocks![0].params!.I = 'I_tail/2';
+    const viaId = exprProvenance(doc, '', '0.9 - m__id');
+    expect(viaId.roots.solved).toEqual([]);
+    expect(viaId.roots.independent).toEqual(['I_tail']);
+    expect(exprProvenance(doc, '', '0.9 - m__vgs').roots.solved).toEqual(['V_tail']);
+  });
+
+  it("reads a param named like a quantity of the transistor as the transistor's, once it is sized", () => {
+    // The sizing gives every reader the current of the transistor, so the param id is read by
+    // nothing. A param that the sheet states as the quantity itself has the same value.
+    const doc = withVd({ class: 'independent' });
+    doc.params.push({ name: 'id', value: 1, unit: 'A', class: 'independent' });
+    expect(exprProvenance(doc, '', 'id').crossings.device).toEqual(['givens']);
+    doc.givens = { ...doc.givens!, id: 'id' };
+    expect(exprProvenance(doc, '', 'id').roots.independent).toEqual(['id']);
+    expect(exprProvenance(doc, '', 'id').crossings.device).toEqual([]);
+  });
+
+  it("reads a sized level's `w` as its device's, and a given's `w` as the table's", () => {
+    // k's equation wu = w*1e6 is evaluated after k is sized, so its w is k's width, sized from the
+    // current I, which the parent sets from the constrained Q.
+    const Q: SheetVar = {
+      name: 'Q',
+      value: 1,
+      min: 0.5,
+      max: 2,
+      unit: 'V',
+      designConstraint: { lhs: 'Q', rhs: '1' },
+    };
+    const doc: SheetDoc = {
+      title: 'p',
+      polarity: 'n',
+      params: [Q, { name: 'P', value: 1, unit: 'V' }],
+      equations: [],
+      checks: [],
+      blocks: [
+        {
+          name: 'k',
+          doc: {
+            ...withVd({ class: 'independent' }),
+            equations: [{ name: 'wu', expr: 'w*1e6' }],
+            provides: ['wu'],
+          },
+          params: { I: 'Q*1e-5' },
+        },
+      ],
+    };
+    expect(exprProvenance(doc, '', 'P - k__wu').roots.solved).toEqual(['Q']);
+    // Here the top device is sized from the constrained Q. The override setting k's vd from w is
+    // evaluated before the top sizing, so it reads the table's width; the equation wu, after it,
+    // reads the device's, whichever of the two comes first.
+    const top: SheetDoc = {
+      ...leaf({ id: 'Q*1e-5' }, [Q, { name: 'P', value: 1, unit: 'V' }]),
+      equations: [{ name: 'wu', expr: 'w*1e6' }],
+      blocks: [{ name: 'k', doc: { ...leaf(), provides: ['vd'] }, params: { vd: 'w*1e5' } }],
+    };
+    expect(exprProvenance(top, '', 'P + k__vd').roots.solved).toEqual([]);
+    for (const expr of ['P + wu', 'P + k__vd + wu', 'P + wu + k__vd'])
+      expect(exprProvenance(top, '', expr).roots.solved).toEqual(['Q']);
+    // A given is evaluated before its device is sized: W = 4*w reads the table's width, so neither
+    // the device's vgs nor an equation reading the sized w comes back to the device itself.
+    const unit: SheetDoc = {
+      ...withVd({ class: 'independent' }),
+      givens: { L: 'L', W: '4*w', gm_id: '10', vds: 'vd' },
+      equations: [{ name: 'wu', expr: 'w*1e6' }],
+    };
+    for (const expr of ['vgs + wu', 'wu + vgs'])
+      expect(exprProvenance(unit, '', expr).cycles).toEqual([]);
+  });
+
+  it('ignores what a parent sets for a param that the child solves', () => {
+    // The engine searches V_s and V_x each in its own range whatever the parent wires, so the
+    // parent's assumed V_p decides neither.
+    for (const [child, key] of [
+      [constrainedSource(), 'V_s'],
+      [tornDrain({}), 'V_x'],
+    ] as const) {
+      const doc = overriding({ ...child, provides: [key] }, key);
+      expect(exprProvenance(doc, '', `k__${key}`).roots.assumed).toEqual([]);
+    }
+  });
+
+  it('counts a value that an end of the operating range sets like the one it replaces', () => {
+    expect(exprProvenance(rangeEndDoc({}), '', 'V_c').roots).toMatchObject({
+      independent: ['V_c'],
+      unclassified: ['V_lo'],
+    });
+  });
+
+  it('reports a name that resolves to nothing, apart from a constant', () => {
+    // k provides vgs and id, not vth; nope names nothing; pi is a constant.
+    const doc = overriding(constrainedSource(), 'vd');
+    expect(exprProvenance(doc, '', 'V_p + k__vth + nope + pi').unresolved).toEqual([
+      'k__vth',
+      'nope',
+    ]);
+    expect(exprProvenance(doc, 'k', 'V_s + vgs + nope').unresolved).toEqual(['k.nope']);
+  });
+
+  it('reports a cycle and terminates', () => {
+    // a = b and b = a: a rests on itself through b, with no solve on the way.
+    const doc: SheetDoc = {
+      ...leaf({ vds: '0.6' }),
+      equations: [
+        { name: 'a', expr: 'b' },
+        { name: 'b', expr: 'a' },
+      ],
+    };
+    expect(exprProvenance(doc, '', 'a').cycles).toEqual([{ via: ['a', 'b', 'a'] }]);
   });
 });

@@ -12,6 +12,7 @@
 // into a format-version-2 copy, and formatWiringProposal prints it for an author to read. Pure;
 // zero DOM.
 
+import { namesOf } from '../expr';
 import { levelEligibility, spelled } from './validate';
 import { currentInto, flattened, placementsOf, unionFind } from './nodes';
 import { printExpr } from './direction';
@@ -32,7 +33,6 @@ import {
   holds,
   isObject,
   joinProvide,
-  namesOf,
   splitProvide,
   type DeviceNodes,
   type SheetBlock,

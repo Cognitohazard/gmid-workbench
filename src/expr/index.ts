@@ -437,7 +437,7 @@ function evalNode(node: Node, scope: Scope, constants: Record<string, number>): 
 }
 
 /**
- * Collect free identifiers — those that are neither constants nor function names — into every
+ * Collect free identifiers — those that are not constants, function names left out — into every
  * open accumulator at once. `sinks` is the stack of sets a name found here belongs to: always
  * the expression's own name set, plus one set per enclosing call site, which is how
  * CompiledExpr.calls records the arguments each call was written with. Walks the same AST the
@@ -455,13 +455,8 @@ function collectInto(
 ): void {
   switch (node.type) {
     case 'Identifier':
-      if (
-        !FUNCTION_NAMES.has(node.name) &&
-        !Object.prototype.hasOwnProperty.call(REGISTERED, node.name) &&
-        !Object.prototype.hasOwnProperty.call(constants, node.name)
-      ) {
+      if (!Object.prototype.hasOwnProperty.call(constants, node.name))
         for (const acc of sinks) acc.add(node.name);
-      }
       return;
     case 'UnaryExpression':
       collectInto(node.argument, constants, sinks, calls);
@@ -523,6 +518,30 @@ export function createEngine(constants: Record<string, number> = { ...CONSTANTS 
   }
 
   return { compile, evaluate };
+}
+
+/** An engine with no constants: its names are every identifier that an expression reads. */
+const EVERY_NAME = createEngine({});
+const NAMES = new Map<string, readonly string[]>();
+
+/**
+ * Every name that an expression reads, in the order of first use, the name of a constant included.
+ * A caller that has quantities of its own reads them before the constants, so one of them can have
+ * the name of a constant (a param `k`, an equation `T`). None where the expression is not a string or
+ * does not parse.
+ */
+export function namesOf(expr: unknown): readonly string[] {
+  if (typeof expr !== 'string') return [];
+  let names = NAMES.get(expr);
+  if (names === undefined) {
+    try {
+      names = EVERY_NAME.compile(expr).names;
+    } catch {
+      names = [];
+    }
+    NAMES.set(expr, names);
+  }
+  return names;
 }
 
 /**

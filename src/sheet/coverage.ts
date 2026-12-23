@@ -43,7 +43,7 @@ import {
 } from './lines';
 
 /** The three quantities a range end holds fixed: the geometry, and a current the author wrote. */
-export const KEPT_IN_A_CORNER_CHECK: ReadonlySet<string> = new Set(['W', 'L', 'id']);
+const KEPT_IN_A_CORNER_CHECK: ReadonlySet<string> = new Set(['W', 'L', 'id']);
 
 /** Every bindable quantity EXCEPT the pair transformed givens end up holding. Fixing the
  *  hardware replaces all of them with the width the base run solved, so none may survive into a

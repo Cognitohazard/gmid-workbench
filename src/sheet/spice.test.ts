@@ -14,6 +14,7 @@ import {
   spiceNode,
   spiceText,
 } from './spice';
+import { withColumns } from '../demo';
 import { parseEng } from '../units';
 import { widthCopies } from '../device';
 import { REFS, sheet, table } from './library.fixtures';
@@ -201,8 +202,8 @@ describe('the value of a capacitor', () => {
       elements: doc.elements!.map((e) => (e.name === 'CL' ? { ...e, kind, value } : e)),
     };
   };
-  const drawn = (doc: SheetDoc, name: string) => {
-    const res = runSheet(doc, table);
+  const drawn = (doc: SheetDoc, name: string, t = table) => {
+    const res = runSheet(doc, t);
     return { res, value: sizedNetlist(doc, res).elements.find((e) => e.name === name)!.value };
   };
 
@@ -220,6 +221,17 @@ describe('the value of a capacitor', () => {
     expect(errors(cg)).toEqual([]);
     const own = drawn(cg, 'CL');
     expect(own.value).toBe(own.res.values.CL + own.res.values.cgg);
+  });
+
+  it('reads a table column that a block provides, which the sheet of the block does not define', () => {
+    const doc = loaded('otas/five-transistor-ota.json', 'CL + in__cpar');
+    const pair = doc.blocks!.find((b) => b.name === 'in')!;
+    pair.doc = { ...pair.doc!, provides: [...pair.doc!.provides!, 'cpar'] };
+    expect(errors(doc)).toEqual([]);
+    const own = withColumns(table, { cpar: table.grid.quantities.get('cgg')! });
+    const { res, value } = drawn(doc, 'CL', own);
+    expect(res.values.in__cpar).toBeGreaterThan(0);
+    expect(value).toBe(res.values.CL + res.values.in__cpar);
   });
 
   it('follows what a parent passes to a block: its own value, or a quantity of another block', () => {

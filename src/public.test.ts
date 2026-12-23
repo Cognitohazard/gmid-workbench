@@ -40,7 +40,6 @@ const CALLS: Record<string, () => unknown> = {
   composedWiringProblems: () => core.composedWiringProblems(doc),
   configEligibility: () => core.configEligibility(doc, '', 'VDD'),
   cornersOf: () => core.cornersOf(device, doc, core.ALL_CORNERS),
-  dcInputs: () => core.dcInputs(doc),
   declarationWhy: () => core.declarationWhy(doc, ['VDD']),
   devicePropertySensitivities: () =>
     core.devicePropertySensitivities(file, table, undefined, { refs: REFS }),
@@ -48,7 +47,6 @@ const CALLS: Record<string, () => unknown> = {
   equationsAt: () => core.equationsAt(doc, []),
   evaluateSheet: () => core.evaluateSheet(doc, table),
   exprProvenance: () => core.exprProvenance(doc, '', 'VDD'),
-  exprRoots: () => core.exprRoots(doc, '', 'VDD', 'provenance'),
   expressionSites: () => core.expressionSites(doc),
   findLengths: () => core.findLengths(file, device, [key], none, REFS, key),
   findOrderOf: () => core.findOrderOf(doc),
@@ -81,7 +79,6 @@ const CALLS: Record<string, () => unknown> = {
   selectionRun: () => core.selectionRun(device, doc, core.ALL_CORNERS),
   sheetSensitivities: () => core.sheetSensitivities(file, table, undefined, { refs: REFS }),
   sizedNetlist: () => core.sizedNetlist(doc, res),
-  solvedReads: () => core.solvedReads(doc),
   solvedValuesIn: () => core.solvedValuesIn(doc, res),
   sweepAtCondition: () =>
     core.sweepAtCondition(file, 'gm_id_in', device, key, none, REFS, { points: 3 }),
@@ -98,6 +95,7 @@ const CALLS: Record<string, () => unknown> = {
     core.tableErrorDevice(file, device, key, none, REFS, key, errors, { value: 'Av' }),
   tableErrors: () => core.tableErrors(file, device, key, none, REFS, key),
   typedAxisReads: () => core.typedAxisReads(doc),
+  typedVoltages: () => core.typedVoltages(doc),
   unitOfSides: () => core.unitOfSides(doc, 'VDD'),
   unwiredDevices: () => core.unwiredDevices(doc),
   validateSheet: () => core.validateSheet(doc),

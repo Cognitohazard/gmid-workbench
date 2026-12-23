@@ -247,6 +247,21 @@ describe('a selector whose devices are sized on tables of opposite sign', () => 
     expect(res.selectors?.[0]).toMatchObject({ name: 's', from: 'table', value: 1 });
   });
 
+  it('counts no transistor whose channel type has no loaded table', () => {
+    // Only the n-channel table is loaded, so the load mirror is not sized and ld_sign keeps the value
+    // that the sheet types.
+    const resolve = Object.assign((id: string) => (id === 'n' ? table : undefined), {
+      byPolarity: (p: 'n' | 'p') => (p === 'n' ? ['n'] : []),
+      nameOf: (id: string) => id,
+    });
+    const res = runSheet(ota, table, resolve, REFS);
+    expect(res.warnings.map((w) => w.message)).toContain(
+      'Block ld is not calculated, because no p-channel device is loaded. Load a p-channel table.',
+    );
+    expect(res.selectors).toEqual([{ name: 'ld_sign', from: 'declared', value: 1, devices: [] }]);
+    expect(res.warnings.filter((w) => w.rule === 'sheet-selector')).toEqual([]);
+  });
+
   it('reads one value where both tables run one way', () => {
     const { run } = pair(pmos, pmos);
     expect(run.selectors?.[0]).toMatchObject({ name: 's', from: 'table', value: -1 });

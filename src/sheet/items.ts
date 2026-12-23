@@ -3,19 +3,16 @@
 // and the names it withheld, its checks, and its blocks' own lists under their names.
 
 import { checkUnit } from './labels';
-import { CONSTANTS } from '../constants';
 import { DERIVED_FORMS } from '../derive';
 import { BASE_KEYS } from '../namespace';
 import {
   CHECK_OPS,
-  DEVICE_NAMES,
   engineSolved,
   expressionSites,
   failedParams,
   finds,
   isConstantName,
   isHardCheck,
-  namesOf,
   OWN_DEVICE,
   PROVIDE_SEP,
   REGION_CHECK_ID,
@@ -30,12 +27,15 @@ import {
   type SheetVar,
   type SizingReport,
   type SolveFailure,
+  splitProvide,
+  PATH_SEP,
+  META_PUBLISHED,
 } from './types';
 import type { EntryAbout, FindingAbout, NetlistAbout, QAWarning } from '../types';
-import { syntaxAt } from '../expr';
+import { syntaxAt, namesOf } from '../expr';
 import { STRUCTURE, undeterminedBy, type StructureFinding } from './gate';
-import { assignments } from './lines';
-import { tarjan } from './structure';
+import { assignments, linesOf } from './lines';
+import { partsOf, reach, relationsOf, treeOf, type NameMeaning } from './structure';
 import { unitsNotChecked } from './units';
 import { noNumberIn } from './nonumber';
 import {
@@ -101,11 +101,14 @@ function refOfCause(doc: SheetDoc, res: SheetResult, cause: string): ItemRef {
     : { kind: 'sheet', path: cause.split('.'), name: '' };
 }
 
-/** The cause kind a withheld item's dependency failed with, where the list holds it. */
-const onOf = (items: readonly Item[], ref: ItemRef): WithheldOn => {
-  const hit = items.find(
+const itemIn = (items: readonly Item[], ref: ItemRef): Item | undefined =>
+  items.find(
     (i) => i.kind === ref.kind && i.name === ref.name && i.path.join('.') === ref.path.join('.'),
   );
+
+/** The cause kind a withheld item's dependency failed with, where the list holds it. */
+const onOf = (items: readonly Item[], ref: ItemRef): WithheldOn => {
+  const hit = itemIn(items, ref);
   return hit?.status === 'failed' ? pointerTo(hit) : { ...ref, cause: 'cannot-evaluate' };
 };
 
@@ -225,28 +228,34 @@ export function itemsOf(doc: SheetDoc, res: SheetResult): Item[] {
   // The blocks' items, under their names: what an entry of this sheet reads of a block is found
   // among them.
   const blockItems = (res.blocks ?? []).flatMap((b) => under(b.name, b.items ?? []));
-  const reading = readerOf(doc, res, out, blockItems);
-  /** The device, and each value that an expression gives, by name with what it reads. Each is listed
-   *  after those it reads, wherever the file has it, so what it waits on is found in the list. */
-  const calculated = new Map<string, { exprs: readonly unknown[]; item: () => Item }>();
+  /** The device, and each value that an expression gives, by name. Each is listed when something that
+   *  reads it asks for it, wherever the file has it, so what an item waits on is in the list. */
+  const calculated = new Map<string, () => Item>();
+  const list = (name: string): void => {
+    const item = calculated.get(name);
+    calculated.delete(name);
+    if (item) out.push(item());
+  };
+  const reading = readerOf(doc, res, (ref) => {
+    if (!ref.path.length && ref.kind !== 'sheet') list(ref.name);
+    return itemIn([...out, ...blockItems], ref);
+  });
   const expression = (ref: ItemRef, what: 'param' | 'equation', expr: string): void =>
-    void calculated.set(ref.name, {
-      exprs: [expr],
-      item: () =>
-        reading.noNumber(ref, [expr], () =>
-          withSyntax(
-            valueCause(
-              what,
-              ref.name,
-              res.warnings,
-              reading.undeclared(expr),
-              reading.evidence([expr]),
-            ),
-            ref,
-            doc,
+    void calculated.set(ref.name, () =>
+      reading.noNumber(ref, [expr], () =>
+        withSyntax(
+          valueCause(
+            what,
+            ref.name,
+            res.warnings,
+            reading.undeclared(expr),
+            reading.evidence([expr]),
           ),
+          ref,
+          doc,
         ),
-    });
+      ),
+    );
 
   // The searches. A param whose value is not a finite number is failed here, as the list is
   // built, so that what reads it is withheld on it; validation's finding about it, which names the
@@ -357,34 +366,32 @@ export function itemsOf(doc: SheetDoc, res: SheetResult): Item[] {
       s?.given === undefined
         ? undefined
         : (doc.givens as unknown as Record<string, string | undefined>)[s.given];
-    calculated.set(OWN_DEVICE, {
-      exprs: Object.values(doc.givens),
-      item: () =>
-        s?.ok && res.values.feasible !== 0
-          ? {
+    calculated.set(OWN_DEVICE, () =>
+      s?.ok && res.values.feasible !== 0
+        ? {
+            ...ref,
+            status: 'ok',
+            ...(s.fallbacks?.length
+              ? {
+                  attributes: {
+                    kind: 'device',
+                    fallbacks: s.fallbacks.map((f) => ({
+                      quantity: f.quantity,
+                      missing: f.missing,
+                      form: f.form,
+                    })),
+                  },
+                }
+              : {}),
+          }
+        : on
+          ? { ...ref, status: 'withheld', on }
+          : (reading.onEquation(ref, given) ?? {
               ...ref,
-              status: 'ok',
-              ...(s.fallbacks?.length
-                ? {
-                    attributes: {
-                      kind: 'device',
-                      fallbacks: s.fallbacks.map((f) => ({
-                        quantity: f.quantity,
-                        missing: f.missing,
-                        form: f.form,
-                      })),
-                    },
-                  }
-                : {}),
-            }
-          : on
-            ? { ...ref, status: 'withheld', on }
-            : (reading.onEquation(ref, given) ?? {
-                ...ref,
-                status: 'failed',
-                cause: deviceCause(s, doc, reading),
-              }),
-    });
+              status: 'failed',
+              cause: deviceCause(s, doc, reading),
+            }),
+    );
   }
 
   // The equations.
@@ -403,29 +410,17 @@ export function itemsOf(doc: SheetDoc, res: SheetResult): Item[] {
     // left the sheet with no design; else failed with the problem where the equation is one it is
     // about, and withheld on what it reads otherwise.
     const about = res.structure?.find((q) => q.relations.includes(e.name));
-    calculated.set(e.name, {
-      exprs: [e.expr],
-      item: () =>
-        sheetWritten?.status === 'failed' &&
-        sheetWritten.cause.kind === 'not-determined' &&
-        sheetWritten.cause.data.structure
-          ? { ...ref, status: 'withheld', on: withheldOn(e.name) as WithheldOn[] }
-          : about
-            ? { ...ref, status: 'failed', cause: structureCause([about]) }
-            : reading.noNumber(ref, [e.expr], () => structureCause(res.structure ?? [])),
-    });
+    calculated.set(e.name, () =>
+      sheetWritten?.status === 'failed' &&
+      sheetWritten.cause.kind === 'not-determined' &&
+      sheetWritten.cause.data.structure
+        ? { ...ref, status: 'withheld', on: withheldOn(e.name) as WithheldOn[] }
+        : about
+          ? { ...ref, status: 'failed', cause: structureCause([about]) }
+          : reading.noNumber(ref, [e.expr], () => structureCause(res.structure ?? [])),
+    );
   }
-  const reads = new Map(
-    [...calculated].map(([name, { exprs }]) => [
-      name,
-      exprs
-        .flatMap((x) => (typeof x === 'string' ? namesIn(x) : []))
-        .map((n) => (calculated.has(n) || !DEVICE_NAMES.has(n) ? n : OWN_DEVICE))
-        .filter((n) => calculated.has(n)),
-    ]),
-  );
-  for (const name of tarjan([...calculated.keys()], reads).flat())
-    out.push(calculated.get(name)!.item());
+  for (const name of calculated.keys()) list(name);
   // In the order of the file: the sheet, its params, its device and its equations.
   const names = [...doc.params, { name: OWN_DEVICE }, ...doc.equations].map((x) => x.name);
   const at = (i: Item): number =>
@@ -532,8 +527,7 @@ const isRegion = (r: unknown): r is Region => r === 'saturation' || r === 'triod
 function readerOf(
   doc: SheetDoc,
   res: SheetResult,
-  own: readonly Item[],
-  blocks: readonly Item[],
+  find: (ref: ItemRef) => Item | undefined,
 ): {
   undeclared: (expr: string) => string | undefined;
   evidence: (exprs: readonly string[]) => NoNumberEvidence;
@@ -542,62 +536,43 @@ function readerOf(
   /** `ref` withheld on the equation that `expr` reads and that has no number, where there is one. */
   onEquation: (ref: ItemRef, expr: string | undefined) => Item | undefined;
 } {
-  const params = new Map(doc.params.map((p) => [p.name, p]));
-  const equations = new Set(doc.equations.map((e) => e.name));
+  /** What a name of the sheet stands for, and the blocks down to the place that has it. */
+  const meaning = (n: string): NameMeaning & { blocks: string[] } => {
+    const m = treeOf(linesOf(doc)).meaning(n, '');
+    return { ...m, blocks: m.at.path.split(PATH_SEP).slice(0, -1) };
+  };
   const declared = (n: string): boolean =>
-    Object.prototype.hasOwnProperty.call(CONSTANTS, n) ||
-    params.has(n) ||
-    equations.has(n) ||
-    (doc.givens !== undefined && DEVICE_NAMES.has(n)) ||
-    Object.prototype.hasOwnProperty.call(res.values, n) ||
-    Object.prototype.hasOwnProperty.call(res.withheld ?? {}, n);
-  const find = (ref: ItemRef): Item | undefined =>
-    [...own, ...blocks].find(
-      (i) => i.kind === ref.kind && i.name === ref.name && i.path.join('.') === ref.path.join('.'),
-    );
+    meaning(n).kind !== 'nothing' ||
+    Object.hasOwn(res.values, n) ||
+    Object.hasOwn(res.withheld ?? {}, n);
   /** The item the withheld map traces a name to: a search of this sheet, its device, or a
    *  block's device where it failed, else that block's sheet item. */
   const tracedBy = (n: string): Item | undefined => {
     const c = res.withheld?.[n];
     if (c === undefined) return undefined;
-    if (c === STRUCTURE) return find({ kind: 'sheet', path: [], name: '' });
-    if (c === OWN_DEVICE) return find({ kind: 'device', path: [], name: OWN_DEVICE });
-    const p = params.get(c);
-    if (p) return find({ kind: paramKind(p), path: [], name: c });
-    const path = c.split('.');
-    const at = (i: Item): boolean => i.path.join('.') === path.join('.');
-    return (
-      blocks.find((i) => i.kind === 'device' && at(i) && i.status !== 'ok') ??
-      blocks.find((i) => i.kind === 'sheet' && at(i))
-    );
+    const ref = refOfCause(doc, res, c);
+    const device = ref.path.length ? find({ ...ref, kind: 'device', name: OWN_DEVICE }) : undefined;
+    return device && device.status !== 'ok' ? device : find(ref);
   };
-  /** The item a name of this sheet's scope is. */
+  /** The item a name of this sheet's scope is: the param, the equation or the transistor that it
+   *  stands for, else what the withheld map traces it to, else the item of the block that provides
+   *  it. */
   const itemOfName = (n: string): Item | undefined => {
-    const p = params.get(n);
-    if (p) {
-      const i = find({ kind: paramKind(p), path: [], name: n });
-      // A name that has no number though the param of that name has one is a quantity of the device.
-      return (i?.status === 'ok' ? tracedBy(n) : undefined) ?? i;
-    }
-    if (equations.has(n)) return find({ kind: 'value', path: [], name: n });
-    if (doc.givens !== undefined && DEVICE_NAMES.has(n))
-      return find({ kind: 'device', path: [], name: OWN_DEVICE });
-    // A block's output: the item of the block it is, else, for a quantity of the block's device,
-    // that device; else what the withheld map traces it to; else the block's sheet item.
-    const parts = n.split(PROVIDE_SEP);
-    if (parts.length >= 2 && doc.blocks?.some((b) => b.name === parts[0])) {
-      const b = parts[0];
-      const key = parts.slice(1).join(PROVIDE_SEP);
-      const inBlock = (pred: (i: Item) => boolean): Item | undefined =>
-        blocks.find((i) => i.path.length === 1 && i.path[0] === b && pred(i));
-      return (
-        inBlock((i) => i.kind !== 'sheet' && i.kind !== 'device' && i.name === key) ??
-        (DEVICE_NAMES.has(key) ? inBlock((i) => i.kind === 'device') : undefined) ??
-        tracedBy(n) ??
-        inBlock((i) => i.kind === 'sheet')
-      );
-    }
-    return undefined;
+    const { kind, name, at, blocks } = meaning(n);
+    const p = kind === 'param' && at.params.find((q) => q.name === name);
+    const i = p
+      ? find({ kind: paramKind(p), path: blocks, name })
+      : kind === 'equation'
+        ? find({ kind: 'value', path: blocks, name })
+        : at.line && (kind === 'device' || (kind === 'value' && META_PUBLISHED.has(name)))
+          ? find({ kind: 'device', path: blocks, name: OWN_DEVICE })
+          : undefined;
+    // A name that has no number though what it stands for has one is a quantity of the device.
+    if (i && i.status !== 'ok') return i;
+    const block = splitProvide(n)?.[0];
+    return (
+      tracedBy(n) ?? i ?? (block ? find({ kind: 'sheet', path: [block], name: '' }) : undefined)
+    );
   };
   const dependency = (i: Item): WithheldOn =>
     i.status === 'failed'
@@ -605,25 +580,26 @@ function readerOf(
       : i.status === 'withheld' && i.on[0]
         ? i.on[0]
         : { kind: i.kind, path: i.path, name: i.name, cause: 'cannot-evaluate' };
-  const undeclared = (expr: string): string | undefined => namesIn(expr).find((n) => !declared(n));
+  const undeclared = (expr: string): string | undefined => namesOf(expr).find((n) => !declared(n));
   const has = (n: string): boolean => Number.isFinite(res.values[n]);
   /** The column a sized device's table lacks for the quantity `n` names, and for a block's device
    *  that device. */
   const lacking = (n: string): { name: string; by?: ItemRef } | undefined => {
-    if (doc.givens !== undefined && DEVICE_NAMES.has(n) && res.sizing?.ok) {
-      const column = missingColumn(n, has);
+    const { kind, name, blocks } = meaning(n);
+    if (kind !== 'device') return undefined;
+    if (!blocks.length) {
+      const column = res.sizing?.ok ? missingColumn(n, has) : undefined;
       return column === undefined ? undefined : { name: column };
     }
-    const [b, key] = n.split(PROVIDE_SEP);
-    const sized = res.blocks?.find((x) => x.name === b)?.sizing?.ok;
-    return sized && key !== undefined && BASE_KEYS.has(key)
-      ? { name: key, by: { kind: 'device', path: [b], name: OWN_DEVICE } }
+    const sized = res.blocks?.find((x) => x.name === blocks[0])?.sizing?.ok;
+    return sized && blocks.length === 1 && BASE_KEYS.has(name)
+      ? { name, by: { kind: 'device', path: blocks, name: OWN_DEVICE } }
       : undefined;
   };
   return {
     undeclared,
     evidence: (exprs) => {
-      const missing = [...new Set(exprs.flatMap((x) => namesIn(x)))].filter(
+      const missing = [...new Set(exprs.flatMap(namesOf))].filter(
         (n) => !has(n) && !(isConstantName(n) && !(n in res.values)),
       );
       for (const n of missing) {
@@ -642,7 +618,7 @@ function readerOf(
         return { ...ref, status: 'failed', cause: cause() };
       const on: WithheldOn[] = [];
       for (const x of exprs)
-        for (const n of namesIn(x)) {
+        for (const n of namesOf(x)) {
           const i = itemOfName(n);
           if (
             i &&
@@ -659,9 +635,8 @@ function readerOf(
         : { ...ref, status: 'failed', cause: cause() };
     },
     onEquation: (ref, expr) => {
-      const read = expr === undefined ? [] : namesIn(expr);
-      const i = read
-        .filter((n) => equations.has(n) && !params.has(n))
+      const i = namesOf(expr)
+        .filter((n) => meaning(n).kind === 'equation')
         .map(itemOfName)
         .find((x) => x && x.status !== 'ok');
       return i && { ...ref, status: 'withheld', on: [dependency(i)] };
@@ -956,9 +931,6 @@ function requirementCause(
     },
   };
 }
-
-/** The names an expression reads. */
-const namesIn = (expr: string): string[] => [...namesOf(expr)];
 
 /** Why a device did not size: read beyond its table, a table that lacks what it needs, or
  *  anything else the sizer said. */
@@ -1480,6 +1452,9 @@ export function withFindings(
         i.path.every((p, k) => p === ref.path[k]),
     );
     const prior = out[at];
+    // A finding of an evaluation that says why an item waiting on another was not calculated follows
+    // from that other.
+    if (mode === 'evaluation' && prior?.status === 'withheld' && SAID_BY_ITEM.has(w.rule)) continue;
     if (at < 0) out.push({ ...ref, status: 'failed', cause });
     else {
       const next = prior.status === 'failed' ? nextCause(prior.cause, cause) : cause;
@@ -1777,28 +1752,22 @@ export function givesValue(
   return res.withheld?.[name] === undefined && res.values[name] !== undefined;
 }
 
-/** The names an expression reads, or none where it does not parse. */
-const readsOf = (expr: string): readonly string[] => {
-  try {
-    return namesOf(expr);
-  } catch {
-    return [];
-  }
-};
-
 /** The equations of a sheet that something reads, directly or through other equations: a value that
  *  the sheet provides, one of `checks`, or any other expression of the sheet (expressionSites). */
 function readEquations(doc: SheetDoc, checks: readonly SheetCheck[]): ReadonlySet<string> {
-  const read = new Set<string>(Array.isArray(doc.provides) ? doc.provides : []);
-  const byName = new Map<string, readonly string[]>();
-  for (const { exprs, equation, check } of expressionSites(doc)) {
-    const names = exprs.flatMap(readsOf);
-    if (equation) byName.set(equation.name, names);
-    else if (!check || checks.includes(check)) for (const n of names) read.add(n);
-  }
-  // What a read equation reads is read too. A set also visits what is added to it on the way.
-  for (const n of read) for (const m of byName.get(n) ?? []) read.add(m);
-  return new Set([...byName.keys()].filter((n) => read.has(n)));
+  const tree = treeOf(linesOf(doc));
+  const asked = [
+    ...(Array.isArray(doc.provides) ? doc.provides : []),
+    ...expressionSites(doc).flatMap(({ exprs, equation, check }) =>
+      equation || (check && !checks.includes(check)) ? [] : exprs,
+    ),
+  ];
+  const own = (id: string): boolean => partsOf(id).kind === 'equation' && partsOf(id).path === '';
+  const read = reach(
+    asked.flatMap((x) => tree.reads(x, '').ids),
+    (id) => (own(id) ? relationsOf(tree.graph).get(id)?.reads : undefined),
+  );
+  return new Set([...read].filter(own).map((id) => partsOf(id).name));
 }
 
 const checksOf = (doc: SheetDoc): readonly SheetCheck[] =>

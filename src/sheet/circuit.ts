@@ -4,6 +4,7 @@
 // declaration says. One graph says what depends on what (structure.ts), with the names that the
 // tables give, and everything that asks about dependence reads that graph. Pure; zero DOM.
 
+import { namesOf } from '../expr';
 import type { DeviceTable } from '../types';
 import { noTableMessage } from './describe';
 import {
@@ -17,9 +18,10 @@ import {
   type Member,
   type Place,
   type TransistorLine,
+  mapMembers,
 } from './lines';
-import { formatProblems, selectorSources } from './nodes';
-import { circuitGraph, type CircuitGraph } from './structure';
+import { axisDirection, formatProblems, isSelector, selectorReads } from './nodes';
+import { type CircuitGraph, treeOf, type Level, SheetTree } from './structure';
 import type { NotReadData, UnresolvedDevice } from './states';
 import { tableNames, type TableNames } from './transistor';
 import {
@@ -27,11 +29,12 @@ import {
   PATH_SEP,
   firstSimplification,
   joinProvide,
-  namesOf,
   sheetScalars,
   structureOrigin,
   type SelectorSource,
   type SimplificationName,
+  blockPath,
+  type SelectorDevice,
 } from './types';
 
 /** How a caller names a device binding in a sentence: the binding as a sheet stores it, in, and
@@ -158,33 +161,44 @@ function blockRead(
   return { at, table: bound };
 }
 
-/** The selectors of a node, read once for each document, table and resolver (selectorSources). */
-const SELECTOR_SOURCES = new WeakMap<
-  LinedSheet,
-  WeakMap<object, WeakMap<object, SelectorSource[]>>
->();
-
-function selectorsOf(
+/**
+ * The axis-sign selectors `doc` declares, each with where its value comes from: the vgs axis
+ * direction of the tables of the devices that read it (its own device on `table`, a block's on the
+ * table its binding resolves to, else its parent's), as the engine reads a table scalar such as
+ * T or w. A block that is not evaluated (blockRead) reads none. A selector no device reads keeps its
+ * typed value. Empty on a document in the earlier format, which declares no selectors.
+ */
+function selectorSources(
   doc: LinedSheet,
   table: DeviceTable | undefined,
   resolveDevice: DeviceResolver | undefined,
-  depth: number,
+  from: number,
 ): SelectorSource[] {
-  // A document the evaluation already set from its tables keeps the sources read from the one the
-  // sheet wrote, so the note still says what the sheet typed.
-  const written = WRITTEN_SOURCES.get(doc);
-  if (written) return written;
-  let byTable = SELECTOR_SOURCES.get(doc);
-  if (!byTable) SELECTOR_SOURCES.set(doc, (byTable = new WeakMap()));
-  let byResolver = byTable.get(table ?? NO_KEY);
-  if (!byResolver) byTable.set(table ?? NO_KEY, (byResolver = new WeakMap()));
-  let out = byResolver.get(resolveDevice ?? NO_KEY);
-  if (!out)
-    byResolver.set(
-      resolveDevice ?? NO_KEY,
-      (out = selectorSources(doc, table, resolveDevice, depth)),
-    );
-  return out;
+  const declared = doc.params.filter((p) => isSelector(doc, p));
+  if (!declared.length) return [];
+  const tree = treeOf(doc);
+  const reading = new Map<string, SelectorDevice[]>(declared.map((p) => [p.name, []]));
+  const visit = (lv: Level, t: DeviceTable | undefined, depth: number): void => {
+    const device = blockPath(lv.path);
+    for (const r of t ? selectorReads(tree, lv) : [])
+      if (t && r.at === tree.top)
+        reading.get(r.name)?.push({ device, table: t.id.device, sign: axisDirection(t, 'vgs') });
+    const seen = new Set<string>();
+    for (const member of lv.members) {
+      const found = blockRead({ table: t, depth, resolveDevice }, member, seen);
+      if ('at' in found) visit(lv.kids.get(member.name) as Level, found.table, depth + 1);
+    }
+  };
+  visit(tree.top, table, from);
+  return declared.map((p): SelectorSource => {
+    const devices = reading.get(p.name) ?? [];
+    const signs = new Set(devices.flatMap((x) => (x.sign === undefined ? [] : [x.sign])));
+    if (signs.size > 1) return { name: p.name, from: 'conflict', declared: p.value, devices };
+    const [sign] = signs;
+    return sign === undefined
+      ? { name: p.name, from: 'declared', value: p.value, devices }
+      : { name: p.name, from: 'table', value: sign, declared: p.value, devices };
+  });
 }
 
 /** The sources each document `withTableSelectors` wrote was read from, by that document. */
@@ -216,24 +230,20 @@ export function withTableSelectors(
       x.from === 'table' && x.value !== x.declared ? [[x.name, x.value]] : [],
     ),
   );
-  const blocks =
-    depth < MAX_BLOCK_DEPTH
-      ? doc.blocks.map((b) => {
-          if (!b.doc || (b.device !== undefined && !resolve?.(b.device))) return b;
-          const own = b.device !== undefined ? resolve?.(b.device) : table;
-          const child = withTableSelectors(b.doc, own, resolve, depth + 1);
-          return child === b.doc ? b : { ...b, doc: child };
-        })
-      : doc.blocks;
-  const changed = set.size > 0 || blocks.some((b, i) => b !== doc.blocks[i]);
-  const out: LinedSheet = changed
+  const seen = new Set<string>();
+  const below = mapMembers(doc, (b) => {
+    const found = blockRead({ table, depth, resolveDevice: resolve }, b, seen);
+    if (isLine(b) || !('at' in found) || isLine(found.at)) return b;
+    const child = withTableSelectors(found.at, found.table, resolve, depth + 1);
+    return child === b.doc ? b : { ...b, doc: child };
+  });
+  const out: LinedSheet = set.size
     ? {
-        ...doc,
+        ...below,
         params: doc.params.map((p) => (set.has(p.name) ? { ...p, value: set.get(p.name)! } : p)),
-        blocks,
       }
-    : doc;
-  if (changed) WRITTEN_SOURCES.set(out, sources);
+    : below;
+  if (out !== doc) WRITTEN_SOURCES.set(out, sources);
   byResolver.set(resolve ?? NO_KEY, out);
   return out;
 }
@@ -293,6 +303,8 @@ export interface Circuit {
   readonly top: CircuitLevel;
   /** Every level that is evaluated, each after the one above it, by path. */
   readonly levels: ReadonlyMap<string, CircuitLevel>;
+  /** What each name in the sheet and its blocks stands for. */
+  readonly tree: SheetTree;
   /** What depends on what in the whole tree. */
   readonly graph: CircuitGraph;
   /** On the simplified circuit, each declaration that was read, in the order of the tree. */
@@ -379,7 +391,11 @@ function openLevels(asked: Asked): Pick<Circuit, 'top' | 'levels' | 'declared'> 
           ([n]) => ![...place.params, ...place.equations].some((x) => x.name === n),
         ),
       ),
-      selectors: isLine(at) ? [] : selectorsOf(at, table, resolveDevice, from.depth),
+      // A document the evaluation already set from its tables keeps the sources read from the one the
+      // sheet wrote, so the note still says what the sheet typed.
+      selectors: isLine(at)
+        ? []
+        : (WRITTEN_SOURCES.get(at) ?? selectorSources(at, table, resolveDevice, from.depth)),
     };
     levels.set(from.path, level);
     const seen = new Set<string>();
@@ -418,18 +434,18 @@ function openLevels(asked: Asked): Pick<Circuit, 'top' | 'levels' | 'declared'> 
 export function openCircuit(asked: Asked): Circuit {
   const levels = openLevels(asked);
   const origin = structureOrigin(asked.doc);
-  let byNames = GRAPHS.get(origin);
-  if (!byNames) GRAPHS.set(origin, (byNames = new Map()));
+  let byNames = TREES.get(origin);
+  if (!byNames) TREES.set(origin, (byNames = new Map()));
   const key = [
     levels.declared.map((d) => `${d.level}${d.at.join(PATH_SEP)}:${d.vds}`).join(),
     ...[...levels.levels.values()].map(
       (lv) => `${lv.path}${lv.names ? signatureOf(lv.names) : ''}`,
     ),
   ].join('|');
-  let graph = byNames.get(key);
-  if (!graph) {
+  let tree = byNames.get(key);
+  if (!tree) {
     const at = (path: string): CircuitLevel | undefined => levels.levels.get(path);
-    graph = circuitGraph(asked.doc, {
+    tree = new SheetTree(asked.doc, {
       lineAt: (path, line) => at(path)?.line ?? line,
       columns: (path) => {
         const names = at(path)?.names;
@@ -439,11 +455,11 @@ export function openCircuit(asked: Asked): Circuit {
       },
       gives: (path, name) => at(path)?.names?.gives.has(name) ?? false,
     });
-    byNames.set(key, graph);
+    byNames.set(key, tree);
   }
-  return { ...levels, graph };
+  return { ...levels, tree, graph: tree.graph };
 }
-const GRAPHS = new WeakMap<LinedSheet, Map<string, CircuitGraph>>();
+const TREES = new WeakMap<LinedSheet, Map<string, SheetTree>>();
 
 /** What the graph reads of a table's names, as text. */
 const signatureOf = ({ gives, columns }: TableNames): string =>

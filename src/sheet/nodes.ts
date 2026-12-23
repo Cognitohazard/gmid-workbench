@@ -21,6 +21,7 @@
 // Pure and deterministic; zero DOM. Every verdict is independent of the order relations are
 // declared in: relations are ordered by a total canonical key before anything reads them.
 
+import { partsOf, reach, relationsOf, treeOf, type Level, type SheetTree } from './structure';
 import type {
   DeviceTable,
   EntryAbout,
@@ -43,7 +44,6 @@ import {
   FORMAT_VERSION,
   GROUND,
   IDENTIFIER,
-  MAX_BLOCK_DEPTH,
   META_PUBLISHED,
   sheetScalars,
   NODE_KEYS,
@@ -58,11 +58,8 @@ import {
   childPath,
   deviceName,
   isObject,
-  namesOf,
   parses,
-  providePrefix,
   providedNames,
-  splitProvide,
   type DeviceNodes,
   type DevicePoint,
   type NodesReport,
@@ -73,12 +70,10 @@ import {
   type SheetGivens,
   type SheetResult,
   type SheetVar,
-  type SelectorDevice,
-  type SelectorSource,
   type WiringValues,
+  blockPath,
 } from './types';
 import {
-  belowOf,
   blockWires,
   formatOf,
   isDiodePlacement,
@@ -86,13 +81,9 @@ import {
   linesOf,
   ownLine,
   passedTo,
-  placeOf,
   placementsOf,
   membersOf,
-  transistorOf,
-  type LinedBlock,
   type LinedSheet,
-  type Place,
   type Member,
   type TransistorLine,
 } from './lines';
@@ -247,8 +238,10 @@ export function formatProblems(doc: SheetDoc): QAWarning[] {
 const AXIS_GIVENS = ['vgs', 'vds', 'vsb'] as const;
 
 /** Whether `p`, a param of the sheet, is a declared axis-sign selector (format version 2 only). */
-const isSelector = (doc: Pick<SheetDoc, 'formatVersion'>, p: SheetVar | undefined): boolean =>
-  !!p && p.convention === 'axis-sign' && formatOf(doc) === 2;
+export const isSelector = (
+  doc: Pick<SheetDoc, 'formatVersion'>,
+  p: SheetVar | undefined,
+): boolean => !!p && p.convention === 'axis-sign' && formatOf(doc) === 2;
 
 /** Whether a sheet carries wiring keys of its own: its own device's wires, an imposed level, an
  *  element, or a transistor or block it wires (`nodes`) or connects through ports — read without
@@ -881,13 +874,11 @@ function selectorDeclProblems(ctx: LintContext): void {
   const params = Array.isArray(doc.params) ? doc.params : [];
   // The selectors of this sheet some bias axis reads: its own device's, or a child's through the
   // child's override.
-  const sheet = linesOf(doc);
+  const tree = treeOf(linesOf(doc));
   const read = new Set(
-    [
-      ...selectorReads(sheet, [], ownLine(sheet)),
-      ...membersOf(sheet).flatMap((b) => selectorReads(sheet, [b], transistorOf(b))),
-    ]
-      .filter((r) => r.chain.length === 0)
+    [tree.top, ...tree.top.kids.values()]
+      .flatMap((lv) => selectorReads(tree, lv))
+      .filter((r) => r.at === tree.top)
       .map((r) => r.name),
   );
   for (const p of params) {
@@ -1002,11 +993,8 @@ interface TreeDevice {
   /** `givens` for the top sheet's own device, else its block path (PATH_SEP between blocks). */
   name: string;
   line: TransistorLine;
-  /** The members from the top sheet down to the device: its line, or the sheet it is the own device
-   *  of. */
-  chain: Member[];
-  /** The index of each of those members in its sheet's (membersOf) — where its evaluation report is. */
-  at: number[];
+  /** The level that sizes it: where the names of its statements resolve, and where its report is. */
+  at: Level;
   /** The placements: the sizing sheet's own `nodes`, else the composing block's (see deviceWires). */
   placements?: DeviceNodes[];
   /** Whether a `nodes` entry is written for the device, well formed or not: one that is not well
@@ -1023,55 +1011,41 @@ interface TreeDevice {
  *  tree, by the walk, and by validation's held-gate rule. A document that declares
  *  `nodes: "none"` is not a circuit: nothing below it is listed, nor its own device unless the
  *  block composing it wires it. */
-function treeDevices(top: LinedSheet): TreeDevice[] {
-  const out: TreeDevice[] = [];
-  const visit = (
-    here: LinedSheet | TransistorLine,
-    chain: Member[],
-    at: number[],
-    parent?: LinedSheet,
-  ): void => {
-    const nodes = isLine(here) || formatOf(here) !== 2 ? undefined : here.nodes;
-    const none = nodes === 'none';
-    const path = chain.map((b) => b.name).join(PATH_SEP);
-    const block = chain[chain.length - 1];
-    const blockRaw = parent && block ? blockWires(parent, block) : undefined;
+function treeDevices(tree: SheetTree): TreeDevice[] {
+  const wiringOf = ({ at }: Level): unknown =>
+    isLine(at) || formatOf(at) !== 2 ? undefined : at.nodes;
+  const within = (lv: Level | undefined): boolean =>
+    !!lv && (wiringOf(lv) === 'none' || within(lv.parent));
+  return [...tree.levels.values()].flatMap((lv): TreeDevice[] => {
+    const { at, line, member, parent } = lv;
+    if (!line || within(parent)) return [];
+    const nodes = wiringOf(lv);
+    const blockRaw = parent && member && blockWires(parent.at as LinedSheet, member);
     const byBlock = blockRaw !== undefined ? placementsOf(blockRaw) : undefined;
-    const { line, members } = placeOf(here);
-    if (line && !(none && !byBlock)) {
-      const own = placementsOf(nodes);
-      const written = nodes !== undefined || blockRaw !== undefined;
-      const ownWalk = !parent || flattened(here);
-      out.push({
-        name: path || 'givens',
+    if (nodes === 'none' && !byBlock) return [];
+    const placements = placementsOf(nodes) ?? byBlock;
+    const ownWalk = !parent || flattened(at);
+    const inOwn = placementsOf(nodes) !== undefined || (!byBlock && ownWalk);
+    return [
+      {
+        name: blockPath(lv.path),
         line,
-        chain,
-        at,
-        written,
-        ...((own ?? byBlock) ? { placements: own ?? byBlock } : {}),
-        placedIn:
-          own || (!byBlock && ownWalk)
-            ? path
-            : chain
-                .slice(0, -1)
-                .map((b) => b.name)
-                .join(PATH_SEP),
-      });
-    }
-    if (isLine(here) || none || chain.length >= MAX_BLOCK_DEPTH) return;
-    members.forEach((b, i) => {
-      const below = belowOf(b);
-      if (below) visit(below, [...chain, b], [...at, i], here);
-    });
-  };
-  visit(top, [], []);
-  return out;
+        at: lv,
+        written: nodes !== undefined || blockRaw !== undefined,
+        ...(placements ? { placements } : {}),
+        placedIn: instOf(inOwn || !parent ? lv : parent),
+      },
+    ];
+  });
 }
+
+/** The block path of a level, `''` for the top sheet. */
+const instOf = (lv: Level): string => lv.path.slice(0, -PATH_SEP.length);
 
 /** Every sized device in `doc`'s tree that names no wires, by block path (`givens` for the sheet's
  *  own; see treeDevices). */
 export const unwiredDevices = (doc: SheetDoc): string[] =>
-  treeDevices(linesOf(doc))
+  treeDevices(treeOf(linesOf(doc)))
     .filter((d) => !d.placements && !d.written)
     .map((d) => d.name);
 
@@ -1688,16 +1662,15 @@ interface WiredDevice {
   line: TransistorLine;
   point?: DevicePoint;
   why?: string;
-  /** The members from the walk's sheet down to the device: where the names of its statements
-   *  resolve. */
-  chain: Member[];
+  /** The level that sizes it: where the names of its statements resolve. */
+  at: Level;
   /** The instance path of the sheet that declares the device's wires. */
   inst: string;
 }
 
 /** One sheet of the walk: the walk's own, or one whose wiring joins it (see flattened). */
 interface WalkLevel {
-  chain: LinedBlock[];
+  at: Level;
   doc: LinedSheet;
   report?: {
     blocks?: SheetBlockReport[];
@@ -1713,24 +1686,19 @@ interface WalkLevel {
 
 /**
  * Read an expression anywhere in the walk as a polynomial over canonical atoms — the normalization
- * the rank count needs. `chain` is the path of blocks from the walk's sheet to the sheet the
- * expression is written in. A param of the walk's own sheet is itself (an input there, whatever a
- * parent wires into it); a param a parent overrides is the override, read where the parent writes
- * it; any other param is `block__name` along its path; a device quantity is the device's
- * (`vgs`, `block__vgs`), except a gate, drain or body voltage the device's givens state, which is
- * the stated expression; an equation, and anything else, is an opaque term. Constants fold.
+ * the rank count needs. Each name stands for what the tree says that it stands for. A param of the
+ * walk's own sheet is itself, and a param that a parent overrides is the override, read where the
+ * parent writes it. Any other param is `block__name` along its path. A device quantity is the
+ * device's (`vgs`, `block__vgs`), except a gate, drain or body voltage the device's givens state,
+ * which is the stated expression. An equation, and anything else, is an opaque term. Constants fold.
  */
-function symbolsOf(
-  root: LinedSheet,
+function formsOf(
+  tree: SheetTree,
   rootValues: Record<string, number>,
   ids?: Map<string, string>,
   literals?: Map<string, string>,
-  constantAt?: (name: string, chain: readonly Member[]) => number | null | undefined,
+  constantAt?: (name: string, at: Level) => number | null | undefined,
 ) {
-  const docAt = (chain: readonly Member[]): Place => placeAt(root, chain);
-  /** A parent's override of `name` at the end of `chain` (see passedTo). */
-  const overrideOf = (chain: readonly Member[], name: string): string | undefined =>
-    chain.length ? passedTo(chain[chain.length - 1], name) : undefined;
   const visiting = new Set<string>();
   const guarded = (key: string, read: () => Poly): Poly => {
     if (visiting.has(key)) return atomPoly(`cycle(${key})`);
@@ -1741,22 +1709,16 @@ function symbolsOf(
       visiting.delete(key);
     }
   };
-  /** A named constant's value where `chain` ends: the table's, for a scalar the level's table
-   *  gives (`T`, `UT`); null where that table is not resolved, so the value is not known; else the
-   *  expression scope's. */
-  const constantOf = (name: string, chain: readonly Member[]): number | null => {
-    const v = constantAt?.(name, chain);
+  /** A named constant's value at a level: the table's, for a scalar the level's table gives (`T`,
+   *  `UT`); null where that table is not resolved, so the value is not known; else the expression
+   *  scope's. */
+  const constantOf = (name: string, at: Level): number | null => {
+    const v = constantAt?.(name, at);
     return v === undefined ? CONSTANTS[name] : v;
   };
-  /** Whether `name`, read where `chain` ends, is a named constant rather than a name of the sheet. */
-  const isConstant = (name: string, chain: readonly Member[]): boolean => {
-    const d = docAt(chain);
-    return (
-      hasConstant(name) &&
-      !d.params.some((q) => q.name === name) &&
-      !d.equations.some((e) => e.name === name)
-    );
-  };
+  /** Whether `name`, read at a level, is a named constant rather than a name of the sheet. */
+  const isConstant = (name: string, at: Level): boolean =>
+    hasConstant(name) && tree.meaning(name, at.path).kind === 'value';
   /** One shared symbol per constant value: two values that agree within a relative 1e-12 are one,
    *  so rounding cannot part two spellings of the same constant. */
   const shared: { value: number; symbol: string }[] = [];
@@ -1766,12 +1728,12 @@ function symbolsOf(
    *  their value: no decision of the designer's, the same wherever that value is written, so it
    *  cancels as a param's name does. A constant in a product or a quotient with anything else
    *  (`n*UT`) stays its number, and a term of numbers alone stays a number written here. */
-  const fromNode = (node: Node, chain: readonly Member[]): Poly => {
-    let p = normalize(node, (n) => resolve(n, chain));
+  const fromNode = (node: Node, at: Level): Poly => {
+    let p = normalize(node, (n) => resolve(n, at));
     if (!literals) return p;
     let total = 0;
-    for (const t of constantTerms(node, (n) => isConstant(n, chain))) {
-      const v = constantValue(normalize(t.node, (n) => resolve(n, chain)));
+    for (const t of constantTerms(node, (n) => isConstant(n, at))) {
+      const v = constantValue(normalize(t.node, (n) => resolve(n, at)));
       if (v === undefined) return p;
       total += t.sign * v;
     }
@@ -1808,79 +1770,65 @@ function symbolsOf(
     out.set(atom, c);
     return out;
   };
-  const srcIn = (src: string, chain: readonly Member[], place?: string): Poly => {
+  const srcIn = (src: string, at: Level, place?: string): Poly => {
     const node = parseExpr(src);
-    return keyed(node ? fromNode(node, chain) : normalizeSrc(src, (n) => resolve(n, chain)), place);
+    return keyed(node ? fromNode(node, at) : normalizeSrc(src, (n) => resolve(n, at)), place);
   };
-  const resolve = (name: string, chain: readonly Member[]): Poly | undefined => {
-    const d = docAt(chain);
-    const pre = providePrefix(chain);
-    const atom = (spelt: string, id: string): Poly => {
-      ids?.set(spelt, `${id}${levelPath(chain)}${name}`);
-      return atomPoly(spelt);
+  const resolve = (read: string, from: Level): Poly | undefined => {
+    const { kind, name, at } = tree.meaning(read, from.path);
+    const spelt = `${prefixAt(at)}${name}`;
+    const atom = (as: string, id: string): Poly => {
+      ids?.set(as, `${id}${at.path}${name}`);
+      return atomPoly(as);
     };
-    if (d.params.some((q) => q.name === name)) {
-      const over = overrideOf(chain, name);
+    if (kind === 'param') {
+      const over = overrideOf(at, name);
       return over !== undefined
-        ? guarded(`${pre}${name}`, () =>
-            srcIn(over, chain.slice(0, -1), overridePlace(chain, name)),
-          )
-        : atom(`${pre}${name}`, 'p:');
+        ? guarded(spelt, () => srcIn(over, at.parent as Level, overridePlace(at, name)))
+        : atom(spelt, 'p:');
     }
-    if (d.equations.some((e) => e.name === name)) return atom(`eq(${pre}${name})`, 'e:');
-    const split = splitProvide(name);
-    if (split) {
-      const kid = d.members.find((b) => b.name === split[0]);
-      const below = kid && belowOf(kid);
-      if (below && placeOf(below).provides.includes(split[1]))
-        return resolve(split[1], [...chain, kid]);
-      return atomPoly(`sub(${pre}${name})`);
+    if (kind === 'equation') return atom(`eq(${spelt})`, 'e:');
+    if (kind === 'device') {
+      const given = at.line?.states[name]?.written;
+      return (AXIS_GIVENS as readonly string[]).includes(name) && typeof given === 'string'
+        ? guarded(`${spelt}#`, () => srcIn(given, at, givenPlace(at, name)))
+        : atom(spelt, 'd:');
     }
+    // Neither a constant nor a name of the sheet: an unresolved term (see Resolver).
+    if (kind === 'nothing' || !hasConstant(name)) return atomPoly(`unresolved(${spelt})`);
+    if (!literals) return undefined;
     // A table scalar that is a physical constant (`UT`, `T`) is the table's value of it, set by the
-    // table and no decision of the designer's: its number, as a constant's is (see fromNode).
-    if (literals && hasConstant(name)) {
-      const v = constantOf(name, chain);
-      // A table scalar of a table that is not resolved is not known: a term that reads it is not
-      // one the count can read.
-      return v === null ? atomPoly(`unknown(${pre}${name})`) : constPoly(v);
-    }
-    if (d.line && DEVICE_NAMES.has(name)) {
-      const given = d.line.states[name]?.written;
-      if ((AXIS_GIVENS as readonly string[]).includes(name) && typeof given === 'string')
-        return guarded(`${pre}#${name}`, () => srcIn(given, chain, givenPlace(chain, name)));
-      return atom(`${pre}${name}`, 'd:');
-    }
-    // Not a name of this sheet: an expression constant, or an unresolved term (see Resolver).
-    return hasConstant(name) ? undefined : atomPoly(`unresolved(${pre}${name})`);
+    // table and no decision of the designer's: its number, as a constant's is (see fromNode). One of
+    // a table that is not resolved is not known: a term that reads it is not one the count can read.
+    const v = constantOf(name, at);
+    return v === null ? atomPoly(`unknown(${spelt})`) : constPoly(v);
   };
-  /** A param's value where `chain` ends: through each override up to the walk's sheet, whose
-   *  evaluated values are known; a param nothing overrides below it is its own value. */
-  const valueAt = (name: string, chain: readonly Member[]): number | undefined => {
-    const p = docAt(chain).params.find((q) => q.name === name);
+  /** A param's value at a level: through each override up to the walk's sheet, whose evaluated
+   *  values are known; a param nothing overrides below it is its own value. */
+  const valueAt = (name: string, at: Level): number | undefined => {
+    const p = at.params.find((q) => q.name === name);
     if (!p) return undefined;
-    const over = overrideOf(chain, name);
-    if (over !== undefined) {
-      const up = chain.slice(0, -1);
-      return valueIn(over, {
-        resolve: (n) => (up.length ? valueAt(n, up) : rootValues[n]),
-      });
-    }
-    return chain.length ? p.value : (rootValues[name] ?? p.value);
+    const over = overrideOf(at, name);
+    const up = at.parent as Level;
+    if (over !== undefined)
+      return valueIn(over, { resolve: (n) => (up.parent ? valueAt(n, up) : rootValues[n]) });
+    return at.parent ? p.value : (rootValues[name] ?? p.value);
   };
-  return { srcIn, resolve, valueAt, docAt, overrideOf, keyed, fromNode };
+  return { srcIn, valueAt, keyed, fromNode };
 }
 
-/** The sheet or the line at the end of `chain`, whose names an expression there reads. */
-const placeAt = (root: LinedSheet, chain: readonly Member[]): Place =>
-  placeOf(chain.length ? (belowOf(chain[chain.length - 1]) as LinedSheet | TransistorLine) : root);
+/** What the names of a level start with in the walk's own sheet: `in__` for the block `in`. */
+const prefixAt = (at: Level): string => at.path.replaceAll(PATH_SEP, PROVIDE_SEP);
 
-/** Where a parent's override of `name` is written: the block entry at the end of `chain`. */
-const overridePlace = (chain: readonly Member[], name: string): string =>
-  `set ${levelPath(chain)}${name}`;
+/** The expression a parent sets for the param `name` of a level (see passedTo). */
+const overrideOf = (at: Level, name: string): string | undefined =>
+  at.member && passedTo(at.member, name);
 
-/** Where a device's given `key` is written: the givens of the sheet at the end of `chain`. */
-const givenPlace = (chain: readonly Member[], key: string): string =>
-  `given ${levelPath(chain)}${key}`;
+/** Where a parent's override of `name` is written: the block entry of the level. */
+const overridePlace = (at: Level, name: string): string => `set ${at.path}${name}`;
+
+/** Where a device's given `key` is written: the givens of the level. */
+const givenPlace = (at: Level, key: string): string => `given ${at.path}${key}`;
 
 /**
  * The additive terms of an expression made only of named constants and numbers, with at least one
@@ -1927,35 +1875,25 @@ const hasConstant = (name: string): boolean =>
 /** The prefix of the shared symbol a named constant is read as where numbers are decisions. */
 const CONSTANT_SYMBOL = 'const__';
 
-/** A block chain as the structural analysis names its level: `''` at the top, `in.` below. */
-const levelPath = (chain: readonly Member[]): string =>
-  chain.map((b) => `${b.name}${PATH_SEP}`).join('');
-
 /**
- * Every declared axis-sign selector the bias axes of the device sized at the end of `chain` read —
- * anywhere in them, and through each parent's override up to `root` — with the chain of the sheet
- * that declares it. The one statement of which selectors a device reads: validation asks whether
- * each declared one is read, the evaluation whether a device reads its parent's, and the walk what
- * value each takes.
+ * Every declared axis-sign selector the bias axes of the device sized at a level read — anywhere in
+ * them, and through each parent's override — with the level of the sheet that declares it. The one
+ * statement of which selectors a device reads: validation asks whether each declared one is read, the
+ * evaluation whether a device reads its parent's, and the walk what value each takes.
  */
-function selectorReads(
-  root: LinedSheet,
-  chain: readonly Member[],
-  line: TransistorLine | undefined,
-): { name: string; chain: readonly Member[] }[] {
-  const reads = (
-    src: unknown,
-    c: readonly Member[],
-  ): { name: string; chain: readonly Member[] }[] =>
-    namesOf(src).flatMap((n) => {
-      const d = placeAt(root, c);
-      const p = (Array.isArray(d.params) ? d.params : []).find((q) => q.name === n);
-      if (!p) return [];
-      if (isSelector(d, p)) return [{ name: n, chain: c }];
-      const over = c.length ? passedTo(c[c.length - 1], n) : undefined;
-      return over !== undefined ? reads(over, c.slice(0, -1)) : [];
-    });
-  return line ? AXIS_GIVENS.flatMap((k) => reads(line.states[k]?.written, chain)) : [];
+export function selectorReads(tree: SheetTree, at: Level): { name: string; at: Level }[] {
+  const declared = (id: string): { name: string; at: Level } | undefined => {
+    const { kind, path, name } = partsOf(id);
+    const lv = tree.levels.get(path) as Level;
+    const p = kind === 'param' && lv.params.find((q) => q.name === name);
+    return p && isSelector(lv, p) ? { name, at: lv } : undefined;
+  };
+  const passed = (id: string): readonly string[] | undefined => {
+    const by = relationsOf(tree.graph).get(id);
+    return by?.kind === 'override' && !declared(id) ? by.reads : undefined;
+  };
+  const read = AXIS_GIVENS.flatMap((k) => tree.reads(at.line?.states[k]?.written, at.path).ids);
+  return [...reach(read, passed)].flatMap((id) => declared(id) ?? []);
 }
 
 /**
@@ -1968,10 +1906,10 @@ function selectorProblems(
     name: string;
     line: TransistorLine;
     point?: Pick<DevicePoint, 'axis'>;
-    chain: Member[];
+    at: Level;
   }[],
-  root: LinedSheet,
-  sym: ReturnType<typeof symbolsOf>,
+  tree: SheetTree,
+  sym: ReturnType<typeof formsOf>,
 ): QAWarning[] {
   const out: QAWarning[] = [];
   for (const dev of devices) {
@@ -1982,8 +1920,8 @@ function selectorProblems(
     // that disagree are a conflict raised where the value is set: the check holds a selector only
     // to a table that records none, where the typed value is what the engine reads.
     if (pt.axis !== undefined) continue;
-    for (const r of selectorReads(root, dev.chain, dev.line)) {
-      const v = sym.valueAt(r.name, r.chain);
+    for (const r of selectorReads(tree, dev.at)) {
+      const v = sym.valueAt(r.name, r.at);
       if (v === pt.axis || seen.has(r.name)) continue;
       seen.add(r.name);
       out.push({
@@ -2004,100 +1942,36 @@ function selectorProblems(
   return out;
 }
 
-/**
- * The axis-sign selectors `doc` declares, each with where its value comes from: the vgs axis
- * direction of the tables of the devices that read it (its own device on `table`, a block's on the
- * table its binding resolves to, else its parent's), as the engine reads a table scalar such as
- * T or w. A selector no device reads keeps its typed value. Empty on a document in the earlier
- * format, which declares no selectors.
- */
-export function selectorSources(
-  doc: LinedSheet,
-  table: DeviceTable | undefined,
-  resolve: ((id: string) => DeviceTable | undefined) | undefined,
-  depth = 0,
-): SelectorSource[] {
-  const declared = doc.params.filter((p) => isSelector(doc, p));
-  if (!declared.length) return [];
-  const reading = new Map<string, SelectorDevice[]>(declared.map((p) => [p.name, []]));
-  const visit = (
-    here: LinedSheet | TransistorLine,
-    chain: Member[],
-    t: DeviceTable | undefined,
-  ): void => {
-    const { line, members } = placeOf(here);
-    if (line && t) {
-      const device = chain.map((b) => b.name).join(PATH_SEP) || 'givens';
-      for (const r of selectorReads(doc, chain, line)) {
-        const list = r.chain.length === 0 ? reading.get(r.name) : undefined;
-        if (list && !list.some((x) => x.device === device))
-          list.push({ device, table: t.id.device, sign: axisDirection(t, 'vgs') });
-      }
-    }
-    // Only the blocks the evaluation reads: one named once, whose sheet it reads,
-    // within the nesting limit, and whose binding resolves.
-    if (depth + chain.length >= MAX_BLOCK_DEPTH) return;
-    const seen = new Set<string>();
-    for (const b of members) {
-      const below = belowOf(b);
-      if (!below || !b.name?.trim() || seen.has(b.name)) continue;
-      if (!isLine(below) && formatOf(below) === 'unknown') continue;
-      seen.add(b.name);
-      const bt = b.device !== undefined ? resolve?.(b.device) : t;
-      if (bt) visit(below, [...chain, b], bt);
-    }
-  };
-  visit(doc, [], table);
-  return declared.map((p): SelectorSource => {
-    const devices = reading.get(p.name) ?? [];
-    const signs = new Set(devices.flatMap((x) => (x.sign === undefined ? [] : [x.sign])));
-    if (signs.size > 1) return { name: p.name, from: 'conflict', declared: p.value, devices };
-    const [sign] = signs;
-    return sign === undefined
-      ? { name: p.name, from: 'declared', value: p.value, devices }
-      : { name: p.name, from: 'table', value: sign, declared: p.value, devices };
-  });
-}
-
 /** The levels of one walk: its own sheet and, recursively, every sheet whose wiring joins it.
  *  `res` gives each sheet's evaluation report; without it the levels say only how the walk names
  *  each sheet's wires. */
-function walkLevels(doc: LinedSheet, res?: WalkLevel['report']): WalkLevel[] {
+function walkLevels(tree: SheetTree, res?: WalkLevel['report']): WalkLevel[] {
   const out: WalkLevel[] = [];
-  const enroll = (lv: WalkLevel, depth: number): void => {
-    out.push(lv);
-    if (depth >= MAX_BLOCK_DEPTH) return;
-    for (const b of lv.doc.blocks) {
-      if (!b.doc || !flattened(b.doc)) continue;
-      const chain = [...lv.chain, b];
-      const prefix = providePrefix(chain);
-      const declared: unknown = b.doc.ports;
+  const enroll = (at: Level, doc: LinedSheet, from: Omit<WalkLevel, 'at' | 'doc'>): void => {
+    out.push({ at, doc, ...from });
+    for (const kid of at.kids.values()) {
+      const { at: child, member } = kid;
+      if (isLine(child) || !flattened(child) || !member || isLine(member)) continue;
+      const prefix = prefixAt(kid);
+      const declared: unknown = child.ports;
       const ports = new Set(Array.isArray(declared) ? declared : []);
-      const map = isObject(b.ports) ? b.ports : {};
+      const map = isObject(member.ports) ? member.ports : {};
       const rename = (w: string): string => {
         if (w === GROUND) return GROUND;
         const to = ports.has(w) ? map[w] : undefined;
-        return typeof to === 'string' ? lv.rename(to) : `${prefix}${w}`;
+        return typeof to === 'string' ? from.rename(to) : `${prefix}${w}`;
       };
-      enroll(
-        {
-          chain,
-          doc: b.doc,
-          report: lv.report?.blocks?.[b.at],
-          inst: childPath(lv.inst, b.name),
-          rename,
-        },
-        depth + 1,
-      );
+      const report = from.report?.blocks?.[member.at as number];
+      enroll(kid, child, { report, inst: instOf(kid), rename });
     }
   };
-  enroll({ chain: [], doc, report: res, inst: '', rename: (w) => w }, 0);
+  enroll(tree.top, tree.top.at as LinedSheet, { report: res, inst: '', rename: (w) => w });
   return out;
 }
 
-/** The evaluation report at an index path below a result. */
-const reportAt = (res: WalkLevel['report'], at: readonly number[]): WalkLevel['report'] =>
-  at.reduce<WalkLevel['report']>((r, i) => r?.blocks?.[i], res);
+/** The evaluation report of a level below a result. */
+const reportAt = (res: WalkLevel['report'], at: Level): WalkLevel['report'] =>
+  at.parent ? reportAt(res, at.parent)?.blocks?.[at.member?.at as number] : res;
 
 /** Why a device's relations could not be formed. */
 const whyUnread = ({ states, diode }: TransistorLine, sized: boolean | undefined): string => {
@@ -2114,14 +1988,14 @@ const whyUnread = ({ states, diode }: TransistorLine, sized: boolean | undefined
  * its block, the walk's own from `res` itself.
  */
 function collectDevices(
-  doc: LinedSheet,
+  tree: SheetTree,
   levels: readonly WalkLevel[],
   res?: WalkLevel['report'],
 ): { devices: WiredDevice[]; unwired: string[] } {
   const renameOf = new Map(levels.map((lv) => [lv.inst, lv.rename]));
   const devices: WiredDevice[] = [];
   const unwired: string[] = [];
-  for (const td of treeDevices(doc)) {
+  for (const td of treeDevices(tree)) {
     const rename = renameOf.get(td.placedIn);
     // Placed in a sheet this walk does not read: one that states no wiring under a parent that
     // does, which composedWiringProblems or wiringRefusal refuses.
@@ -2143,7 +2017,7 @@ function collectDevices(
       line: td.line,
       point,
       why: point ? undefined : whyUnread(td.line, report?.sizing?.ok),
-      chain: td.chain,
+      at: td.at,
       inst: td.placedIn,
     });
   }
@@ -2157,7 +2031,8 @@ function collectDevices(
  *  child that wires itself through its port map — or undefined where its wires are not written in
  *  `doc`'s walk. */
 export function deviceGateWires(doc: LinedSheet, device: string): string[] | undefined {
-  const { devices } = collectDevices(doc, walkLevels(doc));
+  const tree = treeOf(doc);
+  const { devices } = collectDevices(tree, walkLevels(tree));
   const dev = devices.find((d) => d.name === device);
   return dev ? [...new Set(dev.wires.map((n) => n.g))] : undefined;
 }
@@ -2200,45 +2075,37 @@ function physicalSign(pt: Pick<DevicePoint, 'polarity' | 'axis'>, who: string): 
  *  whole expression, replaced by its validated value where it matches the table's axis direction
  *  `axis` (see SheetVar.convention). */
 function axisForm(
-  sym: ReturnType<typeof symbolsOf>,
+  sym: ReturnType<typeof formsOf>,
   names: OpaqueNames,
   axis: 1 | -1 | undefined,
   src: string | undefined,
-  chain: readonly Member[],
+  at: Level,
   where: string,
   place: string,
 ): Poly {
   if (src === undefined) return new Map();
   const node = parseExpr(src);
-  if (!node) return names.named(linearForm(sym.srcIn(src, chain, place)), src, where);
-  if (node.type === 'Identifier') {
-    const over = sym.overrideOf(chain, node.name);
-    if (over !== undefined)
-      return axisForm(
-        sym,
-        names,
-        axis,
-        over,
-        chain.slice(0, -1),
-        where,
-        overridePlace(chain, node.name),
-      );
+  if (node?.type === 'Identifier') {
+    const over = overrideOf(at, node.name);
+    if (over !== undefined && at.parent)
+      return axisForm(sym, names, axis, over, at.parent, where, overridePlace(at, node.name));
   }
-  const owner = sym.docAt(chain);
-  const root = selectorRoot(node, (n) =>
-    isSelector(
-      owner,
-      owner.params.find((q) => q.name === n),
-    ),
-  );
+  const root =
+    node &&
+    selectorRoot(node, (n) =>
+      isSelector(
+        at,
+        at.params.find((q) => q.name === n),
+      ),
+    );
   if (root) {
-    const v = sym.valueAt(root.name, chain);
+    const v = sym.valueAt(root.name, at);
     if ((v === 1 || v === -1) && v === axis) {
-      const inner = sym.fromNode(root.inner, chain);
+      const inner = sym.fromNode(root.inner, at);
       return names.named(linearForm(sym.keyed(scale(inner, v * root.sign), place)), src, where);
     }
   }
-  return names.named(linearForm(sym.srcIn(src, chain, place)), src, where);
+  return names.named(linearForm(sym.srcIn(src, at, place)), src, where);
 }
 
 /** The signs that turn a device's gate, drain and body voltages, as its table states them, into
@@ -2260,12 +2127,11 @@ function terminalSigns(
  *  its line states them on a table whose vgs axis runs `axis` (see axisForm): a gate voltage the
  *  line does not state is the device's own `vgs`, and a diode's drain voltage is its gate's. */
 function terminalForms(
-  dev: Pick<WiredDevice, 'name' | 'line' | 'chain'>,
-  sym: ReturnType<typeof symbolsOf>,
+  dev: Pick<WiredDevice, 'name' | 'line' | 'at'>,
+  sym: ReturnType<typeof formsOf>,
   names: OpaqueNames,
   axis: 1 | -1 | undefined,
 ): { gs: Poly; ds: Poly; bs: Poly } {
-  const at = (key: string): string => `${deviceName(dev.name)} ${key}`;
   const { states, diode } = dev.line;
   const form = (key: string): Poly =>
     axisForm(
@@ -2273,11 +2139,11 @@ function terminalForms(
       names,
       axis,
       states[key]?.written,
-      dev.chain,
-      at(key),
-      givenPlace(dev.chain, key),
+      dev.at,
+      `${deviceName(dev.name)} ${key}`,
+      givenPlace(dev.at, key),
     );
-  const gs = states.vgs !== undefined ? form('vgs') : atomPoly(`${providePrefix(dev.chain)}vgs`);
+  const gs = states.vgs !== undefined ? form('vgs') : atomPoly(`${prefixAt(dev.at)}vgs`);
   return { gs, ds: diode === true ? gs : form('vds'), bs: form('vsb') };
 }
 
@@ -2285,7 +2151,7 @@ function terminalForms(
  *  or, where they cannot be formed, why not. */
 function deviceRelations(
   dev: WiredDevice,
-  sym: ReturnType<typeof symbolsOf>,
+  sym: ReturnType<typeof formsOf>,
   names: OpaqueNames,
 ): WalkRelation[] | string {
   const pt = dev.point;
@@ -2384,7 +2250,7 @@ export function resistorsWithoutDcCurrent(doc: LinedSheet): Set<string> {
  *  level and element value read from the evaluation report of the sheet that has it. */
 function levelAnchors(
   levels: readonly WalkLevel[],
-  sym: ReturnType<typeof symbolsOf>,
+  sym: ReturnType<typeof formsOf>,
   names: OpaqueNames,
   unresolved: string[],
 ): Anchors {
@@ -2421,7 +2287,7 @@ function levelAnchors(
       const form =
         typeof e === 'string'
           ? names.named(
-              linearForm(sym.srcIn(e, lv.chain, `level ${lv.inst} ${w}`)),
+              linearForm(sym.srcIn(e, lv.at, `level ${lv.inst} ${w}`)),
               e,
               where(`levels.${w}`),
             )
@@ -2458,7 +2324,7 @@ function levelAnchors(
           const form =
             typeof e.value === 'string'
               ? names.named(
-                  linearForm(sym.srcIn(e.value, lv.chain, `element ${lv.inst} ${String(e.name)}`)),
+                  linearForm(sym.srcIn(e.value, lv.at, `element ${lv.inst} ${String(e.name)}`)),
                   e.value,
                   where(String(e.name)),
                 )
@@ -2842,9 +2708,10 @@ export function nodesCheck(
     ...(ownPoint ? { terminals: ownPoint } : {}),
     wiringValues: wiringValuesOf(doc, res),
   };
-  const levels = walkLevels(doc, own);
-  const sym = symbolsOf(doc, res.values);
-  const { devices, unwired } = collectDevices(doc, levels, own);
+  const tree = treeOf(doc);
+  const levels = walkLevels(tree, own);
+  const sym = formsOf(tree, res.values);
+  const { devices, unwired } = collectDevices(tree, levels, own);
   const names = new OpaqueNames();
   const unresolved: string[] = [];
   const rels: WalkRelation[] = [];
@@ -2853,7 +2720,7 @@ export function nodesCheck(
     if (typeof formed === 'string') unresolved.push(formed);
     else rels.push(...formed);
   }
-  warnings.push(...selectorProblems(devices, doc, sym));
+  warnings.push(...selectorProblems(devices, tree, sym));
 
   const held = levelAnchors(levels, sym, names, unresolved);
   rels.push(...held.elementRels, ...held.anchors);
@@ -3003,14 +2870,14 @@ export interface StatedTwice {
  * reads it at the evaluated design (dofOf).
  *
  * `fixed` is asked with the structural analysis's unknown ids (`p:V_x`, `e:in.gain`, `d:vgs`).
- * `tableAt` gives the table the device at the end of a block chain is sized on: the direction of its
+ * `tableAt` gives the table the device of a level is sized on: the direction of its
  * axes sets the sign of its relations, and a device whose signs cannot be read forms none. Values do
  * not enter: every relation is formed at zero, since the count reads only the forms. Empty for a
  * sheet that runs no wiring check of its own.
  */
 export function statedTwice(
   doc: LinedSheet,
-  tableAt: (chain: readonly Member[]) => DeviceTable | undefined,
+  tableAt: (at: Level) => DeviceTable | undefined,
   fixed: (id: string) => boolean,
 ): StatedTwice[] {
   if (!statesWiring(doc) || doc.nodes === 'none') return [];
@@ -3027,7 +2894,8 @@ export function statedTwice(
       },
     };
   };
-  const levels = walkLevels(doc).map((lv) => ({ ...lv, report: zero(lv.doc) }));
+  const tree = treeOf(doc);
+  const levels = walkLevels(tree).map((lv) => ({ ...lv, report: zero(lv.doc) }));
   const ids = new Map<string, string>();
   // Each number written at one place is a decision of its own: two places that write one value
   // state it twice, as two typed params would.
@@ -3035,27 +2903,29 @@ export function statedTwice(
   // A table scalar that is a constant (`T`, `UT`) is the value of the table the level is evaluated
   // on; where the level names a table that is not resolved, it is not known (null). A constant no
   // table gives is the expression scope's.
-  const named = tableAt([]) !== undefined;
-  const constantAt = (name: string, chain: readonly Member[]): number | null | undefined => {
-    const table = tableAt(chain);
+  const named = tableAt(tree.top) !== undefined;
+  const namesTable = (at: Level | undefined): boolean =>
+    !!at && (at.member?.device !== undefined || namesTable(at.parent));
+  const constantAt = (name: string, at: Level): number | null | undefined => {
+    const table = tableAt(at);
     if (!META_PUBLISHED.has(name)) return undefined;
-    if (!table) return named || chain.some((b) => b.device !== undefined) ? null : undefined;
+    if (!table) return named || namesTable(at) ? null : undefined;
     return sheetScalars(table.meta)[name];
   };
-  const sym = symbolsOf(doc, {}, ids, literals, constantAt);
+  const sym = formsOf(tree, {}, ids, literals, constantAt);
   const written = new Set<string>();
   const names = new OpaqueNames();
   const rels: WalkRelation[] = [];
-  for (const dev of collectDevices(doc, levels).devices) {
+  for (const dev of collectDevices(tree, levels).devices) {
     const point: DevicePoint = {
       vgs: 0,
       vds: 0,
       vsb: 0,
       id: 0,
-      ...axesOf(tableAt(dev.chain)),
+      ...axesOf(tableAt(dev.at)),
       polarity: dev.line.polarity ?? 'n',
     };
-    ids.set(`${providePrefix(dev.chain)}vgs`, `d:${levelPath(dev.chain)}vgs`);
+    ids.set(`${prefixAt(dev.at)}vgs`, `d:${dev.at.path}vgs`);
     const formed = deviceRelations({ ...dev, point }, sym, names);
     if (typeof formed !== 'string') rels.push(...formed);
   }
@@ -3112,39 +2982,6 @@ export function linearValue(
 }
 
 /**
- * Each of `atoms` — a param by its name in the walk, `L_d` on the top sheet or `bias__L_MB5` in the
- * block `bias` — that is the length (`L`) or the gm/ID (`gm_id`) of a device somewhere in the tree:
- * what the device's given of that `quantity` states, read through every override above it, is exactly
- * that param. With the chain of blocks down to each device it sets, so a caller can read the table
- * each is sized on. Read from the givens alone; no table is needed to say which params set it.
- */
-export function setBy(
-  doc: LinedSheet,
-  quantity: 'L' | 'gm_id',
-  atoms: readonly string[],
-): Map<string, Member[][]> {
-  const out = new Map<string, Member[][]>();
-  if (!atoms.length) return out;
-  const want = new Map(atoms.map((a) => [canon(atomPoly(a)), a]));
-  const sym = symbolsOf(doc, Object.fromEntries(doc.params.map((p) => [p.name, p.value])));
-  const walk = (here: LinedSheet | TransistorLine, chain: Member[]): void => {
-    if (chain.length > MAX_BLOCK_DEPTH) return;
-    const { line, members } = placeOf(here);
-    const written = line?.states[quantity]?.written;
-    if (typeof written === 'string') {
-      const atom = want.get(canon(sym.srcIn(written, chain)));
-      if (atom !== undefined) out.set(atom, [...(out.get(atom) ?? []), chain]);
-    }
-    for (const b of members) {
-      const below = belowOf(b);
-      if (below) walk(below, [...chain, b]);
-    }
-  };
-  walk(doc, []);
-  return out;
-}
-
-/**
  * What the wiring of `doc` says about the params named in `solved` — the params the sheet solves —
  * read from the netlist and the givens alone, before anything is evaluated: which of them is the
  * level of a wire, and which wires the devices on that wire put it between. A solved param is the
@@ -3153,13 +2990,13 @@ export function setBy(
  * grounded body, a diode's drain whose drain-source voltage from the supply is `VDD - V_nmir`. The
  * relations are the walk's own (a device's gate, drain and body voltage above its source, a held
  * wire's level, a voltage element), as linear forms; a p device's voltages take their direction
- * from the table it is sized on, which `tableAt` gives for the chain of blocks down to the sheet
- * that sizes it. A device whose direction cannot be read relates nothing. Undefined where the
+ * from the table it is sized on, which `tableAt` gives for the level that
+ * sizes it. A device whose direction cannot be read relates nothing. Undefined where the
  * sheet names no wiring.
  */
 export function solvedWiring(
   doc: LinedSheet,
-  tableAt: (chain: readonly Member[]) => DeviceTable | undefined,
+  tableAt: (at: Level) => DeviceTable | undefined,
   solved: readonly string[],
 ): SolvedWiring | undefined {
   if (!statesWiring(doc) || doc.nodes === 'none') return undefined;
@@ -3187,20 +3024,13 @@ const WIRING_READS_KEPT = 64;
  *  left out — nothing the reading depends on. */
 function wiringSignature(
   doc: LinedSheet,
-  tableAt: (chain: readonly Member[]) => DeviceTable | undefined,
+  tableAt: (at: Level) => DeviceTable | undefined,
   solved: readonly string[],
 ): string {
-  const tables: string[] = [];
-  const visit = (here: LinedSheet | TransistorLine, chain: Member[]): void => {
-    const a = axesOf(tableAt(chain));
-    tables.push(`${chain.map((b) => b.name).join(PATH_SEP)}:${a.axis ?? 0}/${a.bodyAxis}`);
-    if (chain.length >= MAX_BLOCK_DEPTH) return;
-    for (const b of placeOf(here).members) {
-      const below = belowOf(b);
-      if (below) visit(below, [...chain, b]);
-    }
-  };
-  visit(doc, []);
+  const tables = [...treeOf(doc).levels.values()].map((lv) => {
+    const a = axesOf(tableAt(lv));
+    return `${lv.path}:${a.axis ?? 0}/${a.bodyAxis}`;
+  });
   const shape = JSON.stringify(doc, function (this: unknown, k: string, v: unknown) {
     if (k === 'states') {
       const states = v as TransistorLine['states'];
@@ -3231,18 +3061,19 @@ function wiringSignature(
 /** solvedWiring's reading itself, made once per structure. */
 function readSolvedWiring(
   doc: LinedSheet,
-  tableAt: (chain: readonly Member[]) => DeviceTable | undefined,
+  tableAt: (at: Level) => DeviceTable | undefined,
   solved: readonly string[],
 ): SolvedWiring {
-  const levels = walkLevels(doc);
-  const sym = symbolsOf(doc, Object.fromEntries(doc.params.map((p) => [p.name, p.value])));
+  const tree = treeOf(doc);
+  const levels = walkLevels(tree);
+  const sym = formsOf(tree, Object.fromEntries(doc.params.map((p) => [p.name, p.value])));
   const names = new OpaqueNames();
   const rels: { a: string; b: string; sym: Poly }[] = [];
   const channels: { device: string; polarity: 'n' | 'p'; d: string; s: string }[] = [];
-  for (const dev of collectDevices(doc, levels).devices) {
+  for (const dev of collectDevices(tree, levels).devices) {
     const polarity = dev.line.polarity ?? 'n';
     for (const n of dev.wires) channels.push({ device: dev.name, polarity, d: n.d, s: n.s });
-    const axes = axesOf(tableAt(dev.chain));
+    const axes = axesOf(tableAt(dev.at));
     const signs = terminalSigns({ polarity, ...axes }, deviceName(dev.name));
     if (typeof signs === 'string') continue;
     const f = terminalForms(dev, sym, names, axes.axis);
@@ -3259,17 +3090,16 @@ function readSolvedWiring(
     const held: unknown = lv.doc.levels;
     for (const [w, e] of Object.entries(isObject(held) ? held : {}))
       if (w !== GROUND && wireOk(w) && typeof e === 'string') {
-        rels.push({ a: lv.rename(w), b: REF, sym: linearForm(sym.srcIn(e, lv.chain)) });
+        rels.push({ a: lv.rename(w), b: REF, sym: linearForm(sym.srcIn(e, lv.at)) });
         if (!imposedWires.has(lv.rename(w)))
-          imposedWires.set(lv.rename(w), { expr: e, path: lv.chain.map((b) => b.name) });
+          imposedWires.set(lv.rename(w), { expr: e, path: lv.inst ? lv.inst.split(PATH_SEP) : [] });
       }
     for (const e of Array.isArray(lv.doc.elements) ? lv.doc.elements : []) {
       if (!isObject(e) || e.kind !== 'V' || !Array.isArray(e.between)) continue;
       const [a, b] = e.between as unknown[];
       if (!wireOk(a) || !wireOk(b)) continue;
       const v = e.value;
-      const form =
-        typeof v === 'string' ? linearForm(sym.srcIn(v, lv.chain)) : constPoly(Number(v));
+      const form = typeof v === 'string' ? linearForm(sym.srcIn(v, lv.at)) : constPoly(Number(v));
       rels.push({ a: lv.rename(a), b: lv.rename(b), sym: form });
     }
   }
@@ -3396,8 +3226,11 @@ export function withoutWalk<
 /** Whether a block's device reads a declared axis-sign selector of its parent through the block's
  *  overrides — so the parent asks for the device's operating point, to check the selector against
  *  the table the device is sized on. */
-export const readsParentSelector = (parent: LinedSheet, member: Member): boolean =>
-  selectorReads(parent, [member], transistorOf(member)).some((r) => r.chain.length === 0);
+export function readsParentSelector(parent: LinedSheet, member: Member): boolean {
+  const tree = treeOf(parent);
+  const kid = tree.top.kids.get(member.name);
+  return !!kid && selectorReads(tree, kid).some((r) => r.at === tree.top);
+}
 
 /** How a node's parent asks for its wiring: `wired` — the parent's walk reads this sheet's device
  *  (the block names its wires, or the parent checks a selector against it); `flattened` — this
@@ -3464,15 +3297,17 @@ export function withNodes(
       name: string;
       line: TransistorLine;
       point?: DevicePoint;
-      chain: Member[];
+      at: Level;
     }[] = [];
-    if (own && point && !mode.wired) devices.push({ name: 'givens', line: own, point, chain: [] });
+    const tree = treeOf(doc);
+    if (own && point && !mode.wired)
+      devices.push({ name: 'givens', line: own, point, at: tree.top });
     membersOf(doc).forEach((b, i) => {
       const t = res.blocks?.[i]?.terminals;
-      const line = transistorOf(b);
-      if (line && t) devices.push({ name: b.name, line, point: t, chain: [b] });
+      const at = tree.top.kids.get(b.name);
+      if (at?.line && t) devices.push({ name: b.name, line: at.line, point: t, at });
     });
-    warnings = devices.length ? selectorProblems(devices, doc, symbolsOf(doc, res.values)) : [];
+    warnings = devices.length ? selectorProblems(devices, tree, formsOf(tree, res.values)) : [];
   }
   if (!warnings.length) return out;
   return { ...out, warnings: [...out.warnings, ...warnings] };
