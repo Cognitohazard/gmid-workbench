@@ -615,6 +615,11 @@ writes the kind into the open sheet. A requirement belongs to the sheet that sta
 requirement inside a block also decides the verdict of the parent, and the parent cannot change its
 kind.
 
+The Picker also has a `critical` box for each target that you type, and it writes the kind of the
+requirement that the target belongs to. It finds that requirement by the name of the parameter, which
+stands alone on one side. So write `GBW >= GBW_target`, and not `GBW / GBW_target >= 1`. Give each
+target one such requirement.
+
 If an advisory requirement gives no number, for example because the table lacks a column, it decides
 nothing either. The same is true for an equation that only advisory requirements read. A mistake in
 the sheet is different. A syntax error in an advisory requirement, or an undefined name in an
