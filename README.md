@@ -8,6 +8,8 @@ Much of analog design can already be done with hand equations. They fall short o
 
 **Iteration is fast, because no simulator is in the loop.** A simulator makes the tables once for each process. After that, the whole circuit is sized and solved again for each new spec, gm/ID or supply voltage. One click also moves the design to another process whose tables are loaded. A finished design is therefore a starting point for the next one, with other goals or other conditions.
 
+**The accuracy comes from the simulator.** The equations use the simulator's own device data, with no hand model in between. On sky130 at the typical corner, the five-transistor OTA of the library agrees with ngspice within 2 % in gain, gain-bandwidth product and thermal noise. [tools/verify/README.md](tools/verify/README.md) gives the comparisons.
+
 **The calculation runs forward, and nothing is sampled at random.** It goes from the targets and choices to the sizes and the results. A check first confirms that the design is fully determined, so each number traces back to a decision of the designer. A design can contain smaller designs, which makes a library of analog blocks possible.
 
 The same equations and tables make four more features possible:
@@ -19,7 +21,7 @@ The same equations and tables make four more features possible:
 
 ## Design workflow
 
-**General equations.** A sheet holds the equations and the choices of a design. The intrinsic gain of a transistor stays `gm/gds`, with no hand model such as λ·ID in place of `gds`. Both quantities come from the table at the `vds` and `vsb` that the transistor has in the circuit. The usual gm/ID charts assume one value for each of these voltages. Each quantity is as accurate as the simulator that made the tables. The designer can leave out a term on purpose, because the tool evaluates exactly what the sheet says.
+**General equations.** A sheet holds the equations and the choices of a design. The intrinsic gain of a transistor stays `gm/gds`, with no hand model such as λ·ID in place of `gds`. Both quantities come from the table at the `vds` and `vsb` that the transistor has in the circuit. The usual gm/ID charts assume one value for each of these voltages. Each quantity comes from the simulator's own data. A read between two stored points adds a small error, which the tool estimates. The designer can leave out a term on purpose, because the tool evaluates exactly what the sheet says.
 
 **Open choices.** A sheet can state a target, such as a gain, while a length or a gm/ID is still open. An open choice can have a preferred end, for example the shortest length. The tool then picks the value nearest to that end that meets every critical requirement, and it names the requirement that sets the value.
 
@@ -138,7 +140,7 @@ The tables are large, and the script makes them again. The repository therefore 
 
 **A table is characterized at one width**, which its `# W:` line states. Sizing scales the table per micrometre of width, so it does not capture width effects such as model bins and narrow-width threshold shifts. On sky130, one finger 26 times as wide as the characterized device conducts up to 1.87 times the predicted current in moderate inversion. As 26 fingers of the characterized width, the same device agrees with the table within 0.2 %. Build a sized width as copies in parallel of the characterization width. The sizer and the SPICE export write W as m copies of W/m. Here, m is W divided by the characterization width, rounded to a whole number and at least 1. [tools/verify/README.md](tools/verify/README.md) has the simulation cross-checks.
 
-**Thermal noise is read from the table where the table stores it.** The tables that `gen_gmid.py` writes store each device's drain noise. With them, the five-transistor OTA reads 28.42 nV/√Hz against 28.44 nV/√Hz in simulation. A table without stored noise gets γ = 1.0, which understates a device that is noisier. For example, the sky130 NMOS in that OTA has an effective γ of about 1.6. Each result says which form it used. Flicker noise can dominate far above the audio band, so treat thermal noise from the tables as a floor.
+**Thermal noise is read from the table where the table stores it.** The tables that `gen_gmid.py` writes store each device's drain noise. With them, the five-transistor OTA of the library reads 24.3 nV/√Hz, as in simulation. A table without stored noise gets γ = 1.0, which understates a device that is noisier. For example, the sky130 NMOS has an effective γ of about 1.6 at a gm/ID of 12. Each result says which form it used. Flicker noise can dominate far above the audio band, so treat thermal noise from the tables as a floor.
 
 ## SPICE export
 
