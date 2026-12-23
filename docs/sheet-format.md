@@ -368,6 +368,15 @@ wherever the device is read:
   sheet's own, the block path for a block's), what was asked (`vds`, `vsb`, `l`, `vgs`, `gm_id`,
   `id`, `gm`, …), the value asked, and the two ends of what the table holds. The run's error is
   generated from the record. A reader decides from the record, never from the message.
+- **The values are compared with the table before any search.** A length, a voltage or a `gm/ID`
+  that no search changes can already put a device beyond its table. A solved parameter that waits on
+  that device is then not searched, because no trial value brings the device back onto its table.
+- **The result names the typed value.** `typedOutside(doc, result)` gives each typed value that lies
+  outside a table once: the blocks down to the sheet that holds it (`path`), its name (`param`), its
+  `quantity` and `value`, the devices that read it (`reads`) and the range that all their tables hold
+  (`held`). For a length that lacks only its prefix, `meant` gives the length with it. A length of
+  0.5 m gives 0.5 µm, and 500 m gives 500 nm, where the tables hold that length. A voltage has no
+  `meant`, because the range of a voltage starts at 0 V and so holds almost any value in millivolts.
 - **What reads the device is withheld**, with the device as the cause (`withheld`, a finding's
   `cause`: `givens` for the sheet's own device, the block's path one level up). Everything that does
   not read it is still evaluated and shown.

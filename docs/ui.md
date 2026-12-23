@@ -118,9 +118,9 @@ definition. The sentence behind the mark opens the same way.
 state:
 
 - `--ok` marks a feasible design, or a sized design that is compliant.
-- `--fail` marks a non-compliant design.
+- `--fail` marks a non-compliant design. It also marks an entry that you must correct.
 - `--und` marks an undetermined result.
-- `--near` marks a value at or past a limit, for example a value outside the range of the tables. It
+- `--near` marks a value at or past a limit, for example a value outside its own sweep range. It
   also marks a result that used a lesser form of a definition.
 
 Infeasible has no status colour, because it is a proof about the whole design and not one
@@ -366,6 +366,11 @@ design. Then it gives one or two values, each after a dot. Each name in the line
   design point comes before a miss at a corner (`missedChecks` in `src/corners/index.ts`).
 - **A design that complies at several conditions** counts them, as in `Compliant at 5 of 5
   conditions`. Each value then has its corner, because the corners differ in condition.
+- **A typed value outside its table** is counted as `to correct`, for example
+  `Undetermined at tt · 2 to correct: L of in · L of ld`. The count and the names come from the engine
+  (`typedOutside`). Each name leads to its field and puts the cursor there. A value that a block holds
+  leads to the card of that block, and the cursor stays where it is. More than six values show the first five and `3 more`, which opens
+  the rest.
 - **An undetermined or infeasible design** has no value to show. The line gives the reason in one
   sentence, in the words of the engine.
 
@@ -894,10 +899,18 @@ data, so stored data is never hidden.
 
 A field for a typed value has a visible border (`.fld`). A changed value has a tint until you save
 it (`.changed`). A value that the engine solved sits on the sunk ground with no border, and you
-cannot edit it (`.solved`). A value outside the range of the tables takes the `--near` colour, and
-the note under it gives that range (`.fld.out`, `.rng.out`). If the app refuses an entry, the field
-turns red, and the old value stays in force. The reason stays under the field until your next entry
-(`markInvalid` in `eng.ts`).
+cannot edit it (`.solved`). If the app refuses an entry, the field turns red, and the old value stays
+in force. The reason stays under the field until your next entry (`markInvalid` in `eng.ts`).
+
+A typed value that lies outside the table of a transistor has the same red field, and it stays as
+typed. The message under it gives the value and the range of the table, for example `L is 0.5 m. The
+table has 180 nm to 2 µm.` (`outsideText` in `correct.ts`). It takes the width of the column of its
+field, and at 400 px the full width of the row. A length that only lacks its prefix also has a button
+with the correction, `use 0.5 µm`. The tool never applies a correction by itself. The message at the
+field is the one place that gives this reason. The banner, `why` and the corner of the design point
+leave it out, and a check that waits only on such a value reads `not calculated` with no sentence. The lengths and the voltages of a table are fixed. The range of
+gm/ID follows from the length and the voltages of the transistor, so its message says `At this bias
+the table has`.
 
 A control that you cannot use stays in its place, with its label, and stays in the tab order
 (`disabled.ts`). Its reason shows in one line under it (`.why-disabled`). In a dense row, the reason
@@ -1123,7 +1136,7 @@ When you switch to a different process, a banner says what the switch did (`App.
 back returns to the earlier process. Change mapping asks again which device of the new process takes
 the place of each device. Forget clears the mapping that the app remembered for this pair of
 processes. Each action appears only when it applies. A switch never changes a typed value. A field
-whose value is outside the tables of the new process takes the `--near` colour.
+whose value is outside the tables of the new process reads as any other value to correct.
 
 If a device of the design has no loaded table, the verdict line starts with the action. A bold
 `Load` names the device, and a Load tables button follows (`data-load-prompt`). The finding of a

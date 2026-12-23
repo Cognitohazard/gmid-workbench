@@ -9,7 +9,6 @@
     aggregateConditionRuns,
     projectingResolver,
     sameCondition,
-    tableAt,
     conditionKeyId,
     conditionKeyOf,
     conditionLabelIn,
@@ -154,6 +153,7 @@
     firstSimplification,
     type SimplificationName,
     type SheetSimplification,
+    typedOutside,
   } from '@gmid/mostab-core';
   import { markedNoiseLabel } from './approx';
   import { arrowStep } from './tabkeys';
@@ -229,7 +229,8 @@
   import LengthBar from './LengthBar.svelte';
   import LengthWhy from './LengthWhy.svelte';
   import { lengthSearch } from './lengthSearch.svelte';
-  import { outsideValues, spanText as outsideSpan, updateBlockAt } from './processswitch';
+  import { updateBlockAt } from './processswitch';
+  import { outsideText } from './correct';
 
   let {
     cfg: stored,
@@ -447,8 +448,10 @@
    *  several conditions the verdict line has no "why", so it tells none of them. */
   const toldFindings = $derived.by((): ReadonlySet<QAWarning> => {
     const items = result?.items ?? [];
-    const failed = multi ? [] : (shownVerdict?.failed ?? []);
-    const told = failed.filter(toldInFull).flatMap((f) => itemAt(items, f) ?? []);
+    const told = [
+      ...(multi ? [] : (shownVerdict?.failed ?? []).filter(toldInFull)),
+      ...(verdictHere?.failed ?? []).filter(saidAtField),
+    ].flatMap((f) => itemAt(items, f) ?? []);
     return new Set(allWarn.filter((w) => told.some((i) => tellsFinding(i, items, w))));
   });
   /** Whether the load prompt names the block that a warning is about, with what to load or to bind
@@ -1057,9 +1060,6 @@
   /** The reference run's numbers. Absent when a condition was refused before the engine ran —
    *  and then NOTHING fabricates one: the panel shows what it could not evaluate instead. */
   const result = $derived<SheetResult | undefined>(refRun?.result);
-  /** The primary table the detail was computed on: the device's table at the reference
-   *  condition, which is the active table only when the panel is asking about that condition. */
-  const refTable = $derived(refKey && primary ? tableAt(primary, refKey) : undefined);
   /** The sized devices of the reference run, with where each one's noise figures come from. */
   const noiseDevices = $derived(result ? noiseSourcesIn(result) : []);
   /** Where the sized devices' thermal-noise figures come from, in one line — each device's source
@@ -1112,24 +1112,61 @@
    *  bound table (the sign hints). The evaluations project in the worker through the same core
    *  function, so nothing on the panel can mix conditions the verdict above it did not. */
   const resolveDevice = $derived(refKey ? projectingResolver(bench.deviceOf, refKey) : undefined);
-  /** Typed values a device reads as a table coordinate that lie outside that table, by param:
-   *  the field is marked and names the range the table holds. The engine refuses the read
-   *  itself; this says which number the designer typed caused it. */
-  const outsideMarks = $derived(
-    new Map(
-      outsideValues(rr.doc, (binding) => (binding ? resolveDevice?.(binding) : refTable)).map(
-        (o) => [o.param, o],
-      ),
+  /** The typed values that the run on screen found outside a table, for the designer to correct.
+   *  One that was typed again since that run waits for the next one. */
+  const toCorrect = $derived(
+    (result ? typedOutside(rr.doc, result) : []).filter(
+      (o) => o.path.length || cfg.params.some((p) => p.name === o.param && p.value === o.value),
     ),
   );
+  /** Those of this sheet's own params, whose fields carry the message. */
+  const outsideFields = $derived(
+    new Map(toCorrect.flatMap((o) => (o.path.length ? [] : [[o.param, o] as const]))),
+  );
+  /** Whether a field says why this item failed: a transistor that reads the value typed there. */
+  const saidAtField = (f: ItemRef & { cause: Cause }): boolean => {
+    const { cause } = f;
+    if (f.kind !== 'device' || cause.kind !== 'outside-table') return false;
+    const device = f.path.join(PATH_SEP);
+    return [...outsideFields.values()].some(
+      (o) => o.quantity === cause.data.quantity && o.reads.some((x) => x.device === device),
+    );
+  };
+  /** Whether the fields say all of why a check gives no number: every transistor that it waits on
+   *  reads a value typed there. `id` is the key of the check in the tree, `in.region` for a block. */
+  const checkSaidAtField = (id: string): boolean => {
+    const path = id.split(PATH_SEP);
+    const items = result?.items;
+    const item = itemAt(items, {
+      kind: 'requirement',
+      path: path.slice(0, -1),
+      name: path.at(-1)!,
+    });
+    return (
+      item?.status === 'withheld' &&
+      item.on.every((o) => {
+        const by = o.frame === undefined ? itemAt(items, o) : undefined;
+        return by?.status === 'failed' && saidAtField(by);
+      })
+    );
+  };
+  /** Whether the line under the title names every value to correct, past the first five. */
+  let everyCorrection = $state(false);
+  const CORRECTIONS = 5;
 
   // ── The verdict on screen, as the core gives it. On one condition the badge reads the reference
   // run's own verdict: the design's where it is sized, the sized design's in a corner check. The
   // word, the reason under it and every item text are the core's (VERDICT_WORDS, verdictText,
   // describe); the panel only lays them out.
   // While the numbers wait for a length they are not the design's, so there is no verdict.
+  const verdictHere = $derived(holding ? result?.sizedVerdict : result?.verdict);
+  /** Whether the fields say all of why the verdict is undetermined. */
+  const verdictSaidAtField = $derived(
+    !!verdictHere?.failed.length &&
+      verdictHere.failed.every((f) => f.end === undefined && saidAtField(f)),
+  );
   const shownVerdict = $derived.by((): Verdict<DesignVerdict | SizedVerdict> | undefined =>
-    multi || !result || waiting ? undefined : holding ? result.sizedVerdict : result.verdict,
+    multi || waiting ? undefined : verdictHere,
   );
   /** An item of a list by its reference. */
   const itemAt = (items: readonly Item[] | undefined, ref: ItemRef): Item | undefined =>
@@ -1301,6 +1338,11 @@
     ];
     return `Not calculated, because no ${andWords(names)} was found.`;
   };
+  /** Why a check gives no number, as its row says it; undefined where the fields say it all. */
+  const noNumberText = (r: CheckResult): string | undefined =>
+    r.status !== 'na' || !r.detail || checkSaidAtField(r.id)
+      ? undefined
+      : (noLengthFor(r.id) ?? r.detail);
   /** Each length of the sheet that can be given to the search, with the devices that have it. */
   const findable = $derived(findableLengths(rr.doc));
   /** What is said of a length in the words under it while it has no answer that belongs to the
@@ -1321,7 +1363,12 @@
         [{ kind: 'text', text: `${unfoundText}.` }],
         ...(unfound.none.why === 'no-answer' ? (unfound.none.by.reason ?? []) : []),
       ];
-    return reasonOf(promptedVerdict(shownVerdict), result?.items, result?.rangeEnds);
+    const v = promptedVerdict(shownVerdict);
+    return reasonOf(
+      v && { ...v, failed: v.failed.filter((f) => f.end !== undefined || !saidAtField(f)) },
+      result?.items,
+      result?.rangeEnds,
+    );
   });
   /** The run on screen when it started and did not complete: its values are partial. */
   const partialRun = $derived(
@@ -1447,8 +1494,8 @@
     name: '',
   });
   /** Brings the row an item text names into view, and marks it for a moment. The tab and the
-   *  column that hold the row open first. */
-  async function goToItem(e: MouseEvent, ref: ItemRef): Promise<void> {
+   *  column that hold the row open first. With `field`, the row's field takes the keyboard focus. */
+  async function goToItem(e: MouseEvent, ref: ItemRef, field = false): Promise<void> {
     const row = (e.currentTarget as HTMLElement)
       .closest('.sheet')
       ?.querySelector<HTMLElement>(`[data-item="${CSS.escape(itemKey(ref))}"]`);
@@ -1465,6 +1512,7 @@
     row.classList.remove('sflash');
     void row.offsetWidth;
     row.classList.add('sflash');
+    if (field) row.querySelector('input')?.focus({ preventScroll: true });
   }
 
   // ── What the header may say. The verdict where the design was sized is one answer, and the count
@@ -3545,7 +3593,7 @@
 
 {#snippet paramRow(p: SheetVar)}
   {@const key = `param:${p.name}`}
-  {@const out = engineSolved(p) ? undefined : outsideMarks.get(p.name)}
+  {@const out = outsideFields.get(p.name)}
   <!-- An axis-sign selector a table sets shows the table's sign and takes no typing: the typed
        value is never what the engine reads, so the field never shows it. -->
   {@const sel = selectorOf(p.name)}
@@ -3566,11 +3614,14 @@
         : 'none'
     : notFound(p) || sel?.from === 'conflict'
       ? '—'
-      : fieldText(
-          fromTable ? sel.value : engineSolved(p) ? (result?.values[p.name] ?? p.value) : p.value,
-          p.unit,
-          p.displayUnit,
-        )}
+      : out?.meant
+        ? // The digits as typed, "0.5" and not "500 mm", because only their prefix is wrong.
+          `${p.value}`
+        : fieldText(
+            fromTable ? sel.value : engineSolved(p) ? (result?.values[p.name] ?? p.value) : p.value,
+            p.unit,
+            p.displayUnit,
+          )}
   <!-- The unit the field is read in: its display unit where it has one, spelled as a reader
        writes it beside the label (the field keeps the spelling it is typed in). -->
   {@const unitShown = shownUnit(p.unit, p.displayUnit) || undefined}
@@ -3588,7 +3639,7 @@
       class:stale={finding !== undefined}
       class:none={shown === 'none'}
       class:changed={changedParam(p)}
-      class:out={!!out}
+      class:bad={!!out}
       data-param={p.name}
       data-item={itemKey({ kind: engineSolved(p) ? 'search' : 'value', path: [], name: p.name })}
     >
@@ -3619,11 +3670,16 @@
         display={p.displayUnit}
         text={shown}
         onSet={(v) => setParam(p.name, v)}
-        class={{ solved: locked, fromtable: fromTable, out: !!out }}
+        class={{ solved: locked, fromtable: fromTable }}
         aria-label="{paramLabel(p)}{unitShown ? ` (${unitShown})` : ''}"
         readonly={locked}
         aria-readonly={locked ? 'true' : undefined}
-        aria-describedby={sel ? `${panelUid}-sel-${p.name}` : undefined}
+        aria-describedby={sel
+          ? `${panelUid}-sel-${p.name}`
+          : out
+            ? `${panelUid}-out-${p.name}`
+            : undefined}
+        aria-invalid={out ? 'true' : undefined}
         tabindex={locked ? -1 : undefined}
         title={sel ? selectorText(sel) : given ? CONTROL_HELP.foundLength : solvedHelp(p)}
         style={given || findable.has(p.name) ? undefined : `min-width: ${shown.length + 2}ch`}
@@ -3675,13 +3731,28 @@
           onchange={() => (dragging = false)}
         />
       {/if}
-      {#if out}
-        <span class="rng out vout" data-outside={p.name}
-          >! outside {out.device}'s tables: {outsideSpan(out)}</span
-        >
-      {/if}
     </div>
     <ErrorReason {mark} />
+    {#if out}
+      <!-- The one place that says what is wrong with the value. The button is there only where one
+           correction is clear, and the value changes only on a click. -->
+      <div class="rng bad scorrect" data-outside={p.name}>
+        <span id="{panelUid}-out-{p.name}" role="alert">{@html outsideText(out, p)}</span>
+        {#if out.meant}
+          {@const { value, text } = out.meant}
+          <button
+            type="button"
+            class="btn"
+            data-use-meant={p.name}
+            onclick={(e) => {
+              // The button goes with the message, so the field takes the keyboard focus.
+              e.currentTarget.closest('.sfield')?.querySelector('input')?.focus();
+              setParam(p.name, value);
+            }}>use {text}</button
+          >
+        {/if}
+      </div>
+    {/if}
     {#if engineSolved(p)}
       {@const r = searchOf(p.name)}
       {@const search = itemAt(result?.items, { kind: 'search', path: [], name: p.name })}
@@ -3751,9 +3822,9 @@
                 : `${opened.has(`length:${p.name}`) ? '▾' : '▸'} why`}</button
           >{/if}</span
       >
-    {:else if isSweepable(p)}
+    {:else if isSweepable(p) && !out}
       {#if p.value < p.min || p.value > p.max}
-        <span class="rng out vout" data-sweep-outside={p.name}
+        <span class="rng out" data-sweep-outside={p.name}
           >{paramLabel(p)} = {valueText(p.value, p.unit, p.displayUnit)} lies outside its sweep range
           {sweepSpan(p)}</span
         >
@@ -3876,9 +3947,7 @@
   {#if w}worst {within?.margin ?? checkMarginText(w)} at {worstAt(
       w.key,
       w.rangeEnd,
-    )}{@render withinNote(within, r.id)}{:else if r.status === 'na' && r.detail}{noLengthFor(
-      r.id,
-    ) ?? r.detail}{/if}
+    )}{@render withinNote(within, r.id)}{:else}{noNumberText(r)}{/if}
 {/snippet}
 
 <!-- The input range: a row of the checks table that is a result, so it has no part in the verdict. Its
@@ -4026,6 +4095,32 @@
     />{#if m.critical}{` ${marks.within?.margin ?? checkMarginText(m.fails)}`}{/if}{:else}{VERDICT_WORDS[
       'not-calculated'
     ]}{/if}{#if at}{` at ${at}`}{/if}{#if !m.critical}, advisory{/if}
+{/snippet}
+<!-- The typed values that lie outside their tables, each a link to its field, or to the card of the
+     block that holds it. More than six are the first five and the count of the rest. -->
+{#snippet corrections()}
+  {@const all = everyCorrection || toCorrect.length <= CORRECTIONS + 1}
+  <span data-to-correct
+    >{` · ${toCorrect.length} to correct: `}{#each all ? toCorrect : toCorrect.slice(0, CORRECTIONS) as o, k (k)}{@const ref: ItemRef =
+        o.path.length
+          ? { kind: 'sheet', path: o.path, name: '' }
+          : { kind: 'value', path: [], name: o.param }}{k
+        ? ' · '
+        : ''}<button
+        type="button"
+        class="iref"
+        data-ref={itemKey(ref)}
+        onclick={(e) => goToItem(e, ref, !o.path.length)}
+        >{o.path.length
+          ? `${o.param} in ${o.path.join(PATH_SEP)}`
+          : paramLabelOf(cfg, o.param)}</button
+      >{/each}{#if !all}&nbsp;· <button
+        type="button"
+        class="iref"
+        data-more-to-correct
+        onclick={() => (everyCorrection = true)}>{toCorrect.length - CORRECTIONS} more</button
+      >{/if}</span
+  >
 {/snippet}
 <!-- What a corner chip gives of its miss. The design's own point gives the values of a width that is
      too small, and every other corner only its name. -->
@@ -4705,9 +4800,11 @@
                     ? ` at ${inLine(condText(agg.base))}`
                     : ''}</span
               >
-              {@render lineValues()}{:else}<b class="vw {wordClass(v)}"
-                >{capital(VERDICT_WORDS[v ?? 'not-calculated'])}</b
-              >{multiLead}.{/if}
+              {@render lineValues()}{#if toCorrect.length}{@render corrections()}{/if}{:else}<b
+                class="vw {wordClass(v)}">{capital(VERDICT_WORDS[v ?? 'not-calculated'])}</b
+              >{#if toCorrect.length}{agg.base
+                  ? ` at ${condText(agg.base)}`
+                  : ''}{@render corrections()}{:else}{multiLead}.{/if}{/if}
             {#if unfoundText}<span class="sl">{capital(unfoundText)}.</span>{/if}
             {#if v === 'feasible'}{@render openCornerLines()}{/if}
             {@render outdated()}
@@ -4718,7 +4815,11 @@
           {@const byValues = valued(v)}
           {@const told = v === 'non-compliant' && byValues}
           {@const [lead, rest] = (
-            told ? [[], reasonLines.filter((l) => !saidByLine(l))] : splitLead(reasonLines)
+            told
+              ? [[], reasonLines.filter((l) => !saidByLine(l))]
+              : toCorrect.length
+                ? [[], reasonLines]
+                : splitLead(reasonLines)
           ).map((ls, i) => ls.map((l, k) => markLine(l, shownPoint, `verdict:${i}.${k}`)))}
           <!-- The verdict word and the condition lead once; the values, or the engine's reason,
                follow. -->
@@ -4728,9 +4829,9 @@
                   >{capital(VERDICT_WORDS[v ?? 'not-calculated'])}</b
                 >{/snippet}
               {#if byValues}<span class="lv">{@render word()}{inLine(verdictStamp)}</span>
-                {@render lineValues()}
+                {@render lineValues()}{#if toCorrect.length}{@render corrections()}{/if}
                 {#each lead as l, k (k)}<span class="sl">{@render line(l)}</span
-                  >{/each}{:else}{@render word()}{verdictStamp}{#if lead.length}:
+                  >{/each}{:else}{@render word()}{verdictStamp}{#if toCorrect.length}{@render corrections()}{:else if lead.length}:
                   {#each lead as l, k (k)}<span class="sl">{@render line(l)}</span
                     >{/each}{:else}.{/if}{/if}
               {#if v === 'feasible' || v === 'compliant'}{@render openCornerLines()}{/if}
@@ -4741,7 +4842,7 @@
               />{/each}
             <!-- Everything past the lead — the search steps, a run that did not complete — is one
                click away, so the verdict stays a few lines and the controls follow it. -->
-            {#if rest.length || (partialRun && !unfound)}
+            {#if rest.length || (partialRun && !unfound && !toCorrect.length)}
               <details class="swhy srest" data-why>
                 <summary>why</summary>
                 {#each rest as l, k (k)}<p>{@render line(l)}</p>
@@ -5313,7 +5414,7 @@
                         >
                           <td role={ROLE.cell} class="name rsub" colspan="5"
                             ><span class="m req rrel">{@render relation(r)}</span
-                            >{#if w || (r.status === 'na' && r.detail)}<span
+                            >{#if w || noNumberText(r)}<span
                                 class="rsworst"
                                 class:neg={worstFails}
                                 title={worstByCheck ? CONTROL_HELP.worstAt : undefined}
@@ -5373,7 +5474,8 @@
               {@const dline =
                 !dpt || waiting || unfound || passes(dpt)
                   ? undefined
-                  : (reasonLines[0] ?? pointLines(refRun!, dpt)[0])}
+                  : (reasonLines[0] ??
+                    (verdictSaidAtField ? undefined : pointLines(refRun!, dpt)[0]))}
               {@const dmiss = missAt(refRun, dpt)}
               <!-- An advisory target never decides a corner's verdict, but one that is missed there is
                  said beside it, with the mark of a miss, so "compliant" never hides it. -->
@@ -6887,9 +6989,14 @@
     width: 6.5rem;
     font-size: var(--row);
   }
-  /* A typed value outside the table that reads it names the range the table holds, under it. */
-  .vout {
-    flex-basis: 100%;
+  /* What is wrong with a typed value, with its correction, in the full width of the row. */
+  .scorrect {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s-1) var(--s-2);
+    margin: var(--s-1) 0;
+    white-space: normal;
   }
   .svar :global(.num.solved) {
     cursor: default;

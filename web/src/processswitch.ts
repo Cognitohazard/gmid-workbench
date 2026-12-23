@@ -17,8 +17,8 @@
 // in the other, matches the value the designer picks, and that pick is remembered with the device
 // picks. A condition with no match is left: a block that reads it is undetermined there.
 //
-// Typed values are never changed. One the new tables do not reach is listed before the switch
-// and marked on its field after it (`outsideValues`).
+// Typed values are never changed. One the new tables do not reach is listed before the switch and
+// in the banner after it (`outsideValues`). Its field then shows what the run on those tables found.
 
 import {
   axisSpan,

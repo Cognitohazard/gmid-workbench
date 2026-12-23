@@ -6,7 +6,7 @@ import type { AxisGap, LevelRefusal, NetlistAbout, OutsideTable, PlacementFault 
 import { OP_SELECTORS } from '../device';
 import { BASE_QUANTITIES, DERIVED_QUANTITIES } from '../namespace';
 import { UNIT_SPACE, andList, withMinus } from '../units';
-import { apartText, checkMarginText, quantityText, sideText } from './quantity';
+import { apartText, checkMarginText, meantLength, quantityText, sideText } from './quantity';
 
 export {
   checkMarginText,
@@ -2492,7 +2492,13 @@ function outsideTableText(d: OutsideTableData, ref?: ItemRef): Line[] {
       ? t`${part} asks for a ${w.one} ${past.by} ${past.side} the ${past.end} end of the table.`
       : t`${part} asks for a ${w.one} of ${askedText(d)}.`,
     t`The table holds ${w.many} ${spanText(lo, hi, w.unit)}.`,
-    ...(setter ? [advice(t`Change ${setter}, or load a table that holds this ${w.one}.`)] : []),
+    ...(setter
+      ? [
+          advice(
+            meantLine(d, path) ?? t`Change ${setter}, or load a table that holds this ${w.one}.`,
+          ),
+        ]
+      : []),
   ];
 }
 
@@ -2500,11 +2506,19 @@ function outsideTableText(d: OutsideTableData, ref?: ItemRef): Line[] {
  *  voltages of the nodes that do. */
 const setterText = (d: OutsideTableData, path: readonly string[]): Line | undefined =>
   d.setBy
-    ? inBlock(d.setBy, path)
+    ? path.length < (d.setAbove ?? 0)
+      ? t`${nm(d.setBy)} in a parent sheet`
+      : inBlock(d.setBy, path.slice(0, path.length - (d.setAbove ?? 0)))
     : d.nodes?.reduce<Line>(
         (said, w, i) => t`${said}${i ? ' or' : 'the voltage'} of node ${nm(w)}`,
         [],
       );
+
+/** What to change where the designer typed a length without its prefix (meantLength). */
+function meantLine(d: OutsideTableData, path: readonly string[]): Line | undefined {
+  const meant = d.setBy && d.quantity === 'l' ? meantLength(d.asked, d.held) : undefined;
+  return meant && t`Change ${setterText(d, path) ?? []} to ${meant.text}.`;
+}
 
 /** What a check requires, by its operator; an operator no entry lists is quoted as written. */
 export const requires = (op: string): Line =>
@@ -2856,6 +2870,8 @@ function outsideFix(d: OutsideTableData, ref?: ItemRef): Line {
   const past = pastEnd(d);
   const holds = past ? `a ${w.one} ${past.side} ${past.at}` : `a ${w.one} of ${askedText(d)}`;
   const setter = setterText(d, path);
+  const meant = meantLine(d, path);
+  if (meant) return meant;
   return setter
     ? t`Change ${setter}, or load a table of ${part} that holds ${holds}.`
     : t`Load a table of ${part} that holds ${holds}.`;

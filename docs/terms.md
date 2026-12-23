@@ -557,6 +557,13 @@ A tainted node is a node whose voltage follows from a statement on a block of th
 close. The report of the wiring check gives no voltage for it. See
 [What the check reports](sheet-format.md#what-the-check-reports).
 
+## To correct
+
+A value to correct is a value that you typed and that lies outside the table of a transistor that
+reads it, for example a length of 0.5 m. The line under the title counts these values as
+`to correct`, and the message at each field gives the range of the table. A script reads them from
+`typedOutside`. See [A read beyond the table](sheet-format.md#a-read-beyond-the-table).
+
 ## Undetermined
 
 Undetermined is a verdict of a design and of a sized design. It is defined in

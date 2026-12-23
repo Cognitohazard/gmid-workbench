@@ -371,7 +371,7 @@ export class Report {
   }
 
   /** What a transistor that is not sized follows from. One read beyond its table, or that waits on
-   *  itself, is its own failure. */
+   *  itself, is its own failure, whatever else has no number yet. */
   private originOfDevice(level: CircuitLevel): Origin | undefined {
     const { path } = level;
     const report = this.pass.sized.get(path)?.report;
@@ -379,10 +379,10 @@ export class Report {
     const gate = this.on.gates.withheld.get(`d:${path}W`);
     if (gate) return gate;
     if (!report || report.ok) return undefined;
+    if (report.outside?.length) return { level: path, name: OWN_DEVICE };
     const above = this.notGiven(level);
     if (above) return above;
     if (this.saysNothingMore(level)) return { level: path, name: STRUCTURE };
-    if (report.outside?.length) return { level: path, name: OWN_DEVICE };
     const stated = report.given === undefined ? undefined : this.statement(path, report.given);
     return stated && this.originOfReading(stated);
   }
@@ -684,8 +684,9 @@ export class Report {
   /** The findings about the transistor of a level: why it is not sized, or what the sizing notes. */
   private deviceFindings(level: CircuitLevel, say: Say): void {
     const sized = this.pass.sized.get(level.path);
-    if (!sized || (!sized.report.ok && this.notGiven(level))) return;
+    if (!sized) return;
     const { report, notes = [] } = sized;
+    if (!report.ok && !report.outside?.length && this.notGiven(level)) return;
     if (report.ok) {
       for (const w of level.names?.notes ?? []) say(w);
       for (const message of notes)
@@ -720,10 +721,11 @@ export class Report {
 
   /** The values that the parent of a level sets for it and that give no number, but where one waits on
    *  the level itself: the level then has a failure of its own. A transistor that is sized needs none
-   *  of them. */
+   *  of them, and one read beyond its table fails without them. */
   private missingFor(level: CircuitLevel): readonly NoValue[] {
     const { parent, member, path } = level;
-    const none = parent && member && !this.isSized(level) ? this.noValueIn(parent, member) : [];
+    const settled = this.isSized(level) || !!this.pass.sized.get(path)?.report.outside?.length;
+    const none = parent && member && !settled ? this.noValueIn(parent, member) : [];
     return none.filter(({ reading }) => {
       const from = reading && this.originOfReading(reading);
       return !from || (from !== ITSELF && !from.level.startsWith(path));
