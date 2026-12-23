@@ -11,6 +11,7 @@
 // checks (tablecheck.ts). Anything that reads itself, or a solved value of a block, is not
 // shown. "Not shown" is never evidence that the relation is not monotonic.
 
+import { namesOf } from '../expr';
 import {
   expressionDirection,
   type Direction,
@@ -28,7 +29,7 @@ import { CONSTANTS } from '../constants';
 import type { DeviceTable } from '../types';
 import { DEVICE_NAMES, sheetScalars, type SizingReport } from './types';
 import type { TransistorLine } from './lines';
-import { identifiersOf, type StructureRelation, type StructureUnknown } from './structure';
+import { type StructureRelation, type StructureUnknown } from './structure';
 
 /** Why a search's relation is not shown to move one way, or why a search is not a proof although
  *  it is. Each carries what a sentence about it needs. */
@@ -264,7 +265,7 @@ export function walkRelation(inp: WalkInput): WalkResult {
     const endOf = (n: string, e: 0 | 1): number => valueIn(level.values[e], n);
     const names: Record<string, { dir: Direction<ProofReason>; ends: [number, number] }> = {};
     const scalars = level.table ? sheetScalars(level.table.meta) : {};
-    for (const n of identifiersOf(rel.expr)) {
+    for (const n of namesOf(rel.expr)) {
       const bound = rel.binds?.[n];
       const ends: [number, number] = [endOf(n, 0), endOf(n, 1)];
       // A name the graph does not bind is constant only where the engine reads it so: a constant,

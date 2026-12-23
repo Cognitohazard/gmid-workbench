@@ -460,6 +460,13 @@ needs to know:
   exactly (`l`, not `L`) and every swept axis; a script that left `vds` out, or wrote an axis in
   capitals, now gets a `LookupError` instead of a reading at the table's first node. A coordinate
   off the table is still read at the edge, and now `clamped` and `warnings` say so.
+- **Questions about what a sheet's values depend on have new names.** `typedVoltages(doc)` replaces
+  `dcInputs(doc)`. It lists the voltages classed `assumed`, and those with no class, each with every
+  transistor that they feed. `exprProvenance(doc, level, expr)` replaces `exprRoots`, and an entry of
+  its `cycles` no longer has `closed`, because only a loop that no search closes is listed. The
+  function `solvedReads` is gone. Read the field `solvedReads` of `devicePropertySensitivities`.
+- **One function lists the names in an expression.** `namesOf(expr)` replaces `identifiersOf` and
+  `expressionReads`.
 - **The loader is in the core.** `sanitizeSheet` moved from the web app to the core; a check with
   no id is named `check-<n>` by default.
 

@@ -6,18 +6,20 @@
 // A quantity with no number gives none to what reads it. What stood in the way is read afterwards,
 // from the same order (report.ts). Pure; zero DOM.
 
+import { namesOf } from '../expr';
 import { compileExpr, DERIVED_FORMS } from '../derive';
 import { BINDABLE } from '../device';
 import type { CompiledExpr } from '../types';
 import type { Circuit, CircuitLevel } from './circuit';
-import { solvedRelation } from './lines';
+import { namesProvided, solvedRelation, type Member } from './lines';
 import { NUMERIC_LITERAL } from './scalar';
 import {
-  identifiersOf,
   tarjan,
   widthInvariant,
   type CircuitGraph,
   type StructureRelation,
+  type NameMeaning,
+  type SheetTree,
 } from './structure';
 import {
   onLoop,
@@ -27,7 +29,7 @@ import {
   type Sized,
   type Stated,
 } from './transistor';
-import { isConstantName, joinProvide } from './types';
+import { isConstantName } from './types';
 
 // ---------------------------------------------------------------------------------------------
 // The order
@@ -147,7 +149,7 @@ function makeOrder({ graph, levels }: Circuit): Order {
     const scalars = new Map<string, { level: string; name: string }>();
     const unplaced: string[] = [];
     // The name of a constant stands for the quantity of the sheet that has that name, where one has.
-    const names = identifiersOf(src);
+    const names = namesOf(src);
     const from = { src, level: x.at ?? x.level, names, cells, scalars, unplaced };
     if (NUMERIC_LITERAL.test(src) && Number.isFinite(Number(src)))
       return { ...from, literal: Number(src) };
@@ -421,6 +423,61 @@ export function missingBehind(pass: Pass, readings: readonly Reading[]): Missing
   return { cells, unsized };
 }
 
+/** The names that a level reads, each with what it stands for: the scalars of its table, its params,
+ *  what its blocks provide, the quantities of its transistor and its equations. */
+function scopeOf({ tree }: Circuit, level: CircuitLevel): ReadonlyMap<string, NameMeaning> {
+  let known = SCOPES.get(tree);
+  if (!known) SCOPES.set(tree, (known = new Map()));
+  let scope = known.get(level.path);
+  if (!scope) {
+    const names = [
+      ...Object.keys(level.scalars),
+      ...level.place.params.map((p) => p.name),
+      ...level.below.flatMap((b) => namesProvided(b.member as Member)),
+      ...(level.names?.gives ?? []),
+      ...[...(level.names?.columns.values() ?? [])].flatMap((n) => n ?? []),
+      ...level.place.equations.map((e) => e.name),
+    ];
+    scope = new Map(names.map((n) => [n, tree.meaning(n, level.path)]));
+    known.set(level.path, scope);
+  }
+  return scope;
+}
+const SCOPES = new WeakMap<SheetTree, Map<string, ReadonlyMap<string, NameMeaning>>>();
+
+const VALUES = new WeakMap<Pass, Map<string, Readonly<Record<string, number>>>>();
+
+/** The numbers of one level by the names its sheet reads them by. A name whose meaning has no number
+ *  is not here. */
+export function valuesAt(pass: Pass, path: string): Readonly<Record<string, number>> {
+  let known = VALUES.get(pass);
+  if (!known) VALUES.set(pass, (known = new Map()));
+  let out = known.get(path);
+  if (out) return out;
+  const level = pass.of.circuit.levels.get(path);
+  const entries = [...(level ? scopeOf(pass.of.circuit, level) : [])].flatMap(([name, m]) => {
+    const v = meant(pass, m);
+    return v === undefined || (m.at.path !== path && !Number.isFinite(v)) ? [] : [[name, v]];
+  });
+  known.set(path, (out = Object.fromEntries(entries) as Record<string, number>));
+  return out;
+}
+
+/** The number that a name stands for. */
+function meant({ of, values, sized, points }: Pass, m: NameMeaning): number | undefined {
+  const { kind, name } = m;
+  const { path } = m.at;
+  const at = (id: string): number | undefined => values[of.order.cell.get(id) as number];
+  if (kind === 'param' || kind === 'equation') return at(`${kind[0]}:${path}${name}`);
+  const level = of.circuit.levels.get(path);
+  const size = sized.get(path)?.quantities;
+  return (
+    own(size, name) ??
+    own(points.get(path)?.quantities, name) ??
+    (level && (size ? own(level.scalars, name) : unsized(name, level, (k) => at(`s:${path}${k}`))))
+  );
+}
+
 /** What a name of a transistor that is not sized still stands for: the param of that name that its
  *  line states the quantity by, or the scalar of the table. */
 function unsized(name: string, level: CircuitLevel, stated: Stated): number | undefined {
@@ -428,44 +485,6 @@ function unsized(name: string, level: CircuitLevel, stated: Stated): number | un
   return from === name && level.place.params.some((p) => p.name === name)
     ? stated(name)
     : own(level.scalars, name);
-}
-
-const VALUES = new WeakMap<Pass, Map<string, Readonly<Record<string, number>>>>();
-
-/** The numbers of one level by the names its sheet reads them by: the scalars of its table, its
- *  params, what its blocks provide, the quantities of its transistor and its equations. Where two of
- *  them have one name, the later one is what the name means, also where it has no number. */
-export function valuesAt(pass: Pass, path: string): Readonly<Record<string, number>> {
-  let known = VALUES.get(pass);
-  if (!known) VALUES.set(pass, (known = new Map()));
-  const hit = known.get(path);
-  if (hit) return hit;
-  const level = pass.of.circuit.levels.get(path);
-  const out: Record<string, number> = {};
-  known.set(path, out);
-  if (!level) return out;
-  const { cell } = pass.of.order;
-  const at = (id: string): number | undefined => pass.values[cell.get(id) as number];
-  const put = (name: string, v: number | undefined): void => {
-    if (v === undefined) delete out[name];
-    else out[name] = v;
-  };
-  Object.assign(out, level.scalars);
-  for (const p of level.place.params) put(p.name, at(`p:${path}${p.name}`));
-  for (const b of level.below) {
-    const inner = valuesAt(pass, b.path);
-    for (const key of b.place.provides)
-      if (Number.isFinite(own(inner, key))) out[joinProvide(b.member!.name, key)] = inner[key];
-  }
-  const sized = pass.sized.get(path)?.quantities;
-  const read = { ...pass.points.get(path)?.quantities, ...sized };
-  Object.assign(out, read);
-  const stated: Stated = (k) => at(`s:${path}${k}`);
-  if (!sized)
-    for (const n of level.names?.gives ?? [])
-      if (!Object.hasOwn(read, n)) put(n, unsized(n, level, stated));
-  for (const e of level.place.equations) put(e.name, at(`e:${path}${e.name}`));
-  return out;
 }
 
 const finite = (v: number | undefined): number | undefined =>

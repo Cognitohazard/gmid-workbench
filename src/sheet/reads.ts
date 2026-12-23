@@ -2,34 +2,25 @@
 // element values and solved relations, each as a message names it. A fact about a table, such as an
 // assumed temperature, is said once with the parts of the sheet that rest on it.
 
+import { treeOf, type Level, type NameMeaning, type SheetTree } from './structure';
 import { readsNoted, type NotedFigures, type ReaderNote } from '../derive';
 import type { QAWarning } from '../types';
-import {
-  belowOf,
-  isLine,
-  membersOf,
-  placeOf,
-  solvedRelation,
-  type LinedSheet,
-  type TransistorLine,
-} from './lines';
-import {
-  OWN_DEVICE,
-  blockMessage,
-  childPath,
-  namesOf,
-  splitProvide,
-  type SizingReport,
-  type TreeSizings,
-} from './types';
+import { isLine, membersOf, solvedRelation, type LinedSheet } from './lines';
+import { OWN_DEVICE, blockMessage, type TreeSizings, PATH_SEP } from './types';
 
 /** The entries of a value that is a plain object; none where it is anything else. */
 const entriesOf = (v: unknown): [string, unknown][] =>
   typeof v === 'object' && v !== null && !Array.isArray(v) ? Object.entries(v) : [];
 
-/** Every part of one sheet's own math that reads a name `reads` accepts, in document order. */
-export function readersOf(doc: LinedSheet, reads: (name: string) => boolean): string[] {
-  const hit = (expr: unknown): boolean => namesOf(expr).some(reads);
+/** Every part of the math that one sheet of a tree writes that reads a name of a meaning that `reads`
+ *  accepts, in document order. */
+export function readersOf(
+  tree: SheetTree,
+  { at: doc, path }: Level,
+  reads: (meaning: NameMeaning) => boolean,
+): string[] {
+  if (isLine(doc)) return [];
+  const hit = (expr: unknown): boolean => [...tree.meanings(expr, path).values()].some(reads);
   const out: string[] = [];
   for (const e of doc.equations) if (hit(e.expr)) out.push(`equation "${e.name}"`);
   for (const c of doc.checks) if (hit(c.lhs) || hit(c.rhs)) out.push(`check "${c.id}"`);
@@ -62,47 +53,35 @@ export function readerWarnings(sheet: LinedSheet, res: TreeSizings): QAWarning[]
     string,
     { table: string; said: ReaderNote; readers: string[]; location: string }
   >();
-  /** Adds what `readers` finds for each note of the table a device was sized on. */
-  const say = (
-    sizing: SizingReport | undefined,
-    path: string,
-    readers: (about: NotedFigures) => readonly string[],
-  ): void => {
-    if (!sizing?.readerNotes) return;
-    const { table, notes } = sizing.readerNotes;
+  const tree = treeOf(sheet);
+  const sizings = ({ parent, member }: Level): TreeSizings | undefined =>
+    parent ? sizings(parent)?.blocks?.find((b) => b.name === member?.name) : res;
+  for (const lv of tree.levels.values()) {
+    const { table, notes } = sizings(lv)?.sizing?.readerNotes ?? { table: '', notes: [] };
     for (const said of notes) {
-      const names = readers(said.about);
-      if (!names.length) continue;
-      const key = `${said.about} ${table}`;
-      const entry = found.get(key) ?? { table, said, readers: [], location: path || OWN_DEVICE };
-      entry.readers.push(...names.map((r) => (path ? blockMessage(path, r) : r)));
-      found.set(key, entry);
+      const { about } = said;
+      const noted = (m: NameMeaning): boolean =>
+        m.kind === 'device' && m.at === lv && readsNoted(about, m.name);
+      const say = (from: Level, readers: readonly string[]): void => {
+        if (!readers.length) return;
+        const path = from.path.slice(0, -PATH_SEP.length);
+        const key = `${about} ${table}`;
+        const entry = found.get(key) ?? { table, said, readers: [], location: path || OWN_DEVICE };
+        entry.readers.push(...readers.map((r) => (path ? blockMessage(path, r) : r)));
+        found.set(key, entry);
+      };
+      // The sheets above it that read a name which it provides, then its own sheet.
+      const readBy = (at: Level): void => {
+        if (at.parent) readBy(at.parent);
+        const own = at === lv && lv.line?.states.ft && readsNoted(about, 'ft');
+        say(at, [
+          ...(own ? ['the fT the device is sized for'] : []),
+          ...readersOf(tree, at, noted),
+        ]);
+      };
+      readBy(lv);
     }
-  };
-  const visit = (at: LinedSheet | TransistorLine, ran: TreeSizings, path: string): void => {
-    say(ran.sizing, path, (about) => [
-      ...(placeOf(at).line?.states.ft && readsNoted(about, 'ft')
-        ? ['the fT the device is sized for']
-        : []),
-      ...(isLine(at) ? [] : readersOf(at, (name) => ofDevice(at, about, name))),
-    ]);
-    if (isLine(at)) return;
-    const members = new Map(membersOf(at).map((m) => [m.name, m]));
-    for (const child of ran.blocks ?? []) {
-      const member = members.get(child.name);
-      const below = member && belowOf(member);
-      if (!below) continue;
-      // What this sheet reads through a name that the member provides.
-      say(child.sizing, path, (about) =>
-        readersOf(at, (name) => {
-          const [from, key] = splitProvide(name) ?? [];
-          return from === child.name && key !== undefined && ofDevice(below, about, key);
-        }),
-      );
-      visit(below, child, childPath(path, child.name));
-    }
-  };
-  visit(sheet, res, '');
+  }
   return [...found.values()].map(({ table, said, readers, location }) => ({
     rule: RULE[said.about],
     severity: 'warning',
@@ -111,8 +90,3 @@ export function readerWarnings(sheet: LinedSheet, res: TreeSizings): QAWarning[]
     symbol: table,
   }));
 }
-
-/** Whether a name read in `at` is a noted figure of its transistor. An equation takes the place of
- *  the device quantity of its name. */
-const ofDevice = (at: LinedSheet | TransistorLine, about: NotedFigures, name: string): boolean =>
-  readsNoted(about, name) && !placeOf(at).equations.some((e) => e.name === name);

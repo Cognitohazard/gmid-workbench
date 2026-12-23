@@ -346,6 +346,37 @@ describe('the device-property view on a composed sheet', () => {
     expect(view.solvedReads).toEqual(['L']);
     expect(view.refused.map((x) => x.name)).toContain('L');
   });
+
+  it('marks a value solved in a block that is given a small-signal property', () => {
+    // The parent gives the block its own gm, and the block solves a current for it.
+    const doc: SheetDoc = {
+      ...reader(),
+      blocks: [
+        {
+          name: 'bias',
+          params: { g: 'gm' },
+          doc: {
+            title: 'bias',
+            polarity: 'n',
+            params: [
+              { name: 'g', value: 1e-4, unit: 'S' },
+              {
+                name: 'I_b',
+                value: 1e-5,
+                unit: 'A',
+                min: 1e-6,
+                max: 1e-3,
+                designConstraint: { lhs: 'I_b^2', rhs: '(g/10)^2' },
+              },
+            ],
+            equations: [],
+            checks: [],
+          },
+        },
+      ],
+    };
+    expect(devicePropertySensitivities(doc, dev).solvedReads).toEqual(['bias.I_b']);
+  });
 });
 
 describe('the device-property view, said where it does not apply', () => {

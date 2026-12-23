@@ -106,7 +106,7 @@ import {
   SWEEP_POINTS,
   bindingCheck,
   clampMargin,
-  dcInputs,
+  typedVoltages,
   headroomOver,
   limitingCheck,
   marginOf,
@@ -948,7 +948,7 @@ function prepareRun(doc: SheetDoc, refs?: SheetRefIndex): PreparedRun {
     ...(errors.length
       ? { items: withFindings([], errors, resolved.doc, 'validation', { uncovered: true }) }
       : {}),
-    assumptions: dcInputs(resolved.doc).assumed,
+    assumptions: typedVoltages(resolved.doc).assumed,
     // The tree is already resolved, so this walk adds no warnings of its own.
     bindings: blockers.length ? [] : namedBindings(resolved.doc).bindings,
   };

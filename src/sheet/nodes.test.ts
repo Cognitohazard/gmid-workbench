@@ -28,7 +28,6 @@ import { asRead, heldDocument } from './lines.fixtures';
 import { REFS, sheet, table as libraryTable, twoWayVgs } from './library.fixtures';
 import {
   configEligibility,
-  dcInputs,
   exprProvenance,
   levelEligibility,
   resolveSheetRefs,
@@ -1533,7 +1532,7 @@ describe('levels eligibility and the provenance of one expression', () => {
     expect(levelEligibility(doc, '', '1.8')).toEqual({ kind: 'imposed' });
   });
 
-  it('tells VDD from a device quantity a parent connects in, although dcInputs reads the same roots', () => {
+  it('tells VDD from a device quantity a parent connects in, although both rest on VDD', () => {
     // A producer sized at VDD publishes its vgs; a child's `bias` param is wired to VDD in one
     // document and to producer__vgs in the other. Both rest on VDD alone, but the second crosses a
     // device on the way, which no imposed level may.
@@ -1547,7 +1546,8 @@ describe('levels eligibility and the provenance of one expression', () => {
       });
     const a = parent('VDD');
     const b = parent('producer__vgs');
-    expect(dcInputs(a).independent).toEqual(dcInputs(b).independent);
+    for (const d of [a, b])
+      expect(exprProvenance(d, 'c', 'bias').roots.independent).toEqual(['VDD']);
     expect(exprProvenance(a, 'c', 'bias').crossings.device).toEqual([]);
     expect(exprProvenance(b, 'c', 'bias').crossings.device).toEqual(['producer']);
     expect(levelEligibility(b, 'c', 'bias').kind).toBe('refused');
@@ -1888,7 +1888,7 @@ describe('which node a solved param is the voltage of, and the nodes it sits bet
           : { ...b, params: { vd: 'VDD - V_x' } },
       ),
     };
-    const read = solvedWiring(linesOf(viaP), (chain) => (chain[0]?.name === 'p' ? signed : demo), [
+    const read = solvedWiring(linesOf(viaP), ({ path }) => (path === 'p.' ? signed : demo), [
       'V_x',
     ])!;
     expect(read.wires.get('V_x')).toEqual({
@@ -1906,9 +1906,7 @@ describe('which node a solved param is the voltage of, and the nodes it sits bet
     // A p device on a table whose vgs axis holds both signs: its voltages have no direction, so
     // nothing reached through it, and x is the level of V_x through the n device alone.
     const both = generateDemoDevice({ vgs: { min: -0.5, max: 1.8, step: 0.1 } });
-    const read = solvedWiring(linesOf(doc), (chain) => (chain[0]?.name === 'p' ? both : demo), [
-      'V_x',
-    ])!;
+    const read = solvedWiring(linesOf(doc), ({ path }) => (path === 'p.' ? both : demo), ['V_x'])!;
     expect(read.wires.get('V_x')?.wires).toEqual(['x']);
     expect(read.forms.get('x')?.length).toBeGreaterThan(0);
   });

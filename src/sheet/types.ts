@@ -32,7 +32,7 @@ import {
   namespaceUnit,
 } from '../namespace';
 import { BINDABLE } from '../device';
-import { additiveCoefficient, createEngine } from '../expr';
+import { additiveCoefficient, namesOf } from '../expr';
 import { CONSTANTS } from '../constants';
 import { UNIT_SPACE, andList, formatQuantity } from '../units';
 
@@ -54,35 +54,8 @@ export function parses(expr: string): boolean {
   }
 }
 
-/** An engine with no constants: its names are every identifier an expression reads, a constant's
- *  name included. */
-const ALL_NAMES = createEngine({});
-const ALL_NAMES_CACHE = new Map<string, readonly string[]>();
-
 /** Whether `name` is one of the named constants (constants.ts). */
 export const isConstantName = (name: string): boolean => Object.hasOwn(CONSTANTS, name);
-
-/**
- * The names an expression looks up in the sheet's scope, as the evaluator reads it: every free
- * identifier, a constant's name included. The evaluator reads the sheet's scope first and the
- * constants after it, so a sheet name that is also a constant's (a param `k`, an equation `T`)
- * is the sheet's, and a reader of the expression depends on it. A constant's name the sheet does
- * not define is the constant: a caller that resolves names says so with isConstantName rather
- * than calling it undefined. None when the expression is not a string or does not parse.
- */
-export function namesOf(expr: unknown): readonly string[] {
-  if (typeof expr !== 'string') return [];
-  let names = ALL_NAMES_CACHE.get(expr);
-  if (names === undefined) {
-    try {
-      names = ALL_NAMES.compile(expr).names;
-    } catch {
-      names = [];
-    }
-    ALL_NAMES_CACHE.set(expr, names);
-  }
-  return names;
-}
 
 /**
  * A named scalar design input. `min`/`max` bound the GUI slider only. `role`
@@ -189,7 +162,7 @@ export interface SheetVar {
    * difference is what a result sized under them is worth, which is why an assumed input is
    * listed with the result of a run (SheetResult.assumptions).
    *
-   * A third class, solved, is DERIVED and never written (see dcInputs): the param that
+   * A third class, solved, is DERIVED and never written (see classOf in depends.ts): the param that
    * carries a `designConstraint` or a `solveFor` is solved by construction — the names its relation
    * reads are not thereby solved — and authoring it is a validation error. Absence is legal for a
    * param that never reaches a device's sizing; a voltage param that does and carries no class is
@@ -1427,6 +1400,9 @@ export interface ExpressionSite {
   /** What the value is, in a sentence: `Rout`, `I_D of in`, `node out`. */
   readonly what: string;
   readonly unit: SiteUnit;
+  /** Whether it is read before the sizing of the sheet's transistor, as a statement of that
+   *  transistor and what the sheet sets for a block are. */
+  readonly beforeSizing?: true;
   /** The equation or the check that the place is, where it is one. */
   readonly equation?: SheetEquation;
   readonly check?: SheetCheck;
@@ -1468,12 +1444,12 @@ export function expressionSites(doc: SheetDoc): ExpressionSite[] {
     const p = entries(of?.params).find((q) => q.name === name);
     return p ? needed(p.unit) : { kind: 'none' };
   };
-  if (doc.givens) {
-    for (const [k, v] of Object.entries(doc.givens)) {
-      if (givenIsExpression(k) && typeof v === 'string')
-        add('givens', k, needed(namespaceUnit(k)), v);
+  const beforeSizing = true;
+  for (const [k, v] of Object.entries(doc.givens ?? {}))
+    if (givenIsExpression(k) && typeof v === 'string') {
+      const unit = needed(namespaceUnit(k));
+      out.push({ exprs: [v], location: 'givens', what: k, unit, beforeSizing });
     }
-  }
   for (const p of entries(doc.params)) {
     const relation = `relation of ${p.name}`;
     if (constrained(p))
@@ -1492,8 +1468,10 @@ export function expressionSites(doc: SheetDoc): ExpressionSite[] {
     out.push({ exprs: [lhs, rhs], location: id, what: label ?? id, unit: sides, check });
   }
   for (const u of entries(doc.blocks))
-    for (const [k, v] of Object.entries(u.params ?? {}))
-      add(u.name, `${k} of ${u.name}`, ofParam(u.doc, k), v);
+    for (const [k, v] of Object.entries(u.params ?? {})) {
+      const [what, unit] = [`${k} of ${u.name}`, ofParam(u.doc, k)];
+      out.push({ exprs: [v], location: u.name, what, unit, beforeSizing });
+    }
   for (const e of entries(doc.operatingRange))
     for (const [k, v] of Object.entries(e.set ?? {}))
       add(e.name, `${k} at ${e.name}`, ofParam(doc, k), v);
@@ -2016,8 +1994,8 @@ export interface SheetResult {
    * The params classed `assumed` whose value reaches at least one device's sizing, anywhere in
    * the tree — the levels this design was sized under rather than solved for. Qualified by block
    * path below the top sheet (`stage1.V_out`) and in document order, so the list is stable across
-   * evaluations. Empty when the sheet assumes nothing. A doc-level fact from the same walk the
-   * `sheet-dc-inputs` rule makes (see dcInputs), attached where a whole sheet is run — runSheet
+   * evaluations. Empty when the sheet assumes nothing. A doc-level fact, which the
+   * `sheet-dc-inputs` rule reads too (see typedVoltages), attached where a whole sheet is run — runSheet
    * and the condition runs — once per document rather than per evaluation. ABSENT on a bare
    * evaluateSheet result and on every inner one (a child, a solver probe, a range-end run): not
    * computed there, which is not the same as assuming nothing.

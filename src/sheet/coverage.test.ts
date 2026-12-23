@@ -25,10 +25,16 @@ import { fixTable } from '../series';
 import type { DeviceTable } from '../types';
 import { outsideMessage } from './describe';
 import { whyUnmeasured } from './eval';
-import { runSheet, evaluateSheet, sweepSheet, sheetSensitivities, validateSheet } from './index';
+import {
+  runSheet,
+  evaluateSheet,
+  resolveSheetRefs,
+  sweepSheet,
+  sheetSensitivities,
+  validateSheet,
+} from './index';
 import { heldDocument } from './lines.fixtures';
-// The closed forms, from the module the library goldens share — not the fixtures that re-export
-// them, whose import walks sheets/ off disk and builds a demo table this suite does not use.
+// The closed forms, from the module the library goldens share.
 import { gdsOf, relErr } from './library.math';
 import { outsideIn, stands, treeCheckResults } from './types';
 import type {
@@ -38,7 +44,7 @@ import type {
   SheetResult,
   SizingReport,
 } from './types';
-import { notACircuit } from './library.fixtures';
+import { REFS, notACircuit, sheet, table } from './library.fixtures';
 import { quantityText } from './quantity';
 
 /** A four-dimensional [l, vds, vsb, vgs] table — the shape a real PDK export has. The 0.05 V
@@ -1658,6 +1664,8 @@ describe('validation marks the reach of a range claim, and never repairs it', ()
     params: [
       { name: 'V_x', value: 0.6 },
       { name: 'I_c', value: 2e-5 },
+      { name: 'I_t', value: 4e-5 },
+      { name: 's', value: 0.5 },
     ],
     equations: [],
     checks: [],
@@ -1793,6 +1801,28 @@ describe('validation marks the reach of a range claim, and never repairs it', ()
     expect(notes(withK({ L: '0.5u', W: '10u', id: '20u', vds: 'V_x' }, { V_x: 'V_t' }))).toEqual(
       [],
     );
+  });
+
+  it('notes each transistor whose current moves in the calculation, and no other', () => {
+    // The current of this bias is solved, so it follows the ratio and the resistor. A sized
+    // transistor keeps its width, so nothing reads the gm/ID that sized it.
+    const doc = resolveSheetRefs(sheet('mirrors-bias/beta-multiplier-bias.json'), REFS).doc;
+    for (const name of ['K_bm', 'R_bias', 'gm_id_bm']) {
+      const value = doc.params.find((p) => p.name === name)!.value!;
+      const at = (end: string, to: number) => ({ name: end, set: { [name]: String(to) } });
+      const operatingRange = [at('same', value), at('moved', 1.05 * value)];
+      const res = runSheet({ ...doc, operatingRange }, table);
+      const [same, moved] = res.rangeEnds!.map((e) => e.blocks!);
+      const follows = same.filter((b, k) => relErr(moved[k].sizing!.id, b.sizing!.id) > 1e-3);
+      const noted = res.warnings.filter((w) => w.location === 'moved' && w.severity === 'info');
+      expect(follows).toHaveLength(name === 'gm_id_bm' ? 0 : 3);
+      expect(noted).toHaveLength(follows.length);
+      for (const b of follows)
+        expect(
+          noted.some((w) => w.message.includes(`inputs of "${b.name}"`)),
+          b.name,
+        ).toBe(true);
+    }
   });
 
   it("does not warn when a tied device follows its partner's gate to a new voltage", () => {

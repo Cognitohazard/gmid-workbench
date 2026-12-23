@@ -20,7 +20,7 @@ import {
 import { andList, spellUnit } from '../units';
 import type { QAWarning } from '../types';
 import { linesOf } from './lines';
-import { nameReader, type NameMeaning } from './structure';
+import { treeOf, type NameMeaning } from './structure';
 import {
   MAX_BLOCK_DEPTH,
   childPath,
@@ -64,11 +64,11 @@ function clashText(what: string, { how, left, right, fn }: UnitClash): string {
 /** The units of the expressions that one sheet writes. An equation in which the units do not agree
  *  has no unit for what reads it, so one fault gives one warning. */
 function unitsOf(doc: SheetDoc): SheetUnits {
-  const meaning = nameReader(linesOf(doc));
+  const tree = treeOf(linesOf(doc));
   const equations = new Map<string, UnitRead | undefined>();
 
-  const unitOfName = (name: string, path: string): UnitRead | undefined => {
-    const m = meaning(name, path);
+  const unitOfName = (name: string, path: string, post: boolean): UnitRead | undefined => {
+    const m = tree.meaning(name, path, post);
     switch (m.kind) {
       case 'param':
         return statedUnit(name, m.at.params.find((p) => p.name === m.name)?.unit);
@@ -85,9 +85,9 @@ function unitsOf(doc: SheetDoc): SheetUnits {
           : undefined;
     }
   };
-  const read = (expr: string, path: string): ExpressionUnits => {
+  const read = (expr: string, path: string, post = true): ExpressionUnits => {
     try {
-      return readUnit(parse(expr), (name) => unitOfName(name, path));
+      return readUnit(parse(expr), (name) => unitOfName(name, path, post));
     } catch {
       return { open: [] }; // an expression that does not parse is reported where it is read
     }
@@ -109,8 +109,9 @@ function unitsOf(doc: SheetDoc): SheetUnits {
   }
 
   /** What is wrong with one place, in words; or the names whose missing unit leaves it open. */
-  const check = ({ exprs, what, unit }: ExpressionSite): string | readonly string[] => {
-    const sides = exprs.map((e) => read(e, ''));
+  const check = (site: ExpressionSite): string | readonly string[] => {
+    const { exprs, what, unit } = site;
+    const sides = exprs.map((e) => read(e, '', !site.beforeSizing));
     const clash = sides.find((r) => r.clash)?.clash;
     if (clash) return clashText(what, clash);
     const open = new Set(sides.flatMap((r) => r.open));

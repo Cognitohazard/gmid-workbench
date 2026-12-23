@@ -1,6 +1,7 @@
 // The item list of a run and the verdicts that it gives, over every library sheet at its defaults and
 // at each sweepable parameter's ends, and over sheets made to fail in each way a search can.
 
+import { namesOf } from '../expr';
 import { describe, it, expect } from 'vitest';
 import { marginText, millivoltText } from './quantity';
 import { generateDemoDevice } from '../demo';
@@ -13,7 +14,6 @@ import { FINDING_CAUSES } from './items';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  namesOf,
   sweepable,
   type SheetBlock,
   type SheetBlockReport,

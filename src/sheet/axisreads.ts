@@ -8,6 +8,9 @@
 // table itself (SizingReport.outside), and nothing here guesses at it.
 
 import type { DeviceTable } from '../types';
+import { statedBy } from './depends';
+import { linesOf } from './lines';
+import { treeOf, type Level } from './structure';
 import { engineSolved, type SheetDoc } from './types';
 
 /** A given that names a table axis, by the axis it names. */
@@ -17,9 +20,6 @@ const AXIS_OF_GIVEN: Readonly<Record<string, string>> = {
   vds: 'vds',
   vsb: 'vsb',
 };
-
-/** Deepest block nesting followed, the same bound the evaluator holds. */
-const MAX_DEPTH = 8;
 
 /** One typed param of the top sheet read as a table coordinate. */
 export interface AxisRead {
@@ -32,40 +32,28 @@ export interface AxisRead {
   readonly axis: string;
 }
 
-const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
-
 /**
  * Every typed param of `doc` that some device of its tree reads as a table coordinate, by name.
  * `doc` should be the tree with its references resolved (see resolveSheetRefs), so a library
  * block's own givens are followed; an unresolved reference is simply not entered.
  */
 export function typedAxisReads(doc: SheetDoc): AxisRead[] {
-  const out: AxisRead[] = [];
-  const top = new Map<string, string>();
-  for (const p of Array.isArray(doc.params) ? doc.params : [])
-    if (p && typeof p.name === 'string' && !engineSolved(p)) top.set(p.name, p.name);
-  const visit = (d: SheetDoc, alias: ReadonlyMap<string, string>, path: number[]): void => {
-    for (const [given, expr] of Object.entries(d.givens ?? {})) {
+  const tree = treeOf(linesOf(doc));
+  return [...tree.levels.values()].flatMap((lv) =>
+    Object.keys(lv.line?.states ?? {}).flatMap((given) => {
       const axis = AXIS_OF_GIVEN[given];
-      if (!axis || typeof expr !== 'string') continue;
-      const param = alias.get(expr.trim());
-      if (param !== undefined) out.push({ param, path, axis });
-    }
-    if (path.length >= MAX_DEPTH || !Array.isArray(d.blocks)) return;
-    d.blocks.forEach((b, i) => {
-      if (!b?.doc) return;
-      const next = new Map<string, string>();
-      for (const [child, expr] of Object.entries(b.params ?? {})) {
-        const name = typeof expr === 'string' ? expr.trim() : '';
-        const param = IDENT.test(name) ? alias.get(name) : undefined;
-        if (param !== undefined) next.set(child, param);
-      }
-      if (next.size) visit(b.doc, next, [...path, i]);
-    });
-  };
-  visit(doc, top, []);
-  return out;
+      const by = axis && statedBy(tree, lv, given);
+      const typed = by && !by.at.parent && by.at.params.find((p) => p.name === by.param);
+      return typed && !engineSolved(typed)
+        ? [{ param: typed.name, path: placeOfLevel(lv), axis }]
+        : [];
+    }),
+  );
 }
+
+/** The place of a level in the file: its index in the `blocks` of each sheet on the way down. */
+const placeOfLevel = (lv: Level): number[] =>
+  lv.parent ? [...placeOfLevel(lv.parent), lv.member?.at as number] : [];
 
 /** The span an axis of `table` holds, or `undefined` when the table has no such axis. */
 export function axisSpan(table: DeviceTable, axis: string): [number, number] | undefined {

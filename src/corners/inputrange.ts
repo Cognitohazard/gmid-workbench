@@ -32,17 +32,17 @@ import {
   type TransistorLine,
 } from '../sheet/lines';
 import { deviceGateWires, solvedWiring } from '../sheet/nodes';
+import { partsOf, reach, relationsOf, treeOf } from '../sheet/structure';
 import type { Item, ItemKind, SampleStop, SearchEnd } from '../sheet/states';
 import {
   PATH_SEP,
   REGION_CHECK_ID,
+  blockPath,
   engineSolved,
   holds,
   joinProvide,
-  namesOf,
   rangePoints,
   regionRequirement,
-  splitProvide,
 } from '../sheet/types';
 import { answered, evaluateHeld, heldAt, type HeldDesign, type HeldOptions } from './held';
 import type { CharacterizedDevice, DeviceLookup } from './index';
@@ -123,21 +123,6 @@ interface Input {
   readonly side: 'lhs' | 'rhs';
 }
 
-/** Every name an expression of the sheet reads, through the sheet's own equations. */
-function namesRead(sheet: LinedSheet, expr: string): ReadonlySet<string> {
-  const read = new Set<string>();
-  const visit = (e: string): void => {
-    for (const n of namesOf(e)) {
-      if (read.has(n)) continue;
-      read.add(n);
-      const eq = sheet.equations.find((q) => q.name === n);
-      if (eq) visit(eq.expr);
-    }
-  };
-  visit(expr);
-  return read;
-}
-
 /**
  * The input voltage of a sheet: the typed voltage that a solved node must give at the gates of a
  * differential pair. The relation of the node has that voltage alone on one side, and its other side
@@ -146,6 +131,7 @@ function namesRead(sheet: LinedSheet, expr: string): ReadonlySet<string> {
  */
 function inputOf(sheet: LinedSheet): Input | undefined {
   const { ports, levels } = sheet;
+  const tree = treeOf(sheet);
   for (const node of sheet.params) {
     const relation = solvedRelation(node);
     if (!relation) continue;
@@ -154,10 +140,13 @@ function inputOf(sheet: LinedSheet): Input | undefined {
       const typed = sheet.params.find((p) => p.name === name);
       if (!typed || typed.unit !== 'V' || engineSolved(typed) || holds(typed)) continue;
       const given = textOf(relation[side === 'lhs' ? 'rhs' : 'lhs']);
-      const gates = [...namesRead(sheet, given)].flatMap((n) => {
-        const [device, quantity] = splitProvide(n) ?? [OWN_DEVICE, n];
-        return quantity === 'vgs' ? (deviceGateWires(sheet, device) ?? []) : [];
-      });
+      // The gate-source voltages it reads, through the sheet's equations.
+      const reads = reach(tree.reads(given, '').ids, (id) =>
+        partsOf(id).kind === 'equation' ? relationsOf(tree.graph).get(id)?.reads : undefined,
+      );
+      const gates = [...tree.levels.keys()].flatMap((path) =>
+        reads.has(`d:${path}vgs`) ? (deviceGateWires(sheet, blockPath(path)) ?? []) : [],
+      );
       const isInput = (w: string): boolean =>
         ports?.includes(w) === true || textOf(levels?.[w]) === name;
       if (new Set(gates).size > 1 && gates.every(isInput)) return { name, node, given, side };
@@ -357,11 +346,9 @@ class Design {
   onNode(): string[] {
     const { sheet, tables } = this.held;
     const node = this.input.node.name;
-    const wiring = solvedWiring(
-      sheet,
-      (chain) => tables.get(chain.map((b) => b.name).join(PATH_SEP) || OWN_DEVICE),
-      [node],
-    )?.wires.get(node);
+    const wiring = solvedWiring(sheet, (at) => tables.get(blockPath(at.path)), [node])?.wires.get(
+      node,
+    );
     return [...(wiring?.below ?? []), ...(wiring?.above ?? [])]
       .map((d) => d.device)
       .filter((d) => this.lines.has(d));

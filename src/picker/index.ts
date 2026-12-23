@@ -13,6 +13,7 @@
 // clock — is INJECTED (PickerOptions.now), so a test can bound the search by evaluations alone
 // and get the same answer on every machine.
 
+import { namesOf } from '../expr';
 import type { DeviceTable } from '../types';
 import { noiseLabel } from '../derive';
 import { blockWires } from '../sheet/nodes';
@@ -35,7 +36,6 @@ import {
   marginOf,
   MARGIN_PCT_CAP,
   formatOf,
-  identifiersOf,
   measurable,
   noiseSourcesIn,
   outsideIn,
@@ -672,7 +672,7 @@ function targetsOf(
   const own = doc.checks.filter((c) => {
     if (!c || c.kind === 'physical' || c.op === '==' || typed.some((t) => t.check === c))
       return false;
-    const reads = identifiersOf(c.rhs);
+    const reads = namesOf(c.rhs);
     return reads.length > 0 && reads.every((n) => given.has(n));
   });
   return [...typed, ...own.map((check) => ({ check }))];
