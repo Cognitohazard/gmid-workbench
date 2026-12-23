@@ -88,7 +88,7 @@ export function partOf(st: Statement, def: Definition): PartLine | { reason: str
   const given = new Map(rest.flatMap((w) => (w.key === undefined ? [] : [[w.key, w.text]])));
   const part = { ...st, letter, name, given };
   if (rest.some((w) => w.key === undefined && w.text === '/'))
-    return { reason: 'A slash before the model is CDL syntax, which is not read.' };
+    return { reason: 'A slash before the subcircuit name is CDL syntax. Remove the slash.' };
 
   if (letter === 'V' || letter === 'I') {
     const nodes = rest.slice(0, 2);

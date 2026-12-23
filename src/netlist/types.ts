@@ -178,8 +178,9 @@ export interface SpiceFile {
   /** The number of lines that describe no circuit: simulation commands, outputs, options and the
    *  names of other files. Comments and empty lines are not counted. */
   unused: number;
-  /** The other files that this one reads. Their content is not read. */
-  files: { line: number; path: string }[];
+  /** The other files that this one reads. Their content is not read. `library` marks one that holds the
+   *  models or the standard cells of a process, so it sets no parameter of the circuit. */
+  files: { line: number; path: string; library?: true }[];
   /** Every line of the file that may be a part and that the reader cannot use. */
   unread: CircuitRemark[];
   /** What `spiceCircuit` opens a circuit from: the top level, the `.global` nodes in lower case, and

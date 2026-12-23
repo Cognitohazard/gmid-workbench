@@ -108,7 +108,7 @@ describe('the circuits of a file', () => {
       { name: 'amp', ports: ['VDD', 'inp', 'inn', 'out', 'VSS'], transistors: 2, calls: [] },
     ]);
     expect(f.proposed).toBe('amp');
-    expect(f.files).toEqual([{ line: 8, path: '/pdk/models/process.lib' }]);
+    expect(f.files).toEqual([{ line: 8, path: '/pdk/models/process.lib', library: true }]);
     // .lib, .save, the four lines from .control to .endc, and .end.
     expect(f.unused).toBe(7);
     expect(checked(f)).toEqual([]);
@@ -179,13 +179,16 @@ R3 a b 1
       [9, 'Q1 needs 3 nodes and a model.'],
       [10, 'E1 needs 2 nodes.'],
       [11, 'A component of type A is not read.'],
-      [12, 'A slash before the model is CDL syntax, which is not read.'],
+      [12, 'A slash before the subcircuit name is CDL syntax. Remove the slash.'],
       [13, 'X5 needs the name of a subcircuit.'],
       [14, 'The line does not start with the name of a component.'],
       [15, 'The statement .foo is not known.'],
       [16, 'The word * is not understood. Put an expression in quotation marks.'],
       [17, 'This line closes a subcircuit, and none is open.'],
-      [19, 'The line stands between .if and .endif, and such conditions are not read.'],
+      [
+        19,
+        'The line stands between .if and .endif, which are not read. Keep only the lines that apply.',
+      ],
     ]);
   });
 
@@ -206,7 +209,7 @@ R3 a b 1
     );
     expect(checked(f)).toEqual([
       [5, 'The file defines A twice, and the last definition is used.'],
-      [8, 'The subcircuit b has no .ends line.'],
+      [8, 'The subcircuit b has no .ends line. Add it after its last part.'],
     ]);
   });
 
@@ -221,7 +224,25 @@ R3 a b 1
     expect(checked(f)).toEqual([
       [4, 'This line reads parts from another file. Paste them in its place.'],
     ]);
-    expect(f.files.map((x) => x.line)).toEqual([2, 4, 5, 6]);
+    expect(f.files.map((x) => [x.line, x.library])).toEqual([
+      [2, undefined],
+      [4, undefined],
+      [5, true],
+      [6, true],
+    ]);
+  });
+
+  it('lists one line of a Spectre netlist, and reads no part of it', () => {
+    const f = readSpice(`// Library name: amp
+simulator lang=spectre
+global 0
+subckt amp in out
+M0 (out in 0 0) nch w=1u l=1u
+ends amp`);
+    expect(checked(f)).toEqual([
+      [2, 'This is a Spectre netlist, which is not read yet. Write the netlist as SPICE.'],
+    ]);
+    expect([f.circuits, f.proposed]).toEqual([[], undefined]);
   });
 
   it('lets no component go missing: each is a part or is listed', () => {

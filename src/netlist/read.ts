@@ -134,6 +134,12 @@ export function readSpice(text: string): SpiceFile {
   let conditions = 0;
   let control = false;
   const all = statements(text);
+  const spectre = all.find((st) => /^simulator\s+lang\s*=\s*spectre\b/i.test(st.text));
+  if (spectre) {
+    const reason = 'This is a Spectre netlist, which is not read yet. Write the netlist as SPICE.';
+    root.unread.push({ ...spectre, reason });
+    return { ...file, unread: root.unread };
+  }
   // The first line of a file is its title, unless a statement stands there, as in a file made to be
   // included in another.
   const firstLine = text.split(/\r\n|\r|\n/, 1)[0].trim();
@@ -162,16 +168,19 @@ export function readSpice(text: string): SpiceFile {
       if (/^\.(include|inc|incl|lib)$/.test(word)) {
         const [, name, section] = wordsOf(st.text) ?? [];
         const path = (name?.text ?? '').replace(/^["']|["']$/g, '');
-        file.files.push({ line: st.line, path });
-        // Inside a subcircuit, a file that is no library of models or cells adds parts to it.
-        if (open.length && !section && !PROCESS_FILES.test(path))
+        const library = section !== undefined || PROCESS_FILES.test(path);
+        file.files.push({ line: st.line, path, ...(library ? { library } : {}) });
+        // Inside a subcircuit, a file that is no library adds parts to it.
+        if (open.length && !library)
           unread('This line reads parts from another file. Paste them in its place.');
       } else if (/^\.(option|options|opt)$/.test(word))
         file.scale = wordsOf(st.text)?.find((w) => w.key === 'scale')?.text ?? file.scale;
       continue;
     }
     if (conditions) {
-      unread('The line stands between .if and .endif, and such conditions are not read.');
+      unread(
+        'The line stands between .if and .endif, which are not read. Keep only the lines that apply.',
+      );
       continue;
     }
     if (!word.startsWith('.')) {
@@ -242,7 +251,10 @@ export function readSpice(text: string): SpiceFile {
     }
   }
   for (const { def, st } of open)
-    def.unread.push({ ...st, reason: `The subcircuit ${def.name} has no .ends line.` });
+    def.unread.push({
+      ...st,
+      reason: `The subcircuit ${def.name} has no .ends line. Add it after its last part.`,
+    });
   if (title && looksLikePart(title, root))
     root.unread.push({
       ...title,

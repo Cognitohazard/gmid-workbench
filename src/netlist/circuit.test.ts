@@ -153,11 +153,15 @@ X2 a own m=5`);
     expect(a.copies.value).toBeUndefined();
     near(d.W, 3e-6);
     expect(notes(c)).toEqual([
-      'The number of copies of XM1 reads k, and the file gives k no value.',
-      'L of XM1 and 2 other values read l1, and the file gives l1 no value.',
-      'W of XM1 and W of XM2 read w1, and the file gives w1 no value.',
+      'The file gives no value for k, l1 and 1 other name. Paste the lines that set them.',
     ]);
     expect(c.complete).toBe(true);
+    expect(notes(opened('R1 a 0 {r}'))).toEqual([
+      'The file gives no value for r. Paste the line that sets it.',
+    ]);
+    expect(notes(opened('R1 a 0 {r+s}'))).toEqual([
+      'The file gives no value for r and s. Paste the lines that set them.',
+    ]);
   });
 
   it('stay without a number where SPICE and the app could calculate them differently', () => {
@@ -330,7 +334,7 @@ X1 n a
 X2 n loop
 X3 n 0 a r=2`);
     expect(c.unread.map((u) => [u.line, u.reason])).toEqual([
-      [6, 'X2.X1 calls a subcircuit that holds it.'],
+      [6, 'X2.X1 calls loop from inside loop.'],
       [9, 'X1 has 1 node, and a has 2 ports.'],
     ]);
     expect(c.elements.map((e) => e.name)).toEqual(['X2.R1', 'X3.R1']);
@@ -354,11 +358,11 @@ X3 n 0 a r=2`);
 
 describe('a circuit opened by itself', () => {
   it('uses the sizes that it states, and notes the call that gives others', () => {
-    const text = `.subckt inv a y w1=1\nXM1 y a 0 0 ${NFET} L=1 W={w1}\n.ends\nX1 a b inv w1=3\nX2 a b inv`;
+    const text = `.subckt inv a y w1=1\nXM1 y a 0 0 ${NFET} L=1 W={w1}\n.ends\nX1 a b inv w1=3\nX2 a b inv\nX3 a b inv w1={2/2}`;
     const c = opened(text, 'inv');
     near(c.transistors[0].W, 1e-6);
     expect(notes(c)).toEqual([
-      'X1 gives inv its own w1. The sizes here use the one that inv states.',
+      'X1 calls inv with another value of w1. The sizes here use the value in inv itself.',
     ]);
     expect(c.top).toBeUndefined();
   });
