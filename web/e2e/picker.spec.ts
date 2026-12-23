@@ -27,10 +27,8 @@ const SEARCHABLE = ['stages', 'otas', 'multistage']
   .flatMap((d) => readdirSync(`../sheets/${d}`).map((f) => `${d}/${f}`))
   .filter((f) => f.endsWith('.json') && !NOT_SEARCHABLE.includes(f)).length;
 
-// The whole library is searched on the main thread with the shipped per-sheet budget, so this
-// test spends several seconds inside one click. That is the behaviour under test — the panel
-// must stay responsive while it happens — so the budget is left at its default rather than
-// shrunk for speed.
+// The first test searches the whole library on the main thread, so it spends many seconds inside
+// one click. The panel must stay responsive while that happens.
 test.describe.configure({ timeout: 180_000 });
 
 const titlesOf = (t: Locator) => t.locator('tr.row td.name b').allInnerTexts();
@@ -54,6 +52,11 @@ test('topology picker: search streams, sorts, partitions, and hands off to a she
   await addSheet(page);
   const own = page.locator('.grid .panel').nth(4);
   await expect(own.locator('.shead strong')).toHaveText('Single NMOS gm/ID sizing');
+
+  // The evaluations end each search here, and not the clock, so the result is the same on every
+  // machine.
+  await setPickerBound(page, 'msBudget', '20000');
+  await setPickerBound(page, 'evalBudget', '60');
 
   await page.locator('[data-view="picker"]').click();
   const pk = page.locator('aside.picker');
