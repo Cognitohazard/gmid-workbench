@@ -1,36 +1,28 @@
-// The checks of a sheet as signed margins: the ones its author wrote, and the one that the engine adds
-// for the region a transistor must operate in. Pure; zero DOM.
+// The checks of a sheet as signed margins: the ones its author wrote, and the ones that the engine adds
+// for the region a transistor must operate in and for the smallest width it can be drawn at. Pure;
+// zero DOM.
 
-import type { QAWarning, Scope } from '../types';
+import { MARGIN_SNAP_REL } from '../constants';
+import { drawnWidth } from '../device';
+import type { DeviceTable, QAWarning, Scope } from '../types';
 import type { TransistorLine } from './lines';
 import { evalScalar } from './scalar';
 import type { Sized } from './transistor';
 import {
   CHECK_OPS,
+  MIN_WIDTH_CHECK_ID,
   REGION_CHECK_ID,
+  engineChecks,
   regionRequirement,
   type CheckOp,
   type CheckResult,
   type CheckStatus,
   type SheetDoc,
+  type SizingReport,
 } from './types';
 
 /** Floor for the relative-margin denominator so a zero bound cannot divide by zero. */
 const TINY = 1e-300;
-
-/**
- * Margins within this relative distance of zero snap to exactly 0. Two mechanisms park a
- * check ON its own boundary by construction: a spec set by its own givens (given
- * gm = 2π·GBW·CL, then check GBW >= GBW_target) lands within floating-point rounding, and
- * a range end lands CM_in within the constraint's landing tolerance of the very range end
- * the check compares it against (at most Settings.solveTolRel x the stated range's span, stretched
- * by the relation's slope — microvolts on a volt-scale node, ~1e-6 relative). Without the snap
- * either verdict is a coin flip. 1e-5 covers the constraint case with margin while staying two
- * orders below the ~0.05% the sizer resolves between table points — a check "failing" by
- * less than the data can distinguish is not failing, it is sitting on the boundary,
- * and the snap reads it as the deterministic near-miss (amber) that it is.
- */
-export const MARGIN_SNAP_REL = 1e-5;
 
 /** Evaluate one check's two sides and classify into a signed-margin CheckResult; `nearMiss` is
  *  the margin below which a pass reads amber (Settings.nearMiss). */
@@ -56,10 +48,10 @@ export function evalCheck(
 }
 
 /** A check's two sides, already evaluated, as a signed-margin CheckResult — the one reading of a
- *  comparison that authored checks and the engine's own region check share. A pass by a relative
- *  margin under `nearMiss` reads amber. */
+ *  comparison that authored checks and the engine's own checks share. A pass by a relative margin
+ *  under `nearMiss` reads amber. */
 function classify(
-  check: Pick<CheckResult, 'id' | 'kind' | 'op' | 'text' | 'byDefault' | 'region'>,
+  check: Pick<CheckResult, 'id' | 'kind' | 'op' | 'text' | 'byDefault' | 'region' | 'drawn'>,
   lhs: number | undefined,
   rhs: number | undefined,
   nearMiss: number,
@@ -137,7 +129,7 @@ function classify(
  * its magnitude clearing vdsat says nothing about saturation, so the check fails, in either
  * region, with the reason.
  */
-export function regionCheck(
+function regionCheck(
   line: TransistorLine,
   { report: sizing, point }: Partial<Sized>,
   nearMiss: number,
@@ -173,3 +165,43 @@ export function regionCheck(
   // is not sized on it (SizingReport.outside).
   return classify(check, Math.abs(point.vds), point.vdsat, nearMiss);
 }
+
+/**
+ * The check that a device is wide enough to be drawn: one of its parallel copies (drawnWidth) against
+ * the smallest width that its table gives. The operating region does not matter to it, so a device in
+ * triode and a diode-connected one have it too. Undefined where the table gives no smallest width:
+ * there is then nothing to compare, and the run names the table (SheetResult.widthsNotChecked).
+ */
+function widthCheck(
+  smallest: number | undefined,
+  sizing: SizingReport | undefined,
+  nearMiss: number,
+): CheckResult | undefined {
+  if (smallest === undefined) return undefined;
+  const { copies, width } =
+    sizing?.ok && sizing.W0 !== undefined
+      ? drawnWidth(sizing.W, sizing.W0)
+      : { copies: undefined, width: undefined };
+  const check = {
+    id: MIN_WIDTH_CHECK_ID,
+    kind: 'physical' as const,
+    op: '>=' as const,
+    text: 'W/m >= W_min',
+    drawn: copies === undefined ? {} : { copies },
+  };
+  const result = classify(check, width, smallest, nearMiss);
+  return width === undefined ? { ...result, detail: 'the device was not sized' } : result;
+}
+
+/** The checks that the engine adds to the device of a line (engineChecks), on its table. */
+export const addedChecks = (
+  line: TransistorLine,
+  table: DeviceTable | undefined,
+  sized: Partial<Sized>,
+  nearMiss: number,
+): CheckResult[] =>
+  engineChecks(line).flatMap(({ id }) =>
+    id === REGION_CHECK_ID
+      ? regionCheck(line, sized, nearMiss)
+      : (widthCheck(table?.meta.minWidth, sized.report, nearMiss) ?? []),
+  );

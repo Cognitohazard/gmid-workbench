@@ -78,6 +78,7 @@ interface ParsedMeta {
   FCO?: number;
   EF?: number;
   drawingGrid?: number;
+  minWidth?: number;
   /** Declared device type from a `# polarity:`/`# type:` line, NOT sniffed from
    *  data signs or the device NAME — only an explicit, authoritative declaration. */
   polarity?: 'n' | 'p';
@@ -118,6 +119,7 @@ export const HEADER_NAMES = {
   FCO: ['fco'],
   EF: ['ef'],
   drawingGrid: ['drawing_grid'],
+  minWidth: ['min_width'],
   polarity: ['polarity', 'type'],
 } as const;
 
@@ -219,6 +221,12 @@ function applyMetaLine(line: string, meta: ParsedMeta): void {
     case 'drawingGrid': {
       const v = num();
       if (v !== undefined && v > 0) meta.drawingGrid = v;
+      else if (v !== undefined) unread();
+      break;
+    }
+    case 'minWidth': {
+      const v = num();
+      if (v !== undefined && v > 0) meta.minWidth = v;
       else if (v !== undefined) unread();
       break;
     }
@@ -725,6 +733,7 @@ export function parseMostabCsv(text: string | Uint8Array, hints?: ImportHints): 
   if (meta.FCO !== undefined) mutMeta.FCO = meta.FCO;
   if (meta.EF !== undefined) mutMeta.EF = meta.EF;
   if (meta.drawingGrid !== undefined) mutMeta.drawingGrid = meta.drawingGrid;
+  if (meta.minWidth !== undefined) mutMeta.minWidth = meta.minWidth;
   // A declared P device is in the raw signed convention, so flag it for the
   // magnitude fold; a declared N device is recorded with nothing to fold.
   if (meta.polarity !== undefined) {

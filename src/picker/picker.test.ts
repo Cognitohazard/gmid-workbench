@@ -1005,6 +1005,22 @@ describe('the current back-off', () => {
     expect(c.I_q).toBeCloseTo(2e-6, 12);
   });
 
+  it('stops at the smallest width of the table, and rejects a design that is narrower', () => {
+    const f = 'stages/source-follower.json';
+    const spec = { Av_target: 0.6 };
+    const W = runSheet(withParams(sheet(f), { ...spec, I_bias: 5e-6 }), table, undefined, REFS)
+      .sizing!.W;
+    const c = pick(f, spec, undefined, undefined, {
+      ...table,
+      meta: { ...table.meta, minWidth: W },
+    });
+    expect(c.verdict).toBe('closed');
+    expect(c.worstMargin?.id).toBe('min-width');
+    expect(c.knobs.I_bias).toBeGreaterThanOrEqual(5e-6);
+    expect(c.knobs.I_bias).toBeLessThan(5.2e-6);
+    expect(c.atRangeFloor).toEqual([]);
+  });
+
   // With nothing critical to reach, the lowest current is only the end of a slider, so each sheet
   // keeps its own. A supply, a load and an advisory target ask for nothing either.
   it('runs only where the spec has a critical target', () => {

@@ -182,6 +182,26 @@ describe('sizeDevice (bind-any-2)', () => {
     expect(ok.warnings).toEqual([]);
   });
 
+  it('warns when the drawn width is below the smallest width of the table, and only then', () => {
+    const demo = generateDemoDevice({ W: 1e-6 });
+    const said = (W: number, minWidth?: number): string[] =>
+      sizeDevice({
+        table: { ...demo, meta: { ...demo.meta, minWidth } },
+        L: 0.5e-6,
+        gm_id: 15,
+        W,
+      }).warnings;
+    expect(said(0.31e-6, 0.42e-6)).toEqual([
+      'W/m of 310\u00a0nm is below the smallest width of the table, 420\u00a0nm.',
+    ]);
+    expect(said(0.42e-6, 0.42e-6)).toEqual([]);
+    expect(said(0.31e-6)).toEqual([]);
+    // Two parallel copies of 775 nm.
+    expect(said(1.55e-6, 0.8e-6)).toEqual([
+      'W/m of 775\u00a0nm is below the smallest width of the table, 800\u00a0nm.',
+    ]);
+  });
+
   it('reports operating-point quantities at the point', () => {
     const table = generateDemoDevice();
     const L = table.grid.axes[0].values[1];

@@ -95,6 +95,24 @@ DEFAULT_TEMP_C = 27.0
 # finite everywhere, but no sth.
 NOISE_OMIT = {"sky130_fd_pr__nfet_g5v0d10v5": {"sth"}}
 
+# The smallest channel width that the design rules of the process let a device be drawn at, in um.
+# sky130 rule difftap.2 gives 0.42 um for every channel outside a standard cell, and gf180mcu rule
+# DF.2a gives 0.22 um for the 3.3 V devices and 0.3 um for the 6 V devices. A device that is not
+# listed has no `# min_width:` line in its tables.
+MIN_WIDTH_UM = {
+    "sky130_fd_pr__nfet_01v8": 0.42,
+    "sky130_fd_pr__pfet_01v8": 0.42,
+    "sky130_fd_pr__nfet_01v8_lvt": 0.42,
+    "sky130_fd_pr__pfet_01v8_lvt": 0.42,
+    "sky130_fd_pr__pfet_01v8_hvt": 0.42,
+    "sky130_fd_pr__nfet_g5v0d10v5": 0.42,
+    "sky130_fd_pr__pfet_g5v0d10v5": 0.42,
+    "nfet_03v3": 0.22,
+    "pfet_03v3": 0.22,
+    "nfet_06v0": 0.3,
+    "pfet_06v0": 0.3,
+}
+
 # The values of one grid point, in order: the columns of the DC sweep, the capacitance and
 # the noise columns, and the flicker PSD at SLOPE_HZ, which only the slope of the table reads.
 POINT = [*SAVE_PARAMS, *CAPACITANCES, *NOISE_PARAMS, "sfl_slope"]
@@ -490,6 +508,8 @@ def main(argv=None) -> None:
                     "source": SOURCES.get(pdk.name, pdk.name),
                     "pdk": pdk.name, "polarity": t,
                     "drain_length": _g(pdk.drain_um * 1e-6), "finger_width": _g(W * 1e-6)}
+            if subckt in MIN_WIDTH_UM:
+                meta["min_width"] = _g(MIN_WIDTH_UM[subckt] * 1e-6)
             ef, slope_fault = flicker_slope(points)
             if ef is not None:
                 meta["EF"] = _g(ef)

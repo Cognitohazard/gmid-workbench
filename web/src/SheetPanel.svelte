@@ -122,11 +122,14 @@
     isDefaultRegion,
     describe as describeItem,
     failsBrief,
+    MIN_WIDTH_CHECK_ID,
     REGION_CHECK_ID,
     millivoltText,
     findingLines,
     tellsFinding,
     unitsNotCheckedText,
+    widthsNotCheckedText,
+    widthsOf,
     DEVICE_NAMES,
     holdWaitsOn,
     parentSaysWhy,
@@ -526,6 +529,10 @@
   // name in them is typeset as its own row is.
   const unitLines = $derived(allWarn.filter((w) => w.rule === 'sheet-units').map((w) => w.message));
   const unitsNote = $derived.by(() => unitsNotCheckedText(result?.unitsNotChecked ?? []));
+  // The tables that give no smallest width, so the widths on them are not checked.
+  const widthsNote = $derived.by(() =>
+    result?.widthsNotChecked ? widthsNotCheckedText(result.widthsNotChecked) : undefined,
+  );
   const namesIn = (d: SheetDoc): string[] => [
     ...[...d.params, ...d.equations].map((x) => x.name),
     ...(d.blocks ?? []).flatMap((b) => (b.doc ? namesIn(b.doc) : [])),
@@ -1146,6 +1153,8 @@
     return { words: `${checkLabelOf(rr.doc, r.id)} ${OP_SYM[c.op] ?? c.op}`, limit: c.rhs.trim() };
   };
   const isNumber = (text: string): boolean => text !== '' && Number.isFinite(Number(text));
+  /** The limit of the check of the smallest width, as its relation names it. */
+  const SMALLEST_WIDTH_WORDS = 'smallest width of the table';
   /** A named segment as the panel reads it: a check of this sheet by its label. */
   const segLabel = (seg: Line[number]): string =>
     seg.ref?.kind === 'requirement' && !seg.ref.path.length && seg.text === seg.ref.name
@@ -1398,6 +1407,25 @@
   /** What the row for saturation is found by: the check of the sheet's own transistor, whichever
    *  transistor the row shows. */
   const SATURATION: ItemRef = { kind: 'requirement', path: [], name: REGION_CHECK_ID };
+  /** The width of each transistor against the smallest width of its table, the smallest margin first.
+   *  The sizes are the same at every point measured. */
+  const widths = $derived(result ? widthsOf(result) : []);
+  /** What the row for the smallest width is found by. */
+  const SMALLEST_WIDTH: ItemRef = { kind: 'requirement', path: [], name: MIN_WIDTH_CHECK_ID };
+  /** The row that stands for this check of every transistor, where the check has one. */
+  const sharedRow = (r: CheckResult): ItemRef | undefined =>
+    r.region === 'saturation' ? SATURATION : r.drawn ? SMALLEST_WIDTH : undefined;
+  /** The same, for a check by its tree key. */
+  const sharedRowOf = (id: string): ItemRef | undefined =>
+    headrooms.some((d) => d.id === id)
+      ? SATURATION
+      : widths.some((d) => d.id === id)
+        ? SMALLEST_WIDTH
+        : undefined;
+  /** Whether a check by its tree key is that of a transistor's width. */
+  const ofWidth = (id: string): boolean => sharedRowOf(id) === SMALLEST_WIDTH;
+  /** What follows the name of a width that is too small, at a corner that has no other miss. */
+  const SAME_WIDTH = ', the same at every corner';
   /** The items a name in a text can link to: the rows this panel draws for them. */
   const linkable = $derived(
     new Set([
@@ -1407,6 +1435,7 @@
       ),
       ...(result?.checks ?? []).map((c) => itemKey({ kind: 'requirement', path: [], name: c.id })),
       ...(headrooms.length ? [itemKey(SATURATION)] : []),
+      ...(widths.length ? [itemKey(SMALLEST_WIDTH)] : []),
       ...blockPaths(result?.blocks).map((path) => itemKey({ kind: 'sheet', path, name: '' })),
     ]),
   );
@@ -1674,19 +1703,23 @@
   const transistor = (device: string): string => device || 'this sheet’s device';
   /** The rows of one group of the checks. Every transistor that must be in saturation has one such
    *  check, so one row stands for all of them, with the check of the one that has the least headroom.
-   *  A check in a block has its tree key as its id. */
+   *  The smallest width has such a row too, with the narrowest transistor. A check in a block has its
+   *  tree key as its id. */
   const checkRows = (res: SheetResult, physical: boolean): CheckResult[] => {
     const own = res.checks.filter(
       (r) => (r.kind === 'physical') === physical && !shownByInputRange(r),
     );
-    const least = physical ? headrooms[0] : undefined;
-    const check = least && treeCheckResults(res).get(least.id);
-    if (!check) return own;
-    return [{ ...check, id: least.id }, ...own.filter((r) => r.region !== 'saturation')];
+    if (!physical) return own;
+    const all = treeCheckResults(res);
+    const shared = [headrooms[0], widths[0]].flatMap((d): CheckResult[] => {
+      const check = d && all.get(d.id);
+      return check ? [{ ...check, id: d.id }] : [];
+    });
+    return [...shared, ...own.filter((r) => !shared.some((s) => sharedRow(s) === sharedRow(r)))];
   };
   /** The name that a row is found by. */
   const rowItem = (r: CheckResult): string =>
-    itemKey(r.region === 'saturation' ? SATURATION : { ...SATURATION, name: r.id });
+    itemKey(sharedRow(r) ?? { kind: 'requirement', path: [], name: r.id });
 
   /** One condition's own answers, for the breakdown. Each is the run's own verdict beside its
    *  own label — the header never stands in for one of these, and none of them ever stands in
@@ -1733,11 +1766,11 @@
   };
   /** What a row reports: the check that binds at the design point, where its margin was read
    *  there (pointCheck), and the range end that fails worst, else the first with no verdict that
-   *  passes. */
+   *  passes. An end that fails on a width alone repeats the design point, so the row leaves it out. */
   const rowPoints = (r: ConditionRun) => {
     const ends = r.points
       .map((pt, i) => ({ pt, at: pt.rangeEnd === undefined ? undefined : pointCheck(r, i) }))
-      .filter(({ pt }) => pt.rangeEnd !== undefined && !passes(pt));
+      .filter(({ pt, at }) => pt.rangeEnd !== undefined && !passes(pt) && !(at && ofWidth(at.id)));
     const failing = ends
       .filter((e) => fails(e.pt) && e.at)
       .sort((x, y) => x.at!.marginPct - y.at!.marginPct);
@@ -1762,6 +1795,8 @@
     const { centre, end } = rowPoints(r);
     /** A check with its margin, and the table error of that margin where it is the larger. */
     const margin = (c: NamedMargin, rangeEnd?: string, lead = '') => {
+      if (r.design !== 'sized' && ofWidth(c.id))
+        return { text: `${lead}${checkIdText(c.id)}${SAME_WIDTH}` };
       const within = withinAt({ key: r.key, rangeEnd }, c.id);
       return {
         text: `${lead}${checkIdText(c.id)} ${within?.margin ?? checkMarginText(c)}`,
@@ -1974,7 +2009,7 @@
   const checkRef = (id: string): ItemRef => {
     const path = id.split(PATH_SEP);
     const name = path.pop() ?? id;
-    return headrooms.some((d) => d.id === id) ? SATURATION : { kind: 'requirement', path, name };
+    return sharedRowOf(id) ?? { kind: 'requirement', path, name };
   };
   /** A condition inside the line, whose values have the dots between them. */
   const inLine = (text: string): string => text.replace(/\s·\s/g, ', ');
@@ -1999,8 +2034,7 @@
     if (ref?.kind !== 'requirement') return false;
     const id = keyOf(ref);
     return (
-      missed.some((m) => keyOf(m.ref) === id) &&
-      (!ref.path.length || headrooms.some((d) => d.id === id))
+      missed.some((m) => keyOf(m.ref) === id) && (!ref.path.length || sharedRowOf(id) !== undefined)
     );
   };
   /** The table error of a miss at its point. */
@@ -2015,11 +2049,13 @@
     const marks = m ? missMarks(m, 'verdict') : {};
     return marks.within ? marks : {};
   };
-  /** The critical check that a corner misses, the largest miss first. */
+  /** The critical check that a corner misses, the largest miss first. A width is the same at every
+   *  corner, so away from the design's own point one is named only where nothing else is missed. */
   const missAt = (r: ConditionRun | undefined, pt: CompliancePoint | undefined) => {
     if (!r || !pt) return undefined;
-    const [m] = missedChecks([{ ...r, points: [pt] }]);
-    return m?.critical ? m : undefined;
+    const all = missedChecks([{ ...r, points: [pt] }]).filter((m) => m.critical);
+    const own = r.design === 'sized' && pt.rangeEnd === undefined;
+    return (own ? undefined : all.find((m) => !ofWidth(keyOf(m.ref)))) ?? all[0];
   };
   const endMiss = (e: RangeEndReport): MissedCheck | undefined =>
     missAt(
@@ -2093,7 +2129,9 @@
     const check = l.id === undefined || !result ? undefined : treeCheckResults(result).get(l.id);
     const relation = check?.region
       ? `V_DS ${OP_SYM[check.op]} V_DSAT`
-      : check?.text.replace(/[<>=]=/, (op) => OP_SYM[op]).replace(/\s*\*\s*/g, '·');
+      : check?.drawn
+        ? `W/m ≥ ${SMALLEST_WIDTH_WORDS}`
+        : check?.text.replace(/[<>=]=/, (op) => OP_SYM[op]).replace(/\s*\*\s*/g, '·');
     return {
       name: lineText(limitName(l, findWords)),
       title: [...(relation ? [relation] : []), lineText(limitPlace(l, findWords))].join(' · '),
@@ -2917,6 +2955,7 @@
       ...(outdatedText ? [`# warning: ${outdatedText}`] : []),
       ...rangeNotes.map((n) => `# note: ${n}`),
       ...(unitsNote ? [`# note: ${unitsNote}`] : []),
+      ...(widthsNote ? [`# note: ${widthsNote}`] : []),
       ...boundGroups.map((g) => `# note: ${boundNote(g)}`),
       ...errorNotes.map((n) => `# note: ${n}`),
       ...(errorState.here ? [`# ${ERROR_UNKNOWN}`] : []),
@@ -3478,7 +3517,8 @@
       restatedWarnings.length +
       boundGroups.length +
       errorNotes.length +
-      (unitsNote ? 1 : 0),
+      (unitsNote ? 1 : 0) +
+      (widthsNote ? 1 : 0),
   );
   /** What each tab holds now, after its label: the swept values, whether feasible ranges are being
    *  calculated, and the count of notes. */
@@ -3967,6 +4007,30 @@
   </table>
 {/snippet}
 
+<!-- The width of every transistor, as it is drawn: m copies of W/m each. -->
+{#snippet widthList()}
+  <table class="hlist" data-widths>
+    <thead>
+      <tr
+        ><th>width</th><th class="hnum">W/m</th><th class="hnum">m</th><th class="hnum">smallest</th
+        ></tr
+      >
+    </thead>
+    <tbody>
+      {#each widths as d (d.id)}
+        <tr data-width={d.id}>
+          <th scope="row">{transistor(d.device)}</th>
+          <td class="m hnum" class:neg={d.check.margin < 0}
+            >{checkSideText(rr.doc, d.id, d.check.lhsValue)}</td
+          >
+          <td class="m hnum">{d.check.drawn?.copies ?? '—'}</td>
+          <td class="m hnum">{checkSideText(rr.doc, d.id, d.check.rhsValue)}</td>
+        </tr>
+      {/each}
+    </tbody>
+  </table>
+{/snippet}
+
 <!-- The line under the title where the verdict is decided: the verdict word and where it holds, then
      what the design misses, or, where it misses nothing, its tightest requirement and its least
      headroom. A value stays on one line with its name. -->
@@ -3994,6 +4058,15 @@
     />{#if m.critical}{` ${marks.within?.margin ?? checkMarginText(m.fails)}`}{/if}{:else}{VERDICT_WORDS[
       'not-calculated'
     ]}{/if}{#if at}{` at ${at}`}{/if}{#if !m.critical}, advisory{/if}
+{/snippet}
+<!-- What a corner chip gives of its miss. The design's own point gives the values of a width that is
+     too small, and every other corner only its name. -->
+{#snippet cornerMiss(m: MissedCheck, marks: CheckMarks, own: boolean)}
+  {@const id = keyOf(m.ref)}
+  {#if !own && ofWidth(id)}{@render lineName(
+      id,
+      checkLabelOf(rr.doc, id),
+    )}{SAME_WIDTH}{:else}{@render missValues(m, marks)}{/if}
 {/snippet}
 {#snippet lineValues()}
   {#if missed.length}
@@ -4052,10 +4125,11 @@
 
 <!-- What a check compares: its label against its limit where its left side is a formula, else the
      relation as the sheet writes it. The check of a region compares magnitudes, and reads as a
-     designer writes it: V_DS against V_DSAT. -->
+     designer writes it: V_DS against V_DSAT. The check of the smallest width names its limit in
+     words. -->
 {#snippet relation(r: CheckResult)}
   {@const short = shortRelation(r)}
-  {#if !short}<Equation
+  {#if r.drawn}W/m ≥ {SMALLEST_WIDTH_WORDS}{:else if !short}<Equation
       expr={r.region ? r.text.replace('abs(vds)', 'vds') : r.text}
     />{:else}{short.words}
     {#if isNumber(short.limit)}{checkSideText(rr.doc, r.id, Number(short.limit))}{:else}<Equation
@@ -5177,12 +5251,13 @@
                           >{rows.some((r) => markable.has(r.id)) ? 'critical' : ''}</td
                         ></tr
                       >
-                      {#if ranged && rows[0]?.region !== 'saturation'}{@render inputRangeRows(
-                          g.cls,
-                        )}{/if}
+                      <!-- The input range follows the rows that stand for every transistor. -->
+                      {@const lead = rows.findLast((r) => sharedRow(r))}
+                      {#if ranged && !lead}{@render inputRangeRows(g.cls)}{/if}
                       {#each rows as r}
                         {@const note = noteOf(r)}
-                        {@const w = worstByCheck?.get(r.id)}
+                        <!-- A width is the same at every corner, so it has no worst one. -->
+                        {@const w = r.drawn ? undefined : worstByCheck?.get(r.id)}
                         {@const worstFails = w !== undefined && w.marginPct < 0}
                         {@const wcheck = w && checkAt(w, r.id)}
                         {@const marks = errors.check(
@@ -5303,6 +5378,7 @@
                           <tr class="rnoterow" role={ROLE.row} data-note={r.id}>
                             <td role={ROLE.cell} colspan="5">
                               {#if r.region === 'saturation'}{@render headroomList()}{/if}
+                              {#if r.drawn}{@render widthList()}{/if}
                               {#if note}<p class="snote">{@html mathText(note)}</p>{/if}
                               {#if r.detail && r.status !== 'na'}<p class="snote sdetail">
                                   {r.detail}
@@ -5314,9 +5390,7 @@
                             </td>
                           </tr>
                         {/if}
-                        {#if ranged && r.region === 'saturation'}{@render inputRangeRows(
-                            g.cls,
-                          )}{/if}
+                        {#if ranged && r === lead}{@render inputRangeRows(g.cls)}{/if}
                       {/each}
                     {/if}
                   {/each}
@@ -5365,7 +5439,11 @@
                         .flatMap((m) => m.blocks)
                         .join(', ')}</i
                     >{:else if dmiss && dline}<i
-                      >· {@render missValues(dmiss, cornerMarks(dmiss))}</i
+                      >· {@render cornerMiss(
+                        dmiss,
+                        cornerMarks(dmiss),
+                        refRun?.design === 'sized',
+                      )}</i
                     >{:else if dline}<i>· {@render line(dline)}</i>{/if}
                 </span>
                 {#each res.rangeEnds as e (e.name)}
@@ -5393,7 +5471,7 @@
                     {#if v === 'compliant'}{#each solved as s (s.name)}<i
                           >· {s.text}<ErrorMark mark={s.mark} about={s.name} />&nbsp;</i
                         >{/each}{:else if miss}<i
-                        >· {@render missValues(miss, missMarks(miss, `end:${e.name}`))}</i
+                        >· {@render cornerMiss(miss, missMarks(miss, `end:${e.name}`), false)}</i
                       >{:else if lines.length}<i
                         >· {@render line(
                           v ? endLine(e, lines[0]) : unnamedEnd(lowerLead(lines[0]), e.name),
@@ -5442,7 +5520,12 @@
                         {pt.rangeEnd !== undefined
                           ? endName(pt.rangeEnd)
                           : designPointName(r.result?.values ?? {})}
-                        {#if why && miss}<i>· {@render missValues(miss, cornerMarks(miss))}</i
+                        {#if why && miss}<i
+                            >· {@render cornerMiss(
+                              miss,
+                              cornerMarks(miss),
+                              r.design === 'sized' && pt.rangeEnd === undefined,
+                            )}</i
                           >{:else if why && !shared}<i>· {@render line(why)}</i>{/if}
                       </span>
                     {/each}
@@ -6063,6 +6146,7 @@
           {#if unitsNote}<p class="pinfo" data-units-note>
               {@html markNames(unitsNote, unitNames, [])}
             </p>{/if}
+          {#if widthsNote}<p class="pinfo" data-widths-note>{widthsNote}</p>{/if}
           {#each errorNotes as n, k (k)}<p class="pinfo" data-table-error-note>
               {@html typeset(n)}
             </p>{/each}
@@ -7455,7 +7539,7 @@
     white-space: normal;
     line-height: 1.4;
   }
-  /* The headroom of each transistor, in the note of its row. */
+  /* The headroom or the width of each transistor, in the note of its row. */
   .hlist {
     border-collapse: collapse;
     font-size: var(--head);

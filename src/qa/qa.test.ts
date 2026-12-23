@@ -283,6 +283,30 @@ describe('validate: recognized headers it could not read', () => {
   });
 });
 
+describe('validate: the smallest width of the device', () => {
+  const of = (meta: TableMeta) =>
+    validate(makeTable([axis('vgs', [0.2, 0.4])], { gm: [1e-3, 1e-3] }, meta)).filter(
+      (w) => w.location === 'min_width',
+    );
+
+  it('warns on a value that it could not read, because no width is then checked', () => {
+    const [w] = of({ W: 1e-6, extra: { min_width: '0.42u' } });
+    expect(w.severity).toBe('warning');
+    expect(w.message).toContain('its # min_width: header reads "0.42u", which could not be read');
+    expect(w.message).toContain('no width sized on the table is checked');
+  });
+
+  it('warns on a value above the width of the simulated device, and on no other', () => {
+    const [w] = of({ W: 1e-6, minWidth: 1.2e-6 });
+    expect([w.rule, w.severity]).toEqual(['min-width', 'warning']);
+    expect(w.message).toMatch(
+      /1\.2\u00a0µm, which is above the width of the simulated device, 1\u00a0µm/,
+    );
+    for (const minWidth of [undefined, 4.2e-7, 1e-6]) expect(of({ W: 1e-6, minWidth })).toEqual([]);
+    expect(of({ minWidth: 4.2e-7 })).toEqual([]);
+  });
+});
+
 describe('validate: a signed p-channel export without a readable polarity', () => {
   const signed = generateDemoDevice();
   const negated = scaleQuantities(signed, { id: -1 });

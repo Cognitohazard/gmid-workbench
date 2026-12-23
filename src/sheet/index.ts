@@ -4,6 +4,8 @@
 
 import type { DeviceTable, OutsideTable, QAWarning } from '../types';
 import {
+  MIN_WIDTH_CHECK_ID,
+  PATH_SEP,
   RANGE_END_SEP,
   engineChecks,
   indexTreeResults,
@@ -95,7 +97,7 @@ export {
   type EvaluateOptions,
 } from './eval';
 export { MARGIN_PCT_CAP } from './quantity';
-export { MARGIN_SNAP_REL } from './checks';
+export { MARGIN_SNAP_REL } from '../constants';
 export { operatingPointOf } from './report';
 export type { BindingNamer, DeviceResolver } from './circuit';
 export {
@@ -117,6 +119,7 @@ export {
 export { configEligibility, levelEligibility, validateSheet } from './validate';
 export { inWordsOfCause, tellsFinding } from './items';
 export { unitsNotCheckedText } from './units';
+export { widthsNotCheckedText, widthsOf, type DeviceWidth } from './widths';
 // The netlist's public surface: the format contract, the structural diode, the refusal, and the
 // constants the wiring check reports against. The check itself runs inside every
 // evaluation (see SheetResult.nodes).
@@ -322,8 +325,8 @@ function collectTreeChecks(
       into.push({ id: prefix + r.id, kind: r.kind, marginPct: [] });
   }
   const { line, members } = placeOf(at);
-  // The checks the engine adds (a device's region requirement) are checks of this doc like the
-  // authored ones, so they ride the sweep beside them.
+  // The checks the engine adds are checks of this doc like the authored ones, so they ride the sweep
+  // beside them.
   for (const c of engineChecks(line)) into.push({ id: prefix + c.id, kind: c.kind, marginPct: [] });
   // A docless (unresolved-ref) block has no visible checks; its own item is failed at every
   // sample, so no sample there passes.
@@ -574,6 +577,8 @@ export function sweepOf(
       return rr && isFailing(rr) && readable(c.id) ? [c.id] : [];
     });
   };
+  /** The checks that some sample has a result for. */
+  const judged = new Set<string>();
   /** Each sample's failing hard checks. */
   const failedAt: string[][] = [];
   /** Each sample's items. A curve that joins late reads the ones before it for its gap. */
@@ -597,6 +602,7 @@ export function sweepOf(
     failedAt.push(failingIn(byPath, res?.items));
     for (const rl of checks) {
       const rr = byPath.get(rl.id);
+      if (rr) judged.add(rl.id);
       rl.marginPct.push(
         !rr || rr.status === 'na' || !Number.isFinite(rr.marginPct) ? null : rr.marginPct,
       );
@@ -613,7 +619,13 @@ export function sweepOf(
     unit: v.unit ?? '',
     range,
     x,
-    checks: [...checks, ...rangeEndChecks],
+    // A width is checked only where the table gives a smallest width, which the document does not say.
+    checks: [
+      ...checks.filter(
+        (c) => judged.has(c.id) || c.id.split(PATH_SEP).at(-1) !== MIN_WIDTH_CHECK_ID,
+      ),
+      ...rangeEndChecks,
+    ],
     complete,
     verdicts,
     outside: beyond,

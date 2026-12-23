@@ -1,0 +1,220 @@
+// The width that each transistor is drawn at, against the smallest width that its table gives. The
+// width is typed in most cases, so the expected side of every comparison is the typed number itself,
+// and the number of copies follows from the width of the table.
+
+import { describe, expect, it } from 'vitest';
+import { MARGIN_SNAP_REL } from '../constants';
+import { generateDemoDevice, signedMirrorDemo } from '../demo';
+import type { DeviceTable } from '../types';
+import { describe as describeItem } from './describe';
+import {
+  MIN_WIDTH_CHECK_ID,
+  checkLabelOf,
+  checkUnitOf,
+  runSheet,
+  sweepSheet,
+  validateSheet,
+  widthsNotCheckedText,
+  widthsOf,
+  type SheetDoc,
+  type SheetGivens,
+} from './index';
+
+const nm = 1e-9;
+/** The width that the table is simulated at. */
+const W0 = 1000 * nm;
+/** The smallest width that the process draws. */
+const SMALLEST = 420 * nm;
+
+const demo = generateDemoDevice({ W: W0, vds: { min: 0, max: 1.2, step: 0.3 } });
+/** A table with a name, which gives the smallest width where one is passed. */
+const named = (t: DeviceTable, device: string, minWidth?: number): DeviceTable => ({
+  ...t,
+  id: { ...t.id, device },
+  meta: { ...t.meta, ...(minWidth === undefined ? {} : { minWidth }) },
+});
+const nmos = named(demo, 'nch', SMALLEST);
+const pmos = named(signedMirrorDemo(demo), 'pch', SMALLEST);
+
+/** One transistor with a typed width. */
+const one = (W: number, vds = 0.6, givens: Partial<SheetGivens> = {}): SheetDoc => ({
+  formatVersion: 2,
+  nodes: 'none',
+  title: 'one',
+  description: '',
+  params: [{ name: 'W_x', value: W, unit: 'm', role: 'choice', min: 0.2e-6, max: 20e-6 }],
+  givens: { gm_id: '12', W: 'W_x', L: '0.5u', vds: String(vds), ...givens },
+  equations: [],
+  checks: [],
+});
+/** A sheet with each of `parts` as a block, on the table of its name. */
+const parent = (parts: Record<string, [doc: SheetDoc, device?: string]>): SheetDoc => ({
+  formatVersion: 2,
+  nodes: 'none',
+  title: 'parent',
+  description: '',
+  params: [],
+  equations: [],
+  checks: [],
+  blocks: Object.entries(parts).map(([name, [doc, device]]) => ({
+    name,
+    doc,
+    ...(device ? { device } : {}),
+  })),
+});
+const tables: Record<string, DeviceTable> = { nch: nmos, pch: pmos };
+const run = (doc: SheetDoc, table = nmos) => runSheet(doc, table, (name) => tables[name]);
+
+const POLARITIES: [string, DeviceTable, number][] = [
+  ['NMOS', nmos, 0.6],
+  ['PMOS', pmos, -0.6],
+];
+
+describe('the smallest width of a transistor', () => {
+  describe.each(POLARITIES)('on %s', (_, table, vds) => {
+    it.each([
+      ['below the limit', 310 * nm, 'fail', 'non-compliant'],
+      ['on the limit', SMALLEST, 'amber', 'feasible'],
+      [
+        'below the limit by rounding alone',
+        SMALLEST * (1 - MARGIN_SNAP_REL / 2),
+        'amber',
+        'feasible',
+      ],
+      ['above the limit', 800 * nm, 'pass', 'feasible'],
+    ])('%s', (_name, W, status, verdict) => {
+      const res = run(one(W, vds), table);
+      const [w] = widthsOf(res);
+      expect(w).toMatchObject({ id: MIN_WIDTH_CHECK_ID, device: '' });
+      expect(w.check).toMatchObject({ kind: 'physical', status, drawn: { copies: 1 } });
+      expect(w.check.lhsValue).toBeCloseTo(W, 15);
+      expect(w.check.rhsValue).toBe(SMALLEST);
+      expect(res.verdict?.verdict).toBe(verdict);
+      expect(res.widthsNotChecked).toBeUndefined();
+
+      // The same transistor in a block of another sheet.
+      const outer = run(parent({ m1: [one(W, vds), table.id.device] }), table);
+      expect(widthsOf(outer)).toEqual([{ ...w, id: 'm1.min-width', device: 'm1' }]);
+      expect(outer.verdict?.verdict).toBe(verdict);
+    });
+  });
+
+  // A width of 1.5 times the width of the table and above is drawn as two copies in parallel, so
+  // the width of a copy drops from 1.5 to 0.75 of the table's there.
+  it.each([
+    [1450, 1, 1450, 'pass'],
+    [1550, 2, 775, 'fail'],
+    [1600, 2, 800, 'amber'],
+    [1900, 2, 950, 'pass'],
+  ])('compares one copy: %d nm is drawn as %d of %d nm', (W, copies, each, status) => {
+    const res = run(one(W * nm), named(demo, 'nch', 800 * nm));
+    const [{ check }] = widthsOf(res);
+    expect(check.drawn).toEqual({ copies });
+    expect(check.lhsValue).toBeCloseTo(each * nm, 15);
+    expect(check.status).toBe(status);
+    expect(res.verdict?.verdict).toBe(each < 800 ? 'non-compliant' : 'feasible');
+  });
+
+  it.each<[string, Partial<SheetGivens>]>([
+    ['in triode', { gm_id: '8', vds: '0.05', region: 'triode' }],
+    ['with no region required', { region: 'none' }],
+    ['connected as a diode', { vds: undefined, diode: true }],
+  ])('checks a transistor %s', (_, givens) => {
+    const doc = one(310 * nm, 0.6, givens);
+    if (givens.diode) delete doc.givens!.vds;
+    const res = run(doc);
+    expect(res.sizing?.ok).toBe(true);
+    expect(widthsOf(res)[0].check.status).toBe('fail');
+    expect(res.verdict?.verdict).toBe('non-compliant');
+  });
+
+  it('gives no number where the transistor is not sized', () => {
+    const doc = one(800 * nm, 0.6, { gm_id: '90' });
+    const res = run(doc);
+    expect(res.sizing?.ok).toBe(false);
+    const [{ check }] = widthsOf(res);
+    expect(check.status).toBe('na');
+    expect(check.drawn).toEqual({});
+    expect(res.verdict?.verdict).toBe('undetermined');
+  });
+
+  it('lists the transistors with the smallest margin first', () => {
+    const res = run(
+      parent({
+        wide: [one(5000 * nm)],
+        p: [one(500 * nm, -0.6), 'pch'],
+        off: [one(500 * nm, 0.6, { gm_id: '90' })],
+        narrow: [one(310 * nm)],
+      }),
+    );
+    expect(widthsOf(res).map((d) => d.device)).toEqual(['narrow', 'p', 'wide', 'off']);
+  });
+
+  it('is called the smallest width, in metres, and says what is wrong with a failing one', () => {
+    const doc = parent({ m1: [one(310 * nm)] });
+    expect(checkLabelOf(doc, 'm1.min-width')).toBe('smallest width of m1');
+    expect(checkUnitOf(doc, 'm1.min-width')).toBe('m');
+    const said = (d: SheetDoc): string[] => {
+      const res = run(d);
+      const item = res.items!.find((i) => i.name === MIN_WIDTH_CHECK_ID)!;
+      return describeItem(item).lines.map((l) => l.replace(/\s/g, ' '));
+    };
+    expect(said(doc).slice(0, 2)).toEqual([
+      'Transistor m1 is too narrow to be drawn.',
+      'It is 310 nm wide, and the smallest width of its table is 420 nm.',
+    ]);
+    expect(said(one(310 * nm))[0]).toBe('The device of this sheet is too narrow to be drawn.');
+  });
+
+  it('keeps its name for itself', () => {
+    const own: SheetDoc = {
+      ...one(800 * nm),
+      checks: [{ id: MIN_WIDTH_CHECK_ID, kind: 'spec', lhs: 'W', op: '>=', rhs: '1u' }],
+    };
+    expect(validateSheet(own).find((w) => w.severity === 'error')?.message).toMatch(
+      /^check id "min-width" is the id of the check/,
+    );
+    // A sheet with no device of its own has no such check, so the name is free.
+    const none = { ...parent({ m1: [one(800 * nm)] }), checks: [{ ...own.checks[0], lhs: '1' }] };
+    expect(validateSheet(none).filter((w) => w.severity === 'error')).toEqual([]);
+  });
+
+  it('has a curve in a sweep, where the table gives the width', () => {
+    const curves = (table: DeviceTable) =>
+      sweepSheet(one(800 * nm), 'W_x', table, 5).checks.map((c) => c.id);
+    expect(curves(nmos)).toEqual(['region', MIN_WIDTH_CHECK_ID]);
+    expect(curves(named(demo, 'nch'))).toEqual(['region']);
+  });
+});
+
+describe('a table that gives no smallest width', () => {
+  const silent = named(demo, 'nch_x');
+  const known: Record<string, DeviceTable> = { ...tables, nch_x: silent };
+  const on = (doc: SheetDoc, table = silent) => runSheet(doc, table, (name) => known[name]);
+
+  it('gives no check and no verdict of its own, and the result names it', () => {
+    const res = on(one(110 * nm));
+    expect(widthsOf(res)).toEqual([]);
+    expect(res.checks.map((c) => c.id)).toEqual(['region']);
+    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.widthsNotChecked).toEqual({ tables: ['nch_x'], all: true });
+    expect(widthsNotCheckedText(res.widthsNotChecked!)).toBe(
+      'The table gives no smallest width, so no width is checked.',
+    );
+  });
+
+  it('is named once, whatever number of transistors reads it', () => {
+    const two = on(parent({ a: [one(310 * nm)], b: [one(310 * nm)], c: [one(500 * nm), 'nch'] }));
+    expect(two.widthsNotChecked).toEqual({ tables: ['nch_x'], all: false });
+    expect(widthsNotCheckedText(two.widthsNotChecked!)).toBe(
+      'nch_x gives no smallest width, so its widths are not checked.',
+    );
+    expect(widthsOf(two).map((d) => d.device)).toEqual(['c']);
+    expect(widthsNotCheckedText({ tables: ['nch_x', 'pch_x'], all: true })).toBe(
+      'The tables give no smallest width, so no width is checked.',
+    );
+    expect(widthsNotCheckedText({ tables: ['nch_x', 'pch_x'], all: false })).toBe(
+      'nch_x and pch_x give no smallest width, so their widths are not checked.',
+    );
+  });
+});

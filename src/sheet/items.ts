@@ -15,7 +15,9 @@ import {
   isHardCheck,
   OWN_DEVICE,
   PROVIDE_SEP,
+  MIN_WIDTH_CHECK_ID,
   REGION_CHECK_ID,
+  engineCheck,
   regionRequirement,
   withoutRestated,
   type CheckResult,
@@ -38,6 +40,7 @@ import { STRUCTURE, undeterminedBy, type StructureFinding } from './gate';
 import { assignments, linesOf } from './lines';
 import { partsOf, reach, relationsOf, treeOf, type NameMeaning, type SheetTree } from './structure';
 import { unitsNotChecked } from './units';
+import { widthsNotChecked } from './widths';
 import { noNumberIn } from './nonumber';
 import {
   describe,
@@ -483,7 +486,8 @@ export function itemsOf(doc: SheetDoc, res: SheetResult, place: SheetPlace): Ite
     }
     if (r.status === 'fail') {
       const [lhs, op, rhs] = splitCheckText(r.text, r.op);
-      const required = r.id === REGION_CHECK_ID ? regionRequirement(doc.givens) : undefined;
+      const added = engineCheck(r.id, doc.givens);
+      const required = added === REGION_CHECK_ID ? regionRequirement(doc.givens) : undefined;
       out.push({
         kind: 'requirement',
         path: [],
@@ -499,23 +503,24 @@ export function itemsOf(doc: SheetDoc, res: SheetResult, place: SheetPlace): Ite
                 region: required.region,
                 ...(r.byDefault ? { regionByDefault: true as const } : {}),
               }
-            : {
-                unit: checkUnit(doc, {
-                  lhs,
-                  rhs,
-                  unit: doc.checks.find((c) => c.id === r.id)?.unit,
+            : added === MIN_WIDTH_CHECK_ID
+              ? { unit: 'm', copies: r.drawn?.copies }
+              : {
+                  unit: checkUnit(doc, {
+                    lhs,
+                    rhs,
+                    unit: doc.checks.find((c) => c.id === r.id)?.unit,
+                  }),
                 }),
-              }),
         }),
       });
       continue;
     }
-    // A check that gave no number. The check of a region requirement reads the device.
+    // A check that gave no number. One that the engine adds reads the device.
     const check = doc.checks.find((c) => c.id === r.id);
-    const region = r.id === REGION_CHECK_ID && regionRequirement(doc.givens) !== undefined;
     const ref: ItemRef = { kind: 'requirement', path: [], name: r.id };
     out.push(
-      region
+      engineCheck(r.id, doc.givens)
         ? reading.onDevice(ref, () => requirementCause(r, doc, res.sizing?.ok === true, reading))
         : reading.noNumber(ref, check ? [check.lhs, check.rhs] : [], () =>
             requirementCause(r, doc, res.sizing?.ok === true, reading),
@@ -896,7 +901,7 @@ function requirementCause(
   const undeclared = sides.lhs ?? sides.rhs;
   // The check of a region requirement: what left it without two numbers.
   const region =
-    r.id === REGION_CHECK_ID && regionRequirement(doc.givens) !== undefined
+    engineCheck(r.id, doc.givens) === REGION_CHECK_ID
       ? {
           device: OWN_DEVICE,
           missing: !sized ? ('device' as const) : !l ? ('vds' as const) : ('vdsat' as const),
@@ -1722,6 +1727,7 @@ export function withValidation(
         }
       : res.nodes;
   const notChecked = unitsNotChecked(doc);
+  const noWidth = widthsNotChecked(res);
   return {
     ...res,
     warnings: [
@@ -1735,6 +1741,7 @@ export function withValidation(
     ],
     ...(nodes ? { nodes } : {}),
     ...(notChecked.length ? { unitsNotChecked: notChecked } : {}),
+    ...(noWidth ? { widthsNotChecked: noWidth } : {}),
   };
 }
 

@@ -315,6 +315,18 @@ headroom is the least. A sheet with no transistor in saturation has no such row.
 margin of a saturation check also gives it in millivolts (`checkMarginText` in
 `src/sheet/quantity.ts`). The margin chart keeps percent, because its curves share one axis.
 
+**The [smallest width](terms.md#smallest-width) of all the transistors is one row, directly below
+saturation.** It shows the transistor with the smallest margin, for example `smallest width of cbp`
+with `310 nm / 420 nm  −26 %`. The value is the width of one drawn transistor, so the second line
+reads `W/m ≥ smallest width of the table`. The name of the row opens a list of every transistor that
+is checked, the narrowest margin first. The list gives the drawn width, the number of copies in
+parallel and the limit of the table. A sheet whose tables give no smallest width has no such row.
+
+A width is the same at every corner, so the row names no worst corner. A width that is too small
+shows its values once, at the design point. Any other corner names what else fails there. Where
+nothing else fails, it reads `smallest width of cbp, the same at every corner` (`cornerMiss` in
+`SheetPanel.svelte`).
+
 The designer marks each requirement as critical or advisory with the box at the right end of its row,
 under the heading `critical`. With a tick, a miss makes the design non-compliant. Without the tick,
 the requirement is advisory, so it never decides the verdict. The box writes the kind of the check
@@ -339,7 +351,8 @@ design. Then it gives one or two values, each after a dot. Each name in the line
   [headroom](terms.md#headroom) of a transistor. For example, it reads
   `Feasible at tt · tightest GBW +3 % · least headroom tail 32 mV`. Both are the worst over every
   corner that the panel checked. The place is in the tooltip and in the row. A sheet with no
-  transistor in saturation shows no headroom.
+  transistor in saturation shows no headroom. The tightest one is never a width that can be drawn,
+  because more width than the smallest is no reserve that a designer budgets.
 - **A design that misses a check** shows that check instead, with the ✗ of its row, its value, its
   limit and its margin. For example, it reads
   `Non-compliant at tt · ✗ GBW 8.484 MHz / 100 MHz −92 %`. For an advisory requirement, the word
@@ -383,11 +396,12 @@ can tell them apart without colour:
 
 ### The input range
 
-The input range is a row of Physical limits, directly below the saturation of the transistors, on a
-sheet that has an [input common-mode voltage](sheet-format.md#input-range). It gives the voltages at which every
-transistor stays in saturation, for example `0.958 to 1.395 V / 1 to 1.25 V  +42 mV`. The second
-range is the one that the sheet asks for. The margin is the smaller distance between their ends. The
-row is a result and not a check, so it has no part in the verdict and in the counts of checks.
+The input range is a row of Physical limits, on a sheet that has an
+[input common-mode voltage](sheet-format.md#input-range). It stands directly below the rows for the
+saturation and the smallest width of the transistors. It gives the voltages at which every transistor
+stays in saturation, for example `0.958 to 1.395 V / 1 to 1.25 V  +42 mV`. The second range is
+the one that the sheet asks for. The margin is the smaller distance between their ends. The row is a
+result and not a check, so it has no part in the verdict and in the counts of checks.
 
 The second line of the row is a bar from ground to the supply (`InputRangeBar.svelte`). It has the
 marks of the [bar of a found length](#a-length-found-from-the-requirements), which both bars take
@@ -498,6 +512,13 @@ none.
 A missing unit is not a fault. One line in the notes covers the whole sheet, for example `CL has no
 unit · p_out, SR and component CL not checked`. It names at most three entries and then the count of
 the others. [Units](sheet-format.md#units-unit) says what the check compares.
+
+### Widths that are not checked
+
+A table that gives no smallest width is not a fault. One line in the notes of the Details tab says so,
+and it never repeats for each transistor. Where no table of the design gives one, it reads
+`The tables give no smallest width, so no width is checked.` Where only some give none, it names them:
+`nch_x gives no smallest width, so its widths are not checked.`
 
 ### The sheet panel
 
@@ -801,7 +822,8 @@ table. The last line gives the number of tables that the checks read.
 The source of each table is in a `details` element beside the device selector of the Viewer. It
 lists the device, the source and each value of the condition. Where the file gives them, it also
 lists the width of the characterization, the simulator, the date, the polarity and each other
-metadata field. It always says where the thermal-noise figures come from. A field that the importer
+metadata field. It always says where the thermal-noise figures come from. It also always gives the
+smallest width of the device, or `not given`. A field that the importer
 filled in is marked as assumed, with the reason (`assumedMark` in `App.svelte`).
 
 A missing column is not a data-quality problem, so a table with fewer columns can still read clean.
@@ -862,6 +884,10 @@ Where the sized width is at least 1.5 table widths, the Sizer shows it as copies
 same layout that the SPICE export writes: m copies of W/m, so the total is the sized width
 (`widthCopies`). The line also shows how far each copy is from the table width, because the table
 describes a device at that width.
+
+The Sizer has no requirements, so a width that is too small is a line in its warnings, for example
+`W/m of 310 nm is below the smallest width of the table, 420 nm.` A width that can be drawn gives no
+line.
 
 A sheet can declare a parameter as an axis-sign selector (`"convention": "axis-sign"`). The value
 is the sign of the vgs axis of the table that its devices are sized on, whatever the sheet types.

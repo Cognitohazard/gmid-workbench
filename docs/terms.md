@@ -486,6 +486,13 @@ in `CLAUDE.md`. It is the design that the base run sized, with its widths, lengt
 fixed. A corner check evaluates it. See [What "the same design" means at a
 range end](sheet-format.md#what-the-same-design-means-at-a-range-end).
 
+## Smallest width
+
+The smallest width is the narrowest channel that the design rules of a process let a device be drawn
+at, for example 420 nm. The table file writes it as `min_width`, and the engine checks each sized
+transistor against it. The screen calls the check `smallest width`, and its id is `min-width`. See
+[The smallest width](sheet-format.md#the-smallest-width-min_width).
+
 ## Solved parameter
 
 A solved parameter is a parameter that carries `solveFor` or `designConstraint`, so the engine finds its
