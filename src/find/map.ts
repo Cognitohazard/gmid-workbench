@@ -246,6 +246,8 @@ class Mapping {
   /** The rows by their place, each with how many points decided when it was made. */
   readonly #rows = new Map<number, { readonly row: MapRow; readonly decided: number }>();
   #typed: MapDesign | undefined;
+  /** The place of the row through the design that the sheet has. */
+  #through: number | undefined;
 
   constructor(
     private readonly probe: PointProbe,
@@ -279,8 +281,9 @@ class Mapping {
     });
 
   run(): ChoiceMap {
-    this.onRow?.(this.#map());
     const [x, y] = this.params.map((p) => p.value);
+    if (this.places.every((p, i) => holds(p, [x, y][i]))) this.#through = this.#xs.at(x);
+    this.onRow?.(this.#map());
     if (Number.isFinite(x) && Number.isFinite(y)) this.#typed = this.#design(x, y);
     // Outwards from the design that the sheet has, so its surroundings come first.
     const { to } = readsOn(this.places[0].scale);
@@ -288,7 +291,13 @@ class Mapping {
     const from = to(Number.isFinite(x) ? x : middle(this.#xs));
     const apart = (n: number): number => Math.abs(to(value(n)) - from);
     for (const n of [...stops].sort((a, b) => apart(a) - apart(b))) this.#add(n);
-    for (let [gap] = this.#gaps(); gap; [gap] = this.#gaps()) this.#add(this.#between(gap)!);
+    this.#closeGaps();
+    // An edge between two rows is not calculated. A row through the design says on which side of it the
+    // design is. It comes after the others, so that they are the same whatever the design is.
+    if (this.#through !== undefined && !this.#rows.has(this.#through)) {
+      this.#add(this.#through);
+      this.#closeGaps();
+    }
 
     const best = this.#best(this.#sorted());
     const smallest = best && this.#design(best.x, best.y);
@@ -379,6 +388,10 @@ class Mapping {
       .reduce<RowEnd | undefined>((a, b) => (a && a.area <= b.area ? a : b), undefined);
   }
 
+  #closeGaps(): void {
+    for (let [gap] = this.#gaps(); gap; [gap] = this.#gaps()) this.#add(this.#between(gap)!);
+  }
+
   /** Where rows are still missing between two rows next to each other: first where a stretch of one does
    *  not go on in the other, and then on both sides of the smallest gate area. */
   #gaps(): Gap[] {
@@ -402,21 +415,27 @@ class Mapping {
     const { value, at, ratios, stops } = this.#xs;
     const [a, b] = [value(lo), value(hi)];
     const size = ratios ? a : value(stops[stops.length - 1]) - value(stops[0]);
-    if (hi - lo < 2 || (!toTheStep && b - a <= FINE * size)) return undefined;
+    // The row through the design can have a place between two whole numbers.
+    const [first, last] = [Math.floor(lo) + 1, Math.ceil(hi) - 1];
+    if (last < first || (!toTheStep && b - a <= FINE * size)) return undefined;
     const { to, from } = readsOn(this.places[0].scale);
-    return Math.min(Math.max(Math.round(at(from((to(a) + to(b)) / 2))), lo + 1), hi - 1);
+    return Math.min(Math.max(Math.round(at(from((to(a) + to(b)) / 2))), first), last);
   }
 
-  /** How many rows are known to be missing: the values that are always tried, and those that halve the
-   *  gaps between the rows. */
+  /** How many rows are known to be missing: the values that are always tried, those that halve the gaps
+   *  between the rows, and the one through the design. */
   #left(): number {
-    const stops = this.#xs.stops.filter((n) => !this.#rows.has(n)).length;
-    if (stops) return stops;
+    const { stops } = this.#xs;
+    const missing = (places: readonly number[]): number =>
+      places.filter((n) => !this.#rows.has(n)).length;
+    const through = this.#through;
+    const own = through === undefined || stops.includes(through) ? 0 : missing([through]);
+    if (missing(stops)) return missing(stops) + own;
     return this.#gaps().reduce((sum, g) => {
       let rows = 0;
       for (let n = this.#between(g); n !== undefined; n = this.#between({ ...g, hi: n })) rows++;
       return sum + rows;
-    }, 0);
+    }, own);
   }
 
   // -- the designs --
@@ -509,6 +528,12 @@ class Mapping {
 }
 
 const spanOf = ({ ends: [lo, hi] }: MapPiece): Span => [lo.at, hi.at];
+
+/** Whether a value lies in the range where a choice is searched. */
+const holds = (place: Place, value: number): boolean => {
+  const { lo, hi } = searchedIn(place);
+  return value >= lo && value <= hi;
+};
 
 /** Whether each stretch of one row goes on in exactly one of the other. */
 function alike(a: MapRow, b: MapRow): boolean {

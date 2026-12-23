@@ -2086,6 +2086,10 @@ load has to be between 400 and 860 nm. `choiceMap` calculates it, and these rule
 - **More rows.** Where a stretch does not go on in the next row, rows are added between the two. They stop
   when they are one step of the drawing grid apart for a length, or 1 % for any other choice. More
   rows follow on both sides of the smallest gate area.
+- **The row through your design.** The last row goes through the design on the sheet, unless it is on a row
+  already or outside the values of the map. An edge is not calculated between two rows, so this row says on
+  which side of an edge the design is. The other rows do not depend on the typed values of the two
+  choices. More rows follow beside this one only where it has another stretch or the smallest gate area.
 - **Designs.** The map names the design on the sheet, the one with the smallest gate area that was found,
   and the one with the most [room](terms.md#room). The gate area is the sum of W times L over every placed
   transistor.

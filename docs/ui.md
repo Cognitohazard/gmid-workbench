@@ -706,13 +706,16 @@ place of the margin chart when you pick a second choice.
 
 **It checks what the verdict checks.** It has no setting of its own for conditions. A link beside the
 lists says what it checks, for example `at 9 conditions` or `at tt · 27 °C`, and a click opens
-`Check at`. The mark of your design is in the feasible part exactly when no critical requirement fails
-at a corner that the sheet checks.
+`Check at`. On a finished map, the mark of your design is in the feasible part exactly when no critical
+requirement fails at a corner that the sheet checks. The last row goes through your design, so this
+also holds beside an edge between two other rows. That row belongs to the design that the map was drawn
+for. After you change the two values, the mark can stand on the wrong side of such an edge.
 
 **You ask for it.** `Draw map` starts it, because it takes from half a minute to several minutes. The
 button then reads `Stop`, the tab reads `running`, and the count of the rows stands beside it. The rows
-start at your design. A change of the two choices themselves keeps the map, because it holds for each of
-their values. Any other change clears it, and the button comes back. After `Stop`, the finished rows stay.
+nearest to your design come first. A change of the two choices themselves keeps the map, because it
+holds for each of their values. Any other change clears it, and the button comes back. After `Stop`,
+the finished rows stay.
 
 **The feasible part has a fill, and each of its edges is a requirement.**
 

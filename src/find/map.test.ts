@@ -172,7 +172,8 @@ describe('the rows of a map', () => {
       far: { id: 'long', to: expect.closeTo(nm(300), 12) },
     });
     const never = map(amp([check('gain', 'Av', '>=', '1e6')]));
-    expect(never.rows.map((r) => r.none?.why)).toEqual(Array(9).fill('never'));
+    // Nine values that are always tried, and the design of the sheet.
+    expect(never.rows.map((r) => r.none?.why)).toEqual(Array(10).fill('never'));
     expect(never.smallest).toBeUndefined();
     expect(never.roomiest).toBeUndefined();
     expect(never.typed?.by?.id).toBe('gain');
@@ -186,19 +187,53 @@ describe('what decides a map', () => {
     check('swing', 'gmid*L_x', '<=', '14u'),
   ];
   const drawn = ({ typed: _typed, pairs: _pairs, ...m }: ChoiceMap) => m;
-  const base = map(amp(checks));
+  const base = map(amp(checks, [L_X, { ...GMID, value: 11 }]));
 
   it('is no typed value of the two choices, and not the order of the entries', () => {
     for (const [l, g] of [
       [nm(150), 8],
       [nm(2000), 20],
-      [nm(777), 13.37],
+      // A design outside the values of the map adds no row.
+      [nm(777), 6],
     ]) {
       const params = [
         { ...GMID, value: g },
         { ...L_X, value: l },
       ];
       expect(drawn(map(amp(checks, params)))).toEqual(drawn(base));
+    }
+  });
+
+  it('has one more row through the design of the sheet, which leaves the other rows as they are', () => {
+    for (const [l, g] of [
+      [nm(777), 13.37],
+      [nm(401.3), 18.9],
+    ]) {
+      const m = map(withParams(amp(checks), { L_x: l, gmid: g }));
+      expect(at(m, g)).toBeDefined();
+      expect(m.rows.filter((r) => r.x !== g)).toEqual(base.rows);
+      expect(m.smallest!.area!).toBeLessThanOrEqual(base.smallest!.area!);
+    }
+  });
+
+  it('says on which side of an edge the design of the sheet is, where the edge is curved', () => {
+    const target = 90;
+    const doc = amp([check('gain', 'Av', '>=', String(target))]);
+    // The table holds no length from 1 to 2 µm. At 1.503 µm the gain needs a gm/ID of 11.22, and the
+    // straight edge between the rows of those two lengths is at 11.8.
+    for (const [L_x, gmid, passing] of [
+      [nm(1503), 11.5, true],
+      [nm(1503), 11, false],
+    ] as const) {
+      const m = map(withParams(doc, { L_x, gmid }), ['L_x', 'gmid']);
+      expect(passes(doc, { L_x, gmid })).toBe(passing);
+      const row = at(m, L_x);
+      expect(gmid >= row.pieces[0].ends[0].at).toBe(passing);
+      expect(m.typed?.room === undefined).toBe(!passing);
+      if (passing) expect(m.typed!.room!).toBeGreaterThan(1.01);
+      // Each row but this one is a length that the drawing grid has.
+      for (const { x } of m.rows)
+        if (x !== L_x) expect(Math.abs(x / GRID - Math.round(x / GRID))).toBeLessThan(1e-6);
     }
   });
 
@@ -232,7 +267,7 @@ describe('what decides a map', () => {
   });
 
   it('is nothing on a sheet that is not well formed, and in a block that is not found', () => {
-    const noAnswer = Array(9).fill('no-answer');
+    const noAnswer = Array(10).fill('no-answer');
     const odd = amp([{ ...check('odd', 'Av', '>=', '1'), op: '=>' as SheetCheck['op'] }]);
     expect(map(odd).rows.map((r) => r.none?.why)).toEqual(noAnswer);
     const named = { ...amp([]), operatingRange: [{ name: 'bad@name', set: { gmid: '10' } }] };
@@ -370,10 +405,10 @@ describe('the designs of a map', () => {
     const last = choiceMap(['gmid', 'L_x'], doc, tt, undefined, undefined, undefined, undefined, {
       onRow: (r) => seen.push(r),
     });
-    // The axes come first, before any row.
-    expect(seen[0]).toMatchObject({ rows: [], rowsLeft: 9, x: { searched: { lo: 8, hi: 20 } } });
+    // The axes come first, before any row. The last row goes through the design of the sheet.
+    expect(seen[0]).toMatchObject({ rows: [], rowsLeft: 10, x: { searched: { lo: 8, hi: 20 } } });
     expect(seen[1].rows.map((r) => r.x)).toEqual([12.5]);
-    expect(seen[1].rowsLeft).toBe(8);
+    expect(seen[1].rowsLeft).toBe(9);
     expect(seen.every((s) => !s.smallest && !s.roomiest)).toBe(true);
     expect(seen.map((s) => s.rows.length)).toEqual(seen.map((_, i) => i));
     expect(seen[seen.length - 1].rowsLeft).toBe(0);
