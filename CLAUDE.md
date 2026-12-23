@@ -8,7 +8,7 @@ The designer writes a design as a sheet, which holds equations and decisions abo
 
 The design loop needs no simulator, and the designer uses simulation only for the final confirmation. A design can contain smaller designs, so you can build a library of analog blocks on the platform.
 
-A further aim is mostly not built. It is to prove from the equations and the device trends what a design can and cannot achieve. The designer then does not need a sweep to find out.
+A further aim is mostly not built. It is to prove from the equations and the device trends what a design can and cannot achieve, and to show what each target costs. The designer then does not need a sweep to find out.
 
 The app also contains a gm/ID characterization viewer for data from any simulator, an expression and lookup engine, and a transistor-sizing tool. The app runs fully in the browser. It ships as a hosted static site and as one self-contained HTML file for offline or air-gapped use.
 

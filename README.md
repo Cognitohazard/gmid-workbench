@@ -14,7 +14,7 @@ Much of analog design can already be done with hand equations. They fall short o
 
 The same equations and tables make four more features possible:
 
-- **Proved performance limits.** The tool proves from the equations a limit that no design in the accepted ranges can exceed. For a target beyond the limit, it gives the smallest change of a spec that makes a design possible.
+- **Proved performance limits.** The tool proves from the equations a limit that no design in the accepted ranges can exceed. For a target beyond the limit, it gives the smallest change of a spec that makes a design possible. It also shows what each target costs, such as the gate area that more gain needs.
 - **Feasible range of each open choice.** A target can come before the choices. The tool shows the range that is left for each open choice, and each new choice narrows the others.
 - **Design across corners.** The same W and L meet every spec across process, temperature and supply.
 - **Blocks chosen like transistors.** A block, such as a cascode pair, is characterized once for each process and then sized like a single device.
