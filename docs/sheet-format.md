@@ -464,7 +464,8 @@ graceful degradation for an optional figure of merit. An equation that resolves 
 non-finite number from finite inputs (a `sqrt` of a negative headroom, a divide by zero) means
 the design math itself broke, so the verdict is undetermined, even if no check reads that equation.
 There is one exception. If only advisory requirements read the equation, it decides nothing, so it is a
-warning, and the verdict lists those requirements in `notCalculated`.
+warning, and the verdict lists those requirements in `notCalculated`. An equation that has no number
+only because it reads such an equation decides nothing either.
 
 ## The expression language
 
