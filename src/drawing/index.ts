@@ -3,12 +3,12 @@
 
 import type { FlatCircuit } from '../sheet/flat';
 import { circuitToDraw, isTransistor } from './circuit';
-import { keepPlaces, type KeptPlace, type Placed } from './keep';
+import { keepPlaces, type Kept } from './keep';
 import { layouts, mirrored, type Layout } from './place';
 import { route, type Routed } from './route';
 import type { PlacedPart } from './symbols';
 
-export type { KeptPlace } from './keep';
+export type { Kept, KeptPlace, KeptPort } from './keep';
 
 export interface Drawing extends Routed {
   readonly parts: readonly PlacedPart[];
@@ -30,26 +30,23 @@ const AGAIN = 3;
 const CROSSING = { places: 12, lines: 6 } as const;
 
 /**
- * Draw a circuit. `kept` gives the places that the designer has set, by the name of the part. Every
- * other part stands where it would stand without them, or at the nearest free place to it.
+ * Draw a circuit. `kept` gives the places that the designer has set. Every other part stands where it
+ * would stand without them, or at the nearest free place to it, and every other port finds its place.
  */
-export function drawCircuit(
-  flat: FlatCircuit,
-  kept: ReadonlyMap<string, KeptPlace> = new Map(),
-): Drawing {
+export function drawCircuit(flat: FlatCircuit, kept: Kept = {}): Drawing {
   const circuit = circuitToDraw(flat);
   const { supplies, grounds, ports, undrawn } = circuit;
   const byName = new Set(
     circuit.columns.flatMap((c) => (c.bias ? c.parts.flatMap((p) => [p.upper, p.lower]) : [])),
   );
-  const lines = (l: Placed, crossing: number, again: number, under: number): Routed | undefined =>
-    route({ ...l, supplies, grounds, ports, byName, crossing, again, under });
+  const nodes = { supplies, grounds, ports, byName };
 
   const [first, ...others] = layouts(circuit, TRIES);
   let best = first;
   let least = Infinity;
   const offer = (l: Layout): void => {
-    const r = lines(l, CROSSING.places, 0, least - l.cost);
+    const under = least - l.cost;
+    const r = route({ ...l, ...nodes, crossing: CROSSING.places, again: 0, under });
     if (!r || l.cost + r.cost >= least) return;
     best = l;
     least = l.cost + r.cost;
@@ -57,7 +54,8 @@ export function drawCircuit(
   for (const l of [first, ...others]) offer(l);
   for (const { part } of best.parts) if (isTransistor(part)) offer(mirrored(circuit, best, part));
 
-  const placed: Placed = kept.size ? keepPlaces(best, kept) : best;
-  const found = lines(placed, CROSSING.lines, AGAIN, Infinity) as Routed;
-  return { ...placed, ...found, undrawn };
+  const placed = keepPlaces(best, kept);
+  const keptPorts = kept.ports;
+  const last = { crossing: CROSSING.lines, again: AGAIN, under: Infinity, keptPorts };
+  return { ...placed, ...(route({ ...placed, ...nodes, ...last }) as Routed), undrawn };
 }

@@ -2,7 +2,8 @@
 // of one node meet. A search on a grid finds each line (board.ts). A node whose line finds no way, or a
 // very long one, is shown by its name in each place. Pure; zero DOM.
 
-import { board, inside, lay, open, search, toll, write, COST, type Edge } from './board';
+import { board, crosses, inside, lay, open, search, toll, write, COST, type Edge } from './board';
+import type { KeptPort } from './keep';
 import { LETTER, bodyOf, nameBox, terminalsOf, type Pin, type PlacedPart } from './symbols';
 
 export interface Point {
@@ -61,6 +62,8 @@ export interface ToRoute {
   readonly ports: ReadonlyMap<string, { readonly input: boolean }>;
   /** The nodes that may be shown by name where a line would be long. */
   readonly byName: ReadonlySet<string>;
+  /** The places of ports that the designer has set. */
+  readonly keptPorts?: ReadonlyMap<string, KeptPort>;
   /** What it costs to pass over the line of another node. */
   readonly crossing: number;
   /** How many times each node may look for a better way once the lines of the others are there. */
@@ -77,6 +80,8 @@ const NAME_COST = 40;
 const OTHER_EDGE = 20;
 /** How far apart two ports on one edge stand. */
 const PORT_GAP = 2;
+/** The length of the line at a port that only its name joins to the circuit. */
+const STUB = 2;
 
 /** The points that the lines of a node join. A node has more than one group where names join them. */
 type Group = Set<number>;
@@ -112,6 +117,12 @@ export function route(input: ToRoute): Routed | undefined {
 
   const groups = new Map<number, Group[]>();
   const ends = new Map<number, PortEnd>();
+  const kept = new Map<number, { side: Edge; row: number }>();
+  for (const [node, { side, y }] of input.keptPorts ?? []) {
+    const id = ids.get(node);
+    const row = id && ports.has(node) ? rowAt(id, side, y - top, () => true) : undefined;
+    if (id && row !== undefined) kept.set(id, { side, row });
+  }
   // Nodes that can fall back on a name come last, then the ports, and the short lines come first.
   const span = (xs: readonly number[]): number => Math.max(...xs) - Math.min(...xs);
   const order = [...pins]
@@ -227,24 +238,67 @@ export function route(input: ToRoute): Routed | undefined {
     }
     const port = ports.get(node);
     if (!port) return;
-    const ways = (['left', 'right'] as const).flatMap((side) => {
-      const taken = [...ends.values()].filter((e) => e.side === side).map((e) => e.y);
-      const free = (row: number): boolean => taken.every((r) => Math.abs(r - row) >= PORT_GAP);
-      const other = (side === 'left') === port.input ? 0 : OTHER_EDGE;
+    const set = kept.get(id);
+    const usual: readonly Edge[] = port.input ? ['left', 'right'] : ['right', 'left'];
+    const sides = set ? [set.side] : usual;
+    const ways = sides.flatMap((side) => {
+      const free = (row: number): boolean => (set ? row === set.row : isFree(id, side, row));
+      const other = set || side === usual[0] ? 0 : OTHER_EDGE;
       const way = search(b, id, all(), side, LONGEST.port - other, free);
       return way ? [{ side, path: way.path, cost: way.cost + other }] : [];
     });
-    if (!ways.length) return;
-    const { side, path } = ways.reduce((p, q) => (q.cost < p.cost ? q : p));
-    add(path);
-    const end = path[path.length - 1];
-    ends.set(id, { node, x: xOf[end], y: yOf[end], side });
-    writePort(id, 1);
+    if (ways.length) {
+      const { side, path } = ways.reduce((p, q) => (q.cost < p.cost ? q : p));
+      add(path);
+      endAt(side, path[path.length - 1]);
+      return;
+    }
+    // The line would be too long, so a short one stands at the edge, and the name joins the two.
+    for (const side of sides) {
+      const out = side === 'left' ? 0 : width - 1;
+      const stub = (r: number): number[] =>
+        Array.from({ length: STUB + 1 }, (_, i) => at(Math.abs(out - STUB + i), r));
+      const row = rowAt(id, side, set?.row ?? y, (r) =>
+        stub(r).every((c) => open(b, id, c) && !crosses(b, id, c)),
+      );
+      if (row === undefined) continue;
+      own.push(new Set(stub(row)));
+      lay(b, id, stub(row));
+      endAt(side, at(out, row));
+      return;
+    }
+
+    function endAt(side: Edge, c: number): void {
+      ends.set(id, { node, x: xOf[c], y: yOf[c], side });
+      writePort(id, 1);
+    }
   }
-  /** Add or take away the name over the end of a port. */
+  /** Whether a port of a node may stand at a row: far enough from the other ports at that edge. */
+  function isFree(id: number, side: Edge, row: number): boolean {
+    const near = (own: number, edge: Edge, r: number): boolean =>
+      own !== id && edge === side && Math.abs(r - row) < PORT_GAP;
+    return (
+      ![...ends].some(([own, e]) => near(own, e.side, e.y)) &&
+      ![...kept].some(([own, k]) => near(own, k.side, k.row))
+    );
+  }
+  /** The row nearest to `y` where a port of a node may stand, and which `fits`. */
+  function rowAt(
+    id: number,
+    side: Edge,
+    y: number,
+    fits: (row: number) => boolean,
+  ): number | undefined {
+    for (let far = 0; far < height; far++)
+      for (const row of [y - far, y + far])
+        if (row > 0 && row < height - 1 && isFree(id, side, row) && fits(row)) return row;
+    return undefined;
+  }
+  /** Add or take away the end of a port with the name over it. No other line may use its point. */
   function writePort(id: number, by: 1 | -1): void {
     const end = ends.get(id);
     if (!end) return;
+    b.pin[at(end.x, end.y)] = by === 1 ? id : 0;
     const long = Math.ceil(end.node.length * LETTER);
     write(b, end.side === 'left' ? 0 : width - long, end.y - 1, long, by);
   }
@@ -283,6 +337,11 @@ export function route(input: ToRoute): Routed | undefined {
     const port = ports.has(nodes[id]) && !ends.has(id);
     return groups.get(id)!.length === 1 && !port && !isRail(nodes[id]);
   }
+  /** The groups that show the name of the node. The one at the edge has the name of the port. */
+  function named(id: number): Group[] {
+    const end = ends.get(id);
+    return whole(id) ? [] : groups.get(id)!.filter((g) => !end || !g.has(at(end.x, end.y)));
+  }
   /** Which ways the lines of a node leave a point: right, left, down, up. */
   function arms(id: number, c: number): boolean[] {
     const [x, y] = [xOf[c], yOf[c]];
@@ -293,7 +352,9 @@ export function route(input: ToRoute): Routed | undefined {
   function costOf(id: number): number {
     const own = groups.get(id)!;
     const end = ends.get(id);
-    let cost = whole(id) ? 0 : NAME_COST * own.length;
+    // Each group of terminals that no line joins to the others costs a name, also where the port has it.
+    const apart = own.filter((g) => pins.get(id)!.some((p) => g.has(at(p.x, p.y))));
+    let cost = whole(id) ? 0 : NAME_COST * apart.length;
     if (end && (end.side === 'left') !== ports.get(end.node)!.input) cost += OTHER_EDGE;
     for (const g of own)
       for (const c of g) {
@@ -332,8 +393,8 @@ export function route(input: ToRoute): Routed | undefined {
           if (under && !over) while (arms(id, to)[2]) to += width;
           if (to !== c) line(node, x, y, x, yOf[to]);
         }
-        if (!whole(id)) names.push(tag(id, g));
       }
+      for (const g of named(id)) names.push(tag(id, g));
     }
     const out = [...ends.values()].map((e) => ({ ...e, x: e.x + left, y: e.y + top }));
     return { lines, dots, ports: out, names, rails, cost, crossings };

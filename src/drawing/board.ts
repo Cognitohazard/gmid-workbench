@@ -66,6 +66,10 @@ export const inside = (b: Board, x: number, y: number): boolean =>
 export const open = (b: Board, node: number, c: number): boolean =>
   !b.blocked[c] && (!b.pin[c] || b.pin[c] === node);
 
+/** Whether the line of another node runs over a point. */
+export const crosses = (b: Board, node: number, c: number): boolean =>
+  (b.across[c] !== 0 && b.across[c] !== node) || (b.down[c] !== 0 && b.down[c] !== node);
+
 /** Add a name along a row, or take it away with `by` -1. */
 export function write(b: Board, x: number, y: number, length: number, by: 1 | -1): void {
   for (let i = 0; i < length; i++) if (inside(b, x + i, y)) b.text[y * b.width + x + i] += by;
@@ -127,8 +131,7 @@ export function search(
     from[state] = via;
     (queue[least] ??= []).push(state, cost);
   };
-  const crossed = (c: number): boolean =>
-    (across[c] !== 0 && across[c] !== node) || (down[c] !== 0 && down[c] !== node);
+  const crossed = (c: number): boolean => crosses(b, node, c);
   for (const c of start) if (!crossed(c)) for (let d = 0; d < 4; d++) push(c * 4 + d, 0, -1);
   for (let k = 0; k < queue.length; k++) {
     const list = queue[k];
@@ -137,7 +140,7 @@ export function search(
       const [state, cost] = [list[i], list[i + 1]];
       if (best[state] !== cost) continue;
       const c = state >> 2;
-      if (goalY < 0 ? xOf[c] === goalX && free(yOf[c]) : c === goal) {
+      if (goalY < 0 ? xOf[c] === goalX && free(yOf[c]) && !crossed(c) : c === goal) {
         const path = [c];
         for (let s = from[state]; s >= 0; s = from[s]) path.push(s >> 2);
         return { path: path.reverse(), cost };

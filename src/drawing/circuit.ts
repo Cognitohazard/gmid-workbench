@@ -40,7 +40,7 @@ export interface CircuitToDraw {
   readonly undrawn: readonly string[];
 }
 
-const last = <T>(xs: readonly T[]): T => xs[xs.length - 1];
+export const last = <T>(xs: readonly T[]): T => xs[xs.length - 1];
 
 export const isTransistor = (p: DrawnPart): boolean => p.kind === 'n' || p.kind === 'p';
 
@@ -178,19 +178,19 @@ function columnsOf(runs: readonly Run[], isRail: (node: string) => boolean): Own
 }
 
 /** Mark each bias column. It shares only gate nodes with the rest of the circuit, and its own gates are on
- *  such nodes too. */
+ *  such nodes too. It drives no output. */
 function markBias(
   columns: readonly OwnColumn[],
   bridges: readonly Run[],
   isRail: (node: string) => boolean,
-  outside: ReadonlySet<string>,
+  outputs: ReadonlySet<string>,
 ): void {
   const shared = (c: Column): boolean => {
     const own = new Set(c.parts.flatMap((p) => [p.upper, p.lower]).filter((w) => !isRail(w)));
     const outer = [...columns.filter((x) => x !== c).flatMap((x) => x.parts), ...bridges.flat()];
     return (
       c.parts.every((p) => p.kind === 'C') ||
-      [...own].some((w) => outside.has(w)) ||
+      [...own].some((w) => outputs.has(w)) ||
       outer.some((p) => p.kind !== 'C' && (own.has(p.upper) || own.has(p.lower)))
     );
   };
@@ -272,14 +272,17 @@ export function circuitToDraw(flat: FlatCircuit): CircuitToDraw {
     else bridges.push([...b.parts]);
   }
 
-  const columns = columnsOf(runs, isRail);
-  markBias(columns, bridges, isRail, outside);
-
-  // A signal comes in at a gate or at the source of a transistor, and goes out at a drain.
+  // A signal comes in at a gate or at the source of a transistor, and goes out at a drain. A current
+  // for a mirror comes in at a drain that is joined to its own gate.
   const enters = (w: string): boolean =>
     !parts.some((p) =>
-      isTransistor(p) ? (p.kind === 'n' ? p.upper : p.lower) === w : p.upper === w || p.lower === w,
+      isTransistor(p)
+        ? (p.kind === 'n' ? p.upper : p.lower) === w && p.gate !== w
+        : p.upper === w || p.lower === w,
     );
+  const columns = columnsOf(runs, isRail);
+  markBias(columns, bridges, isRail, new Set([...outside].filter((w) => !enters(w))));
+
   const ports = new Map(
     [...outside]
       .filter(

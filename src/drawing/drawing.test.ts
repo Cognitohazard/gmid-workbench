@@ -2,7 +2,7 @@
 // parts and nodes that it was made from.
 
 import { describe, expect, it } from 'vitest';
-import { drawCircuit, type Drawing, type KeptPlace } from '.';
+import { drawCircuit, type Drawing, type KeptPlace, type KeptPort } from '.';
 import { flatOf } from '../sheet/circuit.fixtures';
 import { flatCircuit, type FlatCircuit } from '../sheet/flat';
 import { REFS, loadLibrary } from '../sheet/library.fixtures';
@@ -43,10 +43,8 @@ describe.each(circuits)('$name', ({ flat }) => {
     expect(drawing.undrawn).toEqual([...flat.unwired, ...flat.halfWired]);
   });
 
-  it('names each port, and each node that lines do not join', () => {
-    const shown = new Set(
-      [...drawing.ports, ...drawing.names, ...drawing.rails].map((e) => e.node),
-    );
+  it('ends each port at an edge, unless it is a rail', () => {
+    const shown = new Set([...drawing.ports, ...drawing.rails].map((e) => e.node));
     const [top] = flat.sheets;
     const used = new Set(nodesOf(flat).flatMap((n) => n.names));
     for (const port of top?.doc.ports ?? []) if (used.has(port)) expect(shown).toContain(port);
@@ -101,6 +99,14 @@ describe('the places', () => {
     expect(rowOf('R1')).toBeLessThan(rowOf('R2'));
     expect(at.get('R1')!.x).toBe(at.get('MP')!.x);
   });
+
+  it('take a bias current in at the left', () => {
+    const { parts, ports } = CIRCUITS['an LDO with its bias'];
+    const d = drawCircuit(flatOf(parts, ports));
+    const first = d.parts.reduce((a, b) => (b.x < a.x ? b : a));
+    expect(first.part.name).toBe('MB');
+    expect(d.ports.find((p) => p.node === 'ib')!.side).toBe('left');
+  });
 });
 
 /** Numbers from 0 to 1 that look random and are the same in each run. */
@@ -115,9 +121,12 @@ describe('kept places', () => {
     const next = numbers(auto.parts.length + 1);
     for (const far of [3, 15]) {
       const move = (v: number): number => v + Math.round((next() - 0.5) * 2 * far);
-      const kept = new Map<string, KeptPlace>();
+      const kept = { parts: new Map<string, KeptPlace>(), ports: new Map<string, KeptPort>() };
       for (const { part, x, y, side } of auto.parts)
-        if (next() < 0.5) kept.set(part.name, { x: move(x), y: move(y), side });
+        if (next() < 0.5) kept.parts.set(part.name, { x: move(x), y: move(y), side });
+      for (const { node, y } of auto.ports)
+        if (next() < 0.5)
+          kept.ports.set(node, { side: next() < 0.5 ? 'left' : 'right', y: move(y) });
       expectShows(drawCircuit(flat, kept), flat);
     }
   });
@@ -132,7 +141,8 @@ describe('kept places', () => {
 
   it('move one part and leave the others where they were', () => {
     const { x, y } = placeOf(auto, 'MP');
-    const moved = drawCircuit(ldo, new Map([['MP', { x: x + 20, y: y - 12, side: 1 as const }]]));
+    const parts = new Map([['MP', { x: x + 20, y: y - 12, side: 1 as const }]]);
+    const moved = drawCircuit(ldo, { parts });
     expect(placeOf(moved, 'MP')).toEqual({ x: x + 20, y: y - 12, side: 1 });
     expect(moved.top).toBeLessThan(0);
     for (const { part } of auto.parts)
@@ -143,7 +153,7 @@ describe('kept places', () => {
     const { R2, ...before } = parts;
     const old = drawCircuit(flatOf(before, ports));
     const kept = new Map(old.parts.map((p) => [p.part.name, placeOf(old, p.part.name)]));
-    const now = drawCircuit(ldo, kept);
+    const now = drawCircuit(ldo, { parts: kept });
     expect(R2).toBeDefined();
     for (const name of kept.keys()) expect(placeOf(now, name)).toEqual(kept.get(name));
     expectShows(now, ldo);
@@ -151,20 +161,42 @@ describe('kept places', () => {
 
   it('put a part that is set on another one beside it', () => {
     const on = placeOf(auto, 'M3');
-    const d = drawCircuit(
-      ldo,
-      new Map([
-        ['M3', on],
-        ['M5', on],
-      ]),
-    );
+    const both = new Map([
+      ['M3', on],
+      ['M5', on],
+    ]);
+    const d = drawCircuit(ldo, { parts: both });
     expect(placeOf(d, 'M3')).toEqual(on);
     expect(Math.hypot(placeOf(d, 'M5').x - on.x, placeOf(d, 'M5').y - on.y)).toBeLessThan(15);
     expectShows(d, ldo);
   });
 
   it('ignore a name that the circuit does not have', () => {
-    expect(drawCircuit(ldo, new Map([['M99', { x: 0, y: 0 }]]))).toEqual(auto);
+    const parts = new Map([['M99', { x: 0, y: 0 }]]);
+    const ports = new Map([['nowhere', { side: 'left' as const, y: 4 }]]);
+    expect(drawCircuit(ldo, { parts, ports })).toEqual(auto);
+  });
+
+  it('move one port and leave the parts where they were', () => {
+    for (const y of [9, auto.height + 6]) {
+      const d = drawCircuit(ldo, { ports: new Map([['vout', { side: 'left', y }]]) });
+      expect(d.ports.find((p) => p.node === 'vout')).toMatchObject({ side: 'left', x: d.left, y });
+      expect(d.parts).toEqual(auto.parts);
+      expectShows(d, ldo);
+    }
+  });
+
+  it('put a port that is set on another one at the nearest free row', () => {
+    const at = { side: 'right' as const, y: 12 };
+    const both = new Map([
+      ['vout', at],
+      ['vref', at],
+    ]);
+    const d = drawCircuit(ldo, { ports: both });
+    const rowOf = (node: string): number => d.ports.find((p) => p.node === node)!.y;
+    expect(rowOf('vout')).toBe(12);
+    expect(Math.abs(rowOf('vref') - 12)).toBe(2);
+    expectShows(d, ldo);
   });
 });
 

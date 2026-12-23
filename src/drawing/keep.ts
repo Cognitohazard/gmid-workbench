@@ -1,6 +1,7 @@
 // Places on the grid: which ones are free, the edges of a drawing, and the places that the designer has
 // set. Pure; zero DOM.
 
+import type { Edge } from './board';
 import { REACH, terminalsOf, type PlacedPart } from './symbols';
 
 /** The room beside the outer columns for the ports, and over the first and under the last row. */
@@ -16,17 +17,31 @@ export interface Placed {
   readonly height: number;
 }
 
-/** The parts with the edges around them. The left and the upper edge are 0 unless a part lies beyond. */
-export function framed(parts: readonly PlacedPart[], width = 0, height = 0): Placed {
+/** The room over and under a port, for its name and for the rail. */
+const PORT_ROOM = 2;
+
+/** The parts with the edges around them, and with room for a port at each of `rows`. The left and the
+ *  upper edge are 0 unless a part or a port lies beyond. */
+export function framed(
+  parts: readonly PlacedPart[],
+  width = 0,
+  height = 0,
+  rows: readonly number[] = [],
+): Placed {
   const over = (p: PlacedPart): number => (p.turned ? REACH : EDGE);
   const left = Math.min(0, ...parts.map((p) => p.x - MARGIN));
-  const top = Math.min(0, ...parts.map((p) => p.y - over(p)));
+  const top = Math.min(0, ...parts.map((p) => p.y - over(p)), ...rows.map((y) => y - PORT_ROOM));
+  const bottom = Math.max(
+    height - 1,
+    ...parts.map((p) => p.y + over(p)),
+    ...rows.map((y) => y + PORT_ROOM),
+  );
   return {
     parts,
     left,
     top,
     width: Math.max(width, ...parts.map((p) => p.x + MARGIN + 1)) - left,
-    height: Math.max(height, ...parts.map((p) => p.y + over(p) + 1)) - top,
+    height: bottom + 1 - top,
   };
 }
 
@@ -35,6 +50,19 @@ export interface KeptPlace {
   readonly x: number;
   readonly y: number;
   readonly side?: 1 | -1;
+}
+
+/** The place that the designer has set for a port: an edge, and the row where the port stands there. */
+export interface KeptPort {
+  readonly side: Edge;
+  readonly y: number;
+}
+
+/** The places that the designer has set, in whole steps of the grid: those of the parts and those of
+ *  the ports, each by its name. A part and a port can have the same name. */
+export interface Kept {
+  readonly parts?: ReadonlyMap<string, KeptPlace>;
+  readonly ports?: ReadonlyMap<string, KeptPort>;
 }
 
 /** The distance of a part that moves out of the way to the parts around it. */
@@ -55,12 +83,12 @@ function clash(a: PlacedPart, b: PlacedPart): boolean {
 
 /** The layout with the kept places. A part without one moves only where a kept place needs its room. A
  *  part that is set down on another one goes to the nearest free place. */
-export function keepPlaces(l: Placed, kept: ReadonlyMap<string, KeptPlace>): Placed {
+export function keepPlaces(l: Placed, { parts: kept, ports }: Kept): Placed {
   let set: PlacedPart[] = [];
   const moved: PlacedPart[] = [];
   const rest: PlacedPart[] = [];
   for (const p of l.parts) {
-    const own = kept.get(p.part.name);
+    const own = kept?.get(p.part.name);
     const at = own && { ...p, x: own.x, y: own.y, side: own.side ?? p.side };
     if (!at) rest.push(p);
     else (set.some((q) => clash(at, q)) ? moved : set).push(at);
@@ -76,7 +104,12 @@ export function keepPlaces(l: Placed, kept: ReadonlyMap<string, KeptPlace>): Pla
     set,
     rest.map((p) => ({ ...p, x: p.x + sx, y: p.y + sy })),
   );
-  return framed(all, l.width, l.height);
+  return framed(
+    all,
+    l.width,
+    l.height,
+    [...(ports?.values() ?? [])].map((p) => p.y),
+  );
 }
 
 /** The parts `set`, and `more` beside them: each at its place, or at the nearest free one to it. */

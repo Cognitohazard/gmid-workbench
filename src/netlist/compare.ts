@@ -20,6 +20,7 @@
 import type { NetlistDevice, NetlistElement, SizedNetlist } from '../sheet/spice';
 import { sameSpiceTransistor } from '../sheet/spiceprocess';
 import { isSupply } from '../sheet/flat';
+import { isMirror } from '../sheet/matched';
 import { unwiredDevices } from '../sheet/nodes';
 import { GROUND, PROVIDE_SEP, type SheetDoc } from '../sheet/types';
 import { matchTransistors, type Assignment, type MatchPart } from './match';
@@ -786,11 +787,10 @@ function relationsOf(devices: readonly Device[]): Relation[] {
   return devices.flatMap((x, a) =>
     devices.slice(a + 1).flatMap((y, k): Relation[] => {
       const b = a + 1 + k;
+      if (isMirror(x, y)) return [{ kind: 'mirror', a, b }];
       if (x.polarity !== y.polarity) return [];
-      const gate = x.nodes.g === y.nodes.g;
-      const source = x.nodes.s === y.nodes.s;
-      if (gate && source) return [{ kind: 'mirror', a, b }];
-      return (gate || source) && same(x.W, y.W) && same(x.L, y.L) ? [{ kind: 'pair', a, b }] : [];
+      const shared = x.nodes.g === y.nodes.g || x.nodes.s === y.nodes.s;
+      return shared && same(x.W, y.W) && same(x.L, y.L) ? [{ kind: 'pair', a, b }] : [];
     }),
   );
 }

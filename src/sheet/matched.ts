@@ -45,8 +45,8 @@ const near = (x: number | undefined, y: number | undefined): boolean =>
 /** The terminals that the rule compares. The body follows from the well, so it says nothing. */
 const COMPARED = ['d', 'g', 's'] as const;
 
-/** The items by their key. */
-function grouped<T>(items: Iterable<T>, keyOf: (item: T) => string): Map<string, T[]> {
+/** The items by their key, each group in the order of the items. */
+export function grouped<T>(items: Iterable<T>, keyOf: (item: T) => string): Map<string, T[]> {
   const out = new Map<string, T[]>();
   for (const item of items) {
     const key = keyOf(item);

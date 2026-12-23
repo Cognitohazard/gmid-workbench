@@ -2,14 +2,13 @@
 // lie between two columns. The caller finds the lines of each layout (route.ts) and keeps the best. Pure;
 // zero DOM.
 
-import { isTransistor, type CircuitToDraw, type Column, type DrawnPart } from './circuit';
+import { isTransistor, last, type CircuitToDraw, type Column, type DrawnPart } from './circuit';
 import { EDGE, MARGIN, apart, framed, type Placed } from './keep';
 import {
   COLUMN,
   ROW,
   across,
   bestOrders,
-  last,
   outward,
   prepare,
   rowsOf,

@@ -1,7 +1,7 @@
 // The order of the columns of a drawing, the row of each part and the side of each gate. An estimate of
 // the lines finds the orders that are worth drawing. Pure; zero DOM.
 
-import { isTransistor, type CircuitToDraw, type Column, type DrawnPart } from './circuit';
+import { isTransistor, last, type CircuitToDraw, type Column, type DrawnPart } from './circuit';
 import { isPair, matchesOf, type Match, type PlacedTransistor } from '../sheet/matched';
 import { REACH } from './symbols';
 
@@ -9,7 +9,6 @@ import { REACH } from './symbols';
 export const COLUMN = 8;
 export const ROW = 8;
 
-export const last = <T>(xs: readonly T[]): T => xs[xs.length - 1];
 export const sum = (xs: readonly number[]): number => xs.reduce((a, b) => a + b, 0);
 
 /** A drawn transistor as the rule for matched transistors reads it. */

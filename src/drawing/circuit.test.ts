@@ -93,6 +93,21 @@ describe('the columns of a circuit', () => {
       ['M2', false],
     ]);
   });
+
+  it('take a mirror that a current from outside feeds for bias', () => {
+    const c = draw({ MB: 'n ib ib gnd gnd', M1: 'n out ib gnd gnd', M2: 'p out in vdd vdd' }, [
+      'vdd',
+      'in',
+      'ib',
+      'out',
+    ]);
+    expect(c.columns.filter((x) => x.bias).map((x) => x.parts[0].name)).toEqual(['MB']);
+    expect([...c.ports]).toEqual([
+      ['in', { input: true }],
+      ['ib', { input: true }],
+      ['out', { input: false }],
+    ]);
+  });
 });
 
 describe('the nodes that something outside connects to', () => {
