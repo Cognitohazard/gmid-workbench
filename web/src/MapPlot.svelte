@@ -49,6 +49,7 @@
     type EdgeGroup,
   } from './mapshape';
   import {
+    CLEAR_NAME,
     axisWords,
     cornerText,
     failWords,
@@ -228,10 +229,10 @@
       });
       return [{ ...g, form, at: spot.at }];
     });
-    const feasible = shape.clear.length
-      ? inClearPart({ w: widthOf('Feasible', type.strong), h: type.line }, crowd)
+    const name = shape.clear.length
+      ? inClearPart({ w: widthOf(CLEAR_NAME, type.strong), h: type.line }, crowd)
       : undefined;
-    return { labels, feasible };
+    return { labels, name };
   });
 
   // -- the colour --
@@ -406,12 +407,12 @@
         if (!(e.relatedTarget as Element | null)?.closest('[data-map-tip]')) onPoint(undefined);
       }}
     ></button>
-    {#if placed.feasible}
+    {#if placed.name}
       <span
-        class="feasible"
+        class="name"
         class:coloured={colour}
-        style:left="{placed.feasible.x}px"
-        style:top="{placed.feasible.y}px">Feasible</span
+        style:left="{placed.name.x}px"
+        style:top="{placed.name.y}px">{CLEAR_NAME}</span
       >
     {/if}
     {#each placed.labels as l (l.id)}
@@ -543,7 +544,7 @@
     cursor: crosshair;
   }
   .label,
-  .feasible {
+  .name {
     position: absolute;
     transform: translate(-50%, -50%);
     font: var(--t-row);
@@ -578,11 +579,11 @@
     font-size: calc(0.71875rem * var(--text-scale));
     color: var(--muted);
   }
-  .feasible {
+  .name {
     font-weight: 650;
     pointer-events: none;
   }
-  .feasible.coloured {
+  .name.coloured {
     padding: 0 0.25rem;
     background: var(--bg);
   }

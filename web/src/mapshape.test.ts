@@ -124,7 +124,7 @@ describe('the shapes of a map', () => {
     expect(inside(clear, { x: 5, y: 55 })).toBe(false);
     expect(inside(clear, { x: 75, y: 55 })).toBe(true);
   });
-  it('mark what is not calculated yet: outside the rows, and where more rows follow', () => {
+  it('mark where rows are still missing: outside the rows, and where more rows follow', () => {
     const { open } = shapeOf([row(40), row(60, piece(end(20, by('gain')), end(50)))], 5);
     expect(inside(open, { x: 10, y: 10 })).toBe(true);
     expect(inside(open, { x: 90, y: 10 })).toBe(true);

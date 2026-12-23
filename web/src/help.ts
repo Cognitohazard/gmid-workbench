@@ -130,8 +130,7 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
     'This calculates the map from complete designs. It can take several minutes with many conditions, and you can stop it.',
   mapAt:
     'The map checks each design at the same conditions and the same ends of the operating range as the verdict. A click opens “Check at”, where you change them.',
-  mapColour:
-    'This colours the feasible part by one result of the sheet, or by the total gate area. The colour is read between the calculated designs.',
+  mapColour: `This colours the ${VERDICT_WORDS.feasible} part by one result of the sheet, or by the total gate area. The colour is read between the calculated designs.`,
   mapRoom: 'How far both choices can move at the same time before a requirement fails.',
   mapSmallest: 'The design with the smallest gate area that was found on the map.',
   simplification:

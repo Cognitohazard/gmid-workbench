@@ -5,6 +5,7 @@ import {
   GOAL,
   UNIT_SPACE,
   VERDICT_WORDS,
+  WITHHELD_NAME,
   aggregateConditionRuns,
   andLines,
   checkMarginText,
@@ -48,6 +49,9 @@ export interface FailWords {
   readonly device?: string;
   readonly text: string;
 }
+
+/** The name of the clear part, as it stands on the plot. */
+export const CLEAR_NAME = VERDICT_WORDS.feasible.replace(/^./, (c) => c.toUpperCase());
 
 const RELATION: Record<string, string> = { '>=': '≥', '<=': '≤', '==': '=' };
 const LEAVES = { saturation: 'saturation', triode: 'the triode region' } as const;
@@ -175,7 +179,7 @@ export function spokenMap(
   const names = [map.x, map.y].map((a) => paramLabelOf(w.doc, a.name));
   const rows = map.rows.filter((r) => r.pieces.length);
   if (!rows.length)
-    return `Map of ${names.join(' and ')}: ${noneText(map, w) ?? 'not calculated yet'}`;
+    return `Map of ${names.join(' and ')}: ${noneText(map, w) ?? `${WITHHELD_NAME} yet`}`;
   const ends = rows.flatMap((r) => r.pieces.flatMap((p) => p.ends.map((e) => e.at)));
   const spans = [
     [rows[0].x, rows[rows.length - 1].x],
@@ -211,7 +215,7 @@ export function placeText(
     said,
     ...(area === undefined ? [] : [areaText(area)]),
     ...(shown
-      ? [`${shown.name} ${value == null ? 'not calculated' : colourText(value, shown, w)}`]
+      ? [`${shown.name} ${value == null ? WITHHELD_NAME : colourText(value, shown, w)}`]
       : []),
   ].join(' · ');
 }

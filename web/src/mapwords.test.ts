@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   GOAL,
+  WITHHELD_NAME,
   choiceMap,
   groupDevices,
   runConditions,
@@ -141,7 +142,7 @@ describe('a calculated place', () => {
     const [runs, plain] = [runsOf({ L_x: 1.2e-6 }), placeText(runsOf({ L_x: 1.2e-6 }), words)];
     expect(placeText(runs, words, { name: 'span', unit: 'm' })).toBe(`${plain} · span 2.4\u00a0µm`);
     expect(placeText(runs, words, { name: GOAL })).toBe(plain);
-    expect(placeText(runs, words, { name: 'gone' })).toBe(`${plain} · gone not calculated`);
+    expect(placeText(runs, words, { name: 'gone' })).toBe(`${plain} · gone ${WITHHELD_NAME}`);
   });
   it('names the other requirements that fail beyond an edge', () => {
     const fails = runsOf({ L_x: 2e-6 });
