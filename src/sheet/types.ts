@@ -1632,7 +1632,7 @@ export interface RangeEndReport {
   ranges?: SolveRange[];
   warnings: QAWarning[];
   /** Why the outcomes in `checks` are not findings about this end, where they are not
-   *  (rangeEndMeasured): its entry gives no values to run at, its run did not complete, or it read a
+   *  (rangeEndFinished): its entry gives no values to run at, its run did not complete, or it read a
    *  device beyond its table. */
   error?: string;
   /** Every device this run read beyond its table (see OutsideTable, outsideIn), the sheet's own
@@ -1795,7 +1795,29 @@ export interface CheckResult {
   /** The sheet does not state this requirement: it is the default region of a device, saturation
    *  (see regionRequirement). A reader is told so wherever the check decides the result. */
   byDefault?: true;
+  /** On the check of a device's region requirement: the region. Both its sides are voltages, so its
+   *  margin is one, and text gives it in millivolts (checkMarginText). */
+  region?: Region;
 }
+
+/** The margin of a check as text reads it: relative to its limit, and, for the check of a device's
+ *  region requirement, the region and the margin in volts. */
+export interface CheckMargin {
+  marginPct: number;
+  margin?: number;
+  region?: Region;
+}
+
+/** A check by its tree key (treeCheckResults), with its margin. */
+export interface NamedMargin extends CheckMargin {
+  id: string;
+}
+
+/** The margin of an outcome as text reads it. */
+export const marginOf = (c: CheckResult): CheckMargin => ({
+  marginPct: c.marginPct,
+  ...(c.region ? { region: c.region, margin: c.margin } : {}),
+});
 
 /**
  * The headline of the sized operating point for display, or an error when the sizing
@@ -2306,11 +2328,12 @@ export function stands(res: SheetResult): boolean {
   return !res.warnings.some((w) => w.severity === 'error');
 }
 
-/** Whether the check outcomes a range end carries are findings about the sized design there: the
- *  engine calculated the end, and its run completed with every device read on its table. Named
- *  once because it is two facts, and the site that gets one of them wrong turns "we did not look"
- *  into "we looked and it failed". */
-export const rangeEndMeasured = (e: Pick<RangeEndReport, 'verdict' | 'error'>): boolean =>
+/** Whether the run of a range end finished: the engine calculated the end, and nothing stopped its
+ *  run or read a device beyond its table. Its check outcomes are then findings about the sized
+ *  design there, also where the verdict is undetermined, for example because an equation that no
+ *  requirement reads gives no number. A reader of margins also needs a decided verdict with every
+ *  number there (endMeasured). */
+export const rangeEndFinished = (e: Pick<RangeEndReport, 'verdict' | 'error'>): boolean =>
   e.verdict !== undefined && e.error === undefined;
 
 /** The same doc with its operating range dropped, so an evaluation of it answers for the
@@ -2428,7 +2451,7 @@ export function indexTreeResults(
  *  that names a check across a whole evaluation shares (the binding and limiting checks,
  *  the sensitivity readout), so they can never disagree about what a check is called.
  *
- *  A range end whose outcomes are not findings (rangeEndMeasured) contributes NOTHING. Where it
+ *  A range end whose outcomes are not findings (rangeEndFinished) contributes NOTHING. Where it
  *  carries an `error`, its checks were evaluated wherever its solve stopped, or with a device read
  *  beyond its table — a point the engine was not asked about — so reading them as outcomes names a
  *  check that was measured on a phantom. */
@@ -2440,7 +2463,7 @@ export function treeCheckResults(res: {
   const byPath = new Map<string, CheckResult>();
   indexTreeResults(res.checks, res.blocks, '', byPath);
   for (const e of res.rangeEnds ?? [])
-    if (rangeEndMeasured(e))
+    if (rangeEndFinished(e))
       indexTreeResults(e.checks, e.blocks, `${e.name}${RANGE_END_SEP}`, byPath);
   return byPath;
 }
@@ -2647,7 +2670,7 @@ export interface SheetSweep2 {
    *  margin (limitingCheck), whatever its status, with that margin; where the range is checked,
    *  the tighter of that and the worst readable margin at any range end (named `end@check`). Null
    *  where no hard check gave one. What a map shades a cell by, and names under the pointer. */
-  limiting: ({ id: string; marginPct: number } | null)[][];
+  limiting: (NamedMargin | null)[][];
   /** Why each cell has no design to measure, `[yi][xi]`; null where it has one. */
   stops: (SampleStop | null)[][];
   /** Each cell's reads beyond a table (see SheetSweep.outside): empty where every device was read

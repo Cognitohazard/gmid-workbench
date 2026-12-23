@@ -4,14 +4,13 @@
 
 import type { DeviceTable, OutsideTable, QAWarning } from '../types';
 import {
-  PATH_SEP,
   RANGE_END_SEP,
   engineChecks,
   indexTreeResults,
   isHardCheck,
+  marginOf,
   outsideIn,
   sweepable,
-  rangeEndMeasured,
   treeCheckResults,
   withoutRange,
   rangePoints,
@@ -23,7 +22,7 @@ import { MARGIN_PCT_CAP } from './eval';
 import type {
   CheckKind,
   CheckResult,
-  SheetBlockReport,
+  NamedMargin,
   SheetDoc,
   RangeEndReport,
   SheetResult,
@@ -63,7 +62,6 @@ import {
 } from './items';
 import {
   isComplete,
-  marginReadable,
   stopOf,
   type DesignVerdict,
   type SizedVerdict,
@@ -72,6 +70,7 @@ import {
   type Verdict,
   type WithheldOn,
 } from './states';
+import { endMeasured, ownChecks, readableIn, type RunChecks } from './readable';
 import { resolvedSheet, type SheetRefIndex } from './resolve';
 import { namedResults } from './sensitivity';
 import type { Settings } from './settings';
@@ -82,6 +81,7 @@ export * from './legacy';
 export * from './load';
 export * from './overrides';
 export * from './labels';
+export * from './headroom';
 // Named rather than `export *`: these two modules, and structure.ts below, also export what takes a
 // sheet with its transistors as lines (see lines.ts), a form that is not public API.
 export {
@@ -206,18 +206,6 @@ const sampleVerdict = (res: SheetResult, findings: readonly QAWarning[], doc: Sh
 /** One sample's items with validation's findings on them, as runSheet puts them. */
 const sampleItems = (res: SheetResult, findings: readonly QAWarning[], doc: SheetDoc): Item[] =>
   withFindings(res.items ?? [], findings, doc, 'validation');
-
-/** Which of a run's requirements, by the key its tree of check outcomes gives them (`cs.headroom`),
- *  have a margin a reader may take (marginReadable). A run with no items reads every one. */
-const readableIn =
-  (items: readonly Item[] | undefined) =>
-  (key: string): boolean => {
-    if (!items) return true;
-    const own = items.find(
-      (i) => i.kind === 'requirement' && [...i.path, i.name].join(PATH_SEP) === key,
-    );
-    return own === undefined || marginReadable(own);
-  };
 
 /** Validate + evaluate a sheet, merging validation warnings ahead of eval warnings. A
  *  validation error (e.g. a non-finite param, which eval silently skips, or a block's
@@ -389,11 +377,11 @@ const isMeasurable = (rr: CheckResult): boolean => measurable(rr.kind, rr.margin
 function worstBy(
   checks: Iterable<[string, CheckResult]>,
   keep: (rr: CheckResult, id: string) => boolean,
-): { id: string; marginPct: number } | undefined {
-  let worst: { id: string; marginPct: number } | undefined;
+): NamedMargin | undefined {
+  let worst: NamedMargin | undefined;
   for (const [id, rr] of checks) {
     if (!keep(rr, id)) continue;
-    if (!worst || rr.marginPct < worst.marginPct) worst = { id, marginPct: rr.marginPct };
+    if (!worst || rr.marginPct < worst.marginPct) worst = { id, ...marginOf(rr) };
   }
   return worst;
 }
@@ -409,10 +397,7 @@ function worstBy(
  * in the curve, the same shape a check that could not be computed takes.
  */
 function rangeEndMargin(e: RangeEndReport): number | null {
-  // A margin is charted where the end's verdict says what the sized design is there and every number
-  // of the end's run is there; elsewhere its checks were read where the run stopped.
-  const verdict = e.verdict?.verdict;
-  if ((verdict !== 'compliant' && verdict !== 'non-compliant') || !isComplete(e)) return null;
+  if (!endMeasured(e)) return null;
   // The three conditions every reader of a requirement's margin applies: the verdict says what the
   // design is, the run is complete, and the requirement itself holds or fails (marginReadable).
   const readable = readableIn(e.items);
@@ -421,7 +406,7 @@ function rangeEndMargin(e: RangeEndReport): number | null {
   // An end that DOES NOT COMPLY must never chart non-negative: hard `na` fails the run closed
   // while contributing no margin, so without this floor a passing sibling check could paint a
   // failing range end at +margin.
-  if (verdict !== 'compliant' && (worst === null || worst >= 0)) return -MARGIN_PCT_CAP;
+  if (e.verdict?.verdict !== 'compliant' && (worst === null || worst >= 0)) return -MARGIN_PCT_CAP;
   return worst ?? 0;
 }
 
@@ -430,40 +415,20 @@ function rangeEndMargin(e: RangeEndReport): number | null {
  * each range end, the worst readable margin there too (the same reading rangeEndMargin takes), the
  * tighter of the two. A range end's check is named `end@check`.
  */
-function cellLimit(res: SheetResult): { id: string; marginPct: number } | undefined {
+function cellLimit(res: SheetResult): NamedMargin | undefined {
   let worst = limitingCheck(res);
   for (const e of res.rangeEnds ?? []) {
-    const verdict = e.verdict?.verdict;
-    if ((verdict !== 'compliant' && verdict !== 'non-compliant') || !isComplete(e)) continue;
+    if (!endMeasured(e)) continue;
     const readable = readableIn(e.items);
     const found = worstBy(treeCheckResults(e), (rr, id) => isMeasurable(rr) && readable(id));
     if (found && (!worst || found.marginPct < worst.marginPct))
-      worst = { id: `${e.name}${RANGE_END_SEP}${found.id}`, marginPct: found.marginPct };
+      worst = { ...found, id: `${e.name}${RANGE_END_SEP}${found.id}` };
   }
   return worst;
 }
 
 /** A failing hard check — what "binds". */
 const isFailing = (rr: CheckResult): boolean => isHardCheck(rr.kind) && rr.status === 'fail';
-
-/** A run as the check selectors read it: its check outcomes, its blocks', and, where it carries
- *  them, its items, which say whose margin may be read (marginReadable). */
-type RunChecks = {
-  checks: readonly CheckResult[];
-  blocks?: readonly SheetBlockReport[];
-  items?: readonly Item[];
-};
-
-/** One run's own check outcomes whose margin may be read: its checks and its children's, and
- *  nothing from a range end. The binding and limiting checks answer about ONE run — the design
- *  where it was sized, or one range end handed in by itself — so a range end's failure is never
- *  named as a failure of the design point. A requirement whose item is withheld, or
- *  failed for a cause other than failing, has no margin, whatever number its outcome carries. */
-const ownChecks = (res: RunChecks): Map<string, CheckResult> => {
-  const all = treeCheckResults({ checks: res.checks, blocks: res.blocks });
-  const readable = readableIn(res.items);
-  return new Map([...all].filter(([id]) => readable(id)));
-};
 
 /**
  * The BINDING CHECK of one run: the failing HARD check with the worst relative margin
@@ -476,7 +441,7 @@ const ownChecks = (res: RunChecks): Map<string, CheckResult> => {
  * verdict can never disagree about which check binds. A range end's report is a run too: pass
  * the report to ask what binds there.
  */
-export function bindingCheck(res: RunChecks): { id: string; marginPct: number } | undefined {
+export function bindingCheck(res: RunChecks): NamedMargin | undefined {
   return worstBy(ownChecks(res), isFailing);
 }
 
@@ -488,7 +453,7 @@ export function bindingCheck(res: RunChecks): { id: string; marginPct: number } 
  * is named by its path (`amp.gain-spec`), so a reader that speaks only of the sheet's own
  * requirements can tell when a block's is tighter. `undefined` when no requirement has a margin.
  */
-export function tightestRequirement(res: RunChecks): { id: string; marginPct: number } | undefined {
+export function tightestRequirement(res: RunChecks): NamedMargin | undefined {
   return worstBy(ownChecks(res), (rr) => rr.kind === 'spec' && isMeasurable(rr));
 }
 
@@ -505,7 +470,7 @@ export function tightestRequirement(res: RunChecks): { id: string; marginPct: nu
  * The admissible set is `measurable` above — which skips the boundary tautologies, the reason
  * that predicate exists. bindingCheck never had to care: a snapped zero is never `fail`.
  */
-export function limitingCheck(res: RunChecks): { id: string; marginPct: number } | undefined {
+export function limitingCheck(res: RunChecks): NamedMargin | undefined {
   return worstBy(ownChecks(res), isMeasurable);
 }
 
@@ -513,22 +478,20 @@ export function limitingCheck(res: RunChecks): { id: string; marginPct: number }
  * The worst failing hard check among the range-end runs, named with its range end
  * (`cm-lo@sr-spec`) — what keeps a feasible design from complying, in the id form the
  * sensitivity readout takes. `undefined` when no range end has a failing check, which includes
- * every end the engine did not calculate or calculated only in part (rangeEndMeasured): those
+ * every end the engine did not calculate or calculated only in part (endMeasured): those
  * carry no check outcomes to name.
  */
 export function rangeEndCheck(res: {
   rangeEnds?: readonly RangeEndReport[];
-}): { id: string; marginPct: number } | undefined {
+}): NamedMargin | undefined {
   // Each end is read as rangeEndMargin reads it: its verdict says what the sized design is there,
   // its run is complete, and the requirement's own margin may be read.
-  let worst: { id: string; marginPct: number } | undefined;
+  let worst: NamedMargin | undefined;
   for (const e of res.rangeEnds ?? []) {
-    const v = e.verdict?.verdict;
-    if (!rangeEndMeasured(e)) continue;
-    if ((v !== 'compliant' && v !== 'non-compliant') || !isComplete(e)) continue;
+    if (!endMeasured(e)) continue;
     const found = worstBy(ownChecks(e), isFailing);
     if (found && (!worst || found.marginPct < worst.marginPct))
-      worst = { id: `${e.name}${RANGE_END_SEP}${found.id}`, marginPct: found.marginPct };
+      worst = { ...found, id: `${e.name}${RANGE_END_SEP}${found.id}` };
   }
   return worst;
 }
@@ -881,7 +844,7 @@ export function sweepSheet2(
   const y = Array.from({ length: pts }, (_, i) => py.min + ((py.max - py.min) * i) / (pts - 1));
   const verdicts: DesignVerdict[][] = [];
   const binding: (string | null)[][] = [];
-  const limiting: ({ id: string; marginPct: number } | null)[][] = [];
+  const limiting: (NamedMargin | null)[][] = [];
   const stops: (SampleStop | null)[][] = [];
   const beyond: OutsideTable[][][] = [];
   const asked = opts.value;
@@ -894,7 +857,7 @@ export function sweepSheet2(
   for (let yi = 0; yi < pts; yi++) {
     const vrow: DesignVerdict[] = [];
     const brow: (string | null)[] = [];
-    const lrow: ({ id: string; marginPct: number } | null)[] = [];
+    const lrow: (NamedMargin | null)[] = [];
     const srow: (SampleStop | null)[] = [];
     const orow: OutsideTable[][] = [];
     const zrow: (number | null)[] = [];

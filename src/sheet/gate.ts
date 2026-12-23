@@ -23,7 +23,8 @@ export const STRUCTURE = '';
  *  - `unresolved`: a name that nothing on the sheet, its device's table or the constants define;
  *  - `wiring`: a loop of the wiring whose statements are all fixed before any search, so that two
  *    of them set one wire (statedTwice in nodes.ts);
- *  - `duplicate`: a param name the level declares more than once, so no one value is the param's. */
+ *  - `duplicate`: a name that more than one param or equation of the level has, so no one value is
+ *    the value of that name. */
 export type StructureWhy = 'over' | 'under' | 'cycle' | 'unresolved' | 'wiring' | 'duplicate';
 
 /** One problem the gate found, at the level it is about. Names are as the level reads them. */
@@ -40,9 +41,10 @@ export interface StructureFinding {
   /** For a name that does not resolve at a level that sizes a device: a column of a table other
    *  than the one evaluated could define it. */
   readonly column?: true;
-  /** For a param declared more than once: the 1-based position of each declaration in the
-   *  level's params list. */
+  /** For a name declared more than once: the 1-based position of each declaration in the level's
+   *  params list, and in its equations list. */
   readonly places?: readonly number[];
+  readonly equationPlaces?: readonly number[];
 }
 
 /** A finding of the gate with its fix: what the designer does to remove it, as one sentence (see
@@ -58,24 +60,8 @@ export interface GateOptions {
   /** The level's solved params whose relations validation refuses as ones that do not read them
    *  (notReadByItsRelation): that refusal reports them. */
   readonly refused?: Iterable<string>;
-  /** The level's param names declared more than once, each with the 1-based position of every
-   *  declaration (duplicateParams). */
-  readonly duplicates?: readonly Duplicate[];
-}
-
-/** A param name a level declares more than once, and where. */
-export interface Duplicate {
-  readonly name: string;
-  readonly places: readonly number[];
-}
-
-/** The param names `params` declares more than once, in the order each first appears. */
-export function duplicateParams(params: readonly { readonly name: string }[]): Duplicate[] {
-  const at = new Map<string, number[]>();
-  params.forEach((p, k) => at.set(p.name, [...(at.get(p.name) ?? []), k + 1]));
-  return [...at]
-    .filter(([, places]) => places.length > 1)
-    .map(([name, places]) => ({ name, places }));
+  /** The names that more than one param or equation of the level has (duplicateNames). */
+  readonly duplicates?: readonly StructureFinding[];
 }
 
 /** What the gate withholds at the level it reads, and why. */
@@ -121,10 +107,16 @@ export function structureGate(r: StructureReport, opts: GateOptions = {}): Struc
   };
   const statement = (x: StructureRelation): string => nameOf(targetOf(x));
 
-  // A param declared more than once has no one value: no declaration is preferred over another, so
-  // the param and everything that reads it are withheld.
+  // A name declared more than once has no one value: no declaration is preferred over another, so
+  // each of them and everything that reads the name are withheld.
   for (const d of opts.duplicates ?? [])
-    add({ why: 'duplicate', names: [d.name], relations: [], places: d.places }, [`p:${d.name}`]);
+    add(
+      d,
+      d.names.flatMap((n) => [
+        ...(d.places ? [`p:${n}`] : []),
+        ...(d.equationPlaces ? [`e:${n}`] : []),
+      ]),
+    );
 
   // Names that resolve to nothing: each, with the statements that read it. Where the level sizes a
   // device, the name may be a column of a table other than the one the gate was given.

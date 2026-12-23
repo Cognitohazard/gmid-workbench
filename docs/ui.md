@@ -27,8 +27,8 @@ The sheet panel starts with the verdict. The four verdicts are feasible, non-com
 and undetermined, and `CLAUDE.md` defines each one. The engine can also check a sized design, which
 is a design with fixed sizes, at a different condition. That check gives its own verdict, for
 example compliant when each requirement holds at that condition. Under the verdict, four tabs divide
-the panel. The Design tab has two columns. The design column holds the choices, and
-the result column holds the checks and the corners. The Sweep tab holds the margin chart and the
+the panel. The Design tab has two columns. The design column holds the targets
+and the choices, and the result column holds the checks and the corners. The Sweep tab holds the margin chart and the
 map. The Sensitivity tab holds three tables that show how the results move when one value changes.
 The Details tab holds the values, the node voltages, the operating points and the notes.
 
@@ -220,7 +220,7 @@ no font whose signs grow. It is a subset of STIX Two Math, and the file holds it
 The type scale has six tokens. `--t-title` is for the titles of sheets and screens. `--t-note` is
 the smallest size of the scale, at 11.5 px. Only secondary notes use it, for example a search range
 or the reason under a disabled control. Rows, labels and buttons use `--t-row`, and values use
-`--t-value`. Group headings and the text of chips use `--t-head`, and the verdict sentence uses
+`--t-value`. Group headings and the text of chips use `--t-head`, and the verdict line uses
 `--t-verdict`. Chart axis titles use `--font-axis-title`. The setting `--font-ui` scales the whole
 interface, and `--text-scale` scales only the text of the panels. Spacing uses `--s-0` to `--s-6`,
 and fixed heights use the `--h-` tokens.
@@ -304,6 +304,16 @@ to be physically possible. The colour of the left edge shows the group. Each row
 a signed percentage and as a bar (`.bar`). The bar grows from a zero mark, and it stops at −100 %
 and at 100 %.
 
+**The saturation of all the transistors is one row, the first of the physical limits.** It shows the
+transistor with the least [headroom](terms.md#headroom), for example `saturation of tail`. The row
+gives the drain-source voltage, V_DSAT and the difference in millivolts, because a designer budgets
+a supply in millivolts. The bar and the near-miss colour stay relative, as for every check. The name
+of the row opens a list of every transistor in saturation. The list gives the headroom at the design
+point, the least headroom and the corner where it occurs. A transistor that fails takes the row, because its
+headroom is the least. A sheet with no transistor in saturation has no such row. Every other text that gives the
+margin of a saturation check also gives it in millivolts (`checkMarginText` in
+`src/sheet/quantity.ts`). The margin chart keeps percent, because its curves share one axis.
+
 The designer marks each requirement as critical or advisory with the box at the right end of its row,
 under the heading `critical`. With a tick, a miss makes the design non-compliant. Without the tick,
 the requirement is advisory, so it never decides the verdict. The box writes the kind of the check
@@ -320,27 +330,37 @@ On a phone-width panel, the box stays at the right end of the name, and the numb
 their own. A second line under it gives the relation and the worst condition in full. Text in a check row
 never ends in an ellipsis, because a cut relation hides the number that the row checks.
 
-The verdict sentence is the line under the head row of the sheet panel (`.sverdict` in
-`SheetPanel.svelte`). It gives the verdict, the condition where the engine checked the design, and
-the reason in the words of the engine. It starts with the verdict and never with the label of a
-check. For a feasible design, the sentence names the tightest critical requirement, with its value,
-its limit and its margin. That requirement tells you how near the verdict is to a change. The
-sentence says `the tightest critical one` when the sheet also has an advisory requirement. It is the
-tightest one over every point that the panel checked, so the sentence also names its end of the operating range,
-for example `at CM_dc = 1.35 V`. When the design point is feasible and a critical requirement fails
-at a corner, the sentence names that requirement. The sentence does not name a physical limit there.
-Over several conditions, the sentence gives the count of the compliant corners instead.
+The line under the head row of the sheet panel gives the verdict as values (`.sverdict` in
+`SheetPanel.svelte`). It starts with the verdict word and the condition where the engine checked the
+design. Then it gives one or two values, each after a dot. Each name in the line opens its row.
 
-A feasible design can miss an advisory target, so the sentence then names that target in place of
-the tightest requirement (`missedTargets` in `src/sheet/describe.ts`). For example, it reads
-`Feasible at tt, but GBW misses its advisory target: 8.484 MHz against at least 100 MHz.` It names
-two missed targets after their count. For more than two, it gives the count and the worst one. A miss
-at the design point comes before a miss at a corner. When a critical requirement fails at a corner,
-the sentence still names that failure first, and the missed target gets a sentence of its own. An
-advisory target that gives no number is named as not calculated. Each named requirement opens its
-row.
+- **A design that misses nothing** shows its tightest requirement and the least
+  [headroom](terms.md#headroom) of a transistor. For example, it reads
+  `Feasible at tt · tightest GBW +3 % · least headroom tail 32 mV`. Both are the worst over every
+  corner that the panel checked. The place is in the tooltip and in the row. A sheet with no
+  transistor in saturation shows no headroom.
+- **A design that misses a check** shows that check instead, with the ✗ of its row, its value, its
+  limit and its margin. For example, it reads
+  `Non-compliant at tt · ✗ GBW 8.484 MHz / 100 MHz −92 %`. For an advisory requirement, the word
+  `advisory` stands in place of the margin. One that gives no number reads
+  `noise not calculated, advisory`. The reasons under `why` leave out each missed check that has a
+  row, because the line already leads to it.
+- **A check that holds at the design point and fails at a corner** has the corner after its margin,
+  for example `✗ gain 22.10 dB / 23.52 dB −15 % at CM_dc = 1.35 V`. The word `advisory` comes after
+  the corner.
+- **Several missed checks** show the first one and a count, for example `2 more`. The count opens the
+  row of the next one. Critical checks come before advisory ones. Within each kind, a miss at the
+  design point comes before a miss at a corner (`missedChecks` in `src/corners/index.ts`).
+- **A design that complies at several conditions** counts them, as in `Compliant at 5 of 5
+  conditions`. Each value then has its corner, because the corners differ in condition.
+- **An undetermined or infeasible design** has no value to show. The line gives the reason in one
+  sentence, in the words of the engine.
 
-If a corner is undetermined, the sentence names the corner and gives its reason, because one open
+The line shows a table error only where it is larger than the margin, because the table then can't
+decide the check. The row shows every other mark. On a narrow panel, the line
+breaks at a dot, so a value stays beside its name. A value that is wider than the panel wraps.
+
+If a corner is undetermined, the line names the corner and gives its reason, because one open
 corner leaves the result unknown. Only the first line shows. The other lines open from `why`, so the
 controls stay close under the verdict.
 
@@ -366,7 +386,7 @@ A device is usually read between two stored points of its table, so a number can
 amount. A number whose estimated [table error](sheet-format.md#table-error) is over 1 % shows it
 (`ErrorMark.svelte`). For example, a gain reads `58.49 dB ± 0.1 dB / 49.54 dB`.
 
-Marks show in the check rows, the verdict sentence, the values, the operating points, the solved
+Marks show in the check rows, the values, the operating points, the solved
 fields, the cards of the blocks, the corners and the Sizer. There, a number with no mark has an error
 of 1 % or less. These places have no marks:
 
@@ -429,15 +449,16 @@ points also keep room for the marks, so every value stays in its column when the
 ### The sheet panel
 
 The head row holds the sheet selector, the title, the verdict badge, the count of compliant corners,
-the Export menu and Close. The verdict sentence comes next, and the tabs follow it. These three stay
+the Export menu and Close. The verdict line comes next, and the tabs follow it. These three stay
 at the top of the sheet's scroll box, so the verdict is in view in every tab, at every width and at
 any scroll. The warnings and the prompts for missing tables come under the tabs, above the content
 of each tab.
 
 Four tabs divide the rest of the panel:
 
-- Design holds the design column and the result column. The design column has the choices first,
-  then the targets, the spec, the simplification, the operating range and the composed blocks. The
+- Design holds the design column and the result column. The design column has the targets first,
+  because a design starts from what it must meet. The spec, the choices and the values that a search
+  finds (`Found`) follow. Then come the simplification, the operating range and the composed blocks. The
   result column has the condition controls, the checks, the corners, the wiring line, the noise
   source and the current that each node with an imposed voltage delivers.
 - Sweep holds the sweep control, the margin chart and the map in two dimensions.
@@ -522,7 +543,7 @@ While the first search runs, the line of the second says what it waits for.
 
 **When no length passes, the value reads `none` and the verdict is undetermined.** A length that waits
 for one that was not found reads `—`, because no search ran for it. For a conflict, the bar shows the
-two limits with a dashed gap between them, and the verdict sentence names both requirements. Each
+two limits with a dashed gap between them, and the verdict line names both requirements. Each
 value that needs the length says `Not calculated, because no L of ld was found.`
 
 In a bar narrower than 400 px, the labels give only the lengths, and the table names the requirements.
@@ -539,10 +560,10 @@ end of the operating range. Each chip shows the verdict glyph, the verdict word,
 of the point. The count of compliant points includes the design point. That count is a chip with a
 neutral outline (`.compb`) and no status colour, because the chips already show which points fail.
 
-A chip that does not comply gives its reason after the name and a dot, in one line. For an end of
-the operating range at the condition on screen, where a requirement fails, the reason gives the
-value, the limit and the margin. For every other corner, it is the first line of `pointReason` in
-`src/corners/describe.ts`, so the panel and a script give the same words. Where the engine ran no
+A chip that does not comply gives its reason after the name and a dot, in one line. Where a critical
+check fails, the reason has the form of the line under the title, for example
+`slew rate 9.04 V/µs / 50 V/µs −82 %`. For every other corner, it is the first line of `pointReason`
+in `src/corners/describe.ts`, so the panel and a script give the same words. Where the engine ran no
 corner of a condition, the reason stands once, after the name of the condition (`sharedReason` in
 `SheetPanel.svelte`). A corner where a requirement fails is non-compliant, although other values
 there are unknown. The chips, the count and the corner table all read the verdict of the point
@@ -767,6 +788,10 @@ edge of the group does not show twice.
 The description of a sheet and the note of a value show on one line until you open them. A click or
 a key opens each one, and each one keeps its own state (the `clamp` snippet in `SheetPanel.svelte`).
 
+The fields of the Sizer have two headings. `Operating point · your choice` is over the quantities that
+do not depend on the width, for example gm/ID and f_T. `Size · set by your target` is over the
+width, the current and gm, because a target such as GBW sets one of them.
+
 In the Sizer, a line under the fields names the quantities that you set (`Sizer.svelte`). The two
 quantities that you type keep the accent tint and the accent edge of `.fld.changed`. Each other
 quantity shows in a solved field. To type in a solved field, you first clear one of your two
@@ -826,12 +851,22 @@ The Picker has one primary button, which names its count and its condition, for 
 disabled and gives that reason. A line beside it gives the bounds of each search, for example
 `each sheet: 1500 ms or 200 evaluations, from Settings`. A button on that line opens those settings.
 
+Under each target that you type, a `critical` box says if the search must reach it. A target starts
+as critical, and the input noise starts as advisory. The box replaces the kind that the library sheet
+states for that requirement. An empty field has no box. The supply, the load and the input range have
+no box either, because they are conditions and not targets. The search works towards each critical
+target. `Open` passes the boxes to the new sheet, so that the sheet gives the verdict of the row
+(`markTargets` in `src/picker/index.ts`).
+
 By default, the results put the best margin first. Feasible sheets come first, then non-compliant
 sheets, each group in order of margin. Infeasible and undetermined sheets follow in order of title,
 because they have no margin that describes the design (`rankCandidates` in `src/picker/index.ts`).
 You can also sort by current. Feasible sheets then come first, and each group is in order of
-quiescent current. A sheet that reads fewer than two of your fields, or none when you give one,
-answers a different question. So it goes in a separate table, and it is not ranked.
+quiescent current. In both orders, a feasible design that misses an advisory target ranks below the
+designs that miss nothing. A design that has no number for such a target ranks there too, because
+nothing shows that it reaches the target. A sheet that reads fewer than two of your fields, or none
+when you give one, answers a different question. So it goes in a separate table, and it is not
+ranked.
 
 A field of the form matches a parameter of a sheet only when the name and the unit both agree. One
 name can carry two quantities, for example a noise density and an integrated noise voltage. The
@@ -842,12 +877,20 @@ The line under each verdict says how the search ended. A search that reached one
 "search ran out of time" or "search ran out of evaluations", because it left choices untried. The
 verdict above it belongs to the point that the search reached.
 
-The column "What limits it" gives its reason in this order: what ended the search, one requirement
-that fails at the point it reached, then one fix. The end of the search comes first, because the
-numbers after it belong to that point and move when the limit moves. Where no requirement fails,
-the reason is the sheet's own, and the margin cell shows a dash. A reason of the sheet takes at most
-220 characters. A longer one is cut to one cause and one fix, and ends with "Open the sheet for the
-full reason." The cell shows three lines until you click it.
+In the row of a feasible design, the column "What limits it" starts with the advisory target that the
+design misses, for example `✗ GBW 6.694 MHz / 100 MHz, advisory`. If it misses more than one, the row
+names the worst and adds a count such as `2 more`, which lists them all when you click it. A target
+with no number reads `noise not calculated, advisory`. The tightest critical requirement follows in
+a muted line. Only the targets that you typed are named, because the sheet has targets of its own
+that you did not ask for.
+
+Where the search found no feasible design, the column gives its reason in this order: what ended the
+search, one requirement that fails at the point it reached, then one fix. The advisory targets that
+the point misses follow the reason. The end of the search comes first, because the numbers after it
+belong to that point and move when the limit moves. Where no requirement fails, the reason is the
+sheet's own, and the margin cell shows a dash. A reason of the sheet takes at most 220 characters. A
+longer one is cut to one cause and one fix, and ends with "Open the sheet for the full reason." The
+cell shows three lines until you click it.
 
 ### Banners and prompts
 
@@ -1121,7 +1164,7 @@ because another item failed is not a finding. One line for each failed item says
 requirements and transistors wait on it, and each of these says what it waits on. The verdict
 sentence starts from the item that the others follow from.
 
-The banner of the sheet panel leaves out each finding that the verdict sentence and its `why` tell
+The banner of the sheet panel leaves out each finding that the verdict line and its `why` tell
 in full (`toldFindings` in `SheetPanel.svelte`). It matches a finding by the text of the failed item
 and not by its rule, because one rule can carry several findings (`tellsFinding` in
 `src/sheet/items.ts`). When the panel checks several conditions, the

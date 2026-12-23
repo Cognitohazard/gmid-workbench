@@ -115,6 +115,30 @@ describe('labels and units of a sheet', () => {
     );
   });
 
+  it('names the check of a region requirement by the region, with its two voltages in volts', () => {
+    const device = (region: string): SheetDoc =>
+      ({
+        title: 'device',
+        params: [],
+        givens: { L: '1e-6', id: '1e-5', gm_id: '10', region },
+        equations: [],
+        checks: [],
+      }) as unknown as SheetDoc;
+    const outer = {
+      title: 'outer',
+      params: [],
+      equations: [],
+      checks: [],
+      blocks: [{ name: 'tail', doc: device('saturation') }],
+    } as unknown as SheetDoc;
+    expect(checkLabelOf(device('saturation'), 'region')).toBe('saturation');
+    expect(checkLabelOf(device('saturation'), 'CM_dc=lo@region')).toBe('saturation');
+    expect(checkLabelOf(device('triode'), 'region')).toBe('triode region');
+    expect(checkLabelOf(outer, 'tail.region')).toBe('saturation of tail');
+    expect(checkSideText(device('saturation'), 'region', 0.1589)).toBe('158.9\u00a0mV');
+    expect(checkSideText(outer, 'tail.region', 0.2695)).toBe('269.5\u00a0mV');
+  });
+
   /** Every shipped sheet — the library's files and the built-in examples — and each sheet a
    *  block of one holds inline, with where it is. */
   const shipped = (): { doc: SheetDoc; where: string }[] => {

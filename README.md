@@ -32,7 +32,8 @@ You load transistor characterization tables (DC sweeps of `id`, `gm`, `gds`, …
 - **Topology picker** — type the spec you have (supply, load, gain, gain-bandwidth, slew,
   noise, offset, common-mode range) and every amplifier and buffer sheet in the library is
   searched against it on the loaded device: which design-types close, at what quiescent
-  current, with which choices, and what binds each one. Results carry their own
+  current, with which choices, and what binds each one. You mark each target as critical or
+  advisory, and a result names each advisory target that it misses. Results carry their own
   disclosures — how much of your spec each sheet could use, whether the search ran out of
   budget rather than the design failing, and whether a reported current is really the author's
   slider floor. Picking a result opens it as a new design sheet with the values found.
@@ -382,9 +383,10 @@ to the file its `ref` names.
 Since the sheet format reference of October 11 (38029f9), a script that builds or runs sheets
 needs to know:
 
-- **A result has one verdict, and it is the word on the screen.** Read `verdict.verdict` of a result
-  where a script read `feasible`, `complies` or `point`. It is `feasible`, `non-compliant`,
-  `infeasible` or `undetermined`.
+- **A result has one verdict.** Read `verdict.verdict` of a result where a script read `feasible`,
+  `complies` or `point`. It is `feasible`, `non-compliant`, `infeasible` or `undetermined`. The
+  screen shows the same word, except for a sheet that validation refuses. The screen writes
+  `not calculated` for that sheet, and `runSheet` gives it a verdict.
   - A range end and a point of a condition run have `verdict` in place of `state`. Read `compliant`
     for `complies`, `non-compliant` for `does-not-comply`, and `undetermined` for `no-answer`. A
     fourth word, `no-operating-point`, means that the engine proved that there is none. A point that

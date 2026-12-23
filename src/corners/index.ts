@@ -78,8 +78,12 @@ import {
 } from '../condition';
 import type {
   CheckKind,
+  CheckMargin,
   CheckResult,
   CheckStatus,
+  DeviceHeadroom,
+  NamedMargin,
+  Region,
   BindingNamer,
   DeviceResolver,
   NamedBinding,
@@ -102,11 +106,13 @@ import {
   bindingCheck,
   clampMargin,
   dcInputs,
+  headroomOver,
   limitingCheck,
+  marginOf,
   tightestRequirement,
   namedBindings,
   outsideIn,
-  rangeEndMeasured,
+  rangeEndFinished,
   resolvedSheet,
   sweepOf,
   sweepable,
@@ -923,7 +929,11 @@ function boundForRun(
 function prepareRun(doc: SheetDoc, refs?: SheetRefIndex): PreparedRun {
   const resolved = resolvedSheet(doc, refs);
   const warnings = validateSheet(resolved.doc);
-  const errors = [...resolved.warnings, ...warnings].filter((w) => w.severity === 'error');
+  // A name declared twice stops no run: the evaluation withholds what reads the name, and its
+  // result carries the same finding.
+  const errors = [...resolved.warnings, ...warnings].filter(
+    (w) => w.severity === 'error' && w.rule !== 'sheet-structure',
+  );
   // Each finding on the item it is about, with the cause the sheet gives it: the same function the
   // sheet's own run uses for validation's findings, from the findings alone.
   const blockers = errors.map((w): ConditionIssue => ({
@@ -1201,7 +1211,7 @@ export function pointProbe(
       const measured =
         rangeEnd === undefined
           ? made.result !== undefined && whyUnmeasured(made.result) === undefined
-          : end !== undefined && rangeEndMeasured(end);
+          : end !== undefined && rangeEndFinished(end);
       return {
         answered: measured && !prepared.assumptions.length,
         checks: report
@@ -1644,6 +1654,9 @@ export interface ConditionAggregate {
   readonly worst: {
     readonly id: string;
     readonly marginPct: number;
+    /** In volts, on the check of a device's region requirement (CheckMargin). */
+    readonly margin?: number;
+    readonly region?: Region;
     /** The check's status at that point: whether the tightest hard requirement fails there. */
     readonly status: CheckStatus;
     readonly key: ConditionKey;
@@ -1719,8 +1732,7 @@ export function aggregateConditionRuns(runs: readonly ConditionRun[]): Condition
     const tight = tightestRequirement(at);
     if (tight) {
       const marginPct = clampMargin(tight.marginPct);
-      if (!tightest || marginPct < tightest.marginPct)
-        tightest = { id: tight.id, marginPct, ...where };
+      if (!tightest || marginPct < tightest.marginPct) tightest = { ...tight, marginPct, ...where };
     }
     const limiting = limitingCheck(at);
     if (!limiting) continue;
@@ -1729,7 +1741,7 @@ export function aggregateConditionRuns(runs: readonly ConditionRun[]): Condition
       const status = treeCheckResults({ checks: at.checks, blocks: at.blocks }).get(
         limiting.id,
       )!.status;
-      worst = { id: limiting.id, marginPct, status, ...where };
+      worst = { ...limiting, marginPct, status, ...where };
     }
   }
   return {
@@ -1834,82 +1846,83 @@ function readChecks(
  * undetermined or has no operating point, or one with no finite margin. `index` is the point's
  * place in run.points: 0 is the centre.
  */
-export function pointCheck(
-  run: ConditionRun,
-  index: number,
-): { id: string; marginPct: number } | undefined {
+export function pointCheck(run: ConditionRun, index: number): NamedMargin | undefined {
   const m = measuredPoints([run]).find((p) => p.point === run.points[index]);
   const c = m && (bindingCheck(m.at) ?? limitingCheck(m.at));
-  return c && { id: c.id, marginPct: clampMargin(c.marginPct) };
+  return c && { ...c, marginPct: clampMargin(c.marginPct) };
 }
 
 /**
  * The check that breaks one point of a run: its worst failing hard check, read where pointCheck
  * reads one, so `undefined` where the point was not measured or no hard check fails there.
  */
-export function pointBinding(
-  run: ConditionRun,
-  index: number,
-): { id: string; marginPct: number } | undefined {
+export function pointBinding(run: ConditionRun, index: number): NamedMargin | undefined {
   const m = measuredPoints([run]).find((p) => p.point === run.points[index]);
   const c = m && bindingCheck(m.at);
-  return c && { id: c.id, marginPct: clampMargin(c.marginPct) };
+  return c && { ...c, marginPct: clampMargin(c.marginPct) };
 }
 
-/** An advisory requirement that decides nothing at a point: it fails there, with its numbers in
- *  `fails`, or it gives no number. */
-export interface AdvisoryPoint {
+/** A check that a design misses at a point, with its numbers there in `fails`, or an advisory
+ *  requirement that gives no number there. */
+export interface MissedCheck {
   readonly ref: ItemRef;
+  /** Whether it decides the verdict: a critical requirement or a physical limit. */
+  readonly critical: boolean;
   readonly fails?: MissedRequirement['cause']['data'];
-  /** The condition of that point. */
-  readonly key: ConditionKey;
-  /** The range end of that point; absent at the design's own operating point (the centre). */
-  readonly rangeEnd?: string;
+  /** The condition of that point, and its range end; the end is absent at the design's own operating
+   *  point (the centre). */
+  readonly at: PointAt;
   /** Whether the point is the one a headline is about: the centre of the run that sized the design,
    *  or of the first run where none of them did. */
   readonly atDesign: boolean;
 }
 
 /**
- * The advisory requirements that a design misses, and those that give no number, over every point
- * of `runs` whose verdict says what the design is there. Each requirement is listed once: at the
- * design point where it is missed there, else at the point where it fails worst. A miss at the
- * design point comes before a miss at a corner, and the largest relative miss comes first.
+ * Every check that a design misses, over every point of `runs` whose verdict says what the design is
+ * there. The one to name first is at the front: a critical one comes before an advisory one, a miss
+ * at the design point before a miss at a corner, and then the largest relative miss first. An
+ * advisory requirement that gives no number, and fails nowhere, comes last. Each check is listed
+ * once: at the design point where it is missed there, else at the point where it fails worst. A
+ * critical check with no number is not a miss: it leaves the verdict undetermined, and the verdict
+ * gives its reason.
  */
-export function advisoryPoints(runs: readonly ConditionRun[]): {
-  readonly missed: readonly AdvisoryPoint[];
-  readonly notCalculated: readonly AdvisoryPoint[];
-} {
+export function missedChecks(runs: readonly ConditionRun[]): MissedCheck[] {
   const unique = uniqueRuns(runs);
   const home = unique.find((r) => r.design === 'sized') ?? unique[0];
-  const margin = (p: AdvisoryPoint): number => clampMargin(p.fails?.marginPct ?? 0);
-  const sooner = (a: AdvisoryPoint, b: AdvisoryPoint): number =>
-    Number(b.atDesign) - Number(a.atDesign) || margin(a) - margin(b);
-  const missed = new Map<string, AdvisoryPoint>();
-  const notCalculated = new Map<string, AdvisoryPoint>();
-  const keep = (into: Map<string, AdvisoryPoint>, p: AdvisoryPoint): void => {
-    const id = [...p.ref.path, p.ref.name].join('.');
-    const seen = into.get(id);
-    if (!seen || sooner(p, seen) < 0) into.set(id, p);
-  };
+  const rank = (m: MissedCheck): number => (!m.fails ? 2 : m.critical ? 0 : 1);
+  const margin = (m: MissedCheck): number => clampMargin(m.fails?.marginPct ?? 0);
+  const sooner = (a: MissedCheck, b: MissedCheck): number =>
+    rank(a) - rank(b) || Number(b.atDesign) - Number(a.atDesign) || margin(a) - margin(b);
+  const missed = new Map<string, MissedCheck>();
   for (const run of unique)
     for (const point of run.points) {
       const v = point.verdict;
       if (!v || !MEASURED.has(v.verdict)) continue;
-      const at = {
-        key: run.key,
-        ...(point.rangeEnd === undefined ? {} : { rangeEnd: point.rangeEnd }),
-        atDesign: run === home && point.rangeEnd === undefined,
+      const add = (
+        { kind, path, name }: ItemRef,
+        critical: boolean,
+        fails?: MissedCheck['fails'],
+      ): void => {
+        const id = [...path, name].join('.');
+        const m: MissedCheck = {
+          ref: { kind, path, name },
+          critical,
+          ...(fails ? { fails } : {}),
+          at: {
+            key: run.key,
+            ...(point.rangeEnd === undefined ? {} : { rangeEnd: point.rangeEnd }),
+          },
+          atDesign: run === home && point.rangeEnd === undefined,
+        };
+        const seen = missed.get(id);
+        if (!seen || sooner(m, seen) < 0) missed.set(id, m);
       };
-      const refOf = ({ kind, path, name }: ItemRef): ItemRef => ({ kind, path, name });
-      for (const m of v.missed ?? []) keep(missed, { ref: refOf(m), fails: m.cause.data, ...at });
-      for (const n of v.notCalculated ?? []) keep(notCalculated, { ref: refOf(n), ...at });
+      for (const f of v.failed)
+        if (f.kind === 'requirement' && f.cause.kind === 'fails') add(f, true, f.cause.data);
+      for (const m of v.missed ?? []) add(m, false, m.cause.data);
+      for (const n of v.notCalculated ?? []) add(n, false);
     }
-  for (const id of missed.keys()) notCalculated.delete(id);
-  return {
-    missed: [...missed.values()].sort(sooner),
-    notCalculated: [...notCalculated.values()].sort(sooner),
-  };
+  return [...missed.values()].sort(sooner);
 }
 
 /** Where one check comes closest to failing, or fails worst, over every measured point. */
@@ -1920,6 +1933,9 @@ export interface CheckWorstPoint {
   /** Its smallest relative margin over the points, clamped like every margin comparison
    *  (clampMargin). */
   readonly marginPct: number;
+  /** In volts, on the check of a device's region requirement (CheckMargin). */
+  readonly margin?: number;
+  readonly region?: Region;
   /** Its status at that point. */
   readonly status: CheckStatus;
   /** The condition of that point. */
@@ -1928,12 +1944,16 @@ export interface CheckWorstPoint {
   readonly rangeEnd?: string;
 }
 
+/** What the points of one check are compared by: the margin as its text gives it (checkMarginText). */
+const tightness = (m: CheckMargin): number => (m.region && m.margin) ?? m.marginPct;
+
 /**
  * For each check, the point where its margin is smallest — the condition, and the range end or
  * the centre — over every point of `runs` whose checks were measured (the same points the
  * aggregate's tightest margin is read over). Every check that produced a finite margin somewhere
  * is listed, whatever its kind: the question is where THIS check is tightest, not whether it
- * gates. A point where the check could not be computed (`na`) is not a reading of it. Ties go to
+ * gates. The margin is relative to the limit, and in volts for the check of a device's region, whose
+ * margin is a headroom. A point where the check could not be computed (`na`) is not a reading of it. Ties go to
  * the earlier point, in run order and the centre before the range ends. Keyed by tree key.
  */
 export function worstPointByCheck(runs: readonly ConditionRun[]): Map<string, CheckWorstPoint> {
@@ -1943,15 +1963,43 @@ export function worstPointByCheck(runs: readonly ConditionRun[]): Map<string, Ch
       if (c.status === 'na' || !Number.isFinite(c.marginPct)) continue;
       const marginPct = clampMargin(c.marginPct);
       const seen = worst.get(id);
-      if (seen && seen.marginPct <= marginPct) continue;
+      const now = { ...marginOf(c), marginPct };
+      if (seen && tightness(seen) <= tightness(now)) continue;
       worst.set(id, {
         id,
         kind: c.kind,
-        marginPct,
+        ...now,
         status: c.status,
         key: run.key,
         ...(point.rangeEnd === undefined ? {} : { rangeEnd: point.rangeEnd }),
       });
     }
   return worst;
+}
+
+/**
+ * The headroom of each transistor of the sized design (headroomOver), the least first: over every
+ * point of `runs` whose checks were measured, which are the points the aggregate's tightest margin
+ * is read over. `key` is the condition whose design point is the first point, so `here` is the
+ * headroom there. That point counts also where another requirement of it gave no number.
+ */
+export function headroomOfRuns(
+  runs: readonly ConditionRun[],
+  key: ConditionKey,
+): DeviceHeadroom<PointAt>[] {
+  const unique = uniqueRuns(runs);
+  const here = unique.find((r) => sameCondition(r.key, key));
+  const first = here?.result && here.points[0];
+  return headroomOver<PointAt>([
+    ...(first ? [{ run: here.result!, at: { key: here.key }, isDesignPoint: true }] : []),
+    ...measuredPoints(unique)
+      .filter((m) => m.point !== first)
+      .map(({ run, point, at }) => ({
+        run: at,
+        at: {
+          key: run.key,
+          ...(point.rangeEnd === undefined ? {} : { rangeEnd: point.rangeEnd }),
+        },
+      })),
+  ]);
 }

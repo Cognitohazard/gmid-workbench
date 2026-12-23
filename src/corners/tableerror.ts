@@ -16,7 +16,7 @@ import {
   MARGIN_SNAP_REL,
   OWN_DEVICE,
   devicesIn,
-  rangeEndMeasured,
+  rangeEndFinished,
   resolvedSheet,
   treeCheckResults,
   withParams,
@@ -461,7 +461,7 @@ function setAt(
   if (!run.result) return undefined;
   if (rangeEnd === undefined) return {};
   const end = run.result.rangeEnds?.find((e) => e.name === rangeEnd);
-  return end && rangeEndMeasured(end) ? end.set : undefined;
+  return end && rangeEndFinished(end) ? end.set : undefined;
 }
 
 /** One number of a point, by its name in PointTableErrors. */

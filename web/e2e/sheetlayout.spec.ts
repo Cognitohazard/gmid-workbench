@@ -65,9 +65,12 @@ test('sheet layout: from 64 rem the result column stands beside the design and s
   await expect(design).toBeVisible();
   await expect(result).toBeVisible();
   await expect(sp.locator('[data-side-switch]')).toBeHidden();
-  // The design column opens with the choices; the result column with the checks under the
-  // condition controls.
-  await expect(design.locator('.sgroup').first()).toContainText('Choices');
+  // The design column opens with the targets, then the circuit's environment, the choices and what
+  // a search finds; the result column with the checks under the condition controls.
+  const groups = await design
+    .locator('[data-param-group]')
+    .evaluateAll((els) => els.map((e) => e.getAttribute('data-param-group')));
+  expect(groups).toEqual(['Targets', 'Spec', 'Choices', 'Found']);
   await expect(result.locator('.srules')).toBeVisible();
 
   // The page never scrolls: the sheet scrolls in its own box, and the result column stays put.
