@@ -50,8 +50,9 @@ import { lengthsSetBy } from '../sheet/nodes';
 /** The step a length can be drawn in where no table gives one [m]. */
 export const DEFAULT_DRAWING_GRID = 5e-9;
 
-/** How the search works, as a number in the fingerprint of what it found (foundFor): a change that
- *  can move a found length raises it, so that every stored length is found again. */
+/** How the search and the engine work, as a number in the fingerprint of what it found (foundFor). A
+ *  change to either that can move a found length raises it, so that every stored length is found
+ *  again. A change that rewrites the pinned library numbers (library.pin.test.ts) is such a change. */
 const METHOD = 1;
 
 // --- the result ----------------------------------------------------------------------------------
@@ -241,7 +242,7 @@ export function withFindPlace(doc: SheetDoc, name: string, at: number): SheetDoc
 
 // --- what a found length was found for -----------------------------------------------------------
 
-/** The keys of a sheet that move no number of it. */
+/** The keys of a sheet, and of each entry of its lists, that hold words and move no number. */
 const WORDS: ReadonlySet<string> = new Set([
   'title',
   'description',
@@ -251,13 +252,17 @@ const WORDS: ReadonlySet<string> = new Set([
   'justification',
 ]);
 
-/** `v` as text that is the same for the same content, with the keys of every object in one order
- *  and without its words. */
+/** `o` without its words. A block's parameter or a node can have the name of such a key, so only the
+ *  objects that hold words are read this way. */
+const withoutWords = (o: object): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(o).filter(([k]) => !WORDS.has(k)));
+
+/** `v` as text that is the same for the same content, with the keys of every object in one order. */
 function contentText(v: unknown): string {
   if (Array.isArray(v)) return `[${v.map(contentText).join(',')}]`;
   if (!isObject(v)) return JSON.stringify(v) ?? 'null';
   return `{${Object.keys(v)
-    .filter((k) => v[k] !== undefined && !WORDS.has(k))
+    .filter((k) => v[k] !== undefined)
     .sort()
     .map((k) => `${JSON.stringify(k)}:${contentText(v[k])}`)
     .join(',')}}`;
@@ -281,13 +286,13 @@ export function foundFor(
   const whole = resolvedSheet(doc, refs).doc;
   const [first] = findOrderOf(whole);
   const inputs = (d: SheetDoc, top: boolean): unknown => ({
-    ...d,
+    ...withoutWords(d),
     params: d.params.map((p) => {
       const { min, max, found: _found, prefer, range, value, ...rest } = p;
       // On a value nobody searches in the engine, `min` and `max` are the ends of a slider.
       const searched = p.solveFor !== undefined || p.designConstraint !== undefined || p.hold;
       return {
-        ...rest,
+        ...withoutWords(rest),
         ...(searched ? { min, max } : {}),
         ...(top && finds(p)
           ? // The first of the order is never read at its typed value.
@@ -295,7 +300,14 @@ export function foundFor(
           : { value }),
       };
     }),
-    blocks: d.blocks?.map((b) => ({ ...b, ...(b.doc ? { doc: inputs(b.doc, false) } : {}) })),
+    equations: d.equations?.map(withoutWords),
+    checks: d.checks?.map(withoutWords),
+    operatingAxes: d.operatingAxes?.map(withoutWords),
+    operatingRange: d.operatingRange?.map(withoutWords),
+    blocks: d.blocks?.map((b) => ({
+      ...withoutWords(b),
+      ...(b.doc ? { doc: inputs(b.doc, false) } : {}),
+    })),
   });
   const at = base ?? keys[0];
   const probe = pointProbe(doc, primaryDevice, keys, deviceOf, refs, base, opts);

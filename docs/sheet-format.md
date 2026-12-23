@@ -1797,7 +1797,9 @@ is undetermined. The item of the parameter has the cause `not-determined`. The r
 names the two requirements that conflict, or the one that fails at every length tried.
 
 The found length is stored as `found`, and every evaluation reads it: a sweep, the Picker, the
-sensitivity readout and a parent sheet. A sweep of the length itself types each value. In `found`,
+sensitivity readout and a parent sheet. None of them runs the search again, so each keeps the length
+that was found for the sheet as it is. A sweep of the length itself, an override, or a parent that sets
+it types a value in its place. In `found`,
 `for` stands for all the inputs of the search: the sheet without its words, the content of the tables,
 the conditions and the solver settings. When an input changes, the stored length is out of date, and
 the app finds it again. The engine does not compare the two, so a script does that itself.

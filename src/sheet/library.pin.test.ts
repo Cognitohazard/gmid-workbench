@@ -6,7 +6,8 @@
 //
 //   GMID_PIN_WRITE=1 npx vitest run src/sheet/library.pin.test.ts
 //
-// and the diff of library.pin.json shows what moved.
+// and the diff of library.pin.json shows what moved. Such a change also moves lengths that were found
+// and stored with a sheet, so raise METHOD in src/find/index.ts with it.
 
 import { readFileSync, writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';

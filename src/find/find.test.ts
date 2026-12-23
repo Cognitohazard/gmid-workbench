@@ -13,7 +13,9 @@ import {
   resolvedSheet,
   sanitizeSheet,
   standardProblems,
+  sweepSheet,
   validateSheet,
+  withOverrides,
 } from '../sheet';
 import type { Line, SheetCheck, SheetDoc, SheetVar } from '../sheet';
 import type { DeviceTable, TableMeta } from '../types';
@@ -397,6 +399,48 @@ describe('several lengths', () => {
     expect([x.prefer, x.found, again.findOrder]).toEqual([undefined, undefined, undefined]);
   });
 
+  describe('after both are found, one of them set', () => {
+    const doc = pair(1200 * nm, ['L_x', 'L_y']); // 700 nm and 500 nm
+    const found = withFindResult(doc, find(doc));
+    const verdict = (d: SheetDoc) =>
+      runConditions(d, device, [TT], () => undefined)[0].points[0].verdict?.verdict;
+
+    it('by a sweep: each sample is a design, with the other at the length found for it', () => {
+      const feasible = (name: string) => {
+        const params = found.params.map((p) =>
+          p.name === name ? { ...p, min: 400 * nm, max: 800 * nm } : p,
+        );
+        return sweepSheet({ ...found, params }, name, demo(), 5).feasible;
+      };
+      // The two add up to 1.2 µm or more from 700 nm and from 500 nm.
+      expect(feasible('L_x')).toEqual([false, false, false, true, true]);
+      expect(feasible('L_y')).toEqual([false, true, true, true, true]);
+    });
+
+    it('by an override: it leaves the order of the searches', () => {
+      const set = withOverrides(found, { L_x: 800 * nm });
+      expect([set.findOrder, verdict(set)]).toEqual([['L_y'], 'feasible']);
+      expect(verdict(withOverrides(found, { L_x: 600 * nm }))).toBe('non-compliant');
+      const both = withOverrides(found, { L_x: 700 * nm, L_y: 500 * nm });
+      expect(['findOrder' in both, verdict(both)]).toEqual([false, 'feasible']);
+    });
+
+    it('by a parent: the block takes that length, and the other as found', () => {
+      const parent = (L_x: string): SheetDoc => ({
+        formatVersion: 2,
+        nodes: 'none',
+        title: 'parent',
+        description: '',
+        params: [],
+        equations: [],
+        checks: [],
+        blocks: [{ name: 'a', params: { L_x }, doc: found }],
+      });
+      expect(verdict(parent('800n'))).toBe('feasible');
+      expect(verdict(parent('600n'))).toBe('non-compliant');
+    });
+  });
+
   it('names the devices of each length that can be given to the search', () => {
     expect([...findableLengths(pair(1200 * nm, []))]).toEqual([
       ['L_x', ['']],
@@ -446,6 +490,8 @@ describe('what is stored', () => {
     const [other] = groupDevices([demo({}, 'ss')]);
     expect(inputs(doc, other, [{ corner: 'ss', temp: 27 }])).not.toBe(was);
     expect(inputs({ ...doc, title: 'renamed' })).toBe(was);
+    const noted = doc.params.map((p) => ({ ...p, note: 'a note', label: 'a label' }));
+    expect(inputs({ ...doc, params: noted })).toBe(was);
     expect(
       inputs({ ...doc, params: [{ ...doc.params[0], min: 1e-7, value: 7e-7 }, doc.params[1]] }),
     ).toBe(was);
@@ -475,6 +521,26 @@ describe('what is stored', () => {
     expect(full.lengths[0].value).toBe(s.result.lengths[0].value);
     expect(full.for).toBe(s.result.for);
     expect(full.lengths[0].reasons).toBeDefined();
+  });
+});
+
+describe('the inputs of a found length', () => {
+  it('hold a parameter of a block and a node whose name is also a key for words', () => {
+    const child = (title: string, note: string): SheetDoc => ({
+      ...amp(gainAt(612 * nm)),
+      levels: { note },
+      blocks: [
+        {
+          name: 'b',
+          params: { title },
+          doc: { ...amp(1), params: [{ name: 'title', value: 1 }], givens: undefined, checks: [] },
+        },
+      ],
+    });
+    const inputs = (d: SheetDoc) => foundFor(d, device, [TT], () => undefined);
+    const was = inputs(child('1', '0.5'));
+    expect(inputs(child('2', '0.5'))).not.toBe(was);
+    expect(inputs(child('1', '0.6'))).not.toBe(was);
   });
 });
 

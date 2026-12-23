@@ -208,6 +208,25 @@ test('two lengths are found one after the other, in the order the designer sets'
   );
   await expect(why.locator('[data-find-start="L_in"]')).toHaveValue('500 n');
 
+  // Until both are found again, the design at the two earlier lengths is on the screen.
+  const slider = sp.locator('.svar[data-param="gm_id_ld"] .sld');
+  const move = (to: string, event: string) =>
+    slider.evaluate(
+      (el: HTMLInputElement, [v, e]) => {
+        el.value = v;
+        el.dispatchEvent(new Event(e, { bubbles: true }));
+      },
+      [to, event],
+    );
+  const at = await slider.inputValue();
+  await move('9', 'input');
+  await expect(sp.locator('[data-finding]')).toContainText('Release the slider to find');
+  await expect(sp.locator('[data-check="gain-spec"]')).toContainText('dB');
+  await expect(sp.locator('[data-warnings]')).toHaveCount(0);
+  await move(at, 'input');
+  await move(at, 'change');
+  await expect(line(sp, 'L_in')).toHaveText(/^2nd · .* why$/);
+
   // Where the first is not found, the second waits for it, and the reasons name its typed value.
   await type(sp, 'vos_target', '10m');
   await expect(line(sp, 'L_in')).toHaveText('2nd · waits for L of ld · ▸ why');

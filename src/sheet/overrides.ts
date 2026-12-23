@@ -65,7 +65,10 @@ export function withOverrides(
     }
     if (segments.length === 1) {
       settable(at, 'the sheet');
-      at.params = withParams(at, { [name]: value }).params;
+      const { params, findOrder } = withParams(at, { [name]: value });
+      at.params = params;
+      if (findOrder) at.findOrder = findOrder;
+      else delete at.findOrder;
       continue;
     }
     const blockName = segments[segments.length - 2];

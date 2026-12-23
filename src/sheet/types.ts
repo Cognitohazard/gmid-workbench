@@ -926,12 +926,22 @@ export function engineSolved(p: SheetVar): boolean {
 export const finds = (p: SheetVar): p is SheetVar & { prefer: 'min' | 'max' } =>
   p.prefer === 'min' || p.prefer === 'max';
 
-/** `p` typed at `value`: whoever sets a choice that is given to the search decides it in the
- *  search's place, as a sweep's sample or a parent's override does. */
-function typedAt(p: SheetVar, value: number): SheetVar {
-  if (p.prefer === undefined) return { ...p, value };
-  const { prefer: _prefer, range: _range, found: _found, ...rest } = p;
-  return { ...rest, value };
+/** `doc` with each param that `values` names typed at its value: whoever sets a choice that is given
+ *  to the search decides it in the search's place, as a sweep's sample or a parent's override does.
+ *  So it leaves the order of the searches too. */
+function typedAt(doc: SheetDoc, values: Readonly<Record<string, number>>): SheetDoc {
+  const typed = (name: string): boolean => Object.prototype.hasOwnProperty.call(values, name);
+  const params = doc.params.map((p) => {
+    if (!typed(p.name)) return p;
+    const value = values[p.name];
+    if (p.prefer === undefined) return { ...p, value };
+    const { prefer: _prefer, range: _range, found: _found, ...rest } = p;
+    return { ...rest, value };
+  });
+  if (!Array.isArray(doc.findOrder)) return { ...doc, params };
+  const { findOrder, ...rest } = doc;
+  const order = findOrder.filter((n) => !typed(n));
+  return { ...rest, params, ...(order.length ? { findOrder: order } : {}) };
 }
 
 /**
@@ -960,7 +970,7 @@ export function withFound(doc: SheetDoc): SheetDoc {
           : [];
         const inner = withFound(
           set.length
-            ? { ...b.doc, params: own.map((p) => (set.includes(p) ? typedAt(p, p.value) : p)) }
+            ? typedAt(b.doc, Object.fromEntries(set.map((p) => [p.name, p.value])))
             : b.doc,
         );
         if (inner === b.doc) return b;
@@ -1079,12 +1089,7 @@ export const cloneDoc = (doc: SheetDoc): SheetDoc => JSON.parse(JSON.stringify(d
  *  sweeps and the range ends share, so a change to what an override must touch
  *  (e.g. clearing a solver field) has exactly one home. */
 export function withParams(doc: SheetDoc, o: Record<string, number>): SheetDoc {
-  const out = {
-    ...doc,
-    params: doc.params.map((p) =>
-      Object.prototype.hasOwnProperty.call(o, p.name) ? typedAt(p, o[p.name]) : p,
-    ),
-  };
+  const out = typedAt(doc, o);
   // Only typed values differ: the structural analysis of `doc` is the new document's too.
   sameStructure(out, doc);
   return out;
