@@ -103,7 +103,7 @@ a short phrase, such as `gain sets it`. For example, a table error shows as `± 
 value, and no sentence says that the value may be wrong. Write a full sentence only for these
 things, and keep it short:
 
-- the verdict, and the answer that a chart or a map gives
+- the answer that a chart or a map gives
 - the reason why a result is undetermined or not calculated, which opens from `why` in a table cell
 - a proof that no design exists
 - a finding that the designer must fix, with the item, what is wrong with it and the fix
