@@ -2468,21 +2468,6 @@ function relationReads(p: SheetVar): string[] {
   return [...new Set(sides.flatMap((e) => namesOf(e)))].filter((n) => n !== p.name);
 }
 
-/** Whether a block of the node is not evaluated at all, read from the document alone as evalBlocks
- *  reads it (no sheet, a format this app does not read, nesting too deep, a device that does not
- *  resolve), so the common run spends no evaluation looking for what such a block withholds. */
-function someBlockUnread(node: NodeRef): boolean {
-  return membersOf(node.doc).some((b) => {
-    const at = belowOf(b);
-    return (
-      !at ||
-      (!isLine(at) && formatOf(at) === 'unknown') ||
-      node.depth >= MAX_BLOCK_DEPTH ||
-      (b.device !== undefined && node.resolveDevice?.(b.device) === undefined)
-    );
-  });
-}
-
 /** The blocks of a result that were not evaluated at all (their own item failed as not read):
  *  what they withhold does not depend on any value the parent tries. */
 const unreadBlocks = (res: SheetResult): Set<string> =>
@@ -2997,10 +2982,6 @@ export const SOLVE_SWEEPS = DEFAULT_SETTINGS.solveSweeps;
  *  once per step, so a step that stops to go round a stretch that does not evaluate, or to narrow
  *  a closed bracket, can carry one search a few tens of probes past it. */
 const SEARCH_MAX_PROBES = 200;
-
-/** The evaluations one composed tree may spend: the default of Settings.solveEvaluations, which
- *  says why. */
-export const SOLVE_EVALUATIONS = DEFAULT_SETTINGS.solveEvaluations;
 
 /** The evaluations left to one composed evaluation, shared by every node of the tree, and the
  *  result of each child it has evaluated so far, by its inputs (see evaluateChild). */
@@ -5945,6 +5926,8 @@ interface OpenSheet {
   readonly gate?: StructureGate;
   /** Its params whose relation does not read them (refusedParams). */
   readonly refused: readonly string[];
+  /** Whether a block of it is not evaluated at all (blockRead). */
+  readonly unread: boolean;
 }
 
 /** What the solve of a tree reads of one sheet of it before it searches anything, and of each block
@@ -5980,8 +5963,10 @@ function openSheets(node: NodeRef, path = ''): OpenSheet[] {
   const below: OpenSheet[] = [];
   const blocks = new Map<string, Solving>();
   const seen = new Set<string>();
+  let unread = false;
   for (const block of membersOf(node.doc)) {
     const read = blockRead(node, block, seen);
+    if (!('at' in read)) unread = true;
     if (!('at' in read) || isLine(read.at)) continue;
     const child: NodeRef = {
       ...node,
@@ -6012,7 +5997,7 @@ function openSheets(node: NodeRef, path = ''): OpenSheet[] {
         }
       : {}),
   };
-  return [{ path, node, solving, refused, ...(gate ? { gate } : {}) }, ...below];
+  return [{ path, node, solving, refused, unread, ...(gate ? { gate } : {}) }, ...below];
 }
 
 /**
@@ -6024,7 +6009,7 @@ function openSheets(node: NodeRef, path = ''): OpenSheet[] {
  */
 function refuseUnsearchable(
   ctx: SolveContext,
-  { path, node, solving, gate, refused }: OpenSheet,
+  { path, node, solving, gate, refused, unread }: OpenSheet,
   stored: () => SheetResult,
 ): Unknown[] {
   const { doc, found, imposed } = node;
@@ -6110,7 +6095,7 @@ function refuseUnsearchable(
   // (directly, or through this sheet's device or an equation) is not searched: no value of it
   // gives that block a value. It waits on the block, as every other reader does, and the block's
   // own item says why.
-  if (someBlockUnread(node))
+  if (unread)
     for (const [n, block] of waitingOnBlocks(
       doc,
       resultAt(stored(), path),

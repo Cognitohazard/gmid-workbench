@@ -680,8 +680,8 @@ describe('the verdict over a block that cannot be read', () => {
   });
 
   it('withholds a reader on the block, for every reason a block is not evaluated', () => {
-    // One case for each reason evalBlocks withholds a block's outputs on it: the solve must see the
-    // same blocks as not evaluated (someBlockUnread), or the reader is searched on nothing.
+    // One case for each reason a block is not evaluated: the solve must leave a param that reads the
+    // block alone in each of them, or the param is searched on nothing.
     const child: SheetDoc = {
       title: 'child',
       polarity: 'n',
@@ -726,10 +726,24 @@ describe('the verdict over a block that cannot be read', () => {
         'a device that does not resolve',
         parentWith([{ name: 'b', doc: child, device: 'nowhere' }]),
       ],
+      [
+        'a channel type with no device loaded',
+        parentWith([
+          {
+            name: 'b',
+            doc: { ...child, polarity: 'p', givens: { L: '1e-6', gm_id: '15', W: '1e-6' } },
+          },
+        ]),
+      ],
     ];
+    const n: DeviceTable = {
+      ...table,
+      meta: { ...table.meta, polarity: { device: 'n', signedInput: false } },
+    };
+    const none = Object.assign(() => undefined, { byPolarity: () => [] });
     for (const [why, doc] of cases) {
       // A nested sheet's items are listed at the top under its path.
-      const res = evaluateSheet(doc, table);
+      const res = evaluateSheet(doc, n, none);
       const items = res.items ?? [];
       // Never searched on nothing: no search of s reports that it did not settle.
       expect(

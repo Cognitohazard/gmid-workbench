@@ -3816,7 +3816,7 @@ describe('constrained params — a one-unknown search inside the stated range', 
 
   it("solves a parent's and a child's design constraints that depend on each other, across levels", () => {
     // Wire A = P and the child's Q = P/2 reads the parent's unknown while the parent's
-    // P = 1 - Q reads the child's. The child solves Q inside every probe of P, which is exact:
+    // P = 1 - Q reads the child's. Q is found again at every trial value of P, which is exact:
     // P + P/2 = 1, so P = 2/3 and Q = 1/3. Nothing is refused, in validation or in evaluation.
     const doc = nested('P');
     expect(validateSheet(doc).filter((w) => w.severity === 'error')).toEqual([]);
