@@ -1,0 +1,591 @@
+// Reading a sheet file: what the calculation gets from it, what the check finds, where a finding
+// stands in the text, and that no damaged file ends in an exception.
+
+import { describe, expect, it } from 'vitest';
+import { standardProblems } from '../describe';
+import { MAX_BLOCK_DEPTH } from '../types';
+import { EXAMPLES, example, numbersFrom } from './file.fixtures';
+import { BOTH_WAYS, QUANTITIES, TRANSISTOR_KEYS, type FileSheet } from './form';
+import { placeOf, readSheet, readText, type FileRead } from './read';
+import { writeSheet } from './write';
+
+/** A small sheet with one transistor of each kind of entry that a test changes. */
+const small = (over: Partial<Record<keyof FileSheet, unknown>> = {}): Record<string, unknown> => ({
+  formatVersion: 3,
+  title: 'amplifier',
+  params: [
+    { name: 'VDD', owner: 'spec', value: 1.8, unit: 'V' },
+    { name: 'I1', owner: 'choice', value: 2e-5, unit: 'A' },
+  ],
+  ports: ['in', 'out'],
+  imposed: { vdd: 'VDD' },
+  transistors: [
+    { name: 'M1', type: 'n', d: 'out', g: 'in', s: 'gnd', b: 'gnd', L: 5e-7, id: 'I1' },
+  ],
+  equations: [{ name: 'A0', expr: 'M1.gm/M1.gds' }],
+  checks: [{ id: 'gain', kind: 'critical', lhs: 'A0', op: '>=', rhs: 20 }],
+  ...over,
+});
+
+/** A copy of a sheet for the block of another one. */
+const copy = (name: string, over: Parameters<typeof small>[0] = {}) => ({
+  name,
+  sheet: small(over),
+});
+
+const messages = (read: FileRead): string[] => read.findings.map((f) => f.message);
+const ways = (list: readonly { path: readonly (string | number)[] }[]): string[] =>
+  list.map(({ path }) => path.join('/'));
+
+const linesOfSheet = (raw: unknown) => {
+  const { lines, findings } = readSheet(raw);
+  expect(findings).toEqual([]);
+  if (!lines) throw new Error('the sheet has no lines');
+  return lines;
+};
+
+describe('the examples', () => {
+  it('reads both without a finding, and names what is not calculated yet', () => {
+    const ota = readText(EXAMPLES['five-transistor-ota']);
+    expect(ota.findings).toEqual([]);
+    expect(ways(ota.notYet)).toEqual(['headroom']);
+    const twoStage = readText(EXAMPLES['two-stage-ota']);
+    expect(twoStage.findings).toEqual([]);
+    const first = 'sheets/0/sheet';
+    expect(ways(twoStage.notYet).sort()).toEqual([
+      'elements/0/testbench',
+      `${first}/blocks/0/testbench`,
+      `${first}/elements/0/testbench`,
+      `${first}/params/4/value`,
+    ]);
+  });
+
+  it('gives the lines of the sheet and of each block whose sheet is in the file', () => {
+    const { lines, notInFile } = readText(EXAMPLES['two-stage-ota']);
+    expect(lines?.blocks.map((b) => [b.name, b.ref, b.at])).toEqual([
+      ['bias', 'mirrors-bias/nmos-bias-reference', 0],
+      ['first', 'user/first-stage', 1],
+    ]);
+    expect(lines?.transistors.map((t) => [t.name, t.at])).toEqual([
+      ['ld2', 2],
+      ['s2', 3],
+    ]);
+    expect(lines?.blocks[1].params?.W_tail).toBe('bias__ref__W');
+    expect(lines?.blocks[0].doc).toBeUndefined();
+    expect(lines?.blocks[1].doc?.transistors.map((t) => t.name)).toEqual([
+      'tail',
+      'in',
+      'inr',
+      'ldr',
+      'ld',
+    ]);
+    expect(ways(notInFile)).toEqual(['sheets/0/sheet/blocks/0/ref', 'blocks/0/ref']);
+  });
+});
+
+describe('the lines of a file', () => {
+  it('writes each entry with the keys of the calculation', () => {
+    expect(linesOfSheet(small())).toEqual({
+      formatVersion: 2,
+      title: 'amplifier',
+      params: [
+        { name: 'VDD', role: 'spec', class: 'independent', value: 1.8, unit: 'V' },
+        { name: 'I1', role: 'choice', class: 'independent', value: 2e-5, unit: 'A' },
+      ],
+      ports: ['in', 'out'],
+      levels: { vdd: 'VDD' },
+      equations: [{ name: 'A0', expr: 'M1__gm/M1__gds' }],
+      checks: [{ id: 'gain', kind: 'spec', lhs: 'A0', op: '>=', rhs: '20' }],
+      blocks: [],
+      transistors: [
+        {
+          name: 'M1',
+          at: 0,
+          polarity: 'n',
+          nodes: { d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
+          states: {
+            L: { expr: '5e-7', written: '5e-7' },
+            id: { expr: 'I1', written: 'I1' },
+          },
+          entries: [],
+        },
+      ],
+    });
+  });
+
+  it('reads a quantity with a dot, and leaves a number with a point as it is', () => {
+    const { equations } = linesOfSheet(
+      small({
+        equations: [
+          { name: 'a', expr: '1.5*bias.ref.W + .5*M1.gm + 2.e-3 + 1.2e-3*x' },
+          { name: 'b', expr: 3 },
+        ],
+      }),
+    );
+    expect(equations.map((e) => e.expr)).toEqual([
+      '1.5*bias__ref__W + .5*M1__gm + 2.e-3 + 1.2e-3*x',
+      '3',
+    ]);
+  });
+
+  it('provides a quantity under the name that the calculation reads', () => {
+    expect(linesOfSheet(small({ provides: ['A0', 'M1.W'] })).provides).toEqual(['A0', 'M1__W']);
+  });
+
+  it('marks a transistor with its gate on its drain as a diode', () => {
+    const at = { name: 'M1', type: 'p', s: 'vdd', b: 'vdd', L: 5e-7 };
+    const { transistors } = linesOfSheet(
+      small({
+        transistors: [
+          { ...at, d: 'out', g: 'out' },
+          { ...at, name: 'M2', d: 'out', g: 'in' },
+        ],
+      }),
+    );
+    expect(transistors.map((t) => t.diode)).toEqual([true, undefined]);
+  });
+
+  it('puts a second placement with the transistor that states the sizes', () => {
+    const second = { name: 'M1b', type: 'n', placed: 'M1', d: 'x', g: 'in', s: 'gnd', b: 'gnd' };
+    const raw = small();
+    const { transistors } = linesOfSheet({
+      ...raw,
+      transistors: [second, ...(raw.transistors as object[])],
+    });
+    expect(transistors.map((t) => t.name)).toEqual(['M1']);
+    expect(transistors[0].nodes).toEqual([
+      { d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
+      { d: 'x', g: 'in', s: 'gnd', b: 'gnd' },
+    ]);
+  });
+
+  it('takes an end that an operating range leaves out from the value', () => {
+    const { operatingAxes } = linesOfSheet(
+      small({ params: [{ name: 'VDD', owner: 'spec', value: 1.8, operatingRange: { max: 2 } }] }),
+    );
+    expect(operatingAxes).toEqual([{ param: 'VDD', lo: '1.8', hi: '2' }]);
+  });
+
+  it('reads an imposed and a required voltage as the voltage of the node', () => {
+    const { levels } = linesOfSheet(small({ required: { 'V( out )': '0.9' } }));
+    expect(levels).toEqual({ vdd: 'VDD', out: '0.9' });
+  });
+
+  it('says of a sheet without a node that it is not a circuit', () => {
+    const raw = small({
+      ports: undefined,
+      imposed: undefined,
+      transistors: [{ name: 'M1', type: 'n', vds: 0.6, vsb: 0, L: 5e-7, gm_id: 12 }],
+    });
+    expect(linesOfSheet(JSON.parse(JSON.stringify(raw))).nodes).toBe('none');
+    expect(linesOfSheet(small())).not.toHaveProperty('nodes');
+  });
+});
+
+describe('what the calculation does not read yet', () => {
+  const M1 = { name: 'M1', type: 'n', d: 'out', g: 'in', s: 'gnd', b: 'gnd' };
+  it.each<[string, Partial<Record<keyof FileSheet, unknown>>, string[]]>([
+    ['an open choice', { params: [{ name: 'L1', owner: 'choice' }] }, ['params/0/value']],
+    ['a goal', { goal: { min: 'M1.W' } }, ['goal']],
+    [
+      'a mark for both ways',
+      { transistors: [{ ...M1, [BOTH_WAYS]: true }] },
+      [`transistors/0/${BOTH_WAYS}`],
+    ],
+    ['a voltage of a node', { equations: [{ name: 'a', expr: 'V(out)/2' }] }, ['equations/0/expr']],
+    ['a required current', { required: { 'M1.id': 1e-5 } }, ['required/M1.id']],
+    [
+      'a quantity that no search starts from',
+      { transistors: [{ ...M1, vnth_m: 1e-8 }] },
+      ['transistors/0/vnth_m'],
+    ],
+    [
+      'a second copy of a block',
+      {
+        blocks: [
+          { name: 'a', ref: 'x' },
+          { name: 'b', placed: 'a' },
+        ],
+      },
+      ['blocks/1/placed'],
+    ],
+    [
+      'an unsupported part',
+      { elements: [{ name: 'Q1', kind: 'unsupported', nodes: { c: 'out', b: 'in', e: 'gnd' } }] },
+      ['elements/0/kind'],
+    ],
+    [
+      'a measured equation',
+      {
+        equations: [
+          { name: 'a', expr: 1, measures: { what: 'gain', from: 'V(in)', to: 'V(out)' } },
+        ],
+      },
+      ['equations/0/measures'],
+    ],
+  ])('names %s and keeps it in the file', (_what, over, paths) => {
+    const raw = small(over);
+    const { findings, notYet, file, lines } = readSheet(raw);
+    expect(findings).toEqual([]);
+    expect(ways(notYet)).toEqual(paths);
+    expect(file).toBe(raw);
+    expect(lines).toBeDefined();
+  });
+});
+
+describe('the check of a file', () => {
+  const at = (over: Record<string, unknown>) => ({
+    transistors: [{ name: 'M1', type: 'n', L: 5e-7, ...over }],
+  });
+  it.each<
+    [string, Partial<Record<keyof FileSheet, unknown>> & Record<string, unknown>, string, string]
+  >([
+    ['an unknown key of a sheet', { rows: [] }, 'rows is not a key of a sheet.', 'rows'],
+    [
+      'an unknown key of an entry',
+      at({ Length: 1 }),
+      'Length is not a key of transistor M1.',
+      'transistors/0/Length',
+    ],
+    ['a list that is not one', { params: {} }, 'params is an object. It takes a list.', 'params'],
+    [
+      'an entry that is not one',
+      { params: [5] },
+      'entry 1 of params is 5. It takes an object.',
+      'params/0',
+    ],
+    [
+      'a wrong type',
+      at({ diode: 'yes' }),
+      'diode of transistor M1 is yes. It takes true or false.',
+      'transistors/0/diode',
+    ],
+    [
+      'a word that is not one of the words',
+      at({ region: 'on' }),
+      'region of transistor M1 is on. It takes saturation, triode or none.',
+      'transistors/0/region',
+    ],
+    [
+      'a missing key',
+      { equations: [{ name: 'a' }] },
+      'equation a needs the key expr.',
+      'equations/0',
+    ],
+    ['a missing title', { title: undefined }, 'The sheet needs the key title.', ''],
+    [
+      'a value with a name of the calculation',
+      { equations: [{ name: 'a', expr: '2*bias__ref__W' }] },
+      'Write bias.ref.W in place of bias__ref__W.',
+      'equations/0/expr',
+    ],
+    [
+      'the same in what is required',
+      { required: { M1__id: 1e-5 } },
+      'Write M1.id in place of M1__id.',
+      'required/M1__id',
+    ],
+    [
+      'a range on a spec',
+      { params: [{ name: 'VDD', owner: 'spec', value: 1, range: { min: 1 } }] },
+      'range is not a key of spec VDD.',
+      'params/0/range',
+    ],
+    [
+      'an operating range on a choice',
+      { params: [{ name: 'L1', owner: 'choice', operatingRange: {} }] },
+      'operatingRange is not a key of choice L1.',
+      'params/0/operatingRange',
+    ],
+    [
+      'a value in words of a choice',
+      { params: [{ name: 'L1', owner: 'choice', value: 'L2' }] },
+      'value of choice L1 is L2. It takes a number.',
+      'params/0/value',
+    ],
+    [
+      'an owner that is neither',
+      { params: [{ name: 'x', owner: 'me', value: 1 }] },
+      'owner of value x is me. It takes spec or choice.',
+      'params/0/owner',
+    ],
+    [
+      'a length on a second placement',
+      {
+        transistors: [
+          { name: 'a', type: 'n', placed: 'b', L: 1 },
+          { name: 'b', type: 'n' },
+        ],
+      },
+      'L is not a key of second placement a.',
+      'transistors/0/L',
+    ],
+    [
+      'a second placement of nothing',
+      { transistors: [{ name: 'a', type: 'n', placed: 'b' }] },
+      'second placement a takes the sizes of b, which is not a transistor with sizes.',
+      'transistors/0/placed',
+    ],
+    [
+      'a second placement of another type',
+      {
+        transistors: [
+          { name: 'a', type: 'p', placed: 'b' },
+          { name: 'b', type: 'n' },
+        ],
+      },
+      'second placement a is of type p, and b of type n. Give both one type.',
+      'transistors/0/type',
+    ],
+    [
+      'the same in what a sheet provides',
+      { provides: ['A0', 'M1__W'] },
+      'Write M1.W in place of M1__W.',
+      'provides/1',
+    ],
+    [
+      'a sheet inside a block',
+      { blocks: [{ name: 'a', doc: {} }] },
+      'doc is not a key of block a.',
+      'blocks/0/doc',
+    ],
+    [
+      'a voltage that is stated twice',
+      { required: { 'V(vdd)': 1 } },
+      'The voltage of node vdd is stated twice. Keep one of the two.',
+      'required/V(vdd)',
+    ],
+    [
+      'a sheet that no block uses',
+      { sheets: [{ name: 'x', sheet: small() }] },
+      'No block uses sheet x. Remove it.',
+      'sheets/0',
+    ],
+    [
+      'two sheets with one name',
+      { blocks: [{ name: 'a', ref: 'x' }], sheets: [copy('x'), copy('x')] },
+      'Sheet x is there twice. Keep one of the two.',
+      'sheets/1',
+    ],
+    [
+      'a mistake inside a sheet that a block uses',
+      { blocks: [{ name: 'a', ref: 'x' }], sheets: [copy('x', { ports: [1] })] },
+      'entry 1 of ports of sheet x is 1. It takes a name.',
+      'sheets/0/sheet/ports/0',
+    ],
+    [
+      'a copy without its sheet',
+      { blocks: [{ name: 'a', ref: 'x' }], sheets: [{ name: 'x' }] },
+      'sheet x needs the key sheet.',
+      'sheets/0',
+    ],
+  ])('finds %s', (_what, over, message, path) => {
+    const raw = small(over);
+    for (const key of Object.keys(raw)) if (raw[key] === undefined) delete raw[key];
+    const read = readSheet(raw);
+    expect(messages(read)).toEqual([message]);
+    expect(ways(read.findings)).toEqual([path]);
+    // A name that the message quotes counts as one word.
+    expect(standardProblems(message.replace(/\w+__\w+/, 'x'))).toEqual([]);
+    expect(read.file).toBe(raw);
+    expect(read.lines).toBeDefined();
+  });
+
+  it('looks up a sheet only in the file that uses it, so two blocks can hold two versions', () => {
+    const inner = (title: string) => ({
+      blocks: [{ name: 'bias', ref: 'bias' }],
+      sheets: [copy('bias', { title })],
+    });
+    const { blocks } = linesOfSheet(
+      small({
+        blocks: [
+          { name: 'a', ref: 'in' },
+          { name: 'b', ref: 'out' },
+        ],
+        sheets: [copy('in', inner('one')), copy('out', inner('two'))],
+      }),
+    );
+    expect(blocks.map((b) => b.doc?.blocks[0].doc?.title)).toEqual(['one', 'two']);
+  });
+
+  it('refuses a sheet that is too deep in other sheets', () => {
+    const nested = (depth: number): Record<string, unknown> =>
+      depth === 0
+        ? small()
+        : small({
+            blocks: [{ name: 'a', ref: 'x' }],
+            sheets: [{ name: 'x', sheet: nested(depth - 1) }],
+          });
+    expect(readSheet(nested(MAX_BLOCK_DEPTH)).findings).toEqual([]);
+    for (const depth of [MAX_BLOCK_DEPTH + 1, 1000])
+      expect(messages(readSheet(nested(depth)))).toEqual([
+        `sheet x is more than ${MAX_BLOCK_DEPTH} blocks deep. Remove it.`,
+      ]);
+  });
+
+  it('shows the rest of a sheet with one wrong entry', () => {
+    const { lines } = readSheet(
+      small({ equations: [{ name: 'a' }, { name: 'b', expr: 1 }], checks: 'none' }),
+    );
+    expect(lines?.equations.map((e) => e.name)).toEqual(['b']);
+    expect(lines?.checks).toEqual([]);
+    expect(lines?.transistors).toHaveLength(1);
+  });
+
+  it('refuses what is not a sheet of this version', () => {
+    for (const raw of [null, 5, 'text', [1]])
+      expect(messages(readSheet(raw))).toEqual(['The file is not a sheet. Load a sheet file.']);
+    for (const formatVersion of [undefined, 2, 4, '3'])
+      expect(messages(readSheet(small({ formatVersion })))).toEqual([
+        'The sheet is not in format version 3.',
+      ]);
+  });
+
+  it('keeps every key of the metadata', () => {
+    const metadata = { canvas: { M1: [1, 2] }, anything: null };
+    expect(readSheet(small({ metadata })).findings).toEqual([]);
+    expect(messages(readSheet(small({ metadata: [] })))).toEqual([
+      'metadata is a list. It takes an object.',
+    ]);
+  });
+
+  it('has no quantity with the name of another key of a transistor', () => {
+    expect(QUANTITIES.filter((q) => q in TRANSISTOR_KEYS)).toEqual([]);
+  });
+});
+
+describe('the text of a file', () => {
+  /** The text that a finding points at. */
+  const shown = (text: string, finding: Parameters<typeof placeOf>[1]): string => {
+    const { from, to } = placeOf(text, finding);
+    return text.slice(from, to);
+  };
+
+  it('finds a key that is written twice', () => {
+    const text = EXAMPLES['five-transistor-ota'].replace(
+      '"name": "CL",',
+      '"name": "CL", "name": "C2",',
+    );
+    const read = readText(text);
+    expect(messages(read)).toEqual(['The key name is written twice. Keep one of the two.']);
+    expect(shown(text, read.findings[0])).toBe('"name": "C2"');
+  });
+
+  it.each([
+    ['{ "formatVersion": 3, ', 'A key in quotation marks is missing. See line 1 of the file.'],
+    ['{\n"formatVersion" 3 }', 'A colon is missing after the key. See line 2 of the file.'],
+    ['{\n\n"a": [1 2] }', 'A comma or ] is missing. See line 3 of the file.'],
+    ['{ "a": }', 'A value is missing. See line 1 of the file.'],
+    ['', 'The text ends too early. See line 1 of the file.'],
+    ['{} {}', 'The text goes on after the end of the sheet. See line 1 of the file.'],
+    ['{ "a": 1e999 }', 'The number is too large. See line 1 of the file.'],
+    ['['.repeat(1e5), 'The entries stand too deep in one another. See line 1 of the file.'],
+  ])('says why %j is not a sheet', (text, message) => {
+    expect(messages(readText(text.slice(0)))).toEqual([message]);
+    expect(standardProblems(message)).toEqual([]);
+  });
+
+  it('gives the place of a wrong key, and of the entry that a key is missing from', () => {
+    const wrong = EXAMPLES['five-transistor-ota'].replace(
+      '"L": "L_in", "W": "in.W"',
+      '"L": [], "W": "in.W"',
+    );
+    expect(shown(wrong, readText(wrong).findings[0])).toBe('"L": []');
+    const missing = EXAMPLES['five-transistor-ota'].replace('"expr": "2*p_mir", ', '');
+    expect(shown(missing, readText(missing).findings[0])).toBe('{ "name": "z_mir", "unit": "Hz" }');
+  });
+});
+
+describe('a damaged file', () => {
+  const COUNT = 500;
+  type Holder = Record<string | number, unknown>;
+
+  /** Every object and list in some data. */
+  const holders = (x: unknown, out: Holder[] = []): Holder[] => {
+    if (typeof x === 'object' && x !== null) {
+      out.push(x as Holder);
+      for (const item of Object.values(x)) holders(item, out);
+    }
+    return out;
+  };
+  const VALUES = [
+    null,
+    '',
+    -1,
+    0,
+    1e300,
+    NaN,
+    true,
+    'a.b.c',
+    'V(',
+    '((',
+    [],
+    {},
+    [[]],
+    { name: 1 },
+    '__proto__',
+  ];
+  const KEYS = ['__proto__', 'constructor', 'toString', 'name', '0', '', 'V(x)', 'a__b'];
+
+  it('gives a finding or a sheet, and never an exception, for a random change of the data', () => {
+    const next = numbersFrom(1);
+    const pick = <T>(list: readonly T[]): T => list[Math.floor(next() * list.length)];
+    let found = 0;
+    for (let i = 0; i < COUNT; i++) {
+      const sheet = example(pick(['five-transistor-ota', 'two-stage-ota'] as const));
+      for (let n = 0; n < 1 + 2 * next(); n++) {
+        const holder = pick(holders(sheet));
+        const key = pick(Object.keys(holder));
+        const how = Array.isArray(holder) ? 0.8 * next() : next();
+        if (how < 0.4) holder[key] = structuredClone(pick(VALUES));
+        else if (how < 0.6) delete holder[key];
+        else if (how < 0.8) holder[key] = structuredClone(pick(holders(sheet)));
+        else
+          Object.defineProperty(holder, pick(KEYS), {
+            value: structuredClone(pick(VALUES)),
+            enumerable: true,
+            configurable: true,
+            writable: true,
+          });
+      }
+      const text = writeSheet(sheet);
+      const read = readText(text);
+      if (read.findings.length) found++;
+      for (const f of read.findings) {
+        expect(f.message).not.toBe('');
+        expect(placeOf(text, f).to).toBeGreaterThan(0);
+      }
+      expect(!!read.lines || read.findings.length > 0).toBe(true);
+      if (read.file) expect(readText(writeSheet(read.file)).file).toEqual(read.file);
+      expect(() => readSheet(sheet)).not.toThrow();
+    }
+    expect(found).toBeGreaterThan(COUNT / 2);
+  });
+
+  it('reads a random change of the text as JSON.parse does, or says where it is broken', () => {
+    const next = numbersFrom(2);
+    const pick = <T>(list: ArrayLike<T>): T => list[Math.floor(next() * list.length)];
+    for (let i = 0; i < COUNT; i++) {
+      const whole = EXAMPLES[pick(['five-transistor-ota', 'two-stage-ota'] as const)];
+      const at = Math.floor(next() * whole.length);
+      const gone = next() < 0.5 ? 0 : Math.floor(next() * 30);
+      const text =
+        whole.slice(0, at) +
+        pick(['', '"', '{', ']', ',', '\\', '0', '\n', '\t', '-', 'é']) +
+        whole.slice(at + gone);
+      let value: unknown;
+      try {
+        value = JSON.parse(text);
+      } catch {
+        const { findings, file } = readText(text);
+        expect(findings).toHaveLength(1);
+        expect(findings[0].message).toMatch(/See line \d+ of the file\.$/);
+        expect(file).toBeUndefined();
+        continue;
+      }
+      const { file, findings } = readText(text);
+      if (file) expect(file).toEqual(value);
+      else expect(findings).toHaveLength(1);
+    }
+  });
+});
