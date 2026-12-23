@@ -3723,12 +3723,12 @@ describe('constrained params — a one-unknown search inside the stated range', 
     expect(Math.abs(res.values.y - (2 + 0.01 * x))).toBeLessThanOrEqual(1e-5);
   });
 
-  /** x - (c*x - s*y + 1) and y - (s*x + c*y + 1), with c = 0.9 cos 0.9 and s = 0.9 sin 0.9, and
+  /** x - (c*x - s*y + 1) and y - (s*x + c*y + 1), with c = 0.9 cos 1.35 and s = 0.9 sin 1.35, and
    *  where `z` is set, a third param z = 1 + 0.001*y that y reads by 0.001*z. Each one-unknown
-   *  search moves its own unknown by s/(1 - c), about 1.6 times the other's last move, so repeated
+   *  search moves its own unknown by s/(1 - c), about 1.1 times the other's last move, so repeated
    *  sweeps grow instead of settling. */
-  const C = 0.9 * Math.cos(0.9);
-  const S = 0.9 * Math.sin(0.9);
+  const C = 0.9 * Math.cos(1.35);
+  const S = 0.9 * Math.sin(1.35);
   const rotating = (z: boolean): SheetDoc => ({
     title: 'rotating',
     polarity: 'n',
@@ -3770,7 +3770,8 @@ describe('constrained params — a one-unknown search inside the stated range', 
   });
 
   it('reports a set of three too strongly dependent to settle, naming them and the last move', () => {
-    // A set of more than two is settled by repeated sweeps. These grow instead of settling.
+    // A set of more than two is settled by repeated sweeps. These grow by about a fifth in each
+    // sweep instead of settling, so they are still inside their ranges after the last one.
     // Outcome 3: the members did not settle, never a value presented as an answer.
     const res = evaluateSheet(rotating(true), dev);
     expect(res.verdict?.verdict).toBe('undetermined');
@@ -4041,13 +4042,11 @@ describe('solved params — what the search guarantees', () => {
     expect(Math.abs(res.values.b - (0.3 + 0.01 * a))).toBeLessThanOrEqual(SOLVE_TOL_REL);
   });
 
-  it('settles a set that needs five sweeps, inside the fixed six', () => {
-    // a = 0.05 + k(b - 0.5) and b = 0.95 + k(a - 0.5) with k = 0.2236: each sweep shrinks what is
-    // left by k^2 = 0.05, from a start about 0.4 of the range off. Five sweeps settle it; the
-    // fixed SOLVE_SWEEPS leaves that margin over the library's worst case of four.
+  it('finds a pair in which each value moves the other by a fifth of its own move', () => {
+    // a = 0.05 + k(b - 0.5) and b = 0.95 + k(a - 0.5) with k = 0.2236.
     const k = 0.2236;
     const doc: SheetDoc = {
-      title: 'five sweeps',
+      title: 'a pair',
       polarity: 'n',
       params: [
         {

@@ -36,8 +36,13 @@ export interface Settings {
    * relation, read from the sweep's last evaluation, is within its tolerance. On the synthetic
    * device, the library's larger sets settle in two or three sweeps from the middle of each
    * range: each relation reads the other unknowns only through weak second-order effects, so
-   * every sweep shrinks what is left by orders of magnitude. No measurement supports the cap of
-   * six for a set of three or more, because the earlier evidence came from pairs.
+   * every sweep shrinks what is left by orders of magnitude.
+   *
+   * A cascode that is short of saturation makes these effects strong, and its set then needs more
+   * sweeps. This was measured on sky130 at five corners, on 80 random telescopic and 80 random
+   * folded-cascode OTAs, which gave 215 and 100 sets to settle. Twenty sweeps settle 214 and 99 of
+   * them, and six sweeps settle 196 and 65. A set stops as soon as it settles, so a higher cap
+   * changes only a set that is still moving.
    *
    * It is a CAP stated before the solve starts, never "until it converges", because that is the
    * line the scope rule draws: a set still moving after this many sweeps depends on itself
@@ -93,7 +98,7 @@ export interface Settings {
  *  pinned at. Frozen: a caller that wants other settings builds its own object. */
 export const DEFAULT_SETTINGS: Settings = Object.freeze({
   solveTolRel: 1e-6,
-  solveSweeps: 6,
+  solveSweeps: 20,
   solveEvaluations: 10000,
   inwardSteps: 50,
   kclTolRel: 1e-3,
@@ -122,7 +127,7 @@ export const SETTINGS_LIMITS: Readonly<
   Record<keyof Settings, { readonly min: number; readonly max: number; readonly integer: boolean }>
 > = Object.freeze({
   solveTolRel: { min: 1e-12, max: 1e-2, integer: false },
-  solveSweeps: { min: 1, max: 20, integer: true },
+  solveSweeps: { min: 1, max: 40, integer: true },
   solveEvaluations: { min: 100, max: 1_000_000, integer: true },
   inwardSteps: { min: 0, max: 100, integer: true },
   kclTolRel: { min: 0, max: 1, integer: false },
