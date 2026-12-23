@@ -366,3 +366,44 @@ export async function splitAcrossLines(el: Locator, pattern: RegExp): Promise<st
     [pattern.source, pattern.flags] as const,
   );
 }
+
+/** Imports one sheet from a file that holds `doc`. */
+export async function loadSheetFile(page: Page, doc: { title: string }): Promise<void> {
+  await page.locator('.load input[type=file]').setInputFiles({
+    name: 'sheet.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(doc)),
+  });
+}
+
+const quantities = [
+  { name: 'L', value: 5e-7, unit: 'm' },
+  { name: 'I_bias', value: 1e-5, unit: 'A' },
+];
+/** An undetermined design whose reason no field gives: an equation puts 1.5 V across block `in`, and
+ *  the demo table ends at 1.2 V. */
+export const DRAIN_BY_EQUATION = {
+  title: 'Drain at twice a typed voltage',
+  polarity: 'n',
+  formatVersion: 2,
+  params: [...quantities, { name: 'V_half', value: 0.75, unit: 'V', class: 'independent' }],
+  levels: { out: '2*V_half' },
+  ports: ['in'],
+  blocks: [
+    {
+      name: 'in',
+      params: { L: 'L', I_bias: 'I_bias', V_drain: '2*V_half' },
+      nodes: { d: 'out', g: 'in', s: 'gnd', b: 'gnd' },
+      doc: {
+        title: 'device',
+        polarity: 'n',
+        params: [...quantities, { name: 'V_drain', value: 0.6, unit: 'V' }],
+        givens: { L: 'L', id: 'I_bias', gm_id: '10', vds: 'V_drain' },
+        equations: [],
+        checks: [],
+      },
+    },
+  ],
+  equations: [],
+  checks: [],
+};
