@@ -500,13 +500,13 @@ A process draws no channel below a smallest width. The table of a device states 
 transistor that is sized on that table:
 
 ```
-W/m >= W_min
+W >= W_min
 ```
 
-`W/m` is the width of one drawn transistor. A wide transistor is drawn as `m` equal copies in
-parallel, each near the width that its table was characterized at. The exported netlist writes the
-same copies (see [Simulating the wiring](#simulating-the-wiring)). A width below 1.5 times the width
-of the table is drawn as one transistor, so `m` is then 1.
+`W` is the sized width of the transistor. A wide transistor is drawn as `m` equal copies in parallel,
+each near the width that its table was characterized at. `m` is never so large that a copy is below
+the smallest width (see [Simulating the wiring](#simulating-the-wiring)). A transistor that is wide
+enough can thus always be drawn.
 
 The check has the id `min-width` and the kind `physical`, so a transistor that is too narrow makes the
 design non-compliant. A width on the limit passes. The check is on each device, whatever its
@@ -1715,8 +1715,9 @@ top sheet's ports at the voltages its wiring derives, and the sheet's figures by
   (`# W:`). The table scales its values by width as such copies do, and a single wide device does
   not: on sky130 one 10 µm finger carries up to 1.8 times the current that the 1 µm table predicts.
   `m` is the sized width over the table width, rounded to the nearest whole number and at least 1,
-  and each copy is the sized width over `m`, so the total is the sized width. A header line states
-  this rule;
+  and each copy is the sized width over `m`, so the total is the sized width. Where the table gives
+  a smallest width (`min_width`), `m` is never so large that a copy is below it. A header line
+  states this rule;
 - the resistors, capacitors and sources as drawn, and a voltage source for each node with an imposed voltage and each port that the circuit drawn
   does not drive from both sides (an output between two drains is left to the circuit and named in
   a comment);

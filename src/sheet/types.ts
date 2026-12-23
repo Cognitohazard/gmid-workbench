@@ -1843,9 +1843,9 @@ export interface CheckResult {
   /** On the check of a device's region requirement: the region. Both its sides are voltages, so its
    *  margin is one, and text gives it in millivolts (checkMarginText). */
   region?: Region;
-  /** On the check of the smallest width: how many parallel copies the device is drawn as, where it is
-   *  sized. The left side of the check is the width of one of them. */
-  drawn?: { readonly copies?: number };
+  /** This is the check of the smallest width that the engine adds. Its left side is the width of the
+   *  device, its right side the smallest width that its table gives, in metres. */
+  minWidth?: true;
 }
 
 /** The margin of a check as text reads it: relative to its limit, and, for the check of a device's

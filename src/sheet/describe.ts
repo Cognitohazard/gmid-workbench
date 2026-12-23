@@ -2539,15 +2539,10 @@ function failsText(d: FailsData, ref?: ItemRef): Line[] {
       ...(d.regionByDefault ? [defaultRegionLine(part)] : []),
     ];
   }
-  if (d.copies !== undefined) {
-    const part = checkedPart(ref);
-    const drawn =
-      d.copies > 1
-        ? t`${String(d.copies)} copies, each ${quantityText(d.lhs, d.unit)} wide`
-        : t`${quantityText(d.lhs, d.unit)} wide`;
+  if (d.minWidth) {
     return [
-      t`${upperFirst(part)} is too narrow to be drawn.`,
-      t`It is ${drawn}, and the smallest width of its table is ${quantityText(d.rhs, d.unit)}.`,
+      t`${upperFirst(checkedPart(ref))} is too narrow to be drawn.`,
+      t`It is ${quantityText(d.lhs, d.unit)} wide, and the smallest width of its table is ${quantityText(d.rhs, d.unit)}.`,
       ...marginLine(d),
     ];
   }

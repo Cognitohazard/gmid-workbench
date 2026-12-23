@@ -1,5 +1,5 @@
-// The width that each transistor of a sheet is drawn at, against the smallest width that its table
-// gives (TableMeta.minWidth). The comparison is the check that the engine adds to every device
+// The width of each transistor of a sheet, against the smallest width that its table gives
+// (TableMeta.minWidth). The comparison is the check that the engine adds to every device
 // (widthCheck), so this file calculates nothing: it collects those checks across the blocks of a
 // sheet, and names the tables that give no smallest width.
 
@@ -33,7 +33,7 @@ export function widthsOf(res: {
   const least = ({ check }: DeviceWidth): number =>
     Number.isFinite(check.marginPct) ? check.marginPct : Infinity;
   return [...treeCheckResults({ checks: res.checks, blocks: res.blocks })]
-    .filter(([, check]) => check.drawn)
+    .filter(([, check]) => check.minWidth)
     .map(([id, check]) => ({
       id,
       device: id.split(PATH_SEP).slice(0, -1).join(PATH_SEP),
@@ -47,7 +47,7 @@ export function widthsOf(res: {
 export function withoutWidths<T extends RunChecks>(at: T): T {
   return {
     ...at,
-    checks: at.checks.filter((c) => !c.drawn),
+    checks: at.checks.filter((c) => !c.minWidth),
     ...(at.blocks ? { blocks: at.blocks.map(withoutWidths) } : {}),
   };
 }

@@ -504,7 +504,7 @@ export function itemsOf(doc: SheetDoc, res: SheetResult, place: SheetPlace): Ite
                 ...(r.byDefault ? { regionByDefault: true as const } : {}),
               }
             : added === MIN_WIDTH_CHECK_ID
-              ? { unit: 'm', copies: r.drawn?.copies }
+              ? { unit: 'm', minWidth: true as const }
               : {
                   unit: checkUnit(doc, {
                     lhs,

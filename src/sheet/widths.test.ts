@@ -1,10 +1,10 @@
-// The width that each transistor is drawn at, against the smallest width that its table gives. The
-// width is typed in most cases, so the expected side of every comparison is the typed number itself,
-// and the number of copies follows from the width of the table.
+// The width of each transistor, against the smallest width that its table gives. The width is typed
+// in most cases, so the expected side of every comparison is the typed number itself.
 
 import { describe, expect, it } from 'vitest';
 import { MARGIN_SNAP_REL } from '../constants';
 import { generateDemoDevice, signedMirrorDemo } from '../demo';
+import { widthCopies } from '../device';
 import type { DeviceTable } from '../types';
 import { describe as describeItem } from './describe';
 import {
@@ -86,7 +86,7 @@ describe('the smallest width of a transistor', () => {
       const res = run(one(W, vds), table);
       const [w] = widthsOf(res);
       expect(w).toMatchObject({ id: MIN_WIDTH_CHECK_ID, device: '' });
-      expect(w.check).toMatchObject({ kind: 'physical', status, drawn: { copies: 1 } });
+      expect(w.check).toMatchObject({ kind: 'physical', status, minWidth: true });
       expect(w.check.lhsValue).toBeCloseTo(W, 15);
       expect(w.check.rhsValue).toBe(SMALLEST);
       expect(res.verdict?.verdict).toBe(verdict);
@@ -99,20 +99,27 @@ describe('the smallest width of a transistor', () => {
     });
   });
 
-  // A width of 1.5 times the width of the table and above is drawn as two copies in parallel, so
-  // the width of a copy drops from 1.5 to 0.75 of the table's there.
+  // On a table simulated at the smallest width, a wide transistor is drawn as parallel copies of
+  // about that width. The number of copies leaves each one wide enough, so the whole width decides.
   it.each([
-    [1450, 1, 1450, 'pass'],
-    [1550, 2, 775, 'fail'],
-    [1600, 2, 800, 'amber'],
-    [1900, 2, 950, 'pass'],
-  ])('compares one copy: %d nm is drawn as %d of %d nm', (W, copies, each, status) => {
-    const res = run(one(W * nm), named(demo, 'nch', 800 * nm));
+    [310, 1, 'fail'],
+    [600, 1, 'pass'],
+    [700, 1, 'pass'],
+    [1200, 2, 'pass'],
+    [2000, 4, 'pass'],
+  ])('on a table simulated at that width, draws %d nm as %d', (W, copies, status) => {
+    const narrow = named(
+      generateDemoDevice({ W: SMALLEST, vds: { min: 0, max: 1.2, step: 0.3 } }),
+      'nch',
+      SMALLEST,
+    );
+    const doc = one(W * nm);
+    const res = run(doc, narrow);
     const [{ check }] = widthsOf(res);
-    expect(check.drawn).toEqual({ copies });
-    expect(check.lhsValue).toBeCloseTo(each * nm, 15);
+    expect(check.lhsValue).toBeCloseTo(W * nm, 15);
     expect(check.status).toBe(status);
-    expect(res.verdict?.verdict).toBe(each < 800 ? 'non-compliant' : 'feasible');
+    expect(res.verdict?.verdict).toBe(status === 'fail' ? 'non-compliant' : 'feasible');
+    expect(widthCopies(res.sizing!.W, res.sizing!.W0!, SMALLEST)).toBe(copies);
   });
 
   it.each<[string, Partial<SheetGivens>]>([
@@ -134,7 +141,7 @@ describe('the smallest width of a transistor', () => {
     expect(res.sizing?.ok).toBe(false);
     const [{ check }] = widthsOf(res);
     expect(check.status).toBe('na');
-    expect(check.drawn).toEqual({});
+    expect(check.lhsValue).toBeNaN();
     expect(res.verdict?.verdict).toBe('undetermined');
   });
 

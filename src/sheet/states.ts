@@ -465,9 +465,9 @@ export interface FailsData {
   readonly region?: Region;
   /** The sheet states no region for the device, so `region` is the default one, saturation. */
   readonly regionByDefault?: true;
-  /** For the check of the smallest width: how many parallel copies the device is drawn as. The left
-   *  side is the width of one of them, the right side the smallest width of its table, in metres. */
-  readonly copies?: number;
+  /** The check is that of the smallest width: its left side is the width of the device, its right
+   *  side the smallest width of its table, in metres. */
+  readonly minWidth?: true;
 }
 
 /** The closed list of causes, each with its data. */
@@ -1149,7 +1149,7 @@ export const failsCause = (r: {
   unit?: string;
   region?: Region;
   regionByDefault?: true;
-  copies?: number;
+  minWidth?: true;
 }): Cause => ({
   kind: 'fails',
   data: {
@@ -1157,7 +1157,7 @@ export const failsCause = (r: {
     ...(r.unit !== undefined ? { unit: r.unit } : {}),
     ...(r.region !== undefined ? { region: r.region } : {}),
     ...(r.regionByDefault ? { regionByDefault: true as const } : {}),
-    ...(r.copies !== undefined ? { copies: r.copies } : {}),
+    ...(r.minWidth ? { minWidth: true as const } : {}),
     lhs: r.lhsValue,
     rhs: r.rhsValue,
     margin: r.margin,

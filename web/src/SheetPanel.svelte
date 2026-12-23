@@ -1414,7 +1414,7 @@
   const SMALLEST_WIDTH: ItemRef = { kind: 'requirement', path: [], name: MIN_WIDTH_CHECK_ID };
   /** The row that stands for this check of every transistor, where the check has one. */
   const sharedRow = (r: CheckResult): ItemRef | undefined =>
-    r.region === 'saturation' ? SATURATION : r.drawn ? SMALLEST_WIDTH : undefined;
+    r.region === 'saturation' ? SATURATION : r.minWidth ? SMALLEST_WIDTH : undefined;
   /** The same, for a check by its tree key. */
   const sharedRowOf = (id: string): ItemRef | undefined =>
     headrooms.some((d) => d.id === id)
@@ -2129,8 +2129,8 @@
     const check = l.id === undefined || !result ? undefined : treeCheckResults(result).get(l.id);
     const relation = check?.region
       ? `V_DS ${OP_SYM[check.op]} V_DSAT`
-      : check?.drawn
-        ? `W/m ≥ ${SMALLEST_WIDTH_WORDS}`
+      : check?.minWidth
+        ? `W ≥ ${SMALLEST_WIDTH_WORDS}`
         : check?.text.replace(/[<>=]=/, (op) => OP_SYM[op]).replace(/\s*\*\s*/g, '·');
     return {
       name: lineText(limitName(l, findWords)),
@@ -4007,14 +4007,11 @@
   </table>
 {/snippet}
 
-<!-- The width of every transistor, as it is drawn: m copies of W/m each. -->
+<!-- The width of every transistor, against the smallest width of its table. -->
 {#snippet widthList()}
   <table class="hlist" data-widths>
     <thead>
-      <tr
-        ><th>width</th><th class="hnum">W/m</th><th class="hnum">m</th><th class="hnum">smallest</th
-        ></tr
-      >
+      <tr><th>width</th><th class="hnum">W</th><th class="hnum">smallest</th></tr>
     </thead>
     <tbody>
       {#each widths as d (d.id)}
@@ -4023,7 +4020,6 @@
           <td class="m hnum" class:neg={d.check.margin < 0}
             >{checkSideText(rr.doc, d.id, d.check.lhsValue)}</td
           >
-          <td class="m hnum">{d.check.drawn?.copies ?? '—'}</td>
           <td class="m hnum">{checkSideText(rr.doc, d.id, d.check.rhsValue)}</td>
         </tr>
       {/each}
@@ -4129,7 +4125,7 @@
      words. -->
 {#snippet relation(r: CheckResult)}
   {@const short = shortRelation(r)}
-  {#if r.drawn}W/m ≥ {SMALLEST_WIDTH_WORDS}{:else if !short}<Equation
+  {#if r.minWidth}W ≥ {SMALLEST_WIDTH_WORDS}{:else if !short}<Equation
       expr={r.region ? r.text.replace('abs(vds)', 'vds') : r.text}
     />{:else}{short.words}
     {#if isNumber(short.limit)}{checkSideText(rr.doc, r.id, Number(short.limit))}{:else}<Equation
@@ -5257,7 +5253,7 @@
                       {#each rows as r}
                         {@const note = noteOf(r)}
                         <!-- A width is the same at every corner, so it has no worst one. -->
-                        {@const w = r.drawn ? undefined : worstByCheck?.get(r.id)}
+                        {@const w = r.minWidth ? undefined : worstByCheck?.get(r.id)}
                         {@const worstFails = w !== undefined && w.marginPct < 0}
                         {@const wcheck = w && checkAt(w, r.id)}
                         {@const marks = errors.check(
@@ -5378,7 +5374,7 @@
                           <tr class="rnoterow" role={ROLE.row} data-note={r.id}>
                             <td role={ROLE.cell} colspan="5">
                               {#if r.region === 'saturation'}{@render headroomList()}{/if}
-                              {#if r.drawn}{@render widthList()}{/if}
+                              {#if r.minWidth}{@render widthList()}{/if}
                               {#if note}<p class="snote">{@html mathText(note)}</p>{/if}
                               {#if r.detail && r.status !== 'na'}<p class="snote sdetail">
                                   {r.detail}

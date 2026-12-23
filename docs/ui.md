@@ -317,10 +317,9 @@ margin of a saturation check also gives it in millivolts (`checkMarginText` in
 
 **The [smallest width](terms.md#smallest-width) of all the transistors is one row, directly below
 saturation.** It shows the transistor with the smallest margin, for example `smallest width of cbp`
-with `310 nm / 420 nm  −26 %`. The value is the width of one drawn transistor, so the second line
-reads `W/m ≥ smallest width of the table`. The name of the row opens a list of every transistor that
-is checked, the narrowest margin first. The list gives the drawn width, the number of copies in
-parallel and the limit of the table. A sheet whose tables give no smallest width has no such row.
+with `310 nm / 420 nm  −26 %`. The second line reads `W ≥ smallest width of the table`. The name of
+the row opens a list of every transistor that is checked, the smallest margin first. The list gives
+the width and the limit of the table. A sheet whose tables give no smallest width has no such row.
 
 A width is the same at every corner, so the row names no worst corner. A width that is too small
 shows its values once, at the design point. Any other corner names what else fails there. Where
@@ -882,12 +881,13 @@ quantities.
 
 Where the sized width is at least 1.5 table widths, the Sizer shows it as copies in parallel, in the
 same layout that the SPICE export writes: m copies of W/m, so the total is the sized width
-(`widthCopies`). The line also shows how far each copy is from the table width, because the table
-describes a device at that width.
+(`widthCopies`). A width is never split into copies below the smallest width of the table. The line
+also shows how far each copy is from the table width, because the table describes a device at that
+width.
 
 The Sizer has no requirements, so a width that is too small is a line in its warnings, for example
-`W/m of 310 nm is below the smallest width of the table, 420 nm.` A width that can be drawn gives no
-line.
+`W of 310 nm is below the smallest width of the table, 420 nm.` The line of the result then starts
+with ! in place of ✓. A width that can be drawn gives no line.
 
 A sheet can declare a parameter as an axis-sign selector (`"convention": "axis-sign"`). The value
 is the sign of the vgs axis of the table that its devices are sized on, whatever the sheet types.

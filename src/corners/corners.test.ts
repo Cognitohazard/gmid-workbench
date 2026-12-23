@@ -2525,7 +2525,10 @@ describe('worstPointByCheck — where each check is tightest', () => {
   it('pointCheck names a failing width at a corner only where nothing else fails, and no other width', () => {
     const at = (design: 'sized' | 'checked', own: number, width: number) => {
       const run = ran('tt', design, 'non-compliant');
-      const checks = [hardCheck(own), { ...hardCheck(width, 'min-width'), drawn: { copies: 1 } }];
+      const checks = [
+        hardCheck(own),
+        { ...hardCheck(width, 'min-width'), minWidth: true as const },
+      ];
       return pointCheck(
         { ...run, result: { ...run.result, checks, items: requirementItems({ checks }) } } as never,
         0,

@@ -61,7 +61,7 @@ test('smallest width: one row gives the narrowest transistor, and a corner does 
     /✗\s*smallest width\s*126\.4\u00a0nm \/ 420\u00a0nm\s*−70\u00a0%/,
   );
   await expect(sp.locator('[data-check-sub="min-width"]')).toHaveText(
-    /^\s*W\/m ≥ smallest width of the table\s*$/,
+    /^\s*W ≥ smallest width of the table\s*$/,
   );
   // It follows the row of the saturation limit.
   const order = await sp
@@ -76,8 +76,8 @@ test('smallest width: one row gives the narrowest transistor, and a corner does 
   await row.getByRole('button', { name: 'smallest width' }).click();
   const list = sp.locator('[data-widths] [data-width]');
   await expect(list).toHaveText([
-    /this sheet’s device\s*126\.4\u00a0nm\s*1\s*420\u00a0nm/,
-    /ref\s*505\.8\u00a0nm\s*1\s*420\u00a0nm/,
+    /this sheet’s device\s*126\.4\u00a0nm\s*420\u00a0nm/,
+    /ref\s*505\.8\u00a0nm\s*420\u00a0nm/,
   ]);
   await sp.screenshot({ path: `${SCREENS}/smallest-width-list.png` });
 
@@ -100,10 +100,12 @@ test('smallest width: one row gives the narrowest transistor, and a corner does 
   await sizer.getByPlaceholder('1/V').fill('8');
   await sizer.getByPlaceholder('A · e.g. 100u').fill('5u');
   const warning = sizer.locator('.warns li', { hasText: 'smallest width of the table' });
-  await expect(warning).toHaveText(/^\s*W\/m of [\d.]+\u00a0nm is below .* 420\u00a0nm\.\s*$/);
+  await expect(warning).toHaveText(/^\s*W of [\d.]+\u00a0nm is below .* 420\u00a0nm\.\s*$/);
+  await expect(sizer.locator('.feas .g')).toHaveText('!');
   await sizer.screenshot({ path: `${SCREENS}/smallest-width-sizer.png` });
   await sizer.getByPlaceholder('A · e.g. 100u').fill('100u');
   await expect(warning).toHaveCount(0);
+  await expect(sizer.locator('.feas .g')).toHaveText('✓');
 });
 
 test('smallest width: a table that gives none gets one note and no row', async ({ page }) => {

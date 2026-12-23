@@ -3,7 +3,6 @@
 // zero DOM.
 
 import { MARGIN_SNAP_REL } from '../constants';
-import { drawnWidth } from '../device';
 import type { DeviceTable, QAWarning, Scope } from '../types';
 import type { TransistorLine } from './lines';
 import { evalScalar } from './scalar';
@@ -51,7 +50,7 @@ export function evalCheck(
  *  comparison that authored checks and the engine's own checks share. A pass by a relative margin
  *  under `nearMiss` reads amber. */
 function classify(
-  check: Pick<CheckResult, 'id' | 'kind' | 'op' | 'text' | 'byDefault' | 'region' | 'drawn'>,
+  check: Pick<CheckResult, 'id' | 'kind' | 'op' | 'text' | 'byDefault' | 'region' | 'minWidth'>,
   lhs: number | undefined,
   rhs: number | undefined,
   nearMiss: number,
@@ -167,9 +166,10 @@ function regionCheck(
 }
 
 /**
- * The check that a device is wide enough to be drawn: one of its parallel copies (drawnWidth) against
- * the smallest width that its table gives. The operating region does not matter to it, so a device in
- * triode and a diode-connected one have it too. Undefined where the table gives no smallest width:
+ * The check that a device is wide enough to be drawn: its width against the smallest width that its
+ * table gives. A wide device is drawn as parallel copies, and none of them is narrower than that
+ * (widthCopies). The operating region does not matter to the check, so a device in triode and a
+ * diode-connected one have it too. Undefined where the table gives no smallest width:
  * there is then nothing to compare, and the run names the table (SheetResult.widthsNotChecked).
  */
 function widthCheck(
@@ -178,16 +178,13 @@ function widthCheck(
   nearMiss: number,
 ): CheckResult | undefined {
   if (smallest === undefined) return undefined;
-  const { copies, width } =
-    sizing?.ok && sizing.W0 !== undefined
-      ? drawnWidth(sizing.W, sizing.W0)
-      : { copies: undefined, width: undefined };
+  const width = sizing?.ok ? sizing.W : undefined;
   const check = {
     id: MIN_WIDTH_CHECK_ID,
     kind: 'physical' as const,
     op: '>=' as const,
-    text: 'W/m >= W_min',
-    drawn: copies === undefined ? {} : { copies },
+    text: 'W >= W_min',
+    minWidth: true as const,
   };
   const result = classify(check, width, smallest, nearMiss);
   return width === undefined ? { ...result, detail: 'the device was not sized' } : result;
