@@ -6,24 +6,25 @@ gm/ID Workbench calculates an analog design from hand-analysis equations and sim
 
 Much of analog design can already be done with hand equations. They fall short only because simple hand models of a transistor do not match modern processes. Here, each equation stays in its general form, with quantities such as gm, gds and capacitance. The tables give the values of these quantities at each operating point, and the designer decides what each equation includes.
 
-**Iteration in one click.** By hand, each change of a spec starts the same loop again. The designer calculates sizes, runs a simulation, waits, nudges a size and repeats, often for days. Here, the designer writes the calculation once, and each later change takes one click. A map of two choices sizes hundreds of complete designs, and by hand each of them is a loop of its own.
-
 ## Features
 
-- **Hand equations with real device data.** The gain of a stage stays `gm/gds`, with no λ and no square law. Each value comes from simulation, at the VDS and VSB that the transistor has in the circuit.
-- **Accuracy close to simulation.** On sky130, a folded-cascode OTA with 16 transistors agrees with ngspice [within 0.5 %](tools/verify/README.md) in gain, bandwidth and thermal noise.
-- **Sizes that follow from the specs.** The bandwidth sets gm, gm/ID sets the current, and the table gives W. The tool does not try random sizes, so each size has a reason.
-- **Bias point of the whole circuit.** The tool calculates every node voltage and shows the headroom of each transistor in millivolts. It names the transistor that limits the input common-mode range.
-- **Design across corners.** One set of W and L meets every spec across process, temperature and supply. The result names the worst corner of each spec.
-- **Room in each choice.** The tool shows how far each L, gm/ID and current can go, and which spec stops it. In the folded-cascode OTA, the L of the mirror can go from 1 µm down to 0.92 µm before the offset fails.
-- **Proof of what is possible.** The tool can prove that no sizes reach a spec. It then gives the smallest change of a spec that makes a design possible.
-- **Cost of each spec.** The tool shows what more gain or more bandwidth costs in supply current, gate area and the other specs.
-- **Noise and mismatch.** Thermal noise, flicker noise and random offset are calculated for the real sizes, for example the offset at three sigmas.
-- **Migration to another process.** The same equations size the circuit on the tables of the new process.
-- **Libraries of reusable blocks.** A cascode pair, a mirror or a complete OTA becomes a block of a larger design. Each designer builds a library from their own circuits, and 45 example sheets show how. The tool also finds which amplifiers of a library meet a given spec.
-- **Netlist for the final simulation.** The app exports the sized circuit as a SPICE netlist.
-- **Private and offline.** The app is one HTML file that needs no network, so data under a non-disclosure agreement stays on the designer's machine.
-- **Scripts.** A Node script gives the same results as the app, so an engineer or a code agent can automate a design.
+**Fast iteration.** By hand, each change of a spec starts the same loop again. The designer calculates sizes, runs a simulation, waits, nudges a size and repeats, often for days. Here, the designer writes the calculation once, and each later change takes one click. A map of two choices sizes hundreds of complete designs, and by hand each of them is a loop of its own.
+
+**Hand analysis that agrees with simulation.** The equation for the gain of a stage is usually right, but the gds that a simple model puts into it is not. The tables hold the gm, gds, capacitance and noise that the simulator itself calculates, so the same equation gives almost the simulated result. On sky130, a folded-cascode OTA with 16 transistors agrees with ngspice [within 0.5 %](tools/verify/README.md) in gain, bandwidth and thermal noise.
+
+**Sizes with a reason.** An optimizer returns sizes, but it does not say why they are right. Here, the calculation follows a hand analysis. The bandwidth sets gm, gm/ID sets the current, and the table gives W. Each size traces back to a spec or to a choice of the designer, and the same inputs always give the same design.
+
+**Bias point of the whole circuit.** A gm/ID chart assumes one VDS and one VSB, but each transistor in a stack has its own. The tool calculates the voltages of the tail, folding and cascode nodes, and it reads each transistor at its real bias. The designer sees the headroom of each transistor in millivolts before any simulation. The tool also names the transistor that limits the input common-mode range.
+
+**Feasible range of each choice.** A simulation says if one design passes. It does not say how close that design is to the edge, or which choice to change. The tool shows how far each L, gm/ID and current can go, and which spec stops it. In the folded-cascode OTA, for example, the L of the mirror can go from 1 µm down to 0.92 µm before the offset fails.
+
+**Proof of what is possible.** After many failed tries, a designer cannot tell if the sizes are wrong or if the circuit can never reach the spec. The tool can prove from the equations that no sizes reach it. It then gives the smallest change of a spec that makes a design possible. It also shows what a spec costs, such as the current and the gate area that more bandwidth needs.
+
+**Design across corners.** A design that passes at the typical corner can fail when it is slow and hot, and a fix for one corner can break another. The tool finds one set of W and L that meets every spec at every corner, and it names the worst corner of each spec. In the folded-cascode OTA, the gain-bandwidth product falls from 11.4 MHz at typical to 9.1 MHz at the slow corner and 125 °C. That still meets the target of 8 MHz.
+
+**Reuse of a finished design.** The reasons behind a design often stay in a notebook, so the next process starts from zero. A sheet keeps the equations and the decisions together, and it sizes the circuit again from the tables of the new process. A cascode pair, a mirror or a complete OTA can also become a block of a larger design. Each designer builds a library from their own circuits, and 45 example sheets show how.
+
+The app also plots gm/ID charts, sizes a single transistor and searches a library for an amplifier that meets a spec. It exports the sized circuit as a SPICE netlist for the final simulation. The app is one HTML file that needs no network, so data under a non-disclosure agreement stays on the designer's machine. A Node script gives the same results as the app.
 
 [docs/how-it-works.md](docs/how-it-works.md) explains how the tool calculates a design. [docs/sheet-format.md](docs/sheet-format.md) explains how to write a sheet.
 
