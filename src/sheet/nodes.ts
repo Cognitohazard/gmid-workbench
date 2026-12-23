@@ -963,6 +963,30 @@ export function composedWiringProblems(doc: SheetDoc): QAWarning[] {
   return out;
 }
 
+/** A union-find over string keys: each key's representative, and the join of two sets. */
+export function unionFind(): {
+  find: (x: string) => string;
+  union: (x: string, y: string) => void;
+} {
+  const parent = new Map<string, string>();
+  const find = (x: string): string => {
+    let r = x;
+    while ((parent.get(r) ?? r) !== r) r = parent.get(r) as string;
+    for (let y = x; y !== r;) {
+      const next = parent.get(y) as string;
+      parent.set(y, r);
+      y = next;
+    }
+    return r;
+  };
+  const union = (x: string, y: string): void => {
+    const rx = find(x);
+    const ry = find(y);
+    if (rx !== ry) parent.set(ry, rx);
+  };
+  return { find, union };
+}
+
 /**
  * Every declared axis-sign selector the bias axes of the device sized at a level read — anywhere in
  * them, and through each parent's override — with the level of the sheet that declares it. The one
