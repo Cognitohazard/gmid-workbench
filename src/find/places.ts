@@ -6,6 +6,7 @@ import type { DeviceTable } from '../types';
 import type { SheetBlockReport, SheetVar } from '../sheet';
 import { linesOf } from '../sheet/lines';
 import { chainOf, setBy } from '../sheet/depends';
+import type { Values } from './readings';
 import type { NoValue } from './result';
 
 /** The step a length can be drawn in where no table gives one [m]. */
@@ -127,9 +128,15 @@ function evenSteps(
  * Where the choice `p` is searched, or why it can't be. The range that the designer accepts comes
  * first. Without one, a choice that sets the length or the gm/ID of a transistor is searched over
  * what the tables hold, and any other choice over the range that a sweep of it walks. Undefined
- * where nothing gives a range.
+ * where nothing gives a range. What the tables hold for a gm/ID depends on the design: it is read with
+ * the choices of `at` at the values given.
  */
-export function placeFor(probe: PointProbe, p: SheetVar): Place | NoValue | undefined {
+export function placeFor(
+  probe: PointProbe,
+  p: SheetVar,
+  at: Values = {},
+): Place | NoValue | undefined {
+  const here = at[p.name] ?? p.value;
   const { min, max } = p.range ?? {};
   const inside = (
     [lo, hi]: readonly [number, number],
@@ -159,7 +166,7 @@ export function placeFor(probe: PointProbe, p: SheetVar): Place | NoValue | unde
   }
 
   const placed = devices('gm_id').flatMap((c) => {
-    const range = gmIdsOf(probe, c);
+    const range = gmIdsOf(probe, c, at);
     return range ? [range] : [];
   });
   if (placed.length) {
@@ -172,7 +179,7 @@ export function placeFor(probe: PointProbe, p: SheetVar): Place | NoValue | unde
     const held = [value(Math.ceil(at(table[0]))), value(Math.floor(at(table[1])))] as const;
     const { lo, hi, ends } = inside(held, 'table');
     if (!(lo < hi)) return undefined;
-    const steps = evenSteps(lo, hi, Math.ceil((hi - lo) / GM_ID_STEP), p.value, 'linear');
+    const steps = evenSteps(lo, hi, Math.ceil((hi - lo) / GM_ID_STEP), here, 'linear');
     return { steps, ends, scale: 'linear' };
   }
 
@@ -183,7 +190,7 @@ export function placeFor(probe: PointProbe, p: SheetVar): Place | NoValue | unde
   const scale = lo > 0 && (current || hi / lo >= 10) ? 'log' : 'linear';
   return {
     steps: {
-      ...evenSteps(lo, hi, STEPS, p.value, scale),
+      ...evenSteps(lo, hi, STEPS, here, scale),
       ...(current ? { current: true as const } : {}),
     },
     scale,
@@ -192,12 +199,13 @@ export function placeFor(probe: PointProbe, p: SheetVar): Place | NoValue | unde
 }
 
 /** The lowest and the highest gm/ID that the table gives the transistor at `chain`, at its length and
- *  its voltages in the design as it is. Undefined where it is not sized. */
+ *  its voltages in the design with the choices of `set` at the values given. Undefined where it is not sized. */
 function gmIdsOf(
   probe: PointProbe,
   chain: readonly { readonly name: string }[],
+  set: Values,
 ): readonly [number, number] | undefined {
-  let at: Pick<SheetBlockReport, 'sizing' | 'blocks'> | undefined = probe.at({}, probe.points[0])
+  let at: Pick<SheetBlockReport, 'sizing' | 'blocks'> | undefined = probe.at(set, probe.points[0])
     .run.result;
   for (const { name } of chain) at = at?.blocks?.find((b) => b.name === name);
   return at?.sizing?.gmIds;
@@ -244,3 +252,15 @@ export const searchedIn = ({ steps: { stops, value }, ends, scale }: Place): Sea
   ends,
   scale,
 });
+
+/** The value in the middle of the ones that are tried. */
+export const middle = ({ stops, value }: Steps): number => value(stops[stops.length >> 1]);
+
+/** The middle of the range of each of `params` that has one. */
+export const middleOf = (probe: PointProbe, params: readonly SheetVar[]): Values =>
+  Object.fromEntries(
+    params.flatMap((p) => {
+      const place = placeFor(probe, p);
+      return place && 'steps' in place ? [[p.name, middle(place.steps)]] : [];
+    }),
+  );

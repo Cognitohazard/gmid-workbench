@@ -5,7 +5,8 @@ import type { ConditionKey } from '../types';
 import { pointProbe, type CharacterizedDevice, type DeviceLookup } from '../corners';
 import { finds, type RunOptions, type SheetDoc, type SheetRefIndex } from '../sheet';
 import { findOrderOf, foundFor } from './inputs';
-import { placeFor, type FindRange } from './places';
+import { middleOf, placeFor, type FindRange } from './places';
+import { Readings } from './readings';
 import type { AllowedBy, Limit, NoValue } from './result';
 import { ChoiceSearch, sideOf } from './step';
 
@@ -97,6 +98,7 @@ export function searchLengths(
   const values: Record<string, number> = Object.fromEntries(
     doc.params.filter(finds).map((p) => [p.name, p.value]),
   );
+  const readings = new Readings(probe, middleOf(probe, doc.params.filter(finds)));
   const inputs = foundFor(doc, primaryDevice, keys, deviceOf, refs, base, opts);
   const searches: ((reasons: boolean) => LengthFound)[] = [];
   const lengths: LengthFound[] = [];
@@ -124,7 +126,7 @@ export function searchLengths(
       missing = name;
       continue;
     }
-    const search = new ChoiceSearch(name, prefer, probe, place.steps, beside, (count) =>
+    const search = new ChoiceSearch(name, prefer, readings, place.steps, beside, (count) =>
       opts.onProgress?.({ name, count }),
     );
     const got = search.first();

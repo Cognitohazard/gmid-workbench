@@ -4,7 +4,8 @@
 import type { ConditionKey } from '../types';
 import { pointProbe, type CharacterizedDevice, type DeviceLookup } from '../corners';
 import { choiceKnobs, type RunOptions, type SheetDoc, type SheetRefIndex } from '../sheet';
-import { placeFor, searchedIn, type SearchedRange } from './places';
+import { middle, placeFor, searchedIn, type SearchedRange } from './places';
+import { Readings } from './readings';
 import type { Limit, NoValue } from './result';
 import { ChoiceSearch, type End, type Way } from './step';
 
@@ -73,7 +74,8 @@ export function feasibleRange(name: string, ...asked: SheetAsked): FeasibleRange
   const { steps } = place;
   const { value } = steps;
   const searched = searchedIn(place);
-  const search = new ChoiceSearch(name, 'min', probe, steps, {});
+  const readings = new Readings(probe, { [name]: middle(steps) });
+  const search = new ChoiceSearch(name, 'min', readings, steps, {});
   const got = search.around(steps.at(p.value));
   if ('why' in got) return { name, searched, none: got };
   const end = ({ at, by, fails, again }: End, way: Way): RangeEnd => ({
@@ -82,5 +84,6 @@ export function feasibleRange(name: string, ...asked: SheetAsked): FeasibleRange
     ...(fails === undefined ? {} : { fails: value(fails) }),
     ...(again === undefined ? {} : { again: value(again) }),
   });
-  return { name, searched, ends: [end(got[0], -1), end(got[1], 1)] };
+  const [[lo, hi]] = got;
+  return { name, searched, ends: [end(lo, -1), end(hi, 1)] };
 }

@@ -1,0 +1,153 @@
+// What the checked points of a sheet give at the values that a search tries. One question keeps one
+// store, so a point is calculated once at each set of values, whichever search asks for it.
+//
+// A design passes only where every point passes. Most points never decide that, because each
+// requirement has its least margin at one of them. So one design is asked at every point first, and
+// each requirement names the point where its margin is the least. A search asks these points while it
+// goes, and every point at a value that it is about to report. A point that fails there counts among
+// those that decide from then on.
+//
+// Pure; zero DOM.
+
+import type { PointProbe, ProbedPoint } from '../corners';
+import { pointReason } from '../corners/describe';
+import {
+  isHardCheck,
+  type CheckMargin,
+  type CornerKey,
+  type Line,
+  type NodesReport,
+  type SheetBlockReport,
+} from '../sheet';
+
+/** The value of each choice that a question sets, by name. */
+export type Values = Readonly<Record<string, number>>;
+
+/** What a point gives at one set of values: whether it has an answer, and the margin of every hard
+ *  requirement with one limit there, below zero exactly where the requirement fails. */
+export interface Reading {
+  readonly answered: boolean;
+  readonly margins: ReadonlyMap<string, CheckMargin>;
+  /** The voltage of every node, where the wiring of the sheet gives all of them. */
+  readonly nodes?: readonly number[];
+  readonly corner?: CornerKey;
+  readonly reason?: readonly Line[];
+}
+
+/** What is known of a design (Readings.tried). */
+export type DesignState = 'passes' | 'fails' | 'open';
+
+/** Whether a point has an answer and every hard requirement passes there. */
+const passes = ({ answered, margins }: Reading): boolean =>
+  answered && [...margins.values()].every((m) => m.marginPct >= 0);
+
+/** The voltage of every node at one point, or undefined where the wiring does not give them all. */
+function nodesOf(report: {
+  readonly nodes?: NodesReport;
+  readonly blocks?: readonly SheetBlockReport[];
+}): number[] | undefined {
+  const own = [report.nodes, ...(report.blocks ?? []).map((b) => b.nodes)].flatMap((n) => n ?? []);
+  if (!own.length || own.some((n) => [n.tainted, n.floating, n.unwired].some((l) => l.length)))
+    return undefined;
+  return own.flatMap((n) => Object.values(n.levels).map((l) => l.level));
+}
+
+function readingOf(got: ProbedPoint, atRangeEnd: boolean): Reading {
+  const margins = new Map<string, CheckMargin>();
+  let answered = got.answered;
+  for (const [id, c] of got.checks) {
+    if (!isHardCheck(c.kind) || c.op === '==') continue;
+    if (c.status === 'na') answered = false;
+    // The margin the verdict reads: one on its own limit is zero, and passes.
+    else {
+      const { marginPct, margin, region } = c;
+      margins.set(id, { marginPct, ...(region ? { margin, region } : {}) });
+    }
+  }
+  const index = atRangeEnd ? 1 : 0;
+  const corner = got.run.points[index]?.corner;
+  const nodes = got.report && nodesOf(got.report);
+  return {
+    answered,
+    margins,
+    ...(nodes ? { nodes } : {}),
+    ...(corner ? { corner } : {}),
+    ...(answered ? {} : { reason: pointReason({ run: got.run, index }).lines }),
+  };
+}
+
+export class Readings {
+  readonly #kept = new Map<string, { readonly values: Values; readonly at: Reading[] }>();
+  /** Every point, the ones that are likely to fail first. */
+  readonly #order: readonly number[];
+  readonly #deciding: Set<number>;
+
+  /** `middle` is the design that gives the order of the points: the middle of each range, so the order
+   *  does not depend on a typed value. `onPoint` hears of each point that is calculated. */
+  constructor(
+    readonly probe: PointProbe,
+    middle: Values,
+    private readonly onPoint: (set: Values, point: number, got: ProbedPoint) => void = () => {},
+  ) {
+    const all = probe.points.map((_, p) => p);
+    // A requirement by its key, or '' for having an answer: its least margin, and the point of it.
+    const least = new Map<string, { margin: number; point: number }>();
+    for (const point of all.length > 1 ? all : []) {
+      const { answered, margins } = this.at(middle, point);
+      const here: [string, number][] = answered
+        ? [...margins].map(([id, m]) => [id, m.marginPct])
+        : [['', -Infinity]];
+      for (const [id, margin] of here)
+        if (!(margin >= (least.get(id)?.margin ?? Infinity))) least.set(id, { margin, point });
+    }
+    // The design is sized at the first point, whichever point is asked, so that one comes first.
+    const first = [...least.values()].sort((a, b) => a.margin - b.margin).map((l) => l.point);
+    this.#deciding = new Set([0, ...first]);
+    this.#order = [...new Set([0, ...first, ...all])];
+  }
+
+  /** The points that a search asks while it goes, the likely ones first. */
+  get deciding(): readonly number[] {
+    return this.#order.filter((p) => this.#deciding.has(p));
+  }
+
+  /** The points that a search asks only at a value that it is about to report. */
+  get others(): readonly number[] {
+    return this.#order.filter((p) => !this.#deciding.has(p));
+  }
+
+  /** Count `point` among those that decide. */
+  decides(point: number): void {
+    this.#deciding.add(point);
+  }
+
+  /** What the point of that index gives with the choices at the values of `set`. */
+  at(set: Values, point: number): Reading {
+    // The names in one order, so that the same values are the same design whoever asks.
+    const values = Object.fromEntries(Object.entries(set).sort(([a], [b]) => (a < b ? -1 : 1)));
+    const key = JSON.stringify(values);
+    let kept = this.#kept.get(key);
+    if (!kept) this.#kept.set(key, (kept = { values, at: [] }));
+    if (!kept.at[point]) {
+      const place = this.probe.points[point];
+      const got = this.probe.at(values, place);
+      kept.at[point] = readingOf(got, place.rangeEnd !== undefined);
+      this.onPoint(values, point, got);
+    }
+    return kept.at[point];
+  }
+
+  /** Every design that was calculated, and what is known of it: it passes at every point, it fails at
+   *  one, or no point fails and some were not asked (`open`). */
+  tried(): { readonly values: Values; readonly state: DesignState }[] {
+    return [...this.#kept.values()].map(({ values, at }) => {
+      const asked = at.filter(Boolean);
+      const state = !asked.every(passes)
+        ? 'fails'
+        : asked.length === this.probe.points.length
+          ? 'passes'
+          : 'open';
+      return { values, state };
+    });
+  }
+}

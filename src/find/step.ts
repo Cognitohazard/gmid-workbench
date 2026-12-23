@@ -17,35 +17,15 @@
 //
 // Pure; zero DOM.
 
-import type { PointProbe } from '../corners';
-import { pointReason } from '../corners/describe';
-import {
-  MARGIN_SNAP_REL,
-  isHardCheck,
-  type CheckMargin,
-  type CornerKey,
-  type Line,
-  type NodesReport,
-  type SheetBlockReport,
-} from '../sheet';
+import { MARGIN_SNAP_REL, type CheckMargin } from '../sheet';
 import type { LengthFound, LengthReasons } from './lengths';
 import type { Steps } from './places';
+import type { Reading, Readings, Values } from './readings';
 import type { AllowedBy, Limit, MarginSpan, NoValue } from './result';
-
-/** What a point gives at one value: whether it has an answer, and the margin of every hard
- *  requirement with one limit there, below zero exactly where the requirement fails. */
-interface Reading {
-  readonly answered: boolean;
-  readonly margins: ReadonlyMap<string, CheckMargin>;
-  /** The voltage of every node, where the wiring of the sheet gives all of them. */
-  readonly nodes?: readonly number[];
-  readonly corner?: CornerKey;
-  readonly reason?: readonly Line[];
-}
 
 /** What fails at a value: a requirement at the point of that index, or that the point has no answer
  *  (no `id`). */
-interface Blocker {
+export interface Blocker {
   readonly id?: string;
   readonly point: number;
 }
@@ -54,17 +34,6 @@ const same = (a: Blocker, b: Blocker): boolean => a.id === b.id && a.point === b
 
 /** Two node voltages closer than this are the same [V]. */
 const SAME_NODE = 1e-4;
-
-/** The voltage of every node at one point, or undefined where the wiring does not give them all. */
-function nodesOf(report: {
-  readonly nodes?: NodesReport;
-  readonly blocks?: readonly SheetBlockReport[];
-}): number[] | undefined {
-  const own = [report.nodes, ...(report.blocks ?? []).map((b) => b.nodes)].flatMap((n) => n ?? []);
-  if (!own.length || own.some((n) => [n.tainted, n.floating, n.unwired].some((l) => l.length)))
-    return undefined;
-  return own.flatMap((n) => Object.values(n.levels).map((l) => l.level));
-}
 
 /** The side of a value that a search goes to: the higher values, or the lower ones. */
 export type Way = 1 | -1;
@@ -86,6 +55,9 @@ export interface End extends Passes {
   readonly again?: number;
 }
 
+/** The values between two ends, both included. */
+export type Stretch = readonly [End, End];
+
 /** The search over the values of one choice, at the places of `steps` and between them, with the
  *  choices of `beside` at the values given. */
 export class ChoiceSearch {
@@ -98,9 +70,9 @@ export class ChoiceSearch {
   constructor(
     private readonly name: string,
     private readonly prefer: 'min' | 'max',
-    private readonly probe: PointProbe,
+    private readonly readings: Readings,
     private readonly steps: Steps,
-    private readonly beside: Readonly<Record<string, number>>,
+    private readonly beside: Values,
     private readonly onTried: (count: number) => void = () => {},
   ) {
     this.#stops = prefer === 'min' ? steps.stops : [...steps.stops].reverse();
@@ -113,29 +85,7 @@ export class ChoiceSearch {
     if (!at) this.#seen.set(n, (at = []));
     const known = at[point];
     if (known) return known;
-    const place = this.probe.points[point];
-    const got = this.probe.at({ ...this.beside, [this.name]: this.steps.value(n) }, place);
-    const margins = new Map<string, CheckMargin>();
-    let answered = got.answered;
-    for (const [id, c] of got.checks) {
-      if (!isHardCheck(c.kind) || c.op === '==') continue;
-      if (c.status === 'na') answered = false;
-      // The margin the verdict reads: one on its own limit is zero, and passes.
-      else {
-        const { marginPct, margin, region } = c;
-        margins.set(id, { marginPct, ...(region ? { margin, region } : {}) });
-      }
-    }
-    const index = place.rangeEnd === undefined ? 0 : 1;
-    const corner = got.run.points[index]?.corner;
-    const nodes = got.report && nodesOf(got.report);
-    const reading: Reading = {
-      answered,
-      margins,
-      ...(nodes ? { nodes } : {}),
-      ...(corner ? { corner } : {}),
-      ...(answered ? {} : { reason: pointReason({ run: got.run, index }).lines }),
-    };
+    const reading = this.readings.at({ ...this.beside, [this.name]: this.steps.value(n) }, point);
     at[point] = reading;
     if (at.filter(Boolean).length === 1) this.onTried(this.#seen.size);
     return reading;
@@ -167,16 +117,30 @@ export class ChoiceSearch {
       .map(([id]) => ({ id, point }));
   }
 
-  /** What fails at a value, with everything checked at every point, or undefined where it passes. */
+  /** What fails at a value, at the points that decide, or undefined where it passes at all of them. */
   #blocker(n: number): Blocker | undefined {
-    for (let p = 0; p < this.probe.points.length; p++) {
+    for (const p of this.readings.deciding) {
       const [worst] = this.#blockersAt(n, p);
       if (worst) return worst;
     }
     return undefined;
   }
 
-  /** The complete check of one of the values that are always tried. */
+  /** The answer of `ask`, whose values `reported` pass at every point. Where one of them fails at a
+   *  point that did not count among those that decide, that point counts from then on, and `ask` starts
+   *  again. */
+  #settled<T>(ask: () => T, reported: (got: T) => readonly number[]): T {
+    for (;;) {
+      const got = ask();
+      const fails = reported(got).flatMap(
+        (n) => this.readings.others.find((p) => this.#blockersAt(n, p).length) ?? [],
+      );
+      if (!fails.length) return got;
+      fails.forEach((p) => this.readings.decides(p));
+    }
+  }
+
+  /** The check of one of the values that are always tried. */
   #try(n: number): Blocker | undefined {
     const b = this.#blocker(n);
     this.#tried.set(n, !b);
@@ -261,9 +225,9 @@ export class ChoiceSearch {
     }
   }
 
-  /** Whether every node has the same voltage at two values, at every point. */
+  /** Whether every node has the same voltage at two values, at the points that decide. */
   #still(a: number, b: number): boolean {
-    return this.probe.points.every((_, p) => {
+    return this.readings.deciding.every((p) => {
       const [x, y] = [a, b].map((n) => this.#read(n, p).nodes);
       return x && y?.length === x.length && x.every((v, i) => Math.abs(v - y[i]) < SAME_NODE);
     });
@@ -272,8 +236,8 @@ export class ChoiceSearch {
   /** How far the choice can move to one side from `good`, where everything passes. The stops are
    *  checked, the nearest first, and the first one that fails gives the end. A current that moves no
    *  node voltage changes only the scale of the design, so for it only the end of the range is
-   *  checked. */
-  #reach(good: number, way: Way): End {
+   *  checked, unless `every` asks for each stop. */
+  #reach(good: number, way: Way, every = false): End {
     const stops = this.#beyond(good, way);
     if (!stops.length) return { at: good };
     const last = stops[stops.length - 1];
@@ -286,8 +250,9 @@ export class ChoiceSearch {
       }
       return { at: passed };
     };
-    let end = walk(this.steps.current ? [last] : stops);
-    if (this.steps.current && !this.#still(good, end.at)) end = walk(stops);
+    const scales = !every && this.steps.current;
+    let end = walk(scales ? [last] : stops);
+    if (scales && !this.#still(good, end.at)) end = walk(stops);
     const { by } = end;
     if (!by) return end;
     // Beyond the end, only what sets it is asked: whether it passes again.
@@ -304,6 +269,13 @@ export class ChoiceSearch {
    *  requirement that the choice does not move is left to the verdict (unmoved), and the search goes
    *  on with the others. */
   first(): Passes | NoValue {
+    return this.#settled(
+      () => this.#first(),
+      (got) => ('why' in got ? [] : [got.at]),
+    );
+  }
+
+  #first(): Passes | NoValue {
     const [start] = this.#stops;
     for (;;) {
       const b = this.#try(start);
@@ -314,11 +286,60 @@ export class ChoiceSearch {
     }
   }
 
-  /** The stretch around the value `at` in which everything passes, by its lower and its upper end.
-   *  Where `at` itself fails, the stretch nearest to it, or why there is none. */
-  around(at: number): readonly [End, End] | NoValue {
+  /** The stretch around the value `at` in which everything passes, or where `at` itself fails the one
+   *  nearest to it, or why there is none. With `every`, all of them, the lowest first: `at` is then one
+   *  of the values that are always tried, and each of those is known to pass or to fail. So where the
+   *  search starts changes only how much is calculated. */
+  around(at: number, every = false): readonly Stretch[] | NoValue {
+    return this.#settled<readonly Stretch[] | NoValue>(
+      () => {
+        const got = this.#around(at, every);
+        if ('why' in got) return got;
+        if (!every) return [got];
+        return [...this.#further(got[0], -1).reverse(), got, ...this.#further(got[1], 1)];
+      },
+      (got) => ('why' in got ? [] : got.flat().map((e) => e.at)),
+    );
+  }
+
+  /** The stretches beyond the end `e` of one, the nearest first. */
+  #further(e: End, way: Way): Stretch[] {
+    const out: Stretch[] = [];
+    for (let end = e; ;) {
+      const [n] = end.by ? this.#beyond(end.at, way) : [];
+      if (n === undefined) return out;
+      const b = this.#blocker(n);
+      const start: Passes | undefined = b ? this.#next(n, b, way) : { at: n };
+      if (!start) return out;
+      end = this.#reach(start.at, way, true);
+      out.push(way === 1 ? [start, end] : [end, start]);
+    }
+  }
+
+  /** What fails one step beyond the end `n` of a stretch, and the value there: of everything that fails
+   *  at the points that decide, what has the lowest margin. */
+  outside(n: number, way: Way): { readonly at: number; readonly by: Blocker } | undefined {
+    const [last] = this.#beyond(n, way).slice(-1);
+    if (last === undefined) return undefined;
+    const next = way === 1 ? Math.floor(n) + 1 : Math.ceil(n) - 1;
+    const at = way * (last - next) > 0 ? next : last;
+    const by = this.worst(at);
+    return by && { at, by };
+  }
+
+  /** Of everything that fails at a value, what has the lowest margin. Only the points that decide are
+   *  asked, or the ones of `points`. */
+  worst(n: number, points = this.readings.deciding): Blocker | undefined {
+    const size = (b: Blocker): number =>
+      b.id === undefined ? -Infinity : (this.#margin(n, b) ?? -Infinity);
+    return points
+      .flatMap((p) => this.#blockersAt(n, p).slice(0, 1))
+      .reduce<Blocker | undefined>((a, b) => (a && size(a) <= size(b) ? a : b), undefined);
+  }
+
+  #around(at: number, every: boolean): Stretch | NoValue {
     const b = this.#blocker(at);
-    if (!b) return [this.#reach(at, -1), this.#reach(at, 1)];
+    if (!b) return [this.#reach(at, -1, every), this.#reach(at, 1, every)];
     const down = this.#next(at, b, -1);
     const up = this.#next(at, b, 1);
     const near =
@@ -328,12 +349,14 @@ export class ChoiceSearch {
       // stretch on the other side of `at`.
       const again = (near === down ? up : down)?.at;
       const end: End = { ...near, fails: at, ...(again === undefined ? {} : { again }) };
-      return near === down ? [this.#reach(near.at, -1), end] : [end, this.#reach(near.at, 1)];
+      return near === down
+        ? [this.#reach(near.at, -1, every), end]
+        : [end, this.#reach(near.at, 1, every)];
     }
     const why = this.#why();
     if ('point' in why) return this.#never(why);
     if ('why' in why) return why;
-    const far = this.#reach(why.at, this.#away);
+    const far = this.#reach(why.at, this.#away, every);
     return this.prefer === 'min' ? [why, far] : [far, why];
   }
 
@@ -362,7 +385,7 @@ export class ChoiceSearch {
       const i = this.#stops.findIndex((n, k) => k >= from && this.#passes(n, near));
       if (i < 0) return near;
       needs = this.#edge(i === from ? needs : this.#stops[i - 1], this.#stops[i], near);
-      const others = this.probe.points.flatMap((_, p) => this.#blockersAt(needs, p));
+      const others = this.readings.probe.points.flatMap((_, p) => this.#blockersAt(needs, p));
       // A stretch between two stops passes after all.
       if (!others.length) return { at: needs, by: near };
       const closer = this.#stops.slice(0, i).reverse();
@@ -422,7 +445,8 @@ export class ChoiceSearch {
   #allowedAround(value: number, seen: number | undefined): AllowedBy[] {
     const last = this.#stops[this.#stops.length - 1];
     // Both ends are asked at every point, so each requirement that fails at one of them is known.
-    for (const n of [this.#stops[0], last]) this.probe.points.forEach((_, p) => this.#read(n, p));
+    for (const n of [this.#stops[0], last])
+      this.readings.probe.points.forEach((_, p) => this.#read(n, p));
     const before = this.#stops.filter((n) => this.#before(n, value)).reverse();
     const beyond = this.#stops.filter(
       (n) => this.#before(value, n) && !(seen !== undefined && this.#before(seen, n)),
@@ -467,7 +491,7 @@ export class ChoiceSearch {
   ): (Blocker & { at?: number }) | undefined {
     if (last === undefined) return undefined;
     const side = this.#before(last, value);
-    const failing = this.probe.points
+    const failing = this.readings.probe.points
       .map((_, point): Blocker => ({ id, point }))
       .filter(
         (b) =>
@@ -512,7 +536,7 @@ export class ChoiceSearch {
       b.id === undefined && known.find((r) => way * (r.n - from) >= 0 && r.reason)?.reason;
     return {
       ...(b.id === undefined ? {} : { id: b.id }),
-      at: this.probe.points[b.point],
+      at: this.readings.probe.points[b.point],
       ...(corner ? { corner } : {}),
       ...(reason ? { reason } : {}),
     };
