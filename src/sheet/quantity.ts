@@ -1,6 +1,7 @@
 // Numbers as a message quotes them: every value a finding's text carries goes through here, so a
 // reader sees engineering notation with the unit and never the float the engine computed.
 
+import { MARGIN_SNAP_REL } from '../constants';
 import { UNIT_SPACE, formatQuantity, withMinus } from '../units';
 import type { CheckMargin } from './types';
 
@@ -84,6 +85,10 @@ export const sideText = (side: string): string => {
  *  clamp on a ~0 bound, not from the design. The ONE definition consumers (sweep
  *  aggregation, the margin formatter) share for "show no ratio here". */
 export const MARGIN_PCT_CAP = 1e4;
+
+/** Two relative margins that differ by no more than the noise of the calculation. */
+export const sameMargin = (a: number, b: number): boolean =>
+  Math.abs(a - b) <= MARGIN_SNAP_REL * Math.max(1, Math.abs(a), Math.abs(b));
 
 /**
  * A check's relative margin (a fraction of its limit) as a signed percentage, as the mock writes

@@ -642,6 +642,30 @@ describe('the search', () => {
       expect(c.budgetExhausted).toBe(false);
     });
 
+    it('stops raising the current where that no longer makes the worst miss smaller', () => {
+      // The tail has 152 mV at the end and needs 155 mV, at every current.
+      const tail = (d: SheetDoc): SheetDoc => ({
+        ...d,
+        params: [...d.params, { name: 'V_tail', value: 0.19, unit: 'V' }],
+        checks: [
+          ...d.checks,
+          { id: 'tail', kind: 'physical', lhs: 'V_tail*share', op: '>=', rhs: '0.155', unit: 'V' },
+        ],
+      });
+      const cause =
+        'At share\u00a0=\u00a00.8, range end lo, tail fails: it is 152\u00a0mV, and at least ' +
+        '155\u00a0mV is required.';
+      // It is the only miss, so the first larger current ends the step.
+      const alone = at(tail(doc(0.2)), 5e6);
+      expect(alone).toMatchObject({ verdict: 'did-not-close', budgetExhausted: false, cause });
+      expect(alone.evals).toBe(1 + 2 * 2);
+      // At 9 MHz the bandwidth misses by more, so the current goes up until the tail is the worst
+      // miss, and once more.
+      const both = at(tail(doc(0.2)), 9e6);
+      expect(both).toMatchObject({ verdict: 'did-not-close', budgetExhausted: false });
+      expect(both.evals).toBe(1 + 2 * 4);
+    });
+
     it('keeps the lowest current that passed where the limit ends the last step', () => {
       // Six evaluations end the step after two of the six halvings.
       const c = at(doc(0.2), 5e6, { evalBudget: 9 });

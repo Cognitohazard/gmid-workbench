@@ -20,7 +20,7 @@ import { endMeasured, type RunChecks } from '../sheet/readable';
 import { isComplete } from '../sheet/states';
 import { lineText, requires, VERDICT_WORDS, verdictBrief } from '../sheet/describe';
 import { checkLabelOf, checkSideText } from '../sheet/labels';
-import { checkMarginText } from '../sheet/quantity';
+import { checkMarginText, sameMargin } from '../sheet/quantity';
 import { UNIT_SPACE } from '../units';
 import {
   bindingCheck,
@@ -1047,8 +1047,11 @@ function repair(
  * the bandwidth at the design point is a little short at one end of the input range, so a design
  * lowered at the design point alone would fail there. Where the design fails at an end with the
  * currents that the search found, they are raised until it passes (PICKER_RAISES), and the factor is
- * then bisected as it is on the way down. Where no factor inside the sliders passes, the design is
- * returned as it was found, with the run that says what fails.
+ * then bisected as it is on the way down. The step raises them to 2.5 times at most, inside the
+ * sliders. It stops sooner where the worst margin no longer improves, because no current repairs
+ * such a miss: at a fixed gm/ID, the saturation voltage of a transistor stays the same at every
+ * current. Where no factor passes, the design is returned as it was found, with the run that says
+ * what fails.
  *
  * `lower` is whether the current may go below the one that the search found: see pickTopology.
  *
@@ -1098,7 +1101,8 @@ function leastCurrent(
     if (!worstOver(floor.res, bindingCheck)) return best;
   } else {
     // A range end that is undetermined or has no operating point says nothing of the current.
-    if (!worstOver(best.res, bindingCheck)) return best;
+    let miss = worstOver(best.res, bindingCheck);
+    if (!miss) return best;
     const top = Math.min(...knobs.map((k) => k.max / k.value));
     let raised: typeof best | undefined;
     lo = 1;
@@ -1109,6 +1113,10 @@ function leastCurrent(
         hi = s;
         break;
       }
+      const left = worstOver(raised.res, bindingCheck);
+      if (!left || left.marginPct < miss.marginPct || sameMargin(left.marginPct, miss.marginPct))
+        return best;
+      miss = left;
       lo = s;
     }
     if (!raised || !closes(raised.res)) return best;

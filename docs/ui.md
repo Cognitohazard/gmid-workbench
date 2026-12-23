@@ -1127,7 +1127,8 @@ A design in the results is feasible only where it also passes at each end of its
 the condition that the button names. The search moves the choices at the design point, because a
 trial that also asks two ends takes three times as long. The last step asks the ends, and it lowers the current as
 far as the design still passes at all of them. Where the design fails at an end, that step first
-raises the current (`leastCurrent` in `src/picker/index.ts`). A margin or a miss that is read at an
+raises the current, as long as that makes the worst miss smaller (`leastCurrent` in
+`src/picker/index.ts`). A margin or a miss that is read at an
 end names it, for example `tightest: gain at CM_dc = 1.35 V`.
 
 By default, the results put the best margin first. Feasible sheets come first, then non-compliant
