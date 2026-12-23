@@ -994,5 +994,6 @@
     "vdd": "VDD",
     "out": "V_out_dc"
   },
+  "elements": [{ "name": "CL", "kind": "C", "between": ["out", "gnd"], "value": "CL" }],
   "ports": ["vinp", "vinn"]
 }

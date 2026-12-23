@@ -1226,12 +1226,13 @@ function levelReasons(doc: SheetDoc, level: string, expr: string): LevelRefusal[
 }
 
 /**
- * Whether `expr` may configure an analysis or an element at `level` — its frequency, a component
- * value. Its roots are independent or assumed params (unclassified refused by name), it names
- * nothing unresolved, reaches no cycle, and crosses no device, solved relation or analysis
- * anywhere in its transitive reach; equations are allowed, taken once over the whole reach. So
- * neither a configuration nor an element value can read an analysis, directly or through an
- * equation. Returns the reasons it may not; none when it may.
+ * Whether `expr` may configure an analysis or an element at `level` — its frequency, or the value
+ * of a component other than a capacitor (see capacitorEligibility). Its roots are independent or
+ * assumed params (unclassified refused by name), it names nothing unresolved, reaches no cycle, and
+ * crosses no device, solved relation or analysis anywhere in its transitive reach; equations are
+ * allowed, taken once over the whole reach. So neither a configuration nor an element value can
+ * read an analysis, directly or through an equation. Returns the reasons it may not; none when it
+ * may.
  */
 export function configEligibility(doc: SheetDoc, level: string, expr: string): string[] {
   return provenanceProblems(
@@ -1239,6 +1240,20 @@ export function configEligibility(doc: SheetDoc, level: string, expr: string): s
     ['independent', 'assumed'],
     ['equation'],
   );
+}
+
+/**
+ * Whether `expr` may give the value of a capacitor at `level`. A capacitor carries no DC current, so
+ * its value moves no node voltage and no current, and it may read what the sizing produces: a
+ * quantity of a device, a solved param, a param of any class. It is refused for a name that nothing
+ * on the sheet defines, and for an analysis. Returns the reasons it may not; none when it may.
+ */
+function capacitorEligibility(doc: SheetDoc, level: string, expr: string): string[] {
+  const p = exprProvenance(doc, level, expr);
+  return [
+    ...p.unresolved.map((name) => refusalText({ reason: 'unresolved', name })),
+    ...p.crossings.analysis.map((name) => refusalText({ reason: 'analysis', name })),
+  ];
 }
 
 /**
@@ -1320,21 +1335,23 @@ function treeNodesProblems(doc: SheetDoc): QAWarning[] {
             });
         }
       }
-    const config = (expr: unknown, where: string): void => {
+    const config = (expr: unknown, where: string, capacitor = false): void => {
       if (typeof expr !== 'string') return;
-      const problems = configEligibility(doc, level, expr);
+      const problems = (capacitor ? capacitorEligibility : configEligibility)(doc, level, expr);
       if (problems.length)
         found.push({
           rule: 'sheet-nodes',
           severity: 'error',
           message:
-            `${where}: "${expr}" cannot configure it — ${problems.join('; ')}. A configuration reads ` +
-            `params classed independent or assumed, and equations of them`,
+            `${where}: "${expr}" cannot configure it — ${problems.join('; ')}. ` +
+            (capacitor
+              ? 'The value of a capacitor reads params, equations and device quantities of the sheet'
+              : 'A configuration reads params classed independent or assumed, and equations of them'),
           location: where.startsWith('component') ? 'elements' : 'analyses',
         });
     };
     for (const e of Array.isArray(lv.doc.elements) ? lv.doc.elements : [])
-      config(e?.value, `component "${String(e?.name)}" value`);
+      config(e?.value, `component "${String(e?.name)}" value`, e?.kind === 'C');
     for (const a of Array.isArray(lv.doc.analyses) ? lv.doc.analyses : [])
       config(a?.at, `analysis "${String(a?.name)}" at`);
     const segments = level === '' ? [] : level.split(PATH_SEP);

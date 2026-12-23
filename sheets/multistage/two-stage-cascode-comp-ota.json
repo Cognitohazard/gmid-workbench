@@ -1010,5 +1010,9 @@
   "provides": ["Rout", "cgg_in", "I_q"],
   "formatVersion": 2,
   "levels": { "vdd": "VDD", "out": "V_out2", "vcas": "V_mir - V_casc + casc__vgs" },
+  "elements": [
+    { "name": "CL", "kind": "C", "between": ["out", "gnd"], "value": "CL" },
+    { "name": "Cc", "kind": "C", "between": ["xo", "out"], "value": "Cc" }
+  ],
   "ports": ["vinp", "vinn"]
 }

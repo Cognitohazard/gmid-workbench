@@ -353,5 +353,6 @@
   "formatVersion": 2,
   "nodes": { "d": "out", "g": "vcasc", "s": "x", "b": "gnd" },
   "levels": { "vdd": "VDD", "out": "V_out" },
+  "elements": [{ "name": "CL", "kind": "C", "between": ["out", "gnd"], "value": "CL" }],
   "ports": ["in", "vbp"]
 }
