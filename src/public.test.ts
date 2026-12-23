@@ -83,7 +83,7 @@ const CALLS: Record<string, () => unknown> = {
   sweepOf: () => {
     const sample = (d: SheetDoc) => {
       const at = core.evaluateSheet(d, table);
-      return { res: at, feasible: at.feasible, stands: true };
+      return { res: at, verdict: at.verdict?.verdict ?? null, complete: core.isComplete(at) };
     };
     return core.sweepOf(file, 'gm_id_in', 3, REFS, sample, undefined, 'not-checked');
   },

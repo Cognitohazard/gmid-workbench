@@ -1,6 +1,5 @@
-// Today's result fields read the same as what the item list gives: the yes-or-no feasibility, a
-// point's compliance state and each range end's, over every library sheet at its defaults and at
-// each sweepable parameter's ends, and over sheets made to fail in each way a search can.
+// The item list of a run and the verdicts that it gives, over every library sheet at its defaults and
+// at each sweepable parameter's ends, and over sheets made to fail in each way a search can.
 
 import { describe, it, expect } from 'vitest';
 import { marginText } from './quantity';
@@ -8,7 +7,6 @@ import { generateDemoDevice } from '../demo';
 import { evaluateSheet, runSheet, withParams } from './index';
 import { resolvedSheet } from './resolve';
 import { levelEligibility, setReads } from './validate';
-import { legacyFeasible, legacyPointState } from './derived';
 import { causeFits, sizedVerdictOf, isComplete, setOf, verdictOf, type Item } from './states';
 import { describe as describeItem, standardProblems, VERDICT_WORDS, verdictText } from './describe';
 import { FINDING_CAUSES } from './items';
@@ -17,7 +15,6 @@ import { join } from 'node:path';
 import {
   namesOf,
   sweepable,
-  type CheckResult,
   type SheetBlock,
   type SheetBlockReport,
   type SheetDoc,
@@ -29,115 +26,20 @@ import type { DeviceTable } from '../types';
 
 const dev = generateDemoDevice({ vds: { min: 0, max: 1.2, step: 0.3 } });
 
-/** The requirements that are advisory, by their path in the item list. */
-function advisoryOf(
-  res: { checks: CheckResult[]; blocks?: SheetBlockReport[] },
-  path: string[] = [],
-  out = new Set<string>(),
-): Set<string> {
-  for (const c of res.checks) if (c.kind === 'advisory') out.add([...path, c.id].join('.'));
-  for (const b of res.blocks ?? []) advisoryOf(b, [...path, b.name], out);
-  return out;
-}
-
-/** Every reading today's fields give, against what the items give: the result's feasibility and
- *  point state, every block report's feasibility at any depth, and each range end's state. */
-function readings(res: SheetResult): { at: string; field: unknown; derived: unknown }[] {
-  const items = res.items ?? [];
-  const advisory = advisoryOf(res);
-  const out: { at: string; field: unknown; derived: unknown }[] = [
-    {
-      at: 'feasible',
-      field: res.feasible,
-      derived: legacyFeasible(
-        items,
-        advisory,
-        (res.rangeEnds ?? []).map((e) => e.items),
-      ),
-    },
-  ];
-  if (res.point)
-    out.push({ at: 'point', field: res.point.state, derived: legacyPointState(items, advisory) });
-  const blocks = (reports: readonly SheetBlockReport[] | undefined, path: string): void => {
-    for (const b of reports ?? []) {
-      out.push({
-        at: `block ${path}${b.name}`,
-        field: b.feasible,
-        derived: legacyFeasible(b.items ?? [], advisoryOf(b)),
-      });
-      blocks(b.blocks, `${path}${b.name}.`);
-    }
-  };
-  blocks(res.blocks, '');
-  for (const e of res.rangeEnds ?? [])
-    if (e.items)
-      out.push({
-        at: `range end ${e.name}`,
-        field: e.state,
-        // An end that is not calculated was not run today, or ran on a sheet whose validation
-        // found an error about the sheet as a whole (see the suite of a range end's list).
-        // An end refused on its own entry is not run, with nothing its run evaluated.
-        derived: refusedOnEntry(e.name, e.items)
-          ? 'not-run'
-          : notCalculatedList(e.items)
-            ? e.state === 'not-run' ||
-              wholeSheetError(res) ||
-              restsOnAssumed(e.items, res.items ?? [])
-              ? e.state
-              : 'calculated'
-            : legacyPointState(e.items, advisoryOf({ checks: e.checks, blocks: e.blocks })),
-      });
-  return out;
-}
-
-/** Whether a range end's list holds an error of validation located on that end's own entry. */
-const refusedOnEntry = (end: string, items: readonly Item[]): boolean =>
+/** Whether a range end is not calculated, from its list: the list waits on the design point, or the
+ *  end's own entry is not well formed. */
+const notCalculated = (end: string, items: readonly Item[]): boolean =>
   items.some(
     (i) =>
-      i.status === 'failed' &&
-      (i.cause.kind === 'not-read' || i.cause.kind === 'not-determined') &&
-      i.cause.data.stage === 'validation' &&
-      'where' in i.cause.data &&
-      i.cause.data.where === end,
-  );
-
-/** Whether a range end's list is the one of an end the engine does not calculate. */
-const notCalculatedList = (items: readonly Item[]): boolean =>
-  items.some(
-    (i) =>
-      i.kind === 'sheet' &&
-      i.path.length === 0 &&
-      i.status === 'withheld' &&
-      i.on.some((o) => o.frame === 'design'),
-  );
-
-/** Whether an end is not calculated because the design point rests on an assumed level, which
- *  today's state reads as no answer. */
-const restsOnAssumed = (items: readonly Item[], design: readonly Item[]): boolean =>
-  items.every(
-    (i) =>
-      i.status === 'withheld' &&
-      i.on.every((o) =>
-        design.some(
-          (d) =>
-            d.kind === o.kind &&
-            d.name === o.name &&
-            d.path.join('.') === o.path.join('.') &&
-            d.status === 'failed' &&
-            d.cause.kind === 'not-determined' &&
-            d.cause.data.why === 'assumed-level',
-        ),
-      ),
-  );
-
-/** Whether validation found an error about the sheet as a whole: the design point's list holds a
- *  finding of validation that the statements do not determine one design. */
-const wholeSheetError = (res: SheetResult): boolean =>
-  (res.items ?? []).some(
-    (i) =>
-      i.status === 'failed' &&
-      i.cause.kind === 'not-determined' &&
-      i.cause.data.stage === 'validation',
+      (i.kind === 'sheet' &&
+        i.path.length === 0 &&
+        i.status === 'withheld' &&
+        i.on.some((o) => o.frame === 'design')) ||
+      (i.status === 'failed' &&
+        (i.cause.kind === 'not-read' || i.cause.kind === 'not-determined') &&
+        i.cause.data.stage === 'validation' &&
+        'where' in i.cause.data &&
+        i.cause.data.where === end),
   );
 
 /** The withheld items of a list whose dependency is not a failed item of the list with that
@@ -171,13 +73,17 @@ function notFiniteFalse(doc: SheetDoc, res: SheetResult): string[] {
   });
 }
 
-const expectSame = (res: SheetResult): void => {
+const expectSound = (res: SheetResult): void => {
   expect(verdictProblems(res)).toEqual([]);
   expect(res.items?.[0]).toMatchObject({ kind: 'sheet', path: [] });
   for (const i of res.items ?? [])
     if (i.status === 'failed') expect(causeFits(i.kind, i.cause)).toBe(true);
-  for (const r of readings(res))
-    expect({ at: r.at, value: r.derived }).toEqual({ at: r.at, value: r.field });
+  // A range end has no verdict exactly where it is not calculated.
+  for (const e of res.rangeEnds ?? [])
+    expect([e.name, e.verdict === undefined]).toEqual([
+      e.name,
+      notCalculated(e.name, e.items ?? []),
+    ]);
   // Every item reads to the message standard, and the text module gives every item its lines.
   const all: Item[] = [...(res.items ?? [])];
   const walk = (bs: readonly SheetBlockReport[] | undefined): void => {
@@ -316,7 +222,7 @@ describe('every text the library gives on each device reads to the message stand
     }, 600_000);
 });
 
-describe('today’s fields equal what the items give', () => {
+describe('every run gives a sound item list, and a range end a verdict where it is calculated', () => {
   it('over every library sheet, at its defaults and at each sweepable parameter’s ends', () => {
     let runs = 0;
     for (const { doc } of loadLibrary()) {
@@ -325,7 +231,7 @@ describe('today’s fields equal what the items give', () => {
         if (sweepable(p)) cases.push({ [p.name]: p.min }, { [p.name]: p.max });
       for (const over of cases) {
         const res = runSheet(withParams(doc, over), table, undefined, REFS);
-        expectSame(res);
+        expectSound(res);
         expect(notFiniteFalse(withParams(doc, over), res)).toEqual([]);
         runs++;
       }
@@ -403,14 +309,14 @@ describe('today’s fields equal what the items give', () => {
   for (const [name, d] of Object.entries(forced))
     it(`over a sheet made to fail: ${name}`, () => {
       const res = evaluateSheet(d, dev);
-      expectSame(res);
+      expectSound(res);
       expect(notFiniteFalse(d, res)).toEqual([]);
       expect(res.verdict?.verdict).not.toBe('feasible');
     });
 
-  /** Each place that writes today's feasibility, with a case that reaches it. */
+  /** Each way a run can fail to be feasible, with a case that reaches it. */
   const sites: Record<string, () => SheetResult> = {
-    'the fold of one evaluation, and a check that gives no number': () =>
+    'a check that fails, and one that gives no number': () =>
       evaluateSheet(forced['a check that fails and one that gives no number'], dev),
     'a failed solve': () => evaluateSheet(forced['no root in the stated range'], dev),
     'a document in a format this app does not read': () =>
@@ -450,20 +356,27 @@ describe('today’s fields equal what the items give', () => {
         },
         twoWayVgs(wideDev),
       ),
-    'a device read beyond its table in a corner check': () =>
-      evaluateSheet(
-        own(1, 'VD', '0', { operatingRange: [{ name: 'hi', set: { VD: '1.3' } }] }),
-        wideDev,
-      ),
   };
 
   for (const [name, run] of Object.entries(sites))
-    it(`at each place that writes it: ${name}`, () => {
+    it(`is not feasible: ${name}`, () => {
       const res = run();
-      expectSame(res);
-      // Each case is a failure there: the design's, or the corner check's at its range end.
-      expect(res.feasible === false || res.rangeEnds?.[0]?.state === 'no-answer').toBe(true);
+      expectSound(res);
+      // One requirement fails in the first case, and nothing decides the verdict in the others.
+      expect(res.verdict?.verdict).toBe(
+        name.startsWith('a check that fails') ? 'non-compliant' : 'undetermined',
+      );
     });
+
+  it('is feasible, and undetermined at a range end that reads a device beyond its table', () => {
+    const res = evaluateSheet(
+      own(1, 'VD', '0', { operatingRange: [{ name: 'hi', set: { VD: '1.3' } }] }),
+      wideDev,
+    );
+    expectSound(res);
+    expect(res.verdict?.verdict).toBe('feasible');
+    expect(res.rangeEnds?.[0].verdict?.verdict).toBe('undetermined');
+  });
 });
 
 describe('an item that gives no number', () => {
@@ -507,7 +420,7 @@ describe('an item that gives no number', () => {
       const i = item(name);
       if (i?.status === 'withheld') expect(i.on.map((o) => o.name)).toContain('wu');
     }
-    expectSame(res);
+    expectSound(res);
   });
 
   it('withholds the region requirement of a device that was not sized on that device', () => {
@@ -522,7 +435,7 @@ describe('an item that gives no number', () => {
     });
     // One cause, one failed item.
     expect(res.items?.filter((i) => i.status === 'failed').map((i) => i.kind)).toEqual(['device']);
-    expectSame(res);
+    expectSound(res);
   });
 });
 
@@ -537,7 +450,7 @@ describe('a search that stopped at the edge of a table', () => {
     if (k?.status !== 'failed') return;
     expect(k.cause).toMatchObject({ kind: 'no-crossing', data: { notProof: 'end-not-read' } });
     if (k.cause.kind === 'no-crossing') expect(k.cause.data.searched).toEqual([0, 2]);
-    expectSame(res);
+    expectSound(res);
   });
 });
 
@@ -591,7 +504,7 @@ describe('the table from a finding’s rule to its cause', () => {
     for (const i of res.items ?? [])
       if (i.kind === 'sheet' && i.path.length === 0 && i.status === 'failed')
         expect(i.cause.kind).not.toBe('not-read');
-    expectSame(res);
+    expectSound(res);
   });
 });
 
@@ -611,7 +524,7 @@ describe('a current balance that gives no number', () => {
     });
     // Today's fields read it as they did: a false declaration of I_bias.
     expect(res.solve).toMatchObject({ kind: 'declaration-false', param: 'I_bias' });
-    expectSame(res);
+    expectSound(res);
   });
 });
 
@@ -635,7 +548,7 @@ describe('a block that is not evaluated', () => {
       expect(inParent.on[0].frame).toBeUndefined();
       expect(inParent.on[0].cause).toBeDefined();
     }
-    expectSame(res);
+    expectSound(res);
   });
 });
 
@@ -665,7 +578,7 @@ describe('a pair found by a search inside a search, with no solution in its rang
     );
     expect(res.solve).toMatchObject({ kind: 'no-solution', unknown: 'V_tail' });
     expect(res.verdict?.verdict).toBe('undetermined');
-    expectSame(res);
+    expectSound(res);
   });
 
   it('is not a proof where the inner member has no physical range', () => {
@@ -704,7 +617,7 @@ describe('a search whose relation gives no number where it searched', () => {
     for (const i of res.items ?? [])
       if (i.status === 'failed') expect(i.cause.kind).not.toBe('did-not-settle');
     expect(res.solve).toMatchObject({ kind: 'not-settled' });
-    expectSame(res);
+    expectSound(res);
   });
 });
 
@@ -767,7 +680,7 @@ describe('an item that gives no number while what it reads was withheld', () => 
       const d = withParams(doc, over);
       const res = runSheet(d, table, undefined, REFS);
       expect({ file, misread: misread(d, res) }).toEqual({ file, misread: [] });
-      expectSame(res);
+      expectSound(res);
     }
   });
 
@@ -809,7 +722,7 @@ describe('a solved param the run imposed at a given value', () => {
     expect(res.verdict?.imposed).toEqual([{ kind: 'search', path: [], name: 'V_tail' }]);
     // The run that solves it reads no held item.
     expect(free.verdict?.imposed).toBeUndefined();
-    expectSame(res);
+    expectSound(res);
   });
 
   it('runs each range end with the search held, marks it held there, and reads each undetermined', () => {
@@ -847,7 +760,7 @@ describe('a solved param the run imposed at a given value', () => {
       imposed: [{ kind: 'search', name: 'x' }],
       failed: [{ kind: 'requirement', name: 'xc', cause: { kind: 'fails' } }],
     });
-    expectSame(res);
+    expectSound(res);
   });
 });
 
@@ -867,14 +780,14 @@ describe('an entry that is not well formed', () => {
       cause: { kind: 'not-read', data: { why: 'field', entry: 'check', where: 'a' } },
     });
     expect(dup.items?.[0].status).toBe('ok');
-    expectSame(dup);
+    expectSound(dup);
 
     const selector = runSheet(own(0.5, '0.6', 's*0'), wideDev);
     expect(selector.items?.find((i) => i.name === 's')).toMatchObject({
       status: 'failed',
       cause: { kind: 'not-read', data: { why: 'field', entry: 'selector', where: 's' } },
     });
-    expectSame(selector);
+    expectSound(selector);
   });
 });
 
@@ -904,7 +817,7 @@ describe('a finding with no item of its own', () => {
         },
       },
     ]);
-    expectSame(res);
+    expectSound(res);
   });
 
   it('puts a netlist finding on the device or selector it names, else on the sheet with its nodes', () => {
@@ -920,7 +833,7 @@ describe('a finding with no item of its own', () => {
         },
       },
     });
-    expectSame(selector);
+    expectSound(selector);
 
     const badWire = runSheet(wired({ d: 'vdd', g: 'a.b', s: 'gnd', b: 'gnd' }), wideDev);
     expect(badWire.items?.find((i) => i.kind === 'device')).toMatchObject({
@@ -934,7 +847,7 @@ describe('a finding with no item of its own', () => {
         },
       },
     });
-    expectSame(badWire);
+    expectSound(badWire);
 
     const lone = runSheet(wired({ d: 'vdd', g: 'lone', s: 'gnd', b: 'gnd' }), wideDev);
     expect(lone.items?.[0]).toMatchObject({
@@ -945,7 +858,7 @@ describe('a finding with no item of its own', () => {
         data: { why: 'netlist', names: ['lone'], netlist: [{ problem: 'one-terminal' }] },
       },
     });
-    expectSame(lone);
+    expectSound(lone);
   });
 });
 
@@ -970,7 +883,7 @@ describe('the data an item carries for its text', () => {
         data: { why: 'syntax', syntax: { expression: 'a +* a', at: 3 } },
       },
     });
-    expectSame(res);
+    expectSound(res);
   });
 
   it('a value that more than one statement sets carries the fields that set it', () => {
@@ -1000,7 +913,7 @@ describe('the data an item carries for its text', () => {
     expect(twice).toMatchObject({
       cause: { data: { statements: [{ name: 'x', fields: ['designConstraint', 'solveFor'] }] } },
     });
-    expectSame(res);
+    expectSound(res);
   });
 
   it('an equation whose own arithmetic gives no number says which operation gives none', () => {
@@ -1012,7 +925,7 @@ describe('the data an item carries for its text', () => {
         data: { why: 'not-finite', operation: { kind: 'zero-divisor', part: '0' } },
       },
     });
-    expectSame(res);
+    expectSound(res);
   });
 
   it('a failing region check carries its region, in volts', () => {
@@ -1026,7 +939,7 @@ describe('the data an item carries for its text', () => {
       status: 'failed',
       cause: { kind: 'fails', data: { region: 'saturation', unit: 'V' } },
     });
-    expectSame(res);
+    expectSound(res);
   });
 
   it('a block its parent gives no value names the inputs it waits for', () => {
@@ -1040,7 +953,7 @@ describe('the data an item carries for its text', () => {
       ?.find((b) => b.name === 'tail')
       ?.items?.find((i) => i.kind === 'sheet' && i.path.length === 0);
     expect(own).toMatchObject({ status: 'withheld', on: [{ frame: 'parent', inputs: ['vds_t'] }] });
-    expectSame(res);
+    expectSound(res);
   });
 });
 
@@ -1077,7 +990,7 @@ describe('the items of the second audit', () => {
         },
       },
     });
-    expectSame(res);
+    expectSound(res);
   });
 
   it('gives a check written twice one item, which the finding that its id is doubled takes', () => {
@@ -1093,7 +1006,7 @@ describe('the items of the second audit', () => {
         }),
       }),
     ]);
-    expectSame(res);
+    expectSound(res);
   });
 
   it('fails a param that is not a number as the list is built, and withholds what reads it', () => {
@@ -1112,7 +1025,7 @@ describe('the items of the second audit', () => {
         status: 'withheld',
         on: [{ kind: 'value', name: 'CL', cause: 'not-read' }],
       });
-    expectSame(res);
+    expectSound(res);
     expect(notFiniteFalse(d, res)).toEqual([]);
   });
 
@@ -1127,7 +1040,7 @@ describe('the items of the second audit', () => {
         data: { entry: 'block', field: { name: 'params', key: 'nope', problem: 'unknown-name' } },
       },
     });
-    expectSame(res);
+    expectSound(res);
   });
 
   it('puts a range end’s validation finding on that end’s own list', () => {
@@ -1145,14 +1058,14 @@ describe('the items of the second audit', () => {
         data: { entry: 'range-end', field: { name: 'set', key: 'NOPE', problem: 'unknown-name' } },
       },
     });
-    expectSame(res);
+    expectSound(res);
   });
 
   it('refuses a range end whose expression does not parse, or reads a name that is not typed, with one item', () => {
     const d = clone(ota);
     d.operatingRange![0].set = { CM_dc: '((' };
     const res = lib(d);
-    expect(res.rangeEnds?.[0]).toMatchObject({ state: 'not-run', set: {}, checks: [] });
+    expect(res.rangeEnds?.[0]).toMatchObject({ set: {}, checks: [] });
     expect(res.rangeEnds?.[0].items).toEqual([
       expect.objectContaining({
         status: 'failed',
@@ -1164,11 +1077,11 @@ describe('the items of the second audit', () => {
         }),
       }),
     ]);
-    expectSame(res);
+    expectSound(res);
     const u = clone(ota);
     u.operatingRange![0].set = { CM_dc: 'nonsense_name' };
     const r2 = lib(u);
-    expect(r2.rangeEnds?.[0]).toMatchObject({ state: 'not-run', set: {}, checks: [] });
+    expect(r2.rangeEnds?.[0]).toMatchObject({ set: {}, checks: [] });
     expect(r2.rangeEnds?.[0].items).toEqual([
       expect.objectContaining({
         status: 'failed',
@@ -1181,7 +1094,7 @@ describe('the items of the second audit', () => {
         }),
       }),
     ]);
-    expectSame(r2);
+    expectSound(r2);
   });
 
   it('refuses a range end that sets a value from a derived quantity, and leaves the other end as it was', () => {
@@ -1197,15 +1110,14 @@ describe('the items of the second audit', () => {
     expect(finding[0].message).toContain('type the value');
     expect(res.rangeEnds?.[0]).toMatchObject({
       name: 'cm-lo',
-      state: 'not-run',
       set: {},
       checks: [],
     });
     const kept = (e: (typeof res.rangeEnds & object)[number] | undefined) =>
-      e && { state: e.state, set: e.set, checks: e.checks };
+      e && { verdict: e.verdict, set: e.set, checks: e.checks };
     expect(kept(res.rangeEnds?.[1])).toEqual(kept(plain.rangeEnds?.[1]));
     expect(res.verdict?.verdict).toBe(plain.verdict?.verdict);
-    expectSame(res);
+    expectSound(res);
   });
 
   it('refuses a range end whose name is not allowed, with no checks and an empty set', () => {
@@ -1213,7 +1125,7 @@ describe('the items of the second audit', () => {
     d.operatingRange![0].name = 'cm@lo';
     const res = lib(d);
     const plain = lib(clone(ota));
-    expect(res.rangeEnds?.[0]).toMatchObject({ state: 'not-run', set: {}, checks: [] });
+    expect(res.rangeEnds?.[0]).toMatchObject({ set: {}, checks: [] });
     expect(res.rangeEnds?.[0].items).toEqual([
       expect.objectContaining({
         status: 'failed',
@@ -1221,10 +1133,10 @@ describe('the items of the second audit', () => {
       }),
     ]);
     expect(res.rangeEnds?.[1]).toEqual(plain.rangeEnds?.[1]);
-    expectSame(res);
+    expectSound(res);
   });
 
-  it('reads a check with an operator the engine does not know as not read, and keeps today’s field', () => {
+  it('reads a check with an operator the engine does not know as not read', () => {
     const d = clone(ota);
     (d.checks[0] as { op: string }).op = '>>';
     const res = lib(d);
@@ -1235,7 +1147,7 @@ describe('the items of the second audit', () => {
         data: { entry: 'check', field: { name: 'op', value: '>>', problem: 'operator' } },
       },
     });
-    expectSame(res);
+    expectSound(res);
     // Its two sides equal: no meaning was written for the operator, so it is not judged as an
     // equality, and the sheet is not feasible.
     const eq = runSheet(
@@ -1248,10 +1160,9 @@ describe('the items of the second audit', () => {
       },
       dev,
     );
-    expect(eq.feasible).toBe(false);
     expect(eq.checks[0].status).toBe('na');
     expect(eq.verdict?.verdict).toBe('undetermined');
-    expectSame(eq);
+    expectSound(eq);
   });
 
   it('reads a tolerance that is not a number on an equality as the tolerance not read', () => {
@@ -1264,7 +1175,7 @@ describe('the items of the second audit', () => {
         data: { entry: 'tolerance', field: { name: 'tolPct', value: 'x' } },
       },
     });
-    expectSame(res);
+    expectSound(res);
   });
 
   it('withholds the blocks downstream of a value that is not read, and of a block not resolved', () => {
@@ -1279,7 +1190,7 @@ describe('the items of the second audit', () => {
       status: 'withheld',
       on: [{ name: 'I_tail' }],
     });
-    expectSame(ra);
+    expectSound(ra);
     const b = clone(ota);
     (b.blocks![0] as { ref?: string }).ref = 'nope/nope';
     delete (b.blocks![0] as { doc?: unknown }).doc;
@@ -1288,7 +1199,7 @@ describe('the items of the second audit', () => {
       status: 'withheld',
       on: [{ kind: 'sheet', path: ['bias'], cause: 'not-read' }],
     });
-    expectSame(rb);
+    expectSound(rb);
   });
 
   it('withholds a search that nothing evaluates on the item that failed there', () => {
@@ -1302,7 +1213,7 @@ describe('the items of the second audit', () => {
     expect(res.verdict?.failed).toEqual([
       expect.objectContaining({ kind: 'value', name: 'CM_in' }),
     ]);
-    expectSame(res);
+    expectSound(res);
     // On the EKV table the first part to fail is the tail, whose sizing derives no transconductance.
     const ekv = runSheet(withParams(ota, { L_in: 5e-6 }), ekvTable(), undefined, REFS);
     const v = top(ekv, 'search', 'V_tail');
@@ -1325,7 +1236,7 @@ describe('the items of the second audit', () => {
       ref: { kind: 'device', path: ['tail'], name: 'givens' },
       cause: { kind: 'cannot-evaluate', data: { sizing: { quantity: 'gm' } } },
     });
-    expectSame(ekv);
+    expectSound(ekv);
   });
 });
 
@@ -1416,7 +1327,7 @@ describe('a placement that is not well formed', () => {
       { fault: 'no-wire', terminal: 'b' },
       { fault: 'intent', value: 'on' },
     ]);
-    expectSame(res);
+    expectSound(res);
   });
 });
 
@@ -1438,7 +1349,7 @@ describe('the list of a range end', () => {
       cause: { kind: 'not-read', data: { why: 'field', entry: 'tolerance', stage: 'validation' } },
     });
     for (const e of res.rangeEnds ?? []) expect(gain(e.items)).toEqual(gain(res.items));
-    expectSame(res);
+    expectSound(res);
   });
 
   it('is not calculated where validation finds an error about the sheet as a whole', () => {
@@ -1449,8 +1360,7 @@ describe('the list of a range end', () => {
       ),
     } as SheetDoc);
     for (const e of res.rangeEnds ?? []) {
-      // Today's state is the run's, beside the list that does not read it.
-      expect(e.state).toBe('does-not-comply');
+      expect(e.verdict).toBeUndefined();
       expect(e.items).toEqual([
         {
           kind: 'sheet',
@@ -1461,7 +1371,7 @@ describe('the list of a range end', () => {
         },
       ]);
     }
-    expectSame(res);
+    expectSound(res);
   });
 
   it('never reads compliant on a sheet whose validation finds an error', () => {
@@ -1567,7 +1477,7 @@ describe('a range end that is not calculated, in the design point’s terms', ()
         },
       ]);
     }
-    expectSame(res);
+    expectSound(res);
   });
 });
 
@@ -1580,12 +1490,11 @@ describe('the verdict of a sheet whose range end’s own entry failed', () => {
       operatingRange: ota.operatingRange?.map((e, k) => (k ? e : { ...e, set: { CM_dc: '((' } })),
     };
     const res = runSheet(doc, table, undefined, REFS);
-    expect(res.feasible).toBe(false);
+    expect(res.verdict?.verdict).toBe('undetermined');
     expect((res.items ?? []).filter((i) => i.status !== 'ok' && i.kind !== 'requirement')).toEqual(
       [],
     );
     expect(isComplete(res)).toBe(true);
-    expect(res.verdict?.verdict).toBe('undetermined');
     expect(res.verdict?.failed).toEqual([
       expect.objectContaining({
         kind: 'sheet',
@@ -1595,7 +1504,7 @@ describe('the verdict of a sheet whose range end’s own entry failed', () => {
         cause: expect.objectContaining({ kind: 'not-read' }),
       }),
     ]);
-    expectSame(res);
+    expectSound(res);
   });
 });
 
@@ -1611,7 +1520,7 @@ describe('a transistor whose placement is not well formed', () => {
       w.about?.kind === 'netlist' ? [[w.about.problem, w.about.devices]] : [],
     );
     expect(problems).toEqual([['placement', ['in']]]);
-    expectSame(res);
+    expectSound(res);
   });
 });
 
@@ -1623,23 +1532,20 @@ describe('a range end whose own entry is not well formed, or gives no number', (
     ...soft,
     operatingRange: soft.operatingRange?.map((e, k) => (k ? e : { ...e, set })),
   });
-  const cases: [string, Record<string, string>, boolean, string][] = [
-    ['a set that does not parse', { CM_dc: '((' }, false, 'undetermined'],
-    ['a set of a name that is not an input', { NOPE: '1' }, false, 'undetermined'],
-    ['a set that gives no number at this design', { CM_dc: 'sqrt(0-1)' }, true, 'feasible'],
-    ['a set that reads a name no entry declares', { CM_dc: 'nothing_here' }, false, 'undetermined'],
+  // The verdict of the sheet, then of the end. An end that gives no number at this design is the one
+  // undetermined result, and a sheet whose entry is not well formed is undetermined itself.
+  const cases: [string, Record<string, string>, string, string | undefined][] = [
+    ['a set does not parse', { CM_dc: '((' }, 'undetermined', undefined],
+    ['a set names a value that is not an input', { NOPE: '1' }, 'undetermined', undefined],
+    ['a set gives no number at this design', { CM_dc: 'sqrt(0-1)' }, 'feasible', 'undetermined'],
+    ['a set reads a name no entry declares', { CM_dc: 'nothing_here' }, 'undetermined', undefined],
   ];
-  for (const [what, set, feasible, verdict] of cases)
-    it(`reads ${verdict} where ${what}, with today's feasibility the same`, () => {
+  for (const [what, set, design, end] of cases)
+    it(`reads ${design}, and ${end ?? 'no verdict'} at the end, where ${what}`, () => {
       const res = runSheet(withSet(set), table, undefined, REFS);
-      expect({ feasible: res.feasible, verdict: res.verdict?.verdict }).toEqual({
-        feasible,
-        verdict,
-      });
-      expect(res.feasible).toBe(res.verdict?.verdict === 'feasible');
-      // The end is not answered, whatever the verdict of the sheet.
-      expect(res.rangeEnds?.[0].verdict).toBeUndefined();
-      expectSame(res);
+      expect(res.verdict?.verdict).toBe(design);
+      expect(res.rangeEnds?.[0].verdict?.verdict).toBe(end);
+      expectSound(res);
     });
 });
 
@@ -1661,7 +1567,7 @@ describe('a node whose voltage the sheet cannot impose', () => {
         refused: [{ reason: 'class', name: 'V_out_dc', cls: 'assumed' }],
       }),
     ]);
-    expectSame(res);
+    expectSound(res);
   });
 
   it('gives one reason for each name the node voltage itself reads, and follows only an alias', () => {
@@ -1752,7 +1658,7 @@ describe('a wiring fault of a part', () => {
           on: [{ kind: 'sheet', path: [], name: '', frame: 'design', cause: 'not-determined' }],
         },
       ]);
-    expectSame(res);
+    expectSound(res);
   });
 
   it('puts a short and a diode flag its nodes contradict on the sheet that connects the transistor', () => {
@@ -1783,7 +1689,7 @@ describe('a wiring fault of a part', () => {
       'The statements of the sheet do not determine one design.',
       'Transistor in has its drain and its source on node out, which shorts it.',
     ]);
-    expectSame(short.res);
+    expectSound(short.res);
     // The diode side of the load with its diode flag off, its wires a diode connection.
     const flag = run({
       ...ota,
@@ -1803,7 +1709,7 @@ describe('a wiring fault of a part', () => {
         }),
       }),
     ]);
-    expectSame(flag.res);
+    expectSound(flag.res);
   });
 });
 
@@ -1865,9 +1771,9 @@ describe('a node voltage that reads a param a range end substitutes', () => {
         set,
       ).toEqual([]);
       const end = res.rangeEnds?.find((e) => e.name === 'vdd-lo');
-      if (setReads(doc, set).length) expect(end?.state, set).toBe('not-run');
+      if (setReads(doc, set).length) expect(end?.verdict, set).toBeUndefined();
       else expect(end?.verdict, set).toBeDefined();
-      expectSame(res);
+      expectSound(res);
     }
   });
 });

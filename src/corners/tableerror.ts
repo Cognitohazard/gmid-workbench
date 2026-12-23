@@ -16,6 +16,7 @@ import {
   MARGIN_SNAP_REL,
   OWN_DEVICE,
   devicesIn,
+  rangeEndMeasured,
   resolvedSheet,
   treeCheckResults,
   withParams,
@@ -452,7 +453,7 @@ export function tableErrors(
 }
 
 /** The values a point of a run is evaluated with: none at the centre, those of the range end at
- *  one. Undefined where the run has no answer there. */
+ *  one. Undefined where the engine did not calculate the end, or calculated it only in part. */
 function setAt(
   run: ConditionRun,
   rangeEnd: string | undefined,
@@ -460,7 +461,7 @@ function setAt(
   if (!run.result) return undefined;
   if (rangeEnd === undefined) return {};
   const end = run.result.rangeEnds?.find((e) => e.name === rangeEnd);
-  return end && end.state !== 'not-run' && end.error === undefined ? end.set : undefined;
+  return end && rangeEndMeasured(end) ? end.set : undefined;
 }
 
 /** One number of a point, by its name in PointTableErrors. */

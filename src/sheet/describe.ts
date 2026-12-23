@@ -1579,6 +1579,26 @@ function entryLine(entry: NonNullable<NotReadData['entry']>, where: string): Lin
   }
 }
 
+type Reversed = NonNullable<NotDeterminedData['reversed']>;
+
+/** The two ends of an operating axis with a word between them, high end first: each by the param
+ *  that gives it where one does, else by which end it is. */
+const axisEnds = (d: Reversed, between: string): Line => {
+  const [hi, lo] = [d.hi, d.lo].map(({ expression }): Line | undefined => {
+    const name = expression.trim();
+    return isName(name) ? [nm(name, { kind: 'value', path: [], name })] : undefined;
+  });
+  const high = hi ?? t`the high end of ${nm(d.param)}`;
+  return t`${high} ${between} ${lo ?? (hi ? t`the low end of ${nm(d.param)}` : 'its low end')}`;
+};
+
+/** A corner of an axis whose high end lies below its low end: that first, in a few words, then the
+ *  two values. */
+const reversedLines = (d: Reversed): Line[] => [
+  upperFirst(t`${axisEnds(d, 'is below')}.`),
+  t`At this corner, ${nm(d.param)} would run from ${quantityText(d.lo.value, d.unit)} down to ${quantityText(d.hi.value, d.unit)}.`,
+];
+
 function notDeterminedText(d: NotDeterminedData, ref?: ItemRef): Line[] {
   const head = setting(t`The statements of the sheet do not determine one design.`);
   const each = (f: (n: Segment) => Line): Line[] => d.names.map((n) => f(nm(n)));
@@ -1642,12 +1662,7 @@ function notDeterminedText(d: NotDeterminedData, ref?: ItemRef): Line[] {
           t`Range end ${nm(d.names[0])} holds ${andLines(d.unrecorded.map((n) => [nm(n)]))} at the value of the design run.`,
           t`The design run recorded no value for ${d.unrecorded.length > 1 ? 'them' : 'it'}.`,
         ];
-      return [
-        head,
-        d.names.length
-          ? t`Range end ${nm(d.names[0])} holds a value that is not valid.`
-          : t`The operating range holds an entry that is not valid.`,
-      ];
+      return d.reversed ? reversedLines(d.reversed) : [head];
     case 'over':
     case 'under':
     case 'cycle':
@@ -2286,8 +2301,8 @@ function cannotEvaluateText(d: CannotEvaluateData, ref?: ItemRef): Line[] {
     ];
   if (d.rangeEnd)
     return [
-      t`Range end ${nm(d.rangeEnd.name)} sets ${nm(d.rangeEnd.param)} to ${ex(d.rangeEnd.expression)}.`,
       t`At the design point, ${ex(d.rangeEnd.expression)} gives no number.`,
+      t`Range end ${nm(d.rangeEnd.name)} sets ${nm(d.rangeEnd.param)} to ${ex(d.rangeEnd.expression)}.`,
     ];
   // A region check: the engine wrote its two sides from the region the device must operate in.
   if (d.region) {
@@ -2825,8 +2840,9 @@ function notDeterminedFix(d: NotDeterminedData, at: readonly string[] = []): Lin
     case 'netlist':
       return d.netlist?.length === 1 ? netlistFix(d.netlist[0], at) : undefined;
     case 'loop':
-    case 'operating-range':
       return undefined;
+    case 'operating-range':
+      return d.reversed && t`Set ${axisEnds(d.reversed, 'above')}.`;
     // The structure gate: one problem names its own change; several name no single one.
     case 'over':
     case 'under':

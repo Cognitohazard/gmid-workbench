@@ -25,9 +25,8 @@ Amber is the status of a `>=` or `<=` check that holds by less than the near-mis
 ## Assumed voltage
 
 An assumed voltage is a sizing voltage that the circuit of the sheet sets, but that the sheet types
-as a value for now. A design that an assumed voltage reaches is undetermined, and it has no
-compliance answer at any point. The sheet file
-writes `"class": "assumed"` on the parameter. See [Parameters](sheet-format.md#parameters).
+as a value for now. A design that an assumed voltage reaches is undetermined, and no other point of
+it is calculated. The sheet file writes `"class": "assumed"` on the parameter. See [Parameters](sheet-format.md#parameters).
 
 ## Axis column
 
@@ -98,9 +97,8 @@ Compliance is the answer to the second question about a design. It tells if the 
 run sized still works at each point where it is checked. The verdicts of a sized design are defined
 in [Architecture rules](../CLAUDE.md#architecture-rules-do-not-break-these) in `CLAUDE.md`. The
 result writes them as `compliant`, `non-compliant`, `no-operating-point` and `undetermined`
-(`SizedVerdict`). The state of each point is `complies`, `does-not-comply`, `no-answer` or `not-run`.
-See [Two questions: feasibility, and
-compliance](sheet-format.md#two-questions-feasibility-and-compliance).
+(`SizedVerdict`). A point that the engine did not calculate has no verdict. See [Two questions:
+feasibility, and compliance](sheet-format.md#two-questions-feasibility-and-compliance).
 
 ## Condition
 
@@ -207,8 +205,8 @@ result names the quantity, the missing column and the form used. Each sized devi
 ## Feasibility
 
 Feasibility is the answer to the first question about a design. It tells if the design type can
-meet the specification at the condition where it is sized. The result writes it as `feasible`. See
-[Feasibility](sheet-format.md#feasibility).
+meet the specification at the condition where it is sized. The verdict of the design point gives the
+answer, and the result writes it in `verdict`. See [Feasibility](sheet-format.md#feasibility).
 
 ## Feasible
 
@@ -395,7 +393,7 @@ A check at a range end has a name such as `cm-lo@sr-spec`. See
 ## Read beyond the table
 
 A read beyond the table asks a device for a point that its table does not hold. The device is not
-sized, and the point has no answer. The screen heading is `outside the table`, and the cause key is
+sized, and the verdict of the point is undetermined unless a critical requirement fails. The screen heading is `outside the table`, and the cause key is
 `outside-table`. See [A read beyond the table](sheet-format.md#a-read-beyond-the-table).
 
 ## Reference

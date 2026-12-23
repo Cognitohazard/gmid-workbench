@@ -11,7 +11,7 @@ import {
   isHardCheck,
   outsideIn,
   sweepable,
-  stands,
+  rangeEndMeasured,
   treeCheckResults,
   withoutRange,
   rangePoints,
@@ -92,10 +92,8 @@ export {
   SOLVE_SWEEPS,
   SOLVE_TOL_REL,
   channelLookup,
-  cornerCheckOutcome,
   evaluateSheet,
   operatingPointOf,
-  pointOutcome,
   withVerdict,
   type BindingNamer,
   type DeviceResolver,
@@ -190,7 +188,7 @@ export interface Sweep2Options extends RunOptions {
 
 /** A result with no values: what the names a sheet always has (its equations and solved values)
  *  are read against before any sample is evaluated. */
-const NO_VALUES: SheetResult = { values: {}, checks: [], feasible: false, warnings: [] };
+const NO_VALUES: SheetResult = { values: {}, checks: [], warnings: [] };
 
 /** A named result at one evaluated sample, or null where the sample does not determine it (see
  *  SweepCurve): a value the evaluation withheld, or one that is not finite. */
@@ -223,11 +221,11 @@ const readableIn =
 
 /** Validate + evaluate a sheet, merging validation warnings ahead of eval warnings. A
  *  validation error (e.g. a non-finite param, which eval silently skips, or a block's
- *  structural error) also forces the feasibility verdict false, so a structurally broken
+ *  structural error) also fails the item it is about, so a structurally broken
  *  sheet is never reported feasible. `validateSheet` and `evaluateSheet` both recurse into
  *  composed children, so the whole tree is covered. `refs` materializes by-reference
- *  children first (see resolveSheetRefs) — resolution failures block feasibility the
- *  same way validation errors do. The result also carries the assumed DC inputs the design
+ *  children first (see resolveSheetRefs) — a reference that does not resolve fails its block the
+ *  same way. The result also carries the assumed DC inputs the design
  *  was sized under (SheetResult.assumptions). */
 export function runSheet(
   doc: SheetDoc,
@@ -301,7 +299,6 @@ export function runSheet(
     if (own.length)
       return {
         name: e.name,
-        state: 'not-run' as const,
         set: {},
         checks: [],
         solved: {},
@@ -316,7 +313,6 @@ export function runSheet(
   const blocks = blockLists(r.doc, items, res.blocks, false);
   return {
     ...withValidation([...pre, ...bound], res, r.doc, items),
-    feasible: res.feasible && !pre.some((w) => w.severity === 'error'),
     assumptions,
     ...(rangeEnds ? { rangeEnds } : {}),
     ...(blocks ? { blocks } : {}),
@@ -349,8 +345,8 @@ function collectTreeChecks(
   // The checks the engine adds (a device's region requirement) are checks of this doc like the
   // authored ones, so they ride the sweep beside them.
   for (const c of engineChecks(line)) into.push({ id: prefix + c.id, kind: c.kind, marginPct: [] });
-  // A docless (unresolved-ref) block has no visible checks; the sweep is all-infeasible
-  // there anyway via eval's fail-closed guard.
+  // A docless (unresolved-ref) block has no visible checks; its own item is failed at every
+  // sample, so no sample there passes.
   for (const u of members) {
     const below = belowOf(u);
     if (below) collectTreeChecks(below, `${prefix}${u.name}.`, into);
@@ -461,7 +457,7 @@ type RunChecks = {
 /** One run's own check outcomes whose margin may be read: its checks and its children's, and
  *  nothing from a range end. The binding and limiting checks answer about ONE run — the design
  *  where it was sized, or one range end handed in by itself — so a range end's failure is never
- *  named as the reason a feasible design is infeasible. A requirement whose item is withheld, or
+ *  named as a failure of the design point. A requirement whose item is withheld, or
  *  failed for a cause other than failing, has no margin, whatever number its outcome carries. */
 const ownChecks = (res: RunChecks): Map<string, CheckResult> => {
   const all = treeCheckResults({ checks: res.checks, blocks: res.blocks });
@@ -472,7 +468,7 @@ const ownChecks = (res: RunChecks): Map<string, CheckResult> => {
 /**
  * The BINDING CHECK of one run: the failing HARD check with the worst relative margin
  * anywhere in the composition, its id carrying the block path (`amp.s1.pm-spec`) so a child's check
- * is attributable. `undefined` when no hard check fails — including when the design is infeasible
+ * is attributable. `undefined` when no hard check fails — including when the engine found no design
  * for a reason that is not a failing check (a sizing error, a child's structural error), which is
  * why callers must treat "no binding check" as "no check to name", never as "feasible".
  *
@@ -517,7 +513,8 @@ export function limitingCheck(res: RunChecks): { id: string; marginPct: number }
  * The worst failing hard check among the range-end runs, named with its range end
  * (`cm-lo@sr-spec`) — what keeps a feasible design from complying, in the id form the
  * sensitivity readout takes. `undefined` when no range end has a failing check, which includes
- * every end that was not run or returned no answer: those carry no check outcomes to name.
+ * every end the engine did not calculate or calculated only in part (rangeEndMeasured): those
+ * carry no check outcomes to name.
  */
 export function rangeEndCheck(res: {
   rangeEnds?: readonly RangeEndReport[];
@@ -527,7 +524,7 @@ export function rangeEndCheck(res: {
   let worst: { id: string; marginPct: number } | undefined;
   for (const e of res.rangeEnds ?? []) {
     const v = e.verdict?.verdict;
-    if (e.state === 'not-run' || e.error !== undefined) continue;
+    if (!rangeEndMeasured(e)) continue;
     if ((v !== 'compliant' && v !== 'non-compliant') || !isComplete(e)) continue;
     const found = worstBy(ownChecks(e), isFailing);
     if (found && (!worst || found.marginPct < worst.marginPct))
@@ -537,33 +534,30 @@ export function rangeEndCheck(res: {
 }
 
 /** One sample of a sweep, as the caller that evaluated it reads it: the evaluation (absent where
- *  nothing was evaluated), whether the sample counts as `feasible`, and whether it completed
- *  (see SheetSweep.stands). */
+ *  nothing was evaluated), its verdict and whether it is complete. */
 export interface SweepSample {
   readonly res?: SheetResult;
-  readonly feasible: boolean;
-  readonly stands: boolean;
-  /** The sample's verdict, where the caller gives one: a design's (sampleVerdict) where the design is
-   *  sized at the sample, a sized design's in a corner check there. A pass window is where it is
-   *  feasible or compliant. A caller that gives none is read by `feasible`. */
-  readonly verdict?: DesignVerdict | SizedVerdict;
+  /** The sample's verdict: a design's (sampleVerdict) where the design is sized at the sample, a
+   *  sized design's in a corner check there; null where the engine calculated nothing. A pass window
+   *  is where it is feasible or compliant and the sample is complete. */
+  readonly verdict: DesignVerdict | SizedVerdict | null;
   /** Why the sample has no design to measure, where it has none (see SampleStop). */
   readonly stop?: SampleStop | null;
-  /** Whether every number of the sample is there (isComplete), where the caller says; else it is
-   *  read from the sample's result. */
-  readonly complete?: boolean;
+  /** Whether every number of the sample is there (isComplete). */
+  readonly complete: boolean;
 }
 
 /**
  * The one way a sheet is traced across one parameter's slider range: at each of `n` evenly spaced
  * samples, override that parameter, hand the document to `sample` to evaluate, and collect every
- * check's relative margin plus the sample's feasibility. What "evaluate" means is the caller's —
+ * check's relative margin plus the sample's verdict. What "evaluate" means is the caller's —
  * the design sized at each sample (sweepSheet), or sized at one condition and held at another
  * (sweepAtCondition in corners) — and everything else, the check list, the range-end curves and
- * the structural gate, is the same for both. Structural validation runs once (its result is
- * constant across the sweep) and forces every sample infeasible if the doc is broken, matching
- * `runSheet`. Returns an empty sweep when `param` is not a finitely-bounded slider variable.
- * `sample` receives the resolved document with the sample's value written in.
+ * validation, is the same for both. Structural validation runs once (its result is constant across
+ * the sweep), and `sample` receives its findings, so a sheet that does not validate gives each
+ * sample the verdict that `runSheet` gives it. Returns an empty sweep when `param` is not a
+ * finitely-bounded slider variable. `sample` receives the resolved document with the sample's value
+ * written in.
  */
 export function sweepOf(
   doc: SheetDoc,
@@ -582,8 +576,6 @@ export function sweepOf(
       range,
       x: [],
       checks: [],
-      feasible: [],
-      stands: [],
       complete: [],
       verdicts: [],
       outside: [],
@@ -598,27 +590,18 @@ export function sweepOf(
   // so ref'd children's hard checks ride the sweep like embedded ones.
   const r = resolvedSheet(doc, refs);
   // Validate the doc AS SWEPT: the swept param's stored default is overridden at every
-  // sample, so validating it (e.g. a NaN default with a finite [min,max]) would force
-  // every sample infeasible for a value no sample ever uses. Any finite stand-in works
+  // sample, so validating it (e.g. a NaN default with a finite [min,max]) would leave
+  // every sample undetermined for a value no sample ever uses. Any finite stand-in works
   // structurally; min is one.
-  const pre = [...r.warnings, ...validateSheet(withParams(r.doc, { [param]: v.min }))];
-  const blocked = pre.some((w) => w.severity === 'error');
-  const findings = pre;
-  /** Whether a sample's numbers are all there: as the caller says, else from its result. */
-  const completeAt = (s: SweepSample): boolean =>
-    s.complete ?? (s.res !== undefined && isComplete(s.res));
-  /** Whether a sample passes: its verdict is feasible or compliant and it is complete, where the
-   *  caller gives a verdict. */
+  const findings = [...r.warnings, ...validateSheet(withParams(r.doc, { [param]: v.min }))];
   const passes = (s: SweepSample): boolean =>
-    s.verdict !== undefined
-      ? (s.verdict === 'feasible' || s.verdict === 'compliant') && completeAt(s)
-      : !blocked && s.feasible;
+    (s.verdict === 'feasible' || s.verdict === 'compliant') && s.complete;
   const checks: SheetSweepCheck[] = [];
   // Read as the evaluation reads it: a device its wires connect as a diode has no region check.
   collectTreeChecks(linesOf(r.doc), '', checks);
   // Each range end rides the sweep as ONE aggregate curve: the sized design's worst hard-check
   // margin there, per sample — where along this knob the design stops complying at that end. It
-  // is a compliance curve and never moves `feasible`. Held in a parallel array
+  // says nothing of the design point, whose verdict it never moves. Held in a parallel array
   // (res.rangeEnds mirrors rangePoints by index), so the sample loop needs no id matching.
   const rangeEndChecks: SheetSweepCheck[] = rangePoints(r.doc).map((e) => ({
     id: e.name + RANGE_END_SEP,
@@ -627,11 +610,9 @@ export function sweepOf(
     rangeEnd: e.name,
   }));
   const x: number[] = [];
-  const feasible: boolean[] = [];
   const passed: boolean[] = [];
   const verdicts: (DesignVerdict | SizedVerdict | null)[] = [];
   const complete: boolean[] = [];
-  const stood: boolean[] = [];
   const beyond: OutsideTable[][] = [];
   const stops: (SampleStop | null)[] = [];
   // One curve per named result (namedResults): the sheet's equations and solved values from the
@@ -669,11 +650,10 @@ export function sweepOf(
     const t = v.min + ((v.max - v.min) * i) / (pts - 1);
     x.push(t);
     const s = sample(withParams(r.doc, { [param]: t }), findings);
-    const { res, feasible: ok, stands: done } = s;
-    feasible.push(!blocked && ok);
+    const { res } = s;
     passed.push(passes(s));
-    verdicts.push(s.verdict ?? null);
-    complete.push(completeAt(s));
+    verdicts.push(s.verdict);
+    complete.push(s.complete);
     beyond.push(res ? outsideIn(res) : []);
     stops.push(s.stop ?? null);
     if (res) addNamed(res, i);
@@ -692,9 +672,6 @@ export function sweepOf(
       const rep = res?.rangeEnds?.[j];
       rangeEndChecks[j].marginPct.push(rep ? rangeEndMargin(rep) : null);
     }
-    // `blocked` too: a structurally broken doc has no design at any sample, exactly as
-    // `runSheet` reports it.
-    stood.push(!blocked && done);
   }
   for (const c of curves.values())
     c.on = c.y.map((y, i) => (y === null ? (noValueOn(itemsAt[i], c.name) ?? null) : null));
@@ -704,8 +681,6 @@ export function sweepOf(
     range,
     x,
     checks: [...checks, ...rangeEndChecks],
-    feasible,
-    stands: stood,
     complete,
     verdicts,
     outside: beyond,
@@ -721,8 +696,6 @@ export function sweepOf(
   }));
   const at = (t: number): PastEdge & { ok: boolean } => {
     const s = probe(withParams(r.doc, { [param]: t }), findings);
-    if (s.verdict === undefined && blocked)
-      return { ok: false, failing: [], outside: [], stop: null };
     return {
       ok: passes(s),
       failing: s.res ? failingIn(ownChecks(s.res), s.res.items) : [],
@@ -796,7 +769,7 @@ function windowsOf(
 /**
  * Trace a leaf sheet across one parameter's slider range: at each of `n` evenly spaced samples,
  * override that parameter, evaluate — the design sized afresh at that value — and collect every
- * check's relative margin plus the overall feasibility (see sweepOf). Pure; never throws.
+ * check's relative margin plus its verdict (see sweepOf). Pure; never throws.
  */
 export function sweepSheet(
   doc: SheetDoc,
@@ -817,8 +790,6 @@ export function sweepSheet(
     const v = designVerdict(d, items, res.rangeEnds, res.simplified?.items);
     return {
       res,
-      feasible: res.feasible,
-      stands: stands(res),
       verdict: v.verdict,
       stop: stopOf(v),
       complete: isComplete({ items }),
@@ -842,7 +813,7 @@ export const SWEEP2_POINTS = 21;
 /**
  * Trace a sheet across the 2-D grid of two parameters' slider ranges: the design-plane
  * feasibility map a 1-D cut cannot answer ("does any L hold the phase margin across the
- * whole gm_id range?"). Each infeasible cell also names the WORST failing hard check —
+ * whole gm_id range?"). Each non-compliant cell also names the WORST failing hard check —
  * walking the composition tree, so a child's check is attributed by path.
  * Cost is n² full-tree evaluations (sub-millisecond each on real tables). A sheet the engine
  * SOLVES costs far more per cell: every sample searches each of its solved params (several
@@ -885,7 +856,6 @@ export function sweepSheet2(
     range: opts.range ?? 'not-checked',
     x: [],
     y: [],
-    feasible: [],
     verdicts: [],
     binding: [],
     limiting: [],
@@ -902,16 +872,13 @@ export function sweepSheet2(
     withParams(swept, { [paramX]: vx, [paramY]: vy });
   // Validated WITH its range: the map does not evaluate the range ends, but a sheet whose range
   // is structurally broken is a broken sheet, and every other entry point refuses it.
-  const pre = [
+  const findings = [
     ...r.warnings,
     ...validateSheet(withParams(r.doc, { [paramX]: px.min, [paramY]: py.min })),
   ];
-  const blocked = pre.some((w) => w.severity === 'error');
-  const findings = pre;
 
   const x = Array.from({ length: pts }, (_, i) => px.min + ((px.max - px.min) * i) / (pts - 1));
   const y = Array.from({ length: pts }, (_, i) => py.min + ((py.max - py.min) * i) / (pts - 1));
-  const feasible: boolean[][] = [];
   const verdicts: DesignVerdict[][] = [];
   const binding: (string | null)[][] = [];
   const limiting: ({ id: string; marginPct: number } | null)[][] = [];
@@ -925,7 +892,6 @@ export function sweepSheet2(
   let named: { name: string; unit?: string } | undefined;
 
   for (let yi = 0; yi < pts; yi++) {
-    const frow: boolean[] = [];
     const vrow: DesignVerdict[] = [];
     const brow: (string | null)[] = [];
     const lrow: ({ id: string; marginPct: number } | null)[] = [];
@@ -942,11 +908,9 @@ export function sweepSheet2(
       const full = sampleVerdict(res, findings, cell);
       const verdict = full.verdict;
       srow.push(stopOf(full));
-      frow.push(!blocked && res.feasible);
       vrow.push(verdict);
-      // Name the binding check — null when the cell is feasible, and also when
-      // infeasibility came from something other than a failing check (sizing error, child
-      // structural error), which bindingCheck reports as "no check to name".
+      // Name the binding check — null when the cell is feasible, and also when what decides the
+      // verdict is not a failing check, which bindingCheck reports as "no check to name".
       // An undetermined cell has no requirement known to fail: one that failed on numbers it has
       // would make the cell non-compliant.
       brow.push(
@@ -964,7 +928,6 @@ export function sweepSheet2(
         onrow.push(value === null ? (noValueOn(res.items ?? [], asked) ?? null) : null);
       }
     }
-    feasible.push(frow);
     verdicts.push(vrow);
     binding.push(brow);
     limiting.push(lrow);
@@ -980,7 +943,6 @@ export function sweepSheet2(
     ...empty,
     x,
     y,
-    feasible,
     verdicts,
     binding,
     limiting,

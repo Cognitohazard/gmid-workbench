@@ -1808,16 +1808,18 @@ export const isNotCalculated = (items: readonly Item[]): boolean =>
   items[0].status === 'withheld' &&
   items[0].on.some((o) => o.frame === 'design');
 
-/** The verdict of a range end, from its list, sized design's words (sizedVerdictOf). Absent where the
- *  engine did not calculate the end: its list is one sheet item that is not ok, withheld on the
- *  design point (notCalculated) or failed because its `set` does not resolve; or its own entry is
- *  not well formed (endEntryNotWellFormed), wherever its sheet item is in the list. */
+/** The verdict of a range end, from its list, in a sized design's words (sizedVerdictOf). An end
+ *  whose own entry gives no values to run at has one sheet item, failed, so it is undetermined.
+ *  Absent where the engine did not calculate the end: its list waits on the design point
+ *  (isNotCalculated), or its own entry is not well formed (endEntryNotWellFormed), wherever its sheet
+ *  item is in the list. */
 export function endVerdict(
   items: readonly Item[] | undefined,
   doc: SheetDoc | undefined,
 ): Verdict<SizedVerdict> | undefined {
   if (!items?.length) return undefined;
-  if (items.length === 1 && items[0].kind === 'sheet' && items[0].status !== 'ok') return undefined;
+  if (items.length === 1 && items[0].kind === 'sheet' && items[0].status === 'withheld')
+    return undefined;
   // An end whose own entry is not well formed is not calculated, though the engine ran it.
   if (endEntryNotWellFormed(items)) return undefined;
   return sizedVerdictOf(items, unreadValues(doc));

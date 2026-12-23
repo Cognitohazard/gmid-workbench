@@ -21,7 +21,6 @@ describe('a param declared twice', () => {
   it('reads undetermined, names both places and the fix, and picks neither value', () => {
     const res = runSheet(twice, table, undefined, REFS);
     expect(res.verdict?.verdict).toBe('undetermined');
-    expect(res.feasible).toBe(false);
     expect(verdictText(res.verdict!).map(lineText)).toEqual([
       'The verdict is undetermined, because the statements of the sheet do not determine one design.',
     ]);
