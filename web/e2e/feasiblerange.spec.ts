@@ -29,7 +29,7 @@ async function ota(page: Page, values: Record<string, string> = {}) {
   await addSheet(page);
   const sp = page.locator('.grid .panel').last();
   await pickSheet(sp, '5T OTA');
-  for (const [name, text] of Object.entries({ vos_target: '20m', ...values }))
+  for (const [name, text] of Object.entries({ vos_target: '30m', ...values }))
     await type(sp.locator(`.svar[data-param="${name}"] .num`), text);
   await sheetTab(sp, 'sensitivity');
   await expect(row(sp, 'I_tail').locator('[data-change="gbw-spec"]')).toHaveText('+1.00', {
@@ -95,7 +95,7 @@ test('a feasible range stands between the requirements that set it, and the desi
   // A limit gives the requirement and the place where it fails first.
   await expect(gmId.locator('[data-limit="low"] button')).toHaveAttribute(
     'title',
-    /^vos \u2264 vos_target · CM_dc\s=\s1\.35\sV$/,
+    /^vos_max \u2264 vos_target · CM_dc\s=\s1\.35\sV$/,
   );
 
   // A click on a limit opens the requirement in the Design tab, and the range is still there after.
@@ -124,7 +124,7 @@ test('where the design fails, the choices that repair it come first, then those 
   page,
 }) => {
   // More bandwidth than the gm/ID of the input pair can give before that pair leaves saturation.
-  const sp = await ota(page, { GBW_target: '22M' });
+  const sp = await ota(page, { GBW_target: '23M' });
   await find(sp).click();
   await expect(find(sp)).toHaveText('Stop');
   await expect(sp.locator('[data-sheet-tab="sensitivity"]')).toHaveText('Sensitivity · running');
