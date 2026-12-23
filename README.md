@@ -56,7 +56,7 @@ These minor effects remain only where a circuit has two valid states, such as a 
 
 **The data stays on the user's machine.** Characterization data is often under a non-disclosure agreement. The app runs fully in the browser and makes no network request after the page loads. It ships as one self-contained HTML file, which opens offline or from any static web server.
 
-[docs/engine.md](docs/engine.md) follows one evaluation from start to end. [docs/sheet-format.md](docs/sheet-format.md) gives the full rules of the evaluation.
+[docs/how-it-works.md](docs/how-it-works.md) follows one evaluation from start to end. [docs/sheet-format.md](docs/sheet-format.md) gives the full rules of the evaluation.
 
 ## What the app does
 

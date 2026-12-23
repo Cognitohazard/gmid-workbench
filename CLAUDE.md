@@ -69,7 +69,7 @@ Each kind of fact is written in one file. Other files link to that file and do n
 - `README.md` — the vision and the planned tool, for a circuit designer
 - `CLAUDE.md` — the architecture rules and the writing rules
 - `CONTRIBUTING.md` — the checks, the reviews and the CI runs that bring a change to `main`
-- `docs/engine.md` — one evaluation of a sheet from start to end, for a designer
+- `docs/how-it-works.md` — one evaluation of a sheet from start to end, for a designer
 - `docs/sheet-format.md` — how to write each key of a sheet, and what the engine does with it
 - `docs/sheet-format-updates.md` — how to update a sheet or a script that was written for an earlier format
 - `docs/terms.md` — the meaning of each project term, with its word on the screen and its key in the sheet file
@@ -177,6 +177,8 @@ Do not use these in committed text:
 - Codenames or shorthand that only a person in this conversation can understand.
 
 Where the field has a standard term, use it, for example Kirchhoff's current law or KCL, degrees of freedom, or saturation. Do not write an invented paraphrase. Plain words mean no internal jargon. It does not mean that you avoid terms that an analog designer already knows.
+
+Use the word "engine" only in text for contributors, such as this file, the code and its comments. The README, the user documents and the text on the screen say "the tool", because a designer uses one tool and does not see its parts.
 
 The names of competitors or libraries are correct when they identify real artifacts, for example "mostab format" or "medwatt `.npz`".
 
