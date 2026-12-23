@@ -15,6 +15,7 @@ import {
   formatProblems,
   nodesProblems,
   relation,
+  resistorsWithoutDcCurrent,
   sheetFormat,
   solvedWiring,
   structuralDiodes,
@@ -30,6 +31,7 @@ import {
   dcInputs,
   exprProvenance,
   levelEligibility,
+  resolveSheetRefs,
   runSheet,
   validateSheet,
   evaluateSheet,
@@ -38,6 +40,7 @@ import type {
   DeviceNodes,
   SheetBlock,
   SheetDoc,
+  SheetElement,
   SheetGivens,
   SheetResult,
   SheetVar,
@@ -471,6 +474,119 @@ describe('the current balance', () => {
     const r = runSheet(inverter(), t);
     expect(r.nodes!.balance.find((b) => b.wire === 'out')!.residual).toBeCloseTo(0, 18);
     expect(nodesWarnings(r).some((w) => w.message.includes('do not balance'))).toBe(false);
+  });
+});
+
+describe('a resistor in series with a capacitor carries no DC current', () => {
+  const MILLER = 'multistage/two-stage-miller-ota.json';
+  const miller = (): SheetDoc => resolveSheetRefs(sheet(MILLER), REFS).doc;
+
+  it('puts both of its ends at one voltage, and both nodes it is wired to still balance', () => {
+    const r = runSheet(miller(), libraryTable);
+    const { levels, balance } = r.nodes!;
+    expect(levels.z!.level).toBe(levels.o1!.level);
+    expect(levels.z!.level).toBeGreaterThan(0);
+    // Without the resistor, and with Cc on o1 itself, every other node reads the same.
+    const doc = miller();
+    const bare = runSheet(
+      {
+        ...doc,
+        elements: doc
+          .elements!.filter((e) => e.name !== 'Rz')
+          .map((e) => (e.name === 'Cc' ? { ...e, between: ['o1', 'out'] } : e)),
+      },
+      libraryTable,
+    ).nodes!;
+    const { z: _z, ...rest } = levels;
+    expect(rest).toEqual(bare.levels);
+    expect(balance).toEqual(bare.balance);
+    expect(balance.map((b) => b.wire)).toEqual(expect.arrayContaining(['o1', 'out']));
+    expect(nodesWarnings(r)).toEqual([]);
+  });
+
+  it('may read a result of the sizing, where the same resistor on a port may not', () => {
+    expect(errors(validateSheet(miller()))).toEqual([]);
+    const doc = miller();
+    // A parent can connect the middle node of a block that has it as a port.
+    const open = { ...doc, ports: [...doc.ports!, 'z'] };
+    expect([...resistorsWithoutDcCurrent(open)]).toEqual([]);
+    expect(errors(validateSheet(open)).join()).toContain('component "Rz" value: "Rz" cannot');
+    const parent: SheetDoc = {
+      title: 'a parent that connects the middle node',
+      formatVersion: 2,
+      params: [],
+      blocks: [{ name: 'amp', doc: open, ports: { vinp: 'vinp', vinn: 'vinn', z: 'mid' } }],
+      elements: [{ name: 'Rmid', kind: 'R', between: ['mid', 'gnd'], value: 1e6 }],
+      ports: ['vinp', 'vinn'],
+      equations: [],
+      checks: [],
+    };
+    expect(errors(validateSheet(parent)).join()).toContain('component "Rz" value: "Rz" cannot');
+  });
+
+  /** A transistor at 20 µA and 0.9 V under a resistor from the supply, with a capacitor at the
+   *  node between them. */
+  const loaded = (connect: 'nodes' | 'ports'): SheetDoc => {
+    const m = leaf('n', { L: '0.5e-6', id: '20e-6', gm_id: '12', vds: '0.9', vsb: '0' }, []);
+    const wired: SheetDoc = {
+      ...m,
+      formatVersion: 2,
+      nodes: { d: 'd', g: 'g', s: 'gnd', b: 'gnd' },
+      ports: ['d', 'g'],
+    };
+    return {
+      title: 'a stage with a resistor load',
+      formatVersion: 2,
+      params: [vparam('VDD', 1.8), param('R', 45e3, { class: 'independent' })],
+      blocks: [
+        connect === 'nodes'
+          ? block('m', m, {}, { d: 'x', g: 'g', s: 'gnd', b: 'gnd' })
+          : { name: 'm', doc: wired, ports: { d: 'x', g: 'g' } },
+      ],
+      levels: { vdd: 'VDD' },
+      ports: ['g'],
+      elements: [
+        { name: 'RL', kind: 'R', between: ['vdd', 'x'], value: 'R' },
+        { name: 'CL', kind: 'C', between: ['x', 'gnd'], value: 1e-12 },
+      ],
+      equations: [],
+      checks: [],
+    };
+  };
+
+  it.each(['nodes', 'ports'] as const)(
+    'does not count a resistor that feeds a transistor connected through %s',
+    (connect) => {
+      const doc = loaded(connect);
+      expect([...resistorsWithoutDcCurrent(doc)]).toEqual([]);
+      const r = runSheet(doc, t);
+      expect(nodesWarnings(r)).toEqual([]);
+      expect(r.nodes!.levels.x!.level).toBeCloseTo(0.9, 12);
+      // 0.9 V across 45 kΩ is the transistor's 20 µA.
+      const x = r.nodes!.balance.find((b) => b.wire === 'x')!;
+      expect(x.branches.find((b) => b.terminal === 'RL')!.current).toBeCloseTo(20e-6, 12);
+      expect(x.residual).toBeCloseTo(0, 12);
+    },
+  );
+
+  it('does not count two resistors that meet at a node with a capacitor, or a node with a voltage', () => {
+    const rc = (extra: Partial<SheetDoc>): string[] => [
+      ...resistorsWithoutDcCurrent({ ...loaded('nodes'), ...extra }),
+    ];
+    const half = (name: string, a: string, b: string): SheetElement => ({
+      name,
+      kind: 'R',
+      between: [a, b],
+      value: 22.5e3,
+    });
+    const C: SheetElement = { name: 'CL', kind: 'C', between: ['mid', 'gnd'], value: 1e-12 };
+    // Current runs from the supply through both halves, past the capacitor.
+    expect(rc({ elements: [half('R1', 'vdd', 'mid'), half('R2', 'mid', 'x'), C] })).toEqual([]);
+    // One of them alone on the capacitor's node carries nothing.
+    expect(rc({ elements: [half('R1', 'vdd', 'mid'), C] })).toEqual(['R1']);
+    expect(
+      rc({ elements: [half('R1', 'vdd', 'mid'), C], levels: { vdd: 'VDD', mid: '0.9' } }),
+    ).toEqual([]);
   });
 });
 

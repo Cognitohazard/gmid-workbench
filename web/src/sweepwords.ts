@@ -5,6 +5,7 @@ import {
   UNIT_SPACE,
   VERDICT_WORDS,
   gapGroups,
+  lengthText,
   lineText,
   stopClause,
   stopLines,
@@ -41,6 +42,8 @@ export interface SweepNames {
   readonly hardware: string;
   /** The condition where that design was sized. */
   readonly sizedAt: string;
+  /** The found lengths that the sweep keeps. */
+  readonly kept?: readonly KeptLength[];
 }
 
 /** How the panel names the two parameters of a map and their values. */
@@ -49,6 +52,12 @@ export interface MapNames {
   readonly y: string;
   readonly valueX: (v: number) => string;
   readonly valueY: (v: number) => string;
+}
+
+/** A length that the search found and that every sample of a sweep or a map keeps. */
+export interface KeptLength {
+  readonly name: string;
+  readonly value: number;
 }
 
 /** A parameter at one of its values, kept on one line. */
@@ -108,6 +117,34 @@ const spansText = (spans: readonly Span[], n: SweepNames): string =>
       s.lo === s.hi ? `at ${n.value(s.lo)}` : `from ${n.value(s.lo)} to ${n.value(s.hi)}`,
     ),
   );
+
+/** The lengths that a sweep or a map keeps, which its first sentence starts with: "L of ld at
+ *  345 nm". */
+const keptText = (kept: readonly KeptLength[]): string =>
+  listText(kept.map((l) => `${l.name} at ${lengthText(l.value)}`));
+
+/** `said`, which starts with a lower-case word, as a sentence about these lengths where there are
+ *  any: "With L of ld at 345 nm, the sheet is …". */
+export const withKept = (kept: readonly KeptLength[], said: string): string =>
+  kept.length
+    ? `With ${keptText(kept)}, ${said}`
+    : `${said.charAt(0).toUpperCase()}${said.slice(1)}`;
+
+/** That a sweep or a map does not find these lengths again at each value. `current`: they belong to
+ *  the design as set. */
+export function keptSentence(kept: readonly KeptLength[], current: boolean): string {
+  const one = kept.length === 1;
+  const stay = listText(
+    kept.map((l, i) => `${l.name} ${i ? '' : 'stays '}at ${lengthText(l.value)}`),
+  );
+  return current
+    ? `${stay} here, the ${one ? 'length' : 'lengths'} found for the design as set. After an edit, ${one ? 'it is' : 'they are'} found again.`
+    : `${stay} here. ${one ? 'This length is' : 'These lengths are'} out of date.`;
+}
+
+/** The same of a readout that moves one value at a time, where a found length can be that value. */
+export const keptWhileMoved = (kept: readonly KeptLength[]): string =>
+  `When another choice changes, ${listText(kept.map((l, i) => `${l.name} ${i ? '' : 'stays '}at ${lengthText(l.value)}`))}. After an edit, ${kept.length === 1 ? 'it is' : 'they are'} found again.`;
 
 /** The reasons that these samples give, as text. */
 const clauseTexts = (stops: readonly (SampleStop | undefined)[]): ReadonlySet<string> =>
@@ -183,13 +220,17 @@ export function windowSentences(
   n: SweepNames,
 ): Sentence[] {
   const held = s.design === 'checked';
+  const { kept = [] } = n;
   if (!windows.length) {
     const range = spansText([{ lo: s.x[0], hi: s.x[s.x.length - 1] }], n);
     return [
       {
-        text: held
-          ? `No value of ${n.param} ${range} keeps ${n.hardware} ${VERDICT_WORDS.compliant}.`
-          : `No value of ${n.param} ${range} gives a ${VERDICT_WORDS.feasible} design.`,
+        text: withKept(
+          kept,
+          held
+            ? `no value of ${n.param} ${range} keeps ${n.hardware} ${VERDICT_WORDS.compliant}.`
+            : `no value of ${n.param} ${range} gives a ${VERDICT_WORDS.feasible} design.`,
+        ),
       },
       ...blockerSentences(s, hatched, n),
     ];
@@ -197,8 +238,11 @@ export function windowSentences(
   return [
     {
       text: held
-        ? `With ${n.hardware}, the design is ${VERDICT_WORDS.compliant} for ${n.param} ${spansText(windows, n)}.`
-        : `The sheet is ${VERDICT_WORDS.feasible} for ${n.param} ${spansText(windows, n)}.`,
+        ? `With ${kept.length ? `${keptText(kept)} and ` : ''}${n.hardware}, the design is ${VERDICT_WORDS.compliant} for ${n.param} ${spansText(windows, n)}.`
+        : withKept(
+            kept,
+            `the sheet is ${VERDICT_WORDS.feasible} for ${n.param} ${spansText(windows, n)}.`,
+          ),
     },
     ...windows.flatMap((w) => edgeSentences(w, n)),
   ];

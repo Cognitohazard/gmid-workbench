@@ -43,6 +43,7 @@ export interface TableMeta {
   readonly AVT?: number; // Pelgrom threshold-mismatch constant [V·m]
   readonly ABETA?: number; // Pelgrom current-factor constant [m]
   readonly FCO?: number; // 1/f (flicker) noise corner frequency [Hz]
+  readonly drawingGrid?: number; // step a length can be drawn in [m]
   /**
    * The identity fields the importer filled in because the file did not declare them: `device`
    * when the table is named after the file (or `dev0`), then each condition dimension given its
@@ -189,7 +190,10 @@ export interface EntryAbout {
  *  pair of quantities that does not size a device; givens that state no drain voltage; a flag that
  *  is not true or false; a region that is not saturation, triode or none; a region on a device that
  *  is diode-connected; a name that belongs to a check the engine adds; a name that two entries
- *  have; a key that no sheet format reads; a key that only a later format than the sheet's reads. */
+ *  have; a key that no sheet format reads; a key that only a later format than the sheet's reads; a
+ *  preferred end that is neither end; a value given to the search that is not a choice, or not a
+ *  device's length; a range that holds no value; an order of searches that does not name each value
+ *  given to the search once. */
 export type EntryProblem =
   | 'duplicate'
   | 'not-a-number'
@@ -210,7 +214,12 @@ export type EntryProblem =
   | 'diode'
   | 'reserved'
   | 'earlier-key'
-  | 'later-key';
+  | 'later-key'
+  | 'preferred-end'
+  | 'not-a-choice'
+  | 'not-a-length'
+  | 'empty-range'
+  | 'find-order';
 
 /** The problems of the netlist check that name the wires or devices they are about. */
 export type NetlistProblem =

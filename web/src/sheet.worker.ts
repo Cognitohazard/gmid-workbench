@@ -9,6 +9,7 @@ import {
   jobReply,
   runJob,
   type DeviceOutline,
+  type JobProgress,
   type JobReply,
   type JobRequest,
   type WorkerReady,
@@ -62,7 +63,9 @@ self.onmessage = (e: MessageEvent<JobRequest>): void => {
           : {}),
       },
     );
-    return runJob(m.job, { primary, deviceOf, refs, runs: m.runs });
+    return runJob(m.job, { primary, deviceOf, refs, runs: m.runs }, (progress) =>
+      self.postMessage({ id: m.id, progress } satisfies JobProgress),
+    );
   });
   self.postMessage(reply);
 };

@@ -24,6 +24,7 @@ import {
   type CharacterizedDevice,
   type ConditionRun,
   type DeviceTable,
+  type FindProgress,
   type SheetRefHit,
   type SheetRefIndex,
 } from '@gmid/mostab-core';
@@ -36,6 +37,7 @@ import {
   runJob,
   type DeviceOutline,
   type JobKind,
+  type JobProgress,
   type JobReply,
   type JobRequest,
   type JobResults,
@@ -43,14 +45,18 @@ import {
   type WorkerReady,
 } from './sheetjobs';
 
-/** The order queued jobs run in: the verdict first, because everything on the panel reads it. The
+/** The order queued jobs run in: the verdict first, because everything on the panel reads it. While a
+ *  length is searched, that is the verdict's numbers at the earlier length. The reasons of a found
+ *  length wait until everything else on the panel is there. The
  *  device of an error is asked for by a click, so it comes before the errors still to calculate. */
 const PRIORITY: readonly JobKind[] = [
   'run',
+  'find',
   'sens',
   'props',
   'sweep',
   'sweep2',
+  'findwhy',
   'errordevice',
   'errors',
 ];
@@ -84,6 +90,7 @@ interface Pending {
   runs?: readonly ConditionRun[];
   deliver: (result: unknown, answered: Answered<JobKind>) => void;
   fail: (error: string) => void;
+  onProgress?: (p: FindProgress) => void;
 }
 
 interface Running extends Pending {
@@ -184,6 +191,8 @@ export class SheetEvaluator {
       refs: SheetRefIndex;
       runs?: readonly ConditionRun[];
       about?: A;
+      /** Hears of each length that a search evaluates, while it runs. */
+      onProgress?: (p: FindProgress) => void;
     },
     deliver: (result: JobResults[K], answered: Answered<K, A>) => void,
     fail: (error: string) => void = () => {},
@@ -216,6 +225,7 @@ export class SheetEvaluator {
       running.deliver = p.deliver;
       running.fail = p.fail;
       running.about = p.about;
+      running.onProgress = p.onProgress;
       running.superseded = false;
       this.#queue.delete(job.kind);
       this.#mark();
@@ -308,7 +318,12 @@ export class SheetEvaluator {
     // stopped later (for example, out of memory), the job is reported as failed and the other
     // jobs continue.
     let loaded = false;
-    w.onmessage = (e: MessageEvent<JobReply | WorkerReady>) => {
+    w.onmessage = (e: MessageEvent<JobReply | JobProgress | WorkerReady>) => {
+      if ('progress' in e.data) {
+        const { id, progress } = e.data;
+        if (w === this.#worker && this.#running?.id === id) this.#running.onProgress?.(progress);
+        return;
+      }
       if (!('ready' in e.data)) return this.#reply(w, e.data);
       loaded = true;
       // Start the job's grace period now, so the time spent loading the worker is not counted.

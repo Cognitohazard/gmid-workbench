@@ -177,6 +177,12 @@ A diode connection puts the gate of a device on its drain node. The engine reads
 device where `vds` equals `vgs`. The sheet file writes `diode: true` or puts `g` and `d` on one
 node. See [Naming the nodes](sheet-format.md#naming-the-nodes-nodes).
 
+## Drawing grid
+
+The drawing grid is the step that a channel length can be drawn in, for example 5 nm. A
+[found length](#found-length) is a whole number of these steps. The table file writes it as
+`drawing_grid`. See [Metadata](mostab-format.md#metadata-lines).
+
 ## Equation-only sheet
 
 An equation-only sheet is a sheet with no netlist. Its givens alone state the voltages of each
@@ -206,6 +212,13 @@ A floating group is a group of nodes that no imposed voltage and no port reaches
 netlist. Each such group shows one missing statement. The screen lists its nodes as not determined.
 See
 [What the check reports](sheet-format.md#what-the-check-reports).
+
+## Found length
+
+A found length is a channel length that the app searches from the requirements of the sheet, at the end
+that the designer prefers. The screen offers `shortest` and `longest` beside each length, and the sheet
+file writes `"prefer": "min"` or `"prefer": "max"` on the parameter. See
+[A length found from the requirements](sheet-format.md#a-length-found-from-the-requirements-prefer).
 
 ## Full circuit
 

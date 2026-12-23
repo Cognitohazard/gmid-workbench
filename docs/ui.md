@@ -152,20 +152,21 @@ with its meaning, in the same pull request.
 
 2. **The edge of a box shows who sets the value.** A solid edge with a heavier bottom edge is a
    field that you type into (`.fld`). A value that the engine found sits on the sunk ground with no
-   edge, because you cannot type there (`.fld.solved`). A field has the same edge whoever filled in
+   edge, because you cannot type there (`.fld.solved`). A length that the
+   [search](#a-length-found-from-the-requirements) found looks the same. A field has the same edge whoever filled in
    its value, so a value that the importer filled in never looks like a value that you declared.
    In the light theme, the ground is a pale grey-blue (`--bg`), and a field stays white
    (`--field`), so a field stands out from the ground. This serves motivation 5.
 
 3. **A dashed line means that a thing is open or does not decide.** An undetermined verdict
-   (`.v-open`), a point that the engine did not run, an advisory check and an empty screen with no
-   data all use a dashed line. A dashed line never marks a failure, because an open question is not a
+   (`.v-open`), a point that the engine did not run, a length that the search has not found yet, an
+   advisory check and an empty screen with no data all use a dashed line. A dashed line never marks a failure, because an open question is not a
    warning. Inside a chart of the Viewer, a dash pattern only tells series apart. This serves
    motivation 2.
 
 4. **Hatching means that no number exists in that place, and dots mark a failure.** The margin chart
-   hatches each span that the engine did not calculate, so a gap never looks like a margin. On a
-   map, a cross-hatch marks a proof that no design exists, so that cell holds no design. Dots in the
+   hatches each span that the engine did not calculate, so a gap never looks like a margin. The bar
+   of a found length hatches the lengths that the search did not try. On a map, a cross-hatch marks a proof that no design exists, so that cell holds no design. Dots in the
    `--fail` colour mark a non-compliant cell on a map, and the band below 0 under the physical
    limits on the margin chart. This serves motivation 1.
 
@@ -266,8 +267,11 @@ The verdict sentence is the line under the head row of the sheet panel (`.sverdi
 `SheetPanel.svelte`). It gives the verdict, the condition where the engine checked the design, and
 the reason in the words of the engine. It starts with the verdict and never with the label of a
 check. For a feasible design, the sentence names the tightest requirement, with its value, its limit
-and its margin. That requirement tells you how much room the design has left. The sentence does not
-name a physical limit there.
+and its margin. That requirement tells you how much room the design has left. It is the tightest one
+over every point that the panel checked, so the sentence also names its end of the operating range,
+for example `at CM_dc = 1.35 V`. When the design point is feasible and a requirement fails at a
+corner, the sentence names that requirement. The sentence does not name a physical limit there. Over several conditions, the sentence gives the count of the compliant
+corners instead.
 
 If a corner is undetermined, the sentence names the corner and gives its reason, because one open
 corner leaves the result unknown. Only the first line shows. The other lines open from `why`, so the
@@ -377,6 +381,84 @@ Four tabs divide the rest of the panel:
 
 Each tab label shows the state of its tab after a dot, for example "Sweep · input CM" or
 "Details · 6 notes". So you can see what a hidden tab holds without opening it.
+
+### A length found from the requirements
+
+You can give a channel length to a search. It finds the length nearest the end that you prefer at
+which every hard requirement passes ([its rules](sheet-format.md#a-length-found-from-the-requirements-prefer)).
+The screen says `find` and `found`, because the app already has a view called Picker.
+
+**One list sets who chooses the length.** Each length has a list beside its value with `typed`,
+`shortest` and `longest` (`.sprefer` in `SheetPanel.svelte`). A choice of `shortest` or `longest`
+starts the search, and the sheet keeps the length that you typed. When you choose `typed` again, the
+number on the screen stays and becomes yours to edit.
+
+**A bar takes the place of the slider** (`LengthBar.svelte`). Its scale is logarithmic, because a
+table stores short lengths closer together. Each mark has one meaning:
+
+- The clear part is what the requirements allow, and the grey part is what they remove.
+- The hatched part was not tried.
+- A bracket is a limit, and its open side is what the requirement allows.
+- The diamond is the found length.
+- The arrow at one end shows the end that you prefer.
+
+**The line under the bar names the requirement that sets the length** (`.sfound`), for example
+`gain sets it`. Over several conditions it also names the condition. After a search that an edit
+started, it gives the earlier length, for example `was 500 nm`. In the checks table, that requirement
+says `sets L of ld` (`.rsets`). Only a requirement of the sheet itself has a row that can say so. The
+saturation of a transistor in a block has none, so only the line under the bar names it. A found length on its limit takes no warning colour, because the
+preferred end puts it there. A found length shows every digit that it has, because the drawing grid
+can need a fourth or fifth one.
+
+When a typed range sets the length, the line reads `your range sets it`. When the table ends first,
+it reads `no requirement limits it`.
+
+**The reasons open from `why`** (`LengthWhy.svelte`). They are a large bar that names each limit, the
+sentences of the result, and a table. The table gives what each requirement allows and its margin at
+both ends of the range. So you can see when a different choice is the cure. The sentences never say
+that a length is the shortest possible, because the search does not try every length. The two fields
+of the range are here. They are empty until you type a limit, and they show the ends of the table in
+grey.
+
+**The search starts by itself**, because one change must take one click (`lengthSearch.svelte.ts`).
+It starts when you finish an edit, and when the tables or the checked conditions change. A drag of a
+slider starts it on release. A new edit cancels the running search. A sheet that you open starts no
+search while its stored length belongs to its inputs.
+
+**While the search runs, no number looks like the answer:**
+
+- The numbers at the earlier length stay on the screen in grey, with no pass or fail mark
+  (`.waiting`). The verdict reads `not calculated`.
+- The sentence under the head row says what is being found, and at which length the numbers are.
+- The length stands in a dashed box, with `finding · 6 tried · stop` under it.
+- The SPICE export and Copy results refuse, and give that reason.
+- `stop`, `find again` and `why` are one button whose word changes, so the keyboard focus stays on it.
+- The found length and the verdict come first. The limit on the other side follows, and that part of
+  the bar is hatched until then.
+
+After `stop`, the line reads `out of date · find again`. The verdict is then the one at the length on
+the screen, and the sentence under the head row says that this length is out of date. The SPICE
+export refuses, and tells you to find the length again or to choose `typed`.
+
+**A chart says at which found length it is.** A sweep, a map and the sensitivities keep the found
+length, because a search at each point takes seconds. An edit finds it again, so the design after the
+edit can differ from the chart. A line above the chart gives the length and says so
+(`[data-kept-lengths]`). The first sentence of the result starts with it, for example `With L of ld at
+345 nm, the sheet is feasible for …`. A sweep or a map of the length itself has neither, because it
+keeps no length.
+
+**Two lengths have an order.** Their lines read `1st · gain sets it` and `2nd · gain sets it`. The open
+reasons let you change the order, and the length that a later one has while an earlier one is found.
+When no length is found, the reasons name the typed length of each later one, and the fix offers to
+start it at a different length. They never say that one works, because none was tried.
+While the first search runs, the line of the second says what it waits for.
+
+**When no length passes, the value reads `none` and the verdict is undetermined.** A length that waits
+for one that was not found reads `—`, because no search ran for it. For a conflict, the bar shows the
+two limits with a dashed gap between them, and the verdict sentence names both requirements. Each
+value that needs the length says `Not calculated, because no L of ld was found.`
+
+In a bar narrower than 400 px, the labels give only the lengths, and the table names the requirements.
 
 ### Corners
 

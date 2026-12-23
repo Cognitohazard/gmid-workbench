@@ -227,12 +227,12 @@ describe('one change in the netlist of the two-stage OTA', () => {
     expect(isSameCircuit(cl)).toBe(true);
   });
 
-  it('a capacitor that only the netlist has: a difference where the sheet states capacitors', () => {
+  it('a capacitor that only the netlist has: a difference where the sheet states such parts', () => {
     const line = plus('Cx mir 0 1p');
     expect(change(line).extra).toEqual([{ side: 'netlist', part: 'Cx', difference: true }]);
     const bare = load('multistage/two-stage-miller-ota.json', (d) => {
       const all = d as { elements?: NetlistElement[] };
-      all.elements = all.elements?.filter((e) => e.kind !== 'C');
+      all.elements = all.elements?.filter((e) => !['R', 'C'].includes(e.kind));
     });
     const r = compare(bare, edited(twoStageText(bare), line));
     expect(r.extra).toEqual([{ side: 'netlist', part: 'Cx', difference: false }]);
