@@ -59,10 +59,10 @@ export type Step =
   /** A param that nothing calculates: a typed value, or one the engine searches for. */
   | { readonly kind: 'param'; readonly cell: number; readonly level: string; readonly name: string }
   /** A param that an expression gives (what the parent sets, or a solved relation that is an
-   *  assignment), or an equation. */
+   *  assignment), an equation, or the voltage of a node. */
   | {
       readonly kind: 'expression';
-      readonly of: 'param' | 'equation';
+      readonly of: 'param' | 'equation' | 'node';
       readonly cell: number;
       readonly level: string;
       readonly name: string;
@@ -206,7 +206,7 @@ function makeOrder({ graph, levels }: Circuit): Order {
       const u = kind.get(id)!;
       steps.set(id, {
         kind: 'expression',
-        of: u.kind === 'equation' ? 'equation' : 'param',
+        of: u.kind as 'param' | 'equation' | 'node',
         cell: place(id),
         level: u.level,
         name: u.name.slice(u.level.length),
@@ -463,6 +463,18 @@ export function valuesAt(pass: Pass, path: string): Readonly<Record<string, numb
   return out;
 }
 
+/** The numbers that an expression of a transistor's line reads. A name there is a value of the sheet
+ *  before it is a quantity of the transistor, as where the transistor is sized. */
+export function statedAt(pass: Pass, path: string, src: string): Record<string, number> {
+  const names = pass.of.circuit.tree.meanings(src, path, false);
+  return Object.fromEntries(
+    [...names].flatMap(([n, m]) => {
+      const v = meant(pass, m);
+      return v === undefined ? [] : [[n, v]];
+    }),
+  );
+}
+
 /** The number that a name stands for. */
 function meant({ of, values, sized, points }: Pass, m: NameMeaning): number | undefined {
   const { kind, name } = m;
@@ -581,7 +593,7 @@ export class Calculation {
 
   private withholds(step: { readonly of: string; level: string; name: string }): boolean {
     const { withheld } = this.held;
-    return withheld?.has(`${step.of === 'param' ? 'p' : 'e'}:${step.level}${step.name}`) === true;
+    return withheld?.has(`${step.of[0]}:${step.level}${step.name}`) === true;
   }
 
   /** What a loop reads of a quantity that a transistor's line states: the stated number. A property
@@ -623,6 +635,7 @@ export class Calculation {
       table,
       stated,
       bySimplification,
+      wired: step.states.has('vsb'),
       ...(names ? { columns: names.columns } : {}),
       ...(perturb?.level === step.level
         ? { perturb: { key: perturb.key, factor: perturb.factor } }

@@ -18,7 +18,6 @@ import { BINDABLE } from '../device';
 import { quantityText } from './quantity';
 import {
   blockPath,
-  constrained,
   deviceName,
   holdAsConstraint,
   holds,
@@ -36,6 +35,7 @@ import {
   mapMembers,
   ownLine,
   placeOf,
+  solvedRelation,
   type LinedSheet,
   type Statement,
   type Member,
@@ -254,8 +254,9 @@ export function idealBiasWarnings(doc: LinedSheet): QAWarning[] {
   const out: QAWarning[] = [];
   const visit = (d: LinedSheet, path: string[]): void => {
     for (const p of Array.isArray(d.params) ? d.params : []) {
-      if (!constrained(p) || p.designConstraint.held !== true) continue;
-      const { lhs, rhs } = p.designConstraint;
+      const said = solvedRelation(p);
+      if (said?.field !== 'hold') continue;
+      const { lhs, rhs } = said;
       const device = idealBiasOf(d, { ...p, hold: lhs });
       if (!device) continue;
       const v = Number(rhs);

@@ -1807,7 +1807,7 @@ function structureLines(p: StructureFinding): Line[] {
   // The loop's statements, on a line of their own: what closes it, and why no search can help.
   const how =
     p.why === 'wiring'
-      ? [t`${read} close the loop, and none of them reads a value the engine solves.`]
+      ? [t`${read} close the loop, and no value that the tool solves can make them agree.`]
       : [];
   return [what, ...how, advice(structureFix(p))];
 }
@@ -2447,16 +2447,25 @@ function outsideTableText(d: OutsideTableData, ref?: ItemRef): Line[] {
   const own = d.device === '' || d.device === 'givens';
   const part = path.length && own ? partName(path.join('.')) : partName(d.device);
   const past = pastEnd(d);
+  const setter = setterText(d, path);
   return [
     past
       ? t`${part} asks for a ${w.one} ${past.by} ${past.side} the ${past.end} end of the table.`
       : t`${part} asks for a ${w.one} of ${askedText(d)}.`,
     t`The table holds ${w.many} ${spanText(lo, hi, w.unit)}.`,
-    ...(d.setBy
-      ? [advice(t`Change ${inBlock(d.setBy, path)}, or load a table that holds this ${w.one}.`)]
-      : []),
+    ...(setter ? [advice(t`Change ${setter}, or load a table that holds this ${w.one}.`)] : []),
   ];
 }
+
+/** What to change where a part is read beyond its table: the value that sets the reading, or the
+ *  voltages of the nodes that do. */
+const setterText = (d: OutsideTableData, path: readonly string[]): Line | undefined =>
+  d.setBy
+    ? inBlock(d.setBy, path)
+    : d.nodes?.reduce<Line>(
+        (said, w, i) => t`${said}${i ? ' or' : 'the voltage'} of node ${nm(w)}`,
+        [],
+      );
 
 /** What a check requires, by its operator; an operator no entry lists is quoted as written. */
 export const requires = (op: string): Line =>
@@ -2796,8 +2805,9 @@ function outsideFix(d: OutsideTableData, ref?: ItemRef): Line {
   const part = path.length && own ? partName(path.join('.')) : partName(d.device);
   const past = pastEnd(d);
   const holds = past ? `a ${w.one} ${past.side} ${past.at}` : `a ${w.one} of ${askedText(d)}`;
-  return d.setBy
-    ? t`Change ${inBlock(d.setBy, path)}, or load a table of ${part} that holds ${holds}.`
+  const setter = setterText(d, path);
+  return setter
+    ? t`Change ${setter}, or load a table of ${part} that holds ${holds}.`
     : t`Load a table of ${part} that holds ${holds}.`;
 }
 

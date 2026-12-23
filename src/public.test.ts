@@ -110,7 +110,7 @@ const CALLS: Record<string, () => unknown> = {
   // These take the sheet after another argument.
   differenceTexts: () => core.differenceTexts(compared, doc),
   inWordsOfCause: () => core.inWordsOfCause(res.warnings[0], doc),
-  runCaveats: () => core.runCaveats(res, doc),
+  runCaveats: () => core.runCaveats(res),
   sameStructure: () => core.sameStructure(core.cloneDoc(doc), doc),
   structureOrigin: () => core.structureOrigin(doc),
   withVerdict: () => core.withVerdict(res.items, doc),

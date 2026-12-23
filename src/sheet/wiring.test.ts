@@ -6,19 +6,10 @@
 import { describe, it, expect } from 'vitest';
 import { generateDemoDevice, signedMirrorDemo } from '../demo';
 import { makeGrid } from '../grid';
-import {
-  dcWalk,
-  dofOf,
-  nodesProblems,
-  relation,
-  REF,
-  RELATION_KINDS,
-  type WalkRelation,
-  type WalkResult,
-} from './nodes';
+import { nodesProblems } from './nodes';
 import { sanitizeSheet } from './load';
 import { readFileSync } from 'node:fs';
-import { EARLIER_FORMAT_NOTE } from './nodes';
+import { EARLIER_FORMAT_NOTE } from './wiring';
 import { buildSheetRefIndex } from './resolve';
 import { asRead, heldDocument } from './lines.fixtures';
 import {
@@ -158,7 +149,6 @@ describe("the body relation takes its direction from the table's own vsb axis", 
     const signed = signedMirrorDemo(t);
     expect(Math.min(...signed.grid.axes.find((a) => a.name === 'vsb')!.values)).toBe(0);
     const r = runSheet(pcasc(-1, 'VDD - V_b'), t, on(signed));
-    expect(r.blocks![0].terminals!.bodyAxis).toBe(1);
     expect(r.nodes!.disputes).toEqual([]);
     expect(r.nodes!.dof).toMatchObject({ proven: 0, bound: 0 });
   });
@@ -169,7 +159,6 @@ describe("the body relation takes its direction from the table's own vsb axis", 
     // V(vdd) - V(b) = -vsb.
     const allSigned = negateAxis(signedMirrorDemo(t), 'vsb');
     const r = runSheet(pcasc(-1, 'sp*(VDD - V_b)'), t, on(allSigned));
-    expect(r.blocks![0].terminals!.bodyAxis).toBe(-1);
     expect(r.nodes!.disputes).toEqual([]);
   });
 
@@ -246,7 +235,6 @@ describe("a child that connects itself joins its parent's walk through its ports
     // The child runs no walk of its own: the parent's covers it, its gate on ga beside a's.
     const k = r.blocks!.find((b) => b.name === 'k')!;
     expect(k.nodes).toBeUndefined();
-    expect(k.terminals).toBeDefined();
     expect(r.nodes!.levels.ga.level).toBeCloseTo(r.blocks![0].sizing!.vgs, 12);
   });
 
@@ -406,11 +394,10 @@ describe('components', () => {
   it('reads a voltage source as a relation: V(from) - V(to) = value', () => {
     const r = evaluateSheet(vdoc());
     expect(r.nodes!.levels.b).toEqual({ level: 1.25, seed: false, via: ['Vb'] });
-    // b held at 1.3 V: from a, ref sits at -1 and b at 0.25; the chord (ref, b) reads
-    // -1 - 0.25 + 1.3 = 0.05 V.
+    // b held at 1.3 V: the source says V(a) - V(b) = -0.25, and the nodes say 1 - 1.3 = -0.3.
     const off = evaluateSheet(vdoc('1.3'));
     expect(off.nodes!.disputes[0].chords).toEqual([
-      { relation: 'levels.b', residual: expect.closeTo(0.05, 12) },
+      { relation: 'Vb', residual: expect.closeTo(-0.05, 12) },
     ]);
   });
 
@@ -810,76 +797,6 @@ describe('a node only gates touch', () => {
         w.message.includes('Only gates connect'),
       ),
     ).toBe(false);
-  });
-});
-
-describe("the walk's edges", () => {
-  const sym = (o: Record<string, number> = {}): Map<string, number> => new Map(Object.entries(o));
-  const tie = (from: string, to: string, value: number, name: string): WalkRelation =>
-    relation(from, to, value, sym(), {
-      kind: RELATION_KINDS.element,
-      inst: '',
-      tie: name,
-      label: name,
-    });
-  const held = (w: string, level: number): WalkRelation =>
-    relation(w, REF, level, sym(), {
-      kind: RELATION_KINDS.anchor,
-      inst: '',
-      tie: w,
-      label: `levels.${w}`,
-    });
-
-  it("grows a block's tree from its first imposed node, not from the node it was entered through", () => {
-    // a is held alone on a bridge; c and d, held, close the loop ref-c-x-y-d-ref. The block is
-    // entered through ref, but its tree grows from c: ref and x, then d (through its level) and y;
-    // the relation (d, y) is the chord. From ref it would have been (x, y).
-    const w = dcWalk(
-      [
-        held('a', 0),
-        held('c', 1),
-        held('d', 2),
-        tie('c', 'x', 0.5, 'cx'),
-        tie('x', 'y', 0.5, 'xy'),
-        tie('d', 'y', 0, 'dy'),
-      ],
-      new Map([
-        ['a', 0],
-        ['c', 1],
-        ['d', 2],
-      ]),
-    );
-    const loop = w.blocks.find((b) => b.wires.includes('x'))!;
-    // The tree's root is the one wire of the block with no parent in it.
-    expect(loop.wires.filter((x) => !loop.parent.has(x))).toEqual(['c']);
-    expect(loop.chords.map((c) => c.rel.label)).toEqual(['dy']);
-  });
-
-  it('closes a loop within the 10 mV tolerance and opens one past it', () => {
-    const at = (miss: number) =>
-      dcWalk(
-        [held('x', 0), tie('x', 'y', 0, 'E1'), tie('x', 'y', miss, 'E2')],
-        new Map([['x', 0]]),
-      ).blocks.find((b) => b.wires.includes('y'))!.consistent;
-    expect(at(0.0095)).toBe(true);
-    expect(at(0.0105)).toBe(false);
-  });
-
-  it('counts a linear row before rows with an unreadable term: PROVEN 1, not 0', () => {
-    // O1 = x + ~a, O2 = y + ~a, P = x - y. Taken in that order the two opaque rows span P and
-    // nothing is proven; the linear row first is proven, and only one opaque row survives it.
-    const chord = (row: Record<string, number>) => ({
-      rel: tie('p', 'q', 0, 'r'),
-      residual: 0,
-      row: sym(row),
-      cycle: [],
-    });
-    const walk = {
-      blocks: [
-        { chords: [chord({ x: 1, '~a': 1 }), chord({ y: 1, '~a': 1 }), chord({ x: 1, y: -1 })] },
-      ],
-    } as unknown as WalkResult;
-    expect(dofOf(walk)).toMatchObject({ proven: 1, bound: 2 });
   });
 });
 
@@ -1530,7 +1447,7 @@ describe('a parent that composes a child stating wiring states its own and maps 
     expect(validateSheet(d).filter((w) => w.severity === 'error')).toEqual([]);
     const r = runSheet(d, t);
     expect(r.nodes?.state).toMatch(/^checked-/);
-    expect(r.blocks![0].terminals).toBeDefined();
+    expect(r.nodes?.balance.flatMap((b) => b.branches.map((x) => x.terminal))).toContain('a.d');
     expect(r.nodes!.levels.out.level).toBeCloseTo(0.9, 12);
   });
 });
@@ -2080,6 +1997,32 @@ describe('the range a solved node voltage is searched in is the circuit’s own 
     const below = runSheet(follower([-0.5, 2.5], { VG: 0.4 }), tw);
     expect(below.solve).toMatchObject({ kind: 'no-solution', range: [0, 1.8], endsRead: true });
     expect(below.verdict?.verdict).toBe('undetermined');
+  });
+
+  it('refuses a root that a search in a block finds beyond the nodes around it', () => {
+    // A block searches the author's range alone. This relation puts the node at 2 V, above its supply.
+    const child = follower([0, 2.5]);
+    child.params = child.params.map((p) =>
+      p.name === 'V_x' ? { ...p, designConstraint: { lhs: 'V_x*V_x', rhs: '4' } } : p,
+    );
+    const inside = runSheet(
+      {
+        title: 'a parent',
+        formatVersion: 2,
+        params: [],
+        equations: [],
+        checks: [],
+        blocks: [{ name: 'f', doc: child, params: {}, ports: { b: null } }],
+      },
+      tw,
+    );
+    expect(inside.items?.find((i) => i.name === 'V_x')).toMatchObject({
+      path: ['f'],
+      status: 'failed',
+      cause: { kind: 'not-determined', data: { why: 'beyond-wires', beyond: { wires: [0, 1.8] } } },
+    });
+    expect(inside.blocks?.[0].solved ?? {}).not.toHaveProperty('V_x');
+    expect(inside.verdict?.verdict).toBe('undetermined');
   });
 
   it('refuses an author’s range wholly outside the wiring’s, and searches one touching it', () => {

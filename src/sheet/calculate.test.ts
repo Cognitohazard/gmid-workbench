@@ -381,4 +381,40 @@ describe('a calculated value that the circuit does not allow', () => {
     // The load does not read the output, so its voltage is known.
     expect(res.values.load__vgs).toBeGreaterThan(0.5);
   });
+
+  it('is held to that range inside a block as at the top', () => {
+    for (const [file, node] of [
+      ['stages/cs-amp-diode-load.json', 'V_out'],
+      ['otas/current-mirror-ota.json', 'V_nmir'],
+      ['otas/folded-cascode-ota.json', 'V_bp'],
+    ]) {
+      const child = sheet(file);
+      const supply = { name: 'VDD', value: 0.5, unit: 'V', class: 'independent' as const };
+      const parent: SheetDoc = {
+        title: 'the sheet as a block',
+        formatVersion: 2,
+        params: [supply],
+        equations: [],
+        checks: [],
+        blocks: [
+          {
+            name: 'amp',
+            doc: child,
+            params: { VDD: 'VDD' },
+            ports: Object.fromEntries((child.ports as string[]).map((p) => [p, null])),
+          },
+        ],
+      };
+      const inside = runSheet(parent, table, undefined, REFS);
+      const top = runSheet(withParams(child, { VDD: 0.5 }), table, undefined, REFS);
+      const item = itemOf(inside, node, ['amp']);
+      const cause = item?.status === 'failed' ? item.cause : undefined;
+      expect(cause, file).toMatchObject({
+        data: { why: 'beyond-wires', beyond: { wires: [0, 0.5] } },
+      });
+      expect(itemOf(top, node), file).toMatchObject({ status: 'failed', cause });
+      expect(inside.blocks?.[0].solved ?? {}, file).not.toHaveProperty(node);
+      expect(inside.verdict?.verdict, file).toBe('undetermined');
+    }
+  });
 });
