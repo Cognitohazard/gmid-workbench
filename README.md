@@ -6,11 +6,11 @@ gm/ID Workbench calculates an analog design from hand-analysis equations and sim
 
 Much of analog design can already be done with hand equations. They fall short only because simple hand models of a transistor do not match modern processes. Here, each equation stays in its general form, with quantities such as gm, gds and capacitance. The tables give the values of these quantities at each operating point, and the designer decides what each equation includes.
 
-**Iteration is fast, because the tool does the repeated work.** Much of the design time goes to a manual loop of calculating sizes, running a simulation, waiting for it and nudging a size. Here, the designer writes the calculation once, as equations. One click then sizes the whole circuit again for a new spec, gm/ID, supply voltage or process. A finished design is therefore a starting point for the next one. Simulation is only the final confirmation.
+**Fast iteration.** Much of the design time goes to a manual loop of calculating sizes, running a simulation, waiting for it and nudging a size. Here, the designer writes the calculation once, as equations. One click then sizes the whole circuit again for a new spec, gm/ID, supply voltage or process. A finished design is therefore a starting point for the next one. Simulation is only the final confirmation.
 
-**The results are close to simulation, because the device data comes from the simulator.** The tables hold the gm, gds, capacitance and noise that the simulator calculates for each transistor. An equation therefore uses the same numbers as a simulation. The remaining difference comes mainly from terms that the equation leaves out, and the designer can add them. On sky130, a folded-cascode OTA with 16 transistors agrees with ngspice [within 3 %](tools/verify/README.md).
+**Accuracy close to simulation.** The tables hold the gm, gds, capacitance and noise that the simulator calculates for each transistor. An equation therefore uses the same numbers as a simulation. On sky130, a folded-cascode OTA with 16 transistors agrees with ngspice [within 1 %](tools/verify/README.md) in gain, bandwidth and thermal noise.
 
-**The sizes are calculated from the targets, as in a hand analysis.** For example, the gain-bandwidth product sets gm, gm and gm/ID set the current, and the table gives the width. The tool does not try random sizes and keep the best one, as many optimizers do. A check first confirms that the targets and choices fully determine the design, so each size traces back to a decision of the designer. A design can contain smaller designs, which makes a library of analog blocks possible.
+**Sizes calculated from the targets.** The calculation follows a hand analysis. For example, the gain-bandwidth product sets gm, gm and gm/ID set the current, and the table gives the width. The tool does not try random sizes and keep the best one, as many optimizers do. A check first confirms that the targets and choices fully determine the design, so each size traces back to a decision of the designer. A design can contain smaller designs, which makes a library of analog blocks possible.
 
 The same equations and tables make four more features possible:
 
@@ -25,13 +25,13 @@ The same equations and tables make four more features possible:
 
 **Open choices.** A sheet can state a target, such as a gain, while a length or a gm/ID is still open. An open choice can have a preferred end, for example the shortest length. The tool then picks the value nearest to that end that meets every critical requirement, and it names the requirement that sets the value.
 
-**Performance limits.** The proof of a limit uses only the equations of the sheet and the tables. For a target beyond the limit, the result names the range that sets it. The designer can also name a goal, such as the smallest total area. The result then gives the best design found beside the proved limit.
+**Performance limits.** Each circuit has limits that no choice of sizes can exceed. The tool proves a limit from the equations of the sheet and the tables, and the result names the range that sets it. The designer can also name a goal, such as the smallest total area. The result then gives the best design found beside the proved limit.
 
-**Degrees of freedom.** Before the calculation, the tool proves from the structure of the sheet that each degree of freedom is set exactly once. A value, a relation or a named search can set it. If a part of the sheet has a problem, everything that depends on it is withheld. The result names the problem and its fix.
+**Degrees of freedom.** Kirchhoff's laws and the device tables leave the designer at least two free choices for each transistor, such as its gm/ID and its length. A value, an equation or a named search can set each one. Before the calculation, the tool proves from the structure of the sheet that each is set exactly once. If a part of the sheet has a problem, everything that depends on it is withheld. The result names the problem and its fix.
 
 **From targets to sizes.** Suppose an amplifier needs a gain-bandwidth product of 10 MHz into a 2 pF load. The equation `gm = 2*pi*GBW*CL` gives a gm of 126 µS. At a gm/ID of 12 S/A, the transistor carries 10.5 µA. The table gives the current density at that gm/ID and length, and the width follows. A larger design is a longer chain of the same steps.
 
-**Values that depend on themselves.** The tail voltage of a differential pair sets the `vsb` and the `vds` of the pair. These set its `vgs`, which in turn sets the tail voltage, so no explicit formula gives it. The tool finds such a value with a bracketed search between the voltages of the neighbouring nodes. The search uses no starting guess, because a guess causes these problems:
+**Operating point.** The circuit sets some of its voltages by itself. For example, the tail node of a differential pair settles at the voltage where the pair carries the whole tail current. While the other nodes stay at their voltages, the current into a node rises or falls steadily with the voltage of that node. So no more than one voltage balances the currents, and it lies between the voltages of the neighbouring nodes. The tool runs a bracketed search between those two bounds, so it needs no starting guess. A guess causes these problems:
 
 - **Convergence.** A solver that starts from a guess, such as the Newton-Raphson method in SPICE, follows the local slope. A kink in the table data or a device that leaves saturation can make it jump, cycle or stall. A bracketed search needs only a continuous relation and a sign change between the bounds.
 - **Proof.** A failed solve cannot tell a bad guess from a circuit with no solution. A bracketed search finds the root, proves from a monotonic relation that none exists, or gives the reason why the result is undetermined.
@@ -42,7 +42,7 @@ The same equations and tables make four more features possible:
 
 The last two effects are minor. They remain here only where a circuit has two valid states, such as a latch.
 
-The points on convergence and proof hold for one value, or for two values that depend on each other. Three or more such values are found by repeated searches, one value at a time. The searches start from a declared simplified circuit, or from the middle of each range. If the values do not settle, the verdict is undetermined. If there is more than one solution, the start decides which one is found.
+The points on convergence and proof hold for one unknown, or for two that depend on each other. Three or more unknowns that depend on one another are found by repeated searches, one at a time. The searches start from a declared simplified circuit, or from the middle of each range. If they do not settle, the verdict is undetermined. If there is more than one solution, the start decides which one is found.
 
 **Verdicts.** The designer marks each target as critical or advisory, and a physical limit such as saturation is always critical. A missed advisory target is named beside the verdict and does not change it. Each evaluation ends in one of five verdicts:
 
@@ -54,7 +54,7 @@ The points on convergence and proof hold for one value, or for two values that d
 
 **Iteration.** The tool evaluates the whole design again after each change, and the same sheet and tables always give the same design. A sweep of one choice or a map of two shows where the design is feasible. A sensitivity table shows which choice moves the tightest spec most.
 
-**Design across corners.** The corners are the loaded process corners and temperatures, and each end of the operating range, such as a supply limit. The result gives the worst-case margin of each spec and the corner where it occurs. It shows how far each choice can move before a spec fails at a corner. It also gives the one-sigma spread of each result from random mismatch.
+**Design across corners.** One set of sizes has to meet the specs at each loaded process corner and temperature, and at each end of the operating range. The result gives the worst-case margin of each spec and the corner where it occurs. It shows how far each choice can move before a spec fails at a corner. It also gives the one-sigma spread of each result from random mismatch.
 
 **Reusable blocks.** A differential pair and a current mirror are blocks of an op amp, and the op amp is a block of a larger design. The table of a characterized block is calculated from the tables of its transistors, with no new simulation. The sizes inside the block stay visible.
 
