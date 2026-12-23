@@ -237,10 +237,10 @@ test('a feasible headline names each corner that gave no answer, and why', async
   await expect(sp.locator('[data-compliance]')).toContainText('1 undetermined');
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'feasible');
   const lead = sp.locator('[data-verdict-sentence] .slead');
-  // The clause names the tightest of the Requirements group — the offset, though a physical limit
-  // (the common mode, +10 %) is nearer its own — in the designer's form, the label not opening it.
+  // The line names the tightest of the Requirements group, the offset, though a physical limit
+  // (the common mode, +10 %) is nearer its own.
   await expect(lead).toContainText(
-    /^Feasible at tt: every requirement holds at the design point; the tightest critical one is offset, 16\.16\u00a0mV against at most 20\u00a0mV, margin \+19\u00a0%\./,
+    /^\s*Feasible at tt\s+tightest offset \+19\u00a0%\s+least headroom \w+\s+\d+\u00a0mV/,
   );
   const tight = lead.locator('[data-tightest]');
   await expect(tight.locator('[data-ref="requirement::offset-spec"]')).toHaveText('offset');
@@ -380,7 +380,7 @@ test('sheet panel: the critical box decides what a miss does, and stays after a 
   await box.uncheck();
   await expect(badge).toHaveAttribute('data-verdict', 'feasible');
   await expect(sentence).toContainText(
-    /^\s*Feasible at tt, but GBW misses its advisory target: [\d.]+\u00a0MHz against at least 100\u00a0MHz\./,
+    /^\s*Feasible at tt\s+✗ GBW [\d.]+\u00a0MHz \/ 100\u00a0MHz, advisory\s*$/,
   );
   await expect(row).not.toHaveClass(/hl/);
   const missed = await sentence.innerText();
@@ -399,20 +399,22 @@ test('sheet panel: the critical box decides what a miss does, and stays after a 
   await expect(box).toBeChecked();
   await expect(badge).toHaveAttribute('data-verdict', 'non-compliant');
   await expect(sentence).toContainText(
-    /^\s*Non-compliant at tt: GBW [\d.]+\u00a0MHz against at least/,
+    /^\s*Non-compliant at tt\s+✗ GBW [\d.]+\u00a0MHz \/ 100\u00a0MHz −\d+\u00a0%/,
   );
   await expect(row).toHaveClass(/hl/);
 
-  // Two missed advisory targets are counted. A miss at the design point is named with its values,
-  // and one at an end of the operating range with that end.
+  // Of two missed advisory targets, the line names the one missed at the design point, and the
+  // count opens the row of the other.
   await box.uncheck();
   await sp.locator('[data-critical="input-sat-margin"]').uncheck();
   const hi = sp.locator('.svar[data-param="CM_hi"] .num');
   await hi.fill('1.35');
   await hi.press('Enter');
   await expect(sentence).toContainText(
-    /^\s*Feasible at tt, but 2 advisory targets are missed: GBW, [\d.]+\u00a0MHz against at least 100\u00a0MHz, and input headroom at CM_dc\u00a0=\u00a01\.35\u00a0V\./,
+    /^\s*Feasible at tt\s+✗ GBW [\d.]+\u00a0MHz \/ 100\u00a0MHz, advisory\s+1 more\s*$/,
   );
+  await sentence.locator('[data-more-missed]').click();
+  await expect(sp.locator('[data-item="requirement::input-sat-margin"]')).toHaveClass(/sflash/);
 });
 
 test('sheet panel at 400 px: the critical box stands at the right end of the name, and works', async ({
@@ -448,7 +450,7 @@ test('sheet panel at 400 px: the critical box stands at the right end of the nam
   expect(wide[0]).toBeLessThanOrEqual(wide[1]);
 });
 
-test('a sized design that complies with a corner open says its requirements hold with its design values', async ({
+test('a sized design that complies with a corner open gives its values and names the open corner', async ({
   page,
 }) => {
   await page.goto('/');
@@ -483,11 +485,10 @@ test('a sized design that complies with a corner open says its requirements hold
     'ss · −40\u00a0°C, with the hardware sized at tt',
   );
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'compliant');
-  // The sized design is not the design point it was sized at: its requirements hold with its
-  // design values, and the open corner is said apart.
+  // The line names the condition and where the hardware was sized, and says the open corner apart.
   const lead = sp.locator('[data-verdict-sentence] .slead');
   await expect(lead).toContainText(
-    /^Compliant at ss\u00a0·\u00a0−40\u00a0°C, with the hardware sized at tt: every requirement holds with its design values\./,
+    /^\s*Compliant at ss, −40\u00a0°C, with the hardware sized at tt\s+tightest \w+ \+\d+\u00a0%/,
   );
   await expect(lead).not.toContainText('design point');
   await expect(lead.locator('[data-open-corner]')).toHaveText(

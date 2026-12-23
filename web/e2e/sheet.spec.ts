@@ -490,7 +490,7 @@ test('design sheet: a missed advisory requirement is marked as a miss, and only 
   await expect(badge).toHaveAttribute('data-verdict', 'feasible');
   await expect(gbw).toHaveClass(/st-fail/);
   await expect(sp.locator('[data-verdict-sentence]')).toContainText(
-    /^\s*Feasible at tt, but .+ misses its advisory target: .+ against at least .+\.\s*$/,
+    /^\s*Feasible at tt\s+✗ GBW [\d.]+\u00a0MHz \/ 10\u00a0MHz, advisory\s*$/,
   );
 
   // As a critical requirement, the same miss decides the verdict. The row keeps its place.
@@ -669,7 +669,7 @@ test('design sheet: library topologies load from the grouped picker and evaluate
   // A non-compliant verdict names the failed requirement under the badge.
   const badge = sp.locator('.shead [data-feasibility]');
   if ((await badge.getAttribute('data-verdict')) === 'non-compliant')
-    await expect(sp.locator('[data-verdict-reason]')).toContainText(' against ');
+    await expect(sp.locator('[data-verdict-sentence] [data-missed]')).toContainText('✗');
 
   expect(errors).toEqual([]);
 });
@@ -1631,7 +1631,7 @@ test('operating range: chips report each range end; an end the solve cannot reac
   );
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'non-compliant');
   await expect(sp.locator('[data-verdict-reason]')).toContainText(
-    /offset [\d.]+\u00a0mV against at most 10\u00a0mV/,
+    /✗ offset [\d.]+\u00a0mV \/ 10\u00a0mV −\d+\u00a0%/,
   );
   await expect(chips.nth(0)).toHaveAttribute('data-verdict', 'non-compliant');
   await expect(chips.nth(1)).toHaveAttribute('data-verdict', 'non-compliant');
@@ -2797,7 +2797,7 @@ test('design sheet: a sweep across the end of the table says where the table end
   await canvas.hover({ position: { x: 3, y: box.height / 2 } });
   await expect(canvas).toHaveAttribute(
     'title',
-    /^VD = [^\n]+: feasible, \S+ limits at [+−-]?\d+\u00a0%/,
+    /^VD = [^\n]+: feasible, saturation limits at \+\d+\u00a0mV/,
   );
 
   expect(errors).toEqual([]);
@@ -2902,7 +2902,7 @@ test('design sheet: each device’s operating point, the current at each imposed
   await sheetTab(sp, 'design');
   const search = sp.locator('[data-search="V_tail"]');
   await expect(search).toContainText(
-    /^solved · searched .* to .*: between gnd and \S+, your range .* first/,
+    /^searched .* to .*: between gnd and \S+, your range .* first/,
   );
   await sp.locator('[data-param="V_tail"]').screenshot({ path: `${SCREENS}/search-range.png` });
   await delivered.screenshot({ path: `${SCREENS}/delivered-current.png` });
@@ -3139,7 +3139,7 @@ test('sheet panel: the verdict sentence leads, checks are grouped, and long text
   const sentence = sp.locator('[data-verdict-sentence]');
   // The failing requirement leads in one line, in its label and display unit, with its margin.
   await expect(sentence.locator('.slead')).toContainText(
-    /^Non-compliant at tt: offset [\d.]+\u00a0mV against at most 10\u00a0mV, margin −\d+\u00a0%/,
+    /^\s*Non-compliant at tt\s+✗ offset [\d.]+\u00a0mV \/ 10\u00a0mV −\d+\u00a0%/,
   );
   const order = await sp.evaluate((el) =>
     ['[data-verdict-sentence]', '.stabs', '.sgroup', '.suses'].map(
@@ -3240,7 +3240,7 @@ test('sheet panel: the verdict sentence leads, checks are grouped, and long text
   await vos.locator('.num').press('Enter');
   await expect(vos).toHaveClass(/changed/);
   await expect(sp.locator('[data-feasibility]')).toHaveAttribute('data-verdict', 'feasible');
-  await expect(sentence.locator('.slead')).toContainText(/^Feasible at tt/);
+  await expect(sentence.locator('.slead')).toContainText(/^\s*Feasible at tt/);
 
   // An undetermined verdict leads with its word and the condition once, then the engine's
   // reason, without the engine's own "The verdict is undetermined" lead.

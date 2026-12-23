@@ -3405,7 +3405,6 @@
         : [{ label: 'Inputs', params: typedParams }]),
       {
         label: 'Found',
-        note: 'searched, not typed',
         help: CONTROL_HELP.foundGroup,
         params: foundParams,
       },
@@ -4058,7 +4057,8 @@
           label,
         )}
         {VERDICT_WORDS['not-calculated']}{/if}{#if !first.critical}, advisory{/if}{#if at}{` at ${at}`}{/if}</span
-    >{#if second}{' '}<span class="lv"
+    >
+    {#if second}<span class="lv"
         ><button
           type="button"
           class="iref lab"
@@ -4095,7 +4095,7 @@
   {/if}
 {/snippet}
 {#snippet lineError(within: CheckMarks['within'], id: string)}
-  {#if within}<span class="within" title={CONTROL_HELP.withinTableError} data-within-error={id}
+  {#if within}<span class="within" title={CONTROL_HELP.withinTableError} data-line-within={id}
       >{` ±\u00a0${within.error}`}</span
     >{/if}
 {/snippet}
@@ -4706,7 +4706,8 @@
                   : agg.base
                     ? ` at ${inLine(condText(agg.base))}`
                     : ''}</span
-              >{' '}{@render lineValues()}{:else}<b class="vw {wordClass(v)}"
+              >
+              {@render lineValues()}{:else}<b class="vw {wordClass(v)}"
                 >{capital(VERDICT_WORDS[v ?? 'not-calculated'])}</b
               >{multiLead}.{/if}
             {#if unfoundText}<span class="sl">{capital(unfoundText)}.</span>{/if}
@@ -4728,8 +4729,8 @@
               {#snippet word()}<b class="vw {wordClass(v)}"
                   >{capital(VERDICT_WORDS[v ?? 'not-calculated'])}</b
                 >{/snippet}
-              {#if byValues}<span class="lv">{@render word()}{inLine(verdictStamp)}</span
-                >{' '}{@render lineValues()}
+              {#if byValues}<span class="lv">{@render word()}{inLine(verdictStamp)}</span>
+                {@render lineValues()}
                 {#each lead as l, k (k)}<span class="sl">{@render line(l)}</span
                   >{/each}{:else}{@render word()}{verdictStamp}{#if lead.length}:
                   {#each lead as l, k (k)}<span class="sl">{@render line(l)}</span
@@ -5314,7 +5315,7 @@
                               >{/if}{#if r.region === 'saturation' && noHeadroom.length}<span
                                 class="rsworst"
                                 data-no-headroom
-                                >not calculated for {andWords(
+                                >{VERDICT_WORDS['not-calculated']} for {andWords(
                                   noHeadroom.map((d) => transistor(d.device)),
                                 )}</span
                               >{/if}{#if setsLength.has(r.id)}<span
