@@ -7,6 +7,7 @@ import {
   canon,
   isLinear,
   linearForm,
+  mul,
   normalizeSrc,
   parseExpr,
   rankOf,
@@ -100,6 +101,15 @@ describe('the axis-sign selector shape', () => {
   it('is not a selector distributed over a sum', () => {
     expect(sel(parseExpr('s*VDD - s*V_out')!)).toBeUndefined();
     expect(sel(parseExpr('VDD - V_out')!)).toBeUndefined();
+  });
+});
+
+describe('the product of two forms', () => {
+  it('cancels what is equal, and is not formed past the number of terms allowed', () => {
+    const [a, b] = [form('x + y'), form('x - y')];
+    expect(canon(mul(a, b)!)).toBe('1*x * x + -1*y * y');
+    expect(mul(a, b, 2)).toBeDefined();
+    expect(mul(a, b, 1)).toBeUndefined();
   });
 });
 

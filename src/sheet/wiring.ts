@@ -20,6 +20,7 @@ import {
   isObject,
   sheetScalars,
 } from './types';
+import { currentsAt } from './balances';
 import { statedAt, valuesAt, type Pass } from './calculate';
 import type { Circuit, CircuitLevel } from './circuit';
 import {
@@ -27,6 +28,7 @@ import {
   carriesWiring,
   flatCircuit,
   flattened,
+  portsOf,
   statesWiring,
   type FlatCircuit,
   type FlatDevice,
@@ -34,7 +36,7 @@ import {
 import { axesOf, formsOf, signsOf, sourceOf, valueIn } from './forms';
 import { hasOpaque, linearForm, rankOf, type Poly } from './linear';
 import { blockWires, formatOf, isLine, type LinedSheet, type Member } from './lines';
-import { currentInto, selectorReads } from './nodes';
+import { selectorReads } from './nodes';
 import { percentText, quantityText } from './quantity';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
 import type { Level } from './structure';
@@ -367,50 +369,39 @@ function currentBalance(
   { flat, devices, currentOf, levels, elementOf }: Checked,
   tolRel: number,
 ): { balance: NodesReport['balance']; messages: string[]; notes: string[] } {
+  // A current source carries its value. A resistor carries the difference of its two voltages over its
+  // resistance, or an unknown current where one of them is not known, which leaves both of its nodes
+  // unbalanced. The current of a voltage source is what its nodes need, so it is not in the sum.
   const branchesAt = new Map<string, { terminal: string; current?: number }[]>();
-  const branch = (w: string, terminal: string, current: number | undefined): void => {
-    const list = branchesAt.get(w) ?? [];
-    list.push({ terminal, current });
-    branchesAt.set(w, list);
-  };
-  for (const dev of devices)
-    dev.wires.forEach((n, i) => {
-      const tag = dev.wires.length > 1 ? `[${i}]` : '';
-      const id = currentOf(dev);
-      for (const t of ['d', 's'] as const)
-        branch(
-          n[t],
-          `${dev.name}${tag}.${t}`,
-          id === undefined ? undefined : currentInto(dev.line.polarity, t) * id,
-        );
-    });
-  // Current flows from `from` to `to` inside a component. A current source carries its value. A
-  // resistor carries the difference of its two voltages over its resistance, or an unknown current
-  // where one of them is not known, which leaves both of its nodes unbalanced.
   const unknownAt = new Map<string, string>();
   const sourced = new Set<string>();
-  for (const e of flat.elements) {
-    const { from, to, idle, element, sheet } = e;
-    if (element.kind === 'V') sourced.add(from).add(to);
-    if (idle || (element.kind !== 'R' && element.kind !== 'I')) continue;
-    const name = childPath(sheet.inst, element.name);
-    let current = elementOf(e);
-    if (element.kind === 'R') {
-      const [vf, vt] = [levels[from]?.level, levels[to]?.level];
-      current =
-        current !== undefined && current > 0 && vf !== undefined && vt !== undefined
-          ? (vf - vt) / current
-          : undefined;
-      if (current === undefined)
-        for (const w of [from, to])
-          unknownAt.set(
-            w,
-            `resistor ${name} has an end with no trusted voltage, so its current is unknown`,
-          );
+  const currentIn = (e: FlatCircuit['elements'][number]): number | undefined => {
+    const value = elementOf(e);
+    if (e.element.kind !== 'R') return value;
+    const [vf, vt] = [levels[e.from]?.level, levels[e.to]?.level];
+    return value !== undefined && value > 0 && vf !== undefined && vt !== undefined
+      ? (vf - vt) / value
+      : undefined;
+  };
+  for (const [w, currents] of currentsAt(flat))
+    for (const c of currents) {
+      if ('element' in c && c.element.element.kind === 'V') {
+        sourced.add(w);
+        continue;
+      }
+      const current = 'device' in c ? currentOf(c.device) : currentIn(c.element);
+      if (current === undefined && 'element' in c && c.element.element.kind === 'R')
+        unknownAt.set(
+          w,
+          `resistor ${c.terminal} has an end with no trusted voltage, so its current is unknown`,
+        );
+      const list = branchesAt.get(w) ?? [];
+      list.push({
+        terminal: c.terminal,
+        current: current === undefined ? undefined : c.into * current,
+      });
+      branchesAt.set(w, list);
     }
-    branch(from, name, current === undefined ? undefined : -current);
-    branch(to, name, current);
-  }
   const imposed = new Set([GROUND, ...flat.levels.map((l) => l.wire)]);
   const ports = new Set(portsOf(flat.sheets[0]));
   const balance: NodesReport['balance'] = [];
@@ -475,12 +466,6 @@ function currentBalance(
   }
   return { balance, messages, notes };
 }
-
-/** The ports of a sheet, as the flat circuit names them. */
-const portsOf = ({ doc, rename }: FlatCircuit['sheets'][number]): string[] =>
-  (Array.isArray(doc.ports) ? (doc.ports as unknown[]) : []).flatMap((w) =>
-    typeof w === 'string' ? [rename(w)] : [],
-  );
 
 /** Placements of one sizing share one operating point only where the node voltages show it, every
  *  voltage within `tol` (Settings.closureTol) of the first placement's: the report's verdicts, and
