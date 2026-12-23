@@ -2452,6 +2452,22 @@ describe('aggregateVariantRuns — the worst margin, and where', () => {
     expect(aggregateConditionRuns([refusedAt('tt', 'not-run', 1, 'sized')]).worst).toBeNull();
   });
 
+  it('gives the tightest requirement apart from a tighter physical limit, and where it is', () => {
+    const slow = ran('ss', 'checked', 'complies', 0.3, [end('lo', 'complies', 0.05)]);
+    const spec = { ...hardCheck(0.12, 'gain'), kind: 'spec' as const };
+    const [lo] = slow.result!.rangeEnds!;
+    const checks = [...lo.checks, spec];
+    const rangeEnds = [{ ...lo, checks, items: requirementItems({ checks }) }];
+    const agg = aggregateConditionRuns([
+      ran('tt', 'sized', 'complies', 0.4),
+      { ...slow, result: { ...slow.result!, rangeEnds } },
+    ]);
+    expect(agg.worst).toMatchObject({ id: 'e', marginPct: 0.05 });
+    expect(agg.tightest).toEqual({ id: 'gain', marginPct: 0.12, key: key('ss'), rangeEnd: 'lo' });
+    const none = aggregateConditionRuns([ran('tt', 'sized', 'complies', 0.4)]);
+    expect(none.tightest).toBeUndefined();
+  });
+
   it('reports a hard check on its limit beside the tightest margin it skips', () => {
     // The slow corner's own operating point sits exactly on its limit (a snapped 0). `worst`
     // skips a zero, so it names a larger margin elsewhere; the check on its limit is reported

@@ -44,6 +44,7 @@ import {
   solvedValuesIn,
   causeInParent,
   engineSolved,
+  finds,
   holds,
   isHardCheck,
   joinProvide,
@@ -75,6 +76,7 @@ import {
   providedNames,
   splitProvide,
   unfinishedBecause,
+  withFound,
   withParams,
   rangePoints,
   SIMPLIFICATION_NAMES,
@@ -2685,6 +2687,17 @@ function evaluateOnce(
     if (unfound?.has(p.name)) continue;
     const v = ownOf(solved, p.name) ?? ownOf(node.imposed, p.name) ?? p.value;
     if (Number.isFinite(v)) values[p.name] = v;
+    // A choice given to the search with nothing found for it (withFound): what reads it is withheld
+    // on its own item, which says so.
+    else if (finds(p)) {
+      withheld.set(p.name, p.name);
+      warn({
+        rule: 'sheet-find',
+        severity: 'error',
+        message: `no value was found for "${p.name}", so what reads it is not calculated`,
+        location: p.name,
+      });
+    }
   }
   // 1b. A declared axis-sign selector is a fact about a table, not a decision: it takes the axis
   //     direction of the tables its devices read, as T, UT and w are read from the table, and the
@@ -3094,6 +3107,7 @@ export function evaluateSheet(
       verdict: designVerdict(undefined, items),
     };
   }
+  // A choice given to the search is evaluated at the value found for it (withFound).
   // A device whose wires put its gate on its drain is diode-connected, and is sized on the
   // diode diagonal like one that says so (see structuralDiodes) — stated before anything sizes.
   // A block that declares its channel type and would inherit a table of the other type is bound
@@ -3101,7 +3115,7 @@ export function evaluateSheet(
   // resolver says which are loaded (bindDeclaredPolarity). Every evaluation of a sheet passes
   // here, so the design point, a checked condition, a sweep and a sensitivity read the same binding.
   const polar = bindDeclaredPolarity(
-    structuralDiodes(authored),
+    structuralDiodes(withFound(authored)),
     table?.meta.polarity?.device,
     channelLookup(resolveDevice, table),
   );
@@ -3157,6 +3171,9 @@ export interface EvaluateOptions {
    *  named end's name): a probe that reads one check living on one point need not run the others.
    *  Absent: every point is asked. */
   rangePoint?: string;
+  /** What this same call returned for the document's own operating point, where the caller has it:
+   *  the ends of the range are then asked of that result, and the point is not evaluated again. */
+  centre?: SheetResult;
 }
 
 /** How one node of a tree is evaluated (see evaluateNode): the tree's evaluation budget, and, at
@@ -6403,7 +6420,7 @@ function evaluateWithRange(
   resolveDevice: DeviceResolver | undefined,
   opts: EvaluateOptions,
 ): SheetResult {
-  const base = evaluateNode(doc, table, resolveDevice, 0, opts);
+  const base = opts.centre ?? evaluateNode(doc, table, resolveDevice, 0, opts);
   const rangeEnds = rangePoints(doc).filter(
     (e) => opts.rangePoint === undefined || e.name === opts.rangePoint,
   );

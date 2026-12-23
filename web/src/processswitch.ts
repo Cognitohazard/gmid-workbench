@@ -24,6 +24,7 @@ import {
   axisSpan,
   deviceIdentityOf,
   deviceUidFrom,
+  finds,
   formatQuantity,
   onSpan,
   pdkOf,
@@ -433,14 +434,17 @@ function bindingAt(doc: SheetDoc, path: readonly number[]): string | undefined {
 /**
  * Every typed param of the resolved sheet `doc` that a device reads as a table coordinate and
  * that lies outside that device's table, once per param. `tableFor` gives the table a binding
- * reads (`undefined` for the active device); a device it cannot give is not judged here.
+ * reads (`undefined` for the active device); a device it cannot give is not judged here. A length
+ * given to the search is found on the tables, so it is not typed.
  */
 export function outsideValues(
   doc: SheetDoc,
   tableFor: (binding: string | undefined) => DeviceTable | undefined,
 ): OutsideValue[] {
   const out: OutsideValue[] = [];
-  const values = new Map((doc.params ?? []).map((p) => [p.name, p.value]));
+  const values = new Map(
+    (doc.params ?? []).flatMap((p) => (finds(p) ? [] : [[p.name, p.value] as const])),
+  );
   for (const r of typedAxisReads(doc)) {
     if (out.some((o) => o.param === r.param)) continue;
     const t = tableFor(bindingAt(doc, r.path));

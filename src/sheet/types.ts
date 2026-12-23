@@ -197,6 +197,22 @@ export interface SheetVar {
    * bias-axis expression. A format-version-2 key (see SheetDoc.formatVersion).
    */
   convention?: 'axis-sign';
+  /**
+   * Gives this choice to the search (see findLengths): the end of its range the designer prefers,
+   * `min` for the shortest length and `max` for the longest. The search finds the value nearest
+   * that end at which every hard requirement passes. Only a choice that is a device's length may
+   * carry it. The sheet is then evaluated at `found`, and without one the value is not determined.
+   */
+  prefer?: 'min' | 'max';
+  /**
+   * The values of this choice the designer accepts, all of them. The search stays inside it; without
+   * it, the lengths of the tables are the limits. `min` and `max` above are only a slider's ends on
+   * a choice, and limit no search.
+   */
+  range?: { min?: number; max?: number };
+  /** The value the search found, and the inputs it was found for (see foundFor). Written by whoever
+   *  ran the search, and stale once an input changes. */
+  found?: { value: number; for: string };
 }
 
 /** One device that reads a declared axis-sign selector: its name as the walk gives it, the table it
@@ -906,6 +922,60 @@ export function engineSolved(p: SheetVar): boolean {
   return torn(p) || constrained(p);
 }
 
+/** A choice given to the search (see SheetVar.prefer): it is evaluated at the value found for it. */
+export const finds = (p: SheetVar): p is SheetVar & { prefer: 'min' | 'max' } =>
+  p.prefer === 'min' || p.prefer === 'max';
+
+/** `p` typed at `value`: whoever sets a choice that is given to the search decides it in the
+ *  search's place, as a sweep's sample or a parent's override does. */
+function typedAt(p: SheetVar, value: number): SheetVar {
+  if (p.prefer === undefined) return { ...p, value };
+  const { prefer: _prefer, range: _range, found: _found, ...rest } = p;
+  return { ...rest, value };
+}
+
+/**
+ * The document as it is evaluated: each choice given to the search, on this sheet and in its blocks,
+ * at the value found for it, and at no number where none was found (see `not-found` in states.ts).
+ * A choice a parent sets is the parent's, so nothing is found for it there. Applying it twice changes
+ * nothing. The document is returned as it is where no choice is given to the search.
+ */
+export function withFound(doc: SheetDoc): SheetDoc {
+  const list: unknown = doc.params;
+  if (!Array.isArray(list)) return doc;
+  let changed = false;
+  const params = doc.params.map((p) => {
+    if (!isObject(p) || !finds(p)) return p;
+    const value = Number.isFinite(p.found?.value) ? p.found!.value : NaN;
+    if (Object.is(value, p.value)) return p;
+    changed = true;
+    return { ...p, value };
+  });
+  const blocks = Array.isArray(doc.blocks)
+    ? doc.blocks.map((b) => {
+        if (!isObject(b) || !b.doc) return b;
+        const own = b.doc.params;
+        const set = Array.isArray(own)
+          ? own.filter((p) => isObject(p) && finds(p) && blockOverride(b, p.name) !== undefined)
+          : [];
+        const inner = withFound(
+          set.length
+            ? { ...b.doc, params: own.map((p) => (set.includes(p) ? typedAt(p, p.value) : p)) }
+            : b.doc,
+        );
+        if (inner === b.doc) return b;
+        changed = true;
+        sameStructure(inner, b.doc);
+        return { ...b, doc: inner };
+      })
+    : doc.blocks;
+  if (!changed) return doc;
+  const out = { ...doc, params, ...(blocks ? { blocks } : {}) };
+  // Only typed values differ, so the structural analysis is shared.
+  sameStructure(out, doc);
+  return out;
+}
+
 /** Whether a param states a finite range, min below max: what a slider sweeps, and what a solved
  *  or held param is searched in. */
 export const ranged = (v: { min?: number; max?: number }): v is { min: number; max: number } =>
@@ -1012,7 +1082,7 @@ export function withParams(doc: SheetDoc, o: Record<string, number>): SheetDoc {
   const out = {
     ...doc,
     params: doc.params.map((p) =>
-      Object.prototype.hasOwnProperty.call(o, p.name) ? { ...p, value: o[p.name] } : p,
+      Object.prototype.hasOwnProperty.call(o, p.name) ? typedAt(p, o[p.name]) : p,
     ),
   };
   // Only typed values differ: the structural analysis of `doc` is the new document's too.
@@ -1302,6 +1372,9 @@ export interface SheetDoc {
    * simplified circuit is solved beside it and reported apart. A declaration nearer a device wins.
    */
   simplifications?: SheetSimplification[];
+  /** The order in which the choices given to the search (SheetVar.prefer) are found, by name: each
+   *  one once. Required where there are two or more, because the order changes the result. */
+  findOrder?: string[];
 }
 
 /**
@@ -1327,7 +1400,7 @@ export const WIRING_BLOCK_KEYS: readonly string[] = ['nodes', 'ports'];
 export const WIRING_VAR_KEYS: readonly string[] = ['convention'];
 export const VAR_KEYS: ReadonlySet<string> = new Set<string>([
   'name', 'value', 'min', 'max', 'unit', 'role', 'note', 'label', 'displayUnit', 'solveFor',
-  'designConstraint', 'hold', 'class',
+  'designConstraint', 'hold', 'class', 'prefer', 'range', 'found',
   ...WIRING_VAR_KEYS,
 ]); // prettier-ignore
 export const EQUATION_KEYS: ReadonlySet<string> = new Set<string>(['name', 'expr', 'unit', 'note']);
@@ -1335,6 +1408,7 @@ export const CHECK_KEYS: ReadonlySet<string> = new Set<string>([
   'id', 'kind', 'lhs', 'op', 'rhs', 'tolPct', 'justification', 'note', 'label', 'unit',
   'displayUnit',
 ]); // prettier-ignore
+export const FOUND_KEYS: ReadonlySet<string> = new Set<string>(['value', 'for']);
 export const BLOCK_KEYS: ReadonlySet<string> = new Set<string>([
   'name', 'doc', 'ref', 'device', 'params', 'simplifications', ...WIRING_BLOCK_KEYS,
 ]); // prettier-ignore
@@ -1347,7 +1421,7 @@ export const OPERATING_AXIS_KEYS: ReadonlySet<string> = new Set<string>([
 ]);
 export const DOC_KEYS: ReadonlySet<string> = new Set<string>([
   'title', 'description', 'polarity', 'params', 'givens', 'equations', 'checks', 'blocks',
-  'provides', 'operatingRange', 'operatingAxes', 'formatVersion', 'simplifications',
+  'provides', 'operatingRange', 'operatingAxes', 'formatVersion', 'simplifications', 'findOrder',
   ...WIRING_DOC_KEYS,
 ]); // prettier-ignore
 /** Keys a block no longer carries in any format: the gate `wiring` of documents written before the

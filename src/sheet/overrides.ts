@@ -4,7 +4,14 @@
 // rewriting the child's file. Pure; zero DOM.
 
 import type { SheetRefIndex } from './resolve';
-import { cloneDoc, engineSolved, PATH_SEP, type SheetBlock, type SheetDoc } from './types';
+import {
+  cloneDoc,
+  engineSolved,
+  PATH_SEP,
+  withParams,
+  type SheetBlock,
+  type SheetDoc,
+} from './types';
 
 /**
  * `doc` with each param `values` names set to its number, each named by its path: `L_x` on this
@@ -58,7 +65,7 @@ export function withOverrides(
     }
     if (segments.length === 1) {
       settable(at, 'the sheet');
-      at.params = at.params.map((p) => (p.name === name ? { ...p, value } : p));
+      at.params = withParams(at, { [name]: value }).params;
       continue;
     }
     const blockName = segments[segments.length - 2];

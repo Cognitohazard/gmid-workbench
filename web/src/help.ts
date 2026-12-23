@@ -166,6 +166,10 @@ export const CONTROL_HELP: Readonly<Record<string, string>> = {
   beyondTable: `The design asks this device for a point its table does not hold, so the device is not sized. Everything that reads it is ${VERDICT_WORDS['not-calculated']}, and the verdict is ${VERDICT_WORDS.undetermined}, not ${VERDICT_WORDS['non-compliant']}. The numbers show what was asked and what the table holds.`,
   givensNeeds:
     'This block must state this bias but hasn’t, so sizing fails closed. A drain bias (vds) has no default on any table: every sized device states one, or declares a diode connection. A body bias (vsb) left out means 0, and the table was not taken there. Set a value here; the table has to sweep that bias, or have been taken at exactly that value.',
+  lengthChoice:
+    'Who sets this length. typed = you type it. shortest or longest = the app finds the length nearest that end at which every requirement passes, and finds it again after each edit.',
+  foundLength:
+    'This length is found from the requirements of the sheet, so it takes no typing. To type it, choose “typed” in the list beside it.',
   solvedParam:
     'The engine solves this value, so you cannot type it or sweep it. It stands for a result that the sheet calculates later, for example in a bias loop. The engine searches between the minimum and the maximum until the value and that result agree.',
   constrainedParam:

@@ -27,6 +27,7 @@ import {
   clampMargin,
   childPath,
   cloneDoc,
+  finds,
   deviceName,
   devicesIn,
   engineSolved,
@@ -47,6 +48,7 @@ import {
   treeCheckResults,
   validateSheet,
   withoutRange,
+  withFound,
   withParams,
 } from '../sheet';
 import type {
@@ -577,9 +579,10 @@ function applySpec(
 
 /** The knobs the search may move: the author's implementation choices (`choiceKnobs`, the same
  *  set the sensitivity readout ranks — so the ranking and the scan can never disagree about
- *  what is in play) narrowed to those with a finite slider range to scan across. */
+ *  what is in play) narrowed to those with a finite slider range to scan across. A length the sheet
+ *  gives to its own search is not moved: it is read at the value found for it. */
 function knobsOf(doc: SheetDoc): Knob[] {
-  return choiceKnobs(doc).filter((p): p is Knob => sweepable(p));
+  return choiceKnobs(doc).filter((p): p is Knob => sweepable(p) && !finds(p));
 }
 
 /** A knob is a param with a finite authored range — the guarantee `sweepable` states, carried
@@ -1034,7 +1037,7 @@ export function pickTopology(
   // search, whole range included: a defect IN the range still stops the candidate the way it
   // stops the sheet everywhere else, instead of vanishing with the part that carried it, and an
   // entry the spec replaces is not one the search would meet.
-  const whole = cloneDoc(sheet.doc);
+  const whole = withFound(cloneDoc(sheet.doc));
   const { ignored, over } = applySpec(whole, spec);
   const applied = Object.keys(over);
   const supplied = SPEC_FIELDS.filter((f) => {

@@ -22,6 +22,7 @@ import {
   EARLIER_BLOCK_KEYS,
   EQUATION_KEYS,
   FORMAT_VERSION,
+  FOUND_KEYS,
   GIVENS_FLAGS,
   GIVENS_KEYS,
   GIVENS_WORDS,
@@ -84,6 +85,22 @@ function carriedSimplifications(
     return [];
   });
   return out.length ? { simplifications: out } : {};
+}
+
+/** The range of a choice: one end or both, each a finite number. Any other shape is recorded in
+ *  `lost`, because a dropped limit lets the search find a value the designer does not accept. */
+function carriedRange(v: unknown, at: string, lost: string[] | undefined): SheetVar['range'] {
+  if (v === undefined) return undefined;
+  if (!isObject(v)) {
+    lost?.push(at);
+    return undefined;
+  }
+  const out: { min?: number; max?: number } = {};
+  for (const [k, e] of Object.entries(v)) {
+    if ((k === 'min' || k === 'max') && finite(e)) out[k] = e;
+    else lost?.push(`${at}.${k}`);
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 /** The keys of which every sheet has at least one. */
@@ -202,6 +219,7 @@ export function sanitizeSheet(
     'provides',
     'operatingRange',
     'operatingAxes',
+    'findOrder',
   ] as const)
     if (o[k] !== undefined && !Array.isArray(o[k])) lost?.push(k);
   // Keep only the string-valued entries of an authored name→expression map, recording the
@@ -269,6 +287,16 @@ export function sanitizeSheet(
         // The axis-sign marker: dropping it would turn a sign the wiring check reads as the table's
         // axis direction back into an unknown product.
         Object.assign(out, carriedConvention(pp, `params[${i}].`, lost));
+        // A dropped preference turns a length the search finds back into the typed one.
+        if (pp.prefer === 'min' || pp.prefer === 'max') out.prefer = pp.prefer;
+        else dropField(pp.prefer !== undefined, `params[${i}].prefer`);
+        const range = carriedRange(pp.range, `params[${i}].range`, lost);
+        if (range) out.range = range;
+        const found: unknown = pp.found;
+        if (isObject(found) && finite(found.value) && typeof found.for === 'string') {
+          unknownKeys(found, FOUND_KEYS, `params[${i}].found.`);
+          out.found = { value: found.value, for: found.for };
+        } else dropField(found !== undefined, `params[${i}].found`);
         return [out];
       })
     : [];
@@ -467,6 +495,13 @@ export function sanitizeSheet(
     ...(rangeEnds.length ? { operatingRange: rangeEnds } : {}),
     ...(axes.length ? { operatingAxes: axes } : {}),
     ...carriedSimplifications(o.simplifications, '', lost),
+    ...(Array.isArray(o.findOrder)
+      ? {
+          findOrder: o.findOrder.flatMap((n, i) =>
+            typeof n === 'string' ? [n] : drop(`findOrder[${i}]`),
+          ),
+        }
+      : {}),
     // The format version and the netlist (nodes, levels, elements, ports, analyses), carried by the
     // core's own walk for the reason the key sets above are the core's.
     ...carriedDocWiring(o, lost),

@@ -20,7 +20,8 @@ You load transistor characterization tables (DC sweeps of `id`, `gm`, `gds`, …
   reports the lengths that do reach it.
 - **Design sheets** — author variables, equations, and pass/fail checks with
   margins; sweep a variable to chart every check's margin and see where the design
-  is feasible. Sheets compose: a block can be sized against a different loaded device,
+  is feasible. A channel length needs no sweep: state whether you prefer the shortest or the
+  longest, and the app finds the length nearest that end that meets every requirement. Sheets compose: a block can be sized against a different loaded device,
   embedded inline or included **by reference** from the sheet library (with a flatten
   export for a frozen, self-contained copy). The authoring model is documented in
   [docs/sheet-format.md](docs/sheet-format.md).

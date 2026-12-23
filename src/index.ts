@@ -22,3 +22,6 @@ export * from './corners';
 export * from './corners/describe';
 export * from './corners/selection';
 export * from './corners/tableerror';
+export { tableContentHash } from './content';
+export * from './find';
+export * from './find/describe';
