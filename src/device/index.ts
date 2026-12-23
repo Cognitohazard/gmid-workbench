@@ -24,7 +24,7 @@ import {
 import { offHull } from '../grid';
 import { formatQuantity } from '../units';
 import { registerExprFunction } from '../expr';
-import { CONSTANTS, thermalScalars } from '../constants';
+import { CONSTANTS, MARGIN_SNAP_REL, thermalScalars } from '../constants';
 import {
   DERIVED_FORMS,
   availabilityOf,
@@ -126,6 +126,9 @@ export interface SizeResult {
    *  which column it needs. They are also in `warnings`; a caller that does not show the readout
    *  (a design sheet) leaves them out, as it does the fallback notes. */
   unavailable: string[];
+  /** The sentence that says that the device is too narrow to be drawn, where it is. It is also in
+   *  `warnings`. A design sheet leaves it out there, because its own check says it. */
+  tooNarrow?: string;
   /**
    * The coordinates this sizing was asked for and the table does not hold: `l` (the length), `vgs`
    * (a gate voltage supplied rather than solved), each as one record of what was asked and what
@@ -298,9 +301,16 @@ function atGateVoltage(
  * width `W0`. It is W/W0 rounded to the nearest whole number, and at least 1. A table scales its
  * values by width as such copies do. A single wide device does not: on sky130 one 10 µm finger
  * carries up to 1.8 times the current that the 1 µm table predicts.
+ *
+ * `smallest` is the smallest width that the process draws (TableMeta.minWidth), where it is known.
+ * There are then never so many copies that each one is narrower than it, so a width at or above it
+ * can always be drawn. Rounding alone never costs a copy.
  */
-export function widthCopies(W: number, W0: number): number {
-  return Math.max(1, Math.round(W / W0));
+export function widthCopies(W: number, W0: number, smallest?: number): number {
+  const nearest = Math.round(W / W0);
+  const most =
+    smallest === undefined ? Infinity : Math.floor((W / smallest) * (1 + MARGIN_SNAP_REL));
+  return Math.max(1, Math.min(nearest, most));
 }
 
 /** The figures a sizing's readout shows beside the operating point, besides the bound ones. */
@@ -510,6 +520,14 @@ export function sizeDevice(q: SizeQuery): SizeResult {
     if (why) unavailable.push(why);
   }
   warnings.push(...unavailable);
+  // A width on the limit can be drawn, so rounding alone never makes one too narrow.
+  const { minWidth } = q.table.meta;
+  const tooNarrow =
+    minWidth !== undefined && W < minWidth * (1 - MARGIN_SNAP_REL)
+      ? `W of ${formatQuantity(W, 'm')} is below the smallest width of the table, ` +
+        `${formatQuantity(minWidth, 'm')}.`
+      : undefined;
+  if (tooNarrow) warnings.push(tooNarrow);
   // Bound targets and sizing outputs win over anything reconstructed above; id_w is the
   // (width-invariant) current density; `w0` records the characterization width so a consumer
   // can refer an unknown pass-through column (not rescaled) by hand.
@@ -568,6 +586,7 @@ export function sizeDevice(q: SizeQuery): SizeResult {
     passthrough: Object.keys(passthrough),
     warnings,
     unavailable,
+    ...(tooNarrow ? { tooNarrow } : {}),
     fallbacks,
     readerNotes: notes,
     outside,

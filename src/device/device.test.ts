@@ -3,6 +3,7 @@ import { LookupRangeError } from '../types';
 import {
   sizeDevice,
   sizeableLengths,
+  widthCopies,
   OP_SELECTORS,
   mismatch,
   thermalNoise,
@@ -180,6 +181,42 @@ describe('sizeDevice (bind-any-2)', () => {
     const inL = table.grid.axes[0].values[1];
     const ok = sizeDevice({ table, L: inL, gm_id: 15, id: 1e-6 });
     expect(ok.warnings).toEqual([]);
+  });
+
+  it('warns when the width is below the smallest width of the table, and only then', () => {
+    const demo = generateDemoDevice({ W: 1e-6 });
+    const said = (W: number, minWidth?: number): string[] =>
+      sizeDevice({
+        table: { ...demo, meta: { ...demo.meta, minWidth } },
+        L: 0.5e-6,
+        gm_id: 15,
+        W,
+      }).warnings;
+    expect(said(0.31e-6, 0.42e-6)).toEqual([
+      'W of 310\u00a0nm is below the smallest width of the table, 420\u00a0nm.',
+    ]);
+    expect(said(0.42e-6, 0.42e-6)).toEqual([]);
+    expect(said(0.31e-6)).toEqual([]);
+    // A width of 1.55 times the width of the table is one device, and not two that are too narrow.
+    expect(said(1.55e-6, 0.8e-6)).toEqual([]);
+  });
+
+  it('splits a width into copies near the table width, and never below the smallest width', () => {
+    // [W, W0, smallest, copies], in micrometres.
+    for (const [W, W0, smallest, copies] of [
+      [7.3, 1, undefined, 7],
+      [7.3, 1, 0.42, 7],
+      [0.31, 0.42, 0.42, 1],
+      [0.7, 0.42, undefined, 2],
+      [0.7, 0.42, 0.42, 1],
+      [1.2, 0.42, 0.42, 2],
+      [1.26, 0.42, 0.42, 3],
+      [2, 0.42, 0.42, 4],
+    ] as const)
+      expect(
+        widthCopies(W * 1e-6, W0 * 1e-6, smallest && smallest * 1e-6),
+        `W = ${W}, W0 = ${W0}, smallest = ${smallest}`,
+      ).toBe(copies);
   });
 
   it('reports operating-point quantities at the point', () => {

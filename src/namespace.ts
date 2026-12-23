@@ -8,9 +8,17 @@ import { CONSTANTS, FLICKER_SLOPE_DEFAULT, GAMMA_DEFAULT_LABEL } from './constan
 export const BASE_QUANTITIES: readonly BaseQuantity[] = [
   // sweep axes
   { key: 'vgs', label: 'Gate–source voltage', unit: 'V', required: true, axis: true },
-  { key: 'l', unit: 'm', required: false, axis: true },
-  { key: 'vds', unit: 'V', required: false, axis: true },
-  { key: 'vsb', unit: 'V', required: false, axis: true, defaultBias: 0 }, // body-grounded default
+  { key: 'l', label: 'Channel length', unit: 'm', required: false, axis: true },
+  { key: 'vds', label: 'Drain–source voltage', unit: 'V', required: false, axis: true },
+  // body-grounded default
+  {
+    key: 'vsb',
+    label: 'Source–body voltage',
+    unit: 'V',
+    required: false,
+    axis: true,
+    defaultBias: 0,
+  },
   // required operating-point quantities
   { key: 'id', label: 'Drain current', unit: 'A', required: true, perWidth: true, magnitude: true },
   {
@@ -22,43 +30,113 @@ export const BASE_QUANTITIES: readonly BaseQuantity[] = [
     magnitude: true,
   },
   // recommended / optional
-  { key: 'gds', unit: 'S', required: false, perWidth: true, magnitude: true },
-  { key: 'gmb', unit: 'S', required: false, perWidth: true, magnitude: true },
+  {
+    key: 'gds',
+    label: 'Output conductance',
+    unit: 'S',
+    required: false,
+    perWidth: true,
+    magnitude: true,
+  },
+  {
+    key: 'gmb',
+    label: 'Body transconductance',
+    unit: 'S',
+    required: false,
+    perWidth: true,
+    magnitude: true,
+  },
   // Capacitances, named c<i><j> for terminals g, d, s, b. C_ii = ∂Q_i/∂V_i is the total
   // self-capacitance of node i, a magnitude. C_ij for i ≠ j is a transcapacitance: not
   // reciprocal (cgd is not cdg), and its sign depends on the exporter's convention (BSIM's
   // −∂Q_i/∂V_j or the plain ∂Q_i/∂V_j) and on the region, so it is kept as exported. Gate row
   // first (as the format has always listed it), then drain, source, body.
-  { key: 'cgg', unit: 'F', required: false, perWidth: true, magnitude: true },
-  { key: 'cgs', unit: 'F', required: false, perWidth: true },
-  { key: 'cgd', unit: 'F', required: false, perWidth: true },
-  { key: 'cgb', unit: 'F', required: false, perWidth: true },
-  { key: 'cdb', unit: 'F', required: false, perWidth: true },
-  { key: 'csb', unit: 'F', required: false, perWidth: true },
-  { key: 'cdd', unit: 'F', required: false, perWidth: true, magnitude: true },
-  { key: 'cdg', unit: 'F', required: false, perWidth: true },
-  { key: 'cds', unit: 'F', required: false, perWidth: true },
-  { key: 'css', unit: 'F', required: false, perWidth: true, magnitude: true },
-  { key: 'csg', unit: 'F', required: false, perWidth: true },
-  { key: 'csd', unit: 'F', required: false, perWidth: true },
-  { key: 'cbb', unit: 'F', required: false, perWidth: true, magnitude: true },
-  { key: 'cbg', unit: 'F', required: false, perWidth: true },
-  { key: 'cbd', unit: 'F', required: false, perWidth: true },
-  { key: 'cbs', unit: 'F', required: false, perWidth: true },
+  {
+    key: 'cgg',
+    label: 'Gate capacitance',
+    unit: 'F',
+    required: false,
+    perWidth: true,
+    magnitude: true,
+  },
+  { key: 'cgs', label: 'Gate–source capacitance', unit: 'F', required: false, perWidth: true },
+  { key: 'cgd', label: 'Gate–drain capacitance', unit: 'F', required: false, perWidth: true },
+  { key: 'cgb', label: 'Gate–body capacitance', unit: 'F', required: false, perWidth: true },
+  { key: 'cdb', label: 'Drain–body capacitance', unit: 'F', required: false, perWidth: true },
+  { key: 'csb', label: 'Source–body capacitance', unit: 'F', required: false, perWidth: true },
+  {
+    key: 'cdd',
+    label: 'Drain capacitance',
+    unit: 'F',
+    required: false,
+    perWidth: true,
+    magnitude: true,
+  },
+  { key: 'cdg', label: 'Drain–gate capacitance', unit: 'F', required: false, perWidth: true },
+  { key: 'cds', label: 'Drain–source capacitance', unit: 'F', required: false, perWidth: true },
+  {
+    key: 'css',
+    label: 'Source capacitance',
+    unit: 'F',
+    required: false,
+    perWidth: true,
+    magnitude: true,
+  },
+  { key: 'csg', label: 'Source–gate capacitance', unit: 'F', required: false, perWidth: true },
+  { key: 'csd', label: 'Source–drain capacitance', unit: 'F', required: false, perWidth: true },
+  {
+    key: 'cbb',
+    label: 'Body capacitance',
+    unit: 'F',
+    required: false,
+    perWidth: true,
+    magnitude: true,
+  },
+  { key: 'cbg', label: 'Body–gate capacitance', unit: 'F', required: false, perWidth: true },
+  { key: 'cbd', label: 'Body–drain capacitance', unit: 'F', required: false, perWidth: true },
+  { key: 'cbs', label: 'Body–source capacitance', unit: 'F', required: false, perWidth: true },
   // Junction capacitances: the drain- and source-to-body diodes, apart from the intrinsic
   // matrix above. Not cbd/cbs, which are transcapacitances in BSIM's own output.
-  { key: 'cjd', unit: 'F', required: false, perWidth: true, magnitude: true },
-  { key: 'cjs', unit: 'F', required: false, perWidth: true, magnitude: true },
+  {
+    key: 'cjd',
+    label: 'Drain junction capacitance',
+    unit: 'F',
+    required: false,
+    perWidth: true,
+    magnitude: true,
+  },
+  {
+    key: 'cjs',
+    label: 'Source junction capacitance',
+    unit: 'F',
+    required: false,
+    perWidth: true,
+    magnitude: true,
+  },
   // Terminal charges, kept as exported (see BaseQuantity.magnitude).
-  { key: 'qg', unit: 'C', required: false, perWidth: true },
-  { key: 'qd', unit: 'C', required: false, perWidth: true },
-  { key: 'qs', unit: 'C', required: false, perWidth: true },
-  { key: 'qb', unit: 'C', required: false, perWidth: true },
-  { key: 'vth', unit: 'V', required: false },
-  { key: 'vdsat', unit: 'V', required: false },
-  { key: 'w', unit: 'm', required: false, perWidth: true }, // may be metadata instead of a column
-  { key: 'sth', unit: 'A^2/Hz', required: false, perWidth: true }, // thermal noise PSD
-  { key: 'sfl', unit: 'A^2/Hz', required: false, perWidth: true }, // flicker noise PSD @ 1 Hz
+  { key: 'qg', label: 'Gate charge', unit: 'C', required: false, perWidth: true },
+  { key: 'qd', label: 'Drain charge', unit: 'C', required: false, perWidth: true },
+  { key: 'qs', label: 'Source charge', unit: 'C', required: false, perWidth: true },
+  { key: 'qb', label: 'Body charge', unit: 'C', required: false, perWidth: true },
+  { key: 'vth', label: 'Threshold voltage', unit: 'V', required: false },
+  { key: 'vdsat', label: 'Saturation voltage', unit: 'V', required: false },
+  { key: 'w', label: 'Channel width', unit: 'm', required: false, perWidth: true }, // may be metadata instead of a column
+  // thermal noise PSD
+  {
+    key: 'sth',
+    label: 'Thermal noise of the drain current',
+    unit: 'A^2/Hz',
+    required: false,
+    perWidth: true,
+  },
+  // flicker noise PSD @ 1 Hz
+  {
+    key: 'sfl',
+    label: 'Flicker noise of the drain current at 1 Hz',
+    unit: 'A^2/Hz',
+    required: false,
+    perWidth: true,
+  },
   // thermal-noise factor γ: a stored column wins; without one it is derived from `sth` where the
   // table carries it, and is GAMMA_DEFAULT where it does not (see the `gamma` definition below).
   // `gmb` above is what separates the body effect out of the channel noise (Sid = 4kTγ·(gm + gmb)).
@@ -66,8 +144,8 @@ export const BASE_QUANTITIES: readonly BaseQuantity[] = [
   // slope of the flicker noise, S(f) = sfl/f^ef: a stored column wins, then the table's `# EF:`
   // header, then FLICKER_SLOPE_DEFAULT (see the `ef` definition below).
   { key: 'ef', unit: '1', required: false },
-  { key: 'igd', unit: 'A', required: false, perWidth: true },
-  { key: 'igs', unit: 'A', required: false, perWidth: true },
+  { key: 'igd', label: 'Gate–drain current', unit: 'A', required: false, perWidth: true },
+  { key: 'igs', label: 'Gate–source current', unit: 'A', required: false, perWidth: true },
 ];
 
 export const BASE_KEYS: ReadonlySet<string> = new Set(BASE_QUANTITIES.map((q) => q.key));
@@ -137,7 +215,7 @@ export const DERIVED_QUANTITIES: readonly DerivedQuantity[] = [
   { key: 'id_w', label: 'Current density', expr: 'id/w', unit: 'A/m' },
   { key: 'gm_gds', label: 'Intrinsic gain', expr: 'gm/gds', unit: 'V/V' },
   { key: 'av0', label: 'Intrinsic gain', expr: 'gm/gds', unit: 'V/V' },
-  { key: 'ro', expr: '1/gds', unit: 'ohm' },
+  { key: 'ro', label: 'Output resistance', expr: '1/gds', unit: 'ohm' },
   { key: 'ft', label: 'Transit frequency', expr: 'gm/(2*pi*cgg)', unit: 'Hz' },
   { key: 'vstar', label: 'Overdrive voltage V*', expr: '2*id/gm', unit: 'V' }, // = 2 / (gm/id)
   // cgd keeps the sign of its export (see BASE_QUANTITIES), which says nothing about its size.
@@ -150,7 +228,7 @@ export const DERIVED_QUANTITIES: readonly DerivedQuantity[] = [
   // 1/(gm/ID) at fixed current — the gm/ID methodology IS the noise-efficiency axis.
   // MEASURED (preferred): from the simulator's stored drain-current PSD `sth`; only
   // resolvable when the table actually carries `sth`, so a model is never shown as data.
-  { key: 'svth', expr: 'sth/(gm^2)', unit: 'V^2/Hz' }, // input-referred thermal PSD (data)
+  { key: 'svth', label: 'Input-referred thermal noise power', expr: 'sth/(gm^2)', unit: 'V^2/Hz' }, // input-referred thermal PSD (data)
   { key: 'vnth', label: 'Input-referred thermal noise', expr: 'sqrt(sth)/gm', unit: 'V/sqrt(Hz)' }, // input-referred thermal density (data)
   // The thermal-noise factor γ read back from the stored PSD. In saturation the channel's noise
   // conductance is g_d0 = gm + gmb, so Sid = 4kTγ·(gm + gmb), solved here for γ at the table's own
@@ -159,6 +237,7 @@ export const DERIVED_QUANTITIES: readonly DerivedQuantity[] = [
   // every stored column does.
   {
     key: 'gamma',
+    label: 'Thermal noise factor',
     expr: 'sth/(4*k*T*(gm+gmb))',
     unit: '1',
     fallbacks: [
@@ -181,7 +260,8 @@ export const DERIVED_QUANTITIES: readonly DerivedQuantity[] = [
   // These are the keys sheets read, because they resolve on every table; noiseSource (derive/)
   // says per table which of the two they are.
   {
-    key: 'svth_m', // input-referred thermal PSD
+    key: 'svth_m',
+    label: 'Input-referred thermal noise power', // input-referred thermal PSD
     expr: '4*k*T*gamma*(gm+gmb)/gm^2',
     unit: 'V^2/Hz',
     fallbacks: [{ without: ['gmb'], expr: '4*k*T*gamma/gm', says: WITHOUT_GMB }],
@@ -196,11 +276,24 @@ export const DERIVED_QUANTITIES: readonly DerivedQuantity[] = [
   // Input-referred 1/f (flicker) noise from the simulator's stored flicker PSD @ 1 Hz
   // (`sfl`). Area-domain, so unlike thermal there is no universal model default — these
   // are MEASURED-only, resolvable solely when the table carries `sfl`.
-  { key: 'svfl', expr: 'sfl/(gm^2)', unit: 'V^2/Hz' }, // input-referred flicker PSD @1Hz (data)
-  { key: 'vnfl', expr: 'sqrt(sfl)/gm', unit: 'V/sqrt(Hz)' }, // input-referred flicker density @1Hz (data)
+  // input-referred flicker PSD @1Hz (data)
+  {
+    key: 'svfl',
+    label: 'Input-referred flicker noise power at 1 Hz',
+    expr: 'sfl/(gm^2)',
+    unit: 'V^2/Hz',
+  },
+  // input-referred flicker density @1Hz (data)
+  {
+    key: 'vnfl',
+    label: 'Input-referred flicker noise at 1 Hz',
+    expr: 'sqrt(sfl)/gm',
+    unit: 'V/sqrt(Hz)',
+  },
   // The slope of the flicker noise. `EF` is the table's header (see metaScalars), as `T` is.
   {
     key: 'ef',
+    label: 'Slope of the flicker noise',
     expr: 'EF',
     unit: '1',
     fallbacks: [
@@ -215,7 +308,7 @@ export const DERIVED_QUANTITIES: readonly DerivedQuantity[] = [
   // Flicker corner: the frequency where the flicker tail equals the thermal floor.
   // Since S_fl(f) = sfl/f^ef and S_th = sth, they cross at f = (sfl/sth)^(1/ef) — drain or
   // input-referred (both PSDs divide by gm²), data-only (needs sth and sfl).
-  { key: 'fco', expr: '(sfl/sth)^(1/ef)', unit: 'Hz' },
+  { key: 'fco', label: 'Flicker corner frequency', expr: '(sfl/sth)^(1/ef)', unit: 'Hz' },
 ];
 
 const DERIVED_KEYS: ReadonlySet<string> = new Set(DERIVED_QUANTITIES.map((q) => q.key));

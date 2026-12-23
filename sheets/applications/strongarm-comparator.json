@@ -202,7 +202,7 @@
     },
     {
       "name": "t_decide",
-      "expr": "t_int + tau_reg*log(V_logic/dV_int)",
+      "expr": "t_int + tau_reg*ln(V_logic/dV_int)",
       "unit": "s",
       "note": "integration plus exponential regeneration from dV_int to the logic level; estimate"
     }

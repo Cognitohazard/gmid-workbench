@@ -14,7 +14,7 @@ import {
   type ChannelLookup,
 } from './polarity';
 import { CONSTANTS } from '../constants';
-import { scalarScope, syntaxAt, namesOf } from '../expr';
+import { scalarScope, namesOf } from '../expr';
 import {
   MAX_BLOCK_DEPTH,
   outsideIn,
@@ -88,6 +88,7 @@ import {
 } from './lines';
 import { formatProblems } from './nodes';
 import { rangesOfTree } from './ranges';
+import { expressionProblem } from './units';
 import { repeatedStatements, unwalkedReport } from './wiring';
 import type {
   SheetBlockReport,
@@ -973,9 +974,10 @@ export function whyUnmeasured(res: SheetResult): string | undefined {
 }
 
 /** Why a range end's `set` expression gives no number against the design run, by the withholding
- *  rule: a syntax error, with where the parser stops; a name that no entry declares; else a number
- *  that is not finite. */
+ *  rule: an expression that is not read (expressionProblem); a name that no entry declares; else a
+ *  number that is not finite. */
 function rangeEndCause(
+  doc: LinedSheet,
   end: string,
   param: string,
   expr: unknown,
@@ -984,7 +986,7 @@ function rangeEndCause(
   const expression = typeof expr === 'string' ? expr : String(expr);
   const rangeEnd = { name: end, param, expression };
   const reason = 'did not evaluate to a finite number against the base result';
-  const syntax = syntaxAt(expression);
+  const syntax = expressionProblem(doc, expression);
   if (syntax)
     return {
       kind: 'cannot-evaluate',
@@ -1052,7 +1054,9 @@ function runRangeEnd(
   if (rangeEnd.corner) for (const c of rangeEnd.corner) delete values[c.param];
   const scope = scalarScope(values);
   const evalAt = (expr: string): number | undefined =>
-    evalFinite(expr, values, scope, NO_WARN, `range end ${rangeEnd.name}`);
+    expressionProblem(held.doc, expr)
+      ? undefined
+      : evalFinite(expr, values, scope, NO_WARN, `range end ${rangeEnd.name}`);
   const axes = new Map((held.doc.operatingAxes ?? []).map((a) => [a.param, a]));
   // `?? {}`: a half-written range end (no set) is validation's error to name; evaluate never
   // throws.
@@ -1062,7 +1066,7 @@ function runRangeEnd(
       return unanswered(
         `range end "${rangeEnd.name}": set ${param} = "${expr}" did not evaluate to a finite ` +
           `number against the base result`,
-        rangeEndCause(rangeEnd.name, param, expr, values),
+        rangeEndCause(held.doc, rangeEnd.name, param, expr, values),
       );
     // At a corner the axis's two ends are read together: an axis whose low end lies above its high
     // end here claims no range at this corner, and the corner is not asked.
@@ -1075,7 +1079,7 @@ function runRangeEnd(
         return unanswered(
           `range end "${rangeEnd.name}": the ${param} axis's ${atLo ? 'high' : 'low'} end "${other}" ` +
             `did not evaluate to a finite number against the base result`,
-          rangeEndCause(rangeEnd.name, param, other, values),
+          rangeEndCause(held.doc, rangeEnd.name, param, other, values),
         );
       const [lo, hi] = atLo ? [v, w] : [w, v];
       if (lo > hi) {

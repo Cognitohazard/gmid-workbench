@@ -10,71 +10,19 @@
 
 import { CONSTANTS, CONSTANT_UNITS } from '../constants';
 import { AT_ONE_HERTZ, DERIVED_QUANTITIES, namespaceUnit } from '../namespace';
-import { functionUnits, parse, type ExprNode } from './index';
-
-/** The powers of V, A, s, m, K and ten that a unit is the product of. */
-type Powers = readonly number[];
-
-const NONE: Powers = [0, 0, 0, 0, 0, 0];
-const V: Powers = [1, 0, 0, 0, 0, 0];
-const A: Powers = [0, 1, 0, 0, 0, 0];
-const s: Powers = [0, 0, 1, 0, 0, 0];
-const m: Powers = [0, 0, 0, 1, 0, 0];
-const K: Powers = [0, 0, 0, 0, 1, 0];
-const ten = (n: number): Powers => [0, 0, 0, 0, 0, n];
-
-/** The product of `a` and the `k`-th power of `b`. */
-const times = (a: Powers, b: Powers, k = 1): Powers => a.map((x, i) => x + k * b[i]);
-const equal = (a: Powers, b: Powers): boolean => a.every((x, i) => Math.abs(x - b[i]) < 1e-9);
-
-/** The units that take a prefix. */
-const UNITS: Readonly<Record<string, Powers>> = {
-  V,
-  A,
-  s,
-  m,
-  K,
-  S: times(A, V, -1),
-  ohm: times(V, A, -1),
-  Ohm: times(V, A, -1),
-  F: times(times(A, s), V, -1),
-  H: times(times(V, s), A, -1),
-  Hz: times(NONE, s, -1),
-  C: times(A, s),
-  W: times(V, A),
-  J: times(times(V, A), s),
-};
-const PURE_UNITS: Readonly<Record<string, Powers>> = {
-  rad: NONE,
-  deg: NONE,
-  dB: NONE,
-  percent: ten(-2),
-  ppm: ten(-6),
-};
-const PREFIXES: Readonly<Record<string, number>> = {
-  a: -18,
-  f: -15,
-  p: -12,
-  n: -9,
-  u: -6,
-  m: -3,
-  k: 3,
-  M: 6,
-  G: 9,
-  T: 12,
-};
-
-const own = <T>(r: Readonly<Record<string, T>>, k: string): T | undefined =>
-  Object.prototype.hasOwnProperty.call(r, k) ? r[k] : undefined;
-
-/** The unit of one symbol: `V`, `Hz`, or either with a prefix, such as `mV`. */
-function symbolUnit(name: string): Powers | undefined {
-  const whole = own(UNITS, name) ?? own(PURE_UNITS, name);
-  if (whole) return whole;
-  const prefix = own(PREFIXES, name.slice(0, 1));
-  const unit = own(UNITS, name.slice(1));
-  return prefix !== undefined && unit ? times(unit, ten(prefix)) : undefined;
-}
+import { functionUnits, parse, type ExprNode, type Refusal } from './index';
+import { printExpr } from './print';
+import {
+  NONE,
+  UNITS,
+  equal,
+  own,
+  plainLetters,
+  symbolUnit,
+  ten,
+  times,
+  type Powers,
+} from './symbols';
 
 /** What is known of the unit of a value. */
 export interface UnitRead {
@@ -100,9 +48,7 @@ const UNIT_CACHE = new Map<string, Powers | undefined>();
  *  is not known. */
 function powersOf(unit: string): Powers | undefined {
   if (UNIT_CACHE.has(unit)) return UNIT_CACHE.get(unit);
-  const src = unit
-    .replace(/[µμ]/g, 'u')
-    .replace(/[ΩΩ]/g, 'ohm')
+  const src = plainLetters(unit)
     .replace(/°(?!C)/g, 'deg')
     .replace(/%/g, 'percent')
     .replace(/√([A-Za-z]+)/g, 'sqrt($1)')
@@ -180,6 +126,41 @@ export interface ExpressionUnits {
   readonly unit?: UnitRead;
   readonly clash?: UnitClash;
   readonly open: readonly string[];
+  /** Why the engine does not calculate the expression: it puts values that are not resistances in
+   *  parallel with `||`. */
+  readonly refused?: Refusal;
+}
+
+/** Whether a value can be in the unit `powers`, its prefix left aside. A typed number can be in any
+ *  unit, and so can a value whose unit is not known. */
+const canBeIn = (u: UnitRead | undefined, powers: Powers): boolean =>
+  !u ||
+  u.number !== undefined ||
+  u.unstated.length > 0 ||
+  readings(u).some((p) => equal([...p.slice(0, 5), 0], powers));
+
+/** Why the `||` of `n` does not join the values `args`, or undefined where each can be a resistance.
+ *  Capacitances and conductances in parallel add. */
+function notInParallel(
+  n: ExprNode & { type: 'CallExpression' },
+  args: readonly (UnitRead | undefined)[],
+): Refusal | undefined {
+  const parts = n.arguments;
+  const wrong = args.findIndex((a) => !canBeIn(a, UNITS.ohm));
+  if (!n.infix || wrong < 0) return undefined;
+  const { from: at, to } = n.infix;
+  const only = 'The sign `||` is for resistances only';
+  const all = (unit: Powers): boolean => args.every((a) => canBeIn(a, unit));
+  const refused = all(UNITS.F) ? 'capacitances' : all(UNITS.S) ? 'conductances' : 'not-resistance';
+  if (refused === 'not-resistance')
+    return {
+      at,
+      to,
+      refused,
+      problem: `${only}, and \`${printExpr(parts[wrong])}\` is not a resistance.`,
+    };
+  const sum = parts.map(printExpr).join(' + ');
+  return { at, to, refused, problem: `${only}, so write \`${sum}\`.`, use: [sum] };
 }
 
 /**
@@ -222,6 +203,7 @@ export function readUnit(
   resolve: (name: string) => UnitRead | undefined,
 ): ExpressionUnits {
   let clash: UnitClash | undefined;
+  let refused: Refusal | undefined;
   const open = new Set<string>();
 
   /** The one unit of two values that must have the same; `how` says what joins them. */
@@ -269,6 +251,7 @@ export function readUnit(
     const fn = n.callee.type === 'Identifier' ? n.callee.name : '';
     const args = n.arguments.map(read);
     const [first] = args;
+    refused ??= notInParallel(n, args);
     switch (fn) {
       case 'sqrt':
         return first && power(first, 0.5);
@@ -282,9 +265,11 @@ export function readUnit(
         return PURE;
       case 'atan':
       case 'exp':
+      case 'dB':
+      case 'deg':
         join(first, PURE, 'pass', fn);
         return { powers: NONE, unstated: first?.unstated ?? [] };
-      case 'log':
+      case 'ln':
       case 'log10': {
         // The log of a value with a unit is a number that only a second log can make sense of, as
         // in log10(f2) - log10(f1).
@@ -324,14 +309,14 @@ export function readUnit(
       }
       case 'UnaryExpression': {
         const a = read(n.argument);
-        if (n.operator === '!') return PURE;
+        if (n.operator === 'not') return PURE;
         return a?.number !== undefined && n.operator === '-' ? { ...a, number: -a.number } : a;
       }
       case 'BinaryExpression': {
         const a = read(n.left);
         const b = read(n.right);
         const op = n.operator;
-        if (op === '&&' || op === '||') return PURE;
+        if (op === 'and' || op === 'or') return PURE;
         if (!'+-*/^'.includes(op)) {
           join(a, b, 'compare');
           return PURE;
@@ -371,7 +356,12 @@ export function readUnit(
   };
 
   const unit = read(node);
-  return { ...(unit ? { unit } : {}), ...(clash ? { clash } : {}), open: [...open] };
+  return {
+    ...(unit ? { unit } : {}),
+    ...(clash ? { clash } : {}),
+    open: [...open],
+    ...(refused ? { refused } : {}),
+  };
 }
 
 /** The shortest spelling of each unit made of one or two of the common ones, by its powers. The

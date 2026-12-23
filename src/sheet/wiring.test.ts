@@ -1573,13 +1573,14 @@ describe('a child result read back from its tree is walked as the settled tree h
     const r = evaluateSheet(parent, top.table, (id) => (id === 'still' ? still.table : undefined));
     expect(r.solve).toEqual({ kind: 'settled' });
     // The parent probed many times. No probe moves the inputs of `b`, so its table is read as often
-    // as where the same values are typed and nothing is searched.
+    // as where the same values are typed and nothing is searched, and one time more: before a search,
+    // the circuit is calculated once to find each transistor that is beyond its table already.
     const once = counted(t);
     const ref = evaluateSheet(fixedAt(parent, r), t, (id) =>
       id === 'still' ? once.table : undefined,
     );
     expect(top.reads()).toBeGreaterThan(5);
-    expect(still.reads()).toBe(once.reads());
+    expect(still.reads()).toBe(once.reads() + 1);
     // `b` is biased off its own gate level, so the walk its wiring joins — the parent's — has a
     // finding against it: said once, on the settled tree, however many probes read the result back.
     expect(r.nodes?.state).toBe('checked-with-findings');
@@ -1619,7 +1620,8 @@ describe('a child result read back from its tree is walked as the settled tree h
       const ref = evaluateSheet(fixedAt(bound, r), libraryTable, (id) =>
         id === 'bias' ? once.table : undefined,
       );
-      expect(bias.reads()).toBe(once.reads());
+      // One time more than with no search, for the calculation before it.
+      expect(bias.reads()).toBe(once.reads() + 1);
       expect(r.blocks!.find((b) => b.name === 'ld2')!.wiringValues).toBeDefined();
       for (const b of bound.blocks!) {
         expect([path, b.name, reportOf(r, b.name)]).toEqual([path, b.name, reportOf(ref, b.name)]);

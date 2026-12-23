@@ -170,7 +170,8 @@ def check_failed_run(tmp) -> None:
     pdk = SimpleNamespace(name="fake", drain_um=0.3)
     gen_gmid.MATRIX["fake"] = {
         "pdk": pdk, "W_um": 1.0, "corners": ["tt"], "temps": [27.0], "vsb": [0.0, 0.3],
-        "vds_step": lambda vdd: 0.5, "devices": [("dev", "n", 1.0, [0.1, 0.2])],
+        "vds_step": lambda vdd: 0.5,
+        "devices": [("dev", "n", 1.0, [0.1, 0.2]), ("nfet_03v3", "n", 1.0, [0.1])],
     }
     n = len(gen_gmid.POINT)
 
@@ -201,6 +202,12 @@ def check_failed_run(tmp) -> None:
     for line in ("# simulator: ngspice-0", "# drain_length: 3e-07", "# finger_width: 1e-06",
                  "# EF: 0.9"):
         assert line in header, (line, header)
+    # The smallest width is written for a device whose process rule is listed, and for no other.
+    assert not any(ln.startswith("# min_width:") for ln in header), header
+    with open(os.path.join(tmp, "fake", "nfet_03v3__tt__27C.mostab.csv")) as f:
+        assert "# min_width: 2.2e-07" in f.read().splitlines()
+    listed = {d for spec in gen_gmid.MATRIX.values() for d, *_ in spec["devices"]}
+    assert set(gen_gmid.MIN_WIDTH_UM) == listed, listed ^ set(gen_gmid.MIN_WIDTH_UM)
 
 
 def check_slope() -> None:
