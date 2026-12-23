@@ -850,16 +850,24 @@ Under each target that you type, a `critical` box says if the search must reach 
 as critical, and the input noise starts as advisory. The box replaces the kind that the library sheet
 states for that requirement. An empty field has no box. The supply, the load and the input range have
 no box either, because they are conditions and not targets. The search works towards each critical
-target. `Open` passes the boxes to the new sheet, so that the sheet gives the verdict of the row
-(`markTargets` in `src/picker/index.ts`).
+target.
+
+A target of a sheet that you do not type is advisory. Its value is an example of the library, so it
+never rejects a design. For example, the degenerated pair asks for a linear range of 0.25 V, and the
+Picker has no field for a linear range. The same holds for a field that you leave empty. A physical
+limit, such as saturation, always rejects. A requirement with a fixed limit, such as a loop gain that
+stays below 1, keeps the kind that the sheet states. `Open` passes all of these kinds to the new
+sheet, so that the sheet gives the verdict of the row (`markTargets` in `src/picker/index.ts`). The
+library sheet keeps its own.
 
 By default, the results put the best margin first. Feasible sheets come first, then non-compliant
 sheets, each group in order of margin. Infeasible and undetermined sheets follow in order of title,
 because they have no margin that describes the design (`rankCandidates` in `src/picker/index.ts`).
 You can also sort by current. Feasible sheets then come first, and each group is in order of
-quiescent current. In both orders, a feasible design that misses an advisory target ranks below the
-designs that miss nothing. A design that has no number for such a target ranks there too, because
-nothing shows that it reaches the target. A sheet that reads fewer than two of your fields, or none
+quiescent current. In both orders, a feasible design that misses an advisory target that you typed
+ranks below the designs that reach each typed target. A design that has no number for such a target
+ranks there too, because nothing shows that it reaches the target. A missed target that you did not
+type does not change the order. A sheet that reads fewer than two of your fields, or none
 when you give one, answers a different question. So it goes in a separate table, and it is not
 ranked.
 
@@ -876,8 +884,9 @@ In the row of a feasible design, the column "What limits it" starts with the adv
 design misses, for example `✗ GBW 6.694 MHz / 100 MHz, advisory`. If it misses more than one, the row
 names the worst and adds a count such as `2 more`, which lists them all when you click it. A target
 with no number reads `noise not calculated, advisory`. The tightest critical requirement follows in
-a muted line. Only the targets that you typed are named, because the sheet has targets of its own
-that you did not ask for.
+a muted line. The targets that you typed come first. A target that you did not type ends with
+`advisory (library value)`, for example `✗ linear range 192.8 mV / 250 mV, advisory (library value)`, so
+that you can tell where its number comes from.
 
 Where the search found no feasible design, the column gives its reason in this order: what ended the
 search, one requirement that fails at the point it reached, then one fix. The advisory targets that

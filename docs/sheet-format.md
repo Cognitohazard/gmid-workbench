@@ -627,6 +627,12 @@ requirement that the target belongs to. It finds that requirement by the name of
 stands alone on one side. So write `GBW >= GBW_target`, and not `GBW / GBW_target >= 1`. Give each
 target one such requirement.
 
+In a search of the Picker, each other target of the sheet is advisory, because nobody typed it. The
+Picker reads a requirement as a target when it is not `physical` and its right side reads only
+parameters with the role `spec`, for example `linrange >= linrange_target`. So write the target on
+the right. A requirement with a fixed limit, for example `loop_peak <= 1`, keeps its kind and can
+reject the design.
+
 If an advisory requirement gives no number, for example because the table lacks a column, it decides
 nothing either. The same is true for an equation that only advisory requirements read. A mistake in
 the sheet is different. A syntax error in an advisory requirement, or an undefined name in an

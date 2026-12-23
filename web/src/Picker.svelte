@@ -383,17 +383,20 @@
    *  value and its limit, and on a closed row each that gives no number, because the row would
    *  otherwise read as if the design met it. */
   function advisories(c: PickerCandidate): { id: string; missed: boolean; text: string }[] {
+    // A target with no field of the spec is the sheet's own, and its value is not one you typed.
+    const kind = (t: { name?: string }): string =>
+      t.name ? 'advisory' : 'advisory (library value)';
     const side = (id: string, v: number): string => checkSideText(docAt(c.path), id, v);
     return [
       ...(c.missed ?? []).map((m) => ({
         id: m.id,
         missed: true,
-        text: `${checkName(c.path, m.id)} ${side(m.id, m.value)} / ${side(m.id, m.target)}, advisory`,
+        text: `${checkName(c.path, m.id)} ${side(m.id, m.value)} / ${side(m.id, m.target)}, ${kind(m)}`,
       })),
       ...(c.verdict === 'closed' ? (c.notCalculated ?? []) : []).map((n) => ({
         id: n.id,
         missed: false,
-        text: `${checkName(c.path, n.id)} ${VERDICT_WORDS['not-calculated']}, advisory`,
+        text: `${checkName(c.path, n.id)} ${VERDICT_WORDS['not-calculated']}, ${kind(n)}`,
       })),
     ];
   }
@@ -433,7 +436,7 @@
    *  name-and-unit match discloses itself. */
   function ignoredText(c: PickerCandidate): string {
     if (c.specCoverage.supplied === 0)
-      return 'no spec was typed, so this sheet was searched at its own authored values';
+      return 'no spec was typed, so this sheet was searched at its own values, and its targets are advisory';
     if (!c.specIgnored.length) return 'every field you supplied was used by this sheet';
     return c.specIgnored.map((m) => `${m.name}: ${m.reason}`).join('\n');
   }
@@ -577,7 +580,8 @@
   </h2>
   <p class="lede">
     Type the spec you have. Every amplifier and buffer sheet in the library is searched against it,
-    and each says whether it closes, at what current, and what binds it.
+    and each says whether it closes, at what current, and what binds it. A target that you do not
+    type is advisory.
   </p>
   <div class="honesty" id="picker-about" hidden={!about} data-about>
     <p>{CONTROL_HELP.picker}</p>
@@ -728,8 +732,8 @@
             : staleCause === 'settings'
               ? 'the solver settings have changed — these rows answer the previous ones; search again'
               : sortKey === 'margin'
-                ? `best margin first; a design that misses an advisory target ranks lower; ${VERDICT_WORDS['non-compliant']}, ${VERDICT_WORDS.infeasible} and ${VERDICT_WORDS.undetermined} below · ${view.supplied} field${view.supplied === 1 ? '' : 's'} supplied`
-                : `lowest current first; a design that misses an advisory target ranks lower; the rest below · ${view.supplied} field${view.supplied === 1 ? '' : 's'} supplied`}</span
+                ? `best margin first; a design that misses a typed advisory target ranks lower; ${VERDICT_WORDS['non-compliant']}, ${VERDICT_WORDS.infeasible} and ${VERDICT_WORDS.undetermined} below · ${view.supplied} field${view.supplied === 1 ? '' : 's'} supplied`
+                : `lowest current first; a design that misses a typed advisory target ranks lower; the rest below · ${view.supplied} field${view.supplied === 1 ? '' : 's'} supplied`}</span
       >
     </div>
 
